@@ -13,6 +13,7 @@ pub fn compiler_id() -> [u8; 32] {
     h.update(include_bytes!("emit.rs"));
     h.update(include_bytes!("lib.rs"));
     h.update(include_bytes!("../../lean-rt/src/native.rs"));
+    h.update(include_bytes!("../../lean-rt/src/prog.rs"));
     h.update(&lean_rt::native::VERSION.to_le_bytes());
     h.update(OPT.join(" ").as_bytes());
     *h.finalize().as_bytes()

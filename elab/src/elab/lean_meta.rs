@@ -240,7 +240,10 @@ pub struct MetaHost<C: Core> {
     options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), O>,
     /// The native libraries of modules the build made, compiling in the background: each module's name, where its
     /// exports' region is mapped, and the compile, which gives the region's hash and the library (`load_built_native`).
-    built_native: Vec<(String, usize, std::thread::JoinHandle<Result<([u8; 32], std::path::PathBuf), String>>)>,
+    built_native: Vec<(String, usize, std::thread::JoinHandle<(Result<([u8; 32], std::path::PathBuf), String>, u64)>)>,
+    /// The modules whose built library loaded, the functions installed at load, and the instructions of loading them
+    /// and of compiling them (`LEAP_NATIVE_REPORT`).
+    built_loaded: (usize, usize, u64, u64),
     /// `Leap.keptFrameOptions` of a scope's options object without trace classes, by the object (retained) and
     /// whether messages go to a Lean caller; the `FrameOptions` owned.
     frame_options: Vec<(O, bool, O)>,
@@ -727,6 +730,7 @@ impl<C: Core> Meta<C> {
             module_messages: Vec::new(),
             options_memo: FxHashMap::default(),
             built_native: Vec::new(),
+            built_loaded: (0, 0, 0, 0),
             frame_options: Vec::new(),
             keyed_configs: FxHashMap::default(),
             section_vars: None,
@@ -1643,6 +1647,9 @@ pub fn finish_run<C: Core>() {
     if std::env::var_os("LEAP_NATIVE_REPORT").is_none() { return; }
     if let Ok(lib) = std::env::var("LEAP_NATIVE") {
         eprintln!("[native] library resident at the end: {} MB", lean_rt::native::mapped_resident(std::path::Path::new(&lib)) >> 20);
+        let (modules, functions, load, compile) = meta.rt.host.built_loaded;
+        let late = meta.rt.native_installed_late();
+        eprintln!("[native] the build's modules: {modules} libraries loaded, {functions} functions at load, {late} when added; loading {:.3} G instructions, compiling {:.3} G", load as f64 / 1e9, compile as f64 / 1e9);
     }
     if let Some((hits, recorded)) = meta.rt.prepared_counts() {
         eprintln!("[prepared] {hits} functions from the store, {recorded} prepared");
@@ -1746,6 +1753,7 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path, co
 /// the library (`built/`). Lean code runs from its IR until the library is loaded (`load_built_native`).
 fn compile_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &std::path::Path, region: &lean_rt::region::Region) {
     let Ok(lib) = std::env::var("LEAP_NATIVE") else { return };
+    if std::env::var_os("AB_NO_BUILT").is_some() { return; }
     let Some(decls) = env::module_ir_decls(rt, module) else { return };
     let decls: Vec<O> = (0..unsafe { array_size(decls) }).map(|k| unsafe { array_get(decls, k) }).collect();
     if decls.is_empty() { return; }
@@ -1755,12 +1763,17 @@ fn compile_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &
     let decls: Vec<usize> = decls.into_iter().map(|d| d as usize).collect();
     let (name, image) = (module.to_string(), (region.begin, region.size));
     let job = std::thread::spawn(move || {
-        let hash = *blake3::hash(&std::fs::read(&path).map_err(|e| e.to_string())?).as_bytes();
-        let n = mk_name(&name);
-        let decls: Vec<O> = decls.into_iter().map(|d| d as O).collect();
-        let r = lean_native::module_library(&dir, n, &hash, image, &decls).and_then(|job| job.finish());
-        dec(n);
-        r.map(|lib| (hash, lib))
+        let start = crate::instr::raw();
+        let compile = || {
+            let hash = *blake3::hash(&std::fs::read(&path).map_err(|e| e.to_string())?).as_bytes();
+            let n = mk_name(&name);
+            let decls: Vec<O> = decls.into_iter().map(|d| d as O).collect();
+            let r = lean_native::module_library(&dir, n, &hash, image, &decls).and_then(|job| job.finish());
+            dec(n);
+            r.map(|lib| (hash, lib))
+        };
+        let r = compile();
+        (r, crate::instr::raw() - start)
     });
     rt.host.built_native.push((module.to_string(), region.begin, job));
 }
@@ -1771,12 +1784,19 @@ fn load_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, wait: bool) {
     while i < rt.host.built_native.len() {
         if !wait && !rt.host.built_native[i].2.is_finished() { i += 1; continue; }
         let (module, begin, job) = rt.host.built_native.remove(i);
-        let (hash, lib) = match job.join().expect("a native compile thread") {
+        let start = crate::instr::raw();
+        let (r, compile) = job.join().expect("a native compile thread");
+        rt.host.built_loaded.3 += compile;
+        let (hash, lib) = match r {
             Ok(r) => r,
             Err(e) => { eprintln!("[native] {module}: {e}"); continue; }
         };
         let mut image = |n: O| (name_string(n) == module).then_some(lean_rt::native::Image { hash, begin });
-        if let Err(e) = rt.load_native(&lib, &mut image) { eprintln!("[native] {module}: {e}"); }
+        match rt.load_native(&lib, &mut image) {
+            Ok(l) => { rt.host.built_loaded.0 += l.modules; rt.host.built_loaded.1 += l.functions; }
+            Err(e) => eprintln!("[native] {module}: {e}"),
+        }
+        rt.host.built_loaded.2 += crate::instr::raw() - start;
     }
 }
 
