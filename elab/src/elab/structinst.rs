@@ -990,20 +990,13 @@ impl<C: Core> Elab<C> {
         )))
     }
 
-    /// Lean's `expandStructInstField` for `x binders* (: T)? decl`: the value `fun binders* => ((v : T))`, `v` the
-    /// definition's term or the equations' `match`.
+    /// Lean's `expandStructInstField`: ascribe the body, apply its visibility, then add the field binders.
     fn expand_struct_inst_field(&mut self, rest: &Syntax) -> R<Syntax> {
         let decl = rest.arg(2);
-        let mut val = if decl.kind() == self.k.struct_inst_field_def {
-            if decl.arg(1).nargs() > 0 {
-                return err("private structure instance fields are not supported");
-            }
-            decl.arg(2)
+        let (private, mut val) = if decl.kind() == self.k.struct_inst_field_def {
+            (decl.arg(1).nargs() > 0, decl.arg(2))
         } else if decl.kind() == self.k.struct_inst_field_eqns {
-            if decl.arg(0).nargs() > 0 {
-                return err("private structure instance fields are not supported");
-            }
-            self.expand_match_alts_into_match(&decl.arg(1), false)
+            (decl.arg(0).nargs() > 0, self.expand_match_alts_into_match(&decl.arg(1), false))
         } else {
             return err(format!("unsupported structure instance field {}", self.m.st_ref().names.display(decl.kind())));
         };
@@ -1015,6 +1008,9 @@ impl<C: Core> Elab<C> {
                 self.k.type_ascription,
                 vec![Syntax::atom("("), val, Syntax::atom(":"), null(self, vec![t]), Syntax::atom(")")],
             );
+        }
+        if private {
+            val = Syntax::node(self.k.private_decl, vec![Syntax::atom("private_decl%"), val]);
         }
         let binders = rest.arg(0);
         if binders.nargs() > 0 {
