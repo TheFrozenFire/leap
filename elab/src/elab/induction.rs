@@ -840,9 +840,10 @@ impl<C: Core> Elab<C> {
         goals.remove(0);
         let alts_stx = stx.arg(4);
         let alts_stx = (alts_stx.nargs() > 0).then(|| alts_stx.arg(0));
-        let others = app.others.clone();
-        self.eval_alts(app.alts, alts_stx.as_ref(), 0, generalized.len(), &ids, goals)?;
-        goals.extend(others);
+        let mut new_goals = Vec::new();
+        self.eval_alts(app.alts, alts_stx.as_ref(), 0, generalized.len(), &ids, &mut new_goals)?;
+        new_goals.extend(app.others);
+        goals.splice(0..0, new_goals);
         Ok(())
     }
 
