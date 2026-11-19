@@ -1,0 +1,9 @@
+[Unit]
+Description=leap dependency validation, daily
+
+[Timer]
+OnCalendar=*-*-* 02:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

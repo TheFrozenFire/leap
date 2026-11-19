@@ -729,16 +729,37 @@ impl<C: Core> Meta<C> {
             trie::register(rt);
         })
         .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
-        // Native code compiled from the IR of the closure's modules (`lean-native`), for the modules it was compiled from.
-        if let Ok(lib) = std::env::var("LEAP_NATIVE") {
-            let images: FxHashMap<String, (std::path::PathBuf, usize)> = im.modules.iter().map(|m| (name_string(m.name), (m.path.clone(), m.ir.begin))).collect();
-            let mut image = |n: O| images.get(&name_string(n)).and_then(|(p, begin)| Some((lean_rt::native::image_hash(p).ok()?, *begin)));
-            let rss = || std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split(' ').nth(1)?.parse::<usize>().ok()).unwrap_or(0) * 4096;
-            let before = rss();
-            let loaded = rt.load_native(std::path::Path::new(&lib), &mut image).unwrap_or_else(|e| panic!("LEAP_NATIVE: {e}"));
-            if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
-                eprintln!("[native] {} modules, {} functions, resident +{} MB at load; {} stale: {}", loaded.modules, loaded.functions, (rss() - before) >> 20, loaded.stale.len(), loaded.stale.join(" "));
+        // Code prepared ahead of time: native code compiled from the IR of the closure's modules (`lean-native`), for
+        // the modules it was compiled from, and the interpreter's prepared code kept across runs.
+        let native = std::env::var("LEAP_NATIVE").ok();
+        let prepared = std::env::var("LEAP_PREPARED").ok();
+        if native.is_some() || prepared.is_some() {
+            let cache = match (&prepared, &native) {
+                (Some(dir), _) => format!("{dir}/image-hashes"),
+                (None, Some(lib)) => format!("{lib}.hashes"),
+                (None, None) => unreachable!(),
+            };
+            let mut hashes = lean_rt::native::HashCache::open(std::path::PathBuf::from(cache));
+            if let Some(lib) = &native {
+                let images: FxHashMap<String, &lean_rt::images::Module> = im.modules.iter().map(|m| (name_string(m.name), m)).collect();
+                let mut image = |n: O| {
+                    let m = images.get(&name_string(n))?;
+                    Some(lean_rt::native::Image { hash: hashes.hash(&m.path).ok()?, begin: m.ir.begin, decls: Images::entries(m.ir.root, "Lean.IR.declMapExt")? })
+                };
+                let before = lean_rt::native::resident();
+                let loaded = rt.load_native(std::path::Path::new(lib), &mut image).unwrap_or_else(|e| panic!("LEAP_NATIVE: {e}"));
+                if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
+                    eprintln!("[native] {} modules, {} functions, resident +{} MB at load (+{} MB mapping the library); {} stale: {}", loaded.modules, loaded.functions,
+                        lean_rt::native::resident().saturating_sub(before) >> 20, loaded.resident_open >> 20, loaded.stale.len(), loaded.stale.join(" "));
+                }
             }
+            if let Some(dir) = &prepared {
+                let images = im.modules.iter().filter_map(|m| Some(lean_rt::prepared::PreparedImage {
+                    name: name_string(m.name), begin: m.ir.begin, size: m.ir.size, hash: hashes.hash(&m.path).ok()?,
+                })).collect();
+                rt.open_prepared(std::path::PathBuf::from(dir), images);
+            }
+            hashes.save();
         }
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
         rt.host.tactics = keyed_entries(&mut rt, &mut im, "Lean.Elab.Tactic.tacticElabAttribute");
@@ -1534,10 +1555,35 @@ pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)], or
     }
 }
 
+/// Make the Lean environment of `e`'s module, with its imported realization context, as stock's `finalizeImport`
+/// makes it when it imports the module's dependencies, before any of the module's declarations. An environment
+/// Lean code cannot have is left to the first frame, which reports why.
+pub fn prepare_environment<C: Core>(e: &mut Elab<C>) {
+    let Some(meta) = Meta::<C>::get() else { return };
+    let saved = meta.rt.host.elab;
+    meta.rt.host.elab = e as *mut Elab<C>;
+    let _ = env::environment(&mut meta.rt, e.module);
+    meta.rt.host.elab = saved;
+}
+
 /// The file build's remaining readers of shared dependency import folds.
 pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item = u32>) {
     let Some(meta) = Meta::<crate::meta::Meta>::get() else { return };
     env::lifetimes::plan(&mut meta.rt, e, targets);
+}
+
+/// The end of a run: write the interpreter's code prepared in it to the prepared-code store (`LEAP_PREPARED`), and
+/// with `LEAP_NATIVE_REPORT` say how much of the native library is resident.
+pub fn finish_run<C: Core>() {
+    let Some(meta) = Meta::<C>::get() else { return };
+    meta.rt.save_prepared();
+    if std::env::var_os("LEAP_NATIVE_REPORT").is_none() { return; }
+    if let Ok(lib) = std::env::var("LEAP_NATIVE") {
+        eprintln!("[native] library resident at the end: {} MB", lean_rt::native::mapped_resident(std::path::Path::new(&lib)) >> 20);
+    }
+    if let Some((hits, recorded)) = meta.rt.prepared_counts() {
+        eprintln!("[prepared] {hits} functions from the store, {recorded} prepared");
+    }
 }
 
 /// The unverified externs the run's interpreted code has reached (`Rt::externs_reached`): each row's symbol and Lean

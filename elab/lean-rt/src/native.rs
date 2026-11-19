@@ -4,11 +4,13 @@
 //! keeps the object model and calling conventions of `INTERFACE.md`: every value is a word, a function takes its
 //! arguments as its IR declaration says. It reaches the runtime through a [`NativeCtx`] it is passed as its first
 //! argument: the entry points of the runtime it needs out of line (calls of functions without native code, closure
-//! application, allocation, release, external objects), and per module a table of what the loader resolved:
+//! application, allocation, release, external objects), and per module a table, made when the module's code first
+//! runs:
 //!
 //! - for each callee (a slot), the native code to call (the callee's own, or the module's stub for slot `k`, which
 //!   calls it through [`Rt::call`]), its function id, and a constant's cached value (or for a stub, whether it ran:
-//!   the externs native code calls are those it reaches, `Rt::externs_reached`);
+//!   the externs native code calls are those it reaches, `Rt::externs_reached`). A slot is resolved on its first use:
+//!   until then its function word is its callee's encoded name, tagged by the top bit, and it points at its stub;
 //! - the module's string and big-number literals, as persistent objects.
 //!
 //! A function gets native code only when it runs from its IR (not a primitive, not replaced by the host) and its
@@ -21,13 +23,17 @@ use crate::name::{mk_cached_name_num, mk_cached_name_str};
 use crate::obj::*;
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 1;
+pub const VERSION: u64 = 2;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
 
-/// The words of a slot in a module's table: native code, function id, cached constant, whether cached.
+/// The words of a slot in a module's table: native code, function id (or the tagged callee name, unresolved), cached
+/// constant (whether cached) or, for a call, whether its stub ran.
 pub const SLOT_WORDS: usize = 4;
+
+/// The tag of an unresolved slot's function word.
+const UNRESOLVED: u64 = 1 << 63;
 
 /// The most modules native code is loaded for in one process.
 const MAX_MODULES: usize = 1 << 14;
@@ -48,8 +54,8 @@ pub struct NativeCtx {
     /// `constant(ctx, slot)`: the value of the nullary function of the slot, cached there once it is the
     /// declaration's constant value.
     pub constant: unsafe extern "C" fn(*mut NativeCtx, *mut u64) -> u64,
-    /// `pap(ctx, fid, args, n)`: a closure of `fid` with the `n` owned arguments.
-    pub pap: unsafe extern "C" fn(*mut NativeCtx, u64, *const u64, u64) -> u64,
+    /// `pap(ctx, slot, args, n)`: a closure of the slot's function with the `n` owned arguments.
+    pub pap: unsafe extern "C" fn(*mut NativeCtx, *mut u64, *const u64, u64) -> u64,
     /// `alloc_ctor(tag, objects, scalar bytes)`.
     pub alloc_ctor: unsafe extern "C" fn(u64, u64, u64) -> u64,
     /// `dec` of an object whose count is 1.
@@ -62,8 +68,16 @@ pub struct NativeCtx {
     pub ext_sproj: unsafe extern "C" fn(*mut NativeCtx, u64, u64, u64) -> u64,
     /// `trap(ctx, message, length)`.
     pub trap: unsafe extern "C" fn(*mut NativeCtx, *const u8, u64),
-    /// `reached(ctx, fid)`: native code calls `fid` through its stub for the first time (the externs it reaches).
-    pub reached: unsafe extern "C" fn(*mut NativeCtx, u64),
+    /// `first(ctx, slot)`: the stub of a slot runs for the first time: resolve the slot, record its callee among the
+    /// externs reached, and give its function id.
+    pub first: unsafe extern "C" fn(*mut NativeCtx, *mut u64) -> u64,
+    /// `table(ctx, index)`: the table of the module of that index, made on the first entry into the module's code.
+    pub table: unsafe extern "C" fn(*mut NativeCtx, u64) -> *mut u64,
+    /// The runtime's name and expression helpers of the host forms (`Bi::for_host`): `name_node(parent, component,
+    /// kind)`, `name_cmp(a, b)` (`Name.quickCmp` as 0, 1, 2), `app_data(f, a)` (`Expr.mkAppData`).
+    pub name_node: unsafe extern "C" fn(u64, u64, u64) -> u64,
+    pub name_cmp: unsafe extern "C" fn(u64, u64) -> u64,
+    pub app_data: unsafe extern "C" fn(u64, u64) -> u64,
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the
@@ -84,7 +98,8 @@ pub struct Index {
     pub modules: *const *const Desc,
 }
 
-/// A module's native code.
+/// A module's native code. Its arrays refer to code and data by self-relative offsets ([`rel`]), so that loading the
+/// library relocates nothing in them.
 #[repr(C)]
 pub struct Desc {
     /// The module's index in the process, which its code reads (written by the first loader).
@@ -96,9 +111,9 @@ pub struct Desc {
     pub funs: *const FunDesc,
     pub nslots: u64,
     /// Each slot's callee name.
-    pub slot_names: *const *const u8,
-    /// Each slot's stub (null for a slot only applied partially or read as a constant).
-    pub slot_stubs: *const *const (),
+    pub slot_names: *const i64,
+    /// Each slot's stub (none for a slot only applied partially or read as a constant).
+    pub slot_stubs: *const i64,
     pub nlits: u64,
     pub lits: *const LitDesc,
     /// The functions whose common case the code runs inline on objects: they must take their arguments as the rule
@@ -109,18 +124,25 @@ pub struct Desc {
 
 #[repr(C)]
 pub struct FunDesc {
-    pub name: *const u8,
-    pub direct: *const (),
-    pub adapter: Option<Adapter>,
+    /// The function's declaration: its index in the module's IR declarations.
+    pub decl: u64,
+    pub direct: i64,
+    pub adapter: i64,
     pub sig: u64,
 }
 
+/// The address a self-relative offset at `p` refers to (null for offset 0).
+pub unsafe fn rel(p: *const i64) -> *const u8 {
+    unsafe { if *p == 0 { std::ptr::null() } else { (p as *const u8).offset(*p as isize) } }
+}
+
 /// A function native code runs inline in its common case, and how it must take its arguments: by argument, `b`
-/// borrowed, `o` owned, `-` either (NUL-terminated), or `B` for every object argument borrowed.
+/// borrowed, `o` owned, `-` either (NUL-terminated), `B` for every object argument borrowed, or `H:` and a host form
+/// (`Bi::for_host`) the interpreter must run for it too.
 #[repr(C)]
 pub struct PrimDesc {
-    pub name: *const u8,
-    pub rule: *const std::ffi::c_char,
+    pub name: i64,
+    pub rule: i64,
 }
 
 /// A literal: the object at offset `len` of the module's IR image (kind 2), or one made from `bytes`: a string (kind 0,
@@ -128,7 +150,7 @@ pub struct PrimDesc {
 #[repr(C)]
 pub struct LitDesc {
     pub kind: u64,
-    pub bytes: *const u8,
+    pub bytes: i64,
     pub len: u64,
 }
 
@@ -175,7 +197,7 @@ pub unsafe fn decode_name(p: *const u8) -> O {
 }
 
 /// [`decode_name`] as an ordinary (owned, releasable) object, for lookups.
-unsafe fn decode_name_temp(p: *const u8) -> O {
+pub(crate) unsafe fn decode_name_temp(p: *const u8) -> O {
     unsafe {
         let rd = |at: usize, n: usize| std::slice::from_raw_parts(p.add(at), n);
         let k = u32::from_le_bytes(rd(0, 4).try_into().unwrap());
@@ -238,6 +260,74 @@ pub fn image_hash(path: &std::path::Path) -> std::io::Result<[u8; 32]> {
     Ok(*h.finalize().as_bytes())
 }
 
+/// Image hashes by the identity of their files, kept in a file so that a process hashes only the images that changed.
+pub struct HashCache {
+    file: std::path::PathBuf,
+    known: rustc_hash::FxHashMap<String, (String, [u8; 32])>,
+    added: bool,
+}
+
+impl HashCache {
+    pub fn open(file: std::path::PathBuf) -> HashCache {
+        let mut known = rustc_hash::FxHashMap::default();
+        for l in std::fs::read_to_string(&file).unwrap_or_default().lines() {
+            let mut it = l.splitn(3, ' ');
+            if let (Some(id), Some(h), Some(p)) = (it.next(), it.next(), it.next())
+                && let Some(h) = unhex(h)
+            {
+                known.insert(p.to_string(), (id.to_string(), h));
+            }
+        }
+        HashCache { file, known, added: false }
+    }
+
+    /// [`image_hash`] of the image at `path`.
+    pub fn hash(&mut self, path: &std::path::Path) -> std::io::Result<[u8; 32]> {
+        let parts: &[&str] = if path.with_extension("ir").exists() { &["ir", "ir.sig"] } else { &["olean"] };
+        let mut id = String::new();
+        for ext in parts {
+            let m = std::fs::metadata(path.with_extension(ext))?;
+            id += &hex(&crate::region::file_identity(&m));
+        }
+        let key = path.display().to_string();
+        if let Some((known, h)) = self.known.get(&key)
+            && *known == id
+        {
+            return Ok(*h);
+        }
+        let h = image_hash(path)?;
+        self.known.insert(key, (id, h));
+        self.added = true;
+        Ok(h)
+    }
+
+    /// Write the hashes computed, replacing the file.
+    pub fn save(&self) {
+        if !self.added { return; }
+        let mut out = String::new();
+        for (p, (id, h)) in &self.known {
+            out += &format!("{id} {} {p}\n", hex(h));
+        }
+        let tmp = self.file.with_extension(format!("tmp{}", std::process::id()));
+        if std::fs::write(&tmp, out).is_ok() {
+            let _ = std::fs::rename(&tmp, &self.file);
+        }
+    }
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Option<[u8; 32]> {
+    let mut h = [0u8; 32];
+    if s.len() != 64 { return None; }
+    for (i, b) in h.iter_mut().enumerate() {
+        *b = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(h)
+}
+
 /// The process's module indices, by descriptor address.
 static MODULES: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 
@@ -255,12 +345,20 @@ fn module_index(d: *const Desc) -> u64 {
     i as u64
 }
 
+/// A loaded module: its descriptor, where its IR image is mapped, and its table once made.
+struct Module {
+    desc: *const Desc,
+    begin: usize,
+    table: Option<Box<[u64]>>,
+}
+
 /// A runtime's native code: the context, the modules' tables and the trap native code raised.
 pub struct State {
     pub ctx: Box<NativeCtx>,
     tables: Box<[*mut u64]>,
-    /// The loaded modules: descriptor and table.
-    modules: Vec<(*const Desc, Box<[u64]>)>,
+    /// The loaded modules, and their position by module index.
+    modules: Vec<Module>,
+    by_index: rustc_hash::FxHashMap<u64, usize>,
     pub trap: Option<Trap>,
 }
 
@@ -282,10 +380,43 @@ impl State {
             ext_proj: n_ext_proj::<H>,
             ext_sproj: n_ext_sproj::<H>,
             trap: n_trap::<H>,
-            reached: n_reached::<H>,
+            first: n_first::<H>,
+            table: n_table::<H>,
+            name_node: n_name_node,
+            name_cmp: n_name_cmp,
+            app_data: n_app_data,
         });
-        Box::new(State { ctx, tables, modules: Vec::new(), trap: None })
+        Box::new(State { ctx, tables, modules: Vec::new(), by_index: Default::default(), trap: None })
     }
+}
+
+/// A module's IR image as the runtime loaded it: the hash of its files ([`image_hash`]), where it is mapped, and its IR
+/// declarations (`Lean.IR.declMapExt`'s entries).
+pub struct Image {
+    pub hash: [u8; 32],
+    pub begin: usize,
+    pub decls: O,
+}
+
+/// The process's resident bytes.
+pub fn resident() -> usize {
+    std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split(' ').nth(1)?.parse::<usize>().ok()).unwrap_or(0) * 4096
+}
+
+/// The resident bytes of the mappings of the file `lib` (native code and data the run touched).
+pub fn mapped_resident(lib: &std::path::Path) -> usize {
+    let name = lib.canonicalize().unwrap_or(lib.to_path_buf()).display().to_string();
+    let smaps = std::fs::read_to_string("/proc/self/smaps").unwrap_or_default();
+    let mut ours = false;
+    let mut kb = 0;
+    for l in smaps.lines() {
+        if let Some(first) = l.split_whitespace().next() && first.contains('-') && !first.ends_with(':') {
+            ours = l.ends_with(&name);
+        } else if ours && let Some(v) = l.strip_prefix("Rss:") {
+            kb += v.trim().trim_end_matches(" kB").trim().parse::<usize>().unwrap_or(0);
+        }
+    }
+    kb * 1024
 }
 
 /// What [`Rt::load_native`] did.
@@ -293,6 +424,8 @@ impl State {
 pub struct Loaded {
     pub modules: usize,
     pub functions: usize,
+    /// Resident bytes the process gained mapping the library, before installing its code.
+    pub resident_open: usize,
     /// Modules whose image is not the one compiled, or not loaded.
     pub stale: Vec<String>,
 }
@@ -335,8 +468,8 @@ unsafe extern "C" fn n_apply<H: Host>(ctx: *mut NativeCtx, c: u64, args: *const 
 
 unsafe extern "C" fn n_constant<H: Host>(ctx: *mut NativeCtx, slot: *mut u64) -> u64 {
     unsafe {
-        let f = *slot.add(1) as u32;
         let rt = rt::<H>(ctx);
+        let f = rt.resolve_slot(slot);
         let r = rt.call(f, &[]);
         if let Ok(v) = r
             && rt.is_constant(f)
@@ -348,10 +481,12 @@ unsafe extern "C" fn n_constant<H: Host>(ctx: *mut NativeCtx, slot: *mut u64) ->
     }
 }
 
-unsafe extern "C" fn n_pap<H: Host>(ctx: *mut NativeCtx, f: u64, args: *const u64, n: u64) -> u64 {
+unsafe extern "C" fn n_pap<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, args: *const u64, n: u64) -> u64 {
     unsafe {
         let a = std::slice::from_raw_parts(args, n as usize);
-        let r = rt::<H>(ctx).partial_application(f as u32, a);
+        let rt = rt::<H>(ctx);
+        let f = rt.resolve_slot(slot);
+        let r = rt.partial_application(f, a);
         ok::<H>(ctx, r)
     }
 }
@@ -396,12 +531,65 @@ unsafe extern "C" fn n_trap<H: Host>(ctx: *mut NativeCtx, msg: *const u8, len: u
     }
 }
 
-unsafe extern "C" fn n_reached<H: Host>(ctx: *mut NativeCtx, f: u64) {
+unsafe extern "C" fn n_first<H: Host>(ctx: *mut NativeCtx, slot: *mut u64) -> u64 {
     let rt = unsafe { rt::<H>(ctx) };
+    let f = unsafe { rt.resolve_slot(slot) };
     let fun = &rt.fns[f as usize];
     if matches!(fun.kind, Kind::Prim(..)) && fun.head.as_ref().is_some_and(|h| h.ext.is_some()) {
-        rt.externs_reached.insert(f as u32);
+        rt.externs_reached.insert(f);
     }
+    f as u64
+}
+
+unsafe extern "C" fn n_name_node(p: u64, c: u64, kind: u64) -> u64 {
+    crate::name::name_node(p as O, c as O, kind as u8) as u64
+}
+
+unsafe extern "C" fn n_name_cmp(a: u64, b: u64) -> u64 {
+    match unsafe { crate::name::name_quick_cmp(a as O, b as O) } {
+        std::cmp::Ordering::Less => 0,
+        std::cmp::Ordering::Equal => 1,
+        std::cmp::Ordering::Greater => 2,
+    }
+}
+
+unsafe extern "C" fn n_app_data(f: u64, a: u64) -> u64 {
+    crate::prog::expr_app_data(f, a)
+}
+
+unsafe extern "C" fn n_table<H: Host>(ctx: *mut NativeCtx, mi: u64) -> *mut u64 {
+    let rt = unsafe { rt::<H>(ctx) };
+    let st = rt.native.as_mut().expect("native state");
+    let m = &mut st.modules[st.by_index[&mi]];
+    let d = unsafe { &*m.desc };
+    let ns = d.nslots as usize;
+    let mut table = vec![0u64; SLOT_WORDS * ns + d.nlits as usize].into_boxed_slice();
+    for k in 0..ns {
+        unsafe {
+            table[SLOT_WORDS * k] = rel(d.slot_stubs.add(k)) as u64;
+            table[SLOT_WORDS * k + 1] = rel(d.slot_names.add(k)) as u64 | UNRESOLVED;
+        }
+    }
+    for j in 0..d.nlits as usize {
+        let l = unsafe { &*d.lits.add(j) };
+        table[SLOT_WORDS * ns + j] = if l.kind == 2 {
+            (m.begin + l.len as usize) as u64
+        } else {
+            let bytes = unsafe { std::slice::from_raw_parts(rel(&l.bytes), l.len as usize) };
+            let s = std::str::from_utf8(bytes).expect("UTF-8 literal");
+            if l.kind == 0 {
+                mk_cached_string(s) as u64
+            } else {
+                let o = alloc_mpz(s.parse().expect("a numeral"));
+                mark_persistent(o);
+                o as u64
+            }
+        };
+    }
+    let p = table.as_mut_ptr();
+    m.table = Some(table);
+    st.tables[mi as usize] = p;
+    p
 }
 
 impl<H: Host> Rt<H> {
@@ -424,9 +612,8 @@ impl<H: Host> Rt<H> {
     }
 
     /// Load the native code of the library at `lib` for the functions of modules whose IR image `image` gives as the
-    /// one compiled: its hash and where it is mapped. Call after the IR is added and the host's replacements are
-    /// registered.
-    pub fn load_native(&mut self, lib: &std::path::Path, image: &mut dyn FnMut(O) -> Option<([u8; 32], usize)>) -> Result<Loaded, String> {
+    /// one compiled. Call after the IR is added and the host's replacements are registered.
+    pub fn load_native(&mut self, lib: &std::path::Path, image: &mut dyn FnMut(O) -> Option<Image>) -> Result<Loaded, String> {
         if cfg!(feature = "rc-check") {
             return Ok(Loaded::default());
         }
@@ -434,6 +621,7 @@ impl<H: Host> Rt<H> {
             self.native = Some(State::new::<H>());
         }
         let path = std::ffi::CString::new(lib.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+        let before = resident();
         let index = unsafe {
             let h = libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
             if h.is_null() {
@@ -450,15 +638,15 @@ impl<H: Host> Rt<H> {
         if index.version != VERSION {
             return Err(format!("{} is of native version {}, not {VERSION}", lib.display(), index.version));
         }
-        let mut loaded = Loaded::default();
+        let mut loaded = Loaded { resident_open: resident().saturating_sub(before), ..Loaded::default() };
         for i in 0..index.n as usize {
             let d = unsafe { &**index.modules.add(i) };
             let name = unsafe { decode_name_temp(d.name) };
             let found = image(name);
             let module = crate::name::name_string(name);
             dec(name);
-            let begin = match found {
-                Some((hash, begin)) if hash == unsafe { *d.image_hash } => begin,
+            let im = match found {
+                Some(im) if im.hash == unsafe { *d.image_hash } => im,
                 _ => {
                     loaded.stale.push(module);
                     continue;
@@ -466,50 +654,50 @@ impl<H: Host> Rt<H> {
             };
             self.check_prims(d)?;
             let mi = module_index(d);
-            let mut table = vec![0u64; SLOT_WORDS * d.nslots as usize + d.nlits as usize].into_boxed_slice();
-            for k in 0..d.nslots as usize {
-                table[SLOT_WORDS * k + 1] = self.slot_fun(unsafe { *d.slot_names.add(k) }) as u64;
-            }
-            for j in 0..d.nlits as usize {
-                let l = unsafe { &*d.lits.add(j) };
-                if l.kind == 2 {
-                    table[SLOT_WORDS * d.nslots as usize + j] = (begin + l.len as usize) as u64;
-                    continue;
-                }
-                let bytes = unsafe { std::slice::from_raw_parts(l.bytes, l.len as usize) };
-                let s = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
-                let o = if l.kind == 0 {
-                    mk_cached_string(s)
-                } else {
-                    let v: num_bigint::BigInt = s.parse().map_err(|_| format!("literal {s}"))?;
-                    let o = alloc_mpz(v);
-                    mark_persistent(o);
-                    o
-                };
-                table[SLOT_WORDS * d.nslots as usize + j] = o as u64;
-            }
+            let ndecls = unsafe { array_size(im.decls) };
             for k in 0..d.nfuns as usize {
                 let fd = unsafe { &*d.funs.add(k) };
-                let Some(adapter) = fd.adapter else { continue };
-                let n = unsafe { decode_name_temp(fd.name) };
-                let f = self.find(n);
-                dec(n);
-                let Some(f) = f else { continue };
+                let (direct, adapter) = unsafe { (rel(&fd.direct) as *const (), rel(&fd.adapter)) };
+                if adapter.is_null() { continue; }
+                let adapter: Adapter = unsafe { std::mem::transmute(adapter) };
+                if fd.decl as usize >= ndecls { return Err(format!("{module}: declaration {} of {ndecls}", fd.decl)); }
+                let decl = unsafe { array_get(im.decls, fd.decl as usize) };
+                let Some(f) = self.find(unsafe { ctor_get(decl, 0) }) else { continue };
                 let fun = &self.fns[f as usize];
                 let Some(h) = &fun.head else { continue };
-                if !matches!(fun.kind, Kind::Ir) || fun.host || h.ext.is_some() || sig_hash(&h.params, h.ret) != fd.sig {
+                // A function whose signature is the image's declaration's has the IR compiled; another's is checked.
+                if !matches!(fun.kind, Kind::Ir) || fun.host || h.is_extern() || (h.source() != decl && sig_hash(&h.params, h.ret) != fd.sig) {
                     continue;
                 }
-                self.set_native(f, NativeFn { direct: fd.direct, adapter });
+                self.set_native(f, NativeFn { direct, adapter });
                 loaded.functions += 1;
             }
             let st = self.native.as_mut().unwrap();
-            st.tables[mi as usize] = table.as_mut_ptr();
-            st.modules.push((d as *const Desc, table));
+            if !st.by_index.contains_key(&mi) {
+                st.by_index.insert(mi, st.modules.len());
+                st.modules.push(Module { desc: d, begin: im.begin, table: None });
+            }
             loaded.modules += 1;
         }
         self.link_native();
         Ok(loaded)
+    }
+
+    /// The function of a slot, resolving it on its first use: its callee is registered if new, and the slot points at
+    /// the callee's native code if it has any.
+    pub(crate) unsafe fn resolve_slot(&mut self, slot: *mut u64) -> u32 {
+        unsafe {
+            let w = *slot.add(1);
+            if w & UNRESOLVED == 0 {
+                return w as u32;
+            }
+            let f = self.slot_fun((w & !UNRESOLVED) as *const u8);
+            *slot.add(1) = f as u64;
+            if let Some(n) = self.fns[f as usize].native {
+                *slot = n.direct as u64;
+            }
+            f
+        }
     }
 
     /// The function named by the encoded name at `p`, registered if it is new.
@@ -524,12 +712,19 @@ impl<H: Host> Rt<H> {
     fn check_prims(&mut self, d: &Desc) -> Result<(), String> {
         for k in 0..d.nprims as usize {
             let p = unsafe { &*d.prims.add(k) };
-            let n = unsafe { decode_name_temp(p.name) };
+            let n = unsafe { decode_name_temp(rel(&p.name)) };
             let f = self.find(n);
             let name = crate::name::name_string(n);
             dec(n);
             let Some(f) = f else { continue };
-            let rule = unsafe { std::ffi::CStr::from_ptr(p.rule) }.to_bytes();
+            let rule = unsafe { std::ffi::CStr::from_ptr(rel(&p.rule) as *const std::ffi::c_char) }.to_bytes();
+            // A host form: the function must be one the interpreter runs the same form for.
+            if let Some(form) = rule.strip_prefix(b"H:") {
+                if self.builtin(f).map(|b| format!("{b:?}")).as_deref().map(str::as_bytes) != Some(form) {
+                    return Err(format!("native code runs {name} as {}, which this runtime does not", String::from_utf8_lossy(form)));
+                }
+                continue;
+            }
             let Some(h) = &self.fns[f as usize].head else { continue };
             let ok = if rule == b"B" {
                 h.params.iter().all(|p| !p.ty.is_obj() || p.borrow)
@@ -550,11 +745,14 @@ impl<H: Host> Rt<H> {
     /// Point every slot at its callee's native code, or at the slot's stub.
     pub(crate) fn link_native(&mut self) {
         let Some(st) = self.native.as_mut() else { return };
-        for (d, table) in &mut st.modules {
-            let d = unsafe { &**d };
+        for m in &mut st.modules {
+            let d = unsafe { &*m.desc };
+            let Some(table) = &mut m.table else { continue };
             for k in 0..d.nslots as usize {
-                let f = table[SLOT_WORDS * k + 1] as usize;
-                let stub = unsafe { *d.slot_stubs.add(k) };
+                let f = table[SLOT_WORDS * k + 1];
+                if f & UNRESOLVED != 0 { continue; }
+                let f = f as usize;
+                let stub = unsafe { rel(d.slot_stubs.add(k)) };
                 table[SLOT_WORDS * k] = match self.fns[f].native {
                     Some(n) => n.direct as u64,
                     None => stub as u64,
