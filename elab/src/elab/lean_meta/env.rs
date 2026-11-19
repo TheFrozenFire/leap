@@ -13,7 +13,7 @@ use lean_rt::interp::{Own, Prim, R, Rt, trap};
 use lean_rt::name::NameKey;
 use lean_rt::obj::*;
 use crate::shared::Shared;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 type H<C> = MetaHost<C>;
 
@@ -323,9 +323,9 @@ pub struct Exts {
     /// The cached states of those extensions (by index), with their `PersistentEnvExtension` and how many of the
     /// current module's records they hold.
     pub applied: Shared<realize::Retained<(O, usize)>>,
-    /// The persistent Lean names `contains` found in this declaration and module (a constant found stays found
-    /// until either changes), by address, and the persistent environment object last checked.
-    pub found: rustc_hash::FxHashSet<usize>,
+    /// The Lean names `contains` found in this declaration and module (a constant found stays found until either
+    /// changes).
+    pub found: Found,
     /// The last environment whose shape was checked, owned until the declaration ends.
     checked_env: Option<CheckedEnvironment>,
 }
@@ -1142,6 +1142,53 @@ pub(super) fn module_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: O) -> R<O>
 }
 
 /// Whether `env` (borrowed) is an `Environment` in its public scope (`isExporting`).
+/// Names `contains` found: persistent ones by address, those Lean code built by their structure (retained).
+#[derive(Default)]
+pub struct Found {
+    persistent: FxHashSet<usize>,
+    built: FxHashSet<NameKey>,
+}
+
+impl Found {
+    pub(super) fn is_empty(&self) -> bool {
+        self.persistent.is_empty() && self.built.is_empty()
+    }
+    /// Whether `name` (borrowed) was found.
+    pub(super) fn contains(&self, name: O) -> bool {
+        if unsafe { (*name).rc } == 0 { self.persistent.contains(&(name as usize)) } else { self.built.contains(&NameKey(name)) }
+    }
+    /// Note `name` (borrowed) found.
+    pub(super) fn insert(&mut self, name: O) {
+        if unsafe { (*name).rc } == 0 {
+            self.persistent.insert(name as usize);
+        } else if !self.built.contains(&NameKey(name)) {
+            inc(name);
+            self.built.insert(NameKey(name));
+        }
+    }
+    pub fn clear(&mut self) {
+        self.persistent.clear();
+        for k in self.built.drain() {
+            dec(k.0);
+        }
+    }
+}
+
+impl Clone for Found {
+    fn clone(&self) -> Self {
+        for k in &self.built {
+            inc(k.0);
+        }
+        Found { persistent: self.persistent.clone(), built: self.built.clone() }
+    }
+}
+
+impl Drop for Found {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
 fn exporting(env: O) -> bool {
     unsafe { ctor_num_objs(env) == 8 && *ctor_scalar(env, 8, 0) != 0 }
 }
@@ -1328,8 +1375,8 @@ fn contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         && checked.object.0 == env && !checked.exporting
         && (checked.scope == 0 || checked.scope == rt.host.exts.realizations.active())
         && (a[2] & 1 == 0 || rt.host.elab().async_realized.is_empty())
-        && !is_scalar(name) && unsafe { (*name).rc } == 0
-        && rt.host.exts.found.contains(&(name as usize))
+        && !is_scalar(name)
+        && rt.host.exts.found.contains(name)
     {
         return Ok(1);
     }
@@ -1367,8 +1414,7 @@ fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
         let n = native_name(&mut rt.host, name);
         return Ok((!hidden(rt, env, n) && rt.host.elab().m.contains_public(n)) as u64);
     }
-    let persistent = !is_scalar(name) && unsafe { (*name).rc } == 0;
-    if persistent && rt.host.exts.found.contains(&(name as usize)) {
+    if !is_scalar(name) && rt.host.exts.found.contains(name) {
         return Ok(1);
     }
     let n = native_name(&mut rt.host, name);
@@ -1378,8 +1424,8 @@ fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
     // Only what is found is kept: `find` notes a miss of the hidden target, and an auxiliary declaration can make
     // a miss a hit.
     let found = rt.host.elab().m.find(n).is_some();
-    if found && persistent {
-        rt.host.exts.found.insert(name as usize);
+    if found && !is_scalar(name) {
+        rt.host.exts.found.insert(name);
     }
     Ok(found as u64)
 }
