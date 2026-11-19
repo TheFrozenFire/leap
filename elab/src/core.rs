@@ -58,6 +58,8 @@ pub trait Core: 'static {
 
     // The declaration being elaborated.
     fn reset(&mut self);
+    /// `reset` of a declaration's settings only, its terms, contexts and metavariables kept.
+    fn reset_settings(&mut self);
     /// Hide the declaration being elaborated and the constants its command added (the target first).
     fn set_hidden(&mut self, hidden: &[Name]);
     /// Add an auxiliary declaration the current declaration's elaboration made: `find` returns it, ahead of the
@@ -85,7 +87,7 @@ pub trait Core: 'static {
     /// Lean's `addDecl` of an inductive block (its types and constructors): checked by the kernel at once, then its
     /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
     /// `Meta::declare_inductive`).
-    fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String>;
+    fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String>;
     /// Check candidate declarations before publishing them in a synchronous command with a kernel attached.
     fn validate_declarations(&mut self, cs: &[&Const]) -> R<()>;
     /// The structured exception of the last declaration the kernel refused, once.
@@ -424,6 +426,9 @@ impl Core for Meta {
     fn reset(&mut self) {
         Meta::reset(self)
     }
+    fn reset_settings(&mut self) {
+        Meta::reset_settings(self)
+    }
     fn set_hidden(&mut self, hidden: &[Name]) {
         self.set_hidden_names(hidden);
     }
@@ -470,8 +475,8 @@ impl Core for Meta {
     fn adopt_stand_in_realization(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
         Meta::adopt_stand_in_realization(self, c, export)
     }
-    fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String> {
-        Meta::declare_inductive(self, block, export)
+    fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String> {
+        Meta::declare_inductive(self, block)
     }
     fn validate_declarations(&mut self, cs: &[&Const]) -> R<()> {
         // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run

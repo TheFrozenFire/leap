@@ -21,7 +21,7 @@ use lean_rt::obj::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// `MetavarContext`'s fields.
-mod mctx {
+pub(super) mod mctx {
     pub const DEPTH: usize = 0;
     pub const LMVAR_COUNTER: usize = 2;
     pub const MVAR_COUNTER: usize = 3;
@@ -97,7 +97,7 @@ pub struct Sync<C: Core> {
     until_collection: usize,
     empty_ids: im::HashSet<u32>,
     /// No declared, unassigned metavariable gained an assignment at this native revision.
-    scanned_revision: Option<u64>,
+    pub(super) scanned_revision: Option<u64>,
     /// The synchronized metavariable context depth (the engine's `restore` keeps the depth).
     pub depth: usize,
     /// The highest `MetavarContext.mvarCounter` of the contexts Lean code has had. Every context the engine gives

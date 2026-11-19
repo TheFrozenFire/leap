@@ -258,6 +258,10 @@ pub struct Elab<C: Core> {
     /// quotations take.
     pub command_scope: u64,
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
+    /// The file build's parser frontend for the running command: applies parser effects at once and refreshes
+    /// `parser_view` (a command Lean code has the engine elaborate changes the parser state as it returns, as
+    /// `elabCommand` does).
+    pub parser_frontend: Option<Box<dyn FnMut(Vec<command::ParserEffect>) -> Result<(), String>>>,
     /// Lean's `sectionFVars`: the section variables' unique names (`varUIds`) with their locals in the declaration.
     pub section_fvars: Vec<(Name, Expr)>,
     /// Lean's `letRecsToLift`: the `let rec` blocks registered, in registration order.
@@ -513,6 +517,7 @@ impl<C: Core> Elab<C> {
             effects: command::CommandEffects::default(),
             command_scope: 0,
             parser_view: None,
+            parser_frontend: None,
             section_fvars: Vec::new(),
             let_recs_to_lift: Vec::new(),
             height_overrides: rustc_hash::FxHashMap::default(),
@@ -612,10 +617,15 @@ impl<C: Core> Elab<C> {
         for r in std::mem::take(&mut self.aux_restore).into_iter().rev() {
             self.undo_aux(r);
         }
-        self.m.reset();
-        self.reset_generation += 1;
-        // Discarded declaration terms need no resident pages while compilation or kernel checking runs.
-        self.m.st().ex.release_unused_pages();
+        // A command Lean code has the engine elaborate keeps the engine's terms: the Lean code holds some.
+        if lean_meta::in_forwarded_command::<C>() {
+            self.m.reset_settings();
+        } else {
+            self.m.reset();
+            self.reset_generation += 1;
+            // Discarded declaration terms need no resident pages while compilation or kernel checking runs.
+            self.m.st().ex.release_unused_pages();
+        }
         // A file's declaration elaborates with its scope's options.
         if self.in_file {
             for (k, v) in &self.scope.options {
@@ -853,14 +863,8 @@ impl<C: Core> Elab<C> {
                         return Ok(false);
                     }
                 }
-                let saved = self.m.lctx();
-                self.m.set_lctx(lctx);
-                let saved_name = std::mem::replace(&mut self.decl_name, decl_name);
-                // `runTactic`: the block's info, one node for the `by` itself, is the hole's.
-                let r = self.with_info_hole(id, |me| me.with_by_info(id, &stx, |me| me.run_tactic(id, &stx.arg(1))));
-                self.decl_name = saved_name;
-                self.m.set_lctx(saved);
-                r.map(|()| true)
+                self.run_saved_tactic(id, &stx, lctx, decl_name)?;
+                Ok(true)
             }
             SynthKind::Postponed { stx, lctx, context } => {
                 let saved_lctx = self.m.lctx();
@@ -938,6 +942,29 @@ impl<C: Core> Elab<C> {
             let Some(i) = self.first_using_default(&ms)? else { return Ok(false) };
             ms.remove(i);
         }
+    }
+
+    fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, lctx: Ctx, decl_name: Name) -> R<()> {
+        let saved = self.m.lctx();
+        self.m.set_lctx(lctx);
+        let saved_name = std::mem::replace(&mut self.decl_name, decl_name);
+        let r = self.with_info_hole(id, |me| me.with_by_info(id, stx, |me| me.run_tactic(id, &stx.arg(1))));
+        self.decl_name = saved_name;
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// Lean's `runPendingTacticsAt`: execute just the tactic holes required by the expression.
+    fn run_pending_tactics_at(&mut self, e: Expr) -> R<()> {
+        for id in self.m.collect_mvars(e) {
+            if let Some(SynthKind::Tactic { stx, lctx, decl_name, .. }) = self.synth.get(&id).cloned() {
+                if !self.m.is_assigned(id) {
+                    self.run_saved_tactic(id, &stx, lctx, decl_name)?;
+                }
+                self.synth.remove(&id);
+            }
+        }
+        Ok(())
     }
 
     /// The first of `ms` a default instance solves (Lean's `synthesizeSomeUsingDefault?`).

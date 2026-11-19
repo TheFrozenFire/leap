@@ -70,7 +70,7 @@ impl<C: Core> Elab<C> {
 
     /// `NormCast.prove`: a hypothesis whose type is `ty`.
     pub(super) fn local_of_type(&mut self, ty: Expr) -> R<Option<Expr>> {
-        for x in self.m.ctx_fvars(self.m.lctx()).into_iter().rev() {
+        for x in self.local_hyps().into_iter().rev() {
             let xt = self.m.fdecl(x).ty;
             let s = self.m.save();
             if self.m.is_def_eq(ty, xt)? {

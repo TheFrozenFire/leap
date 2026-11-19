@@ -123,3 +123,22 @@ fn assignments_since_a_save_survive_undoing_below_it() {
     assert!(since.contains(&ids[3]) && !since.contains(&ids[2]));
     assert_eq!(m.assigned_since(&saved, 0), None);
 }
+
+#[test]
+fn inferred_pi_sort_tracks_assignments_in_the_domain_declaration() {
+    let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+    let u = m.new_lmvar();
+    let LNode::MVar(id) = m.st.lv.get(u) else { unreachable!() };
+    let sort = m.st.sort(u);
+    let alpha = m.push_local_raw(Name::ANON, sort, None, BI::Default);
+    let prop = m.st.prop();
+    let pi = m.st.pi(Name::ANON, BI::Default, alpha, prop);
+    let saved = m.save();
+    let one = m.st.lv.one();
+    let two = m.st.lv.succ(one);
+    m.lassign_set(id, two);
+    assert_eq!(m.get_level(pi).unwrap(), two);
+    m.restore(saved);
+    m.lassign_set(id, one);
+    assert_eq!(m.get_level(pi).unwrap(), one);
+}
