@@ -1,6 +1,6 @@
 //! Lean's `wrapInstance` (`Lean.Meta.WrapInstance`): an instance found for a source type, adjusted to the expected
 //! type by `inferInstanceAs` and the default `deriving` handler, so that reducing it below default transparency does
-//! not unfold the source type. Lean's options `backward.inferInstanceAs.wrap.*` at their defaults.
+//! not unfold the source type.
 use super::decl::{AuxDecl, AuxKind};
 use super::{err, Elab, R};
 use crate::core::Core;
@@ -28,6 +28,7 @@ impl<C: Core> Elab<C> {
             let base = self.aux_name_base;
             return Ok(Some(self.mk_aux_theorem(expected, inst, base, true)?));
         }
+        let reuse = self.m.opts().wrap_reuse_sub_instances;
         let w = self.m.whnf(inst);
         let (f, args) = self.m.st().app_args(w);
         let ctor = self.m.st().const_name(f).filter(|&c| matches!(self.m.const_kind(c), Some(Kind::Ctor { .. })));
@@ -36,7 +37,7 @@ impl<C: Core> Elab<C> {
             if self.m.is_def_eq(expected, inst_ty)? {
                 return Ok(Some(inst));
             }
-            if let Some(e) = self.eta_struct_expand(inst)?
+            if reuse && let Some(e) = self.eta_struct_expand(inst)?
                 && let Some(r) = self.wrap_go(e, expected, true, expose_aux)?
             {
                 return Ok(Some(r));
@@ -88,16 +89,18 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             if self.m.is_class(arg_ty).is_some() {
-                // An existing instance of the target type, unless it is from a non-defeq diamond.
-                let saved = self.m.save();
-                match self.m.synth_instance(arg_ty) {
-                    Ok(Some(new)) if self.m.with_transparency(T::Default, |m| m.is_def_eq(new, arg)).unwrap_or(false) => {
-                        self.m.assign(m, new);
-                        is_eta = false;
-                        continue;
+                if reuse {
+                    // An existing instance of the target type, unless it is from a non-defeq diamond.
+                    let saved = self.m.save();
+                    match self.m.synth_instance(arg_ty) {
+                        Ok(Some(new)) if self.m.with_transparency(T::Default, |m| m.is_def_eq(new, arg)).unwrap_or(false) => {
+                            self.m.assign(m, new);
+                            is_eta = false;
+                            continue;
+                        }
+                        Ok(_) | Err(Ex::Stuck) => self.m.restore(saved),
+                        Err(e) => return Err(e),
                     }
-                    Ok(_) | Err(Ex::Stuck) => self.m.restore(saved),
-                    Err(e) => return Err(e),
                 }
                 if is_eta
                     && let Some(e) = self.eta_struct_expand(arg)?
@@ -115,25 +118,27 @@ impl<C: Core> Elab<C> {
             if is_eta {
                 return Ok(None);
             }
-            let (base_class, field) = self.field_origin(class, names[i])?;
-            if base_class != class
-                && let Some(base_ty) = self.wrap_parent_struct_type(class, base_class, expected)?
-            {
-                let saved = self.m.save();
-                let reused = match self.m.synth_instance(base_ty) {
-                    Ok(Some(existing)) => {
-                        let proj = self.mk_projection(existing, field)?;
-                        if self.m.with_transparency(T::Default, |m| m.is_def_eq(proj, arg))? { Some(proj) } else { None }
+            if reuse {
+                let (base_class, field) = self.field_origin(class, names[i])?;
+                if base_class != class
+                    && let Some(base_ty) = self.wrap_parent_struct_type(class, base_class, expected)?
+                {
+                    let saved = self.m.save();
+                    let reused = match self.m.synth_instance(base_ty) {
+                        Ok(Some(existing)) => {
+                            let proj = self.mk_projection(existing, field)?;
+                            if self.m.with_transparency(T::Default, |m| m.is_def_eq(proj, arg))? { Some(proj) } else { None }
+                        }
+                        Ok(None) | Err(Ex::Stuck) => None,
+                        Err(e) => return Err(e),
+                    };
+                    match reused {
+                        Some(p) => {
+                            self.m.assign(m, p);
+                            continue;
+                        }
+                        None => self.m.restore(saved),
                     }
-                    Ok(None) | Err(Ex::Stuck) => None,
-                    Err(e) => return Err(e),
-                };
-                match reused {
-                    Some(p) => {
-                        self.m.assign(m, p);
-                        continue;
-                    }
-                    None => self.m.restore(saved),
                 }
             }
             let at = self.m.infer(arg)?;

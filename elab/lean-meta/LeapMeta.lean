@@ -1667,7 +1667,7 @@ def realizationNativeOptions (opts : Options) : Array String := #[
   toString (maxSynthPendingDepth.get opts), toString (autoImplicit.get opts),
   toString (relaxedAutoImplicit.get opts), toString (Elab.Term.«match».ignoreUnusedAlts.get opts),
   toString (Elab.async.get opts), toString (maxHeartbeats.get opts),
-  toString (synthInstance.maxHeartbeats.get opts)]
+  toString (synthInstance.maxHeartbeats.get opts), toString (backward.inferInstanceAs.wrap.reuseSubInstances.get opts)]
 
 /-- Run a realization callback with the native state belonging to its saved environment. -/
 @[extern "leap_realize_value_isolated"]
