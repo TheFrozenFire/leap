@@ -234,6 +234,9 @@ pub struct MetaHost<C: Core> {
     module_messages: Vec<String>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
     options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), O>,
+    /// The native libraries of modules the build made, compiling in the background: each module's name, the hash of
+    /// its exports' region and where it is mapped (`native_build_libraries`).
+    built_native: Vec<(String, [u8; 32], usize, std::thread::JoinHandle<Result<std::path::PathBuf, String>>)>,
     /// The scope's section variables as frames pass them (`varDecls`' names, binder types, binder kinds and `varUIds`),
     /// owned, with the variables they were made from (`frame::section_variables`).
     section_vars: Option<(Vec<frame::VarKey>, [O; 4])>,
@@ -711,6 +714,7 @@ impl<C: Core> Meta<C> {
             forward_depth: 0,
             module_messages: Vec::new(),
             options_memo: FxHashMap::default(),
+            built_native: Vec::new(),
             section_vars: None,
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
@@ -1595,6 +1599,8 @@ pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item
 /// with `LEAP_NATIVE_REPORT` say how much of the native library is resident.
 pub fn finish_run<C: Core>() {
     let Some(meta) = Meta::<C>::get() else { return };
+    // The build's own modules' libraries finish compiling, for the cache.
+    load_built_native(&mut meta.rt, true);
     meta.rt.save_prepared();
     // A profiling build's report: the functions that ran, added to those of earlier runs (`lean-native`'s
     // LEAN_NATIVE_HOT).
@@ -1650,6 +1656,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<
     if !file_build() {
         return Ok(());
     }
+    load_built_native(&mut meta.rt, false);
     let saved = meta.rt.host.elab;
     meta.rt.host.elab = e as *mut Elab<C>;
     let rt = &mut meta.rt;
@@ -1697,10 +1704,46 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path, co
         let region = written.map(path).map_err(|e| format!("meta layer: reading the module's entries: {e}"))?;
         if written.immutable { rt.host.hs.register_export(region); }
         env::add_module_entries(rt, &module, region.root).map_err(|Trap(t)| format!("meta layer: the module's pending compilations: {t}"))?;
+        compile_built_native(rt, &module, path, &region);
         Ok(())
     })();
     meta.rt.host.elab = saved;
     r
+}
+
+/// With native code (`LEAP_NATIVE`), compile the IR of the module the build just made, whose exports were written to
+/// `path` and mapped as `region`, for its importers: in the background, cached by the region's content next to the
+/// library (`built/`). Lean code runs from its IR until the library is loaded (`load_built_native`).
+fn compile_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &std::path::Path, region: &lean_rt::region::Region) {
+    let Ok(lib) = std::env::var("LEAP_NATIVE") else { return };
+    let Some(&decls) = rt.host.exts.module_ir_entries.get(module).and_then(|es| es.get("Lean.IR.declMapExt")) else { return };
+    let decls: Vec<O> = (0..unsafe { array_size(decls) }).map(|k| unsafe { array_get(decls, k) }).collect();
+    if decls.is_empty() { return; }
+    let Ok(bytes) = std::fs::read(path) else { return };
+    let hash = *blake3::hash(&bytes).as_bytes();
+    let dir = std::path::Path::new(&lib).with_file_name("built");
+    let name = mk_name(module);
+    let job = lean_native::module_library(&dir, name, &hash, (region.begin, region.size), &decls);
+    dec(name);
+    match job {
+        Ok(job) => rt.host.built_native.push((module.to_string(), hash, region.begin, std::thread::spawn(move || job.finish()))),
+        Err(e) => eprintln!("[native] {module}: {e}"),
+    }
+}
+
+/// Load the native libraries of the build's modules that finished compiling (all of them, waiting, with `wait`).
+fn load_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, wait: bool) {
+    let mut i = 0;
+    while i < rt.host.built_native.len() {
+        if !wait && !rt.host.built_native[i].3.is_finished() { i += 1; continue; }
+        let (module, hash, begin, job) = rt.host.built_native.remove(i);
+        let lib = match job.join().expect("a native compile thread") {
+            Ok(lib) => lib,
+            Err(e) => { eprintln!("[native] {module}: {e}"); continue; }
+        };
+        let mut image = |n: O| (name_string(n) == module).then_some(lean_rt::native::Image { hash, begin });
+        if let Err(e) = rt.load_native(&lib, &mut image) { eprintln!("[native] {module}: {e}"); }
+    }
 }
 
 /// Take what stock's `.olean` of `module` exports to the persistent extensions without records, for a stand-in.

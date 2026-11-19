@@ -329,6 +329,9 @@ pub struct State {
     modules: Vec<Module>,
     by_index: rustc_hash::FxHashMap<u64, usize>,
     pub trap: Option<Trap>,
+    /// Native code of declarations the runtime has not added yet (a build module's, added on their first call), by
+    /// the declaration's address: installed when `Rt::add_decl` adds it.
+    pending: rustc_hash::FxHashMap<usize, (NativeFn, bool)>,
 }
 
 impl State {
@@ -357,7 +360,7 @@ impl State {
             heads: small_lists().0,
             beats: small_lists().1,
         });
-        Box::new(State { ctx, tables, modules: Vec::new(), by_index: Default::default(), trap: None })
+        Box::new(State { ctx, tables, modules: Vec::new(), by_index: Default::default(), trap: None, pending: Default::default() })
     }
 }
 
@@ -629,12 +632,16 @@ impl<H: Host> Rt<H> {
             let mi = module_index(d);
             for k in 0..d.nfuns as usize {
                 let fd = unsafe { &*d.funs.add(k) };
-                let Ok(i) = by_decl.binary_search_by_key(&(im.begin + fd.decl as usize), |e| e.0) else { continue };
-                let f = by_decl[i].1;
+                let decl = im.begin + fd.decl as usize;
                 let (direct, adapter) = unsafe { (rel(&fd.direct) as *const (), rel(&fd.adapter)) };
-                let adapter: Adapter = unsafe { std::mem::transmute(adapter) };
-                self.set_native(f, NativeFn { direct, adapter }, fd.nparams > 0);
-                loaded.functions += 1;
+                let n = NativeFn { direct, adapter: unsafe { std::mem::transmute::<*const u8, Adapter>(adapter) } };
+                match by_decl.binary_search_by_key(&decl, |e| e.0) {
+                    Ok(i) => {
+                        self.set_native(by_decl[i].1, n, fd.nparams > 0);
+                        loaded.functions += 1;
+                    }
+                    Err(_) => { self.native.as_mut().unwrap().pending.insert(decl, (n, fd.nparams > 0)); }
+                }
             }
             let st = self.native.as_mut().unwrap();
             if !st.by_index.contains_key(&mi) {
@@ -645,6 +652,17 @@ impl<H: Host> Rt<H> {
         }
         self.link_native();
         Ok(loaded)
+    }
+
+    /// Install the native code of `f`, whose declaration `d` was just added, if a library has some for it.
+    pub(crate) fn native_for_added(&mut self, f: u32, d: O) {
+        let Some(st) = self.native.as_mut() else { return };
+        let Some((n, params)) = st.pending.remove(&(d as usize)) else { return };
+        let fun = &self.fns[f as usize];
+        // Slots resolved to `f` before keep calling it through their stubs, which reach its native code too.
+        if matches!(fun.kind, Kind::Ir) && !fun.host {
+            self.set_native(f, n, params);
+        }
     }
 
     /// The function of a slot, resolving it on its first use from its callee's encoded `name`: the callee is registered
