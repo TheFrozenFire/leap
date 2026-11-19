@@ -212,7 +212,11 @@ impl<C: Core> Elab<C> {
             self.scope.local_simp.push(mark);
         }
         let ignore = self.m.info().projections.contains_key(&decl) || self.m.info().red(decl) == crate::info::Red::Reducible;
-        if ignore {
+        // applyAttributesCore runs exported attributes in the public environment.
+        // getOriginalConstKind? still recognizes a definition with an axiom export,
+        // while getEqnsFor? only generates equations when findAsync? sees a definition.
+        let public = self.module_file && kind != AttrKind::Local && !self.m.st_ref().names.is_private(decl);
+        if ignore || (public && !self.has_exposed_body(decl)) {
             self.add_simp_record(unfold, kind);
             return Ok(());
         }
