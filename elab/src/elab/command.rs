@@ -1098,21 +1098,39 @@ impl<C: Core> Elab<C> {
     /// The name of the attribute of the `attrInstance` `inst` (Lean's `elabAttr`): a simple attribute's identifier
     /// without macro scopes (a quotation's `irreducible`), else the last component of the attribute syntax's kind,
     /// which names the attribute it registers (`rust_type`'s `rustType`).
-    /// Lean's `elabAttr`: the attribute instance `inst` with the macros of its attribute expanded (`simps!` is a macro
-    /// for `simps !`).
+    /// Lean's `elabAttr`: expand the attribute's syntax before the handler receives it, including its arguments.
     pub(super) fn expand_attr_instance(&mut self, inst: &Syntax) -> R<Syntax> {
-        let mut attr = inst.arg(1);
-        let mut expanded = false;
-        while let Some(r) = self.lean_meta_expand_macro(&attr) {
-            attr = r.map_err(Ex::error)?;
-            expanded = true;
-        }
-        if !expanded {
+        let original = inst.arg(1);
+        let exporting = self.replace_exporting(false);
+        let attr = self.expand_attr_macros(&original, 0);
+        self.set_exporting(exporting);
+        let attr = attr?;
+        if std::rc::Rc::ptr_eq(&attr.0, &original.0) {
             return Ok(inst.clone());
         }
         let mut args = inst.args().to_vec();
         args[1] = attr;
-        Ok(Syntax(std::rc::Rc::new(crate::syntax::Node::Node(inst.kind(), args)), inst.1.clone()))
+        Ok(Syntax::with_info(crate::syntax::Node::Node(inst.kind(), args), inst.1))
+    }
+
+    /// `expandMacros` leaves the macro choices inside a `by` block to the tactic elaborator.
+    fn expand_attr_macros(&mut self, stx: &Syntax, depth: u32) -> R<Syntax> {
+        let crate::syntax::Node::Node(kind, args) = &*stx.0 else { return Ok(stx.clone()) };
+        if *kind == self.k.by_tactic {
+            return Ok(stx.clone());
+        }
+        if depth >= self.m.opts().max_rec_depth {
+            return err("maximum recursion depth has been reached");
+        }
+        if let Some(expanded) = self.lean_meta_expand_macro(stx) {
+            return self.expand_attr_macros(&expanded.map_err(Ex::error)?, depth + 1);
+        }
+        let expanded = args.iter().map(|a| self.expand_attr_macros(a, depth + 1)).collect::<R<Vec<_>>>()?;
+        if args.iter().zip(&expanded).all(|(a, b)| std::rc::Rc::ptr_eq(&a.0, &b.0)) {
+            Ok(stx.clone())
+        } else {
+            Ok(Syntax::with_info(crate::syntax::Node::Node(*kind, expanded), stx.1))
+        }
     }
 
     pub(super) fn attr_inst_name(&mut self, inst: &Syntax) -> String {
