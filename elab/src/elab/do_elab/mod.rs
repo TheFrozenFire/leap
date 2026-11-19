@@ -308,7 +308,7 @@ impl<C: Core> Elab<C> {
     fn map_let_decl_zeta(&mut self, name: Name, ty: Expr, val: Expr, k: impl FnOnce(&mut Self) -> R<Expr>) -> R<Expr> {
         let lctx = self.m.lctx();
         let r = (|| {
-            let x = self.m.push_local(name, ty, Some(val), BI::Default, true);
+            let x = self.m.push_binder(name, ty, Some(val), BI::Default, true);
             let b = k(self)?;
             let id = self.m.fvar_id(x);
             // `replaceFVarsM`: `abstractM`, which eliminates the metavariables' dependencies on `x` first.
@@ -366,7 +366,7 @@ impl<C: Core> Elab<C> {
         let kty = self.fresh_result_type(ctx);
         let lctx = self.m.lctx();
         let r = (|| {
-            let xf = self.m.push_local(x, ety, None, BI::Default, false);
+            let xf = self.m.push_binder(x, ety, None, BI::Default, false);
             let body = (dec.k)(self, ctx)?;
             let body1 = self.consume_mdata(body);
             if self.is_pure_app(body1) == Some(xf) {

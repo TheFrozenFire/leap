@@ -290,7 +290,7 @@ impl<C: Core> Elab<C> {
             for v in &pvars {
                 let t = self.m.new_type_mvar();
                 let n = v.ident_name().unwrap_or(crate::name::Name::ANON);
-                let x = self.m.push_local(n, t, None, BI::Default, false);
+                let x = self.m.push_binder(n, t, None, BI::Default, false);
                 explicit.push(self.m.fvar_id(x));
             }
             let (ps, mt2) = self.with_synthesize(|me| me.elab_patterns(&patterns, discrs.len(), mt))?;
