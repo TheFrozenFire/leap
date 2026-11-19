@@ -160,6 +160,13 @@ impl Meta {
         for &u in &lvars {
             toks.push(self.depth.saturating_sub(self.lmvars[u as usize].depth));
         }
+        // Level normalization orders metavariables by creation order. A goal renamed by first
+        // occurrence can reuse an answer only when the renaming also preserves that order.
+        if lvars.len() > 1 {
+            let mut order: smallvec::SmallVec<[u32; 4]> = (0..lvars.len() as u32).collect();
+            order.sort_unstable_by_key(|&i| lvars[i as usize]);
+            toks.extend(order);
+        }
         toks.push(u32::MAX - 1);
         toks.push(self.synth.pending_depth);
         toks.push(self.cfg.bits());
@@ -455,5 +462,30 @@ fn bi_code(bi: BI) -> u32 {
 impl XCache {
     pub(super) fn environment(&self) -> Self {
         Self { inst_prefixes: self.inst_prefixes.clone(), scoped: self.scoped.clone(), ..Self::default() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Env, Store};
+
+    #[test]
+    fn instance_cache_key_preserves_relative_universe_order() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let class = m.n("Class");
+        let u = m.new_lmvar();
+        let v = m.new_lmvar();
+        let forward = m.st.cnst(class, &[u, v]);
+        let reversed = m.st.cnst(class, &[v, u]);
+        let u = m.new_lmvar();
+        let v = m.new_lmvar();
+        let fresh = m.st.cnst(class, &[u, v]);
+
+        let forward = m.xkey(forward, &[]).unwrap();
+        let reversed = m.xkey(reversed, &[]).unwrap();
+        let fresh = m.xkey(fresh, &[]).unwrap();
+        assert_ne!(forward.toks, reversed.toks);
+        assert_eq!(forward.toks, fresh.toks);
     }
 }

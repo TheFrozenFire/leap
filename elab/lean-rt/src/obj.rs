@@ -263,6 +263,19 @@ fn release_empty_chunks(f: &mut Free) -> usize {
     }
 }
 
+/// The calling thread's small-object free lists and heartbeat count, for code that allocates inline (native code):
+/// `heads[c]` lists the free cells of `8c` bytes, up to [`SMALL_BYTES`]. Inline allocation pops a cell and counts a
+/// heartbeat, as `alloc_ctor` does, and calls `alloc_ctor` when the list is empty.
+pub fn small_lists() -> (*mut *mut u8, *mut u64) {
+    FREE.with(|f| unsafe {
+        let f = &mut *f.get();
+        (f.heads.as_mut_ptr(), &mut f.beats as *mut u64)
+    })
+}
+
+/// The largest cell size of the small-object free lists.
+pub const SMALL_BYTES: usize = SMALL;
+
 /// This thread's heartbeat count (`IO.getNumHeartbeats`).
 pub fn heartbeats() -> u64 {
     FREE.with(|f| unsafe { (*f.get()).beats })

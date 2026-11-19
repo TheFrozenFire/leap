@@ -295,6 +295,7 @@ impl<C: Core> Elab<C> {
         // `pushLetRecs`, then `pushMain`.
         let modifiers = Modifiers { attrs: Vec::new(), ..modifiers0.clone() };
         let mut preds = Vec::new();
+        let mut lifted_attrs = FxHashMap::default();
         for c in closures {
             let ty = self.close_decls(false, &c.locals, c.to_lift.ty);
             let val = self.close_decls(true, &c.locals, c.to_lift.val);
@@ -307,6 +308,9 @@ impl<C: Core> Elab<C> {
                 DeclKind::Theorem => DeclKind::Theorem,
                 _ => DeclKind::Def,
             };
+            if !c.to_lift.attrs.is_empty() {
+                lifted_attrs.insert(c.to_lift.decl_name, c.to_lift.attrs.clone());
+            }
             preds.push(PreDef {
                 ref_: Syntax::missing(),
                 kind,
@@ -361,7 +365,14 @@ impl<C: Core> Elab<C> {
                 return err(format!("elaborated term of {} mentions free variables", self.m.st_ref().names.display(p.name)));
             }
         }
-        self.add_pre_definitions(preds)
+        let before = self.aux_decls.len();
+        let mut el = self.add_pre_definitions(preds)?;
+        if !lifted_attrs.is_empty() {
+            el.lifted_attrs = self.aux_decls[before..].iter().filter_map(|d| {
+                lifted_attrs.remove(&d.name).map(|attrs| (d.name, attrs))
+            }).collect();
+        }
+        Ok(el)
     }
 
     /// Lean's `mkFreeVarMap`: for each `let rec`, the free variables its closure takes, those of its context its value
