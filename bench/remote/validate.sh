@@ -14,12 +14,13 @@ mkdir -p "$2"
 out=$(cd "$2" && pwd)
 echo "$sha" > "$out/revision"
 # The parts by lane, run in order; parts joined by + run at once. Lane 0 builds first. The term and verification
-# parts take minutes, the file builds 7 to 30 minutes, one at a time on a 16 GB VM; the build gives up after 40
+# parts take minutes, the file builds 7 to 30 minutes, rc-check (its own build and short file builds) 15
+# to 25 minutes, one at a time on a 16 GB VM; the build gives up after 40
 # minutes, a part after 45, and say so. A part that ends incomplete (run_part, part_incomplete: an exit status other than
 # 0, results missing lines or modules, or out of memory) runs again on a VM of its own; one that is incomplete again is
 # listed in OUT/incomplete.txt, and its partial results never reach OUT.
 lanes=(
-  "term verification-comppoly verification-compstark verification-aeneas files-comppoly"
+  "term verification-comppoly verification-compstark verification-aeneas files-comppoly rc-check"
   "files-aeneas files-compstark"
 )
 # A VM lane works in /home/agent/validate/tree there; a host lane in a worktree of its slot's own (lane()).
@@ -62,6 +63,13 @@ up() {
 lane() {
   local i=$1 parts id group part t vtype rerun tree partsh
   if [ $# -gt 1 ]; then parts=$2; else parts=${lanes[$1]}; fi
+  # Parts an earlier, stopped run of SHA completed are taken over (below); a lane with nothing left leases nothing,
+  # except lane 0 while another lane still needs its build.
+  local todo=
+  for part in ${parts//+/ }; do grep -qx "$part" "$out/complete.txt" 2>/dev/null || todo=1; done
+  if [ -z "$todo" ]; then
+    [ "$i" = 0 ] && grep -vqxF -f <(cat "$out/complete.txt"; echo) "$out/parts.txt" || { touch "$products/synced-$i"; return 0; }
+  fi
   # The other lanes start five minutes into the build, so that a VM's resume overlaps the rest of the build.
   if [ "$i" != 0 ]; then
     until [ -e "$products/built" ] || [ -e "$products/failed" ] ||
@@ -70,7 +78,8 @@ lane() {
   fi
   # The shared data's lock is the main process's to release.
   shared_read_unlock
-  lease_up validate "validate-lane-$i" >> "$out/vm-lane-$i.log" 2>&1
+  # Validation's leases go ahead of workers' (every landing waits on it).
+  REMOTE_PRIORITY=1 lease_up validate "validate-lane-$i" >> "$out/vm-lane-$i.log" 2>&1
   id=$LEASED
   if is_host "$id"; then tree=$host/$id partsh=$repo/bench/validate-part.sh; else tree=/home/agent/validate/tree partsh=/home/agent/validate/validate-part.sh; fi
   # The trap runs after lane returns, when its locals are gone: it gets the id now.
@@ -117,6 +126,7 @@ lane() {
   [ -e "$products/built" ] || return 0
   for group in $parts; do
     for part in ${group//+/ }; do
+      ! grep -qx "$part" "$out/complete.txt" 2>/dev/null || continue
       (
         t=$(date +%s)
         oom=$(on "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")
@@ -146,7 +156,8 @@ lane() {
   done
   # The parts' results that validate-board.sh reads and keeps, and their logs (a host lane wrote them in OUT).
   is_host "$id" || vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
-    --include='/files/*/status.jsonl' --include='/files/*/memory.json' --exclude='*' "$id:$out/" "$out/"
+    --include='/files/*/status.jsonl' --include='/files/*/memory.json' --include='/rc-check/*/status.jsonl' --include='/rc-check/*.report' \
+    --exclude='*' "$id:$out/" "$out/"
   is_host "$id" || vm_ssh "$id" "rm -rf $out"
   # Incomplete parts, each again on a VM of its own.
   for rerun in $(cat "$products/rerun-$i" 2>/dev/null); do
@@ -190,12 +201,13 @@ part_results() {
     term) echo "$out/term" ;;
     verification-*) echo "$out/verification/term/${1#verification-} $out/verification/tac/${1#verification-}" ;;
     files-*) echo "$out/files/${1#files-}" ;;
+    rc-check) echo "$out/rc-check" ;;
   esac
 }
 
 # part_incomplete ID PART STATUS: why PART's results on VM ID are incomplete, or nothing: a part is complete when it
 # exited 0 and its results cover every corpus line (term, verification) or every module of the project (files, with
-# the build's final summary line).
+# the build's final summary line), or, for rc-check, each project's build has its final summary line or a report.
 part_incomplete() {
   local id=$1 part=$2 status=$3 s=/home/agent/code/leap-scratch
   [ "$status" = 0 ] || { echo "exit $status"; return; }
@@ -207,8 +219,27 @@ part_incomplete() {
     files-*)
       local p=${part#files-}
       on "$id" "n=\$(wc -l < $s/baseline-run/out/$p/files.txt); m=\$(wc -l < $out/files/$p/status.jsonl 2>/dev/null || echo 0); [ \"\$m\" = \"\$n\" ] || echo \"\$m of \$n modules\"; grep -q '^file build: ' $out/files/$p.log || echo 'no final summary'" ;;
+    rc-check) on "$id" "for p in aeneas comppoly compstark; do [ -e $out/rc-check/\$p.report ] || grep -q '^file build: ' $out/rc-check/\$p.log 2>/dev/null || echo \"\$p: no final summary\"; done" ;;
   esac | tr '\n' ';' | sed 's/;$//; s/;/; /g'
 }
+
+# An earlier run of SHA beside OUT that was stopped before its board (no passes.txt) hands over the parts it completed.
+for prev in "$(dirname "$out")"/*; do
+  [ "$prev" != "$out" ] && [ "$(cat "$prev/revision" 2>/dev/null)" = "$sha" ] && [ ! -e "$prev/passes.txt" ] || continue
+  for part in $(cat "$prev/complete.txt" 2>/dev/null); do
+    ! grep -qx "$part" "$out/complete.txt" 2>/dev/null || continue
+    for r in $(part_results "$part"); do
+      src=$prev${r#"$out"}
+      [ -e "$src" ] && mkdir -p "$(dirname "$r")" && cp -a "$src" "$(dirname "$r")/"
+    done
+    for l in term.log "verification-${part#verification-}.log" "files/${part#files-}.log" "part-$part.log"; do
+      [ ! -e "$prev/$l" ] || { mkdir -p "$(dirname "$out/$l")"; cp -a "$prev/$l" "$out/$l"; }
+    done
+    grep "^$part " "$prev/cpus.txt" >> "$out/cpus.txt" 2>/dev/null || true
+    echo "$part" >> "$out/complete.txt"
+    echo "$part: taken over from $(basename "$prev")" >> "$out/timing.txt"
+  done
+done
 
 pids=()
 for i in "${!lanes[@]}"; do

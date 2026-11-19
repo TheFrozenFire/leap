@@ -114,7 +114,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn induct(&self, n: Name) -> R<Induct> {
-        let c = self.m.find(n).ok_or_else(|| Ex::Error(format!("unknown constant {}", self.m.st_ref().names.display(n))))?;
+        let c = self.m.find(n).ok_or_else(|| Ex::Error(format!("unknown constant {}", self.m.st_ref().names.display(n)).into()))?;
         let crate::env::Kind::Induct { nparams, nindices, ctors, .. } = &c.kind else { return err("not an inductive type") };
         Ok(Induct { name: n, lparams: c.lparams.clone(), ty: c.ty, nparams: *nparams as usize, nindices: *nindices as usize, ctors: ctors.clone() })
     }

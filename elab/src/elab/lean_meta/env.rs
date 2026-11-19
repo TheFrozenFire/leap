@@ -3154,7 +3154,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         for x in aux {
             if let Err(e) = rt.host.elab().add_lean_const(x, exporting, force) {
                 let msg = match e {
-                    crate::meta::Ex::Error(s) => s,
+                    crate::meta::Ex::Error(s) => s.into_text(),
                     e => format!("{e:?}"),
                 };
                 return super::boundary::meta_error(rt, &msg);
