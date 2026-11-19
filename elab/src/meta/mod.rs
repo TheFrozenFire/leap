@@ -550,6 +550,10 @@ pub struct Meta {
     /// Changes on every change of the assignments other than a new assignment: undoing, overwriting, or a
     /// change from outside. Between two values of `undo_epoch` assignments only grow.
     pub undo_epoch: u64,
+    /// The trail lengths undoing went down to, each with the `undo_epoch` it began: increasing in both, an entry kept
+    /// only while no later one went lower. Below the first entry past a saved state's epoch (or its own trail
+    /// length), the trail is as it was when the state was saved.
+    undo_floors: Vec<(u64, usize)>,
     /// Terms that `instantiate_mvars` returned or built, which are instantiated as of their epoch.
     imv_done: Box<[(u32, u64)]>,
     /// Results of `whnf` of terms with metavariables by (term, transparency), valid in their epoch.
@@ -716,6 +720,7 @@ impl Meta {
             assign_epoch: 1,
             imv_memo: vec![(0, 0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
             undo_epoch: 1,
+            undo_floors: Vec::new(),
             imv_done: vec![(0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
             whnf_memo: empty_whnf_memo(),
             infer_memo: vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
@@ -781,6 +786,8 @@ impl Meta {
         self.snap_path.1.clear();
         self.assign_epoch += 1;
         self.undo_epoch += 1;
+        self.undo_floors.clear();
+        self.undo_floors.push((self.undo_epoch, 0));
         crate::shared::clear_vec(&mut self.postponed);
         self.depth = 0;
         self.allow_level_assign = false;
@@ -1272,11 +1279,14 @@ impl Meta {
     pub fn save(&self) -> Saved {
         Saved { trail: self.trail.len(), postponed: self.postponed.clone(), undo: self.undo_epoch }
     }
-    /// The metavariables assigned or delayed-assigned since `s` was saved, possibly repeated, when nothing was undone
-    /// since; `None` otherwise.
-    pub fn assigned_since(&self, s: &Saved) -> Option<Vec<u32>> {
-        if s.undo != self.undo_epoch || self.trail.len() < s.trail { return None; }
-        Some(self.trail[s.trail..].iter().filter_map(|u| match *u {
+    /// The metavariables the trail assigns or delay-assigns past the lowest point it went down to since `s` was
+    /// saved, possibly repeated: among them every metavariable assigned now that was not when `s` was saved. `None`
+    /// when those entries outnumber `limit`.
+    pub fn assigned_since(&self, s: &Saved, limit: usize) -> Option<Vec<u32>> {
+        let first = self.undo_floors.partition_point(|&(e, _)| e <= s.undo);
+        let floor = self.undo_floors.get(first).map_or(s.trail, |&(_, t)| t.min(s.trail)).min(self.trail.len());
+        if self.trail.len() - floor > limit { return None; }
+        Some(self.trail[floor..].iter().filter_map(|u| match *u {
             Undo::Assign(m) | Undo::SetAssignment(m, _) | Undo::Reassign(m, _) | Undo::Delayed(m) => Some(m),
             _ => None,
         }).collect())
@@ -1296,6 +1306,8 @@ impl Meta {
         if self.trail.len() > s.trail {
             self.assign_epoch += 1;
             self.undo_epoch += 1;
+            while self.undo_floors.last().is_some_and(|&(_, t)| t >= s.trail) { self.undo_floors.pop(); }
+            self.undo_floors.push((self.undo_epoch, s.trail));
         }
         while self.trail.len() > s.trail {
             match self.trail.pop().unwrap() {
