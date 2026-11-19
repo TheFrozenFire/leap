@@ -765,7 +765,7 @@ impl Parsers {
 
     /// The context a command is parsed in.
     pub fn ctx(scope: Rc<Scope>) -> Ctx {
-        Ctx { prec: 0, quot_depth: 0, suppress_inside_quot: false, saved_pos: None, forbidden: Rc::new(Vec::new()), scope, verso: false, verso_module: None }
+        Ctx { prec: 0, quot_depth: 0, suppress_inside_quot: false, saved_pos: None, forbidden: Rc::new(Vec::new()), scope, opened: Rc::new(Vec::new()), verso: false, verso_module: None }
     }
 }
 
