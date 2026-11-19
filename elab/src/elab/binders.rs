@@ -255,7 +255,7 @@ impl<C: Core> Elab<C> {
                     let et = self.m.instantiate_mvars(et);
                     let et = self.m.whnf(et);
                     if let E::Pi(_, _, d, b2) = self.m.st().get(et) {
-                        let d = self.m.consume_type_annotations(d);
+                        let d = self.cleanup_annotations(d);
                         let _ = self.m.is_def_eq(t, d)?;
                         body_ty = Some(b2);
                     }

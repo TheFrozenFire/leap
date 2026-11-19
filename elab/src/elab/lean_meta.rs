@@ -27,7 +27,7 @@ pub mod parser;
 mod phm;
 mod records;
 mod simp;
-pub use simp::{LeanDisch, LeanEnv, LeanSimproc};
+pub use simp::{LeanDisch, LeanEnv, LeanSimproc, LeanThms};
 pub use env::ScopeOp;
 mod state;
 mod syntax;
@@ -58,6 +58,7 @@ pub struct HostFns {
     resume_inits_command: u32,
     simprocs_array: u32,
     is_simproc_decl: u32,
+    aux_lemma_cache: [u32; 2],
     simp_config: u32,
     simp_callback_env: u32,
     local_instance_helpers: [u32; 2],
@@ -156,7 +157,10 @@ pub struct MetaHost<C: Core> {
     info_conv: Option<Box<info::Conv>>,
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
     macros: FxHashMap<String, Vec<Entry>>,
-    /// Syntax kinds whose imported macro entries are all from Lean core.
+    /// The macro attribute's environment extension and the state used for negative lookups.
+    macro_extension: Option<env::State>,
+    macro_state: Option<env::State>,
+    /// Syntax kinds without a build macro in this state or a non-core macro in the images.
     core_macro_kinds: rustc_hash::FxHashSet<crate::name::Name>,
     tactics: FxHashMap<String, Vec<Entry>>,
     commands: FxHashMap<String, Vec<Entry>>,
@@ -237,6 +241,11 @@ pub struct MetaHost<C: Core> {
     /// The native libraries of modules the build made, compiling in the background: each module's name, the hash of
     /// its exports' region and where it is mapped (`native_build_libraries`).
     built_native: Vec<(String, [u8; 32], usize, std::thread::JoinHandle<Result<std::path::PathBuf, String>>)>,
+    /// `Leap.keptFrameOptions` of a scope's options object without trace classes, by the object (retained) and
+    /// whether messages go to a Lean caller; the `FrameOptions` owned.
+    frame_options: Vec<(O, bool, O)>,
+    /// `Leap.keptKeyedConfig` by configuration key, owned.
+    keyed_configs: FxHashMap<u64, O>,
     /// The scope's section variables as frames pass them (`varDecls`' names, binder types, binder kinds and `varUIds`),
     /// owned, with the variables they were made from (`frame::section_variables`).
     section_vars: Option<(Vec<frame::VarKey>, [O; 4])>,
@@ -567,6 +576,7 @@ pub(super) enum AttrTime {
 
 /// What a Lean term elaborator gives.
 enum TermOut {
+    AutoBound(crate::name::Name),
     Term(crate::expr::Expr),
     Unsupported,
     Postponed,
@@ -677,6 +687,8 @@ impl<C: Core> Meta<C> {
             info_epoch: 0,
             info_conv: None,
             macros: FxHashMap::default(),
+            macro_extension: None,
+            macro_state: None,
             core_macro_kinds: rustc_hash::FxHashSet::default(),
             tactics: FxHashMap::default(),
             commands: FxHashMap::default(),
@@ -715,6 +727,8 @@ impl<C: Core> Meta<C> {
             module_messages: Vec::new(),
             options_memo: FxHashMap::default(),
             built_native: Vec::new(),
+            frame_options: Vec::new(),
+            keyed_configs: FxHashMap::default(),
             section_vars: None,
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
@@ -824,7 +838,7 @@ impl<C: Core> Meta<C> {
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
         rt.host.info_fns = info::Fns::resolve(&mut rt);
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), resume_inits_command: fun(&mut rt, "Leap.resumeInitsCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), simp_config: fun(&mut rt, "Leap.simpConfig"), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instance_helpers: ["Lean.Meta.instanceExtension", "Lean.PersistentEnvExtension.getState._redArg"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), assignment_helpers: ["Lean.MetavarContext.getExprAssignmentCore?", "Lean.MetavarContext.getDelayedMVarAssignmentCore?"].map(|n| fun(&mut rt, n)), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), mk_postpone_exception: fun(&mut rt, "Leap.mkPostponeException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), cbv_data: fun(&mut rt, "Leap.cbvData"), mk_frame_spec: fun(&mut rt, "Leap.mkFrameSpec"), zeta_delta_fvars: fun(&mut rt, "Leap.zetaDeltaFVarIds"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), add_core_messages: fun(&mut rt, "Leap.addCoreMessages"), message_parts: fun(&mut rt, "Leap.messageParts"), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), attribute_application_time: fun(&mut rt, "Leap.attributeApplicationTime"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), begin_forward: fun(&mut rt, "Leap.beginForward"), log_command_error: fun(&mut rt, "Leap.logCommandError"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), end_forward: fun(&mut rt, "Leap.endForward"), take_pending: fun(&mut rt, "Leap.takePending"),
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), resume_inits_command: fun(&mut rt, "Leap.resumeInitsCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_config: fun(&mut rt, "Leap.simpConfig"), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instance_helpers: ["Lean.Meta.instanceExtension", "Lean.PersistentEnvExtension.getState._redArg"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), assignment_helpers: ["Lean.MetavarContext.getExprAssignmentCore?", "Lean.MetavarContext.getDelayedMVarAssignmentCore?"].map(|n| fun(&mut rt, n)), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), mk_postpone_exception: fun(&mut rt, "Leap.mkPostponeException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), cbv_data: fun(&mut rt, "Leap.cbvData"), mk_frame_spec: fun(&mut rt, "Leap.mkFrameSpec"), zeta_delta_fvars: fun(&mut rt, "Leap.zetaDeltaFVarIds"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), add_core_messages: fun(&mut rt, "Leap.addCoreMessages"), message_parts: fun(&mut rt, "Leap.messageParts"), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), attribute_application_time: fun(&mut rt, "Leap.attributeApplicationTime"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), begin_forward: fun(&mut rt, "Leap.beginForward"), log_command_error: fun(&mut rt, "Leap.logCommandError"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), end_forward: fun(&mut rt, "Leap.endForward"), take_pending: fun(&mut rt, "Leap.takePending"),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             classify: ["inferConstType", "inferFVarType", "inferMVarType", "isArrowProposition", "isArrowProp"].map(|n| fun(&mut rt, &format!("_private.Lean.Meta.InferType.0.Lean.Meta.{n}"))),
             option_registry: ["Lean.getOptionDecls", "Lean.Name.toString"].map(|n| fun(&mut rt, n)),
@@ -871,6 +885,12 @@ impl<C: Core> Meta<C> {
             for f in &failed {
                 eprintln!("[init] failed: {f}");
             }
+        }
+        if file_build() {
+            let f = fun(&mut rt, "Lean.Elab.macroAttribute");
+            let attr = env::State(rt.call(f, &[]).expect("the macro attribute") as O);
+            // KeyedDeclsAttribute.ext.ext.toEnvExtension.
+            rt.host.macro_extension = Some(env::State::retain(unsafe { ctor_get(ctor_get(ctor_get(attr.0, 2), 1), 0) }));
         }
         for (attr, table) in [("Lean.Elab.macroAttribute", 0), ("Lean.Elab.Tactic.tacticElabAttribute", 1), ("Lean.Elab.Command.commandElabAttribute", 2)] {
             let es = builtin_entries(&mut rt, attr);
@@ -1093,7 +1113,20 @@ impl<C: Core> Meta<C> {
     }
 
     /// Whether `kind` has an applicable macro that a dependency declares (not Lean's own).
-    fn has_dependency_macro(&mut self, native_kind: crate::name::Name, kind: &str) -> bool {
+    fn has_dependency_macro(&mut self, native_kind: crate::name::Name) -> bool {
+        if let Some(ext) = self.rt.host.macro_extension.as_ref().map(|ext| ext.0) {
+            let rt = &mut self.rt;
+            let module = rt.host.elab().module;
+            let state = env::environment(rt, module).and_then(|e| env::built_state(rt, ext, e.0))
+                .unwrap_or_else(|e| panic!("meta layer: macro attribute state: {e:?}"));
+            if state.is_none() || state != rt.host.macro_state {
+                rt.host.core_macro_kinds.clear();
+                rt.host.macro_state = state;
+            }
+        }
+        if self.rt.host.core_macro_kinds.contains(&native_kind) { return false; }
+        let kind = self.rt.host.elab().m.st_ref().names.display(native_kind);
+        let kind = kind.as_str();
         if !self.build_entries(Table::Macros, kind).is_empty() {
             return true;
         }
@@ -1311,19 +1344,14 @@ impl<C: Core> Meta<C> {
         let ran = frame::finish(rt, r).map_err(tr)?;
         let term = match ran.result {
             Ok(term) => term,
+            Err(frame::Thrown::AutoBound(n)) => return Ok(TermOut::AutoBound(n)),
             Err(frame::Thrown::Postpone) => return Ok(TermOut::Postponed),
             Err(frame::Thrown::Unsupported) => return Ok(TermOut::Unsupported),
             Err(t) => return Err(thrown_message(rt, t)),
         };
         unsafe {
             // The universe names after it (`mkFreshLevelParam` may have added one where it chose), the oldest first.
-            let mut names = Vec::new();
-            let mut l = ctor_get(ran.out.0, frame::OUT_LEVEL_NAMES);
-            while !is_scalar(l) {
-                names.push(syntax::native_name(&mut rt.host, ctor_get(l, 0)));
-                l = ctor_get(l, 1);
-            }
-            names.reverse();
+            let names = frame::decode_levels(rt, ctor_get(ran.out.0, frame::OUT_LEVEL_NAMES));
             rt.host.elab().level_names = names;
             // The synthetic metavariables it left pending become the caller's, as in Lean's one term state.
             register_pending(rt, ctor_get(ran.out.0, frame::OUT_PENDING)).map_err(tr)?;
@@ -1400,6 +1428,7 @@ impl<C: Core> Meta<C> {
 fn thrown_message<C: Core>(rt: &mut Rt<MetaHost<C>>, t: frame::Thrown) -> String {
     match t {
         frame::Thrown::Error(m) | frame::Thrown::Internal(m) => m,
+        frame::Thrown::AutoBound(n) => format!("unbound implicit {}", rt.host.elab().m.st_ref().names.display(n)),
         frame::Thrown::Postpone => "postponed".into(),
         frame::Thrown::Stuck => "stuck".into(),
         frame::Thrown::Unsupported => "unsupported syntax".into(),
@@ -2240,16 +2269,15 @@ impl<C: Core> Elab<C> {
         if es.is_empty() { err(format!("elaboration function for '{kind}' has not been implemented")) } else { err(format!("unexpected syntax {kind}")) }
     }
 
-    /// Lean's own `grind_pattern` command (`elabGrindPattern`) on the meta layer, as a run of a Lean tactic
-    /// (`coreTactics`): the records of the E-matching theorems it adds.
-    pub(super) fn lean_meta_grind_pattern(&mut self, stx: &crate::parse::stx::Stx) -> R<()> {
-        let Some(meta) = Meta::<C>::get() else { return err("grind_pattern needs the meta layer") };
-        let Some(f) = meta.rt.find_str("Lean.Elab.Tactic.elabGrindPattern") else {
-            return err("meta layer: no IR for Lean.Elab.Tactic.elabGrindPattern");
+    /// Run an interpreted builtin command on the native environment and retain its extension entries.
+    pub(super) fn lean_builtin_command(&mut self, decl: &str, label: &str, core_tactic: bool, stx: &crate::parse::stx::Stx) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return err(format!("{label} needs the meta layer")) };
+        let Some(f) = meta.rt.find_str(decl) else {
+            return err(format!("meta layer: no IR for {decl}"));
         };
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let out = meta.core_run(true, "grind_pattern", |meta| {
+        let out = meta.core_run(core_tactic, label, |meta| {
             let inp = mk_string("");
             let l = parser::encode_stx(&mut meta.rt.host, inp, stx);
             dec(inp);
@@ -2258,7 +2286,7 @@ impl<C: Core> Elab<C> {
         meta.rt.host.elab = saved;
         match out {
             Ok(Some(recs)) => self.take_records(recs),
-            Ok(None) => err("unexpected syntax grind_pattern"),
+            Ok(None) => err(format!("unexpected syntax {label}")),
             Err(msg) => err(msg),
         }
     }
@@ -2273,8 +2301,13 @@ impl<C: Core> Elab<C> {
                 crate::record::Record::Tag(crate::record::Tag::Namespace, n) => self.register_namespace(n)?,
                 rec => {
                     if let Some(id) = self.take_lean_record(rec, &r.entries) {
+                        // Retaining the entries' terms reads this elaborator's store.
                         let meta = Meta::<C>::get().expect("records come from the meta layer");
-                        env::cache_record_entries(&mut meta.rt, id, r.entries).map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))?;
+                        let saved = meta.rt.host.elab;
+                        meta.rt.host.elab = self as *mut Elab<C>;
+                        let cached = env::cache_record_entries(&mut meta.rt, id, r.entries);
+                        meta.rt.host.elab = saved;
+                        cached.map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))?;
                     }
                 }
             }
@@ -2445,7 +2478,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `addDecl` from a dependency's command elaborator: the constant is the module's from now on, exported
     /// to importers as `addDeclCore` exports it (`exporting` is the environment's `isExporting`, `force` the
     /// call's `forceExpose`).
-    pub(super) fn add_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool) -> R<()> {
+    fn prepare_lean_const(&mut self, d: super::decl::AuxDecl, exporting: bool, force: bool) -> R<(crate::env::Const, crate::modules::Exported)> {
         let (ty, value) = (self.m.instantiate_mvars(d.ty), self.m.instantiate_mvars(d.value));
         let (ty, value) = (crate::env::strip_unexported_mdata(self.m.st(), ty), crate::env::strip_unexported_mdata(self.m.st(), value));
         let st = self.m.st_ref();
@@ -2468,6 +2501,10 @@ impl<C: Core> Elab<C> {
             _ => crate::modules::Exported::AsIs,
         };
         let c = crate::env::Const { name: d.name, lparams: d.lparams, ty, kind, unsafe_: d.unsafe_ };
+        Ok((c, export))
+    }
+
+    fn publish_lean_const(&mut self, c: crate::env::Const, export: crate::modules::Exported) -> R<()> {
         let name = c.name;
         self.m.add_const(c, export);
         self.register_name_prefixes(name)?;
@@ -2475,6 +2512,67 @@ impl<C: Core> Elab<C> {
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         Ok(())
+    }
+
+    /// Lean's `addDecl` of an inductive block from a dependency's command elaborator: types `(name, type, ctors)` of
+    /// `nparams` parameters, declared by the kernel as the native inductive elaborator declares a block, its names'
+    /// namespaces registered. The block's constants, its recursors among them.
+    pub(super) fn add_lean_inductive(&mut self, lparams: Vec<crate::name::Name>, nparams: u32, types: Vec<(crate::name::Name, crate::expr::Expr, Vec<(crate::name::Name, crate::expr::Expr)>)>, unsafe_: bool) -> R<Vec<crate::name::Name>> {
+        use crate::env::{Const, Kind};
+        let binders = |me: &Self, mut t: crate::expr::Expr| {
+            let mut k = 0u32;
+            while let crate::expr::E::Pi(_, _, _, b) = me.m.st_ref().get(t) {
+                k += 1;
+                t = b;
+            }
+            k
+        };
+        let st = self.m.st_ref();
+        if types.iter().any(|(_, t, cs)| std::iter::once(t).chain(cs.iter().map(|(_, c)| c)).any(|&e| st.has_fvar(e) || st.has_mvar(e))) {
+            return err("addDecl from Lean code: an inductive type with free variables or metavariables");
+        }
+        let all: Vec<crate::name::Name> = types.iter().map(|t| t.0).collect();
+        let mut block = Vec::new();
+        let mut ctor_consts = Vec::new();
+        for (name, ty, ctors) in &types {
+            let nindices = binders(self, *ty).saturating_sub(nparams);
+            for (cidx, &(cn, ct)) in ctors.iter().enumerate() {
+                let nfields = binders(self, ct).saturating_sub(nparams);
+                ctor_consts.push(Const { name: cn, lparams: lparams.clone(), ty: ct, kind: Kind::Ctor { induct: *name, cidx: cidx as u32, nparams, nfields }, unsafe_ });
+            }
+            block.push(Const {
+                name: *name, lparams: lparams.clone(), ty: *ty,
+                kind: Kind::Induct { nparams, nindices, all: all.clone(), ctors: ctors.iter().map(|c| c.0).collect(), is_rec: false, reflexive: false, nnested: 0 },
+                unsafe_,
+            });
+        }
+        block.extend(ctor_consts);
+        for k in &block {
+            self.register_name_prefixes(k.name)?;
+            if matches!(k.kind, Kind::Induct { .. }) {
+                let rec = self.m.st().names.str(k.name, "rec");
+                self.register_name_prefixes(rec)?;
+            }
+        }
+        let private = block.iter().any(|k| self.m.st_ref().names.is_private(k.name));
+        let export = if self.module_file && private { crate::modules::Exported::Absent } else { crate::modules::Exported::AsIs };
+        self.m.declare_inductive(&block, export).map_err(crate::meta::Ex::error)?;
+        let mut names: Vec<crate::name::Name> = block.iter().map(|c| c.name).collect();
+        for &t in &all {
+            names.push(self.m.st().names.str(t, "rec"));
+        }
+        let nested = match self.m.env().get(all[0]).map(|c| &c.kind) {
+            Some(Kind::Induct { nnested, .. }) => *nnested,
+            _ => 0,
+        };
+        for i in 1..=nested {
+            names.push(self.m.st().names.str(all[0], &format!("rec_{i}")));
+        }
+        for &n in &names {
+            let added = self.m.env().get(n).cloned().expect("a constant declare_inductive added");
+            self.effects.consts.push(added);
+        }
+        Ok(names)
     }
 
     /// A term with its macros expanded, outside `by` blocks and with its `do` blocks left whole: the `do` elaborator's
@@ -2523,11 +2621,9 @@ impl<C: Core> Elab<C> {
             crate::syntax::Node::Node(k, _) => *k,
             _ => return false,
         };
-        if meta.rt.host.core_macro_kinds.contains(&native_kind) { return false; }
-        let kind = self.m.st_ref().names.display(native_kind);
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let dep = meta.has_dependency_macro(native_kind, &kind);
+        let dep = meta.has_dependency_macro(native_kind);
         meta.rt.host.elab = saved;
         dep
     }
@@ -2733,6 +2829,7 @@ impl<C: Core> Elab<C> {
             match r {
                 Ok(TermOut::Unsupported) => continue,
                 Ok(TermOut::Term(e)) => out = Some(Ok(e)),
+                Ok(TermOut::AutoBound(n)) => out = Some(Err(crate::meta::Ex::AutoBound(n))),
                 Ok(TermOut::Postponed) => out = Some(Err(crate::meta::Ex::Postpone)),
                 Err(msg) => {
                     if meta.rt.trace_frames {
