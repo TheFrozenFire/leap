@@ -265,28 +265,22 @@ impl<C: Core> Elab<C> {
     }
 
     fn apply_out(&mut self, out: Out) -> crate::meta::R<()> {
-        // Attributes with `applicationTime := .beforeElaboration` (e.g. `tactic_name`, `tactic_alt`, `tactic_tag`)
-        // check `(← getEnv).find? decl` to distinguish declaration attributes from standalone `attribute [...]`
-        // commands, so they must run before `out.consts` are added to the environment.
+        // Parser declaration attributes may inspect whether the declaration already exists.
         let mut after_attrs = Vec::new();
         for (decl, attrs) in out.attrs {
             let attrs = self.command_syntax(&attrs)?;
-            let mut rest = Vec::new();
             for inst in attrs.arg(1).args() {
-                if inst.atom_val().is_some() {
-                    continue;
-                }
-                let name = self.attr_inst_name(inst);
-                if matches!(name.as_str(), "tactic_name" | "tactic_alt" | "tactic_tag") {
+                if inst.kind() != self.k.attr_instance { continue }
+                let inst = self.expand_attr_instance(inst)?;
+                let attr = self.attr_inst_name(&inst);
+                let name = self.m.st().names.str(Name::ANON, &attr);
+                if self.lean_attr_time(name) == crate::elab::lean_meta::AttrTime::BeforeElaboration {
                     let before = self.aux_decls.len();
-                    self.apply_attr(decl, inst)?;
+                    self.with_aux_name_base(decl, |me| me.apply_attr(decl, &inst))?;
                     self.commit_aux_since(before)?;
                 } else {
-                    rest.push(inst.clone());
+                    after_attrs.push((decl, inst));
                 }
-            }
-            if !rest.is_empty() {
-                after_attrs.push((decl, rest));
             }
         }
         for (c, export) in out.consts {
@@ -331,21 +325,8 @@ impl<C: Core> Elab<C> {
             let inst = self.attr_instance("app_unexpander", c, kind);
             self.defer_attribute(decl, &inst, "app_unexpander");
         }
-        for (decl, rest) in after_attrs {
-            // The attributes as `attribute [...] decl` gives them.
-            let k = |s: &str, me: &mut Self| me.m.st().names.of(s);
-            let (cmd, null) = (k("Lean.Parser.Command.attribute", self), k("null", self));
-            let mut sep = Vec::new();
-            for (i, inst) in rest.into_iter().enumerate() {
-                if i > 0 {
-                    sep.push(crate::syntax::Syntax::atom(","));
-                }
-                sep.push(inst);
-            }
-            let instances = crate::syntax::Syntax::node(null, sep);
-            let target = crate::syntax::Syntax::node(null, vec![crate::syntax::Syntax::ident(decl)]);
-            let c = crate::syntax::Syntax::node(cmd, vec![crate::syntax::Syntax::atom("attribute"), crate::syntax::Syntax::atom("["), instances, crate::syntax::Syntax::atom("]"), target]);
-            self.process_attribute(&c)?;
+        for (decl, inst) in after_attrs {
+            self.with_aux_name_base(decl, |me| me.apply_attr(decl, &inst))?;
         }
         // What the command made stays, as after the errors Lean logs.
         if !out.errors.is_empty() {
