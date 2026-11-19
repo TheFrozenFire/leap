@@ -17,9 +17,10 @@ impl<C: Core> Elab<C> {
         let Some(app) = self.match_matcher_app(e, false) else { return err("split: match application expected") };
         let eqns = self.match_eqns(app.matcher_name)?;
         let gs = self.apply_match_splitter(g, app.matcher_name, &app.matcher_levels, &app.params, &app.discrs)?;
+        let arity = app.params.len() + 1 + app.discrs.len() + app.alts.len();
         let mut out = Vec::new();
         for (i, g) in gs.into_iter().enumerate() {
-            out.push(self.simp_match_target_core(g, app.matcher_name, eqns.eqn_names[i])?);
+            out.push(self.simp_match_target_core(g, app.matcher_name, eqns.eqn_names[i], arity)?);
         }
         Ok(out)
     }
@@ -302,11 +303,11 @@ impl<C: Core> Elab<C> {
     /// Lean's `simpMatchTargetCore`: the target's applications of `matcher` reduced, or else rewritten by its
     /// equation `eqn` at reducible transparency, nothing else simplified; an overlapping alternative's equation has its
     /// conditions discharged by the goal's hypotheses (`SplitIf.mkDischarge?`).
-    fn simp_match_target_core(&mut self, g: u32, matcher: Name, eqn: Name) -> R<u32> {
+    fn simp_match_target_core(&mut self, g: u32, matcher: Name, eqn: Name, arity: usize) -> R<u32> {
         let cfg = SimpCfg { neutral: true, dsimp: false, fail_if_unchanged: false, ..SimpCfg::default() };
         let mut ctx = SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
-        ctx.unfold_pre = Some(UnfoldPre::Match { matcher, eqn });
+        ctx.unfold_pre = Some(UnfoldPre::Match { matcher, eqn, arity });
         let d = self.m.mdecl(g);
         let (t, lctx) = (d.ty, d.lctx);
         self.m.set_lctx(lctx);

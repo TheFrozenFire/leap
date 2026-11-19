@@ -168,6 +168,15 @@ vm_setup() {
   [ "$free" -ge "$FREE_MIN_GB" ] || { say "$id has $free GB of disk free after removing what can be made again, below $FREE_MIN_GB GB"; return 1; }
 }
 
+# vm_failed ID REASON: record that VM ID failed a job through no fault of the job (a dropped connection, a failed
+# preparation, a crash); a second failure within a day moves it to quarantine.
+vm_failed() {
+  ! is_host "$1" || return 0
+  mkdir -p "$R/failures"
+  echo "$(date +%s) $2" >> "$R/failures/$1"
+  [ "$(awk -v t=$(( $(date +%s) - 86400 )) '$1 >= t' "$R/failures/$1" | wc -l)" -lt 2 ] || quarantine "$1" "failed twice within a day: $2"
+}
+
 # quarantine ID REASON: take VM ID out of the pool (pool.tsv) into quarantine.tsv, with REASON, so that no lease
 # picks it until someone repairs it and moves its line back.
 quarantine() {
