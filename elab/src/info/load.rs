@@ -163,6 +163,52 @@ impl Info {
             false
         }
     }
+    /// The state of `(decl, inv)` in simp set `set` before a local simp attribute adds it, for
+    /// [`Info::undo_local_simp`].
+    pub fn mark_local_simp(&mut self, set: Name, decl: Name, inv: bool) -> LocalSimpMark {
+        let s = self.simp_data.entry(set).or_default();
+        let flags = |k: (Name, bool)| (s.erased.contains(&k), s.lemma_names.contains(&k));
+        LocalSimpMark {
+            set, decl, inv,
+            thms: s.thms.len(),
+            flags: [flags((decl, inv)), flags((decl, !inv))],
+            unfold: s.unfold.iter().find(|u| u.0 == decl).copied(),
+            unfold_erased: s.unfold_erased.contains(&decl),
+            unfold_thms: s.unfold_thms.get(&decl).cloned(),
+        }
+    }
+    /// The end of a local simp attribute's scope: the set as before it (Lean restores the scoped extension's state),
+    /// with what was added since by others kept. The theorems it added leave the trees.
+    pub fn undo_local_simp(&mut self, m: &LocalSimpMark) {
+        let s = self.simp_data.entry(m.set).or_default();
+        for j in m.thms..s.thms.len() {
+            let t = &s.thms[j];
+            if t.origin != m.decl || t.inv != m.inv {
+                continue;
+            }
+            let (keys, post) = (t.keys.clone(), t.post);
+            if s.replaced.values().any(|&r| r == j as u32) {
+                s.replaced.retain(|_, r| *r != j as u32);
+            } else if post {
+                s.post.remove(&keys, j as u32);
+            } else {
+                s.pre.remove(&keys, j as u32);
+            }
+        }
+        for (k, (erased, lemma)) in [((m.decl, m.inv), m.flags[0]), ((m.decl, !m.inv), m.flags[1])] {
+            if erased { s.erased.insert(k); } else { s.erased.remove(&k); }
+            if lemma { s.lemma_names.insert(k); } else { s.lemma_names.remove(&k); }
+        }
+        s.unfold.retain(|u| u.0 != m.decl);
+        if let Some(u) = m.unfold {
+            s.unfold.push(u);
+        }
+        if m.unfold_erased { s.unfold_erased.insert(m.decl); } else { s.unfold_erased.remove(&m.decl); }
+        match &m.unfold_thms {
+            Some(t) => { s.unfold_thms.insert(m.decl, t.clone()); }
+            None => { s.unfold_thms.remove(&m.decl); }
+        }
+    }
     /// The simp set `n` as a run sees it: the mapped set and what the run added to it.
     pub fn simp_set(&self, n: Name) -> Option<SimpSetView<'_>> {
         let (flat, added) = (self.simp_sets.get(&n), self.simp_data.get(&n));
