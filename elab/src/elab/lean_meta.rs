@@ -2390,11 +2390,12 @@ impl<C: Core> Elab<C> {
         let kind = if inst.arg(0).has_atom("scoped") { 2 } else if inst.arg(0).has_atom("local") { 1 } else { 0 };
         let stx = syntax::to_lean(&mut rt.host, &inst.arg(1));
         let ldecl = syntax::lean_name(&mut rt.host, decl);
-        // A declaration's own attributes run with its name generator; others with the command's.
+        // A declaration's own attributes run with its name generator; an `attribute` command's under the declaration's
+        // name, from a fresh counter (`applyAttributesCore`'s `withDeclName`).
         let (base, idx, parents) = if self.decl_attrs {
             (self.aux_name_base, self.aux_name_idx, self.aux_name_parents.clone())
         } else {
-            (crate::name::Name::ANON, 1, Vec::new())
+            (decl, 1, Vec::new())
         };
         let base = syntax::lean_name(&mut rt.host, base);
         // Lean's `parentIdxs` lists the innermost first.
