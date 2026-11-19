@@ -42,6 +42,22 @@ def scopeOptions (base : Options) (entries : Array (String × String)) : IO Opti
     opts := opts.insert name value
   return opts
 
+/-- Boolean and natural options the Lean caller changed since entering its frame, including resets. -/
+def changedNativeOptions (base next : Options) : IO (Array (String × String)) := do
+  let decls ← getOptionDecls
+  let add (changes : Array (String × String)) (key : Name) := Id.run do
+    let some decl := decls.find? key | return changes
+    match decl.defValue with
+    | .ofBool value => return changes.push (key.toString, toString (next.getBool key value))
+    | .ofNat value => return changes.push (key.toString, toString (next.get key value))
+    | _ => return changes
+  let mut changes := #[]
+  for (key, value) in next do
+    if base.find? key != some value then changes := add changes key
+  for (key, _) in base do
+    unless next.contains key do changes := add changes key
+  return changes
+
 /-- The options inherited by native elaboration re-entered from Lean. -/
 def coreOptions (ctx : Core.Context) : Options := ctx.options
 
