@@ -294,7 +294,27 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
             let args = vec![nm(rt, *name), nm(rt, *target)];
             call(rt, "Leap.aliasEntries", None, args, true)?
         }
-        Record::StructuralRec { .. } | Record::NoIndex { .. } | Record::Macro { .. } | Record::TermElab { .. }
+        Record::StructuralRec { name, .. } => {
+            // Interpreted declarations supply their entry with the record. Native declarations register the
+            // complete predefinition in the persistent store before publishing this record.
+            let Some(info) = rt.host.elab().m.env().structural.get(name).cloned() else {
+                return Ok((lean_rt::prims::array::mk_array(&[]), false));
+            };
+            let array = lean_rt::prims::array::mk_array;
+            let perms = info.perms.iter().map(|perm| {
+                let xs: Vec<_> = perm.iter().map(|x| x.map_or(bx(0), |k| super::env::some(bx(k as usize)))).collect();
+                array(&xs)
+            }).collect();
+            let rev_deps = info.rev_deps.iter().map(|ds| {
+                let xs: Vec<_> = ds.iter().map(|d| nat_array(d.iter().copied())).collect();
+                array(&xs)
+            }).collect();
+            let args = vec![nm(rt, *name), names(rt, &info.lparams), A::O(super::handles::expr(&mut rt.host, info.ty)),
+                A::O(super::handles::expr(&mut rt.host, info.value)), nat(info.rec_arg_pos), names(rt, &info.decl_names),
+                nat(info.num_fixed), objs(perms), objs(rev_deps)];
+            call(rt, "Leap.structuralEqnEntries", None, args, true)?
+        }
+        Record::NoIndex { .. } | Record::Macro { .. } | Record::TermElab { .. }
         | Record::DeprecatedArg { .. } => lean_rt::prims::array::mk_array(&[]),
     };
     let made = unsafe { array_size(out) } > 0;

@@ -1444,6 +1444,16 @@ fn raise<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex, meta_ctx: O, ms_ref: O,
 pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
     match e {
         crate::meta::Ex::Error(s) => meta_error(rt, &s),
+        crate::meta::Ex::AutoBound(n) => {
+            let f = rt.find_str("Leap.mkAutoBoundException").expect("auto-bound exception constructor");
+            let n = super::syntax::lean_name(&mut rt.host, n);
+            let ex = rt.call(f, &[n as u64])? as O;
+            unsafe {
+                let r = alloc_ctor(1, 1, 0);
+                ctor_set(r, 0, ex);
+                Ok(r as u64)
+            }
+        }
         crate::meta::Ex::Stuck | crate::meta::Ex::Postpone => {
             let f = if matches!(e, crate::meta::Ex::Stuck) { rt.host.fns.mk_stuck_exception } else { rt.host.fns.mk_postpone_exception };
             let e = rt.call(f, &[bx(0) as u64])? as O;
@@ -1557,6 +1567,30 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// `saveRecAppSyntax`, `holesAsSyntheticOpaque`, `checkDeprecated`).
 const TERM_CTX_HOLES_AS_SYNTHETIC_OPAQUE: usize = 9;
 
+/// `Term.withLevelNames` can narrow the caller's names. Auto-bound levels discovered during
+/// elaboration belong to its term state and are visible before the caller leaves that scope.
+fn with_term_levels<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
+    let names = super::frame::decode_levels(rt, unsafe { ctor_get(*cell_val(state), 0) });
+    let saved = std::mem::replace(&mut rt.host.elab().level_names, names.clone());
+    let result = f(rt);
+    if rt.host.elab().level_names != names {
+        let levels = super::frame::encode_levels(rt);
+        unsafe {
+            let mut st = *cell_val(state);
+            if !is_exclusive(st) {
+                let next = copy_ctor(st);
+                dec(st);
+                st = next;
+                *cell_val(state) = st;
+            }
+            dec(ctor_get(st, 0));
+            ctor_set(st, 0, levels);
+        }
+    }
+    rt.host.elab().level_names = saved;
+    result
+}
+
 // `Term.elabTerm (stx) (expectedType?) (catchExPostpone) (implicitLambda)`, then the term, meta and core
 // contexts and references: the native term elaborator.
 fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -1576,7 +1610,8 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let pending = enter_term_state(rt, a[5] as O);
     let trees0 = rt.host.elab().info.trees.len();
     let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
-    let r = super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0));
+    let r = with_term_levels(rt, a[5] as O, |rt|
+        super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0)));
     rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[5] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[9] as O).map(|c| r.and_then(|x| c.map(|()| x))));
@@ -1612,7 +1647,8 @@ fn elab_do<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let pending = enter_term_state(rt, a[3] as O);
     let trees0 = rt.host.elab().info.trees.len();
     let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
-    let r = super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.elab_do(&stx, expected));
+    let r = with_term_levels(rt, a[3] as O, |rt|
+        super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.elab_do(&stx, expected)));
     rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[3] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));

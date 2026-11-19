@@ -454,9 +454,14 @@ impl<C: Core> Elab<C> {
             return Ok(x);
         }
         let parent = lifted[i].parent;
-        let Some(pt) = self.parent_struct_type(top.name, parent, top.ty)? else {
-            let names = &self.m.st_ref().names;
-            return err(format!("cannot compute the type of parent `{}` of `{}`", names.display(parent), names.display(top.name)));
+        let pt = match self.parent_struct_type(top.name, parent, top.ty)? {
+            Some(pt) => pt,
+            None => {
+                let c = self.const_fresh(parent);
+                let ty = self.m.infer(c)?;
+                let (params, _) = self.forall_meta_telescope(ty);
+                self.m.st().apps(c, &params)
+            }
         };
         let stx = lifted[i].stx.clone();
         let v = self.elab(&stx, Some(pt))?;
@@ -544,70 +549,6 @@ impl<C: Core> Elab<C> {
             }
         }
         out
-    }
-
-    /// The parent `p` of an instance of `ty` (the structure type `s params`), as Lean's `getParentStructType?` computes
-    /// it: the parent projections from `s` to `p` applied to a local of type `ty`; `None` when the type mentions the
-    /// local or unknowns.
-    fn parent_struct_type(&mut self, s: Name, p: Name, ty: Expr) -> R<Option<Expr>> {
-        // The path of parent projections, breadth first.
-        let mut paths: Vec<(Name, Vec<(Name, Name)>)> = vec![(s, Vec::new())];
-        let mut path = None;
-        let mut i = 0;
-        while i < paths.len() && path.is_none() {
-            let (cur, pth) = paths[i].clone();
-            i += 1;
-            let Some(si) = self.m.info().structures.get(&cur).cloned() else { continue };
-            for pi in &si.parents {
-                let mut q = pth.clone();
-                q.push((cur, pi.proj_fn));
-                if pi.struct_name == p {
-                    path = Some(q);
-                    break;
-                }
-                paths.push((pi.struct_name, q));
-            }
-        }
-        let Some(path) = path else { return Ok(None) };
-        let lctx = self.m.lctx();
-        let r = (|| {
-            let xn = self.m.n("self");
-            let x = self.m.push_local(xn, ty, None, BI::Default, false);
-            let xid = self.m.fvar_id(x);
-            let mut e = x;
-            for (owner, proj) in path {
-                let Some((_, nparams, _)) = self.m.is_structure_like(owner) else { return Ok(None) };
-                let Some((lps, pty)) = self.m.find(proj).map(|k| (k.lparams.clone(), k.ty)) else { return Ok(None) };
-                let us: Vec<Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
-                let mut t = self.m.st().instantiate_lparams(pty, &lps, &us);
-                let mut f = self.m.st().cnst(proj, &us);
-                // The structure's parameters, then the structure itself.
-                for k in 0..=nparams {
-                    let tw = self.m.whnf(t);
-                    let E::Pi(_, _, d, b) = self.m.st_ref().get(tw) else { return Ok(None) };
-                    let a = if k < nparams {
-                        self.m.new_mvar(d, MKind::Natural)
-                    } else {
-                        let et = self.m.infer(e)?;
-                        if !self.m.is_def_eq(d, et)? {
-                            return Ok(None);
-                        }
-                        e
-                    };
-                    f = self.m.st().app(f, a);
-                    t = self.m.st().instantiate1(b, a);
-                }
-                e = f;
-            }
-            let pt = self.m.infer(e)?;
-            let pt = self.m.instantiate_mvars(pt);
-            if self.m.st_ref().ex.has_any_mvar(pt) || self.fvars_of(pt).contains(&xid) {
-                return Ok(None);
-            }
-            Ok(Some(pt))
-        })();
-        self.m.set_lctx(lctx);
-        r
     }
 
     /// Lean's `addParentInstanceFields`: for each parent class in resolution order whose fields are all missing and

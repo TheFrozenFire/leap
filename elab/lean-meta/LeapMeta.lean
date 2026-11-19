@@ -1,7 +1,9 @@
 module
 
 public import Lean
+import all Lean.Elab.MutualInductive
 public import Lean.Compiler.Options
+public import Lean.Elab.PreDefinition.Structural.Eqns
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
 public import Lean.Meta.Tactic.Cbv.Opaque
 public import Lean.Meta.Tactic.Cbv.CbvEvalExt
@@ -229,6 +231,7 @@ structure FrameSpec where
   configKey : UInt64
   declName? : Option Name
   levelNames : List Name
+  autoBoundVars? : Option (Array Expr)
   sectionFVars : Array (Name × Expr)
   mayPostpone : Bool
   errToSorry : Bool
@@ -265,11 +268,11 @@ def sectionVarDecls (names : Array Name) (types : Array Syntax) (kinds : Array N
 def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainModule currNamespace : Name)
     (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name) (ref : Syntax) (lctx : LocalContext)
     (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
-    (levelNames : List Name) (sectionFVars : Array (Name × Expr))
+    (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varNames : Array Name) (varTypes : Array Syntax) (varKinds : Array Nat) (varUIds : Array Name)
     (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic : Bool) : FrameSpec :=
   { env, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
-    mctx, configKey, declName?, levelNames, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
+    mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
     isNoncomputableSection, isMetaSection, isPublic, varNames, varTypes, varKinds, varUIds }
 
 /-- The run's options: the scope's, terms printed raw unless messages go to a Lean caller (`runOptions`), the trace
@@ -304,8 +307,10 @@ def FrameSpec.termContext (s : FrameSpec) : Term.Context :=
     | none => m
   let sectionFVars := s.sectionFVars.foldl (init := {}) fun m (n, e) => m.insert n e
   { declName? := s.declName?, mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
-    heedElabAsElim := s.heedElabAsElim, inPattern := s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
-    isMetaSection := s.isMetaSection, sectionVars, sectionFVars }
+    heedElabAsElim := s.heedElabAsElim, inPattern := s.inPattern, implicitLambda := !s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
+    isMetaSection := s.isMetaSection, sectionVars, sectionFVars
+    autoBoundImplicitContext := s.autoBoundVars?.map fun xs =>
+      { autoImplicitEnabled := autoImplicit.get s.opts, boundVariables := xs.toPArray' } }
 
 /-- The let variables `whnf` unfolds below default zeta-delta (`Meta.Context.zetaDeltaSet`) of Lean code calling the
 engine. -/
@@ -510,6 +515,10 @@ def mkStuckException (_ : Unit) : Exception :=
 /-- The internal exception an elaborator throws to postpone (`tryPostpone`). -/
 def mkPostponeException (_ : Unit) : Exception :=
   .internal postponeExceptionId
+
+/-- The restart requested by an auto-bound identifier in a native term callback. -/
+def mkAutoBoundException (n : Name) : Exception :=
+  .internal Elab.autoBoundImplicitExceptionId <| KVMap.empty.insert `localId n
 
 /-- The message of exception `e`. -/
 def exceptionToString (e : Exception) : IO String :=
@@ -1002,7 +1011,7 @@ def decodedExtensions : IO (Array Name) := do
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
-      aliasExtension.name]
+      aliasExtension.name, Structural.eqnInfoExt.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -1116,6 +1125,18 @@ unsafe def defaultInstanceEntries (n cls : Name) (priority : Nat) : IO (Array Re
 /-- The alias `a` of `t` (`export`). -/
 unsafe def aliasEntries (a t : Name) : IO (Array RecordEntry) :=
   return #[recordEntry aliasExtension.name ((a, t) : AliasEntry)]
+
+/-- The structural predefinition, recursion argument and fixed parameters used by smart unfolding and equations. -/
+unsafe def structuralEqnEntries (n : Name) (levelParams : Array Name) (type value : Expr) (recArgPos : Nat)
+    (declNames : Array Name) (numFixed : Nat) (perms : Array FixedParamPerm) (revDeps : Array (Array (Array Nat))) :
+    IO (Array RecordEntry) := do
+  let info : Structural.EqnInfo := {
+    declName := n
+    levelParams := levelParams.toList
+    type, value, recArgPos, declNames
+    fixedParamPerms := { numFixed, perms, revDeps }
+  }
+  return #[recordEntry Structural.eqnInfoExt.name (n, info)]
 
 /-- Custom eliminator `n` for `typeNames`, of `induction` or of `cases`, global when `scope` is anonymous. -/
 unsafe def customEliminatorEntries (n : Name) (induction : Bool) (typeNames : Array Name) (scope : Name) :
@@ -1294,7 +1315,7 @@ def recordExtensions : IO (Array Name) := do
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
-      defaultInstanceExtension.name, aliasExtension.name] ++
+      defaultInstanceExtension.name, aliasExtension.name, Structural.eqnInfoExt.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -1384,6 +1405,12 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       let e : DefaultInstanceEntry := unsafeCast entry
       out := out.push (record [("defaultInstance", nameToJson e.instanceName), ("class", nameToJson e.className),
         ("priority", e.priority)], #[⟨defaultInstanceExtension.name, entry⟩])
+  if changed.contains Structural.eqnInfoExt.name then
+    let old := Structural.eqnInfoExt.getState env₀
+    for (n, info) in (Structural.eqnInfoExt.getState env).toList do
+      unless old.contains n do
+        out := out.push (record [("structuralRec", nameToJson n), ("recArgPos", info.recArgPos)],
+          #[recordEntry Structural.eqnInfoExt.name (n, info)])
   if changed.contains aliasExtension.name then
     for entry in ← newModuleEntries env₀ env aliasExtension.name do
       let (a, t) : AliasEntry := unsafeCast entry
@@ -1550,6 +1577,17 @@ def sourceText : String := include_str "LeapMeta.lean"
 those of a class without a native port, a project's own among them. -/
 def derivingCommand (className : Name) (typeNames : Array Name) : Command.CommandElab := fun _ =>
   Lean.Elab.applyDerivingHandlers className typeNames
+
+/-- Finalize the computed fields of a checked inductive block. The native elaborator supplies the
+resolved type names and field syntax. The mutual definitions generated here re-enter it through
+`elabCommand`; the compiler gets their constructor and projection overrides in the same environment. -/
+def computedFieldsCommand : Command.CommandElab := fun block => do
+  let views := block.getArgs.map fun type =>
+    let computedFields := type[1].getArgs.map fun cf =>
+      { ref := cf, modifiers := cf[0], fieldId := cf[1].getId, type := ⟨cf[3]⟩,
+        matchAlts := ⟨cf[4]⟩ : Command.ComputedFieldView }
+    { (default : Command.InductiveView) with declName := type[0].getId, computedFields }
+  Command.applyComputedFields views
 
 /-- Lean's delta deriving for the definition `declName` (`elabMutualDef`'s `processDeriving`): each class of its
 `deriving` clause (`classes`, `derivingClass` syntax), as a command. -/

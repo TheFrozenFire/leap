@@ -1232,7 +1232,8 @@ impl<C: Core> Elab<C> {
         if !self.m.tick() {
             return Err(self.m.limit_error("elaborator"));
         }
-        if implicit_lambda && let Some(et) = expected {
+        // Lean disables implicit lambdas throughout elabPatterns, including constructor fields.
+        if implicit_lambda && !self.in_pattern && let Some(et) = expected {
             match self.try_implicit_lambda(stx, et)? {
                 ImplicitLambda::Done(r) => return Ok(r),
                 // A local variable whose type is still a metavariable: wait for its type.

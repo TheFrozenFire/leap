@@ -507,7 +507,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         };
         stages.parse += crate::instr::raw() - i0;
         if let Some((d, _)) = fe.file.unsupported.iter().next() {
-            let reason = format!("parser {} is not supported", e.m.st.names.display(*d));
+            let mut reason = format!("parser {} is not supported", e.m.st.names.display(*d));
+            if let Some((_, cause)) = cx.ps.failures.iter().rev().find(|(decl, _)| decl == d) {
+                reason.push_str(&format!(": {cause}"));
+            }
             return Status::Failed { stage: "parse", command: Some(k), line: None, kind: None, reason };
         }
         if fe.file.recovering {
@@ -528,8 +531,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         crate::tactic_dump::enter_command(e, &stx.to_syntax());
         e.enter_top_level_command(&stx, &fe.file.src);
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
-        let mut todo = std::collections::VecDeque::from([(stx, fe.file.src.clone(), None::<crate::elab::command::HandlerScope>)]);
-        while let Some((stx, text, hscope)) = todo.pop_front() {
+        let cmd = crate::elab::command::HandlerCommand::Elaborate(stx);
+        let mut todo = std::collections::VecDeque::from([(cmd, fe.file.src.clone(), None::<crate::elab::command::HandlerScope>)]);
+        while let Some((cmd, text, hscope)) = todo.pop_front() {
             if profiling { profile_command(m, cmd_line, true); }
             let meta0 = meta_instructions();
             let kernel0 = crate::instr::background();
@@ -541,11 +545,11 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
                 e.scope.ns = h.namespace;
                 e.scope.meta |= h.meta;
                 e.scope.public = h.public;
-                let r = e.elab_command(&stx);
+                let r = e.run_handler_command(cmd);
                 (e.scope.ns, e.scope.meta, e.scope.public) = saved;
                 r
             } else {
-                e.elab_command(&stx)
+                e.run_handler_command(cmd)
             };
             // Errors Lean code logged while the command ran fail it, as a command whose log has errors fails; they are
             // the command's whether or not it failed otherwise (an abort's message is made of them).
