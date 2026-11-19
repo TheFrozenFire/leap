@@ -272,6 +272,8 @@ pub struct Opts {
     pub relaxed_auto_implicit: bool,
     /// `match.ignoreUnusedAlts`
     pub match_ignore_unused_alts: bool,
+    /// `backward.inferInstanceAs.wrap.reuseSubInstances`
+    pub wrap_reuse_sub_instances: bool,
     /// `Elab.async`
     pub elab_async: bool,
     /// `maxHeartbeats` and `synthInstance.maxHeartbeats`, in thousands (0: no limit).
@@ -310,6 +312,7 @@ impl Default for Opts {
             auto_implicit: true,
             relaxed_auto_implicit: true,
             match_ignore_unused_alts: false,
+            wrap_reuse_sub_instances: true,
             elab_async: false,
             max_heartbeats: 200000,
             synth_max_heartbeats: 20000,
@@ -339,6 +342,7 @@ impl Opts {
             "autoImplicit" => self.auto_implicit = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
             "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
+            "backward.inferInstanceAs.wrap.reuseSubInstances" => self.wrap_reuse_sub_instances = on,
             "Elab.async" => self.elab_async = on,
             "hygiene" => self.hygiene = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,

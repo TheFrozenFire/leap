@@ -207,11 +207,12 @@ impl<'a, H: Host> Q<'a, H> {
                 }
                 // A `do` `match`'s patterns are the `do` elaborator's, which makes a syntax match of them a term
                 // `match` (`expand_syntax_match`).
-                // So are the patterns of `let pat := e | alt` and `let pat ← e | alt`.
+                // Preserve patterns until their enclosing syntax expands to a match.
                 let pat_at = match kind.as_str() {
                     "Lean.Parser.Term.doLetElse" => Some(3),
                     "Lean.Parser.Term.doPatDecl" => Some(0),
                     "Lean.Parser.Term.doIfLet" => Some(1),
+                    "Lean.term_Matches_|" => Some(2),
                     _ => None,
                 };
                 if let Some(at) = pat_at {
@@ -986,6 +987,7 @@ fn escape_part(s: &str) -> Option<String> {
 enum Check {
     Unconditional,
     Shape(Vec<Name>, Option<usize>),
+    Slice(usize, usize),
     Other(Stx),
 }
 
@@ -1012,6 +1014,8 @@ enum Head {
     Antiquot(Vec<Name>, Bind),
     /// A node of `kind` with the argument patterns, an identifier or a literal (`lit`).
     Node { quoted: Stx, kind: Name, args: Vec<Stx>, ident: bool, lit: bool },
+    /// A splice between fixed patterns. Its arguments match a slice of the discriminant's children.
+    Slice { prefix: usize, suffix: usize, args: Vec<Stx> },
     /// An optional splice `$[contents]?` as the whole node (`quoted`), binding the antiquotations `ids` in it.
     OptSplice { quoted: Stx, contents: Vec<Stx>, ids: Vec<Name> },
     /// A splice `$[contents]*` (`$[contents],*` with `sep_by`) as the whole node (`quoted`), binding the arrays of
@@ -1100,8 +1104,11 @@ impl<H: Host> Q<'_, H> {
                         Head::ManySplice { quoted: quoted.clone(), contents, ids, sep_by: k == "sepBy" }
                     });
                 }
-                if quoted.args().iter().any(|a| self.suffix_splice_kind(a).is_some() || self.splice_kind(a).is_some()) {
-                    return Err("match (syntax) : a pattern with a splice among other arguments".into());
+                if let Some(prefix) = quoted.args().iter().position(|a| self.suffix_splice_kind(a).is_some() || self.splice_kind(a).is_some()) {
+                    let mut args = quoted.args().to_vec();
+                    let suffix = args.len() - prefix - 1;
+                    args[prefix] = Stx::node(self.n("null"), vec![args[prefix].clone()]);
+                    return Ok(Head::Slice { prefix, suffix, args });
                 }
                 let quoted = if self.is_antiquot(quoted) {
                     let mut a = quoted.args().to_vec();
@@ -1127,6 +1134,7 @@ impl<H: Host> Q<'_, H> {
         match h.base() {
             Head::Unconditional(_) => Check::Unconditional,
             Head::Antiquot(ks, _) => Check::Shape(ks.clone(), None),
+            Head::Slice { prefix, suffix, .. } => Check::Slice(*prefix, *suffix),
             Head::Node { quoted, kind, args, ident, lit } => {
                 if *ident || *lit { Check::Other(quoted.clone()) } else { Check::Shape(vec![*kind], Some(args.len())) }
             }
@@ -1138,11 +1146,14 @@ impl<H: Host> Q<'_, H> {
 
     /// `noOpMatchAdaptPats`.
     fn adapt(taken: &Check, mut alt: Alt) -> Alt {
-        if let Check::Shape(_, Some(sz)) = taken {
-            let mut pats = vec![Pat::Hole; *sz];
-            pats.extend(alt.0);
-            alt.0 = pats;
-        }
+        let size = match taken {
+            Check::Shape(_, Some(size)) => *size,
+            Check::Slice(prefix, suffix) => prefix + 1 + suffix,
+            _ => return alt,
+        };
+        let mut pats = vec![Pat::Hole; size];
+        pats.extend(alt.0);
+        alt.0 = pats;
         alt
     }
 
@@ -1233,13 +1244,75 @@ impl<H: Host> Q<'_, H> {
                         MatchResult::Uncovered
                     }
                 }
-                Check::Unconditional => MatchResult::Undecided,
+                Check::Unconditional | Check::Slice(..) => MatchResult::Undecided,
+            },
+            Head::Slice { prefix, suffix, args } => match taken {
+                Check::Slice(p, s) if prefix == p && suffix == s => {
+                    let (pats, rhs) = rest;
+                    let mut all: Vec<_> = args.iter().cloned().map(Pat::Quot).collect();
+                    all.extend(pats);
+                    MatchResult::Covered((all, rhs), true)
+                }
+                Check::Slice(..) => MatchResult::Uncovered,
+                _ => MatchResult::Undecided,
             },
             Head::OptSplice { quoted, .. } | Head::ManySplice { quoted, .. } => match taken {
                 Check::Other(stx2) if quoted.struct_eq(stx2) => MatchResult::Covered(rest, true),
                 _ => MatchResult::Undecided,
             },
         }
+    }
+
+    fn pattern_vars(&mut self, pat: &Pat, vars: &mut Vec<Syntax>) -> R<()> {
+        match pat {
+            Pat::Hole => {}
+            Pat::Quot(q) => vars.extend(self.antiquotation_ids(q)?.into_iter().map(Syntax::ident)),
+            Pat::Var(n) => vars.push(Syntax::ident(*n)),
+            Pat::At(n, p) => {
+                self.pattern_vars(p, vars)?;
+                vars.push(Syntax::ident(*n));
+            }
+        }
+        Ok(())
+    }
+
+    fn pattern_syntax(&mut self, pat: &Pat) -> Syntax {
+        match pat {
+            Pat::Quot(q) => self.node("Lean.Parser.Term.quot", vec![Syntax::atom("`("), q.to_syntax(), Syntax::atom(")")]),
+            Pat::Hole => self.hole(),
+            Pat::Var(n) => Syntax::ident(*n),
+            Pat::At(n, p) => {
+                let ty = self.null(vec![]);
+                let p = self.pattern_syntax(p);
+                self.node("Lean.Parser.Term.namedPattern", vec![Syntax::ident(*n), Syntax::atom("@"), ty, p])
+            }
+        }
+    }
+
+    fn let_delayed(&mut self, name: Syntax, binders: Vec<Syntax>, rhs: Syntax, body: Syntax) -> Syntax {
+        let id = self.node("Lean.Parser.Term.letId", vec![name]);
+        let binders = self.null(binders);
+        let ty = self.null(vec![]);
+        let decl = self.node("Lean.Parser.Term.letIdDecl", vec![id, binders, ty, Syntax::atom(":="), rhs]);
+        let decl = self.node("Lean.Parser.Term.letDecl", vec![decl]);
+        let semi = self.null(vec![Syntax::atom(";")]);
+        self.node("Lean.Parser.Term.let_delayed", vec![Syntax::atom("let_delayed"), decl, semi, body])
+    }
+
+    /// Lean's `deduplicate`: both branches may use this alternative. Bind its RHS once, taking
+    /// the variables of its patterns (or Unit so it is evaluated only in the selected branch).
+    fn deduplicate(&mut self, alt: &Alt, lets: &mut Vec<(Syntax, Vec<Syntax>, Syntax)>) -> R<Alt> {
+        let (pats, rhs) = alt;
+        if rhs.kind() == self.n("Lean.Parser.Term.app") && rhs.arg(0).is_ident() && rhs.arg(1).args().iter().all(Syntax::is_ident) {
+            return Ok(alt.clone());
+        }
+        let name = Syntax::ident(self.fresh("rhs"));
+        let mut vars = vec![];
+        for p in pats { self.pattern_vars(p, &mut vars)?; }
+        let args = if vars.is_empty() { vec![self.cid("Unit.unit")] } else { vars.clone() };
+        if vars.is_empty() { vars.push(self.hole()); }
+        lets.push((name.clone(), vars, rhs.clone()));
+        Ok((pats.clone(), self.app(name, args)))
     }
 
     /// `compileStxMatch`.
@@ -1257,23 +1330,42 @@ impl<H: Host> Q<'_, H> {
         let discr_var = self.fresh("__discr");
         let mut yes = Vec::new();
         let mut non_exhaustive = Vec::new();
+        let mut undecided = Vec::new();
+        let mut lets = Vec::new();
         for (i, alt) in alts.iter().enumerate() {
             let h = if i == 0 { head.clone() } else { self.head(&alt.0[0])? };
             let rest = (alt.0[1..].to_vec(), alt.1.clone());
             match self.on_match(&h, &taken, rest, discr_var) {
-                MatchResult::Covered(a, exh) => {
+                MatchResult::Covered(a, exh) if undecided.is_empty() => {
                     yes.push(a);
                     if !exh {
                         non_exhaustive.push(alt.clone());
                     }
                 }
-                MatchResult::Undecided => return Err("match (syntax): alternatives the first one's test does not decide".into()),
+                MatchResult::Undecided | MatchResult::Covered(..) => {
+                    let alt = self.deduplicate(alt, &mut lets)?;
+                    undecided.push(alt.clone());
+                    non_exhaustive.push(alt);
+                }
                 MatchResult::Uncovered => non_exhaustive.push(alt.clone()),
             }
         }
         let d = Syntax::ident(discr_var);
         let rest: Vec<Syntax> = discrs[1..].to_vec();
-        let body = match head.base() {
+        if !undecided.is_empty() {
+            let mut pats = Self::adapt(&taken, (vec![], Syntax::missing())).0;
+            let mut ds = vec![d.clone()];
+            for _ in &rest {
+                let v = self.fresh("__discr");
+                pats.push(Pat::Var(v));
+                ds.push(Syntax::ident(v));
+            }
+            let alts = undecided.into_iter().map(|(ps, rhs)| {
+                (ps.iter().map(|p| self.pattern_syntax(p)).collect(), rhs)
+            }).collect();
+            yes.push((pats, self.mk_match(ds, alts)));
+        }
+        let mut body = match head.base() {
             Head::At(..) => unreachable!("a base head"),
             Head::Unconditional(_) => self.compile(rest, yes)?,
             Head::Antiquot(ks, _) => {
@@ -1320,6 +1412,31 @@ impl<H: Host> Q<'_, H> {
                 let eq = self.capp("Eq", vec![cond, tru]);
                 self.capp("ite", vec![eq, y, n])
             }
+            Head::Slice { prefix, suffix, .. } => {
+                let count = self.capp("Lean.Syntax.getNumArgs", vec![d.clone()]);
+                let fixed = self.num_lit((prefix + suffix) as u64);
+                let cond = self.capp("GE.ge", vec![count.clone(), fixed]);
+                let mut ds = Vec::new();
+                for i in 0..*prefix {
+                    let idx = self.num_lit(i as u64);
+                    ds.push(self.capp("Lean.Syntax.getArg", vec![d.clone(), idx]));
+                }
+                let args = self.capp("Lean.Syntax.getArgs", vec![d.clone()]);
+                let start = self.num_lit(*prefix as u64);
+                let tail = self.num_lit(*suffix as u64);
+                let stop = self.capp("Nat.sub", vec![count.clone(), tail]);
+                let middle = self.capp("Array.extract", vec![args, start, stop]);
+                ds.push(self.capp("Lean.mkNullNode", vec![middle]));
+                for i in (1..=*suffix).rev() {
+                    let offset = self.num_lit(i as u64);
+                    let idx = self.capp("Nat.sub", vec![count.clone(), offset]);
+                    ds.push(self.capp("Lean.Syntax.getArg", vec![d.clone(), idx]));
+                }
+                ds.extend(rest);
+                let y = self.compile(ds, yes)?;
+                let n = self.compile(discrs.clone(), non_exhaustive)?;
+                self.capp("ite", vec![cond, y, n])
+            }
             Head::OptSplice { contents, ids, .. } => {
                 // `let_delayed yes _ ids* := yes; if __discr.isNone then yes () none… else match __discr with
                 // | `(contents) => yes () (some ids)… | _ => no`.
@@ -1346,13 +1463,7 @@ impl<H: Host> Q<'_, H> {
                 let hole = self.node("Lean.Parser.Term.hole", vec![Syntax::atom("_")]);
                 let mut binders = vec![hole];
                 binders.extend(ids.iter().map(|&x| Syntax::ident(x)));
-                let let_id = self.node("Lean.Parser.Term.letId", vec![yes_id]);
-                let bs = self.null(binders);
-                let ty = self.null(Vec::new());
-                let decl = self.node("Lean.Parser.Term.letIdDecl", vec![let_id, bs, ty, Syntax::atom(":="), y]);
-                let decl = self.node("Lean.Parser.Term.letDecl", vec![decl]);
-                let semi = self.null(vec![Syntax::atom(";")]);
-                self.node("Lean.Parser.Term.let_delayed", vec![Syntax::atom("let_delayed"), decl, semi, body])
+                self.let_delayed(yes_id, binders, y, body)
             }
             Head::ManySplice { contents, ids, sep_by, .. } => {
                 // `match (__discr.getArgs).mapM (fun | `(contents) => some tuple | _ => none) with | some res => yes
@@ -1391,6 +1502,9 @@ impl<H: Host> Q<'_, H> {
                 self.mk_match(vec![mapped], vec![(vec![some_p], y), (vec![none_p], n)])
             }
         };
+        for (name, binders, rhs) in lets {
+            body = self.let_delayed(name, binders, rhs, body);
+        }
         Ok(self.binding("have", d, discrs[0].clone(), body))
     }
 

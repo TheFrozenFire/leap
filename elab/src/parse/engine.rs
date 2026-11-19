@@ -731,13 +731,15 @@ pub struct Engine<'a> {
     pub antiquot_expr: Pid,
     /// Unsupported parsers run, by declaration.
     pub unsupported: FxHashMap<Name, u32>,
+    /// The first error running a Lean parser, including errors inside a native callback.
+    pub lean_error: Option<(Name, String)>,
     /// Parser declarations the parse named (`parserOfStack`) that are not read yet.
     pub needed: Vec<Name>,
 }
 
 impl<'a> Engine<'a> {
     pub fn new(g: &'a Graph, rt: &'a mut dyn Interp, k: &'a Kinds, src: &'a str, lines: &'a [u32], antiquot_expr: Pid) -> Engine<'a> {
-        Engine { g, rt, k, src, lines, antiquot_expr, unsupported: FxHashMap::default(), needed: Vec::new() }
+        Engine { g, rt, k, src, lines, antiquot_expr, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new() }
     }
 
     /// Run a predicate closure; one that fails to evaluate counts as unsupported and is false.
@@ -1312,6 +1314,7 @@ impl<'a> Engine<'a> {
                 let (g, k, src, lines, ae) = (self.g, self.k, self.src, self.lines, self.antiquot_expr);
                 let rt: &mut dyn Interp = &mut *self.rt;
                 let (mut unsupported, mut needed): (FxHashMap<Name, u32>, Vec<Name>) = (FxHashMap::default(), Vec::new());
+                let mut lean_error = None;
                 let mut native = |id: Pid, input: &str, c: &Ctx, s: &mut St| {
                     let own;
                     let lines: &[u32] = if input == src {
@@ -1326,15 +1329,18 @@ impl<'a> Engine<'a> {
                         *unsupported.entry(n).or_default() += k;
                     }
                     needed.extend(e.needed);
+                    if lean_error.is_none() { lean_error = e.lean_error; }
                 };
                 let r = lean.run(*h, src, c, s, &mut native);
                 for (n, k) in unsupported {
                     *self.unsupported.entry(n).or_default() += k;
                 }
                 self.needed.extend(needed);
+                if self.lean_error.is_none() { self.lean_error = lean_error; }
                 if let Err(m) = r {
                     *self.unsupported.entry(*decl).or_default() += 1;
                     s.mk_unexpected(&format!("Lean parser {}: {m}", self.rt.names().display(*decl)), true);
+                    self.lean_error.get_or_insert((*decl, m));
                 }
             }
             P::Unsupported(n) => {

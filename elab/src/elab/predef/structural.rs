@@ -1214,7 +1214,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `zetaReduce`: let-bound locals of the context replaced by their values, with beta reduction (a
     /// `have` of the context stays), and the expression's own `let`s and `have`s by theirs.
-    pub(super) fn zeta_reduce(&mut self, e: Expr) -> Expr {
+    pub(in crate::elab) fn zeta_reduce(&mut self, e: Expr) -> Expr {
         let mut memo = rustc_hash::FxHashMap::default();
         self.zeta_reduce_memo(e, &mut memo)
     }

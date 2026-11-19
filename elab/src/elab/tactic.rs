@@ -41,7 +41,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn run_tactic(&mut self, mvar: u32, code: &Syntax) -> R<()> {
         let d = self.m.mdecl(mvar).clone();
         let was_exporting = self.module_file && self.exporting();
-        if !(was_exporting && self.m.is_prop(d.ty)) {
+        if !was_exporting || self.m.opts().proofs_in_public || !self.m.is_prop(d.ty) {
             return self.run_tactic_core(mvar, code);
         }
         let saved_lctx = self.m.lctx();
@@ -563,9 +563,8 @@ impl<C: Core> Elab<C> {
             for h in stx.arg(1).args() {
                 let g = self.main_goal(goals)?;
                 self.enter_goal(g);
-                let Some(n) = h.ident_name() else { return err("subst: hypothesis expected") };
-                let Some((x, _)) = self.resolve_local(n) else { return err("subst: unknown hypothesis") };
-                let x = self.m.fvar_id(x);
+                let e = self.elab_term_for_apply(h, Postpone::No)?;
+                let E::FVar(x) = self.m.st_ref().get(e) else { return err("subst: expected a reference to a local variable") };
                 let d = self.m.fdecl(x);
                 goals[0] = if d.val.is_some() && !d.nondep { self.subst_let(g, x)? } else { self.subst(g, x)? };
             }
@@ -1280,7 +1279,7 @@ impl<C: Core> Elab<C> {
 
     /// `elabTermForApply`: an identifier as it resolves (`resolveId?`), otherwise the term without
     /// expected type, its instances free to wait for a later unification (`mayPostpone`).
-    pub(super) fn elab_term_for_apply(&mut self, stx: &Syntax) -> R<Expr> {
+    pub(super) fn elab_term_for_apply(&mut self, stx: &Syntax, postpone: Postpone) -> R<Expr> {
         let resolved = match stx.ident_name() {
             Some(n) => match self.resolve_name(n, stx.pre(), &[]) {
                 Ok(mut cs) if cs.len() == 1 && cs[0].1.is_empty() => Some(cs.remove(0).0),
@@ -1290,7 +1289,7 @@ impl<C: Core> Elab<C> {
         };
         let e = match resolved {
             Some(e) => e,
-            None => self.with_synthesize_as(Postpone::Yes, |el| el.elab_term(stx, None, true, false))?,
+            None => self.with_synthesize_as(postpone, |el| el.elab_term(stx, None, true, false))?,
         };
         Ok(self.m.instantiate_mvars(e))
     }
@@ -1298,7 +1297,7 @@ impl<C: Core> Elab<C> {
     fn tac_apply(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         self.enter_goal(g);
-        let e = self.elab_term_for_apply(stx)?;
+        let e = self.elab_term_for_apply(stx, Postpone::Yes)?;
         let new = self.apply_core(g, e)?;
         self.synthesize(Postpone::No)?;
         goals.splice(0..1, new);

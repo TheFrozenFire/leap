@@ -133,11 +133,6 @@ impl Exts {
             dec(*state);
             false
         });
-        self.dependency_entries.retain(|&(layer, _), entries| {
-            if layer == 0 || self.import_plan.last.get(&layer).is_some_and(|&last| last >= current) { return true; }
-            dec(*entries);
-            false
-        });
         for imports in self.scoped_imports.values_mut() {
             if !imports.lifetime.planned { continue; }
             imports.states.retain(|key, (state, scoped)| {
@@ -253,14 +248,11 @@ mod tests {
         let replayed = mk(0, &[bx(43)], 0);
         let saved_replay = State::retain(replayed);
         exts.dependency_states.insert((3, 0), replayed);
-        inc(expired);
-        exts.dependency_entries.insert((1, 0), lean_rt::prims::array::mk_array(&[expired]));
         exts.advance_import_plan("first");
         assert_eq!(exts.dependency_states.len(), 2);
         assert_eq!(unsafe { ctor_get(saved_replay.0, 0) }, bx(43));
         exts.advance_import_plan("second");
         assert!(!exts.dependency_states.contains_key(&(1, 0)));
-        assert!(!exts.dependency_entries.contains_key(&(1, 0)));
         assert_eq!(exts.dependency_states[&(2, 0)], live);
         assert_eq!(unsafe { ctor_get(saved.0, 0) }, bx(37));
         for (_, state) in exts.dependency_states.drain() { dec(state); }

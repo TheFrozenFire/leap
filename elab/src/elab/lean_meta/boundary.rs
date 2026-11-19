@@ -823,6 +823,46 @@ pub(super) fn instantiate_lmvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64
 
 // Term primitives (all arguments borrowed).
 
+/// The scopes' option objects kept by `frame_options` at most.
+const FRAME_OPTIONS_KEPT: usize = 64;
+
+/// `Leap.keptFrameOptions (opts) (traces) (forwarded)` (`opts`, `traces` borrowed): `Leap.frameOptionsOf`, kept for
+/// each options object while no trace class is enabled (the scopes' options objects are the host's, memoized).
+fn frame_options<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (opts, traces, forwarded) = (a[0] as O, a[1] as O, a[2] != 0);
+    let keep = is_scalar(traces);
+    if keep && let Some(&(_, _, v)) = rt.host.frame_options.iter().find(|&&(o, f, _)| o == opts && f == forwarded) {
+        inc(v);
+        return Ok(v as u64);
+    }
+    let f = rt.find_str("Leap.frameOptionsOf").expect("Leap.frameOptionsOf");
+    let args = [super::env::borrowed_argument(rt, f, 0, opts), super::env::borrowed_argument(rt, f, 1, traces), forwarded as u64];
+    let v = rt.call(f, &args)? as O;
+    if keep {
+        if rt.host.frame_options.len() == FRAME_OPTIONS_KEPT {
+            for (o, _, v) in rt.host.frame_options.drain(..) { dec(o); dec(v); }
+        }
+        inc(opts);
+        inc(v);
+        rt.host.frame_options.push((opts, forwarded, v));
+    }
+    Ok(v as u64)
+}
+
+/// `Leap.keptKeyedConfig (key)`: `Leap.keyedConfigOf`, kept for each key.
+fn keyed_config<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let key = a[0];
+    if let Some(&v) = rt.host.keyed_configs.get(&key) {
+        inc(v);
+        return Ok(v as u64);
+    }
+    let f = rt.find_str("Leap.keyedConfigOf").expect("Leap.keyedConfigOf");
+    let v = rt.call(f, &[key])? as O;
+    inc(v);
+    rt.host.keyed_configs.insert(key, v);
+    Ok(v as u64)
+}
+
 /// `Leap.initHeartbeats ()`: the heartbeat count the running command's budget starts from.
 fn init_heartbeats<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(lean_rt::prims::num::mk_nat_u64(rt.host.elab().m.hb_core_init()) as u64)
@@ -1444,6 +1484,16 @@ fn raise<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex, meta_ctx: O, ms_ref: O,
 pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
     match e {
         crate::meta::Ex::Error(s) => meta_error(rt, &s),
+        crate::meta::Ex::AutoBound(n) => {
+            let f = rt.find_str("Leap.mkAutoBoundException").expect("auto-bound exception constructor");
+            let n = super::syntax::lean_name(&mut rt.host, n);
+            let ex = rt.call(f, &[n as u64])? as O;
+            unsafe {
+                let r = alloc_ctor(1, 1, 0);
+                ctor_set(r, 0, ex);
+                Ok(r as u64)
+            }
+        }
         crate::meta::Ex::Stuck | crate::meta::Ex::Postpone => {
             let f = if matches!(e, crate::meta::Ex::Stuck) { rt.host.fns.mk_stuck_exception } else { rt.host.fns.mk_postpone_exception };
             let e = rt.call(f, &[bx(0) as u64])? as O;
@@ -1490,7 +1540,7 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     super::info::freeze_command_trees(rt, s_ref)?;
     let trees0 = rt.host.elab().info.trees.len();
     rt.host.elab().info_readers += 1;
-    let r = super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| Ok(super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx))));
+    let r = super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| Ok(super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_nested_command(&stx))));
     rt.host.elab().info_readers -= 1;
     // A structured error's terms go to Lean before the engine's terms are discarded below.
     let thrown = match &r {
@@ -1557,6 +1607,30 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// `saveRecAppSyntax`, `holesAsSyntheticOpaque`, `checkDeprecated`).
 const TERM_CTX_HOLES_AS_SYNTHETIC_OPAQUE: usize = 9;
 
+/// `Term.withLevelNames` can narrow the caller's names. Auto-bound levels discovered during
+/// elaboration belong to its term state and are visible before the caller leaves that scope.
+fn with_term_levels<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
+    let names = super::frame::decode_levels(rt, unsafe { ctor_get(*cell_val(state), 0) });
+    let saved = std::mem::replace(&mut rt.host.elab().level_names, names.clone());
+    let result = f(rt);
+    if rt.host.elab().level_names != names {
+        let levels = super::frame::encode_levels(rt);
+        unsafe {
+            let mut st = *cell_val(state);
+            if !is_exclusive(st) {
+                let next = copy_ctor(st);
+                dec(st);
+                st = next;
+                *cell_val(state) = st;
+            }
+            dec(ctor_get(st, 0));
+            ctor_set(st, 0, levels);
+        }
+    }
+    rt.host.elab().level_names = saved;
+    result
+}
+
 // `Term.elabTerm (stx) (expectedType?) (catchExPostpone) (implicitLambda)`, then the term, meta and core
 // contexts and references: the native term elaborator.
 fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -1576,7 +1650,8 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let pending = enter_term_state(rt, a[5] as O);
     let trees0 = rt.host.elab().info.trees.len();
     let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
-    let r = super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0));
+    let r = with_term_levels(rt, a[5] as O, |rt|
+        super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0)));
     rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[5] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[9] as O).map(|c| r.and_then(|x| c.map(|()| x))));
@@ -1612,7 +1687,8 @@ fn elab_do<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let pending = enter_term_state(rt, a[3] as O);
     let trees0 = rt.host.elab().info.trees.len();
     let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
-    let r = super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.elab_do(&stx, expected));
+    let r = with_term_levels(rt, a[3] as O, |rt|
+        super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.elab_do(&stx, expected)));
     rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[3] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
@@ -1827,6 +1903,40 @@ fn mk_app_m_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     mk_app_m_with(rt, a, false)
 }
 
+/// `setComputedFields (computedFields)` with the Meta and Core contexts and states: the native port
+/// (`Elab::lean_computed_fields`) in the environment of Lean code's Core state, whose constants Lean code's
+/// environment has from then on, as Lean's `addDecl`s put them there.
+fn set_computed_fields<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if !(rt.host.command && rt.host.realizing.is_empty()) {
+        return meta_error(rt, "setComputedFields from Lean code outside a command elaborator");
+    }
+    let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
+    if let Err(e) = commit_command_aux(rt, a[4] as O)? {
+        leave(rt, a[2] as O, old, &[])?;
+        return meta_error(rt, &format!("{e:?}"));
+    }
+    let arr = a[0] as O;
+    let mut blocks = Vec::new();
+    for i in 0..unsafe { array_size(arr) } {
+        let pair = unsafe { array_get(arr, i) };
+        let ind = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(pair, 0) });
+        let fs = unsafe { ctor_get(pair, 1) };
+        let fields = (0..unsafe { array_size(fs) }).map(|k| super::syntax::native_name(&mut rt.host, unsafe { array_get(fs, k) })).collect();
+        blocks.push((ind, fields));
+    }
+    let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
+    let before = rt.host.elab().effects.consts.len();
+    let r = super::overlay::with(rt, env, |rt| Ok(rt.host.elab().lean_computed_fields(&blocks)))?;
+    let names: Vec<crate::name::Name> = rt.host.elab().effects.consts[before..].iter().map(|c| c.name).collect();
+    super::env::added_constants(rt, &names, a[4] as O);
+    if let Err(e) = engine_err(rt, r) {
+        leave(rt, a[2] as O, old, &[])?;
+        return e;
+    }
+    leave(rt, a[2] as O, old, &[])?;
+    ok(bx(0))
+}
+
 /// `mkAuxTheorem (type) (value) (zetaDelta) (kind?) (cache)` and the Meta context and state: the elaborator's
 /// auxiliary lemma of the closure of `value : type`, named, made private or public and taken from the module's cache
 /// as the native tactics' are, applied to what it closes over.
@@ -1967,6 +2077,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.getReducibilityStatusCore", reducibility_status),
         ("Lean.Meta.canUnfoldDefault", can_unfold_default),
         ("Leap.initHeartbeats", init_heartbeats),
+        ("Leap.keptFrameOptions", frame_options),
+        ("Leap.keptKeyedConfig", keyed_config),
         ("Leap.auxDeclNGen", aux_decl_ngen),
         ("Leap.setAuxDeclNGen", set_aux_decl_ngen),
         ("Leap.passMessages", pass_messages),
@@ -1985,6 +2097,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.mkAuxTheorem", mk_aux_theorem),
         ("Lean.Meta.mkAppM", mk_app_m),
         ("Lean.Meta.mkAppM'", mk_app_m_term),
+        ("Lean.Elab.ComputedFields.setComputedFields", set_computed_fields),
     ];
     for (n, f) in ps {
         rt.over(n, *f, b);
