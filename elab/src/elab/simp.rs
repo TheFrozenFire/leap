@@ -3277,7 +3277,7 @@ impl<C: Core> Elab<C> {
         let n = |_: &Self| -> R<u32> {
             let lit = val.arg(0);
             let s = lit.atom_val().or(val.atom_val()).unwrap_or("").to_string();
-            s.parse().map_err(|_| crate::meta::Ex::Error(format!("simp: `{name}` expects a numeral")))
+            s.parse().map_err(|_| crate::meta::Ex::Error(format!("simp: `{name}` expects a numeral").into()))
         };
         match name {
             "maxSteps" => cfg.max_steps = n(self)?,

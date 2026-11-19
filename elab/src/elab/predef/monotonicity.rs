@@ -88,7 +88,7 @@ impl<C: Core> Elab<C> {
         let n = self.m.n(c);
         let e = self.const_fresh(n);
         self.apply_core_cfg(g, e, false).map_err(|ex| match ex {
-            Ex::Error(m) => Ex::Error(format!("Could not apply {c}:\n{m}")),
+            Ex::Error(m) => Ex::Error(format!("Could not apply {c}:\n{m}").into()),
             ex => ex,
         })
     }

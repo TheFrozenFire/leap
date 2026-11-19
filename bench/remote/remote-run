@@ -82,6 +82,7 @@ if [ "$role" = kernel ]; then
   # The Lean project's dependencies come from the host; its own build stays on the VM.
   sync_packages "$id" "$top/kernel/verification/aeneas/lean"
   sync_kernel_data "$id"
+  kernel_verify_build "$id" "$top/kernel/verification/aeneas/lean"
 fi
 if [ "$role" != kernel ]; then
   shared_read_lock
@@ -142,6 +143,13 @@ read -r peak oom < <(vm_ssh "$id" "echo \$(tail -1 $J/peak 2>/dev/null) \$([ -e 
 type=$(bo info "$id" | jq -r .sandbox.type)
 say "peak memory $(( ${peak:-0} / 1048576 )) GiB on $id ($type)"
 [ -z "$oom" ] || say "the job ran out of memory on $id ($type); run it again with REMOTE_TYPE=xlarge for a 32 GB VM"
+# A job that failed for want of disk failed through the VM: remote-run exits 255 as for a lost job, and the VM frees
+# its disk now (vm_setup) or leaves the pool.
+if [ "$status" != 0 ] && vm_ssh "$id" "grep -qs 'No space left on device' $J/err $J/out"; then
+  say "the job failed because $id ran out of disk, which is the VM's failure, not the job's; run it again"
+  vm_setup "$id" || quarantine "$id" "out of disk after a job"
+  status=255
+fi
 outs=$(mktemp)
 tmps+=("$outs")
 for delay in 0 10 30 60 120; do
