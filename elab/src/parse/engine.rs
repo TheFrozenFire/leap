@@ -344,6 +344,17 @@ impl Graph {
         self.nodes[id as usize] = p;
         self.infos[id as usize] = None;
     }
+    /// A parser named by `parserOfStack` reads its declaration's cached info. Intermediate
+    /// combinators can compute theirs again from the graph if a later parser uses them.
+    pub(super) fn retain_decl_infos(&mut self) {
+        let mut keep = vec![false; self.infos.len()];
+        for &id in self.decls.values() {
+            keep[id as usize] = true;
+        }
+        for (slot, keep) in self.infos.iter_mut().zip(keep) {
+            if !keep { *slot = None; }
+        }
+    }
     /// The info of a parser whose info was computed.
     pub fn info_cached(&self, id: Pid) -> Rc<PInfo> {
         self.infos[id as usize].clone().expect("parser info computed")
@@ -429,6 +440,25 @@ mod info_cache {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn dependency_cache_retains_named_parser_info_and_recomputes_its_children() {
+            let mut graph = Graph::default();
+            let token = graph.add(P::SymbolNoAntiquot("jsx".into()));
+            let node = graph.add(P::Node(Name(7), token));
+            let parser = graph.add(P::Alias(node));
+            graph.decls.insert(Name(8), parser);
+            let expected = graph.info(parser);
+            graph.retain_decl_infos();
+            let bytes = bincode::serialize(&graph).unwrap();
+            let mut restored: Graph = bincode::deserialize(&bytes).unwrap();
+            assert!(restored.infos[node as usize].is_none());
+            for info in [restored.info_cached(parser), restored.info(node)] {
+                assert_eq!(info.first, expected.first);
+                assert_eq!(info.tokens, expected.tokens);
+                assert_eq!(info.kinds, expected.kinds);
+            }
+        }
 
         #[test]
         fn wrappers_share_info_after_cache_roundtrip() {
