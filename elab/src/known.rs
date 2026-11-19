@@ -64,6 +64,7 @@ known! {
     decidable = "Decidable",
     lift = "liftCoeM",
     tc_param = "_tc",
+    inaccessible = "_inaccessible",
     private_prefix = "_private",
     root_prefix = "_root_",
     function = "Function",

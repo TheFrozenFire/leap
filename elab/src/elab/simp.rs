@@ -3530,14 +3530,9 @@ impl<C: Core> Elab<C> {
         for it in items {
             let k = it.kind();
             if k == k_star {
-                for x in self.m.ctx_fvars(self.m.lctx()) {
-                    // `getPropHyps`: not an implementation detail (the auxiliary declaration a recursive call uses).
-                    if self.aux_rec_decls.iter().any(|&(y, _)| y == x) || self.m.fdecl(x).impl_detail {
-                        continue;
-                    }
-                    let d = self.m.fdecl(x);
-                    let (ty, name) = (d.ty, d.name);
-                    if self.m.is_prop(ty) && !self.m.st_ref().names.display(name).contains('✝') {
+                for x in self.local_hyps() {
+                    let ty = self.m.fdecl(x).ty;
+                    if self.m.is_prop(ty) {
                         let h = self.m.st().fvar(x);
                         self.add_hyp_thm(&mut ctx, h, false, false)?;
                     }
@@ -3771,6 +3766,7 @@ impl<C: Core> Elab<C> {
             && b.private == private
             && decls.iter().zip(&b.consts).all(|(&(c, inv, _, _), t)| {
                 self.simp_const_thms.get(&(c, inv)).is_some_and(|(t2, found)| std::rc::Rc::ptr_eq(t, t2) && self.const_thms_readable(found, &current))
+                    || self.simp_const_thms_decl.get(&(c, inv)).is_some_and(|t2| std::rc::Rc::ptr_eq(t, t2))
             })
             && b.aux.iter().all(|&n| self.module_aux_lemmas.iter().any(|l| l.name == n) && self.m.find(n).is_some())
         {
@@ -3791,8 +3787,8 @@ impl<C: Core> Elab<C> {
         }
         let mut consts = Vec::with_capacity(decls.len());
         for &(c, inv, _, _) in decls {
-            match self.simp_const_thms.get(&(c, inv)) {
-                Some((t, _)) => consts.push(t.clone()),
+            match self.simp_const_thms.get(&(c, inv)).map(|(t, _)| t).or_else(|| self.simp_const_thms_decl.get(&(c, inv))) {
+                Some(t) => consts.push(t.clone()),
                 None => return Ok(()),
             }
         }
@@ -3809,6 +3805,15 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// The theorems of constant `c` (in direction `inv`) this declaration may read: shared ones, or its own.
+    fn cached_const_thms(&mut self, c: Name, inv: bool) -> Option<std::rc::Rc<Vec<ConstThm>>> {
+        let current = self.current_found();
+        match self.simp_const_thms.get(&(c, inv)) {
+            Some((t, found)) if self.const_thms_readable(found, &current) => Some(t.clone()),
+            _ => self.simp_const_thms_decl.get(&(c, inv)).cloned(),
+        }
+    }
+
     /// The record a result computed now would be shared under (`None` when this declaration looked up the hidden
     /// target outside one).
     fn current_found(&mut self) -> Option<crate::meta::Found> {
@@ -3817,9 +3822,11 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether a constant's theorems shared under `found` may be used: the ones this declaration made (`current`),
-    /// which depend on the constant's type only, or ones `shared_readable` lets it read.
+    /// which depend on the constant's type only, or ones of another declaration that looked up no constant hidden
+    /// here. Their computation read no auxiliary declaration of the declaration that made them (it would not have
+    /// shared them), so one that declaration read later does not matter.
     fn const_thms_readable(&self, found: &crate::meta::Found, current: &Option<crate::meta::Found>) -> bool {
-        current.as_ref().is_some_and(|c| std::rc::Rc::ptr_eq(c, found)) || self.m.shared_readable(found)
+        current.as_ref().is_some_and(|c| std::rc::Rc::ptr_eq(c, found)) || self.m.shared_readable_without_aux(found)
     }
 
     pub(crate) fn add_local_thm(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
@@ -3829,16 +3836,17 @@ impl<C: Core> Elab<C> {
             ctx.erased.remove(&o);
         }
         // A constant's theorems depend on the environment only, so they are shared with later declarations.
-        let current = self.current_found();
-        let thms = match self.simp_const_thms.get(&(c, inv)) {
-            Some((t, found)) if self.const_thms_readable(found, &current) => t.clone(),
-            _ => {
+        let thms = match self.cached_const_thms(c, inv) {
+            Some(t) => t,
+            None => {
                 let mark = self.m.shared_begin();
                 let t = self.const_thms(c, inv);
                 let found = self.m.shared_end(mark);
                 let t = std::rc::Rc::new(t?);
                 if let Some(found) = found {
                     self.simp_const_thms.insert((c, inv), (t.clone(), found));
+                } else {
+                    self.simp_const_thms_decl.insert((c, inv), t.clone());
                 }
                 t
             }
@@ -4383,8 +4391,7 @@ impl<C: Core> Elab<C> {
         let fail = ctx.cfg.fail_if_unchanged;
         ctx.cfg.fail_if_unchanged = false;
         let target = self.goal_type(g);
-        let lctx = self.m.lctx();
-        let xs = self.m.ctx_fvars(lctx);
+        let xs = self.local_hyps();
         let id_base = self.m.n("_simp_all");
         let mut next_id = 0u64;
         let mut entries = Vec::new();
@@ -4393,7 +4400,7 @@ impl<C: Core> Elab<C> {
                 let d = self.m.fdecl(x);
                 (d.ty, d.name)
             };
-            if !self.m.is_prop(ty) || ctx.erased.contains(&name) {
+            if ctx.erased.contains(&name) || !self.m.is_prop(ty) {
                 continue;
             }
             let h = self.m.st().fvar(x);
