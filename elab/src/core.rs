@@ -126,6 +126,8 @@ pub trait Core: 'static {
     fn set_local_type_value(&mut self, x: u32, ty: Expr, val: Option<Expr>) -> (Expr, Option<Expr>);
     /// The fresh names Lean's implementation of the engine's work so far would have drawn (`Meta::lean_fresh`).
     fn lean_fresh(&self) -> u64;
+    /// Count `n` more fresh names that Lean's implementation of the engine's current work draws.
+    fn draw_lean_fresh(&mut self, n: u64);
     fn fvar_id(&self, e: Expr) -> u32;
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr;
@@ -528,6 +530,9 @@ impl Core for Meta {
     }
     fn lean_fresh(&self) -> u64 {
         self.lean_fresh
+    }
+    fn draw_lean_fresh(&mut self, n: u64) {
+        self.lean_fresh += n;
     }
     fn fdecl(&self, x: u32) -> &FVarDecl {
         Meta::fdecl(self, x)
