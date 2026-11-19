@@ -3,6 +3,7 @@
 //! targets in the goal, one goal per alternative, and for `cases` the index equations unified away.
 use super::Elab;
 use super::goal::FVarSubst;
+use super::meta_cases::CasesSubgoal;
 use super::tactic::Goals;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
@@ -216,6 +217,30 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Split a quotient hypothesis using `Quot.ind`, reverting its forward dependencies before
+    /// abstracting the motive and reintroducing them after the representative.
+    pub(super) fn quot_induction(&mut self, g: u32, x: u32, name: Name) -> R<CasesSubgoal> {
+        let ind = self.m.n("Quot.ind");
+        let elim = self.const_fresh(ind);
+        let target = self.m.st().fvar(x);
+        let (reverted, g) = self.generalize_vars(g, &[], &[target], elim)?;
+        self.goal_type(g);
+        let info = self.tac_elim_info(elim)?;
+        let app = self.mk_elim_app(&info, &[target], self.m.mdecl(g).user_name)?;
+        let [alt] = app.alts.as_slice() else { return err("rcases: expected one alternative from Quot.ind") };
+        self.set_motive_arg(g, app.motive, &[x])?;
+        self.m.assign(g, app.app);
+        let (fields, g) = self.intro_n(alt.goal, 1, &[name], false, false)?;
+        let (introduced, g) = if reverted.is_empty() {
+            (Vec::new(), g)
+        } else {
+            self.intro_n(g, reverted.len(), &[], false, true)?
+        };
+        let fields = fields.into_iter().map(|x| self.m.st().fvar(x)).collect();
+        let subst = reverted.into_iter().zip(introduced).map(|(v, w)| (v, self.m.st().fvar(w))).collect();
+        Ok(CasesSubgoal { g, fields, subst, ctor: Some(alt.name) })
+    }
+
     /// The fvars `targets` depend on, with the targets (Lean's `mkGeneralizationForbiddenSet`).
     fn generalization_forbidden(&mut self, targets: &[Expr]) -> R<Vec<u32>> {
         let mut s: Vec<u32> = Vec::new();
@@ -259,6 +284,9 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let d = self.m.fdecl(y);
+            if d.bi == BI::Inst {
+                continue;
+            }
             let (t, v) = (d.ty, d.val);
             let mut fs = self.fvars_of(t);
             if let Some(v) = v {
@@ -570,6 +598,23 @@ impl<C: Core> Elab<C> {
                 for alt in chosen {
                     let Some(g) = self.alt_goal(&alt, &vars, explicit, num_eqs, generalized, to_clear)? else { continue };
                     let mut gs = vec![g];
+                    if rhs.kind() == self.k.hole || rhs.kind() == self.k.synthetic_hole {
+                        // Lean's `evalAlt` elaborates these RHSs as terms, leaving the holes as goals.
+                        let saved = std::mem::replace(&mut self.holes_as_synthetic_opaque, true);
+                        let r = self.tac_refine(&rhs, &mut gs);
+                        self.holes_as_synthetic_opaque = saved;
+                        r?;
+                        for &new in &gs {
+                            let d = self.m.mdecl(new);
+                            if d.user_name.is_anon() {
+                                let tag = self.m.mdecl(g).user_name;
+                                let d = d.clone();
+                                self.m.redeclare_mvar(new, d.ty, d.lctx, d.kind, d.depth, tag);
+                            }
+                        }
+                        out.extend(gs);
+                        continue;
+                    }
                     self.eval_tactic(&rhs, &mut gs)?;
                     gs.retain(|&g| !self.m.is_assigned(g));
                     if let Some(&g) = gs.first() {

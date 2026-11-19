@@ -679,7 +679,7 @@ impl Core for Meta {
         Meta::goto(self, base, snap)
     }
     fn process_postponed(&mut self, may_postpone: bool) -> bool {
-        Meta::process_postponed(self, may_postpone)
+        self.process_postponed_cfg(may_postpone)
     }
 
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T {

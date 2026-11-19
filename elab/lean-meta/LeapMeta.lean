@@ -1255,7 +1255,7 @@ unsafe def recordsExportUnsafe (env : Environment)
 def recordExtensions : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
-    #[instanceExtension.ext.name, customEliminatorExt.ext.name, Ext.extExtension.ext.name,
+    #[classExtension.name, instanceExtension.ext.name, customEliminatorExt.ext.name, Ext.extExtension.ext.name,
       reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
       namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
@@ -1323,6 +1323,12 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
         | .scoped ns _ => .scoped ns proc
       out := out.push (record [("simproc", nameToJson e.declName), ("set", nameToJson attr), ("post", toJson e.post),
         ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[⟨ext.ext.name, unsafeCast added⟩])
+  if changed.contains classExtension.name then
+    let oldCount := (classExtension.getEntries env₀).length
+    let entries := classExtension.getEntries env
+    for entry in (entries.take (entries.length - oldCount)).reverse do
+      out := out.push (record [("class", nameToJson entry.name), ("outParams", toJson entry.outParams),
+        ("outLevelParams", toJson entry.outLevelParams)], #[recordEntry classExtension.name entry])
   if changed.contains instanceExtension.ext.name then
     for entry in newEntries instanceExtension env₀ env do
       let (scope, e) := scopeOf entry

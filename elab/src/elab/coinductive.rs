@@ -176,7 +176,7 @@ impl<C: Core> Elab<C> {
                 ref_: d.clone(),
                 kind: DeclKind::Def,
                 lparams: lparams.clone(),
-                modifiers: Modifiers { meta: mods.has_atom("meta") || self.scope.meta, noncomputable: mods.has_atom("noncomputable"), unsafe_: false, partial: false, attrs: type_attrs },
+                modifiers: Modifiers { meta: mods.has_atom("meta") || self.scope.meta, noncomputable: mods.has_atom("noncomputable"), unsafe_: false, partial: false, nonrec: false, attrs: type_attrs },
                 name: users[i],
                 binders: d.clone(),
                 num_section_vars: 0,
