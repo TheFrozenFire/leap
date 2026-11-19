@@ -107,18 +107,21 @@ impl<C: Core> Elab<C> {
         if !self.module_file {
             return Exported::AsIs;
         }
-        let congr = self.m.st_ref().names.last_str(c.name).is_some_and(|s|
-            s == "congr_simp" || s.strip_prefix("hcongr_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        );
+        let congr = self.m.st_ref().names.prefix(c.name) == for_const
+            && self.m.st_ref().names.last_str(c.name).is_some_and(|s|
+                s == "congr_simp" || s.strip_prefix("hcongr_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            );
         let reserved = self.reserved_name(c.name).is_some()
             || self.wf_fun_ind_name(c.name)
-            || (congr
-                && self.m.st_ref().names.prefix(c.name) == for_const
-                && self.m.contains_public(for_const));
+            || (congr && self.m.contains_public(for_const));
         let private = self.m.st_ref().names.is_private(c.name);
         let original_view = private || self.async_proof;
         if self.async_proof && !reserved {
-            self.branch_only_realized.insert(c.name);
+            // Congruence names under private parents are reserved in the private environment, where
+            // map-declaration extensions export their entries even though the public constant is absent.
+            if !(congr && self.m.find(for_const).is_some()) {
+                self.branch_only_realized.insert(c.name);
+            }
             Exported::Absent
         } else if original_view && reserved {
             Exported::AsIs
