@@ -42,6 +42,7 @@ lost() {
   [ -z "${REMOTE_LOST:-}" ] || { say "the $1 was lost again; giving up"; exit 255; }
   say "the $1 was lost with $id (Boat's last reboot of it: $(bo info "$id" | jq -r '.sandbox.lastReboot | "\(.at // "none") \(.reason // "")"')); running everything again, on another slot when the role has one"
   trap - EXIT INT TERM HUP
+  vm_failed "$id" "a remote-run $1 was lost with it"
   vm_release "$id"
   exec {LEASE_FD}>&-
   rm -f "${tmps[@]}"
