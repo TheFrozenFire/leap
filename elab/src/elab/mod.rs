@@ -316,8 +316,8 @@ pub struct Elab<C: Core> {
     /// `try`, `any_goals`, termination-proof probes): an unsolved-goals failure under them skips rendering its goals,
     /// as Lean's lazy message data would.
     pub discarding_errors: u32,
-    /// Metavariables named by `let_mvar%`.
-    pub named_mvars: Vec<(Name, Expr)>,
+    /// Metavariables named by `?x` or `let_mvar%` in the current elaboration branch.
+    pub named_mvars: crate::shared::Shared<Vec<(Name, Expr)>>,
     /// Terms embedded in syntax by `leap.exprStx` nodes.
     pub expr_stx: Vec<Expr>,
     /// The info trees of the command being elaborated.
@@ -430,6 +430,15 @@ pub struct Elab<C: Core> {
 
 
 impl<C: Core> Elab<C> {
+    /// `withNewMCtxDepth`: nested assignments and postponed universe constraints are local
+    /// to the computation. Returned terms must have their local metavariables instantiated.
+    fn with_new_mctx_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let scope = self.m.enter_depth_scope();
+        let r = f(self);
+        self.m.exit_depth_scope(scope);
+        r
+    }
+
     /// Lean's `env.isExporting`, which the engine's environment view follows (`Meta::exporting`).
     pub fn exporting(&self) -> bool {
         self.m.exporting()
@@ -523,7 +532,7 @@ impl<C: Core> Elab<C> {
             trace: std::env::var_os("LEAP_TRACE").is_some(),
             discarding_errors: 0,
             depth: 0,
-            named_mvars: Vec::new(),
+            named_mvars: Default::default(),
             expr_stx: Vec::new(),
             info: Default::default(),
             info_readers: 0,

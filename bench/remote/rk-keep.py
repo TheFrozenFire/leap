@@ -12,6 +12,6 @@ for root in glob.glob(os.path.expanduser('~/kp-wt/*/kernel/verification/aeneas/l
                     hs.add(open(os.path.join(dp, f)).read().strip())
                 except OSError:
                     pass
-tmp = sys.argv[1] + '.tmp'
+tmp = f'{sys.argv[1]}.{os.getpid()}.tmp'
 open(tmp, 'w').writelines(f'{h}\n' for h in sorted(hs))
 os.replace(tmp, sys.argv[1])

@@ -652,7 +652,7 @@ impl<C: Core> Elab<C> {
         let g = self.main_goal_pub(goals)?;
         self.goal_type(g);
         let new = self.with_synthesize(|me| {
-            let f = me.elab_term_for_apply(&stx.arg(1))?;
+            let f = me.elab_term_for_apply(&stx.arg(1), super::Postpone::Yes)?;
             let Some(n) = stx.arg(3).ident_name() else { return err("apply at: hypothesis expected") };
             let Some((hx, fs)) = me.resolve_local(n) else { return err("apply at: unknown hypothesis") };
             if !fs.is_empty() {

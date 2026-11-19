@@ -29,6 +29,7 @@ pub(super) struct AltView {
 struct DepElim {
     explicit: Vec<u32>,
     vars: Vec<Expr>,
+    mvar_names: Vec<(Expr, Name)>,
 }
 
 impl<C: Core> Elab<C> {
@@ -1110,10 +1111,10 @@ impl<C: Core> Elab<C> {
     /// left for implicit ones) redeclared in dependency order, and the patterns as `Pattern`s over them.
     /// `binders`: the explicit variables' syntax, which their binders' info is recorded at (`savePatternInfo`).
     pub(super) fn to_dep_elim_patterns(&mut self, explicit: &[u32], binders: &[Syntax], ps: &[Expr], match_type: Expr) -> R<(Vec<u32>, Vec<Pattern>, Expr)> {
-        let mut st = DepElim { explicit: explicit.to_vec(), vars: Vec::new() };
+        let mut st = DepElim { explicit: explicit.to_vec(), vars: Vec::new(), mvar_names: Vec::new() };
         let mut ps2 = Vec::new();
         for &p in ps {
-            ps2.push(self.dep_normalize(&mut st, p)?);
+            ps2.push(self.dep_normalize(&mut st, p, Name::ANON)?);
         }
         let vars = self.dep_top_sort(&st.vars);
         for &x in explicit {
@@ -1132,7 +1133,7 @@ impl<C: Core> Elab<C> {
         let mut s = super::goal::FVarSubst::default();
         let mut ms: rustc_hash::FxHashMap<u32, Expr> = rustc_hash::FxHashMap::default();
         let mut decls = Vec::new();
-        let mut names = Vec::new();
+        let mut names = st.mvar_names;
         for &p in ps2.iter().rev() {
             self.set_mvar_user_names_at(p, &vars, &mut names, &mut std::collections::HashSet::new())?;
         }
@@ -1345,14 +1346,14 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `ToDepElimPattern.normalize`: where the inaccessible annotations go, and the pattern variables
     /// (explicit variables and the metavariables left) collected.
-    fn dep_normalize(&mut self, st: &mut DepElim, e: Expr) -> R<Expr> {
+    fn dep_normalize(&mut self, st: &mut DepElim, e: Expr, user_name: Name) -> R<Expr> {
         if let Some(x) = self.inaccessible_of(e) {
-            return self.dep_process_inaccessible(st, x);
+            return self.dep_process_inaccessible(st, x, user_name);
         }
         if let Some((t, xs)) = self.array_lit(e) {
             let mut ys = Vec::new();
             for x in xs {
-                ys.push(self.dep_normalize(st, x)?);
+                ys.push(self.dep_normalize(st, x, user_name)?);
             }
             return Ok(self.mk_array_lit_pub(t, &ys));
         }
@@ -1363,7 +1364,7 @@ impl<C: Core> Elab<C> {
                 return err("Unexpected occurrence of auxiliary declaration 'namedPattern'");
             }
             self.dep_add_var(st, xs);
-            let p = self.dep_normalize(st, p)?;
+            let p = self.dep_normalize(st, p, user_name)?;
             self.dep_add_var(st, hs);
             let (f, _) = self.m.st_ref().app_args(e);
             return Ok(self.m.st().apps(f, &[args[0], x, p, h]));
@@ -1372,22 +1373,23 @@ impl<C: Core> Elab<C> {
             return Ok(e);
         }
         if let E::FVar(_) = self.m.st_ref().get(e) {
-            return if self.is_explicit_pattern_var(st, e) { Ok(self.dep_process_var(st, e)) } else { Ok(self.mk_inaccessible(e)) };
+            return if self.is_explicit_pattern_var(st, e) { Ok(self.dep_process_var(st, e, user_name)) } else { Ok(self.mk_inaccessible(e)) };
         }
         let (h, _) = self.m.st_ref().app_args(e);
-        if let E::MVar(_) = self.m.st_ref().get(h) {
+        if let E::MVar(m) = self.m.st_ref().get(h) {
+            let user_name = if user_name.is_anon() { self.m.mdecl(m).user_name } else { user_name };
             let e2 = self.m.instantiate_mvars(e);
             if e2 != e {
-                return self.dep_normalize(st, e2);
+                return self.dep_normalize(st, e2, user_name);
             }
             if matches!(self.m.st_ref().get(e), E::MVar(_)) {
-                return Ok(self.dep_process_var(st, e));
+                return Ok(self.dep_process_var(st, e, user_name));
             }
             return err(format!("Invalid pattern {}", self.show(e)));
         }
         let e2 = self.m.whnf(e);
         if e2 != e {
-            return self.dep_normalize(st, e2);
+            return self.dep_normalize(st, e2, user_name);
         }
         let Some(c) = self.m.st_ref().const_name(h) else {
             let e2 = self.m.instantiate_mvars(e);
@@ -1405,7 +1407,7 @@ impl<C: Core> Elab<C> {
         }
         let mut new_args = Vec::new();
         for (i, &a) in args.iter().enumerate() {
-            new_args.push(if i < nparams as usize { self.m.instantiate_mvars(a) } else { self.dep_normalize(st, a)? });
+            new_args.push(if i < nparams as usize { self.m.instantiate_mvars(a) } else { self.dep_normalize(st, a, user_name)? });
         }
         Ok(self.m.st().apps(h, &new_args))
     }
@@ -1416,27 +1418,33 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn dep_process_var(&mut self, st: &mut DepElim, e: Expr) -> Expr {
+    fn dep_process_var(&mut self, st: &mut DepElim, e: Expr, user_name: Name) -> Expr {
         if st.vars.contains(&e) {
             let e2 = self.erase_pattern_annotations(e);
             return self.mk_inaccessible(e2);
+        }
+        // A named pattern hole can be assigned to an unnamed implicit field.
+        // Keep its outer name when abstracting the field as a pattern variable.
+        if !user_name.is_anon() && matches!(self.m.st_ref().get(e), E::MVar(_)) {
+            st.mvar_names.push((e, user_name));
         }
         st.vars.push(e);
         e
     }
 
-    fn dep_process_inaccessible(&mut self, st: &mut DepElim, e: Expr) -> R<Expr> {
+    fn dep_process_inaccessible(&mut self, st: &mut DepElim, e: Expr, user_name: Name) -> R<Expr> {
         if let E::FVar(_) = self.m.st_ref().get(e) {
-            return Ok(if self.is_explicit_pattern_var(st, e) { self.dep_process_var(st, e) } else { self.mk_inaccessible(e) });
+            return Ok(if self.is_explicit_pattern_var(st, e) { self.dep_process_var(st, e, user_name) } else { self.mk_inaccessible(e) });
         }
         let (h, _) = self.m.st_ref().app_args(e);
-        if let E::MVar(_) = self.m.st_ref().get(h) {
+        if let E::MVar(m) = self.m.st_ref().get(h) {
+            let user_name = if user_name.is_anon() { self.m.mdecl(m).user_name } else { user_name };
             let e2 = self.m.instantiate_mvars(e);
             if e2 != e {
-                return self.dep_process_inaccessible(st, e2);
+                return self.dep_process_inaccessible(st, e2, user_name);
             }
             if matches!(self.m.st_ref().get(e), E::MVar(_)) {
-                return Ok(self.dep_process_var(st, e));
+                return Ok(self.dep_process_var(st, e, user_name));
             }
             return err(format!("Invalid pattern {}", self.show(e)));
         }

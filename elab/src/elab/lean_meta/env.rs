@@ -253,6 +253,8 @@ pub struct Exts {
     pub(super) imported_paths: Option<super::simp::trie::ImportedPaths>,
     dependency_layer: usize,
     layers_ready: bool,
+    /// A saved imported environment retains its main module's identity after removing its local data.
+    main_module: Option<ModuleId>,
     /// The visible modules in the order of the current module's imports (Lean's `header.moduleNames`), with whether
     /// each one's private part is visible.
     order: crate::shared::Shared<Vec<(ModuleId, bool)>>,
@@ -281,7 +283,6 @@ pub struct Exts {
     entry_sources: Vec<(usize, O, usize)>,
     /// Entry chains containing build-module entries; dependency chains stay shared across module views.
     project_entry_keys: rustc_hash::FxHashSet<usize>,
-    dependency_entries: FxHashMap<(usize, usize), O>,
     class_extension: Option<O>,
     image_entry_tables: FxHashMap<usize, ImageEntryTable>,
     ir_entries: FxHashMap<usize, FxHashMap<String, O>>,
@@ -1616,7 +1617,7 @@ fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
             (rt.host.exts.dependency_layer, rt.host.exts.entries_layer);
         return;
     }
-    let current = current_module(rt);
+    let current = rt.host.exts.main_module;
     let (mut dependency, mut entries) = (0, 0);
     for (module, private) in rt.host.exts.order.clone().iter().copied() {
         let ls = &mut rt.host.exts.imports;
@@ -1648,15 +1649,10 @@ fn imported_module_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> Vec<O> {
     imported_project(rt).iter().map(|(m, private)| module_entries(rt, *m, *private, name)).collect()
 }
 
-/// The current module of the view: the last of its import order (`Modules::import_order`).
-fn current_module<C: Core>(rt: &Rt<H<C>>) -> Option<ModuleId> {
-    rt.host.exts.order.last().map(|p| p.0)
-}
-
 /// The build modules of the view the current module imports, in the view's order, with whether it sees their
 /// private parts.
 fn imported_project<C: Core>(rt: &Rt<H<C>>) -> Vec<(ModuleId, bool)> {
-    let current = current_module(rt);
+    let current = rt.host.exts.main_module;
     rt.host.exts.project.iter().filter(|(m, _)| Some(m) != current.as_ref()).cloned().collect()
 }
 /// `false`: kernel diagnostics are off.
@@ -2135,25 +2131,6 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let key = (rt.host.exts.dependency_layer, i);
     let scoped = scoped_descr(rt, i)?;
     let image_table = image_entry_table(rt, i, &name)?;
-    // Scoped folds read their non-empty sources directly; arbitrary folds take the module-ordered table below.
-    // Only declaration-map folds use an image-indexed table as addImportedFn's input.
-    let imported = if scoped.is_none() && source_map {
-        let entries = if let Some(&entries) = rt.host.exts.dependency_entries.get(&key) {
-            entries
-        } else {
-            let mut per_module = Vec::with_capacity(rt.host.im.modules.len());
-            for m in 0..rt.host.im.modules.len() {
-                per_module.push(match visible_image_entries(rt, m, &image_table) {
-                    Some(es) => { inc(es); es },
-                    None => empty_array_literal(),
-                });
-            }
-            let entries = lean_rt::prims::array::mk_array(&per_module);
-            rt.host.exts.dependency_entries.insert(key, entries);
-            entries
-        };
-        Some(entries)
-    } else { None };
     if from_records {
         inc(p);
         if let Some((old, _)) = rt.host.exts.applied.insert(i, (p, 0)) { dec(old); }
@@ -2201,11 +2178,17 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         inc(st);
         st
     } else {
-        let imported = imported.expect("declaration extension entries");
         if !rt.host.exts.dependency_states.contains_key(&key) {
+            // The fold reads a dense table by image index. Only its result is cached. The image
+            // mappings and the closed empty-array literal own all the table's fields.
+            let fields: Vec<_> = (0..rt.host.im.modules.len()).map(|m| {
+                visible_image_entries(rt, m, &image_table).unwrap_or_else(empty_array_literal)
+            }).collect();
+            let entries = OrderedEntries::new(&fields, Vec::new());
             let add = unsafe { ctor_get(p, 2) };
-            for o in [add, imported, ctx] { inc(o); }
-            let out = rt.apply(add, &[imported, ctx, bx(0)])?;
+            inc(add);
+            inc(ctx);
+            let out = rt.apply(add, &[entries.array.clone().into_object(), ctx, bx(0)])?;
             let st = est_value(rt, out, &format!("the state of {name}"))?;
             rt.host.exts.dependency_states.insert(key, st);
         }
@@ -2315,6 +2298,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     // import view can be rebuilt from its immutable entries when that view is entered again.
     rt.host.exts.imported_states.clear();
     rt.host.exts.ir_states.clear();
+    rt.host.exts.main_module = compact_order.last().map(|&(m, _)| m);
     rt.host.exts.order = compact_order.into();
     rt.host.exts.visible = Some(visible.into());
     rt.host.exts.project = project.into();
@@ -2375,10 +2359,11 @@ pub fn scope_op<C: Core>(rt: &mut Rt<H<C>>, op: ScopeOp) {
 /// operations on scoped extensions (an extension of another kind takes none), as the module's state from now on.
 fn scope_catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     let n = rt.host.exts.scope_log.len();
-    let seen = rt.host.exts.scope_seen.insert(i, n).unwrap_or(0);
+    let seen = rt.host.exts.scope_seen.get(&i).copied().unwrap_or(0);
     if seen == n {
         return Ok(s);
     }
+    rt.host.exts.scope_seen.insert(i, n);
     let r = rt.call(rt.host.fns.scoped_exts_ref, &[])? as O;
     let exts = unsafe { *cell_val(r) };
     let Some(ext) = (0..unsafe { array_size(exts) }).map(|k| unsafe { array_get(exts, k) })

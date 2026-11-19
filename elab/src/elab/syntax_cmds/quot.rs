@@ -207,11 +207,12 @@ impl<'a, H: Host> Q<'a, H> {
                 }
                 // A `do` `match`'s patterns are the `do` elaborator's, which makes a syntax match of them a term
                 // `match` (`expand_syntax_match`).
-                // So are the patterns of `let pat := e | alt` and `let pat ← e | alt`.
+                // Preserve patterns until their enclosing syntax expands to a match.
                 let pat_at = match kind.as_str() {
                     "Lean.Parser.Term.doLetElse" => Some(3),
                     "Lean.Parser.Term.doPatDecl" => Some(0),
                     "Lean.Parser.Term.doIfLet" => Some(1),
+                    "Lean.term_Matches_|" => Some(2),
                     _ => None,
                 };
                 if let Some(at) = pat_at {
