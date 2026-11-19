@@ -9,7 +9,7 @@ use crate::core::Core;
 use crate::env::{Const, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::{LNode, Level, LevelStore};
-use crate::meta::{Ex, R, err};
+use crate::meta::{R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
