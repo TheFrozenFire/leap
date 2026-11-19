@@ -2,6 +2,7 @@
 pub mod ac;
 pub mod app;
 mod app_builder;
+pub mod cbv;
 pub mod axiom_example;
 #[cfg(test)]
 mod synth_tests;
@@ -63,6 +64,7 @@ pub mod size_of;
 pub mod split;
 pub mod split_match;
 pub mod structinst;
+pub mod sym;
 pub mod syntax_cmds;
 pub mod tactic;
 pub mod tactic_basic;
