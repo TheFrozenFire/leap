@@ -330,7 +330,7 @@ impl Worker {
         let Some(names) = self.pending.take() else { return Ok(()) };
         if let Err(error) = self.done() {
             // Queries can catch this error, but the module that submitted the batch must still fail.
-            self.deferred_failure = Some(error.clone());
+            if self.module.is_some() { self.deferred_failure = Some(error.clone()); }
             return Err(error);
         }
         for n in names { self.confirm(n); }
