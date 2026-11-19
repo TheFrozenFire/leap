@@ -25,6 +25,14 @@ impl Default for TokenTable {
 }
 
 impl TokenTable {
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.set.iter().map(Rc::as_ref)
+    }
+
+    pub fn shares_root(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.root, &other.root)
+    }
+
     pub fn insert(&mut self, tk: &str) {
         if tk.is_empty() || self.set.contains(tk) {
             return;
