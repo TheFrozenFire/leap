@@ -2665,7 +2665,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `acLt rhs e .reduceSimpleOnly`: an AC-compatible term order for permutation lemmas, each compared
     /// term first reduced by `DiscrTree.reduce` at reducible transparency without iota or projection reduction.
-    fn ac_lt(&mut self, a: Expr, b: Expr) -> R<bool> {
+    pub(super) fn ac_lt(&mut self, a: Expr, b: Expr) -> R<bool> {
         let t = self.m.transparency();
         self.m.set_transparency(T::Reducible);
         let (proj_none, no_iota) = (self.m.cfg_mut().proj_none, self.m.cfg_mut().no_iota);
