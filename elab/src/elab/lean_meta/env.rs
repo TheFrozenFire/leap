@@ -3163,7 +3163,20 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 crate::elab::decl::AuxKind::Opaque => Kind::Opaque { value: x.value },
                 crate::elab::decl::AuxKind::Axiom => Kind::Axiom,
             };
-            if let Err(e) = rt.host.elab().add_realized_const(parent, crate::env::Const { name: x.name, lparams: x.lparams, ty: x.ty, kind, unsafe_: x.unsafe_ }) {
+            let needs_reservation = {
+                let elab = rt.host.elab();
+                elab.module_file && (elab.async_proof || elab.m.st_ref().names.is_private(x.name))
+            };
+            let lean_reserved = if needs_reservation {
+                let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
+                let name = super::syntax::lean_name(&mut rt.host, x.name);
+                let f = super::fun(rt, "Lean.isReservedName");
+                rt.call_borrowing(f, &[env as u64, name as u64])? != 0
+            } else {
+                false
+            };
+            let c = crate::env::Const { name: x.name, lparams: x.lparams, ty: x.ty, kind, unsafe_: x.unsafe_ };
+            if let Err(e) = rt.host.elab().add_realized_const_with_reservation(parent, c, lean_reserved) {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
         } else {

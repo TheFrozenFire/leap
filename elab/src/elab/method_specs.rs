@@ -240,7 +240,7 @@ impl<C: Core> Elab<C> {
         // A realization of `inst`'s reserved name: exported as `realizeConst` gives it (a private spec theorem is
         // found through the realizations, as it is).
         let spec = crate::env::Const { name: dest, lparams: c.lparams.clone(), ty, kind: crate::env::Kind::Thm { value }, unsafe_: false };
-        let exported = self.realized_export(inst, &spec);
+        let exported = self.realized_export(inst, &spec, false);
         let d = super::decl::AuxDecl { name: dest, lparams: c.lparams.clone(), ty, value, kind, exported, unsafe_: false };
         self.add_aux_decl(d, None, None);
         Ok(())
