@@ -65,14 +65,14 @@ impl<C: Core> Elab<C> {
     /// The constants of an `inductive` or `structure` command `d` declaring `name`: the type first, then its
     /// constructors in order.
     pub(super) fn elab_inductive(&mut self, d: &Syntax, ctors_stx: Ctors, name: Name, vars: &[Var]) -> R<Vec<Const>> {
-        self.elab_inductives(&[IndView { d: d.clone(), ctors: ctors_stx, name, short: name }], vars)
+        self.elab_inductives(&[IndView { d: d.clone(), ctors: ctors_stx, name, short: name }], vars, false)
     }
 
     /// Lean's `elabInductiveViews` for the block `views` (a `mutual` block's inductive types, or one `inductive` or
     /// `structure`): its types, then their constructors in order. The types share the first header's parameters
     /// (`checkHeaders`), each header's own parameters checked against them; the indices every constructor of the
     /// block keeps fixed become parameters, the resulting universe is inferred from all the constructors.
-    pub(super) fn elab_inductives(&mut self, views: &[IndView], vars: &[Var]) -> R<Vec<Const>> {
+    pub(super) fn elab_inductives(&mut self, views: &[IndView], vars: &[Var], unsafe_: bool) -> R<Vec<Const>> {
         self.aux_rec_decls.clear();
         self.section_fvars.clear();
         // A structure's parts, which this block's structure (if any) sets: none left from a failed command.
@@ -231,6 +231,9 @@ impl<C: Core> Elab<C> {
             };
             for c in cs {
                 let cmods = c.arg(2);
+                if cmods.arg(5).nargs() > 0 {
+                    return err("Invalid modifier: Constructors cannot be marked as `unsafe`");
+                }
                 if cmods.has_atom("private") {
                     return err("private constructors are not supported yet");
                 }
@@ -388,7 +391,7 @@ impl<C: Core> Elab<C> {
                     reflexive: false,
                     nnested: 0,
                 },
-                unsafe_: false,
+                unsafe_,
             });
         }
         let replace_inds = |me: &mut Self, e: Expr| -> Expr {
@@ -468,7 +471,7 @@ impl<C: Core> Elab<C> {
                     lparams: lparams.clone(),
                     ty: t,
                     kind: Kind::Ctor { induct: v.name, cidx: cidx as u32, nparams, nfields },
-                    unsafe_: false,
+                    unsafe_,
                 });
             }
         }
@@ -732,7 +735,13 @@ impl<C: Core> Elab<C> {
             self.struct_parents.push(StructureParent { field, structure, copied });
         }
         let t = self.m.mk_forall(&members.stored, result)?;
-        let t = self.wrap_auto_params(t, 0, &auto_params);
+        let mut t = self.wrap_auto_params(t, 0, &auto_params);
+        if !members.ancestors.is_empty() {
+            // `mkCtor` puts the entire constructor type in field normal form once every parent is known.
+            let ancestors: Vec<_> = members.ancestors.iter().map(|p| p.s).collect();
+            t = self.reduce_field_projs(t, &ancestors);
+            t = self.eta_struct_reduce(t, &ancestors)?;
+        }
         self.m.set_lctx(lctx);
         Ok((cname, t))
     }
@@ -845,21 +854,29 @@ impl<C: Core> Elab<C> {
     /// `zetaDeltaFVars` of the parents and `fieldNormalizeExpr`: each subobject local the constructor of its
     /// fields' locals, then the ancestors' projections of constructors reduced.
     fn parents_as_ctors(&mut self, e: Expr, ancestors: &[Ancestor]) -> Expr {
-        let e = self.m.instantiate_mvars(e);
-        let mut e = e;
-        // Outermost parents first: a parent's constructor mentions its subobjects' locals, replaced after it.
-        for a in ancestors {
-            let ctor = match self.m.is_structure_like(a.s) {
-                Some((c, _, _)) => c,
-                None => continue,
-            };
-            let c = self.m.st().cnst(ctor, &a.us);
-            let c = self.m.st().apps(c, &a.args);
-            let mk = self.m.st().apps(c, &a.fields);
-            let Some(local) = a.local else { continue };
+        let mut e = self.m.instantiate_mvars(e);
+        let mut constructors = rustc_hash::FxHashMap::default();
+        for ancestor in ancestors {
+            let Some(local) = ancestor.local else { continue };
+            let Some((ctor, _, _)) = self.m.is_structure_like(ancestor.s) else { continue };
             let id = self.m.fvar_id(local);
-            let ab = self.m.st().abstract_fvars(e, &[id]);
-            e = self.m.st().instantiate1(ab, mk);
+            let c = self.m.st().cnst(ctor, &ancestor.us);
+            let c = self.m.st().apps(c, &ancestor.args);
+            let value = self.m.st().apps(c, &ancestor.fields);
+            constructors.insert(id, value);
+        }
+        // A copied parent's constructor can refer to the locals of parents that came before it.
+        // One pass replaces one edge of a parent dependency chain.
+        for _ in 0..constructors.len() {
+            let next = self.m.st().replace(e, &mut |st, term, _| match st.get(term) {
+                E::FVar(id) => constructors.get(&id).copied(),
+                _ if !st.has_fvar(term) => Some(term),
+                _ => None,
+            });
+            if next == e {
+                break;
+            }
+            e = next;
         }
         let names: Vec<Name> = ancestors.iter().map(|a| a.s).collect();
         self.reduce_field_projs(e, &names)
@@ -977,20 +994,8 @@ impl<C: Core> Elab<C> {
             return err(format!("'{}' is not a structure", self.m.st_ref().names.display(s)));
         };
         let us = self.m.st_ref().lv.list_get(us).to_vec();
-        if let Some(x) = self.structure_field_local(members, proj) {
-            let id = self.m.fvar_id(x);
-            let parent = members.parent_lets.contains(&id) || self.struct_subobjects.iter().any(|&(f, _)| f == proj);
-            if !parent {
-                return err(format!("parent projection '{}' conflicts with a field", self.m.st_ref().names.display(proj)));
-            }
-            let prior = self.m.fdecl(id).ty;
-            if !self.m.is_def_eq(t, prior)? {
-                return err(format!("parent type mismatch for '{}'", self.m.st_ref().names.display(proj)));
-            }
+        if let Some(x) = self.existing_structure_parent(proj, s, t, members)? {
             return Ok(x);
-        }
-        if members.ancestors.iter().any(|p| p.s == s && p.local.is_some()) {
-            return err(format!("parent '{}' has a different projection name", self.m.st_ref().names.display(s)));
         }
         let flat = self.flat_fields(s);
         let elide = flat.is_empty() && !members.stored.is_empty();
@@ -1052,6 +1057,26 @@ impl<C: Core> Elab<C> {
         Ok(local)
     }
 
+    /// Lean's `withStruct` shares a parent already reached through another inheritance path.
+    fn existing_structure_parent(&mut self, proj: Name, s: Name, t: Expr, members: &StructureFields) -> R<Option<Expr>> {
+        if let Some(x) = self.structure_field_local(members, proj) {
+            let id = self.m.fvar_id(x);
+            let parent = members.parent_lets.contains(&id) || self.struct_subobjects.iter().any(|&(f, _)| f == proj);
+            if !parent {
+                return err(format!("parent projection '{}' conflicts with a field", self.m.st_ref().names.display(proj)));
+            }
+            let prior = self.m.fdecl(id).ty;
+            if !self.m.is_def_eq(t, prior)? {
+                return err(format!("parent type mismatch for '{}'", self.m.st_ref().names.display(proj)));
+            }
+            return Ok(Some(x));
+        }
+        if members.ancestors.iter().any(|p| p.s == s && p.local.is_some()) {
+            return err(format!("parent '{}' has a different projection name", self.m.st_ref().names.display(s)));
+        }
+        Ok(None)
+    }
+
     /// The fields of structure `s` (at universes `us` and parameters `args`) of the value `x`, as locals valued by
     /// their projections, those of its subobjects after them.
     fn parent_fields(
@@ -1067,14 +1092,17 @@ impl<C: Core> Elab<C> {
         let si = self.m.info().structures.get(&s).cloned().expect("a structure");
         for f in si.field_names.clone() {
             let fi = si.field(f).cloned().expect("a field of the structure");
-            if members.names.contains(&f) {
-                return err(format!("parent structures with overlapping fields not supported yet: '{}'", self.m.st_ref().names.display(f)));
-            }
             let pf = self.m.st().cnst(fi.proj_fn, us);
             let pf = self.m.st().apps(pf, args);
             let v = self.m.st().app(pf, x);
             let t = self.m.infer(v)?;
             let t = self.m.instantiate_mvars(t);
+            if let Some(sub) = fi.subobject
+                && let Some(y) = self.existing_structure_parent(f, sub, t, members)?
+            {
+                members.ancestors[me].fields.push(y);
+                continue;
+            }
             let y = self.m.push_local(f, t, Some(v), BI::Default, false);
             members.lets.push((self.m.fvar_id(y), v));
             members.ancestors[me].fields.push(y);
@@ -1863,7 +1891,11 @@ impl<C: Core> Elab<C> {
             let pv = self.m.st().mk(E::Proj(s, i, me));
             let value = self.m.mk_lambda(&args, pv)?;
             let value = self.with_lambda_binder_infos(value, &bis);
-            let kind = if is_prop { Kind::Thm { value } } else { Kind::Def { value, hints: crate::env::Hints::Abbrev } };
+            let kind = match (is_prop, info.unsafe_) {
+                (true, false) => Kind::Thm { value },
+                (true, true) => Kind::Opaque { value },
+                (false, _) => Kind::Def { value, hints: crate::env::Hints::Abbrev },
+            };
             let c = Const { name, lparams: info.lparams.clone(), ty, kind, unsafe_: info.unsafe_ };
             // Later fields can refer to this projection in their types. A `protected` field's projection is protected.
             let tags: &[&str] = match (!is_prop && !class, self.struct_protected.contains(&f)) {
