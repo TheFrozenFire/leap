@@ -48,7 +48,9 @@ impl<C: Core> Elab<C> {
         if !self.module_file {
             return true;
         }
-        if c == self.decl_name {
+        // After addDecl, attributes may run in a public scope even when importers
+        // see the definition as an axiom. Use the export recorded on the constant.
+        if c == self.decl_name && !(self.in_file && self.m.env().get(c).is_some()) {
             return self.exporting();
         }
         if let Some(d) = self.aux_decls.iter().rev().find(|d| d.name == c) {
