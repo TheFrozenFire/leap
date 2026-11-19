@@ -292,6 +292,10 @@ pub struct Elab<C: Core> {
     pub errors: Vec<String>,
     pub trace: bool,
     pub depth: usize,
+    /// Nesting of the native combinators that drop a failure's message (`first`'s alternatives before the last,
+    /// `try`, `any_goals`, termination-proof probes): an unsolved-goals failure under them skips rendering its goals,
+    /// as Lean's lazy message data would.
+    pub discarding_errors: u32,
     /// Metavariables named by `let_mvar%`.
     pub named_mvars: Vec<(Name, Expr)>,
     /// Terms embedded in syntax by `leap.exprStx` nodes.
@@ -484,6 +488,7 @@ impl<C: Core> Elab<C> {
             module: Name::ANON,
             errors: Vec::new(),
             trace: std::env::var_os("LEAP_TRACE").is_some(),
+            discarding_errors: 0,
             depth: 0,
             named_mvars: Vec::new(),
             expr_stx: Vec::new(),
