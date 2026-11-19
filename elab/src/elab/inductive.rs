@@ -200,10 +200,10 @@ impl<C: Core> Elab<C> {
         // the parameters.
         let mut inds = Vec::new();
         for (v, &header) in views.iter().zip(&headers) {
-            let short = {
-                let last = self.m.st_ref().names.last_str(v.short).unwrap_or_default().to_string();
-                self.m.n(&last)
-            };
+            let (base, scopes) = self.split_macro_scopes(v.short);
+            let part = self.m.st_ref().names.part(base);
+            let short = self.m.st().names.mk(Name::ANON, part);
+            let short = self.review(short, scopes);
             let ind = self.m.push_local(short, header, None, BI::Default, false);
             self.aux_rec_decls.push((self.m.fvar_id(ind), v.name));
             inds.push(ind);
