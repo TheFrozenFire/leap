@@ -14,12 +14,12 @@ mkdir -p "$2"
 out=$(cd "$2" && pwd)
 echo "$sha" > "$out/revision"
 # The parts by lane, run in order; parts joined by + run at once. Lane 0 builds first. The term and verification
-# parts take minutes, the file builds 7 to 30 minutes, one at a time on a 16 GB VM; the build gives up after 40
+# parts take minutes, the file builds 7 to 30 minutes, rc-check (its own build and short file builds) RCMIN minutes, one at a time on a 16 GB VM; the build gives up after 40
 # minutes, a part after 45, and say so. A part that ends incomplete (run_part, part_incomplete: an exit status other than
 # 0, results missing lines or modules, or out of memory) runs again on a VM of its own; one that is incomplete again is
 # listed in OUT/incomplete.txt, and its partial results never reach OUT.
 lanes=(
-  "term verification-comppoly verification-compstark verification-aeneas files-comppoly"
+  "term verification-comppoly verification-compstark verification-aeneas files-comppoly rc-check"
   "files-aeneas files-compstark"
 )
 # A VM lane works in /home/agent/validate/tree there; a host lane in a worktree of its slot's own (lane()).
@@ -155,7 +155,8 @@ lane() {
   done
   # The parts' results that validate-board.sh reads and keeps, and their logs (a host lane wrote them in OUT).
   is_host "$id" || vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
-    --include='/files/*/status.jsonl' --include='/files/*/memory.json' --exclude='*' "$id:$out/" "$out/"
+    --include='/files/*/status.jsonl' --include='/files/*/memory.json' --include='/rc-check/*/status.jsonl' --include='/rc-check/*.report' \
+    --exclude='*' "$id:$out/" "$out/"
   is_host "$id" || vm_ssh "$id" "rm -rf $out"
   # Incomplete parts, each again on a VM of its own.
   for rerun in $(cat "$products/rerun-$i" 2>/dev/null); do
@@ -199,12 +200,13 @@ part_results() {
     term) echo "$out/term" ;;
     verification-*) echo "$out/verification/term/${1#verification-} $out/verification/tac/${1#verification-}" ;;
     files-*) echo "$out/files/${1#files-}" ;;
+    rc-check) echo "$out/rc-check" ;;
   esac
 }
 
 # part_incomplete ID PART STATUS: why PART's results on VM ID are incomplete, or nothing: a part is complete when it
 # exited 0 and its results cover every corpus line (term, verification) or every module of the project (files, with
-# the build's final summary line).
+# the build's final summary line), or, for rc-check, each project's build has its final summary line or a report.
 part_incomplete() {
   local id=$1 part=$2 status=$3 s=/home/agent/code/leap-scratch
   [ "$status" = 0 ] || { echo "exit $status"; return; }
@@ -216,6 +218,7 @@ part_incomplete() {
     files-*)
       local p=${part#files-}
       on "$id" "n=\$(wc -l < $s/baseline-run/out/$p/files.txt); m=\$(wc -l < $out/files/$p/status.jsonl 2>/dev/null || echo 0); [ \"\$m\" = \"\$n\" ] || echo \"\$m of \$n modules\"; grep -q '^file build: ' $out/files/$p.log || echo 'no final summary'" ;;
+    rc-check) on "$id" "for p in aeneas comppoly compstark; do [ -e $out/rc-check/\$p.report ] || grep -q '^file build: ' $out/rc-check/\$p.log 2>/dev/null || echo \"\$p: no final summary\"; done" ;;
   esac | tr '\n' ';' | sed 's/;$//; s/;/; /g'
 }
 
