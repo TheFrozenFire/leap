@@ -1,0 +1,1053 @@
+//! A module's IR as LLVM IR text, against lean-rt's object model and native calling convention (`lean_rt::native`).
+//!
+//! Every IR variable is a stack slot (`alloca i64`) that LLVM promotes to registers; every value is an `i64` word
+//! (objects, boxed scalars, and unboxed scalars zero-extended, floats as their bits). A function is `tailcc`, takes
+//! the context then its arguments, and returns a word; a call in tail position is a guaranteed tail call and a call of
+//! the function itself in tail position a jump to its start, so that tail recursion runs in constant stack as in the
+//! interpreter. Calls of other functions go through the module's table (`lean_rt::native::SLOT_WORDS` words a callee),
+//! which the loader points at the callee's native code or at the slot's stub into the runtime. LLVM inlines only the
+//! runtime's fast paths: reference counting, constructor field access, `case` tags, and the common case of `Nat`,
+//! fixed-width and `Array` primitives; everything else is a call into the runtime.
+use lean_rt::ir::*;
+use lean_rt::name::{NameKey, name_string};
+use lean_rt::native::{SLOT_WORDS, encode_name, sig_hash};
+use lean_rt::obj::*;
+use lean_rt::prog::{Bi, builtin};
+use rustc_hash::FxHashMap;
+use std::fmt::Write;
+
+// Offsets of `NativeCtx`'s fields (`trapped` is at 0).
+const TABLES: u32 = 16;
+const CALL: u32 = 24;
+const APPLY: u32 = 32;
+const CONSTANT: u32 = 40;
+const PAP: u32 = 48;
+const ALLOC_CTOR: u32 = 56;
+const FREE: u32 = 64;
+const FREE_CELL: u32 = 72;
+const EXT_TAG: u32 = 80;
+const EXT_PROJ: u32 = 88;
+const EXT_SPROJ: u32 = 96;
+const TRAP: u32 = 104;
+const REACHED: u32 = 112;
+
+const MAX_SMALL_NAT: u64 = (usize::MAX >> 1) as u64;
+
+/// A callee of the module.
+struct Slot {
+    name: O,
+    /// The arguments of its full applications, when it has any (its stub's arity).
+    arity: Option<usize>,
+}
+
+#[derive(Default)]
+struct Slots {
+    slots: Vec<Slot>,
+    by_name: FxHashMap<NameKey, u32>,
+}
+
+impl Resolve for Slots {
+    fn fun(&mut self, name: O) -> u32 {
+        if let Some(&k) = self.by_name.get(&NameKey(name)) {
+            return k;
+        }
+        let k = self.slots.len() as u32;
+        self.slots.push(Slot { name, arity: None });
+        self.by_name.insert(NameKey(name), k);
+        k
+    }
+}
+
+/// The inline forms native code runs, the function's call being the fallback: `Nat` and fixed-width operations on
+/// scalars (Lean core's functions of those names, whatever implements them), and `Array` reads, whose functions must
+/// borrow their object arguments (the loader checks it).
+fn inline_form(name: &str, nargs: usize) -> Option<Bi> {
+    let bi = builtin(name)?;
+    let ok = match bi {
+        Bi::NatAdd | Bi::NatSub | Bi::NatMul | Bi::NatDiv | Bi::NatMod | Bi::NatEq | Bi::NatLt | Bi::NatLe => nargs == 2,
+        Bi::Add(_) | Bi::Sub(_) | Bi::Mul(_) | Bi::Land(_) | Bi::Lor(_) | Bi::Xor(_) | Bi::Shl(_) | Bi::Shr(_)
+        | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) => nargs == 2,
+        Bi::ToNat(_) | Bi::Trunc(_) => nargs == 1,
+        Bi::ArraySize | Bi::ArrayUSize => nargs == 2,
+        Bi::Get { .. } => nargs >= 3,
+        _ => false,
+    };
+    ok.then_some(bi)
+}
+
+struct Lits {
+    items: Vec<(u64, String)>,
+    by_text: FxHashMap<(u64, String), u32>,
+}
+
+impl Lits {
+    fn get(&mut self, kind: u64, s: String) -> u32 {
+        if let Some(&j) = self.by_text.get(&(kind, s.clone())) {
+            return j;
+        }
+        let j = self.items.len() as u32;
+        self.items.push((kind, s.clone()));
+        self.by_text.insert((kind, s), j);
+        j
+    }
+}
+
+/// An LLVM string constant's body.
+fn bytes_lit(b: &[u8]) -> String {
+    let mut s = String::with_capacity(b.len());
+    for &c in b {
+        if c.is_ascii_graphic() && c != b'"' && c != b'\\' || c == b' ' {
+            s.push(c as char);
+        } else {
+            let _ = write!(s, "\\{c:02X}");
+        }
+    }
+    s
+}
+
+struct Fun<'a> {
+    out: String,
+    tmp: u32,
+    label: u32,
+    code: &'a Code,
+    /// This function's slot, for calls of itself.
+    me: u32,
+    name: String,
+    nparams: usize,
+    nslots: usize,
+    slots: &'a [Slot],
+    lits: &'a mut Lits,
+    prims: &'a mut Vec<String>,
+    /// The words of the argument buffer runtime calls take.
+    buf: usize,
+    /// Where the module's IR image is mapped, and its size.
+    image: (usize, usize),
+}
+
+impl Fun<'_> {
+    fn t(&mut self) -> String {
+        self.tmp += 1;
+        format!("%t{}", self.tmp)
+    }
+    fn l(&mut self) -> String {
+        self.label += 1;
+        format!("l{}", self.label)
+    }
+    fn line(&mut self, s: &str) {
+        self.out.push_str("  ");
+        self.out.push_str(s);
+        self.out.push('\n');
+    }
+    fn begin(&mut self, label: &str) {
+        let _ = writeln!(self.out, "{label}:");
+    }
+    fn rd(&mut self, x: u32) -> String {
+        let t = self.t();
+        self.line(&format!("{t} = load i64, ptr %v{x}"));
+        t
+    }
+    fn arg(&mut self, a: &Arg) -> String {
+        match a {
+            Arg::Var(x) => self.rd(*x),
+            Arg::Erased => "1".into(),
+        }
+    }
+    fn wr(&mut self, x: u32, v: &str) {
+        self.line(&format!("store i64 {v}, ptr %v{x}"));
+    }
+    /// The address of byte `off` of object `o`.
+    fn at(&mut self, o: &str, off: u64) -> String {
+        let p = self.t();
+        self.line(&format!("{p} = inttoptr i64 {o} to ptr"));
+        if off == 0 {
+            return p;
+        }
+        let q = self.t();
+        self.line(&format!("{q} = getelementptr i8, ptr {p}, i64 {off}"));
+        q
+    }
+    fn load(&mut self, ty: &str, o: &str, off: u64) -> String {
+        let p = self.at(o, off);
+        let v = self.t();
+        self.line(&format!("{v} = load {ty}, ptr {p}"));
+        if ty == "i64" {
+            return v;
+        }
+        let w = self.t();
+        self.line(&format!("{w} = zext {ty} {v} to i64"));
+        w
+    }
+    fn store(&mut self, ty: &str, o: &str, off: u64, v: &str) {
+        let p = self.at(o, off);
+        let v = if ty == "i64" { v.to_string() } else {
+            let w = self.t();
+            self.line(&format!("{w} = trunc i64 {v} to {ty}"));
+            w
+        };
+        self.line(&format!("store {ty} {v}, ptr {p}"));
+    }
+    /// The runtime entry point at `off` of the context.
+    fn rt_fn(&mut self, off: u32) -> String {
+        let p = self.t();
+        self.line(&format!("{p} = getelementptr i8, ptr %ctx, i64 {off}"));
+        let f = self.t();
+        self.line(&format!("{f} = load ptr, ptr {p}"));
+        f
+    }
+    /// Continue only when no trap was raised.
+    fn check(&mut self) {
+        let p = self.t();
+        self.line(&format!("{p} = load i64, ptr %ctx"));
+        let c = self.t();
+        self.line(&format!("{c} = icmp ne i64 {p}, 0"));
+        let ok = self.l();
+        self.line(&format!("br i1 {c}, label %trap, label %{ok}, !prof !0"));
+        self.begin(&ok);
+    }
+    /// The word `i` of the module's table.
+    fn table(&mut self, i: usize) -> String {
+        let p = self.t();
+        self.line(&format!("{p} = getelementptr i64, ptr %tab, i64 {i}"));
+        p
+    }
+    /// Store `vs` in the argument buffer.
+    fn fill_buf(&mut self, vs: &[String]) {
+        self.buf = self.buf.max(vs.len().max(1));
+        for (i, v) in vs.iter().enumerate() {
+            let p = self.t();
+            self.line(&format!("{p} = getelementptr i64, ptr %buf, i64 {i}"));
+            self.line(&format!("store i64 {v}, ptr {p}"));
+        }
+    }
+    fn is_scalar(&mut self, o: &str) -> String {
+        let a = self.t();
+        self.line(&format!("{a} = and i64 {o}, 1"));
+        let c = self.t();
+        self.line(&format!("{c} = icmp ne i64 {a}, 0"));
+        c
+    }
+    fn bx(&mut self, v: &str) -> String {
+        let a = self.t();
+        self.line(&format!("{a} = shl i64 {v}, 1"));
+        let b = self.t();
+        self.line(&format!("{b} = or i64 {a}, 1"));
+        b
+    }
+    fn unbx(&mut self, v: &str) -> String {
+        let a = self.t();
+        self.line(&format!("{a} = lshr i64 {v}, 1"));
+        a
+    }
+    fn inc_n(&mut self, o: &str, n: u32) {
+        self.line(&format!("call void @lean_inc(i64 {o}, i32 {n})"));
+    }
+    fn dec(&mut self, o: &str) {
+        self.line(&format!("call void @lean_dec(ptr %ctx, i64 {o})"));
+    }
+    /// A value of type `ty` from either of two branches.
+    fn phi(&mut self, a: (&str, &str), b: (&str, &str)) -> String {
+        let r = self.t();
+        self.line(&format!("{r} = phi i64 [ {}, %{} ], [ {}, %{} ]", a.0, a.1, b.0, b.1));
+        r
+    }
+    /// The current block's label, for a `phi`: the last label begun.
+    fn cur(&self) -> String {
+        let start = self.out.rfind(":\n").expect("a block");
+        let line = self.out[..start].rfind('\n').map_or(0, |i| i + 1);
+        self.out[line..start].to_string()
+    }
+    /// `proj[i] o`, the host's for an external object.
+    fn proj(&mut self, o: &str, i: u32) -> String {
+        let tg = self.load("i8", o, 7);
+        let c = self.t();
+        self.line(&format!("{c} = icmp eq i64 {tg}, {EXTERNAL}"));
+        let (ext, own, done) = (self.l(), self.l(), self.l());
+        self.line(&format!("br i1 {c}, label %{ext}, label %{own}, !prof !0"));
+        self.begin(&ext);
+        let f = self.rt_fn(EXT_PROJ);
+        let ve = self.t();
+        self.line(&format!("{ve} = call i64 {f}(ptr %ctx, i64 {o}, i64 {i})"));
+        self.check();
+        let ext_end = self.cur();
+        self.line(&format!("br label %{done}"));
+        self.begin(&own);
+        let vo = self.load("i64", o, 8 + 8 * i as u64);
+        self.line(&format!("br label %{done}"));
+        self.begin(&done);
+        self.phi((&ve, &ext_end), (&vo, &own))
+    }
+    /// The constructor tag of a value of an object type, the host's for an external object.
+    fn obj_tag(&mut self, v: &str) -> String {
+        let s = self.is_scalar(v);
+        let (sc, ob, ext, done) = (self.l(), self.l(), self.l(), self.l());
+        self.line(&format!("br i1 {s}, label %{sc}, label %{ob}"));
+        self.begin(&sc);
+        let ts = self.unbx(v);
+        self.line(&format!("br label %{done}"));
+        self.begin(&ob);
+        let tg = self.load("i8", v, 7);
+        let c = self.t();
+        self.line(&format!("{c} = icmp eq i64 {tg}, {EXTERNAL}"));
+        let ob_end = self.l();
+        self.line(&format!("br i1 {c}, label %{ext}, label %{ob_end}, !prof !0"));
+        self.begin(&ext);
+        let f = self.rt_fn(EXT_TAG);
+        let te = self.t();
+        self.line(&format!("{te} = call i64 {f}(ptr %ctx, i64 {v})"));
+        self.check();
+        let ext_end = self.cur();
+        self.line(&format!("br label %{done}"));
+        self.begin(&ob_end);
+        self.line(&format!("br label %{done}"));
+        self.begin(&done);
+        let r = self.t();
+        self.line(&format!("{r} = phi i64 [ {ts}, %{sc} ], [ {te}, %{ext_end} ], [ {tg}, %{ob_end} ]"));
+        r
+    }
+    /// Raise a trap with message `msg` and return.
+    fn trap(&mut self, msg: &str) {
+        self.tmp += 1;
+        let g = format!("@msg.{}.{}", self.me, self.tmp);
+        let f = self.rt_fn(TRAP);
+        self.line(&format!("call void {f}(ptr %ctx, ptr {g}, i64 {})", msg.len()));
+        self.line("ret i64 0");
+        MSGS.with(|m| m.borrow_mut().push((g, msg.as_bytes().to_vec())));
+    }
+    fn alloc_ctor(&mut self, tag: u32, objs: u32, scalars: u32) -> String {
+        let f = self.rt_fn(ALLOC_CTOR);
+        let o = self.t();
+        self.line(&format!("{o} = call i64 {f}(i64 {tag}, i64 {objs}, i64 {scalars})"));
+        o
+    }
+
+    /// A call of slot `k` on argument words `vs`, through the table.
+    fn call_slot(&mut self, k: u32, vs: &[String], tail: bool) -> String {
+        let p = self.table(SLOT_WORDS * k as usize);
+        let f = self.t();
+        self.line(&format!("{f} = load ptr, ptr {p}"));
+        let r = self.t();
+        let args: Vec<String> = std::iter::once("ptr %ctx".to_string()).chain(vs.iter().map(|v| format!("i64 {v}"))).collect();
+        self.line(&format!("{r} = {}call tailcc i64 {f}({})", if tail { "tail " } else { "" }, args.join(", ")));
+        if !tail {
+            self.check();
+        }
+        r
+    }
+
+    /// The value of the nullary function of slot `k`.
+    fn constant(&mut self, k: u32) -> String {
+        let slot = self.table(SLOT_WORDS * k as usize);
+        let rp = self.table(SLOT_WORDS * k as usize + 3);
+        let ready = self.t();
+        self.line(&format!("{ready} = load i64, ptr {rp}"));
+        let c = self.t();
+        self.line(&format!("{c} = icmp ne i64 {ready}, 0"));
+        let (hit, miss, done) = (self.l(), self.l(), self.l());
+        self.line(&format!("br i1 {c}, label %{hit}, label %{miss}"));
+        self.begin(&hit);
+        let vp = self.table(SLOT_WORDS * k as usize + 2);
+        let vh = self.t();
+        self.line(&format!("{vh} = load i64, ptr {vp}"));
+        self.line(&format!("br label %{done}"));
+        self.begin(&miss);
+        let f = self.rt_fn(CONSTANT);
+        let vm = self.t();
+        self.line(&format!("{vm} = call i64 {f}(ptr %ctx, ptr {slot})"));
+        self.check();
+        let miss_end = self.cur();
+        self.line(&format!("br label %{done}"));
+        self.begin(&done);
+        self.phi((&vh, &hit), (&vm, &miss_end))
+    }
+
+    /// An inline form on argument words `vs`, calling slot `k` where it does not apply.
+    fn inline(&mut self, bi: Bi, k: u32, vs: &[String]) -> String {
+        let mask = |bits: u8| if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
+        let bin = |me: &mut Self, op: &str, bits: u8| {
+            let r = me.t();
+            me.line(&format!("{r} = {op} i64 {}, {}", vs[0], vs[1]));
+            if bits == 64 { r } else {
+                let m = me.t();
+                me.line(&format!("{m} = and i64 {r}, {}", mask(bits)));
+                m
+            }
+        };
+        let cmp = |me: &mut Self, pred: &str| {
+            let c = me.t();
+            me.line(&format!("{c} = icmp {pred} i64 {}, {}", vs[0], vs[1]));
+            let r = me.t();
+            me.line(&format!("{r} = zext i1 {c} to i64"));
+            r
+        };
+        match bi {
+            Bi::Add(b) => bin(self, "add", b),
+            Bi::Sub(b) => bin(self, "sub", b),
+            Bi::Mul(b) => bin(self, "mul", b),
+            Bi::Land(b) => bin(self, "and", b),
+            Bi::Lor(b) => bin(self, "or", b),
+            Bi::Xor(b) => bin(self, "xor", b),
+            Bi::Shl(b) | Bi::Shr(b) => {
+                let s = self.t();
+                self.line(&format!("{s} = urem i64 {}, {b}", vs[1]));
+                let r = self.t();
+                self.line(&format!("{r} = {} i64 {}, {s}", if matches!(bi, Bi::Shl(_)) { "shl" } else { "lshr" }, vs[0]));
+                if b == 64 { r } else {
+                    let m = self.t();
+                    self.line(&format!("{m} = and i64 {r}, {}", mask(b)));
+                    m
+                }
+            }
+            Bi::Eq(_) => cmp(self, "eq"),
+            Bi::Lt(_) => cmp(self, "ult"),
+            Bi::Le(_) => cmp(self, "ule"),
+            Bi::Trunc(b) => {
+                if b == 64 { vs[0].clone() } else {
+                    let m = self.t();
+                    self.line(&format!("{m} = and i64 {}, {}", vs[0], mask(b)));
+                    m
+                }
+            }
+            Bi::ArraySize | Bi::ArrayUSize => {
+                let n = self.load("i64", &vs[1], 8);
+                if bi == Bi::ArraySize { self.bx(&n) } else { n }
+            }
+            Bi::Get { owned, usize } => {
+                let i = if usize { vs[2].clone() } else { self.unbx(&vs[2]) };
+                let off = self.t();
+                self.line(&format!("{off} = shl i64 {i}, 3"));
+                let base = self.at(&vs[1], 24);
+                let p = self.t();
+                self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
+                let x = self.t();
+                self.line(&format!("{x} = load i64, ptr {p}"));
+                if owned { self.inc_n(&x, 1); }
+                x
+            }
+            _ => {
+                // Forms with a fallback: the common case in `fast`, else the primitive.
+                let (fast, slow, done) = (self.l(), self.l(), self.l());
+                // Fast paths read scalars only, so that the primitive's ownership of its arguments does not matter.
+                let cond = match bi {
+                    Bi::ToNat(_) => {
+                        let c = self.t();
+                        self.line(&format!("{c} = icmp ule i64 {}, {MAX_SMALL_NAT}", vs[0]));
+                        c
+                    }
+                    _ => {
+                        let a = self.t();
+                        self.line(&format!("{a} = and i64 {}, {}", vs[0], vs[1]));
+                        self.is_scalar(&a)
+                    }
+                };
+                self.line(&format!("br i1 {cond}, label %{fast}, label %{slow}"));
+                self.begin(&fast);
+                let (x, y) = if matches!(bi, Bi::ToNat(_) | Bi::NatEq) { (String::new(), String::new()) } else {
+                    (self.unbx(&vs[0]), self.unbx(&vs[1]))
+                };
+                // A result that may not be small branches to `slow` too.
+                let v = match bi {
+                    Bi::NatEq => {
+                        let c = self.t();
+                        self.line(&format!("{c} = icmp eq i64 {}, {}", vs[0], vs[1]));
+                        let r = self.t();
+                        self.line(&format!("{r} = zext i1 {c} to i64"));
+                        r
+                    }
+                    Bi::NatLt | Bi::NatLe => {
+                        let c = self.t();
+                        self.line(&format!("{c} = icmp {} i64 {x}, {y}", if bi == Bi::NatLt { "ult" } else { "ule" }));
+                        let r = self.t();
+                        self.line(&format!("{r} = zext i1 {c} to i64"));
+                        r
+                    }
+                    Bi::NatSub => {
+                        let c = self.t();
+                        self.line(&format!("{c} = icmp ugt i64 {x}, {y}"));
+                        let d = self.t();
+                        self.line(&format!("{d} = sub i64 {x}, {y}"));
+                        let r = self.t();
+                        self.line(&format!("{r} = select i1 {c}, i64 {d}, i64 0"));
+                        self.bx(&r)
+                    }
+                    Bi::NatDiv | Bi::NatMod => {
+                        let z = self.t();
+                        self.line(&format!("{z} = icmp eq i64 {y}, 0"));
+                        // Divide by 1 where the divisor is 0, so as not to trap; the result is then chosen.
+                        let d = self.t();
+                        self.line(&format!("{d} = select i1 {z}, i64 1, i64 {y}"));
+                        let q = self.t();
+                        self.line(&format!("{q} = {} i64 {x}, {d}", if bi == Bi::NatDiv { "udiv" } else { "urem" }));
+                        let r = self.t();
+                        self.line(&format!("{r} = select i1 {z}, i64 {}, i64 {q}", if bi == Bi::NatDiv { "0".to_string() } else { x.clone() }));
+                        self.bx(&r)
+                    }
+                    Bi::NatAdd | Bi::NatMul => {
+                        let r = self.t();
+                        let o = self.t();
+                        let w = self.t();
+                        let op = if bi == Bi::NatAdd { "uadd" } else { "umul" };
+                        self.line(&format!("{w} = call {{ i64, i1 }} @llvm.{op}.with.overflow.i64(i64 {x}, i64 {y})"));
+                        self.line(&format!("{r} = extractvalue {{ i64, i1 }} {w}, 0"));
+                        self.line(&format!("{o} = extractvalue {{ i64, i1 }} {w}, 1"));
+                        let big = self.t();
+                        self.line(&format!("{big} = icmp ugt i64 {r}, {MAX_SMALL_NAT}"));
+                        let bad = self.t();
+                        self.line(&format!("{bad} = or i1 {o}, {big}"));
+                        let fit = self.l();
+                        self.line(&format!("br i1 {bad}, label %{slow}, label %{fit}"));
+                        self.begin(&fit);
+                        self.bx(&r)
+                    }
+                    Bi::ToNat(_) => self.bx(&vs[0]),
+                    _ => unreachable!("{bi:?}"),
+                };
+                let fast_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let s = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                self.phi((&v, &fast_end), (&s, &slow_end))
+            }
+        }
+    }
+
+    fn block(&mut self, b: &Block) {
+        let n = b.instrs.len();
+        // A call whose result the block returns, directly or through a join point that only returns its parameter.
+        let returned = match &*b.term {
+            Term::Ret(Arg::Var(v)) => Some(*v),
+            Term::Jmp(j, args) => {
+                let jp = &self.code.jps[*j as usize];
+                match (&jp.body.instrs[..], &*jp.body.term) {
+                    ([], Term::Ret(Arg::Var(v))) => jp.params.iter().position(|p| p.x == *v).and_then(|i| match args[i] {
+                        Arg::Var(a) => Some(a),
+                        Arg::Erased => None,
+                    }),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        for (i, ins) in b.instrs.iter().enumerate() {
+            if let Instr::VDecl(x, _, Expr::Fap(g, ys)) = ins
+                && i + 1 == n
+                && returned == Some(*x)
+                && !ys.is_empty()
+                && inline_form(&name_string(self.slots[*g as usize].name), ys.len()).is_none()
+            {
+                let vs: Vec<String> = ys.iter().map(|a| self.arg(a)).collect();
+                if *g == self.me {
+                    // A call of the function itself in tail position: start over.
+                    for (p, v) in self.code.params.clone().iter().zip(&vs) {
+                        self.wr(*p, v);
+                    }
+                    self.line("br label %start");
+                } else {
+                    let r = self.call_slot(*g, &vs, true);
+                    self.line(&format!("ret i64 {r}"));
+                }
+                return;
+            }
+            self.instr(ins);
+        }
+        self.term(&b.term);
+    }
+
+    fn instr(&mut self, ins: &Instr) {
+        match ins {
+            Instr::VDecl(x, ty, e) => {
+                let v = self.expr(ty, e);
+                self.wr(*x, &v);
+            }
+            Instr::Set(x, i, y) => {
+                let o = self.rd(*x);
+                let v = self.arg(y);
+                self.store("i64", &o, 8 + 8 * *i as u64, &v);
+            }
+            Instr::SetTag(x, c) => {
+                let o = self.rd(*x);
+                self.store("i8", &o, 7, &c.to_string());
+            }
+            Instr::USet(x, i, y) => {
+                let o = self.rd(*x);
+                let v = self.rd(*y);
+                self.store("i64", &o, 8 + 8 * *i as u64, &v);
+            }
+            Instr::SSet(x, n, off, y, ty) => {
+                let o = self.rd(*x);
+                let v = self.rd(*y);
+                self.store(scalar_ty(ty), &o, 8 + 8 * *n as u64 + *off as u64, &v);
+            }
+            Instr::Inc(x, n, _) => {
+                let o = self.rd(*x);
+                self.inc_n(&o, *n);
+            }
+            Instr::Dec(x, _, _) => {
+                let o = self.rd(*x);
+                self.dec(&o);
+            }
+            Instr::Del(x) => {
+                let o = self.rd(*x);
+                let s = self.is_scalar(&o);
+                let (del, done) = (self.l(), self.l());
+                self.line(&format!("br i1 {s}, label %{done}, label %{del}"));
+                self.begin(&del);
+                let f = self.rt_fn(FREE_CELL);
+                self.line(&format!("call void {f}(i64 {o})"));
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+            }
+        }
+    }
+
+    fn ctor_fields(&mut self, o: &str, ys: &[Arg]) {
+        for (i, y) in ys.iter().enumerate() {
+            let v = self.arg(y);
+            self.store("i64", o, 8 + 8 * i as u64, &v);
+        }
+    }
+
+    fn expr(&mut self, ty: &Ty, e: &Expr) -> String {
+        match e {
+            Expr::Ctor(info, ys) => {
+                if info.size == 0 && info.usize == 0 && info.ssize == 0 {
+                    return (bx(info.cidx as usize) as u64).to_string();
+                }
+                let o = self.alloc_ctor(info.cidx, info.size, 8 * info.usize + info.ssize);
+                self.ctor_fields(&o, &ys[..info.size as usize]);
+                o
+            }
+            Expr::Reset(n, y) => {
+                let o = self.rd(*y);
+                let rc = self.load("i32", &o, 0);
+                let c = self.t();
+                self.line(&format!("{c} = icmp eq i64 {rc}, 1"));
+                let (excl, shared, done) = (self.l(), self.l(), self.l());
+                self.line(&format!("br i1 {c}, label %{excl}, label %{shared}"));
+                self.begin(&excl);
+                for i in 0..*n {
+                    let f = self.load("i64", &o, 8 + 8 * i as u64);
+                    self.dec(&f);
+                }
+                let excl_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&shared);
+                self.dec(&o);
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                self.phi((&o, &excl_end), ("1", &shared))
+            }
+            Expr::Reuse(y, info, upd, ys) => {
+                let o = self.rd(*y);
+                let s = self.is_scalar(&o);
+                let (fresh, keep, done) = (self.l(), self.l(), self.l());
+                self.line(&format!("br i1 {s}, label %{fresh}, label %{keep}"));
+                self.begin(&fresh);
+                let n = self.alloc_ctor(info.cidx, info.size, 8 * info.usize + info.ssize);
+                self.line(&format!("br label %{done}"));
+                self.begin(&keep);
+                if *upd {
+                    self.store("i8", &o, 7, &info.cidx.to_string());
+                }
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                let r = self.phi((&n, &fresh), (&o, &keep));
+                self.ctor_fields(&r, &ys[..info.size as usize]);
+                r
+            }
+            Expr::Proj(i, y) => {
+                let o = self.rd(*y);
+                self.proj(&o, *i)
+            }
+            Expr::UProj(i, y) => {
+                let o = self.rd(*y);
+                self.load("i64", &o, 8 + 8 * *i as u64)
+            }
+            Expr::SProj(n, off, y) => {
+                let o = self.rd(*y);
+                let tg = self.load("i8", &o, 7);
+                let c = self.t();
+                self.line(&format!("{c} = icmp eq i64 {tg}, {EXTERNAL}"));
+                let (ext, own, done) = (self.l(), self.l(), self.l());
+                self.line(&format!("br i1 {c}, label %{ext}, label %{own}, !prof !0"));
+                self.begin(&ext);
+                let f = self.rt_fn(EXT_SPROJ);
+                let ve = self.t();
+                self.line(&format!("{ve} = call i64 {f}(ptr %ctx, i64 {o}, i64 {n}, i64 {off})"));
+                self.check();
+                let ext_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&own);
+                let vo = self.load(scalar_ty(ty), &o, 8 + 8 * *n as u64 + *off as u64);
+                let own_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                self.phi((&ve, &ext_end), (&vo, &own_end))
+            }
+            Expr::Fap(g, ys) => {
+                if ys.is_empty() {
+                    return self.constant(*g);
+                }
+                let vs: Vec<String> = ys.iter().map(|a| self.arg(a)).collect();
+                let name = name_string(self.slots[*g as usize].name);
+                if let Some(bi) = inline_form(&name, ys.len()) {
+                    if matches!(bi, Bi::ArraySize | Bi::ArrayUSize | Bi::Get { .. }) && !self.prims.contains(&name) { self.prims.push(name); }
+                    return self.inline(bi, *g, &vs);
+                }
+                self.call_slot(*g, &vs, false)
+            }
+            Expr::Pap(g, ys) => {
+                let vs: Vec<String> = ys.iter().map(|a| self.arg(a)).collect();
+                self.fill_buf(&vs);
+                let fp = self.table(SLOT_WORDS * *g as usize + 1);
+                let fid = self.t();
+                self.line(&format!("{fid} = load i64, ptr {fp}"));
+                let f = self.rt_fn(PAP);
+                let r = self.t();
+                self.line(&format!("{r} = call i64 {f}(ptr %ctx, i64 {fid}, ptr %buf, i64 {})", vs.len()));
+                self.check();
+                r
+            }
+            Expr::Ap(c, ys) => {
+                let cl = self.rd(*c);
+                let vs: Vec<String> = ys.iter().map(|a| self.arg(a)).collect();
+                self.fill_buf(&vs);
+                let f = self.rt_fn(APPLY);
+                let r = self.t();
+                self.line(&format!("{r} = call i64 {f}(ptr %ctx, i64 {cl}, ptr %buf, i64 {})", vs.len()));
+                self.check();
+                r
+            }
+            Expr::Box(sty, y) => {
+                let v = self.rd(*y);
+                match sty {
+                    Ty::U8 | Ty::U16 | Ty::U32 => self.bx(&v),
+                    Ty::U64 | Ty::USize | Ty::Float => {
+                        let o = self.alloc_ctor(0, 0, 8);
+                        self.store("i64", &o, 8, &v);
+                        o
+                    }
+                    Ty::Float32 => {
+                        let o = self.alloc_ctor(0, 0, 4);
+                        self.store("i32", &o, 8, &v);
+                        o
+                    }
+                    _ => v,
+                }
+            }
+            Expr::Unbox(y) => {
+                let o = self.rd(*y);
+                match ty {
+                    Ty::U8 | Ty::U16 | Ty::U32 => self.unbx(&o),
+                    Ty::U64 | Ty::USize | Ty::Float => self.load("i64", &o, 8),
+                    Ty::Float32 => self.load("i32", &o, 8),
+                    _ => o,
+                }
+            }
+            Expr::Lit(Lit::Str(s)) => {
+                let j = match self.image_offset(*s) {
+                    Some(off) => self.lits.get(2, off.to_string()),
+                    None => self.lits.get(0, unsafe { str_ref(*s) }.to_string()),
+                };
+                self.lit(j)
+            }
+            Expr::Lit(Lit::Num(n)) => {
+                if ty.is_obj() {
+                    if is_scalar(*n) {
+                        (*n as u64).to_string()
+                    } else {
+                        let j = match self.image_offset(*n) {
+                            Some(off) => self.lits.get(2, off.to_string()),
+                            None => self.lits.get(1, unsafe { mpz_value(*n) }.to_string()),
+                        };
+                        self.lit(j)
+                    }
+                } else if is_scalar(*n) {
+                    (unbx(*n) as u64).to_string()
+                } else {
+                    let (_, digits) = unsafe { mpz_value(*n) }.to_u64_digits();
+                    digits.first().copied().unwrap_or(0).to_string()
+                }
+            }
+            Expr::IsShared(y) => {
+                let o = self.rd(*y);
+                let rc = self.load("i32", &o, 0);
+                let c = self.t();
+                self.line(&format!("{c} = icmp ne i64 {rc}, 1"));
+                let r = self.t();
+                self.line(&format!("{r} = zext i1 {c} to i64"));
+                r
+            }
+        }
+    }
+
+    /// The offset of a literal object in the module's IR image: the interpreter uses the image's object, and so does
+    /// native code, so that what Lean code builds from it is the same, down to what writing it out shares.
+    fn image_offset(&self, o: O) -> Option<usize> {
+        let a = o as usize;
+        (self.image.0 <= a && a < self.image.0 + self.image.1).then(|| a - self.image.0)
+    }
+
+    fn lit(&mut self, j: u32) -> String {
+        let p = self.table(SLOT_WORDS * self.nslots + j as usize);
+        let v = self.t();
+        self.line(&format!("{v} = load i64, ptr {p}"));
+        v
+    }
+
+    fn term(&mut self, t: &Term) {
+        match t {
+            Term::Ret(a) => {
+                let v = self.arg(a);
+                self.line(&format!("ret i64 {v}"));
+            }
+            Term::Jmp(j, ys) => {
+                let vs: Vec<String> = ys.iter().map(|a| self.arg(a)).collect();
+                let ps: Vec<u32> = self.code.jps[*j as usize].params.iter().map(|p| p.x).collect();
+                for (p, v) in ps.iter().zip(&vs) {
+                    self.wr(*p, v);
+                }
+                self.line(&format!("br label %jp{j}"));
+            }
+            Term::Unreachable => {
+                let msg = format!("unreachable code in {}", self.name);
+                self.trap(&msg);
+            }
+            Term::Case(_, x, ty, alts) => {
+                let v = self.rd(*x);
+                let tg = if ty.is_obj() { self.obj_tag(&v) } else { v.clone() };
+                // The first alternative in order that covers a tag, as the interpreter picks it.
+                let mut assigned: Vec<(u32, usize)> = Vec::new();
+                let mut default = None;
+                for (i, (c, _)) in alts.iter().enumerate() {
+                    match c {
+                        Some(c) if default.is_none() && !assigned.iter().any(|(d, _)| d == c) => assigned.push((*c, i)),
+                        None if default.is_none() => default = Some(i),
+                        _ => {}
+                    }
+                }
+                let labels: Vec<String> = alts.iter().map(|_| self.l()).collect();
+                let dl = match default {
+                    Some(i) => labels[i].clone(),
+                    None => self.l(),
+                };
+                let cases: Vec<String> = assigned.iter().map(|(c, i)| format!("i64 {c}, label %{}", labels[*i])).collect();
+                self.line(&format!("switch i64 {tg}, label %{dl} [ {} ]", cases.join(" ")));
+                if default.is_none() {
+                    self.begin(&dl);
+                    let msg = format!("no alternative for a tag of x_{x} in {}", self.name);
+                    self.trap(&msg);
+                }
+                let used: Vec<usize> = assigned.iter().map(|(_, i)| *i).chain(default).collect();
+                for (i, (_, b)) in alts.iter().enumerate() {
+                    if !used.contains(&i) { continue; }
+                    self.begin(&labels[i]);
+                    self.block(b);
+                }
+            }
+        }
+    }
+}
+
+thread_local! {
+    /// The trap messages of the function being emitted: global name and bytes.
+    static MSGS: std::cell::RefCell<Vec<(String, Vec<u8>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn scalar_ty(t: &Ty) -> &'static str {
+    match t {
+        Ty::U8 => "i8",
+        Ty::U16 => "i16",
+        Ty::U32 | Ty::Float32 => "i32",
+        _ => "i64",
+    }
+}
+
+const PRELUDE: &str = r#"target triple = "x86_64-unknown-linux-gnu"
+
+declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
+declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
+
+!0 = !{!"branch_weights", i32 1, i32 4000}
+
+define internal void @lean_inc(i64 %o, i32 %n) alwaysinline {
+  %s = and i64 %o, 1
+  %c = icmp ne i64 %s, 0
+  br i1 %c, label %done, label %obj
+obj:
+  %p = inttoptr i64 %o to ptr
+  %rc = load i32, ptr %p
+  %live = icmp sgt i32 %rc, 0
+  br i1 %live, label %bump, label %done
+bump:
+  %rc1 = add i32 %rc, %n
+  store i32 %rc1, ptr %p
+  br label %done
+done:
+  ret void
+}
+
+define internal void @lean_dec(ptr %ctx, i64 %o) alwaysinline {
+  %s = and i64 %o, 1
+  %c = icmp ne i64 %s, 0
+  br i1 %c, label %done, label %obj
+obj:
+  %p = inttoptr i64 %o to ptr
+  %rc = load i32, ptr %p
+  %many = icmp sgt i32 %rc, 1
+  br i1 %many, label %drop, label %last
+drop:
+  %rc1 = sub i32 %rc, 1
+  store i32 %rc1, ptr %p
+  br label %done
+last:
+  %one = icmp eq i32 %rc, 1
+  br i1 %one, label %free, label %done
+free:
+  %fp = getelementptr i8, ptr %ctx, i64 FREE_OFF
+  %f = load ptr, ptr %fp
+  call void %f(i64 %o)
+  br label %done
+done:
+  ret void
+}
+"#;
+
+/// The LLVM IR of a module, `decls` its IR declarations, `name` and `image_hash` its identity, `image` where its IR
+/// image is mapped and its size, `symbol` its descriptor's symbol.
+pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls: &[O], symbol: &str) -> String {
+    let mut slots = Slots::default();
+    let mut codes = Vec::new();
+    for &d in decls {
+        let head = unsafe { decode_head(d) };
+        if head.ext.is_some() {
+            continue;
+        }
+        let code = unsafe { decode_code(&head, &mut slots) };
+        let me = slots.fun(head.name);
+        codes.push((head, code, me));
+    }
+    // Each slot's stub arity, from its full applications.
+    fn arities(b: &Block, slots: &mut [Slot]) {
+        for i in &b.instrs {
+            if let Instr::VDecl(_, _, Expr::Fap(g, ys)) = i
+                && !ys.is_empty()
+            {
+                let s = &mut slots[*g as usize];
+                assert!(s.arity.is_none_or(|a| a == ys.len()), "{} applied to {} and {:?} arguments", name_string(s.name), ys.len(), s.arity);
+                s.arity = Some(ys.len());
+            }
+        }
+        if let Term::Case(_, _, _, alts) = &*b.term {
+            for (_, b) in alts {
+                arities(b, slots);
+            }
+        }
+    }
+    for (_, code, _) in &codes {
+        arities(&code.body, &mut slots.slots);
+        for j in &code.jps {
+            arities(&j.body, &mut slots.slots);
+        }
+    }
+    let nslots = slots.slots.len();
+    let mut lits = Lits { items: Vec::new(), by_text: FxHashMap::default() };
+    let mut prims = Vec::new();
+    let mut out = String::new();
+    out.push_str(&PRELUDE.replace("FREE_OFF", &FREE.to_string()));
+    out.push_str("@modidx = internal global i64 0\n\n");
+    let mut funs = Vec::new();
+    for (fi, (head, code, me)) in codes.iter().enumerate() {
+        let fname = name_string(head.name);
+        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image };
+        f.block(&code.body);
+        for (j, jp) in code.jps.iter().enumerate() {
+            f.begin(&format!("jp{j}"));
+            f.block(&jp.body);
+        }
+        let body = std::mem::take(&mut f.out);
+        let buf = f.buf;
+        let nparams = f.nparams;
+        let params: Vec<String> = (0..nparams).map(|i| format!("i64 %a{i}")).collect();
+        let _ = writeln!(out, "; {fname}\ndefine internal tailcc i64 @f{fi}(ptr %ctx{}{}) {{\nentry:", if params.is_empty() { "" } else { ", " }, params.join(", "));
+        for v in 0..code.nvars {
+            let _ = writeln!(out, "  %v{v} = alloca i64");
+        }
+        if buf > 0 {
+            let _ = writeln!(out, "  %buf = alloca [{buf} x i64]");
+        }
+        for (i, p) in code.params.iter().enumerate() {
+            let _ = writeln!(out, "  store i64 %a{i}, ptr %v{p}");
+        }
+        let _ = writeln!(out, "  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p\n  %mi = load i64, ptr @modidx\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p\n  br label %start");
+        out.push_str(&body);
+        out.push_str("trap:\n  ret i64 0\n}\n");
+        for (g, bytes) in MSGS.with(|m| std::mem::take(&mut *m.borrow_mut())) {
+            let _ = writeln!(out, "{g} = private unnamed_addr constant [{} x i8] c\"{}\"", bytes.len(), bytes_lit(&bytes));
+        }
+        // The interpreter's entry.
+        let loads: Vec<String> = (0..nparams).map(|i| format!("  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load i64, ptr %p{i}")).collect();
+        let _ = writeln!(out, "define internal i64 @f{fi}.a(ptr %ctx, ptr %args) {{\n{}\n  %r = call tailcc i64 @f{fi}(ptr %ctx{}{})\n  ret i64 %r\n}}\n",
+            loads.join("\n"), if params.is_empty() { "" } else { ", " }, params.join(", "));
+        funs.push((head.name, fi, sig_hash(&head.params, head.ret)));
+    }
+    // Stubs: a slot's callee through the runtime.
+    for (k, s) in slots.slots.iter().enumerate() {
+        let Some(n) = s.arity else { continue };
+        let params: Vec<String> = (0..n).map(|i| format!("i64 %a{i}")).collect();
+        let _ = writeln!(out, "define internal tailcc i64 @s{k}(ptr %ctx, {}) {{\n  %buf = alloca [{n} x i64]", params.join(", "));
+        for i in 0..n {
+            let _ = writeln!(out, "  %p{i} = getelementptr i64, ptr %buf, i64 {i}\n  store i64 %a{i}, ptr %p{i}");
+        }
+        let _ = writeln!(out, "  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p\n  %mi = load i64, ptr @modidx\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p\n  %fid.p = getelementptr i64, ptr %tab, i64 {}\n  %fid = load i64, ptr %fid.p\n  %ran.p = getelementptr i64, ptr %tab, i64 {}\n  %ran = load i64, ptr %ran.p\n  %first = icmp eq i64 %ran, 0\n  br i1 %first, label %mark, label %call\nmark:\n  store i64 1, ptr %ran.p\n  %rp = getelementptr i8, ptr %ctx, i64 {REACHED}\n  %rf = load ptr, ptr %rp\n  call void %rf(ptr %ctx, i64 %fid)\n  br label %call\ncall:\n  %fp = getelementptr i8, ptr %ctx, i64 {CALL}\n  %f = load ptr, ptr %fp\n  %r = call i64 %f(ptr %ctx, i64 %fid, ptr %buf, i64 {n})\n  ret i64 %r\n}}\n", SLOT_WORDS * k + 1, SLOT_WORDS * k + 3);
+    }
+    // The descriptor.
+    let cstr = |out: &mut String, id: &str, bytes: &[u8]| {
+        let _ = writeln!(out, "@{id} = private unnamed_addr constant [{} x i8] c\"{}\"", bytes.len(), bytes_lit(bytes));
+    };
+    cstr(&mut out, "mod.name", &encode_name(name));
+    cstr(&mut out, "mod.hash", image_hash);
+    for (i, (n, _, _)) in funs.iter().enumerate() {
+        cstr(&mut out, &format!("fn.name.{i}"), &encode_name(*n));
+    }
+    for (k, s) in slots.slots.iter().enumerate() {
+        cstr(&mut out, &format!("slot.name.{k}"), &encode_name(s.name));
+    }
+    for (j, (_, s)) in lits.items.iter().enumerate() {
+        cstr(&mut out, &format!("lit.{j}"), s.as_bytes());
+    }
+    for (i, p) in prims.iter().enumerate() {
+        let n = lean_rt::images::mk_name(p);
+        cstr(&mut out, &format!("prim.{i}"), &encode_name(n));
+    }
+    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (_, fi, sig))| format!("{{ ptr, ptr, ptr, i64 }} {{ ptr @fn.name.{i}, ptr @f{fi}, ptr @f{fi}.a, i64 {sig} }}")).collect();
+    let _ = writeln!(out, "@funs = private constant [{} x {{ ptr, ptr, ptr, i64 }}] [{}]", funs.len(), fun_entries.join(", "));
+    let names: Vec<String> = (0..nslots).map(|k| format!("ptr @slot.name.{k}")).collect();
+    let _ = writeln!(out, "@slot.names = private constant [{nslots} x ptr] [{}]", names.join(", "));
+    let stubs: Vec<String> = slots.slots.iter().enumerate().map(|(k, s)| if s.arity.is_some() { format!("ptr @s{k}") } else { "ptr null".into() }).collect();
+    let _ = writeln!(out, "@slot.stubs = private constant [{nslots} x ptr] [{}]", stubs.join(", "));
+    let lit_entries: Vec<String> = lits.items.iter().enumerate().map(|(j, (kind, s))| {
+        let len = if *kind == 2 { s.clone() } else { s.len().to_string() };
+        format!("{{ i64, ptr, i64 }} {{ i64 {kind}, ptr @lit.{j}, i64 {len} }}")
+    }).collect();
+    let _ = writeln!(out, "@lits = private constant [{} x {{ i64, ptr, i64 }}] [{}]", lits.items.len(), lit_entries.join(", "));
+    let prim_entries: Vec<String> = (0..prims.len()).map(|i| format!("ptr @prim.{i}")).collect();
+    let _ = writeln!(out, "@prims = private constant [{} x ptr] [{}]", prims.len(), prim_entries.join(", "));
+    let _ = writeln!(out, "@{symbol} = constant {{ ptr, ptr, ptr, i64, ptr, i64, ptr, ptr, i64, ptr, i64, ptr }} {{ ptr @modidx, ptr @mod.name, ptr @mod.hash, i64 {}, ptr @funs, i64 {nslots}, ptr @slot.names, ptr @slot.stubs, i64 {}, ptr @lits, i64 {}, ptr @prims }}",
+        funs.len(), lits.items.len(), prims.len());
+    out
+}
+
+/// The LLVM IR of a library's index of the module descriptors `symbols`.
+pub fn emit_index(symbols: &[String]) -> String {
+    let mut out = String::from("target triple = \"x86_64-unknown-linux-gnu\"\n");
+    for s in symbols {
+        let _ = writeln!(out, "@{s} = external constant i8");
+    }
+    let entries: Vec<String> = symbols.iter().map(|s| format!("ptr @{s}")).collect();
+    let _ = writeln!(out, "@modules = private constant [{} x ptr] [{}]", symbols.len(), entries.join(", "));
+    let _ = writeln!(out, "@{} = constant {{ i64, i64, ptr }} {{ i64 {}, i64 {}, ptr @modules }}", lean_rt::native::INDEX_SYMBOL, lean_rt::native::VERSION, symbols.len());
+    out
+}

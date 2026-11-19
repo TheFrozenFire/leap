@@ -655,6 +655,7 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     let modules = meta.modules.as_mut().expect("the build's modules");
     let ours = modules.index(name).expect("a project module");
     modules.current = Some(modules.stand_in(ours));
+    meta.entries_changed();
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
     let (st, consts) = crate::ingest::read_module(st, &read(cx.stock_export.join(format!("{stock}.bin"))));
@@ -693,6 +694,7 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
         }
         meta.add_const(c, f);
     }
+    meta.entries_changed();
     let added: Vec<crate::env::Const> = meta.env.since(first).to_vec();
     let refs: Vec<&crate::env::Const> = added.iter().filter(|c| !c.unsafe_).collect();
     let i0 = crate::instr::count_with_workers();
