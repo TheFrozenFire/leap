@@ -725,13 +725,13 @@ impl<H: Host> Rt<H> {
         if native { self.link_native(); }
     }
 
-    /// Run `f` from native code `n` (its signature checked by the caller).
-    pub(crate) fn set_native(&mut self, f: u32, n: crate::native::NativeFn) {
+    /// Run `f` from native code `n` (compiled from its declaration), which takes parameters or not.
+    pub(crate) fn set_native(&mut self, f: u32, n: crate::native::NativeFn, params: bool) {
         let fun = &mut self.fns[f as usize];
         // A function the host replaces is reached through its replacement, never its compiled body.
         assert!(matches!(fun.kind, Kind::Ir) && !fun.host, "native code for {}, which the host replaces", name_string(fun.name));
         fun.native = Some(n);
-        if fun.head.as_ref().is_some_and(|h| !h.params.is_empty()) {
+        if params {
             self.entry[f as usize] = Entry::Native(n.adapter);
         }
     }

@@ -738,7 +738,11 @@ impl<C: Core> Elab<C> {
         let Kind::Induct { nparams, nindices, ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
         let (np, ni) = (nparams as usize, nindices as usize);
         let elim_name = self.m.st().names.str(ind, "ctorElim");
-        let linear = ctors.len() > 2 && self.m.env().get(elim_name).is_some();
+        let prop_intro = self.m.n("Eq.propIntro");
+        let linear = self.m.opts().backward_linear_no_confusion_type
+            && ctors.len() > 2
+            && self.m.env().get(prop_intro).is_some()
+            && self.m.env().get(elim_name).is_some();
         let cases_on = self.m.st().names.str(ind, "casesOn");
         let Some(cases) = self.m.env().get(cases_on).cloned() else { return err("casesOn first") };
         let lv = self.lparam_levels(&cases);

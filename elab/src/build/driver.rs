@@ -598,6 +598,16 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             // declaration: a realization repeated on another branch adds none.
             for rec in effects.entries {
                 use crate::record::{Record, Tag};
+                if let Record::Reducibility { name, status, scope: None } = &rec {
+                    let key = crate::run::name_json(&e.m.st.names, *name);
+                    entries.retain(|e: &serde_json::Value| {
+                        !(e.get("reducibility") == Some(&key) && e.get("scope") == Some(&serde_json::Value::Null))
+                    });
+                    if status != "semireducible" {
+                        entries.push(rec.to_json(&e.m.st.names));
+                    }
+                    continue;
+                }
                 let keyed = matches!(rec, Record::CongrKinds { .. } | Record::FunIndInfo { .. } | Record::Eqns { .. }
                     | Record::Tag(Tag::Defeq | Tag::BackwardDefeq | Tag::MatchPattern, _));
                 let rec = rec.to_json(&e.m.st.names);
