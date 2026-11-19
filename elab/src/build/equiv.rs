@@ -559,7 +559,7 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
     // records equal but for such names match, the pairing one-to-one and apart from the constants' renaming.
     missing.sort();
     extra.sort();
-    let taken: FxHashSet<String> = to.0.values().map(canonical).collect();
+    let taken: FxHashSet<String> = to.names.values().map(canonical).collect();
     let mut pairs: FxHashMap<String, String> = FxHashMap::default();
     let mut back: FxHashMap<String, String> = FxHashMap::default();
     let mut used = vec![false; extra.len()];
