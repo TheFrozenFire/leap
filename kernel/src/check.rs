@@ -127,10 +127,20 @@ impl<'a> Checker<'a> {
     /// A checker with no locals, owning the term storage `t` and keeping its
     /// values in `store`, which may hold values of earlier checkers over the
     /// same terms.
-    pub fn new(t: Terms, env: &'a Environment, mut store: Store, params: Vec<Name>) -> Self {
+    pub fn new(t: Terms, env: &'a Environment, store: Store, params: Vec<Name>) -> Self {
+        Self::with_safety(t, env, store, params, false)
+    }
+
+    pub(crate) fn with_safety(
+        t: Terms,
+        env: &'a Environment,
+        mut store: Store,
+        params: Vec<Name>,
+        unsafe_: bool,
+    ) -> Self {
         store.new_local_context();
         Self {
-            en: Engine::new(t, None, None, env, store, params, false, false),
+            en: Engine::new(t, None, None, env, store, params, unsafe_, false),
         }
     }
     /// The term storage and the store, handed back to their owner.

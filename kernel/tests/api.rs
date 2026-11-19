@@ -109,7 +109,7 @@ fn unsafe_inductive_signatures_survive_snapshots_and_reject_safe_uses() {
                         ty: loaded.env.get(c).unwrap().ty,
                     },
                     fields: 0,
-                    unsafe_: false,
+                    unsafe_: true,
                 }],
             }],
         }))
