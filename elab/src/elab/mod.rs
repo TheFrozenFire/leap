@@ -224,6 +224,8 @@ pub struct Elab<C: Core> {
     pub struct_auto_params: Vec<(Name, Name)>,
     /// The fields of the structure being elaborated declared `protected`.
     pub struct_protected: Vec<Name>,
+    /// The fields of the structure being elaborated declared `private`.
+    struct_private: Vec<Name>,
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
     /// Lean's `auxDeclToFullName`: the locals standing for definitions being defined, with their full names.
@@ -472,6 +474,7 @@ impl<C: Core> Elab<C> {
             struct_inherited_defaults: Vec::new(),
             struct_auto_params: Vec::new(),
             struct_protected: Vec::new(),
+            struct_private: Vec::new(),
             decl_short: Name::ANON,
             aux_rec_decls: Vec::new(),
             tactic_hygienic: true,

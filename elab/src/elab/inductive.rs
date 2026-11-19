@@ -82,6 +82,7 @@ impl<C: Core> Elab<C> {
         self.struct_inherited_defaults.clear();
         self.struct_auto_params.clear();
         self.struct_protected.clear();
+        self.struct_private.clear();
         // The universe names: the scope's, those the section variables auto-bind, then the declaration's own
         // (`expandDeclId` inside `runTermElabM`), the same for every type.
         let decl_univs = |d: &Syntax| -> Vec<Name> {
@@ -455,18 +456,26 @@ impl<C: Core> Elab<C> {
     /// its binders' type, before `result`.
     fn structure_ctor(&mut self, block: &Syntax, parents: &Syntax, class: bool, name: Name, result: Expr) -> R<(Name, Expr)> {
         let opt = if block.nargs() > 0 { block.arg(1) } else { Syntax::missing() };
-        let cname = if opt.nargs() > 0 {
+        let fields: Vec<Syntax> = if block.nargs() > 0 { block.arg(2).arg(0).args().to_vec() } else { Vec::new() };
+        let force_private = self.module_file && fields.iter().any(|f| f.arg(0).arg(2).has_atom("private"));
+        let (id, private) = if opt.nargs() > 0 {
             let ctor = opt.arg(0);
-            if ctor.arg(0).args().iter().skip(1).any(|m| m.nargs() > 0) || ctor.arg(2).nargs() > 0 {
+            let mods = ctor.arg(0);
+            if mods.args().iter().enumerate().any(|(i, m)| i != 0 && i != 2 && m.nargs() > 0)
+                || ctor.arg(2).nargs() > 0
+            {
                 return err("structure constructor modifiers not supported yet");
             }
-            let id = ctor.arg(1).ident_name().unwrap_or(Name::ANON);
-            self.m.st().names.append_scoped(name, id)
+            let private = mods.arg(2).has_atom("private");
+            if !private && force_private {
+                return err("Constructor must be `private` because one or more of this structure's fields are `private`");
+            }
+            (ctor.arg(1).ident_name().unwrap_or(Name::ANON), private)
         } else {
-            let mk = self.m.n("mk");
-            self.m.st().names.append_scoped(name, mk)
+            (self.m.n("mk"), force_private)
         };
-        let fields: Vec<Syntax> = if block.nargs() > 0 { block.arg(2).arg(0).args().to_vec() } else { Vec::new() };
+        let cname = self.m.st().names.append_scoped(name, id);
+        let cname = if private { self.mk_private_name(cname) } else { cname };
         let lctx = self.m.lctx();
         // Fields reached through their parents' projections are local lets. The constructor stores
         // subobjects when possible, and fields that belong to a copied parent individually.
@@ -489,12 +498,12 @@ impl<C: Core> Elab<C> {
                 "Lean.Parser.Command.structSimpleBinder" => (BI::Default, vec![f.arg(1)], f.arg(2), f.arg(3)),
                 _ => return err(format!("structure field not supported: {k}")),
             };
-            // Modifiers other than a doc comment (`declModifiers` slot 0) and `protected` (slot 3).
             let mods = f.arg(0);
-            if mods.args().iter().enumerate().any(|(i, m)| i != 0 && i != 3 && m.nargs() > 0) {
+            if mods.args().iter().enumerate().any(|(i, m)| !matches!(i, 0 | 2 | 3) && m.nargs() > 0) {
                 return err("structure field modifiers not supported yet");
             }
             let protected = mods.arg(3).has_atom("protected");
+            let private = mods.arg(2).has_atom("private");
             // `binderDefault` (` := v`) or `binderTactic` (` := by tac`).
             let (default, tactic) = if default.nargs() == 0 {
                 (None, None)
@@ -549,6 +558,9 @@ impl<C: Core> Elab<C> {
                 let t = self.m.mk_forall(&autos, t)?;
                 self.m.set_lctx(flctx);
                 members.names.push(n);
+                if private {
+                    self.struct_private.push(n);
+                }
                 if protected {
                     self.struct_protected.push(n);
                 }
@@ -1702,6 +1714,7 @@ impl<C: Core> Elab<C> {
             let d = self.m.st().strip_mdata(d);
             let is_prop = self.m.is_prop(d);
             let name = self.m.st().names.append(s, f);
+            let name = if self.struct_private.contains(&f) { self.mk_private_name(name) } else { name };
             let ty = self.m.mk_forall(&args, d)?;
             let ty = self.with_binder_infos(ty, &bis);
             let ty = self.infer_implicit(ty, np);

@@ -748,7 +748,9 @@ impl<C: Core> Elab<C> {
     /// constructions give it: `reducible`, `protected`, `auxRecursor`, `elabAsElim`.
     pub(super) fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
         let n = c.name;
-        let exported = if self.module_file && exported == crate::modules::Exported::AsIs && matches!(c.kind, crate::env::Kind::Thm { .. }) {
+        let exported = if self.module_file && self.m.st_ref().names.is_private(n) {
+            crate::modules::Exported::Absent
+        } else if self.module_file && exported == crate::modules::Exported::AsIs && matches!(c.kind, crate::env::Kind::Thm { .. }) {
             crate::modules::Exported::Axiom
         } else {
             exported
