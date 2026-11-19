@@ -904,7 +904,7 @@ impl<C: Core> Elab<C> {
             }));
             field_names.push(names(self, fname));
         }
-        // Lean's C3 resolution order: the structure, then its parents' orders merged.
+        // Lean's resolution order: direct parents constrain the merge before inherited orders.
         let mut lists: Vec<Vec<Name>> = Vec::new();
         let mut parents = Vec::new();
         for &(proj, p) in &subobjects {
@@ -913,7 +913,7 @@ impl<C: Core> Elab<C> {
             let pj = self.m.st().names.append(s, proj);
             parents.push(serde_json::json!({ "projFn": names(self, pj), "structName": names(self, p), "subobject": true }));
         }
-        lists.push(subobjects.iter().map(|&(_, p)| p).collect());
+        lists.insert(0, subobjects.iter().map(|&(_, p)| p).collect());
         let mut order = vec![s];
         loop {
             lists.retain(|l| !l.is_empty());

@@ -428,7 +428,11 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     use crate::parse::module::Frontend;
     use crate::parse::parsers::Src;
     let i0 = crate::instr::raw();
-    let text = std::fs::read_to_string(super::layout::source(project, m));
+    // Package graphs map module names to their source files with symlinks. Lean's file path also
+    // supplies the base directory for `include_str` and other source-relative reads.
+    let file = super::layout::source(project, m);
+    let file = file.canonicalize().unwrap_or(file);
+    let text = std::fs::read_to_string(&file);
     let name = cx.e.m.st.names.of(m);
     cx.e.m.enter_module(name);
     // Lean code run for the module sees what a build of it imports, as the engine does.
@@ -461,7 +465,6 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     };
     stages.parse += crate::instr::raw() - i0;
     e.new_file(name, header.to_syntax().has_atom("module"));
-    let file = super::layout::source(project, m);
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }

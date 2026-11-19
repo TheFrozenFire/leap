@@ -1144,10 +1144,10 @@ impl<C: Core> Meta<C> {
         let env0_root = env::environment(rt, module_n).map_err(tr)?;
         let env0 = env0_root.0;
         let epoch0 = rt.host.exts.epoch;
-        // The engine's local context, which Lean code running in the command does not leave changed. A command's
-        // Lean code starts from the empty local context (`runTermElabM` makes its own), and from the engine's
-        // metavariable state as the frame's first version, which the engine returns to.
+        // A command starts in an empty local context. If it does not run a native declaration that
+        // resets the arena, restore the caller's context and metavariable baseline afterward.
         let lctx = rt.host.elab().m.lctx();
+        let generation = rt.host.elab().reset_generation;
         let spec = frame::spec(rt, frame::FrameIn { lctx: crate::meta::Ctx(0), roots: &[], ref_stx }).map_err(tr)?;
         let mut args = vec![spec as u64];
         args.extend_from_slice(lead);
@@ -1162,8 +1162,10 @@ impl<C: Core> Meta<C> {
         rt.host.command_aux = aux;
         rt.host.command = false;
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
-        state::restore_version(rt, 0);
-        rt.host.elab().m.set_lctx(lctx);
+        if rt.host.elab().reset_generation == generation {
+            state::restore_version(rt, 0);
+            rt.host.elab().m.set_lctx(lctx);
+        }
         for v in rt.host.sync.versions.drain(..) {
             dec(v.obj);
         }
