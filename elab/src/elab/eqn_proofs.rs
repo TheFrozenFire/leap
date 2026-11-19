@@ -44,6 +44,13 @@ impl<C: Core> Elab<C> {
             self.aux_name_idx = idx;
             return Ok(());
         }
+        self.publish_realized_const(c, exported)
+    }
+
+    /// Publish a realization once its dependencies are in the environment, adopting an equivalent
+    /// realization from another module if this name already has a slot.
+    pub(super) fn publish_realized_const(&mut self, c: Const, exported: Exported) -> R<()> {
+        let name = c.name;
         // Our own modules' realizations are identical; a stock stand-in's is taken when ours equals it up to
         // binder names (a measurement on stand-ins).
         if self.m.env().get(name).is_some() && !self.m.adopt_const(&c, exported) && !self.m.adopt_stand_in_realization(&c, exported) {
