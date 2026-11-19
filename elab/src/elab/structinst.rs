@@ -462,7 +462,11 @@ impl<C: Core> Elab<C> {
             let last = self.m.st_ref().names.last_str(self.m.st_ref().names.erase_macro_scopes(parent)).map(|s| s.to_string());
             let n = self.macro_scoped(&match last { Some(s) => format!("__{s}"), None => "__psrc".to_string() });
             lifted[i].bound = true;
-            self.m.push_local(n, pt, Some(v), BI::Default, false)
+            // `withExistingLocalDecls` adds the implementation-detail parent without a local instance.
+            let x = self.m.push_local_raw(n, pt, Some(v), BI::Default);
+            let id = self.m.fvar_id(x);
+            self.m.set_impl_detail(id);
+            x
         };
         lifted[i].local = Some(x);
         Ok(x)

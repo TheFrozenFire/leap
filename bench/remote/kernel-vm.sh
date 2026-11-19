@@ -21,4 +21,5 @@ vm_rsync "$id" -a "$HOME/code/aeneas-pp/charon/bin" "$id:/home/agent/code/aeneas
 c=/home/agent/kp-wt/pf-SEM3/kernel/verification/aeneas/lean/.lake/packages/con-leche
 vm_ssh "$id" "mkdir -p $(dirname $c)"
 vm_rsync "$id" -aH "$c/" "$id:$c/"
+sync_kernel_data "$id"
 vm_rsync "$id" -a "$HOME/bench/arena/_build/tests/init.ndjson" "$HOME/bench/arena/_build/tests/mathlib.ndjson" "$id:/home/agent/bench/arena/_build/tests/"
