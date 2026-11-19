@@ -53,18 +53,16 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
             }
         }
     };
-    // `Term.State.levelNames`: the latest first.
-    let names: Vec<crate::name::Name> = rt.host.elab().level_names.clone();
-    let mut levels = bx(0);
-    for &n in &names {
-        let ln = syntax::lean_name(&mut rt.host, n);
-        levels = unsafe {
-            let c = alloc_ctor(1, 2, 0);
-            ctor_set(c, 0, ln);
-            ctor_set(c, 1, levels);
-            c
-        };
-    }
+    let levels = encode_levels(rt);
+    let autos = match rt.host.elab().auto_bound.clone() {
+        None => bx(0),
+        Some(xs) => unsafe {
+            let xs: Vec<_> = xs.into_iter().map(|x| handles::expr(&mut rt.host, x)).collect();
+            let opt = alloc_ctor(1, 1, 0);
+            ctor_set(opt, 0, lean_rt::prims::array::mk_array(&xs));
+            opt
+        },
+    };
     // `Term.Context.sectionFVars`: the section variables among the frame's locals (those of the declaration being
     // elaborated; the engine keeps the last declaration's after it ends).
     let locals: rustc_hash::FxHashSet<u32> = rt.host.elab().m.ctx_fvars(input.lctx).into_iter().collect();
@@ -87,10 +85,37 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let env = super::env::environment(rt, module_n)?;
     let mut args = vec![env.argument(rt, f, 0), opts, super::trace_classes() as u64, main_module as u64, ns as u64,
         opens as u64, bx(scope) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
-        config_key, decl_name as u64, levels as u64, section as u64];
+        config_key, decl_name as u64, levels as u64, autos as u64, section as u64];
     args.extend(var_arrays);
     args.extend(flags.iter().map(|&b| b as u64));
     Ok(rt.call(f, &args)? as O)
+}
+
+/// `Term.State.levelNames` lists the newest name first.
+pub(super) fn encode_levels<C: Core>(rt: &mut Rt<H<C>>) -> O {
+    let mut list = bx(0);
+    for name in rt.host.elab().level_names.clone() {
+        let ln = syntax::lean_name(&mut rt.host, name);
+        unsafe {
+            let cell = alloc_ctor(1, 2, 0);
+            ctor_set(cell, 0, ln);
+            ctor_set(cell, 1, list);
+            list = cell;
+        }
+    }
+    list
+}
+
+pub(super) fn decode_levels<C: Core>(rt: &mut Rt<H<C>>, mut list: O) -> Vec<crate::name::Name> {
+    let mut names = Vec::new();
+    while !is_scalar(list) {
+        unsafe {
+            names.push(syntax::native_name(&mut rt.host, ctor_get(list, 0)));
+            list = ctor_get(list, 1);
+        }
+    }
+    names.reverse();
+    names
 }
 
 /// What a section variable's Lean values are made from: its names, binder kind and its binder type's syntax, the
@@ -141,6 +166,7 @@ pub(super) enum Thrown {
     Unsupported,
     /// An abort after logged errors.
     Abort,
+    AutoBound(crate::name::Name),
     Internal(String),
 }
 
@@ -224,7 +250,12 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
             2 => Thrown::Stuck,
             3 => Thrown::Unsupported,
             4 => Thrown::Abort,
-            _ => Thrown::Internal(msg),
+            _ => {
+                let f = rt.find_str("Lean.Elab.isAutoBoundImplicitLocalException?").expect("auto-bound exception predicate");
+                let opt = Owned(rt.call_borrowing(f, &[ex as u64])? as O);
+                if is_scalar(opt.0) { Thrown::Internal(msg) }
+                else { Thrown::AutoBound(syntax::native_name(&mut rt.host, ctor_get(opt.0, 0))) }
+            }
         };
         Ok(ran(Err(thrown)))
     }
