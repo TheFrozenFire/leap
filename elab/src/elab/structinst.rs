@@ -82,6 +82,9 @@ impl<C: Core> Elab<C> {
         for f in &field_stxs {
             let lval = f.arg(0);
             let head = lval.arg(0);
+            if f.arg(1).nargs() == 0 && (!head.is_ident() || lval.arg(1).nargs() != 0) {
+                return err("unsupported structure instance field abbreviation, expecting identifier");
+            }
             let n = if let Some(n) = head.ident_name() {
                 self.m.st().names.erase_macro_scopes(n)
             } else if head.kind() == self.k.field_idx {
