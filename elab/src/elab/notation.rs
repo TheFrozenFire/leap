@@ -129,7 +129,8 @@ impl<C: Core> Elab<C> {
                 None => self.m.new_type_mvar(),
             };
             if self.in_pattern {
-                return Ok(self.m.new_mvar(ty, MKind::Natural));
+                let name = stx.arg(1).ident_name().unwrap_or(Name::ANON);
+                return Ok(self.m.new_mvar_named(ty, MKind::Natural, name));
             }
             // Lean's `elabSyntheticHole`: `?x` is a goal tagged `x`, and later `?x` are the same.
             return Ok(match stx.arg(1).ident_name() {
