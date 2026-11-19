@@ -2,13 +2,22 @@
 
 #[derive(Default)]
 pub(super) struct ImageRanges {
+    generation: usize,
     ranges: Vec<(usize, usize)>,
     hit: (usize, usize),
     miss: (usize, usize),
 }
 
 impl ImageRanges {
-    pub(super) fn reset(&mut self, ranges: impl Iterator<Item = (usize, usize)>) {
+    pub(super) fn update(&mut self, images: &lean_rt::images::Images) {
+        if self.generation == images.generation { return; }
+        self.reset(images.modules.iter().flat_map(|module| {
+            std::iter::once(module.ir).chain(module.ir_sig).chain(module.olean.into_iter().flatten())
+        }).map(|r| (r.begin, r.begin + r.size)));
+        self.generation = images.generation;
+    }
+
+    fn reset(&mut self, ranges: impl Iterator<Item = (usize, usize)>) {
         self.ranges.clear();
         self.ranges.extend(ranges);
         self.ranges.sort_unstable();

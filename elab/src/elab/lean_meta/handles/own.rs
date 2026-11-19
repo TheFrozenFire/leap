@@ -8,8 +8,6 @@ pub(crate) struct Objects {
     stable: FxHashMap<usize, O>,
     /// Converted immutable graphs made persistent by their owners; their addresses cannot be recycled.
     persistent: super::persistent::Persistent,
-    generation: usize,
-    images: ImageRanges,
     pub(crate) versions: rustc_hash::FxHashSet<usize>,
 }
 
@@ -77,15 +75,10 @@ impl Objects {
         // This memo owns both graphs. Its entries are only a conversion shortcut; live realization values
         // and extension states keep their own references independently of the memo.
         if self.stable.len() >= 65536 { self.clear_memo(); }
-        if self.generation != rt.host.im.generation {
-            self.images.reset(rt.host.im.modules.iter().flat_map(|module| {
-                std::iter::once(module.ir).chain(module.olean.into_iter().flatten())
-            }).map(|r| (r.begin, r.begin + r.size)));
-            self.generation = rt.host.im.generation;
-        }
+        rt.host.hs.images.update(&rt.host.im);
         if is_scalar(root) || root.is_null() { return Ok((root, true)); }
         let key = root as usize;
-        if self.images.contains(key) || self.persistent.contains(key) {
+        if rt.host.hs.images.contains(key) || self.persistent.contains(key) {
             inc(root);
             return Ok((root, true));
         }
@@ -110,7 +103,7 @@ impl Objects {
                         if value.is_null() { *value = shell(o); }
                         continue;
                     }
-                    if self.images.contains(key) {
+                    if rt.host.hs.images.contains(key) {
                         continue;
                     }
                     if self.persistent.contains(key) {

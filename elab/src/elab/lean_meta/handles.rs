@@ -80,7 +80,6 @@ pub struct Handles {
     durable: persistent::Persistent,
     /// Transient objects visited by the current retention traversal.
     local_durable: rustc_hash::FxHashSet<usize>,
-    image_generation: usize,
     images: ImageRanges,
     /// Recent applications of two engine terms. Results borrow their canonical handle from the
     /// local or lasting table. Clear these rows before removing or replacing those handles.
@@ -456,12 +455,7 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()>
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     // Only this traversal keeps transient addresses live; later states may reuse them.
     h.hs.local_durable.clear();
-    if h.hs.image_generation != h.im.generation {
-        h.hs.images.reset(h.im.modules.iter().flat_map(|module| {
-            std::iter::once(module.ir).chain(module.olean.into_iter().flatten())
-        }).map(|r| (r.begin, r.begin + r.size)));
-        h.hs.image_generation = h.im.generation;
-    }
+    h.hs.images.update(&h.im);
     let mut todo = vec![(root, previous)];
     let (mut fields, mut prior) = (Vec::new(), Vec::new());
     while let Some((o, previous)) = todo.pop() {
