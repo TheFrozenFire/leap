@@ -1266,7 +1266,9 @@ impl<C: Core> Meta<C> {
             let carried = if file_build() {
                 let mut idxs: Vec<usize> = rest.iter().map(|c| c.2).collect();
                 for c in &taken {
-                    if !env::decoded(rt, &c.0).map_err(tr)? { idxs.push(c.2); }
+                    if !env::decoded(rt, &c.0).map_err(tr)? || env::local_scoped_change(rt, env0, env1, c.2).map_err(tr)? {
+                        idxs.push(c.2);
+                    }
                 }
                 idxs.extend(env::changed_plain_extensions(rt, env0, env1).map_err(tr)?);
                 idxs
