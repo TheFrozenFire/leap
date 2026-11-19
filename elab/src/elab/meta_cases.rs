@@ -279,9 +279,8 @@ impl<C: Core> Elab<C> {
         let w = self.m.whnf(t);
         (self.head_const(w) == Some(ty)).then_some(w)
     }
-    fn head_const(&self, t: Expr) -> Option<Name> {
-        let (h, _) = self.m.st_ref().app_args(t);
-        self.m.st_ref().const_name(h)
+    pub(super) fn head_const(&self, t: Expr) -> Option<Name> {
+        self.m.st_ref().const_name(self.m.st_ref().app_fn(t))
     }
 
     /// Lean's `MVarId.induction` with the recursor `rec`, the fields of each minor premise named by `names`
@@ -1000,7 +999,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkHasNotBitProof`: `Nat.ne_of_beq_eq_false lhs rhs rfl` for `Nat.hasNotBit mask e`, unfolded to
     /// `lhs ≠ rhs`.
-    fn mk_has_not_bit_proof(&mut self, e: Expr, ns: &[usize]) -> R<Expr> {
+    pub(super) fn mk_has_not_bit_proof(&mut self, e: Expr, ns: &[usize]) -> R<Expr> {
         let h = self.mk_has_not_bit(e, ns)?;
         let Some(u) = self.m.unfold_definition(h) else { return err("hasNotBit: cannot unfold") };
         let u = self.m.st().head_beta(u);

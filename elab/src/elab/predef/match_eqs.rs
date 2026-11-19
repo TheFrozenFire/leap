@@ -158,7 +158,12 @@ impl<C: Core> Elab<C> {
         // `realizeConst` keyed on the splitter makes the equations and the splitter.
         let base = self.mk_private_name(m);
         let splitter = self.m.st().names.str(base, "splitter");
-        let r = self.realize_const(splitter, |me| me.match_eqns_core(m));
+        let r = self.realize_const(splitter, |me| {
+            let eta = me.m.enter_eta_struct(false);
+            let r = me.match_eqns_core(m);
+            me.m.exit_eta_struct(eta);
+            r
+        });
         self.m.set_transparency(old);
         r
     }
