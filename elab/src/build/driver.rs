@@ -542,8 +542,24 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, stages: &mut Stage
             let kernel0 = crate::instr::background();
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
+            // The parser state while the command runs: the frontend, parser tables and importers' entries, and the
+            // elaborator, which outlive the command (the hook is dropped after it).
+            {
+                let (fe_p, ps_p, pe_p, e_p) = (&mut fe as *mut Frontend, &mut cx.ps as *mut crate::parse::parsers::Parsers, &mut parser_entries as *mut Vec<_>, &mut *e as *mut crate::elab::Elab<crate::meta::Meta>);
+                let boot_p = boot.map(|(ex, env)| (ex as *const crate::expr::Exprs, env as *const crate::env::Env));
+                let (aliases, text) = (aliases.clone(), text.clone());
+                e.parser_frontend = Some(Box::new(move |effects| unsafe {
+                    let e = &mut *e_p;
+                    let boot = boot_p.map(|(ex, env)| (&*ex, &*env));
+                    let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
+                    apply_parser_effects(&mut *fe_p, &mut *ps_p, &mut src, &mut *pe_p, effects)?;
+                    e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: (*fe_p).scope().clone(), aliases: aliases.clone(), src: text.clone() });
+                    Ok(())
+                }));
+            }
             // A deriving handler's command runs in the namespace and visibility that generated it.
             let r = e.run_handler_command(cmd, hscope);
+            e.parser_frontend = None;
             // Errors Lean code logged while the command ran fail it, as a command whose log has errors fails; they are
             // the command's whether or not it failed otherwise (an abort's message is made of them).
             let r = match r {
@@ -567,27 +583,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, stages: &mut Stage
                 return Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason };
             }
             let effects = e.take_effects();
-            for p in effects.parser {
-                match p {
-                    ParserEffect::Register(entry, scope) => {
-                        let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
-                        let added = match fe.register(&mut cx.ps, &mut src, &entry, scope) {
-                            Ok(added) => added,
-                            Err(x) => return Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x },
-                        };
-                        // What importers see: the global and scoped entries.
-                        for (entry, scope) in added {
-                            match scope {
-                                crate::parse::module::Kind::Global => parser_entries.push((None, entry)),
-                                crate::parse::module::Kind::Scoped(ns) => parser_entries.push((Some(ns), entry)),
-                                crate::parse::module::Kind::Local => {}
-                            }
-                        }
-                    }
-                    ParserEffect::PushScope => fe.push_scope(),
-                    ParserEffect::PopScope => fe.pop_scope(),
-                    ParserEffect::EndLocalScope(d) => fe.end_local_scope(d),
-                    ParserEffect::Activate(ns) => fe.activate(ns),
+            {
+                let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
+                if let Err(x) = apply_parser_effects(&mut fe, &mut cx.ps, &mut src, &mut parser_entries, effects.parser) {
+                    return Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x };
                 }
             }
             consts.extend(effects.consts);
@@ -827,6 +826,30 @@ fn start_kernel(kernel: &Path) -> Result<crate::kernel::worker::BuildKernel, Str
             Err(e)
         }
     }
+}
+
+/// The parser state changes `effects` of a command applied to the frontend `fe`: what importers see (the global and
+/// scoped entries) added to `parser_entries`.
+fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: &mut crate::parse::parsers::Parsers, src: &mut crate::parse::parsers::Src, parser_entries: &mut Vec<(Option<crate::name::Name>, crate::parse::state::Entry)>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
+    use crate::elab::command::ParserEffect;
+    for p in effects {
+        match p {
+            ParserEffect::Register(entry, scope) => {
+                for (entry, scope) in fe.register(ps, src, &entry, scope)? {
+                    match scope {
+                        crate::parse::module::Kind::Global => parser_entries.push((None, entry)),
+                        crate::parse::module::Kind::Scoped(ns) => parser_entries.push((Some(ns), entry)),
+                        crate::parse::module::Kind::Local => {}
+                    }
+                }
+            }
+            ParserEffect::PushScope => fe.push_scope(),
+            ParserEffect::PopScope => fe.pop_scope(),
+            ParserEffect::EndLocalScope(d) => fe.end_local_scope(d),
+            ParserEffect::Activate(ns) => fe.activate(ns),
+        }
+    }
+    Ok(())
 }
 
 /// An elaboration error as the board shows it.

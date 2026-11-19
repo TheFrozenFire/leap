@@ -258,6 +258,10 @@ pub struct Elab<C: Core> {
     /// quotations take.
     pub command_scope: u64,
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
+    /// The file build's parser frontend for the running command: applies parser effects at once and refreshes
+    /// `parser_view` (a command Lean code has the engine elaborate changes the parser state as it returns, as
+    /// `elabCommand` does).
+    pub parser_frontend: Option<Box<dyn FnMut(Vec<command::ParserEffect>) -> Result<(), String>>>,
     /// Lean's `sectionFVars`: the section variables' unique names (`varUIds`) with their locals in the declaration.
     pub section_fvars: Vec<(Name, Expr)>,
     /// Lean's `letRecsToLift`: the `let rec` blocks registered, in registration order.
@@ -510,6 +514,7 @@ impl<C: Core> Elab<C> {
             effects: command::CommandEffects::default(),
             command_scope: 0,
             parser_view: None,
+            parser_frontend: None,
             section_fvars: Vec::new(),
             let_recs_to_lift: Vec::new(),
             height_overrides: rustc_hash::FxHashMap::default(),
