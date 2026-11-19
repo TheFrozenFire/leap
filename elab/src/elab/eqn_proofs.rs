@@ -620,36 +620,35 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         let thm = self.m.st().cnst_l(eq_name, bus);
+        let thm_type = self.m.infer(thm)?;
+        let tt = self.instantiate_forall(thm_type, &bargs)?;
         let thm = self.m.st().apps(thm, &bargs);
-        let tt = self.m.infer(thm)?;
         let Some((bt, _, rw_rhs)) = self.match_eq(tt) else { return Ok(None) };
         // The goal with the application rewritten, proved by cases; the original from it through `congrArg`.
         let new_lhs = self.rewrap(&wrap, rw_rhs);
         let new_goal = self.mk_eq(new_lhs, rhs)?;
-        let new_ty = self.m.mk_forall(&xs, new_goal)?;
-        // `goUnfold` binds the recursion argument (the `.brecOn.go` call) to a local `r`, then `go`'s first step:
-        // `tryURefl`, else (no contradiction there) `whnfReducibleLHS?` (the functional `f._f` unfolded), then
-        // `simpMatch?`, a simp pass over the goal: the congruence theorems its visit realizes.
-        let refl = self.m.with_smart_unfolding(false, |m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(new_lhs, rhs))).unwrap_or(false);
-        if !refl {
-            let saved = self.m.lctx();
-            let (rw_fn, rec_arg) = match self.m.st_ref().get(rw_rhs) {
-                E::App(f, a) => (f, a),
-                _ => return Ok(None),
-            };
-            let rec_ty = self.m.infer(rec_arg)?;
-            let r_name = self.m.n("r");
-            let r = self.m.push_local(r_name, rec_ty, Some(rec_arg), crate::expr::BI::Default, false);
-            let goal_lhs = self.m.st().app(rw_fn, r);
-            let goal_lhs = self.rewrap(&wrap, goal_lhs);
-            let lhs_r = self.m.with_transparency(Transparency::Reducible, |m| m.whnf(goal_lhs));
-            let goal_r = self.mk_eq(lhs_r, rhs);
-            let res = goal_r.and_then(|g| self.realize_simp_congrs(g, None));
-            self.m.set_lctx(saved);
-            res?;
+        // `goUnfold` keeps the below dictionary let-bound, so rewriting the goal
+        // cannot simplify away the recursive calls it shares with the right side.
+        let E::App(rw_fn, rec_arg) = self.m.st_ref().get(rw_rhs) else { return Ok(None) };
+        let rec_ty = self.m.infer(rec_arg)?;
+        let r_name = self.m.n("r");
+        let ctx = self.m.lctx();
+        let r = self.m.push_local(r_name, rec_ty, Some(rec_arg), crate::expr::BI::Default, false);
+        let goal_lhs = self.m.st().app(rw_fn, r);
+        let goal_lhs = self.rewrap(&wrap, goal_lhs);
+        let goal = self.mk_eq(goal_lhs, rhs)?;
+        let rec_ctx = self.m.lctx();
+        let saved = self.save_elab();
+        let mv = self.m.new_mvar(goal, crate::meta::MKind::SyntheticOpaque);
+        let g = self.mvar_id(mv);
+        if !self.eqn_proof_go(g, 0)? {
+            self.restore_elab(&saved);
+            return Ok(None);
         }
-        let Some(p2) = self.prove_by_cases(new_ty, 0)? else { return Ok(None) };
-        let p2 = self.m.st().apps(p2, &xs);
+        self.m.set_lctx(rec_ctx);
+        let p2 = self.m.instantiate_mvars(mv);
+        let p2 = self.m.mk_lambda(&[r], p2)?;
+        self.m.set_lctx(ctx);
         let x = self.m.n("x");
         let xv = self.m.push_local(x, bt, None, crate::expr::BI::Default, false);
         let ctx_lhs = self.rewrap(&wrap, xv);
