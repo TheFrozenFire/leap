@@ -42,6 +42,8 @@ Wall time is not recorded. A module that fails is reported with the first comman
 
 Type and value differences print the first differing subterm on each side and its structural path (`type.binderType`, `value.body.argument`, …), visiting functions before arguments and binder types before bodies. A matching recorded term checkpoint identifies the producing syntax when available. `bench/file-build/diverge.sh mathlib INDEX` diagnoses a zero-based line of the term-elab Mathlib corpus in the benchmark's module environment, replaying its expanded syntax with later instances hidden. Corpus comparison also checks the statements and definition bodies of referenced auxiliary declarations. Corpus checkpoints use syntax paths (`decl.c[1].c[2]`, …) in `syntax.txt`, since corpus syntax has no source positions.
 
+`bench/file-build/diverge.sh verification PROJECT {term|tac} INDEX` diagnoses a verification guard using the board's zero-based index within that project's term or tactic partition. It uses the pinned verification corpus, project snapshot and import path, and the benchmark's options and hidden declarations. Both corpus modes retain speculative tactic visits and print formatted tactics with syntax paths. `LEAP_PROFILE_META=1` retains the meta-layer profile in `native.log`; its raw totals include import-state preparation excluded from benchmark counts. Use an ordinary focused `leap-elab run` when measuring elaboration without diagnostic recording.
+
 
 ## The board
 

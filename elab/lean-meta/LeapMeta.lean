@@ -873,6 +873,48 @@ attribute name order. -/
 def grindExtensions : IO (Array (Name × Grind.Extension)) :=
   return (← Grind.extensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
 
+/-- Imported grind rules follow the declaration visibility of the replay environment. -/
+private def visibleGrindState (env : Environment) (s : Grind.ExtensionState) : Grind.ExtensionState := Id.run do
+  let mut result := s
+  for (name, _) in s.casesTypes.casesMap.toList do
+    unless env.contains name do
+      result := { result with casesTypes.casesMap := result.casesTypes.casesMap.erase name }
+  for name in s.extThms.toList do
+    unless env.contains name do result := { result with extThms := result.extThms.erase name }
+  for name in s.funCC.toList do
+    unless env.contains name do result := { result with funCC := result.funCC.erase name }
+  for origin in s.ematch.getOrigins do
+    if let .decl name := origin then
+      unless env.contains name do result := { result with ematch := result.ematch.erase origin }
+  for origin in s.inj.getOrigins do
+    if let .decl name := origin then
+      unless env.contains name do result := { result with inj := result.inj.erase origin }
+  return result
+
+private def visibleGrindEntry (env : Environment) : Grind.Entry → Bool
+  | .cases name _ | .ext name | .funCC name => env.contains name
+  | .ematch thm => match thm.origin with | .decl name => env.contains name | _ => true
+  | .inj thm => match thm.origin with | .decl name => env.contains name | _ => true
+
+/-- A fresh declaration view, leaving cached imports intact. Pending scoped rules cannot reintroduce a hidden rule. -/
+unsafe def grindVisibleState (env : Environment) (name : Name) (value : EnvExtensionState) :
+    IO (Bool × EnvExtensionState) := do
+  unless (← grindExtensions).any (fun (_, ext) => ext.ext.name == name) do
+    return (false, value)
+  -- Rules may name private declarations available through `import all`, including in public proofs.
+  let env := env.setExporting false
+  let state : ScopedEnvExtension.StateStack Grind.Entry Grind.Entry Grind.ExtensionState := unsafeCast value
+  let stateStack := state.stateStack.map fun s => { s with state := visibleGrindState env s.state }
+  let mut scopedEntries := state.scopedEntries
+  for (ns, entries) in state.scopedEntries.map.toList do
+    if entries.any (fun entry => !visibleGrindEntry env entry) then
+      let entries := entries.foldl (init := ({} : PArray Grind.Entry)) fun es entry =>
+        if visibleGrindEntry env entry then es.push entry else es
+      scopedEntries := { map := scopedEntries.map.insert ns entries }
+  let newEntries := state.newEntries.filter fun entry =>
+    match entry with | .global e | .scoped _ e => visibleGrindEntry env e
+  return (true, unsafeCast { state with stateStack, scopedEntries, newEntries })
+
 /-- The argument kinds of a generated congruence theorem. -/
 def congrKindToString : CongrArgKind → String
   | .fixed => "fixed"
