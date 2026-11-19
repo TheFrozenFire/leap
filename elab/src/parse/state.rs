@@ -236,7 +236,7 @@ mod tests {
         export.add("A".into(), module(&[], &[]));
         export.add("B".into(), module(&["A"], &[]));
         export.add("C".into(), module(&["B"], &["B"]));
-        let imports = vec![ordinary("C"), ordinary("A"), ordinary("Missing"), "Missing".into()];
+        let imports = vec![ordinary("C"), ordinary("A"), ordinary("Missing"), ordinary("Missing")];
         assert_eq!(export.parser_sources(&imports), ["A", "B", "C", "Missing"]);
         assert_eq!(export.parser_sources(&[ordinary("C")]), ["B", "C"]);
         let saved = export.remove("C").unwrap();
