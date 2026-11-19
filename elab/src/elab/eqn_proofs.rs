@@ -1200,11 +1200,7 @@ impl<C: Core> Elab<C> {
                 // `getSparseCasesOnEq`'s `realizeConst`.
                 self.realize_const(n, |me| {
                     let c = me.sparse_cases_on_eq_decl(s)?;
-                    let crate::env::Kind::Thm { value } = c.kind else { unreachable!("a theorem") };
-                    let kind = super::decl::AuxKind::Thm;
-                    let d = super::decl::AuxDecl { name: c.name, lparams: c.lparams, ty: c.ty, value, kind, exported: me.aux_export(c.name, kind), unsafe_: false };
-                    me.add_aux_decl(d, None, None);
-                    Ok(())
+                    me.add_realized_const(s, c)
                 })?;
             }
             Some(Reserved::MethodSpec(i)) => {
