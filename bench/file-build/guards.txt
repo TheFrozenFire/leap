@@ -1,0 +1,47 @@
+# The standard project guard's modules (guards.sh), one `PROJECT MODULE` per line: modules whose builds on own imports
+# failed in validations (missing or extra records, ofNat and structure instances whose kind differs, private auxiliary
+# names, a second constant of one name) and modules covering the constructs file builds exercise (deriving, WF and
+# structural recursion, matchers, notation and macros, Do and Step tactics, simp and congr, grind, omega), each with
+# its import closure compatible with stock on own imports, chosen to keep the guard's builds near 650 G instructions.
+comppoly CompPoly.Univariate.Roots.LasVegas.OddBucket
+comppoly CompPoly.Univariate.Vanishing
+comppoly CompPoly.ToMathlib.Finsupp.Fin
+comppoly CompPoly.Data.ExtTreeMap.ExtTreeMap
+comppoly CompPoly.LinearAlgebra.Dense.KernelInPlaceCorrectness
+comppoly CompPoly.Fields.Binary.Tower.Concrete.Arithmetic
+comppoly CompPoly.Multivariate.Lawful
+comppoly CompPoly.Fields.Binary.AdditiveNTT.Domain
+comppoly CompPoly.Fields.Binary.Tower.Concrete.Field
+comppoly CompPoly.Data.MvPolynomial.Notation
+comppoly CompPoly.Univariate.Raw.Proofs
+comppoly CompPoly.Fields.Binary.Tower.Support.Preliminaries
+comppoly CompPoly.Univariate.Raw.Ops
+comppoly CompPoly.Univariate.NTTFast.Correctness.Basic
+compstark CompStark.Stark.Prog
+compstark CompStark.Poseidon2.Map
+compstark CompStark.Merkle.VCVio
+compstark CompStark.Poseidon2.PackedKernels
+compstark CompStark.Poseidon2.PackedCorrectness
+compstark CompStark.Poseidon2.PackedCorrectness24
+compstark CompStark.Challenger
+compstark CompStark.Poseidon2.PackedKoalaBear
+compstark CompStark.KoalaBear.Field
+aeneas Aeneas.Data.ListN
+aeneas Aeneas.Std.Array.Array
+aeneas Aeneas.Std.Scalar.Core
+aeneas Aeneas.Std.SliceDef
+aeneas Aeneas.Data.Coinductive.ITree
+aeneas Aeneas.Tactic.Step.Init
+aeneas AeneasMeta.Saturate.Tactic
+aeneas Aeneas.Std.Primitives
+aeneas Aeneas.Std.Spec
+aeneas Aeneas.Std.WP
+aeneas Aeneas.Tactic.Solver.Grind.Init
+aeneas AeneasMeta.Simp.SimpAllAssumptions
+aeneas Aeneas.Tactic.Solver.ScalarTac.ScalarTac
+aeneas AeneasMeta.Utils
+aeneas Aeneas.Data.List.List
+aeneas Aeneas.Tactic.Elab.TraitDefault.Init
+aeneas Aeneas.Std.Core.Core
+aeneas Aeneas.Data.Coinductive.CoInd
+aeneas Aeneas.Extract.Extract
