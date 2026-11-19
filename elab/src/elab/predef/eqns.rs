@@ -43,13 +43,16 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `hasExposedBody`: outside the module system, any definition; in a module file, a definition whose
-    /// body is public: for one the current command adds, one it elaborated in the exporting context.
+    /// body is public. Pending auxiliaries carry the export visibility assigned when they were added.
     pub(in super::super) fn has_exposed_body(&self, c: Name) -> bool {
         if !self.module_file {
             return true;
         }
-        if c == self.decl_name || self.aux_decls.iter().any(|d| d.name == c) {
+        if c == self.decl_name {
             return self.exporting();
+        }
+        if let Some(d) = self.aux_decls.iter().rev().find(|d| d.name == c) {
+            return d.exported == crate::modules::Exported::AsIs;
         }
         self.m.has_exposed_body(c)
     }
