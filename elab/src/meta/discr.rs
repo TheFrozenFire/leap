@@ -446,6 +446,14 @@ impl Trie {
         }
         self.edit(n, |node| Rc::make_mut(&mut node.vals).push(v));
     }
+    /// Remove `v` from the leaf of `keys`.
+    pub fn remove(&mut self, keys: &[Key], v: u32) {
+        let mut n = 0u32;
+        for &k in keys {
+            n = if k == Key::Star { self.nodes[n as usize].star } else { self.child(n, k) }.expect("inserted keys");
+        }
+        self.edit(n, |node| Rc::make_mut(&mut node.vals).retain(|&x| x != v));
+    }
     /// Remove `v`, the last value inserted at the leaf of `keys`.
     pub fn pop(&mut self, keys: &[Key], v: u32) {
         let mut n = 0u32;
