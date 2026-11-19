@@ -318,11 +318,37 @@ impl<C: Core> Elab<C> {
             promoted = promoted.min(self.fixed_indices_to_params(tys[vi], inds[vi], &ctors_of[vi])?);
         }
         let all_ctors: Vec<(Name, Expr)> = ctors_of.iter().flatten().cloned().collect();
+        let mut result_assignments = Vec::new();
         for vi in 0..views.len() {
-            self.infer_resulting_universe(tys[vi], headers[vi], ind_ids[vi], &all_ctors, promoted)?;
+            let (level, assignment) = self.infer_resulting_universe(tys[vi], headers[vi], ind_ids[vi], &all_ctors, promoted)?;
+            self.propagate_universes_to_ctors(level, &ctors_of[vi], promoted)?;
+            if let Some(assignment) = assignment {
+                result_assignments.push(assignment);
+            }
         }
-        for vi in 0..views.len() {
-            self.propagate_universes_to_ctors(tys[vi], &ctors_of[vi], promoted)?;
+        // Normalize the inferred result after its metavariables have their final parameter names.
+        if !result_assignments.is_empty() {
+            let mut variables = Vec::new();
+            let mut seen = rustc_hash::FxHashSet::default();
+            for &header in &headers {
+                let h = self.m.instantiate_mvars(header);
+                self.collect_level_mvars(h, &mut variables, &mut seen);
+            }
+            for &(_, inferred) in &result_assignments {
+                let l = self.m.instantiate_level(inferred);
+                self.level_mvars_of(l, &mut variables);
+            }
+            for m in variables {
+                if self.m.is_lassignable(m) && !result_assignments.iter().any(|&(r, _)| r == m) {
+                    let param = self.fresh_level_param();
+                    self.m.lassign_set(m, param);
+                }
+            }
+            for (m, inferred) in result_assignments {
+                let l = self.m.instantiate_level(inferred);
+                let l = self.m.normalize_level(l);
+                self.m.lassign_set(m, l);
+            }
         }
         let mut headers: Vec<Expr> = headers.iter().map(|&h| {
             let h = self.m.instantiate_mvars(h);
@@ -1265,7 +1291,7 @@ impl<C: Core> Elab<C> {
     /// `?r := 0` for a proposition candidate (`isPropCandidate`), otherwise the least `?r` meeting the constraints
     /// the constructors' fields give (`collectUniverseConstraints`), and `1 ≤ ?r` when `k = 0`, but those `u`
     /// already meets.
-    fn infer_resulting_universe(&mut self, ty: Expr, header: Expr, ind: u32, ctors: &[(Name, Expr)], promoted: usize) -> R<()> {
+    fn infer_resulting_universe(&mut self, ty: Expr, header: Expr, ind: u32, ctors: &[(Name, Expr)], promoted: usize) -> R<(Level, Option<(u32, Level)>)> {
         let mut r = ty;
         while let E::Pi(_, _, _, b) = self.m.st_ref().get(r) {
             r = b;
@@ -1277,7 +1303,7 @@ impl<C: Core> Elab<C> {
             && self.is_prop_candidate(ind, ctors, promoted)?
         {
             self.m.lassign_set(m, LevelStore::ZERO);
-            return Ok(());
+            return Ok((LevelStore::ZERO, None));
         }
         // `processResultingUniverseForInference`: `?r + k`.
         let (mut base, mut k) = (un, 0i64);
@@ -1286,7 +1312,7 @@ impl<C: Core> Elab<C> {
             k += 1;
         }
         let LNode::MVar(m) = self.m.st_ref().lv.get(base) else {
-            return Ok(());
+            return Ok((un, None));
         };
         // The level metavariables of the type former, its parameters' included, which fields may mention as
         // constraints.
@@ -1327,21 +1353,14 @@ impl<C: Core> Elab<C> {
             inferred = self.m.st().lv.max(inferred, lifted);
         }
         let inferred = self.m.normalize_level(inferred);
-        self.m.lassign_set(m, inferred);
-        Ok(())
+        let result = self.m.st().lv.add_offset(inferred, k as u64);
+        Ok((result, Some((m, inferred))))
     }
 
     /// Lean's `propagateUniversesToConstructors`: with the resulting universe simplified to `r + k`
     /// (`simplifyResultingUniverse`), each level metavariable `?v` of a field with the sole constraint `?v ≤ r + k'`
     /// is `r + k'` when that is the unique solution: `k' = 0`, or `k' = 1` for a field that must not be a proof.
-    fn propagate_universes_to_ctors(&mut self, ty: Expr, ctors: &[(Name, Expr)], promoted: usize) -> R<()> {
-        let mut res = ty;
-        while let E::Pi(_, _, _, b) = self.m.st_ref().get(res) {
-            res = b;
-        }
-        let E::Sort(u) = self.m.st_ref().get(res) else { unreachable!("the header ends in a sort") };
-        let u = self.m.instantiate_level(u);
-        let u = self.m.normalize_level(u);
+    fn propagate_universes_to_ctors(&mut self, u: Level, ctors: &[(Name, Expr)], promoted: usize) -> R<()> {
         if u == LevelStore::ZERO {
             return Ok(());
         }

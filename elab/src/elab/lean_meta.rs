@@ -27,7 +27,7 @@ pub mod parser;
 mod phm;
 mod records;
 mod simp;
-pub use simp::{LeanDisch, LeanEnv, LeanSimproc};
+pub use simp::{LeanDisch, LeanEnv, LeanSimproc, LeanThms};
 pub use env::ScopeOp;
 mod state;
 mod syntax;
@@ -565,6 +565,7 @@ pub(super) enum AttrTime {
 
 /// What a Lean term elaborator gives.
 enum TermOut {
+    AutoBound(crate::name::Name),
     Term(crate::expr::Expr),
     Unsupported,
     Postponed,
@@ -1308,19 +1309,14 @@ impl<C: Core> Meta<C> {
         let ran = frame::finish(rt, r).map_err(tr)?;
         let term = match ran.result {
             Ok(term) => term,
+            Err(frame::Thrown::AutoBound(n)) => return Ok(TermOut::AutoBound(n)),
             Err(frame::Thrown::Postpone) => return Ok(TermOut::Postponed),
             Err(frame::Thrown::Unsupported) => return Ok(TermOut::Unsupported),
             Err(t) => return Err(thrown_message(rt, t)),
         };
         unsafe {
             // The universe names after it (`mkFreshLevelParam` may have added one where it chose), the oldest first.
-            let mut names = Vec::new();
-            let mut l = ctor_get(ran.out.0, frame::OUT_LEVEL_NAMES);
-            while !is_scalar(l) {
-                names.push(syntax::native_name(&mut rt.host, ctor_get(l, 0)));
-                l = ctor_get(l, 1);
-            }
-            names.reverse();
+            let names = frame::decode_levels(rt, ctor_get(ran.out.0, frame::OUT_LEVEL_NAMES));
             rt.host.elab().level_names = names;
             // The synthetic metavariables it left pending become the caller's, as in Lean's one term state.
             register_pending(rt, ctor_get(ran.out.0, frame::OUT_PENDING)).map_err(tr)?;
@@ -1397,6 +1393,7 @@ impl<C: Core> Meta<C> {
 fn thrown_message<C: Core>(rt: &mut Rt<MetaHost<C>>, t: frame::Thrown) -> String {
     match t {
         frame::Thrown::Error(m) | frame::Thrown::Internal(m) => m,
+        frame::Thrown::AutoBound(n) => format!("unbound implicit {}", rt.host.elab().m.st_ref().names.display(n)),
         frame::Thrown::Postpone => "postponed".into(),
         frame::Thrown::Stuck => "stuck".into(),
         frame::Thrown::Unsupported => "unsupported syntax".into(),
@@ -2198,16 +2195,15 @@ impl<C: Core> Elab<C> {
         if es.is_empty() { err(format!("elaboration function for '{kind}' has not been implemented")) } else { err(format!("unexpected syntax {kind}")) }
     }
 
-    /// Lean's own `grind_pattern` command (`elabGrindPattern`) on the meta layer, as a run of a Lean tactic
-    /// (`coreTactics`): the records of the E-matching theorems it adds.
-    pub(super) fn lean_meta_grind_pattern(&mut self, stx: &crate::parse::stx::Stx) -> R<()> {
-        let Some(meta) = Meta::<C>::get() else { return err("grind_pattern needs the meta layer") };
-        let Some(f) = meta.rt.find_str("Lean.Elab.Tactic.elabGrindPattern") else {
-            return err("meta layer: no IR for Lean.Elab.Tactic.elabGrindPattern");
+    /// Run an interpreted builtin command on the native environment and retain its extension entries.
+    pub(super) fn lean_builtin_command(&mut self, decl: &str, label: &str, core_tactic: bool, stx: &crate::parse::stx::Stx) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return err(format!("{label} needs the meta layer")) };
+        let Some(f) = meta.rt.find_str(decl) else {
+            return err(format!("meta layer: no IR for {decl}"));
         };
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let out = meta.core_run(true, "grind_pattern", |meta| {
+        let out = meta.core_run(core_tactic, label, |meta| {
             let inp = mk_string("");
             let l = parser::encode_stx(&mut meta.rt.host, inp, stx);
             dec(inp);
@@ -2216,7 +2212,7 @@ impl<C: Core> Elab<C> {
         meta.rt.host.elab = saved;
         match out {
             Ok(Some(recs)) => self.take_records(recs),
-            Ok(None) => err("unexpected syntax grind_pattern"),
+            Ok(None) => err(format!("unexpected syntax {label}")),
             Err(msg) => err(msg),
         }
     }
@@ -2761,6 +2757,7 @@ impl<C: Core> Elab<C> {
             match r {
                 Ok(TermOut::Unsupported) => continue,
                 Ok(TermOut::Term(e)) => out = Some(Ok(e)),
+                Ok(TermOut::AutoBound(n)) => out = Some(Err(crate::meta::Ex::AutoBound(n))),
                 Ok(TermOut::Postponed) => out = Some(Err(crate::meta::Ex::Postpone)),
                 Err(msg) => {
                     if meta.rt.trace_frames {
