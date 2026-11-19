@@ -28,7 +28,13 @@ pub struct CommandEffects {
     pub parser: Vec<ParserEffect>,
     /// Commands the command elaborates next in its scope (a deriving handler's `elabCommand`), each with whether the
     /// handler ran in a `meta` scope (`applyDerivingHandlers`' `withScope`).
-    pub commands: Vec<(crate::parse::stx::Stx, HandlerScope)>,
+    pub commands: Vec<(HandlerCommand, HandlerScope)>,
+}
+
+pub enum HandlerCommand {
+    Elaborate(Stx),
+    /// Resume the handler after the preceding target's declarations have entered the environment.
+    Derive { class: Name, targets: std::vec::IntoIter<Name> },
 }
 
 /// The deriving handler's namespace and the visibility set by `applyDerivingHandlers`.
@@ -74,6 +80,21 @@ impl crate::parse::eval::NsScope for NsView<'_> {
 }
 
 impl<C: Core> Elab<C> {
+    pub fn run_handler_command(&mut self, cmd: HandlerCommand) -> R<()> {
+        match cmd {
+            HandlerCommand::Elaborate(stx) => self.elab_command(&stx),
+            HandlerCommand::Derive { class, targets } => {
+                self.derive_targets(class, targets)?;
+                self.finish_command()
+            }
+        }
+    }
+
+    pub(super) fn queue_handler_command(&mut self, cmd: HandlerCommand) {
+        let scope = HandlerScope { namespace: self.scope.ns, meta: self.scope.meta, public: self.scope.public };
+        self.effects.commands.push((cmd, scope));
+    }
+
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
