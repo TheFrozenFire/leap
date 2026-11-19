@@ -201,7 +201,7 @@ impl<'a, H: Host> Q<'a, H> {
                 // Equations with quotation patterns become a term `match` (`expandMatchAltsIntoMatch`), a syntax
                 // match there (`expand_syntax_match`): their patterns stay as written.
                 if kind == "Lean.Parser.Term.matchAltsWhereDecls" && arg(&arg(stx, 0), 0).args().iter().any(|alt| self.has_quot_pat(alt)) {
-                    let mut a = vec![self.conv_do_match_alts(&args[0])?];
+                    let mut a = vec![self.conv_do_match_alts(&args[0], false)?];
                     a.extend(args[1..].iter().map(|x| self.conv(x)).collect::<R<Vec<_>>>()?);
                     return Ok(Syntax::node(*k, a));
                 }
@@ -216,13 +216,23 @@ impl<'a, H: Host> Q<'a, H> {
                     _ => None,
                 };
                 if let Some(at) = pat_at {
-                    let a = args.iter().enumerate().map(|(j, x)| if j == at { self.conv_pattern(x) } else { self.conv(x) }).collect::<R<Vec<_>>>()?;
+                    let syntax_match = self.is_quot_pat(&args[at]);
+                    let a = args.iter().enumerate().map(|(j, x)| {
+                        if j == at { return self.conv_pattern(x); }
+                        // The alternative sequences of a syntax match elaborate once per emitted branch.
+                        if syntax_match && ((kind == "Lean.Parser.Term.doLetElse" && j >= 7)
+                            || (kind == "Lean.Parser.Term.doPatDecl" && j == 4)) {
+                            return Ok(x.to_syntax());
+                        }
+                        self.conv(x)
+                    }).collect::<R<Vec<_>>>()?;
                     return Ok(Syntax::with_info(Node::Node(*k, a), *i));
                 }
                 if kind == "Lean.Parser.Term.doMatch" || kind == "Lean.Parser.Term.doCatchMatch" {
                     let last = args.len() - 1;
                     let mut a = args[..last].iter().map(|x| self.conv(x)).collect::<R<Vec<_>>>()?;
-                    a.push(self.conv_do_match_alts(&args[last])?);
+                    let syntax_match = arg(&args[last], 0).args().iter().any(|alt| self.has_quot_pat(alt));
+                    a.push(self.conv_do_match_alts(&args[last], syntax_match)?);
                     return Ok(Syntax::node(*k, a));
                 }
                 let a = args.iter().map(|x| self.conv(x)).collect::<R<Vec<_>>>()?;
@@ -706,9 +716,8 @@ impl<'a, H: Host> Q<'a, H> {
         Some(discrs.and_then(|ds| self.compile_alts(ds, &alts)))
     }
 
-    /// A `do` `match`'s `matchAlts`: the right-hand sides converted, the patterns as written (their antiquotations'
-    /// terms converted).
-    fn conv_do_match_alts(&mut self, alts: &Stx) -> R<Syntax> {
+    /// Preserve the patterns and, for a syntax match, its delayed alternative sequences.
+    fn conv_do_match_alts(&mut self, alts: &Stx, delay_rhs: bool) -> R<Syntax> {
         let Stx::Node(_, k, args) = alts else { return self.conv(alts) };
         let mut out = Vec::new();
         for list in args.iter() {
@@ -717,7 +726,8 @@ impl<'a, H: Host> Q<'a, H> {
             for alt in xs.iter() {
                 let Stx::Node(_, ak, a) = alt else { return Err("unsupported syntax".into()) };
                 let groups = self.conv_pattern(&a[1])?;
-                ys.push(Syntax::node(*ak, vec![self.conv(&a[0])?, groups, self.conv(&a[2])?, self.conv(&a[3])?]));
+                let rhs = if delay_rhs { a[3].to_syntax() } else { self.conv(&a[3])? };
+                ys.push(Syntax::node(*ak, vec![self.conv(&a[0])?, groups, self.conv(&a[2])?, rhs]));
             }
             out.push(Syntax::node(*lk, ys));
         }
@@ -897,7 +907,11 @@ impl<'a, H: Host> Q<'a, H> {
 
     /// Whether an alternative has a quotation pattern (`x@` of one included).
     fn has_quot_pat(&self, alt: &Stx) -> bool {
-        alt_groups(alt).iter().flatten().any(|p| self.is_quot(p) || (kind_is(self.h, p, "Lean.Parser.Term.namedPattern") && self.is_quot(&arg(p, 3))))
+        alt_groups(alt).iter().flatten().any(|p| self.is_quot_pat(p))
+    }
+
+    fn is_quot_pat(&self, pat: &Stx) -> bool {
+        self.is_quot(pat) || (kind_is(self.h, pat, "Lean.Parser.Term.namedPattern") && self.is_quot(&arg(pat, 3)))
     }
 
     /// The patterns of a match alternative.

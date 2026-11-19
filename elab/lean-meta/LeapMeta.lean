@@ -619,9 +619,9 @@ def cacheableContextParts (c : CacheableParserContext) : Nat × Nat × Bool × O
   (c.prec, c.quotDepth, c.suppressInsideQuot, c.savedPos?.map (·.byteIdx), c.forbiddenTks)
 
 open Parser in
-/-- The first tokens and the tokens of a parser's info. -/
-def parserInfoParts (p : Parser) : FirstTokens × List Token :=
-  (p.info.firstTokens, p.info.collectTokens [])
+/-- The first tokens, registered tokens and syntax kinds of a parser. -/
+def parserInfoParts (p : Parser) : FirstTokens × List Token × Array SyntaxNodeKind :=
+  (p.info.firstTokens, p.info.collectTokens [], (p.info.collectKinds {}).foldl (fun ks k _ => ks.push k) #[])
 
 open Parser in
 /-- The parser function of the meta layer's native parser `id` (replaced by the meta layer). -/
