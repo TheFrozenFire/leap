@@ -507,3 +507,29 @@ refill_pool() {
     done
   done < "$R/targets.tsv"
 }
+
+# kernel_verify_build ID PROJECT: on kernel VM ID, the Lake project PROJECT's build outputs checked against Lake's
+# artifact cache once per boot of the VM (a disk restore can bring back an olean of another moment beside a newer trace,
+# which Lake would then reuse): every olean whose bytes differ from the artifact its .olean.hash names is removed with its
+# hash and trace and the artifact, so that Lake builds that module again.
+kernel_verify_build() {
+  local id=$1 project=$2 n
+  n=$(vm_ssh "$id" bash -s -- "$project" <<'SH'
+p=$1 A=/home/agent/rk-lake/artifacts m=$1/.lake/.remote-verified-boot
+b=$(cat /proc/sys/kernel/random/boot_id)
+[ "$(cat $m 2>/dev/null)" != "$b" ] || { echo 0; exit 0; }
+n=0
+if [ -d $p/.lake/build ]; then
+  while IFS= read -r h; do
+    o=${h%.hash} a=$A/$(cat "$h").olean
+    [ -e "$o" ] && [ -e "$a" ] && ! cmp -s "$o" "$a" || continue
+    rm -f "$o" "$h" "${o%.olean}.trace" "${o%.olean}.ilean" "${o%.olean}.ilean.hash" "$a"
+    n=$((n + 1))
+  done < <(find $p/.lake/build -name '*.olean.hash')
+fi
+mkdir -p $p/.lake && echo "$b" > $m
+echo $n
+SH
+) || return 1
+  [ "$n" = 0 ] || say "$id: $n oleans of $project differed from the cache artifacts their traces name; removed, Lake builds them again"
+}

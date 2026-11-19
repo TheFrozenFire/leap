@@ -1124,7 +1124,9 @@ impl<C: Core> Meta<C> {
         let queued = rt.host.elab().aux_decls.len();
         let messages0 = rt.host.messages.len();
         let aux = std::mem::replace(&mut rt.host.command_aux, queued);
+        let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
         let r = rt.call(run, &args);
+        rt.host.exts.frames_epoch = frames0;
         rt.host.command_aux = aux;
         rt.host.command = false;
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
