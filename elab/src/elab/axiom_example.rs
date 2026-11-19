@@ -129,7 +129,7 @@ impl<C: Core> Elab<C> {
         self.freeze_info_trees();
         let inner = std::mem::replace(&mut self.m, parent);
         self.m.restore_realization(inner);
-        super::lean_meta::restore_environment::<C>(&lean_environment);
+        super::lean_meta::restore_environment::<C>(&lean_environment, true);
         self.in_example = outer;
         super::lean_meta::forget_terms::<C>();
         self.scope = scope;

@@ -40,14 +40,7 @@ pub struct Checkpoint {
     exporting: bool,
     revision: usize,
     generation: u64,
-    info: Info,
-    modules: Option<crate::modules::Modules>,
-    wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>,
-    structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>,
-    trie: super::discr::Trie,
-    local: super::localinst::LocalInsts,
-    xcache: super::xcache::XCache,
-    xcands: super::xcands::XCands,
+    tables: std::rc::Rc<Tables>,
     active: Vec<Name>,
     instances: Vec<(Name, u32)>,
     erased: Vec<Name>,
@@ -56,17 +49,50 @@ pub struct Checkpoint {
     limit: usize,
 }
 
+/// The metadata and instance tables of a checkpoint. Checkpoints taken while the environment is unchanged
+/// (`TablesKey`) share them.
+pub(super) struct Tables {
+    info: Info,
+    modules: Option<crate::modules::Modules>,
+    wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>,
+    structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>,
+    trie: super::discr::Trie,
+    local: super::localinst::LocalInsts,
+    xcache: super::xcache::XCache,
+    xcands: super::xcands::XCands,
+}
+
+/// What the tables depend on: the constants' branch, the metadata generation, the exporting view, the entries
+/// version (`Meta::entries_changed`) and the number of big literal keys (the table only grows).
+pub(super) type TablesKey = (usize, u64, bool, u64, usize);
+
 impl Meta {
     pub fn environment_checkpoint(&self) -> Checkpoint {
+        let key = (self.env.revision(), self.environment_generation, self.exporting, self.entries_version, self.info.big_lits.len());
+        let mut memo = self.checkpoint_tables.borrow_mut();
+        let tables = match &*memo {
+            Some((k, tables)) if *k == key => tables.clone(),
+            _ => {
+                let tables = std::rc::Rc::new(Tables {
+                    info: self.info.clone(), modules: self.modules.clone(), wf: self.env.wf.clone(),
+                    structural: self.env.structural.clone(), trie: self.inst_trie.clone(), local: self.local.environment(),
+                    xcache: self.xcache.environment(), xcands: self.xcands.environment(self.info.instances.len()),
+                });
+                *memo = Some((key, tables.clone()));
+                tables
+            }
+        };
         Checkpoint {
-            exporting: self.exporting,
-            revision: self.env.revision(), generation: self.environment_generation,
-            info: self.info.clone_for_realization(), modules: self.modules.clone(), wf: self.env.wf.clone(), structural: self.env.structural.clone(),
-            trie: self.inst_trie.clone(), local: self.local.environment(),
-            xcache: self.xcache.environment(), xcands: self.xcands.environment(self.info.instances.len()),
+            exporting: self.exporting, revision: self.env.revision(), generation: self.environment_generation, tables,
             active: self.active_ns.clone(), instances: self.local_insts.clone(), erased: self.erased_insts.clone(),
             pending: self.kernel_pending.len(), aux: self.aux.len(), limit: self.environment_limit,
         }
+    }
+
+    /// The instance tables or other checkpointed metadata changed without a new generation: checkpoints taken
+    /// from now on have their own tables.
+    pub(crate) fn entries_changed(&mut self) {
+        self.entries_version += 1;
     }
 
     pub fn restore_environment(&mut self, saved: &Checkpoint) -> bool {
@@ -76,15 +102,15 @@ impl Meta {
         }
         self.env.select(saved.revision);
         self.exporting = saved.exporting;
-        self.env.wf = saved.wf.clone();
-        self.env.structural = saved.structural.clone();
-        self.info.restore(saved.info.clone_for_realization());
-        self.modules = saved.modules.clone();
+        self.env.wf = saved.tables.wf.clone();
+        self.env.structural = saved.tables.structural.clone();
+        self.info.restore(saved.tables.info.clone());
+        self.modules = saved.tables.modules.clone();
         if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
-        self.inst_trie = saved.trie.clone();
-        self.local = saved.local.environment();
-        self.xcache = saved.xcache.environment();
-        self.xcands = saved.xcands.environment(self.info.instances.len());
+        self.inst_trie = saved.tables.trie.clone();
+        self.local = saved.tables.local.environment();
+        self.xcache = saved.tables.xcache.environment();
+        self.xcands = saved.tables.xcands.environment(self.info.instances.len());
         self.active_ns = saved.active.clone();
         self.local_insts = saved.instances.clone();
         self.erased_insts = saved.erased.clone();
@@ -112,7 +138,7 @@ impl Meta {
             let trie = std::mem::take(&mut info.inst_trie);
             (info, trie)
         } else {
-            let mut info = self.info.clone_for_realization();
+            let mut info = self.info.clone();
             let mut trie = self.inst_trie.clone();
             if imported {
                 for (j, keys) in self.local.entries.iter().enumerate().rev() {
@@ -211,6 +237,20 @@ impl Meta {
 mod tests {
     use super::*;
     use crate::{env::{Const, Kind}, expr::BI, info::Red};
+
+    #[test]
+    fn checkpoints_share_tables_while_the_environment_is_unchanged() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let a = m.environment_checkpoint();
+        let b = m.environment_checkpoint();
+        assert!(std::rc::Rc::ptr_eq(&a.tables, &b.tables));
+        m.entries_changed();
+        let c = m.environment_checkpoint();
+        assert!(!std::rc::Rc::ptr_eq(&b.tables, &c.tables));
+        crate::core::Core::info_mut(&mut m);
+        let d = m.environment_checkpoint();
+        assert!(!std::rc::Rc::ptr_eq(&c.tables, &d.tables));
+    }
 
     #[test]
     fn environment_checkpoint_discards_constants_and_metadata_but_keeps_assignments() {

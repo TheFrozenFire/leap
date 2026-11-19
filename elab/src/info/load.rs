@@ -606,6 +606,7 @@ impl Clone for Info {
             partial_fixpoint: self.partial_fixpoint.clone(),
             view_prio: self.view_prio.clone(),
             priorities: self.priorities.clone(),
+            // The memo of module views belongs to the run, not to a saved environment.
             views: Default::default(),
         }
     }
@@ -666,7 +667,7 @@ impl Info {
     /// constructed. The memo belongs to the run, rather than to any saved environment.
     pub(crate) fn clone_module_view(&mut self, names: &Names, modules: &crate::modules::Modules,
         visible: &crate::modules::ModuleSet, instances: usize) -> Self {
-        let mut info = self.clone_for_realization();
+        let mut info = self.clone();
         if info.instances.len() > instances { info.instances.truncate(instances); }
         info.views = std::mem::take(&mut self.views);
         info.module_view(names, modules, visible);
@@ -674,17 +675,11 @@ impl Info {
         info
     }
 
-    /// Save the visible entries without the run's memo of other module views.
     /// Go back to `saved`, a clone of this one, keeping the module views built since.
     pub(crate) fn restore(&mut self, saved: Self) {
         let views = std::mem::take(&mut self.views);
         *self = saved;
         self.views = views;
-    }
-    pub(crate) fn clone_for_realization(&self) -> Self {
-        let mut info = self.clone();
-        info.views = Default::default();
-        info
     }
 }
 

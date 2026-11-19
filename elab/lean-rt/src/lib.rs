@@ -5,6 +5,7 @@ pub mod interp;
 pub mod load;
 pub mod ir;
 pub mod name;
+pub mod native;
 pub mod images;
 pub mod inline;
 pub mod obj;
