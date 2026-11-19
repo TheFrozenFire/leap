@@ -23,7 +23,6 @@ enum Layer {
 
 /// Lean's `EffectForwarder`: the stack, and where the handlers of the forwarded effects sit in it (the number of
 /// layers below them).
-#[derive(Clone)]
 struct Forwarder<C: Core> {
     orig: DoCont<C>,
     layers: Rc<Vec<Layer>>,
@@ -31,6 +30,12 @@ struct Forwarder<C: Core> {
     break_base: Option<usize>,
     continue_base: Option<usize>,
     lifted_ty: Expr,
+}
+
+impl<C: Core> Clone for Forwarder<C> {
+    fn clone(&self) -> Self {
+        Self { orig: self.orig.clone(), layers: self.layers.clone(), ..*self }
+    }
 }
 
 /// A function application ending in a `do←` body, optionally under `fun` binders.
