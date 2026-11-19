@@ -348,8 +348,7 @@ impl<C: Core> Elab<C> {
 
     /// Queue the command `cmd` for elaboration after the current one (a handler's `elabCommand`).
     pub(super) fn ds_command(&mut self, cmd: Syntax) {
-        let scope = super::command::HandlerScope { namespace: self.scope.ns, meta: self.scope.meta, public: self.scope.public };
-        self.effects.commands.push((crate::parse::stx::Stx::of_syntax(&cmd), scope));
+        self.queue_handler_command(super::command::HandlerCommand::Elaborate(crate::parse::stx::Stx::of_syntax(&cmd)));
     }
 }
 

@@ -113,7 +113,7 @@ pub enum UnfoldPre {
     /// `zetaDeltaFVars`: every occurrence of the `let` variable; no proof.
     Local(u32),
     /// `split`'s `simpMatchCore`: an application of the matcher reduced, or else rewritten by its equation.
-    Match { matcher: Name, eqn: Name },
+    Match { matcher: Name, eqn: Name, arity: usize },
 }
 
 /// The proof of a local theorem: a constant (instantiated with fresh universe levels at each
@@ -560,7 +560,7 @@ impl<C: Core> Elab<C> {
                     };
                     return Ok(Step::Done(SRes::same(r)));
                 }
-                UnfoldPre::Match { matcher, eqn } => {
+                UnfoldPre::Match { matcher, eqn, arity } => {
                     let f = self.m.st_ref().app_fn(e);
                     if self.m.st_ref().const_name(f) != Some(matcher) {
                         return Ok(Step::Continue(None));
@@ -571,9 +571,8 @@ impl<C: Core> Elab<C> {
                     }
                     let old = self.m.transparency();
                     self.m.set_transparency(T::Reducible);
-                    let rfl = self.m.info().defeq.contains(&eqn);
-                    let rfl = self.rfl_or_backward(rfl, LocalProof::Const(eqn));
-                    let r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, 0);
+                    let extra = self.m.st_ref().app_args(e).1.len().saturating_sub(arity);
+                    let r = self.try_match_equation(ctx, e, eqn, extra);
                     self.m.set_transparency(old);
                     return Ok(match r? {
                         Some(r) => Step::Done(r),
@@ -642,13 +641,7 @@ impl<C: Core> Elab<C> {
         self.m.set_transparency(T::Reducible);
         let mut out = None;
         for eqn in eqns {
-            let rfl = self.m.info().defeq.contains(&eqn);
-            let rfl = self.rfl_or_backward(rfl, LocalProof::Const(eqn));
-            let mut r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, 0);
-            if matches!(r, Ok(None)) && args.len() > arity {
-                r = self.try_theorem(ctx, e, LocalProof::Const(eqn), false, rfl, (args.len() - arity) as u32);
-            }
-            match r {
+            match self.try_match_equation(ctx, e, eqn, args.len() - arity) {
                 Ok(None) => {}
                 r => {
                     out = Some(r);
@@ -660,10 +653,23 @@ impl<C: Core> Elab<C> {
         out.transpose().map(Option::flatten)
     }
 
+    /// `Simp.tryTheorem?` first matches the entire application, then the matcher without its trailing arguments.
+    fn try_match_equation(&mut self, ctx: &mut SimpCtx, e: Expr, eqn: Name, extra: usize) -> R<Option<SRes>> {
+        let proof = LocalProof::Const(eqn);
+        let rfl = self.rfl_or_backward(self.m.info().defeq.contains(&eqn), proof);
+        let result = self.try_theorem(ctx, e, proof, false, rfl, 0)?;
+        if result.is_some() || extra == 0 {
+            return Ok(result);
+        }
+        self.try_theorem(ctx, e, proof, false, rfl, extra as u32)
+    }
+
     /// `reduceRecMatcher?` at simp's transparency: a matcher or recursor application of `c` reduced, or an auxiliary
     /// recursor (`casesOn`, `recOn`, `brecOn`) or `noConfusion` application unfolded for the recursor step to follow.
     fn simp_reduce_rec_matcher(&mut self, c: Name, e: Expr) -> Option<Expr> {
-        if self.m.info().matchers.contains_key(&c) || matches!(self.m.const_kind(c), Some(crate::env::Kind::Rec { .. })) {
+        if self.m.info().matchers.contains_key(&c)
+            || matches!(self.m.const_kind(c), Some(crate::env::Kind::Rec { .. } | crate::env::Kind::Quot(2 | 3)))
+        {
             let r = self.m.with_transparency(T::Reducible, |m| m.whnf_core(e));
             if r != e {
                 return Some(r);
@@ -1188,6 +1194,13 @@ impl<C: Core> Elab<C> {
         self.m.set_transparency(transparency.max(T::Default));
         let r = (|| {
             let ft = self.m.infer(f).ok()?;
+            // Lean's `getClassSubobjectMask?`: class constructor subobjects are eligible for congruence.
+            let class_ctor = self.m.st_ref().const_name(f).and_then(|ctor| match self.m.const_kind(ctor) {
+                Some(crate::env::Kind::Ctor { induct, nparams, .. }) if self.m.info().classes.contains_key(induct) => {
+                    Some((*induct, *nparams as usize))
+                }
+                _ => None,
+            });
             let mut t = ft;
             let mut xs: Vec<Expr> = Vec::new();
             let mut doms = Vec::new();
@@ -1218,7 +1231,11 @@ impl<C: Core> Elab<C> {
                 }).collect();
                 let xe = self.m.push_local(x, d, None, bi, false);
                 let inst = bi != BI::Default && self.m.is_class(d).is_some();
-                out.push(ParamDeps { inst, explicit: bi == BI::Default, fwd: false, res_dep: false, is_prop, is_dec, back });
+                let subobject = class_ctor.is_some_and(|(induct, nparams)| {
+                    xs.len() >= nparams && self.m.info().structures.get(&induct)
+                        .and_then(|info| info.field(x)).is_some_and(|field| field.subobject.is_some())
+                });
+                out.push(ParamDeps { inst, subobject, explicit: bi == BI::Default, fwd: false, res_dep: false, is_prop, is_dec, back });
                 doms.push(d);
                 xs.push(xe);
                 t = self.m.st().instantiate1(b, xe);
@@ -1252,7 +1269,7 @@ impl<C: Core> Elab<C> {
                 Kind::Fixed
             } else if p.is_prop {
                 Kind::Cast
-            } else if p.inst {
+            } else if p.inst && !p.subobject {
                 if p.is_dec && p.back.iter().any(|&j| kinds[j] == Kind::Eq) { Kind::Subsingleton } else { Kind::Fixed }
             } else {
                 Kind::Eq
@@ -3159,14 +3176,14 @@ impl<C: Core> Elab<C> {
                 let h = self.get_proof(rc)?;
                 let (alpha, inst, t, el) = (args[0], args[2], args[3], args[4]);
                 let (res, lemma) = if c == ite {
-                    if is_true { (t, "ite_cond_eq_true") } else { (el, "ite_cond_eq_false") }
+                    if is_true { (t, "ite_eq_left_of_eq_true") } else { (el, "ite_eq_right_of_eq_false") }
                 } else {
                     // `dite c t e` is `t h` or `e h`, with `h` from `of_eq_true`/`of_eq_false`.
                     let hp = if is_true { self.mk_const_app("of_eq_true", &[], &[cond, h]) } else { self.mk_const_app("of_eq_false", &[], &[cond, h]) };
                     let br = if is_true { t } else { el };
                     let r = self.m.st().app(br, hp);
                     let r = self.m.st().head_beta(r);
-                    (r, if is_true { "dite_cond_eq_true" } else { "dite_cond_eq_false" })
+                    (r, if is_true { "dite_eq_left_of_eq_true" } else { "dite_eq_right_of_eq_false" })
                 };
                 let proof = self.mk_const_app(lemma, &us, &[alpha, cond, inst, t, el, h]);
                 let r = args[5..].iter().try_fold(SRes { expr: res, proof: Some(proof) }, |r, &a| self.congr_fun_res(r, a))?;
@@ -3421,7 +3438,7 @@ impl<C: Core> Elab<C> {
     /// `simp_ctx` with the configuration `cfg`.
     fn simp_ctx_with(&mut self, cfg: SimpCfg, only: bool, args: &Syntax, goal: u32, dsimp: bool) -> R<SimpCtx> {
         let mut ctx = SimpCtx::new(if only { Vec::new() } else { vec![self.m.n("simp")] }, cfg);
-        ctx.simprocs = !only;
+        ctx.simprocs = !only && self.m.opts().simprocs;
         for set in ctx.sets.clone() {
             self.add_set_unfolds(&mut ctx, set);
         }
@@ -3568,7 +3585,7 @@ impl<C: Core> Elab<C> {
             self.add_term_thm(&mut ctx, e, ps, inv, !post, None, DEFAULT_PRIO)?;
         }
         let _ = goal;
-        self.lean_meta_simprocs(&mut ctx, only, &lean_sets, &lean_listed)?;
+        self.lean_meta_simprocs(&mut ctx, only || !self.m.opts().simprocs, &lean_sets, &lean_listed)?;
         Ok(ctx)
     }
 
@@ -4698,6 +4715,7 @@ enum HypResult {
 #[derive(Clone, Default, Debug)]
 pub struct ParamDeps {
     pub(super) inst: bool,
+    subobject: bool,
     explicit: bool,
     pub(super) fwd: bool,
     res_dep: bool,

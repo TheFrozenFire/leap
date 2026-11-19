@@ -83,13 +83,15 @@ pub trait Core: 'static {
     /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
     /// `Meta::declare_inductive`).
     fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String>;
+    /// Check candidate declarations before publishing them in a synchronous command with a kernel attached.
+    fn validate_declarations(&mut self, cs: &[&Const]) -> R<()>;
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
     /// force at once.
-    fn add_entry(&mut self, e: &serde_json::Value);
+    fn add_entry(&mut self, r: &crate::record::Record);
     /// `add_entry` of a record whose entry the meta layer's extension state already holds (Lean code made it).
-    fn add_held_entry(&mut self, e: &serde_json::Value);
+    fn add_held_entry(&mut self, r: &crate::record::Record);
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
@@ -98,7 +100,7 @@ pub trait Core: 'static {
     /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the records
     /// `records` (Lean's extension states hold their entries), the scoped entries of the namespaces `active`, and the
     /// instances `instances` (with their priorities), until `exit_entries` brings the engine's back.
-    fn enter_entries(&mut self, records: &[serde_json::Value], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved;
+    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved;
     fn exit_entries(&mut self, saved: EntriesSaved);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
@@ -130,6 +132,9 @@ pub trait Core: 'static {
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr;
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32>;
+    /// Whether variable `x` is in context `c`, and how many variables `c` has.
+    fn ctx_contains(&self, c: Ctx, x: u32) -> bool;
+    fn ctx_len(&self, c: Ctx) -> u32;
     fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32>;
     /// The last declaration of `c` and its persistent prefix.
     fn ctx_tail(&self, c: Ctx) -> Option<(Ctx, u32)>;
@@ -171,9 +176,9 @@ pub trait Core: 'static {
     fn num_mvars(&self) -> usize;
     /// Revision of assignment presence, including delayed assignments and saved-state restores.
     fn assignment_revision(&self) -> u64;
-    /// The metavariables assigned or delayed-assigned since `s` was saved, possibly repeated, when nothing was undone
-    /// since (`Meta::assigned_since`).
-    fn assigned_since(&self, s: &Self::Saved) -> Option<Vec<u32>>;
+    /// Metavariables assigned since `s` was saved, a superset of those assigned now and not then, when they are at
+    /// most `limit` trail entries (`Meta::assigned_since`).
+    fn assigned_since(&self, s: &Self::Saved, limit: usize) -> Option<Vec<u32>>;
     /// The assignment of `m`, if `m` exists and is assigned.
     fn assignment(&self, m: u32) -> Option<Expr>;
     fn is_assigned(&self, m: u32) -> bool;
@@ -454,14 +459,23 @@ impl Core for Meta {
     fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String> {
         Meta::declare_inductive(self, block, export)
     }
+    fn validate_declarations(&mut self, cs: &[&Const]) -> R<()> {
+        // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
+        // without a kernel base. Both can elaborate commands that publish declarations.
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
+        let pending = self.kernel_pending.iter().map(|&n| {
+            self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+        }).collect::<R<Vec<_>>>()?;
+        kernel.validate(&self.st, &pending, cs).map_err(crate::meta::Ex::error)
+    }
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())
     }
-    fn add_entry(&mut self, e: &serde_json::Value) {
-        Meta::add_entry(self, e)
+    fn add_entry(&mut self, r: &crate::record::Record) {
+        Meta::add_entry(self, r)
     }
-    fn add_held_entry(&mut self, e: &serde_json::Value) {
-        Meta::add_held_entry(self, e)
+    fn add_held_entry(&mut self, r: &crate::record::Record) {
+        Meta::add_held_entry(self, r)
     }
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)
@@ -469,7 +483,7 @@ impl Core for Meta {
     fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>) {
         (self.active_ns.clone(), self.local_insts.clone(), self.erased_insts.clone())
     }
-    fn enter_entries(&mut self, records: &[serde_json::Value], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved {
+    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved {
         let scope = Core::instance_scope(self);
         let saved = EntriesSaved { entries: self.save_entries(), scope: scope.clone() };
         for r in records {
@@ -547,6 +561,12 @@ impl Core for Meta {
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32> {
         Meta::ctx_fvars(self, c)
     }
+    fn ctx_contains(&self, c: Ctx, x: u32) -> bool {
+        Meta::ctx_contains(self, c, x)
+    }
+    fn ctx_len(&self, c: Ctx) -> u32 {
+        Meta::ctx_len(self, c)
+    }
     fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32> {
         Meta::ctx_find_name(self, c, name)
     }
@@ -618,8 +638,8 @@ impl Core for Meta {
     fn assignment_revision(&self) -> u64 {
         Meta::assignment_revision(self)
     }
-    fn assigned_since(&self, s: &Saved) -> Option<Vec<u32>> {
-        Meta::assigned_since(self, s)
+    fn assigned_since(&self, s: &Saved, limit: usize) -> Option<Vec<u32>> {
+        Meta::assigned_since(self, s, limit)
     }
     fn assignment(&self, m: u32) -> Option<Expr> {
         self.massign.get(m as usize).copied().flatten()
@@ -679,7 +699,7 @@ impl Core for Meta {
         Meta::goto(self, base, snap)
     }
     fn process_postponed(&mut self, may_postpone: bool) -> bool {
-        Meta::process_postponed(self, may_postpone)
+        self.process_postponed_cfg(may_postpone)
     }
 
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T {

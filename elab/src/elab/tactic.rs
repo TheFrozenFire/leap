@@ -911,7 +911,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `refineCore` without natural holes: new goals are the synthetic holes left.
-    fn tac_refine(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+    pub(super) fn tac_refine(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
         let mark = self.m.num_mvars() as u32;
@@ -945,6 +945,111 @@ impl<C: Core> Elab<C> {
             m = d.pending;
         }
         self.let_recs_to_lift.iter().flatten().any(|l| l.mvar == m)
+    }
+
+    /// Lean's `declValToWhereFinally` + `mkWhereFinallyView`: the tactic sequence of a `where ... finally` clause.
+    fn decl_val_where_finally(&self, val: &Syntax) -> R<Option<Syntax>> {
+        let wd_opt = if val.kind() == self.k.decl_val_simple {
+            val.arg(3)
+        } else if val.kind() == self.k.decl_val_eqns {
+            val.arg(0).arg(2)
+        } else if val.kind() == self.k.where_struct_inst {
+            val.arg(2)
+        } else {
+            return Ok(None);
+        };
+        if wd_opt.nargs() == 0 {
+            return Ok(None);
+        }
+        let wd = wd_opt.arg(0);
+        if wd.nargs() <= 2 || wd.arg(2).nargs() == 0 {
+            return Ok(None);
+        }
+        let wf = wd.arg(2).arg(0);
+        if wf.nargs() > 2 && wf.arg(2).nargs() > 0 {
+            return err("`where ... finally` does not currently support any named sub-sections `| sectionName => ...`");
+        }
+        Ok(Some(wf.arg(1)))
+    }
+
+    /// Lean's `fillHolesFromWhereFinally`: solve synthetic opaque holes in this definition and its local declarations using `where ... finally`.
+    pub(super) fn fill_holes_from_where_finally(&mut self, name: Name, value: Expr, val: &Syntax) -> R<Expr> {
+        let value = self.m.instantiate_mvars(value);
+        let Some(tactic) = self.decl_val_where_finally(val)? else {
+            return Ok(value);
+        };
+        let locals: Vec<_> = self.let_recs_to_lift.iter().rev().flatten()
+            .filter(|l| l.parent_name == name).map(|l| l.val).collect();
+        let mut goals = Vec::new();
+        for e in locals.into_iter().chain([value]) {
+            let e = self.m.instantiate_mvars(e);
+            let mut hs: Vec<u32> = self.mvars_no_delayed(e).into_iter()
+                .filter(|&m| self.m.mdecl(m).kind == MKind::SyntheticOpaque && !self.is_let_rec_aux_mvar(m))
+                .collect();
+            hs.sort_unstable();
+            hs.dedup();
+            for h in hs {
+                if !goals.contains(&h) {
+                    goals.push(h);
+                }
+            }
+        }
+        if goals.is_empty() {
+            return Ok(value);
+        }
+        let was_exporting = self.module_file && self.exporting();
+        let private_proofs = was_exporting && goals.iter().all(|&g| {
+            let d = self.m.mdecl(g).clone();
+            let saved = self.m.lctx();
+            self.m.set_lctx(d.lctx);
+            let ty = self.m.instantiate_mvars(d.ty);
+            let p = self.m.is_prop(ty);
+            self.m.set_lctx(saved);
+            p
+        });
+        let goals_run: Vec<u32> = if private_proofs {
+            let saved = self.m.lctx();
+            let gs = goals.iter().map(|&g| {
+                let d = self.m.mdecl(g).clone();
+                self.m.set_lctx(d.lctx);
+                let fresh = self.m.new_mvar_named(d.ty, d.kind, d.user_name);
+                self.mvar_id(fresh)
+            }).collect();
+            self.m.set_lctx(saved);
+            gs
+        } else {
+            goals.clone()
+        };
+        if private_proofs {
+            self.set_exporting(false);
+        }
+        let outer_decl = std::mem::replace(&mut self.decl_name, name);
+        let r = self.with_aux_name_base(name, |me| me.run_tactics_on(goals_run.clone(), &[&tactic]));
+        self.decl_name = outer_decl;
+        if private_proofs {
+            self.set_exporting(true);
+        }
+        r?;
+        if private_proofs {
+            for (&g, &g_run) in goals.iter().zip(&goals_run) {
+                let d = self.m.mdecl(g_run).clone();
+                let mve = self.m.st().mvar(g_run);
+                let e = self.m.instantiate_mvars(mve);
+                let e = if matches!(self.m.st_ref().get(e), E::FVar(_)) {
+                    e
+                } else {
+                    let saved = self.m.lctx();
+                    self.m.set_lctx(d.lctx);
+                    let ty = self.m.instantiate_mvars(d.ty);
+                    let cache = !self.has_sorry(e);
+                    let r = self.with_aux_name_base(name, |me| me.mk_aux_theorem(ty, e, name, cache));
+                    self.m.set_lctx(saved);
+                    r?
+                };
+                self.m.assign(g, e);
+            }
+        }
+        Ok(self.m.instantiate_mvars(value))
     }
 
     /// The number of arguments `ty` expects (binders after `whnf`), and whether its result has a
@@ -1589,7 +1694,7 @@ impl<C: Core> Elab<C> {
 
     /// `eq_refl` (`MVarId.refl` under `withAssignableSyntheticOpaque`, as capable as `exact rfl`): the target in whnf
     /// (`getType'`) an equation whose sides are definitionally equal, closed by `Eq.refl`.
-    fn tac_eq_refl(&mut self, goals: &mut Goals) -> R<()> {
+    pub(super) fn tac_eq_refl(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let t = self.enter_goal(g);
         let t = self.m.instantiate_mvars(t);

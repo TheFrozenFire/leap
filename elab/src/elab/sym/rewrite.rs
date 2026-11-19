@@ -60,7 +60,7 @@ impl<C: Core> Elab<C> {
                 self.m.info_mut().big_lits.insert(v, n);
                 Some(Key::BigLit(n))
             }
-            E::Str(_) => Some(Key::Str),
+            E::Str(i) => Some(Key::string_expr(self.m.st(), i)),
             _ => None,
         }
     }

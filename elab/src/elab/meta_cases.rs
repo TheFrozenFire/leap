@@ -788,7 +788,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let value = r?;
         let ty = self.m.infer(value)?;
-        let d = super::decl::AuxDecl { name, lparams: c.lparams.clone(), ty, value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: false };
+        let d = super::decl::AuxDecl { name, lparams: c.lparams.clone(), ty, value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: c.unsafe_ };
         self.add_aux_decl(d, None, Some(crate::info::Red::Reducible));
         // `mkSparseCasesOn` calls `addDecl` without `compileDecls`; in a realization, `addDecl` forks once more.
         self.fork_on_add(super::decl::AuxKind::Def(crate::env::Hints::Abbrev), false);
@@ -906,10 +906,8 @@ impl<C: Core> Elab<C> {
         Ok(crate::env::Const { name: thm, lparams: c.lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })
     }
 
-    pub(super) fn sparse_cases_on_record(&self, name: Name, si: &crate::info::SparseCasesOnInfo) -> serde_json::Value {
-        let names = &self.m.st_ref().names;
-        serde_json::json!({ "sparseCasesOn": crate::run::name_json(names, name), "indName": crate::run::name_json(names, si.ind),
-            "majorPos": si.major_pos, "arity": si.arity, "ctors": si.ctors.iter().map(|c| crate::run::name_json(names, *c)).collect::<Vec<_>>() })
+    pub(super) fn sparse_cases_on_record(&self, name: Name, si: &crate::info::SparseCasesOnInfo) -> crate::record::Record {
+        crate::record::Record::SparseCasesOn { name, ind_name: si.ind, major_pos: si.major_pos, arity: si.arity, ctors: si.ctors.clone() }
     }
 
     /// The module's sparse `casesOn` of `ind` with arms for `ctors`: one whose minor premises, but the last, end

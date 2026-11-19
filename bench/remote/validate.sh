@@ -38,23 +38,24 @@ elapsed() { echo "$(( $(date +%s) - $1 )) s"; }
 # on ID CMD: CMD on the lane's slot: in a shell here for a host slot, over ssh for a VM.
 on() { if is_host "$1"; then bash -c "$2"; else vm_ssh "$1" "$2"; fi; }
 
-# up ID: prepare the leased slot: SHA checked out at $tree; on a VM also the shared data synced and OUT cleared.
+# up ID: prepare the leased slot: SHA checked out at $tree; on a VM also the shared data synced and OUT cleared. Fails
+# at the first step that fails (it runs as a condition, where set -e does not apply).
 up() {
   local id=$1
   if is_host "$id"; then
-    mkdir -p "$host"
-    [ -e "$tree/.git" ] || git -C "$repo" worktree add -q --detach "$tree" "$sha"
-    git -C "$tree" checkout -q --detach -f "$sha"
-    git -C "$tree" clean -fdq
-    mkdir -p "$host/target-$id"
-    ln -sfn "$host/target-$id" "$tree/elab/target"
+    mkdir -p "$host" || return 1
+    [ -e "$tree/.git" ] || git -C "$repo" worktree add -q --detach "$tree" "$sha" || return 1
+    git -C "$tree" checkout -q --detach -f "$sha" || return 1
+    git -C "$tree" clean -fdq || return 1
+    mkdir -p "$host/target-$id" || return 1
+    ln -sfn "$host/target-$id" "$tree/elab/target" || return 1
     return
   fi
-  vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/code/leap-scratch/validate-target
-  vm_ssh "$id" "rm -rf $out && mkdir -p $out"
-  sync_shared "$id" >> "$out/vm-$id.log" 2>&1
+  vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/code/leap-scratch/validate-target || return 1
+  vm_ssh "$id" "rm -rf $out && mkdir -p $out" || return 1
+  sync_shared "$id" >> "$out/vm-$id.log" 2>&1 || return 1
   # The parts script is the lane's, so any commit can be validated.
-  vm_rsync "$id" "$repo/bench/validate-part.sh" "$id:/home/agent/validate/"
+  vm_rsync "$id" "$repo/bench/validate-part.sh" "$id:/home/agent/validate/" || return 1
 }
 
 # lane I: lease a VM (each lane has its home VM, which keeps its caches warm) and run lane I's parts there; lane 0
@@ -78,13 +79,29 @@ lane() {
   fi
   # The shared data's lock is the main process's to release.
   shared_read_unlock
-  # Validation's leases go ahead of workers' (every landing waits on it).
-  REMOTE_PRIORITY=1 lease_up validate "validate-lane-$i" >> "$out/vm-lane-$i.log" 2>&1
-  id=$LEASED
-  if is_host "$id"; then tree=$host/$id partsh=$repo/bench/validate-part.sh; else tree=/home/agent/validate/tree partsh=/home/agent/validate/validate-part.sh; fi
+  # Validation's leases go ahead of workers' (every landing waits on it). A slot whose preparation fails (its connection
+  # drops, say) is given up and the lane leases another, avoiding it (lease's REMOTE_LOST); a second failure leaves the
+  # lane's parts incomplete.
+  local try
+  for try in 1 2; do
+    REMOTE_PRIORITY=1 lease_up validate "validate-lane-$i" >> "$out/vm-lane-$i.log" 2>&1
+    id=$LEASED
+    if is_host "$id"; then tree=$host/$id partsh=$repo/bench/validate-part.sh; else tree=/home/agent/validate/tree partsh=/home/agent/validate/validate-part.sh; fi
+    up "$id" >> "$out/vm-lane-$i.log" 2>&1 && break
+    say "validation lane $i: preparing $id failed (see $out/vm-lane-$i.log)"
+    vm_failed "$id" "preparing it for validation lane $i failed"
+    vm_release "$id"
+    exec {LEASE_FD}>&-
+    if [ "$try" = 2 ]; then
+      for part in ${parts//+/ }; do echo "$part: its lane's slots failed to come up" >> "$out/incomplete.txt"; done
+      [ "$i" != 0 ] || touch "$products/failed"
+      touch "$products/synced-$i"
+      return 0
+    fi
+    export REMOTE_LOST=$id
+  done
   # The trap runs after lane returns, when its locals are gone: it gets the id now.
   trap "vm_release $id" EXIT
-  up "$id"
   # A host lane reads the host's shared data until it ends: it holds the lock (shared) itself, taken while the
   # validation still holds it, so that no waiting regeneration slips in between.
   if is_host "$id"; then
@@ -131,6 +148,8 @@ lane() {
         t=$(date +%s)
         oom=$(on "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")
         status=$(run_part "$id" "$part")
+        # Lost with its VM (unreachable for 10 minutes): the VM's failure; the part runs again on another slot (below).
+        [ "$status" != 255 ] || vm_failed "$id" "validation part $part lost its connection"
         why=$(part_incomplete "$id" "$part" "$status")
         if is_host "$id"; then state=host; else state=$(bo info "$id" | jq -r .sandbox.state); fi
         cpu=$(sed -n 's/^model name[[:space:]]*: //p' "$out/part-$part.log" | head -1)
@@ -161,7 +180,7 @@ lane() {
   is_host "$id" || vm_ssh "$id" "rm -rf $out"
   # Incomplete parts, each again on a VM of its own.
   for rerun in $(cat "$products/rerun-$i" 2>/dev/null); do
-    (lane "rerun-$rerun" "$rerun") &
+    (REMOTE_LOST=$id lane "rerun-$rerun" "$rerun") &
   done
   wait
 }

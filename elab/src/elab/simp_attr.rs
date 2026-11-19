@@ -65,7 +65,7 @@ impl<C: Core> Elab<C> {
     /// The records of a theorem whose statement has `no_index` annotations (`TermElab.lean meta`'s `noIndex`): the
     /// keys of the simp theorems `simp [n]` and `simp [← n]` make of it, for each direction `mkSimpTheoremFromConst`
     /// accepts.
-    pub(super) fn no_index_records(&mut self, n: Name) -> R<Vec<serde_json::Value>> {
+    pub(super) fn no_index_records(&mut self, n: Name) -> R<Vec<crate::record::Record>> {
         let mut out = Vec::new();
         for inv in [false, true] {
             let Ok(thms) = self.const_thms(n, inv) else { continue };
@@ -73,21 +73,20 @@ impl<C: Core> Elab<C> {
             for (_, ks, _) in thms {
                 keys.push(ks.into_iter().map(|k| self.key_string(k)).collect::<R<Vec<_>>>()?);
             }
-            let names = &self.m.st_ref().names;
-            out.push(serde_json::json!({ "noIndex": crate::run::name_json(names, n), "inv": inv, "keys": keys }));
+            out.push(crate::record::Record::NoIndex { name: n, inv, keys });
         }
         Ok(out)
     }
 
     pub(in crate::elab) fn tag_defeq(&mut self, decl: Name) {
         self.m.info_mut().defeq.insert(decl);
-        self.new_entries.push(serde_json::json!({ "defeq": crate::run::name_json(&self.m.st_ref().names, decl) }));
+        self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Defeq, decl));
     }
 
     /// `backwardDefeqAttr.setTag`.
     pub(in crate::elab) fn tag_backward_defeq(&mut self, decl: Name) {
         self.m.info_mut().backward_defeq.insert(decl);
-        self.new_entries.push(serde_json::json!({ "backwardDefeq": crate::run::name_json(&self.m.st_ref().names, decl) }));
+        self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::BackwardDefeq, decl));
     }
 
     fn const_type(&self, n: Name) -> R<Expr> {
@@ -118,7 +117,7 @@ impl<C: Core> Elab<C> {
         let n = self.m.st().names.str(Name::ANON, name);
         match self.dependency_attribute(n) {
             Some(super::lean_meta::AttrKind::Simp) => self.simp_attr_of(n, decl, inst),
-            Some(_) if self.lean_after_compilation(n) => {
+            Some(_) if self.lean_attr_time(n) == super::lean_meta::AttrTime::AfterCompilation => {
                 self.defer_attribute(decl, inst, name);
                 Ok(())
             }
@@ -209,10 +208,8 @@ impl<C: Core> Elab<C> {
         if inv {
             return err("Invalid `←` modifier on a declaration name to be unfolded");
         }
-        let names = &self.m.st_ref().names;
-        let (setj, declj) = (crate::run::name_json(names, set), crate::run::name_json(names, decl));
-        let scope = if kind == AttrKind::Scoped { crate::run::name_json(names, self.scope.ns) } else { serde_json::Value::Null };
-        let unfold = serde_json::json!({ "simp": setj, "unfold": declj, "scope": scope });
+        let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
+        let unfold = crate::record::Record::SimpUnfold { set, unfold: decl, scope };
         let ignore = self.m.info().projections.contains_key(&decl) || self.m.info().red(decl) == crate::info::Red::Reducible;
         if ignore {
             self.new_entries.push(unfold);
@@ -227,9 +224,7 @@ impl<C: Core> Elab<C> {
         let r = eqns.iter().try_for_each(|&e| self.add_simp_theorem(set, e, post, false, prio, kind));
         self.set_exporting(exporting);
         r?;
-        let names = &self.m.st_ref().names;
-        let thms: Vec<serde_json::Value> = eqns.iter().map(|&e| crate::run::name_json(names, e)).collect();
-        self.new_entries.push(serde_json::json!({ "simp": setj, "unfoldThms": declj, "thms": thms, "scope": scope }));
+        self.new_entries.push(crate::record::Record::SimpUnfoldThms { set, unfold: decl, thms: eqns.clone(), scope });
         let sunfold = self.m.st().names.str(decl, "_sunfold");
         if self.m.find(sunfold).is_some() || !self.is_recursive_definition(decl) {
             self.new_entries.push(unfold);
@@ -261,13 +256,8 @@ impl<C: Core> Elab<C> {
             let Some((keys, perm)) = self.thm_keys(pv, false, Default::default(), false)? else { return err("Unexpected kind of simp theorem") };
             let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;
             let rfl = self.m.info().defeq.contains(&proof);
-            let names = &self.m.st_ref().names;
-            let scope = if kind == AttrKind::Scoped { crate::run::name_json(names, self.scope.ns) } else { serde_json::Value::Null };
-            let rec = serde_json::json!({
-                "simp": crate::run::name_json(names, set), "thm": crate::run::name_json(names, decl), "proof": crate::run::name_json(names, proof),
-                "levelParams": [], "inv": inv, "keys": keys, "priority": prio, "post": post, "perm": perm, "rfl": rfl,
-                "scope": scope,
-            });
+            let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
+            let rec = crate::record::Record::SimpThm { set, thm: Some(decl), proof: Some(proof), level_params: Vec::new(), inv, keys, priority: prio, post, perm, rfl, scope };
             if kind == AttrKind::Local {
                 // `addLocalEntry`: in force in this scope, not exported.
                 self.m.add_entry(&rec);

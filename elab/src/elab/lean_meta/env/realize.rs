@@ -168,7 +168,7 @@ pub(super) struct View {
     carried: Shared<rustc_hash::FxHashSet<usize>>,
     entries_layer: usize,
     applied: Shared<Retained<(O, usize)>>,
-    found: rustc_hash::FxHashSet<usize>,
+    found: super::Found,
     checked_env: Option<CheckedEnvironment>,
 }
 
@@ -749,7 +749,8 @@ mod tests {
         exts.added_at.insert(10, 3);
         exts.envs.insert(1, State(bx(11)));
         exts.consts.insert(2, bx(12));
-        exts.found.insert(13);
+        let found = lean_rt::name::mk_name_str(bx(0), "found");
+        exts.found.insert(found);
         let checked = State(mk_string("checked environment"));
         exts.checked_env = Some(CheckedEnvironment { object: checked.clone(), scope: 0, exporting: false });
         let dependency = exts.intern_module("Dependency");
@@ -763,7 +764,8 @@ mod tests {
         assert!(captured.checked_env.is_none());
         assert_eq!(exts.envs[&1].0, bx(11));
         assert_eq!(exts.consts[&2], bx(12));
-        assert!(exts.found.contains(&13));
+        assert!(exts.found.contains(found));
+        dec(found);
         assert_eq!(exts.checked_env.as_ref().map(|s| s.object.0), Some(checked.0));
         assert_eq!(unsafe { (*checked.0).rc }, 2);
         assert_eq!(captured.order.as_ptr(), exts.order.as_ptr());

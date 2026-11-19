@@ -24,11 +24,17 @@ pub enum ParserEffect {
 #[derive(Default)]
 pub struct CommandEffects {
     pub consts: Vec<crate::env::Const>,
-    pub entries: Vec<serde_json::Value>,
+    pub entries: Vec<crate::record::Record>,
     pub parser: Vec<ParserEffect>,
     /// Commands the command elaborates next in its scope (a deriving handler's `elabCommand`), each with whether the
     /// handler ran in a `meta` scope (`applyDerivingHandlers`' `withScope`).
-    pub commands: Vec<(crate::parse::stx::Stx, HandlerScope)>,
+    pub commands: Vec<(HandlerCommand, HandlerScope)>,
+}
+
+pub enum HandlerCommand {
+    Elaborate(Stx),
+    /// Resume the handler after the preceding target's declarations have entered the environment.
+    Derive { class: Name, targets: std::vec::IntoIter<Name> },
 }
 
 /// The deriving handler's namespace and the visibility set by `applyDerivingHandlers`.
@@ -74,6 +80,21 @@ impl crate::parse::eval::NsScope for NsView<'_> {
 }
 
 impl<C: Core> Elab<C> {
+    pub fn run_handler_command(&mut self, cmd: HandlerCommand) -> R<()> {
+        match cmd {
+            HandlerCommand::Elaborate(stx) => self.elab_command(&stx),
+            HandlerCommand::Derive { class, targets } => {
+                self.derive_targets(class, targets)?;
+                self.finish_command()
+            }
+        }
+    }
+
+    pub(super) fn queue_handler_command(&mut self, cmd: HandlerCommand) {
+        let scope = HandlerScope { namespace: self.scope.ns, meta: self.scope.meta, public: self.scope.public };
+        self.effects.commands.push((cmd, scope));
+    }
+
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
@@ -96,6 +117,7 @@ impl<C: Core> Elab<C> {
             self.after_compile.clear();
             self.after_compile_parsers.clear();
             self.inline_marks.clear();
+            self.extern_decls.clear();
             self.implemented_by.clear();
         }
         r
@@ -106,14 +128,11 @@ impl<C: Core> Elab<C> {
     fn finish_command(&mut self) -> R<()> {
         // The namespaces the command registered, for importers.
         for ns in std::mem::take(&mut self.new_namespaces) {
-            let rec = serde_json::json!({ "namespace": crate::run::name_json(&self.m.st_ref().names, ns) });
+            let rec = crate::record::Record::Tag(crate::record::Tag::Namespace, ns);
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
-        for rec in std::mem::take(&mut self.new_entries) {
-            self.m.add_entry(&rec);
-            self.effects.entries.push(rec);
-        }
+        self.publish_pending_entries();
         // Lean compiles once the declaration is done: its state goes first, so that realizations the compiler asks
         // for are of the earlier declarations they are for.
         if !self.compile_queue.is_empty() || !self.inline_marks.is_empty() || !self.implemented_by.is_empty() {
@@ -141,11 +160,16 @@ impl<C: Core> Elab<C> {
             self.set_exporting(exporting);
             r?;
         }
+        self.publish_pending_entries();
+        Ok(())
+    }
+
+    /// Publish native metadata for constants the command has committed.
+    fn publish_pending_entries(&mut self) {
         for rec in std::mem::take(&mut self.new_entries) {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
-        Ok(())
     }
 
     fn elab_command_core(&mut self, stx: &Stx) -> R<()> {
@@ -232,11 +256,17 @@ impl<C: Core> Elab<C> {
         if c.kind() == self.k.export {
             return self.elab_export(&c);
         }
+        if c.kind() == self.k.init_quot {
+            return self.elab_init_quot();
+        }
+        if c.kind() == self.k.gen_injective_theorems {
+            return self.elab_gen_injective_theorems(&c);
+        }
         if c.kind() == self.k.initialize {
             return self.elab_initialize(&c);
         }
         if c.kind() == self.k.grind_pattern {
-            return self.lean_meta_grind_pattern(stx);
+            return self.lean_builtin_command("Lean.Elab.Tactic.elabGrindPattern", "grind_pattern", true, stx);
         }
         if let Some(r) = self.lean_meta_command(stx) {
             return r;
@@ -259,6 +289,7 @@ impl<C: Core> Elab<C> {
         self.new_entries.clear();
         self.marked_meta.clear();
         self.module_matchers.clear();
+        self.module_uncompiled_matchers.clear();
         self.module_macros.clear();
         self.command_aux_name_idx = 1;
         self.module_aux_lemmas.clear();
@@ -290,7 +321,7 @@ impl<C: Core> Elab<C> {
         let hint = if k == self.k.example {
             let n = self.m.n("_example");
             Some(super::hygiene::names_hash(&self.m.st_ref().names, &[n]))
-        } else if k == self.k.inductive || k == self.k.coinductive || k == self.k.structure || k == self.k.axiom {
+        } else if k == self.k.inductive || k == self.k.class_inductive || k == self.k.coinductive || k == self.k.structure || k == self.k.axiom {
             id(&d).map(|n| super::hygiene::name_hash(names, n))
         } else {
             id(&d).map(|n| super::hygiene::names_hash(names, &[n]))
@@ -305,7 +336,7 @@ impl<C: Core> Elab<C> {
         let mods = c.arg(0);
         let d = c.arg(1);
         let k = d.kind();
-        if k == self.k.inductive || k == self.k.structure || k == self.k.coinductive {
+        if k == self.k.inductive || k == self.k.class_inductive || k == self.k.structure || k == self.k.coinductive {
             return self.file_inductive(c);
         }
         if k == self.k.example {
@@ -377,13 +408,19 @@ impl<C: Core> Elab<C> {
         }
         // Lean's `isDefLike`.
         let defs = [self.k.definition, self.k.theorem, self.k.abbrev, self.k.opaque, self.k.instance, self.k.example];
-        let inductives = [self.k.inductive, self.k.coinductive, self.k.structure];
+        let inductives = [self.k.inductive, self.k.class_inductive, self.k.coinductive, self.k.structure];
         // `elabMutualInductive`, outside a declaration's quotation context.
         if !cmds.is_empty() && cmds.iter().all(|d| d.kind() == self.k.declaration && inductives.contains(&d.arg(1).kind())) {
             return self.file_inductives(&cmds);
         }
         if cmds.is_empty() || !cmds.iter().all(|d| d.kind() == self.k.declaration && defs.contains(&d.arg(1).kind())) {
             return err("invalid mutual block: either all elements of the block must be inductive/structure declarations, or they must all be definitions/theorems/abbrevs");
+        }
+        if cmds.iter().any(|c| c.arg(0).has_atom("nonrec")) {
+            if cmds.len() == 1 {
+                return self.file_declaration(&cmds[0]);
+            }
+            return err("invalid use of 'nonrec' modifier in 'mutual' block");
         }
         let ids: Vec<Name> = cmds.iter().map(|d| d.arg(1).arg(1).arg(0).ident_name().unwrap_or(Name::ANON)).collect();
         let hint = super::hygiene::names_hash(&self.m.st_ref().names, &ids);
@@ -445,7 +482,8 @@ impl<C: Core> Elab<C> {
             super::decl::DeclKind::Opaque => crate::env::Kind::Opaque { value },
             _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)) },
         };
-        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.has_atom("unsafe") }, exported(theorem, self.exporting() || el.as_is));
+        let export = if el.as_is { crate::modules::Exported::AsIs } else { exported(theorem, self.exporting()) };
+        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.arg(5).nargs() > 0 }, export);
         let mut consts = Vec::new();
         let aux = std::mem::take(&mut self.aux_decls);
         for (i, a) in aux.iter().enumerate() {
@@ -479,6 +517,11 @@ impl<C: Core> Elab<C> {
         self.branch_realized.retain(|n| !self.async_realized.contains(n));
         // The declaration is the module's now: the commands after it see it.
         self.m.set_hidden(&[]);
+        // A lifted definition can register metadata or generate declarations used by its caller's attributes.
+        let saved = std::mem::replace(&mut self.decl_attrs, true);
+        let applied = el.lifted_attrs.iter().try_for_each(|(name, attrs)| self.apply_decl_attrs(*name, attrs));
+        self.decl_attrs = saved;
+        applied?;
         if k == self.k.instance {
             self.instance_command(c, name)?;
         }
@@ -488,13 +531,19 @@ impl<C: Core> Elab<C> {
     /// A declaration's `protected` and attributes, applied after `addDecl` (Lean's `applyAttributes`).
     fn decl_finish(&mut self, c: &Syntax, name: Name, abbrev: bool) -> R<()> {
         let mods = c.arg(0);
+        // Lean.isAuxRecursor includes these equality eliminators independently of the tag extension.
+        let names = &self.m.st_ref().names;
+        if names.prefix(name) == self.m.k().eq && matches!(names.last_str(name), Some("ndrec" | "ndrec_symm" | "ndrecOn")) {
+            self.tag_construction(name, &["auxRecursor"]);
+        }
         // Lean's `addProtected` for a `protected` declaration: its short name does not resolve to it.
         if mods.arg(3).has_atom("protected") {
-            let rec = serde_json::json!({ "protected": crate::run::name_json(&self.m.st_ref().names, name) });
+            let rec = crate::record::Record::Tag(crate::record::Tag::Protected, name);
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
         self.implicit_defeq(c, name)?;
+        self.publish_pending_entries();
         // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
         // `abbrev` adds `@[inline, reducible]` after them (`mkDefViewOfAbbrev`): the reducibility is in force from the
@@ -503,7 +552,7 @@ impl<C: Core> Elab<C> {
         let applied = (|| {
             self.apply_decl_attrs_at(name, &attrs, false)?;
             if abbrev {
-                let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, name), "status": "reducible", "scope": null });
+                let rec = crate::record::Record::Reducibility { name, status: "reducible".into(), scope: None };
                 self.m.add_entry(&rec);
                 self.effects.entries.push(rec);
             }
@@ -560,10 +609,15 @@ impl<C: Core> Elab<C> {
     fn file_inductives(&mut self, cmds: &[Syntax]) -> R<()> {
         let mut names = Vec::new();
         let mut attrs: Vec<Vec<Syntax>> = Vec::new();
+        let mods = cmds[0].arg(0);
+        let unsafe_ = mods.arg(5).nargs() > 0;
         for c in cmds {
             let mods = c.arg(0);
-            if mods.has_atom("unsafe") || mods.has_atom("partial") {
-                return err("inductive modifiers not supported yet");
+            if mods.arg(4).has_atom("noncomputable") {
+                return err("Invalid modifier: Inductive declarations cannot be marked as `noncomputable`");
+            }
+            if mods.arg(6).has_atom("partial") {
+                return err("Invalid modifier: Inductive declarations cannot be marked as `partial`");
             }
             attrs.push(if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() });
             let name = self.file_decl_name(c)?;
@@ -572,7 +626,14 @@ impl<C: Core> Elab<C> {
             }
             names.push(name);
         }
-        let mods = cmds[0].arg(0);
+        if let Some((_, &name)) = cmds.iter().zip(&names).find(|(c, _)| (c.arg(0).arg(5).nargs() > 0) != unsafe_) {
+            let names_store = &self.m.st_ref().names;
+            let (first, other) = if unsafe_ { ("unsafe", "safe") } else { ("safe", "unsafe") };
+            return err(format!(
+                "Invalid mutually inductive types: `{}` is {other}, but `{}` is {first}\n\nNote: Safe and unsafe inductive declarations cannot both occur in the same `mutual` block",
+                names_store.display(name), names_store.display(names[0]),
+            ));
+        }
         let private = self.decl_private(&mods);
         // A block with a `coinductive` command elaborates its types as the flat inductive predicates `p._functor`.
         let coinductive = cmds.iter().any(|c| c.arg(1).kind() == self.k.coinductive);
@@ -619,7 +680,7 @@ impl<C: Core> Elab<C> {
         let parent_stxs: Vec<Syntax> = ds.iter().map(|d| d.arg(3)).collect();
         let views: Vec<super::inductive::IndView> = (0..cmds.len()).map(|i| {
             let d = &ds[i];
-            let ctors = if d.kind() == self.k.inductive || d.kind() == self.k.coinductive {
+            let ctors = if d.kind() == self.k.inductive || d.kind() == self.k.class_inductive || d.kind() == self.k.coinductive {
                 super::inductive::Ctors::Inductive(&ctor_stxs[i])
             } else {
                 super::inductive::Ctors::Structure { block: &ctor_stxs[i], parents: &parent_stxs[i], class: d.arg(0).has_atom("class") }
@@ -627,10 +688,12 @@ impl<C: Core> Elab<C> {
             super::inductive::IndView { d: d.clone(), ctors, name: names[i], short: users[i] }
         }).collect();
         let declaration_namespace = self.scope.ns;
-        let r = self.elab_inductives(&views, &vars);
+        let before_aux = self.aux_decls.len();
+        let r = self.elab_inductives(&views, &vars, unsafe_ && !coinductive);
         self.scope = scope;
         self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
         let block = r?;
+        self.commit_aux_since(before_aux)?;
         let block = if coinductive { self.flat_inductive(block)? } else { block };
         // `addDecl`: the kernel declares the block and adds its types, constructors and recursors.
         let exported = if !self.module_file {
@@ -669,6 +732,11 @@ impl<C: Core> Elab<C> {
         // The types were hidden only while they were elaborated; their constructions and the commands after them
         // see them.
         self.m.set_hidden(&[]);
+        for (&name, cmd) in users.iter().zip(cmds) {
+            if cmd.arg(0).arg(3).has_atom("protected") {
+                self.tag_construction(name, &["protected"]);
+            }
+        }
         // The block's recursors: each type's, then the nested occurrences' auxiliary ones (`rec_<i>`).
         let mut rec_names: Vec<Name> = block.iter().map(|c| c.name).collect();
         let nested = match self.m.env().get(types[0]).map(|c| &c.kind) {
@@ -686,17 +754,40 @@ impl<C: Core> Elab<C> {
             self.effects.consts.push(added);
         }
         let structure = ds[0].kind() == self.k.structure;
-        let class = structure && ds[0].arg(0).has_atom("class");
-        self.add_constructions(&types, exported)?;
+        let class_inductive = ds[0].kind() == self.k.class_inductive;
+        let class = (structure && ds[0].arg(0).has_atom("class")) || class_inductive;
+        let hidden_ctors = block.iter().any(|c| {
+            matches!(c.kind, crate::env::Kind::Ctor { induct, .. } if induct == name)
+                && self.m.st_ref().names.is_private(c.name)
+        });
+        let constructions_export = if self.module_file && hidden_ctors && exported == crate::modules::Exported::AsIs {
+            crate::modules::Exported::Axiom
+        } else {
+            exported
+        };
+        self.add_constructions(&types, constructions_export, exported)?;
+        if ds.iter().any(|d| d.kind() != self.k.structure && d.arg(5).nargs() > 0) {
+            let block = ds.iter().zip(&names).map(|(d, &name)| {
+                let fields = if d.kind() == self.k.structure { Syntax::missing() } else { d.arg(5).arg(0).arg(1) };
+                Syntax::node(self.k.null, vec![Syntax::ident(name), fields])
+            }).collect();
+            let fields = Stx::of_syntax(&Syntax::node(self.k.null, block));
+            let namespace = std::mem::replace(&mut self.scope.ns, declaration_namespace);
+            let result = self.lean_builtin_command("Leap.computedFieldsCommand", "computed fields", false, &fields);
+            self.scope.ns = namespace;
+            result?;
+        }
         if coinductive {
             return self.elab_coinductive(cmds, &users, &types, &attrs, exported);
         }
         if structure {
             self.add_structure(name, class, exported)?;
+        } else if class_inductive {
+            self.add_class_record(name)?;
         }
         if !class {
-            self.add_size_of_instances(name, exported)?;
-            self.add_ind_pred_below(name, exported)?;
+            self.add_size_of_instances(name, constructions_export, exported)?;
+            self.add_ind_pred_below(name, constructions_export)?;
             for &t in &types {
                 self.add_injective_theorems(t)?;
             }
@@ -748,7 +839,9 @@ impl<C: Core> Elab<C> {
     /// constructions give it: `reducible`, `protected`, `auxRecursor`, `elabAsElim`.
     pub(super) fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
         let n = c.name;
-        let exported = if self.module_file && exported == crate::modules::Exported::AsIs && matches!(c.kind, crate::env::Kind::Thm { .. }) {
+        let exported = if self.module_file && self.m.st_ref().names.is_private(n) {
+            crate::modules::Exported::Absent
+        } else if self.module_file && exported == crate::modules::Exported::AsIs && matches!(c.kind, crate::env::Kind::Thm { .. }) {
             crate::modules::Exported::Axiom
         } else {
             exported
@@ -763,15 +856,14 @@ impl<C: Core> Elab<C> {
 
     /// The records `tags` of the construction `n`, in force at once as Lean's `modifyEnv` tags it.
     fn tag_construction(&mut self, n: Name, tags: &[&str]) {
-        let nj = crate::run::name_json(&self.m.st_ref().names, n);
         for t in tags {
             let rec = match *t {
-                "reducible" => serde_json::json!({ "reducibility": nj, "status": "reducible", "scope": null }),
-                "protected" => serde_json::json!({ "protected": nj }),
-                "auxRecursor" => serde_json::json!({ "auxRecursor": nj }),
-                "elabAsElim" => serde_json::json!({ "elabAsElim": nj }),
-                "matcherLike" => serde_json::json!({ "matcherLike": nj }),
-                "ctorElim" => serde_json::json!({ "ctorElim": nj }),
+                "reducible" => crate::record::Record::Reducibility { name: n, status: "reducible".into(), scope: None },
+                "protected" => crate::record::Record::Tag(crate::record::Tag::Protected, n),
+                "auxRecursor" => crate::record::Record::Tag(crate::record::Tag::AuxRecursor, n),
+                "elabAsElim" => crate::record::Record::Tag(crate::record::Tag::ElabAsElim, n),
+                "matcherLike" => crate::record::Record::Tag(crate::record::Tag::MatcherLike, n),
+                "ctorElim" => crate::record::Record::Tag(crate::record::Tag::CtorElim, n),
                 _ => unreachable!("a construction's record"),
             };
             self.m.add_entry(&rec);
@@ -782,26 +874,37 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkAuxConstructions` for the inductive types `types` of a block: for each, `casesOn`, `recOn`,
     /// `ctorIdx`, `ctorElimType`, `ctorElim` and the constructors' `elim`, `noConfusion` and `below`, with their
     /// records; then each one's `brecOn`.
-    pub(super) fn add_constructions(&mut self, types: &[Name], exported: crate::modules::Exported) -> R<()> {
+    pub(super) fn add_constructions(
+        &mut self, types: &[Name], exported: crate::modules::Exported, index_export: crate::modules::Exported,
+    ) -> R<()> {
+        let has_unit = self.m.env().get(self.m.k().punit).is_some();
+        let prod = self.m.n("Prod");
+        let has_prod = self.m.env().get(prod).is_some();
         for &ind in types {
-            self.add_type_constructions(ind, exported)?;
-            self.add_belows(ind, exported)?;
+            self.add_type_constructions(ind, exported, index_export)?;
+            if has_unit && has_prod {
+                self.add_belows(ind, exported)?;
+            }
         }
-        for &ind in types {
-            self.add_brec_ons(ind, exported)?;
+        if has_unit && has_prod {
+            for &ind in types {
+                self.add_brec_ons(ind, exported)?;
+            }
         }
         Ok(())
     }
 
-    /// The constructions of `add_constructions` for one type `ind`, up to its `noConfusion`.
-    fn add_type_constructions(&mut self, ind: Name, exported: crate::modules::Exported) -> R<()> {
-        let c = self.mk_cases_on(ind)?;
-        self.add_derived(c, exported, &["reducible", "auxRecursor"])?;
-        let c = self.mk_rec_on(ind)?;
-        self.add_derived(c, exported, &["reducible", "protected", "auxRecursor"])?;
+    fn add_ctor_idx(&mut self, ind: Name, index_export: crate::modules::Exported) -> R<()> {
+        if !self.m.opts().gen_ctor_idx {
+            return Ok(());
+        }
+        let ctor_idx = self.m.st().names.str(ind, "ctorIdx");
+        if self.m.env().get(ctor_idx).is_some() {
+            return Ok(());
+        }
         if let Some(c) = self.mk_ctor_idx(ind)? {
             let n = c.name;
-            self.add_derived(c, exported, &["protected"])?;
+            self.add_derived(c, index_export, &["protected"])?;
             if self.marked_meta.contains(&ind) {
                 self.mark_meta(n);
             }
@@ -811,6 +914,10 @@ impl<C: Core> Elab<C> {
             }
             self.compile_later(&[n]);
         }
+        Ok(())
+    }
+
+    fn add_ctor_elims(&mut self, ind: Name, exported: crate::modules::Exported) -> R<()> {
         // `addAndCompile`: each is compiled before its tags (`markAuxRecursor`, `markSparseCasesOn`) make it a
         // `casesOn`-like declaration the compiler leaves alone.
         for c in self.mk_ctor_elims(ind)? {
@@ -826,6 +933,30 @@ impl<C: Core> Elab<C> {
             self.lean_meta_compile()?;
             self.tag_construction(n, tags);
         }
+        Ok(())
+    }
+
+    /// The constructions of `add_constructions` for one type `ind`, up to its `noConfusion`.
+    fn add_type_constructions(
+        &mut self, ind: Name, exported: crate::modules::Exported, index_export: crate::modules::Exported,
+    ) -> R<()> {
+        let has_unit = self.m.env().get(self.m.k().punit).is_some();
+        let has_eq = self.m.env().get(self.m.k().eq).is_some();
+        let has_heq = self.m.env().get(self.m.k().heq).is_some();
+        let has_nat = self.m.env().get(self.m.k().nat).is_some();
+        if has_unit {
+            let c = self.mk_cases_on(ind)?;
+            self.add_derived(c, exported, &["reducible", "auxRecursor"])?;
+        }
+        let c = self.mk_rec_on(ind)?;
+        self.add_derived(c, exported, &["reducible", "protected", "auxRecursor"])?;
+        if has_nat {
+            self.add_ctor_idx(ind, index_export)?;
+            self.add_ctor_elims(ind, exported)?;
+        }
+        if !(has_unit && has_eq && has_heq) {
+            return Ok(());
+        }
         // Lean's `mkNoConfusion`, for a type that eliminates into every universe and is not a proposition.
         let cases_on = self.m.st().names.str(ind, "casesOn");
         let large = self.m.env().get(cases_on).map(|c| c.lparams.len()) > self.m.env().get(ind).map(|c| c.lparams.len());
@@ -836,12 +967,14 @@ impl<C: Core> Elab<C> {
             }
             matches!(self.m.st_ref().get(t), crate::expr::E::Sort(l) if l == crate::level::LevelStore::ZERO)
         };
-        if self.is_enum_type(ind) {
+        let no_conf_enum = self.m.n("noConfusionEnum");
+        let ctor_idx = self.m.st().names.str(ind, "ctorIdx");
+        if self.is_enum_type(ind) && self.m.env().get(no_conf_enum).is_some() && self.m.env().get(ctor_idx).is_some() {
             let (t, c) = self.mk_no_confusion_enum(ind)?;
             self.add_derived(t, exported, &["reducible"])?;
             let n = c.name;
             self.add_derived(c, exported, &["reducible"])?;
-            let rec = serde_json::json!({ "noConfusion": crate::run::name_json(&self.m.st_ref().names, n), "arity": 4, "lhs": 1, "rhs": 2 });
+            let rec = crate::record::Record::NoConfusion { name: n, arity: 4, shape: crate::record::NoConfusionShape::Sides { lhs: 1, rhs: 2 } };
             self.new_entries.push(rec);
         } else if large && !prop {
             let t = self.mk_no_confusion_type(ind)?;
@@ -851,12 +984,13 @@ impl<C: Core> Elab<C> {
             self.add_derived(c, exported, &["reducible", "protected"])?;
             let Some(crate::env::Kind::Induct { nparams, nindices, .. }) = self.m.env().get(ind).map(|c| c.kind.clone()) else { unreachable!("an inductive type") };
             let k = nparams + nindices + 1;
-            let rec = serde_json::json!({ "noConfusion": crate::run::name_json(&self.m.st_ref().names, n), "arity": 1 + 3 * k, "lhs": nparams + nindices + 1, "rhs": 2 * nparams + 2 * nindices + 2 });
+            let shape = crate::record::NoConfusionShape::Sides { lhs: (nparams + nindices + 1) as u32, rhs: (2 * nparams + 2 * nindices + 2) as u32 };
+            let rec = crate::record::Record::NoConfusion { name: n, arity: (1 + 3 * k) as u32, shape };
             self.new_entries.push(rec);
             for (c, arity, fields) in self.mk_no_confusion_ctors(ind)? {
                 let n = c.name;
                 self.add_derived(c, exported, &["reducible"])?;
-                let rec = serde_json::json!({ "noConfusion": crate::run::name_json(&self.m.st_ref().names, n), "arity": arity, "fields": fields });
+                let rec = crate::record::Record::NoConfusion { name: n, arity: arity as u32, shape: crate::record::NoConfusionShape::Fields(fields as u32) };
                 self.new_entries.push(rec);
             }
         }
@@ -873,7 +1007,6 @@ impl<C: Core> Elab<C> {
         let projs = self.mk_projections(s, class, exported)?;
         // `prefinalize` runs outside `withDeclName`: each projection's `addDecl` forks the command's generator.
         self.fork_command_aux_names(projs.len());
-        let names = |me: &Self, n: Name| crate::run::name_json(&me.m.st_ref().names, n);
         let subobjects = self.struct_subobjects.clone();
         let direct = self.struct_parents.clone();
         let mut fields = Vec::new();
@@ -894,20 +1027,21 @@ impl<C: Core> Elab<C> {
         for (i, &pname) in projs.iter().enumerate() {
             let f = self.m.st_ref().names.last_str(pname).map(|x| x.to_string()).unwrap_or_default();
             let fname = self.m.n(&f);
-            let rec = serde_json::json!({ "projection": names(self, pname), "ctor": names(self, ctor), "nparams": nparams, "i": i, "fromClass": class });
-            self.new_entries.push(rec);
-            let sub = subobjects.iter().find(|(p, _)| *p == fname).map(|(_, q)| names(self, *q));
+            // The compiler recognizes these projections when it compiles a coercion to a copied parent.
+            let rec = crate::record::Record::Projection { name: pname, ctor, nparams: nparams as u32, i: i as u32, from_class: class };
+            self.m.add_entry(&rec);
+            self.effects.entries.push(rec);
+            let sub = subobjects.iter().find(|(p, _)| *p == fname).map(|(_, q)| *q);
             let bi = match bis.get(i) {
                 Some(crate::expr::BI::Implicit) => "implicit",
                 Some(crate::expr::BI::StrictImplicit) => "strictImplicit",
                 Some(crate::expr::BI::Inst) => "instImplicit",
                 _ => "default",
             };
-            fields.push(serde_json::json!({
-                "autoParam": null, "binderInfo": bi, "default": null, "inheritedDefault": null,
-                "name": names(self, fname), "projFn": names(self, pname), "subobject": sub,
-            }));
-            field_names.push(names(self, fname));
+            fields.push(crate::record::Field {
+                auto_param: None, binder_info: bi.into(), default: None, inherited_default: None, name: fname, proj_fn: pname, subobject: sub,
+            });
+            field_names.push(fname);
         }
         // Lean's resolution order: direct parents constrain the merge before inherited orders.
         let mut lists = vec![direct.iter().map(|parent| parent.structure).collect::<Vec<_>>()];
@@ -934,11 +1068,14 @@ impl<C: Core> Elab<C> {
         // fields it uses.
         let lparams = self.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
         // `resolveFieldDefaults`: a parent's field takes the inherited default of the ancestor first in the
-        // resolution order, `S.x._inherited_default`; the parents' fields come before the structure's own.
+        // resolution order, `S.x._inherited_default`, unless this structure overrides it; the parents' fields come
+        // before the structure's own.
         let inherited = std::mem::take(&mut self.struct_inherited_defaults);
         let mut resolved: Vec<(Name, usize, crate::expr::Expr)> = Vec::new();
         for (field, from, value) in inherited {
-            if self.struct_defaults.iter().any(|&(name, _)| name == field) { continue }
+            if self.struct_defaults.iter().any(|&(name, _)| name == field) {
+                continue;
+            }
             let Some(i) = order.iter().position(|&n| n == from) else { continue };
             match resolved.iter_mut().find(|(f, _, _)| *f == field) {
                 Some(r) => {
@@ -954,7 +1091,8 @@ impl<C: Core> Elab<C> {
             let name = self.m.st().names.str(proj, "_inherited_default");
             let ty = self.m.infer(value)?;
             let ty = self.m.instantiate_mvars(ty);
-            let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false };
+            let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
+            let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_ };
             self.add_derived(c, exported, &[])?;
             self.fork_command_aux_names(1);
         }
@@ -963,18 +1101,17 @@ impl<C: Core> Elab<C> {
             let name = self.m.st().names.str(proj, "_default");
             let ty = self.m.infer(value)?;
             let ty = self.m.instantiate_mvars(ty);
-            let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false };
+            let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
+            let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_ };
             self.add_derived(c, exported, &[])?;
             self.fork_command_aux_names(1);
-            let (fj, dj) = (names(self, field), names(self, name));
-            if let Some(f) = fields.iter_mut().find(|f| f["name"] == fj) {
-                f["default"] = dj;
+            if let Some(f) = fields.iter_mut().find(|f| f.name == field) {
+                f.default = Some(name);
             }
         }
         for (field, c) in std::mem::take(&mut self.struct_auto_params) {
-            let (fj, cj) = (names(self, field), names(self, c));
-            if let Some(f) = fields.iter_mut().find(|f| f["name"] == fj) {
-                f["autoParam"] = cj;
+            if let Some(f) = fields.iter_mut().find(|f| f.name == field) {
+                f.auto_param = Some(c);
             }
         }
         let mut parents = Vec::new();
@@ -984,19 +1121,16 @@ impl<C: Core> Elab<C> {
                 self.add_copied_parent_projection(s, proj, p.structure, terms, &projs, &order[1..], class, exported)?;
                 self.fork_command_aux_names(1);
             }
-            parents.push(serde_json::json!({
-                "projFn": names(self, proj), "structName": names(self, p.structure), "subobject": p.copied.is_none()
-            }));
+            parents.push(crate::record::Parent { proj_fn: proj, struct_name: p.structure, subobject: p.copied.is_none() });
         }
-        let order: Vec<_> = order.iter().map(|&n| names(self, n)).collect();
         // `registerStructure` takes effect at once: the `deriving` clause's handlers see the structure.
-        let rec = serde_json::json!({ "structure": names(self, s), "fieldNames": field_names, "fields": fields, "parents": parents, "resolutionOrder": order });
+        let rec = crate::record::Record::Structure { name: s, field_names, fields, parents, resolution_order: order };
         self.m.add_entry(&rec);
         self.effects.entries.push(rec);
         if class {
             self.add_parent_instances(s, &direct, &subobjects)?;
             let (out_params, out_levels) = self.out_params(s)?;
-            let rec = serde_json::json!({ "class": names(self, s), "outParams": out_params, "outLevelParams": out_levels });
+            let rec = crate::record::Record::Class { name: s, out_params, out_level_params: out_levels };
             self.new_entries.push(rec);
         }
         Ok(())
@@ -1006,12 +1140,11 @@ impl<C: Core> Elab<C> {
     /// classes are made instance-reducible): those not an ancestor of another such parent, their projections global
     /// instances of default priority.
     fn add_parent_instances(&mut self, s: Name, direct: &[super::inductive::StructureParent], subobjects: &[(Name, Name)]) -> R<()> {
-        let names = |me: &Self, n: Name| crate::run::name_json(&me.m.st_ref().names, n);
         let copied = direct.iter().filter(|p| p.copied.is_some()).map(|p| (p.field, p.structure));
         for (field, p) in subobjects.iter().copied().chain(copied) {
             if self.m.info().classes.contains_key(&p) {
                 let proj = self.m.st().names.append(s, field);
-                let rec = serde_json::json!({ "reducibility": names(self, proj), "status": "instanceReducible", "scope": null });
+                let rec = crate::record::Record::Reducibility { name: proj, status: "instanceReducible".into(), scope: None };
                 self.new_entries.push(rec);
             }
         }
@@ -1041,25 +1174,23 @@ impl<C: Core> Elab<C> {
         let Some(coercee) = coercee else {
             return err(format!("{} has no explicit arguments", self.m.st_ref().names.display(decl)));
         };
-        let rec = serde_json::json!({ "coe": crate::run::name_json(&self.m.st_ref().names, decl), "type": "coe", "numArgs": coercee + 1, "coercee": coercee, "scope": null });
+        let rec = crate::record::Record::Coe { name: decl, ty: "coe".into(), num_args: coercee as u32 + 1, coercee: coercee as u32, scope: None };
         self.new_entries.push(rec);
         Ok(())
     }
 
     /// The record of the matcher `n` (`Match.Extension`'s entry).
-    pub(crate) fn matcher_record(&self, n: Name, mi: &crate::info::MatcherInfo) -> serde_json::Value {
-        let names = &self.m.st_ref().names;
-        let nj = |x: Name| crate::run::name_json(names, x);
-        serde_json::json!({
-            "matcher": nj(n),
-            "numParams": mi.num_params,
-            "numDiscrs": mi.num_discrs,
-            "altNumParams": mi.alt_num_params,
-            "altInfos": mi.alt_infos.iter().map(|a| serde_json::json!({ "numFields": a.num_fields, "numOverlaps": a.num_overlaps, "hasUnitThunk": a.has_unit_thunk })).collect::<Vec<_>>(),
-            "uElimPos": mi.uelim_pos,
-            "discrInfos": mi.discr_hnames.iter().map(|h| serde_json::json!({ "hName": h.map(nj) })).collect::<Vec<_>>(),
-            "overlaps": mi.overlaps.iter().map(|(i, js)| serde_json::json!([i, js])).collect::<Vec<_>>(),
-        })
+    pub(crate) fn matcher_record(&self, n: Name, mi: &crate::info::MatcherInfo) -> crate::record::Record {
+        crate::record::Record::Matcher {
+            name: n,
+            num_params: mi.num_params,
+            num_discrs: mi.num_discrs,
+            alt_num_params: mi.alt_num_params.clone(),
+            alt_infos: mi.alt_infos.iter().map(|a| crate::record::AltInfo { has_unit_thunk: a.has_unit_thunk, num_fields: a.num_fields, num_overlaps: a.num_overlaps }).collect(),
+            u_elim_pos: mi.uelim_pos,
+            discr_infos: mi.discr_hnames.clone(),
+            overlaps: mi.overlaps.clone(),
+        }
     }
 
     /// Lean's `checkOutParam` and `computeOutLevelParams` for the class `c`: the positions of its type's binders that
@@ -1093,21 +1224,39 @@ impl<C: Core> Elab<C> {
     /// The name of the attribute of the `attrInstance` `inst` (Lean's `elabAttr`): a simple attribute's identifier
     /// without macro scopes (a quotation's `irreducible`), else the last component of the attribute syntax's kind,
     /// which names the attribute it registers (`rust_type`'s `rustType`).
-    /// Lean's `elabAttr`: the attribute instance `inst` with the macros of its attribute expanded (`simps!` is a macro
-    /// for `simps !`).
+    /// Lean's `elabAttr`: expand the attribute's syntax before the handler receives it, including its arguments.
     pub(super) fn expand_attr_instance(&mut self, inst: &Syntax) -> R<Syntax> {
-        let mut attr = inst.arg(1);
-        let mut expanded = false;
-        while let Some(r) = self.lean_meta_expand_macro(&attr) {
-            attr = r.map_err(Ex::error)?;
-            expanded = true;
-        }
-        if !expanded {
+        let original = inst.arg(1);
+        let exporting = self.replace_exporting(false);
+        let attr = self.expand_attr_macros(&original, 0);
+        self.set_exporting(exporting);
+        let attr = attr?;
+        if std::rc::Rc::ptr_eq(&attr.0, &original.0) {
             return Ok(inst.clone());
         }
         let mut args = inst.args().to_vec();
         args[1] = attr;
-        Ok(Syntax(std::rc::Rc::new(crate::syntax::Node::Node(inst.kind(), args)), inst.1.clone()))
+        Ok(Syntax::with_info(crate::syntax::Node::Node(inst.kind(), args), inst.1))
+    }
+
+    /// `expandMacros` leaves the macro choices inside a `by` block to the tactic elaborator.
+    fn expand_attr_macros(&mut self, stx: &Syntax, depth: u32) -> R<Syntax> {
+        let crate::syntax::Node::Node(kind, args) = &*stx.0 else { return Ok(stx.clone()) };
+        if *kind == self.k.by_tactic {
+            return Ok(stx.clone());
+        }
+        if depth >= self.m.opts().max_rec_depth {
+            return err("maximum recursion depth has been reached");
+        }
+        if let Some(expanded) = self.lean_meta_expand_macro(stx) {
+            return self.expand_attr_macros(&expanded.map_err(Ex::error)?, depth + 1);
+        }
+        let expanded = args.iter().map(|a| self.expand_attr_macros(a, depth + 1)).collect::<R<Vec<_>>>()?;
+        if args.iter().zip(&expanded).all(|(a, b)| std::rc::Rc::ptr_eq(&a.0, &b.0)) {
+            Ok(stx.clone())
+        } else {
+            Ok(Syntax::with_info(crate::syntax::Node::Node(*kind, expanded), stx.1))
+        }
     }
 
     pub(super) fn attr_inst_name(&mut self, inst: &Syntax) -> String {
@@ -1132,7 +1281,7 @@ impl<C: Core> Elab<C> {
         // Otherwise the attribute's own application time (`AttributeImpl.applicationTime`): a dependency's simp set or
         // grind attribute (`register_grind_attr`) is applied after compilation.
         let n = self.m.st().names.str(Name::ANON, &name);
-        self.lean_after_compilation(n)
+        self.lean_attr_time(n) == super::lean_meta::AttrTime::AfterCompilation
     }
 
     /// Lean's `applyAttributesAt` for a declaration: the attributes `attrs` applied after type checking, then the
@@ -1184,6 +1333,9 @@ impl<C: Core> Elab<C> {
                     let before = me.aux_decls.len();
                     me.apply_attr(decl, &a)?;
                     me.commit_aux_since(before)?;
+                    if me.decl_attrs {
+                        me.publish_pending_entries();
+                    }
                 }
             }
             Ok(())
@@ -1207,10 +1359,23 @@ impl<C: Core> Elab<C> {
                 return Ok(());
             }
             "specialize" | "nospecialize" | "never_extract" | "csimp" | "extern" => {
+                if name == "extern" {
+                    self.extern_decls.insert(decl);
+                }
                 return if super::lean_meta::in_file_build() { self.other_attr(decl, inst, &name) } else { Ok(()) };
             }
             // Documentation and the deprecation linter's data, which no record carries.
             "inherit_doc" | "deprecated" => return Ok(()),
+            "deprecated_arg" => {
+                let attr = inst.arg(1);
+                let Some(old_arg) = attr.arg(1).ident_name() else {
+                    return err("deprecated_arg: old parameter name expected");
+                };
+                let new_arg = if attr.arg(2).nargs() > 0 { attr.arg(2).arg(0).ident_name() } else { None };
+                let rec = crate::record::Record::DeprecatedArg { name: decl, old_arg, new_arg };
+                self.new_entries.push(rec);
+                return Ok(());
+            }
             // Taken up when the declaration is elaborated: whether importers see its body (the `Exported` its
             // constants are added with).
             "expose" | "no_expose" => return Ok(()),
@@ -1227,9 +1392,29 @@ impl<C: Core> Elab<C> {
             "defeq" => return self.defeq_attr(decl),
             "backward_defeq" => return self.backward_defeq_attr(decl),
             "coe" => return self.coe_attr(decl, local),
+            "coe_decl" => {
+                let rec = crate::record::Record::Tag(crate::record::Tag::CoeDecl, decl);
+                self.m.add_entry(&rec);
+                self.effects.entries.push(rec);
+                return Ok(());
+            }
+            "class" => return self.add_class_record(decl),
+            "gen_constructor_elims" => {
+                if local {
+                    return err("attribute `gen_constructor_elims` must be global");
+                }
+                let exported = if self.module_file && self.m.st_ref().names.is_private(decl) {
+                    crate::modules::Exported::Absent
+                } else {
+                    crate::modules::Exported::AsIs
+                };
+                self.add_ctor_idx(decl, exported)?;
+                self.add_ctor_elims(decl, exported)?;
+                return Ok(());
+            }
             // Lean's `elabAsElim` tag attribute.
             "elab_as_elim" => {
-                let rec = serde_json::json!({ "elabAsElim": crate::run::name_json(&self.m.st_ref().names, decl) });
+                let rec = crate::record::Record::Tag(crate::record::Tag::ElabAsElim, decl);
                 self.new_entries.push(rec);
                 return Ok(());
             }
@@ -1237,13 +1422,33 @@ impl<C: Core> Elab<C> {
             "partial_fixpoint_monotone" => return self.monotone_attr(decl, inst),
             "norm_cast" => return self.norm_cast_attr(decl, inst),
             "grind" | "grind!" | "grind?" | "grind!?" | "lia" | "lia!" | "lia?" | "lia!?" => return self.grind_attr(decl, inst, &name),
+            _ if !name.starts_with("builtin_") && name.ends_with("_parser") => {
+                let cat_str = &name[..name.len() - "_parser".len()];
+                let cat = self.m.n(cat_str);
+                if self.parser_view.as_ref().is_some_and(|v| v.scope.cats.contains_key(&cat)) {
+                    let kind = if inst.arg(0).has_atom("local") {
+                        crate::parse::module::Kind::Local
+                    } else if inst.arg(0).has_atom("scoped") {
+                        crate::parse::module::Kind::Scoped(self.scope.ns)
+                    } else {
+                        crate::parse::module::Kind::Global
+                    };
+                    let attr = inst.arg(1);
+                    let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
+                    let entry = crate::parse::state::Entry::Parser { cat, decl, prio };
+                    self.after_compile_parsers.push((entry.clone(), kind));
+                    self.effects.parser.push(ParserEffect::Register(entry, kind));
+                    return Ok(());
+                }
+                return self.other_attr(decl, inst, &name);
+            }
             _ => return self.other_attr(decl, inst, &name),
         };
         if local {
             self.scope.local_red.push((decl, red));
-        } else if red != crate::info::Red::Semireducible {
+        } else {
             // In force at once (`setReducibilityStatus`), for the attributes after it.
-            let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, decl), "status": status, "scope": null });
+            let rec = crate::record::Record::Reducibility { name: decl, status: status.into(), scope: None };
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
@@ -1288,6 +1493,145 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `elabExport`: `export ns (x …)` makes `curr.x` an alias of the constant `x` resolves to in `ns`.
+    fn add_class_record(&mut self, s: Name) -> R<()> {
+        let (out_params, out_levels) = self.out_params(s)?;
+        let rec = crate::record::Record::Class { name: s, out_params, out_level_params: out_levels };
+        self.new_entries.push(rec);
+        Ok(())
+    }
+
+    /// Lean's `init_quot` command (`environment::add_quot` in `src/kernel/quot.cpp`): declares `Quot`, `Quot.mk`,
+    /// `Quot.lift`, and `Quot.ind`.
+    fn elab_init_quot(&mut self) -> R<()> {
+        use crate::env::{Const, Kind};
+        use crate::expr::BI;
+        use crate::level::LevelStore;
+        let quot = self.m.n("Quot");
+        if self.m.env().get(quot).is_some() {
+            return Ok(());
+        }
+        let quot_mk = self.m.n("Quot.mk");
+        let quot_lift = self.m.n("Quot.lift");
+        let quot_ind = self.m.n("Quot.ind");
+        let u_name = self.m.n("u");
+        let v_name = self.m.n("v");
+        let alpha_n = self.m.n("α");
+        let r_n = self.m.n("r");
+        let a_n = self.m.n("a");
+        let b_n = self.m.n("b");
+        let beta_n = self.m.n("β");
+        let f_n = self.m.n("f");
+        let mk_n = self.m.n("mk");
+        let q_n = self.m.n("q");
+        let eq = self.m.k().eq;
+        let u = self.m.st().lv.param(u_name);
+        let v = self.m.st().lv.param(v_name);
+        let sort_u = self.m.st().sort(u);
+        let sort_v = self.m.st().sort(v);
+        let prop = self.m.st().sort(LevelStore::ZERO);
+        let lctx = self.m.lctx();
+        let build = (|| -> R<Vec<Const>> {
+            let arrow = |st: &mut crate::env::Store, a, b| st.pi(a_n, BI::Default, a, b);
+            // `Quot.{u} {α : Sort u} (r : α → α → Prop) : Sort u`
+            let alpha = self.m.push_local(alpha_n, sort_u, None, BI::Implicit, false);
+            let r_ty = {
+                let st = self.m.st();
+                let a_prop = arrow(st, alpha, prop);
+                arrow(st, alpha, a_prop)
+            };
+            let r = self.m.push_local(r_n, r_ty, None, BI::Default, false);
+            let quot_ty = self.m.mk_forall(&[alpha, r], sort_u)?;
+            let quot_c = self.m.st().cnst(quot, &[u]);
+            let quot_r = self.m.st().apps(quot_c, &[alpha, r]);
+            let a = self.m.push_local(a_n, alpha, None, BI::Default, false);
+            // `Quot.mk.{u} {α : Sort u} (r : α → α → Prop) (a : α) : Quot.{u} α r`
+            let quot_mk_ty = self.m.mk_forall(&[alpha, r, a], quot_r)?;
+            self.m.set_lctx(lctx);
+
+            // `Quot.lift.{u, v} {α : Sort u} {r : α → α → Prop} {β : Sort v} (f : α → β) :
+            //   (∀ a b : α, r a b → Eq.{v} β (f a) (f b)) → Quot.{u} α r → β`
+            let alpha = self.m.push_local(alpha_n, sort_u, None, BI::Implicit, false);
+            let r_ty = {
+                let st = self.m.st();
+                let a_prop = arrow(st, alpha, prop);
+                arrow(st, alpha, a_prop)
+            };
+            let r = self.m.push_local(r_n, r_ty, None, BI::Implicit, false);
+            let quot_r = self.m.st().apps(quot_c, &[alpha, r]);
+            let beta = self.m.push_local(beta_n, sort_v, None, BI::Implicit, false);
+            let f_ty = arrow(self.m.st(), alpha, beta);
+            let f = self.m.push_local(f_n, f_ty, None, BI::Default, false);
+            let inner = self.m.lctx();
+            let a = self.m.push_local(a_n, alpha, None, BI::Default, false);
+            let b = self.m.push_local(b_n, alpha, None, BI::Default, false);
+            let r_ab = self.m.st().apps(r, &[a, b]);
+            let eq_v = self.m.st().cnst(eq, &[v]);
+            let fa = self.m.st().app(f, a);
+            let fb = self.m.st().app(f, b);
+            let eq_fa_fb = self.m.st().apps(eq_v, &[beta, fa, fb]);
+            let sanity_body = arrow(self.m.st(), r_ab, eq_fa_fb);
+            let sanity = self.m.mk_forall(&[a, b], sanity_body)?;
+            self.m.set_lctx(inner);
+            let lift_body = {
+                let st = self.m.st();
+                let q_beta = arrow(st, quot_r, beta);
+                arrow(st, sanity, q_beta)
+            };
+            let quot_lift_ty = self.m.mk_forall(&[alpha, r, beta, f], lift_body)?;
+            self.m.set_lctx(lctx);
+
+            // `Quot.ind.{u} {α : Sort u} {r : α → α → Prop} {β : Quot.{u} α r → Prop}
+            //   (mk : ∀ a : α, β (Quot.mk.{u} α r a)) (q : Quot.{u} α r) : β q`
+            let alpha = self.m.push_local(alpha_n, sort_u, None, BI::Implicit, false);
+            let r_ty = {
+                let st = self.m.st();
+                let a_prop = arrow(st, alpha, prop);
+                arrow(st, alpha, a_prop)
+            };
+            let r = self.m.push_local(r_n, r_ty, None, BI::Implicit, false);
+            let quot_r = self.m.st().apps(quot_c, &[alpha, r]);
+            let beta_ty = arrow(self.m.st(), quot_r, prop);
+            let beta = self.m.push_local(beta_n, beta_ty, None, BI::Implicit, false);
+            let inner = self.m.lctx();
+            let a = self.m.push_local(a_n, alpha, None, BI::Default, false);
+            let qmk_c = self.m.st().cnst(quot_mk, &[u]);
+            let qmk_a = self.m.st().apps(qmk_c, &[alpha, r, a]);
+            let beta_qmk_a = self.m.st().app(beta, qmk_a);
+            let all_quot = self.m.mk_forall(&[a], beta_qmk_a)?;
+            self.m.set_lctx(inner);
+            let mk = self.m.push_local(mk_n, all_quot, None, BI::Default, false);
+            let q = self.m.push_local(q_n, quot_r, None, BI::Default, false);
+            let beta_q = self.m.st().app(beta, q);
+            let quot_ind_ty = self.m.mk_forall(&[alpha, r, beta, mk, q], beta_q)?;
+            Ok(vec![
+                Const { name: quot, lparams: vec![u_name], ty: quot_ty, kind: Kind::Quot(0), unsafe_: false },
+                Const { name: quot_mk, lparams: vec![u_name], ty: quot_mk_ty, kind: Kind::Quot(1), unsafe_: false },
+                Const { name: quot_lift, lparams: vec![u_name, v_name], ty: quot_lift_ty, kind: Kind::Quot(2), unsafe_: false },
+                Const { name: quot_ind, lparams: vec![u_name], ty: quot_ind_ty, kind: Kind::Quot(3), unsafe_: false },
+            ])
+        })();
+        self.m.set_lctx(lctx);
+        for c in build? {
+            self.add_derived(c, crate::modules::Exported::AsIs, &[])?;
+        }
+        Ok(())
+    }
+
+    /// Lean's `gen_injective_theorems% T` command (`Lean/Elab/GenInjective.lean`).
+    fn elab_gen_injective_theorems(&mut self, c: &Syntax) -> R<()> {
+        let Some(id) = c.arg(1).ident_name() else {
+            return err("gen_injective_theorems%: identifier expected");
+        };
+        let decl = self.resolve_global_const(id)?;
+        let exported = if self.module_file && self.m.st_ref().names.is_private(decl) {
+            crate::modules::Exported::Absent
+        } else {
+            crate::modules::Exported::AsIs
+        };
+        self.add_ctor_idx(decl, exported)?;
+        self.add_injective_theorems(decl)
+    }
+
     fn elab_export(&mut self, c: &Syntax) -> R<()> {
         let nss = self.resolve_namespace(c.arg(1).ident_name().unwrap_or(Name::ANON))?;
         let curr = self.scope.ns;
@@ -1298,11 +1642,7 @@ impl<C: Core> Elab<C> {
             let x = id.ident_name().unwrap_or(Name::ANON);
             let decl = self.resolve_name_using_namespaces(&nss, x)?;
             let alias = self.m.st().names.append(curr, x);
-            let names = &self.m.st_ref().names;
-            let rec = serde_json::json!({
-                "alias": crate::run::name_json(names, alias),
-                "target": crate::run::name_json(names, decl),
-            });
+            let rec = crate::record::Record::Alias { name: alias, target: decl };
             self.new_entries.push(rec);
         }
         Ok(())
@@ -1349,7 +1689,7 @@ impl<C: Core> Elab<C> {
                 },
                 super::decl::AuxRestore::Red(n, _) => match self.m.info().red.get(&n).copied() {
                     Some(r) => match red_status(r) {
-                        Some(status) => serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, n), "status": status, "scope": null }),
+                        Some(status) => crate::record::Record::Reducibility { name: n, status: status.into(), scope: None },
                         None => continue,
                     },
                     None => continue,
@@ -1364,9 +1704,8 @@ impl<C: Core> Elab<C> {
         let mut effects = std::mem::take(&mut self.effects);
         // `mkMapDeclarationExtension`'s export: the entries of the declarations the module's environment contains.
         if !self.branch_only_realized.is_empty() {
-            let names = &self.m.st_ref().names;
-            let branch: Vec<serde_json::Value> = self.branch_only_realized.iter().map(|&n| crate::run::name_json(names, n)).collect();
-            effects.entries.retain(|r| !["funIndInfo", "congrKinds"].iter().any(|k| r.get(*k).is_some_and(|v| branch.contains(v))));
+            let branch = &self.branch_only_realized;
+            effects.entries.retain(|r| !matches!(r, crate::record::Record::FunIndInfo { name, .. } | crate::record::Record::CongrKinds { name, .. } if branch.contains(name)));
         }
         effects
     }

@@ -17,13 +17,18 @@ impl<C: Core> Elab<C> {
     /// declarations is added with them), elsewhere visible for the rest of the declaration only. Its name's prefixes
     /// do not become namespaces: `realizeConst` keeps only the constants it adds.
     pub(in crate::elab) fn add_realized_const(&mut self, for_const: Name, c: Const) -> R<()> {
+        self.add_realized_const_with_reservation(for_const, c, false)
+    }
+
+    /// Add a realization whose name may also be reserved by a Lean predicate.
+    pub(in crate::elab) fn add_realized_const_with_reservation(&mut self, for_const: Name, c: Const, lean_reserved: bool) -> R<()> {
         self.note_realized(c.name);
         if !self.in_file {
             self.add_realized(c);
             return Ok(());
         }
         let name = c.name;
-        let exported = self.realized_export(for_const, &c);
+        let exported = self.realized_export(for_const, &c, lean_reserved);
         let pending: Vec<Name> = self.aux_decls.iter().map(|d| d.name).collect();
         let value = c.value();
         if self.mentions_any(c.ty, &pending) || value.is_some_and(|v| self.mentions_any(v, &pending)) {
@@ -35,7 +40,7 @@ impl<C: Core> Elab<C> {
             // `realizeConst` adds it in a context of its own: the declaration's name generator does not move.
             let idx = self.aux_name_idx;
             self.branch_aux.insert(name);
-            self.add_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported, unsafe_: false }, None, None);
+            self.add_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported, unsafe_: c.unsafe_ }, None, None);
             self.aux_name_idx = idx;
             return Ok(());
         }
@@ -103,7 +108,7 @@ impl<C: Core> Elab<C> {
     /// Nested realizations merge their public constant views. Private reserved names, which `addDecl` keeps out of
     /// the public view, and reserved names escaping an asynchronous theorem proof are found with their original info
     /// through `allRealizations`. Non-reserved realizations made in an asynchronous proof stay on that proof branch.
-    pub(super) fn realized_export(&mut self, for_const: Name, c: &Const) -> Exported {
+    pub(super) fn realized_export(&mut self, for_const: Name, c: &Const, lean_reserved: bool) -> Exported {
         if !self.module_file {
             return Exported::AsIs;
         }
@@ -111,7 +116,7 @@ impl<C: Core> Elab<C> {
             && self.m.st_ref().names.last_str(c.name).is_some_and(|s|
                 s == "congr_simp" || s.strip_prefix("hcongr_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
             );
-        let reserved = self.reserved_name(c.name).is_some()
+        let reserved = lean_reserved || self.reserved_name(c.name).is_some()
             || self.wf_fun_ind_name(c.name)
             || (congr && self.m.contains_public(for_const));
         let private = self.m.st_ref().names.is_private(c.name);
@@ -194,16 +199,12 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkMatchArgPusher`: `_private.….m._arg_pusher : ∀ params motive α β f rel discrs alts, m params (fun xs
     /// => ((y : α) → rel xs y → β y) → motive xs) discrs alts (fun y _ => f y) = m params motive discrs (fun zs => alt
-    /// zs (fun y _ => f y)) …` for a matcher or a `casesOn` `m`, realized when missing; `None` for a matcher with
-    /// overlapping alternatives, whose cases do not reduce definitionally.
-    pub(in crate::elab) fn mk_match_arg_pusher(&mut self, m: Name) -> R<Option<Name>> {
+    /// zs (fun y _ => f y)) …` for a matcher or a `casesOn` `m`, realized when missing.
+    pub(in crate::elab) fn mk_match_arg_pusher(&mut self, m: Name) -> R<Name> {
         let base = self.mk_private_name(m);
         let name = self.m.st().names.str(base, "_arg_pusher");
         if self.m.find(name).is_some() {
-            return Ok(Some(name));
-        }
-        if self.m.info().matchers.get(&m).is_some_and(|mi| !mi.overlaps.is_empty()) {
-            return Ok(None);
+            return Ok(name);
         }
         // `realizeConst` gives the pusher its own branch. Matcher equations realized while proving it
         // escape through `allRealizations`, including when the enclosing definition is synchronous.
@@ -214,7 +215,7 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    fn mk_match_arg_pusher_core(&mut self, m: Name, name: Name) -> R<Option<Name>> {
+    fn mk_match_arg_pusher_core(&mut self, m: Name, name: Name) -> R<Name> {
         let (mi, splitter) = self.split_info(m)?;
         let Some(c) = self.m.find(m).cloned() else { return err("arg pusher: unknown matcher") };
         let (np, nd, na) = (mi.num_params as usize, mi.num_discrs as usize, mi.alt_num_params.len());
@@ -330,28 +331,41 @@ impl<C: Core> Elab<C> {
             let extra = self.m.st().lam(yn, BI::Default, alpha, inner);
             let lhs = self.m.st().app(lhs, extra);
             let goal = self.mk_eq(lhs, rhs)?;
-            // The proof: the splitter on the goal, each case by reflexivity (both matchers reduce on its pattern).
-            let split_motive = self.m.mk_lambda(&discrs, goal)?;
-            let sp = self.m.st().cnst(splitter, &split_levels);
-            let mut proof = self.m.st().apps(sp, &params);
-            proof = self.m.st().app(proof, split_motive);
-            proof = self.m.st().apps(proof, &discrs);
-            for &anp in &mi.alt_num_params {
-                let pt = self.m.infer(proof)?;
-                let pt = self.m.whnf(pt);
-                let E::Pi(_, _, alt_ty, _) = self.m.st_ref().get(pt) else { return err("arg pusher: the splitter's type") };
-                let s = self.m.lctx();
-                let alt_proof = (|| {
-                    let (ws, case) = self.forall_bounded(alt_ty, anp as usize);
-                    let case_goal = self.m.st().head_beta(case);
-                    let Some((alpha, _, r)) = self.match_eq(case_goal) else { return err("arg pusher: a case is not an equation") };
-                    let u = self.m.get_level(alpha)?;
-                    let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, r]);
-                    self.m.mk_lambda(&ws, refl)
-                })();
-                self.m.set_lctx(s);
-                proof = self.m.st().app(proof, alt_proof?);
-            }
+            let proof = if mi.overlaps.is_empty() {
+                // On disjoint patterns both matcher applications reduce definitionally in every splitter case.
+                let split_motive = self.m.mk_lambda(&discrs, goal)?;
+                let sp = self.m.st().cnst(splitter, &split_levels);
+                let mut proof = self.m.st().apps(sp, &params);
+                proof = self.m.st().app(proof, split_motive);
+                proof = self.m.st().apps(proof, &discrs);
+                for &anp in &mi.alt_num_params {
+                    let pt = self.m.infer(proof)?;
+                    let pt = self.m.whnf(pt);
+                    let E::Pi(_, _, alt_ty, _) = self.m.st_ref().get(pt) else { return err("arg pusher: the splitter's type") };
+                    let s = self.m.lctx();
+                    let alt_proof = (|| {
+                        let (ws, case) = self.forall_bounded(alt_ty, anp as usize);
+                        let case_goal = self.m.st().head_beta(case);
+                        let Some((alpha, _, r)) = self.match_eq(case_goal) else { return err("arg pusher: a case is not an equation") };
+                        let u = self.m.get_level(alpha)?;
+                        let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, r]);
+                        self.m.mk_lambda(&ws, refl)
+                    })();
+                    self.m.set_lctx(s);
+                    proof = self.m.st().app(proof, alt_proof?);
+                }
+                proof
+            } else {
+                // The conditional matcher equations use the splitter's hypotheses excluding earlier alternatives.
+                let ctx = self.m.lctx();
+                let root = self.m.new_mvar(goal, crate::meta::MKind::SyntheticOpaque);
+                let mut cases = self.split_match(self.mvar_id(root), rhs)?;
+                while !cases.is_empty() {
+                    self.tac_eq_refl(&mut cases)?;
+                }
+                self.m.set_lctx(ctx);
+                self.m.instantiate_mvars(root)
+            };
             let mut bs = params.clone();
             bs.extend([motive_p, alpha, beta, f, rel]);
             bs.extend(&discrs);
@@ -364,7 +378,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         self.add_realized_const(m, r?)?;
-        Ok(Some(name))
+        Ok(name)
     }
 
     /// `WF.mkUnfoldProof`'s single pass of `simp` with the `matcherPushArg` simproc: every matcher application whose
@@ -391,9 +405,12 @@ impl<C: Core> Elab<C> {
                 for &a in &args {
                     let ft = self.m.infer(cur)?;
                     let ft = self.m.whnf(ft);
-                    let E::Pi(_, _, _, b) = self.m.st_ref().get(ft) else { return err("push_matcher_args: a function type expected") };
+                    let E::Pi(_, bi, d, b) = self.m.st_ref().get(ft) else { return err("push_matcher_args: a function type expected") };
                     let dependent = self.m.st_ref().has_loose_bvar(b, 0);
-                    let changed = if dependent || self.m.is_proof(a) || self.is_type_like(a)? { None } else { self.push_matcher_args(a)? };
+                    // `congrArgs` does not visit an instance argument (`ParamInfo.isInstance`: an instance of a class
+                    // in a binder that is not explicit), `instances` being off.
+                    let instance = bi != BI::Default && self.m.is_class(d).is_some();
+                    let changed = if dependent || instance || self.m.is_proof(a) || self.is_type_like(a)? { None } else { self.push_matcher_args(a)? };
                     let next = self.m.st().app(cur, a);
                     proof = match (proof, changed) {
                         (None, None) => None,
@@ -481,7 +498,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(s);
         let Some((motive2, rel, u_elim)) = shapes? else { return Ok(None) };
-        let Some(pusher) = self.mk_match_arg_pusher(ma.matcher_name)? else { return Ok(None) };
+        let pusher = self.mk_match_arg_pusher(ma.matcher_name)?;
         let mut levels = ma.matcher_levels.clone();
         if let Some(pos) = ma.uelim_pos {
             levels[pos] = u_elim;

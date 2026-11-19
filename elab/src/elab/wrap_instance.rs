@@ -117,7 +117,7 @@ impl<C: Core> Elab<C> {
             }
             let (base_class, field) = self.field_origin(class, names[i])?;
             if base_class != class
-                && let Some(base_ty) = self.wrap_parent_struct_type(class, base_class, expected)?
+                && let Some(base_ty) = self.parent_struct_type(class, base_class, expected)?
             {
                 let saved = self.m.save();
                 let reused = match self.m.synth_instance(base_ty) {
@@ -228,7 +228,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether `e` mentions an unsafe constant (`Environment.hasUnsafe`).
-    fn mentions_unsafe(&self, e: Expr) -> bool {
+    pub(super) fn mentions_unsafe(&self, e: Expr) -> bool {
         let mut seen = rustc_hash::FxHashSet::default();
         let mut stack = vec![e];
         while let Some(e) = stack.pop() {
@@ -320,7 +320,7 @@ impl<C: Core> Elab<C> {
 
     /// `WrapInstance.getParentStructType?`: the type of ancestor `parent` of an instance of `ty` (structure `s`),
     /// through the projections of `getPathToBaseStructure?`; `None` when that type depends on the instance.
-    fn wrap_parent_struct_type(&mut self, s: Name, parent: Name, ty: Expr) -> R<Option<Expr>> {
+    pub(super) fn parent_struct_type(&mut self, s: Name, parent: Name, ty: Expr) -> R<Option<Expr>> {
         let Some(path) = self.path_to_base_pub(parent, s) else { return Ok(None) };
         let lctx = self.m.lctx();
         let self_n = self.m.n("self");

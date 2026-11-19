@@ -437,7 +437,7 @@ fn native_key<C: Core>(rt: &mut Rt<H<C>>, k: O) -> Result<Key, String> {
             2 => {
                 let l = ctor_get(k, 0);
                 if tag(l) == 1 {
-                    Key::Str
+                    Key::string(&mut rt.host.elab().m.st().names, str_ref(ctor_get(l, 0)))
                 } else {
                     match nat_value(ctor_get(l, 0)) {
                         Some(v) => Key::Lit(v),

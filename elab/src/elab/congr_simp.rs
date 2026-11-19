@@ -56,13 +56,13 @@ impl<C: Core> Elab<C> {
             me.add_realized_const(c, Const { name, lparams: k.lparams, ty, kind: CKind::Thm { value }, unsafe_: false })?;
             // The entry belongs to the realization; an `example` discards it with its environment.
             if me.in_file && !me.in_example {
-                let kinds: Vec<&str> = kinds.iter().map(|k| match k {
+                let kinds: Vec<String> = kinds.iter().map(|k| match k {
                     Kind::Fixed => "fixed",
                     Kind::Eq => "eq",
                     Kind::Cast => "cast",
                     Kind::Subsingleton => "subsingletonInst",
-                }).collect();
-                let rec = serde_json::json!({ "congrKinds": crate::run::name_json(&me.m.st_ref().names, name), "kinds": kinds });
+                }.into()).collect();
+                let rec = crate::record::Record::CongrKinds { name, kinds };
                 me.m.add_entry(&rec);
                 me.effects.entries.push(rec);
             }

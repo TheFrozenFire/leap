@@ -287,6 +287,18 @@ pub struct Opts {
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
+    /// `genCtorIdx`
+    pub gen_ctor_idx: bool,
+    /// `genSizeOf`
+    pub gen_size_of: bool,
+    /// `genInjectivity`
+    pub gen_injectivity: bool,
+    /// `bootstrap.genMatcherCode`
+    pub bootstrap_gen_matcher_code: bool,
+    /// `backward.linearNoConfusionType`
+    pub backward_linear_no_confusion_type: bool,
+    /// `simprocs`
+    pub simprocs: bool,
 }
 
 impl Default for Opts {
@@ -306,6 +318,12 @@ impl Default for Opts {
             proofs_in_public: false,
             defeq_use_backward: false,
             max_rec_depth: 512,
+            gen_ctor_idx: true,
+            gen_size_of: true,
+            gen_injectivity: true,
+            bootstrap_gen_matcher_code: true,
+            backward_linear_no_confusion_type: true,
+            simprocs: true,
         }
     }
 }
@@ -329,6 +347,12 @@ impl Opts {
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
+            "genCtorIdx" => self.gen_ctor_idx = on,
+            "genSizeOf" => self.gen_size_of = on,
+            "genInjectivity" => self.gen_injectivity = on,
+            "bootstrap.genMatcherCode" => self.bootstrap_gen_matcher_code = on,
+            "backward.linearNoConfusionType" => self.backward_linear_no_confusion_type = on,
+            "simprocs" => self.simprocs = on,
             _ => {}
         }
     }
@@ -526,6 +550,10 @@ pub struct Meta {
     /// Changes on every change of the assignments other than a new assignment: undoing, overwriting, or a
     /// change from outside. Between two values of `undo_epoch` assignments only grow.
     pub undo_epoch: u64,
+    /// The trail lengths undoing went down to, each with the `undo_epoch` it began: increasing in both, an entry kept
+    /// only while no later one went lower. Below the first entry past a saved state's epoch (or its own trail
+    /// length), the trail is as it was when the state was saved.
+    undo_floors: Vec<(u64, usize)>,
     /// Terms that `instantiate_mvars` returned or built, which are instantiated as of their epoch.
     imv_done: Box<[(u32, u64)]>,
     /// Results of `whnf` of terms with metavariables by (term, transparency), valid in their epoch.
@@ -692,6 +720,7 @@ impl Meta {
             assign_epoch: 1,
             imv_memo: vec![(0, 0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
             undo_epoch: 1,
+            undo_floors: Vec::new(),
             imv_done: vec![(0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
             whnf_memo: empty_whnf_memo(),
             infer_memo: vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
@@ -757,6 +786,8 @@ impl Meta {
         self.snap_path.1.clear();
         self.assign_epoch += 1;
         self.undo_epoch += 1;
+        self.undo_floors.clear();
+        self.undo_floors.push((self.undo_epoch, 0));
         crate::shared::clear_vec(&mut self.postponed);
         self.depth = 0;
         self.allow_level_assign = false;
@@ -777,9 +808,11 @@ impl Meta {
     }
 
     pub fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
-        if self.active_ns != active || self.local_insts != local || self.erased_insts != erased {
-            self.environment_generation += 1;
+        // The scope in force already, its local instances in the index: its caches stay valid.
+        if self.active_ns == active && self.local_insts == local && self.erased_insts == erased && self.local.applied == local {
+            return;
         }
+        self.environment_generation += 1;
         self.active_ns = active.to_vec();
         self.set_local_instances(local);
         self.local_insts = local.to_vec();
@@ -846,26 +879,23 @@ impl Meta {
         let Some(h) = self.hidden else { return false };
         let added = &self.hidden_added;
         let names = &self.st.names;
-        let depth = names.num_parts(h);
+        // Every component is interned after its prefix. Most imported names predate the target.
+        if n.0 < h.0 || !names.is_prefix_of(h, n) {
+            return added.contains(&n);
+        }
         let mut cur = n;
-        let mut first = None;
-        let mut internal = false;
-        while names.num_parts(cur) > depth {
-            let p = names.part(cur);
-            internal |= match p {
-                crate::name::Part::Str(s) => names.sym_str(s).starts_with('_'),
-                crate::name::Part::Num(_) => true,
-            };
-            first = Some(p);
-            cur = names.prefix(cur);
+        while cur != h {
+            let parent = names.prefix(cur);
+            match names.part(cur) {
+                crate::name::Part::Num(_) => return true,
+                crate::name::Part::Str(s) => {
+                    let s = names.sym_str(s);
+                    if s.starts_with('_') || (parent == h && is_aux_component(s)) { return true; }
+                }
+            }
+            cur = parent;
         }
-        if cur != h {
-            return !added.is_empty() && added.contains(&n);
-        }
-        match first {
-            Some(crate::name::Part::Str(s)) => internal || is_aux_component(names.sym_str(s)) || added.contains(&n),
-            _ => true,
-        }
+        n == h || added.contains(&n)
     }
 
     // Local context.
@@ -1249,11 +1279,14 @@ impl Meta {
     pub fn save(&self) -> Saved {
         Saved { trail: self.trail.len(), postponed: self.postponed.clone(), undo: self.undo_epoch }
     }
-    /// The metavariables assigned or delayed-assigned since `s` was saved, possibly repeated, when nothing was undone
-    /// since; `None` otherwise.
-    pub fn assigned_since(&self, s: &Saved) -> Option<Vec<u32>> {
-        if s.undo != self.undo_epoch || self.trail.len() < s.trail { return None; }
-        Some(self.trail[s.trail..].iter().filter_map(|u| match *u {
+    /// The metavariables the trail assigns or delay-assigns past the lowest point it went down to since `s` was
+    /// saved, possibly repeated: among them every metavariable assigned now that was not when `s` was saved. `None`
+    /// when those entries outnumber `limit`.
+    pub fn assigned_since(&self, s: &Saved, limit: usize) -> Option<Vec<u32>> {
+        let first = self.undo_floors.partition_point(|&(e, _)| e <= s.undo);
+        let floor = self.undo_floors.get(first).map_or(s.trail, |&(_, t)| t.min(s.trail)).min(self.trail.len());
+        if self.trail.len() - floor > limit { return None; }
+        Some(self.trail[floor..].iter().filter_map(|u| match *u {
             Undo::Assign(m) | Undo::SetAssignment(m, _) | Undo::Reassign(m, _) | Undo::Delayed(m) => Some(m),
             _ => None,
         }).collect())
@@ -1273,6 +1306,8 @@ impl Meta {
         if self.trail.len() > s.trail {
             self.assign_epoch += 1;
             self.undo_epoch += 1;
+            while self.undo_floors.last().is_some_and(|&(_, t)| t >= s.trail) { self.undo_floors.pop(); }
+            self.undo_floors.push((self.undo_epoch, s.trail));
         }
         while self.trail.len() > s.trail {
             match self.trail.pop().unwrap() {

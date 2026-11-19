@@ -43,19 +43,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkInhabitant?`: `default` or `Classical.ofNonempty` at `ty`, if the instance is found.
     fn mk_inhabitant(&mut self, ty: Expr, use_of_nonempty: bool) -> R<Option<Expr>> {
-        let (class, f) = if use_of_nonempty { ("Nonempty", "Classical.ofNonempty") } else { ("Inhabited", "Inhabited.default") };
-        let u = self.m.get_level(ty)?;
-        let class = self.m.n(class);
-        let f = self.m.n(f);
-        let c = self.cnst(class, &[u]);
-        let goal = self.m.st().app(c, ty);
+        let f = if use_of_nonempty { "Classical.ofNonempty" } else { "Inhabited.default" };
         let s = self.m.save();
-        match self.m.synth_instance(goal) {
-            Ok(Some(inst)) => {
-                let inst = self.m.instantiate_mvars(inst);
-                let g = self.cnst(f, &[u]);
-                Ok(Some(self.m.st().apps(g, &[ty, inst])))
-            }
+        match self.app_opt_m(f, &[Some(ty), None]) {
+            Ok(value) => Ok(Some(value)),
             _ => {
                 self.m.restore(s);
                 Ok(None)
