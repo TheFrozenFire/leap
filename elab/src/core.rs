@@ -196,7 +196,9 @@ pub trait Core: 'static {
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
     fn mctx_depth(&self) -> u32;
-    /// Enter a new metavariable context depth (`withNewMCtxDepth`), to leave with `exit_depth`.
+    fn enter_depth_scope(&mut self) -> crate::meta::DepthScope;
+    fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope);
+    /// Change the current depth without saving or restoring metavariable state.
     fn enter_depth(&mut self);
     fn exit_depth(&mut self);
     fn save(&self) -> Self::Saved;
@@ -684,6 +686,12 @@ impl Core for Meta {
     }
     fn enter_depth(&mut self) {
         self.depth += 1;
+    }
+    fn enter_depth_scope(&mut self) -> crate::meta::DepthScope {
+        Meta::enter_depth_scope(self)
+    }
+    fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope) {
+        Meta::exit_depth_scope(self, scope)
     }
     fn mctx_depth(&self) -> u32 {
         self.depth

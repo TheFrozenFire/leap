@@ -430,6 +430,15 @@ pub struct Elab<C: Core> {
 
 
 impl<C: Core> Elab<C> {
+    /// `withNewMCtxDepth`: nested assignments and postponed universe constraints are local
+    /// to the computation. Returned terms must have their local metavariables instantiated.
+    fn with_new_mctx_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let scope = self.m.enter_depth_scope();
+        let r = f(self);
+        self.m.exit_depth_scope(scope);
+        r
+    }
+
     /// Lean's `env.isExporting`, which the engine's environment view follows (`Meta::exporting`).
     pub fn exporting(&self) -> bool {
         self.m.exporting()

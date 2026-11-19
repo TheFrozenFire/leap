@@ -448,6 +448,11 @@ pub struct Saved {
     undo: u64,
 }
 
+pub struct DepthScope {
+    saved: Saved,
+    allow_level_assign: bool,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Postponed {
     pub lhs: Level,
@@ -1656,12 +1661,24 @@ impl Meta {
         self.lctx = old;
         r
     }
-    /// Run `f` at a new metavariable depth: metavariables made outside are
-    /// read-only in it.
-    pub fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+    /// Start a fresh metavariable scope with read-only outer variables and no postponed levels.
+    pub fn enter_depth_scope(&mut self) -> DepthScope {
+        let saved = Saved { trail: self.trail.len(), postponed: self.take_postponed(), undo: self.undo_epoch };
+        let allow_level_assign = std::mem::replace(&mut self.allow_level_assign, false);
         self.depth += 1;
-        let r = f(self);
+        DepthScope { saved, allow_level_assign }
+    }
+
+    pub fn exit_depth_scope(&mut self, scope: DepthScope) {
         self.depth -= 1;
+        self.allow_level_assign = scope.allow_level_assign;
+        self.restore(scope.saved);
+    }
+
+    pub fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let scope = self.enter_depth_scope();
+        let r = f(self);
+        self.exit_depth_scope(scope);
         r
     }
     /// Run `f`; restore the metavariable state if it fails or returns false.
