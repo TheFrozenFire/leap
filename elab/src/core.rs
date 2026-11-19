@@ -964,7 +964,7 @@ impl Core for Meta {
         modules.constants(m)
             .take_while(|&i| i < self.env.len().min(self.environment_limit))
             .filter(|&i| private || modules.exported_form(m, i) != Some(crate::modules::Exported::Absent))
-            .map(|i| self.env.since(i)[0].name)
+            .map(|i| self.env.name_at(i))
             .collect()
     }
     fn module_imports(&self, module: Name) -> Option<(bool, Vec<(Name, bool, bool, bool)>)> {
@@ -986,7 +986,7 @@ impl Core for Meta {
     }
     fn module_of(&self, n: Name) -> Option<Name> {
         let modules = self.modules.as_ref()?;
-        let (i, _) = self.env.get_indexed(n)?;
+        let i = self.env.index_of(n)?;
         let m = modules.of_const(i);
         (Some(m) != modules.current).then(|| modules.name(m))
     }
