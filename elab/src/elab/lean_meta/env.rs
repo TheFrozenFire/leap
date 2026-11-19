@@ -271,7 +271,7 @@ pub struct Exts {
     ir_entries: FxHashMap<usize, FxHashMap<String, O>>,
     /// The extensions in `base` that are not persistent (their state is their initial state).
     pub initial: rustc_hash::FxHashSet<usize>,
-    /// Declaration-extension states with the replay target and its auxiliary declarations omitted.
+    /// Extension states adjusted for the replay declaration's visibility, rebuilt between declarations.
     replay_local: rustc_hash::FxHashSet<usize>,
     /// Instructions spent building extension states in this declaration (excluded from its count).
     pub excluded: u64,
@@ -2159,6 +2159,20 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
                 st = rt.apply(add, &[st, entry])?;
             }
         }
+    }
+    if !super::file_build() && scoped.is_some() {
+        // Import folds stay shared; grind's derived view must not retain the replay's hidden theorem.
+        // Discard this view at the declaration boundary, even when this target has no grind rules.
+        let filter = super::fun(rt, "Leap.grindVisibleState");
+        let ext_name = unsafe { ctor_get(p, 1) };
+        inc(env);
+        inc(ext_name);
+        let out = helper(rt, filter, &[env, ext_name, st, bx(0)])?;
+        let pair = est_value(rt, out, "visible grind extension state")?;
+        if unsafe { unbx(ctor_get(pair, 0)) } != 0 { rt.host.exts.replay_local.insert(i); }
+        st = unsafe { ctor_get(pair, 1) };
+        inc(st);
+        dec(pair);
     }
     dec(ctx);
     // The states are shared across the build; the entries Lean code reads by `ModuleIdx` are in the module's order.
