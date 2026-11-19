@@ -129,7 +129,18 @@ pub(in crate::elab::lean_meta) struct ImportedPaths {
 
 impl ImportedPaths {
     pub(in crate::elab::lean_meta) fn release_unused(&mut self) {
-        self.roots.retain(|_, (_, root)| !unsafe { is_exclusive(root.0) });
+        self.roots.retain(|_, (first, root)| {
+            while unsafe { is_exclusive(root.0) } {
+                // Other folds may still own a suffix, directly or through a shared child array or pair.
+                // Release this prefix before testing whether the suffix has another reader.
+                let children = unsafe { ctor_get(root.0, 1) };
+                if unsafe { array_size(children) } == 0 { return false; }
+                let child = unsafe { ctor_get(array_get(children, 0), 1) };
+                *root = super::super::env::State::retain(child);
+                *first += 1;
+            }
+            true
+        });
     }
 
     fn create(&mut self, keys: O, value: O, start: usize) -> O {
@@ -314,10 +325,21 @@ mod tests {
         drop(separate);
         paths.release_unused();
         assert_eq!(paths.roots.len(), 1);
+        let pair = State::retain(unsafe { array_get(ctor_get(whole.0, 1), 0) });
         drop(whole);
         paths.release_unused();
+        assert_eq!(paths.roots[&(keys.0 as usize, bx(7) as usize)].0, 1);
+        let rebuilt = State(paths.create(keys.0, bx(7), 0));
+        assert_eq!(unsafe { ctor_get(array_get(ctor_get(rebuilt.0, 1), 0), 1) }, unsafe { ctor_get(pair.0, 1) });
+        drop((pair, rebuilt));
+        paths.release_unused();
+        assert_eq!(State(paths.create(keys.0, bx(7), 2)).0, suffix.0);
+        drop(suffix);
+        paths.release_unused();
+        assert_eq!(State(paths.create(keys.0, bx(7), 3)).0, leaf.0);
+        drop(leaf);
+        paths.release_unused();
         assert!(paths.roots.is_empty());
-        unsafe { assert_eq!(ctor_get(leaf.0, 1), empty_array_literal()); }
     }
 
     #[test]

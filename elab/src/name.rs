@@ -340,7 +340,7 @@ impl Names {
         }
         n
     }
-    /// `a ++ b`: the components of `b` after those of `a`.
+    /// Lean's `Name.appendCore`: the components of `b` after those of `a`.
     pub fn append(&mut self, a: Name, b: Name) -> Name {
         if a.is_anon() {
             return b;
@@ -352,6 +352,19 @@ impl Names {
         let p = self.part(b);
         let pre = self.append(a, pre);
         self.mk(pre, p)
+    }
+    /// Lean's `Name.append`: append the base names and carry the macro scopes to the end.
+    pub fn append_scoped(&mut self, a: Name, b: Name) -> Name {
+        let a_base = self.erase_macro_scopes(a);
+        let b_base = self.erase_macro_scopes(b);
+        let scopes = match (a != a_base, b != b_base) {
+            (true, true) => return Name::ANON,
+            (true, false) => self.strip_prefix(a_base, a),
+            (false, true) => self.strip_prefix(b_base, b),
+            (false, false) => None,
+        };
+        let base = self.append(a_base, b_base);
+        self.append(base, scopes.unwrap_or(Name::ANON))
     }
     pub fn is_prefix_of(&self, p: Name, mut n: Name) -> bool {
         let (lp, mut ln) = (self.num_parts(p), self.num_parts(n));
@@ -377,28 +390,31 @@ impl Names {
     /// Lean's `Name.appendAfter`: `n`'s last string component extended by `suffix`, in the name before its macro
     /// scopes when it has some (`modifyBase`).
     pub fn append_after(&mut self, n: Name, suffix: &str) -> Name {
-        let base = self.erase_macro_scopes(n);
-        if base != n {
-            let mut scopes = Vec::new();
-            let mut m = n;
-            while m != base {
-                scopes.push(self.part(m));
-                m = self.prefix(m);
-            }
-            let mut r = self.append_after(base, suffix);
-            for p in scopes.into_iter().rev() {
-                r = self.mk(r, p);
-            }
-            return r;
+        let mut tail = n;
+        while !tail.is_anon() && matches!(self.part(tail), Part::Num(_)) {
+            tail = self.prefix(tail);
         }
-        match self.part(n) {
-            Part::Str(s) if !n.is_anon() => {
-                let s = format!("{}{}", self.sym_str(s), suffix);
-                let pre = self.prefix(n);
-                self.str(pre, &s)
+        let mut base = n;
+        if self.last_str(tail) == Some("_hyg") {
+            let mut p = self.prefix(tail);
+            while !p.is_anon() {
+                if self.last_str(p) == Some("_@") {
+                    base = self.prefix(p);
+                    break;
+                }
+                p = self.prefix(p);
             }
-            _ => self.str(n, suffix),
         }
+        let out = match self.last_str(base) {
+            Some(s) => self.str(self.prefix(base), &format!("{s}{suffix}")),
+            None => self.str(base, suffix),
+        };
+        // `MacroScopesView.review` emits a suffix only when there are numeric scopes.
+        if base == n || tail == n {
+            return out;
+        }
+        let scopes = self.strip_prefix(base, n).expect("macro scope prefix");
+        self.append(out, scopes)
     }
     pub fn has_macro_scopes(&self, mut n: Name) -> bool {
         // Macro scopes end in a numeral after a `_hyg` marker; check for `_@`.

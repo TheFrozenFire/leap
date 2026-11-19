@@ -217,8 +217,21 @@ impl<C: Core> Elab<C> {
             return n;
         }
         let n = self.mk_aux_decl_name(kind);
-        let aux_kind = if kind == "_simp" { super::super::decl::AuxKind::ExposedThm } else { super::super::decl::AuxKind::Thm };
-        self.add_aux_decl(super::super::decl::AuxDecl { name: n, lparams, ty, value, kind: aux_kind, exported: self.aux_export(n, aux_kind), unsafe_: false }, None, None);
+        use super::super::decl::{AuxDecl, AuxKind};
+        use crate::modules::Exported;
+        let exporting = self.replace_exporting(false);
+        let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
+        self.set_exporting(exporting);
+        let aux_kind = match (unsafe_, kind) {
+            (true, _) => AuxKind::Def(crate::env::Hints::Opaque),
+            (false, "_simp") => AuxKind::ExposedThm,
+            (false, _) => AuxKind::Thm,
+        };
+        let exported = match (self.aux_export(n, aux_kind), kind) {
+            (Exported::Axiom, "_simp") => Exported::AsIs,
+            (exported, _) => exported,
+        };
+        self.add_aux_decl(AuxDecl { name: n, lparams, ty, value, kind: aux_kind, exported, unsafe_ }, None, None);
         self.fork_on_add(aux_kind, false);
         if defeq {
             self.tag_defeq(n);
@@ -235,18 +248,14 @@ impl<C: Core> Elab<C> {
     pub(crate) fn cached_aux_lemma(&mut self, lparams: &[Name], ty: Expr, private: bool, defeq: bool) -> Option<Name> {
         let keys: &[bool] = if private { &[true, false] } else { &[false] };
         for &want in keys {
-            for l in self.module_aux_lemmas.clone().into_iter().rev() {
-                if l.private != want || l.defeq != defeq {
-                    continue;
-                }
-                let Some(k) = self.m.find(l.name) else { continue };
-                let (lps, t) = (k.lparams.clone(), k.ty);
-                if self.alpha_eq(t, ty) {
-                    if lps == lparams {
-                        return Some(l.name);
-                    }
-                    break;
-                }
+            let native = self.module_aux_lemmas.iter().rev().find_map(|l| {
+                if l.private != want || l.defeq != defeq { return None; }
+                let c = self.m.find(l.name)?;
+                self.alpha_eq(c.ty, ty).then_some(l.name)
+            });
+            let n = native.or_else(|| self.interpreted_aux_lemma(ty, want, defeq));
+            if let Some(n) = n && self.m.find(n).is_some_and(|c| c.lparams == lparams) {
+                return Some(n);
             }
         }
         None

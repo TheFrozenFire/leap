@@ -117,8 +117,18 @@ impl<C: Core> Elab<C> {
             return err("deriving @[expose] not supported yet");
         }
         let class = self.resolve_deriving_ident(&cls.arg(1))?;
+        self.derive_targets(class, types.to_vec().into_iter())
+    }
+
+    pub(super) fn derive_targets(&mut self, class: Name, mut targets: std::vec::IntoIter<Name>) -> R<()> {
         let name = self.m.st_ref().names.display(class);
-        for &t in types {
+        while let Some(&t) = targets.as_slice().first() {
+            // Lean elaborates each target's generated commands before asking for the next
+            // instance name or elaborating the next handler's binders.
+            if !self.effects.commands.is_empty() {
+                self.queue_handler_command(super::command::HandlerCommand::Derive { class, targets });
+                return Ok(());
+            }
             match name.as_str() {
                 "Inhabited" => self.derive_inhabited(t)?,
                 "BEq" => self.derive_beq(t)?,
@@ -127,9 +137,29 @@ impl<C: Core> Elab<C> {
                 "Hashable" => self.derive_hashable(t)?,
                 "ReflBEq" => self.derive_lawful_class(t, "ReflBEq")?,
                 "LawfulBEq" => self.derive_lawful_class(t, "LawfulBEq")?,
+                "SizeOf" => {
+                    let exported = if !self.module_file {
+                        crate::modules::Exported::AsIs
+                    } else if self.m.st_ref().names.is_private(t) {
+                        crate::modules::Exported::Absent
+                    } else {
+                        crate::modules::Exported::AsIs
+                    };
+                    let has_private_ctor = matches!(
+                        self.m.find(t).map(|c| &c.kind),
+                        Some(crate::env::Kind::Induct { ctors, .. }) if ctors.iter().any(|&c| self.m.st_ref().names.is_private(c))
+                    );
+                    let functions_export = if self.module_file && has_private_ctor && exported == crate::modules::Exported::AsIs {
+                        crate::modules::Exported::Axiom
+                    } else {
+                        exported
+                    };
+                    self.add_size_of_instances(t, functions_export, exported)?;
+                }
                 // Lean's own handlers of a class without a native port, a project's.
-                _ => return self.lean_meta_derive(class, types),
+                _ => return self.lean_meta_derive(class, targets.as_slice()),
             }
+            targets.next();
         }
         Ok(())
     }
@@ -181,22 +211,29 @@ impl<C: Core> Elab<C> {
             self.m.st().names.append(self.scope.ns, full)
         };
         let lctx = self.m.lctx();
-        let s = self.m.save();
-        let r = self.inhabited_value(ind, ctor, hyps);
+        let s = self.save_elab();
+        let before = self.aux_decls.len();
+        let private_ctor = self.m.st_ref().names.is_private(ctor);
+        let exporting = self.replace_exporting(!private_ctor);
+        let declaration = std::mem::replace(&mut self.decl_name, aux);
+        let r = self.with_aux_name_base(aux, |me| me.inhabited_value(ind, ctor, hyps));
+        self.decl_name = declaration;
+        self.set_exporting(exporting);
         let (aux_ty, aux_val, used) = match r {
             Ok(v) => v,
             Err(_) => {
-                self.m.restore(s);
+                self.restore_elab(&s);
                 self.m.set_lctx(lctx);
                 return Ok(false);
             }
         };
         self.m.set_lctx(lctx);
+        self.commit_aux_since(before)?;
         let hints = self.regular_hints(aux_val);
         let c = crate::env::Const { name: aux, lparams: ind.lparams.clone(), ty: aux_ty, kind: crate::env::Kind::Def { value: aux_val, hints }, unsafe_: false };
         // `addDecl` in the handler's exporting context (`withExporting (isExporting := !isPrivateName ctorName)`):
         // the body is public unless the constructor is private.
-        let export = if !self.module_file || !self.m.st_ref().names.is_private(ctor) {
+        let export = if !self.module_file || !private_ctor {
             crate::modules::Exported::AsIs
         } else {
             crate::modules::Exported::Axiom
@@ -1145,16 +1182,15 @@ impl<C: Core> Elab<C> {
     fn derive_repr(&mut self, t: Name) -> R<()> {
         let ind = self.induct(t)?;
         let Some(crate::env::Kind::Induct { all, nnested, .. }) = self.m.find(t).map(|c| c.kind.clone()) else { return err("not an inductive type") };
-        if nnested > 0 {
-            return err("deriving Repr for a nested inductive type not supported yet");
-        }
         let inst = self.derived_inst_name("Repr", &ind)?;
         if all.len() == 1 {
             let aux = {
                 let n = self.m.n("repr");
                 self.m.st().names.append(inst, n)
             };
-            let def = self.repr_aux_def(&ind, aux, None)?;
+            let single = [(t, aux)];
+            let block = (nnested > 0).then_some(single.as_slice());
+            let def = self.repr_aux_def(&ind, aux, block)?;
             self.ds_command(def);
             let cmd = self.instance_cmd("Repr", &ind, inst, aux, true)?;
             self.ds_command(cmd);

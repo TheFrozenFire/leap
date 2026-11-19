@@ -196,13 +196,29 @@ impl Store {
     }
     /// Head and arguments of an application.
     pub fn app_args(&self, mut e: Expr) -> (Expr, Args) {
-        let mut args = Args::new();
-        while let E::App(f, a) = self.get(e) {
-            args.push(a);
-            e = f;
+        // Walk towards the head and fill the inline arguments from the end.
+        let mut inline = [Expr(0); 8];
+        let mut begin = inline.len();
+        loop {
+            let n = self.ex.node(e);
+            if n.tag != T_APP {
+                return (e, Args::from_slice(&inline[begin..]));
+            }
+            if begin == 0 { break; }
+            begin -= 1;
+            inline[begin] = Expr(n.b);
+            e = Expr(n.a);
         }
-        args.reverse();
-        (e, args)
+        let mut prefix = Args::new();
+        loop {
+            let n = self.ex.node(e);
+            if n.tag != T_APP { break; }
+            prefix.push(Expr(n.b));
+            e = Expr(n.a);
+        }
+        prefix.reverse();
+        prefix.extend_from_slice(&inline);
+        (e, prefix)
     }
     pub fn const_name(&self, e: Expr) -> Option<Name> {
         match self.get(e) {
@@ -221,28 +237,27 @@ impl Store {
         self.head_const(e) == Some(n) && self.app_nargs(e) == nargs
     }
     pub fn app_arg(&self, e: Expr, i: usize) -> Expr {
-        // i-th argument from the start.
-        let n = self.app_nargs(e);
-        let mut e = e;
-        for _ in 0..(n - 1 - i) {
-            if let E::App(f, _) = self.get(e) {
-                e = f;
-            }
+        self.app_arg_rev(e, self.app_nargs(e) - 1 - i)
+    }
+    /// Argument counted from the outermost application, with zero selecting its argument.
+    pub fn app_arg_rev(&self, mut e: Expr, i: usize) -> Expr {
+        for _ in 0..i {
+            let E::App(f, _) = self.get(e) else { unreachable!("argument outside application") };
+            e = f;
         }
-        match self.get(e) {
-            E::App(_, a) => a,
-            _ => unreachable!(),
-        }
+        let E::App(_, a) = self.get(e) else { unreachable!("argument outside application") };
+        a
     }
 
     /// Replace loose bound variables: `#i` (at binder depth 0) becomes
     /// `subst[subst.len() - 1 - i]` (Lean's `instantiateRev`).
     pub fn instantiate_rev(&mut self, e: Expr, subst: &[Expr]) -> Expr {
-        if let [v] = subst {
-            return self.instantiate1(e, *v);
-        }
-        if subst.is_empty() || self.ex.closed(e) {
-            return e;
+        let Some(&last) = subst.last() else { return e };
+        let range = self.ex.lbr(e);
+        if range == 0 { return e; }
+        // When only #0 occurs, all longer substitutions share this one-variable result.
+        if subst.len() == 1 || range == 1 {
+            return self.instantiate1_open(e, last);
         }
         let mut cache = self.pool.take();
         let r = self.inst_go(e, 0, subst, &mut cache);
@@ -254,6 +269,9 @@ impl Store {
         if self.ex.lbr(e) == 0 {
             return e;
         }
+        self.instantiate1_open(e, v)
+    }
+    fn instantiate1_open(&mut self, e: Expr, v: Expr) -> Expr {
         if let Some(r) = self.ex.inst1_get(e, v) {
             return r;
         }
@@ -576,7 +594,7 @@ impl Store {
         let r = match self.get(e) {
             E::Sort(l) => {
                 let l2 = self.lv.instantiate(l, ps, us);
-                self.sort(l2)
+                if l2 == l { e } else { self.sort(l2) }
             }
             E::Const(n, ls) => {
                 let ls2 = match cache.lists.iter().find(|(a, _)| *a == ls.0) {
@@ -586,41 +604,41 @@ impl Store {
                         for l in v.iter_mut() {
                             *l = self.lv.instantiate(*l, ps, us);
                         }
-                        let ls2 = self.lv.list(&v);
+                        let ls2 = if v.as_slice() == self.lv.list_get(ls) { ls } else { self.lv.list(&v) };
                         cache.lists.push((ls.0, ls2.0));
                         ls2
                     }
                 };
-                self.cnst_l(n, ls2)
+                if ls2 == ls { e } else { self.cnst_l(n, ls2) }
             }
             E::App(f, a) => {
                 let f2 = self.ilp_go(f, ps, us, cache);
                 let a2 = self.ilp_go(a, ps, us, cache);
-                self.app(f2, a2)
+                if f2 == f && a2 == a { e } else { self.app(f2, a2) }
             }
             E::Lam(x, bi, t, b) => {
                 let t2 = self.ilp_go(t, ps, us, cache);
                 let b2 = self.ilp_go(b, ps, us, cache);
-                self.lam(x, bi, t2, b2)
+                if t2 == t && b2 == b { e } else { self.lam(x, bi, t2, b2) }
             }
             E::Pi(x, bi, t, b) => {
                 let t2 = self.ilp_go(t, ps, us, cache);
                 let b2 = self.ilp_go(b, ps, us, cache);
-                self.pi(x, bi, t2, b2)
+                if t2 == t && b2 == b { e } else { self.pi(x, bi, t2, b2) }
             }
             E::Let(x, t, v, b, nd) => {
                 let t2 = self.ilp_go(t, ps, us, cache);
                 let v2 = self.ilp_go(v, ps, us, cache);
                 let b2 = self.ilp_go(b, ps, us, cache);
-                self.mk(E::Let(x, t2, v2, b2, nd))
+                if t2 == t && v2 == v && b2 == b { e } else { self.mk(E::Let(x, t2, v2, b2, nd)) }
             }
             E::Proj(n, i, x) => {
                 let x2 = self.ilp_go(x, ps, us, cache);
-                self.mk(E::Proj(n, i, x2))
+                if x2 == x { e } else { self.mk(E::Proj(n, i, x2)) }
             }
             E::MData(kv, x) => {
                 let x2 = self.ilp_go(x, ps, us, cache);
-                self.mk(E::MData(kv, x2))
+                if x2 == x { e } else { self.mk(E::MData(kv, x2)) }
             }
             _ => e,
         };
@@ -850,6 +868,25 @@ mod tests {
                     assert_eq!(st.beta(f, &args[..n]), expected, "{depth} {n}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn argument_order_across_inline_and_spilled_spines() {
+        let mut st = store();
+        let head = st.fvar(7);
+        let mut e = head;
+        let mut args = Vec::new();
+        for i in 0..32 {
+            let (found, actual) = st.app_args(e);
+            assert_eq!(found, head);
+            assert_eq!(&actual[..], &args);
+            for (index, &arg) in args.iter().enumerate() {
+                assert_eq!(st.app_arg(e, index), arg);
+            }
+            let arg = st.nat_lit(i);
+            args.push(arg);
+            e = st.app(e, arg);
         }
     }
 

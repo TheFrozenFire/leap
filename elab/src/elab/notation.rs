@@ -89,7 +89,10 @@ impl<C: Core> Elab<C> {
                 return self.elab_app_stx(stx, expected);
             }
             if k == kk.explicit && !stx.arg(1).is_ident() && stx.arg(1).kind() != kk.explicit_univ && stx.arg(1).kind() != kk.proj {
-                return self.elab_term(&stx.arg(1), expected, true, false);
+                let term = stx.arg(1);
+                // Lean's `elabExplicit` strips the parentheses of `@(term)` before disabling implicit lambdas.
+                let term = if term.kind() == kk.paren { term.arg(1) } else { term };
+                return self.elab_term(&term, expected, true, false);
             }
             return self.elab_atom(stx, expected);
         }
@@ -145,6 +148,9 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.num {
             return self.elab_num(stx, expected);
+        }
+        if k == kk.raw_nat_lit {
+            return Ok(self.parse_nat_lit(&stx.arg(1)));
         }
         if k == kk.scientific {
             return self.elab_scientific(stx, expected);
@@ -242,6 +248,9 @@ impl<C: Core> Elab<C> {
         if k == kk.borrowed {
             let e = self.elab_term(&stx.arg(1), expected, true, true)?;
             return Ok(self.m.st().mark_borrowed(e));
+        }
+        if k == kk.do_forward {
+            return err("`do←` may only appear as the last argument of a function application inside an enclosing `do` block, optionally inside a `fun` binder");
         }
         if k == kk.term_open {
             let saved = self.scope.clone();
@@ -372,6 +381,11 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.infer_instance_as {
             return self.elab_infer_instance_as(&stx.arg(stx.nargs() - 1), expected);
+        }
+        if k == kk.no_index {
+            let e = self.elab(&stx.arg(1), expected)?;
+            let noindex = self.m.n("noindex");
+            return Ok(self.mk_annotation(noindex, e));
         }
         if k == kk.no_implicit_lambda {
             // `mkNoImplicitLambdaAnnotation`.
@@ -723,24 +737,25 @@ impl<C: Core> Elab<C> {
 
     /// `h ▸ e`: rewrite with the equation `h` (Lean's `elabSubst`).
     fn elab_subst(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let expected = match expected {
-            Some(t) => {
-                let t = self.m.instantiate_mvars(t);
-                if self.m.st().ex.has_any_mvar(t) {
-                    self.try_postpone()?;
-                    if self.m.st().ex.has_any_mvar(t) { None } else { Some(t) }
-                } else {
-                    Some(t)
-                }
+        // `tryPostponeIfHasMVars?`: a later constraint can determine both the type of the
+        // equality proof and the result of the substitution, e.g. under an untyped lambda.
+        self.try_postpone_if_none_or_mvar(expected)?;
+        let expected = if let Some(t) = expected {
+            let t = self.m.instantiate_mvars(t);
+            if self.m.st_ref().ex.has_mvar(t) {
+                self.try_postpone()?;
+                None
+            } else {
+                Some(t)
             }
-            None => None,
+        } else {
+            None
         };
         self.synthesize(Postpone::Yes)?;
-        let mut heq = self.elab(&stx.arg(0), None)?;
-        self.synthesize(Postpone::No)?;
+        let mut heq = self.with_synthesize(|elab| elab.elab(&stx.arg(0), None))?;
         let ht = self.m.infer(heq)?;
         let ht = self.m.instantiate_mvars(ht);
-        let ht = self.m.whnf_r(ht);
+        let ht = if self.m.st_ref().head_const(ht) == Some(self.m.k().eq) { ht } else { self.m.whnf(ht) };
         let (f, args) = self.m.st().app_args(ht);
         if self.m.st().const_name(f) != Some(self.m.k().eq) || args.len() != 3 {
             return err("invalid `▸` notation, equality expected");
@@ -963,7 +978,7 @@ impl<C: Core> Elab<C> {
         Ok(self.mk_const_app("OfScientific.ofScientific", &[u], &[ty, instance, mantissa, negative, exponent]))
     }
 
-    fn elab_num(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+    fn parse_nat_lit(&mut self, stx: &Syntax) -> Expr {
         let s = stx.arg(0).atom_val().unwrap_or("0").replace('_', "");
         let v: num_bigint::BigUint = if let Some(h) = s.strip_prefix("0x").or(s.strip_prefix("0X")) {
             num_bigint::BigUint::parse_bytes(h.as_bytes(), 16).unwrap_or_default()
@@ -974,7 +989,11 @@ impl<C: Core> Elab<C> {
         } else {
             s.parse().unwrap_or_default()
         };
-        let lit = self.m.mk_nat_big(v);
+        self.m.mk_nat_big(v)
+    }
+
+    fn elab_num(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let lit = self.parse_nat_lit(stx);
         let u = self.m.new_lmvar();
         let su = self.m.st().sort(u);
         let ty = self.m.new_mvar(su, MKind::Synthetic);
@@ -1052,11 +1071,11 @@ impl<C: Core> Elab<C> {
         let e = stx.arg(1);
         let ty = stx.arg(3);
         if ty.nargs() == 0 {
-            // `(e :)`: elaborate without the expected type.
-            let v = self.elab(&e, None)?;
+            // `(e :)` solves its own postponed terms before enforcing the surrounding expected type.
+            let v = self.with_synthesize(|elab| elab.elab(&e, None))?;
             return self.ensure_has_type(expected, v);
         }
-        let t = self.elab_type(&ty.arg(0))?;
+        let t = self.with_synthesize_partial(|elab| elab.elab_type(&ty.arg(0)))?;
         let v = self.elab_ensuring(&e, Some(t))?;
         Ok(v)
     }

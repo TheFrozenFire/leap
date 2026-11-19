@@ -5,6 +5,7 @@
 - *.preown
 - *.kernelbase*
 - *.gatesnap
+- /snap/*/term-index.bin
 - *heldout*
 - .lake/packages/mathlib/.lake/build/
 - .lake/packages/batteries/.lake/build/
@@ -23,6 +24,8 @@
 + /pgo/
 + /pgo/mathlib-lean-path.txt
 + /pgo/meta-train-451.jsonl
++ /pgo/native-layout/
++ /pgo/native-layout/***
 + /verif-elab/
 + /verif-elab/corpus.jsonl
 + /verif-elab/baseline.jsonl

@@ -1,6 +1,7 @@
 module
 
 public import Lean
+import all Lean.Elab.MutualInductive
 public import Lean.Compiler.Options
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
 public import Lean.Meta.Tactic.Cbv.Opaque
@@ -440,6 +441,10 @@ def simprocsArray (useDefault : Bool) (sets : Array Name) (listed : Array (Name 
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
   IO.ofExcept (← runCoreIO (Simp.isSimproc n) env opts)
 
+/-- The lemma for this statement and visibility in the module-local auxiliary lemma cache. -/
+def cachedAuxLemma (s : AuxLemmas) (type : Expr) (isPrivate defeq : Bool) : Name :=
+  (s.lemmas.find? { type, isPrivate, defeq }).map (·.1) |>.getD .anonymous
+
 /-- The `Simp.Config` of a native simp run: Lean's default (`Simp.neutralConfig` when `neutral`) with the run's
 settings. -/
 def simpConfig (neutral implicitDefEqProofs' useDsimp failIfUnchanged' zetaDelta' iota' contextual' unfoldPartialApp' decide' arith' : Bool)
@@ -676,9 +681,9 @@ def attributeKind (env : Environment) (n : Name) : IO Nat := do
 def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
   return (getAttributeImpl env n).toOption.map (·.ref)
 
-/-- Whether attribute `n` is applied after the declaration is compiled (`AttributeApplicationTime.afterCompilation`). -/
-def attributeAfterCompilation (env : Environment) (n : Name) : IO Bool :=
-  return (getAttributeImpl env n).toOption.any (·.applicationTime == .afterCompilation)
+/-- The phase at which the registered handler runs, with the ordinary type-checking phase for unknown attributes. -/
+def attributeApplicationTime (env : Environment) (n : Name) : IO AttributeApplicationTime :=
+  return (getAttributeImpl env n).toOption.map (·.applicationTime) |>.getD .afterTypeChecking
 
 /-- `env` after the scope operations `ops` on scoped extension `ext`, in order: `pushScope` (0), `popScope` (1),
 `activateScoped ns` (2) or `setDelimitsLocal depth` (3), as Lean's `section`, `namespace`, `end`, `open` and `in`
@@ -996,7 +1001,9 @@ def decodedExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, classExtension.name,
       defeqAttr.ext.name, backwardDefeqAttr.ext.name, coeExt.ext.name, instanceExtension.ext.name, protectedExt.name,
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
-      unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name]
+      unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
+      Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
+      aliasExtension.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -1083,6 +1090,33 @@ unsafe def extEntries (decl : Name) (keys : Array DiscrTree.Key) (priority : Nat
     IO (Array RecordEntry) :=
   let thm : Ext.ExtTheorem := { declName := decl, keys, priority }
   return #[recordEntry Ext.extExtension.ext.name (scopedEntry scope thm)]
+
+/-- Declaration `n`'s equation theorems `thms` (Mathlib's `@[eqns]`). -/
+unsafe def eqnsEntries (n : Name) (thms : Array Name) : IO (Array RecordEntry) :=
+  return #[recordEntry `eqnsAttribute (n, thms)]
+
+/-- Reflexivity lemma `n` (`@[refl]`) with discrimination keys `keys`, global when `scope` is anonymous. -/
+unsafe def reflEntries (n : Name) (keys : Array DiscrTree.Key) (scope : Name) : IO (Array RecordEntry) :=
+  return #[recordEntry Rfl.reflExt.ext.name (scopedEntry scope (n, keys))]
+
+/-- Monotonicity lemma `n` for `partial_fixpoint` (`@[partial_fixpoint_monotone]`) with discrimination keys `keys`,
+global when `scope` is anonymous. -/
+unsafe def monotoneEntries (n : Name) (keys : Array DiscrTree.Key) (scope : Name) : IO (Array RecordEntry) :=
+  return #[recordEntry Monotonicity.monotoneExt.ext.name (scopedEntry scope (n, keys))]
+
+/-- Simp congruence theorem `n` (`@[congr]`) for function `f`, its hypotheses at positions `hyps`. -/
+unsafe def congrEntries (n f : Name) (hyps : Array Nat) (priority : Nat) (scope : Name) : IO (Array RecordEntry) :=
+  let e : SimpCongrTheorem := { theoremName := n, funName := f, hypothesesPos := hyps, priority }
+  return #[recordEntry congrExtension.ext.name (scopedEntry scope e)]
+
+/-- Default instance `n` of class `cls` (`@[default_instance]`). -/
+unsafe def defaultInstanceEntries (n cls : Name) (priority : Nat) : IO (Array RecordEntry) :=
+  let e : DefaultInstanceEntry := { className := cls, instanceName := n, priority }
+  return #[recordEntry defaultInstanceExtension.name e]
+
+/-- The alias `a` of `t` (`export`). -/
+unsafe def aliasEntries (a t : Name) : IO (Array RecordEntry) :=
+  return #[recordEntry aliasExtension.name ((a, t) : AliasEntry)]
 
 /-- Custom eliminator `n` for `typeNames`, of `induction` or of `cases`, global when `scope` is anonymous. -/
 unsafe def customEliminatorEntries (n : Name) (induction : Bool) (typeNames : Array Name) (scope : Name) :
@@ -1255,12 +1289,13 @@ unsafe def recordsExportUnsafe (env : Environment)
 def recordExtensions : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
-    #[instanceExtension.ext.name, customEliminatorExt.ext.name, Ext.extExtension.ext.name,
+    #[classExtension.name, instanceExtension.ext.name, customEliminatorExt.ext.name, Ext.extExtension.ext.name,
       reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
       namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
-      coeExt.ext.name] ++
+      coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
+      defaultInstanceExtension.name, aliasExtension.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -1323,6 +1358,37 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
         | .scoped ns _ => .scoped ns proc
       out := out.push (record [("simproc", nameToJson e.declName), ("set", nameToJson attr), ("post", toJson e.post),
         ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[⟨ext.ext.name, unsafeCast added⟩])
+  if changed.contains classExtension.name then
+    let oldCount := (classExtension.getEntries env₀).length
+    let entries := classExtension.getEntries env
+    for entry in (entries.take (entries.length - oldCount)).reverse do
+      out := out.push (record [("class", nameToJson entry.name), ("outParams", toJson entry.outParams),
+        ("outLevelParams", toJson entry.outLevelParams)], #[recordEntry classExtension.name entry])
+  if changed.contains Rfl.reflExt.ext.name then
+    for entry in newEntries Rfl.reflExt env₀ env do
+      let (scope, (n, keys)) := scopeOf entry
+      out := out.push (record [("refl", nameToJson n), ("keys", toJson (keys.map keyToString)),
+        ("scope", scope)], #[recordEntry Rfl.reflExt.ext.name entry])
+  if changed.contains Monotonicity.monotoneExt.ext.name then
+    for entry in newEntries Monotonicity.monotoneExt env₀ env do
+      let (scope, (n, keys)) := scopeOf entry
+      out := out.push (record [("partialFixpointMonotone", nameToJson n), ("keys", toJson (keys.map keyToString)),
+        ("scope", scope)], #[recordEntry Monotonicity.monotoneExt.ext.name entry])
+  if changed.contains congrExtension.ext.name then
+    for entry in newEntries congrExtension env₀ env do
+      let (scope, e) := scopeOf entry
+      out := out.push (record [("congr", nameToJson e.theoremName), ("fun", nameToJson e.funName),
+        ("hyps", toJson e.hypothesesPos), ("priority", e.priority), ("scope", scope)],
+        #[recordEntry congrExtension.ext.name entry])
+  if changed.contains defaultInstanceExtension.name then
+    for entry in ← newModuleEntries env₀ env defaultInstanceExtension.name do
+      let e : DefaultInstanceEntry := unsafeCast entry
+      out := out.push (record [("defaultInstance", nameToJson e.instanceName), ("class", nameToJson e.className),
+        ("priority", e.priority)], #[⟨defaultInstanceExtension.name, entry⟩])
+  if changed.contains aliasExtension.name then
+    for entry in ← newModuleEntries env₀ env aliasExtension.name do
+      let (a, t) : AliasEntry := unsafeCast entry
+      out := out.push (record [("alias", nameToJson a), ("target", nameToJson t)], #[⟨aliasExtension.name, entry⟩])
   if changed.contains instanceExtension.ext.name then
     for entry in newEntries instanceExtension env₀ env do
       let (scope, e) := scopeOf entry
@@ -1374,7 +1440,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       for e in moduleEntries env ext do
         let (n, thms) := eqnsEntry e
         unless old.contains n do
-          out := out.push (record [("eqns", nameToJson n), ("thms", Json.arr (thms.map nameToJson))], #[])
+          out := out.push (record [("eqns", nameToJson n), ("thms", Json.arr (thms.map nameToJson))], #[⟨`eqnsAttribute, e⟩])
   for (attr, ext) in ← grindExtensions do
     unless changed.contains ext.ext.name do continue
     for entry in newEntries ext env₀ env do
@@ -1486,6 +1552,17 @@ those of a class without a native port, a project's own among them. -/
 def derivingCommand (className : Name) (typeNames : Array Name) : Command.CommandElab := fun _ =>
   Lean.Elab.applyDerivingHandlers className typeNames
 
+/-- Finalize the computed fields of a checked inductive block. The native elaborator supplies the
+resolved type names and field syntax. The mutual definitions generated here re-enter it through
+`elabCommand`; the compiler gets their constructor and projection overrides in the same environment. -/
+def computedFieldsCommand : Command.CommandElab := fun block => do
+  let views := block.getArgs.map fun type =>
+    let computedFields := type[1].getArgs.map fun cf =>
+      { ref := cf, modifiers := cf[0], fieldId := cf[1].getId, type := ⟨cf[3]⟩,
+        matchAlts := ⟨cf[4]⟩ : Command.ComputedFieldView }
+    { (default : Command.InductiveView) with declName := type[0].getId, computedFields }
+  Command.applyComputedFields views
+
 /-- Lean's delta deriving for the definition `declName` (`elabMutualDef`'s `processDeriving`): each class of its
 `deriving` clause (`classes`, `derivingClass` syntax), as a command. -/
 def defDerivingCommand (declName : Name) (classes : Array Syntax) : Command.CommandElab := fun _ =>
@@ -1546,6 +1623,7 @@ def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension
         add scope ns (.token tk)
       (p.info.collectKinds {}).forM fun k _ => add 0 .anonymous (.kind k)
       add scope ns (.parser cat d leading p prio)
+      Command.liftCoreM <| Parser.runParserAttributeHooks cat d (builtin := false)
 
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}

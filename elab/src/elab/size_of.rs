@@ -28,10 +28,10 @@ struct NestedCx<'a> {
 }
 
 impl<C: Core> Elab<C> {
-    /// `mkSizeOfInstances` for the block of `ty`, its constants exported as `exported`.
-    pub(super) fn add_size_of_instances(&mut self, ty: Name, exported: Exported) -> R<()> {
+    /// `mkSizeOfInstances` for the block of `ty`, with the instances exposed even when a constructor is private.
+    pub(super) fn add_size_of_instances(&mut self, ty: Name, functions_export: Exported, exported: Exported) -> R<()> {
         let size_of = self.m.n("SizeOf");
-        if self.m.find(size_of).is_none() {
+        if !self.m.opts().gen_size_of || self.m.find(size_of).is_none() {
             return Ok(());
         }
         let Some(k) = self.m.find(ty).cloned() else { return err("unknown inductive type") };
@@ -52,7 +52,7 @@ impl<C: Core> Elab<C> {
         }
         for (i, rec) in recs.into_iter().enumerate() {
             let name = self.append_index_after(base, i + 1);
-            self.mk_size_of_fn(rec, name, exported)?;
+            self.mk_size_of_fn(rec, name, functions_export)?;
             fns.push(name);
             rec_map.insert(rec, name);
         }
@@ -352,8 +352,7 @@ impl<C: Core> Elab<C> {
         let exported = if exported == Exported::Absent { Exported::Absent } else { Exported::AsIs };
         self.add_derived(res?, exported, &[])?;
         // `registerInstance`, in force at once for the block's spec theorems.
-        let nj = crate::run::name_json(&self.m.st_ref().names, name);
-        let red = serde_json::json!({ "reducibility": nj, "status": "instanceReducible", "scope": null });
+        let red = crate::record::Record::Reducibility { name, status: "instanceReducible".into(), scope: None };
         self.m.add_entry(&red);
         self.effects.entries.push(red);
         let rec = self.instance_record(name, 1000)?;

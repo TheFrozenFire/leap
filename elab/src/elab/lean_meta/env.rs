@@ -13,7 +13,7 @@ use lean_rt::interp::{Own, Prim, R, Rt, trap};
 use lean_rt::name::NameKey;
 use lean_rt::obj::*;
 use crate::shared::Shared;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 type H<C> = MetaHost<C>;
 
@@ -215,7 +215,7 @@ pub struct Exts {
     /// The current view's IR extension states (`irBaseExts`), by module and extension index.
     ir_states: FxHashMap<(u32, usize), State>,
     /// Each extension's immutable imported-entry table, in the importing module's header order.
-    ordered_entries: FxHashMap<(u32, usize, EntrySource), State>,
+    ordered_entries: FxHashMap<(u32, usize, EntrySource), OrderedEntries>,
     versions: Vec<im::HashMap<usize, State>>,
     /// Slots whose last environment reference has been released.
     free_versions: Vec<usize>,
@@ -323,9 +323,9 @@ pub struct Exts {
     /// The cached states of those extensions (by index), with their `PersistentEnvExtension` and how many of the
     /// current module's records they hold.
     pub applied: Shared<realize::Retained<(O, usize)>>,
-    /// The persistent Lean names `contains` found in this declaration and module (a constant found stays found
-    /// until either changes), by address, and the persistent environment object last checked.
-    pub found: rustc_hash::FxHashSet<usize>,
+    /// The Lean names `contains` found in this declaration and module (a constant found stays found until either
+    /// changes).
+    pub found: Found,
     /// The last environment whose shape was checked, owned until the declaration ends.
     checked_env: Option<CheckedEnvironment>,
 }
@@ -699,6 +699,37 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
     Ok(d)
 }
 
+/// A Lean array in import order. Its image fields are already persistent. The cache's own reference
+/// keeps Lean updates copy-on-write until the view is released.
+struct OrderedEntries {
+    array: State,
+    /// Fields outside the dependency images for which the array owns a reference.
+    owned: Vec<O>,
+}
+
+impl OrderedEntries {
+    fn new(fields: &[O], owned: Vec<O>) -> Self {
+        for &field in &owned {
+            inc(field);
+        }
+        Self { array: State(lean_rt::prims::array::mk_array(fields)), owned }
+    }
+}
+
+impl Drop for OrderedEntries {
+    fn drop(&mut self) {
+        if unsafe { is_exclusive(self.array.0) } {
+            // The array is about to die. Release its counted fields without faulting in immutable
+            // image objects to decrement their zero reference counts. Other readers, if present,
+            // take the complete ordinary Lean array and its field ownership with them.
+            unsafe { set_array_size(self.array.0, 0); }
+            for &field in &self.owned {
+                dec(field);
+            }
+        }
+    }
+}
+
 /// `importedEntries` of extension `name` in Lean's order for module `module`: per imported module, an image's
 /// entries at the level imported (from `per_image`, by image) or, imported without data, its IR's; a build module's
 /// from `build` (by name), else none.
@@ -706,32 +737,31 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
     build: &FxHashMap<String, O>) -> R<O> {
     let key = (module.0, extension, source);
     if let Some(entries) = rt.host.exts.ordered_entries.get(&key) {
-        inc(entries.0);
-        return Ok(entries.0);
+        inc(entries.array.0);
+        return Ok(entries.array.0);
     }
     let srcs = imported(rt, module)?.srcs.clone();
     let mut out = Vec::with_capacity(srcs.len());
+    let mut owned = Vec::new();
     for (src, has_data) in srcs {
         let es = match src {
             Src::Image(i) if has_data => per_image(rt, i as usize)?,
             Src::Image(i) => ir_entries(rt, i as usize, name),
             Src::Build(n) => {
                 let t = rt.host.elab().m.st_ref().names.display(n);
-                build.get(&t).copied()
+                let entry = build.get(&t).copied();
+                if let Some(field) = entry && !is_scalar(field) && !unsafe { is_persistent(field) } {
+                    owned.push(field);
+                }
+                entry
             }
         };
-        out.push(match es {
-            Some(es) => {
-                inc(es);
-                es
-            }
-            None => empty_array_literal(),
-        });
+        out.push(es.unwrap_or_else(empty_array_literal));
     }
-    let entries = lean_rt::prims::array::mk_array(&out);
-    inc(entries);
-    rt.host.exts.ordered_entries.insert(key, State(entries));
-    Ok(entries)
+    let entries = OrderedEntries::new(&out, owned);
+    let returned = entries.array.clone().into_object();
+    rt.host.exts.ordered_entries.insert(key, entries);
+    Ok(returned)
 }
 
 // `Environment.getModuleIdx? (env) (moduleName)`: its position among the environment's imports.
@@ -760,6 +790,22 @@ fn names<C: Core>(h: &mut H<C>, ns: &[Name]) -> O {
         l = mk(1, &[lean_name(h, n), l], 0);
     }
     l
+}
+
+/// A Lean `DefinitionVal` of the `ConstantVal` `cv` (consumed), with the mutual block `all` (consumed).
+fn definition_val<C: Core>(h: &mut H<C>, cv: O, value: crate::expr::Expr, hints: Hints, all: O, unsafe_: bool) -> O {
+    let hints = match hints {
+        Hints::Opaque => bx(0),
+        Hints::Abbrev => bx(1),
+        Hints::Regular(k) => {
+            let o = mk(2, &[], 4);
+            unsafe { *(ctor_scalar(o, 0, 0) as *mut u32) = k };
+            o
+        }
+    };
+    let v = mk(0, &[cv, expr(h, value), hints, all], 1);
+    unsafe { *ctor_scalar(v, 4, 0) = if unsafe_ { 0 } else { 1 } };
+    v
 }
 
 /// The Lean `ConstantInfo` of an engine constant, borrowed from the cache, which holds a reference until the module changes.
@@ -794,18 +840,8 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
             (0, v)
         }
         Kind::Def { value, hints } => {
-            let hints = match hints {
-                Hints::Opaque => bx(0),
-                Hints::Abbrev => bx(1),
-                Hints::Regular(k) => {
-                    let o = mk(2, &[], 4);
-                    unsafe { *(ctor_scalar(o, 0, 0) as *mut u32) = *k };
-                    o
-                }
-            };
-            let v = mk(0, &[cv, expr(h, *value), hints, all1(h)], 1);
-            unsafe { *ctor_scalar(v, 4, 0) = if c.unsafe_ { 0 } else { 1 } };
-            (1, v)
+            let all = all1(h);
+            (1, definition_val(h, cv, *value, *hints, all, c.unsafe_))
         }
         Kind::Thm { value } => (2, mk(0, &[cv, expr(h, *value), all1(h)], 0)),
         Kind::Opaque { value } => {
@@ -1142,6 +1178,53 @@ pub(super) fn module_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: O) -> R<O>
 }
 
 /// Whether `env` (borrowed) is an `Environment` in its public scope (`isExporting`).
+/// Names `contains` found: persistent ones by address, those Lean code built by their structure (retained).
+#[derive(Default)]
+pub struct Found {
+    persistent: FxHashSet<usize>,
+    built: FxHashSet<NameKey>,
+}
+
+impl Found {
+    pub(super) fn is_empty(&self) -> bool {
+        self.persistent.is_empty() && self.built.is_empty()
+    }
+    /// Whether `name` (borrowed) was found.
+    pub(super) fn contains(&self, name: O) -> bool {
+        if unsafe { (*name).rc } == 0 { self.persistent.contains(&(name as usize)) } else { self.built.contains(&NameKey(name)) }
+    }
+    /// Note `name` (borrowed) found.
+    pub(super) fn insert(&mut self, name: O) {
+        if unsafe { (*name).rc } == 0 {
+            self.persistent.insert(name as usize);
+        } else if !self.built.contains(&NameKey(name)) {
+            inc(name);
+            self.built.insert(NameKey(name));
+        }
+    }
+    pub fn clear(&mut self) {
+        self.persistent.clear();
+        for k in self.built.drain() {
+            dec(k.0);
+        }
+    }
+}
+
+impl Clone for Found {
+    fn clone(&self) -> Self {
+        for k in &self.built {
+            inc(k.0);
+        }
+        Found { persistent: self.persistent.clone(), built: self.built.clone() }
+    }
+}
+
+impl Drop for Found {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
 fn exporting(env: O) -> bool {
     unsafe { ctor_num_objs(env) == 8 && *ctor_scalar(env, 8, 0) != 0 }
 }
@@ -1328,8 +1411,8 @@ fn contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         && checked.object.0 == env && !checked.exporting
         && (checked.scope == 0 || checked.scope == rt.host.exts.realizations.active())
         && (a[2] & 1 == 0 || rt.host.elab().async_realized.is_empty())
-        && !is_scalar(name) && unsafe { (*name).rc } == 0
-        && rt.host.exts.found.contains(&(name as usize))
+        && !is_scalar(name)
+        && rt.host.exts.found.contains(name)
     {
         return Ok(1);
     }
@@ -1367,8 +1450,7 @@ fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
         let n = native_name(&mut rt.host, name);
         return Ok((!hidden(rt, env, n) && rt.host.elab().m.contains_public(n)) as u64);
     }
-    let persistent = !is_scalar(name) && unsafe { (*name).rc } == 0;
-    if persistent && rt.host.exts.found.contains(&(name as usize)) {
+    if !is_scalar(name) && rt.host.exts.found.contains(name) {
         return Ok(1);
     }
     let n = native_name(&mut rt.host, name);
@@ -1378,8 +1460,8 @@ fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
     // Only what is found is kept: `find` notes a miss of the hidden target, and an auxiliary declaration can make
     // a miss a hit.
     let found = rt.host.elab().m.find(n).is_some();
-    if found && persistent {
-        rt.host.exts.found.insert(name as usize);
+    if found && !is_scalar(name) {
+        rt.host.exts.found.insert(name);
     }
     Ok(found as u64)
 }
@@ -1687,6 +1769,28 @@ pub fn changed_plain_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> 
         }
     }
     Ok(out)
+}
+
+impl<C: Core> crate::elab::Elab<C> {
+    /// Look up a lemma created by Lean code in its current environment's `auxLemmasExt`.
+    pub(in crate::elab) fn interpreted_aux_lemma(&mut self, ty: crate::expr::Expr, private: bool, defeq: bool) -> Option<Name> {
+        if super::META.get().is_null() { return None; }
+        let rt = &mut super::Meta::<C>::get()?.rt;
+        let saved = std::mem::replace(&mut rt.host.elab, self);
+        let result = (|| -> R<Option<Name>> {
+            let [ext, lookup] = rt.host.fns.aux_lemma_cache;
+            let ext = State(rt.call(ext, &[])? as O);
+            let module = rt.host.elab().module;
+            let env = environment(rt, module)?;
+            let Some(state) = built_state(rt, ext.0, env.0)? else { return Ok(None) };
+            let ty = State(expr(&mut rt.host, ty));
+            let name = State(rt.call_borrowing(lookup, &[state.0 as u64, ty.0 as u64, private as u64, defeq as u64])? as O);
+            let n = native_name(&mut rt.host, name.0);
+            Ok((n != Name::ANON).then_some(n))
+        })();
+        rt.host.elab = saved;
+        result.unwrap_or_else(|e| panic!("meta layer: lookup in auxLemmasExt: {e:?}"))
+    }
 }
 
 /// The state of extension `ext` (an `EnvExtension`, borrowed) in environment `env`, when it has been built.
@@ -2207,7 +2311,6 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     rt.host.exts.envs.clear();
     if super::file_build() { rt.host.exts.headers.clear(); }
     rt.host.exts.module_constant_map = None;
-    rt.host.exts.ordered_entries.clear();
     // Frozen realization environments and returned states own their references. Lookup tables for an
     // import view can be rebuilt from its immutable entries when that view is entered again.
     rt.host.exts.imported_states.clear();
@@ -2219,6 +2322,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     ensure_import_layers(rt);
     forget_states(rt);
     rt.host.exts.forget_project_imports();
+    rt.host.exts.ordered_entries.clear();
     if let Some(paths) = &mut rt.host.exts.imported_paths { paths.release_unused(); }
     rt.host.exts.forget_terms();
     if super::file_build() { rt.host.hs.collect_lasting(); }
@@ -2502,13 +2606,7 @@ pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) -> 
     forget_record_entries(rt);
     let parts = [0, 1].map(|k| Images::index_entries(unsafe { ctor_get(root, k) }));
     rt.host.exts.module_entries.insert(module.to_string(), parts);
-    rt.host.exts.module_ir_entries.insert(module.to_string(), Images::index_entries(unsafe { ctor_get(root, 2) }));
-    if let Some(&decls) = rt.host.exts.module_ir_entries[module].get("Lean.IR.declMapExt") {
-        for k in 0..unsafe { array_size(decls) } {
-            let d = unsafe { array_get(decls, k) };
-            rt.host.exts.build_ir.entry(lean_rt::name::name_string(unsafe { ctor_get(d, 0) })).or_insert(d);
-        }
-    }
+    add_module_ir(rt, module, Images::index_entries(unsafe { ctor_get(root, 2) }));
     let module = rt.host.exts.intern_module(module);
     let es = module_entries(rt, module, true, POSTPONED);
     let Some(mut st) = rt.host.exts.pending_compilations.take() else { return Ok(()) };
@@ -2546,8 +2644,21 @@ pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<
         Some(ir) => ir.root,
         None => parts[2].root,
     };
-    rt.host.exts.module_ir_entries.insert(module.to_string(), Images::index_entries(unsafe { ctor_get(ir, lean_rt::region::module_data::ENTRIES) }));
+    add_module_ir(rt, module, Images::index_entries(unsafe { ctor_get(ir, lean_rt::region::module_data::ENTRIES) }));
     Ok(())
+}
+
+/// Build module `module`'s IR entries (by extension) for its importers. Its IR declarations are also found by name,
+/// for the interpreter of a module that has `module` only in its IR closure: one that reaches it through a private
+/// import of a `meta import`ed module, which Lean's import loads at the IR phase only.
+fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<String, O>) {
+    if let Some(&decls) = entries.get("Lean.IR.declMapExt") {
+        for k in 0..unsafe { array_size(decls) } {
+            let d = unsafe { array_get(decls, k) };
+            rt.host.exts.build_ir.entry(lean_rt::name::name_string(unsafe { ctor_get(d, 0) })).or_insert(d);
+        }
+    }
+    rt.host.exts.module_ir_entries.insert(module.to_string(), entries);
 }
 
 /// The value of an `IO` result (consumed), or a trap with its error.
@@ -3045,6 +3156,84 @@ pub(super) fn run_init<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     } as u64)
 }
 
+/// `addDecl` of an `inductDecl lparams nparams types isUnsafe` (`a` as `add_decl` takes them) from a command
+/// elaborator: the kernel declares the block, whose types, constructors and recursors are the module's constants.
+fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if !(rt.host.command && rt.host.realizing.is_empty()) {
+        return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type outside a command elaborator");
+    }
+    let d = a[0] as O;
+    let list = |mut l: O| {
+        let mut v = Vec::new();
+        while !is_scalar(l) {
+            v.push(unsafe { ctor_get(l, 0) });
+            l = unsafe { ctor_get(l, 1) };
+        }
+        v
+    };
+    let lparams: Vec<Name> = list(unsafe { ctor_get(d, 0) }).into_iter().map(|n| native_name(&mut rt.host, n)).collect();
+    let nparams = unsafe { ctor_get(d, 1) };
+    if !is_scalar(nparams) {
+        return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type's parameter count");
+    }
+    let nparams = unbx(nparams) as u32;
+    let unsafe_ = unsafe { *ctor_scalar(d, 3, 0) } != 0;
+    let mut types = Vec::new();
+    for t in list(unsafe { ctor_get(d, 2) }) {
+        let name = native_name(&mut rt.host, unsafe { ctor_get(t, 0) });
+        let ty = super::handles::to_expr(&mut rt.host, unsafe { ctor_get(t, 1) })?;
+        let mut ctors = Vec::new();
+        for k in list(unsafe { ctor_get(t, 2) }) {
+            let cn = native_name(&mut rt.host, unsafe { ctor_get(k, 0) });
+            ctors.push((cn, super::handles::to_expr(&mut rt.host, unsafe { ctor_get(k, 1) })?));
+        }
+        types.push((name, ty, ctors));
+    }
+    if let Err(e) = super::boundary::commit_command_aux(rt, a[3] as O)? {
+        return super::boundary::meta_error(rt, &format!("{e:?}"));
+    }
+    match rt.host.elab().add_lean_inductive(lparams, nparams, types, unsafe_) {
+        Ok(names) => {
+            added_constants(rt, &names, a[3] as O);
+            Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
+        }
+        Err(e) => {
+            let msg = match e {
+                crate::meta::Ex::Error(s) => s.into_text(),
+                e => format!("{e:?}"),
+            };
+            super::boundary::meta_error(rt, &msg)
+        }
+    }
+}
+
+/// `mkCasesOnImp (env) (declName)`: the native `casesOn` of the inductive type `declName` of the environment in force,
+/// as a `Declaration.defnDecl`, or `Kernel.Exception.other` with the native error.
+fn mk_cases_on_imp<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let n = native_name(&mut rt.host, a[1] as O);
+    let r = rt.host.elab().mk_cases_on(n);
+    Ok(match r {
+        Ok(c) => {
+            let Kind::Def { value, hints } = c.kind else { unreachable!("casesOn is a definition") };
+            let h = &mut rt.host;
+            let name = lean_name(h, c.name);
+            let lps = names(h, &c.lparams);
+            let ty = expr(h, c.ty);
+            let cv = mk(0, &[name, lps, ty], 0);
+            let all = names(h, &[c.name]);
+            let v = definition_val(h, cv, value, hints, all, c.unsafe_);
+            mk(1, &[mk(1, &[v], 0)], 0) as u64
+        }
+        Err(e) => {
+            let msg = match e {
+                crate::meta::Ex::Error(s) => s.into_text(),
+                e => format!("{e:?}"),
+            };
+            mk(0, &[mk(12, &[mk_string(&msg)], 0)], 0) as u64
+        }
+    })
+}
+
 /// `evalCheckMeta (env) (constName)`: `Except.ok ()`; the meta layer runs whatever IR the environment has.
 pub(super) fn eval_check_meta<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(mk(1, &[bx(0)], 0) as u64)
@@ -3052,7 +3241,8 @@ pub(super) fn eval_check_meta<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
 
 // `addDecl (decl) (forceExpose)` and the Core context and state: the declaration becomes an auxiliary
 // declaration of the one being elaborated, which later elaboration sees and the gate checks. Definitions,
-// theorems, axioms and unsafe definitions are supported; inductive types, quotients and partial definitions are not.
+// theorems, axioms, unsafe definitions and (from a command elaborator) inductive types are supported; quotients and
+// partial definitions are not.
 fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     realize::with_core_environment(rt, a[3] as O, |rt| add_decl_active(rt, a))
 }
@@ -3071,7 +3261,8 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 }
                 v
             }
-            _ => return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type or the quotient"),
+            6 => return add_inductive_decl(rt, a),
+            _ => return super::boundary::meta_error(rt, "addDecl from Lean code: the quotient"),
         }
     };
     let mut aux = Vec::new();
@@ -3140,15 +3331,29 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let force = a[1] & 1 != 0;
         let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
         let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
+        let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
+        let key = State(lean_rt::images::mk_name("Elab.async"));
+        // The native file builder sets the default checking mode. An interpreted command may
+        // override it around `addDecl` to observe a kernel exception before it continues.
+        let async_default = rt.host.elab().m.opts().elab_async;
+        let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
-        for x in aux {
-            if let Err(e) = rt.host.elab().add_lean_const(x, exporting, force) {
-                let msg = match e {
-                    crate::meta::Ex::Error(s) => s.into_text(),
-                    e => format!("{e:?}"),
-                };
-                return super::boundary::meta_error(rt, &msg);
+        let elab = rt.host.elab();
+        let result = (|| {
+            let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, exporting, force)).collect::<crate::meta::R<Vec<_>>>()?;
+            if !async_check {
+                let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
+                elab.m.validate_declarations(&batch)?;
             }
+            for (c, export) in decls { elab.publish_lean_const(c, export)?; }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            let msg = match e {
+                crate::meta::Ex::Error(s) => s.into_text(),
+                e => format!("{e:?}"),
+            };
+            return super::boundary::meta_error(rt, &msg);
         }
         added_constants(rt, &names, a[3] as O);
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
@@ -3163,7 +3368,20 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 crate::elab::decl::AuxKind::Opaque => Kind::Opaque { value: x.value },
                 crate::elab::decl::AuxKind::Axiom => Kind::Axiom,
             };
-            if let Err(e) = rt.host.elab().add_realized_const(parent, crate::env::Const { name: x.name, lparams: x.lparams, ty: x.ty, kind, unsafe_: x.unsafe_ }) {
+            let needs_reservation = {
+                let elab = rt.host.elab();
+                elab.module_file && (elab.async_proof || elab.m.st_ref().names.is_private(x.name))
+            };
+            let lean_reserved = if needs_reservation {
+                let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
+                let name = super::syntax::lean_name(&mut rt.host, x.name);
+                let f = super::fun(rt, "Lean.isReservedName");
+                rt.call_borrowing(f, &[env as u64, name as u64])? != 0
+            } else {
+                false
+            };
+            let c = crate::env::Const { name: x.name, lparams: x.lparams, ty: x.ty, kind, unsafe_: x.unsafe_ };
+            if let Err(e) = rt.host.elab().add_realized_const_with_reservation(parent, c, lean_reserved) {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
         } else {
@@ -3246,8 +3464,9 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 dec(records);
                 for (record, entries) in pairs {
                     let entries = super::frame::Owned(entries);
-                    let record = serde_json::from_str(&record).map_err(|e| lean_rt::interp::Trap(format!("realization metadata: {e}")))?;
                     let elab = rt.host.elab();
+                    let record = crate::record::Record::from_json(&mut elab.m.st().names, &crate::json::J::parse(&record))
+                        .map_err(|e| lean_rt::interp::Trap(format!("realization metadata: {e}")))?;
                     // An enclosing realization can include a nested realization's same map entry.
                     if !elab.effects.entries.contains(&record) && let Some(id) = elab.take_lean_record(record, &entries) {
                         cache_record_entries(rt, id, entries)?;
@@ -3331,6 +3550,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.grindExtensions", grind_extensions),
         ("Lean.Environment.find?", find),
         ("Lean.Kernel.Environment.find?", find),
+        ("Lean.mkCasesOnImp", mk_cases_on_imp),
         ("Lean.Environment.contains", contains),
         ("Lean.Environment.findConstVal?", find_const_val),
         ("Lean.Environment.findTask", find_task),

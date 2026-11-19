@@ -16,6 +16,8 @@ pub struct LocalInsts {
     pub(super) base: usize,
     /// The keys of each of the scope's entries.
     pub(super) entries: Vec<Vec<Key>>,
+    /// The local instances in force: those `set_local_instances` last put in, none once they are taken out.
+    pub(super) applied: Vec<(Name, u32)>,
     /// The instance entries of each constant among the environment's.
     by_name: im::HashMap<Name, Vec<u32>, rustc_hash::FxBuildHasher>,
     /// The keys and class of a constant as an instance, `None` when its type is not a class; they depend only on
@@ -33,6 +35,7 @@ impl Meta {
 
     /// Replace the scope's local instances by `local`, with their priorities, in order.
     pub(super) fn set_local_instances(&mut self, local: &[(Name, u32)]) {
+        self.local.applied = local.to_vec();
         if !self.local.entries.is_empty() { self.entries_changed(); }
         while let Some(keys) = self.local.entries.pop() {
             let i = self.info.instances.len() - 1;
@@ -141,35 +144,38 @@ mod tests {
 }
 
 /// The engine's environment entries `Meta::save_entries` saved: its records' effects on `Info` and the instance
-/// index, the scope's local instances taken out.
+/// index, with the local instances in force then.
 pub struct EntriesSnapshot {
     info: crate::info::Info,
     inst_trie: super::discr::Trie,
+    entries: Vec<Vec<Key>>,
+    applied: Vec<(Name, u32)>,
     base: usize,
     by_name: im::HashMap<Name, Vec<u32>, rustc_hash::FxBuildHasher>,
     lparams: usize,
 }
 
 impl Meta {
-    /// Save the environment's entries, before records that last only until `restore_entries`; the scope's local
-    /// instances are taken out (`set_scope` brings them back).
+    /// Save the environment's entries, before records that last only until `restore_entries`.
     pub fn save_entries(&mut self) -> EntriesSnapshot {
-        self.set_local_instances(&[]);
         EntriesSnapshot {
             info: self.info.clone(),
             inst_trie: self.inst_trie.clone(),
+            entries: self.local.entries.clone(),
+            applied: self.local.applied.clone(),
             base: self.local.base,
             by_name: self.local.by_name.clone(),
             lparams: self.instance_lparams_len(),
         }
     }
 
-    /// Go back to the entries `save_entries` saved, the scope's local instances taken out.
+    /// Go back to the entries `save_entries` saved, its local instances in force again.
     pub fn restore_entries(&mut self, saved: EntriesSnapshot) {
-        self.set_local_instances(&[]);
         self.entries_changed();
         self.info.restore(saved.info);
         self.inst_trie = saved.inst_trie;
+        self.local.entries = saved.entries;
+        self.local.applied = saved.applied;
         self.local.base = saved.base;
         self.local.by_name = saved.by_name;
         self.truncate_instance_lparams(saved.lparams);

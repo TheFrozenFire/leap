@@ -472,7 +472,7 @@ impl<C: Core> Elab<C> {
                 let head = self.m.st().app_fn(t2);
                 if let E::Const(c, _) = self.m.st().get(head) {
                     let c = self.private_to_user(c);
-                    let full = self.m.st().names.append(c, id);
+                    let full = self.m.st().names.append_scoped(c, id);
                     let cands: Vec<Name> =
                         self.resolve_global_in(Name::ANON, full).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
                     if let Some(&c) = cands.first() {
@@ -740,7 +740,7 @@ impl<C: Core> Elab<C> {
         }
         for sn in order {
             let u = self.private_to_user(sn);
-            let full = self.m.st().names.append(u, f);
+            let full = self.m.st().names.append_scoped(u, f);
             let cands: Vec<Name> = self.resolve_global_in(Name::ANON, full).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
             match cands.len() {
                 0 => continue,
@@ -1200,27 +1200,31 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `findNamedArgDependsOnCurrent?`, including binders exposed by reduction.
     fn named_depends_on_current(&mut self, s: &AppState) -> bool {
-        if s.named.is_empty() {
+        let E::Pi(_, _, _, body) = self.m.st_ref().get(s.ftype) else { return false };
+        if s.named.is_empty() || !self.m.st_ref().has_loose_bvar(body, 0) {
             return false;
         }
-        let E::Pi(_, _, _, b) = self.m.st().get(s.ftype) else { return false };
-        // Some later binder named by a named argument mentions this parameter.
-        let mut t = b;
-        let mut depth = 0u32;
-        let mut names: Vec<Name> = s.named.iter().map(|n| n.name).collect();
-        while let E::Pi(x, _, d, b2) = self.m.st().get(t) {
-            if let Some(i) = names.iter().position(|&n| n == x) {
-                let d2 = self.m.consume_type_annotations(d);
-                if self.m.st().has_loose_bvar(d2, depth) {
-                    return true;
+        let saved = self.m.lctx();
+        let ty = self.m.instantiate_beta_rev(s.ftype, &s.fargs);
+        let (params, _) = self.m.forall_telescope_reducing(ty);
+        let current = self.m.fvar_id(params[0]);
+        let mut names: Vec<_> = s.named.iter().map(|arg| arg.name).collect();
+        let mut depends = false;
+        for x in params.into_iter().skip(1) {
+            let decl = self.m.fdecl(self.m.fvar_id(x));
+            if let Some(i) = names.iter().position(|&n| n == decl.name) {
+                let ty = self.cleanup_annotations(decl.ty);
+                if self.depends_on(ty, current) {
+                    depends = true;
+                    break;
                 }
                 names.remove(i);
             }
-            t = b2;
-            depth += 1;
         }
-        false
+        self.m.set_lctx(saved);
+        depends
     }
 
     fn has_opt_auto_params(&mut self, t: Expr) -> bool {
@@ -1244,6 +1248,11 @@ impl<C: Core> Elab<C> {
             self.propagate_expected(s, &a)?;
             s.args.remove(0);
             self.elab_and_add_arg(s, a)?;
+            return Ok(true);
+        }
+        // Omitted arguments in a pattern are inferred even when the constructor gives them defaults.
+        if s.ellipsis && self.in_pattern {
+            self.add_implicit_arg(s)?;
             return Ok(true);
         }
         let pt = self.param_type(s);

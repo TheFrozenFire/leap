@@ -54,6 +54,8 @@ pub struct Elaborated {
     pub hints: Option<crate::env::Hints>,
     /// Added by an `addDecl` with no export rule (a mutual declaration of several definitions): exported as it is.
     pub as_is: bool,
+    /// Attributes of lifted `let rec` and `where` declarations, in the order the declarations were added.
+    pub lifted_attrs: Vec<(Name, Vec<Syntax>)>,
 }
 
 /// An entry of the elaboration data an auxiliary declaration replaced.
@@ -113,16 +115,13 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// How the definitions of an `addDecl` of `n` mutual definitions export `name`: a single one as `aux_export`
-    /// gives, several as they are (`addDeclCore` has no export rule for them), a private one not at all.
+    /// `addDeclCore` exports single definitions through its ordinary rules and
+    /// mutual definitions unchanged through its synchronous path.
     pub(crate) fn clique_export(&self, name: Name, kind: AuxKind, n: usize) -> crate::modules::Exported {
-        use crate::modules::Exported;
-        if n == 1 || !self.module_file {
+        if n == 1 {
             self.aux_export(name, kind)
-        } else if self.m.st_ref().names.is_private(name) {
-            Exported::Absent
         } else {
-            Exported::AsIs
+            crate::modules::Exported::AsIs
         }
     }
 
@@ -605,7 +604,7 @@ impl<C: Core> Elab<C> {
             DeclKind::Opaque => (d.arg(1), d.arg(2), if d.arg(3).nargs() > 0 { d.arg(3).arg(0) } else { Syntax::missing() }),
             _ => (d.arg(1), d.arg(2), d.arg(3)),
         };
-        let unsafe_ = stx.arg(0).has_atom("unsafe");
+        let unsafe_ = stx.arg(0).arg(5).nargs() > 0;
         // `def A.b` elaborates inside namespace `A`.
         let mut decl_univs: Vec<Name> = Vec::new();
         if !decl_id.is_missing() {
@@ -661,17 +660,13 @@ impl<C: Core> Elab<C> {
         let modifiers = super::predef::Modifiers {
             meta: mods.has_atom("meta"),
             noncomputable: mods.has_atom("noncomputable"),
-            unsafe_: mods.has_atom("unsafe"),
+            unsafe_,
             partial: mods.has_atom("partial"),
+            nonrec: mods.has_atom("nonrec"),
             attrs,
         };
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
-        let n = crate::run::name_json(&self.m.st_ref().names, self.decl_name);
-        if modifiers.meta || self.scope.meta {
-            self.mark_meta(self.decl_name);
-        } else if modifiers.noncomputable {
-            self.new_entries.push(serde_json::json!({ "noncomputable": n }));
-        }
+        self.mark_compute_kind(self.decl_name, &modifiers);
         let abbrev = matches!(kind, DeclKind::Abbrev);
         let r = self.elab_decl_core(kind, &sig, &val, unsafe_, vars, &decl_univs, attr_expose, termination, modifiers);
         // `mkDefViewOfAbbrev`'s `@[inline]`, an attribute after the declaration's own.
@@ -887,8 +882,11 @@ impl<C: Core> Elab<C> {
             let ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
             let c = self.m.ctx_erase(self.m.lctx(), &ids);
             self.m.set_lctx(c);
-            let recursive = self.mentions_ident(val, short) || !termination.is_none();
-            let f = (short != Name::ANON && recursive).then(|| self.m.push_local_raw(short, t, None, BI::Default));
+            let short_base = self.m.st_ref().names.erase_macro_scopes(short);
+            let last = self.m.st_ref().names.part(short_base);
+            let field = self.m.st().names.mk(Name::ANON, last);
+            let recursive = self.mentions_ident(val, field) || !termination.is_none();
+            let f = (short != Name::ANON && recursive && !modifiers.nonrec).then(|| self.m.push_local_raw(short, t, None, BI::Default));
             if let Some(f) = f {
                 let id = self.m.fvar_id(f);
                 self.aux_rec_decls.push((id, self.decl_name));
@@ -956,7 +954,7 @@ impl<C: Core> Elab<C> {
         let header_raw = header;
         let header = self.m.instantiate_mvars(header);
         let value = self.m.mk_lambda(&bfvars, body)?;
-        let value = self.m.instantiate_mvars(value);
+        let value = self.fill_holes_from_where_finally(self.decl_name, value, val)?;
         let recursive = fun_local.is_some_and(|f| self.depends_on(value, f));
         let mut termination = termination;
         termination.extra_params = {
@@ -980,7 +978,6 @@ impl<C: Core> Elab<C> {
         let fty = self.m.mk_binding(false, &used_ordered, header_raw, false)?;
         let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
         let fty = self.level_mvar_to_param(fty, false);
-        let fval = self.level_mvar_to_param(fval, false);
         let fty = self.m.instantiate_mvars(fty);
         let fval = self.m.instantiate_mvars(fval);
         if self.m.st().ex.has_any_mvar(fty) || self.m.st().ex.has_any_mvar(fval) {
@@ -998,7 +995,6 @@ impl<C: Core> Elab<C> {
                 let c = self.m.st().apps(c, &used_args);
                 let value = self.replace_fvar(value, f, c);
                 let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
-                let fval = self.level_mvar_to_param(fval, false);
                 self.m.instantiate_mvars(fval)
             }
             None => fval,
@@ -1074,10 +1070,21 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    pub(super) fn mark_compute_kind(&mut self, name: Name, modifiers: &super::predef::Modifiers) {
+        if modifiers.meta || self.scope.meta {
+            self.mark_meta(name);
+        } else if modifiers.noncomputable {
+            let tag = crate::record::Record::Tag(crate::record::Tag::Noncomputable, name);
+            if !self.new_entries.contains(&tag) {
+                self.new_entries.push(tag);
+            }
+        }
+    }
+
     /// Lean's `markMeta`: `n` is a `meta` declaration from now on (the compiler sees it), recorded for its importers.
     pub(in crate::elab) fn mark_meta(&mut self, n: Name) {
         if self.marked_meta.insert(n) {
-            let rec = serde_json::json!({ "meta": crate::run::name_json(&self.m.st_ref().names, n) });
+            let rec = crate::record::Record::Tag(crate::record::Tag::Meta, n);
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }

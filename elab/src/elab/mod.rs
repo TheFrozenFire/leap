@@ -13,6 +13,7 @@ mod coinductive;
 pub mod command;
 pub mod constructions;
 mod cases_on_same_ctor;
+mod computed_fields;
 mod config_eval;
 mod core_macros;
 mod inductive;
@@ -162,11 +163,20 @@ pub type Synth = im::HashMap<u32, SynthKind, std::hash::BuildHasherDefault<rustc
 pub enum SynthKind {
     TypeClass,
     Coe { e: Expr, expected: Expr },
-    Postponed { stx: Syntax, lctx: Ctx },
+    Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<PostponedContext> },
     /// A `by` block (Lean's `tacticCode`), the local context it was written in and the declaration it belongs to
     /// (Lean's `SavedContext`, whose `declName?` `decl_name%` reads); `delay_on_mvars`: it runs only once its goal has
     /// no unassigned metavariables.
     Tactic { stx: Syntax, lctx: Ctx, decl_name: Name, delay_on_mvars: bool },
+}
+
+/// The lexical context of a term resumed by synthetic metavariable synthesis.
+#[derive(Debug)]
+pub struct PostponedContext {
+    scope: Scope,
+    options: crate::meta::Opts,
+    decl_name: Name,
+    level_names: Vec<Name>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -207,7 +217,7 @@ pub struct Elab<C: Core> {
     /// The namespaces the current command registered that importers do not know yet.
     pub new_namespaces: Vec<Name>,
     /// The elaboration data records the current command made, for importers (`TermElab.lean meta`'s kinds).
-    pub new_entries: Vec<serde_json::Value>,
+    pub new_entries: Vec<crate::record::Record>,
     /// Whether commands come from a file being built (`new_file`), rather than a corpus preamble's replay, whose
     /// effects are already in the snapshot.
     pub in_file: bool,
@@ -224,6 +234,11 @@ pub struct Elab<C: Core> {
     pub struct_auto_params: Vec<(Name, Name)>,
     /// The fields of the structure being elaborated declared `protected`.
     pub struct_protected: Vec<Name>,
+    /// Parameter binder info overrides on projections of the structure being elaborated (`elabParamInfoUpdatesForField`),
+    /// keyed by field name, each entry `(param_index, new_bi)`.
+    pub struct_param_overrides: Vec<(Name, Vec<(usize, BI)>)>,
+    /// The fields of the structure being elaborated declared `private`.
+    struct_private: Vec<Name>,
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
     /// Lean's `auxDeclToFullName`: the locals standing for definitions being defined, with their full names.
@@ -330,6 +345,8 @@ pub struct Elab<C: Core> {
     /// The declarations given an inline attribute (the kind as `InlineAttributeKind` numbers them), set before the
     /// command's definitions are compiled: by an attribute application (`true`) or Lean's `setInlineAttribute`.
     pub inline_marks: Vec<(Name, u8, bool)>,
+    /// The declarations the command gave `@[extern]` (Lean's `isExtern`).
+    pub extern_decls: rustc_hash::FxHashSet<Name>,
     /// The declarations Lean's elaboration gives an implementation (`setImplementedBy`), set before the command's
     /// definitions are compiled.
     pub implemented_by: Vec<(Name, Name)>,
@@ -345,6 +362,8 @@ pub struct Elab<C: Core> {
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
     pub module_matchers: Vec<Name>,
+    /// Subset of `module_matchers` created with `bootstrap.genMatcherCode = false` (`MatcherKey.compile = false`).
+    pub module_uncompiled_matchers: rustc_hash::FxHashSet<Name>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
     pub(in crate::elab) module_macros: Vec<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// The declaration order of the module's native macros.
@@ -472,6 +491,8 @@ impl<C: Core> Elab<C> {
             struct_inherited_defaults: Vec::new(),
             struct_auto_params: Vec::new(),
             struct_protected: Vec::new(),
+            struct_param_overrides: Vec::new(),
+            struct_private: Vec::new(),
             decl_short: Name::ANON,
             aux_rec_decls: Vec::new(),
             tactic_hygienic: true,
@@ -514,12 +535,14 @@ impl<C: Core> Elab<C> {
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
             inline_marks: Vec::new(),
+            extern_decls: Default::default(),
             implemented_by: Vec::new(),
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
             compiled_at_once: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
+            module_uncompiled_matchers: Default::default(),
             module_macros: Vec::new(),
             macro_seq: 0,
             module_aux_lemmas: Vec::new(),
@@ -602,6 +625,7 @@ impl<C: Core> Elab<C> {
         self.auto_bound_sorries.clear();
         self.unknown_dotted = None;
         self.aux_decls.clear();
+        self.aux_rec_decls.clear();
         self.simp_unify_failed.clear();
         self.omega_heads.clear();
         self.simp_param_deps.clear();
@@ -681,7 +705,7 @@ impl<C: Core> Elab<C> {
                         if self.contains_pending_mvar(old) || self.contains_pending_mvar(v) {
                             return Ok(false);
                         }
-                        return err(format!("synthesized type class instance is not definitionally equal to expression inferred by typing rules: {}", self.show(ty)));
+                        return err(format!("synthesized type class instance is not definitionally equal to expression inferred by typing rules: {} (synthesized {}, inferred {})", self.show(ty), self.show(v), self.show(old)));
                     }
                 } else if !self.m.is_def_eq(mv, v)? {
                     return err(format!("failed to assign synthesized instance for {}", self.show(ty)));
@@ -822,9 +846,19 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(saved);
                 r.map(|()| true)
             }
-            SynthKind::Postponed { stx, lctx } => {
+            SynthKind::Postponed { stx, lctx, context } => {
                 let saved_lctx = self.m.lctx();
                 let s = self.save_elab();
+                let scope = std::mem::replace(&mut self.scope, context.scope.clone());
+                let scope_changed = self.scope.active != scope.active
+                    || self.scope.local_instances != scope.local_instances
+                    || self.scope.erased_instances != scope.erased_instances;
+                if scope_changed {
+                    self.m.set_scope(&self.scope.active, &self.scope.local_instances, &self.scope.erased_instances);
+                }
+                let opts = std::mem::replace(self.m.opts_mut(), context.options);
+                let decl_name = std::mem::replace(&mut self.decl_name, context.decl_name);
+                let levels = std::mem::replace(&mut self.level_names, context.level_names.clone());
                 self.m.set_lctx(lctx);
                 let expected = self.m.mdecl(id).ty;
                 let expected = self.m.instantiate_mvars(expected);
@@ -836,6 +870,13 @@ impl<C: Core> Elab<C> {
                     Ok(me.assign_checked(id, v))
                 });
                 self.m.set_lctx(saved_lctx);
+                self.level_names = levels;
+                self.decl_name = decl_name;
+                *self.m.opts_mut() = opts;
+                self.scope = scope;
+                if scope_changed {
+                    self.m.set_scope(&self.scope.active, &self.scope.local_instances, &self.scope.erased_instances);
+                }
                 match r {
                     Ok(b) => Ok(b),
                     Err(Ex::Postpone) => {
@@ -1262,8 +1303,18 @@ impl<C: Core> Elab<C> {
         };
         let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
-        self.register(id, SynthKind::Postponed { stx: stx.clone(), lctx: self.m.lctx() });
+        self.register(id, self.postponed_term(stx.clone(), self.m.lctx()));
         Ok(mv)
+    }
+
+    fn postponed_term(&self, stx: Syntax, lctx: Ctx) -> SynthKind {
+        let context = std::rc::Rc::new(PostponedContext {
+            scope: self.scope.clone(),
+            options: *self.m.opts(),
+            decl_name: self.decl_name,
+            level_names: self.level_names.clone(),
+        });
+        SynthKind::Postponed { stx, lctx, context }
     }
 
     /// Lean's `annotation?`: the term that `e` annotates with `kind` alone.
@@ -1558,10 +1609,13 @@ impl<C: Core> Elab<C> {
     }
 
     fn coerce_simple(&mut self, e: Expr, expected: Expr) -> R<Option<Expr>> {
+        let coe_t = self.m.k().coe_t;
+        if self.m.find(coe_t).is_none() {
+            return Ok(None);
+        }
         let et = self.m.infer(e)?;
         let u = self.m.get_level(et)?;
         let v = self.m.get_level(expected)?;
-        let coe_t = self.m.k().coe_t;
         let c = self.m.st().cnst(coe_t, &[u, v]);
         let ty = self.m.st().apps(c, &[et, e, expected]);
         match self.m.synth_instance(ty)? {
@@ -1583,13 +1637,16 @@ impl<C: Core> Elab<C> {
     }
 
     pub fn coerce_to_function(&mut self, e: Expr) -> R<Option<Expr>> {
+        let cf = self.m.k().coe_fun;
+        if self.m.find(cf).is_none() {
+            return Ok(None);
+        }
         let a = self.m.infer(e)?;
         let u = self.m.get_level(a)?;
         let v = self.m.new_lmvar();
         let sv = self.m.st().sort(v);
         let arrow = self.m.st().pi(Name::ANON, BI::Default, a, sv);
         let g = self.m.new_mvar(arrow, MKind::Natural);
-        let cf = self.m.k().coe_fun;
         let c = self.m.st().cnst(cf, &[u, v]);
         let ty = self.m.st().apps(c, &[a, g]);
         let inst = match self.m.synth_instance(ty) {
@@ -1605,12 +1662,15 @@ impl<C: Core> Elab<C> {
     }
 
     pub fn coerce_to_sort(&mut self, e: Expr) -> R<Option<Expr>> {
+        let cs = self.m.k().coe_sort;
+        if self.m.find(cs).is_none() {
+            return Ok(None);
+        }
         let a = self.m.infer(e)?;
         let u = self.m.get_level(a)?;
         let v = self.m.new_lmvar();
         let sv = self.m.st().sort(v);
         let b = self.m.new_mvar(sv, MKind::Natural);
-        let cs = self.m.k().coe_sort;
         let c = self.m.st().cnst(cs, &[u, v]);
         let ty = self.m.st().apps(c, &[a, b]);
         let inst = match self.m.synth_instance(ty) {

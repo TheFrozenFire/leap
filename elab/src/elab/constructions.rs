@@ -15,7 +15,7 @@ mod brec_on;
 
 impl<C: Core> Elab<C> {
     /// The binders of `t` as locals, with the body under them.
-    fn telescope_locals(&mut self, t: Expr) -> (Vec<Expr>, Expr) {
+    pub(super) fn telescope_locals(&mut self, t: Expr) -> (Vec<Expr>, Expr) {
         let mut xs = Vec::new();
         let mut t = t;
         while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
@@ -738,7 +738,9 @@ impl<C: Core> Elab<C> {
         let Kind::Induct { nparams, nindices, ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
         let (np, ni) = (nparams as usize, nindices as usize);
         let elim_name = self.m.st().names.str(ind, "ctorElim");
-        let linear = ctors.len() > 2 && self.m.env().get(elim_name).is_some();
+        let linear = self.m.opts().backward_linear_no_confusion_type
+            && ctors.len() > 2
+            && self.m.env().get(elim_name).is_some();
         let cases_on = self.m.st().names.str(ind, "casesOn");
         let Some(cases) = self.m.env().get(cases_on).cloned() else { return err("casesOn first") };
         let lv = self.lparam_levels(&cases);

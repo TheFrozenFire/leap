@@ -621,14 +621,20 @@ impl<'a> Eval<'a> {
     }
 
     fn recursor(&mut self, r: Name, args: Vec<Th>) -> R<V> {
-        let Kind::Rec { nparams, nindices, nmotives, nminors, rules, .. } = &self.env.get(r).unwrap().kind else { unreachable!() };
+        let Kind::Rec { nparams, nindices, nmotives, nminors, rules, k, .. } = &self.env.get(r).unwrap().kind else { unreachable!() };
         let (np, nmot, nmin) = (*nparams as usize, *nmotives as usize, *nminors as usize);
         let major = np + nmot + nmin + *nindices as usize;
         if args.len() <= major {
             return Ok(V::App(Head::Rec(r), Rc::new(args)));
         }
-        let rules = rules.clone();
-        let (ctor, fields) = self.ctor_view(&args[major])?;
+        let (rules, k) = (rules.clone(), *k);
+        let value = self.force(&args[major])?;
+        // A K recursor (such as Eq.rec) has a unique fieldless constructor.
+        // Transport through an erased proof uses its rule without inspecting the proof.
+        let (ctor, fields) = match (value, rules.as_slice()) {
+            (V::Erased, [rule]) if k && rule.nfields == 0 => (rule.ctor, Vec::new()),
+            (value, _) => self.ctor_view(value).map_err(|e| format!("{e} in {}", self.names.display(r)))?,
+        };
         let rule = rules.iter().find(|rl| rl.ctor == ctor).ok_or("no recursor rule")?;
         let mut v = self.eval(&Rc::new(Vec::new()), rule.rhs)?;
         for a in args[..np + nmot + nmin].iter() {
@@ -645,8 +651,8 @@ impl<'a> Eval<'a> {
     }
 
     /// A value as a constructor application.
-    fn ctor_view(&mut self, t: &Th) -> R<(Name, Vec<Th>)> {
-        match self.force(t)? {
+    fn ctor_view(&mut self, value: V) -> R<(Name, Vec<Th>)> {
+        match value {
             V::App(Head::Ctor(c), args) => Ok((c, (*args).clone())),
             V::Nat(0) => Ok((self.kn.nat_zero, Vec::new())),
             V::Nat(k) => Ok((self.kn.nat_succ, vec![Self::val(V::Nat(k - 1))])),
@@ -1203,7 +1209,7 @@ impl Interp for Rt<'_> {
         };
         e.apply(f.clone(), Eval::thunk(a)).and_then(|v| e.bool(&Eval::thunk(v)))
     }
-    fn resolve_parser(&mut self, id: Name) -> Vec<Name> {
+    fn resolve_parser(&mut self, id: Name, opened: &[Name]) -> Vec<Name> {
         let ns = self.ns;
         let parser_types: Vec<Name> = ["Lean.Parser.Parser", "Lean.Parser.TrailingParser", "Lean.ParserDescr", "Lean.TrailingParserDescr"].iter().map(|t| self.names.of(t)).collect();
         let is_parser = |n: Name| self.env.get(n).is_some_and(|c| matches!(self.ex.get(c.ty), crate::expr::E::Const(t, _) if parser_types.contains(&t)));
@@ -1221,7 +1227,7 @@ impl Interp for Rt<'_> {
             }
             cur = self.names.prefix(cur);
         }
-        for o in ns.opened() {
+        for o in opened.iter().copied().chain(ns.opened()) {
             let n = self.names.append(o, id);
             if is_parser(n) && !out.contains(&n) {
                 out.push(n);

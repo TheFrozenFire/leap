@@ -528,24 +528,25 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         crate::tactic_dump::enter_command(e, &stx.to_syntax());
         e.enter_top_level_command(&stx, &fe.file.src);
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
-        let mut todo = std::collections::VecDeque::from([(stx, fe.file.src.clone(), None::<crate::elab::command::HandlerScope>)]);
-        while let Some((stx, text, hscope)) = todo.pop_front() {
+        let cmd = crate::elab::command::HandlerCommand::Elaborate(stx);
+        let mut todo = std::collections::VecDeque::from([(cmd, fe.file.src.clone(), None::<crate::elab::command::HandlerScope>)]);
+        while let Some((cmd, text, hscope)) = todo.pop_front() {
             if profiling { profile_command(m, cmd_line, true); }
             let meta0 = meta_instructions();
             let kernel0 = crate::instr::background();
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
-            // A deriving handler's command in its handler's scope (`meta`, visibility); any other command keeps the scope
-            // it leaves (`meta section`).
+            // A deriving handler's command runs in the namespace and visibility that generated it.
             let r = if let Some(h) = hscope {
-                let saved = (e.scope.meta, e.scope.public);
+                let saved = (e.scope.ns, e.scope.meta, e.scope.public);
+                e.scope.ns = h.namespace;
                 e.scope.meta |= h.meta;
                 e.scope.public = h.public;
-                let r = e.elab_command(&stx);
-                (e.scope.meta, e.scope.public) = saved;
+                let r = e.run_handler_command(cmd);
+                (e.scope.ns, e.scope.meta, e.scope.public) = saved;
                 r
             } else {
-                e.elab_command(&stx)
+                e.run_handler_command(cmd)
             };
             // Errors Lean code logged while the command ran fail it, as a command whose log has errors fails; they are
             // the command's whether or not it failed otherwise (an abort's message is made of them).
@@ -597,7 +598,20 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             // A declaration's entry of a map or tag extension (`MapDeclarationExtension`, `TagAttribute`) is one per
             // declaration: a realization repeated on another branch adds none.
             for rec in effects.entries {
-                let keyed = ["congrKinds", "funIndInfo", "eqns", "defeq", "backwardDefeq", "matchPattern"].iter().any(|k| rec.get(*k).is_some());
+                use crate::record::{Record, Tag};
+                if let Record::Reducibility { name, status, scope: None } = &rec {
+                    let key = crate::run::name_json(&e.m.st.names, *name);
+                    entries.retain(|e: &serde_json::Value| {
+                        !(e.get("reducibility") == Some(&key) && e.get("scope") == Some(&serde_json::Value::Null))
+                    });
+                    if status != "semireducible" {
+                        entries.push(rec.to_json(&e.m.st.names));
+                    }
+                    continue;
+                }
+                let keyed = matches!(rec, Record::CongrKinds { .. } | Record::FunIndInfo { .. } | Record::Eqns { .. }
+                    | Record::Tag(Tag::Defeq | Tag::BackwardDefeq | Tag::MatchPattern, _));
+                let rec = rec.to_json(&e.m.st.names);
                 if !keyed || keyed_entries.insert(rec.to_string()) {
                     entries.push(rec);
                 }
@@ -691,9 +705,8 @@ fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, sta
 /// Stand stock's export of module `m` (the `stock`-th module there, `visibility` its exported part) in for ours, which
 /// failed: the constants our build of it added from the environment's `start`-th on are dropped from the index (the
 /// kernel's module transaction has been rolled back), and a stand-in module (`Modules::stand_in`) gets stock's
-/// constants, the safe ones checked by the kernel (which declines unsafe ones, and no safe constant mentions an unsafe
-/// one), its elaboration-data records, its parser entries (`parse`) and the persistent extension entries of stock's
-/// `.olean` of it.
+/// constants checked by the kernel, its elaboration-data records, its parser entries (`parse`) and the persistent
+/// extension entries of stock's `.olean` of it.
 fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, parse: crate::parse::state::Module, stages: &mut Stages) -> Result<(), String> {
     use crate::modules::Exported;
     // Stock's records, not those of the failed build (whose auxiliary constants the stand-in does not have).
@@ -702,16 +715,29 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     let partial: Vec<crate::name::Name> = meta.env.since(start).map(|c| c.name).collect();
     for n in partial {
         meta.env.forget(n);
+        meta.env.wf.remove(&n);
+        meta.env.structural.remove(&n);
     }
     let name = meta.st.names.of(m);
     let modules = meta.modules.as_mut().expect("the build's modules");
     let ours = modules.index(name).expect("a project module");
-    modules.current = Some(modules.stand_in(ours));
+    let stand_in_mod = modules.stand_in(ours);
+    modules.current = Some(stand_in_mod);
     meta.entries_changed();
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
-    let (st, consts) = crate::ingest::read_module(st, &read(cx.stock_export.join(format!("{stock}.bin"))));
+    let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, stand_in_mod, &read(cx.stock_export.join(format!("{stock}.bin"))));
     meta.st = st;
+    for (n, mut w) in wf {
+        w.ty = meta.st.persist(w.ty).expect("the persistent segment is full");
+        w.value = meta.st.persist(w.value).expect("the persistent segment is full");
+        meta.env.wf.insert(n, w);
+    }
+    for (n, mut s) in structural {
+        s.ty = meta.st.persist(s.ty).expect("the persistent segment is full");
+        s.value = meta.st.persist(s.value).expect("the persistent segment is full");
+        meta.env.structural.insert(n, s);
+    }
     let v: serde_json::Value = serde_json::from_str(visibility).expect("visibility.jsonl");
     let mut form = rustc_hash::FxHashMap::default();
     for (key, f) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
@@ -747,11 +773,13 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
         meta.add_const(c, f);
     }
     meta.entries_changed();
-    let added: Vec<crate::env::Const> = meta.env.since(first).cloned().collect();
-    let refs: Vec<&crate::env::Const> = added.iter().filter(|c| !c.unsafe_).collect();
+    // A recursive unsafe block may refer to safe declarations exported between its members.
+    // Install the safe part in export order before the kernel checks those blocks.
+    let (mut added, unsafe_defs): (Vec<_>, Vec<_>) = meta.env.since(first).partition(|c| !c.unsafe_);
+    added.extend(unsafe_defs);
     let i0 = crate::instr::count_with_workers();
     let checked = match (&mut meta.kernel, &cx.unloaded) {
-        (Some(k), _) => k.check(&meta.st, &refs),
+        (Some(k), _) => k.check(&meta.st, &added),
         (None, e) => Err(e.clone().unwrap_or_else(|| "no kernel".into())),
     };
     stages.stand_in_check += crate::instr::count_with_workers() - i0;
@@ -759,7 +787,8 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     let records = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
     // Their Lean entries are those of stock's `.olean` (`stand_in_entries`).
     for l in records.lines().filter(|l| !l.is_empty()) {
-        meta.add_held_entry(&serde_json::from_str(l).expect("a JSON record"));
+        let r = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(l)).unwrap_or_else(|e| panic!("stock's record: {e}"));
+        meta.add_held_entry(&r);
     }
     crate::elab::lean_meta::stand_in_entries::<crate::meta::Meta>(m)?;
     cx.export.add(m.to_string(), parse);

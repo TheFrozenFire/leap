@@ -181,6 +181,7 @@ impl<C: Core> Elab<C> {
     fn mk_instance_name(&mut self, binders: &[Syntax], ty: &Syntax) -> R<Name> {
         // `runTermElabM`: a fresh elaboration, nothing of the command before it cached (its own names were hidden).
         self.reset();
+        self.m.set_scope(&self.scope.active, &self.scope.local_instances, &self.scope.erased_instances);
         let saved = self.save_elab();
         let lctx = self.m.lctx();
         let univs = std::mem::replace(&mut self.level_names, self.scope.univs.clone());
@@ -408,7 +409,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.find(name).map(|c| c.ty).ok_or_else(|| crate::meta::Ex::Error(format!("unknown constant {}", self.m.st_ref().names.display(name)).into()))?;
         if !reducibility && !self.m.is_prop(ty) {
             // In force for the declaration's attributes, which come after.
-            let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, name), "status": "instanceReducible", "scope": null });
+            let rec = crate::record::Record::Reducibility { name, status: "instanceReducible".into(), scope: None };
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
@@ -429,8 +430,7 @@ impl<C: Core> Elab<C> {
         let attr = inst.arg(1);
         let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
         let (_, class) = self.instance_keys(decl)?;
-        let names = &self.m.st_ref().names;
-        let rec = serde_json::json!({ "defaultInstance": crate::run::name_json(names, decl), "class": crate::run::name_json(names, class), "priority": prio });
+        let rec = crate::record::Record::DefaultInstance { name: decl, class, priority: prio };
         self.new_entries.push(rec);
         Ok(())
     }
@@ -443,22 +443,18 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let mut rec = self.instance_record(decl, prio)?;
-        if kind == AttrKind::Scoped {
-            rec["scope"] = crate::run::name_json(&self.m.st_ref().names, self.scope.ns);
+        if kind == AttrKind::Scoped && let crate::record::Record::Instance { scope, .. } = &mut rec {
+            *scope = Some(self.scope.ns);
         }
         self.new_entries.push(rec);
         Ok(())
     }
 
     /// The record of `decl` as a global instance of priority `prio`.
-    pub(super) fn instance_record(&mut self, decl: Name, prio: u32) -> R<serde_json::Value> {
+    pub(super) fn instance_record(&mut self, decl: Name, prio: u32) -> R<crate::record::Record> {
         let (keys, class) = self.instance_keys(decl)?;
         let synth_order = self.synth_order(decl)?;
-        let names = &self.m.st_ref().names;
-        Ok(serde_json::json!({
-            "instance": crate::run::name_json(names, decl), "class": crate::run::name_json(names, class), "priority": prio,
-            "synthOrder": synth_order, "scope": serde_json::Value::Null, "keys": keys,
-        }))
+        Ok(crate::record::Record::Instance { name: decl, class: Some(class), priority: prio, synth_order, scope: None, keys })
     }
 
     /// `mkInstanceKey`: the discrimination tree keys of `decl`'s type after its binders, as stock writes them,
@@ -508,7 +504,7 @@ impl<C: Core> Elab<C> {
                 Some((v, _)) => format!("lit:{v}"),
                 None => return err("a key's literal is not in the literal table"),
             },
-            Key::Str => return err("a string literal key, whose string the key does not keep"),
+            Key::Str(n) => format!("lit:{}", super::core_macros::quote_str(names.last_str(n).expect("literal string component"))),
             Key::Star => "*".into(),
             Key::Other => "other".into(),
             Key::Arrow => "arrow".into(),

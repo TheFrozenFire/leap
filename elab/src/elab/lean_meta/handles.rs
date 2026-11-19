@@ -80,8 +80,10 @@ pub struct Handles {
     durable: persistent::Persistent,
     /// Transient objects visited by the current retention traversal.
     local_durable: rustc_hash::FxHashSet<usize>,
-    image_generation: usize,
     images: ImageRanges,
+    /// Recent applications of two engine terms. Results borrow their canonical handle from the
+    /// local or lasting table. Clear these rows before removing or replacing those handles.
+    applications: Option<Box<[Application; 256]>>,
     /// Handle objects by store id: lasting terms (kept), the declaration's terms.
     lasting: FxHashMap<u32, O>,
     local: FxHashMap<u32, O>,
@@ -144,7 +146,19 @@ pub struct Handles {
     pub level_data_fn: u32,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Application {
+    fun: u32,
+    arg: u32,
+    persisted: usize,
+    result: O,
+}
+
 impl Handles {
+    pub(super) fn register_export(&mut self, region: lean_rt::region::Region) {
+        self.images.insert_export(region.begin, region.size);
+    }
+
     pub(super) fn memory_counts(&self) -> serde_json::Value {
         serde_json::json!({"lastingTerms": self.lasting.len(), "localTerms": self.local.len(),
             "lastingLevels": self.lasting_lv.len(), "localLevels": self.local_lv.len(),
@@ -157,6 +171,8 @@ impl Handles {
             "literalValues": self.lits.len(), "levelLists": self.lists.len()})
     }
     pub(crate) fn swap_context(&mut self, other: &mut Self) {
+        self.applications = None;
+        other.applications = None;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
         fields!(conv, conv_held, conv_collected, fvar_name, fvar_of, fvar_alts, fvar_decl, mvar_name, mvar_of,
             lmvar_name, lmvar_of, lmvar_log, renamed, retired, mvar_index, variable_names);
@@ -170,6 +186,7 @@ impl Handles {
     }
     /// End the declaration: its handles become dead, its names are forgotten.
     pub fn end_declaration(&mut self) {
+        self.applications = None;
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         crate::shared::clear_set(&mut self.local_durable);
         for o in self.local.drain().map(|(_, o)| o).chain(self.local_lv.drain().map(|(_, o)| o)) {
@@ -260,6 +277,7 @@ impl Handles {
         self.conv_collected = self.conv_held.len();
     }
     fn collect_unused(&mut self) {
+        self.applications = None;
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         let mut todo: Vec<usize> = self.local.values().chain(self.local_lv.values()).copied()
             .filter(|&o| unsafe { (*o).rc == 1 && external_data(o) & LOCAL != 0 })
@@ -306,6 +324,7 @@ impl Handles {
     /// Saved Lean values own their handles independently of the cache. Release unread projected fields
     /// when a module ends, following newly unreferenced children without revisiting retained graphs.
     pub(super) fn collect_lasting(&mut self) {
+        self.applications = None;
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         loop {
             let mut todo: Vec<_> = self.lasting_objects.iter().enumerate()
@@ -373,7 +392,11 @@ impl Handles {
     }
     fn cache_lasting(&mut self, kind: usize, id: u32, slot: usize, object: O) {
         self.lasting_objects[slot] = object;
-        if kind == K_EXPR { self.lasting.insert(id, object); } else { self.lasting_lv.insert(id, object); }
+        if kind == K_EXPR {
+            if self.lasting.insert(id, object).is_some() { self.applications = None; }
+        } else {
+            self.lasting_lv.insert(id, object);
+        }
     }
     fn slot(&mut self, d: usize) -> &mut Slot {
         if d & LOCAL != 0 { &mut self.local_slots[d & !LOCAL] } else { &mut self.slots[d] }
@@ -434,14 +457,10 @@ fn level_tag(n: LNode) -> usize {
 /// `previous` is the carried state being replaced, whose shared subtrees already have lasting handles.
 pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
+    if root == previous || is_scalar(root) || root.is_null() { return Ok(()); }
     // Only this traversal keeps transient addresses live; later states may reuse them.
     h.hs.local_durable.clear();
-    if h.hs.image_generation != h.im.generation {
-        h.hs.images.reset(h.im.modules.iter().flat_map(|module| {
-            std::iter::once(module.ir).chain(module.olean.into_iter().flatten())
-        }).map(|r| (r.begin, r.begin + r.size)));
-        h.hs.image_generation = h.im.generation;
-    }
+    h.hs.images.update(&h.im);
     let mut todo = vec![(root, previous)];
     let (mut fields, mut prior) = (Vec::new(), Vec::new());
     while let Some((o, previous)) = todo.pop() {
@@ -477,6 +496,7 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()>
             } else {
                 st.lv.persist(Level(id)).expect("the persistent segment is full").0
             };
+            h.hs.applications = None;
             let slot = h.hs.new_slot(true, id, t as usize);
             inc(o);
             *((o as *mut u8).add(16) as *mut usize) = slot;
@@ -622,8 +642,21 @@ pub fn app<C: Core>(rt: &mut Rt<MetaHost<C>>, f: O, a: O) -> R<O> {
         let (ak, ad) = live(a)?;
         if fk == K_EXPR && ak == K_EXPR {
             let (f_id, a_id) = (rt.host.hs.slot(fd).id, rt.host.hs.slot(ad).id);
-            let value = rt.host.elab().m.st().app(Expr(f_id), Expr(a_id));
-            let out = expr(&mut rt.host, value);
+            let i = (f_id.wrapping_mul(31) ^ a_id) as usize & 255;
+            // Persisting a local application can change the result of interning the same pair.
+            let persisted = rt.host.elab().m.st_ref().ex.persisted_len();
+            let out = if let Some(row) = rt.host.hs.applications.as_ref().map(|rows| rows[i])
+                && !row.result.is_null() && (row.fun, row.arg, row.persisted) == (f_id, a_id, persisted)
+            {
+                inc(row.result);
+                row.result
+            } else {
+                let value = rt.host.elab().m.st().app(Expr(f_id), Expr(a_id));
+                let out = expr(&mut rt.host, value);
+                let rows = rt.host.hs.applications.get_or_insert_with(|| Box::new([Application::default(); 256]));
+                rows[i] = Application { fun: f_id, arg: a_id, persisted, result: out };
+                out
+            };
             dec(f); dec(a);
             return Ok(out);
         }

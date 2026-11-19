@@ -1,6 +1,7 @@
-//! `lean-native build LEAN_PATH OUT MODULE...`: compile the IR of the modules' import closure to native code, as the
-//! library `OUT/native.so` that `LEAP_NATIVE` names to leap. `LEAN_NATIVE_ONLY=PREFIX,...` restricts it to the
-//! modules whose names start with one of the prefixes.
+//! `lean-native build LEAN_PATH OUT HOT MODULE...`: compile the IR of the modules' import closure to native code, as
+//! the library `OUT/native.so` that `LEAP_NATIVE` names to leap, the functions the file HOT names placed together.
+//! `lean-native profile LEAN_PATH OUT MODULE...`: the same library, each function marking that it ran, for leap's
+//! report of the functions that ran (`LEAP_NATIVE_HOT_OUT`), which a build's HOT file is.
 //!
 //! Each module's object file is cached in `OUT/cache` by the hash of its IR image and of this compiler, so a module is
 //! compiled again only when its IR or the compiler changes. LLVM is the Rust toolchain's (`llvm-tools`: `opt`, `llc`,
@@ -59,8 +60,10 @@ fn hex(b: &[u8]) -> String {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() < 5 || args[1] != "build" {
-        eprintln!("usage: lean-native build LEAN_PATH OUT MODULE...");
+    let profile = args.get(1).map(String::as_str) == Some("profile");
+    let first = if profile { 4 } else { 5 };
+    if args.len() <= first || !(profile || args[1] == "build") {
+        eprintln!("usage: lean-native build LEAN_PATH OUT HOT MODULE... | lean-native profile LEAN_PATH OUT MODULE...");
         std::process::exit(2);
     }
     let search: Vec<PathBuf> = args[2].split(':').map(Into::into).collect();
@@ -69,12 +72,17 @@ fn main() {
     let work = out.join("work");
     std::fs::create_dir_all(&cache).unwrap();
     std::fs::create_dir_all(&work).unwrap();
-    let only: Vec<String> = std::env::var("LEAN_NATIVE_ONLY").map(|s| s.split(',').map(Into::into).collect()).unwrap_or_default();
-    let roots: Vec<O> = args[4..].iter().map(|m| mk_name(m)).collect();
+    let roots: Vec<O> = args[first..].iter().map(|m| mk_name(m)).collect();
     let mut im = Images::new(search);
     im.load(&roots).unwrap_or_else(|e| panic!("{e}"));
     let id = compiler_id();
     let bin = tools();
+    let layout = emit::Layout {
+        profile,
+        hot: if profile { Default::default() } else {
+            std::fs::read_to_string(&args[4]).unwrap_or_else(|e| panic!("{}: {e}", args[4])).lines().map(String::from).collect()
+        },
+    };
 
     // Emit the modules not cached yet; compile them in parallel.
     let t = std::time::Instant::now();
@@ -84,9 +92,6 @@ fn main() {
     let mut functions = 0usize;
     for m in &im.modules {
         let name = name_string(m.name);
-        if !only.is_empty() && !only.iter().any(|p| name.starts_with(p.as_str())) {
-            continue;
-        }
         let Some(decls) = Images::entries(m.ir.root, "Lean.IR.declMapExt") else { continue };
         let decls: Vec<O> = (0..unsafe { array_size(decls) }).map(|i| unsafe { array_get(decls, i) }).collect();
         if decls.is_empty() {
@@ -98,12 +103,19 @@ fn main() {
         h.update(&id);
         h.update(&image);
         h.update(name.as_bytes());
+        h.update(&[layout.profile as u8]);
+        let mut hot: Vec<String> = decls.iter().map(|&d| name_string(unsafe { ctor_get(d, 0) })).filter(|n| layout.hot.contains(n)).collect();
+        hot.sort();
+        for n in &hot {
+            h.update(n.as_bytes());
+            h.update(b"\n");
+        }
         let key = hex(&h.finalize().as_bytes()[..16]);
         let symbol = format!("leap_desc_{key}");
         let obj = cache.join(format!("{key}.o"));
         if !obj.exists() {
             let ll = work.join(format!("{key}.ll"));
-            std::fs::write(&ll, emit::emit_module(m.name, &image, (m.ir.begin, m.ir.size), &decls, &symbol)).unwrap();
+            std::fs::write(&ll, emit::emit_module(m.name, &image, (m.ir.begin, m.ir.size), &decls, &symbol, &layout)).unwrap();
             jobs.push((name.clone(), ll, obj.clone()));
         }
         objects.push(obj);

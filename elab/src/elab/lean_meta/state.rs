@@ -383,15 +383,20 @@ fn impl_detail(d: O) -> bool {
 pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
     if let Some(&c) = rt.host.sync.ctx_of.get(&(l as usize)) {
         if !rt.host.hs.fvar_alts.is_empty() {
-            // An ID with several declarations names the one of this context.
-            let have = rt.host.elab().m.ctx_fvars(c);
-            for d in local_decls(l) {
-                let id = unsafe { ctor_get(d, 1) };
-                if let Some(xs) = rt.host.hs.fvar_alts.get(&NameKey(id))
-                    && let Some(&x) = xs.iter().find(|x| have.contains(x))
-                {
-                    rt.host.hs.map_fvar(NameKey(id), x);
-                }
+            // An ID with several declarations names the one of this context. A variable of `c` is one of `l`'s
+            // declarations, so the IDs to look at are those with several declarations, or `l`'s, whichever are fewer.
+            let m = unsafe { &(*rt.host.elab).m };
+            let mapped: Vec<(NameKey, u32)> = if rt.host.hs.fvar_alts.len() <= m.ctx_len(c) as usize {
+                rt.host.hs.fvar_alts.iter().filter_map(|(&k, xs)| xs.iter().find(|&&x| m.ctx_contains(c, x)).map(|&x| (k, x))).collect()
+            } else {
+                let have = m.ctx_fvars(c);
+                local_decls(l).into_iter().filter_map(|d| {
+                    let id = NameKey(unsafe { ctor_get(d, 1) });
+                    rt.host.hs.fvar_alts.get(&id).and_then(|xs| xs.iter().find(|x| have.contains(x))).map(|&x| (id, x))
+                }).collect()
+            };
+            for (id, x) in mapped {
+                rt.host.hs.map_fvar(id, x);
             }
         }
         return Ok(c);
@@ -1262,9 +1267,21 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
         let el = unsafe { &*rt.host.elab };
         el.m.assignment(i).is_some() || el.m.delayed(i).is_some()
     };
-    let mut fresh: Vec<u32> = if scanned { Vec::new() }
-        else { rt.host.sync.versions[top].open.iter().copied().filter(|&i| assigned_now(rt, i)).collect() };
+    // The open metavariables assigned since the version: from the engine's trail past the lowest point it went down
+    // to since, or by looking at each when they are fewer.
+    let since = if scanned { None } else {
+        let el = unsafe { &*rt.host.elab };
+        let v = &rt.host.sync.versions[top];
+        v.saved.as_ref().and_then(|s| el.m.assigned_since(s, v.open.len()))
+    };
+    let mut fresh: Vec<u32> = if scanned { Vec::new() } else if let Some(ids) = since {
+        let open = &rt.host.sync.versions[top].open;
+        ids.into_iter().filter(|i| open.contains(i)).filter(|&i| assigned_now(rt, i)).collect()
+    } else {
+        rt.host.sync.versions[top].open.iter().copied().filter(|&i| assigned_now(rt, i)).collect()
+    };
     fresh.sort_unstable();
+    fresh.dedup();
     let mut levels_new = {
         let (v, el) = (&rt.host.sync.versions[top], unsafe { &*rt.host.elab });
         rt.host.hs.lmvar_log.len() > v.llog || !scanned && v.lopen.iter().any(|&i| el.m.lassignment(i).is_some())

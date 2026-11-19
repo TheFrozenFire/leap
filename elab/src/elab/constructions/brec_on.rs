@@ -268,6 +268,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&args, value)?;
         let ty = self.m.mk_forall(&args, ty)?;
         let eq = self.m.st().names.str(name, "eq");
-        self.add_derived(Const { name: eq, lparams: c.lparams, ty, kind: Kind::Thm { value }, unsafe_: false }, exported, &["protected"])
+        let kind = if c.unsafe_ { Kind::Def { value, hints: Hints::Opaque } } else { Kind::Thm { value } };
+        self.add_derived(Const { name: eq, lparams: c.lparams, ty, kind, unsafe_: c.unsafe_ }, exported, &["protected"])
     }
 }

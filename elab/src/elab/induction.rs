@@ -3,6 +3,7 @@
 //! targets in the goal, one goal per alternative, and for `cases` the index equations unified away.
 use super::Elab;
 use super::goal::FVarSubst;
+use super::meta_cases::CasesSubgoal;
 use super::tactic::Goals;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
@@ -216,6 +217,30 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Split a quotient hypothesis using `Quot.ind`, reverting its forward dependencies before
+    /// abstracting the motive and reintroducing them after the representative.
+    pub(super) fn quot_induction(&mut self, g: u32, x: u32, name: Name) -> R<CasesSubgoal> {
+        let ind = self.m.n("Quot.ind");
+        let elim = self.const_fresh(ind);
+        let target = self.m.st().fvar(x);
+        let (reverted, g) = self.generalize_vars(g, &[], &[target], elim)?;
+        self.goal_type(g);
+        let info = self.tac_elim_info(elim)?;
+        let app = self.mk_elim_app(&info, &[target], self.m.mdecl(g).user_name)?;
+        let [alt] = app.alts.as_slice() else { return err("rcases: expected one alternative from Quot.ind") };
+        self.set_motive_arg(g, app.motive, &[x])?;
+        self.m.assign(g, app.app);
+        let (fields, g) = self.intro_n(alt.goal, 1, &[name], false, false)?;
+        let (introduced, g) = if reverted.is_empty() {
+            (Vec::new(), g)
+        } else {
+            self.intro_n(g, reverted.len(), &[], false, true)?
+        };
+        let fields = fields.into_iter().map(|x| self.m.st().fvar(x)).collect();
+        let subst = reverted.into_iter().zip(introduced).map(|(v, w)| (v, self.m.st().fvar(w))).collect();
+        Ok(CasesSubgoal { g, fields, subst, ctor: Some(alt.name) })
+    }
+
     /// The fvars `targets` depend on, with the targets (Lean's `mkGeneralizationForbiddenSet`).
     fn generalization_forbidden(&mut self, targets: &[Expr]) -> R<Vec<u32>> {
         let mut s: Vec<u32> = Vec::new();
@@ -259,6 +284,9 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let d = self.m.fdecl(y);
+            if d.bi == BI::Inst {
+                continue;
+            }
             let (t, v) = (d.ty, d.val);
             let mut fs = self.fvars_of(t);
             if let Some(v) = v {
@@ -329,7 +357,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn unify_eqs(&mut self, mut n: usize, mut g: u32, mut fsub: FVarSubst) -> R<Option<(u32, FVarSubst)>> {
         while n > 0 {
             let (h, g2) = self.intro_n(g, 1, &[], false, false)?;
-            match self.unify_eq(g2, h[0], fsub)? {
+            match self.unify_eq(g2, h[0], fsub, true)? {
                 None => return Ok(None),
                 Some((g3, s, k)) => {
                     g = g3;
@@ -353,12 +381,61 @@ impl<C: Core> Elab<C> {
 
     /// `unifyEq?` of the equation `h` in goal `g` with no substitution: the new goal, `None` when the goal is closed.
     pub(super) fn unify_eq_pub(&mut self, g: u32, h: u32) -> R<Option<u32>> {
-        Ok(self.unify_eq(g, h, Default::default())?.map(|(g, _, _)| g))
+        Ok(self.unify_eq(g, h, Default::default(), false)?.map(|(g, _, _)| g))
+    }
+
+    /// Lean's `MVarId.acyclic`: if a variable equals a constructor term containing it,
+    /// simplify the strict inequality of their sizes and transport it along the equality.
+    fn acyclic(&mut self, g: u32, h: u32, lhs: Expr, rhs: Expr) -> R<bool> {
+        let (x, rhs, symm) = match (self.m.st_ref().get(lhs), self.m.st_ref().get(rhs)) {
+            (E::FVar(x), _) => (x, rhs, false),
+            (_, E::FVar(x)) => (x, lhs, true),
+            _ => return Ok(false),
+        };
+        if !self.m.st().contains_fvar(rhs, x) {
+            return Ok(false);
+        }
+        if self.constructor_app_of_lit(rhs).is_none() {
+            let reduced = self.m.whnf(rhs);
+            if self.constructor_app_of_lit(reduced).is_none() {
+                return Ok(false);
+            }
+        }
+        let lhs = self.m.st().fvar(x);
+        let a = self.mk_app_m("SizeOf.sizeOf", &[lhs])?;
+        let b = self.mk_app_m("SizeOf.sizeOf", &[rhs])?;
+        let lt = self.mk_app_m("LT.lt", &[a, b])?;
+        let hlt = self.new_goal_of(g, lt);
+        let simp = self.m.n("simp");
+        let cfg = super::simp::SimpCfg { arith: true, ..Default::default() };
+        let mut ctx = super::simp::SimpCtx::new(vec![simp], cfg);
+        ctx.simprocs = false;
+        ctx.user_congr = false;
+        self.add_set_unfolds(&mut ctx, simp);
+        for &n in &self.scope.erased_simp {
+            ctx.erased.insert(n);
+            ctx.unfold.remove(&n);
+        }
+        if self.simp_target(&mut ctx, self.mvar_id(hlt))?.is_some() {
+            return Ok(false);
+        }
+        let target = self.goal_type(g);
+        let h = self.m.st().fvar(h);
+        let rev = if symm { h } else { self.mk_eq_symm(h)? };
+        let E::App(size, _) = self.m.st_ref().get(a) else { unreachable!("sizeOf application") };
+        let eq = self.mk_congr_arg(size, rev)?;
+        let lt_self = self.mk_app_m("Nat.lt_of_lt_of_eq", &[hlt, eq])?;
+        let irrefl = self.mk_app_m("Nat.lt_irrefl", &[a])?;
+        let contra = self.m.st().app(irrefl, lt_self);
+        let u = self.m.get_level(target)?;
+        let proof = self.mk_const_app("False.elim", &[u], &[target, contra]);
+        self.m.assign(g, proof);
+        Ok(true)
     }
 
     /// Lean's `unifyEq?`: the new goal, substitution and number of new equations, or `None` when
     /// the goal is closed.
-    fn unify_eq(&mut self, g: u32, h: u32, fsub: FVarSubst) -> R<Option<(u32, FVarSubst, usize)>> {
+    fn unify_eq(&mut self, g: u32, h: u32, fsub: FVarSubst, try_acyclic: bool) -> R<Option<(u32, FVarSubst, usize)>> {
         self.goal_type(g);
         let (hname, hty) = {
             let d = self.m.fdecl(h);
@@ -393,6 +470,13 @@ impl<C: Core> Elab<C> {
                         let g2 = me.clear(g, h)?;
                         Ok(Some((g2, fsub, 0)))
                     } else {
+                        if try_acyclic {
+                            let saved = me.save_elab();
+                            if matches!(me.acyclic(g, h, a, b), Ok(true)) {
+                                return Ok(None);
+                            }
+                            me.restore_elab(&saved);
+                        }
                         err(format!("cases: dependent elimination failed, failed to solve equation {}", me.show(hty)))
                     }
                 }
@@ -546,6 +630,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `evalAlts`.
     #[allow(clippy::too_many_arguments)]
     fn eval_alts(&mut self, alts: Vec<Alt>, alts_stx: Option<&Syntax>, num_eqs: usize, generalized: usize, to_clear: &[u32], goals: &mut Goals) -> R<()> {
+        let pre_tactic = alts_stx.map_or_else(Syntax::missing, |stx| stx.arg(1).arg(0));
         let mut pending: Vec<Alt> = alts;
         let mut out: Goals = Vec::new();
         if let Some(stx) = alts_stx {
@@ -569,28 +654,67 @@ impl<C: Core> Elab<C> {
                 };
                 for alt in chosen {
                     let Some(g) = self.alt_goal(&alt, &vars, explicit, num_eqs, generalized, to_clear)? else { continue };
-                    let mut gs = vec![g];
-                    self.eval_tactic(&rhs, &mut gs)?;
-                    gs.retain(|&g| !self.m.is_assigned(g));
-                    if let Some(&g) = gs.first() {
-                        let ty = self.m.mdecl(g).ty;
-                        let ty = self.m.instantiate_mvars(ty);
-                        return err(format!("unsolved goals: {}", self.show(ty)));
+                    let remaining = self.run_alt_pre_tactic(g, &pre_tactic)?;
+                    if remaining.is_empty() && id.is_ident() {
+                        return err(format!("Alternative `{}` is not needed", self.m.st_ref().names.display(alt.name)));
+                    }
+                    for g in remaining {
+                        self.eval_alt_rhs(g, &rhs, &mut out)?;
                     }
                 }
             }
         }
-        // The alternatives left: unreachable ones dropped, the others the goals of `induction` without `with` and
-        // otherwise an error.
+        // Unreachable branches are dropped. With alternatives, the pre-tactic must close each omitted branch.
         for alt in pending {
             if let Some(g) = self.alt_goal(&alt, &[], false, num_eqs, generalized, to_clear)? {
-                if alts_stx.is_some() {
+                let remaining = self.run_alt_pre_tactic(g, &pre_tactic)?;
+                if !remaining.is_empty() && alts_stx.is_some() {
                     return err(format!("Alternative `{}` has not been provided", self.m.st_ref().names.display(alt.name)));
                 }
-                out.push(g);
+                out.extend(remaining);
             }
         }
         goals.splice(0..0, out);
+        Ok(())
+    }
+
+    /// Lean's `applyPreTac`: run the tactic following `with` on one branch.
+    fn run_alt_pre_tactic(&mut self, g: u32, tactic: &Syntax) -> R<Goals> {
+        let mut goals = vec![g];
+        if !tactic.is_missing() {
+            self.eval_tactic(tactic, &mut goals)?;
+            goals.retain(|&goal| !self.m.is_assigned(goal));
+        }
+        Ok(goals)
+    }
+
+    /// Elaborate an explicit alternative's RHS on one goal left by the pre-tactic.
+    fn eval_alt_rhs(&mut self, g: u32, rhs: &Syntax, out: &mut Goals) -> R<()> {
+        let mut gs = vec![g];
+        if rhs.kind() == self.k.hole || rhs.kind() == self.k.synthetic_hole {
+            // Lean's `evalAlt` elaborates these RHSs as terms, leaving the holes as goals.
+            let saved = std::mem::replace(&mut self.holes_as_synthetic_opaque, true);
+            let r = self.tac_refine(rhs, &mut gs);
+            self.holes_as_synthetic_opaque = saved;
+            r?;
+            for &new in &gs {
+                let d = self.m.mdecl(new);
+                if d.user_name.is_anon() {
+                    let tag = self.m.mdecl(g).user_name;
+                    let d = d.clone();
+                    self.m.redeclare_mvar(new, d.ty, d.lctx, d.kind, d.depth, tag);
+                }
+            }
+            out.extend(gs);
+            return Ok(());
+        }
+        self.eval_tactic(rhs, &mut gs)?;
+        gs.retain(|&g| !self.m.is_assigned(g));
+        if let Some(&g) = gs.first() {
+            let ty = self.m.mdecl(g).ty;
+            let ty = self.m.instantiate_mvars(ty);
+            return err(format!("unsolved goals: {}", self.show(ty)));
+        }
         Ok(())
     }
 
@@ -772,9 +896,10 @@ impl<C: Core> Elab<C> {
         goals.remove(0);
         let alts_stx = stx.arg(4);
         let alts_stx = (alts_stx.nargs() > 0).then(|| alts_stx.arg(0));
-        let others = app.others.clone();
-        self.eval_alts(app.alts, alts_stx.as_ref(), 0, generalized.len(), &ids, goals)?;
-        goals.extend(others);
+        let mut new_goals = Vec::new();
+        self.eval_alts(app.alts, alts_stx.as_ref(), 0, generalized.len(), &ids, &mut new_goals)?;
+        new_goals.extend(app.others);
+        goals.splice(0..0, new_goals);
         Ok(())
     }
 

@@ -7,9 +7,9 @@ status) once it has exited and its outputs are listed. Every second this asks th
 and err after the ones already copied, and copies them to this process's stdout and stderr; it exits with the job's
 status once status exists and out and err are drained. When ssh fails (exit 255) it retries with backoff (2 s doubling
 to 60 s) and gives up, exiting 255, after 60 minutes without a connection; when the VM is on another machine (its host key
-changed) it derives the ssh_config again, and when the VM was stopped, or the job's process group is gone without an
-exit status (a reboot of the VM), it says the job is lost and exits 255 at once, as for any other failure to read the
-job."""
+changed) it derives the ssh_config again, and when the VM was stopped or broke, or the job's process group is gone
+without an exit status (a reboot or crash of the VM), it says the job is lost and exits 254 at once; any other failure
+to read the job exits 255."""
 import json, os, subprocess, sys, time
 
 config, vm, jobdir = sys.argv[1:]
@@ -50,7 +50,7 @@ while True:
         if st in ('stopping', 'stopped', 'archived', 'archiving', 'error'):
             print(f'remote: {vm} is {st}: it was stopped or broke during the job, which is lost (its state was in {jobdir})',
                   file=sys.stderr, flush=True)
-            sys.exit(255)
+            sys.exit(254)
         if 'REMOTE HOST IDENTIFICATION HAS CHANGED' in err or 'Host key verification failed' in err:
             print(f'remote: {vm} is on another machine now; deriving its ssh_config again', file=sys.stderr, flush=True)
             subprocess.run(['bash', '-c', f'source {lib}; vm_ssh_config {vm}'], stdout=subprocess.DEVNULL)
@@ -75,7 +75,7 @@ while True:
     gone = gone + 1 if not status.strip() and alive.strip() == b'gone' else 0
     if gone >= 2 and not out and not err:
         print(f'remote: the job on {vm} is gone without an exit status (its process group ended, or the VM rebooted and '
-              f'reset {jobdir}); it is lost and the VM is released', file=sys.stderr, flush=True)
-        sys.exit(255)
+              f'reset {jobdir}); it is lost', file=sys.stderr, flush=True)
+        sys.exit(254)
     if not out and not err:
         time.sleep(1)
