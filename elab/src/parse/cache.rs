@@ -115,6 +115,7 @@ pub fn save(path: &Path, names: &Names, first_name: usize, mut ps: Parsers) -> P
     let aliases = ps.aliases.iter().map(|(&n, v)| (n, encoder.value(v))).collect();
     let thunks = encoder.finish();
     let names = NameDelta::capture(names, first_name);
+    ps.g.retain_decl_infos();
     // The archive borrows the live parser state through serialization, without making a second graph.
     let saved = Saved { names, parsers: ps, closures, aliases, thunks };
     let bytes = bincode::serialize(&saved).expect("serialize dependency parsers");
