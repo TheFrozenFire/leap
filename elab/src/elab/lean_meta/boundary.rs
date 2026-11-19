@@ -5,7 +5,7 @@
 //! the `Core.State` reference and the world, and returns `EST.Out`. Before an engine call the engine takes the
 //! local context and transparency of `Meta.Context` and the metavariable context of `Meta.State`
 //! ([`state::sync`]); after it, what the engine added is written back into `Meta.State`.
-use super::handles::{self, expr, level, to_expr, to_level};
+use super::handles::{self, expr, level, tags, to_expr, to_level};
 use super::{MetaHost, state, terms};
 use crate::core::Core;
 use crate::expr::{E, Expr};
@@ -418,7 +418,7 @@ fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, 
 /// Weak-head normalization returns binders, sorts and literals with their original
 /// subterms. Lean code can index those subterms by pointer after hash-consing them.
 fn whnf_value<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<Option<O>> {
-    if matches!(terms::tag_of(rt, e)?, 3 | 6 | 7 | 9) {
+    if matches!(terms::tag_of(rt, e)?, tags::SORT | tags::LAM | tags::FORALL | tags::LIT) {
         inc(e);
         Ok(Some(e))
     } else {
@@ -653,10 +653,10 @@ pub(super) fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // be hash-consed in the caller's state (for example, in grind's E-graph).
     let e = a[0] as O;
     let tag = terms::tag_of(rt, e)?;
-    if tag == 1 || tag == 2 {
+    if matches!(tag, tags::FVAR | tags::MVAR) {
         let id = terms::field(rt, e, 0)?;
         let ty = unsafe {
-            if tag == 1 {
+            if tag == tags::FVAR {
                 local_decl(ctor_get(a[1] as O, MCTX_LCTX), id)?.map(|d| ctor_get(d, 3))
             } else {
                 let mctx = ctor_get(*cell_val(a[2] as O), 0);
