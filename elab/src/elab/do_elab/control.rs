@@ -5,8 +5,8 @@ use super::super::Elab;
 use super::control_info::ControlInfo;
 use super::{ContInfo, DoCont, DoCtx, DoK, MutVar, ReturnCont};
 use crate::core::Core;
-use crate::expr::{BI, Expr};
-use crate::meta::{R, err};
+use crate::expr::{BI, E, Expr};
+use crate::meta::{MKind, R, err};
 use crate::syntax::Syntax;
 use std::rc::Rc;
 
@@ -31,6 +31,14 @@ struct Forwarder<C: Core> {
     break_base: Option<usize>,
     continue_base: Option<usize>,
     lifted_ty: Expr,
+}
+
+/// A function application ending in a `do←` body, optionally under `fun` binders.
+pub(super) struct ForwardArg {
+    head: Syntax,
+    args: Vec<Syntax>,
+    lambda: Option<Syntax>,
+    pub(super) body: Syntax,
 }
 
 impl<C: Core> Elab<C> {
@@ -275,6 +283,132 @@ impl<C: Core> Elab<C> {
         let pure_cont = DoCont { k: pure, dup: true, ..fw.orig.clone() };
         let ctx2 = DoCtx { ci: Rc::new(ContInfo { ret, brk, cont }), block_ty: fw.lifted_ty, ..ctx.clone() };
         elab_elem(self, &ctx2, pure_cont)
+    }
+
+    /// Lean's `Forward.matchApp?`.
+    pub(super) fn match_do_forward(&self, term: &Syntax) -> Option<ForwardArg> {
+        let strip = |mut term: Syntax| {
+            while term.kind() == self.k.paren {
+                term = term.arg(1);
+            }
+            term
+        };
+        let term = strip(term.clone());
+        if term.kind() != self.k.app {
+            return None;
+        }
+        let head = term.arg(0);
+        let args = term.arg(1);
+        let (last, args) = args.args().split_last()?;
+        let last = strip(last.clone());
+        let (body, lambda) = if last.kind() == self.k.fun_ {
+            let fun = last.arg(1);
+            if fun.kind() != self.k.basic_fun || fun.arg(1).nargs() != 0 {
+                return None;
+            }
+            (strip(fun.arg(3)), Some(last))
+        } else {
+            (last, None)
+        };
+        (body.kind() == self.k.do_forward).then(|| ForwardArg {
+            head, args: args.to_vec(), lambda, body: body.arg(2),
+        })
+    }
+
+    /// Lean's `tryElabForwardApp?`: elaborate the wrapper with a fresh slot, then elaborate the forwarded
+    /// body with the enclosing block's control effects and assign the slot.
+    pub(super) fn elab_do_forward(&mut self, ctx: &DoCtx<C>, dec: DoCont<C>, arg: ForwardArg) -> R<Expr> {
+        let slot_ty = self.m.new_type_mvar();
+        let slot = self.m.new_mvar(slot_ty, MKind::SyntheticOpaque);
+        let mut args = arg.args;
+        args.push(self.expr_syntax(slot));
+        let args = self.null(args);
+        let app = Syntax::node(self.k.app, vec![arg.head, args]);
+        let probe = self.elab_ensuring(&app, None)?;
+        self.validate_do_forward(slot, probe)?;
+        let info = self.control_info_seq(&arg.body)?;
+        let forwarder = self.forwarder(ctx, &info, dec)?;
+        let slot_ty = self.m.instantiate_mvars(slot_ty);
+        let lifted_body = if let Some(lambda) = arg.lambda {
+            let fun = lambda.arg(1);
+            if self.expand_fun_binders(fun.arg(0).args(), &arg.body)?.is_some() {
+                return err("A `do←` binder must be a variable. Bind a variable and `match` on it in the body.");
+            }
+            let fw = forwarder.clone();
+            let body = arg.body;
+            let lifted = self.do_elab_to_syntax(ctx, move |me, ctx, _| {
+                me.forwarder_lift(ctx, &fw, |me, ctx, pc| me.elab_do_seq(ctx, &body, pc, true))
+            });
+            let fun = Syntax::node(fun.kind(), vec![fun.arg(0), fun.arg(1), fun.arg(2), lifted]);
+            self.elab_fun(&Syntax::node(lambda.kind(), vec![lambda.arg(0), fun]), Some(slot_ty))?
+        } else {
+            self.forwarder_lift(ctx, &forwarder, |me, ctx, pc| me.elab_do_seq(ctx, &arg.body, pc, true))?
+        };
+        let saved = self.m.cfg_mut().assign_synthetic_opaque;
+        self.m.cfg_mut().assign_synthetic_opaque = true;
+        let assigned = self.m.is_def_eq(slot, lifted_body);
+        self.m.cfg_mut().assign_synthetic_opaque = saved;
+        if !assigned? || !self.m.is_assigned(self.mvar_id(slot)) {
+            return err("the lifted body's type does not match the wrapper's body slot type");
+        }
+        let cont = self.stack_restore_cont(ctx, &forwarder.layers, forwarder.orig)?;
+        self.mk_bind_unless_pure(ctx, cont, probe)
+    }
+
+    /// Its slot has type `… → m α` with the same result as the whole wrapper, and the
+    /// result parameter `α` is unconstrained and absent from each input of the slot and every other explicit argument.
+    fn validate_do_forward(&mut self, slot: Expr, probe: Expr) -> R<()> {
+        let reject = |reason: &str| err(format!("Invalid `do←` wrapper: {reason}. The wrapper must have type `(… → m α) → m α` for a universally quantified `α` that does not appear elsewhere."));
+        let ty = self.m.infer(probe)?;
+        let ty = self.m.instantiate_mvars(ty);
+        let ty = self.whnf_d(ty);
+        let E::App(_, alpha) = self.m.st_ref().get(ty) else {
+            return reject("its return type is not of the form `m α`");
+        };
+        if !matches!(self.m.st_ref().get(alpha), E::MVar(_)) {
+            return reject("its return type pins `α` to a concrete type");
+        }
+        let saved = self.m.lctx();
+        let result = (|| {
+            let slot_ty = self.m.infer(slot)?;
+            let (args, result) = self.m.forall_telescope_reducing(slot_ty);
+            let result = self.m.instantiate_mvars(result);
+            let result = self.whnf_d(result);
+            if !self.m.is_def_eq(ty, result)? {
+                return reject("the forwarded body's result differs from the wrapper's result");
+            }
+            for a in args {
+                if self.do_forward_arg_mentions(a, alpha)? {
+                    return reject("`α` appears in the forwarded body's input type");
+                }
+            }
+            self.m.set_lctx(saved);
+            let (f, args) = self.m.st().app_args(probe);
+            let f_ty = self.m.infer(f)?;
+            let (params, _) = self.m.forall_telescope_reducing(f_ty);
+            for (p, arg) in params.into_iter().zip(args) {
+                if self.m.fdecl(self.m.fvar_id(p)).bi == BI::Default
+                    && self.m.instantiate_mvars(arg) != slot
+                    && self.do_forward_arg_mentions(arg, alpha)?
+                {
+                    return reject("`α` appears in another explicit argument's type");
+                }
+            }
+            Ok(())
+        })();
+        self.m.set_lctx(saved);
+        result
+    }
+
+    fn do_forward_arg_mentions(&mut self, arg: Expr, alpha: Expr) -> R<bool> {
+        let ty = self.m.infer(arg)?;
+        let ty = self.m.instantiate_mvars(ty);
+        let mut found = false;
+        self.m.st().replace(ty, &mut |_, t, _| {
+            found |= t == alpha;
+            if found { Some(t) } else { None }
+        });
+        Ok(found)
     }
 
     /// `elabDoTry`.
