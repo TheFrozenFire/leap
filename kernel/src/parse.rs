@@ -1148,8 +1148,15 @@ fn check_jobs(
         if let Err(e) = r {
             return (t, store, Err(e.context(&env.names[job.decl.name as usize])));
         }
-        if store.size() > STORE_BYTES {
-            store.clear();
+        let size = store.size();
+        if size > STORE_BYTES {
+            // Each check starts within budget. Above two budgets, this one
+            // declaration grew the store by more than a whole reusable store.
+            if size > 2 * STORE_BYTES {
+                store.release_values();
+            } else {
+                store.clear();
+            }
             t.rewind(base);
         }
     }
