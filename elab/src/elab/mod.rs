@@ -322,9 +322,9 @@ pub struct Elab<C: Core> {
     /// The attributes Lean applies after the declaration is compiled (`afterCompilation`): applied by Lean's handler
     /// once the command's definitions are compiled.
     pub after_compile: Vec<(Name, crate::syntax::Syntax, String, AttrCtx)>,
-    /// The declarations Lean's elaboration gives an inline attribute (`setInlineAttribute`, the kind as
-    /// `InlineAttributeKind` numbers them), set before the command's definitions are compiled.
-    pub inline_marks: Vec<(Name, u8)>,
+    /// The declarations given an inline attribute (the kind as `InlineAttributeKind` numbers them), set before the
+    /// command's definitions are compiled: by an attribute application (`true`) or Lean's `setInlineAttribute`.
+    pub inline_marks: Vec<(Name, u8, bool)>,
     /// The declarations Lean's elaboration gives an implementation (`setImplementedBy`), set before the command's
     /// definitions are compiled.
     pub implemented_by: Vec<(Name, Name)>,

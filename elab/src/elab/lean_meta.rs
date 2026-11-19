@@ -1842,7 +1842,7 @@ impl<C: Core> Elab<C> {
         // attempt added and then rolled back is not).
         groups.retain(|(g, _)| g.iter().all(|&n| self.m.env().get(n).is_some()));
         let mut inlines = std::mem::take(&mut self.inline_marks);
-        inlines.retain(|&(n, _)| self.m.env().get(n).is_some());
+        inlines.retain(|&(n, _, _)| self.m.env().get(n).is_some());
         let mut impls = std::mem::take(&mut self.implemented_by);
         impls.retain(|&(n, i)| self.m.env().get(n).is_some() && self.m.env().get(i).is_some());
         if (groups.is_empty() && inlines.is_empty() && impls.is_empty()) || !file_build() {
@@ -1862,10 +1862,13 @@ impl<C: Core> Elab<C> {
             }
         }).collect();
         let arr = lean_rt::prims::array::mk_array(&arr);
-        let inlines: Vec<O> = inlines.iter().map(|&(n, k)| unsafe {
+        let inlines: Vec<O> = inlines.iter().map(|&(n, k, attr)| unsafe {
+            let rest = alloc_ctor(0, 2, 0);
+            ctor_set(rest, 0, bx(k as usize));
+            ctor_set(rest, 1, bx(attr as usize));
             let pair = alloc_ctor(0, 2, 0);
             ctor_set(pair, 0, syntax::lean_name(&mut meta.rt.host, n));
-            ctor_set(pair, 1, bx(k as usize));
+            ctor_set(pair, 1, rest);
             pair
         }).collect();
         let inlines = lean_rt::prims::array::mk_array(&inlines);
