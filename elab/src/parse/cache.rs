@@ -52,10 +52,11 @@ pub fn load_plan(path: &Path, names: &mut Names) -> Option<(super::state::Export
     Some((export, plan.prefixes))
 }
 
-pub fn save_plan(path: &Path, names: &Names, first_name: usize, export: super::state::Export, prefixes: Vec<Vec<String>>) -> (super::state::Export, Vec<Vec<String>>) {
-    let plan = Plan { names: NameDelta::capture(names, first_name), builtin: export.builtin.to_string(), modules: export.modules, prefixes };
+pub fn save_plan(path: &Path, names: &Names, first_name: usize, mut export: super::state::Export, prefixes: Vec<Vec<String>>) -> (super::state::Export, Vec<Vec<String>>) {
+    let plan = Plan { names: NameDelta::capture(names, first_name), builtin: export.builtin.to_string(), modules: std::mem::take(&mut export.modules), prefixes };
     crate::env::replace(path, &bincode::serialize(&plan).expect("serialize parser import plan")).expect("save parser import plan");
-    (super::state::Export::from_modules(export.builtin, plan.modules), plan.prefixes)
+    export.modules = plan.modules;
+    (export, plan.prefixes)
 }
 
 #[derive(Default)]

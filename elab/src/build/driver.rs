@@ -108,8 +108,15 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let plan = bincode::serialize(&(&layout.names, &layout.imports, &selected)).expect("parser module plan");
     let export_key = super::cache::parser_plan(parse, &plan);
     let plan_cache = snap.join(format!("parser-plan-{export_key}.bin"));
-    let (mut pexport, parser_prefixes) = crate::parse::cache::load_plan(&plan_cache, &mut m.st.names).unwrap_or_else(|| {
-        let pexport = crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names);
+    let cached = crate::parse::cache::load_plan(&plan_cache, &mut m.st.names);
+    let (mut pexport, prefixes) = match cached {
+        Some((export, prefixes)) => (export, Some(prefixes)),
+        None => (crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names), None),
+    };
+    pexport.omit_empty_dependencies(&layout.names[..layout.deps]);
+    let (mut pexport, parser_prefixes) = if let Some(prefixes) = prefixes {
+        (pexport, prefixes)
+    } else {
         let dependency_names: rustc_hash::FxHashSet<&str> = layout.names[..layout.deps].iter().map(String::as_str).collect();
         // Warm each distinct parser prefix once, in first-use order. Module names borrow from the
         // export while comparing paths, so only the distinct paths need owned names in the disk plan.
@@ -126,7 +133,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         }
         assert_eq!(super::cache::parser_plan(parse, &plan), export_key, "parser export changed while preparing its import plan");
         crate::parse::cache::save_plan(&plan_cache, &m.st.names, first_export_name, pexport, prefixes)
-    });
+    };
     drop(plan);
     // Stock's parser entries of the project's modules are their stand-ins'.
     let mut stock_parse = rustc_hash::FxHashMap::default();

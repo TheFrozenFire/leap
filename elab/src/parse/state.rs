@@ -49,15 +49,15 @@ struct ImportNode {
     name: String,
     imports: Vec<usize>,
     exported: Vec<usize>,
-    /// An available module whose import fold is the identity. Missing modules still reach the caller.
-    empty: bool,
+    /// An immutable dependency whose import fold is the identity.
+    empty_dependency: bool,
 }
 
 impl ImportGraph {
     fn intern(&mut self, name: &str) -> usize {
         if let Some(&i) = self.index.get(name) { return i; }
         let i = self.nodes.len();
-        self.nodes.push(ImportNode { name: name.into(), imports: Vec::new(), exported: Vec::new(), empty: false });
+        self.nodes.push(ImportNode { name: name.into(), imports: Vec::new(), exported: Vec::new(), empty_dependency: false });
         self.index.insert(name.into(), i);
         i
     }
@@ -68,7 +68,7 @@ impl ImportGraph {
         let exported = module.exported.iter().map(|m| self.intern(m)).collect();
         self.nodes[i].imports = imports;
         self.nodes[i].exported = exported;
-        self.nodes[i].empty = module.entries.is_empty();
+        self.nodes[i].empty_dependency = false;
     }
 
     fn post_order(&self, i: usize, done: &mut [bool], out: &mut Vec<usize>) {
@@ -155,8 +155,17 @@ impl Export {
         let node = &mut self.graph.nodes[self.graph.index[name]];
         node.imports.clear();
         node.exported.clear();
-        node.empty = false;
+        node.empty_dependency = false;
         Some(module)
+    }
+    /// Project modules delimit the dependency prefix even when stock exported no parser entries for
+    /// them. Their own builds can introduce categories used when later parser entries are compiled.
+    pub fn omit_empty_dependencies(&mut self, dependencies: &[String]) {
+        for name in dependencies {
+            if self.modules.get(name).is_some_and(|m| m.entries.is_empty()) {
+                self.graph.nodes[self.graph.index[name]].empty_dependency = true;
+            }
+        }
     }
     /// Visible sources of parser entries, in Lean's postorder. Both traversals include empty modules:
     /// their exports decide visibility and their private imports can decide the order of two visible sources.
@@ -175,7 +184,7 @@ impl Export {
         for m in imports {
             if let Some(&i) = graph.index.get(m) {
                 graph.post_order(i, &mut done, &mut order);
-                out.extend(order.drain(..).filter(|&j| seen[j] && !graph.nodes[j].empty).map(|j| graph.nodes[j].name.as_str()));
+                out.extend(order.drain(..).filter(|&j| seen[j] && !graph.nodes[j].empty_dependency).map(|j| graph.nodes[j].name.as_str()));
             } else if missing.insert(m.as_str()) {
                 out.push(m.as_str());
             }
@@ -215,6 +224,8 @@ mod tests {
         let mut empty = module(&["Ghost"], &["Ghost"]);
         empty.entries.clear();
         export.add("Bridge".into(), empty);
+        assert_eq!(export.parser_sources(&["Bridge".into(), "B".into()]), ["A", "Ghost", "Bridge", "B"]);
+        export.omit_empty_dependencies(&["Bridge".into()]);
         assert_eq!(export.parser_sources(&["Bridge".into()]), ["A", "Ghost"]);
         let restored = Export::from_modules(export.builtin, export.modules);
         assert_eq!(restored.parser_sources(&["C".into()]), ["A", "Ghost", "C"]);
