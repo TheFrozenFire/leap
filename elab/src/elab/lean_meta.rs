@@ -8,6 +8,7 @@
 mod boundary;
 mod env;
 mod frame;
+mod image_index;
 mod externs;
 mod fun_ind;
 mod reserved;
@@ -564,17 +565,18 @@ enum TermOut {
 /// namespace a scoped one needs active.
 fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashMap<String, Vec<Entry>> {
     let mut t: FxHashMap<String, Vec<Entry>> = FxHashMap::default();
-    for i in 0..im.modules.len() {
-        let parts = im.olean(i).unwrap_or_else(|e| panic!("{e}"));
+    for &(i, [public, private]) in im.extension_entries(ext).unwrap_or_else(|e| panic!("{e}")) {
         let mut exported = rustc_hash::FxHashSet::default();
-        if let Some(es) = Images::entries(parts[0].root, ext) {
+        if !public.is_null() {
+            let es = public;
             for k in 0..unsafe { array_size(es) } {
                 let e = unsafe { array_get(es, k) };
                 let a = unsafe { if tag(e) == 0 { ctor_get(e, 0) } else { ctor_get(e, 1) } };
                 exported.insert((NameKey(unsafe { ctor_get(a, 0) }), NameKey(unsafe { ctor_get(a, 1) })));
             }
         }
-        if let Some(es) = Images::entries(parts[2].root, ext) {
+        if !private.is_null() {
+            let es = private;
             for k in 0..unsafe { array_size(es) } {
                 let e = unsafe { array_get(es, k) };
                 let (ns, a) = unsafe { if tag(e) == 0 { (None, ctor_get(e, 0)) } else { (Some(name_string(ctor_get(e, 0))), ctor_get(e, 1)) } };
@@ -704,7 +706,10 @@ impl<C: Core> Meta<C> {
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
-        let (mut rt, mut im) = lean_rt::load::load(host, path.split(':').map(Into::into).collect(), &roots, |rt| {
+        let mut images = Images::imported(path.split(':').map(Into::into).collect(), &roots)
+            .unwrap_or_else(|e| panic!("loading imported Lean images: {e}"));
+        image_index::prepare(&mut images);
+        let (mut rt, mut im) = lean_rt::load::load(host, images, |rt| {
             rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
             rt.over("leap.macro.getCurrNamespace", m_curr_namespace::<C>, Own::Decl);
             rt.over("leap.macro.hasDecl", m_has_decl::<C>, Own::Decl);
@@ -1687,6 +1692,12 @@ pub fn stand_in_entries<C: Core>(module: &str) -> Result<(), String> {
 /// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
 /// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules are then outside the meta layer's
 /// imports: entering a module whose view has them leaves their entries to the engine.
+pub fn set_build_imports(names: &[String], snapshot: &std::path::Path) {
+    IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
+    image_index::set_snapshot(snapshot);
+}
+
+#[cfg(test)]
 pub fn set_imports(names: &[String]) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
 }

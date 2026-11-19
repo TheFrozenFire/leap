@@ -168,7 +168,7 @@ mod tests {
     fn json_printer_matches_lean_ir_and_continuations() {
         let search = std::env::var("LEAP_LEAN_PATH").unwrap().split(':').map(Into::into).collect();
         let root = crate::images::mk_name("Lean.Data.Json.Printer");
-        let (mut rt, _images) = crate::load::load(super::super::tests::NoHost, search, &[root], |_| {}).unwrap();
+        let (mut rt, _images) = crate::load::load(super::super::tests::NoHost, crate::images::Images::imported(search, &[root]).unwrap(), |_| {}).unwrap();
         dec(root);
         let reference = rt.find_str("Lean.Json.compress").unwrap();
         let go = rt.fns.iter().position(|f| crate::name::name_string(f.name) == "_private.Lean.Data.Json.Printer.0.Lean.Json.compress.go").unwrap() as u32;
@@ -219,7 +219,7 @@ mod tests {
         }
         let search = std::env::var("LEAP_LEAN_PATH").unwrap().split(':').map(Into::into).collect();
         let root = crate::images::mk_name("Lean.Data.Json.Printer");
-        let (mut native_rt, _native_images) = crate::load::load(super::super::tests::NoHost, search, &[root], register).unwrap();
+        let (mut native_rt, _native_images) = crate::load::load(super::super::tests::NoHost, crate::images::Images::imported(search, &[root]).unwrap(), register).unwrap();
         dec(root);
         let public = native_rt.find_str("Lean.Json.compress").unwrap();
         let go = native_rt.fns.iter().find(|f| crate::name::name_string(f.name) == "_private.Lean.Data.Json.Printer.0.Lean.Json.compress.go").unwrap();
