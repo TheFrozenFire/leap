@@ -5,6 +5,7 @@ use crate::level::{self, Level, LevelStore, Levels};
 use crate::name::Name;
 use bytemuck::{Pod, Zeroable};
 use num_bigint::BigUint;
+use std::hash::BuildHasher;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
 pub struct Expr(pub u32);
@@ -372,11 +373,17 @@ impl<T: Copy> Drop for Slab<T> {
 pub struct Pool<T> {
     local: Vec<T>,
     persisted: Vec<T>,
-    /// The index of each value, made on the first `intern` (the environment's entries are distinct already).
-    index: Option<rustc_hash::FxHashMap<T, u32>>,
+    /// Pool indices, built on first use; values stay in their owning segments.
+    index: Option<hashbrown::HashTable<u32>>,
 }
 
-impl<T: Clone + Eq + std::hash::Hash> Pool<T> {
+impl<T> Pool<T> {
+    fn value<'a>(local: &'a [T], persisted: &'a [T], i: u32) -> &'a T {
+        if i >= PERSIST_BASE { &persisted[(i - PERSIST_BASE) as usize] } else { &local[i as usize] }
+    }
+}
+
+impl<T: Eq + std::hash::Hash> Pool<T> {
     pub fn new(local: Vec<T>) -> Pool<T> {
         Pool { local, persisted: Vec::new(), index: None }
     }
@@ -384,35 +391,36 @@ impl<T: Clone + Eq + std::hash::Hash> Pool<T> {
     pub fn len(&self) -> usize {
         self.local.len()
     }
-    fn index(&mut self) -> &mut rustc_hash::FxHashMap<T, u32> {
-        let (local, persisted) = (&self.local, &self.persisted);
-        self.index.get_or_insert_with(|| {
-            let mut m = rustc_hash::FxHashMap::default();
-            for (i, x) in local.iter().enumerate() {
-                m.insert(x.clone(), i as u32);
-            }
-            for (i, x) in persisted.iter().enumerate() {
-                m.insert(x.clone(), PERSIST_BASE + i as u32);
-            }
-            m
-        })
+    fn index(&mut self) {
+        if self.index.is_some() { return; }
+        let mut index = hashbrown::HashTable::with_capacity(self.local.len() + self.persisted.len());
+        let value = |i| Self::value(&self.local, &self.persisted, i);
+        for i in (0..self.local.len() as u32).chain((0..self.persisted.len() as u32).map(|i| PERSIST_BASE + i)) {
+            let hash = rustc_hash::FxBuildHasher.hash_one(value(i));
+            index.entry(hash, |&j| value(j) == value(i), |&j| rustc_hash::FxBuildHasher.hash_one(value(j))).insert(i);
+        }
+        self.index = Some(index);
     }
     /// The index of `x`, added if it is new.
     pub fn intern(&mut self, x: T) -> u32 {
-        if let Some(&i) = self.index().get(&x) {
+        self.index();
+        let hash = rustc_hash::FxBuildHasher.hash_one(&x);
+        if let Some(&i) = self.index.as_ref().unwrap().find(hash, |&i| self[i as usize] == x) {
             return i;
         }
         let i = self.local.len() as u32;
-        self.local.push(x.clone());
-        self.index().insert(x, i);
+        self.local.push(x);
+        let (local, persisted) = (&self.local, &self.persisted);
+        self.index.as_mut().unwrap().insert_unique(hash, i,
+            |&j| rustc_hash::FxBuildHasher.hash_one(Self::value(local, persisted, j)));
         i
     }
     pub fn truncate(&mut self, n: usize) {
-        if let Some(m) = &mut self.index {
+        if let Some(index) = &mut self.index {
             for (i, x) in self.local.iter().enumerate().skip(n) {
                 // A value persisted since keeps its persisted index.
-                if m.get(x) == Some(&(i as u32)) {
-                    m.remove(x);
+                if let Ok(entry) = index.find_entry(rustc_hash::FxBuildHasher.hash_one(x), |&j| j == i as u32) {
+                    entry.remove();
                 }
             }
         }
@@ -422,14 +430,19 @@ impl<T: Clone + Eq + std::hash::Hash> Pool<T> {
         self.local.iter()
     }
     fn persist(&mut self, x: T) -> u32 {
-        if let Some(&i) = self.index().get(&x)
+        self.index();
+        let hash = rustc_hash::FxBuildHasher.hash_one(&x);
+        if let Some(&i) = self.index.as_ref().unwrap().find(hash, |&i| self[i as usize] == x)
             && i >= PERSIST_BASE
         {
             return i;
         }
-        self.persisted.push(x.clone());
+        self.persisted.push(x);
         let i = PERSIST_BASE + self.persisted.len() as u32 - 1;
-        self.index().insert(x, i);
+        let (local, persisted) = (&self.local, &self.persisted);
+        let value = |j| Self::value(local, persisted, j);
+        self.index.as_mut().unwrap().entry(hash, |&j| value(j) == value(i),
+            |&j| rustc_hash::FxBuildHasher.hash_one(value(j))).insert(i);
         i
     }
 }
@@ -912,6 +925,37 @@ pub fn table_remove_last(t: &mut [u32], id: u32, hash: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn literal_pool_indexes_values_without_cloning_and_preserves_persisted_shadows() {
+        struct Value(u32, std::rc::Rc<std::cell::Cell<usize>>);
+        impl Clone for Value {
+            fn clone(&self) -> Self { self.1.set(self.1.get() + 1); Self(self.0, self.1.clone()) }
+        }
+        impl PartialEq for Value { fn eq(&self, other: &Self) -> bool { self.0 == other.0 } }
+        impl Eq for Value {}
+        impl std::hash::Hash for Value {
+            fn hash<H: std::hash::Hasher>(&self, state: &mut H) { state.write_u32(0); }
+        }
+        let clones = std::rc::Rc::new(std::cell::Cell::new(0));
+        let value = |n| Value(n, clones.clone());
+        let mut initial: Vec<_> = (0..512).map(value).collect();
+        initial.push(value(12));
+        let mut pool = Pool::new(initial);
+        assert_eq!(pool.intern(value(12)), 512);
+        assert_eq!(pool.persist(value(12)), PERSIST_BASE);
+        assert_eq!(pool.intern(value(1000)), 513);
+        pool.truncate(512);
+        assert_eq!(pool.intern(value(12)), PERSIST_BASE);
+        assert_eq!(pool.intern(value(1000)), 512);
+        assert_eq!(pool.persist(value(1000)), PERSIST_BASE + 1);
+        pool.truncate(512);
+        assert_eq!(pool.intern(value(1000)), PERSIST_BASE + 1);
+        assert_eq!(pool.persist(value(12)), PERSIST_BASE);
+        assert_eq!(pool[PERSIST_BASE as usize].0, 12);
+        assert_eq!(pool[(PERSIST_BASE + 1) as usize].0, 1000);
+        assert_eq!(clones.get(), 0);
+    }
 
     #[test]
     fn dependency_fingerprints_preserve_collisions_empty_slots_and_missing_nodes() {
