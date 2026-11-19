@@ -574,6 +574,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `evalAlts`.
     #[allow(clippy::too_many_arguments)]
     fn eval_alts(&mut self, alts: Vec<Alt>, alts_stx: Option<&Syntax>, num_eqs: usize, generalized: usize, to_clear: &[u32], goals: &mut Goals) -> R<()> {
+        let pre_tactic = alts_stx.map_or_else(Syntax::missing, |stx| stx.arg(1).arg(0));
         let mut pending: Vec<Alt> = alts;
         let mut out: Goals = Vec::new();
         if let Some(stx) = alts_stx {
@@ -597,45 +598,67 @@ impl<C: Core> Elab<C> {
                 };
                 for alt in chosen {
                     let Some(g) = self.alt_goal(&alt, &vars, explicit, num_eqs, generalized, to_clear)? else { continue };
-                    let mut gs = vec![g];
-                    if rhs.kind() == self.k.hole || rhs.kind() == self.k.synthetic_hole {
-                        // Lean's `evalAlt` elaborates these RHSs as terms, leaving the holes as goals.
-                        let saved = std::mem::replace(&mut self.holes_as_synthetic_opaque, true);
-                        let r = self.tac_refine(&rhs, &mut gs);
-                        self.holes_as_synthetic_opaque = saved;
-                        r?;
-                        for &new in &gs {
-                            let d = self.m.mdecl(new);
-                            if d.user_name.is_anon() {
-                                let tag = self.m.mdecl(g).user_name;
-                                let d = d.clone();
-                                self.m.redeclare_mvar(new, d.ty, d.lctx, d.kind, d.depth, tag);
-                            }
-                        }
-                        out.extend(gs);
-                        continue;
+                    let remaining = self.run_alt_pre_tactic(g, &pre_tactic)?;
+                    if remaining.is_empty() && id.is_ident() {
+                        return err(format!("Alternative `{}` is not needed", self.m.st_ref().names.display(alt.name)));
                     }
-                    self.eval_tactic(&rhs, &mut gs)?;
-                    gs.retain(|&g| !self.m.is_assigned(g));
-                    if let Some(&g) = gs.first() {
-                        let ty = self.m.mdecl(g).ty;
-                        let ty = self.m.instantiate_mvars(ty);
-                        return err(format!("unsolved goals: {}", self.show(ty)));
+                    for g in remaining {
+                        self.eval_alt_rhs(g, &rhs, &mut out)?;
                     }
                 }
             }
         }
-        // The alternatives left: unreachable ones dropped, the others the goals of `induction` without `with` and
-        // otherwise an error.
+        // Unreachable branches are dropped. With alternatives, the pre-tactic must close each omitted branch.
         for alt in pending {
             if let Some(g) = self.alt_goal(&alt, &[], false, num_eqs, generalized, to_clear)? {
-                if alts_stx.is_some() {
+                let remaining = self.run_alt_pre_tactic(g, &pre_tactic)?;
+                if !remaining.is_empty() && alts_stx.is_some() {
                     return err(format!("Alternative `{}` has not been provided", self.m.st_ref().names.display(alt.name)));
                 }
-                out.push(g);
+                out.extend(remaining);
             }
         }
         goals.splice(0..0, out);
+        Ok(())
+    }
+
+    /// Lean's `applyPreTac`: run the tactic following `with` on one branch.
+    fn run_alt_pre_tactic(&mut self, g: u32, tactic: &Syntax) -> R<Goals> {
+        let mut goals = vec![g];
+        if !tactic.is_missing() {
+            self.eval_tactic(tactic, &mut goals)?;
+            goals.retain(|&goal| !self.m.is_assigned(goal));
+        }
+        Ok(goals)
+    }
+
+    /// Elaborate an explicit alternative's RHS on one goal left by the pre-tactic.
+    fn eval_alt_rhs(&mut self, g: u32, rhs: &Syntax, out: &mut Goals) -> R<()> {
+        let mut gs = vec![g];
+        if rhs.kind() == self.k.hole || rhs.kind() == self.k.synthetic_hole {
+            // Lean's `evalAlt` elaborates these RHSs as terms, leaving the holes as goals.
+            let saved = std::mem::replace(&mut self.holes_as_synthetic_opaque, true);
+            let r = self.tac_refine(rhs, &mut gs);
+            self.holes_as_synthetic_opaque = saved;
+            r?;
+            for &new in &gs {
+                let d = self.m.mdecl(new);
+                if d.user_name.is_anon() {
+                    let tag = self.m.mdecl(g).user_name;
+                    let d = d.clone();
+                    self.m.redeclare_mvar(new, d.ty, d.lctx, d.kind, d.depth, tag);
+                }
+            }
+            out.extend(gs);
+            return Ok(());
+        }
+        self.eval_tactic(rhs, &mut gs)?;
+        gs.retain(|&g| !self.m.is_assigned(g));
+        if let Some(&g) = gs.first() {
+            let ty = self.m.mdecl(g).ty;
+            let ty = self.m.instantiate_mvars(ty);
+            return err(format!("unsolved goals: {}", self.show(ty)));
+        }
         Ok(())
     }
 
