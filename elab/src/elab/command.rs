@@ -244,7 +244,7 @@ impl<C: Core> Elab<C> {
             return self.elab_initialize(&c);
         }
         if c.kind() == self.k.grind_pattern {
-            return self.lean_meta_grind_pattern(stx);
+            return self.lean_builtin_command("Lean.Elab.Tactic.elabGrindPattern", "grind_pattern", true, stx);
         }
         if let Some(r) = self.lean_meta_command(stx) {
             return r;
@@ -744,6 +744,17 @@ impl<C: Core> Elab<C> {
             exported
         };
         self.add_constructions(&types, constructions_export, exported)?;
+        if ds.iter().any(|d| d.kind() != self.k.structure && d.arg(5).nargs() > 0) {
+            let block = ds.iter().zip(&names).map(|(d, &name)| {
+                let fields = if d.kind() == self.k.structure { Syntax::missing() } else { d.arg(5).arg(0).arg(1) };
+                Syntax::node(self.k.null, vec![Syntax::ident(name), fields])
+            }).collect();
+            let fields = Stx::of_syntax(&Syntax::node(self.k.null, block));
+            let namespace = std::mem::replace(&mut self.scope.ns, declaration_namespace);
+            let result = self.lean_builtin_command("Leap.computedFieldsCommand", "computed fields", false, &fields);
+            self.scope.ns = namespace;
+            result?;
+        }
         if coinductive {
             return self.elab_coinductive(cmds, &users, &types, &attrs, exported);
         }

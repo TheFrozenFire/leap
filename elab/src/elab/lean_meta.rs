@@ -2197,16 +2197,15 @@ impl<C: Core> Elab<C> {
         if es.is_empty() { err(format!("elaboration function for '{kind}' has not been implemented")) } else { err(format!("unexpected syntax {kind}")) }
     }
 
-    /// Lean's own `grind_pattern` command (`elabGrindPattern`) on the meta layer, as a run of a Lean tactic
-    /// (`coreTactics`): the records of the E-matching theorems it adds.
-    pub(super) fn lean_meta_grind_pattern(&mut self, stx: &crate::parse::stx::Stx) -> R<()> {
-        let Some(meta) = Meta::<C>::get() else { return err("grind_pattern needs the meta layer") };
-        let Some(f) = meta.rt.find_str("Lean.Elab.Tactic.elabGrindPattern") else {
-            return err("meta layer: no IR for Lean.Elab.Tactic.elabGrindPattern");
+    /// Run an interpreted builtin command on the native environment and retain its extension entries.
+    pub(super) fn lean_builtin_command(&mut self, decl: &str, label: &str, core_tactic: bool, stx: &crate::parse::stx::Stx) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return err(format!("{label} needs the meta layer")) };
+        let Some(f) = meta.rt.find_str(decl) else {
+            return err(format!("meta layer: no IR for {decl}"));
         };
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let out = meta.core_run(true, "grind_pattern", |meta| {
+        let out = meta.core_run(core_tactic, label, |meta| {
             let inp = mk_string("");
             let l = parser::encode_stx(&mut meta.rt.host, inp, stx);
             dec(inp);
@@ -2215,7 +2214,7 @@ impl<C: Core> Elab<C> {
         meta.rt.host.elab = saved;
         match out {
             Ok(Some(recs)) => self.take_records(recs),
-            Ok(None) => err("unexpected syntax grind_pattern"),
+            Ok(None) => err(format!("unexpected syntax {label}")),
             Err(msg) => err(msg),
         }
     }

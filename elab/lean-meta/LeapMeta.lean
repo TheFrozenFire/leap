@@ -1,6 +1,7 @@
 module
 
 public import Lean
+import all Lean.Elab.MutualInductive
 public import Lean.Compiler.Options
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
 public import Lean.Meta.Tactic.Cbv.Opaque
@@ -1546,6 +1547,17 @@ def sourceText : String := include_str "LeapMeta.lean"
 those of a class without a native port, a project's own among them. -/
 def derivingCommand (className : Name) (typeNames : Array Name) : Command.CommandElab := fun _ =>
   Lean.Elab.applyDerivingHandlers className typeNames
+
+/-- Finalize the computed fields of a checked inductive block. The native elaborator supplies the
+resolved type names and field syntax. The mutual definitions generated here re-enter it through
+`elabCommand`; the compiler gets their constructor and projection overrides in the same environment. -/
+def computedFieldsCommand : Command.CommandElab := fun block => do
+  let views := block.getArgs.map fun type =>
+    let computedFields := type[1].getArgs.map fun cf =>
+      { ref := cf, modifiers := cf[0], fieldId := cf[1].getId, type := ⟨cf[3]⟩,
+        matchAlts := ⟨cf[4]⟩ : Command.ComputedFieldView }
+    { (default : Command.InductiveView) with declName := type[0].getId, computedFields }
+  Command.applyComputedFields views
 
 /-- Lean's delta deriving for the definition `declName` (`elabMutualDef`'s `processDeriving`): each class of its
 `deriving` clause (`classes`, `derivingClass` syntax), as a command. -/
