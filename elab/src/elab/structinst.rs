@@ -100,7 +100,7 @@ impl<C: Core> Elab<C> {
                 let mut args = f.args().to_vec();
                 args[0] = lval;
                 let sub = Syntax::node(f.kind(), args);
-                if fields.iter().any(|g| g.name == head) {
+                if fields.iter().any(|g| g.name == head) && !nested.iter().any(|(h, _)| *h == head) {
                     return err(format!("field `{}` has already been specified", self.m.st_ref().names.display(head)));
                 }
                 match nested.iter_mut().find(|(h, _)| *h == head) {

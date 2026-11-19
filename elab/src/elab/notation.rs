@@ -413,7 +413,7 @@ impl<C: Core> Elab<C> {
         // (`stxQuot.expand`) and the expansion elaborated.
         {
             let names = &self.m.st_ref().names;
-            if names.last_str(k) == Some("quot") || names.display(k) == "Lean.Parser.Term.dynamicQuot" {
+            if names.last_str(k) == Some("quot") || matches!(names.display(k).as_str(), "Lean.Parser.Term.dynamicQuot" | "Lean.Parser.Tactic.quotSeq") {
                 let x = self.command_syntax(&stx.to_stx())?;
                 return self.elab_term(&x, expected, true, true);
             }
