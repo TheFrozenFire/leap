@@ -12,6 +12,13 @@ case $top in
   *) case ${REMOTE_TYPE:-} in xlarge) role=worker-xl ;; '') role=worker ;; *) echo "remote-run: REMOTE_TYPE is xlarge or unset" >&2; exit 2 ;; esac ;;
 esac
 sha=$(git -C "$top" rev-parse HEAD)
+# The build before CMD: the release build CMD runs (default), or with REMOTE_BUILD=check only the check that the tree
+# compiles (cargo check, lean-meta's lake build), which `land` runs.
+case ${REMOTE_BUILD:-release} in
+  release) cargo='cargo build --release -q' ;;
+  check) cargo='cargo check -q' ;;
+  *) echo "remote-run: REMOTE_BUILD is release, check or unset" >&2; exit 2 ;;
+esac
 key=$(echo "$top" | sha256sum | cut -c1-16)
 
 # Any failure before CMD runs (lease, resume, sync, build) exits nonzero, never with CMD's status.
@@ -40,7 +47,7 @@ if is_host "$id"; then
     say "shared data generation $generation"
     build=$(mktemp)
     tmps+=("$build")
-    host_run "$id" bash -c "cd '$top/elab' && cargo build --release -q && cd lean-meta && lake build -q" > "$build" 2>&1 ||
+    host_run "$id" bash -c "cd '$top/elab' && $cargo && cd lean-meta && lake build -q" > "$build" 2>&1 ||
       { cat "$build" >&2; exit 1; }
   fi
   ran=1
@@ -110,7 +117,7 @@ if [ "$role" != kernel ]; then
   vm_ssh "$id" "rm -rf $B && mkdir -p $B && cat > $B/build.sh" <<EOF
 echo \$\$ > $B/pgid
 . /home/agent/.remote-env
-cd '$top/elab' && { cargo build --release -q && (cd lean-meta && lake build -q); } > $B/log 2>&1 || { cat $B/log >&2; false; }
+cd '$top/elab' && { $cargo && (cd lean-meta && lake build -q); } > $B/log 2>&1 || { cat $B/log >&2; false; }
 echo \$? > $B/status.tmp && mv $B/status.tmp $B/status
 EOF
   trap 'vm_ssh "$id" "kill -- -\$(cat $B/pgid)" 2>/dev/null; exit 130' INT TERM HUP
