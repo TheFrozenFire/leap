@@ -15,7 +15,7 @@ mod brec_on;
 
 impl<C: Core> Elab<C> {
     /// The binders of `t` as locals, with the body under them.
-    fn telescope_locals(&mut self, t: Expr) -> (Vec<Expr>, Expr) {
+    pub(super) fn telescope_locals(&mut self, t: Expr) -> (Vec<Expr>, Expr) {
         let mut xs = Vec::new();
         let mut t = t;
         while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
