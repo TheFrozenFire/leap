@@ -1401,7 +1401,7 @@ impl Meta {
             Some(super::Timeout::Synth) => super::timeout_message("typeclass", "synthInstance.maxHeartbeats", self.opts.synth_max_heartbeats),
             Some(super::Timeout::Core) => super::timeout_message(site, "maxHeartbeats", self.opts.max_heartbeats),
             None => format!("{site}: maximum recursion depth reached"),
-        })
+        }.into())
     }
 }
 

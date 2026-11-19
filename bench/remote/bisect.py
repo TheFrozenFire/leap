@@ -5,7 +5,7 @@ OUT is a validate.sh output with newly-failing.txt and previous (validate-board.
 first-parent commits after the previous run's revision up to OUT's; an item passes at the previous revision and fails
 at OUT's. Each round runs probe.sh at the midpoint of every open range, all ranges in parallel on validation VMs, with
 only the parts the range's items need (the term corpus, a project's verification corpus, a project's file build
-restricted to the item modules), and splits the range's items by whether they pass there. Writes OUT/culprits.txt
+restricted to the item modules, the rc-check part), and splits the range's items by whether they pass there. Writes OUT/culprits.txt
 (each culprit commit with its items, then the items that passed at OUT's revision in a focused run and so were not
 bisected) and prints one line per culprit. Probe outputs go to OUT/bisect/."""
 import subprocess, sys
@@ -26,7 +26,8 @@ def git(*a):
     return subprocess.run(['git', '-C', str(repo), *a], capture_output=True, text=True, check=True).stdout.strip()
 
 
-items = [l for l in (out / 'newly-failing.txt').read_text().splitlines() if l]
+# (An rc-check item's report follows it, indented.)
+items = [l for l in (out / 'newly-failing.txt').read_text().splitlines() if l and not l[0].isspace()]
 prev = (s / 'validate' / (out / 'previous').read_text().strip() / 'revision').read_text().strip()
 head = (out / 'revision').read_text().strip()
 commits = git('rev-list', '--first-parent', '--reverse', f'{prev}..{head}').split()
@@ -41,6 +42,8 @@ def spec(group):
             parts.add('term')
         elif kind == 'verification':
             parts.add(f'verification-{rest.split(" ", 1)[0]}')
+        elif kind == 'rc-check':
+            parts.add('rc-check')
         else:
             p, m = rest.split(' ', 1)
             modules.setdefault(p, set()).add(m)

@@ -447,6 +447,17 @@ pub unsafe fn ctor_scalar(o: O, n: usize, off: usize) -> *mut u8 {
     unsafe { (o as *mut u8).add(8 + 8 * n + off) }
 }
 
+/// The closed Lean literal `#[]`. Like an array in a compacted image, it is shared and updates copy it.
+#[inline]
+pub fn empty_array_literal() -> O {
+    #[repr(C)]
+    struct EmptyArray { header: Header, size: usize, capacity: usize }
+    static EMPTY: EmptyArray = EmptyArray {
+        header: Header { rc: 0, cs_sz: 0, other: 0, tag: ARRAY }, size: 0, capacity: 0,
+    };
+    (&raw const EMPTY).cast::<Header>().cast_mut()
+}
+
 pub unsafe fn alloc_array(size: usize, cap: usize) -> O {
     unsafe {
         let o = raw_alloc(24 + 8 * cap);

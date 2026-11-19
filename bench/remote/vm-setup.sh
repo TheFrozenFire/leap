@@ -11,6 +11,23 @@ echo kernel.perf_event_paranoid=1 | sudo tee /etc/sysctl.d/90-perf.conf > /dev/n
 [ -d $H ] || sudo mkdir $H
 [ "$(stat -c %U $H)" = user ] || sudo chown user:user $H
 export HOME=$H ELAN_HOME=$H/.elan CARGO_HOME=$H/.cargo RUSTUP_HOME=$H/.rustup
+# A kernel VM's disk holds Lake's artifact cache and the kernel worktrees' builds. Below 20 GB free, the cache keeps
+# what the host's worktrees (rk-lake/.keep, from rk-keep.py) and this VM's name, and then the builds go, least
+# recently used first, until 30 GB are free; Lake builds a missing one again.
+free_gb() { df -BG --output=avail / | tail -1 | tr -dc 0-9; }
+if [ -d $H/rk-lake/artifacts ] && [ "$(free_gb)" -lt 20 ]; then
+  (
+    set +e
+    keep=$(mktemp)
+    { cat $H/rk-lake/.keep 2>/dev/null; find $H/kp-wt/*/kernel/verification/aeneas/lean/.lake -name '*.hash' -exec cat {} + 2>/dev/null | fold -w 16; } | sort -u > $keep
+    cd $H/rk-lake/artifacts && ls | awk -F. 'NR == FNR {k[$1]; next} !($1 in k)' $keep - | xargs -r rm -f
+    rm -f $keep
+    for b in $(ls -td $H/kp-wt/*/kernel/verification/aeneas/lean/.lake/build 2>/dev/null | tail -n +3 | tac); do
+      [ "$(free_gb)" -lt 30 ] || break
+      rm -rf "$b"
+    done
+  ) || true
+fi
 if [ ! -x $H/.elan/bin/elan ]; then
   curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none --no-modify-path
 fi

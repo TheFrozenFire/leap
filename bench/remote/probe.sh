@@ -14,7 +14,7 @@ out=$(cd "$2" && pwd)
 shift 2
 tree=/home/agent/validate/probe
 vout=/home/agent/validate/probe-out
-lease_up validate probe > "$out/vm.log" 2>&1
+REMOTE_PRIORITY=1 lease_up validate probe > "$out/vm.log" 2>&1
 id=$LEASED
 trap 'vm_release "$id"' EXIT
 vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/code/leap-scratch/probe-target
@@ -49,4 +49,4 @@ fi
 EOF
 done
 vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
-  --include='/files/*/status.jsonl' --exclude='*' "$id:$vout/" "$out/"
+  --include='/files/*/status.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*.report' --exclude='*' "$id:$vout/" "$out/"

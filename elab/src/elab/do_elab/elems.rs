@@ -226,7 +226,7 @@ impl<C: Core> Elab<C> {
                 s = Syntax::node(s.kind(), args);
                 s
             });
-            let term = self.expand_term_macros(&term).map_err(crate::meta::Ex::Error)?;
+            let term = self.expand_term_macros(&term).map_err(crate::meta::Ex::error)?;
             return self.elab_ensuring(&term, Some(mg));
         }
         if d.kind() != self.k.let_id_decl {
@@ -469,7 +469,7 @@ impl<C: Core> Elab<C> {
         let unit = self.punit(ctx);
         if !info.breaks && !self.do_def_eq_guarded(dec.ty, unit) {
             let u = Syntax::node(self.k.unreachable, vec![Syntax::atom("unreachable!")]);
-            let u = self.expand_term_macros(&u).map_err(crate::meta::Ex::Error)?;
+            let u = self.expand_term_macros(&u).map_err(crate::meta::Ex::error)?;
             let u = Syntax::node(self.k.do_expr, vec![u]);
             expanded = Syntax::node(self.k.do_nested, vec![Syntax::atom("do"), self.do_seq(vec![expanded, u])]);
         }
