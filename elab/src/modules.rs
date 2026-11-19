@@ -84,7 +84,7 @@ mod tests {
         let dependency = modules.add_module(m.st.names.of("Dependency"), &[], true);
         let current = m.st.names.of("Current");
         modules.add_module(current, &[(dependency, true, false, false)], true);
-        for (i, c) in m.env.since(0).iter().enumerate() { modules.push_const(dependency, i, c, Exported::AsIs); }
+        for (i, c) in m.env.since(0).enumerate() { modules.push_const(dependency, i, c, Exported::AsIs); }
         m.info.classes.insert(class, Default::default());
         let record = serde_json::json!({"instance": ["global"], "class": ["Class"], "priority": 1000,
             "synthOrder": [], "scope": null, "keys": ["const:Class:0"]});
@@ -180,7 +180,7 @@ mod tests {
             assert_eq!(restored.constants(m).collect::<Vec<_>>(), indices);
             let view = restored.visible(m);
             assert_eq!(original.exported_form(m, 0), restored.exported_form(m, 0));
-            let actual = restored.as_seen(&view, 0, &env.since(0)[0]);
+            let actual = restored.as_seen(&view, 0, env.at(0));
             match m {
                 0 | 1 | 3 => assert!(matches!(actual.unwrap().kind, Kind::Thm { .. })),
                 2 => assert!(matches!(actual.unwrap().kind, Kind::Axiom)),
@@ -189,10 +189,10 @@ mod tests {
         }
         let mut branch = restored.clone();
         branch.reserve_constants(4);
-        branch.push_const(1, 4, &env.since(0)[0], Exported::AsIs);
+        branch.push_const(1, 4, env.at(0), Exported::AsIs);
         let mut sibling = restored.clone();
-        sibling.push_const(2, 4, &env.since(0)[0], Exported::Absent);
-        branch.adopt(2, 4, &env.since(0)[0], Exported::AsIs);
+        sibling.push_const(2, 4, env.at(0), Exported::Absent);
+        branch.adopt(2, 4, env.at(0), Exported::AsIs);
         assert_eq!(restored.constants(1).collect::<Vec<_>>(), Vec::<usize>::new());
         assert_eq!(branch.constants(0).collect::<Vec<_>>(), vec![0]);
         assert_eq!(branch.constants(1).collect::<Vec<_>>(), vec![4]);
@@ -785,7 +785,7 @@ impl Modules {
             for (key, f) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
                 for n in v[key].as_array().into_iter().flatten() {
                     let n = crate::info::name(names, n);
-                    let Some((i, c)) = env.get_indexed(n) else { continue };
+                    let Some(i) = env.index_of(n) else { continue };
                     if of_const.get(i) == Some(&(k as u32)) {
                         form[i] = f;
                     } else if let Some(a) = adopted.get_mut(&(i as u32)).and_then(|a| a.iter_mut().find(|(m, _)| *m == k as u32)) {
@@ -795,7 +795,7 @@ impl Modules {
                     }
                     if f == Exported::Axiom {
                         if LAZY_AXIOMS { deferred_axioms.insert(i as u32); }
-                        else { axioms.entry(i as u32).or_insert_with(|| Const { kind: Kind::Axiom, ..c.clone() }); }
+                        else { axioms.entry(i as u32).or_insert_with(|| Const { kind: Kind::Axiom, ..env.at(i).clone() }); }
                     }
                 }
             }

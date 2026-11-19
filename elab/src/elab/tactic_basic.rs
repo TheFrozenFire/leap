@@ -41,16 +41,24 @@ impl<C: Core> Elab<C> {
         let n = if names.is_empty() {
             let mut t = self.goal_type(g);
             let mut n = 0;
-            while let E::Pi(_, _, _, b) | E::Let(_, _, _, b, _) = self.m.st_ref().get(t) {
-                n += 1;
-                t = b;
+            loop {
+                match self.m.st_ref().get(t) {
+                    E::Pi(_, _, _, b) | E::Let(_, _, _, b, _) => {
+                        n += 1;
+                        t = b;
+                    }
+                    E::MData(_, b) => t = b,
+                    _ => break,
+                }
             }
             n
         } else {
             names.len()
         };
-        let (_, ng) = self.intro_n(g, n, &names, false, false)?;
-        goals[0] = ng;
+        if n != 0 {
+            let (_, ng) = self.intro_n(g, n, &names, false, false)?;
+            goals[0] = ng;
+        }
         Ok(())
     }
 

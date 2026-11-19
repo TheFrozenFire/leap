@@ -410,6 +410,8 @@ thread_local! {
     static META_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The modules a file build's meta layer imports (its dependencies' roots), given before the meta layer loads.
     static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    /// The file build's own modules, excluded from stock image extension entries even when loaded by `LeapMeta`.
+    static BUILD_MODULES: std::cell::RefCell<rustc_hash::FxHashSet<String>> = std::cell::RefCell::new(Default::default());
     /// The records of a file build's own modules whose entries the module states of extensions take (simp sets,
     /// `grind`, `ext`, …), by module, in the order the modules added them.
     static RECORD_REVISION: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1142,10 +1144,10 @@ impl<C: Core> Meta<C> {
         let env0_root = env::environment(rt, module_n).map_err(tr)?;
         let env0 = env0_root.0;
         let epoch0 = rt.host.exts.epoch;
-        // The engine's local context, which Lean code running in the command does not leave changed. A command's
-        // Lean code starts from the empty local context (`runTermElabM` makes its own), and from the engine's
-        // metavariable state as the frame's first version, which the engine returns to.
+        // A command starts in an empty local context. If it does not run a native declaration that
+        // resets the arena, restore the caller's context and metavariable baseline afterward.
         let lctx = rt.host.elab().m.lctx();
+        let generation = rt.host.elab().reset_generation;
         let spec = frame::spec(rt, frame::FrameIn { lctx: crate::meta::Ctx(0), roots: &[], ref_stx }).map_err(tr)?;
         let mut args = vec![spec as u64];
         args.extend_from_slice(lead);
@@ -1160,12 +1162,10 @@ impl<C: Core> Meta<C> {
         rt.host.command_aux = aux;
         rt.host.command = false;
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
-        // A declaration the command's Lean code made through the engine discards the engine's terms and versions
-        // (`Elab::reset`): the engine goes on from its state then.
-        if !rt.host.sync.versions.is_empty() {
+        if rt.host.elab().reset_generation == generation {
             state::restore_version(rt, 0);
+            rt.host.elab().m.set_lctx(lctx);
         }
-        rt.host.elab().m.set_lctx(lctx);
         for v in rt.host.sync.versions.drain(..) {
             dec(v.obj);
         }
@@ -1696,9 +1696,14 @@ pub fn stand_in_entries<C: Core>(module: &str) -> Result<(), String> {
 /// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
 /// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules are then outside the meta layer's
 /// imports: entering a module whose view has them leaves their entries to the engine.
-pub fn set_build_imports(names: &[String], snapshot: &std::path::Path) {
+pub fn set_build_imports(names: &[String], build_modules: &[String], snapshot: &std::path::Path) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
+    BUILD_MODULES.with(|b| *b.borrow_mut() = build_modules.iter().cloned().collect());
     image_index::set_snapshot(snapshot);
+}
+
+pub(self) fn is_build_module(name: &str) -> bool {
+    BUILD_MODULES.with(|b| b.borrow().contains(name))
 }
 
 #[cfg(test)]

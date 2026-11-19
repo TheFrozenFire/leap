@@ -298,13 +298,16 @@ impl Builder {
 /// was built from are not ingested again: the snapshot up to them is the state after them, as ingesting appends.
 pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<ModuleRec>, Vec<u32>, Vec<[u32; 2]>) {
     let n = std::fs::read_to_string(dir.join("modules.txt")).expect("modules.txt").lines().count();
-    let export = |i| {
+    let export = |i| -> Option<memmap2::Mmap> {
         let path = dir.join(format!("{i}.bin"));
         let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        if file.metadata().unwrap_or_else(|e| panic!("{}: {e}", path.display())).len() == 0 {
+            return None;
+        }
         // SAFETY: exports are immutable inputs, replaced by rename. The decoder owns every retained value.
-        unsafe { memmap2::Mmap::map(&file) }.expect("map module export")
+        Some(unsafe { memmap2::Mmap::map(&file) }.expect("map module export"))
     };
-    let hashes: Vec<u64> = (0..n).map(|i| hash(&export(i))).collect();
+    let hashes: Vec<u64> = (0..n).map(|i| hash(export(i).as_deref().unwrap_or(&[]))).collect();
     let mut recs = crate::env::read_modules(snap);
     // Recursion metadata and constants share the same retained module prefix.
     let old_wf = crate::env::read_wf(snap);
@@ -326,8 +329,9 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
         (b.names, b.levels) = (vec![Name::ANON], vec![LevelStore::ZERO]);
         b.exprs.clear();
         let bytes = export(i);
-        let mut r = R { b: &bytes, at: 0 };
-        while r.at < bytes.len() {
+        let slice = bytes.as_deref().unwrap_or(&[]);
+        let mut r = R { b: slice, at: 0 };
+        while r.at < slice.len() {
             b.record(&mut r);
         }
         let st = &b.st;

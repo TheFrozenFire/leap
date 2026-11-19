@@ -996,7 +996,7 @@ def decodedExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, classExtension.name,
       defeqAttr.ext.name, backwardDefeqAttr.ext.name, coeExt.ext.name, instanceExtension.ext.name, protectedExt.name,
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
-      unificationHintExtension.ext.name]
+      unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -1129,7 +1129,8 @@ unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
     | 7 => protectedExt.name
     | 8 => namespacesExtName
     | 9 => Elab.Term.elabAsElim.ext.name
-    | _ => matchPatternAttr.ext.name
+    | 10 => matchPatternAttr.ext.name
+    | _ => Elab.Term.elabWithoutExpectedTypeAttr.ext.name
   return #[recordEntry ext n]
 
 /-- A coercion's type as a record names it. -/
@@ -1254,10 +1255,11 @@ unsafe def recordsExportUnsafe (env : Environment)
 def recordExtensions : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
-    #[instanceExtension.ext.name, customEliminatorExt.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
+    #[instanceExtension.ext.name, customEliminatorExt.ext.name, Ext.extExtension.ext.name,
+      reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
       namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
-      Elab.Term.elabAsElim.ext.name,
+      Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
       coeExt.ext.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
@@ -1287,6 +1289,19 @@ def simpRecord (attr : Name) (scope : Json) : SimpEntry → String
   | .toUnfoldThms n thms =>
     record [("simp", nameToJson attr), ("unfoldThms", nameToJson n), ("thms", Json.arr (thms.map nameToJson)),
       ("scope", scope)]
+
+/-- Matcher `n`'s record, as stock's elaboration data has it. -/
+def matcherRecord (n : Name) (m : Meta.MatcherInfo) : String :=
+  let overlaps := (m.overlaps.map.toArray.qsort (·.1 < ·.1)).map fun (i, s) =>
+    Json.arr #[i, Json.arr ((s.toArray.qsort (· < ·)).map toJson)]
+  let hName : Option Name → Json := fun | some h => nameToJson h | none => .null
+  record [("matcher", nameToJson n), ("numParams", m.numParams), ("numDiscrs", m.numDiscrs),
+    ("altNumParams", toJson m.altNumParams),
+    ("altInfos", Json.arr (m.altInfos.map fun a => Json.mkObj [("numFields", a.numFields),
+      ("numOverlaps", a.numOverlaps), ("hasUnitThunk", a.hasUnitThunk)])),
+    ("uElimPos", toJson m.uElimPos?),
+    ("discrInfos", Json.arr (m.discrInfos.map fun d => Json.mkObj [("hName", hName d.hName?)])),
+    ("overlaps", Json.arr overlaps)]
 
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`, each with the entries it holds of
 the extensions whose module states take the module's records (`decodedExtensions`). -/
@@ -1321,6 +1336,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       let (scope, e) := scopeOf entry
       out := out.push (record [("customEliminator", nameToJson e.elimName), ("induction", toJson e.induction),
         ("typeNames", Json.arr (e.typeNames.map nameToJson)), ("scope", scope)], #[recordEntry customEliminatorExt.ext.name entry])
+  if changed.contains Ext.extExtension.ext.name then
+    for entry in newEntries Ext.extExtension env₀ env do
+      let (scope, e) := scopeOf entry
+      out := out.push (record [("ext", nameToJson e.declName), ("priority", e.priority),
+        ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[recordEntry Ext.extExtension.ext.name entry])
   if changed.contains unificationHintExtension.ext.name then
     for entry in newEntries unificationHintExtension env₀ env do
       let (scope, e) := scopeOf entry
@@ -1406,7 +1426,19 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for n in (matchPatternAttr.ext.getState env).toList do
       unless old.contains n do
         out := out.push (record [("matchPattern", nameToJson n)], #[recordEntry matchPatternAttr.ext.name n])
-  for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable"), (Elab.Term.elabAsElim.ext.name, "elabAsElim")] do
+  if changed.contains Meta.Match.Extension.extension.name then
+    for e in ← newModuleEntries env₀ env Meta.Match.Extension.extension.name do
+      let m : Meta.Match.Extension.Entry := unsafeCast e
+      out := out.push (matcherRecord m.name m.info, #[⟨Meta.Match.Extension.extension.name, e⟩])
+  for (attr, key) in [(Elab.Term.elabAsElim, "elabAsElim"),
+      (Elab.Term.elabWithoutExpectedTypeAttr, "elabWithoutExpectedType")] do
+    let ext := attr.ext
+    if changed.contains ext.name then
+      let old := ext.getState env₀
+      for n in (ext.getState env).toList do
+        unless old.contains n do
+          out := out.push (record [(key, nameToJson n)], #[recordEntry ext.name n])
+  for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable")] do
     if changed.contains ext then
       let old ← tagState ext env₀
       for n in (← tagState ext env).toList do

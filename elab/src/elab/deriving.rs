@@ -47,24 +47,46 @@ impl<C: Core> Elab<C> {
     }
 
     /// The `deriving instance C₁, … for T₁, …` command (hook in `elab_command_core`).
-    pub(super) fn derive_command(&mut self, c: &Syntax) -> R<()> {
+    pub(super) fn derive_command(&mut self, c: &Syntax, stx: &crate::parse::stx::Stx) -> R<()> {
+        let mut types = Vec::new();
+        let mut delta = false;
+        for t in c.arg(5).args().iter().filter(|a| a.atom_val().is_none()) {
+            if !t.is_ident() { return self.delta_derive_command(stx) }
+            let n = self.resolve_deriving_ident(t)?;
+            delta |= matches!(self.m.find(n).map(|c| &c.kind), Some(crate::env::Kind::Def { .. }));
+            types.push(n);
+        }
+        if delta {
+            return self.delta_derive_command(stx);
+        }
         if c.arg(1).nargs() > 0 {
             return err("deriving noncomputable instance not supported yet");
         }
-        let classes: Vec<Syntax> = c.arg(3).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect();
-        let mut types = Vec::new();
-        for t in c.arg(5).args().iter().filter(|a| a.atom_val().is_none()) {
-            let Some(id) = t.ident_name() else { return err("deriving for a term that is no identifier not supported yet") };
-            let n = self.resolve_global_const(id)?;
-            if !matches!(self.m.find(n).map(|c| &c.kind), Some(crate::env::Kind::Induct { .. })) {
-                return err("deriving for a definition (delta deriving) not supported yet");
-            }
-            types.push(n);
-        }
-        for cls in classes {
-            self.derive_class(&cls, &types)?;
+        for cls in c.arg(3).args().iter().filter(|a| a.atom_val().is_none()) {
+            self.derive_class(cls, &types)?;
         }
         Ok(())
+    }
+
+    /// Lean's standalone delta deriving accepts applied definitions and class expressions, in command scope.
+    fn delta_derive_command(&mut self, stx: &crate::parse::stx::Stx) -> R<()> {
+        self.lean_meta_command(stx).unwrap_or_else(|| err("delta deriving without the meta layer"))
+    }
+
+    /// A deriving class or target can come from a quotation with a preresolved constant.
+    fn resolve_deriving_ident(&mut self, stx: &Syntax) -> R<Name> {
+        let Some(id) = stx.ident_name() else { return err("expected a deriving identifier") };
+        let mut pre: Vec<_> = stx.pre().iter().filter_map(|p| match p {
+            crate::syntax::Pre::Decl(n, fields) if fields.is_empty() => Some(*n),
+            _ => None,
+        }).collect();
+        pre.sort_unstable();
+        pre.dedup();
+        match pre.as_slice() {
+            [] => self.resolve_global_const(id),
+            [name] => Ok(*name),
+            _ => err(format!("ambiguous identifier '{}'", self.m.st_ref().names.display(id))),
+        }
     }
 
     /// `realizeGlobalConstNoOverload`.
@@ -94,8 +116,7 @@ impl<C: Core> Elab<C> {
         if cls.arg(0).nargs() > 0 {
             return err("deriving @[expose] not supported yet");
         }
-        let Some(id) = cls.arg(1).ident_name() else { return err("deriving a class that is no identifier not supported yet") };
-        let class = self.resolve_global_const(id)?;
+        let class = self.resolve_deriving_ident(&cls.arg(1))?;
         let name = self.m.st_ref().names.display(class);
         for &t in types {
             match name.as_str() {
