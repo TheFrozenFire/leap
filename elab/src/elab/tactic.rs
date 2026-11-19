@@ -1146,7 +1146,7 @@ impl<C: Core> Elab<C> {
             for mv in todo {
                 let ty = self.m.infer(mv)?;
                 let result = self.m.synth_instance(ty).and_then(|v| {
-                    v.ok_or_else(|| Ex::Error(format!("{tactic}: failed to synthesize {}", self.show(ty))))
+                    v.ok_or_else(|| Ex::Error(format!("{tactic}: failed to synthesize {}", self.show(ty)).into()))
                 });
                 match result {
                     Ok(v) => {

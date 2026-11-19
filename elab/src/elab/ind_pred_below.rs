@@ -267,7 +267,7 @@ impl<C: Core> Elab<C> {
                 self.register_name_prefixes(rec)?;
             }
         }
-        self.m.declare_inductive(&block, exported).map_err(crate::meta::Ex::Error)?;
+        self.m.declare_inductive(&block, exported).map_err(crate::meta::Ex::error)?;
         let mut names: Vec<Name> = block.iter().map(|c| c.name).collect();
         for &b in &ctx.below_names {
             names.push(self.m.st().names.str(b, "rec"));
