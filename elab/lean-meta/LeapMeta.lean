@@ -577,6 +577,11 @@ The constructors of `ParserContext` and `SyntaxStack`'s fields are private, so c
 read here. -/
 
 open Parser in
+/-- The token trie visible to a parser in its current scope. -/
+def parserTokens (tokens : Array String) : TokenTable :=
+  tokens.foldl (fun table tk => table.insert tk tk) ({} : TokenTable)
+
+open Parser in
 /-- Run `p` on `input` from `s` with the cacheable context `cc`. -/
 def runParserFn (p : ParserFn) (input fileName : String) (env : Environment) (opts : Options) (currNamespace : Name)
     (tokens : TokenTable) (cc : CacheableParserContext) (s : ParserState) : ParserState :=
