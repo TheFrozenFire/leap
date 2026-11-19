@@ -19,6 +19,7 @@ pub struct File {
     has_leading: bool,
     /// Unsupported parsers run, by declaration.
     pub unsupported: FxHashMap<Name, u32>,
+    lean_error: Option<(Name, String)>,
     /// Parser declarations the last command named that are not read yet: read them
     /// (`Parsers::parser_of_decl`), [`File::rewind`] and parse the command again.
     pub needed: Vec<Name>,
@@ -34,7 +35,7 @@ pub struct Mark {
 
 impl File {
     pub fn new(src: &str) -> File {
-        File { src: src.into(), lines: line_starts(src), pos: 0, recovering: false, has_leading: true, unsupported: FxHashMap::default(), needed: Vec::new() }
+        File { src: src.into(), lines: line_starts(src), pos: 0, recovering: false, has_leading: true, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new() }
     }
 
     pub fn mark(&self) -> Mark {
@@ -99,7 +100,7 @@ impl File {
                 break;
             }
         }
-        if let Some(failure) = e.lean_error.take() { ps.failures.push(failure); }
+        self.lean_error = e.lean_error.take();
         self.needed = std::mem::take(&mut e.needed);
         for (n, k) in e.unsupported.drain() {
             *self.unsupported.entry(n).or_default() += k;
@@ -195,6 +196,7 @@ impl Frontend {
                 let scope = self.scope().clone();
                 self.file.command(ps, &mut rt, &scope)
             };
+            if let Some(failure) = self.file.lean_error.take() { ps.failures.push(failure); }
             if self.file.needed.is_empty() {
                 return stx;
             }
