@@ -472,7 +472,7 @@ impl<C: Core> Elab<C> {
                 let head = self.m.st().app_fn(t2);
                 if let E::Const(c, _) = self.m.st().get(head) {
                     let c = self.private_to_user(c);
-                    let full = self.m.st().names.append(c, id);
+                    let full = self.m.st().names.append_scoped(c, id);
                     let cands: Vec<Name> =
                         self.resolve_global_in(Name::ANON, full).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
                     if let Some(&c) = cands.first() {
@@ -740,7 +740,7 @@ impl<C: Core> Elab<C> {
         }
         for sn in order {
             let u = self.private_to_user(sn);
-            let full = self.m.st().names.append(u, f);
+            let full = self.m.st().names.append_scoped(u, f);
             let cands: Vec<Name> = self.resolve_global_in(Name::ANON, full).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
             match cands.len() {
                 0 => continue,

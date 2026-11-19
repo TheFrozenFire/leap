@@ -683,7 +683,7 @@ impl<C: Core> Elab<C> {
     fn expand_elem_terms(&mut self, stx: &Syntax) -> R<Syntax> {
         let Node::Node(k, args) = &*stx.0 else { return Ok(stx.clone()) };
         let kk = &self.k;
-        if [kk.do_seq_indent, kk.do_seq_bracketed, kk.term_do, kk.expr_stx, kk.elab_to_syntax].contains(k) {
+        if [kk.do_seq_indent, kk.do_seq_bracketed, kk.term_do, kk.do_forward, kk.expr_stx, kk.elab_to_syntax].contains(k) {
             return Ok(stx.clone());
         }
         // Pattern positions (a `do` `match`'s alternatives, whose right-hand sides are sequences).
@@ -731,7 +731,7 @@ impl<C: Core> Elab<C> {
     /// `liftNestedActionDelimiter`.
     fn nested_action_delimiter(&self, k: Name) -> bool {
         let kk = &self.k;
-        [kk.term_do, kk.do_seq_indent, kk.do_seq_bracketed, kk.term_return, kk.term_unless, kk.term_try, kk.term_for].contains(&k)
+        [kk.term_do, kk.do_forward, kk.do_seq_indent, kk.do_seq_bracketed, kk.term_return, kk.term_unless, kk.term_try, kk.term_for].contains(&k)
     }
 
     /// `hasNestedActionsToLift`.

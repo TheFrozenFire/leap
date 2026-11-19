@@ -200,10 +200,10 @@ impl<C: Core> Elab<C> {
         // the parameters.
         let mut inds = Vec::new();
         for (v, &header) in views.iter().zip(&headers) {
-            let short = {
-                let last = self.m.st_ref().names.last_str(v.short).unwrap_or_default().to_string();
-                self.m.n(&last)
-            };
+            let (base, scopes) = self.split_macro_scopes(v.short);
+            let part = self.m.st_ref().names.part(base);
+            let short = self.m.st().names.mk(Name::ANON, part);
+            let short = self.review(short, scopes);
             let ind = self.m.push_local(short, header, None, BI::Default, false);
             self.aux_rec_decls.push((self.m.fvar_id(ind), v.name));
             inds.push(ind);
@@ -229,11 +229,17 @@ impl<C: Core> Elab<C> {
             };
             for c in cs {
                 let cmods = c.arg(2);
-                if cmods.has_atom("private") || cmods.has_atom("protected") {
-                    return err("constructor modifiers not supported yet");
+                if cmods.has_atom("private") {
+                    return err("private constructors are not supported yet");
                 }
                 let id = c.arg(3).ident_name().unwrap_or(Name::ANON);
                 let cname = self.m.st().names.append_scoped(name, id);
+                if cmods.has_atom("protected") {
+                    if self.m.st_ref().names.is_private(name) {
+                        return err("Constructor cannot be `protected` because it is already in a `private` inductive datatype");
+                    }
+                    self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Protected, cname));
+                }
                 let csig = c.arg(4);
                 let cbinders: Vec<Syntax> = csig.arg(0).args().to_vec();
                 let cspec = csig.arg(1);
@@ -313,7 +319,7 @@ impl<C: Core> Elab<C> {
         for vi in 0..views.len() {
             self.propagate_universes_to_ctors(tys[vi], &ctors_of[vi], promoted)?;
         }
-        let headers: Vec<Expr> = headers.iter().map(|&h| {
+        let mut headers: Vec<Expr> = headers.iter().map(|&h| {
             let h = self.m.instantiate_mvars(h);
             self.level_mvar_to_param(h, true)
         }).collect();
@@ -348,6 +354,12 @@ impl<C: Core> Elab<C> {
         }
         let used = self.used_vars(&var_ids, &es);
         let used: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
+        // `updateParams`: section variable domains can introduce levels absent from the open headers.
+        for (v, header) in views.iter().zip(&mut headers) {
+            let ty = self.m.mk_binding(false, &used, *header, false)?;
+            *header = self.closed_type(ty, v.name)?;
+        }
+        es[..headers.len()].copy_from_slice(&headers);
         let lparams = self.sort_level_params(&user_univs, &es);
         let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         // `replaceIndFVarsWithConsts`: each type's local becomes its constant applied to the section variables.
@@ -361,13 +373,10 @@ impl<C: Core> Elab<C> {
         let all: Vec<Name> = views.iter().map(|v| v.name).collect();
         let mut out = Vec::new();
         for (vi, v) in views.iter().enumerate() {
-            let ty_full = self.m.mk_binding(false, &used, headers[vi], false)?;
-            // The binders' types from the context take the universe assignments too.
-            let ty_full = self.closed_type(ty_full, v.name)?;
             out.push(Const {
                 name: v.name,
                 lparams: lparams.clone(),
-                ty: ty_full,
+                ty: headers[vi],
                 kind: Kind::Induct {
                     nparams,
                     nindices: nindices_of[vi] - promoted as u32,
