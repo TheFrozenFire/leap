@@ -735,7 +735,13 @@ impl<C: Core> Elab<C> {
             self.struct_parents.push(StructureParent { field, structure, copied });
         }
         let t = self.m.mk_forall(&members.stored, result)?;
-        let t = self.wrap_auto_params(t, 0, &auto_params);
+        let mut t = self.wrap_auto_params(t, 0, &auto_params);
+        if !members.ancestors.is_empty() {
+            // `mkCtor` puts the entire constructor type in field normal form once every parent is known.
+            let ancestors: Vec<_> = members.ancestors.iter().map(|p| p.s).collect();
+            t = self.reduce_field_projs(t, &ancestors);
+            t = self.eta_struct_reduce(t, &ancestors)?;
+        }
         self.m.set_lctx(lctx);
         Ok((cname, t))
     }

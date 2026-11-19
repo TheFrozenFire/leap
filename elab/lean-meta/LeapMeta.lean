@@ -996,7 +996,9 @@ def decodedExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, classExtension.name,
       defeqAttr.ext.name, backwardDefeqAttr.ext.name, coeExt.ext.name, instanceExtension.ext.name, protectedExt.name,
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
-      unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute]
+      unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
+      Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
+      aliasExtension.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -1087,6 +1089,29 @@ unsafe def extEntries (decl : Name) (keys : Array DiscrTree.Key) (priority : Nat
 /-- Declaration `n`'s equation theorems `thms` (Mathlib's `@[eqns]`). -/
 unsafe def eqnsEntries (n : Name) (thms : Array Name) : IO (Array RecordEntry) :=
   return #[recordEntry `eqnsAttribute (n, thms)]
+
+/-- Reflexivity lemma `n` (`@[refl]`) with discrimination keys `keys`, global when `scope` is anonymous. -/
+unsafe def reflEntries (n : Name) (keys : Array DiscrTree.Key) (scope : Name) : IO (Array RecordEntry) :=
+  return #[recordEntry Rfl.reflExt.ext.name (scopedEntry scope (n, keys))]
+
+/-- Monotonicity lemma `n` for `partial_fixpoint` (`@[partial_fixpoint_monotone]`) with discrimination keys `keys`,
+global when `scope` is anonymous. -/
+unsafe def monotoneEntries (n : Name) (keys : Array DiscrTree.Key) (scope : Name) : IO (Array RecordEntry) :=
+  return #[recordEntry Monotonicity.monotoneExt.ext.name (scopedEntry scope (n, keys))]
+
+/-- Simp congruence theorem `n` (`@[congr]`) for function `f`, its hypotheses at positions `hyps`. -/
+unsafe def congrEntries (n f : Name) (hyps : Array Nat) (priority : Nat) (scope : Name) : IO (Array RecordEntry) :=
+  let e : SimpCongrTheorem := { theoremName := n, funName := f, hypothesesPos := hyps, priority }
+  return #[recordEntry congrExtension.ext.name (scopedEntry scope e)]
+
+/-- Default instance `n` of class `cls` (`@[default_instance]`). -/
+unsafe def defaultInstanceEntries (n cls : Name) (priority : Nat) : IO (Array RecordEntry) :=
+  let e : DefaultInstanceEntry := { className := cls, instanceName := n, priority }
+  return #[recordEntry defaultInstanceExtension.name e]
+
+/-- The alias `a` of `t` (`export`). -/
+unsafe def aliasEntries (a t : Name) : IO (Array RecordEntry) :=
+  return #[recordEntry aliasExtension.name ((a, t) : AliasEntry)]
 
 /-- Custom eliminator `n` for `typeNames`, of `induction` or of `cases`, global when `scope` is anonymous. -/
 unsafe def customEliminatorEntries (n : Name) (induction : Bool) (typeNames : Array Name) (scope : Name) :
@@ -1264,7 +1289,8 @@ def recordExtensions : IO (Array Name) := do
       namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
-      coeExt.ext.name, Rfl.reflExt.ext.name, Meta.congrExtension.ext.name] ++
+      coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
+      defaultInstanceExtension.name, aliasExtension.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -1337,12 +1363,27 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for entry in newEntries Rfl.reflExt env₀ env do
       let (scope, (n, keys)) := scopeOf entry
       out := out.push (record [("refl", nameToJson n), ("keys", toJson (keys.map keyToString)),
-        ("scope", scope)], #[])
-  if changed.contains Meta.congrExtension.ext.name then
-    for entry in newEntries Meta.congrExtension env₀ env do
+        ("scope", scope)], #[recordEntry Rfl.reflExt.ext.name entry])
+  if changed.contains Monotonicity.monotoneExt.ext.name then
+    for entry in newEntries Monotonicity.monotoneExt env₀ env do
+      let (scope, (n, keys)) := scopeOf entry
+      out := out.push (record [("partialFixpointMonotone", nameToJson n), ("keys", toJson (keys.map keyToString)),
+        ("scope", scope)], #[recordEntry Monotonicity.monotoneExt.ext.name entry])
+  if changed.contains congrExtension.ext.name then
+    for entry in newEntries congrExtension env₀ env do
       let (scope, e) := scopeOf entry
       out := out.push (record [("congr", nameToJson e.theoremName), ("fun", nameToJson e.funName),
-        ("hyps", toJson e.hypothesesPos), ("priority", e.priority), ("scope", scope)], #[])
+        ("hyps", toJson e.hypothesesPos), ("priority", e.priority), ("scope", scope)],
+        #[recordEntry congrExtension.ext.name entry])
+  if changed.contains defaultInstanceExtension.name then
+    for entry in ← newModuleEntries env₀ env defaultInstanceExtension.name do
+      let e : DefaultInstanceEntry := unsafeCast entry
+      out := out.push (record [("defaultInstance", nameToJson e.instanceName), ("class", nameToJson e.className),
+        ("priority", e.priority)], #[⟨defaultInstanceExtension.name, entry⟩])
+  if changed.contains aliasExtension.name then
+    for entry in ← newModuleEntries env₀ env aliasExtension.name do
+      let (a, t) : AliasEntry := unsafeCast entry
+      out := out.push (record [("alias", nameToJson a), ("target", nameToJson t)], #[⟨aliasExtension.name, entry⟩])
   if changed.contains instanceExtension.ext.name then
     for entry in newEntries instanceExtension env₀ env do
       let (scope, e) := scopeOf entry

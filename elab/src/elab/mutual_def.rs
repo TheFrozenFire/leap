@@ -317,7 +317,6 @@ impl<C: Core> Elab<C> {
             p.ty = self.level_mvar_to_param(p.ty, false);
         }
         for p in preds.iter_mut() {
-            p.value = self.level_mvar_to_param(p.value, false);
             p.ty = self.m.instantiate_mvars(p.ty);
             p.value = self.m.instantiate_mvars(p.value);
         }

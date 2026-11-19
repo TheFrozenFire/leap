@@ -1694,7 +1694,7 @@ impl<C: Core> Elab<C> {
 
     /// `eq_refl` (`MVarId.refl` under `withAssignableSyntheticOpaque`, as capable as `exact rfl`): the target in whnf
     /// (`getType'`) an equation whose sides are definitionally equal, closed by `Eq.refl`.
-    fn tac_eq_refl(&mut self, goals: &mut Goals) -> R<()> {
+    pub(super) fn tac_eq_refl(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let t = self.enter_goal(g);
         let t = self.m.instantiate_mvars(t);

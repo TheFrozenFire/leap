@@ -555,28 +555,40 @@ refill_pool() {
   done < "$R/targets.tsv"
 }
 
-# kernel_verify_build ID PROJECT: on kernel VM ID, the Lake project PROJECT's build outputs checked against Lake's
-# artifact cache once per boot of the VM (a disk restore can bring back an olean of another moment beside a newer trace,
-# which Lake would then reuse): every olean whose bytes differ from the artifact its .olean.hash names is removed with its
-# hash and trace and the artifact, so that Lake builds that module again.
+# kernel_verify_build ID PROJECT: on kernel VM ID, Lake's artifact cache and the Lake project PROJECT's build outputs
+# checked once after each boot or disk restore of the VM (Boat restores bring back memory, so the boot id stays; the
+# lazy disk's boot-epoch marks each restore). Lake hard-links artifacts into the builds, and a restore does not keep
+# hard links: it left cache files with the content of another version of the build file they had been linked to,
+# under the old name, which Lake then served. So every artifact whose content does not hash to its name is removed
+# (Lake builds what it was for again), and every build output whose content does not hash to its .hash is removed with
+# its module's other outputs and trace (lake-hashes.lean checks both, with Lake's hash).
 kernel_verify_build() {
-  local id=$1 project=$2 n
-  n=$(vm_ssh "$id" bash -s -- "$project" <<'SH'
-p=$1 A=/home/agent/rk-lake/artifacts m=$1/.lake/.remote-verified-boot
-b=$(cat /proc/sys/kernel/random/boot_id)
-[ "$(cat $m 2>/dev/null)" != "$b" ] || { echo 0; exit 0; }
-n=0
-if [ -d $p/.lake/build ]; then
-  while IFS= read -r h; do
-    o=${h%.hash} a=$A/$(cat "$h").olean
-    [ -e "$o" ] && [ -e "$a" ] && ! cmp -s "$o" "$a" || continue
-    rm -f "$o" "$h" "${o%.olean}.trace" "${o%.olean}.ilean" "${o%.olean}.ilean.hash" "$a"
-    n=$((n + 1))
-  done < <(find $p/.lake/build -name '*.olean.hash')
+  local id=$1 project=$2 r
+  vm_rsync "$id" "$REMOTE_DIR/lake-hashes.lean" "$id:/home/agent/.local/lake-hashes.lean" || return 1
+  r=$(vm_ssh "$id" bash -s -- "$project" <<'SH'
+p=$1 A=/home/agent/rk-lake/artifacts
+check() { /home/agent/.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean --run /home/agent/.local/lake-hashes.lean "$@"; }
+restore="$(cat /proc/sys/kernel/random/boot_id) $(stat -c %Y /var/lib/ascii-lazy/boot-epoch 2>/dev/null)"
+bad=0 outs=0
+if [ -d $A ] && [ "$(cat $A/../.remote-verified 2>/dev/null)" != "$restore" ]; then
+  while IFS= read -r a; do rm -f "$a"; bad=$((bad + 1)); done < <(check artifacts $A)
+  echo "$restore" > $A/../.remote-verified
 fi
-mkdir -p $p/.lake && echo "$b" > $m
-echo $n
+m=$p/.lake/.remote-verified
+if [ -d $p/.lake/build ] && [ "$(cat $m 2>/dev/null)" != "$restore" ]; then
+  while IFS= read -r o; do
+    rel=${o#$p/.lake/build/}
+    case $rel in ir/*) stem=$p/.lake/build/lib/lean/${rel#ir/} ;; *) stem=$p/.lake/build/$rel ;; esac
+    stem=${stem%.*}
+    rm -f "$o" "$o.hash" "$stem".{olean,olean.hash,ilean,ilean.hash,trace} "${stem/\/lib\/lean\//\/ir\/}".{c,c.hash}
+    outs=$((outs + 1))
+  done < <(check outputs $p/.lake/build)
+fi
+[ ! -d $p/.lake ] || echo "$restore" > $m
+echo "$bad $outs"
 SH
 ) || return 1
-  [ "$n" = 0 ] || say "$id: $n oleans of $project differed from the cache artifacts their traces name; removed, Lake builds them again"
+  read -r bad outs <<< "$r"
+  [ "$bad" = 0 ] || say "$id: removed $bad cache artifacts whose content does not match their names"
+  [ "$outs" = 0 ] || say "$id: removed $outs build outputs of $project that differ from their .hash; Lake builds them again"
 }
