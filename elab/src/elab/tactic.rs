@@ -41,7 +41,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn run_tactic(&mut self, mvar: u32, code: &Syntax) -> R<()> {
         let d = self.m.mdecl(mvar).clone();
         let was_exporting = self.module_file && self.exporting();
-        if !(was_exporting && self.m.is_prop(d.ty)) {
+        if !was_exporting || self.m.opts().proofs_in_public || !self.m.is_prop(d.ty) {
             return self.run_tactic_core(mvar, code);
         }
         let saved_lctx = self.m.lctx();
