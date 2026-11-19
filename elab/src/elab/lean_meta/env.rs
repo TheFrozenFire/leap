@@ -2369,10 +2369,11 @@ pub fn scope_op<C: Core>(rt: &mut Rt<H<C>>, op: ScopeOp) {
 /// operations on scoped extensions (an extension of another kind takes none), as the module's state from now on.
 fn scope_catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     let n = rt.host.exts.scope_log.len();
-    let seen = rt.host.exts.scope_seen.insert(i, n).unwrap_or(0);
+    let seen = rt.host.exts.scope_seen.get(&i).copied().unwrap_or(0);
     if seen == n {
         return Ok(s);
     }
+    rt.host.exts.scope_seen.insert(i, n);
     let r = rt.call(rt.host.fns.scoped_exts_ref, &[])? as O;
     let exts = unsafe { *cell_val(r) };
     let Some(ext) = (0..unsafe { array_size(exts) }).map(|k| unsafe { array_get(exts, k) })
