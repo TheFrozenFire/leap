@@ -446,8 +446,9 @@ requalify() {
     (
       exec 9>> "$R/lock/$id"
       flock -n 9 || exit 0
-      vm_ssh_for 60 "$id" '[ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && [ -e /home/agent/code/leap/.git ] &&
-        [ -e /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ]' > /dev/null 2>&1 || exit 0
+      # Its disk up, and its role's seed there (lib.sh's seed_paths).
+      vm_ssh_for 60 "$id" "[ \"\$(stat -f -c %T /home/agent)\" = ext2/ext3 ] && for f in $(seed_paths "$role" | tr '\n' ' '); do [ -e \$f ] || exit 1; done" \
+        > /dev/null 2>&1 || exit 0
       (
         flock 8
         awk -v id="$id" '$1 != id' "$R/quarantine.tsv" > "$R/quarantine.tsv.tmp" && mv "$R/quarantine.tsv.tmp" "$R/quarantine.tsv"
