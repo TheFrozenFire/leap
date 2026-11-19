@@ -2,6 +2,7 @@ module
 
 public import Lean
 public import Lean.Compiler.Options
+public import Lean.Elab.PreDefinition.Structural.Eqns
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
 public import Lean.Meta.Tactic.Cbv.Opaque
 public import Lean.Meta.Tactic.Cbv.CbvEvalExt
@@ -1005,7 +1006,7 @@ def decodedExtensions : IO (Array Name) := do
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
-      aliasExtension.name]
+      aliasExtension.name, Structural.eqnInfoExt.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -1119,6 +1120,14 @@ unsafe def defaultInstanceEntries (n cls : Name) (priority : Nat) : IO (Array Re
 /-- The alias `a` of `t` (`export`). -/
 unsafe def aliasEntries (a t : Name) : IO (Array RecordEntry) :=
   return #[recordEntry aliasExtension.name ((a, t) : AliasEntry)]
+
+/-- The structural predefinition, recursion argument and fixed parameters used by smart unfolding and equations. -/
+unsafe def structuralEqnEntries (n : Name) (levelParams : Array Name) (type value : Expr) (recArgPos : Nat)
+    (declNames : Array Name) (numFixed : Nat) (perms : Array FixedParamPerm) (revDeps : Array (Array (Array Nat))) :
+    IO (Array RecordEntry) := do
+  let info : Structural.EqnInfo := { declName := n, levelParams := levelParams.toList, type, value, recArgPos,
+    declNames, fixedParamPerms := { numFixed, perms, revDeps } }
+  return #[recordEntry Structural.eqnInfoExt.name (n, info)]
 
 /-- Custom eliminator `n` for `typeNames`, of `induction` or of `cases`, global when `scope` is anonymous. -/
 unsafe def customEliminatorEntries (n : Name) (induction : Bool) (typeNames : Array Name) (scope : Name) :
@@ -1297,7 +1306,7 @@ def recordExtensions : IO (Array Name) := do
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
-      defaultInstanceExtension.name, aliasExtension.name] ++
+      defaultInstanceExtension.name, aliasExtension.name, Structural.eqnInfoExt.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -1387,6 +1396,12 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       let e : DefaultInstanceEntry := unsafeCast entry
       out := out.push (record [("defaultInstance", nameToJson e.instanceName), ("class", nameToJson e.className),
         ("priority", e.priority)], #[⟨defaultInstanceExtension.name, entry⟩])
+  if changed.contains Structural.eqnInfoExt.name then
+    let old := Structural.eqnInfoExt.getState env₀
+    for (n, info) in (Structural.eqnInfoExt.getState env).toList do
+      unless old.contains n do
+        out := out.push (record [("structuralRec", nameToJson n), ("recArgPos", info.recArgPos)],
+          #[recordEntry Structural.eqnInfoExt.name (n, info)])
   if changed.contains aliasExtension.name then
     for entry in ← newModuleEntries env₀ env aliasExtension.name do
       let (a, t) : AliasEntry := unsafeCast entry
