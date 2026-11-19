@@ -1519,6 +1519,21 @@ pub fn unverified_externs_reached<C: Core>() -> serde_json::Value {
     serde_json::Value::Array(rows.into_iter().map(|(symbol, lean)| serde_json::json!({ "symbol": symbol, "lean": lean })).collect())
 }
 
+/// The source backing the positioned syntax of a corpus diagnostic.
+pub fn diagnostic_file<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<(), String> {
+    let Some(meta)=Meta::<C>::get() else {return Ok(())};
+    let saved=meta.rt.host.elab;
+    meta.rt.host.elab=e as *mut Elab<C>;
+    let rt=&mut meta.rt;
+    let source=mk_string(text);
+    mark_persistent(source);
+    rt.host.source=source;
+    let result=rt.call(rt.host.fns.set_file,&[mk_string(file) as u64,source as u64,bx(0) as u64])
+        .and_then(|out|env::est_value(rt,out as O,"diagnostic source").map(dec)).map_err(|Trap(t)|t);
+    meta.rt.host.elab=saved;
+    result
+}
+
 /// The start of the current module of a file build, the file `file` with text `text`: Lean code runs in that file
 /// (its source information spans `text`), after the initializers of the build's modules it imports, as Lean's
 /// import runs them (`env::run_initializers`).

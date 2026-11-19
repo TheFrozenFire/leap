@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compare one declaration's tactic states on a Boat VM.
+# Compare declaration terms and tactic states on a Boat VM.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 if [[ $# == 0 || " $* " == *" --help "* || " $* " == *" -h "* ]]; then
