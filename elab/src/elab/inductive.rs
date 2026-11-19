@@ -848,21 +848,29 @@ impl<C: Core> Elab<C> {
     /// `zetaDeltaFVars` of the parents and `fieldNormalizeExpr`: each subobject local the constructor of its
     /// fields' locals, then the ancestors' projections of constructors reduced.
     fn parents_as_ctors(&mut self, e: Expr, ancestors: &[Ancestor]) -> Expr {
-        let e = self.m.instantiate_mvars(e);
-        let mut e = e;
-        // Outermost parents first: a parent's constructor mentions its subobjects' locals, replaced after it.
-        for a in ancestors {
-            let ctor = match self.m.is_structure_like(a.s) {
-                Some((c, _, _)) => c,
-                None => continue,
-            };
-            let c = self.m.st().cnst(ctor, &a.us);
-            let c = self.m.st().apps(c, &a.args);
-            let mk = self.m.st().apps(c, &a.fields);
-            let Some(local) = a.local else { continue };
+        let mut e = self.m.instantiate_mvars(e);
+        let mut constructors = rustc_hash::FxHashMap::default();
+        for ancestor in ancestors {
+            let Some(local) = ancestor.local else { continue };
+            let Some((ctor, _, _)) = self.m.is_structure_like(ancestor.s) else { continue };
             let id = self.m.fvar_id(local);
-            let ab = self.m.st().abstract_fvars(e, &[id]);
-            e = self.m.st().instantiate1(ab, mk);
+            let c = self.m.st().cnst(ctor, &ancestor.us);
+            let c = self.m.st().apps(c, &ancestor.args);
+            let value = self.m.st().apps(c, &ancestor.fields);
+            constructors.insert(id, value);
+        }
+        // A copied parent's constructor can refer to the locals of parents that came before it.
+        // One pass replaces one edge of a parent dependency chain.
+        for _ in 0..constructors.len() {
+            let next = self.m.st().replace(e, &mut |st, term, _| match st.get(term) {
+                E::FVar(id) => constructors.get(&id).copied(),
+                _ if !st.has_fvar(term) => Some(term),
+                _ => None,
+            });
+            if next == e {
+                break;
+            }
+            e = next;
         }
         let names: Vec<Name> = ancestors.iter().map(|a| a.s).collect();
         self.reduce_field_projs(e, &names)
