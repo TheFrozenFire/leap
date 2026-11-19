@@ -2231,8 +2231,13 @@ impl<C: Core> Elab<C> {
                 crate::record::Record::Tag(crate::record::Tag::Namespace, n) => self.register_namespace(n)?,
                 rec => {
                     if let Some(id) = self.take_lean_record(rec, &r.entries) {
+                        // Retaining the entries' terms reads this elaborator's store.
                         let meta = Meta::<C>::get().expect("records come from the meta layer");
-                        env::cache_record_entries(&mut meta.rt, id, r.entries).map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))?;
+                        let saved = meta.rt.host.elab;
+                        meta.rt.host.elab = self as *mut Elab<C>;
+                        let cached = env::cache_record_entries(&mut meta.rt, id, r.entries);
+                        meta.rt.host.elab = saved;
+                        cached.map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))?;
                     }
                 }
             }
