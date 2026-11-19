@@ -3,6 +3,7 @@ use crate::name::{Name, Names};
 
 macro_rules! kinds {
     ($($field:ident = $s:literal),* $(,)?) => {
+        #[derive(Clone)]
         pub struct Kinds { $(pub $field: Name),* }
         impl Kinds {
             pub fn new(names: &mut Names) -> Kinds {
