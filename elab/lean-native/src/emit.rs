@@ -919,15 +919,15 @@ impl Fun<'_> {
                 let v = self.rd(*y);
                 self.store(scalar_ty(ty), &o, 8 + 8 * *n as u64 + *off as u64, &v);
             }
-            // The IR marks the `inc`s and `dec`s of values it knows to be objects (`checked` false): those skip the
-            // scalar test.
-            Instr::Inc(x, n, checked) => {
+            // Every `inc` and `dec` tests for a scalar, as the interpreter's do: the host can pass a scalar where the IR
+            // takes an object (`box(0)` for a closure that is not called).
+            Instr::Inc(x, n, _) => {
                 let o = self.rd(*x);
-                if *checked { self.inc_n(&o, *n); } else { self.line(&format!("call void @lean_inc_ref(i64 {o}, i32 {n})")); }
+                self.inc_n(&o, *n);
             }
-            Instr::Dec(x, _, checked) => {
+            Instr::Dec(x, _, _) => {
                 let o = self.rd(*x);
-                if *checked { self.dec(&o); } else { self.line(&format!("call void @lean_dec_ref(ptr %ctx, i64 {o})")); }
+                self.dec(&o);
             }
             Instr::Del(x) => {
                 let o = self.rd(*x);
@@ -1234,40 +1234,6 @@ obj:
 bump:
   %rc1 = add i32 %rc, %n
   store i32 %rc1, ptr %p
-  br label %done
-done:
-  ret void
-}
-
-define internal void @lean_inc_ref(i64 %o, i32 %n) alwaysinline {
-  %p = inttoptr i64 %o to ptr
-  %rc = load i32, ptr %p
-  %live = icmp sgt i32 %rc, 0
-  br i1 %live, label %bump, label %done
-bump:
-  %rc1 = add i32 %rc, %n
-  store i32 %rc1, ptr %p
-  br label %done
-done:
-  ret void
-}
-
-define internal void @lean_dec_ref(ptr %ctx, i64 %o) alwaysinline {
-  %p = inttoptr i64 %o to ptr
-  %rc = load i32, ptr %p
-  %many = icmp sgt i32 %rc, 1
-  br i1 %many, label %drop, label %last
-drop:
-  %rc1 = sub i32 %rc, 1
-  store i32 %rc1, ptr %p
-  br label %done
-last:
-  %one = icmp eq i32 %rc, 1
-  br i1 %one, label %free, label %done
-free:
-  %fp = getelementptr i8, ptr %ctx, i64 FREE_OFF
-  %f = load ptr, ptr %fp
-  call void %f(i64 %o)
   br label %done
 done:
   ret void

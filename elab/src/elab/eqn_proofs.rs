@@ -116,8 +116,9 @@ impl<C: Core> Elab<C> {
             && self.m.st_ref().names.last_str(c.name).is_some_and(|s|
                 s == "congr_simp" || s.strip_prefix("hcongr_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
             );
-        let reserved = lean_reserved || self.reserved_name(c.name).is_some()
-            || self.wf_fun_ind_name(c.name)
+        let action = self.reserved_name(c.name);
+        let wf_induct = action.is_none() && self.wf_fun_ind_name(c.name);
+        let reserved = lean_reserved || action.is_some() || wf_induct
             || (congr && self.m.contains_public(for_const));
         let private = self.m.st_ref().names.is_private(c.name);
         let original_view = private || self.async_proof;
@@ -129,7 +130,14 @@ impl<C: Core> Elab<C> {
             }
             Exported::Absent
         } else if original_view && reserved {
-            Exported::AsIs
+            // The public environment consults allRealizations only for names reserved
+            // in that view. isFunInductName and isFunCasesName require a definition.
+            let fun_principle = matches!(action, Some(Reserved::FunInd(..) | Reserved::FunCases(..))) || wf_induct;
+            if fun_principle && !self.has_exposed_body(self.m.st_ref().names.prefix(c.name)) {
+                Exported::Absent
+            } else {
+                Exported::AsIs
+            }
         } else if private {
             Exported::Absent
         } else if matches!(c.kind, Kind::Thm { .. }) {
@@ -151,6 +159,7 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let saved = self.m.lctx();
+        self.m.set_lctx(crate::meta::Ctx::default());
         let r = self.prove_by_cases(ty, 0);
         self.m.set_lctx(saved);
         match r? {
@@ -724,7 +733,8 @@ impl<C: Core> Elab<C> {
             let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, lhs]);
             return Ok(Some(self.m.mk_lambda(&xs, refl)?));
         }
-        for &h in xs.iter().rev() {
+        for x in self.local_hyps().into_iter().rev() {
+            let h = self.m.st().fvar(x);
             if let Some(f) = self.refute(h)? {
                 let p = self.mk_const_app("False.elim", &[LevelStore::ZERO], &[body, f]);
                 return Ok(Some(self.m.mk_lambda(&xs, p)?));
@@ -735,16 +745,25 @@ impl<C: Core> Elab<C> {
         }
         // The local the left side's reduction is stuck on: the major premise of the recursor it reaches, through the
         // matchers it is stuck at.
-        let mut w = self.m.whnf(lhs);
+        let mut w = self.m.whnf_core(lhs);
         loop {
             let (h, args) = self.m.st_ref().app_args(w);
             let E::Const(c, us) = self.m.st_ref().get(h) else { break };
-            if !self.m.info().matchers.contains_key(&c) {
+            if self.m.info().matchers.contains_key(&c) {
+                let Some(v) = self.m.instantiate_value(c, us) else { break };
+                let b = self.m.st().beta(v, &args);
+                w = self.m.whnf_core(b);
+            } else if self.m.info().sparse_cases_on.contains_key(&c) {
                 break;
+            } else {
+                let next = self.m.whnf(w);
+                if next == w { break }
+                w = next;
             }
-            let Some(v) = self.m.instantiate_value(c, us) else { break };
-            let b = self.m.st().beta(v, &args);
-            w = self.m.whnf(b);
+        }
+        if let Some(sparse) = self.m.st_ref().head_const(w).and_then(|n| self.m.info().sparse_cases_on.get(&n)).cloned() {
+            let proof = self.prove_sparse_equation(w, rhs, &sparse, depth)?;
+            return proof.map(|p| self.m.mk_lambda(&xs, p)).transpose();
         }
         let (rf, rargs) = self.m.st_ref().app_args(w);
         let rec_kind = self.m.st_ref().const_name(rf).and_then(|rec| self.m.find(rec).map(|k| k.kind.clone()));
@@ -819,6 +838,78 @@ impl<C: Core> Elab<C> {
         Ok(Some(self.m.mk_lambda(&xs, proof)?))
     }
 
+    /// Reduce a sparse casesOn at a constructor or split its variable major into the selected constructors
+    /// and the catch-all. The catch-all's hypothesis supplies the last argument of `else_eq`.
+    fn prove_sparse_equation(&mut self, lhs: Expr, rhs: Expr, info: &crate::info::SparseCasesOnInfo, depth: usize) -> R<Option<Expr>> {
+        let (head, args) = self.m.st_ref().app_args(lhs);
+        let arity = info.arity as usize;
+        if args.len() < arity { return Ok(None) }
+        let major = args[info.major_pos as usize];
+        let normalized = self.m.whnf(major);
+        if let Some(ctor) = self.m.st_ref().head_const(normalized)
+            && let Some(Kind::Ctor { cidx, .. }) = self.m.const_kind(ctor)
+        {
+            let cidx = *cidx;
+            if info.ctors.contains(&ctor) {
+                let Some(unfolded) = self.m.unfold_definition(lhs) else { return Ok(None) };
+                let target = self.mk_eq(unfolded, rhs)?;
+                return self.prove_by_cases(target, depth + 1);
+            }
+            let mut indices = Vec::with_capacity(info.ctors.len());
+            for &ctor in &info.ctors {
+                let Some(Kind::Ctor { cidx, .. }) = self.m.const_kind(ctor) else { return Ok(None) };
+                indices.push(*cidx as usize);
+            }
+            let lit = self.m.st().nat_lit(cidx as u64);
+            let h = self.mk_has_not_bit_proof(lit, &indices)?;
+            return self.prove_sparse_else(head, &args, arity, h, rhs, depth);
+        }
+        let E::FVar(x) = self.m.st_ref().get(major) else { return Ok(None) };
+        let target = self.mk_eq(lhs, rhs)?;
+        let mv = self.m.new_mvar(target, crate::meta::MKind::SyntheticOpaque);
+        let g = self.mvar_id(mv);
+        let lctx = self.m.lctx();
+        let saved = self.m.save();
+        let result = (|| {
+            for sg in self.meta_cases(g, x, &[], false, Some(&info.ctors))? {
+                let target = self.goal_type(sg.g);
+                let proof = if sg.ctor.is_some() {
+                    self.prove_by_cases(target, depth + 1)?
+                } else {
+                    let Some((_, lhs, rhs)) = self.match_eq(target) else { return Ok(None) };
+                    let (f, args) = self.m.st_ref().app_args(lhs);
+                    let [h] = sg.fields[..] else { return Ok(None) };
+                    if f != head || args.len() < arity { return Ok(None) }
+                    self.prove_sparse_else(f, &args, arity, h, rhs, depth)?
+                };
+                let Some(p) = proof else { return Ok(None) };
+                self.m.assign(sg.g, p);
+            }
+            Ok(Some(self.m.instantiate_mvars(mv)))
+        })();
+        self.m.set_lctx(lctx);
+        if !matches!(result, Ok(Some(_))) { self.m.restore(saved); }
+        result
+    }
+
+    fn prove_sparse_else(&mut self, head: Expr, args: &[Expr], arity: usize, h: Expr, rhs: Expr, depth: usize) -> R<Option<Expr>> {
+        let E::Const(s, us) = self.m.st_ref().get(head) else { return Ok(None) };
+        let eq = self.m.st().names.str(s, "else_eq");
+        self.realize_reserved(eq)?;
+        let us = self.m.st_ref().lv.list_get(us).to_vec();
+        let c = self.m.st().cnst(eq, &us);
+        let p = self.m.st().apps(c, &args[..arity]);
+        let mut step = self.m.st().app(p, h);
+        for &arg in &args[arity..] {
+            step = self.mk_congr_fun(step, arg)?;
+        }
+        let t = self.m.infer(step)?;
+        let Some((_, _, reduced)) = self.match_eq(t) else { return Ok(None) };
+        let target = self.mk_eq(reduced, rhs)?;
+        let Some(rest) = self.prove_by_cases(target, depth + 1)? else { return Ok(None) };
+        Ok(Some(self.mk_eq_trans(step, rest)?))
+    }
+
     /// `ty` by `splitIfTarget?` (Lean's `proveCondEqThm` step): its binders introduced, `by_cases` on the condition of
     /// the first `if` of the equation's left side and the `if`s simplified by it (`simpIf`), the new hypothesis
     /// substituted where it is an equation with a variable side (`trySubst`), each case proved by `prove_by_cases`.
@@ -845,7 +936,11 @@ impl<C: Core> Elab<C> {
                 let (f, args) = self.m.st_ref().app_args(lhs);
                 let E::Const(c, us) = self.m.st_ref().get(f) else { break };
                 if !self.m.info().matchers.contains_key(&c) {
-                    break;
+                    // `reduceSparseCasesOn`: an explicit constructor arm can expose an if on one of its fields.
+                    let Some(si) = self.m.info().sparse_cases_on.get(&c) else { break };
+                    let Some(&major) = args.get(si.major_pos as usize) else { break };
+                    let Some(ctor) = self.m.is_constructor_app(major) else { break };
+                    if !self.m.info().sparse_cases_on[&c].ctors.contains(&ctor) { break; }
                 }
                 let Some(v) = self.m.instantiate_value(c, us) else { break };
                 let b = self.m.st().beta(v, &args);

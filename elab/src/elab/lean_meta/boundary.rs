@@ -1540,7 +1540,7 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     super::info::freeze_command_trees(rt, s_ref)?;
     let trees0 = rt.host.elab().info.trees.len();
     rt.host.elab().info_readers += 1;
-    let r = super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| Ok(super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_command(&stx))));
+    let r = super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| Ok(super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_nested_command(&stx))));
     rt.host.elab().info_readers -= 1;
     // A structured error's terms go to Lean before the engine's terms are discarded below.
     let thrown = match &r {
@@ -1952,10 +1952,13 @@ fn mk_aux_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
     };
     decl_ngen_from_core(&mut rt.host, a[8] as O)?;
+    let env = unsafe { ctor_get(*cell_val(a[8] as O), 0) };
     let e = rt.host.elab();
+    let exporting = e.replace_exporting(super::env::exporting(env));
     let base = e.aux_name_base;
     let before = e.aux_decls.len();
     let r = e.mk_aux_theorem_kind(ty, value, a[2] & 1 != 0, &kind, base, a[4] & 1 != 0);
+    e.set_exporting(exporting);
     let names: Vec<crate::name::Name> = rt.host.elab().aux_decls[before..].iter().map(|d| d.name).collect();
     decl_ngen_to_core(&mut rt.host, a[8] as O);
     super::env::added_constants(rt, &names, a[8] as O);
