@@ -2548,13 +2548,7 @@ pub fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) -> 
     forget_record_entries(rt);
     let parts = [0, 1].map(|k| Images::index_entries(unsafe { ctor_get(root, k) }));
     rt.host.exts.module_entries.insert(module.to_string(), parts);
-    rt.host.exts.module_ir_entries.insert(module.to_string(), Images::index_entries(unsafe { ctor_get(root, 2) }));
-    if let Some(&decls) = rt.host.exts.module_ir_entries[module].get("Lean.IR.declMapExt") {
-        for k in 0..unsafe { array_size(decls) } {
-            let d = unsafe { array_get(decls, k) };
-            rt.host.exts.build_ir.entry(lean_rt::name::name_string(unsafe { ctor_get(d, 0) })).or_insert(d);
-        }
-    }
+    add_module_ir(rt, module, Images::index_entries(unsafe { ctor_get(root, 2) }));
     let module = rt.host.exts.intern_module(module);
     let es = module_entries(rt, module, true, POSTPONED);
     let Some(mut st) = rt.host.exts.pending_compilations.take() else { return Ok(()) };
@@ -2592,8 +2586,21 @@ pub fn add_stand_in_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<
         Some(ir) => ir.root,
         None => parts[2].root,
     };
-    rt.host.exts.module_ir_entries.insert(module.to_string(), Images::index_entries(unsafe { ctor_get(ir, lean_rt::region::module_data::ENTRIES) }));
+    add_module_ir(rt, module, Images::index_entries(unsafe { ctor_get(ir, lean_rt::region::module_data::ENTRIES) }));
     Ok(())
+}
+
+/// Build module `module`'s IR entries (by extension) for its importers. Its IR declarations are also found by name,
+/// for the interpreter of a module that has `module` only in its IR closure: one that reaches it through a private
+/// import of a `meta import`ed module, which Lean's import loads at the IR phase only.
+fn add_module_ir<C: Core>(rt: &mut Rt<H<C>>, module: &str, entries: FxHashMap<String, O>) {
+    if let Some(&decls) = entries.get("Lean.IR.declMapExt") {
+        for k in 0..unsafe { array_size(decls) } {
+            let d = unsafe { array_get(decls, k) };
+            rt.host.exts.build_ir.entry(lean_rt::name::name_string(unsafe { ctor_get(d, 0) })).or_insert(d);
+        }
+    }
+    rt.host.exts.module_ir_entries.insert(module.to_string(), entries);
 }
 
 /// The value of an `IO` result (consumed), or a trap with its error.
