@@ -2,6 +2,9 @@ module
 
 public import Lean
 public import Lean.Compiler.Options
+public import Lean.Meta.Tactic.Cbv.CbvSimproc
+public import Lean.Meta.Tactic.Cbv.Opaque
+public import Lean.Meta.Tactic.Cbv.CbvEvalExt
 
 /-!
 Entry points of leap-elab's meta layer (`elab/META.md`), compiled by stock Lean to IR and run by its
@@ -1645,5 +1648,24 @@ def freshBinderName (ctx : Core.Context) (s : Core.State) : Name × Core.State :
 /-- `s` with the let variables `whnf` unfolded under `trackZetaDelta` added to `zetaDeltaFVarIds`. -/
 def addZetaDeltaFVarIds (s : Meta.State) (ids : Array FVarId) : Meta.State :=
   { s with zetaDeltaFVarIds := ids.foldl (·.insert ·) s.zetaDeltaFVarIds }
+
+/-- `cbv`'s attribute data in `env`, as JSON: the `@[cbv_opaque]` declarations, the theorems of each function's
+`@[cbv_eval]` rules in their order, and the cbv simprocs not erased with their phase (0 `pre`, 1 `eval`, 2 `post`)
+and discrimination tree keys. -/
+def cbvData (env : Environment) : String :=
+  let opaques := (Tactic.Cbv.cbvOpaqueExt.getState env).toArray.map nameToJson
+  let evalState := Tactic.Cbv.cbvEvalExt.getState env
+  let eval := Id.run do
+    let mut out : Array Json := #[]
+    for (f, es) in evalState.entries do
+      out := out.push (Json.arr #[nameToJson f, Json.arr ((es.filterMap (·.thm.declName)).map nameToJson)])
+    return out
+  let s := Tactic.Cbv.cbvSimprocExtension.getState env
+  let trees : Array (Nat × DiscrTree Tactic.Cbv.CbvSimprocEntry) := #[(0, s.pre), (1, s.eval), (2, s.post)]
+  let procs := trees.foldl (init := (#[] : Array Json)) fun acc (phase, t) =>
+    t.values.foldl (init := acc) fun acc e =>
+      if s.erased.contains e.declName then acc
+      else acc.push (Json.arr #[nameToJson e.declName, toJson phase, Json.arr (e.keys.map (Json.str ∘ keyToString))])
+  record [("opaque", Json.arr opaques), ("eval", Json.arr eval), ("simprocs", Json.arr procs)]
 
 end Leap
