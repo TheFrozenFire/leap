@@ -229,7 +229,6 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let start = cx.e.m.env.len();
         let failure = recovery.failure(m);
         let s = if let Some(j) = blocker {
-            if recovery.replaying() { recovery::remove_outputs(out, m).expect("remove blocked module outputs"); }
             Status::Blocked { by: layout.names[j].clone() }
         } else if let Some(failure) = failure {
             let reason = failure.build.clone().unwrap_or_else(|| format!("installing stock stand-in: {}",
@@ -284,6 +283,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         unsafe { mi_collect(true); }
         stages.elaborated(i0, meta0, kernel0);
         recovery.leave();
+        if recovery.replaying() && !matches!(s, Status::Built { .. }) {
+            recovery::remove_outputs(out, m).expect("remove incomplete module outputs");
+        }
         let line = match s {
             Status::Probed => json!({"module": m, "status": "probed"}),
             Status::Built { compatible, first_difference } => {
