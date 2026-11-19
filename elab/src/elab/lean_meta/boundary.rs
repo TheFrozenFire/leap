@@ -415,8 +415,20 @@ fn engine_err<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, 
     }
 }
 
+/// Weak-head normalization returns binders, sorts and literals with their original
+/// subterms. Lean code can index those subterms by pointer after hash-consing them.
+fn whnf_value<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<Option<O>> {
+    if matches!(terms::tag_of(rt, e)?, 3 | 6 | 7 | 9) {
+        inc(e);
+        Ok(Some(e))
+    } else {
+        Ok(None)
+    }
+}
+
 // `whnf (e) (ctx) (sref) (cctx) (csref) (world)`.
 pub(super) fn whnf<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if let Some(e) = whnf_value(rt, a[0] as O)? { return ok(e); }
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
     let e = to_expr_here(rt, a[0] as O)?;
     let r = rt.host.elab().m.whnf(e);
@@ -507,6 +519,7 @@ fn fvar_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// `whnfCore (e)` and the Meta and Core contexts and states: the engine's, in the caller's settings.
 fn whnf_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if let Some(e) = whnf_value(rt, a[0] as O)? { return ok(e); }
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
     let e = to_expr(&mut rt.host, a[0] as O)?;
     let r = rt.host.elab().m.whnf_core(e);
