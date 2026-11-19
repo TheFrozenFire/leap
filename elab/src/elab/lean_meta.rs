@@ -2357,7 +2357,6 @@ impl<C: Core> Elab<C> {
         ExpandKinds {
             by: [k("Term.byTactic"), k("Term.byTactic'")],
             do_: k("Term.do"),
-            native: [k("Term.paren"), k("Term.typeAscription"), k("Term.tuple")],
         }
     }
 
@@ -2836,9 +2835,6 @@ fn m_resolve_global_name<C: Core>(_: &mut Rt<MetaHost<C>>, _: &[u64]) -> lean_rt
 struct ExpandKinds {
     by: [crate::name::Name; 2],
     do_: crate::name::Name,
-    /// Parentheses, type ascriptions and tuples, which the native elaborator takes as `elabTermAux` reaches them
-    /// (their `·` functions included), with the scope their builtin macro's try takes.
-    native: [crate::name::Name; 3],
 }
 
 
@@ -2853,12 +2849,10 @@ fn expand_go<C: Core>(e: &mut Elab<C>, ks: &ExpandKinds, s: &Stx) -> Result<Stx,
     if ks.by.contains(k) {
         return Ok(s.clone());
     }
-    if !ks.native.contains(k) {
-        match e.lean_meta_expand_macro(s) {
-            Some(Ok(x)) => return expand_go(e, ks, &x),
-            Some(Err(m)) => return Err(m),
-            None => {}
-        }
+    match e.lean_meta_expand_macro(s) {
+        Some(Ok(x)) => return expand_go(e, ks, &x),
+        Some(Err(m)) => return Err(m),
+        None => {}
     }
     let args = args.iter().map(|a| expand_go(e, ks, a)).collect::<Result<Vec<_>, _>>()?;
     Ok(Syntax::node(*k, args))
