@@ -761,7 +761,7 @@ impl<C: Core> Elab<C> {
                 w = next;
             }
         }
-        if let Some(sparse) = self.head_const(w).and_then(|n| self.m.info().sparse_cases_on.get(&n)).cloned() {
+        if let Some(sparse) = self.m.st_ref().head_const(w).and_then(|n| self.m.info().sparse_cases_on.get(&n)).cloned() {
             let proof = self.prove_sparse_equation(w, rhs, &sparse, depth)?;
             return proof.map(|p| self.m.mk_lambda(&xs, p)).transpose();
         }
@@ -846,7 +846,7 @@ impl<C: Core> Elab<C> {
         if args.len() < arity { return Ok(None) }
         let major = args[info.major_pos as usize];
         let normalized = self.m.whnf(major);
-        if let Some(ctor) = self.head_const(normalized)
+        if let Some(ctor) = self.m.st_ref().head_const(normalized)
             && let Some(Kind::Ctor { cidx, .. }) = self.m.const_kind(ctor)
         {
             let cidx = *cidx;
