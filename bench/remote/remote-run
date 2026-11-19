@@ -4,6 +4,7 @@
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 [ $# -gt 0 ] || { echo "usage: remote-run CMD..." >&2; exit 2; }
+args=("$@")
 
 cwd=$(pwd -P)
 top=$(git -C "$cwd" rev-parse --show-toplevel)
@@ -33,6 +34,17 @@ finish() {
   exit "$status"
 }
 trap finish EXIT
+# A build or job lost with its VM (follow.py's exit 254: the VM stopped, crashed or rebooted under it) runs once more,
+# on another slot: nothing of it was copied back yet. A second loss gives up (255).
+lost() {
+  [ -z "${REMOTE_LOST:-}" ] || { say "the $1 was lost again; giving up"; exit 255; }
+  say "the $1 was lost with $id (Boat's last reboot of it: $(bo info "$id" | jq -r '.sandbox.lastReboot | "\(.at // "none") \(.reason // "")"')); running everything again, on another slot when the role has one"
+  trap - EXIT INT TERM HUP
+  vm_release "$id"
+  exec {LEASE_FD}>&-
+  rm -f "${tmps[@]}"
+  REMOTE_LOST=$id exec "$0" "${args[@]}"
+}
 lease_up "$role" "$key"
 id=$LEASED
 say "$id ($role) for $top at ${sha:0:12}"
@@ -55,7 +67,12 @@ if is_host "$id"; then
   tmps+=("$peak")
   status=0
   REMOTE_SHARED_GENERATION=$generation host_run "$id" /usr/bin/time -o "$peak" -f %M "$@" || status=$?
-  say "peak memory $(( $(tail -1 "$peak" 2>/dev/null || echo 0) / 1048576 )) GiB on $id (the host, $(host_slice "$id"), at most $(host_memory "$id"))"
+  peak_kib=$(tail -1 "$peak" 2>/dev/null || true)
+  if [[ "$peak_kib" =~ ^[0-9]+$ ]]; then
+    say "peak memory $(( peak_kib / 1048576 )) GiB on $id (the host, $(host_slice "$id"), at most $(host_memory "$id"))"
+  else
+    say "peak memory unavailable on $id (exit $status)"
+  fi
   [ "$status" != 137 ] || say "the job was killed (exit 137), most likely by $id's memory cap of $(host_memory "$id"); REMOTE_TYPE=xlarge runs it on a 32 GB VM"
   exit "$status"
 fi
@@ -124,6 +141,7 @@ EOF
   vm_ssh "$id" "setsid nohup bash $B/build.sh > $B/out 2> $B/err < /dev/null &"
   build=0
   python3 "$REMOTE_DIR/follow.py" "$R/ssh/$id" "$id" "$B" >&2 || build=$?
+  [ "$build" != 254 ] || lost build
   [ "$build" != 255 ] || exit 255
   [ "$build" = 0 ] || { say "the build on $id failed"; exit 1; }
 fi
@@ -171,6 +189,7 @@ vm_ssh "$id" "setsid nohup bash $J/wrap.sh > /dev/null 2>&1 < /dev/null &"
 ran=1
 status=0
 python3 "$REMOTE_DIR/follow.py" "$R/ssh/$id" "$id" "$J" || status=$?
+[ "$status" != 254 ] || lost job
 [ "$status" != 255 ] || exit 255
 # The job's peak memory, and whether the VM's kernel killed a process of it for want of memory.
 read -r peak oom < <(vm_ssh "$id" "echo \$(tail -1 $J/peak 2>/dev/null) \$([ -e $J/oom ] && echo oom)")

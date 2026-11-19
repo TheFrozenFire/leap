@@ -305,7 +305,7 @@ impl Meta {
             return Ok(None);
         }
         let res = self.instantiate_mvars(res);
-        if self.st.ex.has_any_mvar(res) {
+        if self.instance_check_may_assign(res) {
             let old_cfg = self.cfg;
             self.cfg.stuck_ex = false;
             let ok = self.with_transparency(T::Default, |m| m.check(res));
@@ -315,6 +315,44 @@ impl Meta {
             }
         }
         Ok(Some(res))
+    }
+
+    /// Lean's `checkMayHaveSideEffects`. Instance search can assign universe metavariables in
+    /// the types of local instances. Its snapshot restores those assignments, so the result
+    /// needs rechecking when such metavariables remain reachable through local declarations.
+    fn instance_check_may_assign(&mut self, e: Expr) -> bool {
+        if self.st.ex.has_any_mvar(e) {
+            return true;
+        }
+        if !self.st.ex.has_fvar(e) {
+            return false;
+        }
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut todo = vec![e];
+        while let Some(e) = todo.pop() {
+            if self.st.ex.has_any_mvar(e) {
+                return true;
+            }
+            if !self.st.ex.has_fvar(e) || !seen.insert(e) {
+                continue;
+            }
+            match self.st.get(e) {
+                E::FVar(x) => {
+                    let decl = self.fdecl(x);
+                    let (ty, val) = (decl.ty, decl.val.filter(|_| !decl.nondep));
+                    todo.push(self.instantiate_mvars(ty));
+                    if let Some(v) = val {
+                        todo.push(self.instantiate_mvars(v));
+                    }
+                }
+                E::App(f, a) => todo.extend([f, a]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([t, b]),
+                E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+                E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
+                _ => {}
+            }
+        }
+        false
     }
 
     pub(crate) fn open_abstract(&mut self, c: &Cached) -> Expr {

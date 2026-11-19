@@ -217,8 +217,21 @@ impl<C: Core> Elab<C> {
             return n;
         }
         let n = self.mk_aux_decl_name(kind);
-        let aux_kind = if kind == "_simp" { super::super::decl::AuxKind::ExposedThm } else { super::super::decl::AuxKind::Thm };
-        self.add_aux_decl(super::super::decl::AuxDecl { name: n, lparams, ty, value, kind: aux_kind, exported: self.aux_export(n, aux_kind), unsafe_: false }, None, None);
+        use super::super::decl::{AuxDecl, AuxKind};
+        use crate::modules::Exported;
+        let exporting = self.replace_exporting(false);
+        let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
+        self.set_exporting(exporting);
+        let aux_kind = match (unsafe_, kind) {
+            (true, _) => AuxKind::Def(crate::env::Hints::Opaque),
+            (false, "_simp") => AuxKind::ExposedThm,
+            (false, _) => AuxKind::Thm,
+        };
+        let exported = match (self.aux_export(n, aux_kind), kind) {
+            (Exported::Axiom, "_simp") => Exported::AsIs,
+            (exported, _) => exported,
+        };
+        self.add_aux_decl(AuxDecl { name: n, lparams, ty, value, kind: aux_kind, exported, unsafe_ }, None, None);
         self.fork_on_add(aux_kind, false);
         if defeq {
             self.tag_defeq(n);

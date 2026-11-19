@@ -165,8 +165,8 @@ pub trait Interp {
     fn names_mut(&mut self) -> &mut Names;
     fn pred(&mut self, f: &V, arg: Arg) -> Result<bool, String>;
     /// The parser declarations (`Parser`, `TrailingParser`, `ParserDescr`, `TrailingParserDescr`) a name
-    /// resolves to in the elaborator's scope (`resolveGlobalName`).
-    fn resolve_parser(&mut self, id: Name) -> Vec<Name>;
+    /// resolves to in the elaborator's scope, with `opened` opened before it (`resolveGlobalName`).
+    fn resolve_parser(&mut self, id: Name, opened: &[Name]) -> Vec<Name>;
     /// `ResolveName.resolveNamespace` in the elaborator's scope, with `opened` opened before it.
     fn resolve_namespace(&mut self, id: Name, opened: &[Name]) -> Vec<Name>;
 }
@@ -608,6 +608,8 @@ pub struct Ctx {
     pub saved_pos: Option<u32>,
     pub forbidden: Rc<Vec<Rc<str>>>,
     pub scope: Rc<Scope>,
+    /// Namespaces opened by an enclosing `open … in` in the command being parsed.
+    pub opened: Rc<Vec<Name>>,
     /// The options `doc.verso` and `doc.verso.module`.
     pub verso: bool,
     pub verso_module: Option<bool>,
@@ -1232,7 +1234,7 @@ impl<'a> Engine<'a> {
                 if c.scope.cats.contains_key(&cat) {
                     self.category(cat, c, s);
                 } else {
-                    match self.rt.resolve_parser(id).as_slice() {
+                    match self.rt.resolve_parser(id, &c.opened).as_slice() {
                         [] if self.g.aliases.contains_key(&cat) => {
                             let p = self.g.aliases[&cat];
                             self.run(p, c, s);
@@ -1288,7 +1290,7 @@ impl<'a> Engine<'a> {
                 };
                 // `withNamespaces`, in a context that does not share the parser cache.
                 let mut scope = (*c.scope).clone();
-                let mut opened = Vec::new();
+                let mut opened = (*c.opened).clone();
                 for id in ids {
                     let Stx::Ident(_, _, n, _) = id else { continue };
                     for ns in self.rt.resolve_namespace(n, &opened) {
@@ -1298,7 +1300,7 @@ impl<'a> Engine<'a> {
                         scope.activate(ns);
                     }
                 }
-                let c2 = Ctx { scope: Rc::new(scope), ..c.clone() };
+                let c2 = Ctx { scope: Rc::new(scope), opened: Rc::new(opened), ..c.clone() };
                 let drop = std::mem::replace(&mut s.drop, 0);
                 let cache = std::mem::take(&mut s.cache);
                 self.run(*p, &c2, s);

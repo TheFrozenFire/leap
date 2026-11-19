@@ -28,8 +28,8 @@ struct NestedCx<'a> {
 }
 
 impl<C: Core> Elab<C> {
-    /// `mkSizeOfInstances` for the block of `ty`, its constants exported as `exported`.
-    pub(super) fn add_size_of_instances(&mut self, ty: Name, exported: Exported) -> R<()> {
+    /// `mkSizeOfInstances` for the block of `ty`, with the instances exposed even when a constructor is private.
+    pub(super) fn add_size_of_instances(&mut self, ty: Name, functions_export: Exported, exported: Exported) -> R<()> {
         let size_of = self.m.n("SizeOf");
         if self.m.find(size_of).is_none() {
             return Ok(());
@@ -52,7 +52,7 @@ impl<C: Core> Elab<C> {
         }
         for (i, rec) in recs.into_iter().enumerate() {
             let name = self.append_index_after(base, i + 1);
-            self.mk_size_of_fn(rec, name, exported)?;
+            self.mk_size_of_fn(rec, name, functions_export)?;
             fns.push(name);
             rec_map.insert(rec, name);
         }

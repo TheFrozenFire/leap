@@ -1246,6 +1246,11 @@ impl<C: Core> Elab<C> {
             self.elab_and_add_arg(s, a)?;
             return Ok(true);
         }
+        // Omitted arguments in a pattern are inferred even when the constructor gives them defaults.
+        if s.ellipsis && self.in_pattern {
+            self.add_implicit_arg(s)?;
+            return Ok(true);
+        }
         let pt = self.param_type(s);
         if !s.explicit {
             if let Some(dv) = self.opt_param_default(pt) {
