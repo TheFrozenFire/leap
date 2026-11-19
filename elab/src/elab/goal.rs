@@ -93,12 +93,32 @@ impl<C: Core> Elab<C> {
     /// Lean's `MVarId.revert`: the reverted variables (with their forward dependencies) and the new
     /// goal `∀ xs, target`.
     pub(super) fn revert(&mut self, g: u32, xs: &[u32], preserve_order: bool) -> R<(Vec<u32>, u32)> {
+        for &x in xs {
+            if self.aux_rec_decls.iter().any(|&(id, _)| id == x) {
+                let name = self.m.local_name(self.m.mdecl(g).lctx, x);
+                return err(format!("Failed to revert `{}`: It is an auxiliary declaration created to represent a recursive reference to an in-progress definition", self.m.st_ref().names.display(name)));
+            }
+        }
+        self.revert_clearing_aux(g, xs, preserve_order)
+    }
+
+    /// Reverting a context suffix also clears explicitly selected recursive references.
+    pub(super) fn revert_clearing_aux(&mut self, mut g: u32, xs: &[u32], preserve_order: bool) -> R<(Vec<u32>, u32)> {
         if xs.is_empty() {
             return Ok((Vec::new(), g));
         }
+        self.m.set_lctx(self.m.mdecl(g).lctx);
+        let mut to_revert = self.collect_forward_deps(xs, preserve_order);
+        if !self.aux_rec_decls.is_empty() {
+            for &x in &to_revert {
+                if self.aux_rec_decls.iter().any(|&(id, _)| id == x) {
+                    g = self.clear(g, x)?;
+                }
+            }
+            to_revert.retain(|x| !self.aux_rec_decls.iter().any(|(id, _)| id == x));
+        }
         let target = self.goal_type(g);
         let lctx = self.m.lctx();
-        let to_revert = self.collect_forward_deps(xs, preserve_order);
         let ty = self.revert_type(&to_revert, target)?;
         let new_lctx = self.m.ctx_erase(lctx, &to_revert);
         self.m.set_lctx(new_lctx);

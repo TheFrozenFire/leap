@@ -12,7 +12,7 @@ sha=$(git -C "$repo" rev-parse --verify "$1^{commit}")
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
 shift 2
-REMOTE_PRIORITY=1 lease_up validate probe > "$out/vm.log" 2>&1
+lease_up validate probe > "$out/vm.log" 2>&1
 id=$LEASED
 trap 'vm_release "$id"' EXIT
 if is_host "$id"; then

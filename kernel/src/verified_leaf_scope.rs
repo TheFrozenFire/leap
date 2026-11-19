@@ -1,9 +1,39 @@
-//! Exact parameter occurrence for Sort and Const leaves.
+//! Universe handles and exact parameter occurrence for Sort and Const leaves.
 use crate::{arena::Arena, expr_ast::Node, level_ast::Univ};
 #[cfg(verus)]
 use crate::{factory_model::*, level_scope_model::uses_only};
 #[cfg(verus)]
 use vstd::prelude::*;
+verified_fn! {
+    pub fn levels_before(node: &Node, length: usize) -> (result: bool)
+    [ensures result == (match *node {
+        Node::Sort(index) => index < length,
+        Node::Const(_, indices) => forall |i: int| 0 <= i < indices@.len()
+            ==> #[trigger] indices@[i] < length,
+        _ => true,
+    }),]
+    {
+        match node {
+            Node::Sort(index) => (*index as usize) < length,
+            Node::Const(_, indices) => {
+                let levels = indices.as_slice();
+                let mut i = 0usize;
+                verified_while! { (i < levels.len()) [invariant
+                    i <= levels.len(), levels@ == indices@,
+                    forall |j: int| 0 <= j < i ==> #[trigger] levels@[j] < length,
+                    decreases levels.len() - i,
+                ] {
+                    if levels[i] as usize >= length {
+                        return false;
+                    }
+                    i += 1;
+                }}
+                true
+            }
+            _ => true,
+        }
+    }
+}
 verified_fn! {
     pub fn parameters(node:&Node,source:&Arena<Univ>) -> (result:bool)
     [ensures result==!leaf_scoped(*node,source@),]
