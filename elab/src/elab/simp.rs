@@ -589,9 +589,8 @@ impl<C: Core> Elab<C> {
             }
             return Ok(match self.unfold_step(ctx, u, e)? {
                 Some(r) => {
-                    let (f, _) = self.m.st_ref().app_args(r.expr);
-                    let reduced = match self.m.st_ref().const_name(f) {
-                        Some(c) if self.m.info().matchers.contains_key(&c) => self.m.with_transparency(T::Reducible, |m| m.whnf_core(r.expr)),
+                    let reduced = match self.m.reduce_matcher(r.expr) {
+                        crate::meta::whnf::Matcher::Reduced(e) => e,
                         _ => r.expr,
                     };
                     Step::Done(SRes { expr: reduced, proof: r.proof })
