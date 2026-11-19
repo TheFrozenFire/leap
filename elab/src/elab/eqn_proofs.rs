@@ -919,7 +919,6 @@ impl<C: Core> Elab<C> {
     /// substituted where it is an equation with a variable side (`trySubst`), each case proved by `prove_by_cases`.
     fn prove_by_split_if(&mut self, ty: Expr, depth: usize) -> R<Option<Expr>> {
         let base = self.m.lctx();
-        let base_len = self.m.ctx_fvars(base).len();
         let mv = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
         let g = self.mvar_id(mv);
         let saved = self.m.save();
@@ -973,18 +972,15 @@ impl<C: Core> Elab<C> {
                         }
                     }
                 }
-                // The case's goal with its hypotheses as binders again, proved in the context of `ty`.
-                let t = self.goal_type(sg);
-                let t = self.m.instantiate_mvars(t);
-                let locals: Vec<Expr> = self.m.ctx_fvars(self.m.lctx())[base_len..].iter().map(|&x| self.m.st().fvar(x)).collect();
-                let closed = self.m.mk_forall(&locals, t)?;
-                let inner = self.m.lctx();
-                self.m.set_lctx(base);
-                let p = self.prove_by_cases(closed, depth + 1)?;
-                self.m.set_lctx(inner);
-                let Some(p) = p else { return Ok(false) };
-                let v = self.m.st().apps(p, &locals);
-                self.m.assign(sg, v);
+                // Substitution can remove an outer local and reintroduce its dependents with new IDs.
+                // Revert the case hypotheses still present, in the context that survives substitution.
+                self.goal_type(sg);
+                let locals: Vec<_> = self.m.ctx_fvars(self.m.lctx()).into_iter().filter(|&x| !self.m.ctx_contains(base, x)).collect();
+                let (_, sg) = self.revert(sg, &locals, true)?;
+                let target = self.goal_type(sg);
+                let target = self.m.instantiate_mvars(target);
+                let Some(p) = self.prove_by_cases(target, depth + 1)? else { return Ok(false) };
+                self.m.assign(sg, p);
             }
             Ok(true)
         })();
