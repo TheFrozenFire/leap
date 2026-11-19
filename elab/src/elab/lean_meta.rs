@@ -8,6 +8,7 @@
 mod boundary;
 mod env;
 mod frame;
+mod image_index;
 mod externs;
 mod fun_ind;
 mod reserved;
@@ -564,17 +565,18 @@ enum TermOut {
 /// namespace a scoped one needs active.
 fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashMap<String, Vec<Entry>> {
     let mut t: FxHashMap<String, Vec<Entry>> = FxHashMap::default();
-    for i in 0..im.modules.len() {
-        let parts = im.olean(i).unwrap_or_else(|e| panic!("{e}"));
+    for &(i, [public, private]) in im.extension_entries(ext).unwrap_or_else(|e| panic!("{e}")) {
         let mut exported = rustc_hash::FxHashSet::default();
-        if let Some(es) = Images::entries(parts[0].root, ext) {
+        if !public.is_null() {
+            let es = public;
             for k in 0..unsafe { array_size(es) } {
                 let e = unsafe { array_get(es, k) };
                 let a = unsafe { if tag(e) == 0 { ctor_get(e, 0) } else { ctor_get(e, 1) } };
                 exported.insert((NameKey(unsafe { ctor_get(a, 0) }), NameKey(unsafe { ctor_get(a, 1) })));
             }
         }
-        if let Some(es) = Images::entries(parts[2].root, ext) {
+        if !private.is_null() {
+            let es = private;
             for k in 0..unsafe { array_size(es) } {
                 let e = unsafe { array_get(es, k) };
                 let (ns, a) = unsafe { if tag(e) == 0 { (None, ctor_get(e, 0)) } else { (Some(name_string(ctor_get(e, 0))), ctor_get(e, 1)) } };
@@ -704,7 +706,10 @@ impl<C: Core> Meta<C> {
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
-        let (mut rt, mut im) = lean_rt::load::load(host, path.split(':').map(Into::into).collect(), &roots, |rt| {
+        let mut images = Images::imported(path.split(':').map(Into::into).collect(), &roots)
+            .unwrap_or_else(|e| panic!("loading imported Lean images: {e}"));
+        image_index::prepare(&mut images);
+        let (mut rt, mut im) = lean_rt::load::load(host, images, |rt| {
             rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
             rt.over("leap.macro.getCurrNamespace", m_curr_namespace::<C>, Own::Decl);
             rt.over("leap.macro.hasDecl", m_has_decl::<C>, Own::Decl);
@@ -1687,6 +1692,12 @@ pub fn stand_in_entries<C: Core>(module: &str) -> Result<(), String> {
 /// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
 /// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules are then outside the meta layer's
 /// imports: entering a module whose view has them leaves their entries to the engine.
+pub fn set_build_imports(names: &[String], snapshot: &std::path::Path) {
+    IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
+    image_index::set_snapshot(snapshot);
+}
+
+#[cfg(test)]
 pub fn set_imports(names: &[String]) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
 }
@@ -2877,11 +2888,50 @@ fn m_has_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::interp::
     let has = rt.host.elab().m.find(n).is_some();
     Ok(est_ok(bx(has as usize), a[2] as O))
 }
-fn m_resolve_namespace<C: Core>(_: &mut Rt<MetaHost<C>>, _: &[u64]) -> lean_rt::interp::R<u64> {
-    lean_rt::interp::trap("Macro.resolveNamespace")
+fn macro_list_cons(head: O, tail: O) -> O {
+    unsafe {
+        let cell = alloc_ctor(1, 2, 0);
+        ctor_set(cell, 0, head);
+        ctor_set(cell, 1, tail);
+        cell
+    }
 }
-fn m_resolve_global_name<C: Core>(_: &mut Rt<MetaHost<C>>, _: &[u64]) -> lean_rt::interp::R<u64> {
-    lean_rt::interp::trap("Macro.resolveGlobalName")
+
+fn m_resolve_namespace<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::interp::R<u64> {
+    let n = syntax::native_name(&mut rt.host, a[0] as O);
+    dec(a[0] as O);
+    dec(a[1] as O);
+    // Macro.Methods returns an empty overload list for an unknown namespace.
+    let candidates = rt.host.elab().resolve_namespace(n).unwrap_or_default();
+    let mut result = bx(0);
+    for candidate in candidates.into_iter().rev() {
+        let name = syntax::lean_name(&mut rt.host, candidate);
+        result = macro_list_cons(name, result);
+    }
+    Ok(est_ok(result, a[2] as O))
+}
+fn m_resolve_global_name<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::interp::R<u64> {
+    let n = syntax::native_name(&mut rt.host, a[0] as O);
+    dec(a[0] as O);
+    dec(a[1] as O);
+    let candidates = rt.host.elab().resolve_global(n);
+    let mut result = bx(0);
+    for (candidate, fields) in candidates.into_iter().rev() {
+        let mut projections = bx(0);
+        for field in fields.into_iter().rev() {
+            let text = rt.host.elab().m.st_ref().names.display(field);
+            projections = macro_list_cons(mk_string(&text), projections);
+        }
+        let name = syntax::lean_name(&mut rt.host, candidate);
+        let pair = unsafe {
+            let pair = alloc_ctor(0, 2, 0);
+            ctor_set(pair, 0, name);
+            ctor_set(pair, 1, projections);
+            pair
+        };
+        result = macro_list_cons(pair, result);
+    }
+    Ok(est_ok(result, a[2] as O))
 }
 
 /// The syntax kinds `expand_term_macros`' walk distinguishes.

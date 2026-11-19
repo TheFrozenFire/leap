@@ -134,7 +134,7 @@ mod tests {
     fn string_parser_matches_lean_ir() {
         let search = std::env::var("LEAP_LEAN_PATH").unwrap().split(':').map(Into::into).collect();
         let root = crate::images::mk_name("Lean.Data.Json.Parser");
-        let (mut rt, _images) = crate::load::load(NoHost, search, &[root], |_| {}).unwrap();
+        let (mut rt, _images) = crate::load::load(NoHost, crate::images::Images::imported(search, &[root]).unwrap(), |_| {}).unwrap();
         dec(root);
         let name = crate::images::mk_name("Lean.Json.Parser.strCore");
         let f = rt.find(name).unwrap();

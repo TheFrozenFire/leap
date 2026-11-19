@@ -138,7 +138,7 @@ impl<C: Core> Elab<C> {
             }
             let body = self.m.st().beta(value, &marked);
             let set = self.m.n("wf_preprocess");
-            let cfg = super::super::simp::SimpCfg { neutral: true, dsimp: true, fail_if_unchanged: false, ..Default::default() };
+            let cfg = super::super::simp::SimpCfg { neutral: true, dsimp: true, fail_if_unchanged: false, congr_consts: false, ..Default::default() };
             let mut ctx = super::super::simp::SimpCtx::new(vec![set], cfg);
             ctx.simprocs = false;
             ctx.wf_param = true;
