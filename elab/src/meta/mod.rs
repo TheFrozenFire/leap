@@ -448,6 +448,11 @@ pub struct Saved {
     undo: u64,
 }
 
+pub struct DepthScope {
+    saved: Saved,
+    allow_level_assign: bool,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Postponed {
     pub lhs: Level,
@@ -924,9 +929,18 @@ impl Meta {
     }
     /// Add a local declaration to the current context; returns the fvar.
     pub fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
-        let inst = self.is_class(ty).is_some();
+        self.push_local_kind(name, ty, val, bi, nondep, false)
+    }
+    /// A term binder's local kind comes from the first name component, including for macro-scoped names.
+    pub fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
+        let names = &self.st.names;
+        let detail = names.last_str(names.root(name)).is_some_and(|s| s.starts_with("__"));
+        self.push_local_kind(name, ty, val, bi, nondep, detail)
+    }
+    fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, impl_detail: bool) -> Expr {
+        let inst = !impl_detail && self.is_class(ty).is_some();
         let id = self.fvars.len() as u32;
-        self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, impl_detail: false });
+        self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, impl_detail });
         let c = self.push_node(self.lctx, id);
         self.fvars[id as usize].home = c;
         self.lctx = c;
@@ -1653,12 +1667,24 @@ impl Meta {
         self.lctx = old;
         r
     }
-    /// Run `f` at a new metavariable depth: metavariables made outside are
-    /// read-only in it.
-    pub fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+    /// Start a fresh metavariable scope with read-only outer variables and no postponed levels.
+    pub fn enter_depth_scope(&mut self) -> DepthScope {
+        let saved = Saved { trail: self.trail.len(), postponed: self.take_postponed(), undo: self.undo_epoch };
+        let allow_level_assign = std::mem::replace(&mut self.allow_level_assign, false);
         self.depth += 1;
-        let r = f(self);
+        DepthScope { saved, allow_level_assign }
+    }
+
+    pub fn exit_depth_scope(&mut self, scope: DepthScope) {
         self.depth -= 1;
+        self.allow_level_assign = scope.allow_level_assign;
+        self.restore(scope.saved);
+    }
+
+    pub fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let scope = self.enter_depth_scope();
+        let r = f(self);
+        self.exit_depth_scope(scope);
         r
     }
     /// Run `f`; restore the metavariable state if it fails or returns false.

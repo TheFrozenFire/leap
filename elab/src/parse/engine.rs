@@ -153,8 +153,8 @@ pub enum PpOp {
 /// The parsers written in Lean (a `Parser` structure around a function of its own, like Mathlib's
 /// superscripts), which the meta layer runs from IR.
 pub trait LeanParsers {
-    /// The parser `decl` applied to the parsers `args`: a handle to run it by, its first tokens and its tokens.
-    fn eval(&self, decl: Name, args: &[Pid]) -> Result<(u32, First, Vec<Rc<str>>), String>;
+    /// The parser `decl` applied to the parsers `args`: a handle to run it by and its registration information.
+    fn eval(&self, decl: Name, args: &[Pid]) -> Result<(u32, PInfo), String>;
     /// Run parser `h` on `input` in context `c` from state `s`; `native` runs a parser of ours the Lean code calls
     /// (one of the arguments `eval` was given), possibly on another input.
     fn run(&self, h: u32, input: &str, c: &Ctx, s: &mut St, native: &mut dyn FnMut(Pid, &str, &Ctx, &mut St)) -> Result<(), String>;
@@ -219,8 +219,7 @@ fn cat<T>(mut a: Vec<T>, b: Vec<T>) -> Vec<T> {
 }
 
 /// Lean's `ParserInfo`: the first tokens, the tokens the parser uses (`collectTokens []`), and the node kinds in the
-/// order `collectKinds` inserts them into a set (`p.collectKinds ∘ q.collectKinds` inserts `q`'s first). The kinds of
-/// a parser written in Lean, or of an info built by hand, are not read.
+/// order `collectKinds` inserts them into a set (`p.collectKinds ∘ q.collectKinds` inserts `q`'s first). An interpreted parser supplies the kinds of its evaluated set.
 #[derive(Clone, Debug)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct PInfo {

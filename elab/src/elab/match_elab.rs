@@ -1001,7 +1001,7 @@ impl<C: Core> Elab<C> {
         for v in &pvars {
             let t = self.m.new_type_mvar();
             let n = v.ident_name().unwrap_or(Name::ANON);
-            let x = self.m.push_local(n, t, None, BI::Default, false);
+            let x = self.m.push_binder(n, t, None, BI::Default, false);
             let E::FVar(id) = self.m.st_ref().get(x) else { unreachable!() };
             explicit.push(id);
         }
@@ -1158,7 +1158,7 @@ impl<C: Core> Elab<C> {
             } else {
                 name
             };
-            let y = self.m.push_local(name, ty, None, BI::Default, false);
+            let y = self.m.push_binder(name, ty, None, BI::Default, false);
             let E::FVar(yid) = self.m.st_ref().get(y) else { unreachable!() };
             match self.m.st_ref().get(v) {
                 E::FVar(x) => {

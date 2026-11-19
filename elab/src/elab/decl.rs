@@ -658,7 +658,7 @@ impl<C: Core> Elab<C> {
         let termination = self.termination_hints(&val)?;
         let mods = stx.arg(0);
         let modifiers = super::predef::Modifiers {
-            meta: mods.has_atom("meta"),
+            meta: mods.has_atom("meta") || self.meta_by_scope(kind),
             noncomputable: mods.has_atom("noncomputable"),
             unsafe_,
             partial: mods.has_atom("partial"),
@@ -1068,8 +1068,13 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's `mkDefView`: in a `meta` section, a declaration other than a theorem or an example is `meta`.
+    pub(super) fn meta_by_scope(&self, kind: DeclKind) -> bool {
+        self.scope.meta && !matches!(kind, DeclKind::Theorem) && !self.in_example
+    }
+
     pub(super) fn mark_compute_kind(&mut self, name: Name, modifiers: &super::predef::Modifiers) {
-        if modifiers.meta || self.scope.meta {
+        if modifiers.meta {
             self.mark_meta(name);
         } else if modifiers.noncomputable {
             let tag = crate::record::Record::Tag(crate::record::Tag::Noncomputable, name);
