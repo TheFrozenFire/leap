@@ -154,7 +154,7 @@ impl<C: Core> Elab<C> {
 
     /// What a command leaves for its end, done in the scope it was elaborated in: the namespaces and records it
     /// registered, its definitions compiled, and what Lean does after compiling them.
-    fn finish_command(&mut self) -> R<()> {
+    pub(super) fn finish_command(&mut self) -> R<()> {
         // The namespaces the command registered, for importers.
         for ns in std::mem::take(&mut self.new_namespaces) {
             let rec = crate::record::Record::Tag(crate::record::Tag::Namespace, ns);

@@ -135,7 +135,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `arrowDomainsN`: the domains of the first `n` binders of `t`, none depending on another.
-    pub(super) fn arrow_domains_n(&mut self, n: usize, t: Expr) -> R<Vec<Expr>> {
+    pub(in crate::elab) fn arrow_domains_n(&mut self, n: usize, t: Expr) -> R<Vec<Expr>> {
         let saved = self.m.lctx();
         let r = (|| {
             let (xs, _) = self.forall_bounded(t, n);
