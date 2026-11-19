@@ -270,8 +270,8 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varNames : Array Name) (varTypes : Array Syntax) (varKinds : Array Nat) (varUIds : Array Name)
-    (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic : Bool) : FrameSpec :=
-  { env, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
+    (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic isExporting : Bool) : FrameSpec :=
+  { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
     isNoncomputableSection, isMetaSection, isPublic, varNames, varTypes, varKinds, varUIds }
 
@@ -769,16 +769,15 @@ def keyedDecls (env : Environment) (table : Nat) (kind : Name) : IO (Array Name)
     | _ => decls Tactic.tacticElabAttribute
 
 /-- Run attribute `attrName`'s handler on `decl` with the attribute's syntax `stx` and kind `kind`, as `runCommand` runs a
-command (the handler under `withExporting` when `decl` is public, as Lean runs it). Unless `auxPrefix` is anonymous, the
-handler names auxiliary declarations with the declaration name generator `auxPrefix`, `auxIdx`, `auxParents` (a
-declaration's attributes run under its `withDeclName`). -/
+command and `applyAttributesCore` runs the handler: under `withExporting` unless the attribute is local or `decl` is
+private, naming auxiliary declarations with the declaration name generator `auxPrefix`, `auxIdx`, `auxParents`
+(`decl`'s, under `withDeclName decl`). -/
 def runAttribute (s : FrameSpec) (attrName decl : Name) (stx : Syntax) (kind : AttributeKind) (auxPrefix : Name)
     (auxIdx : Nat) (auxParents : List Nat) : IO (Option (Environment × Nat × Array Elab.InfoTree)) :=
   runCommand s (fun _ => do
       let attr ← ofExcept (getAttributeImpl (← getEnv) attrName)
-      Command.liftCoreM <| withExporting (isExporting := !isPrivateName decl) do
-        unless auxPrefix.isAnonymous do
-          setDeclNGen { namePrefix := auxPrefix, idx := auxIdx, parentIdxs := auxParents }
+      Command.liftCoreM <| withExporting (isExporting := kind != .local && !isPrivateName decl) do
+        setDeclNGen { namePrefix := auxPrefix, idx := auxIdx, parentIdxs := auxParents }
         attr.add decl stx kind)
     stx
 

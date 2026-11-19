@@ -1232,6 +1232,7 @@ impl<C: Core> Elab<C> {
         match self.lean_meta_expand_dependency_macro(stx) {
             Some(Ok(x)) => Ok(Some(x)),
             Some(Err(m)) => err(m),
+            None if k == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
             None => Ok(None),
         }
     }
