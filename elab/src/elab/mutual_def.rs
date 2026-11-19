@@ -81,6 +81,7 @@ impl<C: Core> Elab<C> {
             noncomputable: mods.has_atom("noncomputable"),
             unsafe_: mods.has_atom("unsafe"),
             partial: mods.has_atom("partial"),
+            nonrec: mods.has_atom("nonrec"),
             attrs,
         };
         Ok(MutualView { name, private, kind, short, sig, val, unsafe_: mods.has_atom("unsafe"), attr_expose, modifiers, termination })

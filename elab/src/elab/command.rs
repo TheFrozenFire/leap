@@ -385,6 +385,12 @@ impl<C: Core> Elab<C> {
         if cmds.is_empty() || !cmds.iter().all(|d| d.kind() == self.k.declaration && defs.contains(&d.arg(1).kind())) {
             return err("invalid mutual block: either all elements of the block must be inductive/structure declarations, or they must all be definitions/theorems/abbrevs");
         }
+        if cmds.iter().any(|c| c.arg(0).has_atom("nonrec")) {
+            if cmds.len() == 1 {
+                return self.file_declaration(&cmds[0]);
+            }
+            return err("invalid use of 'nonrec' modifier in 'mutual' block");
+        }
         let ids: Vec<Name> = cmds.iter().map(|d| d.arg(1).arg(1).arg(0).ident_name().unwrap_or(Name::ANON)).collect();
         let hint = super::hygiene::names_hash(&self.m.st_ref().names, &ids);
         self.with_decl_quot_context(hint, |me| {

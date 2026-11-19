@@ -42,6 +42,7 @@ pub struct Modifiers {
     pub noncomputable: bool,
     pub unsafe_: bool,
     pub partial: bool,
+    pub nonrec: bool,
     /// The attribute instances, as written.
     pub attrs: Vec<Syntax>,
 }
