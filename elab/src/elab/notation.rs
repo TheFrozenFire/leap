@@ -146,6 +146,9 @@ impl<C: Core> Elab<C> {
         if k == kk.num {
             return self.elab_num(stx, expected);
         }
+        if k == kk.scientific {
+            return self.elab_scientific(stx, expected);
+        }
         if k == kk.str {
             let s = stx.arg(0).atom_val().unwrap_or("\"\"").to_string();
             let s = super::syntax_cmds::decode_str(&s).ok_or_else(|| crate::meta::Ex::Error(format!("invalid string literal {s}").into()))?;
@@ -937,6 +940,29 @@ impl<C: Core> Elab<C> {
         self.ensure_has_type(Some(et), inst)
     }
 
+    /// Lean's `elabScientificLit`: `OfScientific.ofScientific` with the mantissa, exponent sign
+    /// and exponent preserved, including the sign of a zero exponent.
+    fn elab_scientific(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let text = stx.arg(0).atom_val().unwrap_or("").to_string();
+        let Some((mantissa, negative, exponent)) = scientific_parts(&text) else {
+            return err("ill-formed scientific literal");
+        };
+        let u = self.m.new_lmvar();
+        let sort = self.m.st().sort(u);
+        let ty = self.m.new_mvar(sort, MKind::Synthetic);
+        if let Some(expected) = expected {
+            let _ = self.m.is_def_eq(expected, ty);
+        }
+        let u = self.dec_level_of(ty)?;
+        let class = self.mk_const_app("OfScientific", &[u], &[ty]);
+        let instance = self.mk_inst_mvar(class)?;
+        let mantissa = self.m.mk_nat_big(mantissa);
+        let exponent = self.m.mk_nat_big(exponent);
+        let boolean = if negative { self.m.k().bool_true } else { self.m.k().bool_false };
+        let negative = self.m.st().cnst(boolean, &[]);
+        Ok(self.mk_const_app("OfScientific.ofScientific", &[u], &[ty, instance, mantissa, negative, exponent]))
+    }
+
     fn elab_num(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let s = stx.arg(0).atom_val().unwrap_or("0").replace('_', "");
         let v: num_bigint::BigUint = if let Some(h) = s.strip_prefix("0x").or(s.strip_prefix("0X")) {
@@ -1469,4 +1495,67 @@ fn replace_ident(stx: &Syntax, from: Option<Name>, to: &Syntax) -> Syntax {
         return stx.clone();
     }
     Syntax::node(stx.kind(), stx.args().iter().map(|a| replace_ident(a, from, to)).collect())
+}
+
+/// `Syntax.decodeScientificLitVal?`, for source literals and macro-constructed scientific syntax.
+fn scientific_parts(text: &str) -> Option<(num_bigint::BigUint, bool, num_bigint::BigUint)> {
+    use num_bigint::BigUint;
+    fn digits(text: &str) -> Option<String> {
+        let mut result = String::new();
+        for byte in text.bytes() {
+            if byte.is_ascii_digit() { result.push(byte as char); }
+            else if byte != b'_' { return None; }
+        }
+        Some(result)
+    }
+    if !text.as_bytes().first()?.is_ascii_digit() { return None; }
+    let (mantissa, explicit) = match text.find(['e', 'E']) {
+        Some(i) => (&text[..i], Some(&text[i + 1..])),
+        None => (text, None),
+    };
+    let (whole, fraction) = match mantissa.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (mantissa, None),
+    };
+    if fraction.is_none() && explicit.is_none() { return None; }
+    let whole = digits(whole)?;
+    let fraction = digits(fraction.unwrap_or(""))?;
+    let decimal_places = BigUint::from(fraction.len());
+    let mantissa = BigUint::parse_bytes((whole + &fraction).as_bytes(), 10)?;
+    let Some(exp) = explicit else { return Some((mantissa, true, decimal_places)); };
+    if exp.is_empty() { return None; }
+    let (negative, exp) = if let Some(rest) = exp.strip_prefix('-') { (true, rest) }
+        else { (false, exp.strip_prefix('+').unwrap_or(exp)) };
+    let exp = digits(exp)?;
+    // The decoder accepts a sign or underscores without digits in synthetic syntax.
+    let exponent = if exp.is_empty() { BigUint::from(0u8) } else { BigUint::parse_bytes(exp.as_bytes(), 10)? };
+    Some(if negative {
+        (mantissa, true, exponent + decimal_places)
+    } else if exponent >= decimal_places {
+        (mantissa, false, exponent - decimal_places)
+    } else {
+        (mantissa, true, decimal_places - exponent)
+    })
+}
+
+#[cfg(test)]
+mod scientific_tests {
+    use super::scientific_parts;
+
+    #[test]
+    fn scientific_literals_preserve_decimal_scale_and_arbitrary_exponents() {
+        for (text, mantissa, sign, exponent) in [
+            ("1.0", "10", true, "1"), ("123.45e7", "12345", false, "5"),
+            ("1e-3", "1", true, "3"), ("1.0e1", "10", false, "0"),
+            ("1_2.3_4E+1", "1234", true, "1"),
+            ("1e999999999999999999999999", "1", false, "999999999999999999999999"),
+            ("1.", "1", true, "0"), ("1e-", "1", true, "0"), ("1e_", "1", false, "0"),
+        ] {
+            let (m, s, e) = scientific_parts(text).unwrap();
+            assert_eq!((m.to_string(), s, e.to_string()), (mantissa.into(), sign, exponent.into()), "{text}");
+        }
+        for text in ["", "123", "_1.0", "1e", "1e_+2", "0x1.0", "1.2.3", "1e2e3"] {
+            assert!(scientific_parts(text).is_none(), "{text}");
+        }
+    }
 }

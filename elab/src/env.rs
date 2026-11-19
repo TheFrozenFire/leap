@@ -688,8 +688,15 @@ fn replace_with<T>(path: &Path, write: impl FnOnce(&mut std::fs::File) -> std::i
     result
 }
 
+#[repr(align(64))]
+struct AlignedEmpty([u8; 64]);
+static ALIGNED_EMPTY: AlignedEmpty = AlignedEmpty([0; 64]);
+
 pub(crate) fn map(path: &Path) -> &'static [u8] {
     let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    if f.metadata().unwrap_or_else(|e| panic!("{}: {e}", path.display())).len() == 0 {
+        return &ALIGNED_EMPTY.0[..0];
+    }
     // SAFETY: snapshot files are only ever replaced (`replace`), never modified in place.
     let m = unsafe { memmap2::Mmap::map(&f) }.expect("mmap");
     let m: &'static memmap2::Mmap = Box::leak(Box::new(m));

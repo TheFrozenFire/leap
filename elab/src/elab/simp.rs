@@ -68,6 +68,8 @@ pub struct SimpCfg {
     pub arith: bool,
     /// A `rfl` theorem's rewrite leaves its proof implicit (`implicitDefEqProofs`).
     pub implicit_def_eq_proofs: bool,
+    /// Congruence through the `f.congr_simp` theorems, realized when missing (`congrConsts`).
+    pub congr_consts: bool,
 }
 
 impl Default for SimpCfg {
@@ -85,6 +87,7 @@ impl Default for SimpCfg {
             decide: false,
             arith: false,
             implicit_def_eq_proofs: true,
+            congr_consts: true,
         }
     }
 }
@@ -961,9 +964,11 @@ impl<C: Core> Elab<C> {
                 {
                     return Ok(r);
                 }
-                // `congrDefault`'s `mkCongrSimp?`.
-                let f = self.m.st_ref().app_args(e).0;
-                self.realize_congr_simp(f)?;
+                // `congrDefault`'s `mkCongrSimp?`, through the global `f.congr_simp` under `congrConsts`.
+                if ctx.cfg.congr_consts {
+                    let f = self.m.st_ref().app_args(e).0;
+                    self.realize_congr_simp(f)?;
+                }
                 self.simp_app(ctx, e)
             }
             E::Lam(..) => self.with_parent(ctx, e, |me, ctx| me.simp_lambda(ctx, e)),
@@ -3385,9 +3390,10 @@ impl<C: Core> Elab<C> {
             "arith" => cfg.arith = b(self)?,
             "iota" => cfg.iota = b(self)?,
             "implicitDefEqProofs" => cfg.implicit_def_eq_proofs = b(self)?,
+            "congrConsts" => cfg.congr_consts = b(self)?,
             // The fields at their default value: true.
             "zeta" | "beta" | "eta" | "proj" | "memoize" | "index" | "zetaUnused" | "letToHave"
-            | "congrConsts" | "bitVecOfNat" | "catchRuntime" | "warnExponents" => {
+            | "bitVecOfNat" | "catchRuntime" | "warnExponents" => {
                 if !b(self)? {
                     return err(format!("simp: `-{name}` is not supported"));
                 }

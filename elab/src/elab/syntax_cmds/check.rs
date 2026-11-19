@@ -323,7 +323,7 @@ pub fn main(args: &[String]) {
         m.modules = Some(crate::modules::Modules::load(std::path::Path::new(snap), &mut m.st.names, &m.env));
         let export = Export::load(&format!("{dir}/export.jsonl"), &mut m.st.names);
         let mut ps = {
-            let mut src = Src { names: &mut m.st.names, ex: &m.st.ex, env: &m.env };
+            let mut src = Src { names: &mut m.st.names, ex: &m.st.ex, env: &m.env, boot: None };
             Parsers::new(&mut src, &export)
         };
         let namespaces = m.info.namespaces.clone();
@@ -387,7 +387,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
             continue;
         }
         let got = {
-            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
+            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot: None };
             match &mut fe {
                 None => {
                     let (f, h) = Frontend::new(ps, &mut src, text, &ns);
@@ -399,7 +399,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
         };
         let fe = fe.as_mut().unwrap();
         if idx == 0 {
-            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
+            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot: None };
             fe.start(ps, &mut src, export);
             let m = e.module;
             e.new_file(m, got.to_syntax().has_atom("module"));
@@ -490,7 +490,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
         let still: Vec<Name> = hidden.iter().copied().filter(|n| !made.contains_key(n)).collect();
         crate::core::Core::set_hidden(&mut e.m, &still);
         if let Some(s) = v.get("state") {
-            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
+            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot: None };
             apply_stock_state(ps, &mut src, Rc::make_mut(fe.scopes.last_mut().unwrap()), s);
         }
     }

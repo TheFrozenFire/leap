@@ -197,7 +197,13 @@ impl<C: Core> Elab<C> {
     /// `unfold` entry when Lean ignores its equations (a projection or reducible) or has none, and also when it
     /// is not recursive or has a smart unfolding (`unfoldEvenWithEqns`).
     fn add_decl_to_unfold(&mut self, set: Name, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<()> {
-        if !matches!(self.m.find(decl).map(|c| &c.kind), Some(Kind::Def { .. })) {
+        // `getOriginalConstKind?` recognizes an imported definition even when its public view is an
+        // axiom. Inspect only its kind; the hidden target and unexposed bodies stay unavailable.
+        let definition = self.m.find(decl).is_some_and(|c| {
+            matches!(c.kind, Kind::Def { .. }) || (matches!(c.kind, Kind::Axiom) && !self.m.is_hidden(decl)
+                && self.m.env().get(decl).is_some_and(|original| matches!(original.kind, Kind::Def { .. })))
+        });
+        if !definition {
             return err(format!("Cannot add `simp` attribute to `{}`: It is not a proposition nor a definition (to unfold)", self.m.st_ref().names.display(decl)));
         }
         if inv {

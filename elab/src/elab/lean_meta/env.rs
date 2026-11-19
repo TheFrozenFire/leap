@@ -527,10 +527,13 @@ fn import_obj(module: O, all: bool, exported: bool, meta: bool) -> O {
     o
 }
 
-/// The image index of each module, by name.
+/// The image index of each dependency module, by name (excluding modules being built from source).
 fn module_indices<C: Core>(rt: &mut Rt<H<C>>) -> &FxHashMap<String, usize> {
     if rt.host.exts.module_indices.is_empty() {
-        rt.host.exts.module_indices = rt.host.im.modules.iter().enumerate().map(|(i, m)| (lean_rt::name::name_string(m.name), i)).collect();
+        rt.host.exts.module_indices = rt.host.im.modules.iter().enumerate()
+            .map(|(i, m)| (lean_rt::name::name_string(m.name), i))
+            .filter(|(n, _)| !super::is_build_module(n))
+            .collect();
     }
     &rt.host.exts.module_indices
 }
@@ -1454,6 +1457,9 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
     if rt.host.exts.extra_owners.is_empty() {
         let (_, d) = crate::instr::excluding(|| {
             for i in (0..rt.host.im.modules.len()).rev() {
+                if super::is_build_module(&lean_rt::name::name_string(rt.host.im.modules[i].name)) {
+                    continue;
+                }
                 let names = unsafe { ctor_get(rt.host.im.modules[i].ir.root, lean_rt::region::module_data::EXTRA_CONST_NAMES) };
                 for k in 0..unsafe { array_size(names) } {
                     rt.host.exts.extra_owners.insert(NameKey(unsafe { array_get(names, k) }), i);

@@ -495,7 +495,9 @@ pub(super) fn with_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnc
 fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     let ctx = rt.host.exts.realizations.context(id);
     let core = rt.host.elab().m.fork_realization(&ctx.native);
-    let mut elab = crate::elab::Elab::new(core);
+    // The fork shares the caller's term store and so its name table.
+    let kinds = rt.host.elab().k.clone();
+    let mut elab = crate::elab::Elab::with_kinds(core, kinds);
     elab.module = ctx.module;
     elab.module_file = ctx.module_file;
     let outer = std::mem::replace(&mut rt.host.elab, &mut elab);

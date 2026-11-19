@@ -50,6 +50,7 @@
 + /projects/
 + /projects/CompPoly/***
 + /projects/CompStark/***
++ /projects/lean4-core/***
 + /aeneas-lib/
 + /aeneas-lib/.git/***
 + /aeneas-lib/backends/
