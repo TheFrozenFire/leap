@@ -1546,6 +1546,7 @@ def parserEntriesCommand (entries : Array (Nat × Name × Parser.ParserExtension
         add scope ns (.token tk)
       (p.info.collectKinds {}).forM fun k _ => add 0 .anonymous (.kind k)
       add scope ns (.parser cat d leading p prio)
+      Command.liftCoreM <| Parser.runParserAttributeHooks cat d (builtin := false)
 
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}
