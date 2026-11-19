@@ -2,17 +2,32 @@
 # watch-main.sh: the validation lane. Every minute, when origin/main's head has no validation with a board yet (a run
 # that was stopped is followed by another, at most three) and none is running, validates it with lane.sh (from a
 # temporary worktree at the head, as systemd user unit validate-lane-SHORT) into
-# ~/code/leap-scratch/validate/MMDD-HHMM-SHORT. Every ten minutes it returns quarantined VMs that came up after all to
-# the pool and gives running VMs that no lease holds the idle stop (lib.sh's requalify and reap), keeps the host's disk
-# above 350 GB free (host-disk.sh), warns when the plan's compute runs low (budget_warn), and keeps each role at the number of VMs targets.tsv asks for (refill_pool). Runs as
-# the user service validate-watch.
+# ~/code/leap-scratch/validate/MMDD-HHMM-SHORT. Every five minutes it fast-forwards the shared checkout ~/code/leap,
+# whose bench/remote scripts the workers run, to origin/main. Every ten minutes it returns quarantined VMs that came up
+# after all to the pool and gives running VMs that no lease holds the idle stop (lib.sh's requalify and reap), keeps
+# the host's disk above 350 GB free (host-disk.sh), warns when the plan's compute runs low (budget_warn), and keeps
+# each role at the number of VMs targets.tsv asks for (refill_pool). Runs as the user service validate-watch.
 main() {
-  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards n=0
+  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards n=0 ff_said= err
   source "$repo/bench/remote/lib.sh"
   while :; do
     n=$((n + 1))
     [ $((n % 10)) != 1 ] || { requalify; reap; budget_warn; refill_pool; "$REMOTE_DIR/host-disk.sh" || true; }
     git -C "$repo" fetch -q origin || true
+    # Workers run remote-run and land from this checkout: every five minutes it is fast-forwarded to origin/main when it
+    # is on main without changes to tracked files; when it cannot be, the journal says why (once per head and reason).
+    if [ $((n % 5)) = 1 ]; then
+      local why=
+      if [ "$(git -C "$repo" symbolic-ref -q --short HEAD)" != main ]; then
+        why="it is not on main"
+      elif [ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]; then
+        why="it has changes to tracked files"
+      elif ! err=$(git -C "$repo" merge -q --ff-only origin/main 2>&1); then
+        why="git merge --ff-only failed: ${err//$'\n'/ }"
+      fi
+      [ -z "$why" ] || [ "$why $(git -C "$repo" rev-parse origin/main)" = "${ff_said:-}" ] ||
+        { echo "not fast-forwarding $repo to origin/main: $why"; ff_said="$why $(git -C "$repo" rev-parse origin/main)"; }
+    fi
     head=$(git -C "$repo" rev-parse origin/main)
     short=${head:0:9}
     # Validations in flight: this lane's units and those of validations started by hand (validate-SHORT).
