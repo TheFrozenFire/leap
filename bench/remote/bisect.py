@@ -111,4 +111,11 @@ if unreproduced:
     lines.append(f'passing at {head[:12]} in a focused run, not bisected:')
     lines += [f'  {i}' for i in unreproduced]
     print(f'{len(unreproduced)} newly failing items of {out.name} pass in a focused run')
+# The probes read the shared data of their generation; a regeneration since the validation can account for a change.
+import os, re
+validated = re.search(r'^shared data generation (\S+)', (out / 'timing.txt').read_text(), re.M)
+probed = os.environ.get('REMOTE_SHARED_GENERATION')
+if validated and probed and validated.group(1) != probed:
+    lines.append(f'the shared data changed since the validation (generation {validated.group(1)} there, {probed} in the probes): '
+                 'a culprit may be the data, not the commit')
 (out / 'culprits.txt').write_text(''.join(f'{l}\n' for l in lines))

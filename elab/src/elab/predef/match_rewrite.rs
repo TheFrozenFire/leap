@@ -110,7 +110,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `reduceRec`: one iota step of a recursor application whose major premise is (after `whnf`, and eta for a
     /// structure) a constructor application.
-    fn reduce_rec_once(&mut self, e: Expr) -> Option<Expr> {
+    pub(in crate::elab) fn reduce_rec_once(&mut self, e: Expr) -> Option<Expr> {
         let (f, args) = self.m.st_ref().app_args(e);
         let E::Const(rec, us) = self.m.st_ref().get(f) else { return None };
         let ci = self.m.find(rec)?.clone();

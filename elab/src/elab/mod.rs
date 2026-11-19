@@ -1,7 +1,12 @@
 //! The term elaborator: Lean's `TermElabM` on the engine.
 pub mod ac;
 pub mod app;
+mod app_builder;
+pub mod cbv;
 pub mod axiom_example;
+#[cfg(test)]
+mod synth_tests;
+
 mod auto_param;
 pub mod binders;
 mod coinductive;
@@ -59,6 +64,7 @@ pub mod size_of;
 pub mod split;
 pub mod split_match;
 pub mod structinst;
+pub mod sym;
 pub mod syntax_cmds;
 pub mod tactic;
 pub mod tactic_basic;
@@ -340,6 +346,8 @@ pub struct Elab<C: Core> {
     /// The structural and well-founded recursive definitions the file made (Lean's `Structural.eqnInfoExt` and
     /// `WF.eqnInfoExt`), under each function of their clique.
     pub(in crate::elab) rec_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<predef::fun_ind::RecEqnInfo>>,
+    /// The fresh names Lean's `mkAppM` would have drawn in the engine's application builder (`app_builder.rs`).
+    pub(in crate::elab) app_builder_fresh: u64,
     /// The fixpoint information of the functions defined by `partial_fixpoint` and its lattice variants
     /// (`PartialFixpoint.eqnInfoExt`).
     pub(in crate::elab) pf_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<predef::partial_fixpoint::EqnInfo>>,
@@ -364,6 +372,9 @@ pub struct Elab<C: Core> {
     /// The module's realizations made on an asynchronous proof's branch only: a later declaration's branch lacks them,
     /// and its `realizeConst` realizes them again.
     pub(in crate::elab) async_realized: rustc_hash::FxHashSet<Name>,
+    /// Realizations an asynchronous proof made that stay on its branch (not reserved names): the module's
+    /// environment does not contain them, so map-declaration extensions export no entry of theirs.
+    pub(in crate::elab) branch_only_realized: rustc_hash::FxHashSet<Name>,
     /// The realizations on the current declaration's branch.
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
@@ -497,6 +508,7 @@ impl<C: Core> Elab<C> {
             module_aux_lemmas: Vec::new(),
             rec_eqn_infos: Default::default(),
             pf_eqn_infos: Default::default(),
+            app_builder_fresh: 0,
             fun_ind_infos: Default::default(),
             decl_name: Name::ANON,
             aux_name_base: Name::ANON,
@@ -505,6 +517,7 @@ impl<C: Core> Elab<C> {
             decl_attrs: false,
             branch_aux: Default::default(),
             async_realized: Default::default(),
+            branch_only_realized: Default::default(),
             branch_realized: Default::default(),
             realized_undo: Vec::new(),
             async_branch: false,
@@ -639,11 +652,7 @@ impl<C: Core> Elab<C> {
     pub fn synth_inst_core(&mut self, id: u32) -> R<bool> {
         let ty = self.m.mdecl(id).ty;
         let ty = self.m.instantiate_mvars(ty);
-        let lctx = self.m.mdecl(id).lctx;
-        let saved = self.m.lctx();
-        self.m.set_lctx(lctx);
         let r = self.m.synth_instance(ty);
-        self.m.set_lctx(saved);
         match r {
             Ok(Some(v)) => {
                 let mv = self.m.st().mvar(id);
@@ -746,7 +755,14 @@ impl<C: Core> Elab<C> {
             return Ok(true);
         }
         match k {
-            SynthKind::TypeClass => self.synth_inst_core(id),
+            SynthKind::TypeClass => {
+                // `synthesizePendingInstMVar`: both synthesis and assignment use the instance's context.
+                let saved = self.m.lctx();
+                self.m.set_lctx(self.m.mdecl(id).lctx);
+                let result = self.synth_inst_core(id);
+                self.m.set_lctx(saved);
+                result
+            },
             SynthKind::Coe { e, expected } => {
                 let lctx = self.m.mdecl(id).lctx;
                 let saved = self.m.lctx();

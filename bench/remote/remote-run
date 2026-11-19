@@ -61,7 +61,11 @@ if [ "$role" = kernel ]; then
   sync_kernel_data "$id"
 fi
 if [ "$role" != kernel ]; then
+  shared_read_lock
   sync_shared "$id"
+  generation=$(shared_generation)
+  shared_read_unlock
+  say "shared data generation $generation"
   # The incremental build of the elaborator and the meta layer's image, as the host's tree has them.
   vm_ssh "$id" ". /home/agent/.remote-env && cd '$top/elab' && { cargo build --release -q && (cd lean-meta && lake build -q); } > /tmp/remote-build.log 2>&1 || { cat /tmp/remote-build.log; exit 1; }" >&2
 fi
@@ -75,7 +79,7 @@ for a in "$@"; do
   case $a in -E?*) vars+=$'\n'${a#-E} ;; --setenv=*) a=${a#--setenv=}; vars+=$'\n'${a%%=*} ;; esac
   prev=$a
 done
-exports=
+exports="export REMOTE_SHARED_GENERATION=${generation:-none}"$'\n'
 for v in $(echo "$vars" | sort -u); do
   [ -n "${!v+x}" ] && exports+="export $v=$(printf %q "${!v}")"$'\n'
 done

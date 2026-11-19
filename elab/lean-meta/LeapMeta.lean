@@ -2,6 +2,9 @@ module
 
 public import Lean
 public import Lean.Compiler.Options
+public import Lean.Meta.Tactic.Cbv.CbvSimproc
+public import Lean.Meta.Tactic.Cbv.Opaque
+public import Lean.Meta.Tactic.Cbv.CbvEvalExt
 
 /-!
 Entry points of leap-elab's meta layer (`elab/META.md`), compiled by stock Lean to IR and run by its
@@ -369,7 +372,7 @@ def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out Strin
     ppGoal := fun ctx g => ctx.runMetaM (Meta.ppGoal g)
   }
   runFrame { s with env := ppExt.setState s.env fns } do
-    withOptions (fun opts => opts.setBool `pp.raw (pp.raw.get s.opts)) do
+    withOptions (fun opts => opts.setBool `pp.raw (pp.raw.get s.opts) |>.setBool `pp.implementationDetailHyps true |>.setBool `pp.rawOnError true) do
       let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
         (← addMessageContext m!"unsolved goals\n{goalsToMessageData goals}")
       msg.toString
@@ -422,10 +425,11 @@ def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := d
 
 /-- The `Simp.Config` of a native simp run: Lean's default (`Simp.neutralConfig` when `neutral`) with the run's
 settings. -/
-def simpConfig (neutral useDsimp failIfUnchanged' zetaDelta' iota' contextual' unfoldPartialApp' decide' arith' : Bool)
+def simpConfig (neutral implicitDefEqProofs' useDsimp failIfUnchanged' zetaDelta' iota' contextual' unfoldPartialApp' decide' arith' : Bool)
     (maxSteps' maxDischargeDepth' : Nat) : Simp.Config :=
   let c : Simp.Config := if neutral then Simp.neutralConfig else {}
   let c := { c with maxSteps := maxSteps', maxDischargeDepth := maxDischargeDepth', «dsimp» := useDsimp }
+  let c := { c with implicitDefEqProofs := implicitDefEqProofs' }
   let c := { c with failIfUnchanged := failIfUnchanged', zetaDelta := zetaDelta', iota := iota' }
   let c := { c with contextual := contextual', unfoldPartialApp := unfoldPartialApp' }
   { c with «decide» := decide', arith := arith' }
@@ -868,6 +872,48 @@ def grindRecord (attr : Name) (scope : Json) : Grind.Entry → String
 attribute name order. -/
 def grindExtensions : IO (Array (Name × Grind.Extension)) :=
   return (← Grind.extensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
+
+/-- Imported grind rules follow the declaration visibility of the replay environment. -/
+private def visibleGrindState (env : Environment) (s : Grind.ExtensionState) : Grind.ExtensionState := Id.run do
+  let mut result := s
+  for (name, _) in s.casesTypes.casesMap.toList do
+    unless env.contains name do
+      result := { result with casesTypes.casesMap := result.casesTypes.casesMap.erase name }
+  for name in s.extThms.toList do
+    unless env.contains name do result := { result with extThms := result.extThms.erase name }
+  for name in s.funCC.toList do
+    unless env.contains name do result := { result with funCC := result.funCC.erase name }
+  for origin in s.ematch.getOrigins do
+    if let .decl name := origin then
+      unless env.contains name do result := { result with ematch := result.ematch.erase origin }
+  for origin in s.inj.getOrigins do
+    if let .decl name := origin then
+      unless env.contains name do result := { result with inj := result.inj.erase origin }
+  return result
+
+private def visibleGrindEntry (env : Environment) : Grind.Entry → Bool
+  | .cases name _ | .ext name | .funCC name => env.contains name
+  | .ematch thm => match thm.origin with | .decl name => env.contains name | _ => true
+  | .inj thm => match thm.origin with | .decl name => env.contains name | _ => true
+
+/-- A fresh declaration view, leaving cached imports intact. Pending scoped rules cannot reintroduce a hidden rule. -/
+unsafe def grindVisibleState (env : Environment) (name : Name) (value : EnvExtensionState) :
+    IO (Bool × EnvExtensionState) := do
+  unless (← grindExtensions).any (fun (_, ext) => ext.ext.name == name) do
+    return (false, value)
+  -- Rules may name private declarations available through `import all`, including in public proofs.
+  let env := env.setExporting false
+  let state : ScopedEnvExtension.StateStack Grind.Entry Grind.Entry Grind.ExtensionState := unsafeCast value
+  let stateStack := state.stateStack.map fun s => { s with state := visibleGrindState env s.state }
+  let mut scopedEntries := state.scopedEntries
+  for (ns, entries) in state.scopedEntries.map.toList do
+    if entries.any (fun entry => !visibleGrindEntry env entry) then
+      let entries := entries.foldl (init := ({} : PArray Grind.Entry)) fun es entry =>
+        if visibleGrindEntry env entry then es.push entry else es
+      scopedEntries := { map := scopedEntries.map.insert ns entries }
+  let newEntries := state.newEntries.filter fun entry =>
+    match entry with | .global e | .scoped _ e => visibleGrindEntry env e
+  return (true, unsafeCast { state with stateStack, scopedEntries, newEntries })
 
 /-- The argument kinds of a generated congruence theorem. -/
 def congrKindToString : CongrArgKind → String
@@ -1644,5 +1690,24 @@ def freshBinderName (ctx : Core.Context) (s : Core.State) : Name × Core.State :
 /-- `s` with the let variables `whnf` unfolded under `trackZetaDelta` added to `zetaDeltaFVarIds`. -/
 def addZetaDeltaFVarIds (s : Meta.State) (ids : Array FVarId) : Meta.State :=
   { s with zetaDeltaFVarIds := ids.foldl (·.insert ·) s.zetaDeltaFVarIds }
+
+/-- `cbv`'s attribute data in `env`, as JSON: the `@[cbv_opaque]` declarations, the theorems of each function's
+`@[cbv_eval]` rules in their order, and the cbv simprocs not erased with their phase (0 `pre`, 1 `eval`, 2 `post`)
+and discrimination tree keys. -/
+def cbvData (env : Environment) : String :=
+  let opaques := (Tactic.Cbv.cbvOpaqueExt.getState env).toArray.map nameToJson
+  let evalState := Tactic.Cbv.cbvEvalExt.getState env
+  let eval := Id.run do
+    let mut out : Array Json := #[]
+    for (f, es) in evalState.entries do
+      out := out.push (Json.arr #[nameToJson f, Json.arr ((es.filterMap (·.thm.declName)).map nameToJson)])
+    return out
+  let s := Tactic.Cbv.cbvSimprocExtension.getState env
+  let trees : Array (Nat × DiscrTree Tactic.Cbv.CbvSimprocEntry) := #[(0, s.pre), (1, s.eval), (2, s.post)]
+  let procs := trees.foldl (init := (#[] : Array Json)) fun acc (phase, t) =>
+    t.values.foldl (init := acc) fun acc e =>
+      if s.erased.contains e.declName then acc
+      else acc.push (Json.arr #[nameToJson e.declName, toJson phase, Json.arr (e.keys.map (Json.str ∘ keyToString))])
+  record [("opaque", Json.arr opaques), ("eval", Json.arr eval), ("simprocs", Json.arr procs)]
 
 end Leap

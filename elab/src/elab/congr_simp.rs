@@ -139,7 +139,7 @@ impl<C: Core> Elab<C> {
 
     /// `mkCongrSimpCore?`'s `mk?`: the theorem's statement and proof, `None` where a cast would substitute a
     /// resynthesized instance.
-    fn mk_congr_simp(&mut self, f: Expr, backs: &[Vec<usize>], kinds: &[Kind]) -> R<Option<(Expr, Expr)>> {
+    pub(super) fn mk_congr_simp(&mut self, f: Expr, backs: &[Vec<usize>], kinds: &[Kind]) -> R<Option<(Expr, Expr)>> {
         let ft = self.m.infer(f)?;
         let (lhss, _) = self.forall_bounded_clean(ft, kinds.len());
         if lhss.len() != kinds.len() {

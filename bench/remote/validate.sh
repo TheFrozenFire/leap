@@ -14,14 +14,21 @@ mkdir -p "$2"
 out=$(cd "$2" && pwd)
 echo "$sha" > "$out/revision"
 # The parts by lane, run in order; parts joined by + run at once. Lane 0 builds first. The term and verification
-# parts take minutes, the file builds 7 to 19 minutes (two at once fit a VM's memory); the build gives up after 40
-# minutes, a part after 45, and say so.
+# parts take minutes, the file builds 7 to 30 minutes, one at a time on a 16 GB VM; the build gives up after 40
+# minutes, a part after 45, and say so. A part that ends incomplete (run_part, part_incomplete: an exit status other than
+# 0, results missing lines or modules, or out of memory) runs again on a VM of its own; one that is incomplete again is
+# listed in OUT/incomplete.txt, and its partial results never reach OUT.
 lanes=(
   "term verification-comppoly verification-compstark verification-aeneas files-comppoly"
-  "files-aeneas+files-compstark"
+  "files-aeneas files-compstark"
 )
 tree=/home/agent/validate/tree
 start=$(date +%s)
+# The parts, and (complete.txt) those that completed: validate-board.sh leaves out the others.
+for l in "${lanes[@]}"; do for g in $l; do printf '%s\n' ${g//+/ }; done; done > "$out/parts.txt"
+# One validation reads one generation of the shared data: the lock is held (shared) until every lane has synced it.
+shared_read_lock
+echo "shared data generation $(shared_generation)" >> "$out/timing.txt"
 products=$(mktemp -d)
 trap 'rm -rf "$products"' EXIT
 elapsed() { echo "$(( $(date +%s) - $1 )) s"; }
@@ -38,25 +45,30 @@ up() {
 
 # lane I: lease a VM (each lane has its home VM, which keeps its caches warm) and run lane I's parts there; lane 0
 # builds first. The VM is released when the lane ends, however it ends.
+# lane I [PARTS]: lane I's parts (or PARTS) on a VM it leases for key validate-lane-I.
 lane() {
-  local i=$1 id group part t vtype
+  local i=$1 parts id group part t vtype rerun
+  if [ $# -gt 1 ]; then parts=$2; else parts=${lanes[$1]}; fi
   # The other lanes start five minutes into the build, so that a VM's resume overlaps the rest of the build.
   if [ "$i" != 0 ]; then
     until [ -e "$products/built" ] || [ -e "$products/failed" ] ||
       { [ -e "$products/building" ] && [ $(( $(date +%s) - $(stat -c %Y "$products/building") )) -ge 300 ]; }; do sleep 5; done
     [ ! -e "$products/failed" ] || return 0
   fi
+  # The shared data's lock is the main process's to release.
+  shared_read_unlock
   lease_up validate "validate-lane-$i" >> "$out/vm-lane-$i.log" 2>&1
   id=$LEASED
   # The trap runs after lane returns, when its locals are gone: it gets the id now.
   trap "vm_release $id" EXIT
   up "$id"
+  touch "$products/synced-$i"
   vtype=$(bo info "$id" | jq -r .sandbox.type)
   echo "$id ($vtype) up: $(elapsed $start)" >> "$out/timing.txt"
   if [ "$i" = 0 ]; then
     touch "$products/building"
     # The build's target shapes the binary's instructions; its processor does not.
-    echo "target $(grep -o 'target-cpu=[a-z0-9]*' "$repo/elab/build.sh" | head -1)" >> "$out/cpus.txt"
+    echo "target $(grep -o 'target-cpu=[a-z0-9-]*' "$repo/elab/build.sh" | head -1)" >> "$out/cpus.txt"
     if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && ./build.sh && cd lean-meta && lake build -q" > "$out/build.log" 2>&1; then
       vm_rsync "$id" -a "$id:$tree/elab/target/release/leap-elab" "$products/"
       vm_rsync "$id" -a "$id:$tree/elab/lean-meta/.lake" "$products/"
@@ -73,16 +85,30 @@ lane() {
     vm_rsync "$id" -a --delete "$products/.lake" "$id:$tree/elab/lean-meta/"
   fi
   [ -e "$products/built" ] || return 0
-  for group in ${lanes[$i]}; do
+  for group in $parts; do
     for part in ${group//+/ }; do
       (
         t=$(date +%s)
-        status=0
-        vm_ssh_for 2700 "$id" ". /home/agent/.remote-env && grep -m1 'model name' /proc/cpuinfo && /usr/bin/time -f 'peak %M KB, %e s' /home/agent/validate/validate-part.sh $tree $out $part" > "$out/part-$part.log" 2>&1 || status=$?
+        oom=$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")
+        status=$(run_part "$id" "$part")
+        why=$(part_incomplete "$id" "$part" "$status")
+        state=$(bo info "$id" | jq -r .sandbox.state)
         cpu=$(sed -n 's/^model name[[:space:]]*: //p' "$out/part-$part.log" | head -1)
-        echo "$part on $id ($cpu, $vtype): $(elapsed $t)$([ "$status" != 124 ] || echo ', timed out')" >> "$out/timing.txt"
+        echo "$part on $id ($cpu, $vtype): $(elapsed $t), exit $status, VM $state${why:+, incomplete: $why}" >> "$out/timing.txt"
         echo "$part $cpu, $vtype" >> "$out/cpus.txt"
-        [ "$status" != 124 ] || say "validation part $part timed out on $id"
+        [ "$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")" = "$oom" ] || why="ran out of memory${why:+, $why}"
+        [ -n "$why" ] || echo "$part" >> "$out/complete.txt"
+        if [ -n "$why" ]; then
+          # Its partial results never reach the board; on its first try it runs again on a VM of its own.
+          vm_ssh "$id" "$(part_results "$part" | sed 's|^|rm -rf |')" || true
+          if [ "${i#rerun-}" = "$i" ]; then
+            echo "$part" >> "$products/rerun-$i"
+            say "validation part $part on $id is incomplete ($why); it runs again on a VM of its own"
+          else
+            echo "$part: $why" >> "$out/incomplete.txt"
+            say "validation part $part is incomplete again ($why); the board leaves it out"
+          fi
+        fi
       ) &
     done
     wait
@@ -91,12 +117,70 @@ lane() {
   vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
     --include='/files/*/status.jsonl' --include='/files/*/memory.json' --exclude='*' "$id:$out/" "$out/"
   vm_ssh "$id" "rm -rf $out"
+  # Incomplete parts, each again on a VM of its own.
+  for rerun in $(cat "$products/rerun-$i" 2>/dev/null); do
+    (lane "rerun-$rerun" "$rerun") &
+  done
+  wait
+}
+
+# run_part ID PART: validate-part.sh PART on VM ID, detached there (its own session, its log and exit status in files
+# beside OUT), so that a dropped connection costs a reconnect, not the part; prints its exit status (124 when it has
+# not ended after 45 minutes, 255 when the VM cannot be reached for 10 minutes on end). Its log goes to part-PART.log.
+run_part() {
+  local id=$1 part=$2 f=$out/.part-$2 t down=0 status
+  vm_ssh "$id" "rm -f $f.*; setsid nohup bash -c 'echo \$\$ > $f.pgid; . /home/agent/.remote-env; grep -m1 \"model name\" /proc/cpuinfo; /usr/bin/time -f \"peak %M KB, %e s\" /home/agent/validate/validate-part.sh $tree $out $part; echo \$? > $f.status.tmp; mv $f.status.tmp $f.status' > $f.log 2>&1 < /dev/null &" || { echo 255; return; }
+  t=$(date +%s)
+  while :; do
+    sleep 15
+    if status=$(vm_ssh_for 60 "$id" "cat $f.status 2>/dev/null || echo running" 2>/dev/null); then
+      down=0
+      [ "$status" = running ] || break
+    else
+      down=$((down + 15))
+      [ "$down" -lt 600 ] || { status=255; break; }
+    fi
+    [ $(( $(date +%s) - t )) -lt 2700 ] || { status=124; vm_ssh "$id" "kill -- -\$(cat $f.pgid)" || true; break; }
+  done
+  vm_ssh_for 60 "$id" "cat $f.log" > "$out/part-$part.log" 2>&1 || true
+  echo "$status"
+}
+
+# part_results PART: the paths under OUT that hold PART's results.
+part_results() {
+  case $1 in
+    term) echo "$out/term" ;;
+    verification-*) echo "$out/verification/term/${1#verification-} $out/verification/tac/${1#verification-}" ;;
+    files-*) echo "$out/files/${1#files-}" ;;
+  esac
+}
+
+# part_incomplete ID PART STATUS: why PART's results on VM ID are incomplete, or nothing: a part is complete when it
+# exited 0 and its results cover every corpus line (term, verification) or every module of the project (files, with
+# the build's final summary line).
+part_incomplete() {
+  local id=$1 part=$2 status=$3 s=/home/agent/code/leap-scratch
+  [ "$status" = 0 ] || { echo "exit $status"; return; }
+  case $part in
+    term) vm_ssh "$id" "n=\$(wc -l < $s/term-elab/run2/corpus.jsonl); for f in elab gate; do [ \"\$(wc -l < $out/term/\$f.jsonl 2>/dev/null)\" = \"\$n\" ] || echo \"\$f.jsonl lacks lines\"; done" ;;
+    verification-*)
+      local p=${part#verification-}
+      vm_ssh "$id" "for x in term tac; do d=$out/verification/\$x/$p; n=\$(wc -l < \$d/corpus.jsonl 2>/dev/null); for f in elab gate; do [ -n \"\$n\" ] && [ \"\$(wc -l < \$d/\$f.jsonl 2>/dev/null)\" = \"\$n\" ] || echo \"\$x \$f.jsonl lacks lines\"; done; done" ;;
+    files-*)
+      local p=${part#files-}
+      vm_ssh "$id" "n=\$(wc -l < $s/baseline-run/out/$p/files.txt); m=\$(wc -l < $out/files/$p/status.jsonl 2>/dev/null || echo 0); [ \"\$m\" = \"\$n\" ] || echo \"\$m of \$n modules\"; grep -q '^file build: ' $out/files/$p.log || echo 'no final summary'" ;;
+  esac | tr '\n' ';' | sed 's/;$//; s/;/; /g'
 }
 
 pids=()
 for i in "${!lanes[@]}"; do
   (lane "$i") & pids+=($!)
 done
+# The shared data may change once every lane has synced it, or ended.
+for i in "${!lanes[@]}"; do
+  until [ -e "$products/synced-$i" ] || ! kill -0 "${pids[$i]}" 2>/dev/null; do sleep 5; done
+done
+shared_read_unlock
 # A builder lane that dies before handing over the build lets the others go.
 wait "${pids[0]}" || true
 [ -e "$products/built" ] || touch "$products/failed"
