@@ -131,6 +131,8 @@ impl Objects {
                                         else { st.lv.persist(Level(slot.id)).expect("a realization's closed level").0 };
                                     let lasting = rt.host.hs.new_slot(true, id, slot.tag as usize);
                                     inc(o);
+                                    // The old slot's fields go with it; the new one has none yet.
+                                    unsafe { clear_external_fields(o) };
                                     *((o as *mut u8).add(16) as *mut usize) = lasting;
                                     rt.host.hs.cache_lasting(kind, id, lasting, o);
                                     inc(o); values.insert(key, (o, true)); continue;

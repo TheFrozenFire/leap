@@ -721,7 +721,10 @@ impl<C: Core> Elab<C> {
                     None => None,
                 };
                 let whole = if !wanted && let Some(s) = from_src {
-                    Some(s)
+                    // A source of the same structure may still have different parameters.
+                    // Process its fields individually to apply their expected types in that case.
+                    let ty = self.m.infer(s)?;
+                    (self.m.instantiate_mvars(ty) == self.m.instantiate_mvars(d)).then_some(s)
                 } else if !wanted && let Some(v) = self.field_from_sources(srcs, fname)? {
                     Some(self.ensure_has_type(Some(d), v)?)
                 } else if !wanted

@@ -4,7 +4,6 @@ use super::MetaHost;
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
 use crate::name::Name;
-use lean_rt::images::mk_name;
 use lean_rt::interp::{Own, R, Rt};
 use lean_rt::obj::*;
 use lean_rt::prims::sys::io_ok;
@@ -53,17 +52,6 @@ fn some_name<C: Core>(rt: &mut Rt<MetaHost<C>>, n: Option<Name>) -> O {
     }
 }
 
-/// Calls the replaced function's IR, the arguments it owns retained.
-fn fallback_ir<C: Core>(rt: &mut Rt<MetaHost<C>>, f: &str, a: &[u64]) -> R<u64> {
-    let f = rt.fun_id(mk_name(f));
-    for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
-        if p.ty.is_obj() && !p.borrow {
-            inc(arg as O);
-        }
-    }
-    rt.call_ir(f, a)
-}
-
 // `executeReservedNameAction (name)` and the Core context, state reference and world: the native realization of a
 // name the native elaborator reserves, Lean's registered actions for any other.
 fn execute_reserved_name_action<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
@@ -75,7 +63,7 @@ fn execute_reserved_name_action<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) ->
     };
     let parent = rt.host.elab().m.st_ref().names.prefix(name);
     if !native || super::env::hidden(rt, core_env, parent) {
-        return fallback_ir(rt, "Lean.executeReservedNameAction", a);
+        return rt.fallback(a);
     }
     match realize(rt, a[1] as O, a[2] as O, |e| e.realize_reserved(name))? {
         Ok(()) => Ok(io_ok(bx(0)) as u64),
@@ -89,7 +77,7 @@ fn get_unfold_eqn_for<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     let name = native_name(&mut rt.host, a[0] as O);
     let core_env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
     if rt.host.elab().m.find(name).is_none() || super::env::hidden(rt, core_env, name) {
-        return fallback_ir(rt, "Lean.Meta.getUnfoldEqnFor?", a);
+        return rt.fallback(a);
     }
     let non_rec = a[1] & 1 != 0;
     match realize(rt, a[4] as O, a[5] as O, |e| e.unfold_eqn_for(name, non_rec))? {
@@ -105,7 +93,7 @@ fn is_reserved_name<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     if rt.host.elab().reserved_name(name).is_some() && !super::env::hidden(rt, a[0] as O, parent) {
         return Ok(1);
     }
-    fallback_ir(rt, "Lean.isReservedName", a)
+    rt.fallback(a)
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
