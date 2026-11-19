@@ -78,6 +78,18 @@ seed_paths() {
   esac
 }
 
+# ready_paths ROLE: what vm-setup.sh repairs and a job of ROLE needs: for the roles with the shared data, Mathlib's
+# build in the term-elab checkout and in each of the three projects.
+ready_paths() {
+  case $1 in
+    kernel|kernel-seed) ;;
+    *) local s=/home/agent/code/leap-scratch
+      echo $s/ml-check/.lake/build/lib/lean/Mathlib.olean $s/projects/CompPoly/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean \
+        $s/projects/CompStark/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean \
+        $s/aeneas-lib/backends/lean/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean ;;
+  esac
+}
+
 # vm_up ID ROLE: resume VM ID if it is not running (as ROLE's size), push its auto-stop out for the lease, wait for its disk, write its
 # ssh_config, check its seed, and run vm-setup.sh on it (perf counters, job environment). Fails, saying why, for a VM
 # Boat reports broken (state `error`, health `degraded`), one that does not come up within the bounds below, and one
@@ -129,6 +141,10 @@ vm_up() {
     { say "$id: no ssh for the seed check"; return 1; }
   [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
   vm_ssh "$id" bash -s < "$REMOTE_DIR/vm-setup.sh" || { say "$id: vm-setup.sh failed"; return 1; }
+  # What a job runs must run: the toolchains' commands, and for the roles with the shared data Mathlib's builds.
+  missing=$(vm_ssh "$id" ". /home/agent/.remote-env && cd /home/agent/code/leap/elab/lean-meta && for c in lake lean cargo rustc; do \$c --version > /dev/null 2>&1 || echo \$c; done
+    for f in $(ready_paths "$role" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") || { say "$id: no ssh for the check after setup"; return 1; }
+  [ -z "$missing" ] || { say "$id is not ready after setup: $(echo $missing)"; return 1; }
 }
 
 # quarantine ID REASON: take VM ID out of the pool (pool.tsv) into quarantine.tsv, with REASON, so that no lease
