@@ -141,10 +141,16 @@ impl<C: Core> Elab<C> {
 
     pub fn elab_app_stx(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let f = stx.arg(0);
+        let (named, args, ellipsis) = self.expand_app_args(stx.arg(1).args());
+        self.elab_app_aux(&f, named, args, ellipsis, expected)
+    }
+
+    /// Lean's `expandArgs`: named arguments, positional arguments, and the ellipsis flag.
+    fn expand_app_args(&mut self, stxs: &[Syntax]) -> (Vec<NamedArg>, Vec<Arg>, bool) {
         let mut named = Vec::new();
         let mut args = Vec::new();
         let mut ellipsis = false;
-        for a in stx.arg(1).args() {
+        for a in stxs {
             if a.kind() == self.k.named_argument {
                 let n = a.arg(1).ident_name().unwrap_or(Name::ANON);
                 let n = self.m.st().names.erase_macro_scopes(n);
@@ -155,7 +161,7 @@ impl<C: Core> Elab<C> {
                 args.push(Arg::Stx(a.clone()));
             }
         }
-        self.elab_app_aux(&f, named, args, ellipsis, expected)
+        (named, args, ellipsis)
     }
     pub fn elab_atom(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         self.elab_app_aux(stx, Vec::new(), Vec::new(), false, expected)
@@ -306,9 +312,10 @@ impl<C: Core> Elab<C> {
                 if f.arg(3).nargs() > 0 {
                     return err("explicit universes in `|>.` are not supported");
                 }
-                let mut args2: Vec<Arg> = f.arg(4).args().iter().map(|a| Arg::Stx(a.clone())).collect();
+                let (mut named2, mut args2, ellipsis2) = self.expand_app_args(f.arg(4).args());
+                named2.extend_from_slice(named);
                 args2.extend_from_slice(args);
-                return self.elab_app_fn(&e, all, named, &args2, expected, explicit, ellipsis, overloaded, base, results);
+                return self.elab_app_fn(&e, all, &named2, &args2, expected, explicit, ellipsis || ellipsis2, overloaded, base, results);
             }
             return self.elab_app_fn(&e, all, named, args, expected, explicit, ellipsis, overloaded, base, results);
         }
