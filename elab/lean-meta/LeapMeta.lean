@@ -229,6 +229,7 @@ structure FrameSpec where
   configKey : UInt64
   declName? : Option Name
   levelNames : List Name
+  autoBoundVars? : Option (Array Expr)
   sectionFVars : Array (Name × Expr)
   mayPostpone : Bool
   errToSorry : Bool
@@ -265,11 +266,11 @@ def sectionVarDecls (names : Array Name) (types : Array Syntax) (kinds : Array N
 def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainModule currNamespace : Name)
     (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name) (ref : Syntax) (lctx : LocalContext)
     (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
-    (levelNames : List Name) (sectionFVars : Array (Name × Expr))
+    (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varNames : Array Name) (varTypes : Array Syntax) (varKinds : Array Nat) (varUIds : Array Name)
     (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic : Bool) : FrameSpec :=
   { env, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
-    mctx, configKey, declName?, levelNames, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
+    mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
     isNoncomputableSection, isMetaSection, isPublic, varNames, varTypes, varKinds, varUIds }
 
 /-- The run's options: the scope's, terms printed raw unless messages go to a Lean caller (`runOptions`), the trace
@@ -305,7 +306,9 @@ def FrameSpec.termContext (s : FrameSpec) : Term.Context :=
   let sectionFVars := s.sectionFVars.foldl (init := {}) fun m (n, e) => m.insert n e
   { declName? := s.declName?, mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
     heedElabAsElim := s.heedElabAsElim, inPattern := s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
-    isMetaSection := s.isMetaSection, sectionVars, sectionFVars }
+    isMetaSection := s.isMetaSection, sectionVars, sectionFVars
+    autoBoundImplicitContext := s.autoBoundVars?.map fun xs =>
+      { autoImplicitEnabled := autoImplicit.get s.opts, boundVariables := xs.toPArray' } }
 
 /-- The let variables `whnf` unfolds below default zeta-delta (`Meta.Context.zetaDeltaSet`) of Lean code calling the
 engine. -/
@@ -506,6 +509,10 @@ def mkStuckException (_ : Unit) : Exception :=
 /-- The internal exception an elaborator throws to postpone (`tryPostpone`). -/
 def mkPostponeException (_ : Unit) : Exception :=
   .internal postponeExceptionId
+
+/-- The restart requested by an auto-bound identifier in a native term callback. -/
+def mkAutoBoundException (n : Name) : Exception :=
+  .internal Elab.autoBoundImplicitExceptionId <| KVMap.empty.insert `localId n
 
 /-- The message of exception `e`. -/
 def exceptionToString (e : Exception) : IO String :=
