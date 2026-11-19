@@ -8,7 +8,8 @@
 use crate::obj::*;
 use std::fs::File;
 use std::os::unix::io::AsRawFd;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
+use std::io::Write;
 
 const HEADER: usize = 88;
 
@@ -46,14 +47,17 @@ impl std::fmt::Display for Error {
 
 /// Map `path`, whose pointers may also point into the regions `deps`.
 pub fn read(path: &std::path::Path, deps: &[Region]) -> Result<Region, Error> {
-    let f = File::open(path)?;
+    map_file(path, &File::open(path)?, deps)
+}
+
+fn map_file(path: &std::path::Path, f: &File, deps: &[Region]) -> Result<Region, Error> {
     let metadata = f.metadata()?;
     let size = metadata.len() as usize;
     if size < HEADER + 8 {
         return Err(Error::Format(format!("{}: too short", path.display())));
     }
     let mut hdr = [0u8; HEADER + 8];
-    std::io::Read::read_exact(&mut &f, &mut hdr)?;
+    f.read_exact_at(&mut hdr, 0)?;
     if &hdr[0..5] != b"olean" || hdr[5] != 2 {
         return Err(Error::Format(format!("{}: not a version 2 olean image", path.display())));
     }
@@ -159,18 +163,32 @@ unsafe fn relocate(r: &Region, deps: &[Region]) -> Result<O, String> {
     }
 }
 
+/// The published file descriptor and whether every serialized object is immutable.
+pub struct Written {
+    file: File,
+    pub immutable: bool,
+}
+
+impl Written {
+    /// Map the same inode the writer inspected, even if the output path has since been replaced.
+    pub fn map(&self, path: &std::path::Path) -> Result<Region, Error> {
+        map_file(path, &self.file, &[])
+    }
+}
+
 /// Write the objects reachable from `root` to `path` as a compacted region `read` maps, at base address `base`: each
 /// object once (sharing is kept), persistent, arrays and strings without spare capacity, big numbers in GMP's layout,
 /// thunks and tasks by their values, as Lean's `object_compactor` writes them. An external object is written as the
 /// owned object `external` gives for it, retained until serialization finishes. Closures and unforced thunks are not
 /// data and fail the write.
-pub fn write(path: &std::path::Path, root: O, base: usize, external: &mut dyn FnMut(O) -> Result<O, String>) -> Result<(), Error> {
+pub fn write(path: &std::path::Path, root: O, base: usize, external: &mut dyn FnMut(O) -> Result<O, String>) -> Result<Written, Error> {
     let fail = |e: String| Error::Format(format!("{}: {e}", path.display()));
     // The objects in the order they are written, each with its offset; externals map to their replacements.
     let mut order: Vec<(O, usize)> = Vec::new();
     let mut at: rustc_hash::FxHashMap<usize, usize> = rustc_hash::FxHashMap::default();
     let mut replaced: rustc_hash::FxHashMap<usize, Replacement> = rustc_hash::FxHashMap::default();
     let mut end = HEADER + 8;
+    let mut immutable = true;
     let mut todo = vec![root];
     while let Some(mut o) = todo.pop() {
         if is_scalar(o) || at.contains_key(&(o as usize)) {
@@ -205,6 +223,7 @@ pub fn write(path: &std::path::Path, root: O, base: usize, external: &mut dyn Fn
                 STRING => 32 + str_size(o),
                 MPZ => 24 + 8 * mpz_limbs(&mpz_value(o)).len(),
                 THUNK | TASK | REF => {
+                    immutable = false;
                     let v = *cell_val(o);
                     if v.is_null() {
                         return Err(fail("an unforced thunk".into()));
@@ -303,9 +322,10 @@ pub fn write(path: &std::path::Path, root: O, base: usize, external: &mut dyn Fn
         }
     }
     let temp = path.with_extension(format!("tmp{}", std::process::id()));
-    std::fs::write(&temp, &out)?;
+    let mut file = File::options().read(true).write(true).create(true).truncate(true).open(&temp)?;
+    file.write_all(&out)?;
     std::fs::rename(&temp, path)?;
-    Ok(())
+    Ok(Written { file, immutable })
 }
 
 struct Replacement(O);
@@ -409,8 +429,13 @@ mod tests {
             ctor_set(o, 1, s);
             o
         };
-        write(&path, root, 0x5a5a_0000_0000, &mut |o| Ok(if unsafe { external_kind(o) } == 7 { mk_string("handle") } else { bx(0) })).unwrap();
-        let r = read(&path, &[]).unwrap();
+        let entries = write(&path, root, 0x5a5a_0000_0000, &mut |o| Ok(if unsafe { external_kind(o) } == 7 { mk_string("handle") } else { bx(0) })).unwrap();
+        assert!(entries.immutable);
+        let cell = unsafe { alloc_cell(REF, bx(42), bx(0)) };
+        let replacement = write(&path, cell, 0x5a5a_0000_0000, &mut |_| unreachable!()).unwrap();
+        dec(cell);
+        assert!(!replacement.immutable);
+        let r = entries.map(&path).unwrap();
         unsafe {
             let a = ctor_get(r.root, 0);
             assert_eq!(array_size(a), 4);

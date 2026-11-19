@@ -1678,8 +1678,9 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path, co
         let base = (1usize << 32) + (((u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes")) % (1 << 30)) << 16) as usize);
         let written = lean_rt::region::write(path, root, base, &mut |o| handles::native_term(rt, o).map_err(|Trap(t)| t));
         dec(root);
-        written.map_err(|e| format!("meta layer: writing the module's entries: {e}"))?;
-        let region = lean_rt::region::read(path, &[]).map_err(|e| format!("meta layer: reading the module's entries: {e}"))?;
+        let written = written.map_err(|e| format!("meta layer: writing the module's entries: {e}"))?;
+        let region = written.map(path).map_err(|e| format!("meta layer: reading the module's entries: {e}"))?;
+        if written.immutable { rt.host.hs.register_export(region); }
         env::add_module_entries(rt, &module, region.root).map_err(|Trap(t)| format!("meta layer: the module's pending compilations: {t}"))?;
         Ok(())
     })();
