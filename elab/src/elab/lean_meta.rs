@@ -235,6 +235,11 @@ pub struct MetaHost<C: Core> {
     module_messages: Vec<String>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
     options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), O>,
+    /// `Leap.keptFrameOptions` of a scope's options object without trace classes, by the object (retained) and
+    /// whether messages go to a Lean caller; the `FrameOptions` owned.
+    frame_options: Vec<(O, bool, O)>,
+    /// `Leap.keptKeyedConfig` by configuration key, owned.
+    keyed_configs: FxHashMap<u64, O>,
     /// The scope's section variables as frames pass them (`varDecls`' names, binder types, binder kinds and `varUIds`),
     /// owned, with the variables they were made from (`frame::section_variables`).
     section_vars: Option<(Vec<frame::VarKey>, [O; 4])>,
@@ -712,6 +717,8 @@ impl<C: Core> Meta<C> {
             forward_depth: 0,
             module_messages: Vec::new(),
             options_memo: FxHashMap::default(),
+            frame_options: Vec::new(),
+            keyed_configs: FxHashMap::default(),
             section_vars: None,
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),

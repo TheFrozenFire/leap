@@ -823,6 +823,46 @@ pub(super) fn instantiate_lmvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64
 
 // Term primitives (all arguments borrowed).
 
+/// The scopes' option objects kept by `frame_options` at most.
+const FRAME_OPTIONS_KEPT: usize = 64;
+
+/// `Leap.keptFrameOptions (opts) (traces) (forwarded)` (`opts`, `traces` borrowed): `Leap.frameOptionsOf`, kept for
+/// each options object while no trace class is enabled (the scopes' options objects are the host's, memoized).
+fn frame_options<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let (opts, traces, forwarded) = (a[0] as O, a[1] as O, a[2] != 0);
+    let keep = is_scalar(traces);
+    if keep && let Some(&(_, _, v)) = rt.host.frame_options.iter().find(|&&(o, f, _)| o == opts && f == forwarded) {
+        inc(v);
+        return Ok(v as u64);
+    }
+    let f = rt.find_str("Leap.frameOptionsOf").expect("Leap.frameOptionsOf");
+    let args = [super::env::borrowed_argument(rt, f, 0, opts), super::env::borrowed_argument(rt, f, 1, traces), forwarded as u64];
+    let v = rt.call(f, &args)? as O;
+    if keep {
+        if rt.host.frame_options.len() == FRAME_OPTIONS_KEPT {
+            for (o, _, v) in rt.host.frame_options.drain(..) { dec(o); dec(v); }
+        }
+        inc(opts);
+        inc(v);
+        rt.host.frame_options.push((opts, forwarded, v));
+    }
+    Ok(v as u64)
+}
+
+/// `Leap.keptKeyedConfig (key)`: `Leap.keyedConfigOf`, kept for each key.
+fn keyed_config<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let key = a[0];
+    if let Some(&v) = rt.host.keyed_configs.get(&key) {
+        inc(v);
+        return Ok(v as u64);
+    }
+    let f = rt.find_str("Leap.keyedConfigOf").expect("Leap.keyedConfigOf");
+    let v = rt.call(f, &[key])? as O;
+    inc(v);
+    rt.host.keyed_configs.insert(key, v);
+    Ok(v as u64)
+}
+
 /// `Leap.initHeartbeats ()`: the heartbeat count the running command's budget starts from.
 fn init_heartbeats<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(lean_rt::prims::num::mk_nat_u64(rt.host.elab().m.hb_core_init()) as u64)
@@ -2001,6 +2041,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.getReducibilityStatusCore", reducibility_status),
         ("Lean.Meta.canUnfoldDefault", can_unfold_default),
         ("Leap.initHeartbeats", init_heartbeats),
+        ("Leap.keptFrameOptions", frame_options),
+        ("Leap.keptKeyedConfig", keyed_config),
         ("Leap.auxDeclNGen", aux_decl_ngen),
         ("Leap.setAuxDeclNGen", set_aux_decl_ngen),
         ("Leap.passMessages", pass_messages),
