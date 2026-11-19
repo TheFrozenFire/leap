@@ -2589,6 +2589,8 @@ impl<C: Core> Elab<C> {
                 // Evaluate the path as Lean code before reading it relative to the source.
                 "Lean.includeStr" => Some("Lean.Elab.Term.elabIncludeStr"),
                 "Lean.Parser.Term.precheckedQuot" => Some("Lean.Elab.Term.Quotation.elabPrecheckedQuot"),
+                "Lean.Parser.Term.leading_parser" => Some("Lean.Elab.Term.elabLeadingParserMacro"),
+                "Lean.Parser.Term.trailing_parser" => Some("Lean.Elab.Term.elabTrailingParserMacro"),
                 _ => None,
             };
             builtin.and_then(|name| meta.rt.find_str(name)).into_iter().collect()
