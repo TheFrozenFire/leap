@@ -2825,11 +2825,50 @@ fn m_has_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::interp::
     let has = rt.host.elab().m.find(n).is_some();
     Ok(est_ok(bx(has as usize), a[2] as O))
 }
-fn m_resolve_namespace<C: Core>(_: &mut Rt<MetaHost<C>>, _: &[u64]) -> lean_rt::interp::R<u64> {
-    lean_rt::interp::trap("Macro.resolveNamespace")
+fn macro_list_cons(head: O, tail: O) -> O {
+    unsafe {
+        let cell = alloc_ctor(1, 2, 0);
+        ctor_set(cell, 0, head);
+        ctor_set(cell, 1, tail);
+        cell
+    }
 }
-fn m_resolve_global_name<C: Core>(_: &mut Rt<MetaHost<C>>, _: &[u64]) -> lean_rt::interp::R<u64> {
-    lean_rt::interp::trap("Macro.resolveGlobalName")
+
+fn m_resolve_namespace<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::interp::R<u64> {
+    let n = syntax::native_name(&mut rt.host, a[0] as O);
+    dec(a[0] as O);
+    dec(a[1] as O);
+    // Macro.Methods returns an empty overload list for an unknown namespace.
+    let candidates = rt.host.elab().resolve_namespace(n).unwrap_or_default();
+    let mut result = bx(0);
+    for candidate in candidates.into_iter().rev() {
+        let name = syntax::lean_name(&mut rt.host, candidate);
+        result = macro_list_cons(name, result);
+    }
+    Ok(est_ok(result, a[2] as O))
+}
+fn m_resolve_global_name<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::interp::R<u64> {
+    let n = syntax::native_name(&mut rt.host, a[0] as O);
+    dec(a[0] as O);
+    dec(a[1] as O);
+    let candidates = rt.host.elab().resolve_global(n);
+    let mut result = bx(0);
+    for (candidate, fields) in candidates.into_iter().rev() {
+        let mut projections = bx(0);
+        for field in fields.into_iter().rev() {
+            let text = rt.host.elab().m.st_ref().names.display(field);
+            projections = macro_list_cons(mk_string(&text), projections);
+        }
+        let name = syntax::lean_name(&mut rt.host, candidate);
+        let pair = unsafe {
+            let pair = alloc_ctor(0, 2, 0);
+            ctor_set(pair, 0, name);
+            ctor_set(pair, 1, projections);
+            pair
+        };
+        result = macro_list_cons(pair, result);
+    }
+    Ok(est_ok(result, a[2] as O))
 }
 
 /// The syntax kinds `expand_term_macros`' walk distinguishes.
