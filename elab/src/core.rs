@@ -83,7 +83,7 @@ pub trait Core: 'static {
     /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
     /// `Meta::declare_inductive`).
     fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String>;
-    /// Check candidate declarations before publishing them in a synchronous command.
+    /// Check candidate declarations before publishing them in a synchronous command with a kernel attached.
     fn validate_declarations(&mut self, cs: &[&Const]) -> R<()>;
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
@@ -460,8 +460,12 @@ impl Core for Meta {
         Meta::declare_inductive(self, block, export)
     }
     fn validate_declarations(&mut self, cs: &[&Const]) -> R<()> {
-        let kernel = self.kernel.as_mut().ok_or_else(|| crate::meta::Ex::error("no kernel for a synchronous declaration"))?;
-        let pending: Vec<_> = self.kernel_pending.iter().filter_map(|&n| self.env.get(n)).collect();
+        // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
+        // without a kernel base. Both can elaborate commands that publish declarations.
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
+        let pending = self.kernel_pending.iter().map(|&n| {
+            self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+        }).collect::<R<Vec<_>>>()?;
         kernel.validate(&self.st, &pending, cs).map_err(crate::meta::Ex::error)
     }
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
