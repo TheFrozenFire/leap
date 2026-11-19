@@ -167,8 +167,15 @@ fn slot(h: u64, len: usize) -> usize {
     (h.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & (len - 1)
 }
 
+#[repr(align(64))]
+struct AlignedEmpty([u8; 64]);
+static ALIGNED_EMPTY: AlignedEmpty = AlignedEmpty([0; 64]);
+
 fn map(path: &Path) -> &'static [u8] {
     let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    if f.metadata().unwrap_or_else(|e| panic!("{}: {e}", path.display())).len() == 0 {
+        return &ALIGNED_EMPTY.0[..0];
+    }
     // SAFETY: snapshot files are only ever replaced (`env::replace`), never modified in place.
     let m = unsafe { memmap2::Mmap::map(&f) }.expect("mmap");
     let m: &'static memmap2::Mmap = Box::leak(Box::new(m));

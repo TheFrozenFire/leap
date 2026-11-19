@@ -423,8 +423,8 @@ impl<C: Core> Elab<C> {
         self.add_derived(c, exported, &[])?;
         let simp = self.m.n("simp");
         self.add_simp_theorem(simp, name, true, false, 1000, super::instances::AttrKind::Global)?;
-        // A private lemma by its preresolved identifier (`mkCIdent`), which names it in the module.
-        let c = if private { self.ds_cident(name) } else { self.ds_root(name)? };
+        // The attribute names the exact theorem, including private and macro-scoped declarations.
+        let c = self.ds_cident(name);
         let cmd = self.ds_grind_eq_attribute(c);
         self.ds_command(cmd);
         self.realizations_off.insert(name, block.clone());

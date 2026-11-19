@@ -12,6 +12,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 SCRATCH = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
 LEAN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean'
+CORE = {'init': 'Init', 'std': 'Std'}
+CORE_ROOT = SCRATCH / 'projects/lean4-core'
+CORE_PACKAGES = {p: CORE_ROOT for p in CORE}
 LIBRARIES = {'batteries': 'Batteries', 'Qq': 'Qq', 'aesop': 'Aesop', 'plausible': 'Plausible',
              'Cli': 'Cli', 'importGraph': 'ImportGraph', 'LeanSearchClient': 'LeanSearchClient',
              'proofwidgets': 'ProofWidgets', 'mathlib': 'Mathlib'}
@@ -23,6 +26,12 @@ SOURCES = {**PACKAGES, **PROJECTS}
 
 def source(root, module):
     return root / (module.replace('.', '/') + '.lean')
+
+
+def owns(package, root, module):
+    if package in CORE and module != CORE[package] and not module.startswith(CORE[package] + '.'):
+        return False
+    return source(root, module).is_file()
 
 
 def run(args, env, cwd=None, stdout=None):
@@ -46,14 +55,15 @@ def import_plan(export):
     return names, imports
 
 
-def filter_inputs(export, meta, destination, targets):
+def filter_inputs(export, meta, destination, targets, include_core_bootstrap=True):
     """Keep the targets' import closure and parser bootstrap, preserving import flags and module ownership."""
     names, imports = import_plan(export)
     by_name = {name: i for i, name in enumerate(names)}
     keep = set()
     # Builtin parser initializers come from Lean's frontend even when a source imports a smaller core subset.
     todo = [by_name[name] for name in targets]
-    todo.extend(i for i, name in enumerate(names) if name.split('.')[0] in {'Init', 'Std', 'Lean', 'Lake'})
+    if include_core_bootstrap:
+        todo.extend(i for i, name in enumerate(names) if name.split('.')[0] in {'Init', 'Std', 'Lean', 'Lake'})
     while todo:
         i = todo.pop()
         if i in keep:
@@ -81,7 +91,7 @@ def filter_inputs(export, meta, destination, targets):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path, help='new output directory')
-    parser.add_argument('project', choices=['small', *LIBRARIES, *PROJECTS])
+    parser.add_argument('project', choices=['core', *CORE, 'small', *LIBRARIES, *PROJECTS])
     parser.add_argument('modules', nargs='*', help='focused modules; mathlib defaults to the three projects\' union import closure')
     args = parser.parse_args()
     out = args.out.resolve()
@@ -93,7 +103,18 @@ def main():
     env['LEAN_PATH'] = (SCRATCH / 'verif-elab/comppoly-env/lean-path.txt').read_text().strip()
     exporter = ROOT / 'bench/term-elab/export/.lake/build/bin/leapexport'
     run([LEAN.parent / 'lake', 'build', '-q'], env, ROOT / 'bench/term-elab/export')
-    if args.project in PROJECTS:
+    is_core = args.project == 'core' or args.project in CORE
+    parser_bootstrap = None
+    if is_core:
+        env['LEAN_PATH'] = str(LEAN.parent.parent / 'lib/lean')
+        targets = args.modules or (['Init', 'Std'] if args.project == 'core' else [CORE[args.project]])
+        stock = inputs / 'stock'
+        stock.mkdir()
+        export, meta = stock / 'modules', stock / 'meta'
+        run([exporter, f'--modules={export}', 'Lean', *targets], env)
+        run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', meta, 'Lean', *targets], env)
+        parser_bootstrap = export
+    elif args.project in PROJECTS:
         envdir = SCRATCH / f'verif-elab/{args.project}-env'
         export, meta = envdir / 'modules', envdir / 'meta'
         env['LEAN_PATH'] = (envdir / 'lean-path.txt').read_text().strip()
@@ -120,12 +141,13 @@ def main():
         export, meta = stock / 'modules', stock / 'meta'
         run([exporter, f'--modules={export}', 'Lean', *targets], env, PROJECTS['comppoly'])
         run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', meta, 'Lean', *targets], env, PROJECTS['comppoly'])
-    names, imports = filter_inputs(export, meta, inputs, targets)
+    names, imports = filter_inputs(export, meta, inputs, targets, include_core_bootstrap=not is_core)
+    sources = CORE_PACKAGES if is_core else SOURCES
     owners = {}
     checkout = inputs / 'source'
     checkout.mkdir()
     for name in names:
-        providers = [p for p, root in SOURCES.items() if source(root, name).is_file()]
+        providers = [p for p, root in sources.items() if owns(p, root, name)]
         if len(providers) > 1:
             raise ValueError(f'ambiguous source module {name}: {providers}')
         if providers:
@@ -133,7 +155,7 @@ def main():
             owners[name] = package
             path = source(checkout, name)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.symlink_to(source(SOURCES[package], name))
+            path.symlink_to(source(sources[package], name))
     external = sorted({names[j] for i, name in enumerate(names) if name in owners
                        for j, _ in imports[i] if names[j] not in owners})
     unexpected = [m for m in external if m.split('.')[0] not in {'Init', 'Std', 'Lean', 'Lake'}]
@@ -145,13 +167,18 @@ def main():
     (inputs / 'lean-path.txt').write_text(env['LEAN_PATH'] + '\n')
     # Export only the external roots: no target or rebuilt package declaration may enter the trusted base.
     with (inputs / 'kernel.ndjson').open('w') as f:
-        run([exporter, '--export-unsafe', 'Lean', *external], env, stdout=f)
+        if not is_core:
+            run([exporter, '--export-unsafe', 'Lean', *external], env, stdout=f)
     run([LEAN, '--run', HERE / 'ParseExport.lean', inputs / 'parse.jsonl', *targets], env)
     env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(ROOT / 'elab/lean-meta/.lake/build/lib/lean')
     build = out / 'build'
+    build_cmd = [ROOT / 'elab/target/release/leap-elab', 'build', checkout, inputs / 'modules', inputs / 'meta',
+                 inputs / 'parse.jsonl', inputs / 'kernel.ndjson', build]
+    if parser_bootstrap is not None:
+        build_cmd.extend(['--parser-bootstrap', parser_bootstrap])
+    build_cmd.extend(targets)
     try:
-        run([ROOT / 'elab/target/release/leap-elab', 'build', checkout, inputs / 'modules', inputs / 'meta',
-             inputs / 'parse.jsonl', inputs / 'kernel.ndjson', build, *targets], env)
+        run(build_cmd, env)
     finally:
         if (build / 'status.jsonl').exists():
             by_package = {}

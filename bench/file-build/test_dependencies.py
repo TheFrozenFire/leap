@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from dependencies import filter_inputs, import_plan
+from dependencies import filter_inputs, import_plan, owns
 
 
 class Inputs(unittest.TestCase):
@@ -33,3 +33,27 @@ class Inputs(unittest.TestCase):
             self.assertEqual((out / 'meta/head.jsonl').read_text(), 'head\n')
             with self.assertRaises(FileExistsError):
                 filter_inputs(export, meta, out, ['Mathlib.A'])
+
+    def test_core_closure_omits_lean_and_splits_init_std_owners(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            export, meta, out, src = root / 'export', root / 'meta', root / 'core', root / 'src'
+            for d in (export, meta, src / 'Init', src / 'Std'):
+                d.mkdir(parents=True)
+            names = ['Init.Prelude', 'Init', 'Std.Data', 'Lean.Frontend']
+            (export / 'modules.txt').write_text('\n'.join(names) + '\n')
+            (export / 'imports.txt').write_text('\n0p\n1p\n2p\n')
+            (export / 'visibility.jsonl').write_text(''.join(json.dumps({'module': m}) + '\n' for m in names))
+            (meta / 'head.jsonl').write_text('head\n')
+            for i in range(len(names)):
+                (export / f'{i}.bin').write_bytes(bytes([i]))
+                (meta / f'{i}.jsonl').write_text(str(i))
+            selected, imports = filter_inputs(export, meta, out, ['Std.Data'], include_core_bootstrap=False)
+            self.assertEqual(selected, ['Init.Prelude', 'Init', 'Std.Data'])
+            self.assertEqual(imports, [[], [(0, 'p')], [(1, 'p')]])
+            (src / 'Init/Prelude.lean').write_text('')
+            (src / 'Std/Data.lean').write_text('')
+            self.assertTrue(owns('init', src, 'Init.Prelude'))
+            self.assertFalse(owns('std', src, 'Init.Prelude'))
+            self.assertTrue(owns('std', src, 'Std.Data'))
+            self.assertFalse(owns('init', src, 'Std.Data'))

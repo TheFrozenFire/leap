@@ -195,6 +195,8 @@ pub struct AttrCtx {
 }
 
 pub struct Elab<C: Core> {
+    /// The lifetime of native term and local-context indices, advanced by `reset`.
+    reset_generation: u64,
     pub m: C,
     pub k: Kinds,
     pub scope: Scope,
@@ -211,6 +213,7 @@ pub struct Elab<C: Core> {
     pub in_file: bool,
     /// The subobject fields of the structure being elaborated (`toP`, `P`), in `extends` order.
     pub struct_subobjects: Vec<(Name, Name)>,
+    struct_parents: Vec<inductive::StructureParent>,
     /// The default values of the structure being elaborated, by field (`addDefaults`): over the fields' locals
     /// while its constructor is elaborated, then closed over its parameters.
     pub struct_defaults: Vec<(Name, Expr)>,
@@ -447,7 +450,13 @@ impl<C: Core> Elab<C> {
 
     pub fn new(mut m: C) -> Self {
         let k = Kinds::new(&mut m.st().names);
+        Self::with_kinds(m, k)
+    }
+
+    /// An elaborator on `m` with the syntax kinds `k`, interned in `m`'s name table.
+    pub fn with_kinds(m: C, k: Kinds) -> Self {
         Elab {
+            reset_generation: 0,
             m,
             k,
             scope: Scope::default(),
@@ -458,6 +467,7 @@ impl<C: Core> Elab<C> {
             new_entries: Vec::new(),
             in_file: false,
             struct_subobjects: Vec::new(),
+            struct_parents: Vec::new(),
             struct_defaults: Vec::new(),
             struct_inherited_defaults: Vec::new(),
             struct_auto_params: Vec::new(),
@@ -565,6 +575,7 @@ impl<C: Core> Elab<C> {
             self.undo_aux(r);
         }
         self.m.reset();
+        self.reset_generation += 1;
         // Discarded declaration terms need no resident pages while compilation or kernel checking runs.
         self.m.st().ex.release_unused_pages();
         // A file's declaration elaborates with its scope's options.

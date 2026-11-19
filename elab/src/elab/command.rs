@@ -227,7 +227,7 @@ impl<C: Core> Elab<C> {
             return self.file_mutual(&c);
         }
         if c.kind() == self.k.deriving_cmd {
-            return self.derive_command(&c);
+            return self.derive_command(&c, stx);
         }
         if c.kind() == self.k.export {
             return self.elab_export(&c);
@@ -871,6 +871,7 @@ impl<C: Core> Elab<C> {
         self.fork_command_aux_names(projs.len());
         let names = |me: &Self, n: Name| crate::run::name_json(&me.m.st_ref().names, n);
         let subobjects = self.struct_subobjects.clone();
+        let direct = self.struct_parents.clone();
         let mut fields = Vec::new();
         let mut field_names = Vec::new();
         // The field binder kinds, from the constructor's binders after the parameters.
@@ -886,7 +887,7 @@ impl<C: Core> Elab<C> {
                 t = b;
             }
         }
-        for (i, pname) in projs.into_iter().enumerate() {
+        for (i, &pname) in projs.iter().enumerate() {
             let f = self.m.st_ref().names.last_str(pname).map(|x| x.to_string()).unwrap_or_default();
             let fname = self.m.n(&f);
             let rec = serde_json::json!({ "projection": names(self, pname), "ctor": names(self, ctor), "nparams": nparams, "i": i, "fromClass": class });
@@ -904,31 +905,23 @@ impl<C: Core> Elab<C> {
             }));
             field_names.push(names(self, fname));
         }
-        // Lean's C3 resolution order: the structure, then its parents' orders merged.
-        let mut lists: Vec<Vec<Name>> = Vec::new();
-        let mut parents = Vec::new();
-        for &(proj, p) in &subobjects {
-            let order = self.m.info().structures.get(&p).map(|si| si.resolution_order.clone()).unwrap_or_default();
-            lists.push(if order.is_empty() { vec![p] } else { order });
-            let pj = self.m.st().names.append(s, proj);
-            parents.push(serde_json::json!({ "projFn": names(self, pj), "structName": names(self, p), "subobject": true }));
+        // Lean's resolution order: direct parents constrain the merge before inherited orders.
+        let mut lists = vec![direct.iter().map(|parent| parent.structure).collect::<Vec<_>>()];
+        for p in &direct {
+            let parent = p.structure;
+            let order = self.m.info().structures.get(&parent).map(|si| si.resolution_order.clone()).unwrap_or_default();
+            lists.push(if order.is_empty() { vec![parent] } else { order });
         }
-        lists.push(subobjects.iter().map(|&(_, p)| p).collect());
         let mut order = vec![s];
-        loop {
-            lists.retain(|l| !l.is_empty());
-            if lists.is_empty() {
-                break;
-            }
-            let Some(head) = lists.iter().map(|l| l[0]).find(|&h| !lists.iter().any(|l| l[1..].contains(&h))) else {
-                return err("structure resolution order: inconsistent parents not supported yet");
-            };
+        lists.retain(|l| !l.is_empty());
+        while !lists.is_empty() {
+            let head = (1..=lists.len()).rev().find_map(|n| {
+                let prefix = &lists[..n];
+                prefix.iter().map(|l| l[0]).find(|&h| !prefix.iter().any(|l| l[1..].contains(&h)))
+            }).expect("one list always has a consistent head");
             order.push(head);
-            for l in lists.iter_mut() {
-                if l[0] == head {
-                    l.remove(0);
-                }
-            }
+            for l in &mut lists { l.retain(|&p| p != head); }
+            lists.retain(|l| !l.is_empty());
         }
         let c = self.mk_flat_ctor(s, &subobjects, &order[1..])?;
         self.add_derived(c, exported, &[])?;
@@ -979,13 +972,24 @@ impl<C: Core> Elab<C> {
                 f["autoParam"] = cj;
             }
         }
+        let mut parents = Vec::new();
+        for p in &direct {
+            let proj = self.m.st().names.append(s, p.field);
+            if let Some(terms) = p.copied {
+                self.add_copied_parent_projection(s, proj, p.structure, terms, &projs, &order[1..], class, exported)?;
+                self.fork_command_aux_names(1);
+            }
+            parents.push(serde_json::json!({
+                "projFn": names(self, proj), "structName": names(self, p.structure), "subobject": p.copied.is_none()
+            }));
+        }
         let order: Vec<_> = order.iter().map(|&n| names(self, n)).collect();
         // `registerStructure` takes effect at once: the `deriving` clause's handlers see the structure.
         let rec = serde_json::json!({ "structure": names(self, s), "fieldNames": field_names, "fields": fields, "parents": parents, "resolutionOrder": order });
         self.m.add_entry(&rec);
         self.effects.entries.push(rec);
         if class {
-            self.add_parent_instances(s, &subobjects)?;
+            self.add_parent_instances(s, &direct, &subobjects)?;
             let (out_params, out_levels) = self.out_params(s)?;
             let rec = serde_json::json!({ "class": names(self, s), "outParams": out_params, "outLevelParams": out_levels });
             self.new_entries.push(rec);
@@ -996,18 +1000,18 @@ impl<C: Core> Elab<C> {
     /// The class `s`'s parents that are classes (Lean's `addParentInstances`, after its subobject projections to
     /// classes are made instance-reducible): those not an ancestor of another such parent, their projections global
     /// instances of default priority.
-    fn add_parent_instances(&mut self, s: Name, subobjects: &[(Name, Name)]) -> R<()> {
+    fn add_parent_instances(&mut self, s: Name, direct: &[super::inductive::StructureParent], subobjects: &[(Name, Name)]) -> R<()> {
         let names = |me: &Self, n: Name| crate::run::name_json(&me.m.st_ref().names, n);
-        let mut inst_parents = Vec::new();
-        for &(field, p) in subobjects {
-            if !self.m.info().classes.contains_key(&p) {
-                continue;
+        let copied = direct.iter().filter(|p| p.copied.is_some()).map(|p| (p.field, p.structure));
+        for (field, p) in subobjects.iter().copied().chain(copied) {
+            if self.m.info().classes.contains_key(&p) {
+                let proj = self.m.st().names.append(s, field);
+                let rec = serde_json::json!({ "reducibility": names(self, proj), "status": "instanceReducible", "scope": null });
+                self.new_entries.push(rec);
             }
-            let proj = self.m.st().names.append(s, field);
-            let rec = serde_json::json!({ "reducibility": names(self, proj), "status": "instanceReducible", "scope": null });
-            self.new_entries.push(rec);
-            inst_parents.push((proj, p));
         }
+        let class_parents: Vec<_> = direct.iter().filter(|p| self.m.info().classes.contains_key(&p.structure)).collect();
+        let inst_parents: Vec<_> = class_parents.into_iter().map(|p| (self.m.st().names.append(s, p.field), p.structure)).collect();
         let orders: Vec<Vec<Name>> = inst_parents.iter().map(|&(_, p)| self.m.info().structures.get(&p).map(|si| si.resolution_order.clone()).unwrap_or_default()).collect();
         for &(proj, p) in &inst_parents {
             if orders.iter().any(|o| o.iter().skip(1).any(|&a| a == p)) {

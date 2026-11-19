@@ -181,7 +181,33 @@ pub struct StructuralEqnInfo {
     pub module: u32,
 }
 
+/// Snapshot declarations retain their wire representation until a caller needs their kernel data.
+#[derive(Default)]
+struct ImportedConstants {
+    bytes: &'static [u8],
+    starts: Vec<usize>,
+    decoded: Box<[std::cell::OnceCell<Box<Const>>]>,
+}
+
+impl ImportedConstants {
+    fn read(bytes: &'static [u8]) -> Self {
+        let mut starts = Vec::new();
+        let mut r = R(bytes, 0);
+        while !r.done() {
+            starts.push(r.1);
+            read_const::<false>(&mut r);
+        }
+        let decoded = (0..starts.len()).map(|_| std::cell::OnceCell::new()).collect();
+        Self { bytes, starts, decoded }
+    }
+
+    fn get(&self, i: usize) -> &Const {
+        self.decoded[i].get_or_init(|| Box::new(read_const::<true>(&mut R(self.bytes, self.starts[i]))))
+    }
+}
+
 pub struct Env {
+    imported: ImportedConstants,
     consts: Vec<Const>,
     /// The constant of each name id, `u32::MAX` for names without one: the snapshot's, mapped, then those
     /// [`Env::push`] adds.
@@ -203,12 +229,12 @@ impl Env {
         for (i, c) in consts.iter().enumerate() {
             index.set(c.name.0 as usize, i as u32);
         }
-        Env { consts, index, wf: Default::default(), structural: Default::default(), revisions: Vec::new(), revision: 0 }
+        Env { imported: ImportedConstants::default(), consts, index, wf: Default::default(), structural: Default::default(), revisions: Vec::new(), revision: 0 }
     }
     /// Add a constant, after the environment's; its terms must outlive the declaration (persisted). Its
     /// position among the constants is returned.
     pub fn push(&mut self, c: Const) -> usize {
-        let (i, n) = (self.consts.len(), c.name.0 as usize);
+        let (i, n) = (self.len(), c.name.0 as usize);
         while self.index.len() <= n {
             self.index.push(u32::MAX);
         }
@@ -218,11 +244,23 @@ impl Env {
         i
     }
     pub fn len(&self) -> usize {
-        self.consts.len()
+        self.imported.starts.len() + self.consts.len()
+    }
+    #[inline]
+    pub fn at(&self, i: usize) -> &Const {
+        let count = self.imported.starts.len();
+        if i < count { self.imported.get(i) } else { &self.consts[i - count] }
+    }
+    pub fn name_at(&self, i: usize) -> Name {
+        match self.imported.starts.get(i) {
+            Some(&start) => Name(R(self.imported.bytes, start).u32()),
+            None => self.consts[i - self.imported.starts.len()].name,
+        }
     }
     /// The constants from the `i`-th on, in the order they were added.
-    pub fn since(&self, i: usize) -> &[Const] {
-        &self.consts[i..]
+    pub fn since(&self, i: usize) -> impl ExactSizeIterator<Item = &Const> {
+        assert!(i <= self.len());
+        (i..self.len()).map(|j| self.at(j))
     }
     /// Drop the constant named `n` from the index: `get` no longer finds it, and a constant of its name may be added.
     pub fn forget(&mut self, n: Name) {
@@ -264,10 +302,13 @@ impl Env {
     /// The constant named `n` with its position among the environment's constants.
     #[inline]
     pub fn get_indexed(&self, n: Name) -> Option<(usize, &Const)> {
-        match self.index.as_slice().get(n.0 as usize) {
-            Some(&i) if i != u32::MAX => Some((i as usize, &self.consts[i as usize])),
-            _ => None,
-        }
+        let i = self.index_of(n)?;
+        Some((i, self.at(i)))
+    }
+    #[inline]
+    pub fn index_of(&self, n: Name) -> Option<usize> {
+        let i = *self.index.as_slice().get(n.0 as usize)?;
+        (i != u32::MAX).then_some(i as usize)
     }
 }
 
@@ -502,7 +543,7 @@ pub fn load_prefix(dir: &Path, bounds: &[u32; 8]) -> (Store, Vec<Const>) {
     let mut ex = Exprs::new(Base { nodes: node_s, info, table, properties }, bignats, lit_strs, kvs);
     ex.base_limits = [names as u32, levels as u32, lists as u32, nbig as u32, nstr as u32];
     let mut r = R(map(&dir.join("consts.bin")), 0);
-    let consts = (0..nconsts).map(|_| read_const(&mut r)).collect();
+    let consts = (0..nconsts).map(|_| read_const::<true>(&mut r)).collect();
     (Store { names: Names::map_prefix(dir, names, syms), lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, consts)
 }
 
@@ -598,7 +639,7 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
     for c in &env.consts {
         write_const(&mut w, c);
     }
-    replace(&dir.join("consts.bin"), &w.0)?;
+    replace_parts(&dir.join("consts.bin"), &[env.imported.bytes, &w.0])?;
     replace(&dir.join("const_index.bin"), bytemuck::cast_slice(env.index.as_slice()))?;
 
     // Expression nodes, infos and their index.
@@ -647,8 +688,15 @@ fn replace_with<T>(path: &Path, write: impl FnOnce(&mut std::fs::File) -> std::i
     result
 }
 
+#[repr(align(64))]
+struct AlignedEmpty([u8; 64]);
+static ALIGNED_EMPTY: AlignedEmpty = AlignedEmpty([0; 64]);
+
 pub(crate) fn map(path: &Path) -> &'static [u8] {
     let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    if f.metadata().unwrap_or_else(|e| panic!("{}: {e}", path.display())).len() == 0 {
+        return &ALIGNED_EMPTY.0[..0];
+    }
     // SAFETY: snapshot files are only ever replaced (`replace`), never modified in place.
     let m = unsafe { memmap2::Mmap::map(&f) }.expect("mmap");
     let m: &'static memmap2::Mmap = Box::leak(Box::new(m));
@@ -718,12 +766,7 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     ex.base_limits = [env_names, lv.len() as u32, lv.list_len() as u32, ex.bignats.len() as u32, ex.strs.len() as u32];
     let stamp = u64::from_le_bytes(std::fs::read(dir.join("stamp.bin")).expect("stamp.bin").try_into().expect("stamp"));
     let src = map(&dir.join("consts.bin"));
-    let mut r = R(src, 0);
-    let mut consts = Vec::new();
-    while !r.done() {
-        consts.push(read_const(&mut r));
-    }
-    let env = Env { consts, index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin").into(), structural: read_structural(dir).expect("structural.bin").into(), revisions: Vec::new(), revision: 0 };
+    let env = Env { imported: ImportedConstants::read(src), consts: Vec::new(), index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin").into(), structural: read_structural(dir).expect("structural.bin").into(), revisions: Vec::new(), revision: 0 };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
 }
 
@@ -803,9 +846,18 @@ fn write_const(w: &mut W, c: &Const) {
     }
 }
 
-fn read_const(r: &mut R) -> Const {
+/// Scan and decode share the record layout. Scanning advances over counted arrays without allocating them.
+fn record_array<const DECODE: bool, T>(r: &mut R, words: usize, read: impl Fn(&mut R) -> T) -> Vec<T> {
+    let count = r.u32() as usize;
+    if DECODE { return (0..count).map(|_| read(r)).collect(); }
+    r.1 += count * words * 4;
+    assert!(r.1 <= r.0.len(), "truncated constant array");
+    Vec::new()
+}
+
+fn read_const<const DECODE: bool>(r: &mut R) -> Const {
     let name = Name(r.u32());
-    let lparams = r.names();
+    let lparams = record_array::<DECODE, _>(r, 1, |r| Name(r.u32()));
     let ty = Expr(r.u32());
     let unsafe_ = r.u32() != 0;
     let kind = match r.u32() {
@@ -825,22 +877,21 @@ fn read_const(r: &mut R) -> Const {
         5 => Kind::Induct {
             nparams: r.u32(),
             nindices: r.u32(),
-            all: r.names(),
-            ctors: r.names(),
+            all: record_array::<DECODE, _>(r, 1, |r| Name(r.u32())),
+            ctors: record_array::<DECODE, _>(r, 1, |r| Name(r.u32())),
             is_rec: r.u32() != 0,
             reflexive: r.u32() != 0,
             nnested: r.u32(),
         },
         6 => Kind::Ctor { induct: Name(r.u32()), cidx: r.u32(), nparams: r.u32(), nfields: r.u32() },
         _ => {
-            let all = r.names();
+            let all = record_array::<DECODE, _>(r, 1, |r| Name(r.u32()));
             let nparams = r.u32();
             let nindices = r.u32();
             let nmotives = r.u32();
             let nminors = r.u32();
             let k = r.u32() != 0;
-            let nr = r.u32();
-            let rules = (0..nr).map(|_| RecRule { ctor: Name(r.u32()), nfields: r.u32(), rhs: Expr(r.u32()) }).collect();
+            let rules = record_array::<DECODE, _>(r, 3, |r| RecRule { ctor: Name(r.u32()), nfields: r.u32(), rhs: Expr(r.u32()) });
             Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k }
         }
     };
@@ -864,6 +915,32 @@ pub fn strip_unexported_mdata(st: &mut Store, e: Expr) -> Expr {
 #[cfg(test)]
 mod structural_source_tests {
     use super::*;
+
+
+    #[test]
+    fn mapped_constants_decode_only_the_selected_record() {
+        let c = |n, kind| Const { name: Name(n), lparams: vec![Name(10), Name(11)], ty: Expr(13), unsafe_: false, kind };
+        let cs = [
+            c(1, Kind::Rec { all: vec![Name(5)], nparams: 1, nindices: 2, nmotives: 3, nminors: 4,
+                rules: vec![RecRule { ctor: Name(7), nfields: 2, rhs: Expr(8) }], k: true }),
+            c(2, Kind::Induct { nparams: 1, nindices: 0, all: vec![Name(5)], ctors: vec![Name(7), Name(8)],
+                is_rec: true, reflexive: false, nnested: 2 }),
+            c(3, Kind::Def { value: Expr(16), hints: Hints::Regular(9) }),
+        ];
+        let mut wire = W(Vec::new());
+        for decl in &cs { write_const(&mut wire, decl); }
+        let base = ImportedConstants::read(wire.0.leak());
+        assert_eq!(base.starts.len(), cs.len());
+        assert!(base.decoded.iter().all(|cell| cell.get().is_none()));
+        for i in (0..cs.len()).rev() {
+            assert!(base.decoded[i].get().is_none());
+            let mut encoded = W(Vec::new());
+            write_const(&mut encoded, base.get(i));
+            let end = base.starts.get(i + 1).copied().unwrap_or(base.bytes.len());
+            assert_eq!(encoded.0, &base.bytes[base.starts[i]..end]);
+            assert!(std::ptr::eq(base.get(i), base.get(i)));
+        }
+    }
 
     #[test]
     fn structural_equation_source_survives_snapshot_transport() {
