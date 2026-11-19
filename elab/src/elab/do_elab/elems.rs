@@ -258,7 +258,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let (ty, val) = tv?;
         let r = (|| {
-            let x = self.m.push_local(name, ty, Some(val), BI::Default, nondep);
+            let x = self.m.push_binder(name, ty, Some(val), BI::Default, nondep);
             let body = self.continue_with_reassignments(ctx, kind, &vars, dec)?;
             let id = self.m.fvar_id(x);
             self.m.mk_let_fvars(&[id], body, false)

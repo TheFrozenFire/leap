@@ -936,7 +936,11 @@ impl<C: Core> Elab<C> {
                 let (f, args) = self.m.st_ref().app_args(lhs);
                 let E::Const(c, us) = self.m.st_ref().get(f) else { break };
                 if !self.m.info().matchers.contains_key(&c) {
-                    break;
+                    // `reduceSparseCasesOn`: an explicit constructor arm can expose an if on one of its fields.
+                    let Some(si) = self.m.info().sparse_cases_on.get(&c) else { break };
+                    let Some(&major) = args.get(si.major_pos as usize) else { break };
+                    let Some(ctor) = self.m.is_constructor_app(major) else { break };
+                    if !self.m.info().sparse_cases_on[&c].ctors.contains(&ctor) { break; }
                 }
                 let Some(v) = self.m.instantiate_value(c, us) else { break };
                 let b = self.m.st().beta(v, &args);

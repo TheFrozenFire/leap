@@ -270,8 +270,8 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varNames : Array Name) (varTypes : Array Syntax) (varKinds : Array Nat) (varUIds : Array Name)
-    (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic : Bool) : FrameSpec :=
-  { env, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
+    (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic isExporting : Bool) : FrameSpec :=
+  { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
     isNoncomputableSection, isMetaSection, isPublic, varNames, varTypes, varKinds, varUIds }
 
@@ -619,9 +619,9 @@ def cacheableContextParts (c : CacheableParserContext) : Nat × Nat × Bool × O
   (c.prec, c.quotDepth, c.suppressInsideQuot, c.savedPos?.map (·.byteIdx), c.forbiddenTks)
 
 open Parser in
-/-- The first tokens and the tokens of a parser's info. -/
-def parserInfoParts (p : Parser) : FirstTokens × List Token :=
-  (p.info.firstTokens, p.info.collectTokens [])
+/-- The first tokens, registered tokens and syntax kinds of a parser. -/
+def parserInfoParts (p : Parser) : FirstTokens × List Token × Array SyntaxNodeKind :=
+  (p.info.firstTokens, p.info.collectTokens [], (p.info.collectKinds {}).foldl (fun ks k _ => ks.push k) #[])
 
 open Parser in
 /-- The parser function of the meta layer's native parser `id` (replaced by the meta layer). -/

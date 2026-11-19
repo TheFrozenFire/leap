@@ -36,10 +36,13 @@ impl<C: Core> Elab<C> {
         if !self.mentions_any(e, &[np]) {
             return e;
         }
-        self.m.st().replace(e, &mut |st, x, _| {
-            let (h, args) = st.app_args(x);
-            (st.const_name(h) == Some(np) && args.len() == 4).then(|| args[2])
-        })
+        fn visit(st: &mut crate::env::Store, e: Expr, np: Name) -> Expr {
+            st.replace(e, &mut |st, x, _| {
+                let (h, args) = st.app_args(x);
+                (st.const_name(h) == Some(np) && args.len() == 4).then(|| visit(st, args[2], np))
+            })
+        }
+        visit(self.m.st(), e, np)
     }
 
     /// Lean's `forallAltVarsTelescope` and `forallAltTelescope`: the locals `ys` of an alternative's pattern
