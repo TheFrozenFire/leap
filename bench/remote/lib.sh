@@ -150,11 +150,22 @@ vm_up() {
       { vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' &&
         vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep"; } || { say "$id: could not hand over the cache's keep list"; return 1; }
   fi
-  vm_ssh "$id" bash -s < "$REMOTE_DIR/vm-setup.sh" || { say "$id: vm-setup.sh failed"; return 1; }
+  vm_setup "$id" || return 1
   # What a job runs must run: the toolchains' commands, and for the roles with the shared data Mathlib's builds.
   missing=$(vm_ssh "$id" ". /home/agent/.remote-env && cd /home/agent/code/leap/elab/lean-meta && for c in lake lean cargo rustc; do \$c --version > /dev/null 2>&1 || echo \$c; done
     for f in $(ready_paths "$role" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") || { say "$id: no ssh for the check after setup"; return 1; }
   [ -z "$missing" ] || { say "$id is not ready after setup: $(echo $missing)"; return 1; }
+}
+
+# vm_setup ID: run vm-setup.sh on VM ID (which also frees disk space by removing what can be made again), and fail,
+# saying so, when it has less than FREE_MIN_GB free after that.
+FREE_MIN_GB=30
+vm_setup() {
+  local id=$1 free
+  vm_ssh "$id" "SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+    { say "$id: vm-setup.sh failed"; return 1; }
+  free=$(vm_ssh "$id" "df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9") || { say "$id: no ssh for the disk check"; return 1; }
+  [ "$free" -ge "$FREE_MIN_GB" ] || { say "$id has $free GB of disk free after removing what can be made again, below $FREE_MIN_GB GB"; return 1; }
 }
 
 # quarantine ID REASON: take VM ID out of the pool (pool.tsv) into quarantine.tsv, with REASON, so that no lease
