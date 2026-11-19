@@ -790,7 +790,7 @@ pub fn expr_flags<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u64> {
     let (kind, slot) = live(o)?;
     if kind != K_EXPR { return trap("expression flags of a non-expression handle"); }
     let e = Expr(rt.host.hs.slot(slot).id);
-    let info = rt.host.elab().m.st_ref().ex.info(e);
+    let info = rt.host.elab().m.st_ref().ex.properties(e);
     Ok(((info.flags() & 15) as u64) << 40 | (info.lbr() as u64) << 44)
 }
 
@@ -804,7 +804,7 @@ pub fn expr_range<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O) -> R<u32> {
     let (kind, slot) = live(o)?;
     if kind != K_EXPR { return trap("bound variable range of a non-expression handle"); }
     let e = Expr(rt.host.hs.slot(slot).id);
-    Ok(rt.host.elab().m.st_ref().ex.info(e).lbr())
+    Ok(rt.host.elab().m.st_ref().ex.properties(e).lbr())
 }
 
 /// Lean's `Expr.data` of a term, a handle or one of Lean's objects.
