@@ -167,20 +167,12 @@ impl<C: Core> Elab<C> {
         if !self.m.is_prop(ty) {
             return self.add_decl_to_unfold(set, decl, post, inv, prio, kind);
         }
-        let exporting = self.exporting();
-        self.set_exporting(!self.m.st_ref().names.is_private(decl));
-        let r = self.add_simp_theorem(set, decl, post, inv, prio, kind);
-        self.set_exporting(exporting);
-        r
+        self.add_simp_theorem(set, decl, post, inv, prio, kind)
     }
 
     /// `@[grind norm]`: the theorem `decl` in grind's normalizer `set` (`addSimpTheorem normExt`, default priority).
     pub(super) fn grind_norm(&mut self, set: Name, decl: Name, post: bool, inv: bool, kind: AttrKind) -> R<()> {
-        let exporting = self.exporting();
-        self.set_exporting(!self.m.st_ref().names.is_private(decl));
-        let r = self.add_simp_theorem(set, decl, post, inv, 1000, kind);
-        self.set_exporting(exporting);
-        r
+        self.add_simp_theorem(set, decl, post, inv, 1000, kind)
     }
 
     /// `@[grind unfold]`: `decl` unfolded by grind's normalizer `set` (`addDeclToUnfold normExt`, pre, default
@@ -224,11 +216,7 @@ impl<C: Core> Elab<C> {
             self.add_simp_record(unfold, kind);
             return Ok(());
         };
-        let exporting = self.exporting();
-        self.set_exporting(!self.m.st_ref().names.is_private(decl));
-        let r = eqns.iter().try_for_each(|&e| self.add_simp_theorem(set, e, post, false, prio, kind));
-        self.set_exporting(exporting);
-        r?;
+        eqns.iter().try_for_each(|&e| self.add_simp_theorem(set, e, post, false, prio, kind))?;
         self.add_simp_record(crate::record::Record::SimpUnfoldThms { set, unfold: decl, thms: eqns.clone(), scope }, kind);
         let sunfold = self.m.st().names.str(decl, "_sunfold");
         if self.m.find(sunfold).is_some() || !self.is_recursive_definition(decl) {

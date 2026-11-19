@@ -114,8 +114,13 @@ impl Meta {
     /// Whether a result shared under `found` may be used in this declaration: no hidden constant is among them,
     /// and the declaration that stored it did not read an auxiliary declaration of its own.
     pub fn shared_readable(&self, found: &super::Found) -> bool {
+        !found.borrow().aux && self.shared_readable_without_aux(found)
+    }
+    /// [`Meta::shared_readable`] for a result whose computation read no auxiliary declaration of the declaration that
+    /// made it (`shared_end` gives none for one that did), so that one it read later does not matter.
+    pub fn shared_readable_without_aux(&self, found: &super::Found) -> bool {
         let f = found.borrow();
-        !f.aux && !self.hidden_names().any(|h| f.contains(h))
+        !self.hidden_names().any(|h| f.contains(h))
     }
 
     /// Whether a hidden constant is an instance or a prefix of one, so that it may hide instances.
