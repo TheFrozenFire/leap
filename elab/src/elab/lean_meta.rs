@@ -182,6 +182,8 @@ pub struct MetaHost<C: Core> {
     simp_runs: Vec<simp::ActiveRun>,
     /// Native simproc tables by their immutable roots and their default-set interpretation. Source states are held.
     simprocs_cache: rustc_hash::FxHashMap<([usize; 4], bool), (lean_rt::obj::O, std::rc::Rc<simp::SimprocsOf>)>,
+    /// `closest` answers for simp sets of Lean code's simp calls, by the set's address (`simp::closest_base`).
+    closest_cache: rustc_hash::FxHashMap<usize, simp::ClosestEntry>,
     grind_simprocs: grind::Simprocs,
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
@@ -660,6 +662,7 @@ impl<C: Core> Meta<C> {
             simp_counts: simp::Counts::default(),
             simp_runs: Vec::new(),
             simprocs_cache: Default::default(),
+            closest_cache: Default::default(),
             grind_simprocs: grind::Simprocs::default(),
             sync_instr: 0,
             core_state: None,
