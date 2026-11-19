@@ -1,12 +1,18 @@
-//! Lean's `simp +arith` on natural numbers (`Meta/Tactic/Simp/Arith/Nat`, over `Init/Data/Nat/Internal/Linear`):
+//! Lean's `simp +arith` (`Meta/Tactic/Simp/Arith`). On natural numbers (`Arith/Nat`, over `Init/Data/Nat/Internal/Linear`):
 //! linear constraints and terms reflected as `Nat.Internal.Linear` expressions over sorted atoms, normalized by the
 //! same functions Lean's kernel evaluates in the proof, and rewritten with `eq_of_toNormPoly_eq` and friends.
 //! Coefficients are machine words; a constraint whose normalization would overflow one is left as it is.
+//! On integers (`Arith/Int`, over `Init/Data/Int/Linear`): equalities, inequalities, divisibility constraints and
+//! terms reflected as `Int.Internal.Linear` expressions over atoms in decreasing order, normalized to `Poly`s with
+//! unbounded coefficients exactly as `Expr.norm` computes them, and rewritten with `norm_eq`, `norm_le` and friends.
 use super::Elab;
 use super::simp::{SRes, SimpCtx, Step};
 use crate::core::Core;
 use crate::expr::{E, Expr};
 use crate::meta::R;
+use num_bigint::{BigInt, BigUint, Sign};
+use num_integer::Integer;
+use num_traits::{One, Signed, Zero};
 
 /// `Nat.Internal.Linear.fixedVar`: the variable of numerals.
 const FIXED_VAR: u64 = 100_000_000;
@@ -167,24 +173,36 @@ fn poly_to_expr(p: &[(u64, u64)]) -> LExpr {
 }
 
 impl<C: Core> Elab<C> {
-    /// Lean's `simpArith` on `Nat` (with `arith := true`): a linear constraint or a linear term (whose parent is
-    /// not one, so that the largest is normalized) rewritten to its normal form.
+    /// Lean's `simpArith` (with `arith := true`): a linear constraint or a linear term (whose parent is not a linear
+    /// term or constraint, so that the largest is normalized) or a divisibility constraint rewritten to its normal form.
     pub(super) fn simp_arith(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Option<Step>> {
         if !ctx.cfg.arith {
             return Ok(None);
         }
+        let visit = |r: Option<(Expr, Expr)>| r.map(|(r, h)| Step::Visit(SRes { expr: r, proof: Some(h) }));
         if self.is_linear_cnstr(e) {
-            return Ok(self.simp_nat_cnstr(e)?.map(|(r, h)| Step::Visit(SRes { expr: r, proof: Some(h) })));
+            if let Some(r) = self.simp_nat_cnstr(e)? {
+                return Ok(visit(Some(r)));
+            }
+            if let Some(r) = self.simp_int_rel(e)? {
+                return Ok(visit(Some(r)));
+            }
+            return Ok(visit(self.simp_int_eq(e)?));
         }
         if let Some(ty) = self.linear_term_type(e) {
-            if ctx.parent.is_some_and(|p| self.linear_term_type(p).is_some() || self.is_linear_cnstr(p)) {
+            if ctx.parent.is_some_and(|p| self.linear_term_type(p).is_some() || self.is_linear_cnstr(p) || self.is_dvd_cnstr(p)) {
                 return Ok(None);
             }
-            if self.is_const_named(ty, "Nat")
-                && let Some((r, h)) = self.simp_nat_expr(e)?
-            {
-                return Ok(Some(Step::Visit(SRes { expr: r, proof: Some(h) })));
+            if self.is_const_named(ty, "Nat") {
+                return Ok(visit(self.simp_nat_expr(e)?));
             }
+            if self.is_const_named(ty, "Int") {
+                return Ok(visit(self.simp_int_expr(e)?));
+            }
+            return Ok(None);
+        }
+        if self.is_dvd_cnstr(e) {
+            return Ok(visit(self.simp_int_dvd(e)?));
         }
         Ok(None)
     }
@@ -217,6 +235,12 @@ impl<C: Core> Elab<C> {
             ("Eq" | "Ne", 3) | ("LE.le" | "LT.lt" | "GT.gt" | "GE.ge", 4) => self.is_supported_type(args[0]),
             _ => false,
         }
+    }
+
+    /// Lean's `isDvdCnstr`.
+    fn is_dvd_cnstr(&self, e: Expr) -> bool {
+        let (h, args) = self.arith_head(e);
+        h == "Dvd.dvd" && args.len() == 4 && self.is_supported_type(args[0])
     }
 
     /// Lean's `isLinearTerm?`: the type of a linear term.
@@ -402,8 +426,14 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `sortExprs`: the atoms in `Expr.lt` order and the permutation from old to new indices.
     fn sort_atoms(&mut self, atoms: Vec<Expr>) -> (Vec<Expr>, Vec<u64>) {
+        self.sort_atoms_by(atoms, false)
+    }
+
+    /// Lean's `sortExprs (lt := !desc)`.
+    fn sort_atoms_by(&mut self, atoms: Vec<Expr>, desc: bool) -> (Vec<Expr>, Vec<u64>) {
         let mut idx: Vec<usize> = (0..atoms.len()).collect();
-        idx.sort_by(|&i, &j| {
+        idx.sort_by(|&a, &b| {
+            let (i, j) = if desc { (b, a) } else { (a, b) };
             if self.ac_expr_lt_pub(atoms[i], atoms[j]) {
                 std::cmp::Ordering::Less
             } else if self.ac_expr_lt_pub(atoms[j], atoms[i]) {
@@ -506,6 +536,16 @@ impl<C: Core> Elab<C> {
             return self.mk_const_app("Lean.RArray.leaf", &[crate::level::LevelStore::ZERO], &[nat, z]);
         }
         self.rarray(atoms, 0, atoms.len(), nat)
+    }
+
+    /// `Int`'s `toContextExpr`: the atoms as a balanced `Lean.RArray Int`, a leaf `0` when there are none.
+    fn int_context_expr(&mut self, atoms: &[Expr]) -> Expr {
+        let int = self.lin_int_ty();
+        if atoms.is_empty() {
+            let z = self.mk_int_lit(&BigInt::zero());
+            return self.mk_const_app("Lean.RArray.leaf", &[crate::level::LevelStore::ZERO], &[int, z]);
+        }
+        self.rarray(atoms, 0, atoms.len(), int)
     }
     fn rarray(&mut self, xs: &[Expr], lb: usize, ub: usize, ty: Expr) -> Expr {
         if lb + 1 == ub {
@@ -645,5 +685,748 @@ impl<C: Core> Elab<C> {
         let eq = self.mk_const_app("Eq", &[one], &[nat, l, r]);
         let h = self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[eq, p]);
         Ok(Some((r, h)))
+    }
+}
+
+/// `Int.Internal.Linear.Expr`.
+#[derive(Clone, PartialEq)]
+enum IExpr {
+    Num(BigInt),
+    Var(u64),
+    Add(Box<IExpr>, Box<IExpr>),
+    Sub(Box<IExpr>, Box<IExpr>),
+    Neg(Box<IExpr>),
+    MulL(BigInt, Box<IExpr>),
+    MulR(Box<IExpr>, BigInt),
+}
+
+/// `Int.Internal.Linear.Poly`: the monomials `(coefficient, variable)` in order, then the constant.
+#[derive(Clone, PartialEq)]
+struct IPoly {
+    mons: Vec<(BigInt, u64)>,
+    k: BigInt,
+}
+
+/// `Int`'s `/` (`Int.div`, rounding so that the remainder is non-negative); `0` for divisor `0`.
+fn ediv(a: &BigInt, b: &BigInt) -> BigInt {
+    if b.is_zero() {
+        BigInt::zero()
+    } else if b.is_positive() {
+        a.div_floor(b)
+    } else {
+        -a.div_floor(&-b)
+    }
+}
+
+/// `Int`'s `%` (`Int.emod`); `a` for divisor `0`.
+fn emod(a: &BigInt, b: &BigInt) -> BigInt {
+    a - b * ediv(a, b)
+}
+
+/// `Int.Internal.Linear.cdiv`: the ceiling of `a / b`.
+fn cdiv(a: &BigInt, b: &BigInt) -> BigInt {
+    -ediv(&-a, b)
+}
+
+/// `Int.gcd` as an `Int`.
+fn int_gcd(a: &BigInt, b: &BigInt) -> BigInt {
+    BigInt::from(a.magnitude().gcd(b.magnitude()))
+}
+
+impl IExpr {
+    fn sub(self, b: IExpr) -> IExpr {
+        IExpr::Sub(Box::new(self), Box::new(b))
+    }
+
+    /// `Expr.applyPerm`.
+    fn apply_perm(&self, perm: &[u64]) -> IExpr {
+        let b = |e: &IExpr| Box::new(e.apply_perm(perm));
+        match self {
+            IExpr::Num(v) => IExpr::Num(v.clone()),
+            IExpr::Var(i) => IExpr::Var(perm.get(*i as usize).copied().unwrap_or(*i)),
+            IExpr::Add(x, y) => IExpr::Add(b(x), b(y)),
+            IExpr::Sub(x, y) => IExpr::Sub(b(x), b(y)),
+            IExpr::Neg(x) => IExpr::Neg(b(x)),
+            IExpr::MulL(k, x) => IExpr::MulL(k.clone(), b(x)),
+            IExpr::MulR(x, k) => IExpr::MulR(b(x), k.clone()),
+        }
+    }
+
+    /// `Expr.norm`: `Expr.toPoly'` (monomials in the order of the term, constants summed), then `Poly.norm`.
+    fn norm(&self) -> IPoly {
+        fn go(coeff: &BigInt, e: &IExpr, p: &mut IPoly) {
+            match e {
+                IExpr::Num(k) => {
+                    if !k.is_zero() {
+                        p.k += coeff * k;
+                    }
+                }
+                IExpr::Var(v) => p.mons.push((coeff.clone(), *v)),
+                IExpr::Add(a, b) => {
+                    go(coeff, a, p);
+                    go(coeff, b, p);
+                }
+                IExpr::Sub(a, b) => {
+                    go(coeff, a, p);
+                    go(&-coeff, b, p);
+                }
+                IExpr::MulL(k, a) | IExpr::MulR(a, k) => {
+                    if !k.is_zero() {
+                        go(&(coeff * k), a, p);
+                    }
+                }
+                IExpr::Neg(a) => go(&-coeff, a, p),
+            }
+        }
+        let mut p = IPoly { mons: Vec::new(), k: BigInt::zero() };
+        go(&BigInt::one(), self, &mut p);
+        let mut r = IPoly { mons: Vec::new(), k: p.k };
+        for (k, v) in p.mons.into_iter().rev() {
+            r.insert(k, v);
+        }
+        r
+    }
+}
+
+impl IPoly {
+    /// `Poly.insert`: variables in decreasing order, a monomial whose coefficient cancels dropped.
+    fn insert(&mut self, k: BigInt, v: u64) {
+        for i in 0..self.mons.len() {
+            let v2 = self.mons[i].1;
+            if v2 < v {
+                self.mons.insert(i, (k, v));
+                return;
+            }
+            if v == v2 {
+                let s = k + &self.mons[i].0;
+                if s.is_zero() {
+                    self.mons.remove(i);
+                } else {
+                    self.mons[i].0 = s;
+                }
+                return;
+            }
+        }
+        self.mons.push((k, v));
+    }
+
+    /// `Poly.toExpr`.
+    fn to_expr(&self) -> IExpr {
+        let mut e: Option<IExpr> = None;
+        for (k, x) in &self.mons {
+            let m = if k.is_one() { IExpr::Var(*x) } else { IExpr::MulL(k.clone(), Box::new(IExpr::Var(*x))) };
+            e = Some(match e {
+                None => m,
+                Some(e) => IExpr::Add(Box::new(e), Box::new(m)),
+            });
+        }
+        match e {
+            None => IExpr::Num(self.k.clone()),
+            Some(e) if self.k.is_zero() => e,
+            Some(e) => IExpr::Add(Box::new(e), Box::new(IExpr::Num(self.k.clone()))),
+        }
+    }
+
+    /// `Poly.div`: coefficients divided by `k`, the constant rounded up.
+    fn div(&self, k: &BigInt) -> IPoly {
+        IPoly { mons: self.mons.iter().map(|(c, x)| (ediv(c, k), *x)).collect(), k: cdiv(&self.k, k) }
+    }
+
+    /// `Poly.gcdCoeffs`.
+    fn gcd_coeffs(&self, k: &BigInt) -> BigInt {
+        self.mons.iter().fold(k.clone(), |g, (c, _)| int_gcd(c, &g))
+    }
+
+    /// `Poly.gcdCoeffs'`: the gcd of the coefficients, `1` without any.
+    fn gcd_coeffs_nat(&self) -> BigInt {
+        let Some(((k, _), rest)) = self.mons.split_first() else { return BigInt::one() };
+        let mut g: BigUint = k.magnitude().clone();
+        for (c, _) in rest {
+            if g.is_one() {
+                break;
+            }
+            g = g.gcd(c.magnitude());
+        }
+        BigInt::from(g)
+    }
+
+    fn is_unsat_eq(&self) -> bool {
+        self.mons.is_empty() && !self.k.is_zero()
+    }
+    fn is_valid_eq(&self) -> bool {
+        self.mons.is_empty() && self.k.is_zero()
+    }
+    fn is_unsat_le(&self) -> bool {
+        self.mons.is_empty() && self.k.is_positive()
+    }
+    fn is_valid_le(&self) -> bool {
+        self.mons.is_empty() && !self.k.is_positive()
+    }
+}
+
+/// The instances `DefEq.isInst…Int` recognizes.
+#[derive(Clone, Copy)]
+enum IntInst {
+    Neg,
+    Add,
+    HAdd,
+    Sub,
+    HSub,
+    Mul,
+    HMul,
+    Le,
+    Lt,
+    Dvd,
+}
+
+impl<C: Core> Elab<C> {
+    fn lin_int_ty(&mut self) -> Expr {
+        self.mk_const_app("Int", &[], &[])
+    }
+
+    /// `toExpr (k : Int)` (`mkIntLit`): `OfNat.ofNat Int n (instOfNat n)`, under `Neg.neg` when negative.
+    fn mk_int_lit(&mut self, k: &BigInt) -> Expr {
+        let r = self.m.mk_nat_big(k.magnitude().clone());
+        let int = self.lin_int_ty();
+        let inst = self.mk_const_app("instOfNat", &[], &[r]);
+        let n = self.mk_const_app("OfNat.ofNat", &[crate::level::LevelStore::ZERO], &[int, r, inst]);
+        if k.sign() == Sign::Minus { self.mk_int_neg(n) } else { n }
+    }
+
+    fn mk_int_neg(&mut self, a: Expr) -> Expr {
+        let int = self.lin_int_ty();
+        let i = self.mk_const_app("Int.instNegInt", &[], &[]);
+        self.mk_const_app("Neg.neg", &[crate::level::LevelStore::ZERO], &[int, i, a])
+    }
+
+    /// `mkIntAdd`, `mkIntSub`, `mkIntMul`: `op Int Int Int (cls Int inst) a b`.
+    fn mk_int_op(&mut self, op: &str, cls: &str, inst: &str, a: Expr, b: Expr) -> Expr {
+        let z = crate::level::LevelStore::ZERO;
+        let int = self.lin_int_ty();
+        let i = self.mk_const_app(inst, &[], &[]);
+        let i = self.mk_const_app(cls, &[z], &[int, i]);
+        self.mk_const_app(op, &[z, z, z], &[int, int, int, i, a, b])
+    }
+    fn mk_int_add(&mut self, a: Expr, b: Expr) -> Expr {
+        self.mk_int_op("HAdd.hAdd", "instHAdd", "Int.instAdd", a, b)
+    }
+    fn mk_int_sub(&mut self, a: Expr, b: Expr) -> Expr {
+        self.mk_int_op("HSub.hSub", "instHSub", "Int.instSub", a, b)
+    }
+    fn mk_int_mul(&mut self, a: Expr, b: Expr) -> Expr {
+        self.mk_int_op("HMul.hMul", "instHMul", "Int.instMul", a, b)
+    }
+    fn mk_int_le(&mut self, a: Expr, b: Expr) -> Expr {
+        let int = self.lin_int_ty();
+        let i = self.mk_const_app("Int.instLEInt", &[], &[]);
+        self.mk_const_app("LE.le", &[crate::level::LevelStore::ZERO], &[int, i, a, b])
+    }
+    fn mk_int_eq(&mut self, a: Expr, b: Expr) -> Expr {
+        let int = self.lin_int_ty();
+        let one = self.m.st().lv.one();
+        self.mk_const_app("Eq", &[one], &[int, a, b])
+    }
+    fn mk_int_dvd(&mut self, a: Expr, b: Expr) -> Expr {
+        let int = self.lin_int_ty();
+        let i = self.mk_const_app("Int.instDvd", &[], &[]);
+        self.mk_const_app("Dvd.dvd", &[crate::level::LevelStore::ZERO], &[int, i, a, b])
+    }
+
+    /// `match_expr`'s view of `e`: the head constant's name and the arguments of `e` without annotations.
+    fn int_head(&mut self, e: Expr) -> (String, Vec<Expr>) {
+        let e = self.cleanup_annotations(e);
+        self.arith_head(e)
+    }
+
+    /// Lean's `DefEq.isInst…Int`: the canonical instance syntactically (`Structural.isInst…Int`), else up to
+    /// definitional equality at instance transparency.
+    fn is_int_inst(&mut self, i: Expr, which: IntInst) -> bool {
+        let (base, cls) = match which {
+            IntInst::Neg => ("Int.instNegInt", None),
+            IntInst::Add => ("Int.instAdd", None),
+            IntInst::HAdd => ("Int.instAdd", Some("instHAdd")),
+            IntInst::Sub => ("Int.instSub", None),
+            IntInst::HSub => ("Int.instSub", Some("instHSub")),
+            IntInst::Mul => ("Int.instMul", None),
+            IntInst::HMul => ("Int.instMul", Some("instHMul")),
+            IntInst::Le => ("Int.instLEInt", None),
+            IntInst::Lt => ("Int.instLTInt", None),
+            IntInst::Dvd => ("Int.instDvd", None),
+        };
+        let structural = {
+            let (h, args) = self.int_head(i);
+            match cls {
+                None => h == base && args.is_empty(),
+                Some(c) => {
+                    h == c && args.len() == 2 && {
+                        let (h2, a2) = self.int_head(args[1]);
+                        h2 == base && a2.is_empty()
+                    }
+                }
+            }
+        };
+        if structural {
+            return true;
+        }
+        let inst = self.mk_const_app(base, &[], &[]);
+        let inst = match cls {
+            None => inst,
+            Some(c) => {
+                let int = self.lin_int_ty();
+                self.mk_const_app(c, &[crate::level::LevelStore::ZERO], &[int, inst])
+            }
+        };
+        self.is_nat_inst(i, inst)
+    }
+
+    /// Lean's `getOfNatValue? e ``Int`.
+    fn int_of_nat_value(&mut self, e: Expr) -> Option<BigInt> {
+        let (h, args) = self.int_head(e);
+        if h != "OfNat.ofNat" || args.len() != 3 {
+            return None;
+        }
+        let ty = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(args[0]));
+        let head = self.m.st_ref().app_fn(ty);
+        if !self.is_const_named(head, "Int") {
+            return None;
+        }
+        let n = self.m.st().strip_mdata(args[1]);
+        match self.m.st_ref().get(n) {
+            E::Nat(k) => Some(BigInt::from(k)),
+            E::BigNat(i) => Some(BigInt::from(self.m.st_ref().ex.bignats[i as usize].clone())),
+            _ => None,
+        }
+    }
+
+    /// Lean's `getIntValue?`: `OfNat.ofNat Int n _`, or its `Neg.neg`.
+    fn lin_int_value(&mut self, e: Expr) -> Option<BigInt> {
+        if let Some(n) = self.int_of_nat_value(e) {
+            return Some(n);
+        }
+        let (h, args) = self.int_head(e);
+        if h != "Neg.neg" || args.len() != 3 {
+            return None;
+        }
+        self.int_of_nat_value(args[2]).map(|n| -n)
+    }
+
+    /// `Int`'s `ToLinear.toLinearExpr`.
+    fn int_to_linear(&mut self, e: Expr, atoms: &mut Vec<Expr>) -> IExpr {
+        match self.m.st_ref().get(e) {
+            E::MData(_, x) => return self.int_to_linear(x, atoms),
+            E::App(..) | E::MVar(_) => {}
+            _ => return self.int_var(e, atoms),
+        }
+        let (h, args) = self.int_head(e);
+        let bin = |me: &mut Self, a: Expr, b: Expr, atoms: &mut Vec<Expr>| {
+            let a = me.int_to_linear(a, atoms);
+            (Box::new(a), Box::new(me.int_to_linear(b, atoms)))
+        };
+        match (h.as_str(), args.len()) {
+            ("OfNat.ofNat", 3) => match self.lin_int_value(e) {
+                Some(n) => IExpr::Num(n),
+                None => self.int_var(e, atoms),
+            },
+            ("Int.neg", 1) => IExpr::Neg(Box::new(self.int_to_linear(args[0], atoms))),
+            ("Neg.neg", 3) if self.is_int_inst(args[1], IntInst::Neg) => IExpr::Neg(Box::new(self.int_to_linear(args[2], atoms))),
+            ("Int.add", 2) => {
+                let (a, b) = bin(self, args[0], args[1], atoms);
+                IExpr::Add(a, b)
+            }
+            ("Add.add", 4) if self.is_int_inst(args[1], IntInst::Add) => {
+                let (a, b) = bin(self, args[2], args[3], atoms);
+                IExpr::Add(a, b)
+            }
+            ("HAdd.hAdd", 6) if self.is_int_inst(args[3], IntInst::HAdd) => {
+                let (a, b) = bin(self, args[4], args[5], atoms);
+                IExpr::Add(a, b)
+            }
+            ("Int.sub", 2) => {
+                let (a, b) = bin(self, args[0], args[1], atoms);
+                IExpr::Sub(a, b)
+            }
+            ("Sub.sub", 4) if self.is_int_inst(args[1], IntInst::Sub) => {
+                let (a, b) = bin(self, args[2], args[3], atoms);
+                IExpr::Sub(a, b)
+            }
+            ("HSub.hSub", 6) if self.is_int_inst(args[3], IntInst::HSub) => {
+                let (a, b) = bin(self, args[4], args[5], atoms);
+                IExpr::Sub(a, b)
+            }
+            ("Int.mul", 2) => self.int_linear_mul(e, args[0], args[1], atoms),
+            ("Mul.mul", 4) if self.is_int_inst(args[1], IntInst::Mul) => self.int_linear_mul(e, args[2], args[3], atoms),
+            ("HMul.hMul", 6) if self.is_int_inst(args[3], IntInst::HMul) => self.int_linear_mul(e, args[4], args[5], atoms),
+            _ => self.int_var(e, atoms),
+        }
+    }
+
+    fn int_var(&mut self, e: Expr, atoms: &mut Vec<Expr>) -> IExpr {
+        match self.add_as_var(e, atoms) {
+            LExpr::Var(i) => IExpr::Var(i),
+            _ => unreachable!(),
+        }
+    }
+
+    fn int_linear_mul(&mut self, e: Expr, a: Expr, b: Expr, atoms: &mut Vec<Expr>) -> IExpr {
+        if let Some(k) = self.lin_int_value(a) {
+            return IExpr::MulL(k, Box::new(self.int_to_linear(b, atoms)));
+        }
+        if let Some(k) = self.lin_int_value(b) {
+            return IExpr::MulR(Box::new(self.int_to_linear(a, atoms)), k);
+        }
+        self.int_var(e, atoms)
+    }
+
+    /// `Int`'s `ToLinear.eqCnstr?`: `a = b` over `Int`, unless it relates two atoms or an atom and a numeral.
+    fn int_eq_cnstr(&mut self, e: Expr, atoms: &mut Vec<Expr>) -> Option<(IExpr, IExpr)> {
+        let (h, args) = self.int_head(e);
+        if h != "Eq" || args.len() != 3 {
+            return None;
+        }
+        let ty = self.cleanup_annotations(args[0]);
+        if !self.is_const_named(ty, "Int") {
+            return None;
+        }
+        let a = self.int_to_linear(args[1], atoms);
+        let b = self.int_to_linear(args[2], atoms);
+        match (&a, &b) {
+            (IExpr::Var(_), IExpr::Var(_)) | (IExpr::Var(_), IExpr::Num(_)) | (IExpr::Num(_), IExpr::Var(_)) => None,
+            _ => Some((a, b)),
+        }
+    }
+
+    /// `Int`'s `ToLinear.leCnstr?`: `a ≤ b` (`a < b` as `a + 1 ≤ b`) over `Int`.
+    fn int_le_cnstr(&mut self, e: Expr, atoms: &mut Vec<Expr>) -> Option<(IExpr, IExpr)> {
+        let (h, args) = self.int_head(e);
+        let inc = |a: IExpr| IExpr::Add(Box::new(a), Box::new(IExpr::Num(BigInt::one())));
+        let (a, b, lt) = match (h.as_str(), args.len()) {
+            ("Int.le", 2) => (args[0], args[1], false),
+            ("Int.lt", 2) => (args[0], args[1], true),
+            ("LE.le", 4) if self.is_int_inst(args[1], IntInst::Le) => (args[2], args[3], false),
+            ("LT.lt", 4) if self.is_int_inst(args[1], IntInst::Lt) => (args[2], args[3], true),
+            ("GE.ge", 4) if self.is_int_inst(args[1], IntInst::Le) => (args[3], args[2], false),
+            ("GT.gt", 4) if self.is_int_inst(args[1], IntInst::Lt) => (args[3], args[2], true),
+            _ => return None,
+        };
+        let a = self.int_to_linear(a, atoms);
+        let b = self.int_to_linear(b, atoms);
+        Some((if lt { inc(a) } else { a }, b))
+    }
+
+    /// `Int`'s `ToLinear.dvdCnstr?`: `k ∣ b` over `Int` with a numeral `k`.
+    fn int_dvd_cnstr(&mut self, e: Expr, atoms: &mut Vec<Expr>) -> Option<(BigInt, IExpr)> {
+        let (h, args) = self.int_head(e);
+        if h != "Dvd.dvd" || args.len() != 4 || !self.is_int_inst(args[1], IntInst::Dvd) {
+            return None;
+        }
+        let k = self.lin_int_value(args[2])?;
+        Some((k, self.int_to_linear(args[3], atoms)))
+    }
+
+    /// The atoms in decreasing `Expr.lt` order (`sortExprs (lt := false)`), `es` renumbered accordingly; unsorted
+    /// when there is at most one.
+    fn int_sort(&mut self, atoms: Vec<Expr>, es: &mut [&mut IExpr]) -> Vec<Expr> {
+        if atoms.len() <= 1 {
+            return atoms;
+        }
+        let (atoms, perm) = self.sort_atoms_by(atoms, true);
+        for e in es.iter_mut() {
+            **e = e.apply_perm(&perm);
+        }
+        atoms
+    }
+
+    /// `ToExpr Int.Internal.Linear.Expr` (`ofLinearExpr`).
+    fn iexpr_reflect(&mut self, e: &IExpr) -> Expr {
+        let c = |s: &str| format!("Int.Internal.Linear.Expr.{s}");
+        match e {
+            IExpr::Num(v) => {
+                let v = self.mk_int_lit(v);
+                self.mk_const_app(&c("num"), &[], &[v])
+            }
+            IExpr::Var(i) => {
+                let i = self.mk_nat_lit(*i);
+                self.mk_const_app(&c("var"), &[], &[i])
+            }
+            IExpr::Neg(a) => {
+                let a = self.iexpr_reflect(a);
+                self.mk_const_app(&c("neg"), &[], &[a])
+            }
+            IExpr::Add(a, b) | IExpr::Sub(a, b) => {
+                let (a2, b2) = (self.iexpr_reflect(a), self.iexpr_reflect(b));
+                self.mk_const_app(&c(if matches!(e, IExpr::Add(..)) { "add" } else { "sub" }), &[], &[a2, b2])
+            }
+            IExpr::MulL(k, a) => {
+                let (k, a) = (self.mk_int_lit(k), self.iexpr_reflect(a));
+                self.mk_const_app(&c("mulL"), &[], &[k, a])
+            }
+            IExpr::MulR(a, k) => {
+                let (a, k) = (self.iexpr_reflect(a), self.mk_int_lit(k));
+                self.mk_const_app(&c("mulR"), &[], &[a, k])
+            }
+        }
+    }
+
+    /// `ToExpr Int.Internal.Linear.Poly` (`ofPoly`).
+    fn ipoly_reflect(&mut self, p: &IPoly) -> Expr {
+        let k = self.mk_int_lit(&p.k);
+        let mut r = self.mk_const_app("Int.Internal.Linear.Poly.num", &[], &[k]);
+        for (k, x) in p.mons.iter().rev() {
+            let (k, x) = (self.mk_int_lit(k), self.mk_nat_lit(*x));
+            r = self.mk_const_app("Int.Internal.Linear.Poly.add", &[], &[k, x, r]);
+        }
+        r
+    }
+
+    /// `Int.Internal.Linear.Expr.denoteExpr`: the term over the atoms.
+    fn iexpr_denote(&mut self, atoms: &[Expr], e: &IExpr) -> Expr {
+        match e {
+            IExpr::Num(v) => self.mk_int_lit(v),
+            IExpr::Var(x) => atoms[*x as usize],
+            IExpr::Neg(a) => {
+                let a = self.iexpr_denote(atoms, a);
+                self.mk_int_neg(a)
+            }
+            IExpr::Add(a, b) => {
+                let (a, b) = (self.iexpr_denote(atoms, a), self.iexpr_denote(atoms, b));
+                self.mk_int_add(a, b)
+            }
+            IExpr::Sub(a, b) => {
+                let (a, b) = (self.iexpr_denote(atoms, a), self.iexpr_denote(atoms, b));
+                self.mk_int_sub(a, b)
+            }
+            IExpr::MulL(k, a) => {
+                let (k, a) = (self.mk_int_lit(k), self.iexpr_denote(atoms, a));
+                self.mk_int_mul(k, a)
+            }
+            IExpr::MulR(a, k) => {
+                let (a, k) = (self.iexpr_denote(atoms, a), self.mk_int_lit(k));
+                self.mk_int_mul(a, k)
+            }
+        }
+    }
+
+    /// `Int.Internal.Linear.Poly.denoteExpr`.
+    fn ipoly_denote(&mut self, atoms: &[Expr], p: &IPoly) -> Expr {
+        let mut r: Option<Expr> = None;
+        for (k, x) in &p.mons {
+            let m = if k.is_one() {
+                atoms[*x as usize]
+            } else {
+                let k = self.mk_int_lit(k);
+                self.mk_int_mul(k, atoms[*x as usize])
+            };
+            r = Some(match r {
+                None => m,
+                Some(r) => self.mk_int_add(r, m),
+            });
+        }
+        match r {
+            None => self.mk_int_lit(&p.k),
+            Some(r) if p.k.is_zero() => r,
+            Some(r) => {
+                let k = self.mk_int_lit(&p.k);
+                self.mk_int_add(r, k)
+            }
+        }
+    }
+
+    /// `thm ctx args… eagerReflBoolTrue` stated as `lhs = rhs` (`mkExpectedPropHint`).
+    fn int_cert(&mut self, thm: &str, atoms: &[Expr], args: &[Expr], lhs: Expr, rhs: Expr) -> Expr {
+        let mut all = vec![self.int_context_expr(atoms)];
+        all.extend_from_slice(args);
+        all.push(self.eager_refl_true());
+        let p = self.mk_const_app(&format!("Int.Internal.Linear.{thm}"), &[], &all);
+        self.prop_hint(p, lhs, rhs)
+    }
+
+    /// Lean's `Int.simpEq?`.
+    fn simp_int_eq(&mut self, e: Expr) -> R<Option<(Expr, Expr)>> {
+        let mut atoms = Vec::new();
+        let Some((mut a, mut b)) = self.int_eq_cnstr(e, &mut atoms) else { return Ok(None) };
+        let atoms = self.int_sort(atoms, &mut [&mut a, &mut b]);
+        let (da, db) = (self.iexpr_denote(&atoms, &a), self.iexpr_denote(&atoms, &b));
+        let e = self.mk_int_eq(da, db);
+        let p = a.clone().sub(b.clone()).norm();
+        let (ra, rb) = (self.iexpr_reflect(&a), self.iexpr_reflect(&b));
+        if p.is_unsat_eq() || p.is_valid_eq() {
+            let (r, thm) = if p.is_unsat_eq() { ("False", "eq_eq_false") } else { ("True", "eq_eq_true") };
+            let r = self.mk_const_app(r, &[], &[]);
+            return Ok(Some((r, self.int_cert(thm, &atoms, &[ra, rb], e, r))));
+        }
+        if p.to_expr() == a && b == IExpr::Num(BigInt::zero()) {
+            return Ok(None);
+        }
+        let one = BigInt::one();
+        if let [(k1, x), (k2, y)] = &p.mons[..]
+            && k1.is_one()
+            && *k2 == -&one
+            && p.k.is_zero()
+        {
+            let r = self.mk_int_eq(atoms[*x as usize], atoms[*y as usize]);
+            if r == e {
+                return Ok(None);
+            }
+            let (x, y) = (self.mk_nat_lit(*x), self.mk_nat_lit(*y));
+            return Ok(Some((r, self.int_cert("norm_eq_var", &atoms, &[ra, rb, x, y], e, r))));
+        }
+        if let [(k1, x)] = &p.mons[..]
+            && k1.is_one()
+        {
+            let k = self.mk_int_lit(&-&p.k);
+            let r = self.mk_int_eq(atoms[*x as usize], k);
+            if r == e {
+                return Ok(None);
+            }
+            let x = self.mk_nat_lit(*x);
+            return Ok(Some((r, self.int_cert("norm_eq_var_const", &atoms, &[ra, rb, x, k], e, r))));
+        }
+        let k = p.gcd_coeffs_nat();
+        if k.is_one() {
+            let (d, z) = (self.ipoly_denote(&atoms, &p), self.mk_int_lit(&BigInt::zero()));
+            let r = self.mk_int_eq(d, z);
+            let rp = self.ipoly_reflect(&p);
+            return Ok(Some((r, self.int_cert("norm_eq", &atoms, &[ra, rb, rp], e, r))));
+        }
+        let kl = self.mk_int_lit(&k);
+        if emod(&p.k, &k).is_zero() {
+            let p = p.div(&k);
+            let (d, z) = (self.ipoly_denote(&atoms, &p), self.mk_int_lit(&BigInt::zero()));
+            let r = self.mk_int_eq(d, z);
+            let rp = self.ipoly_reflect(&p);
+            return Ok(Some((r, self.int_cert("norm_eq_coeff", &atoms, &[ra, rb, rp, kl], e, r))));
+        }
+        let r = self.mk_const_app("False", &[], &[]);
+        Ok(Some((r, self.int_cert("eq_eq_false_of_divCoeff", &atoms, &[ra, rb, kl], e, r))))
+    }
+
+    /// Lean's `Int.simpLe?`; `check_if_modified` leaves a `≤` already in normal form alone.
+    fn simp_int_le(&mut self, e: Expr, check_if_modified: bool) -> R<Option<(Expr, Expr)>> {
+        let head = self.m.st_ref().app_fn(e);
+        let check_if_modified = check_if_modified && self.is_const_named(head, "LE.le");
+        let mut atoms = Vec::new();
+        let Some((mut a, mut b)) = self.int_le_cnstr(e, &mut atoms) else { return Ok(None) };
+        let atoms = self.int_sort(atoms, &mut [&mut a, &mut b]);
+        let (da, db) = (self.iexpr_denote(&atoms, &a), self.iexpr_denote(&atoms, &b));
+        let e = self.mk_int_le(da, db);
+        let p = a.clone().sub(b.clone()).norm();
+        let (ra, rb) = (self.iexpr_reflect(&a), self.iexpr_reflect(&b));
+        if p.is_unsat_le() || p.is_valid_le() {
+            let (r, thm) = if p.is_unsat_le() { ("False", "le_eq_false") } else { ("True", "le_eq_true") };
+            let r = self.mk_const_app(r, &[], &[]);
+            return Ok(Some((r, self.int_cert(thm, &atoms, &[ra, rb], e, r))));
+        }
+        if check_if_modified && p.to_expr() == a && b == IExpr::Num(BigInt::zero()) {
+            return Ok(None);
+        }
+        let k = p.gcd_coeffs_nat();
+        if k.is_one() {
+            let (d, z) = (self.ipoly_denote(&atoms, &p), self.mk_int_lit(&BigInt::zero()));
+            let r = self.mk_int_le(d, z);
+            let rp = self.ipoly_reflect(&p);
+            return Ok(Some((r, self.int_cert("norm_le", &atoms, &[ra, rb, rp], e, r))));
+        }
+        let tight = !emod(&p.k, &k).is_zero();
+        let p = p.div(&k);
+        let (d, z) = (self.ipoly_denote(&atoms, &p), self.mk_int_lit(&BigInt::zero()));
+        let r = self.mk_int_le(d, z);
+        let (rp, kl) = (self.ipoly_reflect(&p), self.mk_int_lit(&k));
+        let thm = if tight { "norm_le_coeff_tight" } else { "norm_le_coeff" };
+        Ok(Some((r, self.int_cert(thm, &atoms, &[ra, rb, rp, kl], e, r))))
+    }
+
+    /// Lean's `Int.simpRel?`: a negated order first turned into a `≤`.
+    fn simp_int_rel(&mut self, e: Expr) -> R<Option<(Expr, Expr)>> {
+        let (h, args) = self.arith_head(e);
+        if h != "Not" || args.len() != 1 {
+            return self.simp_int_le(e, true);
+        }
+        let (h2, a) = self.int_head(args[0]);
+        if a.len() != 4 || !matches!(h2.as_str(), "LE.le" | "GE.ge" | "LT.lt" | "GT.gt") {
+            return Ok(None);
+        }
+        let ty = self.cleanup_annotations(a[0]);
+        if !self.is_const_named(ty, "Int") {
+            return Ok(None);
+        }
+        let (x, y) = (a[2], a[3]);
+        let (e_new, thm) = match h2.as_str() {
+            "LE.le" => {
+                let one = self.mk_int_lit(&BigInt::one());
+                let s = self.mk_int_add(y, one);
+                (self.mk_int_le(s, x), "Int.not_le_eq")
+            }
+            "GE.ge" => {
+                let one = self.mk_int_lit(&BigInt::one());
+                let s = self.mk_int_add(x, one);
+                (self.mk_int_le(s, y), "Int.not_ge_eq")
+            }
+            "LT.lt" => (self.mk_int_le(y, x), "Int.not_lt_eq"),
+            _ => (self.mk_int_le(x, y), "Int.not_gt_eq"),
+        };
+        let h1 = self.mk_const_app(thm, &[], &[x, y]);
+        match self.simp_int_le(e_new, false)? {
+            None => Ok(Some((e_new, h1))),
+            Some((e2, h2)) => {
+                let one = self.m.st().lv.one();
+                let prop = self.m.st().sort(crate::level::LevelStore::ZERO);
+                let h = self.mk_const_app("Eq.trans", &[one], &[prop, e, e_new, e2, h1, h2]);
+                Ok(Some((e2, h)))
+            }
+        }
+    }
+
+    /// Lean's `Int.simpDvd?`.
+    fn simp_int_dvd(&mut self, e: Expr) -> R<Option<(Expr, Expr)>> {
+        let mut atoms = Vec::new();
+        let Some((d, mut le)) = self.int_dvd_cnstr(e, &mut atoms) else { return Ok(None) };
+        let atoms = self.int_sort(atoms, &mut [&mut le]);
+        if d.is_zero() {
+            return Ok(None);
+        }
+        let (dl, de) = (self.mk_int_lit(&d), self.iexpr_denote(&atoms, &le));
+        let lhs = self.mk_int_dvd(dl, de);
+        let p = le.norm();
+        let g = p.gcd_coeffs(&d);
+        let rl = self.iexpr_reflect(&le);
+        if !emod(&p.k, &g).is_zero() {
+            let r = self.mk_const_app("False", &[], &[]);
+            return Ok(Some((r, self.int_cert("dvd_eq_false", &atoms, &[dl, rl], lhs, r))));
+        }
+        let p = p.div(&g);
+        let d2 = ediv(&d, &g);
+        if le == p.to_expr() {
+            return Ok(None);
+        }
+        let (d2l, pd) = (self.mk_int_lit(&d2), self.ipoly_denote(&atoms, &p));
+        let rhs = self.mk_int_dvd(d2l, pd);
+        let rp = self.ipoly_reflect(&p);
+        let h = if g.is_one() {
+            self.int_cert("norm_dvd", &atoms, &[dl, rl, rp], lhs, rhs)
+        } else {
+            let gl = self.mk_int_lit(&g);
+            self.int_cert("norm_dvd_gcd", &atoms, &[dl, rl, d2l, rp, gl], lhs, rhs)
+        };
+        Ok(Some((rhs, h)))
+    }
+
+    /// Lean's `Int.simpExpr?`.
+    fn simp_int_expr(&mut self, input: Expr) -> R<Option<(Expr, Expr)>> {
+        let mut atoms = Vec::new();
+        let mut e = self.int_to_linear(input, &mut atoms);
+        let atoms = self.int_sort(atoms, &mut [&mut e]);
+        let p = e.norm();
+        if p.to_expr() == e {
+            return Ok(None);
+        }
+        let (re, rp) = (self.iexpr_reflect(&e), self.ipoly_reflect(&p));
+        let cx = self.int_context_expr(&atoms);
+        let refl = self.eager_refl_true();
+        let h = self.mk_const_app("Int.Internal.Linear.Expr.eq_of_norm_eq", &[], &[cx, re, rp, refl]);
+        let lhs = self.iexpr_denote(&atoms, &e);
+        let rhs = self.ipoly_denote(&atoms, &p);
+        let eq = self.mk_int_eq(lhs, rhs);
+        let h = self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[eq, h]);
+        Ok(Some((rhs, h)))
     }
 }
