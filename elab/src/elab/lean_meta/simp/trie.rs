@@ -122,7 +122,7 @@ unsafe fn join(cell: O, a: O, b: O) -> O {
 
 fn create(keys: O, value: O, i: usize) -> O {
     unsafe {
-        let empty = lean_rt::prims::array::mk_array(&[]);
+        let empty = empty_array_literal();
         if i < array_size(keys) {
             let key = array_get(keys, i);
             inc(key);

@@ -297,7 +297,6 @@ pub struct Exts {
     /// The import layer of the dependencies and the current module's imports among the build's modules, for
     /// extensions without records.
     entries_layer: usize,
-    empty: Option<O>,
     /// The extensions whose module states take the current module's records (`LeapMeta.decodedExtensions`), on first
     /// use.
     decoded: Option<rustc_hash::FxHashSet<String>>,
@@ -383,14 +382,6 @@ impl Exts {
         self.persistent_registry.as_ref().expect("persistent extension registry").extensions.get(&index).copied()
     }
 
-    /// Empty imported entry arrays are immutable and shared by every extension and module view.
-    fn empty_entries(&mut self) -> O {
-        *self.empty.get_or_insert_with(|| {
-            let o = lean_rt::prims::array::mk_array(&[]);
-            mark_persistent(o);
-            o
-        })
-    }
     fn version_object(&self, index: usize) -> O {
         let scope = if index & (1 << 63) != 0 { index & !(1 << 63) }
             else if index != 0 { self.version_scopes[index - 1] } else { 0 };
@@ -715,7 +706,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
                 inc(es);
                 es
             }
-            None => rt.host.exts.empty_entries(),
+            None => empty_array_literal(),
         });
     }
     let entries = lean_rt::prims::array::mk_array(&out);
@@ -1568,7 +1559,7 @@ fn module_entries<C: Core>(rt: &mut Rt<H<C>>, module: ModuleId, private: bool, n
     if let Some(&es) = rt.host.exts.module_entries.get(module.as_ref()).and_then(|parts| parts[private as usize].get(name)) {
         return es;
     }
-    rt.host.exts.empty_entries()
+    empty_array_literal()
 }
 
 /// The entries of an extension without records that the build modules the current module imports export, in import
@@ -2052,7 +2043,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
             for m in 0..rt.host.im.modules.len() {
                 per_module.push(match visible_image_entries(rt, m, &name, &image_table)? {
                     Some(es) => { inc(es); es },
-                    None => rt.host.exts.empty_entries(),
+                    None => empty_array_literal(),
                 });
             }
             let entries = lean_rt::prims::array::mk_array(&per_module);
@@ -2074,7 +2065,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let mut st = if let Some(descr) = scoped {
         let target = if from_entries { rt.host.exts.scoped_entries_layer } else { rt.host.exts.scoped_dependency_layer };
         scoped_state(rt, p, descr, ctx, target, |rt, m, private| {
-            Ok(cached_image_entries(rt, m, private, &name, &image_table)?.unwrap_or_else(|| rt.host.exts.empty_entries()))
+            Ok(cached_image_entries(rt, m, private, &name, &image_table)?.unwrap_or_else(empty_array_literal))
         })?
     } else if !source_map {
         // An arbitrary extension can depend on order and on empty modules' indices. Its imported state
@@ -2145,7 +2136,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         let current = rt.host.elab().m.st_ref().names.display(module);
         if let Some(&m) = rt.host.exts.module_indices.get(&current) {
             rt.host.exts.replay_local.insert(i);
-            let entries = visible_image_entries(rt, m, &name, &image_table)?.unwrap_or_else(|| rt.host.exts.empty_entries());
+            let entries = visible_image_entries(rt, m, &name, &image_table)?.unwrap_or_else(empty_array_literal);
             let add = unsafe { ctor_get(p, 3) };
             for k in 0..unsafe { array_size(entries) } {
                 let entry = unsafe { array_get(entries, k) };
