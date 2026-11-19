@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 
+from dependencies import PACKAGES
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 COMPARATOR = ROOT / 'elab/target/release/leap-elab'
@@ -18,7 +20,8 @@ SCRATCH = Path.home() / 'code/leap-scratch'
 LEAN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean'
 PROJECTS = {'comppoly': SCRATCH / 'projects/CompPoly',
             'compstark': SCRATCH / 'projects/CompStark',
-            'aeneas': SCRATCH / 'aeneas-lib/backends/lean'}
+            'aeneas': SCRATCH / 'aeneas-lib/backends/lean',
+            **{('mathlib-source' if p == 'mathlib' else p): root for p, root in PACKAGES.items()}}
 
 
 def read_rows(path):
@@ -308,7 +311,7 @@ def overlay_search_path(destination, roots):
             merge(source, destination)
 
 
-def prepare_environment(out, project, module, source, envdir, env):
+def prepare_environment(out, project, module, source, envdir, parser_export, env):
     """Import only stock's exact command prefix, with original declaration names and scope syntax."""
     command = json.loads((out / 'command.json').read_text())
     prefix = command['prefixModule']
@@ -355,7 +358,7 @@ def prepare_environment(out, project, module, source, envdir, env):
     with (modules / 'visibility.jsonl').open('a') as f:
         f.write(json.dumps({'module': True, 'absent': [], 'axioms': []}) + '\n')
     # Parser registration lives in the prefix; the target is parsed under that registration and its scopes.
-    target_parse = next(row for row in read_rows(SCRATCH / f'parse/stock/{envdir.name[:-4]}/export.jsonl')
+    target_parse = next(row for row in read_rows(parser_export)
                         if row.get('module') == module.split('.'))
     target_parse['imports'].append({'module': prefix.split('.'), 'exported': True, 'all': True, 'meta': False})
     with (out / 'environment/parse.jsonl').open('a') as f:
@@ -401,13 +404,35 @@ def run(args):
             raise RuntimeError(f'no pinned module source: {source}')
         envdir = SCRATCH / f'verif-elab/{args.project}-env'
         env = os.environ.copy()
+        env['PATH'] = str(LEAN.parent) + ':' + env['PATH']
+        if args.project in {'comppoly', 'compstark', 'aeneas'}:
+            parser_export = SCRATCH / f'parse/stock/{args.project}/export.jsonl'
+        else:
+            envdir = out / 'stock-inputs'
+            envdir.mkdir()
+            env['LEAN_PATH'] = (SCRATCH / 'verif-elab/comppoly-env/lean-path.txt').read_text().strip()
+            exporter = ROOT / 'bench/term-elab/export/.lake/build/bin/leapexport'
+            with (out / 'stock-inputs.log').open('w') as log:
+                subprocess.run([str(LEAN.parent / 'lake'), 'build', '-q'], cwd=ROOT / 'bench/term-elab/export',
+                               env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+                subprocess.run([str(LEAN.parent / 'lake'), 'build', '+' + args.module + ':olean'],
+                               cwd=PROJECTS['comppoly'], env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+                subprocess.run([str(exporter), f'--modules={envdir / "modules"}', args.module], cwd=project,
+                               env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+                subprocess.run([str(LEAN), '--run', str(ROOT / 'bench/term-elab/TermElab.lean'),
+                                'meta', str(envdir / 'meta'), args.module], cwd=project, env=env,
+                               stdout=log, stderr=subprocess.STDOUT, check=True)
+                parser_export = envdir / 'parse.jsonl'
+                subprocess.run([str(LEAN), '--run', str(HERE / 'ParseExport.lean'), str(parser_export), args.module],
+                               cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
+            (envdir / 'lean-path.txt').write_text(env['LEAN_PATH'] + '\n')
         env['LEAN_PATH'] = (envdir / 'lean-path.txt').read_text().strip()
         env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
         with (out / 'stock.log').open('w') as log:
             subprocess.run([str(LEAN), '--run', str(HERE / 'TacticDump.lean'), args.module,
                             str(source), args.selector, str(out), *args.trace], cwd=project, env=env,
                            stdout=log, stderr=subprocess.STDOUT, check=True)
-        command, checkout, modules, metadata = prepare_environment(out, project, args.module, source, envdir, env)
+        command, checkout, modules, metadata = prepare_environment(out, project, args.module, source, envdir, parser_export, env)
         env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
         native = out / 'native'
         with (out / 'native.log').open('w') as log:
@@ -507,7 +532,7 @@ def main():
     parser.add_argument('--out', type=Path, help='empty output directory (default: scratch/diverge-*)')
     args = parser.parse_args()
     if args.project == 'verification':
-        if args.module not in PROJECTS or args.selector not in {'term', 'tac'} or args.index is None:
+        if args.module not in {'comppoly', 'compstark', 'aeneas'} or args.selector not in {'term', 'tac'} or args.index is None:
             parser.error('use verification PROJECT {term|tac} INDEX (zero-based board index)')
     elif args.index is not None or (args.project == 'mathlib') == (args.selector is not None):
         parser.error('use PROJECT MODULE DECLARATION_OR_LINE, mathlib INDEX, or verification PROJECT {term|tac} INDEX')
@@ -522,7 +547,7 @@ def main():
     finally:
         if args.created_output:
             cleanup_prefix_cache(args.out / 'native')
-            for path in ['environment', 'prefix', 'source', 'stock-modules', 'native/deps']:
+            for path in ['environment', 'prefix', 'source', 'stock-modules', 'native/deps', 'stock-inputs']:
                 shutil.rmtree(args.out / path, ignore_errors=True)
 
 

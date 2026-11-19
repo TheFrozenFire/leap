@@ -1,6 +1,6 @@
 # File builds
 
-The end-to-end milestone of leap's [stack in Rust](../ideas/rust-stack.md): our stack builds whole files of real software-verification projects from their source text, every module of a project from its own output, with nothing from stock Lean in the path except the environments of the project's dependencies. The [term-mode](term-elab.md) and [verification](verif-elab.md) elaboration benchmarks are regression guards for the elaborator; this benchmark is the goal they serve.
+The end-to-end milestone of leap's [stack in Rust](../ideas/rust-stack.md): our stack builds whole files of real software-verification projects from their source text, each module from our own outputs of its imports, including dependency packages. Lean core remains the stock bootstrap environment. The [term-mode](term-elab.md) and [verification](verif-elab.md) elaboration benchmarks are regression guards for the elaborator; this benchmark is the goal they serve.
 
 ## The projects
 
@@ -8,7 +8,7 @@ CompPoly (`fd569e6`), [CompStark](https://github.com/zksecurity/CompStark) (`f8c
 
 ## The build
 
-A project's dependencies (Lean core, Std, Batteries, Mathlib and the other packages it requires) enter as their stock export, as in the verification benchmark. Each project module M is built from its source file and the outputs of its imports:
+A build graph includes the selected modules and their package imports. Lean core (`Init`, `Std`, `Lean`, and the toolchain's Lake libraries) enters as stock exports. Batteries, Qq, Aesop, Plausible, ImportGraph, LeanSearchClient, Cli, ProofWidgets' Lean libraries and Mathlib use the pinned sources under CompPoly's `.lake/packages`; the three projects use their pinned roots above. Each module M is built from its source file and the outputs of its imports:
 
 1. parse the file with our parser, including the notations, syntax and macros declared in M and its imports;
 2. elaborate every command of the file;
@@ -18,6 +18,10 @@ A project's dependencies (Lean core, Std, Batteries, Mathlib and the other packa
 A project module's output is only ever produced by our stack: stock's version of a project module is never loaded, and no command falls back to stock Lean. Lean code that a file runs (tactics, macros, elaborators and initializers written in Lean) runs on our stack's meta layer.
 
 A module that fails is stood in for by stock's export of it, so that its importers can be measured; a module with a stand-in in its import closure is measured on stand-ins and is not ours. Those measurements rank what to build next.
+
+`bench/file-build/dependencies.sh OUT PROJECT [MODULE...]` builds the selected dependency graph through `remote-run`. `PROJECT` is `small` (the eight small packages together), a package name (`batteries`, `Qq`, `aesop`, `plausible`, `Cli`, `importGraph`, `LeanSearchClient`, `proofwidgets`, `mathlib`), or `comppoly`, `compstark`, `aeneas`. Named modules select their import closure. `mathlib` defaults to the union of the three projects' Mathlib imports; `mathlib Mathlib` builds the complete library. The graph runs in import order in one build, so package boundaries preserve our constants, native extension entries, parser state and stand-in propagation. A focused run rebuilds its package import closure. Stock artifacts provide comparison data and failed-module stand-ins; successful modules are always built from source.
+
+`OUT/inputs` holds the filtered stock module and metadata exports, parser input, source links, module owners and expected module list. Its kernel input exports only the external bootstrap imports: declarations of packages being built never enter the kernel base. `OUT/build` holds the combined build and module artifacts; `OUT/packages/P` holds each package's status rows and links to its artifacts. `OUT/summary.json` reports completeness and the headline: compatible modules built on own imports out of all selected modules, dependencies included. Dependency validation runs separately from the fast per-head regression lane, with the project import union before the complete Mathlib library.
 
 ## The numbers
 
@@ -40,12 +44,16 @@ Wall time is not recorded. A module that fails is reported with the first comman
 
 `bench/file-build/diverge.sh PROJECT MODULE DECLARATION_OR_LINE` compares tactic goals against stock Lean 4.35 on the pinned project's stock import environment. It exports the exact command prefix, restores module visibility, naming caches and scope directives, and records stock InfoTrees and native InfoTree tactic steps. `remote-run` builds and runs the probe on a Boat VM and returns its reports to the host. `--out DIR` selects an empty output directory; `--trace CLASS` enables traces on both sides; `--bin PATH` selects an instrumented binary with its matching checkout image already on the VM. The command prints the first recorded difference with both goal lists before and after. `report.txt` and `report.json` retain every step and available messages, including native `M.messages`. Source ranges and repeated visits align steps. Comparison ignores whitespace, goal tags, metavariable IDs and the export format's `have`/`let` flag; other printed differences remain diagnostic. Tactic snapshots include speculative runs that backtracking discards and show implementation-detail locals on both sides. The probe also compares the selected declarations’ types and values under the module compatibility contract, including hygienic-name sharing; `native/command.bin` retains their diagnostic terms. Source-indexed structural term checkpoints include expected types, values and binder types before declaration reset; live `do` checkpoints capture each element before its enclosing binders close. These locate differences hidden by goal pretty printing. Missing tactic records are explicit gaps. No checked module output is produced. Exit codes: 0 for agreement, 1 for a difference or incomplete comparison, 2 for a probe error.
 
+Dependency modules use `bench/file-build/diverge.sh PACKAGE MODULE DECLARATION_OR_LINE`; use `mathlib-source` as the package selector for a Mathlib source module. Stock module and parser inputs are prepared privately from the pinned package. The `mathlib INDEX` form below selects a corpus line.
+
 Type and value differences print the first differing subterm on each side and its structural path (`type.binderType`, `value.body.argument`, …), visiting functions before arguments and binder types before bodies. A matching recorded term checkpoint identifies the producing syntax when available. `bench/file-build/diverge.sh mathlib INDEX` diagnoses a zero-based line of the term-elab Mathlib corpus in the benchmark's module environment, replaying its expanded syntax with later instances hidden. Corpus comparison also checks the statements and definition bodies of referenced auxiliary declarations. Corpus checkpoints use syntax paths (`decl.c[1].c[2]`, …) in `syntax.txt`, since corpus syntax has no source positions.
 
 `bench/file-build/diverge.sh verification PROJECT {term|tac} INDEX` diagnoses a verification guard using the board's zero-based index within that project's term or tactic partition. It uses the pinned verification corpus, project snapshot and import path, and the benchmark's options and hidden declarations. Both corpus modes retain speculative tactic visits and print formatted tactics with syntax paths. `LEAP_PROFILE_META=1` retains the meta-layer profile in `native.log`; its raw totals include import-state preparation excluded from benchmark counts. Use an ordinary focused `leap-elab run` when measuring elaboration without diagnostic recording.
 
 
 ## The board
+
+The per-head project regression board uses stock package imports. Dependency builds report package columns as well and count those modules in their end-to-end headline.
 
 | | aeneas | comppoly | compstark |
 | --- | ---: | ---: | ---: |

@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Build pinned dependency packages and their importers on our own import outputs."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+SCRATCH = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
+LEAN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean'
+LIBRARIES = {'batteries': 'Batteries', 'Qq': 'Qq', 'aesop': 'Aesop', 'plausible': 'Plausible',
+             'Cli': 'Cli', 'importGraph': 'ImportGraph', 'LeanSearchClient': 'LeanSearchClient',
+             'proofwidgets': 'ProofWidgets', 'mathlib': 'Mathlib'}
+PROJECTS = {'comppoly': SCRATCH / 'projects/CompPoly', 'compstark': SCRATCH / 'projects/CompStark',
+            'aeneas': SCRATCH / 'aeneas-lib/backends/lean'}
+PACKAGES = {p: PROJECTS['comppoly'] / '.lake/packages' / p for p in LIBRARIES}
+SOURCES = {**PACKAGES, **PROJECTS}
+
+
+def source(root, module):
+    return root / (module.replace('.', '/') + '.lean')
+
+
+def run(args, env, cwd=None, stdout=None):
+    print('+', ' '.join(map(str, args)), flush=True)
+    subprocess.run(list(map(str, args)), env=env, cwd=cwd, stdout=stdout, check=True)
+
+
+def import_plan(export):
+    names = (export / 'modules.txt').read_text().splitlines()
+    imports = []
+    for line in (export / 'imports.txt').read_text().splitlines():
+        row = []
+        for token in line.split():
+            match = re.fullmatch(r'(\d+)([pam]*)', token)
+            if match is None:
+                raise ValueError(f'invalid import: {token}')
+            row.append((int(match[1]), match[2]))
+        imports.append(row)
+    if len(names) != len(imports):
+        raise ValueError('module and import counts differ')
+    return names, imports
+
+
+def filter_inputs(export, meta, destination, targets):
+    """Keep exactly the targets' import closure, preserving import flags and module ownership."""
+    names, imports = import_plan(export)
+    by_name = {name: i for i, name in enumerate(names)}
+    keep = set()
+    todo = [by_name[name] for name in targets]
+    while todo:
+        i = todo.pop()
+        if i in keep:
+            continue
+        keep.add(i)
+        todo.extend(j for j, _ in imports[i])
+    order = sorted(keep)
+    index = {old: new for new, old in enumerate(order)}
+    modules, metadata = destination / 'modules', destination / 'meta'
+    modules.mkdir(parents=True)
+    metadata.mkdir()
+    visibility = (export / 'visibility.jsonl').read_text().splitlines()
+    for new, old in enumerate(order):
+        (modules / f'{new}.bin').symlink_to((export / f'{old}.bin').resolve())
+        (metadata / f'{new}.jsonl').symlink_to((meta / f'{old}.jsonl').resolve())
+    text = ''.join(names[i] + '\n' for i in order)
+    (modules / 'modules.txt').write_text(text)
+    (metadata / 'modules.txt').write_text(text)
+    (metadata / 'head.jsonl').symlink_to((meta / 'head.jsonl').resolve())
+    (modules / 'imports.txt').write_text(''.join(' '.join(str(index[j]) + flags for j, flags in imports[i]) + '\n' for i in order))
+    (modules / 'visibility.jsonl').write_text(''.join(visibility[i] + '\n' for i in order))
+    return [names[i] for i in order], [[(index[j], flags) for j, flags in imports[i]] for i in order]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('out', type=Path, help='new output directory')
+    parser.add_argument('project', choices=['small', *LIBRARIES, *PROJECTS])
+    parser.add_argument('modules', nargs='*', help='focused modules; mathlib defaults to the three projects\' union import closure')
+    args = parser.parse_args()
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    inputs = out / 'inputs'
+    inputs.mkdir()  # Refuse to mix an existing plan or partial build with a new build.
+    env = dict(os.environ)
+    env['PATH'] = str(LEAN.parent) + ':' + env['PATH']
+    env['LEAN_PATH'] = (SCRATCH / 'verif-elab/comppoly-env/lean-path.txt').read_text().strip()
+    exporter = ROOT / 'bench/term-elab/export/.lake/build/bin/leapexport'
+    run([LEAN.parent / 'lake', 'build', '-q'], env, ROOT / 'bench/term-elab/export')
+    if args.project in PROJECTS:
+        envdir = SCRATCH / f'verif-elab/{args.project}-env'
+        export, meta = envdir / 'modules', envdir / 'meta'
+        env['LEAN_PATH'] = (envdir / 'lean-path.txt').read_text().strip()
+        targets = args.modules or [m for m in (export / 'modules.txt').read_text().splitlines()
+                                   if source(PROJECTS[args.project], m).is_file()]
+    elif args.project == 'mathlib':
+        export, meta = SCRATCH / 'term-elab/mathlib-modules', SCRATCH / 'term-elab/meta'
+        if args.modules:
+            targets = args.modules
+        else:
+            union = set()
+            for p in PROJECTS:
+                union.update(m for m in (SCRATCH / f'verif-elab/{p}-env/modules/modules.txt').read_text().splitlines()
+                             if m == 'Mathlib' or m.startswith('Mathlib.'))
+            targets = [m for m in (export / 'modules.txt').read_text().splitlines() if m in union]
+    else:
+        packages = [p for p in LIBRARIES if p != 'mathlib'] if args.project == 'small' else [args.project]
+        # Default Lean libraries, excluding test, demo and executable targets.
+        targets = args.modules or [LIBRARIES[p] for p in packages]
+        # Stock artifacts are the comparison oracle, never the source of successful module outputs.
+        run([LEAN.parent / 'lake', 'build', *('+' + m + ':olean' for m in targets)], env, PROJECTS['comppoly'])
+        stock = inputs / 'stock'
+        stock.mkdir()
+        export, meta = stock / 'modules', stock / 'meta'
+        run([exporter, f'--modules={export}', *targets], env, PROJECTS['comppoly'])
+        run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', meta, *targets], env, PROJECTS['comppoly'])
+    names, imports = filter_inputs(export, meta, inputs, targets)
+    owners = {}
+    checkout = inputs / 'source'
+    checkout.mkdir()
+    for name in names:
+        providers = [p for p, root in SOURCES.items() if source(root, name).is_file()]
+        if len(providers) > 1:
+            raise ValueError(f'ambiguous source module {name}: {providers}')
+        if providers:
+            package = providers[0]
+            owners[name] = package
+            path = source(checkout, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(source(SOURCES[package], name))
+    external = sorted({names[j] for i, name in enumerate(names) if name in owners
+                       for j, _ in imports[i] if names[j] not in owners})
+    unexpected = [m for m in external if m.split('.')[0] not in {'Init', 'Std', 'Lean', 'Lake'}]
+    if unexpected:
+        raise ValueError(f'non-bootstrap imports have no source: {unexpected}')
+    (inputs / 'external-roots.txt').write_text(''.join(m + '\n' for m in external))
+    (inputs / 'owners.json').write_text(json.dumps(owners) + '\n')
+    (inputs / 'expected-modules.txt').write_text(''.join(m + '\n' for m in names if m in owners))
+    (inputs / 'lean-path.txt').write_text(env['LEAN_PATH'] + '\n')
+    # Export only the external roots: no target or rebuilt package declaration may enter the trusted base.
+    with (inputs / 'kernel.ndjson').open('w') as f:
+        run([exporter, *external], env, stdout=f)
+    run([LEAN, '--run', HERE / 'ParseExport.lean', inputs / 'parse.jsonl', *targets], env)
+    env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(ROOT / 'elab/lean-meta/.lake/build/lib/lean')
+    build = out / 'build'
+    try:
+        run([ROOT / 'elab/target/release/leap-elab', 'build', checkout, inputs / 'modules', inputs / 'meta',
+             inputs / 'parse.jsonl', inputs / 'kernel.ndjson', build, *targets], env)
+    finally:
+        if (build / 'status.jsonl').exists():
+            by_package = {}
+            for line in (build / 'status.jsonl').read_text().splitlines():
+                row = json.loads(line)
+                package = owners[row['module']]
+                by_package.setdefault(package, []).append(line)
+            for package, lines in by_package.items():
+                destination = out / 'packages' / package
+                destination.mkdir(parents=True, exist_ok=True)
+                (destination / 'status.jsonl').write_text('\n'.join(lines) + '\n')
+                for line in lines:
+                    module = json.loads(line)['module']
+                    for suffix in ('.bin', '.jsonl', '.entries', '.diff.json', '.messages'):
+                        artifact = build / (module + suffix)
+                        link = destination / artifact.name
+                        if artifact.is_file() and not link.exists():
+                            link.symlink_to(artifact)
+            expected = set(owners)
+            actual = [json.loads(line)['module'] for line in (build / 'status.jsonl').read_text().splitlines()]
+            summary = {'complete': len(actual) == len(set(actual)) and set(actual) == expected,
+                       'expected': len(expected), 'recorded': len(actual)}
+            records = [json.loads(line) for line in (build / 'status.jsonl').read_text().splitlines()]
+            summary['compatibleOnOwnImports'] = sum(r['status'] == 'built' and r.get('compatible', False)
+                                                    and not r['onStandIns'] for r in records)
+            (out / 'summary.json').write_text(json.dumps(summary) + '\n')
+            # The shared build owns every module artifact; package columns retain the original rows.
+            print(f"Compatible modules built on own imports: {summary['compatibleOnOwnImports']} / {summary['expected']} (including dependencies)", flush=True)
+            run([sys.executable, HERE / 'board.py', out / 'packages', SCRATCH / 'baseline-run/out'], env)
+
+
+if __name__ == '__main__':
+    main()
