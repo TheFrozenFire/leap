@@ -477,13 +477,16 @@ fn lean_throw<C: Core>(rt: &mut Rt<H<C>>, thrower: &str, args: &[u64], ctx: &[u6
     rt.call(f, &all)
 }
 
-fn local_decl(context: O, id: O) -> R<Option<O>> {
+fn id_decl(map: O, id: O) -> R<Option<O>> {
     unsafe {
-        let map = ctor_get(context, 0);
         let hash = lean_rt::name::mix_hash(0, lean_rt::name::name_hash(id));
         super::phm::phm_find(map, hash, |other| Ok(lean_rt::name::name_eq(id, other)))
             .map(|entry| entry.map(|(_, decl)| decl))
     }
+}
+
+fn local_decl(context: O, id: O) -> R<Option<O>> {
+    id_decl(unsafe { ctor_get(context, 0) }, id)
 }
 
 fn fvar_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -633,6 +636,25 @@ fn get_unfoldable_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { get_u
 fn get_unfoldable_const_no_ex<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { get_unfoldable(rt, a, true) }
 
 pub(super) fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    // inferFVarType and inferMVarType return the actual declaration type. Its subterms may
+    // be hash-consed in the caller's state (for example, in grind's E-graph).
+    let e = a[0] as O;
+    let tag = terms::tag_of(rt, e)?;
+    if tag == 1 || tag == 2 {
+        let id = terms::field(rt, e, 0)?;
+        let ty = unsafe {
+            if tag == 1 {
+                local_decl(ctor_get(a[1] as O, MCTX_LCTX), id)?.map(|d| ctor_get(d, 3))
+            } else {
+                let mctx = ctor_get(*cell_val(a[2] as O), 0);
+                id_decl(ctor_get(mctx, state::mctx::DECLS), id)?.map(|d| ctor_get(d, 2))
+            }
+        };
+        if let Some(ty) = ty {
+            inc(ty);
+            return ok(ty);
+        }
+    }
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
     // A variable no context declares (grind's `introNext` takes the level of a type that mentions the hypothesis
     // it is about to add) is looked up only where its type is needed, as Lean's `inferType` does.

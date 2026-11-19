@@ -21,7 +21,7 @@ use lean_rt::obj::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// `MetavarContext`'s fields.
-mod mctx {
+pub(super) mod mctx {
     pub const DEPTH: usize = 0;
     pub const LMVAR_COUNTER: usize = 2;
     pub const MVAR_COUNTER: usize = 3;
