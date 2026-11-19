@@ -1179,11 +1179,34 @@ pub(super) fn module_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: O) -> R<O>
 }
 
 /// Whether `env` (borrowed) is an `Environment` in its public scope (`isExporting`).
-/// Names `contains` found: persistent ones by address, those Lean code built by their structure (retained).
+/// Names `contains` found: persistent ones by address, those Lean code built by their structure (retained), and the
+/// latest found objects by address in a direct-mapped table (Lean code asks for the same name objects again and again).
 #[derive(Default)]
 pub struct Found {
     persistent: FxHashSet<usize>,
     built: FxHashSet<NameKey>,
+    recent: RecentNames,
+}
+
+/// Addresses of found names, one per slot of their address bits: each a persistent name or one `built` retains.
+struct RecentNames(Box<[std::cell::Cell<usize>; 256]>);
+
+impl Default for RecentNames {
+    fn default() -> Self {
+        RecentNames(Box::new(std::array::from_fn(|_| std::cell::Cell::new(0))))
+    }
+}
+
+impl RecentNames {
+    #[inline]
+    fn slot(&self, name: O) -> &std::cell::Cell<usize> {
+        &self.0[(name as usize >> 4) & 255]
+    }
+    fn clear(&self) {
+        for c in self.0.iter() {
+            c.set(0);
+        }
+    }
 }
 
 impl Found {
@@ -1191,20 +1214,33 @@ impl Found {
         self.persistent.is_empty() && self.built.is_empty()
     }
     /// Whether `name` (borrowed) was found.
+    #[inline]
     pub(super) fn contains(&self, name: O) -> bool {
-        if unsafe { (*name).rc } == 0 { self.persistent.contains(&(name as usize)) } else { self.built.contains(&NameKey(name)) }
+        let slot = self.recent.slot(name);
+        if slot.get() == name as usize {
+            return true;
+        }
+        let found = if unsafe { (*name).rc } == 0 { self.persistent.contains(&(name as usize)) } else { self.built.contains(&NameKey(name)) };
+        // A built name equal to a retained one is another object: only the retained ones' addresses stay valid.
+        if found && (unsafe { (*name).rc } == 0 || self.built.get(&NameKey(name)).is_some_and(|k| k.0 == name)) {
+            slot.set(name as usize);
+        }
+        found
     }
     /// Note `name` (borrowed) found.
     pub(super) fn insert(&mut self, name: O) {
         if unsafe { (*name).rc } == 0 {
             self.persistent.insert(name as usize);
+            self.recent.slot(name).set(name as usize);
         } else if !self.built.contains(&NameKey(name)) {
             inc(name);
             self.built.insert(NameKey(name));
+            self.recent.slot(name).set(name as usize);
         }
     }
     pub fn clear(&mut self) {
         self.persistent.clear();
+        self.recent.clear();
         for k in self.built.drain() {
             dec(k.0);
         }
@@ -1216,7 +1252,11 @@ impl Clone for Found {
         for k in &self.built {
             inc(k.0);
         }
-        Found { persistent: self.persistent.clone(), built: self.built.clone() }
+        let recent = RecentNames::default();
+        for (a, b) in recent.0.iter().zip(self.recent.0.iter()) {
+            a.set(b.get());
+        }
+        Found { persistent: self.persistent.clone(), built: self.built.clone(), recent }
     }
 }
 
