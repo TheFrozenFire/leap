@@ -1163,6 +1163,7 @@ pub struct Rt<'a> {
     pub names: &'a mut Names,
     pub ex: &'a Exprs,
     pub env: &'a Env,
+    pub boot: Option<(&'a Exprs, &'a Env)>,
     pub k: &'a Kinds,
     pub src: Rc<str>,
     /// The elaborator's scope, for resolving namespaces.
@@ -1180,8 +1181,8 @@ pub trait NsScope {
 }
 
 impl<'a> Rt<'a> {
-    pub fn new(names: &'a mut Names, ex: &'a Exprs, env: &'a Env, k: &'a Kinds, src: Rc<str>, ns: &'a dyn NsScope, memo: Memo) -> Rt<'a> {
-        Rt { names, ex, env, k, src, ns, g: Graph::default(), memo }
+    pub fn new(names: &'a mut Names, ex: &'a Exprs, env: &'a Env, boot: Option<(&'a Exprs, &'a Env)>, k: &'a Kinds, src: Rc<str>, ns: &'a dyn NsScope, memo: Memo) -> Rt<'a> {
+        Rt { names, ex, env, boot, k, src, ns, g: Graph::default(), memo }
     }
 }
 
@@ -1193,7 +1194,8 @@ impl Interp for Rt<'_> {
         self.names
     }
     fn pred(&mut self, f: &V, arg: Arg) -> Result<bool, String> {
-        let mut e = Eval::new(self.names, self.ex, self.env, &mut self.g, self.k, &mut self.memo);
+        let (ex, env) = self.boot.unwrap_or((self.ex, self.env));
+        let mut e = Eval::new(self.names, ex, env, &mut self.g, self.k, &mut self.memo);
         e.src = self.src.clone();
         let a = match arg {
             Arg::Char(c) => V::Nat(c as u64),

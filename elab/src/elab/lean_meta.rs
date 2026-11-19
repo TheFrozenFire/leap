@@ -410,6 +410,8 @@ thread_local! {
     static META_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The modules a file build's meta layer imports (its dependencies' roots), given before the meta layer loads.
     static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    /// The file build's own modules, excluded from stock image extension entries even when loaded by `LeapMeta`.
+    static BUILD_MODULES: std::cell::RefCell<rustc_hash::FxHashSet<String>> = std::cell::RefCell::new(Default::default());
     /// The records of a file build's own modules whose entries the module states of extensions take (simp sets,
     /// `grind`, `ext`, …), by module, in the order the modules added them.
     static RECORD_REVISION: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1692,9 +1694,14 @@ pub fn stand_in_entries<C: Core>(module: &str) -> Result<(), String> {
 /// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
 /// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules are then outside the meta layer's
 /// imports: entering a module whose view has them leaves their entries to the engine.
-pub fn set_build_imports(names: &[String], snapshot: &std::path::Path) {
+pub fn set_build_imports(names: &[String], build_modules: &[String], snapshot: &std::path::Path) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
+    BUILD_MODULES.with(|b| *b.borrow_mut() = build_modules.iter().cloned().collect());
     image_index::set_snapshot(snapshot);
+}
+
+pub(self) fn is_build_module(name: &str) -> bool {
+    BUILD_MODULES.with(|b| b.borrow().contains(name))
 }
 
 #[cfg(test)]
