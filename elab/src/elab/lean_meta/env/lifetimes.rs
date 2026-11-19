@@ -295,9 +295,9 @@ mod tests {
             let empty = State(lean_rt::prims::array::mk_array(&[]));
             rt.host.exts.module_indices = FxHashMap::from_iter([("A".into(), 0), ("Gap".into(), 1), ("B".into(), 2)]);
             for (module, entries) in [(0, a.0), (1, empty.0), (2, b.0)] {
-                for part in [0, 2] { rt.host.im.set_olean_entries(module, part, FxHashMap::from_iter([(name.clone(), entries)])); }
+                for part in [0, 2] { rt.host.im.set_olean_entries(module, part, FxHashMap::from_iter([(name.as_str().into(), entries)])); }
             }
-            rt.host.im.set_olean_entries(2, 2, FxHashMap::from_iter([(name.clone(), private_b.0)]));
+            rt.host.im.set_olean_entries(2, 2, FxHashMap::from_iter([(name.as_str().into(), private_b.0)]));
             let views = [
                 ("First", vec![("A", false), ("B", false)], vec![a.0, b.0]),
                 ("Alias", vec![("A", true), ("Gap", false), ("B", false)], vec![a.0, b.0]),

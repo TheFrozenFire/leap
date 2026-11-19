@@ -1,9 +1,10 @@
 //! The images of an import closure: each module's `.ir` (with `.ir.sig`) and, on demand, its `.olean`
 //! parts, found on a search path laid out as Lean's `LEAN_PATH` (`A/B/C.ir` for module `A.B.C`).
-use crate::name::{Comp, components, name_string};
+use crate::name::{Comp, NameKey, components, name_string};
 use crate::obj::*;
 use crate::region::{self, Region, module_data};
 use std::path::PathBuf;
+use std::rc::Rc;
 use rustc_hash::FxHashMap;
 
 pub struct Module {
@@ -14,13 +15,17 @@ pub struct Module {
     pub path: PathBuf,
 }
 
+pub type ImageEntries = FxHashMap<Rc<str>, O>;
+
 pub struct Images {
     pub search: Vec<PathBuf>,
     pub modules: Vec<Module>,
     /// Changes when another immutable object region is mapped.
     pub generation: usize,
     /// The first exported array of each extension name, by module and image part.
-    entries_by_part: FxHashMap<(usize, usize), FxHashMap<String, O>>,
+    entries_by_part: FxHashMap<(usize, usize), ImageEntries>,
+    /// Names borrowed from immutable images share one decoded key across modules.
+    entry_names: FxHashMap<NameKey, Rc<str>>,
 }
 
 fn rel_path(n: O) -> PathBuf {
@@ -36,7 +41,7 @@ fn rel_path(n: O) -> PathBuf {
 
 impl Images {
     pub fn new(search: Vec<PathBuf>) -> Self {
-        Images { search, modules: Vec::new(), generation: 1, entries_by_part: FxHashMap::default() }
+        Images { search, modules: Vec::new(), generation: 1, entries_by_part: FxHashMap::default(), entry_names: FxHashMap::default() }
     }
 
     pub fn imported(search: Vec<PathBuf>, roots: &[O]) -> Result<Self, region::Error> {
@@ -45,12 +50,19 @@ impl Images {
         Ok(images)
     }
 
-    pub fn olean_entries(&mut self, module: usize, part: usize) -> Result<&FxHashMap<String, O>, region::Error> {
+    pub fn olean_entries(&mut self, module: usize, part: usize) -> Result<&ImageEntries, region::Error> {
         let key = (module, part);
         if !self.entries_by_part.contains_key(&key) {
             let root = self.olean(module)?[part].root;
             let entries = unsafe { ctor_get(root, module_data::ENTRIES) };
-            self.entries_by_part.insert(key, Self::index_entries(entries));
+            let mut index = ImageEntries::default();
+            for i in 0..unsafe { array_size(entries) } {
+                let pair = unsafe { array_get(entries, i) };
+                let name = unsafe { ctor_get(pair, 0) };
+                let text = self.entry_names.entry(NameKey(name)).or_insert_with(|| Rc::from(name_string(name)));
+                index.entry(Rc::clone(text)).or_insert_with(|| unsafe { ctor_get(pair, 1) });
+            }
+            self.entries_by_part.insert(key, index);
         }
         Ok(&self.entries_by_part[&key])
     }
@@ -66,7 +78,7 @@ impl Images {
     }
 
     /// Install borrowed arrays from this module's mapped images. The mappings own them for the process lifetime.
-    pub fn set_olean_entries(&mut self, module: usize, part: usize, entries: FxHashMap<String, O>) {
+    pub fn set_olean_entries(&mut self, module: usize, part: usize, entries: ImageEntries) {
         self.entries_by_part.insert((module, part), entries);
     }
 

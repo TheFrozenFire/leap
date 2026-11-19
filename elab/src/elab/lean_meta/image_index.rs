@@ -1,5 +1,5 @@
 //! The locations of each extension's exported arrays in the immutable dependency images.
-use lean_rt::images::Images;
+use lean_rt::images::{ImageEntries, Images};
 use lean_rt::name::name_string;
 use lean_rt::obj::O;
 use lean_rt::region::Region;
@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 thread_local! {
     static SNAPSHOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
@@ -46,8 +47,8 @@ impl Location {
     }
 }
 
-type Directory = FxHashMap<String, Vec<Location>>;
-type PartIndices = [FxHashMap<String, O>; 2];
+type Directory = FxHashMap<Rc<str>, Vec<Location>>;
+type PartIndices = [ImageEntries; 2];
 
 fn key(images: &Images, regions: &[[Region; 3]]) -> blake3::Hash {
     let mut h = blake3::Hasher::new();
