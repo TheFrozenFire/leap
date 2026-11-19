@@ -5,6 +5,7 @@ pub use set::NameSet;
 
 use hashbrown::HashTable;
 use rustc_hash::FxHashMap;
+use std::hash::BuildHasher;
 use std::path::Path;
 
 /// A name: an index into [`Names`]; 0 is the anonymous name.
@@ -227,12 +228,12 @@ impl Names {
         compute(self, &mut self.lean_hashes.borrow_mut(), n)
     }
     /// The base's symbol `s`.
-    fn base_sym(&self, s: &str, hash: u64) -> Option<u32> {
+    fn base_sym(&self, s: &str) -> Option<u32> {
         let t = self.base.sym_table;
         if t.is_empty() {
             return None;
         }
-        let mut i = slot(hash, t.len());
+        let mut i = slot(str_hash(s), t.len());
         loop {
             if t[i] == 0 {
                 return None;
@@ -262,41 +263,38 @@ impl Names {
             i = (i + 1) & (t.len() - 1);
         }
     }
-    fn find_symbol(&self, s: &str, hash: u64) -> Option<u32> {
-        self.base_sym(s, hash).or_else(|| self.str_map.find(hash, |&id| self.sym_str(id) == s).copied())
-    }
     pub fn sym(&mut self, s: &str) -> u32 {
-        let hash = str_hash(s);
-        if let Some(id) = self.find_symbol(s, hash) {
-            return id;
-        }
-        let id = self.sym_end.len() as u32;
-        self.sym_bytes.extend_from_slice(s.as_bytes());
-        self.sym_end.push(self.sym_bytes.len() as u32);
-        self.str_map.insert_unique(hash, id, |&id| str_hash(symbol(&self.sym_bytes, &self.sym_end, id)));
-        id
+        if let Some(id) = self.base_sym(s) { return id; }
+        let key = |id| symbol(&self.sym_bytes, &self.sym_end, id);
+        let entry = self.str_map.entry(rustc_hash::FxBuildHasher.hash_one(s),
+            |&id| key(id) == s, |&id| rustc_hash::FxBuildHasher.hash_one(key(id)));
+        *entry.or_insert_with(|| {
+            let id = self.sym_end.len() as u32;
+            self.sym_bytes.extend_from_slice(s.as_bytes());
+            self.sym_end.push(self.sym_bytes.len() as u32);
+            id
+        }).get()
     }
     pub fn sym_str(&self, i: u32) -> &str {
         symbol(&self.sym_bytes, &self.sym_end, i)
     }
     pub fn mk(&mut self, pre: Name, p: Part) -> Name {
         let hash = part_hash(pre, p);
-        if let Some(n) = self.find_part(pre, p, hash) {
-            return n;
-        }
-        let n = Name(self.len() as u32);
-        let (num, val) = match p {
-            Part::Str(s) => (0, s as u64),
-            Part::Num(k) => (1, k),
-        };
-        self.nodes.push(BNode { pre: pre.0, num, val });
-        let d = self.num_parts(pre) as u32 + 1;
-        self.depth.push(d);
-        self.map.insert_unique(hash, n, |id| {
+        if let Some(n) = self.base_find(pre, p, hash) { return n; }
+        let entry = self.map.entry(hash, |id| self.nodes[id.0 as usize].matches(pre, p), |id| {
             let node = self.nodes[id.0 as usize];
             part_hash(Name(node.pre), node.part())
         });
-        n
+        *entry.or_insert_with(|| {
+            let name = Name(self.nodes.len() as u32);
+            let (num, val) = match p {
+                Part::Str(s) => (0, s as u64),
+                Part::Num(k) => (1, k),
+            };
+            self.nodes.push(BNode { pre: pre.0, num, val });
+            self.depth.push(self.depth[pre.0 as usize] + 1);
+            name
+        }).get()
     }
     pub fn find(&self, pre: Name, p: Part) -> Option<Name> {
         self.find_part(pre, p, part_hash(pre, p))
@@ -305,7 +303,9 @@ impl Names {
         self.base_find(pre, p, hash).or_else(|| self.map.find(hash, |id| self.nodes[id.0 as usize].matches(pre, p)).copied())
     }
     pub fn find_str(&self, pre: Name, s: &str) -> Option<Name> {
-        let symbol = self.find_symbol(s, str_hash(s))?;
+        let symbol = self.base_sym(s).or_else(|| {
+            self.str_map.find(rustc_hash::FxBuildHasher.hash_one(s), |&id| self.sym_str(id) == s).copied()
+        })?;
         self.find(pre, Part::Str(symbol))
     }
     pub fn str(&mut self, pre: Name, s: &str) -> Name {
