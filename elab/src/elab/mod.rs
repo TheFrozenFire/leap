@@ -105,8 +105,8 @@ pub struct Scope {
     pub erased_instances: Vec<Name>,
     /// `attribute [-simp]` declarations.
     pub erased_simp: Vec<Name>,
-    /// Local simp theorems (simp set, declaration, `←`), in force until the scope ends.
-    pub local_simp: Vec<(Name, Name, bool)>,
+    /// What local simp attributes changed in the simp sets, undone when the scope ends.
+    pub local_simp: Vec<crate::info::LocalSimpMark>,
     pub local_red: Vec<(Name, crate::info::Red)>,
     /// The module's `local` native macros (`syntax_cmds::native_macro`), by declaration order.
     pub local_macros: Vec<(u64, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
@@ -403,6 +403,7 @@ pub struct Elab<C: Core> {
     /// Realizations an asynchronous proof made that stay on its branch (not reserved names): the module's
     /// environment does not contain them, so map-declaration extensions export no entry of theirs.
     pub(in crate::elab) branch_only_realized: rustc_hash::FxHashSet<Name>,
+    equation_views: predef::EquationViews,
     /// The realizations on the current declaration's branch.
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
@@ -566,6 +567,7 @@ impl<C: Core> Elab<C> {
             decl_attrs: false,
             branch_aux: Default::default(),
             async_realized: Default::default(),
+            equation_views: Default::default(),
             branch_only_realized: Default::default(),
             branch_realized: Default::default(),
             realized_undo: Vec::new(),

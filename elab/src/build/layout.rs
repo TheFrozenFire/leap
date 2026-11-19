@@ -2,6 +2,7 @@
 //! source file is in the project's checkout) and which are dependencies, the build order (the dependencies in the
 //! export's order, then the project's modules in theirs: the export's order is an import order, and no dependency
 //! imports a project module), and the environment of the dependencies alone, built from their stock export.
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 pub struct Layout {
@@ -85,15 +86,13 @@ impl Layout {
 
     /// The dependencies' stock export and elaboration data under `dir` (`export/`, `meta/`), renumbered in build
     /// order: links to the stock files, with `modules.txt`, `imports.txt` and `visibility.jsonl` for them alone.
-    pub fn deps_dirs(&self, export: &Path, meta: &Path, dir: &Path) -> (PathBuf, PathBuf) {
+    /// Return the project visibility rows used to compare built modules and install stand-ins.
+    pub fn deps_dirs(&self, export: &Path, meta: &Path, dir: &Path) -> (PathBuf, PathBuf, rustc_hash::FxHashMap<usize, String>) {
         let (e, m) = (dir.join("export"), dir.join("meta"));
         for d in [&e, &m] {
             let _ = std::fs::remove_dir_all(d);
             std::fs::create_dir_all(d).expect("create");
         }
-        let visibility: Vec<String> = (std::fs::read_to_string(export.join("visibility.jsonl")).expect("visibility.jsonl").lines())
-            .map(String::from)
-            .collect();
         let modules: String = self.names[..self.deps].iter().map(|n| format!("{n}\n")).collect();
         for k in 0..self.deps {
             let s = self.stock[k];
@@ -105,9 +104,17 @@ impl Layout {
             std::fs::write(d.join("modules.txt"), &modules).expect("write");
         }
         std::fs::write(e.join("imports.txt"), self.imports_txt(self.deps)).expect("write");
-        let vis: String = (0..self.deps).map(|k| format!("{}\n", visibility[self.stock[k]])).collect();
-        std::fs::write(e.join("visibility.jsonl"), vis).expect("write");
-        (e, m)
+        let visibility = std::fs::read_to_string(export.join("visibility.jsonl")).expect("visibility.jsonl");
+        let rows: Vec<_> = visibility.lines().collect();
+        let file = std::fs::File::create(e.join("visibility.jsonl")).expect("create dependency visibility");
+        let mut output = BufWriter::new(file);
+        for &stock in &self.stock[..self.deps] {
+            output.write_all(rows[stock].as_bytes()).expect("write dependency visibility");
+            output.write_all(b"\n").expect("write dependency visibility");
+        }
+        output.flush().expect("write dependency visibility");
+        let project = self.stock[self.deps..].iter().map(|&stock| (stock, rows[stock].to_owned())).collect();
+        (e, m, project)
     }
 
     /// Which modules, by build-order index, a build of the project modules `only` takes: those and the project

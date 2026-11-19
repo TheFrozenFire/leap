@@ -309,6 +309,7 @@ impl<C: Core> Elab<C> {
         self.module_file = module_file;
         self.scope = Scope::default();
         self.scopes.clear();
+        self.equation_views.new_file(&self.m.info().red);
         self.async_realized.clear();
         self.branch_only_realized.clear();
         self.file_namespaces.clear();
@@ -531,14 +532,7 @@ impl<C: Core> Elab<C> {
         }
         self.commit_aux_info();
         for (c, e) in consts {
-            let name = c.name;
-            self.m.add_const(c, e);
-            if !self.branch_aux.remove(&name) {
-                self.register_name_prefixes(name)?;
-            }
-            // The environment's copy, whose terms outlive this declaration's.
-            let added = self.m.env().get(name).cloned().expect("a constant add_const added");
-            self.effects.consts.push(added);
+            self.publish_decl(c, e)?;
         }
         // Attributes run on the main branch, without the realizations known only on the proof branch.
         self.branch_realized.retain(|n| !self.async_realized.contains(n));
@@ -582,6 +576,9 @@ impl<C: Core> Elab<C> {
                 let rec = crate::record::Record::Reducibility { name, status: "reducible".into(), scope: None };
                 self.m.add_entry(&rec);
                 self.effects.entries.push(rec);
+            }
+            if matches!(self.m.find(name).map(|c| &c.kind), Some(crate::env::Kind::Def { .. })) {
+                self.equation_views.enable(name, &self.m.info().red);
             }
             self.apply_decl_attrs_at(name, &attrs, true)
         })();
@@ -904,9 +901,9 @@ impl<C: Core> Elab<C> {
     pub(super) fn add_constructions(
         &mut self, types: &[Name], exported: crate::modules::Exported, index_export: crate::modules::Exported,
     ) -> R<()> {
-        let has_unit = self.m.env().get(self.m.k().punit).is_some();
+        let has_unit = self.m.find(self.m.k().punit).is_some();
         let prod = self.m.n("Prod");
-        let has_prod = self.m.env().get(prod).is_some();
+        let has_prod = self.m.find(prod).is_some();
         for &ind in types {
             self.add_type_constructions(ind, exported, index_export)?;
             if has_unit && has_prod {
@@ -926,7 +923,7 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let ctor_idx = self.m.st().names.str(ind, "ctorIdx");
-        if self.m.env().get(ctor_idx).is_some() {
+        if self.m.find(ctor_idx).is_some() {
             return Ok(());
         }
         if let Some(c) = self.mk_ctor_idx(ind)? {
@@ -967,10 +964,10 @@ impl<C: Core> Elab<C> {
     fn add_type_constructions(
         &mut self, ind: Name, exported: crate::modules::Exported, index_export: crate::modules::Exported,
     ) -> R<()> {
-        let has_unit = self.m.env().get(self.m.k().punit).is_some();
-        let has_eq = self.m.env().get(self.m.k().eq).is_some();
-        let has_heq = self.m.env().get(self.m.k().heq).is_some();
-        let has_nat = self.m.env().get(self.m.k().nat).is_some();
+        let has_unit = self.m.find(self.m.k().punit).is_some();
+        let has_eq = self.m.find(self.m.k().eq).is_some();
+        let has_heq = self.m.find(self.m.k().heq).is_some();
+        let has_nat = self.m.find(self.m.k().nat).is_some();
         if has_unit {
             let c = self.mk_cases_on(ind)?;
             self.add_derived(c, exported, &["reducible", "auxRecursor"])?;
@@ -996,7 +993,7 @@ impl<C: Core> Elab<C> {
         };
         let no_conf_enum = self.m.n("noConfusionEnum");
         let ctor_idx = self.m.st().names.str(ind, "ctorIdx");
-        if self.is_enum_type(ind) && self.m.env().get(no_conf_enum).is_some() && self.m.env().get(ctor_idx).is_some() {
+        if self.is_enum_type(ind) && self.m.find(no_conf_enum).is_some() && self.m.find(ctor_idx).is_some() {
             let (t, c) = self.mk_no_confusion_enum(ind)?;
             self.add_derived(t, exported, &["reducible"])?;
             let n = c.name;
@@ -1318,6 +1315,24 @@ impl<C: Core> Elab<C> {
         self.apply_decl_attrs_at(decl, attrs, true)
     }
 
+    /// Commit a declaration or a pending auxiliary in dependency order. A realization queued with
+    /// local auxiliaries has the same import and namespace behavior as one published immediately.
+    fn publish_decl(&mut self, c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
+        let name = c.name;
+        let branch = self.branch_aux.remove(&name);
+        if self.branch_realized.contains(&name) {
+            self.publish_realized_const(c, exported)?;
+        } else {
+            self.m.add_const(c, exported);
+            let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+            self.effects.consts.push(added);
+        }
+        if !branch {
+            self.register_name_prefixes(name)?;
+        }
+        Ok(())
+    }
+
     /// The auxiliary declarations made since `before` on behalf of Lean code that runs outside a declaration's
     /// elaboration (an attribute after `addDecl`, a Lean command): the module's constants at once, as Lean's
     /// `addDecl` of an auxiliary lemma or matcher puts them in the environment when it makes them.
@@ -1336,12 +1351,7 @@ impl<C: Core> Elab<C> {
                 super::decl::AuxKind::Axiom => crate::env::Kind::Axiom,
             };
             let name = a.name;
-            self.m.add_const(crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ }, a.exported);
-            if !self.branch_aux.remove(&name) {
-                self.register_name_prefixes(name)?;
-            }
-            let added = self.m.env().get(name).cloned().expect("a constant add_const added");
-            self.effects.consts.push(added);
+            self.publish_decl(crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ }, a.exported)?;
         }
         Ok(())
     }
@@ -1949,8 +1959,8 @@ impl<C: Core> Elab<C> {
             }
             // The scope's local simp theorems leave their sets.
             let kept = outer.saved.local_simp.len();
-            for &(set, decl, inv) in &self.scope.local_simp[kept.min(self.scope.local_simp.len())..] {
-                self.m.info_mut().erase_simp(set, decl, inv);
+            for m in self.scope.local_simp[kept.min(self.scope.local_simp.len())..].iter().rev() {
+                self.m.info_mut().undo_local_simp(m);
             }
             self.scope = outer.saved;
             self.scope_effect(ParserEffect::PopScope);

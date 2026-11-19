@@ -79,7 +79,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     if crate::tactic_dump::enabled() { layout.stock_imports(&only[0]); }
     let selected = layout.closure(only);
     let deps = out.join("deps");
-    let (dexport, dmeta) = layout.deps_dirs(export, meta, &deps);
+    let (dexport, dmeta, visibility) = layout.deps_dirs(export, meta, &deps);
     let roots: Vec<String> = layout.roots().iter().map(|n| n.to_string()).collect();
     std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
@@ -144,9 +144,6 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             stock_parse.insert(layout.names[k].clone(), x);
         }
     }
-    let visibility: Vec<String> = (std::fs::read_to_string(export.join("visibility.jsonl")).expect("visibility.jsonl").lines())
-        .map(String::from)
-        .collect();
     startup_phase("parser import plan", &mut phase);
     // The project's modules whose code another one runs at compile time: those a `meta import` reaches. An `import all`
     // makes a module's code available at compile time too (`IRPhases.all`); the importer's `meta` code resumes what it
@@ -240,10 +237,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             Status::Failed { stage: "panic", command: None, line: None, kind: None, reason }
         } else {
             recovery.enter(m, Phase::Build);
-            let exported: Vec<String> = (layout.imports[k].iter()).filter(|(_, f)| f.contains('p')).map(|(j, _)| layout.names[*j].clone()).collect();
             // Messages Lean code logged outside a module's commands are not the module's.
             drop(crate::elab::lean_meta::take_module_messages());
-            let s = module(&mut cx, project, m, layout.stock[k], exported, &mut stages);
+            let s = module(&mut cx, project, m, layout.stock[k], &mut stages);
             // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
             let msgs = crate::elab::lean_meta::take_module_messages();
             if !msgs.is_empty() {
@@ -268,7 +264,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
                     enter_module(&mut cx, m);
                 }
                 let parse = cx.stock_parse.remove(m).unwrap_or_default();
-                let visibility = cx.visibility[layout.stock[k]].clone();
+                let visibility = cx.visibility.remove(&layout.stock[k]).expect("project visibility");
                 let r = stand_in(&mut cx, m, layout.stock[k], &visibility, start, parse, &mut stages);
                 stages.stand_in += crate::instr::count_with_workers() - i0 - stages.stand_in_check;
                 r
@@ -276,6 +272,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             present[k] = r.is_ok();
             stood_in = Some(r.err());
         }
+        cx.visibility.remove(&layout.stock[k]);
         // Completed module outputs and extension entries own their persistent terms. Discard the final
         // command's scratch state before retaining the module or starting its successor.
         let meta0 = meta_instructions();
@@ -437,7 +434,7 @@ struct Cx {
     stock_export: std::path::PathBuf,
     stock_meta: std::path::PathBuf,
     stock_parse: rustc_hash::FxHashMap<String, crate::parse::state::Module>,
-    visibility: Vec<String>,
+    visibility: rustc_hash::FxHashMap<usize, String>,
     out: std::path::PathBuf,
 }
 
@@ -454,7 +451,7 @@ fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
 
 /// Build module `m` of the project: its header, then each command parsed with the parser state the commands
 /// before it left, elaborated, and its constants checked; then its output written and compared with stock's.
-fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<String>, stages: &mut Stages) -> Status {
+fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, stages: &mut Stages) -> Status {
     use crate::elab::command::ParserEffect;
     use crate::parse::module::Frontend;
     use crate::parse::parsers::Src;
@@ -484,7 +481,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
         let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
         let (mut fe, header) = Frontend::new(&cx.ps, &mut src, &text, &ns);
-        if crate::tactic_dump::enabled() { fe.imports.push(format!("{m}._divergencePrefix")); }
+        if crate::tactic_dump::enabled() {
+            fe.imports.push(crate::parse::state::Import { module: format!("{m}._divergencePrefix"), exported: false, all: false });
+        }
         fe.start(&mut cx.ps, &mut src, &cx.export);
         (fe, header)
     };
@@ -674,7 +673,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         return Status::Failed { stage: "write", command: None, line: None, kind: None, reason };
     }
     let imports = fe.imports.clone();
-    let parser = crate::parse::state::Module { imports, exported, entries: parser_entries };
+    let parser = crate::parse::state::Module { imports, entries: parser_entries };
     let s = finish(cx, m, stock, &refs, &entries, &parser, stages);
     cx.export.add(m.to_string(), parser);
     s
@@ -838,7 +837,7 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts);
     let stock_jsonl = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
     super::equiv::records(&st.names, &stock_jsonl, &jsonl, &mut r);
-    let stock_visibility: serde_json::Value = serde_json::from_str(&cx.visibility[stock]).expect("visibility.jsonl");
+    let stock_visibility: serde_json::Value = serde_json::from_str(&cx.visibility[&stock]).expect("visibility.jsonl");
     let our_visibility = super::equiv::visibility(&cx.e.m, consts);
     let names = &cx.e.m.st.names;
     let stock_parser = cx.stock_parse.get(m).map_or(json!([]), |p| super::equiv::parser_entries(names, p));
