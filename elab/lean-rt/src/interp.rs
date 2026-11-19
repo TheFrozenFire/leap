@@ -259,7 +259,7 @@ impl Profile {
         if let Some(&f) = frames.last() {
             self.own[f as usize] += d;
         }
-        // Attribution walks the stack and updates maps. Keep those instructions out of the next sample.
+        // Keep the attribution work out of the next sample.
         self.last = (self.clock)();
     }
     /// Restart the clock (after time spent outside the interpreter).
