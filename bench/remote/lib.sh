@@ -47,6 +47,22 @@ vm_state() { bo info "$1" | jq -r .sandbox.state; }
 # kernel session's builds fit; `worker-xl` (REMOTE_TYPE=xlarge) is for workers' jobs that do not.
 role_type() { case $1 in worker-xl) echo xlarge ;; *) echo large ;; esac; }
 
+# The host's slots in the pool (ids host-*): each runs one job in place on the host, in a slice with a memory cap, so
+# that the host's own sessions keep room: host-1 and host-2 for workers' and validation jobs in leap.slice, host-k1 and
+# host-k2 for the kernel session's in kp.slice. A lease takes a free host slot before any VM.
+is_host() { [[ $1 == host-* ]]; }
+host_slice() { case $1 in host-k*) echo kp.slice ;; *) echo leap.slice ;; esac; }
+host_memory() { case $1 in host-k*) echo 10G ;; *) echo 14G ;; esac; }
+
+# host_run SLOT CMD...: CMD in the slot's slice and memory cap, at the slices' normal CPU weight; inside, heavy-run and
+# systemd-run run their command directly (the slot is the job's budget), and builds are for the one target.
+host_run() {
+  local slot=$1
+  shift
+  REMOTE_HOST_SLOT=$slot PATH="$REMOTE_DIR/host-bin:$PATH" RUSTFLAGS=${RUSTFLAGS:--Ctarget-cpu=x86-64-v3} \
+    /usr/bin/systemd-run --user --scope -q --slice="$(host_slice "$slot")" -p MemoryMax="$(host_memory "$slot")" -p MemorySwapMax=0 "$@"
+}
+
 # seed_paths ROLE: what a VM of ROLE must have on its disk: the leap clone and the toolchains, and the shared data
 # (with Mathlib's build) or, for the kernel role, kernel-vm.sh's seed and the regress suite's data (kernel-vm.sh itself
 # brings a VM up as `kernel-seed`).
@@ -131,6 +147,7 @@ quarantine() {
 lease_up() {
   while :; do
     lease "$1" "$2" || return 1
+    ! is_host "$LEASED" || return 0
     local status=0
     vm_up "$LEASED" "$1" || status=$?
     if [ "$status" = 0 ]; then
@@ -242,6 +259,7 @@ vm_rsync() {
 
 # vm_release ID: the VM stops IDLE_TTL seconds from now unless another lease takes it first.
 vm_release() {
+  ! is_host "$1" || return 0
   [ -z "${LEASE_HEARTBEAT:-}" ] || { kill "$LEASE_HEARTBEAT" 2>/dev/null || true; LEASE_HEARTBEAT=; }
   bo extend "$1" --ttl "$IDLE_TTL" > /dev/null || say "could not set the idle stop of $1"
 }
@@ -288,11 +306,13 @@ lease() {
     # The pool is read again every round: VMs come (refills) and go (quarantine) while a lease waits.
     home=$(cat "$R/affinity/$key" 2>/dev/null || true)
     if [ -z "$home" ] || ! pool "$role" | grep -qx "$home"; then
-      home=$(homes "$role" | head -1)
+      home=$(homes "$role" | grep -v '^host-' | head -1 || true)
+      [ -n "$home" ] || home=$(pool "$role" | head -1)
       [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv"; return 1; }
       echo "$home" > "$R/affinity/$key"
     fi
-    ids="$home $(homes "$role" | grep -vx "$home" || true)"
+    # The host's slots first (no VM to pay for or wait on), then the key's home VM, then the others.
+    ids="$(pool "$role" | grep '^host-' || true) $home $(homes "$role" | grep -vx "$home" | grep -v '^host-' || true)"
     for id in $ids; do
       exec {LEASE_FD}>> "$R/lock/$id"
       if flock -n "$LEASE_FD"; then
@@ -371,7 +391,7 @@ SH
 reap() {
   local id
   # A VM quarantined within the hour may still be downloading its disk for requalify to find.
-  for id in $(awk '{print $1}' "$R/pool.tsv"; awk -v old="$(date -u -d '-60 min' +%FT%TZ)" '$3 < old {print $1}' "$R/quarantine.tsv" 2>/dev/null); do
+  for id in $(awk '$1 !~ /^host-/ {print $1}' "$R/pool.tsv"; awk -v old="$(date -u -d '-60 min' +%FT%TZ)" '$3 < old {print $1}' "$R/quarantine.tsv" 2>/dev/null); do
     (
       exec 9>> "$R/lock/$id"
       flock -n 9 || exit 0
@@ -405,7 +425,7 @@ sync_kernel_data() {
 requalify() {
   local id role ts reason
   while read -r id role ts reason; do
-    [ "$reason" = "did not come up for a lease" ] || continue
+    [ "$reason" = "did not come up for a lease" ] && ! is_host "$id" || continue
     case $(vm_state "$id") in ready|idle|running) ;; *) continue ;; esac
     (
       exec 9>> "$R/lock/$id"
