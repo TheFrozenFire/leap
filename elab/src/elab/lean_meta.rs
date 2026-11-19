@@ -27,7 +27,7 @@ pub mod parser;
 mod phm;
 mod records;
 mod simp;
-pub use simp::{LeanDisch, LeanEnv, LeanSimproc};
+pub use simp::{LeanDisch, LeanEnv, LeanSimproc, LeanThms};
 pub use env::ScopeOp;
 mod state;
 mod syntax;

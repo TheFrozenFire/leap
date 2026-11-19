@@ -476,23 +476,53 @@ def addedInstances (env₀ env : Environment) : Array (Name × Nat) :=
       if !top₀.state.instanceNames.contains n then acc.push (n, e.priority) else acc
   | _, _ => #[]
 
+/-- A native simp tactic's theorems as Lean code it calls back reads them (`Simp.Context.simpTheorems`): its simp
+sets' own theorems (`sets`); on the first, the theorems the run adds, each by its origin (`origins`, with `flags`:
+1 a declaration, 2 its `←` direction, 4 post), priority, universe parameters and proof, then its declarations to
+unfold, its erasures in every direction (`erased`) and in one (`erasedDir`, with `erasedDirInv`). -/
+def callbackSimpTheorems (sets : Array Name) (origins : Array Name) (flags prios : Array Nat)
+    (lparams : Array (Array Name)) (proofs : Array Expr) (unfold erased erasedDir : Array Name)
+    (erasedDirInv : Array Bool) : MetaM SimpTheoremsArray := do
+  let mut arr : SimpTheoremsArray := #[]
+  for n in sets do
+    if let some ext ← getSimpExtension? n then
+      arr := arr.push (← ext.getTheorems)
+  let mut t := arr[0]?.getD {}
+  for i in [0:origins.size] do
+    let f := flags[i]!
+    let (inv, post) := (f &&& 2 != 0, f &&& 4 != 0)
+    let origin := if f &&& 1 != 0 then .decl origins[i]! post inv else .other origins[i]!
+    t ← t.add origin lparams[i]! proofs[i]! (post := post) (prio := prios[i]!)
+  for n in unfold do
+    t := t.addDeclToUnfoldCore n
+  for n in erased do
+    for (post, inv) in [(true, false), (true, true), (false, false), (false, true)] do
+      t := t.eraseCore (.decl n post inv)
+  for i in [0:erasedDir.size] do
+    t := t.eraseCore (.decl erasedDir[i]! (inv := erasedDirInv[i]!))
+  return if arr.isEmpty then #[t] else arr.set! 0 t
+
 /-- What a simproc a native simp run calls back runs in (`SimpM` and below): the native run's methods, a
-`Simp.Context` with `config` and the simp congruence theorems, a fresh `Simp.State`, and the frame's Meta and Core
-contexts and states (`s`), the Meta context as `SimpM.run` sets it (`withSimpContext`: reducible, `config`'s
-`etaStruct`). -/
-def simpCallbackEnv (config : Simp.Config) (s : FrameSpec) :
+`Simp.Context` with `config`, the run's theorems (`cached`, else `mkThms`) and the simp congruence theorems, a fresh
+`Simp.State`, and the frame's Meta and Core contexts and states (`s`), the Meta context as `SimpM.run` sets it
+(`withSimpContext`: reducible, `config`'s `etaStruct`); and the run's theorems, for the next callback. -/
+def simpCallbackEnv (config : Simp.Config) (cached : Option SimpTheoremsArray) (mkThms : MetaM SimpTheoremsArray)
+    (s : FrameSpec) :
     IO (Except String (Simp.MethodsRef × Simp.Context × IO.Ref Simp.State × Meta.Context × IO.Ref Meta.State ×
-      Core.Context × IO.Ref Core.State)) := do
+      Core.Context × IO.Ref Core.State × SimpTheoremsArray)) := do
   let coreCtx ← s.coreContext
   let coreRef ← IO.mkRef (← s.coreState)
   let metaRef ← IO.mkRef ({ mctx := s.mctx } : Meta.State)
-  let mk : MetaM (Simp.Context × Meta.Context) := do
-    let sctx ← (← Simp.mkContext config #[] (← getSimpCongrTheorems)).setLctxInitIndices
+  let mk : MetaM (Simp.Context × Meta.Context × SimpTheoremsArray) := do
+    let thms ← match cached with
+      | some t => pure t
+      | none => mkThms
+    let sctx ← (← Simp.mkContext config thms (← getSimpCongrTheorems)).setLctxInitIndices
     withConfig (fun c => { c with etaStruct := config.etaStruct }) <| withReducible do
-      return (sctx, ← read)
+      return (sctx, ← read, thms)
   match ← ((mk s.metaContext metaRef) coreCtx coreRef).toBaseIO with
-  | .ok (sctx, metaCtx) =>
-    return .ok (nativeMethods.toMethodsRef, sctx, ← IO.mkRef {}, metaCtx, metaRef, coreCtx, coreRef)
+  | .ok (sctx, metaCtx, thms) =>
+    return .ok (nativeMethods.toMethodsRef, sctx, ← IO.mkRef {}, metaCtx, metaRef, coreCtx, coreRef, thms)
   | .error e => return .error (← e.toMessageData.toString)
 
 /-- The exception `throwError msg` raises. -/

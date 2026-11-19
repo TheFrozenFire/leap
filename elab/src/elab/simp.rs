@@ -156,6 +156,10 @@ pub struct LocalThm {
     pub rfl: bool,
     /// The declaration or hypothesis it stands for (for erasure), if any.
     pub origin: Option<Name>,
+    /// Given as `← c` (its origin's direction).
+    pub inv: bool,
+    /// Rewriting before its subterms are visited (`↓`).
+    pub pre: bool,
     /// The discrimination tree path of the left side.
     pub keys: Vec<crate::meta::discr::Key>,
     /// Its priority among the candidates of a rewrite.
@@ -206,6 +210,9 @@ pub struct SimpCtx {
     /// The context of the `mainCore` call the run stands for, where its Lean simprocs and discharger run; none for a
     /// native simp tactic's run.
     pub lean_env: Option<super::lean_meta::LeanEnv>,
+    /// For a native simp tactic's run, its theorems as Lean's `SimpTheoremsArray`, made when Lean code it calls
+    /// back first needs them (`Simp.Context.simpTheorems`).
+    pub lean_thms: Option<super::lean_meta::LeanThms>,
     /// The simprocs of Lean code that calls `Simp.main` that leap-elab does not implement, run from IR after
     /// the native ones; `lean_simproc_pre`/`post` index them by their keys.
     pub lean_simprocs: Vec<super::lean_meta::LeanSimproc>,
@@ -258,6 +265,7 @@ impl SimpCtx {
             may_close_goal: true,
             lean_disch: None,
             lean_env: None,
+            lean_thms: None,
             lean_simprocs: Vec::new(),
             lean_simproc_pre: Trie::new(),
             lean_simproc_post: Trie::new(),
@@ -3788,7 +3796,7 @@ impl<C: Core> Elab<C> {
             };
             let i = ctx.local.len() as u32;
             if pre { ctx.local_pre.insert(keys, i) } else { ctx.local_post.insert(keys, i) }
-            ctx.local.push(LocalThm { proof, perm: *perm, rfl, origin, keys: keys.clone(), prio });
+            ctx.local.push(LocalThm { proof, perm: *perm, rfl, origin, inv, pre, keys: keys.clone(), prio });
         }
         Ok(())
     }
@@ -3851,7 +3859,7 @@ impl<C: Core> Elab<C> {
         let Some((keys, perm)) = self.local_proof_keys_val(proof)? else { return Ok(()) };
         let i = ctx.local.len() as u32;
         if pre { ctx.local_pre.insert(&keys, i) } else { ctx.local_post.insert(&keys, i) }
-        ctx.local.push(LocalThm { proof, perm, rfl: false, origin: Some(c), keys, prio: DEFAULT_PRIO });
+        ctx.local.push(LocalThm { proof, perm, rfl: false, origin: Some(c), inv: false, pre, keys, prio: DEFAULT_PRIO });
         Ok(())
     }
 
@@ -3993,7 +4001,7 @@ impl<C: Core> Elab<C> {
             let keys = no_index_at_args(&keys);
             let i = ctx.local.len() as u32;
             if pre { ctx.local_pre.insert(&keys, i) } else { ctx.local_post.insert(&keys, i) }
-            ctx.local.push(LocalThm { proof: LocalProof::Term(p, ps), perm, rfl: false, origin, keys, prio });
+            ctx.local.push(LocalThm { proof: LocalProof::Term(p, ps), perm, rfl: false, origin, inv, pre, keys, prio });
         }
         Ok(())
     }

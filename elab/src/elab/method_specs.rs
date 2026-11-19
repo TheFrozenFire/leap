@@ -222,7 +222,7 @@ impl<C: Core> Elab<C> {
         let i = ctx.local.len() as u32;
         ctx.local_post.insert(&keys, i);
         let prio = super::simp::DEFAULT_PRIO;
-        ctx.local.push(LocalThm { proof: LocalProof::Term(proof, ps), perm, rfl: true, origin: Some(impl_name), keys, prio });
+        ctx.local.push(LocalThm { proof: LocalProof::Term(proof, ps), perm, rfl: true, origin: Some(impl_name), inv: false, pre: false, keys, prio });
         Ok(())
     }
 
