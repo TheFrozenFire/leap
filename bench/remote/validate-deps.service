@@ -1,0 +1,11 @@
+# The dependency validation (deps-daily.sh), started daily by validate-deps.timer. Install with:
+# systemctl --user link ~/code/leap/bench/remote/validate-deps.{service,timer} && systemctl --user enable --now validate-deps.timer
+[Unit]
+Description=leap dependency validation: Batteries to Mathlib built from source on Boat VMs
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /home/agent/code/leap/bench/remote/deps-daily.sh
+Environment=PATH=/home/agent/.local/bin:/home/agent/.ascii/bin:/home/agent/.elan/bin:/home/agent/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/home/agent
+RuntimeMaxSec=72000
