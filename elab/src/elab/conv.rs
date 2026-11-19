@@ -11,13 +11,18 @@ use crate::name::Name;
 use crate::syntax::Syntax;
 
 impl<C: Core> Elab<C> {
-    /// `conv (at h)? => cs` (Lean's `evalConv`).
+    /// Lean's `evalConv`: an `in` clause focuses the conversion with `pattern` before running its sequence.
     pub(super) fn tac_conv(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        if stx.arg(2).nargs() > 0 {
-            return err("conv: `in` patterns are not supported");
-        }
+        let in_clause = stx.arg(2);
         let seq = stx.arg(4);
-        let run = |me: &mut Self, gs: &mut Goals| -> R<()> { me.eval_conv(&seq, gs) };
+        let run = |me: &mut Self, gs: &mut Goals| -> R<()> {
+            if in_clause.nargs() > 0 {
+                let kind = me.m.n("Lean.Parser.Tactic.Conv.pattern");
+                let pattern = Syntax::node(kind, vec![Syntax::atom("pattern"), in_clause.arg(1), in_clause.arg(2)]);
+                me.eval_conv(&pattern, gs)?;
+            }
+            me.eval_conv(&seq, gs)
+        };
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
         if stx.arg(1).nargs() > 0 {
