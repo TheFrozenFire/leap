@@ -751,7 +751,7 @@ impl<C: Core> Meta<C> {
                 let images: FxHashMap<String, &lean_rt::images::Module> = im.modules.iter().map(|m| (name_string(m.name), m)).collect();
                 let mut image = |n: O| {
                     let m = images.get(&name_string(n))?;
-                    Some(lean_rt::native::Image { hash: hashes.hash(&m.path).ok()?, begin: m.ir.begin, decls: Images::entries(m.ir.root, "Lean.IR.declMapExt")? })
+                    Some(lean_rt::native::Image { hash: hashes.hash(&m.path).ok()?, begin: m.ir.begin })
                 };
                 let before = lean_rt::native::resident();
                 let loaded = rt.load_native(std::path::Path::new(lib), &mut image).unwrap_or_else(|e| panic!("LEAP_NATIVE: {e}"));
@@ -1500,7 +1500,10 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                 let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
                 crate::elab::SynthKind::Tactic { stx: code, lctx, decl_name, delay_on_mvars }
             }
-            _ => crate::elab::SynthKind::Postponed { stx: syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) }), lctx },
+            _ => {
+                let stx = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });
+                rt.host.elab().postponed_term(stx, lctx)
+            }
         };
         rt.host.elab().register(id, kind);
     }
@@ -1586,6 +1589,14 @@ pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item
 pub fn finish_run<C: Core>() {
     let Some(meta) = Meta::<C>::get() else { return };
     meta.rt.save_prepared();
+    // A profiling build's report: the functions that ran, added to those of earlier runs (`lean-native`'s
+    // LEAN_NATIVE_HOT).
+    if let Ok(path) = std::env::var("LEAP_NATIVE_HOT_OUT") {
+        let mut all: std::collections::BTreeSet<String> = std::fs::read_to_string(&path).unwrap_or_default().lines().map(String::from).collect();
+        all.extend(meta.rt.native_ran());
+        let text: String = all.into_iter().map(|n| n + "\n").collect();
+        std::fs::write(&path, text).unwrap_or_else(|e| panic!("{path}: {e}"));
+    }
     if std::env::var_os("LEAP_NATIVE_REPORT").is_none() { return; }
     if let Ok(lib) = std::env::var("LEAP_NATIVE") {
         eprintln!("[native] library resident at the end: {} MB", lean_rt::native::mapped_resident(std::path::Path::new(&lib)) >> 20);

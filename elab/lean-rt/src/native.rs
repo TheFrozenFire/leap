@@ -9,8 +9,8 @@
 //!
 //! - for each callee (a slot), the native code to call (the callee's own, or the module's stub for slot `k`, which
 //!   calls it through [`Rt::call`]), its function id, and a constant's cached value (or for a stub, whether it ran:
-//!   the externs native code calls are those it reaches, `Rt::externs_reached`). A slot is resolved on its first use:
-//!   until then its function word is its callee's encoded name, tagged by the top bit, and it points at its stub;
+//!   the externs native code calls are those it reaches, `Rt::externs_reached`). A slot starts pointing at its stub,
+//!   and is resolved on its first use from the callee name the code passes;
 //! - the module's string and big-number literals, as persistent objects.
 //!
 //! A function gets native code only when it runs from its IR (not a primitive, not replaced by the host) and its
@@ -18,22 +18,19 @@
 //! (a failure of the runtime, never a Lean exception) sets `trapped`; native code returns at once after any call
 //! that set it, and the interpreter's entry turns it back into the [`Trap`].
 use crate::interp::{Host, Kind, Rt, Trap};
-use crate::ir::{Param, Ty};
 use crate::name::{mk_cached_name_num, mk_cached_name_str};
 use crate::obj::*;
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 2;
+pub const VERSION: u64 = 4;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
 
-/// The words of a slot in a module's table: native code, function id (or the tagged callee name, unresolved), cached
-/// constant (whether cached) or, for a call, whether its stub ran.
+/// The words of a slot in a module's table: the code a call runs (the callee's native code, or the slot's stub), the
+/// callee's function id plus one (0 while unresolved), a cached constant and whether it is cached or, for a call,
+/// whether its stub ran.
 pub const SLOT_WORDS: usize = 4;
-
-/// The tag of an unresolved slot's function word.
-const UNRESOLVED: u64 = 1 << 63;
 
 /// The most modules native code is loaded for in one process.
 const MAX_MODULES: usize = 1 << 14;
@@ -51,11 +48,11 @@ pub struct NativeCtx {
     pub call: unsafe extern "C" fn(*mut NativeCtx, u64, *const u64, u64) -> u64,
     /// `apply(ctx, closure, args, n)`: [`Rt::apply`], the closure and arguments owned.
     pub apply: unsafe extern "C" fn(*mut NativeCtx, u64, *const u64, u64) -> u64,
-    /// `constant(ctx, slot)`: the value of the nullary function of the slot, cached there once it is the
-    /// declaration's constant value.
-    pub constant: unsafe extern "C" fn(*mut NativeCtx, *mut u64) -> u64,
-    /// `pap(ctx, slot, args, n)`: a closure of the slot's function with the `n` owned arguments.
-    pub pap: unsafe extern "C" fn(*mut NativeCtx, *mut u64, *const u64, u64) -> u64,
+    /// `constant(ctx, slot, name)`: the value of the nullary function of the slot (whose callee is `name`), cached there
+    /// once it is the declaration's constant value.
+    pub constant: unsafe extern "C" fn(*mut NativeCtx, *mut u64, *const u8) -> u64,
+    /// `pap(ctx, slot, name, args, n)`: a closure of the slot's function with the `n` owned arguments.
+    pub pap: unsafe extern "C" fn(*mut NativeCtx, *mut u64, *const u8, *const u64, u64) -> u64,
     /// `alloc_ctor(tag, objects, scalar bytes)`.
     pub alloc_ctor: unsafe extern "C" fn(u64, u64, u64) -> u64,
     /// `dec` of an object whose count is 1.
@@ -68,9 +65,9 @@ pub struct NativeCtx {
     pub ext_sproj: unsafe extern "C" fn(*mut NativeCtx, u64, u64, u64) -> u64,
     /// `trap(ctx, message, length)`.
     pub trap: unsafe extern "C" fn(*mut NativeCtx, *const u8, u64),
-    /// `first(ctx, slot)`: the stub of a slot runs for the first time: resolve the slot, record its callee among the
-    /// externs reached, and give its function id.
-    pub first: unsafe extern "C" fn(*mut NativeCtx, *mut u64) -> u64,
+    /// `first(ctx, slot, name)`: the stub of a slot runs for the first time: resolve the slot, record its callee among
+    /// the externs reached, and give its function id.
+    pub first: unsafe extern "C" fn(*mut NativeCtx, *mut u64, *const u8) -> u64,
     /// `table(ctx, index)`: the table of the module of that index, made on the first entry into the module's code.
     pub table: unsafe extern "C" fn(*mut NativeCtx, u64) -> *mut u64,
     /// The runtime's name and expression helpers of the host forms (`Bi::for_host`): `name_node(parent, component,
@@ -110,8 +107,6 @@ pub struct Desc {
     pub nfuns: u64,
     pub funs: *const FunDesc,
     pub nslots: u64,
-    /// Each slot's callee name.
-    pub slot_names: *const i64,
     /// Each slot's stub (none for a slot only applied partially or read as a constant).
     pub slot_stubs: *const i64,
     pub nlits: u64,
@@ -120,15 +115,17 @@ pub struct Desc {
     /// says.
     pub nprims: u64,
     pub prims: *const PrimDesc,
+    /// In a profiling build, a byte per function that its code sets when it runs; null otherwise.
+    pub hits: *const u8,
 }
 
 #[repr(C)]
 pub struct FunDesc {
-    /// The function's declaration: its index in the module's IR declarations.
+    /// The function's IR declaration: its offset in the module's IR image.
     pub decl: u64,
     pub direct: i64,
     pub adapter: i64,
-    pub sig: u64,
+    pub nparams: u64,
 }
 
 /// The address a self-relative offset at `p` refers to (null for offset 0).
@@ -215,38 +212,6 @@ pub(crate) unsafe fn decode_name_temp(p: *const u8) -> O {
         }
         n
     }
-}
-
-fn ty_code(t: Ty) -> u8 {
-    match t {
-        Ty::Float => 0,
-        Ty::U8 => 1,
-        Ty::U16 => 2,
-        Ty::U32 => 3,
-        Ty::U64 => 4,
-        Ty::USize => 5,
-        Ty::Erased => 6,
-        Ty::Object => 7,
-        Ty::TObject => 8,
-        Ty::Float32 => 9,
-        Ty::Struct => 10,
-        Ty::Union => 11,
-        Ty::Tagged => 12,
-        Ty::Void => 13,
-    }
-}
-
-/// A hash of a signature: each parameter's type and whether it is borrowed, and the result type.
-pub fn sig_hash(params: &[Param], ret: Ty) -> u64 {
-    let mut h = 0xcbf29ce484222325u64;
-    let mut eat = |b: u8| h = (h ^ b as u64).wrapping_mul(0x100000001b3);
-    for p in params {
-        eat(ty_code(p.ty));
-        eat(p.borrow as u8);
-    }
-    eat(0xff);
-    eat(ty_code(ret));
-    h
 }
 
 /// The hash of a module's IR image: its `.ir` and `.ir.sig`, or its `.olean` for a module outside the module system
@@ -390,12 +355,10 @@ impl State {
     }
 }
 
-/// A module's IR image as the runtime loaded it: the hash of its files ([`image_hash`]), where it is mapped, and its IR
-/// declarations (`Lean.IR.declMapExt`'s entries).
+/// A module's IR image as the runtime loaded it: the hash of its files ([`image_hash`]) and where it is mapped.
 pub struct Image {
     pub hash: [u8; 32],
     pub begin: usize,
-    pub decls: O,
 }
 
 /// The process's resident bytes.
@@ -466,10 +429,10 @@ unsafe extern "C" fn n_apply<H: Host>(ctx: *mut NativeCtx, c: u64, args: *const 
     }
 }
 
-unsafe extern "C" fn n_constant<H: Host>(ctx: *mut NativeCtx, slot: *mut u64) -> u64 {
+unsafe extern "C" fn n_constant<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name: *const u8) -> u64 {
     unsafe {
         let rt = rt::<H>(ctx);
-        let f = rt.resolve_slot(slot);
+        let f = rt.resolve_slot(slot, name);
         let r = rt.call(f, &[]);
         if let Ok(v) = r
             && rt.is_constant(f)
@@ -481,11 +444,11 @@ unsafe extern "C" fn n_constant<H: Host>(ctx: *mut NativeCtx, slot: *mut u64) ->
     }
 }
 
-unsafe extern "C" fn n_pap<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, args: *const u64, n: u64) -> u64 {
+unsafe extern "C" fn n_pap<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name: *const u8, args: *const u64, n: u64) -> u64 {
     unsafe {
         let a = std::slice::from_raw_parts(args, n as usize);
         let rt = rt::<H>(ctx);
-        let f = rt.resolve_slot(slot);
+        let f = rt.resolve_slot(slot, name);
         let r = rt.partial_application(f, a);
         ok::<H>(ctx, r)
     }
@@ -531,9 +494,9 @@ unsafe extern "C" fn n_trap<H: Host>(ctx: *mut NativeCtx, msg: *const u8, len: u
     }
 }
 
-unsafe extern "C" fn n_first<H: Host>(ctx: *mut NativeCtx, slot: *mut u64) -> u64 {
+unsafe extern "C" fn n_first<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name: *const u8) -> u64 {
     let rt = unsafe { rt::<H>(ctx) };
-    let f = unsafe { rt.resolve_slot(slot) };
+    let f = unsafe { rt.resolve_slot(slot, name) };
     let fun = &rt.fns[f as usize];
     if matches!(fun.kind, Kind::Prim(..)) && fun.head.as_ref().is_some_and(|h| h.ext.is_some()) {
         rt.externs_reached.insert(f);
@@ -565,10 +528,7 @@ unsafe extern "C" fn n_table<H: Host>(ctx: *mut NativeCtx, mi: u64) -> *mut u64 
     let ns = d.nslots as usize;
     let mut table = vec![0u64; SLOT_WORDS * ns + d.nlits as usize].into_boxed_slice();
     for k in 0..ns {
-        unsafe {
-            table[SLOT_WORDS * k] = rel(d.slot_stubs.add(k)) as u64;
-            table[SLOT_WORDS * k + 1] = rel(d.slot_names.add(k)) as u64 | UNRESOLVED;
-        }
+        table[SLOT_WORDS * k] = unsafe { rel(d.slot_stubs.add(k)) } as u64;
     }
     for j in 0..d.nlits as usize {
         let l = unsafe { &*d.lits.add(j) };
@@ -639,6 +599,13 @@ impl<H: Host> Rt<H> {
             return Err(format!("{} is of native version {}, not {VERSION}", lib.display(), index.version));
         }
         let mut loaded = Loaded { resident_open: resident().saturating_sub(before), ..Loaded::default() };
+        // The functions that run from an image's IR, by the address of their declaration: a function is found from
+        // the declaration compiled without reading the image.
+        let mut by_decl: Vec<(usize, u32)> = self.fns.iter().enumerate()
+            .filter(|(_, fun)| matches!(fun.kind, Kind::Ir) && !fun.host)
+            .filter_map(|(f, fun)| Some((fun.head.as_ref()?.source() as usize, f as u32)))
+            .collect();
+        by_decl.sort_unstable();
         for i in 0..index.n as usize {
             let d = unsafe { &**index.modules.add(i) };
             let name = unsafe { decode_name_temp(d.name) };
@@ -654,22 +621,13 @@ impl<H: Host> Rt<H> {
             };
             self.check_prims(d)?;
             let mi = module_index(d);
-            let ndecls = unsafe { array_size(im.decls) };
             for k in 0..d.nfuns as usize {
                 let fd = unsafe { &*d.funs.add(k) };
+                let Ok(i) = by_decl.binary_search_by_key(&(im.begin + fd.decl as usize), |e| e.0) else { continue };
+                let f = by_decl[i].1;
                 let (direct, adapter) = unsafe { (rel(&fd.direct) as *const (), rel(&fd.adapter)) };
-                if adapter.is_null() { continue; }
                 let adapter: Adapter = unsafe { std::mem::transmute(adapter) };
-                if fd.decl as usize >= ndecls { return Err(format!("{module}: declaration {} of {ndecls}", fd.decl)); }
-                let decl = unsafe { array_get(im.decls, fd.decl as usize) };
-                let Some(f) = self.find(unsafe { ctor_get(decl, 0) }) else { continue };
-                let fun = &self.fns[f as usize];
-                let Some(h) = &fun.head else { continue };
-                // A function whose signature is the image's declaration's has the IR compiled; another's is checked.
-                if !matches!(fun.kind, Kind::Ir) || fun.host || h.is_extern() || (h.source() != decl && sig_hash(&h.params, h.ret) != fd.sig) {
-                    continue;
-                }
-                self.set_native(f, NativeFn { direct, adapter });
+                self.set_native(f, NativeFn { direct, adapter }, fd.nparams > 0);
                 loaded.functions += 1;
             }
             let st = self.native.as_mut().unwrap();
@@ -683,16 +641,16 @@ impl<H: Host> Rt<H> {
         Ok(loaded)
     }
 
-    /// The function of a slot, resolving it on its first use: its callee is registered if new, and the slot points at
-    /// the callee's native code if it has any.
-    pub(crate) unsafe fn resolve_slot(&mut self, slot: *mut u64) -> u32 {
+    /// The function of a slot, resolving it on its first use from its callee's encoded `name`: the callee is registered
+    /// if new, and the slot points at the callee's native code if it has any.
+    pub(crate) unsafe fn resolve_slot(&mut self, slot: *mut u64, name: *const u8) -> u32 {
         unsafe {
             let w = *slot.add(1);
-            if w & UNRESOLVED == 0 {
-                return w as u32;
+            if w != 0 {
+                return (w - 1) as u32;
             }
-            let f = self.slot_fun((w & !UNRESOLVED) as *const u8);
-            *slot.add(1) = f as u64;
+            let f = self.slot_fun(name);
+            *slot.add(1) = f as u64 + 1;
             if let Some(n) = self.fns[f as usize].native {
                 *slot = n.direct as u64;
             }
@@ -742,21 +700,34 @@ impl<H: Host> Rt<H> {
         Ok(())
     }
 
-    /// Point every slot at its callee's native code, or at the slot's stub.
+    /// The functions of a profiling build's library that ran, by name.
+    pub fn native_ran(&self) -> Vec<String> {
+        let Some(st) = self.native.as_ref() else { return Vec::new() };
+        let mut out = Vec::new();
+        for m in &st.modules {
+            let d = unsafe { &*m.desc };
+            if d.hits.is_null() { continue; }
+            for k in 0..d.nfuns as usize {
+                if unsafe { *d.hits.add(k) } != 0 {
+                    let decl = (m.begin + unsafe { (*d.funs.add(k)).decl } as usize) as O;
+                    out.push(crate::name::name_string(unsafe { ctor_get(decl, 0) }));
+                }
+            }
+        }
+        out
+    }
+
+    /// Point every resolved slot at its callee's native code, or at the slot's stub.
     pub(crate) fn link_native(&mut self) {
         let Some(st) = self.native.as_mut() else { return };
         for m in &mut st.modules {
             let d = unsafe { &*m.desc };
             let Some(table) = &mut m.table else { continue };
             for k in 0..d.nslots as usize {
-                let f = table[SLOT_WORDS * k + 1];
-                if f & UNRESOLVED != 0 { continue; }
-                let f = f as usize;
+                let w = table[SLOT_WORDS * k + 1];
+                if w == 0 { continue; }
                 let stub = unsafe { rel(d.slot_stubs.add(k)) };
-                table[SLOT_WORDS * k] = match self.fns[f].native {
-                    Some(n) => n.direct as u64,
-                    None => stub as u64,
-                };
+                table[SLOT_WORDS * k] = self.fns[w as usize - 1].native.map_or(stub as u64, |n| n.direct as u64);
             }
         }
     }

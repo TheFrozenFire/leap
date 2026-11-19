@@ -884,7 +884,10 @@ impl<C: Core> Elab<C> {
             let ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
             let c = self.m.ctx_erase(self.m.lctx(), &ids);
             self.m.set_lctx(c);
-            let recursive = self.mentions_ident(val, short) || !termination.is_none();
+            let short_base = self.m.st_ref().names.erase_macro_scopes(short);
+            let last = self.m.st_ref().names.part(short_base);
+            let field = self.m.st().names.mk(Name::ANON, last);
+            let recursive = self.mentions_ident(val, field) || !termination.is_none();
             let f = (short != Name::ANON && recursive && !modifiers.nonrec).then(|| self.m.push_local_raw(short, t, None, BI::Default));
             if let Some(f) = f {
                 let id = self.m.fvar_id(f);

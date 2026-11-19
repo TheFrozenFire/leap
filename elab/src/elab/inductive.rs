@@ -82,6 +82,7 @@ impl<C: Core> Elab<C> {
         self.struct_inherited_defaults.clear();
         self.struct_auto_params.clear();
         self.struct_protected.clear();
+        self.struct_param_overrides.clear();
         self.struct_private.clear();
         // The universe names: the scope's, those the section variables auto-bind, then the declaration's own
         // (`expandDeclId` inside `runTermElabM`), the same for every type.
@@ -200,10 +201,10 @@ impl<C: Core> Elab<C> {
         // the parameters.
         let mut inds = Vec::new();
         for (v, &header) in views.iter().zip(&headers) {
-            let short = {
-                let last = self.m.st_ref().names.last_str(v.short).unwrap_or_default().to_string();
-                self.m.n(&last)
-            };
+            let (base, scopes) = self.split_macro_scopes(v.short);
+            let part = self.m.st_ref().names.part(base);
+            let short = self.m.st().names.mk(Name::ANON, part);
+            let short = self.review(short, scopes);
             let ind = self.m.push_local(short, header, None, BI::Default, false);
             self.aux_rec_decls.push((self.m.fvar_id(ind), v.name));
             inds.push(ind);
@@ -212,6 +213,7 @@ impl<C: Core> Elab<C> {
         // The constructors (`elabCtors`): binders and type under the parameters, the type `I params` when omitted;
         // each is `∀ params, binders → type`.
         let mut ctors_of: Vec<Vec<(Name, Expr)>> = Vec::new();
+        let mut struct_param_fvars: Vec<(Name, Vec<(u32, BI)>)> = Vec::new();
         for (vi, v) in views.iter().enumerate() {
             let (name, ind, nindices) = (v.name, inds[vi], nindices_of[vi]);
             let ind_id = ind_ids[vi];
@@ -223,17 +225,23 @@ impl<C: Core> Elab<C> {
                     if views.len() > 1 {
                         return err("mutual: structures are not supported yet");
                     }
-                    ctors.push(self.structure_ctor(block, parents, class, name, ind_params)?);
+                    ctors.push(self.structure_ctor(&params, block, parents, class, name, ind_params, &mut struct_param_fvars)?);
                     Vec::new()
                 }
             };
             for c in cs {
                 let cmods = c.arg(2);
-                if cmods.has_atom("private") || cmods.has_atom("protected") {
-                    return err("constructor modifiers not supported yet");
+                if cmods.has_atom("private") {
+                    return err("private constructors are not supported yet");
                 }
                 let id = c.arg(3).ident_name().unwrap_or(Name::ANON);
                 let cname = self.m.st().names.append_scoped(name, id);
+                if cmods.has_atom("protected") {
+                    if self.m.st_ref().names.is_private(name) {
+                        return err("Constructor cannot be `protected` because it is already in a `private` inductive datatype");
+                    }
+                    self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Protected, cname));
+                }
                 let csig = c.arg(4);
                 let cbinders: Vec<Syntax> = csig.arg(0).args().to_vec();
                 let cspec = csig.arg(1);
@@ -422,6 +430,19 @@ impl<C: Core> Elab<C> {
             closed.push((field, from, v));
         }
         self.struct_inherited_defaults = closed;
+        if !struct_param_fvars.is_empty() {
+            let mut all_params: Vec<u32> = used.clone();
+            all_params.extend(&param_ids);
+            for (field, ovs) in struct_param_fvars {
+                let mapped: Vec<(usize, BI)> = ovs
+                    .into_iter()
+                    .filter_map(|(fid, bi)| all_params.iter().position(|&p| p == fid).map(|idx| (idx, bi)))
+                    .collect();
+                if !mapped.is_empty() {
+                    self.struct_param_overrides.push((field, mapped));
+                }
+            }
+        }
         for (vi, v) in views.iter().enumerate() {
             for (cidx, ((cname, _), &t)) in ctors_of[vi].iter().zip(&ctor_tys_of[vi]).enumerate() {
                 let t = replace_inds(self, t);
@@ -454,10 +475,92 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
+    /// Lean's `typelessBinder?` + `elabParamInfoUpdates` (`MutualInductive.lean:430-468`):
+    /// peels leading typeless bracketed binders that name header parameters (and not previously declared fields),
+    /// returning the remaining binders and `(param_fvar_id, new_bi)` overrides.
+    fn elab_param_info_updates(
+        &mut self,
+        struct_params: &[Expr],
+        binders: &[Syntax],
+        field_ids: &[u32],
+    ) -> R<(Vec<Syntax>, Vec<(u32, BI)>)> {
+        let param_ids: Vec<u32> = struct_params.iter().map(|&p| self.m.fvar_id(p)).collect();
+        let lctx = self.m.lctx();
+        let mut overrides = Vec::new();
+        for (i, b) in binders.iter().enumerate() {
+            let k = b.kind();
+            let parsed: Option<(Vec<Name>, BI)> = if k == self.k.explicit_binder {
+                if b.arg(2).nargs() == 0 && b.arg(3).nargs() == 0 {
+                    let ids: Option<Vec<Name>> = b.arg(1).args().iter().map(|a| a.ident_name()).collect();
+                    ids.map(|v| (v, BI::Default))
+                } else {
+                    None
+                }
+            } else if k == self.k.implicit_binder {
+                if b.arg(2).nargs() == 0 {
+                    let ids: Option<Vec<Name>> = b.arg(1).args().iter().map(|a| a.ident_name()).collect();
+                    ids.map(|v| (v, BI::Implicit))
+                } else {
+                    None
+                }
+            } else if k == self.k.strict_implicit_binder {
+                if b.arg(2).nargs() == 0 {
+                    let ids: Option<Vec<Name>> = b.arg(1).args().iter().map(|a| a.ident_name()).collect();
+                    ids.map(|v| (v, BI::StrictImplicit))
+                } else {
+                    None
+                }
+            } else if k == self.k.inst_binder {
+                if b.arg(1).nargs() == 0 {
+                    b.arg(2).ident_name().map(|id| (vec![id], BI::Inst))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let Some((ids, bi)) = parsed else {
+                return Ok((binders[i..].to_vec(), overrides));
+            };
+            let mut decls = Vec::with_capacity(ids.len());
+            for id in &ids {
+                if let Some(fid) = self.m.ctx_find_name(lctx, *id)
+                    && !field_ids.contains(&fid)
+                {
+                    decls.push(fid);
+                }
+            }
+            if decls.len() != ids.len() {
+                return Ok((binders[i..].to_vec(), overrides));
+            }
+            for fid in decls {
+                if !param_ids.contains(&fid) {
+                    return err("Only parameters appearing in the declaration header may have their binders kinds be overridden");
+                }
+                if let Some(existing) = overrides.iter_mut().find(|(p, _)| *p == fid) {
+                    existing.1 = bi;
+                } else {
+                    overrides.push((fid, bi));
+                }
+            }
+        }
+        Ok((Vec::new(), overrides))
+    }
+
     /// A structure's constructor (`mkCtor`): named by `block`'s `structCtor`, `mk` otherwise, and binding its
     /// parents' subobject fields (`withParents`) and then its own fields in order, each with its binder's kind and
     /// its binders' type, before `result`.
-    fn structure_ctor(&mut self, block: &Syntax, parents: &Syntax, class: bool, name: Name, result: Expr) -> R<(Name, Expr)> {
+    #[allow(clippy::too_many_arguments)]
+    fn structure_ctor(
+        &mut self,
+        struct_params: &[Expr],
+        block: &Syntax,
+        parents: &Syntax,
+        class: bool,
+        name: Name,
+        result: Expr,
+        param_overrides: &mut Vec<(Name, Vec<(u32, BI)>)>,
+    ) -> R<(Name, Expr)> {
         let opt = if block.nargs() > 0 { block.arg(1) } else { Syntax::missing() };
         let fields: Vec<Syntax> = if block.nargs() > 0 { block.arg(2).arg(0).args().to_vec() } else { Vec::new() };
         let force_private = self.module_file && fields.iter().any(|f| f.arg(0).arg(2).has_atom("private"));
@@ -515,7 +618,7 @@ impl<C: Core> Elab<C> {
             } else {
                 (Some(default.arg(0).arg(1)), None)
             };
-            let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
+            let raw_binders: Vec<Syntax> = sig.arg(0).args().to_vec();
             let ty_spec = sig.arg(1);
             // No type: a fresh type metavariable, which the default value's elaboration assigns.
             let ty_stx = if ty_spec.kind() == self.k.type_spec {
@@ -532,14 +635,44 @@ impl<C: Core> Elab<C> {
                     let id = self.m.fvar_id(inherited);
                     let is_parent = members.parent_lets.contains(&id) || self.struct_subobjects.iter().any(|&(p, _)| p == n);
                     let was_inherited = members.names[..members.inherited].contains(&n);
-                    let Some(value) = default.as_ref().filter(|_| was_inherited && !is_parent && binders.is_empty() && ty_stx.is_none()) else {
+                    if !was_inherited || is_parent {
                         return err(format!("field '{}' has already been declared in a parent structure", self.m.st_ref().names.display(n)));
-                    };
-                    if defaults.iter().any(|&(x, _, _, _)| x == id) {
-                        return err(format!("field '{}' already has a default value", self.m.st_ref().names.display(n)));
                     }
-                    defaults.push((id, n, 0, value.clone()));
-                    continue;
+                    if let Some(value) = default.as_ref() {
+                        if defaults.iter().any(|&(x, _, _, _)| x == id) {
+                            return err(format!("field '{}' already has a default value", self.m.st_ref().names.display(n)));
+                        }
+                        let mut val = value.clone();
+                        if let Some(ty) = &ty_stx {
+                            let null = Syntax::node(self.k.null, vec![ty.clone()]);
+                            val = Syntax::node(self.k.type_ascription, vec![Syntax::atom("("), val, Syntax::atom(":"), null, Syntax::atom(")")]);
+                        }
+                        if !raw_binders.is_empty() {
+                            let bs = Syntax::node(self.k.null, raw_binders.clone());
+                            let ret = Syntax::node(self.k.null, vec![]);
+                            let basic = Syntax::node(self.k.basic_fun, vec![bs, ret, Syntax::atom("=>"), val]);
+                            val = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), basic]);
+                        }
+                        defaults.push((id, n, 0, val));
+                        continue;
+                    }
+                    if let Some(tac) = &tactic
+                        && raw_binders.is_empty()
+                        && ty_stx.is_none()
+                    {
+                        let proj = self.m.st().names.append(name, n);
+                        let c = self.m.st().names.str(proj, "_autoParam");
+                        self.declare_tactic_syntax(tac, c, crate::modules::Exported::AsIs)?;
+                        self.struct_auto_params.push((n, c));
+                        continue;
+                    }
+                    return err(format!("field '{}' has already been declared in a parent structure", self.m.st_ref().names.display(n)));
+                }
+                let mut field_ids: Vec<u32> = members.stored.iter().map(|&x| self.m.fvar_id(x)).collect();
+                field_ids.extend(members.lets.iter().map(|&(id, _)| id));
+                let (binders, overrides) = self.elab_param_info_updates(struct_params, &raw_binders, &field_ids)?;
+                if !overrides.is_empty() {
+                    param_overrides.push((n, overrides));
                 }
                 // Lean's `elabFieldType`: the field's binders around its type.
                 let flctx = self.m.lctx();
@@ -1721,6 +1854,12 @@ impl<C: Core> Elab<C> {
             let ty = self.m.mk_forall(&args, d)?;
             let ty = self.with_binder_infos(ty, &bis);
             let ty = self.infer_implicit(ty, np);
+            let ty = if let Some((_, ovs)) = self.struct_param_overrides.iter().find(|(fname, _)| *fname == f) {
+                let ovs = ovs.clone();
+                self.update_forall_binder_infos(ty, 0, &ovs)
+            } else {
+                ty
+            };
             let pv = self.m.st().mk(E::Proj(s, i, me));
             let value = self.m.mk_lambda(&args, pv)?;
             let value = self.with_lambda_binder_infos(value, &bis);
@@ -1807,6 +1946,17 @@ impl<C: Core> Elab<C> {
         let E::Pi(x, _, d, b) = self.m.st_ref().get(t) else { return t };
         let b = self.with_binder_infos(b, rest);
         self.m.st().pi(x, bi, d, b)
+    }
+
+    /// `t` with binder at index `idx` updated to `bi` for each `(idx, bi)` in `ovs` (`updateForallBinderInfos`).
+    fn update_forall_binder_infos(&mut self, t: Expr, pos: usize, ovs: &[(usize, BI)]) -> Expr {
+        if ovs.iter().all(|&(idx, _)| idx < pos) {
+            return t;
+        }
+        let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { return t };
+        let new_bi = ovs.iter().find(|&&(idx, _)| idx == pos).map_or(bi, |&(_, b)| b);
+        let b = self.update_forall_binder_infos(b, pos + 1, ovs);
+        self.m.st().pi(x, new_bi, d, b)
     }
 
     fn with_lambda_binder_infos(&mut self, t: Expr, bis: &[BI]) -> Expr {
