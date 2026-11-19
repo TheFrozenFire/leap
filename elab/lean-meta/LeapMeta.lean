@@ -1125,8 +1125,12 @@ unsafe def aliasEntries (a t : Name) : IO (Array RecordEntry) :=
 unsafe def structuralEqnEntries (n : Name) (levelParams : Array Name) (type value : Expr) (recArgPos : Nat)
     (declNames : Array Name) (numFixed : Nat) (perms : Array FixedParamPerm) (revDeps : Array (Array (Array Nat))) :
     IO (Array RecordEntry) := do
-  let info : Structural.EqnInfo := { declName := n, levelParams := levelParams.toList, type, value, recArgPos,
-    declNames, fixedParamPerms := { numFixed, perms, revDeps } }
+  let info : Structural.EqnInfo := {
+    declName := n
+    levelParams := levelParams.toList
+    type, value, recArgPos, declNames
+    fixedParamPerms := { numFixed, perms, revDeps }
+  }
   return #[recordEntry Structural.eqnInfoExt.name (n, info)]
 
 /-- Custom eliminator `n` for `typeNames`, of `induction` or of `cases`, global when `scope` is anonymous. -/
