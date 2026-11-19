@@ -240,10 +240,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             Status::Failed { stage: "panic", command: None, line: None, kind: None, reason }
         } else {
             recovery.enter(m, Phase::Build);
-            let exported: Vec<String> = (layout.imports[k].iter()).filter(|(_, f)| f.contains('p')).map(|(j, _)| layout.names[*j].clone()).collect();
             // Messages Lean code logged outside a module's commands are not the module's.
             drop(crate::elab::lean_meta::take_module_messages());
-            let s = module(&mut cx, project, m, layout.stock[k], exported, &mut stages);
+            let s = module(&mut cx, project, m, layout.stock[k], &mut stages);
             // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
             let msgs = crate::elab::lean_meta::take_module_messages();
             if !msgs.is_empty() {
@@ -454,7 +453,7 @@ fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
 
 /// Build module `m` of the project: its header, then each command parsed with the parser state the commands
 /// before it left, elaborated, and its constants checked; then its output written and compared with stock's.
-fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<String>, stages: &mut Stages) -> Status {
+fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, stages: &mut Stages) -> Status {
     use crate::elab::command::ParserEffect;
     use crate::parse::module::Frontend;
     use crate::parse::parsers::Src;
@@ -484,7 +483,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
         let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
         let (mut fe, header) = Frontend::new(&cx.ps, &mut src, &text, &ns);
-        if crate::tactic_dump::enabled() { fe.imports.push(format!("{m}._divergencePrefix")); }
+        if crate::tactic_dump::enabled() {
+            fe.imports.push(crate::parse::state::Import { module: format!("{m}._divergencePrefix"), exported: false, all: false });
+        }
         fe.start(&mut cx.ps, &mut src, &cx.export);
         (fe, header)
     };
@@ -674,7 +675,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         return Status::Failed { stage: "write", command: None, line: None, kind: None, reason };
     }
     let imports = fe.imports.clone();
-    let parser = crate::parse::state::Module { imports, exported, entries: parser_entries };
+    let parser = crate::parse::state::Module { imports, entries: parser_entries };
     let s = finish(cx, m, stock, &refs, &entries, &parser, stages);
     cx.export.add(m.to_string(), parser);
     s
