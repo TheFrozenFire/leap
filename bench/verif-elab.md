@@ -39,3 +39,5 @@ The stock replay renames each identifier the declaration command declares throug
 ## Building it
 
 [corpus.sh](verif-elab/corpus.sh) builds one tier of one project's corpus or held-out corpus and its stock baseline from a built checkout; [env.sh](verif-elab/env.sh) exports the project's environment. Both call stock `lean` directly with the project's `LEAN_PATH`.
+
+`bench/file-build/diverge.sh verification PROJECT {term|tac} INDEX` compares one guard with stock on a Boat VM, using the board's zero-based partition index. It reports tactic goals, declaration term differences and matching elaboration checkpoints; [file builds](file-build.md) describes its reports and exit codes.

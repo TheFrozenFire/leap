@@ -580,7 +580,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `constructorApp'?`: the constructor and arguments of `e`, a `Nat` offset `x + k` as
     /// `Nat.succ (x + (k-1))`, a numeral `n` as `Nat.succ (n-1)` (`litToCtor`), otherwise after `whnf`.
-    fn ctor_args(&mut self, e: Expr) -> Option<(Name, Vec<Expr>)> {
+    pub(in crate::elab) fn ctor_args(&mut self, e: Expr) -> Option<(Name, Vec<Expr>)> {
         if let Some((base, k)) = self.is_offset(e) {
             if k == 0 {
                 return None;

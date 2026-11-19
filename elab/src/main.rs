@@ -127,10 +127,11 @@ fn command() {
             let source=out.parent().unwrap().join("syntax.txt");
             let state:serde_json::Value=serde_json::from_slice(&std::fs::read(out.parent().unwrap().join("command.json")).unwrap()).unwrap();
             tactic_dump::init(&source,out,0,state["end"].as_u64().unwrap() as u32,&args[6..]);
-            m.project_opts.set("autoImplicit","false");
-            m.project_opts.set("maxSynthPendingDepth","3");
+            let options: Vec<_> = state["options"].as_object().expect("corpus options").iter()
+                .map(|(name, value)| (name.clone(), value.to_string())).collect();
+            for (name, value) in &options { m.project_opts.set(name, value); }
             let mut e=elab::Elab::new(m);
-            e.project_options.extend([("autoImplicit".into(),"false".into()),("maxSynthPendingDepth".into(),"3".into())]);
+            e.project_options.extend(options);
             tactic_dump::options(&mut e);
             run::run(&mut e,&args[3],&args[4],&args[5],&run::Options {only:None,verbose:false,module_env:true});
         }

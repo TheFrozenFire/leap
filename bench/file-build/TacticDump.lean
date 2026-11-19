@@ -41,7 +41,7 @@ partial def declarations (tree : InfoTree) : Array String := Id.run do
   | .hole _ => return #[]
 
 def dump (input : InputContext) (h : IO.FS.Handle) (tree : InfoTree) (baseDepth := 0)
-    (ranges : Option (Std.HashSet (Nat × Nat)) := none) : IO Unit := do
+    (ranges : Option (Std.HashSet (Nat × Nat)) := none) (syntaxListing := false) : IO Unit := do
   let depth ← IO.mkRef baseDepth
   tree.visitM' (preNode := fun _ _ _ => do depth.modify (· + 1); return true)
     (postNode := fun ctx info _ => do
@@ -56,11 +56,21 @@ def dump (input : InputContext) (h : IO.FS.Handle) (tree : InfoTree) (baseDepth 
       if !ranges.contains (range.start.byteIdx, range.stop.byteIdx) then return
     let before ← goals ctx t.mctxBefore t.goalsBefore
     let after ← goals ctx t.mctxAfter t.goalsAfter
+    let kind := t.stx.getKind.toString
+    let structural := ["null", "Lean.cdotTk", "Lean.Parser.Tactic.paren"].contains kind ||
+      (kind.splitOn "tacticSeq").length > 1 || kind.endsWith "byTactic"
+    let source := range.start.extract input.input range.stop
+    let tactic ←
+      if syntaxListing && !structural then
+        ctx.runMetaM {} do
+          return (← PrettyPrinter.ppCategory `tactic t.stx).pretty
+      else
+        pure <| if syntaxListing then (source.splitOn "\n").head! else source
     h.putStrLn <| Json.compress <| Json.mkObj [
       ("start", range.start.byteIdx), ("end", range.stop.byteIdx),
       ("line", (input.fileMap.toPosition range.start).line),
       ("kind", t.stx.getKind.toString), ("depth", nodeDepth),
-      ("tactic", range.start.extract input.input range.stop),
+      ("tactic", tactic),
       ("before", before), ("after", after),
       ("goalsBefore", t.goalsBefore.length), ("goalsAfter", t.goalsAfter.length)])
 
@@ -301,9 +311,14 @@ unsafe def corpus (lineFile outDir : String) (traces : List String) : IO Unit :=
   let decl ← ofJ <| corpusSyntax (← ofJ <| row.getObjVal? "decl")
   let ranges := (cmds.push decl).foldl (fun ranges s => syntaxRanges s ranges) ({} : Std.HashSet (Nat × Nat))
   let later ← ofJ <| (← ofJ <| (← ofJ <| row.getObjVal? "laterInstances").getArr?).mapM jsonName
-  let opts := ({} : Options).setBool `Elab.async false |>.setBool `debug.skipKernelTC true
-    |>.setBool `autoImplicit false |>.set `maxSynthPendingDepth (3 : Nat)
-  let opts := traces.foldl (fun opts name => opts.setBool ("trace." ++ name).toName true) opts
+  let options ← ofJ <| row.getObjVal? "diagnosticOptions"
+  let mut opts := ({} : Options).setBool `Elab.async false |>.setBool `debug.skipKernelTC true
+  for (name, value) in (← ofJ options.getObj?).toArray do
+    if let .ok value := value.getBool? then
+      opts := opts.setBool name.toName value
+    else
+      opts := opts.set name.toName (← ofJ value.getNat?)
+  opts := traces.foldl (fun opts name => opts.setBool ("trace." ++ name).toName true) opts
   let imports : Array Import := #[{ module, importAll := true, isExported := true }]
   let env ← withImporting do
     let (_, s) ← importModulesCore imports (globalLevel := .exported) |>.run
@@ -311,6 +326,10 @@ unsafe def corpus (lineFile outDir : String) (traces : List String) : IO Unit :=
   let out : System.FilePath := outDir
   let input ← IO.FS.readFile (out / "syntax.txt")
   let inputCtx := Parser.mkInputContext input (out / "syntax.txt").toString
+  let observer : Observer := {
+    trees := ← IO.mkRef #[], depth := ← IO.mkRef 0, originals := ← IO.mkRef {}
+    doOriginals := ← IO.mkRef {}, doTerms := ← IO.mkRef #[], input := inputCtx }
+  let env ← instrument observer env
   let suffix := "_divergenceReplay"
   let user := privateToUserName target
   let short := user.getString!
@@ -337,10 +356,18 @@ unsafe def corpus (lineFile outDir : String) (traces : List String) : IO Unit :=
   let h ← IO.FS.Handle.mk (out / "stock.jsonl") .write
   let terms ← IO.FS.Handle.mk (out / "stock-terms.jsonl") .write
   for tree in trees do
-    dump inputCtx h tree (ranges := some ranges)
+    dump inputCtx h tree (ranges := some ranges) (syntaxListing := true)
     dumpTerms inputCtx terms tree (syntaxListing := true) (ranges := some ranges)
+  for (depth, tree) in ← observer.trees.get do
+    dump inputCtx h tree depth (ranges := some ranges) (syntaxListing := true)
   h.flush; terms.flush
-  IO.FS.writeFile (out / "stock-do.jsonl") ""
+  let doTerms ← IO.FS.Handle.mk (out / "stock-do.jsonl") .write
+  for row in ← observer.doTerms.get do
+    let start ← ofJ <| row.getObjValAs? Nat "start"
+    let stop ← ofJ <| row.getObjValAs? Nat "end"
+    if ranges.contains (start, stop) then
+      doTerms.putStrLn row.compress
+  doTerms.flush
   IO.FS.writeFile (out / "stock.messages") (String.intercalate "\n" (← state.messages.toList.mapM (·.toString)))
   if state.messages.hasErrors then throw <| IO.userError "stock corpus replay failed; see stock.messages"
   let some (renamed, _) := state.env.constants.map₂.toArray.find? (fun (n, _) => privateToUserName n == user.appendAfter suffix)
@@ -352,7 +379,7 @@ unsafe def corpus (lineFile outDir : String) (traces : List String) : IO Unit :=
   IO.FS.writeFile (out / "command.json") <| (Json.mkObj [
     ("start", decl.getPos?.get!.byteIdx), ("end", decl.getTailPos?.get!.byteIdx), ("line", 1), ("declarations", toJson #[target.toString]),
     ("stockDeclaration", renamed.toString), ("prefixModule", prefixName.toString), ("sourceKind", "corpus"),
-    ("syntaxRanges", toJson ranges.toArray), ("commandIndex", 1),
+    ("syntaxRanges", toJson ranges.toArray), ("commandIndex", 1), ("options", options),
     ("matchers", Json.arr #[]), ("auxLemmas", Json.arr #[])]).compress
 
 unsafe def main (args : List String) : IO Unit := do
