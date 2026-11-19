@@ -440,6 +440,10 @@ def simprocsArray (useDefault : Bool) (sets : Array Name) (listed : Array (Name 
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
   IO.ofExcept (← runCoreIO (Simp.isSimproc n) env opts)
 
+/-- The lemma for this statement and visibility in the module-local auxiliary lemma cache. -/
+def cachedAuxLemma (s : AuxLemmas) (type : Expr) (isPrivate defeq : Bool) : Name :=
+  (s.lemmas.find? { type, isPrivate, defeq }).map (·.1) |>.getD .anonymous
+
 /-- The `Simp.Config` of a native simp run: Lean's default (`Simp.neutralConfig` when `neutral`) with the run's
 settings. -/
 def simpConfig (neutral implicitDefEqProofs' useDsimp failIfUnchanged' zetaDelta' iota' contextual' unfoldPartialApp' decide' arith' : Bool)
@@ -676,9 +680,9 @@ def attributeKind (env : Environment) (n : Name) : IO Nat := do
 def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
   return (getAttributeImpl env n).toOption.map (·.ref)
 
-/-- Whether attribute `n` is applied after the declaration is compiled (`AttributeApplicationTime.afterCompilation`). -/
-def attributeAfterCompilation (env : Environment) (n : Name) : IO Bool :=
-  return (getAttributeImpl env n).toOption.any (·.applicationTime == .afterCompilation)
+/-- The phase at which the registered handler runs, with the ordinary type-checking phase for unknown attributes. -/
+def attributeApplicationTime (env : Environment) (n : Name) : IO AttributeApplicationTime :=
+  return (getAttributeImpl env n).toOption.map (·.applicationTime) |>.getD .afterTypeChecking
 
 /-- `env` after the scope operations `ops` on scoped extension `ext`, in order: `pushScope` (0), `popScope` (1),
 `activateScoped ns` (2) or `setDelimitsLocal depth` (3), as Lean's `section`, `namespace`, `end`, `open` and `in`

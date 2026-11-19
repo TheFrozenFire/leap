@@ -635,7 +635,7 @@ impl<C: Core> Elab<C> {
 
     /// Run the tactics `tacs` in sequence on `goals` (Lean's `Tactic.run` with `setGoals`); every goal must be
     /// solved.
-    pub(super) fn run_tactics_on(&mut self, goals: Vec<u32>, tacs: &[&Syntax]) -> R<()> {
+    pub(in crate::elab) fn run_tactics_on(&mut self, goals: Vec<u32>, tacs: &[&Syntax]) -> R<()> {
         let saved_lctx = self.m.lctx();
         let saved_pending = std::mem::take(&mut self.pending);
         let saved_run = std::mem::replace(&mut self.run_tactics, false);

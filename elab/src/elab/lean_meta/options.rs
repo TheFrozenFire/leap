@@ -40,7 +40,7 @@ fn declaration<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> R<u64> {
     }
 }
 
-fn bool_value(opts: O, name: O, default: u64) -> u64 {
+pub(super) fn bool_value(opts: O, name: O, default: u64) -> u64 {
     unsafe {
         match find(ctor_get(opts, 0), name) {
             Some(value) if tag(value) == 1 => *ctor_scalar(value, 0, 0) as u64,

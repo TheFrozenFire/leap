@@ -248,18 +248,14 @@ impl<C: Core> Elab<C> {
     pub(crate) fn cached_aux_lemma(&mut self, lparams: &[Name], ty: Expr, private: bool, defeq: bool) -> Option<Name> {
         let keys: &[bool] = if private { &[true, false] } else { &[false] };
         for &want in keys {
-            for l in self.module_aux_lemmas.clone().into_iter().rev() {
-                if l.private != want || l.defeq != defeq {
-                    continue;
-                }
-                let Some(k) = self.m.find(l.name) else { continue };
-                let (lps, t) = (k.lparams.clone(), k.ty);
-                if self.alpha_eq(t, ty) {
-                    if lps == lparams {
-                        return Some(l.name);
-                    }
-                    break;
-                }
+            let native = self.module_aux_lemmas.iter().rev().find_map(|l| {
+                if l.private != want || l.defeq != defeq { return None; }
+                let c = self.m.find(l.name)?;
+                self.alpha_eq(c.ty, ty).then_some(l.name)
+            });
+            let n = native.or_else(|| self.interpreted_aux_lemma(ty, want, defeq));
+            if let Some(n) = n && self.m.find(n).is_some_and(|c| c.lparams == lparams) {
+                return Some(n);
             }
         }
         None

@@ -1771,6 +1771,28 @@ pub fn changed_plain_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> 
     Ok(out)
 }
 
+impl<C: Core> crate::elab::Elab<C> {
+    /// Look up a lemma created by Lean code in its current environment's `auxLemmasExt`.
+    pub(in crate::elab) fn interpreted_aux_lemma(&mut self, ty: crate::expr::Expr, private: bool, defeq: bool) -> Option<Name> {
+        if super::META.get().is_null() { return None; }
+        let rt = &mut super::Meta::<C>::get()?.rt;
+        let saved = std::mem::replace(&mut rt.host.elab, self);
+        let result = (|| -> R<Option<Name>> {
+            let [ext, lookup] = rt.host.fns.aux_lemma_cache;
+            let ext = State(rt.call(ext, &[])? as O);
+            let module = rt.host.elab().module;
+            let env = environment(rt, module)?;
+            let Some(state) = built_state(rt, ext.0, env.0)? else { return Ok(None) };
+            let ty = State(expr(&mut rt.host, ty));
+            let name = State(rt.call_borrowing(lookup, &[state.0 as u64, ty.0 as u64, private as u64, defeq as u64])? as O);
+            let n = native_name(&mut rt.host, name.0);
+            Ok((n != Name::ANON).then_some(n))
+        })();
+        rt.host.elab = saved;
+        result.unwrap_or_else(|e| panic!("meta layer: lookup in auxLemmasExt: {e:?}"))
+    }
+}
+
 /// The state of extension `ext` (an `EnvExtension`, borrowed) in environment `env`, when it has been built.
 pub(super) fn built_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<State>> {
     let version = exts_version(env_exts(env)?)?;
@@ -3309,15 +3331,29 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let force = a[1] & 1 != 0;
         let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
         let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
+        let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
+        let key = State(lean_rt::images::mk_name("Elab.async"));
+        // The native file builder sets the default checking mode. An interpreted command may
+        // override it around `addDecl` to observe a kernel exception before it continues.
+        let async_default = rt.host.elab().m.opts().elab_async;
+        let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
-        for x in aux {
-            if let Err(e) = rt.host.elab().add_lean_const(x, exporting, force) {
-                let msg = match e {
-                    crate::meta::Ex::Error(s) => s.into_text(),
-                    e => format!("{e:?}"),
-                };
-                return super::boundary::meta_error(rt, &msg);
+        let elab = rt.host.elab();
+        let result = (|| {
+            let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, exporting, force)).collect::<crate::meta::R<Vec<_>>>()?;
+            if !async_check {
+                let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
+                elab.m.validate_declarations(&batch)?;
             }
+            for (c, export) in decls { elab.publish_lean_const(c, export)?; }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            let msg = match e {
+                crate::meta::Ex::Error(s) => s.into_text(),
+                e => format!("{e:?}"),
+            };
+            return super::boundary::meta_error(rt, &msg);
         }
         added_constants(rt, &names, a[3] as O);
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);

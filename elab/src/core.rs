@@ -83,6 +83,8 @@ pub trait Core: 'static {
     /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
     /// `Meta::declare_inductive`).
     fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String>;
+    /// Check candidate declarations before publishing them in a synchronous command with a kernel attached.
+    fn validate_declarations(&mut self, cs: &[&Const]) -> R<()>;
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
@@ -456,6 +458,15 @@ impl Core for Meta {
     }
     fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String> {
         Meta::declare_inductive(self, block, export)
+    }
+    fn validate_declarations(&mut self, cs: &[&Const]) -> R<()> {
+        // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
+        // without a kernel base. Both can elaborate commands that publish declarations.
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
+        let pending = self.kernel_pending.iter().map(|&n| {
+            self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+        }).collect::<R<Vec<_>>>()?;
+        kernel.validate(&self.st, &pending, cs).map_err(crate::meta::Ex::error)
     }
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())

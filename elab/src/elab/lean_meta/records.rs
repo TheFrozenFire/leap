@@ -115,6 +115,7 @@ fn display_name(s: &str) -> O {
 /// A discrimination tree key of the native elaborator's (`key_string`), as `Leap.mkKey` makes it.
 fn key<C: Core>(rt: &mut Rt<H<C>>, s: &str) -> R<O> {
     let nat = |t: &str| t.parse::<u64>().map(lean_rt::prims::num::mk_nat_u64).map_err(|_| Trap(format!("a key's number {s}")));
+    let mut text = String::new();
     let (kind, n, a, b) = match s {
         "*" => (1, bx(0), bx(0), bx(0)),
         "other" => (2, bx(0), bx(0), bx(0)),
@@ -127,13 +128,18 @@ fn key<C: Core>(rt: &mut Rt<H<C>>, s: &str) -> R<O> {
             let (n, i) = r.rsplit_once(':').ok_or_else(|| Trap(format!("a key {s}")))?;
             (4, display_name(n), nat(i)?, nat(a)?)
         } else if let Some(r) = s.strip_prefix("lit:") {
-            let v: num_bigint::BigInt = r.parse().map_err(|_| Trap(format!("a key's literal {s}")))?;
-            (5, bx(0), lean_rt::prims::num::mk_nat(v), bx(0))
+            if let Some(value) = crate::meta::discr::quoted_literal(r) {
+                text = value;
+                (6, bx(0), bx(0), bx(0))
+            } else {
+                let v: num_bigint::BigInt = r.parse().map_err(|_| Trap(format!("a key's literal {s}")))?;
+                (5, bx(0), lean_rt::prims::num::mk_nat(v), bx(0))
+            }
         } else {
             return trap(format!("a key {s}"));
         },
     };
-    call(rt, "Leap.mkKey", None, vec![A::O(bx(kind)), A::O(n), A::O(a), A::O(b), A::O(mk_string(""))], false)
+    call(rt, "Leap.mkKey", None, vec![A::O(bx(kind)), A::O(n), A::O(a), A::O(b), A::O(mk_string(&text))], false)
 }
 
 fn keys<C: Core>(rt: &mut Rt<H<C>>, ks: &[String]) -> R<A> {
@@ -398,7 +404,8 @@ mod tests {
             }
             let to_string = rt.find_str("Leap.keyToString").unwrap();
             for k in ["const:Nat.add:2", "const:«a.b».c:0", "const:_private.A.0.f:1", "proj:Prod:0:3", "*", "other", "arrow", "lit:7",
-                "lit:18446744073709551616"] {
+                "lit:18446744073709551616", r#"lit:"""#, r#"lit:"42""#, r#"lit:"rawStx""#,
+                r#"lit:"λ.\\\"\n\t\x0d\x7f""#] {
                 let key = key(rt, k).unwrap();
                 let s = rt.call(to_string, &[key as u64]).unwrap() as O;
                 assert_eq!(unsafe { str_ref(s) }, k);

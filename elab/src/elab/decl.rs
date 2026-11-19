@@ -958,7 +958,7 @@ impl<C: Core> Elab<C> {
         let header_raw = header;
         let header = self.m.instantiate_mvars(header);
         let value = self.m.mk_lambda(&bfvars, body)?;
-        let value = self.m.instantiate_mvars(value);
+        let value = self.fill_holes_from_where_finally(self.decl_name, value, val)?;
         let recursive = fun_local.is_some_and(|f| self.depends_on(value, f));
         let mut termination = termination;
         termination.extra_params = {
@@ -982,7 +982,6 @@ impl<C: Core> Elab<C> {
         let fty = self.m.mk_binding(false, &used_ordered, header_raw, false)?;
         let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
         let fty = self.level_mvar_to_param(fty, false);
-        let fval = self.level_mvar_to_param(fval, false);
         let fty = self.m.instantiate_mvars(fty);
         let fval = self.m.instantiate_mvars(fval);
         if self.m.st().ex.has_any_mvar(fty) || self.m.st().ex.has_any_mvar(fval) {
@@ -1000,7 +999,6 @@ impl<C: Core> Elab<C> {
                 let c = self.m.st().apps(c, &used_args);
                 let value = self.replace_fvar(value, f, c);
                 let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
-                let fval = self.level_mvar_to_param(fval, false);
                 self.m.instantiate_mvars(fval)
             }
             None => fval,
