@@ -630,33 +630,13 @@ impl<C: Core> Elab<C> {
             self.m.restore(s);
         }
         // `splitTarget?`.
-        let target = self.goal_type(g);
-        match self.find_split(target) {
-            Some(crate::elab::split::Split::Match(m)) => {
-                let gs = self.split_match(g, m)?;
-                for sg in gs {
-                    if !self.eqn_proof_go(sg, depth + 1)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
+        let Some(gs) = self.split_target(g)? else { return Ok(false) };
+        for sg in gs {
+            if !self.eqn_proof_go(sg, depth + 1)? {
+                return Ok(false);
             }
-            Some(crate::elab::split::Split::If(cond)) => {
-                let h = self.m.n("h");
-                let h = self.inaccessible(h);
-                let tags = self.by_cases_dec_tags(g);
-                let (gp, gn) = self.by_cases_core(g, cond, h, tags)?;
-                for sg in [gp, gn] {
-                    let mut gs = vec![sg];
-                    self.simp_if(None, &mut gs)?;
-                    if !self.eqn_proof_go(gs[0], depth + 1)? {
-                        return Ok(false);
-                    }
-                }
-                Ok(true)
-            }
-            None => Ok(false),
         }
+        Ok(true)
     }
 
     /// `mkEqnProof`'s `unfoldLHS`: specialize the unfolding theorem, then prove the resulting equation
