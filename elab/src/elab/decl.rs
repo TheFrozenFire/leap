@@ -54,6 +54,8 @@ pub struct Elaborated {
     pub hints: Option<crate::env::Hints>,
     /// Added by an `addDecl` with no export rule (a mutual declaration of several definitions): exported as it is.
     pub as_is: bool,
+    /// Attributes of lifted `let rec` and `where` declarations, in the order the declarations were added.
+    pub lifted_attrs: Vec<(Name, Vec<Syntax>)>,
 }
 
 /// An entry of the elaboration data an auxiliary declaration replaced.
@@ -602,7 +604,7 @@ impl<C: Core> Elab<C> {
             DeclKind::Opaque => (d.arg(1), d.arg(2), if d.arg(3).nargs() > 0 { d.arg(3).arg(0) } else { Syntax::missing() }),
             _ => (d.arg(1), d.arg(2), d.arg(3)),
         };
-        let unsafe_ = stx.arg(0).has_atom("unsafe");
+        let unsafe_ = stx.arg(0).arg(5).nargs() > 0;
         // `def A.b` elaborates inside namespace `A`.
         let mut decl_univs: Vec<Name> = Vec::new();
         if !decl_id.is_missing() {
@@ -658,7 +660,7 @@ impl<C: Core> Elab<C> {
         let modifiers = super::predef::Modifiers {
             meta: mods.has_atom("meta"),
             noncomputable: mods.has_atom("noncomputable"),
-            unsafe_: mods.has_atom("unsafe"),
+            unsafe_,
             partial: mods.has_atom("partial"),
             nonrec: mods.has_atom("nonrec"),
             attrs,
@@ -956,7 +958,7 @@ impl<C: Core> Elab<C> {
         let header_raw = header;
         let header = self.m.instantiate_mvars(header);
         let value = self.m.mk_lambda(&bfvars, body)?;
-        let value = self.m.instantiate_mvars(value);
+        let value = self.fill_holes_from_where_finally(self.decl_name, value, val)?;
         let recursive = fun_local.is_some_and(|f| self.depends_on(value, f));
         let mut termination = termination;
         termination.extra_params = {
@@ -980,7 +982,6 @@ impl<C: Core> Elab<C> {
         let fty = self.m.mk_binding(false, &used_ordered, header_raw, false)?;
         let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
         let fty = self.level_mvar_to_param(fty, false);
-        let fval = self.level_mvar_to_param(fval, false);
         let fty = self.m.instantiate_mvars(fty);
         let fval = self.m.instantiate_mvars(fval);
         if self.m.st().ex.has_any_mvar(fty) || self.m.st().ex.has_any_mvar(fval) {
@@ -998,7 +999,6 @@ impl<C: Core> Elab<C> {
                 let c = self.m.st().apps(c, &used_args);
                 let value = self.replace_fvar(value, f, c);
                 let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
-                let fval = self.level_mvar_to_param(fval, false);
                 self.m.instantiate_mvars(fval)
             }
             None => fval,

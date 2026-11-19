@@ -2011,7 +2011,10 @@ impl<C: Core> Elab<C> {
         if !splitter && let Some(n) = self.find_module_matcher(&c, self.module_file && private, compile)? {
             return Ok((mk(self, n), false));
         }
-        let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: false };
+        let exporting = self.replace_exporting(false);
+        let unsafe_ = self.mentions_unsafe(c.ty) || self.mentions_unsafe(c.value);
+        self.set_exporting(exporting);
+        let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_ };
         let red = (!private).then_some(crate::info::Red::InstanceReducible);
         self.pending_matcher = Some((d, red));
         // `mkMatcherAuxDefinition`'s (and the splitter's) `setInlineAttribute`.
@@ -2031,7 +2034,7 @@ impl<C: Core> Elab<C> {
     /// splitter).
     fn register_splitter(&mut self, for_const: Name) -> R<()> {
         let Some((d, red)) = self.pending_matcher.take() else { return err("match: no splitter to add") };
-        self.add_realized_const(for_const, crate::env::Const { name: d.name, lparams: d.lparams, ty: d.ty, kind: Kind::Def { value: d.value, hints: crate::env::Hints::Abbrev }, unsafe_: false })?;
+        self.add_realized_const(for_const, crate::env::Const { name: d.name, lparams: d.lparams, ty: d.ty, kind: Kind::Def { value: d.value, hints: crate::env::Hints::Abbrev }, unsafe_: d.unsafe_ })?;
         if let Some(r) = red {
             let prev = self.m.info_mut().red.insert(d.name, r);
             self.aux_restore.push(super::decl::AuxRestore::Red(d.name, prev));

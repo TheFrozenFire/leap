@@ -20,7 +20,8 @@ pub struct LetRecToLift {
     decl_name: Name,
     lctx: Ctx,
     ty: Expr,
-    val: Expr,
+    pub(super) parent_name: Name,
+    pub(super) val: Expr,
     pub(super) mvar: u32,
     termination: TerminationHints,
     binders: Syntax,
@@ -64,7 +65,7 @@ struct LetRecDeclView {
 }
 
 impl<C: Core> Elab<C> {
-    /// Lean's `expandWhereDecls`: `body where decls` as `let rec decls; body`.
+    /// Lean's `expandWhereDecls`: `body where decls` as `let rec decls; body` (or `body` when only `where finally`).
     pub(super) fn expand_where_decls(&mut self, where_decls: &Syntax, body: Syntax) -> Syntax {
         let mut decls = Vec::new();
         // `getSepArgs`: the declarations, every other child (a separator is `;` or an empty node).
@@ -73,6 +74,9 @@ impl<C: Core> Elab<C> {
                 decls.push(Syntax::atom(","));
             }
             decls.push(d.clone());
+        }
+        if decls.is_empty() {
+            return body;
         }
         let null = |me: &Self, v: Vec<Syntax>| Syntax::node(me.k.null, v);
         let head = null(self, vec![Syntax::atom("let"), Syntax::atom("rec")]);
@@ -128,6 +132,7 @@ impl<C: Core> Elab<C> {
                     fvar: self.m.fvar_id(x),
                     attrs: v.attrs.clone(),
                     decl_name: v.decl_name,
+                    parent_name: self.decl_name,
                     lctx,
                     ty: v.ty,
                     val: value,
@@ -295,6 +300,7 @@ impl<C: Core> Elab<C> {
         // `pushLetRecs`, then `pushMain`.
         let modifiers = Modifiers { attrs: Vec::new(), ..modifiers0.clone() };
         let mut preds = Vec::new();
+        let mut lifted_attrs = FxHashMap::default();
         for c in closures {
             let ty = self.close_decls(false, &c.locals, c.to_lift.ty);
             let val = self.close_decls(true, &c.locals, c.to_lift.val);
@@ -307,6 +313,9 @@ impl<C: Core> Elab<C> {
                 DeclKind::Theorem => DeclKind::Theorem,
                 _ => DeclKind::Def,
             };
+            if !c.to_lift.attrs.is_empty() {
+                lifted_attrs.insert(c.to_lift.decl_name, c.to_lift.attrs.clone());
+            }
             preds.push(PreDef {
                 ref_: Syntax::missing(),
                 kind,
@@ -341,7 +350,6 @@ impl<C: Core> Elab<C> {
             p.ty = self.level_mvar_to_param(p.ty, false);
         }
         for p in preds.iter_mut() {
-            p.value = self.level_mvar_to_param(p.value, false);
             p.ty = self.m.instantiate_mvars(p.ty);
             p.value = self.m.instantiate_mvars(p.value);
         }
@@ -357,11 +365,21 @@ impl<C: Core> Elab<C> {
                 });
             }
             p.lparams = lparams.clone();
+            if self.m.st_ref().ex.has_any_mvar(p.value) {
+                return err(format!("don't know how to synthesize placeholder in value of {}", self.m.st_ref().names.display(p.name)));
+            }
             if self.m.st_ref().has_fvar(p.ty) || self.m.st_ref().has_fvar(p.value) {
                 return err(format!("elaborated term of {} mentions free variables", self.m.st_ref().names.display(p.name)));
             }
         }
-        self.add_pre_definitions(preds)
+        let before = self.aux_decls.len();
+        let mut el = self.add_pre_definitions(preds)?;
+        if !lifted_attrs.is_empty() {
+            el.lifted_attrs = self.aux_decls[before..].iter().filter_map(|d| {
+                lifted_attrs.remove(&d.name).map(|attrs| (d.name, attrs))
+            }).collect();
+        }
+        Ok(el)
     }
 
     /// Lean's `mkFreeVarMap`: for each `let rec`, the free variables its closure takes, those of its context its value

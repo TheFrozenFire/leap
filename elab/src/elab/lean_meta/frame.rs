@@ -167,6 +167,29 @@ pub(super) const OUT_LEVEL_NAMES: usize = 4;
 pub(super) const OUT_PENDING: usize = 5;
 pub(super) const OUT_INFO_TREES: usize = 6;
 
+/// Share `Core.State.nextMacroScope` with the native elaborator across a callback.
+pub(super) fn take_macro_scope(state: O) {
+    let next = unsafe { unbx(ctor_get(*cell_val(state), 1)) };
+    crate::elab::hygiene::advance_next_scope(next as u64);
+}
+
+pub(super) fn give_macro_scope(state: O) {
+    unsafe {
+        let mut st = *cell_val(state);
+        let next = bx(crate::elab::hygiene::next_scope() as usize);
+        if ctor_get(st, 1) == next {
+            return;
+        }
+        if !is_exclusive(st) {
+            let copy = copy_ctor(st);
+            dec(st);
+            st = copy;
+        }
+        ctor_set(st, 1, next);
+        *cell_val(state) = st;
+    }
+}
+
 /// Take up the `EST.Out.ok (Out α)` a runner returns (`r`, owned): the next macro scope, the metavariable context, the
 /// info trees, and the value (borrowed from `Ran.out`) or the exception classified.
 pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
@@ -175,7 +198,7 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
     dec(r);
     let ran = |result| Ran { out: Owned(out), result };
     unsafe {
-        crate::elab::hygiene::set_next_scope(unbx(ctor_get(out, 3)) as u64);
+        crate::elab::hygiene::advance_next_scope(unbx(ctor_get(out, 3)) as u64);
         super::env::frame_ended(rt, ctor_get(out, OUT_ENV));
         state::sync(rt, ctor_get(out, 2))?;
         // The info trees the run recorded, the native elaborator's where it ran the code.

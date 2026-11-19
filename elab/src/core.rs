@@ -130,6 +130,9 @@ pub trait Core: 'static {
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr;
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32>;
+    /// Whether variable `x` is in context `c`, and how many variables `c` has.
+    fn ctx_contains(&self, c: Ctx, x: u32) -> bool;
+    fn ctx_len(&self, c: Ctx) -> u32;
     fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32>;
     /// The last declaration of `c` and its persistent prefix.
     fn ctx_tail(&self, c: Ctx) -> Option<(Ctx, u32)>;
@@ -171,9 +174,9 @@ pub trait Core: 'static {
     fn num_mvars(&self) -> usize;
     /// Revision of assignment presence, including delayed assignments and saved-state restores.
     fn assignment_revision(&self) -> u64;
-    /// The metavariables assigned or delayed-assigned since `s` was saved, possibly repeated, when nothing was undone
-    /// since (`Meta::assigned_since`).
-    fn assigned_since(&self, s: &Self::Saved) -> Option<Vec<u32>>;
+    /// Metavariables assigned since `s` was saved, a superset of those assigned now and not then, when they are at
+    /// most `limit` trail entries (`Meta::assigned_since`).
+    fn assigned_since(&self, s: &Self::Saved, limit: usize) -> Option<Vec<u32>>;
     /// The assignment of `m`, if `m` exists and is assigned.
     fn assignment(&self, m: u32) -> Option<Expr>;
     fn is_assigned(&self, m: u32) -> bool;
@@ -547,6 +550,12 @@ impl Core for Meta {
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32> {
         Meta::ctx_fvars(self, c)
     }
+    fn ctx_contains(&self, c: Ctx, x: u32) -> bool {
+        Meta::ctx_contains(self, c, x)
+    }
+    fn ctx_len(&self, c: Ctx) -> u32 {
+        Meta::ctx_len(self, c)
+    }
     fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32> {
         Meta::ctx_find_name(self, c, name)
     }
@@ -618,8 +627,8 @@ impl Core for Meta {
     fn assignment_revision(&self) -> u64 {
         Meta::assignment_revision(self)
     }
-    fn assigned_since(&self, s: &Saved) -> Option<Vec<u32>> {
-        Meta::assigned_since(self, s)
+    fn assigned_since(&self, s: &Saved, limit: usize) -> Option<Vec<u32>> {
+        Meta::assigned_since(self, s, limit)
     }
     fn assignment(&self, m: u32) -> Option<Expr> {
         self.massign.get(m as usize).copied().flatten()
