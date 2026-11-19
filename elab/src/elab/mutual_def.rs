@@ -77,7 +77,7 @@ impl<C: Core> Elab<C> {
         };
         let termination = self.termination_hints(&val)?;
         let modifiers = Modifiers {
-            meta: mods.has_atom("meta"),
+            meta: mods.has_atom("meta") || self.meta_by_scope(kind),
             noncomputable: mods.has_atom("noncomputable"),
             unsafe_: mods.arg(5).nargs() > 0,
             partial: mods.has_atom("partial"),
