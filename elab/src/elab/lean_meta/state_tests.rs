@@ -435,3 +435,79 @@ fn undeclared_variables_translate_and_are_declared_in_place() {
         rt.host.elab = std::ptr::null_mut();
     }).unwrap().join().unwrap();
 }
+
+/// Whether `a` and `b` are the same Lean value: scalars and names equal, strings equal, arrays and constructors
+/// field by field (a constructor's first scalar byte too: the metavariable kind).
+fn same_value(a: O, b: O) -> bool {
+    if a == b { return true; }
+    if is_scalar(a) || is_scalar(b) { return false; }
+    unsafe {
+        if tag(a) != tag(b) { return false; }
+        match tag(a) {
+            STRING => str_ref(a) == str_ref(b),
+            ARRAY => array_size(a) == array_size(b) && (0..array_size(a)).all(|i| same_value(array_get(a, i), array_get(b, i))),
+            t if t <= MAX_CTOR_TAG => {
+                let n = ctor_num_objs(a);
+                n == ctor_num_objs(b) && (*a).cs_sz == (*b).cs_sz
+                    && (0..n).all(|i| same_value(ctor_get(a, i), ctor_get(b, i)))
+                    && ((*a).cs_sz as usize <= 8 + 8 * n || *ctor_scalar(a, n, 0) == *ctor_scalar(b, n, 0))
+            }
+            _ => false,
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn native_metavariable_context_updates_match_lean() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(check_native_updates).unwrap().join().unwrap();
+}
+
+fn check_native_updates() {
+    type Native = crate::meta::Meta;
+    super::super::set_imports(&["Lean".into()]);
+    let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+    let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+    layer.rt.host.elab = &mut elab;
+    let rt = &mut layer.rt;
+    let f = rt.host.sync.f;
+    let base = initial(rt, &[]).unwrap();
+    let lctx = lean_lctx(rt, elab.m.lctx()).unwrap();
+    let insts = lean_insts(rt, elab.m.lctx()).unwrap();
+    let ty = expr(&mut rt.host, elab.m.st.prop());
+    let level = super::super::handles::level(&mut rt.host, crate::level::Level(0));
+    let (mut lean, mut native) = (base, base);
+    inc(base);
+    // Enough keys for the maps' inner nodes and collision-free paths of several levels.
+    for i in 0..300usize {
+        let id = lean_rt::images::mk_name(&format!("native.mvar{i}"));
+        mark_persistent(id);
+        let user = if i % 3 == 0 { bx(0) } else { lean_rt::images::mk_name(&format!("user{}", i % 7)) };
+        if !is_scalar(user) { mark_persistent(user); }
+        let kind = (i % 3) as u64;
+        for o in [lctx, insts, ty, user, lctx, insts, ty, user] { inc(o); }
+        lean = call(rt, f.add_mvar_decl, &[lean as u64, id as u64, user as u64, lctx as u64, insts as u64, ty as u64, kind, bx(i % 2) as u64]).unwrap();
+        native = add_expr_decl(native, id, user, lctx, insts, ty, kind as u8, i % 2);
+        let lid = lean_rt::images::mk_name(&format!("native.lmvar{i}"));
+        mark_persistent(lid);
+        lean = call(rt, f.add_lmvar_decl, &[lean as u64, lid as u64]).unwrap();
+        native = add_level_decl(native, lid);
+        if i % 2 == 0 {
+            for o in [ty, ty] { inc(o); }
+            lean = call(rt, f.assign, &[lean as u64, id as u64, ty as u64]).unwrap();
+            native = assign_field(native, mctx::EASSIGNMENT, id, ty);
+            for o in [level, level] { inc(o); }
+            lean = call(rt, f.assign_level, &[lean as u64, lid as u64, level as u64]).unwrap();
+            native = assign_field(native, mctx::LASSIGNMENT, lid, level);
+        }
+        assert!(same_value(lean, native), "contexts differ after update {i}");
+    }
+    dec(lean);
+    dec(native);
+    dec(lctx);
+    dec(insts);
+    dec(ty);
+    rt.host.sync.end_declaration();
+    rt.host.hs.end_declaration();
+    rt.host.elab = std::ptr::null_mut();
+}
