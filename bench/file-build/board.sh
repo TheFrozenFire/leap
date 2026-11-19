@@ -8,6 +8,10 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 elab=$(cd "$here/../../elab" && pwd)
+if [[ -z ${REMOTE_SHARED_GENERATION:-} ]]; then
+  cd "$here/../.."
+  exec "$HOME/code/leap/bench/remote/remote-run" "$here/board.sh" "$@"
+fi
 s=${SCRATCH:-$HOME/code/leap-scratch}
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
@@ -18,7 +22,7 @@ projects=${*:-comppoly compstark aeneas}
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
 for p in $projects; do
   export LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$elab/lean-meta/.lake/build/lib/lean"
-  "$s/heavy-run" systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=24G -E LEAP_LEAN_PATH "$elab/target/release/leap-elab" build "${checkout[$p]}" \
+  "$elab/target/release/leap-elab" build "${checkout[$p]}" \
     "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" "$s/kernel-deps/$p.ndjson" \
     "$out/$p" > "$out/$p.log" 2>&1 || echo "build failed: $p (see $out/$p.log)"
 done

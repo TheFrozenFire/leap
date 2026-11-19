@@ -383,7 +383,7 @@ fn unmapped<T>(why: &str) -> Result<T, String> {
 fn config(cfg: O, max_discharge: u32) -> Result<SimpCfg, String> {
     let b = |i: usize| unsafe { *ctor_scalar(cfg, 3, i) };
     // Fields the native simp has no counterpart for, at their defaults.
-    for (i, d, n) in [(2, 0, "singlePass"), (6, 0, "etaStruct"), (11, 0, "autoUnfold"), (14, 0, "ground"), (17, 1, "index"), (23, 1, "congrConsts"), (24, 1, "bitVecOfNat")] {
+    for (i, d, n) in [(2, 0, "singlePass"), (6, 0, "etaStruct"), (11, 0, "autoUnfold"), (14, 0, "ground"), (17, 1, "index"), (24, 1, "bitVecOfNat")] {
         if b(i) != d {
             return Err(format!("config {n}"));
         }
@@ -400,7 +400,7 @@ fn config(cfg: O, max_discharge: u32) -> Result<SimpCfg, String> {
         _ => return unmapped("config reductions"),
     };
     let max_steps = nat_value(unsafe { ctor_get(cfg, 0) }).and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
-    Ok(SimpCfg { max_steps, max_discharge_depth: max_discharge, implicit_def_eq_proofs: b(18) == 1, dsimp: b(12) == 1, fail_if_unchanged: b(13) == 1, zeta_delta: b(16) == 1, neutral, iota: b(7) == 1, contextual: b(0) == 1, unfold_partial_app: b(15) == 1, decide: b(9) == 1, arith: b(10) == 1 })
+    Ok(SimpCfg { max_steps, max_discharge_depth: max_discharge, implicit_def_eq_proofs: b(18) == 1, congr_consts: b(23) == 1, dsimp: b(12) == 1, fail_if_unchanged: b(13) == 1, zeta_delta: b(16) == 1, neutral, iota: b(7) == 1, contextual: b(0) == 1, unfold_partial_app: b(15) == 1, decide: b(9) == 1, arith: b(10) == 1 })
 }
 
 /// The closure's function name, when `c` is one with `fixed` arguments.

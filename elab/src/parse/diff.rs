@@ -415,7 +415,7 @@ pub fn main(args: &[String]) {
         let (mut store, env, stamp) = crate::env::load(std::path::Path::new(snap));
         let namespaces = crate::info::Info::read(std::path::Path::new(snap), stamp).namespaces;
         let export = Export::load(&export_path, &mut store.names);
-        let mut srcenv = Src { names: &mut store.names, ex: &store.ex, env: &env };
+        let mut srcenv = Src { names: &mut store.names, ex: &store.ex, env: &env, boot: None };
         let i0 = crate::instr::count();
         let mut ps = Parsers::new(&mut srcenv, &export);
         let build = crate::instr::count() - i0;
