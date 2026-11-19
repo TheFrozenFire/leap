@@ -249,6 +249,9 @@ impl<C: Core> Elab<C> {
             let e = self.elab_term(&stx.arg(1), expected, true, true)?;
             return Ok(self.m.st().mark_borrowed(e));
         }
+        if k == kk.do_forward {
+            return err("`do←` may only appear as the last argument of a function application inside an enclosing `do` block, optionally inside a `fun` binder");
+        }
         if k == kk.term_open {
             let saved = self.scope.clone();
             let r = (|| {
