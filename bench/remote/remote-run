@@ -119,8 +119,8 @@ done
 
 # The job: CMD in the same directory, detached on the VM (its own session, so a dropped connection does not end it),
 # its stdout and stderr in the job directory J, which follow.py streams here, reconnecting when the connection drops.
-# When CMD exits, J/outputs lists the files it wrote under /home/agent (outside build directories, toolchains and
-# caches) and J/status holds its exit status; then the files are copied back to the same paths here.
+# When CMD exits, J/outputs lists the files and symbolic links it wrote under /home/agent (outside build directories,
+# toolchains and caches) and J/status holds its exit status; then they are copied back to the same paths here.
 J=/home/agent/.remote-jobs/current
 { echo '. /home/agent/.remote-env'; echo "$exports"; printf 'cd %q\n' "$cwd"; printf 'exec'; printf ' %q' "$@"; echo; } |
   vm_ssh "$id" "rm -rf $J && mkdir -p $J && cat > $J/job.sh"
@@ -137,7 +137,7 @@ find /home/agent -mount \( -path /home/agent/.elan -o -path /home/agent/.cargo -
   -o -path /home/agent/code/leap-scratch/env-cache -o -path /home/agent/code/leap-scratch/validate-target \
   -o -path /home/agent/code/leap-scratch/build-cache -o -path /home/agent/validate \
   -o -name target -o -name .lake -o -name .git \) -prune \
-  -o -type f -newer $J/marker ! -name '*.kernelbase*' ! -name '*.gatesnap' -print0 > $J/outputs
+  -o \( -type f -o -type l \) -newer $J/marker ! -name '*.kernelbase*' ! -name '*.gatesnap' -print0 > $J/outputs
 echo $status > $J/status.tmp && mv $J/status.tmp $J/status
 EOF
 # Stopping remote-run stops the job.
