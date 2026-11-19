@@ -644,10 +644,12 @@ impl<C: Core> Elab<C> {
             super::inductive::IndView { d: d.clone(), ctors, name: names[i], short: users[i] }
         }).collect();
         let declaration_namespace = self.scope.ns;
+        let before_aux = self.aux_decls.len();
         let r = self.elab_inductives(&views, &vars);
         self.scope = scope;
         self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
         let block = r?;
+        self.commit_aux_since(before_aux)?;
         let block = if coinductive { self.flat_inductive(block)? } else { block };
         // `addDecl`: the kernel declares the block and adds its types, constructors and recursors.
         let exported = if !self.module_file {

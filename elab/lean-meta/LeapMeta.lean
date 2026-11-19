@@ -1264,7 +1264,7 @@ def recordExtensions : IO (Array Name) := do
       namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
-      coeExt.ext.name, Rfl.reflExt.ext.name] ++
+      coeExt.ext.name, Rfl.reflExt.ext.name, Meta.congrExtension.ext.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -1338,6 +1338,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       let (scope, (n, keys)) := scopeOf entry
       out := out.push (record [("refl", nameToJson n), ("keys", toJson (keys.map keyToString)),
         ("scope", scope)], #[])
+  if changed.contains Meta.congrExtension.ext.name then
+    for entry in newEntries Meta.congrExtension env₀ env do
+      let (scope, e) := scopeOf entry
+      out := out.push (record [("congr", nameToJson e.theoremName), ("fun", nameToJson e.funName),
+        ("hyps", toJson e.hypothesesPos), ("priority", e.priority), ("scope", scope)], #[])
   if changed.contains instanceExtension.ext.name then
     for entry in newEntries instanceExtension env₀ env do
       let (scope, e) := scopeOf entry

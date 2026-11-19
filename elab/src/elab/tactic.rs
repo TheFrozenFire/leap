@@ -939,12 +939,114 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `isLetRecAuxMVar`: `m`'s delayed-assignment root (`getDelayedMVarRoot`) is a pending let-rec's variable.
-    fn is_let_rec_aux_mvar(&self, m: u32) -> bool {
+    pub(super) fn is_let_rec_aux_mvar(&self, m: u32) -> bool {
         let mut m = m;
         while let Some(d) = self.m.delayed(m) {
             m = d.pending;
         }
         self.let_recs_to_lift.iter().flatten().any(|l| l.mvar == m)
+    }
+
+    /// Lean's `declValToWhereFinally` + `mkWhereFinallyView`: the tactic sequence of a `where ... finally` clause.
+    pub(super) fn decl_val_where_finally(&self, val: &Syntax) -> R<Option<Syntax>> {
+        let wd_opt = if val.kind() == self.k.decl_val_simple {
+            val.arg(3)
+        } else if val.kind() == self.k.decl_val_eqns {
+            val.arg(0).arg(2)
+        } else if val.kind() == self.k.where_struct_inst {
+            val.arg(2)
+        } else {
+            return Ok(None);
+        };
+        if wd_opt.nargs() == 0 {
+            return Ok(None);
+        }
+        let wd = wd_opt.arg(0);
+        if wd.nargs() <= 2 || wd.arg(2).nargs() == 0 {
+            return Ok(None);
+        }
+        let wf = wd.arg(2).arg(0);
+        if wf.nargs() > 2 && wf.arg(2).nargs() > 0 {
+            return err("`where ... finally` does not currently support any named sub-sections `| sectionName => ...`");
+        }
+        Ok(Some(wf.arg(1)))
+    }
+
+    /// Lean's `fillHolesFromWhereFinally`: solve synthetic opaque holes in `es` using `where ... finally`.
+    pub(super) fn fill_holes_from_where_finally(&mut self, name: Name, es: &[Expr], val: &Syntax) -> R<()> {
+        let Some(tactic) = self.decl_val_where_finally(val)? else {
+            return Ok(());
+        };
+        let mut goals = Vec::new();
+        for &e in es {
+            let e = self.m.instantiate_mvars(e);
+            let mut hs: Vec<u32> = self.mvars_no_delayed_pub(e).into_iter()
+                .filter(|&m| self.m.mdecl(m).kind == MKind::SyntheticOpaque && !self.is_let_rec_aux_mvar(m))
+                .collect();
+            hs.sort_unstable();
+            hs.dedup();
+            for h in hs {
+                if !goals.contains(&h) {
+                    goals.push(h);
+                }
+            }
+        }
+        if goals.is_empty() {
+            return Ok(());
+        }
+        let was_exporting = self.module_file && self.exporting();
+        let is_no_longer_exporting = was_exporting && goals.iter().all(|&g| {
+            let d = self.m.mdecl(g).clone();
+            let saved = self.m.lctx();
+            self.m.set_lctx(d.lctx);
+            let ty = self.m.instantiate_mvars(d.ty);
+            let p = self.m.is_prop(ty);
+            self.m.set_lctx(saved);
+            p
+        });
+        let goals_run: Vec<u32> = if is_no_longer_exporting {
+            let saved = self.m.lctx();
+            let gs = goals.iter().map(|&g| {
+                let d = self.m.mdecl(g).clone();
+                self.m.set_lctx(d.lctx);
+                let fresh = self.m.new_mvar_named(d.ty, d.kind, d.user_name);
+                self.mvar_id(fresh)
+            }).collect();
+            self.m.set_lctx(saved);
+            gs
+        } else {
+            goals.clone()
+        };
+        if is_no_longer_exporting {
+            self.set_exporting(false);
+        }
+        let outer_decl = std::mem::replace(&mut self.decl_name, name);
+        let r = self.with_aux_name_base(name, |me| me.run_tactics_on(goals_run.clone(), &[&tactic]));
+        self.decl_name = outer_decl;
+        if is_no_longer_exporting {
+            self.set_exporting(true);
+        }
+        r?;
+        if is_no_longer_exporting {
+            for (&g, &g_run) in goals.iter().zip(&goals_run) {
+                let d = self.m.mdecl(g_run).clone();
+                let mve = self.m.st().mvar(g_run);
+                let e = self.m.instantiate_mvars(mve);
+                let e = if matches!(self.m.st_ref().get(e), E::FVar(_)) {
+                    e
+                } else {
+                    let saved = self.m.lctx();
+                    self.m.set_lctx(d.lctx);
+                    let ty = self.m.instantiate_mvars(d.ty);
+                    let cache = !self.has_sorry(e);
+                    let r = self.with_aux_name_base(name, |me| me.mk_aux_theorem(ty, e, name, cache));
+                    self.m.set_lctx(saved);
+                    r?
+                };
+                self.m.assign(g, e);
+            }
+        }
+        Ok(())
     }
 
     /// The number of arguments `ty` expects (binders after `whnf`), and whether its result has a

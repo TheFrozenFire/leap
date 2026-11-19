@@ -957,6 +957,13 @@ impl<C: Core> Elab<C> {
         let header = self.m.instantiate_mvars(header);
         let value = self.m.mk_lambda(&bfvars, body)?;
         let value = self.m.instantiate_mvars(value);
+        // Lean's `fillHolesFromWhereFinally`: solve `?hole`s in `let rec` values and the main body.
+        {
+            let mut es: Vec<Expr> = self.let_recs_to_lift.iter().rev().flatten().map(|l| l.val).collect();
+            es.push(value);
+            self.fill_holes_from_where_finally(self.decl_name, &es, val)?;
+        }
+        let value = self.m.instantiate_mvars(value);
         let recursive = fun_local.is_some_and(|f| self.depends_on(value, f));
         let mut termination = termination;
         termination.extra_params = {

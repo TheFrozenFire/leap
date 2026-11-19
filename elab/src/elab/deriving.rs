@@ -1171,16 +1171,15 @@ impl<C: Core> Elab<C> {
     fn derive_repr(&mut self, t: Name) -> R<()> {
         let ind = self.induct(t)?;
         let Some(crate::env::Kind::Induct { all, nnested, .. }) = self.m.find(t).map(|c| c.kind.clone()) else { return err("not an inductive type") };
-        if nnested > 0 {
-            return err("deriving Repr for a nested inductive type not supported yet");
-        }
         let inst = self.derived_inst_name("Repr", &ind)?;
         if all.len() == 1 {
             let aux = {
                 let n = self.m.n("repr");
                 self.m.st().names.append(inst, n)
             };
-            let def = self.repr_aux_def(&ind, aux, None)?;
+            let single = [(t, aux)];
+            let block = (nnested > 0).then_some(single.as_slice());
+            let def = self.repr_aux_def(&ind, aux, block)?;
             self.ds_command(def);
             let cmd = self.instance_cmd("Repr", &ind, inst, aux, true)?;
             self.ds_command(cmd);
