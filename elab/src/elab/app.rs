@@ -1215,7 +1215,7 @@ impl<C: Core> Elab<C> {
         for x in params.into_iter().skip(1) {
             let decl = self.m.fdecl(self.m.fvar_id(x));
             if let Some(i) = names.iter().position(|&n| n == decl.name) {
-                let ty = self.m.consume_type_annotations(decl.ty);
+                let ty = self.cleanup_annotations(decl.ty);
                 if self.depends_on(ty, current) {
                     depends = true;
                     break;

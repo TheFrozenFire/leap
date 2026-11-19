@@ -464,3 +464,28 @@ impl XCache {
         Self { inst_prefixes: self.inst_prefixes.clone(), scoped: self.scoped.clone(), ..Self::default() }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Env, Store};
+
+    #[test]
+    fn instance_cache_key_preserves_relative_universe_order() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let class = m.n("Class");
+        let u = m.new_lmvar();
+        let v = m.new_lmvar();
+        let forward = m.st.cnst(class, &[u, v]);
+        let reversed = m.st.cnst(class, &[v, u]);
+        let u = m.new_lmvar();
+        let v = m.new_lmvar();
+        let fresh = m.st.cnst(class, &[u, v]);
+
+        let forward = m.xkey(forward, &[]).unwrap();
+        let reversed = m.xkey(reversed, &[]).unwrap();
+        let fresh = m.xkey(fresh, &[]).unwrap();
+        assert_ne!(forward.toks, reversed.toks);
+        assert_eq!(forward.toks, fresh.toks);
+    }
+}
