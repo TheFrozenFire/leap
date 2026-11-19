@@ -792,6 +792,22 @@ fn names<C: Core>(h: &mut H<C>, ns: &[Name]) -> O {
     l
 }
 
+/// A Lean `DefinitionVal` of the `ConstantVal` `cv` (consumed), with the mutual block `all` (consumed).
+fn definition_val<C: Core>(h: &mut H<C>, cv: O, value: crate::expr::Expr, hints: Hints, all: O, unsafe_: bool) -> O {
+    let hints = match hints {
+        Hints::Opaque => bx(0),
+        Hints::Abbrev => bx(1),
+        Hints::Regular(k) => {
+            let o = mk(2, &[], 4);
+            unsafe { *(ctor_scalar(o, 0, 0) as *mut u32) = k };
+            o
+        }
+    };
+    let v = mk(0, &[cv, expr(h, value), hints, all], 1);
+    unsafe { *ctor_scalar(v, 4, 0) = if unsafe_ { 0 } else { 1 } };
+    v
+}
+
 /// The Lean `ConstantInfo` of an engine constant, borrowed from the cache, which holds a reference until the module changes.
 fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     // The engine's lookup decides visibility (the hidden target) on every access; the cache only keeps objects.
@@ -824,18 +840,8 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
             (0, v)
         }
         Kind::Def { value, hints } => {
-            let hints = match hints {
-                Hints::Opaque => bx(0),
-                Hints::Abbrev => bx(1),
-                Hints::Regular(k) => {
-                    let o = mk(2, &[], 4);
-                    unsafe { *(ctor_scalar(o, 0, 0) as *mut u32) = *k };
-                    o
-                }
-            };
-            let v = mk(0, &[cv, expr(h, *value), hints, all1(h)], 1);
-            unsafe { *ctor_scalar(v, 4, 0) = if c.unsafe_ { 0 } else { 1 } };
-            (1, v)
+            let all = all1(h);
+            (1, definition_val(h, cv, *value, *hints, all, c.unsafe_))
         }
         Kind::Thm { value } => (2, mk(0, &[cv, expr(h, *value), all1(h)], 0)),
         Kind::Opaque { value } => {
@@ -3151,6 +3157,84 @@ pub(super) fn run_init<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     } as u64)
 }
 
+/// `addDecl` of an `inductDecl lparams nparams types isUnsafe` (`a` as `add_decl` takes them) from a command
+/// elaborator: the kernel declares the block, whose types, constructors and recursors are the module's constants.
+fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if !(rt.host.command && rt.host.realizing.is_empty()) {
+        return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type outside a command elaborator");
+    }
+    let d = a[0] as O;
+    let list = |mut l: O| {
+        let mut v = Vec::new();
+        while !is_scalar(l) {
+            v.push(unsafe { ctor_get(l, 0) });
+            l = unsafe { ctor_get(l, 1) };
+        }
+        v
+    };
+    let lparams: Vec<Name> = list(unsafe { ctor_get(d, 0) }).into_iter().map(|n| native_name(&mut rt.host, n)).collect();
+    let nparams = unsafe { ctor_get(d, 1) };
+    if !is_scalar(nparams) {
+        return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type's parameter count");
+    }
+    let nparams = unbx(nparams) as u32;
+    let unsafe_ = unsafe { *ctor_scalar(d, 3, 0) } != 0;
+    let mut types = Vec::new();
+    for t in list(unsafe { ctor_get(d, 2) }) {
+        let name = native_name(&mut rt.host, unsafe { ctor_get(t, 0) });
+        let ty = super::handles::to_expr(&mut rt.host, unsafe { ctor_get(t, 1) })?;
+        let mut ctors = Vec::new();
+        for k in list(unsafe { ctor_get(t, 2) }) {
+            let cn = native_name(&mut rt.host, unsafe { ctor_get(k, 0) });
+            ctors.push((cn, super::handles::to_expr(&mut rt.host, unsafe { ctor_get(k, 1) })?));
+        }
+        types.push((name, ty, ctors));
+    }
+    if let Err(e) = super::boundary::commit_command_aux(rt, a[3] as O)? {
+        return super::boundary::meta_error(rt, &format!("{e:?}"));
+    }
+    match rt.host.elab().add_lean_inductive(lparams, nparams, types, unsafe_) {
+        Ok(names) => {
+            added_constants(rt, &names, a[3] as O);
+            Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
+        }
+        Err(e) => {
+            let msg = match e {
+                crate::meta::Ex::Error(s) => s.into_text(),
+                e => format!("{e:?}"),
+            };
+            super::boundary::meta_error(rt, &msg)
+        }
+    }
+}
+
+/// `mkCasesOnImp (env) (declName)`: the native `casesOn` of the inductive type `declName` of the environment in force,
+/// as a `Declaration.defnDecl`, or `Kernel.Exception.other` with the native error.
+fn mk_cases_on_imp<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let n = native_name(&mut rt.host, a[1] as O);
+    let r = rt.host.elab().mk_cases_on(n);
+    Ok(match r {
+        Ok(c) => {
+            let Kind::Def { value, hints } = c.kind else { unreachable!("casesOn is a definition") };
+            let h = &mut rt.host;
+            let name = lean_name(h, c.name);
+            let lps = names(h, &c.lparams);
+            let ty = expr(h, c.ty);
+            let cv = mk(0, &[name, lps, ty], 0);
+            let all = names(h, &[c.name]);
+            let v = definition_val(h, cv, value, hints, all, c.unsafe_);
+            mk(1, &[mk(1, &[v], 0)], 0) as u64
+        }
+        Err(e) => {
+            let msg = match e {
+                crate::meta::Ex::Error(s) => s.into_text(),
+                e => format!("{e:?}"),
+            };
+            mk(0, &[mk(12, &[mk_string(&msg)], 0)], 0) as u64
+        }
+    })
+}
+
 /// `evalCheckMeta (env) (constName)`: `Except.ok ()`; the meta layer runs whatever IR the environment has.
 pub(super) fn eval_check_meta<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(mk(1, &[bx(0)], 0) as u64)
@@ -3158,7 +3242,8 @@ pub(super) fn eval_check_meta<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
 
 // `addDecl (decl) (forceExpose)` and the Core context and state: the declaration becomes an auxiliary
 // declaration of the one being elaborated, which later elaboration sees and the gate checks. Definitions,
-// theorems, axioms and unsafe definitions are supported; inductive types, quotients and partial definitions are not.
+// theorems, axioms, unsafe definitions and (from a command elaborator) inductive types are supported; quotients and
+// partial definitions are not.
 fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     realize::with_core_environment(rt, a[3] as O, |rt| add_decl_active(rt, a))
 }
@@ -3177,7 +3262,8 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 }
                 v
             }
-            _ => return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type or the quotient"),
+            6 => return add_inductive_decl(rt, a),
+            _ => return super::boundary::meta_error(rt, "addDecl from Lean code: the quotient"),
         }
     };
     let mut aux = Vec::new();
@@ -3465,6 +3551,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.grindExtensions", grind_extensions),
         ("Lean.Environment.find?", find),
         ("Lean.Kernel.Environment.find?", find),
+        ("Lean.mkCasesOnImp", mk_cases_on_imp),
         ("Lean.Environment.contains", contains),
         ("Lean.Environment.findConstVal?", find_const_val),
         ("Lean.Environment.findTask", find_task),

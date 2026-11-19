@@ -13,6 +13,7 @@ mod coinductive;
 pub mod command;
 pub mod constructions;
 mod cases_on_same_ctor;
+mod computed_fields;
 mod config_eval;
 mod core_macros;
 mod inductive;
@@ -344,6 +345,8 @@ pub struct Elab<C: Core> {
     /// The declarations given an inline attribute (the kind as `InlineAttributeKind` numbers them), set before the
     /// command's definitions are compiled: by an attribute application (`true`) or Lean's `setInlineAttribute`.
     pub inline_marks: Vec<(Name, u8, bool)>,
+    /// The declarations the command gave `@[extern]` (Lean's `isExtern`).
+    pub extern_decls: rustc_hash::FxHashSet<Name>,
     /// The declarations Lean's elaboration gives an implementation (`setImplementedBy`), set before the command's
     /// definitions are compiled.
     pub implemented_by: Vec<(Name, Name)>,
@@ -532,6 +535,7 @@ impl<C: Core> Elab<C> {
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
             inline_marks: Vec::new(),
+            extern_decls: Default::default(),
             implemented_by: Vec::new(),
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),

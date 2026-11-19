@@ -232,7 +232,6 @@ Lean.LLVM.voidType
 Lean.LLVM.writeBitcodeToFile
 Lean.displayCumulativeProfilingTimes
 Lean.libUVVersionFn
-Lean.mkCasesOnImp
 Lean.openSSLVersionFn
 Nat.powMod
 Runtime.forget

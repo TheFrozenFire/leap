@@ -96,6 +96,7 @@ impl<C: Core> Elab<C> {
             self.after_compile.clear();
             self.after_compile_parsers.clear();
             self.inline_marks.clear();
+            self.extern_decls.clear();
             self.implemented_by.clear();
         }
         r
@@ -509,6 +510,11 @@ impl<C: Core> Elab<C> {
     /// A declaration's `protected` and attributes, applied after `addDecl` (Lean's `applyAttributes`).
     fn decl_finish(&mut self, c: &Syntax, name: Name, abbrev: bool) -> R<()> {
         let mods = c.arg(0);
+        // Lean.isAuxRecursor includes these equality eliminators independently of the tag extension.
+        let names = &self.m.st_ref().names;
+        if names.prefix(name) == self.m.k().eq && matches!(names.last_str(name), Some("ndrec" | "ndrec_symm" | "ndrecOn")) {
+            self.tag_construction(name, &["auxRecursor"]);
+        }
         // Lean's `addProtected` for a `protected` declaration: its short name does not resolve to it.
         if mods.arg(3).has_atom("protected") {
             let rec = crate::record::Record::Tag(crate::record::Tag::Protected, name);
@@ -1321,6 +1327,9 @@ impl<C: Core> Elab<C> {
                 return Ok(());
             }
             "specialize" | "nospecialize" | "never_extract" | "csimp" | "extern" => {
+                if name == "extern" {
+                    self.extern_decls.insert(decl);
+                }
                 return if super::lean_meta::in_file_build() { self.other_attr(decl, inst, &name) } else { Ok(()) };
             }
             // Documentation and the deprecation linter's data, which no record carries.

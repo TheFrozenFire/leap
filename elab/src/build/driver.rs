@@ -704,9 +704,8 @@ fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, sta
 /// Stand stock's export of module `m` (the `stock`-th module there, `visibility` its exported part) in for ours, which
 /// failed: the constants our build of it added from the environment's `start`-th on are dropped from the index (the
 /// kernel's module transaction has been rolled back), and a stand-in module (`Modules::stand_in`) gets stock's
-/// constants, the safe ones checked by the kernel (which declines unsafe ones, and no safe constant mentions an unsafe
-/// one), its elaboration-data records, its parser entries (`parse`) and the persistent extension entries of stock's
-/// `.olean` of it.
+/// constants checked by the kernel, its elaboration-data records, its parser entries (`parse`) and the persistent
+/// extension entries of stock's `.olean` of it.
 fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, parse: crate::parse::state::Module, stages: &mut Stages) -> Result<(), String> {
     use crate::modules::Exported;
     // Stock's records, not those of the failed build (whose auxiliary constants the stand-in does not have).
@@ -773,11 +772,13 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
         meta.add_const(c, f);
     }
     meta.entries_changed();
-    let added: Vec<crate::env::Const> = meta.env.since(first).cloned().collect();
-    let refs: Vec<&crate::env::Const> = added.iter().filter(|c| !c.unsafe_).collect();
+    // A recursive unsafe block may refer to safe declarations exported between its members.
+    // Install the safe part in export order before the kernel checks those blocks.
+    let (mut added, unsafe_defs): (Vec<_>, Vec<_>) = meta.env.since(first).partition(|c| !c.unsafe_);
+    added.extend(unsafe_defs);
     let i0 = crate::instr::count_with_workers();
     let checked = match (&mut meta.kernel, &cx.unloaded) {
-        (Some(k), _) => k.check(&meta.st, &refs),
+        (Some(k), _) => k.check(&meta.st, &added),
         (None, e) => Err(e.clone().unwrap_or_else(|| "no kernel".into())),
     };
     stages.stand_in_check += crate::instr::count_with_workers() - i0;
