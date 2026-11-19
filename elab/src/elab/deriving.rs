@@ -181,22 +181,29 @@ impl<C: Core> Elab<C> {
             self.m.st().names.append(self.scope.ns, full)
         };
         let lctx = self.m.lctx();
-        let s = self.m.save();
-        let r = self.inhabited_value(ind, ctor, hyps);
+        let s = self.save_elab();
+        let before = self.aux_decls.len();
+        let private_ctor = self.m.st_ref().names.is_private(ctor);
+        let exporting = self.replace_exporting(!private_ctor);
+        let declaration = std::mem::replace(&mut self.decl_name, aux);
+        let r = self.with_aux_name_base(aux, |me| me.inhabited_value(ind, ctor, hyps));
+        self.decl_name = declaration;
+        self.set_exporting(exporting);
         let (aux_ty, aux_val, used) = match r {
             Ok(v) => v,
             Err(_) => {
-                self.m.restore(s);
+                self.restore_elab(&s);
                 self.m.set_lctx(lctx);
                 return Ok(false);
             }
         };
         self.m.set_lctx(lctx);
+        self.commit_aux_since(before)?;
         let hints = self.regular_hints(aux_val);
         let c = crate::env::Const { name: aux, lparams: ind.lparams.clone(), ty: aux_ty, kind: crate::env::Kind::Def { value: aux_val, hints }, unsafe_: false };
         // `addDecl` in the handler's exporting context (`withExporting (isExporting := !isPrivateName ctorName)`):
         // the body is public unless the constructor is private.
-        let export = if !self.module_file || !self.m.st_ref().names.is_private(ctor) {
+        let export = if !self.module_file || !private_ctor {
             crate::modules::Exported::AsIs
         } else {
             crate::modules::Exported::Axiom
