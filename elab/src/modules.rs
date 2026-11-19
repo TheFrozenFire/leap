@@ -13,8 +13,8 @@ use std::path::Path;
 /// The modules a declaration sees, with private access and public re-export reachability tracked separately.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ModuleSet {
-    data: crate::shared::Shared<Vec<u64>>,
-    private: crate::shared::Shared<Vec<u64>>,
+    /// Two bits per module: whether its data and its private part are visible.
+    access: crate::shared::Shared<Vec<u64>>,
     /// Modules reached entirely through public imports, including the current module.
     exported: crate::shared::Shared<Vec<u64>>,
 }
@@ -220,7 +220,7 @@ mod tests {
         let saved = modules.clone();
         let saved_view = saved.visible(importer);
         let shared_view = saved_view.clone();
-        assert_eq!(saved_view.data.as_ptr(), shared_view.data.as_ptr());
+        assert_eq!(saved_view.access.as_ptr(), shared_view.access.as_ptr());
         let mut without_source = shared_view;
         without_source.remove(source);
         assert!(saved_view.contains(source));
@@ -319,6 +319,27 @@ mod tests {
     }
 
     #[test]
+    fn access_levels_survive_word_boundaries_and_removal_of_the_root() {
+        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(),
+            names: vec![].into(), by_name: Default::default(), imports: vec![].into(), is_module: vec![].into(),
+            of_const: vec![].into(), form: vec![].into(), axioms: Default::default(), adopted: Default::default() };
+        for m in 0..96 { modules.add_module(Name(m + 1), &[], true); }
+        let imports = [(31, true, false, false), (32, false, true, false), (64, true, true, false)];
+        let root = modules.add_module(Name(97), &imports, true);
+        let next = modules.add_module(Name(98), &imports, true);
+        let mut view = modules.visible(root);
+        for m in 0..=next {
+            assert_eq!(view.contains(m), [31, 32, 64, root].contains(&m));
+            assert_eq!(view.private(m), [32, 64, root].contains(&m));
+            assert_eq!(view.exports(m), [31, 64, root].contains(&m));
+        }
+        view.remove(root);
+        let mut later = modules.visible(next);
+        later.remove(next);
+        assert_eq!(view, later);
+    }
+
+    #[test]
     fn import_layers_match_record_replay_with_private_upgrades_and_replacements() {
         use crate::info::{Info, ALWAYS};
         let mut st = Store::empty();
@@ -338,13 +359,13 @@ mod tests {
         let mut info = Info::default();
         let mut records = vec![
             (ALWAYS, serde_json::json!({"namespace": ["Builtin"]})),
-            (ALWAYS, serde_json::json!({"reducibility": ["red"], "status": "implicitReducible"})),
+            (ALWAYS, serde_json::json!({"reducibility": ["red"], "scope": null, "status": "implicitReducible"})),
             (a, serde_json::json!({"alias": ["x"], "target": ["a"]})),
-            (a, serde_json::json!({"reducibility": ["red"], "status": "reducible"})),
+            (a, serde_json::json!({"reducibility": ["red"], "scope": null, "status": "reducible"})),
             (a, serde_json::json!({"instance": ["_private", "A", 0, "inst"], "class": ["Cls"], "priority": 1000, "synthOrder": [], "scope": null, "keys": ["const:Cls:0"]})),
             (a, serde_json::json!({"instance": ["inst"], "class": ["Cls"], "priority": 900, "synthOrder": [], "scope": null, "keys": ["const:Cls:0"]})),
             (b, serde_json::json!({"alias": ["x"], "target": ["b"]})),
-            (b, serde_json::json!({"reducibility": ["red"], "status": "irreducible"})),
+            (b, serde_json::json!({"reducibility": ["red"], "scope": null, "status": "irreducible"})),
             (b, serde_json::json!({"instance": ["inst"], "class": ["Cls"], "priority": 500, "synthOrder": [], "scope": null, "keys": ["const:Cls:0"]})),
         ];
         for (i, m) in pads.into_iter().enumerate() {
@@ -526,19 +547,29 @@ fn set(s: &mut [u64], m: u32) {
 
 impl ModuleSet {
     pub(crate) fn remove(&mut self, m: u32) {
-        for bits in [&mut self.data, &mut self.private, &mut self.exported] {
-            if let Some(word) = bits.get_mut(m as usize / 64) { *word &= !(1 << (m % 64)); }
+        for (bits, index, mask) in [
+            (&mut self.access, m as usize / 32, 3 << (2 * (m % 32))),
+            (&mut self.exported, m as usize / 64, 1 << (m % 64)),
+        ] {
+            if let Some(word) = bits.get_mut(index) {
+                *word &= !mask;
+                while bits.last() == Some(&0) { bits.pop(); }
+            }
         }
+    }
+    #[inline]
+    fn access(&self, m: u32) -> u64 {
+        self.access.get(m as usize / 32).map_or(0, |w| (w >> (2 * (m % 32))) & 3)
     }
     /// Whether the declaration sees module `m`'s data.
     #[inline]
     pub fn contains(&self, m: u32) -> bool {
-        has(&self.data, m)
+        self.access(m) != 0
     }
     /// Whether the declaration sees module `m`'s private part.
     #[inline]
     pub fn private(&self, m: u32) -> bool {
-        has(&self.private, m)
+        self.access(m) & 2 != 0
     }
     /// Whether a public import path reaches `m`, including this closure's root.
     #[inline]
@@ -1039,7 +1070,8 @@ impl Modules {
     /// entry only at the private level, which takes `m`'s private part.
     #[inline]
     pub fn sees_entry(&self, v: &ModuleSet, m: u32, private_only: impl FnOnce() -> bool) -> bool {
-        v.contains(m) && (v.private(m) || !self.is_module[m as usize] || !private_only())
+        let access = v.access(m);
+        access != 0 && (access & 2 != 0 || !self.is_module[m as usize] || !private_only())
     }
     /// Whether the constant has its original form in the current public environment. An independently
     /// realizing owner can expose it; private imports and `import all` do not re-export their declarations.
@@ -1076,12 +1108,16 @@ impl Modules {
     #[inline]
     pub fn as_seen<'a>(&'a self, v: &ModuleSet, i: usize, c: &'a Const) -> Option<&'a Const> {
         let m = self.of_const[i];
-        let mut seen = if v.contains(m) { self.seen_through(v, m, self.form[i], i, c) } else { None };
+        let seen = self.seen_through(v, m, || self.form[i], i, c);
         if seen.is_some_and(|k| !matches!(k.kind, Kind::Axiom)) {
             return seen;
         }
+        self.seen_with_adopters(v, i, c, seen)
+    }
+
+    fn seen_with_adopters<'a>(&'a self, v: &ModuleSet, i: usize, c: &'a Const, mut seen: Option<&'a Const>) -> Option<&'a Const> {
         for &(a, f) in self.adopted.get(&(i as u32)).into_iter().flatten() {
-            if v.contains(a) && let Some(k) = self.seen_through(v, a, f, i, c) {
+            if let Some(k) = self.seen_through(v, a, || f, i, c) {
                 // An independent realization can make a declaration visible when its first owner hides it, or
                 // retain its theorem form where another import has an axiom view (Lean's `subsumesInfo`).
                 if !matches!(k.kind, Kind::Axiom) {
@@ -1093,12 +1129,15 @@ impl Modules {
         seen
     }
     /// The `i`-th constant `c` as a declaration seeing `v` sees it through module `m`, which exports it as `form`.
-    fn seen_through<'a>(&'a self, v: &ModuleSet, m: u32, form: Exported, i: usize, c: &'a Const) -> Option<&'a Const> {
-        if !self.is_module[m as usize] || v.private(m) {
-            return Some(c);
+    fn seen_through<'a>(&'a self, v: &ModuleSet, m: u32, form: impl FnOnce() -> Exported, i: usize, c: &'a Const) -> Option<&'a Const> {
+        match v.access(m) {
+            0 => return None,
+            3 => return Some(c),
+            _ => {}
         }
-        match form {
+        match form() {
             Exported::AsIs => Some(c),
+            _ if !self.is_module[m as usize] => Some(c),
             Exported::Axiom => Some(self.axioms.get(&(i as u32), c).expect("an axiom export's constant")),
             Exported::Absent => None,
         }
@@ -1111,15 +1150,19 @@ impl Modules {
     fn import_closure(&self, m: u32, all: bool, exported: bool) -> ModuleSet {
         let key = (m, all, exported);
         if let Some(s) = self.closures.borrow().get(&key) { return s.clone(); }
-        let n = self.imports.len().div_ceil(64);
-        let mut s = ModuleSet { data: vec![0; n].into(), private: vec![0; n].into(), exported: vec![0; n].into() };
-        set(&mut s.data, m);
-        if all { set(&mut s.private, m); }
-        if exported { set(&mut s.exported, m); }
+        let mut access = vec![0; m as usize / 32 + 1];
+        access[m as usize / 32] = (if all { 3 } else { 1 }) << (2 * (m % 32));
+        let mut public = Vec::new();
+        if exported {
+            public.resize(m as usize / 64 + 1, 0);
+            set(&mut public, m);
+        }
+        let mut s = ModuleSet { access: access.into(), exported: public.into() };
         for i in &self.imports[m as usize] {
             if !i.public && !all { continue; }
             let child = self.import_closure(i.module, all && i.all, exported && i.public);
-            for (dest, src) in [(&mut s.data, &child.data), (&mut s.private, &child.private), (&mut s.exported, &child.exported)] {
+            for (dest, src) in [(&mut s.access, &child.access), (&mut s.exported, &child.exported)] {
+                if dest.len() < src.len() { dest.resize(src.len(), 0); }
                 for (a, b) in dest.iter_mut().zip(src) { *a |= b; }
             }
         }
