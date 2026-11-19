@@ -116,8 +116,9 @@ impl<C: Core> Elab<C> {
             && self.m.st_ref().names.last_str(c.name).is_some_and(|s|
                 s == "congr_simp" || s.strip_prefix("hcongr_").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
             );
-        let reserved = lean_reserved || self.reserved_name(c.name).is_some()
-            || self.wf_fun_ind_name(c.name)
+        let action = self.reserved_name(c.name);
+        let wf_induct = action.is_none() && self.wf_fun_ind_name(c.name);
+        let reserved = lean_reserved || action.is_some() || wf_induct
             || (congr && self.m.contains_public(for_const));
         let private = self.m.st_ref().names.is_private(c.name);
         let original_view = private || self.async_proof;
@@ -129,7 +130,14 @@ impl<C: Core> Elab<C> {
             }
             Exported::Absent
         } else if original_view && reserved {
-            Exported::AsIs
+            // The public environment consults allRealizations only for names reserved
+            // in that view. isFunInductName and isFunCasesName require a definition.
+            let fun_principle = matches!(action, Some(Reserved::FunInd(..) | Reserved::FunCases(..))) || wf_induct;
+            if fun_principle && !self.has_exposed_body(self.m.st_ref().names.prefix(c.name)) {
+                Exported::Absent
+            } else {
+                Exported::AsIs
+            }
         } else if private {
             Exported::Absent
         } else if matches!(c.kind, Kind::Thm { .. }) {
@@ -845,7 +853,11 @@ impl<C: Core> Elab<C> {
                 let (f, args) = self.m.st_ref().app_args(lhs);
                 let E::Const(c, us) = self.m.st_ref().get(f) else { break };
                 if !self.m.info().matchers.contains_key(&c) {
-                    break;
+                    // `reduceSparseCasesOn`: an explicit constructor arm can expose an if on one of its fields.
+                    let Some(si) = self.m.info().sparse_cases_on.get(&c) else { break };
+                    let Some(&major) = args.get(si.major_pos as usize) else { break };
+                    let Some(ctor) = self.m.is_constructor_app(major) else { break };
+                    if !self.m.info().sparse_cases_on[&c].ctors.contains(&ctor) { break; }
                 }
                 let Some(v) = self.m.instantiate_value(c, us) else { break };
                 let b = self.m.st().beta(v, &args);

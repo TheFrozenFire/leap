@@ -143,7 +143,7 @@ vm_up() {
     { say "$id: no ssh for the seed check"; return 1; }
   [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
   # A kernel VM's setup trims Lake's cache to the host's working set (rk-keep.py's list, at most an hour old).
-  if [[ $role == kernel* ]]; then
+  if [ "$role" = kernel ]; then
     [ -n "$(find "$R/rk-keep.txt" -mmin -60 2>/dev/null)" ] || python3 "$REMOTE_DIR/rk-keep.py" "$R/rk-keep.txt"
     # A disk too full for the list first loses its least recently used kernel build.
     vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep" 2> /dev/null ||
@@ -315,7 +315,9 @@ vm_rsync() {
 vm_release() {
   ! is_host "$1" || return 0
   local ttl=$IDLE_TTL
-  ! awk -v id="$1" '$1 == id && $2 == "validate" {f=1} END {exit !f}' "$R/pool.tsv" || ttl=$WARM_TTL
+  if [ -f "$R/pool.tsv" ] && awk -v id="$1" '$1 == id && $2 == "validate" {f=1} END {exit !f}' "$R/pool.tsv"; then
+    ttl=$WARM_TTL
+  fi
   [ -z "${LEASE_HEARTBEAT:-}" ] || { kill "$LEASE_HEARTBEAT" 2>/dev/null || true; LEASE_HEARTBEAT=; }
   bo extend "$1" --ttl "$ttl" > /dev/null || say "could not set the idle stop of $1"
 }

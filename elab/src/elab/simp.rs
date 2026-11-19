@@ -49,6 +49,7 @@ pub(crate) enum Step {
 #[derive(Clone, Copy)]
 pub struct SimpCfg {
     pub max_steps: u32,
+    pub single_pass: bool,
     pub max_discharge_depth: u32,
     pub dsimp: bool,
     pub fail_if_unchanged: bool,
@@ -76,6 +77,7 @@ impl Default for SimpCfg {
     fn default() -> Self {
         SimpCfg {
             max_steps: 100_000,
+            single_pass: false,
             max_discharge_depth: 2,
             dsimp: true,
             fail_if_unchanged: true,
@@ -437,7 +439,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `zetaDeltaFVars e #[x]`: each application of `x` replaced by its value applied to the arguments,
     /// beta-reduced, and visited again.
-    fn zeta_delta_fvar(&mut self, e: Expr, x: u32, v: Expr, cache: &mut FxHashMap<Expr, Expr>) -> Expr {
+    pub(super) fn zeta_delta_fvar(&mut self, e: Expr, x: u32, v: Expr, cache: &mut FxHashMap<Expr, Expr>) -> Expr {
         if !self.m.st_ref().has_fvar(e) {
             return e;
         }
@@ -536,7 +538,7 @@ impl<C: Core> Elab<C> {
             Step::Continue(None) => r,
             Step::Visit(r2) | Step::Continue(Some(r2)) => self.trans(r, r2)?,
         };
-        if !self.eqv(ctx, e, r.expr) {
+        if !ctx.cfg.single_pass && !self.eqv(ctx, e, r.expr) {
             let r2 = self.simp_loop(ctx, r.expr)?;
             return self.trans(r, r2);
         }
@@ -587,9 +589,8 @@ impl<C: Core> Elab<C> {
             }
             return Ok(match self.unfold_step(ctx, u, e)? {
                 Some(r) => {
-                    let (f, _) = self.m.st_ref().app_args(r.expr);
-                    let reduced = match self.m.st_ref().const_name(f) {
-                        Some(c) if self.m.info().matchers.contains_key(&c) => self.m.with_transparency(T::Reducible, |m| m.whnf_core(r.expr)),
+                    let reduced = match self.m.reduce_matcher(r.expr) {
+                        crate::meta::whnf::Matcher::Reduced(e) => e,
                         _ => r.expr,
                     };
                     Step::Done(SRes { expr: reduced, proof: r.proof })
@@ -1047,17 +1048,9 @@ impl<C: Core> Elab<C> {
         let Some(c) = self.m.st_ref().const_name(f) else { return Ok(None) };
         let Some(thms) = self.m.info().congr_thms.get(&c).cloned() else { return Ok(None) };
         for t in thms {
-            let saved = self.m.save();
-            self.m.enter_depth();
-            let r = self.with_parent(ctx, e, |me, ctx| me.try_simp_congr(ctx, e, &t));
-            self.m.exit_depth();
-            match r {
-                Ok(Some(r)) => return Ok(Some(r)),
-                Ok(None) => self.m.restore(saved),
-                Err(x) => {
-                    self.m.restore(saved);
-                    return Err(x);
-                }
+            let r = self.with_new_mctx_depth(|me| me.with_parent(ctx, e, |me, ctx| me.try_simp_congr(ctx, e, &t)))?;
+            if r.is_some() {
+                return Ok(r);
             }
         }
         Ok(None)
@@ -1633,9 +1626,19 @@ impl<C: Core> Elab<C> {
                 Kind::Cast | Kind::Subsingleton => {}
             }
         }
-        let Some(r) = self.congr_steps(f, xs.to_vec(), &infos, &kinds, changes, None)? else { return Ok(None) };
+        // `mkCongrSimp?` with `subsingletonInstImplicitRhs := false`: a dependent instance at the new arguments is an
+        // implicit binder the right side's unification assigns (`Subsingleton.elim` equates it with the left's); one
+        // left unassigned is a goal.
+        let mut insts = Vec::new();
+        let Some(r) = self.congr_steps(f, xs.to_vec(), &infos, &kinds, changes, Some(&mut insts))? else { return Ok(None) };
         if !self.m.is_def_eq(r.expr, rhs)? {
             return Ok(None);
+        }
+        for v in insts {
+            let v = self.m.instantiate_mvars(v);
+            if let E::MVar(m) = self.m.st_ref().get(v) {
+                goals.push(m);
+            }
         }
         let proof = match r.proof {
             Some(p) => p,
@@ -2370,22 +2373,11 @@ impl<C: Core> Elab<C> {
         let k = args.len() - extra as usize;
         let core = self.m.st().apps(f, &args[..k]);
         let extra_args: Vec<Expr> = args[k..].to_vec();
-        let saved = self.m.save();
-        self.m.enter_depth();
-        let r = self.local_proof(proof).and_then(|val| self.try_theorem_core(ctx, core, val, perm, rfl));
-        self.m.exit_depth();
-        let r = match r {
-            Ok(Some(r)) => r,
-            Ok(None) => {
-                self.m.restore(saved);
-                return Ok(None);
-            }
-            Err(x) => {
-                self.m.restore(saved);
-                return Err(x);
-            }
-        };
-        let mut r = r;
+        let result = self.with_new_mctx_depth(|me| {
+            let val = me.local_proof(proof)?;
+            me.try_theorem_core(ctx, core, val, perm, rfl)
+        })?;
+        let Some(mut r) = result else { return Ok(None) };
         for a in extra_args {
             r = self.congr_fun_res(r, a)?;
         }
@@ -3425,6 +3417,7 @@ impl<C: Core> Elab<C> {
         match name {
             "maxSteps" => cfg.max_steps = n(self)?,
             "maxDischargeDepth" => cfg.max_discharge_depth = n(self)?,
+            "singlePass" => cfg.single_pass = b(self)?,
             "contextual" => cfg.contextual = b(self)?,
             "dsimp" => cfg.dsimp = b(self)?,
             "failIfUnchanged" => cfg.fail_if_unchanged = b(self)?,
@@ -3443,7 +3436,7 @@ impl<C: Core> Elab<C> {
                 }
             }
             // The fields at their default value: false.
-            "singlePass" | "ground" | "autoUnfold" | "suggestions" | "locals" => {
+            "ground" | "autoUnfold" | "suggestions" | "locals" => {
                 if b(self)? {
                     return err(format!("simp: `+{name}` is not supported"));
                 }

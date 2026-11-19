@@ -154,6 +154,7 @@ pub(super) struct View {
     consts: FxHashMap<u32, O>,
     dependency_layer: usize,
     layers_ready: bool,
+    main_module: Option<ModuleId>,
     order: crate::shared::Shared<Vec<(ModuleId, bool)>>,
     scoped_dependency_layer: usize,
     scoped_entries_layer: usize,
@@ -177,7 +178,7 @@ impl Clone for View {
         let out = Self {
             base: self.base.clone(), envs: self.envs.clone(), epoch: self.epoch, added_at: self.added_at.clone(),
             consts: self.consts.clone(), dependency_layer: self.dependency_layer, layers_ready: self.layers_ready,
-            order: self.order.clone(), scoped_dependency_layer: self.scoped_dependency_layer,
+            main_module: self.main_module, order: self.order.clone(), scoped_dependency_layer: self.scoped_dependency_layer,
             scoped_entries_layer: self.scoped_entries_layer, scope_log: self.scope_log.clone(), scope_seen: self.scope_seen.clone(),
             initial: self.initial.clone(), replay_local: self.replay_local.clone(),
             record_module: self.record_module.clone(), visible: self.visible.clone(), module_error: self.module_error.clone(),
@@ -204,7 +205,7 @@ impl View {
     pub(super) fn swap(&mut self, exts: &mut Exts) {
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut exts.$f);)* } }
         fields!(base, envs, epoch, added_at, consts, dependency_layer, layers_ready,
-            order, scoped_dependency_layer, scoped_entries_layer, scope_log, scope_seen, initial,
+            main_module, order, scoped_dependency_layer, scoped_entries_layer, scope_log, scope_seen, initial,
             replay_local, record_module, visible, module_error, project, carried,
             entries_layer, applied, found, checked_env);
     }
@@ -214,7 +215,7 @@ impl View {
         Self {
             base: exts.base.clone(), envs: Default::default(), epoch: exts.epoch, added_at: exts.added_at.clone(),
             consts: Default::default(), dependency_layer: exts.dependency_layer, layers_ready: exts.layers_ready,
-            order: exts.order.clone(), scoped_dependency_layer: exts.scoped_dependency_layer,
+            main_module: exts.main_module, order: exts.order.clone(), scoped_dependency_layer: exts.scoped_dependency_layer,
             scoped_entries_layer: exts.scoped_entries_layer, scope_log: exts.scope_log.clone(), scope_seen: exts.scope_seen.clone(),
             initial: exts.initial.clone(), replay_local: exts.replay_local.clone(),
             record_module: exts.record_module.clone(), visible: exts.visible.clone(), module_error: exts.module_error.clone(),
@@ -230,7 +231,7 @@ impl View {
         };
         Shared::ptr_eq(&self.base, &exts.base) && self.epoch == exts.epoch && self.added_at.ptr_eq(&exts.added_at)
             && self.dependency_layer == exts.dependency_layer && self.layers_ready == exts.layers_ready
-            && Shared::ptr_eq(&self.order, &exts.order) && self.scoped_dependency_layer == exts.scoped_dependency_layer
+            && self.main_module == exts.main_module && Shared::ptr_eq(&self.order, &exts.order) && self.scoped_dependency_layer == exts.scoped_dependency_layer
             && self.scoped_entries_layer == exts.scoped_entries_layer && Shared::ptr_eq(&self.scope_log, &exts.scope_log)
             && Shared::ptr_eq(&self.scope_seen, &exts.scope_seen) && Shared::ptr_eq(&self.initial, &exts.initial)
             && Shared::ptr_eq(&self.replay_local, &exts.replay_local) && self.record_module == exts.record_module

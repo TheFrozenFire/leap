@@ -989,7 +989,7 @@ impl<C: Core> Elab<C> {
         let nat = self.mk_const_app("Nat", &[], &[]);
         let name = self.m.n("aSize");
         let g = self.assert_ext(p.g, name, nat, size)?;
-        let (hs, g) = self.intro_n(g, 2, &[], false, true)?;
+        let (hs, g) = self.intro_n(g, 2, &[], false, false)?;
         let values: Vec<Expr> = sizes.iter().map(|&n| self.m.st().nat_lit(n as u64)).collect();
         let subgoals = self.case_values(g, hs[0], &values, true)?;
         let mut out = Vec::new();
@@ -1001,7 +1001,7 @@ impl<C: Core> Elab<C> {
             if let Some(&n) = sizes.get(i) {
                 let symm = self.mk_eq_symm(heq)?;
                 let g = self.intro_array_lit(g, a, n, symm)?;
-                let (xs, g) = self.intro_n(g, n + 1, &[], false, true)?;
+                let (xs, g) = self.intro_n(g, n + 1, &[], false, false)?;
                 let g = self.clear(g, hid)?;
                 let (subst, g) = self.subst_core(g, xs[n], false, subst, false)?;
                 let elems: Vec<Expr> = xs[..n].iter().map(|&x| self.m.st().fvar(x)).collect();

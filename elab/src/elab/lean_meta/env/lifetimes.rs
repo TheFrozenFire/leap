@@ -75,8 +75,7 @@ pub(in crate::elab::lean_meta) fn plan<C: Core>(rt: &mut Rt<H<C>>, e: &crate::el
         Some((native, image))
     }).collect();
     let modules = e.m.modules.as_ref().expect("the build's modules");
-    let mut boundaries = FxHashMap::default();
-    let views = targets.into_iter().enumerate().map(|(index, target)| {
+    let views = targets.into_iter().map(|target| {
         let visible = modules.visible(target);
         let mut sources = Vec::new();
         let mut cuts = Vec::new();
@@ -85,25 +84,31 @@ pub(in crate::elab::lean_meta) fn plan<C: Core>(rt: &mut Rt<H<C>>, e: &crate::el
             else { cuts.push(sources.len()); }
         }
         cuts.dedup();
-        boundaries.insert(index + 1, cuts);
-        (names.display(modules.name(target)), sources)
+        (names.display(modules.name(target)), sources, cuts)
     });
-    plan_views(rt, views);
-    rt.host.exts.import_plan.boundaries = boundaries;
+    rt.host.exts.import_plan = plan_views(&mut rt.host.exts.imports, views);
     if rt.host.exts.import_plan.modules.len() > 1 { rt.host.exts.imported_paths = Some(Default::default()); }
 }
 
-fn plan_views<C: Core>(rt: &mut Rt<H<C>>, views: impl IntoIterator<Item = (String, Vec<(usize, bool)>)>) {
+/// Readers with the same ordered dependency images and build-module boundaries use the same
+/// extension fold and checkpoints. Its last reader covers every earlier use of that view.
+fn plan_views(imports: &mut ImportLayers, views: impl IntoIterator<Item = (String, Vec<(usize, bool)>, Vec<usize>)>) -> ImportPlan {
     let mut plan = ImportPlan::default();
-    for (index, (module, sources)) in views.into_iter().enumerate() {
+    let mut last_reader = FxHashMap::default();
+    for (index, (module, sources, boundaries)) in views.into_iter().enumerate() {
         let reader = index + 1;
         plan.modules.insert(module, reader);
-        plan.scoped_chain(&mut rt.host.exts.imports, sources.iter().map(|&(m, private)| ImportSource::Image(m, private)), reader);
-        let mut sorted = sources;
-        sorted.sort_unstable_by_key(|&(m, _)| m);
-        plan.chain(&mut rt.host.exts.imports, sorted.into_iter().map(|(m, private)| ImportSource::Image(m, private)), reader);
+        last_reader.insert((sources, boundaries), reader);
     }
-    rt.host.exts.import_plan = plan;
+    let mut unique: Vec<_> = last_reader.into_iter().collect();
+    unique.sort_unstable_by_key(|&(_, reader)| reader);
+    for ((mut sources, boundaries), reader) in unique {
+        plan.boundaries.insert(reader, boundaries);
+        plan.scoped_chain(imports, sources.iter().map(|&(m, private)| ImportSource::Image(m, private)), reader);
+        sources.sort_unstable_by_key(|&(m, _)| m);
+        plan.chain(imports, sources.into_iter().map(|(m, private)| ImportSource::Image(m, private)), reader);
+    }
+    plan
 }
 
 impl Exts {
@@ -131,11 +136,6 @@ impl Exts {
         self.dependency_states.retain(|&(layer, _), state| {
             if layer == 0 || self.import_plan.last.get(&layer).is_some_and(|&last| last >= current) { return true; }
             dec(*state);
-            false
-        });
-        self.dependency_entries.retain(|&(layer, _), entries| {
-            if layer == 0 || self.import_plan.last.get(&layer).is_some_and(|&last| last >= current) { return true; }
-            dec(*entries);
             false
         });
         for imports in self.scoped_imports.values_mut() {
@@ -177,9 +177,9 @@ pub(super) fn plan_scoped<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: O) -> R<()> {
     }
     let mut children = FxHashMap::default();
     for (reader, entries) in views.iter_mut().enumerate().skip(current.max(1)) {
+        let Some(cuts) = rt.host.exts.import_plan.boundaries.get(&reader).cloned() else { continue };
         entries.sort_unstable_by_key(|&(position, _)| position);
         let mut key = 0;
-        let cuts = rt.host.exts.import_plan.boundaries.get(&reader).cloned().unwrap_or_default();
         let mut cuts = cuts.iter().peekable();
         for &(position, entries) in entries.iter() {
             // A build module can add entries here. Its fold branches from the image prefix even when
@@ -219,6 +219,24 @@ mod tests {
     }
 
     #[test]
+    fn repeated_views_share_occurrences_only_with_identical_boundaries() {
+        let sources = vec![(0, false), (1, true)];
+        let views = [
+            ("first".into(), sources.clone(), vec![]),
+            ("cut".into(), sources.clone(), vec![1]),
+            ("last".into(), sources, vec![]),
+        ];
+        let mut imports = ImportLayers::default();
+        let plan = plan_views(&mut imports, views);
+        assert_eq!(plan.modules["first"], 1);
+        assert_eq!(plan.occurrences[&(0, false)], [(2, 0), (3, 0)]);
+        assert_eq!(plan.occurrences[&(1, true)], [(2, 1), (3, 1)]);
+        assert_eq!(plan.boundaries[&2], [1]);
+        assert!(plan.boundaries[&3].is_empty());
+        assert!(!plan.boundaries.contains_key(&1));
+    }
+
+    #[test]
     fn last_reader_includes_descendants_and_visibility_branches() {
         let mut imports = ImportLayers::default();
         let mut plan = ImportPlan::default();
@@ -253,14 +271,11 @@ mod tests {
         let replayed = mk(0, &[bx(43)], 0);
         let saved_replay = State::retain(replayed);
         exts.dependency_states.insert((3, 0), replayed);
-        inc(expired);
-        exts.dependency_entries.insert((1, 0), lean_rt::prims::array::mk_array(&[expired]));
         exts.advance_import_plan("first");
         assert_eq!(exts.dependency_states.len(), 2);
         assert_eq!(unsafe { ctor_get(saved_replay.0, 0) }, bx(43));
         exts.advance_import_plan("second");
         assert!(!exts.dependency_states.contains_key(&(1, 0)));
-        assert!(!exts.dependency_entries.contains_key(&(1, 0)));
         assert_eq!(exts.dependency_states[&(2, 0)], live);
         assert_eq!(unsafe { ctor_get(saved.0, 0) }, bx(37));
         for (_, state) in exts.dependency_states.drain() { dec(state); }
@@ -304,9 +319,11 @@ mod tests {
                 ("Private", vec![("A", false), ("B", true)], vec![a.0, private_b.0]),
                 ("Last", vec![("A", false)], vec![a.0]),
             ];
-            let planned = views.iter().map(|(module, order, _)| ((*module).into(), order.iter().map(|&(n, private)| (rt.host.exts.module_indices[n], private)).collect())).collect::<Vec<_>>();
-            plan_views(rt, planned);
-            rt.host.exts.import_plan.boundaries.insert(3, vec![1]);
+            let planned = views.iter().map(|(module, order, _)| {
+                let sources = order.iter().map(|&(n, private)| (rt.host.exts.module_indices[n], private)).collect();
+                ((*module).into(), sources, if *module == "Reverse" { vec![1] } else { vec![] })
+            }).collect::<Vec<_>>();
+            rt.host.exts.import_plan = plan_views(&mut rt.host.exts.imports, planned);
             let table = image_entry_table(rt, i, &name).unwrap();
             let mut saved: Vec<(State, State)> = Vec::new();
             for (module, order, arrays) in &views {

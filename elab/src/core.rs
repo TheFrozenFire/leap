@@ -132,6 +132,8 @@ pub trait Core: 'static {
     fn draw_lean_fresh(&mut self, n: u64);
     fn fvar_id(&self, e: Expr) -> u32;
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
+    /// Introduce a source binder with Lean’s `LocalDeclKind.ofBinderName`.
+    fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr;
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32>;
     /// Whether variable `x` is in context `c`, and how many variables `c` has.
@@ -196,7 +198,9 @@ pub trait Core: 'static {
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
     fn mctx_depth(&self) -> u32;
-    /// Enter a new metavariable context depth (`withNewMCtxDepth`), to leave with `exit_depth`.
+    fn enter_depth_scope(&mut self) -> crate::meta::DepthScope;
+    fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope);
+    /// Change the current depth without saving or restoring metavariable state.
     fn enter_depth(&mut self);
     fn exit_depth(&mut self);
     fn save(&self) -> Self::Saved;
@@ -560,6 +564,9 @@ impl Core for Meta {
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         Meta::push_local(self, name, ty, val, bi, nondep)
     }
+    fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
+        Meta::push_binder(self, name, ty, val, bi, nondep)
+    }
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr {
         Meta::push_local_raw(self, name, ty, val, bi)
     }
@@ -684,6 +691,12 @@ impl Core for Meta {
     }
     fn enter_depth(&mut self) {
         self.depth += 1;
+    }
+    fn enter_depth_scope(&mut self) -> crate::meta::DepthScope {
+        Meta::enter_depth_scope(self)
+    }
+    fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope) {
+        Meta::exit_depth_scope(self, scope)
     }
     fn mctx_depth(&self) -> u32 {
         self.depth
