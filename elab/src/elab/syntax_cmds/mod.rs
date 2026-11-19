@@ -31,6 +31,8 @@ pub trait Host {
     fn st_ref(&self) -> &Store;
     /// A constant of the environment as the command sees it: the imports' and the file's so far.
     fn find(&self, n: Name) -> Option<&Const>;
+    /// Finish a generated syntax command so its declarations and attributes are available to its siblings.
+    fn finish_syntax(&mut self, out: &mut Out) -> R<()>;
     fn namespace(&self) -> Name;
     fn module(&self) -> Name;
     /// The parser state in force.

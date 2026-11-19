@@ -29,7 +29,7 @@ impl<C: Core> Elab<C> {
         }
         let saved = self.m.lctx();
         let r = (|| {
-            let (ys, t) = self.forall_bounded(ty, arity - extra_params);
+            let (ys, t) = self.forall_bounded_clean(ty, arity - extra_params);
             // `elabFunBinders` against the expected type: each variable binds the next parameter.
             let mut xs = Vec::new();
             let mut t = t;
@@ -37,6 +37,7 @@ impl<C: Core> Elab<C> {
                 let w = if matches!(self.m.st_ref().get(t), E::Pi(..)) { t } else { self.m.whnf(t) };
                 let E::Pi(_, bi, d, b) = self.m.st_ref().get(w) else { return err("termination_by: too many variables") };
                 let name = v.ident_name().unwrap_or_else(|| self.macro_scoped("x"));
+                let d = self.cleanup_annotations(d);
                 let x = self.m.push_local(name, d, None, bi, false);
                 t = self.m.st().instantiate1(b, x);
                 xs.push(x);

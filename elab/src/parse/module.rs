@@ -4,7 +4,7 @@
 use super::engine::{Engine, Interp, Scope, St, line_starts};
 use super::eval::{NsScope, Rt};
 use super::parsers::{Parsers, Src};
-use super::state::{Entry, Export};
+use super::state::{Entry, Export, Import};
 use super::stx::{Info, Stx};
 use crate::name::{Name, Names};
 use rustc_hash::FxHashMap;
@@ -19,6 +19,7 @@ pub struct File {
     has_leading: bool,
     /// Unsupported parsers run, by declaration.
     pub unsupported: FxHashMap<Name, u32>,
+    lean_error: Option<(Name, String)>,
     /// Parser declarations the last command named that are not read yet: read them
     /// (`Parsers::parser_of_decl`), [`File::rewind`] and parse the command again.
     pub needed: Vec<Name>,
@@ -34,7 +35,7 @@ pub struct Mark {
 
 impl File {
     pub fn new(src: &str) -> File {
-        File { src: src.into(), lines: line_starts(src), pos: 0, recovering: false, has_leading: true, unsupported: FxHashMap::default(), needed: Vec::new() }
+        File { src: src.into(), lines: line_starts(src), pos: 0, recovering: false, has_leading: true, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new() }
     }
 
     pub fn mark(&self) -> Mark {
@@ -99,6 +100,7 @@ impl File {
                 break;
             }
         }
+        self.lean_error = e.lean_error.take();
         self.needed = std::mem::take(&mut e.needed);
         for (n, k) in e.unsupported.drain() {
             *self.unsupported.entry(n).or_default() += k;
@@ -125,13 +127,16 @@ fn start_of_file_leading(stx: &Stx) -> (Stx, bool) {
 
 /// The modules a parsed header imports, `Init` first unless it says `prelude` (Lean's
 /// `HeaderSyntax.imports`).
-pub fn header_imports(names: &Names, header: &Stx) -> Vec<String> {
+pub fn header_imports(names: &Names, header: &Stx) -> Vec<Import> {
     let a = header.args();
     let prelude = a.get(1).is_some_and(|p| !p.args().is_empty());
-    let mut out: Vec<String> = if prelude { Vec::new() } else { vec!["Init".into()] };
+    let is_module = a.first().is_some_and(|p| !p.args().is_empty());
+    let mut out = Vec::new();
+    if !prelude { out.push(Import { module: "Init".into(), exported: true, all: false }); }
     for i in a.get(2).map(Stx::args).unwrap_or_default() {
         if let Some(m) = i.args().iter().find_map(|a| if let Stx::Ident(_, _, m, _) = a { Some(*m) } else { None }) {
-            out.push(names.display(m));
+            let present = |index| i.args().get(index).is_some_and(|p: &Stx| !p.args().is_empty());
+            out.push(Import { module: names.display(m), exported: !is_module || present(0), all: present(3) });
         }
     }
     out
@@ -158,7 +163,7 @@ pub struct Frontend {
     /// Whether each scope delimits local entries (`ScopedEnvExtension.State.delimitsLocal`), innermost last.
     pub delimits_local: Vec<bool>,
     /// The modules the header imports.
-    pub imports: Vec<String>,
+    pub imports: Vec<Import>,
 }
 
 impl Frontend {
@@ -194,6 +199,7 @@ impl Frontend {
                 let scope = self.scope().clone();
                 self.file.command(ps, &mut rt, &scope)
             };
+            if let Some(failure) = self.file.lean_error.take() { ps.failures.push(failure); }
             if self.file.needed.is_empty() {
                 return stx;
             }

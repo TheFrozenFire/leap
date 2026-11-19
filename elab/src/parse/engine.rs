@@ -153,8 +153,8 @@ pub enum PpOp {
 /// The parsers written in Lean (a `Parser` structure around a function of its own, like Mathlib's
 /// superscripts), which the meta layer runs from IR.
 pub trait LeanParsers {
-    /// The parser `decl` applied to the parsers `args`: a handle to run it by, its first tokens and its tokens.
-    fn eval(&self, decl: Name, args: &[Pid]) -> Result<(u32, First, Vec<Rc<str>>), String>;
+    /// The parser `decl` applied to the parsers `args`: a handle to run it by and its registration information.
+    fn eval(&self, decl: Name, args: &[Pid]) -> Result<(u32, PInfo), String>;
     /// Run parser `h` on `input` in context `c` from state `s`; `native` runs a parser of ours the Lean code calls
     /// (one of the arguments `eval` was given), possibly on another input.
     fn run(&self, h: u32, input: &str, c: &Ctx, s: &mut St, native: &mut dyn FnMut(Pid, &str, &Ctx, &mut St)) -> Result<(), String>;
@@ -219,8 +219,7 @@ fn cat<T>(mut a: Vec<T>, b: Vec<T>) -> Vec<T> {
 }
 
 /// Lean's `ParserInfo`: the first tokens, the tokens the parser uses (`collectTokens []`), and the node kinds in the
-/// order `collectKinds` inserts them into a set (`p.collectKinds ∘ q.collectKinds` inserts `q`'s first). The kinds of
-/// a parser written in Lean, or of an info built by hand, are not read.
+/// order `collectKinds` inserts them into a set (`p.collectKinds ∘ q.collectKinds` inserts `q`'s first). An interpreted parser supplies the kinds of its evaluated set.
 #[derive(Clone, Debug)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct PInfo {
@@ -345,6 +344,17 @@ impl Graph {
         self.nodes[id as usize] = p;
         self.infos[id as usize] = None;
     }
+    /// A parser named by `parserOfStack` reads its declaration's cached info. Intermediate
+    /// combinators can compute theirs again from the graph if a later parser uses them.
+    pub(super) fn retain_decl_infos(&mut self) {
+        let mut keep = vec![false; self.infos.len()];
+        for &id in self.decls.values() {
+            keep[id as usize] = true;
+        }
+        for (slot, keep) in self.infos.iter_mut().zip(keep) {
+            if !keep { *slot = None; }
+        }
+    }
     /// The info of a parser whose info was computed.
     pub fn info_cached(&self, id: Pid) -> Rc<PInfo> {
         self.infos[id as usize].clone().expect("parser info computed")
@@ -430,6 +440,25 @@ mod info_cache {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn dependency_cache_retains_named_parser_info_and_recomputes_its_children() {
+            let mut graph = Graph::default();
+            let token = graph.add(P::SymbolNoAntiquot("jsx".into()));
+            let node = graph.add(P::Node(Name(7), token));
+            let parser = graph.add(P::Alias(node));
+            graph.decls.insert(Name(8), parser);
+            let expected = graph.info(parser);
+            graph.retain_decl_infos();
+            let bytes = bincode::serialize(&graph).unwrap();
+            let mut restored: Graph = bincode::deserialize(&bytes).unwrap();
+            assert!(restored.infos[node as usize].is_none());
+            for info in [restored.info_cached(parser), restored.info(node)] {
+                assert_eq!(info.first, expected.first);
+                assert_eq!(info.tokens, expected.tokens);
+                assert_eq!(info.kinds, expected.kinds);
+            }
+        }
 
         #[test]
         fn wrappers_share_info_after_cache_roundtrip() {
@@ -731,13 +760,15 @@ pub struct Engine<'a> {
     pub antiquot_expr: Pid,
     /// Unsupported parsers run, by declaration.
     pub unsupported: FxHashMap<Name, u32>,
+    /// The first error running a Lean parser, including errors inside a native callback.
+    pub lean_error: Option<(Name, String)>,
     /// Parser declarations the parse named (`parserOfStack`) that are not read yet.
     pub needed: Vec<Name>,
 }
 
 impl<'a> Engine<'a> {
     pub fn new(g: &'a Graph, rt: &'a mut dyn Interp, k: &'a Kinds, src: &'a str, lines: &'a [u32], antiquot_expr: Pid) -> Engine<'a> {
-        Engine { g, rt, k, src, lines, antiquot_expr, unsupported: FxHashMap::default(), needed: Vec::new() }
+        Engine { g, rt, k, src, lines, antiquot_expr, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new() }
     }
 
     /// Run a predicate closure; one that fails to evaluate counts as unsupported and is false.
@@ -1312,6 +1343,7 @@ impl<'a> Engine<'a> {
                 let (g, k, src, lines, ae) = (self.g, self.k, self.src, self.lines, self.antiquot_expr);
                 let rt: &mut dyn Interp = &mut *self.rt;
                 let (mut unsupported, mut needed): (FxHashMap<Name, u32>, Vec<Name>) = (FxHashMap::default(), Vec::new());
+                let mut lean_error = None;
                 let mut native = |id: Pid, input: &str, c: &Ctx, s: &mut St| {
                     let own;
                     let lines: &[u32] = if input == src {
@@ -1326,15 +1358,18 @@ impl<'a> Engine<'a> {
                         *unsupported.entry(n).or_default() += k;
                     }
                     needed.extend(e.needed);
+                    if lean_error.is_none() { lean_error = e.lean_error; }
                 };
                 let r = lean.run(*h, src, c, s, &mut native);
                 for (n, k) in unsupported {
                     *self.unsupported.entry(n).or_default() += k;
                 }
                 self.needed.extend(needed);
+                if self.lean_error.is_none() { self.lean_error = lean_error; }
                 if let Err(m) = r {
                     *self.unsupported.entry(*decl).or_default() += 1;
                     s.mk_unexpected(&format!("Lean parser {}: {m}", self.rt.names().display(*decl)), true);
+                    self.lean_error.get_or_insert((*decl, m));
                 }
             }
             P::Unsupported(n) => {

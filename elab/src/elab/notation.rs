@@ -129,7 +129,8 @@ impl<C: Core> Elab<C> {
                 None => self.m.new_type_mvar(),
             };
             if self.in_pattern {
-                return Ok(self.m.new_mvar(ty, MKind::Natural));
+                let name = stx.arg(1).ident_name().unwrap_or(Name::ANON);
+                return Ok(self.m.new_mvar_named(ty, MKind::Natural, name));
             }
             // Lean's `elabSyntheticHole`: `?x` is a goal tagged `x`, and later `?x` are the same.
             return Ok(match stx.arg(1).ident_name() {
@@ -887,10 +888,7 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let xn = self.macro_scoped("x");
             let x = self.m.push_local(xn, alpha, None, crate::expr::BI::Default, false);
-            let u = self.m.get_level(alpha)?;
-            let eq = self.m.k().eq;
-            let eq = self.m.st().cnst(eq, &[u]);
-            let eqt = self.m.st().apps(eq, &[alpha, lhs, x]);
+            let eqt = self.mk_eq(lhs, x)?;
             let hn = self.macro_scoped("h");
             let h = self.m.push_local(hn, eqt, None, crate::expr::BI::Default, false);
             let body = self.m.st().instantiate1(t, x);

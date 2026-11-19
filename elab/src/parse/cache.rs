@@ -115,6 +115,7 @@ pub fn save(path: &Path, names: &Names, first_name: usize, mut ps: Parsers) -> P
     let aliases = ps.aliases.iter().map(|(&n, v)| (n, encoder.value(v))).collect();
     let thunks = encoder.finish();
     let names = NameDelta::capture(names, first_name);
+    ps.g.retain_decl_infos();
     // The archive borrows the live parser state through serialization, without making a second graph.
     let saved = Saved { names, parsers: ps, closures, aliases, thunks };
     let bytes = bincode::serialize(&saved).expect("serialize dependency parsers");
@@ -151,7 +152,7 @@ pub fn bind(ps: &mut Parsers) {
     let mut apps: Vec<_> = ps.g.lean_apps.iter().collect();
     apps.sort_by_key(|(_, p)| **p);
     for ((decl, args), &p) in apps {
-        let (h, _, _) = ps.g.lean.as_ref().expect("Lean parser runtime").eval(*decl, args).expect("restore Lean parser");
+        let (h, _) = ps.g.lean.as_ref().expect("Lean parser runtime").eval(*decl, args).expect("restore Lean parser");
         let super::engine::P::Lean(old, _, _) = &mut ps.g.nodes[p as usize] else { panic!("cached Lean parser node") };
         *old = h;
     }
@@ -184,7 +185,7 @@ mod tests {
         }
         assert_eq!(restored.builtin, original.builtin);
         assert_eq!(restored_prefixes, prefixes);
-        let imports = vec!["Project".into()];
+        let imports = vec![super::super::state::Import { module: "Project".into(), exported: true, all: false }];
         assert_eq!(restored.parser_sources(&imports), original.parser_sources(&imports));
         for (module, entries) in original.modules {
             assert_eq!(bincode::serialize(&restored.modules[&module]).unwrap(), bincode::serialize(&entries).unwrap());

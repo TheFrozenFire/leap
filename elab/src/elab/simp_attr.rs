@@ -165,9 +165,6 @@ impl<C: Core> Elab<C> {
         let prio = if attr.arg(3).nargs() > 0 { self.priority(&attr.arg(3).arg(0))? } else { 1000 };
         let ty = self.const_type(decl)?;
         if !self.m.is_prop(ty) {
-            if kind == AttrKind::Local {
-                return err("local simp attribute on a definition not supported yet");
-            }
             return self.add_decl_to_unfold(set, decl, post, inv, prio, kind);
         }
         let exporting = self.exporting();
@@ -210,13 +207,17 @@ impl<C: Core> Elab<C> {
         }
         let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
         let unfold = crate::record::Record::SimpUnfold { set, unfold: decl, scope };
+        if kind == AttrKind::Local {
+            let mark = self.m.info_mut().mark_local_simp(set, decl, false);
+            self.scope.local_simp.push(mark);
+        }
         let ignore = self.m.info().projections.contains_key(&decl) || self.m.info().red(decl) == crate::info::Red::Reducible;
         if ignore {
-            self.new_entries.push(unfold);
+            self.add_simp_record(unfold, kind);
             return Ok(());
         }
         let Some(eqns) = self.eqns_for(decl)? else {
-            self.new_entries.push(unfold);
+            self.add_simp_record(unfold, kind);
             return Ok(());
         };
         let exporting = self.exporting();
@@ -224,12 +225,22 @@ impl<C: Core> Elab<C> {
         let r = eqns.iter().try_for_each(|&e| self.add_simp_theorem(set, e, post, false, prio, kind));
         self.set_exporting(exporting);
         r?;
-        self.new_entries.push(crate::record::Record::SimpUnfoldThms { set, unfold: decl, thms: eqns.clone(), scope });
+        self.add_simp_record(crate::record::Record::SimpUnfoldThms { set, unfold: decl, thms: eqns.clone(), scope }, kind);
         let sunfold = self.m.st().names.str(decl, "_sunfold");
         if self.m.find(sunfold).is_some() || !self.is_recursive_definition(decl) {
-            self.new_entries.push(unfold);
+            self.add_simp_record(unfold, kind);
         }
         Ok(())
+    }
+
+    /// A simp set record of an attribute of kind `kind`: a local one in force in this scope only (`addLocalEntry`, not
+    /// exported), else the module's.
+    fn add_simp_record(&mut self, rec: crate::record::Record, kind: AttrKind) {
+        if kind == AttrKind::Local {
+            self.m.add_entry(&rec);
+        } else {
+            self.new_entries.push(rec);
+        }
     }
 
     /// `addSimpTheorem` (`mkSimpTheoremFromConst`): the theorem itself when its conclusion is an equation and
@@ -237,6 +248,10 @@ impl<C: Core> Elab<C> {
     /// simp set record.
     pub(super) fn add_simp_theorem(&mut self, set: Name, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<()> {
         let c = self.m.find(decl).cloned().ok_or_else(|| Ex::Error("unknown constant".into()))?;
+        if kind == AttrKind::Local {
+            let mark = self.m.info_mut().mark_local_simp(set, decl, inv);
+            self.scope.local_simp.push(mark);
+        }
         let us: Vec<_> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let val = self.m.st().cnst(decl, &us);
         let preprocess = inv || !self.concludes_with_eq(c.ty);
@@ -258,15 +273,7 @@ impl<C: Core> Elab<C> {
             let rfl = self.m.info().defeq.contains(&proof);
             let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
             let rec = crate::record::Record::SimpThm { set, thm: Some(decl), proof: Some(proof), level_params: Vec::new(), inv, keys, priority: prio, post, perm, rfl, scope };
-            if kind == AttrKind::Local {
-                // `addLocalEntry`: in force in this scope, not exported.
-                self.m.add_entry(&rec);
-            } else {
-                self.new_entries.push(rec);
-            }
-        }
-        if kind == AttrKind::Local {
-            self.scope.local_simp.push((set, decl, inv));
+            self.add_simp_record(rec, kind);
         }
         Ok(())
     }
@@ -347,7 +354,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `inferDefEqAttr`'s strict check: the equation's sides definitionally equal at implicit transparency.
-    fn strict_defeq(&mut self, ty: Expr) -> R<bool> {
+    pub(in crate::elab) fn strict_defeq(&mut self, ty: Expr) -> R<bool> {
         self.with_eq_sides(ty, |me, l, r| {
             let s = me.m.save();
             let ok = me.m.with_transparency(Transparency::Implicit, |m| m.is_def_eq(l, r)).unwrap_or(false);

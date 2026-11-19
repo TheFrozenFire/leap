@@ -77,7 +77,7 @@ impl<C: Core> Elab<C> {
         };
         let termination = self.termination_hints(&val)?;
         let modifiers = Modifiers {
-            meta: mods.has_atom("meta"),
+            meta: mods.has_atom("meta") || self.meta_by_scope(kind),
             noncomputable: mods.has_atom("noncomputable"),
             unsafe_: mods.arg(5).nargs() > 0,
             partial: mods.has_atom("partial"),
@@ -99,11 +99,7 @@ impl<C: Core> Elab<C> {
         let undo = self.apply_scope_attrs();
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
         for v in views {
-            if v.modifiers.meta || self.scope.meta {
-                self.mark_meta(v.name);
-            } else if v.modifiers.noncomputable {
-                self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Noncomputable, v.name));
-            }
+            self.mark_compute_kind(v.name, &v.modifiers);
         }
         let r = self.elab_mutual_defs_core(views, vars, user_univs);
         for v in views {
@@ -154,7 +150,8 @@ impl<C: Core> Elab<C> {
             let mut ty = ty;
             let bfvars = self.add_auto_bound(autos, bfvars, std::slice::from_mut(&mut ty))?;
             let ty = self.m.instantiate_mvars(ty);
-            let mut header = self.m.mk_forall(&bfvars, ty)?;
+            let header = self.m.mk_forall(&bfvars, ty)?;
+            let mut header = self.m.instantiate_mvars(header);
             if v.kind == DeclKind::Theorem || self.m.is_prop(header) {
                 header = self.level_mvar_to_param(header, true);
             }

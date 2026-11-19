@@ -7,7 +7,57 @@ use crate::expr::{E, Expr};
 use crate::meta::{R, Transparency, err};
 use crate::name::Name;
 
+/// Reducibility when each definition enabled realizations. Imported declarations share the
+/// import environment. Consecutive declarations with the same view share its persistent roots.
+#[derive(Default)]
+pub(in crate::elab) struct EquationViews {
+    views: Vec<crate::info::Reducibility>,
+    definitions: rustc_hash::FxHashMap<Name, usize>,
+}
+
+impl EquationViews {
+    pub(in crate::elab) fn new_file(&mut self, red: &crate::info::Reducibility) {
+        self.views.clear();
+        self.definitions.clear();
+        self.views.push(red.clone());
+    }
+
+    pub(in crate::elab) fn enable(&mut self, name: Name, red: &crate::info::Reducibility) {
+        if self.views.last().is_none_or(|v| !v.same_view(red)) {
+            self.views.push(red.clone());
+        }
+        self.definitions.insert(name, self.views.len() - 1);
+    }
+}
+
 impl<C: Core> Elab<C> {
+    /// Lean calls `inferDefEqAttr` inside `realizeConst`. Run its strict equality test in
+    /// the definition's reducibility view, with separate unification and reduction caches.
+    fn infer_eqn_defeq_attr(&mut self, owner: Name, name: Name, ty: Expr, value: Expr) {
+        if !self.is_rfl_proof(ty, value, true) {
+            return;
+        }
+        let view = self.equation_views.definitions.get(&owner).copied().or_else(|| {
+            self.m.module_of(owner).filter(|&m| m != self.module).map(|_| 0)
+        }).and_then(|i| self.equation_views.views.get(i));
+        let strict = if let Some(red) = view.filter(|red| !red.same_view(&self.m.info().red)) {
+            let env = self.m.realization_environment(false);
+            let mut inner = self.m.fork_realization(&env);
+            inner.info_mut().red = red.clone();
+            let outer = std::mem::replace(&mut self.m, inner);
+            let ok = self.strict_defeq(ty);
+            let inner = std::mem::replace(&mut self.m, outer);
+            self.m.restore_realization(inner);
+            ok
+        } else {
+            self.strict_defeq(ty)
+        };
+        if strict.unwrap_or(false) {
+            self.tag_defeq(name);
+        }
+        self.tag_backward_defeq(name);
+    }
+
     /// Equation statement and proof construction run in their own realization branch. Nested reserved helpers use that
     /// branch, while the equation itself retains the caller's export context.
     fn eqn_realization_value<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
@@ -48,7 +98,9 @@ impl<C: Core> Elab<C> {
         if !self.module_file {
             return true;
         }
-        if c == self.decl_name {
+        // After addDecl, attributes may run in a public scope even when importers
+        // see the definition as an axiom. Use the export recorded on the constant.
+        if c == self.decl_name && !(self.in_file && self.m.env().get(c).is_some()) {
             return self.exporting();
         }
         if let Some(d) = self.aux_decls.iter().rev().find(|d| d.name == c) {
@@ -279,17 +331,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let (ty, value) = self.finish_eqn_proof(ty, r?)?;
         self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
-        let saved = self.m.lctx();
-        let (_, body) = self.m.forall_telescope(ty);
-        let strict = match self.match_eq(body) {
-            Some((_, l, r)) => self.m.with_transparency(Transparency::Implicit, |m| m.is_def_eq(l, r)).unwrap_or(false),
-            None => false,
-        };
-        self.m.set_lctx(saved);
-        if strict {
-            self.tag_defeq(name);
-        }
-        self.tag_backward_defeq(name);
+        self.infer_eqn_defeq_attr(for_const, name, ty, value);
         Ok(())
     }
 
@@ -427,14 +469,14 @@ impl<C: Core> Elab<C> {
                 let (ty, value) = self.finish_eqn_proof(ty, value)?;
                 self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
                 // `mkEqns`' `doRealize`: `inferDefEqAttr`.
-                self.infer_defeq_attr(n, ty, value);
+                self.infer_eqn_defeq_attr(c, n, ty, value);
             } else if self.in_file
                 && let Some(value) = self.eqn_realization_value(|me| me.prove_by_cases(ty, 0))?
             {
                 let (ty, value) = self.finish_eqn_proof(ty, value)?;
                 self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
                 // `mkEqns`' `doRealize`: `inferDefEqAttr`.
-                self.infer_defeq_attr(n, ty, value);
+                self.infer_eqn_defeq_attr(c, n, ty, value);
             } else if self.in_file
                 && !self.is_recursive_definition(c)
                 && let Some(value) = self.eqn_realization_value(|me| me.mk_eqn_proof_goal(c, ty))?
@@ -442,7 +484,7 @@ impl<C: Core> Elab<C> {
                 let (ty, value) = self.finish_eqn_proof(ty, value)?;
                 self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
                 // `mkEqns`' `doRealize`: `inferDefEqAttr`.
-                self.infer_defeq_attr(n, ty, value);
+                self.infer_eqn_defeq_attr(c, n, ty, value);
             } else {
                 self.realize_eqn(n, lparams.clone(), ty, rfl);
             }
@@ -525,7 +567,7 @@ impl<C: Core> Elab<C> {
 
     /// `mkEqnProof.go`: `rfl`, `contradiction`, `whnfReducibleLHS?`, `simp` with the hypotheses (`simpTargetStar`),
     /// then `casesOnStuckLHS?` or `splitTarget?`, each new goal again.
-    fn eqn_proof_go(&mut self, g: u32, depth: usize) -> R<bool> {
+    pub(in crate::elab) fn eqn_proof_go(&mut self, g: u32, depth: usize) -> R<bool> {
         if depth > 32 {
             return Ok(false);
         }

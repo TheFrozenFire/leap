@@ -146,7 +146,7 @@ impl<C: Core> Elab<C> {
             for v in self.binder_views(b)? {
                 let ty = self.binder_type(&v.ty, &v.tactic, &mut declared)?;
                 let t = self.elab_type(&ty)?;
-                let x = self.m.push_local(v.id, t, None, v.bi, false);
+                let x = self.m.push_binder(v.id, t, None, v.bi, false);
                 self.add_local_var_info(&v.stx, x);
                 xs.push((v.stx, x));
             }
@@ -255,13 +255,13 @@ impl<C: Core> Elab<C> {
                     let et = self.m.instantiate_mvars(et);
                     let et = self.m.whnf(et);
                     if let E::Pi(_, _, d, b2) = self.m.st().get(et) {
-                        let d = self.m.consume_type_annotations(d);
+                        let d = self.cleanup_annotations(d);
                         let _ = self.m.is_def_eq(t, d)?;
                         body_ty = Some(b2);
                     }
                 }
                 let t = self.m.instantiate_mvars(t);
-                let x = self.m.push_local(v.id, t, None, v.bi, false);
+                let x = self.m.push_binder(v.id, t, None, v.bi, false);
                 self.add_local_var_info(&v.stx, x);
                 xs.push(x);
                 exp = body_ty.map(|b2| self.m.st().instantiate1(b2, x));
@@ -337,7 +337,7 @@ impl<C: Core> Elab<C> {
             r?
         };
         let r = (|| {
-            let x = self.m.push_local(id, ty, Some(val), BI::Default, nondep);
+            let x = self.m.push_binder(id, ty, Some(val), BI::Default, nondep);
             if id_stx.arg(0).is_ident() {
                 self.add_local_var_info(&id_stx.arg(0), x);
             }

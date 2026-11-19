@@ -231,13 +231,14 @@ fn positive(
     mut xs: Vec<Expr>,
     argument: (Name, usize),
 ) -> Result<Option<(Expr, Vec<Expr>)>> {
-    let w = ck.reduce(e)?;
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
+    if !has_occ(&ck.en.t, ck.en.env, e, &names) && independent(&ck.en.t, e, earlier).is_ok() {
+        return Ok(None);
+    }
+    let w = ck.reduce(e)?;
     if !has_occ(&ck.en.t, ck.en.env, w, &names) {
         independent(&ck.en.t, w, earlier)?;
-        // A field that mentions an earlier recursive field only before
-        // reduction is read through its reduct, which is then certified.
-        if w != e && independent(&ck.en.t, e, earlier).is_err() {
+        if w != e {
             ck.certify(e, w)?;
         }
         return Ok(None);
@@ -3007,14 +3008,11 @@ mod tests {
         rejected(&stray, "undefined universe level parameter");
     }
 
-    #[test]
-    fn a_field_type_may_not_mention_an_earlier_recursive_field() {
-        let mut input = Input::new(NonZeroUsize::MIN);
+    fn positivity_inductive(input: &mut Input) -> Ind {
         input.read(NAT_LIKE.as_bytes(), None).unwrap_err();
         let n = input.env.name_map["N"];
-        let d = input.env.get(n).unwrap().clone();
-        let ind = Ind {
-            d,
+        Ind {
+            d: input.env.get(n).unwrap().clone(),
             params: 0,
             indices: 0,
             ctors: vec![input.env.name_map["N.z"], input.env.name_map["N.s"]],
@@ -3022,15 +3020,51 @@ mod tests {
             recursive: true,
             reflexive: false,
             all: vec![n],
-        };
-        let inds = [ind];
+        }
+    }
+
+    #[test]
+    fn nonrecursive_fields_reduce_only_when_needed_and_certify_changed_reducts() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let inds = [positivity_inductive(&mut input)];
+        let one = input.t.succ(0);
+        let type_ = input.t.node(Node::Sort(one));
+        let prop = input.t.node(Node::Sort(0));
+        let n = input.t.constant(inds[0].d.name, &[]);
+        let lam = input.t.node(Node::Lam(type_, prop));
+        let erased = input.t.app(lam, n);
         let mut ck = Checker::new(
             std::mem::take(&mut input.t),
             &input.env,
             Store::default(),
             vec![],
         );
-        let ty = ck.en.t.constant(n, &[]);
+
+        ck.infer_sort(prop, true).unwrap();
+        let ordinary = positive(&mut ck, prop, &inds, &[], &[], &[], Vec::new(), (0, 0));
+        assert!(ordinary.unwrap().is_none());
+        assert_eq!(ck.reductions, 0);
+        assert_eq!(ck.certifications, 0);
+
+        // The only occurrence of N is the argument of `(fun _ : Type => Prop) N`.
+        ck.infer_sort(erased, true).unwrap();
+        let ordinary = positive(&mut ck, erased, &inds, &[], &[], &[], Vec::new(), (0, 0));
+        assert!(ordinary.unwrap().is_none());
+        assert_eq!(ck.reductions, 1);
+        assert_eq!(ck.certifications, 1);
+    }
+
+    #[test]
+    fn a_field_type_may_not_mention_an_earlier_recursive_field() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let inds = [positivity_inductive(&mut input)];
+        let mut ck = Checker::new(
+            std::mem::take(&mut input.t),
+            &input.env,
+            Store::default(),
+            vec![],
+        );
+        let ty = ck.en.t.constant(inds[0].d.name, &[]);
         let prop = ck.en.t.node(Node::Sort(0));
         let rty = ck.en.t.node(Node::Pi(prop, prop));
         let r = ck.local(rty, None, None);
@@ -3048,7 +3082,9 @@ mod tests {
             let found = positive(&mut ck, field, &inds, &[], &[], &earlier, Vec::new(), (0, 0)).unwrap_err();
             assert!(found.to_string().contains(error), "{found}");
         }
+        let certifications = ck.certifications;
         assert!(positive(&mut ck, reduced, &inds, &[], &[], &earlier, Vec::new(), (0, 0)).unwrap().is_none());
+        assert_eq!(ck.certifications, certifications + 1);
         // The recursive field `N` itself mentions no field.
         assert!(positive(&mut ck, ty, &inds, &[], &[], &earlier, Vec::new(), (0, 0)).unwrap().is_some());
     }

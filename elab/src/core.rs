@@ -83,6 +83,8 @@ pub trait Core: 'static {
     /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
     /// `Meta::declare_inductive`).
     fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String>;
+    /// Check candidate declarations before publishing them in a synchronous command with a kernel attached.
+    fn validate_declarations(&mut self, cs: &[&Const]) -> R<()>;
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
@@ -126,8 +128,12 @@ pub trait Core: 'static {
     fn set_local_type_value(&mut self, x: u32, ty: Expr, val: Option<Expr>) -> (Expr, Option<Expr>);
     /// The fresh names Lean's implementation of the engine's work so far would have drawn (`Meta::lean_fresh`).
     fn lean_fresh(&self) -> u64;
+    /// Count `n` more fresh names that Lean's implementation of the engine's current work draws.
+    fn draw_lean_fresh(&mut self, n: u64);
     fn fvar_id(&self, e: Expr) -> u32;
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
+    /// Introduce a source binder with Lean’s `LocalDeclKind.ofBinderName`.
+    fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr;
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32>;
     /// Whether variable `x` is in context `c`, and how many variables `c` has.
@@ -192,7 +198,9 @@ pub trait Core: 'static {
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
     fn mctx_depth(&self) -> u32;
-    /// Enter a new metavariable context depth (`withNewMCtxDepth`), to leave with `exit_depth`.
+    fn enter_depth_scope(&mut self) -> crate::meta::DepthScope;
+    fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope);
+    /// Change the current depth without saving or restoring metavariable state.
     fn enter_depth(&mut self);
     fn exit_depth(&mut self);
     fn save(&self) -> Self::Saved;
@@ -205,6 +213,8 @@ pub trait Core: 'static {
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T;
     /// Run `f` with structure eta on or off (Lean's `Meta.Config.etaStruct`, `.all` or `.none`).
     fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T;
+    fn enter_eta_struct(&mut self, on: bool) -> Option<crate::meta::EtaSaved>;
+    fn exit_eta_struct(&mut self, saved: Option<crate::meta::EtaSaved>);
     /// Run `f` with Lean's `smartUnfolding` option as `on`.
     fn with_smart_unfolding<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T;
     /// Run `f` with Lean's `Meta.Config.zetaDelta` as `on`, the let variables of `set` unfolding regardless
@@ -457,6 +467,15 @@ impl Core for Meta {
     fn declare_inductive(&mut self, block: &[Const], export: crate::modules::Exported) -> Result<(), String> {
         Meta::declare_inductive(self, block, export)
     }
+    fn validate_declarations(&mut self, cs: &[&Const]) -> R<()> {
+        // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
+        // without a kernel base. Both can elaborate commands that publish declarations.
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
+        let pending = self.kernel_pending.iter().map(|&n| {
+            self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+        }).collect::<R<Vec<_>>>()?;
+        kernel.validate(&self.st, &pending, cs).map_err(crate::meta::Ex::error)
+    }
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())
     }
@@ -535,6 +554,9 @@ impl Core for Meta {
     fn lean_fresh(&self) -> u64 {
         self.lean_fresh
     }
+    fn draw_lean_fresh(&mut self, n: u64) {
+        self.lean_fresh += n;
+    }
     fn fdecl(&self, x: u32) -> &FVarDecl {
         Meta::fdecl(self, x)
     }
@@ -543,6 +565,9 @@ impl Core for Meta {
     }
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         Meta::push_local(self, name, ty, val, bi, nondep)
+    }
+    fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
+        Meta::push_binder(self, name, ty, val, bi, nondep)
     }
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr {
         Meta::push_local_raw(self, name, ty, val, bi)
@@ -669,6 +694,12 @@ impl Core for Meta {
     fn enter_depth(&mut self) {
         self.depth += 1;
     }
+    fn enter_depth_scope(&mut self) -> crate::meta::DepthScope {
+        Meta::enter_depth_scope(self)
+    }
+    fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope) {
+        Meta::exit_depth_scope(self, scope)
+    }
     fn mctx_depth(&self) -> u32 {
         self.depth
     }
@@ -696,6 +727,14 @@ impl Core for Meta {
     }
     fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
         Meta::with_eta_struct(self, on, f)
+    }
+    fn enter_eta_struct(&mut self, on: bool) -> Option<crate::meta::EtaSaved> {
+        (self.eta_struct != on).then(|| Meta::enter_eta_struct(self, on))
+    }
+    fn exit_eta_struct(&mut self, saved: Option<crate::meta::EtaSaved>) {
+        if let Some(saved) = saved {
+            Meta::exit_eta_struct(self, saved);
+        }
     }
     fn with_smart_unfolding<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
         Meta::with_smart_unfolding(self, on, f)

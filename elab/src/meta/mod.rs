@@ -179,6 +179,13 @@ pub struct FVarDecl {
     pub impl_detail: bool,
 }
 
+impl FVarDecl {
+    /// Lean's `LocalDecl.value?`: a nondependent `have` hides its value.
+    pub fn visible_value(&self) -> Option<Expr> {
+        if self.nondep { None } else { self.val }
+    }
+}
+
 /// The tracking and caches `exit_zeta_tracking` restores.
 pub struct ZetaTrackSaved {
     outer: Option<FxHashSet<u32>>,
@@ -272,6 +279,8 @@ pub struct Opts {
     pub relaxed_auto_implicit: bool,
     /// `match.ignoreUnusedAlts`
     pub match_ignore_unused_alts: bool,
+    /// `backward.inferInstanceAs.wrap.reuseSubInstances`
+    pub wrap_reuse_sub_instances: bool,
     /// `Elab.async`
     pub elab_async: bool,
     /// `maxHeartbeats` and `synthInstance.maxHeartbeats`, in thousands (0: no limit).
@@ -310,6 +319,7 @@ impl Default for Opts {
             auto_implicit: true,
             relaxed_auto_implicit: true,
             match_ignore_unused_alts: false,
+            wrap_reuse_sub_instances: true,
             elab_async: false,
             max_heartbeats: 200000,
             synth_max_heartbeats: 20000,
@@ -339,6 +349,7 @@ impl Opts {
             "autoImplicit" => self.auto_implicit = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
             "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
+            "backward.inferInstanceAs.wrap.reuseSubInstances" => self.wrap_reuse_sub_instances = on,
             "Elab.async" => self.elab_async = on,
             "hygiene" => self.hygiene = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
@@ -442,6 +453,11 @@ pub struct Saved {
     postponed: Vec<Postponed>,
     /// `undo_epoch` when saved: while it is unchanged, the trail past `trail` is what happened since.
     undo: u64,
+}
+
+pub struct DepthScope {
+    saved: Saved,
+    allow_level_assign: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -558,7 +574,7 @@ pub struct Meta {
     imv_done: Box<[(u32, u64)]>,
     /// Results of `whnf` of terms with metavariables by (term, transparency), valid in their epoch.
     whnf_memo: Box<[(u32, u32, u64, Transparency)]>,
-    /// Results of `infer` of terms with metavariables, valid in their epoch.
+    /// Results of `infer` for terms with free variables or metavariables, valid in their epoch.
     infer_memo: Box<[(u32, u32, u64)]>,
     pub trace_tc: bool,
     pub trace_defeq: bool,
@@ -602,7 +618,9 @@ pub struct Meta {
     pub memo_pool: mpool::MemoPool,
     /// The constants this declaration has looked up, with all their prefixes: what anything it stores for
     /// other declarations may depend on.
-    pub found: Found,
+    found: Found,
+    /// Direct-mapped hits for the current declaration's dependency set.
+    recent_finds: [std::cell::Cell<Name>; 256],
     /// While positive, an instance search is running; `searched_hidden` notes a lookup of the hidden target in it.
     pub searching: u32,
     pub searched_hidden: std::cell::Cell<bool>,
@@ -614,20 +632,13 @@ pub struct Meta {
 
 pub type Found = Rc<std::cell::RefCell<FoundSet>>;
 
-/// Constants looked up, with all their prefixes; `recent` remembers names just recorded, most lookups being
-/// repeats.
+/// Looked-up constants and their prefixes, shared by cached results of the declaration.
+#[derive(Default)]
 pub struct FoundSet {
     pub names: rustc_hash::FxHashSet<Name>,
-    recent: [Name; 256],
     /// Whether the declaration read one of its own auxiliary declarations: its shared results may depend on
     /// them, and later declarations see the stock constants instead.
     pub aux: bool,
-}
-
-impl Default for FoundSet {
-    fn default() -> Self {
-        FoundSet { names: Default::default(), recent: [Name::ANON; 256], aux: false }
-    }
 }
 
 impl FoundSet {
@@ -750,6 +761,7 @@ impl Meta {
             fvbound: fvbound::FvBound::default(),
             memo_pool: mpool::MemoPool::default(),
             found: Default::default(),
+            recent_finds: [const { std::cell::Cell::new(Name::ANON) }; 256],
             searching: 0,
             searched_hidden: Default::default(),
             environment_limit: usize::MAX,
@@ -802,6 +814,7 @@ impl Meta {
         self.zeta_tracked = None;
         self.synth = synth::State::default();
         self.found = Default::default();
+        for slot in &self.recent_finds { slot.set(Name::ANON); }
         self.fvbound.clear();
         self.st.ex.rewind();
         self.st.lv.rewind();
@@ -836,10 +849,10 @@ impl Meta {
             return None;
         }
         let c = self.seen(n)?;
-        let mut found = self.found.borrow_mut();
-        let slot = (n.0 & 255) as usize;
-        if found.recent[slot] != n {
-            found.recent[slot] = n;
+        let slot = &self.recent_finds[(n.0 & 255) as usize];
+        if slot.get() != n {
+            slot.set(n);
+            let mut found = self.found.borrow_mut();
             let mut x = n;
             while x != Name::ANON && found.names.insert(x) {
                 x = self.st.names.prefix(x);
@@ -923,9 +936,18 @@ impl Meta {
     }
     /// Add a local declaration to the current context; returns the fvar.
     pub fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
-        let inst = self.is_class(ty).is_some();
+        self.push_local_kind(name, ty, val, bi, nondep, false)
+    }
+    /// A term binder's local kind comes from the first name component, including for macro-scoped names.
+    pub fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
+        let names = &self.st.names;
+        let detail = names.last_str(names.root(name)).is_some_and(|s| s.starts_with("__"));
+        self.push_local_kind(name, ty, val, bi, nondep, detail)
+    }
+    fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, impl_detail: bool) -> Expr {
+        let inst = !impl_detail && self.is_class(ty).is_some();
         let id = self.fvars.len() as u32;
-        self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, impl_detail: false });
+        self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, impl_detail });
         let c = self.push_node(self.lctx, id);
         self.fvars[id as usize].home = c;
         self.lctx = c;
@@ -1652,12 +1674,24 @@ impl Meta {
         self.lctx = old;
         r
     }
-    /// Run `f` at a new metavariable depth: metavariables made outside are
-    /// read-only in it.
-    pub fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+    /// Start a fresh metavariable scope with read-only outer variables and no postponed levels.
+    pub fn enter_depth_scope(&mut self) -> DepthScope {
+        let saved = Saved { trail: self.trail.len(), postponed: self.take_postponed(), undo: self.undo_epoch };
+        let allow_level_assign = std::mem::replace(&mut self.allow_level_assign, false);
         self.depth += 1;
-        let r = f(self);
+        DepthScope { saved, allow_level_assign }
+    }
+
+    pub fn exit_depth_scope(&mut self, scope: DepthScope) {
         self.depth -= 1;
+        self.allow_level_assign = scope.allow_level_assign;
+        self.restore(scope.saved);
+    }
+
+    pub fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let scope = self.enter_depth_scope();
+        let r = f(self);
+        self.exit_depth_scope(scope);
         r
     }
     /// Run `f`; restore the metavariable state if it fails or returns false.
@@ -1700,4 +1734,28 @@ fn is_aux_component(s: &str) -> bool {
             s,
             "eq_def" | "eq_unfold" | "induct" | "induct_unfolding" | "mutual_induct" | "mutual_induct_unfolding" | "fun_cases" | "fun_cases_unfolding" | "congr_simp"
         )
+}
+
+#[cfg(test)]
+mod find_tests {
+    use super::*;
+    use crate::env::{Const, Kind};
+
+    #[test]
+    fn repeated_constant_reads_record_prefixes_in_each_declaration() {
+        let mut st = Store::empty();
+        let prefix = st.names.of("A");
+        let name = st.names.of("A.x");
+        let c = Const { name, lparams: Vec::new(), ty: st.prop(), kind: Kind::Axiom, unsafe_: false };
+        let mut m = Meta::new(st, Env::new(vec![c]), Info::default());
+        let first = m.found.clone();
+        for _ in 0..2 { assert!(m.find(name).is_some()); }
+        m.reset();
+        assert!(!m.found.borrow().contains(name));
+        assert!(m.find(name).is_some());
+        for set in [&first, &m.found] {
+            assert!(set.borrow().contains(name));
+            assert!(set.borrow().contains(prefix));
+        }
+    }
 }

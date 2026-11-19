@@ -658,7 +658,7 @@ impl<C: Core> Elab<C> {
         let termination = self.termination_hints(&val)?;
         let mods = stx.arg(0);
         let modifiers = super::predef::Modifiers {
-            meta: mods.has_atom("meta"),
+            meta: mods.has_atom("meta") || self.meta_by_scope(kind),
             noncomputable: mods.has_atom("noncomputable"),
             unsafe_,
             partial: mods.has_atom("partial"),
@@ -666,11 +666,7 @@ impl<C: Core> Elab<C> {
             attrs,
         };
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
-        if modifiers.meta || self.scope.meta {
-            self.mark_meta(self.decl_name);
-        } else if modifiers.noncomputable {
-            self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Noncomputable, self.decl_name));
-        }
+        self.mark_compute_kind(self.decl_name, &modifiers);
         let abbrev = matches!(kind, DeclKind::Abbrev);
         let r = self.elab_decl_core(kind, &sig, &val, unsafe_, vars, &decl_univs, attr_expose, termination, modifiers);
         // `mkDefViewOfAbbrev`'s `@[inline]`, an attribute after the declaration's own.
@@ -839,7 +835,8 @@ impl<C: Core> Elab<C> {
         if kind == DeclKind::Instance {
             ty = self.cleanup_of_nat(ty);
         }
-        let mut header = self.m.mk_forall(&bfvars, ty)?;
+        let header = self.m.mk_forall(&bfvars, ty)?;
+        let mut header = self.m.instantiate_mvars(header);
         let is_prop = {
             let t = self.m.infer(header)?;
             let t = self.m.whnf(t);
@@ -953,9 +950,6 @@ impl<C: Core> Elab<C> {
         }
         self.m.set_lctx(saved);
         let body = body?;
-        // The type stays uninstantiated until `levelMVarToParam` on the bound type (`levelMVarToParamTypesPreDecls`),
-        // whose traversal resolves its universe metavariables with `mkLevelMax'`.
-        let header_raw = header;
         let header = self.m.instantiate_mvars(header);
         let value = self.m.mk_lambda(&bfvars, body)?;
         let value = self.fill_holes_from_where_finally(self.decl_name, value, val)?;
@@ -979,7 +973,7 @@ impl<C: Core> Elab<C> {
             None => self.used_vars(&var_ids, &[header, value]),
         };
         let used_ordered: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
-        let fty = self.m.mk_binding(false, &used_ordered, header_raw, false)?;
+        let fty = self.m.mk_binding(false, &used_ordered, header, false)?;
         let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
         let fty = self.level_mvar_to_param(fty, false);
         let fty = self.m.instantiate_mvars(fty);
@@ -1071,6 +1065,22 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn fork_on_add_axioms(&mut self, n: usize) {
         if self.m.opts().elab_async {
             self.aux_name_idx += n;
+        }
+    }
+
+    /// Lean's `mkDefView`: in a `meta` section, a declaration other than a theorem or an example is `meta`.
+    pub(super) fn meta_by_scope(&self, kind: DeclKind) -> bool {
+        self.scope.meta && !matches!(kind, DeclKind::Theorem) && !self.in_example
+    }
+
+    pub(super) fn mark_compute_kind(&mut self, name: Name, modifiers: &super::predef::Modifiers) {
+        if modifiers.meta {
+            self.mark_meta(name);
+        } else if modifiers.noncomputable {
+            let tag = crate::record::Record::Tag(crate::record::Tag::Noncomputable, name);
+            if !self.new_entries.contains(&tag) {
+                self.new_entries.push(tag);
+            }
         }
     }
 

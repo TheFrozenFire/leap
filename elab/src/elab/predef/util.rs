@@ -135,7 +135,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `arrowDomainsN`: the domains of the first `n` binders of `t`, none depending on another.
-    pub(super) fn arrow_domains_n(&mut self, n: usize, t: Expr) -> R<Vec<Expr>> {
+    pub(in crate::elab) fn arrow_domains_n(&mut self, n: usize, t: Expr) -> R<Vec<Expr>> {
         let saved = self.m.lctx();
         let r = (|| {
             let (xs, _) = self.forall_bounded(t, n);
@@ -230,7 +230,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `MVarId.cleanup`: the goal `g` in a context of the locals its target uses, their dependencies, and the
     /// propositions and local definitions mentioning a used local; returns the new goal. A `have`'s value is not
     /// looked at (`LocalDecl.value?`).
-    pub(super) fn mvar_cleanup(&mut self, g: u32) -> u32 {
+    pub(in crate::elab) fn mvar_cleanup(&mut self, g: u32) -> u32 {
         let saved = self.m.lctx();
         let target = self.goal_type(g);
         let lctx = self.m.lctx();
@@ -268,7 +268,7 @@ impl<C: Core> Elab<C> {
         let unused: Vec<u32> = decls.iter().copied().filter(|x| !used.contains(x)).collect();
         let new_lctx = self.m.ctx_erase(lctx, &unused);
         self.m.set_lctx(new_lctx);
-        let ng = self.m.new_mvar(target, crate::meta::MKind::SyntheticOpaque);
+        let ng = self.new_goal_of(g, target);
         self.m.set_lctx(saved);
         self.m.assign(g, ng);
         self.mvar_id(ng)

@@ -12,6 +12,7 @@ use crate::syntax::Syntax;
 pub mod dev;
 mod eqn_types;
 mod eqns;
+pub(super) use eqns::EquationViews;
 mod args_packer;
 pub(in crate::elab) mod decreasing;
 mod fixed_params;
@@ -111,11 +112,10 @@ impl<C: Core> Elab<C> {
             }
         }
         let preds = self.beta_reduce_let_rec_apps(preds);
-        // `elabMutualDef` tags the `let rec`s of a `meta` definition `meta` too (the declaration itself is tagged
-        // before it is elaborated).
+        // Lifted declarations inherit the enclosing definition's compute kind.
         for p in &preds {
-            if p.name != target && (p.modifiers.meta || self.scope.meta) {
-                self.mark_meta(p.name);
+            if p.name != target {
+                self.mark_compute_kind(p.name, &p.modifiers);
             }
         }
         let mut out = None;

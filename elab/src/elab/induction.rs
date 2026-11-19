@@ -37,6 +37,7 @@ struct ElimApp {
     app: Expr,
     args: Vec<Expr>,
     motive: u32,
+    complex_args: Vec<Expr>,
     alts: Vec<Alt>,
     others: Vec<u32>,
 }
@@ -197,23 +198,51 @@ impl<C: Core> Elab<C> {
         }
         let alts = alts.into_iter().filter(|a| !self.m.is_assigned(a.goal)).collect();
         let Some(motive) = motive else { return err("induction: motive not found") };
+        let (head, motive_args) = self.m.st_ref().app_args(ft);
+        if !matches!(self.m.st_ref().get(head), E::MVar(m) if m == motive)
+            || !motive_args.get(..targets.len()).is_some_and(|args| args.iter().all(|a| targets.contains(a)))
+        {
+            return err("induction: expected the motive applied to the targets in the eliminator's conclusion");
+        }
+        let complex_args = motive_args[targets.len()..].to_vec();
         let app = self.m.instantiate_mvars(f);
         let args = self.m.st_ref().app_args(app).1[elim_nargs..].to_vec();
-        Ok(ElimApp { app, args, motive, alts, others })
+        Ok(ElimApp { app, args, motive, complex_args, alts, others })
     }
 
-    /// Lean's `setMotiveArg` (no complex motive arguments): the motive abstracts the targets in
-    /// the goal.
-    fn set_motive_arg(&mut self, g: u32, motive: u32, targets: &[u32]) -> R<()> {
-        let ty = self.goal_type(g);
+    /// Lean's `setMotiveArg`: abstract the targets and the extra motive arguments of
+    /// an unfolding induction principle, keeping the abstraction well typed.
+    fn set_motive_arg(&mut self, g: u32, app: &ElimApp, targets: &[u32]) -> R<()> {
+        let mut ty = self.goal_type(g);
         let xs: Vec<Expr> = targets.iter().map(|&x| self.m.st().fvar(x)).collect();
+        let expected = self.m.mdecl(app.motive).ty;
+        if !app.complex_args.is_empty() {
+            let rest = self.instantiate_forall(expected, &xs)?;
+            let domains = self.arrow_domains_n(app.complex_args.len(), rest)?;
+            for (&arg, domain) in app.complex_args.iter().zip(domains).rev() {
+                let actual = self.m.infer(arg)?;
+                let domain = if self.m.is_def_eq(actual, domain)? {
+                    let body = self.m.kabstract(ty, arg)?;
+                    let name = self.fresh_size_of_name("x");
+                    let candidate = self.m.st().lam(name, BI::Default, actual, body);
+                    if self.m.is_type_correct(candidate) {
+                        ty = candidate;
+                        continue;
+                    }
+                    actual
+                } else {
+                    domain
+                };
+                let name = self.fresh_size_of_name("x");
+                ty = self.m.st().lam(name, BI::Default, domain, ty);
+            }
+        }
         let m = self.m.mk_lambda(&xs, ty)?;
         let mt = self.m.infer(m)?;
-        let expected = self.m.mdecl(motive).ty;
         if !self.m.is_def_eq(mt, expected)? {
             return err("induction: type mismatch when assigning the motive");
         }
-        self.m.assign(motive, m);
+        self.m.assign(app.motive, m);
         Ok(())
     }
 
@@ -228,7 +257,7 @@ impl<C: Core> Elab<C> {
         let info = self.tac_elim_info(elim)?;
         let app = self.mk_elim_app(&info, &[target], self.m.mdecl(g).user_name)?;
         let [alt] = app.alts.as_slice() else { return err("rcases: expected one alternative from Quot.ind") };
-        self.set_motive_arg(g, app.motive, &[x])?;
+        self.set_motive_arg(g, &app, &[x])?;
         self.m.assign(g, app.app);
         let (fields, g) = self.intro_n(alt.goal, 1, &[name], false, false)?;
         let (introduced, g) = if reverted.is_empty() {
@@ -258,7 +287,7 @@ impl<C: Core> Elab<C> {
             }
             s.push(x);
             let d = self.m.fdecl(x);
-            let (t, v) = (d.ty, d.val);
+            let (t, v) = (d.ty, d.visible_value());
             todo.extend(self.fvars_of(t));
             if let Some(v) = v {
                 todo.extend(self.fvars_of(v));
@@ -284,10 +313,10 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let d = self.m.fdecl(y);
-            if d.bi == BI::Inst {
+            if d.bi == BI::Inst || self.aux_rec_decls.iter().any(|&(x, _)| x == y) {
                 continue;
             }
-            let (t, v) = (d.ty, d.val);
+            let (t, v) = (d.ty, d.visible_value());
             let mut fs = self.fvars_of(t);
             if let Some(v) = v {
                 fs.extend(self.fvars_of(v));
@@ -357,7 +386,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn unify_eqs(&mut self, mut n: usize, mut g: u32, mut fsub: FVarSubst) -> R<Option<(u32, FVarSubst)>> {
         while n > 0 {
             let (h, g2) = self.intro_n(g, 1, &[], false, false)?;
-            match self.unify_eq(g2, h[0], fsub)? {
+            match self.unify_eq(g2, h[0], fsub, true)? {
                 None => return Ok(None),
                 Some((g3, s, k)) => {
                     g = g3;
@@ -381,12 +410,61 @@ impl<C: Core> Elab<C> {
 
     /// `unifyEq?` of the equation `h` in goal `g` with no substitution: the new goal, `None` when the goal is closed.
     pub(super) fn unify_eq_pub(&mut self, g: u32, h: u32) -> R<Option<u32>> {
-        Ok(self.unify_eq(g, h, Default::default())?.map(|(g, _, _)| g))
+        Ok(self.unify_eq(g, h, Default::default(), false)?.map(|(g, _, _)| g))
+    }
+
+    /// Lean's `MVarId.acyclic`: if a variable equals a constructor term containing it,
+    /// simplify the strict inequality of their sizes and transport it along the equality.
+    fn acyclic(&mut self, g: u32, h: u32, lhs: Expr, rhs: Expr) -> R<bool> {
+        let (x, rhs, symm) = match (self.m.st_ref().get(lhs), self.m.st_ref().get(rhs)) {
+            (E::FVar(x), _) => (x, rhs, false),
+            (_, E::FVar(x)) => (x, lhs, true),
+            _ => return Ok(false),
+        };
+        if !self.m.st().contains_fvar(rhs, x) {
+            return Ok(false);
+        }
+        if self.constructor_app_of_lit(rhs).is_none() {
+            let reduced = self.m.whnf(rhs);
+            if self.constructor_app_of_lit(reduced).is_none() {
+                return Ok(false);
+            }
+        }
+        let lhs = self.m.st().fvar(x);
+        let a = self.mk_app_m("SizeOf.sizeOf", &[lhs])?;
+        let b = self.mk_app_m("SizeOf.sizeOf", &[rhs])?;
+        let lt = self.mk_app_m("LT.lt", &[a, b])?;
+        let hlt = self.new_goal_of(g, lt);
+        let simp = self.m.n("simp");
+        let cfg = super::simp::SimpCfg { arith: true, ..Default::default() };
+        let mut ctx = super::simp::SimpCtx::new(vec![simp], cfg);
+        ctx.simprocs = false;
+        ctx.user_congr = false;
+        self.add_set_unfolds(&mut ctx, simp);
+        for &n in &self.scope.erased_simp {
+            ctx.erased.insert(n);
+            ctx.unfold.remove(&n);
+        }
+        if self.simp_target(&mut ctx, self.mvar_id(hlt))?.is_some() {
+            return Ok(false);
+        }
+        let target = self.goal_type(g);
+        let h = self.m.st().fvar(h);
+        let rev = if symm { h } else { self.mk_eq_symm(h)? };
+        let E::App(size, _) = self.m.st_ref().get(a) else { unreachable!("sizeOf application") };
+        let eq = self.mk_congr_arg(size, rev)?;
+        let lt_self = self.mk_app_m("Nat.lt_of_lt_of_eq", &[hlt, eq])?;
+        let irrefl = self.mk_app_m("Nat.lt_irrefl", &[a])?;
+        let contra = self.m.st().app(irrefl, lt_self);
+        let u = self.m.get_level(target)?;
+        let proof = self.mk_const_app("False.elim", &[u], &[target, contra]);
+        self.m.assign(g, proof);
+        Ok(true)
     }
 
     /// Lean's `unifyEq?`: the new goal, substitution and number of new equations, or `None` when
     /// the goal is closed.
-    fn unify_eq(&mut self, g: u32, h: u32, fsub: FVarSubst) -> R<Option<(u32, FVarSubst, usize)>> {
+    fn unify_eq(&mut self, g: u32, h: u32, fsub: FVarSubst, try_acyclic: bool) -> R<Option<(u32, FVarSubst, usize)>> {
         self.goal_type(g);
         let (hname, hty) = {
             let d = self.m.fdecl(h);
@@ -421,6 +499,13 @@ impl<C: Core> Elab<C> {
                         let g2 = me.clear(g, h)?;
                         Ok(Some((g2, fsub, 0)))
                     } else {
+                        if try_acyclic {
+                            let saved = me.save_elab();
+                            if matches!(me.acyclic(g, h, a, b), Ok(true)) {
+                                return Ok(None);
+                            }
+                            me.restore_elab(&saved);
+                        }
                         err(format!("cases: dependent elimination failed, failed to solve equation {}", me.show(hty)))
                     }
                 }
@@ -578,32 +663,34 @@ impl<C: Core> Elab<C> {
         let mut pending: Vec<Alt> = alts;
         let mut out: Goals = Vec::new();
         if let Some(stx) = alts_stx {
-            let alt_stxs: Vec<Syntax> = stx.arg(2).args().to_vec();
-            for a in &alt_stxs {
-                let lhs = a.arg(0).arg(0);
-                let head = lhs.arg(1);
-                let explicit = head.arg(0).nargs() > 0;
-                let id = head.arg(1);
-                let vars: Vec<Name> = lhs.arg(2).args().iter().map(|v| v.ident_name().unwrap_or_else(|| self.m.n("_"))).collect();
-                let rhs = a.arg(1).arg(1);
-                let chosen: Vec<Alt> = if let Some(n) = id.ident_name() {
-                    let n = self.m.st_ref().names.erase_macro_scopes(n);
-                    let Some(i) = pending.iter().position(|alt| alt.name == n) else {
-                        let have: Vec<String> = pending.iter().map(|a| self.m.st_ref().names.display(a.name)).collect();
-                        return err(format!("invalid alternative name {}, expected one of {}", self.m.st_ref().names.display(n), have.join(", ")));
+            for alt in stx.arg(2).args() {
+                let rhs = alt.arg(1).arg(1);
+                // Lean's expandAlt? gives each LHS the same RHS, or a hole at that LHS.
+                for lhs in alt.arg(0).args() {
+                    let rhs = if rhs.is_missing() { Syntax(self.hole().0, lhs.synth_info()) } else { rhs.clone() };
+                    let head = lhs.arg(1);
+                    let explicit = head.arg(0).nargs() > 0;
+                    let id = head.arg(1);
+                    let vars: Vec<Name> = lhs.arg(2).args().iter().map(|v| v.ident_name().unwrap_or_else(|| self.m.n("_"))).collect();
+                    let chosen: Vec<Alt> = if let Some(n) = id.ident_name() {
+                        let n = self.m.st_ref().names.erase_macro_scopes(n);
+                        let Some(i) = pending.iter().position(|alt| alt.name == n) else {
+                            let have: Vec<String> = pending.iter().map(|a| self.m.st_ref().names.display(a.name)).collect();
+                            return err(format!("invalid alternative name {}, expected one of {}", self.m.st_ref().names.display(n), have.join(", ")));
+                        };
+                        vec![pending.remove(i)]
+                    } else {
+                        std::mem::take(&mut pending)
                     };
-                    vec![pending.remove(i)]
-                } else {
-                    std::mem::take(&mut pending)
-                };
-                for alt in chosen {
-                    let Some(g) = self.alt_goal(&alt, &vars, explicit, num_eqs, generalized, to_clear)? else { continue };
-                    let remaining = self.run_alt_pre_tactic(g, &pre_tactic)?;
-                    if remaining.is_empty() && id.is_ident() {
-                        return err(format!("Alternative `{}` is not needed", self.m.st_ref().names.display(alt.name)));
-                    }
-                    for g in remaining {
-                        self.eval_alt_rhs(g, &rhs, &mut out)?;
+                    for alt in chosen {
+                        let Some(g) = self.alt_goal(&alt, &vars, explicit, num_eqs, generalized, to_clear)? else { continue };
+                        let remaining = self.run_alt_pre_tactic(g, &pre_tactic)?;
+                        if remaining.is_empty() && id.is_ident() {
+                            return err(format!("Alternative `{}` is not needed", self.m.st_ref().names.display(alt.name)));
+                        }
+                        for g in remaining {
+                            self.eval_alt_rhs(g, &rhs, &mut out)?;
+                        }
                     }
                 }
             }
@@ -705,7 +792,7 @@ impl<C: Core> Elab<C> {
             };
             let e = self.with_synthesize(|el| el.elab_term(&t.arg(1), None, true, true))?;
             let e = self.m.instantiate_mvars(e);
-            let is_var = matches!(self.m.st_ref().get(e), E::FVar(x) if self.m.fdecl(x).val.is_none());
+            let is_var = matches!(self.m.st_ref().get(e), E::FVar(x) if self.m.fdecl(x).visible_value().is_none());
             to_gen.push(if h.is_some() || !is_var { Some(h) } else { None });
             es.push(e);
         }
@@ -835,7 +922,7 @@ impl<C: Core> Elab<C> {
         let (generalized, g) = self.generalize_vars(g, &user, &targets, elim)?;
         self.goal_type(g);
         let app = self.mk_elim_app(&info, &targets, self.m.mdecl(g).user_name)?;
-        self.set_motive_arg(g, app.motive, &ids)?;
+        self.set_motive_arg(g, &app, &ids)?;
         self.m.assign(g, app.app);
         goals.remove(0);
         let alts_stx = stx.arg(4);
@@ -862,7 +949,7 @@ impl<C: Core> Elab<C> {
         let motive_ty = self.m.infer(app.args[info.motive_pos])?;
         let g = self.generalize_targets_eq(g, motive_ty, &ts)?;
         let (news, g) = self.intro_n(g, ts.len(), &[], false, false)?;
-        self.set_motive_arg(g, app.motive, &news)?;
+        self.set_motive_arg(g, &app, &news)?;
         self.m.assign(g, app.app);
         goals.remove(0);
         let alts_stx = stx.arg(3);
@@ -943,7 +1030,7 @@ impl<C: Core> Elab<C> {
         let motive_ty = self.m.infer(app.args[info.motive_pos])?;
         let g = self.generalize_targets_eq(g, motive_ty, &ts)?;
         let (news, g) = self.intro_n(g, ts.len(), &[], false, false)?;
-        self.set_motive_arg(g, app.motive, &news)?;
+        self.set_motive_arg(g, &app, &news)?;
         self.m.assign(g, app.app);
         let mut out = Vec::new();
         for alt in app.alts {

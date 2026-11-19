@@ -349,59 +349,74 @@ impl<C: Core> Elab<C> {
         Ok((us, params, sty))
     }
 
-    /// Lean's `normalizeExpr` of a field's type: the lifted parents' locals unfolded in its propositions
-    /// (`zetaDeltaImplDetailsInProps`), the projections of constructors of the instance's structures reduced, then
-    /// their constructors compacted.
-    fn normalize_field_type(&mut self, d: Expr, top: &Top, lifted: &[Lifted]) -> R<Expr> {
+    /// Lean's `normalizeExpr`: unfold implementation-detail lets in propositions, reduce field projections,
+    /// and compact constructors.
+    fn normalize_field_type(&mut self, d: Expr, top: &Top) -> R<Expr> {
         let d = self.m.instantiate_mvars(d);
-        let ids: Vec<u32> = lifted.iter().filter(|l| l.bound).filter_map(|l| l.local).map(|x| self.m.fvar_id(x)).collect();
         let lctx = self.m.lctx();
-        let d = self.zeta_lifted_in_props(d, &ids);
-        self.m.set_lctx(lctx);
-        let d = self.reduce_field_projs(d?, &top.order);
+        let d = if self.m.st_ref().has_fvar(d) {
+            let mut ids = Vec::new();
+            let mut ctx = lctx;
+            while let Some((prev, x)) = self.m.ctx_tail(ctx) {
+                let decl = self.m.fdecl(x);
+                if decl.impl_detail && decl.val.is_some() { ids.push(x); }
+                ctx = prev;
+            }
+            let result = self.zeta_impl_details_in_props(d, &ids);
+            self.m.set_lctx(lctx);
+            result?
+        } else { d };
+        let d = self.reduce_field_projs(d, &top.order);
         self.eta_struct_reduce(d, &top.order)
     }
 
-    /// `zetaDeltaImplDetailsInProps`: in each proposition within `e`, the locals `ids` replaced by their values
-    /// (themselves unfolded).
-    fn zeta_lifted_in_props(&mut self, e: Expr, ids: &[u32]) -> R<Expr> {
-        if ids.is_empty() || !self.fvars_of(e).iter().any(|x| ids.contains(x)) {
+    /// `zetaDeltaImplDetailsInProps`. Visit the let declarations newest first so unfolding a value also
+    /// unfolds any earlier implementation-detail locals it uses.
+    fn zeta_impl_details_in_props(&mut self, e: Expr, ids: &[u32]) -> R<Expr> {
+        if !ids.iter().any(|&id| self.m.st().contains_fvar(e, id)) {
             return Ok(e);
         }
         if self.m.is_prop(e) {
             let mut e = e;
-            while self.fvars_of(e).iter().any(|x| ids.contains(x)) {
-                let vals: Vec<Expr> = ids.iter().map(|&id| {
-                    let v = self.m.fdecl(id).val.expect("a lifted parent's value");
-                    self.m.instantiate_mvars(v)
-                }).collect();
-                let ab = self.m.st().abstract_fvars(e, ids);
-                e = self.m.st().instantiate_rev(ab, &vals);
+            for &id in ids {
+                let val = self.m.fdecl(id).val.expect("implementation-detail let");
+                let val = self.m.instantiate_mvars(val);
+                e = self.zeta_delta_fvar(e, id, val, &mut Default::default());
             }
             return Ok(e);
         }
         Ok(match self.m.st().get(e) {
             E::App(f, a) => {
-                let f = self.zeta_lifted_in_props(f, ids)?;
-                let a = self.zeta_lifted_in_props(a, ids)?;
+                let f = self.zeta_impl_details_in_props(f, ids)?;
+                let a = self.zeta_impl_details_in_props(a, ids)?;
                 self.m.st().app(f, a)
             }
             E::Lam(x, bi, t, b) | E::Pi(x, bi, t, b) => {
                 let pi = matches!(self.m.st().get(e), E::Pi(..));
-                let t = self.zeta_lifted_in_props(t, ids)?;
+                let t = self.zeta_impl_details_in_props(t, ids)?;
                 let y = self.m.push_local(x, t, None, bi, false);
                 let b = self.m.st().instantiate1(b, y);
-                let b = self.zeta_lifted_in_props(b, ids)?;
+                let b = self.zeta_impl_details_in_props(b, ids)?;
                 let yid = self.m.fvar_id(y);
                 let b = self.m.st().abstract_fvars(b, &[yid]);
                 if pi { self.m.st().pi(x, bi, t, b) } else { self.m.st().lam(x, bi, t, b) }
             }
+            E::Let(n, t, v, b, nd) => {
+                let t = self.zeta_impl_details_in_props(t, ids)?;
+                let v = self.zeta_impl_details_in_props(v, ids)?;
+                let x = self.m.push_local(n, t, Some(v), BI::Default, nd);
+                let b = self.m.st().instantiate1(b, x);
+                let b = self.zeta_impl_details_in_props(b, ids)?;
+                let id = self.m.fvar_id(x);
+                let b = self.m.st().abstract_fvars(b, &[id]);
+                self.m.st().mk(E::Let(n, t, v, b, nd))
+            }
             E::MData(kv, x) => {
-                let x = self.zeta_lifted_in_props(x, ids)?;
+                let x = self.zeta_impl_details_in_props(x, ids)?;
                 self.m.st().mk(E::MData(kv, x))
             }
             E::Proj(sn, i, x) => {
-                let x = self.zeta_lifted_in_props(x, ids)?;
+                let x = self.zeta_impl_details_in_props(x, ids)?;
                 self.m.st().mk(E::Proj(sn, i, x))
             }
             _ => e,
@@ -454,9 +469,14 @@ impl<C: Core> Elab<C> {
             return Ok(x);
         }
         let parent = lifted[i].parent;
-        let Some(pt) = self.parent_struct_type(top.name, parent, top.ty)? else {
-            let names = &self.m.st_ref().names;
-            return err(format!("cannot compute the type of parent `{}` of `{}`", names.display(parent), names.display(top.name)));
+        let pt = match self.parent_struct_type(top.name, parent, top.ty)? {
+            Some(pt) => pt,
+            None => {
+                let c = self.const_fresh(parent);
+                let ty = self.m.infer(c)?;
+                let (params, _) = self.forall_meta_telescope(ty);
+                self.m.st().apps(c, &params)
+            }
         };
         let stx = lifted[i].stx.clone();
         let v = self.elab(&stx, Some(pt))?;
@@ -544,70 +564,6 @@ impl<C: Core> Elab<C> {
             }
         }
         out
-    }
-
-    /// The parent `p` of an instance of `ty` (the structure type `s params`), as Lean's `getParentStructType?` computes
-    /// it: the parent projections from `s` to `p` applied to a local of type `ty`; `None` when the type mentions the
-    /// local or unknowns.
-    fn parent_struct_type(&mut self, s: Name, p: Name, ty: Expr) -> R<Option<Expr>> {
-        // The path of parent projections, breadth first.
-        let mut paths: Vec<(Name, Vec<(Name, Name)>)> = vec![(s, Vec::new())];
-        let mut path = None;
-        let mut i = 0;
-        while i < paths.len() && path.is_none() {
-            let (cur, pth) = paths[i].clone();
-            i += 1;
-            let Some(si) = self.m.info().structures.get(&cur).cloned() else { continue };
-            for pi in &si.parents {
-                let mut q = pth.clone();
-                q.push((cur, pi.proj_fn));
-                if pi.struct_name == p {
-                    path = Some(q);
-                    break;
-                }
-                paths.push((pi.struct_name, q));
-            }
-        }
-        let Some(path) = path else { return Ok(None) };
-        let lctx = self.m.lctx();
-        let r = (|| {
-            let xn = self.m.n("self");
-            let x = self.m.push_local(xn, ty, None, BI::Default, false);
-            let xid = self.m.fvar_id(x);
-            let mut e = x;
-            for (owner, proj) in path {
-                let Some((_, nparams, _)) = self.m.is_structure_like(owner) else { return Ok(None) };
-                let Some((lps, pty)) = self.m.find(proj).map(|k| (k.lparams.clone(), k.ty)) else { return Ok(None) };
-                let us: Vec<Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
-                let mut t = self.m.st().instantiate_lparams(pty, &lps, &us);
-                let mut f = self.m.st().cnst(proj, &us);
-                // The structure's parameters, then the structure itself.
-                for k in 0..=nparams {
-                    let tw = self.m.whnf(t);
-                    let E::Pi(_, _, d, b) = self.m.st_ref().get(tw) else { return Ok(None) };
-                    let a = if k < nparams {
-                        self.m.new_mvar(d, MKind::Natural)
-                    } else {
-                        let et = self.m.infer(e)?;
-                        if !self.m.is_def_eq(d, et)? {
-                            return Ok(None);
-                        }
-                        e
-                    };
-                    f = self.m.st().app(f, a);
-                    t = self.m.st().instantiate1(b, a);
-                }
-                e = f;
-            }
-            let pt = self.m.infer(e)?;
-            let pt = self.m.instantiate_mvars(pt);
-            if self.m.st_ref().ex.has_any_mvar(pt) || self.fvars_of(pt).contains(&xid) {
-                return Ok(None);
-            }
-            Ok(Some(pt))
-        })();
-        self.m.set_lctx(lctx);
-        r
     }
 
     /// Lean's `addParentInstanceFields`: for each parent class in resolution order whose fields are all missing and
@@ -709,7 +665,7 @@ impl<C: Core> Elab<C> {
             let d = self.m.consume_type_annotations(raw);
             let fi = si.field(fname).cloned();
             let v = if let Some(f) = fields.iter().find(|f| f.name == fname) {
-                let d = self.normalize_field_type(d, top, lifted)?;
+                let d = self.normalize_field_type(d, top)?;
                 match f.val {
                     FieldVal::Term(ref stx) => {
                         let stx = stx.clone();
@@ -787,16 +743,16 @@ impl<C: Core> Elab<C> {
             } else if let Some(v) = self.field_from_sources(srcs, fname)? {
                 self.ensure_has_type(Some(d), v)?
             } else if top.use_defaults && fi.as_ref().is_some_and(|f| f.bi == BI::Inst) {
-                let d = self.normalize_field_type(d, top, lifted)?;
+                let d = self.normalize_field_type(d, top)?;
                 self.mk_inst_mvar(d)?
             } else if top.use_defaults && let Some(tac) = self.auto_param_tactic(raw) {
                 // Lean's `processNoField`: an absent auto-param field is its tactic's block.
                 let code = self.eval_syntax_constant(tac)?;
                 let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]);
-                let d = self.normalize_field_type(d, top, lifted)?;
+                let d = self.normalize_field_type(d, top)?;
                 self.mk_tactic_mvar(&by, d, false)
             } else {
-                let d = self.normalize_field_type(d, top, lifted)?;
+                let d = self.normalize_field_type(d, top)?;
                 let mv = self.m.new_mvar(d, MKind::Natural);
                 holes.push((sname, fname, mv));
                 mv

@@ -46,6 +46,17 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn find(&self, n: Name) -> Option<&Const> {
         self.e.m.find(n)
     }
+    fn finish_syntax(&mut self, out: &mut Out) -> R<()> {
+        for (entry, _) in &out.parser {
+            if let crate::parse::state::Entry::Kind(k) = entry {
+                Rc::make_mut(&mut self.view.scope).kinds.insert(*k);
+            }
+        }
+        self.e.apply_out(std::mem::take(out)).and_then(|()| self.e.finish_command()).map_err(|e| match e {
+            crate::meta::Ex::Error(m) => m.to_string(),
+            _ => "syntax command elaboration postponed or out of fuel".into(),
+        })
+    }
     fn namespace(&self) -> Name {
         self.e.scope.ns
     }

@@ -13,6 +13,7 @@ mod coinductive;
 pub mod command;
 pub mod constructions;
 mod cases_on_same_ctor;
+mod computed_fields;
 mod config_eval;
 mod core_macros;
 mod inductive;
@@ -104,8 +105,8 @@ pub struct Scope {
     pub erased_instances: Vec<Name>,
     /// `attribute [-simp]` declarations.
     pub erased_simp: Vec<Name>,
-    /// Local simp theorems (simp set, declaration, `←`), in force until the scope ends.
-    pub local_simp: Vec<(Name, Name, bool)>,
+    /// What local simp attributes changed in the simp sets, undone when the scope ends.
+    pub local_simp: Vec<crate::info::LocalSimpMark>,
     pub local_red: Vec<(Name, crate::info::Red)>,
     /// The module's `local` native macros (`syntax_cmds::native_macro`), by declaration order.
     pub local_macros: Vec<(u64, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
@@ -315,8 +316,8 @@ pub struct Elab<C: Core> {
     /// `try`, `any_goals`, termination-proof probes): an unsolved-goals failure under them skips rendering its goals,
     /// as Lean's lazy message data would.
     pub discarding_errors: u32,
-    /// Metavariables named by `let_mvar%`.
-    pub named_mvars: Vec<(Name, Expr)>,
+    /// Metavariables named by `?x` or `let_mvar%` in the current elaboration branch.
+    pub named_mvars: crate::shared::Shared<Vec<(Name, Expr)>>,
     /// Terms embedded in syntax by `leap.exprStx` nodes.
     pub expr_stx: Vec<Expr>,
     /// The info trees of the command being elaborated.
@@ -344,6 +345,8 @@ pub struct Elab<C: Core> {
     /// The declarations given an inline attribute (the kind as `InlineAttributeKind` numbers them), set before the
     /// command's definitions are compiled: by an attribute application (`true`) or Lean's `setInlineAttribute`.
     pub inline_marks: Vec<(Name, u8, bool)>,
+    /// The declarations the command gave `@[extern]` (Lean's `isExtern`).
+    pub extern_decls: rustc_hash::FxHashSet<Name>,
     /// The declarations Lean's elaboration gives an implementation (`setImplementedBy`), set before the command's
     /// definitions are compiled.
     pub implemented_by: Vec<(Name, Name)>,
@@ -400,6 +403,7 @@ pub struct Elab<C: Core> {
     /// Realizations an asynchronous proof made that stay on its branch (not reserved names): the module's
     /// environment does not contain them, so map-declaration extensions export no entry of theirs.
     pub(in crate::elab) branch_only_realized: rustc_hash::FxHashSet<Name>,
+    equation_views: predef::EquationViews,
     /// The realizations on the current declaration's branch.
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
@@ -427,6 +431,15 @@ pub struct Elab<C: Core> {
 
 
 impl<C: Core> Elab<C> {
+    /// `withNewMCtxDepth`: nested assignments and postponed universe constraints are local
+    /// to the computation. Returned terms must have their local metavariables instantiated.
+    fn with_new_mctx_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let scope = self.m.enter_depth_scope();
+        let r = f(self);
+        self.m.exit_depth_scope(scope);
+        r
+    }
+
     /// Lean's `env.isExporting`, which the engine's environment view follows (`Meta::exporting`).
     pub fn exporting(&self) -> bool {
         self.m.exporting()
@@ -520,7 +533,7 @@ impl<C: Core> Elab<C> {
             trace: std::env::var_os("LEAP_TRACE").is_some(),
             discarding_errors: 0,
             depth: 0,
-            named_mvars: Vec::new(),
+            named_mvars: Default::default(),
             expr_stx: Vec::new(),
             info: Default::default(),
             info_readers: 0,
@@ -532,6 +545,7 @@ impl<C: Core> Elab<C> {
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
             inline_marks: Vec::new(),
+            extern_decls: Default::default(),
             implemented_by: Vec::new(),
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
@@ -553,6 +567,7 @@ impl<C: Core> Elab<C> {
             decl_attrs: false,
             branch_aux: Default::default(),
             async_realized: Default::default(),
+            equation_views: Default::default(),
             branch_only_realized: Default::default(),
             branch_realized: Default::default(),
             realized_undo: Vec::new(),
@@ -1219,6 +1234,7 @@ impl<C: Core> Elab<C> {
         match self.lean_meta_expand_dependency_macro(stx) {
             Some(Ok(x)) => Ok(Some(x)),
             Some(Err(m)) => err(m),
+            None if k == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
             None => Ok(None),
         }
     }
@@ -1228,7 +1244,8 @@ impl<C: Core> Elab<C> {
         if !self.m.tick() {
             return Err(self.m.limit_error("elaborator"));
         }
-        if implicit_lambda && let Some(et) = expected {
+        // Lean disables implicit lambdas throughout elabPatterns, including constructor fields.
+        if implicit_lambda && !self.in_pattern && let Some(et) = expected {
             match self.try_implicit_lambda(stx, et)? {
                 ImplicitLambda::Done(r) => return Ok(r),
                 // A local variable whose type is still a metavariable: wait for its type.
