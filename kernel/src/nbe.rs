@@ -722,6 +722,7 @@ pub struct Engine<'a> {
     /// The values already assigned to this engine's term-level locals.
     local_values: Vec<Option<V>>,
     scope: u32,
+    unsafe_: bool,
     known: Known,
     /// The schema verdict for this engine's environment and terms.
     string_expansion_supported: Option<bool>,
@@ -1157,6 +1158,7 @@ impl<'a> Engine<'a> {
             local_eval: Table::default(),
             local_values: Vec::new(),
             scope,
+            unsafe_,
             known: Known::new(env),
             string_expansion_supported: None,
             eager: false,
@@ -3098,10 +3100,10 @@ impl<'a> Engine<'a> {
         if d.params.len() != self.view().levels(levels).len() {
             return Err(crate::error::universe_arity(self.env, n, d.params.len(), self.view().levels(levels).len()).into());
         }
-        if d.unsafe_ {
+        if d.unsafe_ && !self.unsafe_ {
             return Err(format!("invalid declaration, it uses unsafe declaration '{}'", self.view().name(n)).into());
         }
-        if d.partial {
+        if d.partial && !self.unsafe_ {
             return Err(format!("invalid declaration, safe declaration must not contain partial declaration '{}'", self.view().name(n)).into());
         }
         if self
@@ -3422,12 +3424,11 @@ impl<'a> Engine<'a> {
                 } else {
                     env
                 };
-                // A closed term without universe parameters checks the same
-                // way under any declaration's parameters. An unchecked entry
-                // has scope 0.
+                // Safe checks of closed, monomorphic terms can share a scope.
+                // Unsafe checks use their own scope, even for these terms.
                 let scope = if !check {
                     0
-                } else if self.view().loose(e) == 0 && !self.view().polymorphic(e) {
+                } else if !self.unsafe_ && self.view().loose(e) == 0 && !self.view().polymorphic(e) {
                     ANY_SCOPE
                 } else {
                     self.scope

@@ -124,6 +124,15 @@ if [ "$role" = kernel ]; then
   sync_packages "$id" "$top/kernel/verification/aeneas/lean"
   sync_kernel_data "$id"
   kernel_verify_build "$id" "$top/kernel/verification/aeneas/lean"
+  # Files the command names under the kernel scratch directory (probes run with `lake lean`) on the VM at the same paths.
+  for a in "${args[@]}"; do
+    case $a in
+      "$HOME"/kp-wt/scratch/*)
+        [ -f "$a" ] || continue
+        vm_ssh "$id" "mkdir -p '$(dirname "$a")'"
+        vm_rsync "$id" -a "$a" "$id:$a" ;;
+    esac
+  done
 fi
 if [ "$role" != kernel ]; then
   if [ -n "$shared" ]; then

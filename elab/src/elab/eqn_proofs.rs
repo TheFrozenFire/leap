@@ -396,9 +396,12 @@ impl<C: Core> Elab<C> {
                 for &a in &args {
                     let ft = self.m.infer(cur)?;
                     let ft = self.m.whnf(ft);
-                    let E::Pi(_, _, _, b) = self.m.st_ref().get(ft) else { return err("push_matcher_args: a function type expected") };
+                    let E::Pi(_, bi, d, b) = self.m.st_ref().get(ft) else { return err("push_matcher_args: a function type expected") };
                     let dependent = self.m.st_ref().has_loose_bvar(b, 0);
-                    let changed = if dependent || self.m.is_proof(a) || self.is_type_like(a)? { None } else { self.push_matcher_args(a)? };
+                    // `congrArgs` does not visit an instance argument (`ParamInfo.isInstance`: an instance of a class
+                    // in a binder that is not explicit), `instances` being off.
+                    let instance = bi != BI::Default && self.m.is_class(d).is_some();
+                    let changed = if dependent || instance || self.m.is_proof(a) || self.is_type_like(a)? { None } else { self.push_matcher_args(a)? };
                     let next = self.m.st().app(cur, a);
                     proof = match (proof, changed) {
                         (None, None) => None,
