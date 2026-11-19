@@ -145,6 +145,8 @@ impl Meta {
         let empty = self.realization_stores.pop().unwrap_or_else(Store::empty);
         let mut inner = Meta::with_known(empty, Env::new(Vec::new()), Info::default(), self.k.clone());
         Self::swap_realization_data(self, &mut inner);
+        // The fork shares the parent's variables, so their aliases too.
+        inner.st.fvar_alias.clone_from(&self.st.fvar_alias);
         // A cleared table of an earlier realization, if any.
         if let Some(m) = inner.membership_pool.pop() {
             inner.ctx_membership = m;
@@ -189,6 +191,8 @@ impl Meta {
         membership.clear();
         inner.membership_pool.push(membership);
         Self::swap_realization_data(self, &mut inner);
+        // The fork's aliases go with it: a later fork reuses the store, and variable IDs are reused.
+        crate::shared::clear_map(&mut inner.st.fvar_alias);
         if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
         self.hb.counted = self.st.ex.local_len();
         self.realization_stores.push(inner.st);
@@ -369,5 +373,17 @@ mod tests {
             m.restore_realization(inner);
             assert_eq!(m.realization_stores.len(), 2);
         }
+        // A fork sees the parent's variable aliases; its own leave with it, not into a later fork or the parent.
+        m.st.fvar_alias.insert(7, 1);
+        let mut inner = m.fork_realization(&saved);
+        assert_eq!(inner.st.fvar_alias.get(&7), Some(&1));
+        inner.st.fvar_alias.insert(9, 8);
+        m.restore_realization(inner);
+        assert_eq!(m.st.fvar_alias.get(&9), None);
+        assert_eq!(m.st.fvar_alias.get(&7), Some(&1));
+        m.st.fvar_alias.clear();
+        let inner = m.fork_realization(&saved);
+        assert!(inner.st.fvar_alias.is_empty());
+        m.restore_realization(inner);
     }
 }
