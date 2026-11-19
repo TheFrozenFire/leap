@@ -422,10 +422,11 @@ def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := d
 
 /-- The `Simp.Config` of a native simp run: Lean's default (`Simp.neutralConfig` when `neutral`) with the run's
 settings. -/
-def simpConfig (neutral useDsimp failIfUnchanged' zetaDelta' iota' contextual' unfoldPartialApp' decide' arith' : Bool)
+def simpConfig (neutral implicitDefEqProofs' useDsimp failIfUnchanged' zetaDelta' iota' contextual' unfoldPartialApp' decide' arith' : Bool)
     (maxSteps' maxDischargeDepth' : Nat) : Simp.Config :=
   let c : Simp.Config := if neutral then Simp.neutralConfig else {}
   let c := { c with maxSteps := maxSteps', maxDischargeDepth := maxDischargeDepth', «dsimp» := useDsimp }
+  let c := { c with implicitDefEqProofs := implicitDefEqProofs' }
   let c := { c with failIfUnchanged := failIfUnchanged', zetaDelta := zetaDelta', iota := iota' }
   let c := { c with contextual := contextual', unfoldPartialApp := unfoldPartialApp' }
   { c with «decide» := decide', arith := arith' }

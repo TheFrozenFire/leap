@@ -357,7 +357,7 @@ fn config(cfg: O, max_discharge: u32) -> Result<SimpCfg, String> {
         _ => return unmapped("config reductions"),
     };
     let max_steps = nat_value(unsafe { ctor_get(cfg, 0) }).and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
-    Ok(SimpCfg { max_steps, max_discharge_depth: max_discharge, dsimp: b(12) == 1, fail_if_unchanged: b(13) == 1, zeta_delta: b(16) == 1, neutral, iota: b(7) == 1, contextual: b(0) == 1, unfold_partial_app: b(15) == 1, decide: b(9) == 1, arith: b(10) == 1 })
+    Ok(SimpCfg { max_steps, max_discharge_depth: max_discharge, implicit_def_eq_proofs: b(18) == 1, dsimp: b(12) == 1, fail_if_unchanged: b(13) == 1, zeta_delta: b(16) == 1, neutral, iota: b(7) == 1, contextual: b(0) == 1, unfold_partial_app: b(15) == 1, decide: b(9) == 1, arith: b(10) == 1 })
 }
 
 /// The closure's function name, when `c` is one with `fixed` arguments.
@@ -400,10 +400,10 @@ fn native_key<C: Core>(rt: &mut Rt<H<C>>, k: O) -> Result<Key, String> {
     }
 }
 
-/// The simprocs a native simp does not run itself: Lean's `reduceIte` and `reduceDIte` simplify the condition
-/// with Lean's simp, which the native ones do natively.
+/// The simprocs a native simp runs itself instead of calling Lean's back: `reduceIte` and `reduceDIte` (which
+/// simplify the condition with Lean's simp, the native ones natively) and `reduceCtorEq`.
 fn native_simproc(name: &str) -> bool {
-    matches!(name, "reduceIte" | "reduceDIte")
+    matches!(name, "reduceIte" | "reduceDIte" | "reduceCtorEq")
 }
 
 fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) -> Result<Mapped, String> {
@@ -1114,7 +1114,7 @@ pub(super) fn clear_simprocs_cache<C: Core>(rt: &mut Rt<H<C>>) {
 
 /// The `Simp.Config` of a native run's configuration.
 fn simp_config<C: Core>(rt: &mut Rt<H<C>>, c: &SimpCfg) -> R<O> {
-    Ok(rt.call(rt.host.fns.simp_config, &[c.neutral as u64, c.dsimp as u64, c.fail_if_unchanged as u64, c.zeta_delta as u64,
+    Ok(rt.call(rt.host.fns.simp_config, &[c.neutral as u64, c.implicit_def_eq_proofs as u64, c.dsimp as u64, c.fail_if_unchanged as u64, c.zeta_delta as u64,
         c.iota as u64, c.contextual as u64, c.unfold_partial_app as u64, c.decide as u64, c.arith as u64, bx(c.max_steps as usize) as u64,
         bx(c.max_discharge_depth as usize) as u64])? as O)
 }
