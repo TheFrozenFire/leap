@@ -231,7 +231,7 @@ impl<C: Core> Elab<C> {
             };
             for c in cs {
                 let cmods = c.arg(2);
-                if cmods.has_atom("unsafe") {
+                if cmods.arg(5).nargs() > 0 {
                     return err("Invalid modifier: Constructors cannot be marked as `unsafe`");
                 }
                 if cmods.has_atom("private") {

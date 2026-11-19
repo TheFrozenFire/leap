@@ -461,7 +461,7 @@ impl<C: Core> Elab<C> {
             _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)) },
         };
         let export = if el.as_is { crate::modules::Exported::AsIs } else { exported(theorem, self.exporting()) };
-        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.has_atom("unsafe") }, export);
+        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.arg(5).nargs() > 0 }, export);
         let mut consts = Vec::new();
         let aux = std::mem::take(&mut self.aux_decls);
         for (i, a) in aux.iter().enumerate() {
@@ -578,13 +578,13 @@ impl<C: Core> Elab<C> {
         let mut names = Vec::new();
         let mut attrs: Vec<Vec<Syntax>> = Vec::new();
         let mods = cmds[0].arg(0);
-        let unsafe_ = mods.has_atom("unsafe");
+        let unsafe_ = mods.arg(5).nargs() > 0;
         for c in cmds {
             let mods = c.arg(0);
-            if mods.has_atom("noncomputable") {
+            if mods.arg(4).has_atom("noncomputable") {
                 return err("Invalid modifier: Inductive declarations cannot be marked as `noncomputable`");
             }
-            if mods.has_atom("partial") {
+            if mods.arg(6).has_atom("partial") {
                 return err("Invalid modifier: Inductive declarations cannot be marked as `partial`");
             }
             attrs.push(if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() });
@@ -594,7 +594,7 @@ impl<C: Core> Elab<C> {
             }
             names.push(name);
         }
-        if let Some((_, &name)) = cmds.iter().zip(&names).find(|(c, _)| c.arg(0).has_atom("unsafe") != unsafe_) {
+        if let Some((_, &name)) = cmds.iter().zip(&names).find(|(c, _)| (c.arg(0).arg(5).nargs() > 0) != unsafe_) {
             let names_store = &self.m.st_ref().names;
             let (first, other) = if unsafe_ { ("unsafe", "safe") } else { ("safe", "unsafe") };
             return err(format!(
