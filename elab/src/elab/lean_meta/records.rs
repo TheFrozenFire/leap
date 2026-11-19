@@ -264,9 +264,13 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
             let args = vec![nm(rt, *name), nm(rt, *ctor), nat(*nparams), nat(*i), A::B(*from_class)];
             call(rt, "Leap.projectionEntries", None, args, true)?
         }
+        Record::Eqns { name, thms } => {
+            let args = vec![nm(rt, *name), names(rt, thms)];
+            call(rt, "Leap.eqnsEntries", None, args, true)?
+        }
         Record::DefaultInstance { .. } | Record::Congr { .. } | Record::StructuralRec { .. } | Record::Refl { .. }
         | Record::PartialFixpointMonotone { .. } | Record::NoIndex { .. } | Record::Macro { .. } | Record::TermElab { .. }
-        | Record::Alias { .. } | Record::Eqns { .. } | Record::DeprecatedArg { .. } => lean_rt::prims::array::mk_array(&[]),
+        | Record::Alias { .. } | Record::DeprecatedArg { .. } => lean_rt::prims::array::mk_array(&[]),
     };
     let made = unsafe { array_size(out) } > 0;
     Ok((out, made || !env_dependent))

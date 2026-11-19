@@ -996,7 +996,7 @@ def decodedExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, classExtension.name,
       defeqAttr.ext.name, backwardDefeqAttr.ext.name, coeExt.ext.name, instanceExtension.ext.name, protectedExt.name,
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
-      unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name]
+      unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -1083,6 +1083,10 @@ unsafe def extEntries (decl : Name) (keys : Array DiscrTree.Key) (priority : Nat
     IO (Array RecordEntry) :=
   let thm : Ext.ExtTheorem := { declName := decl, keys, priority }
   return #[recordEntry Ext.extExtension.ext.name (scopedEntry scope thm)]
+
+/-- Declaration `n`'s equation theorems `thms` (Mathlib's `@[eqns]`). -/
+unsafe def eqnsEntries (n : Name) (thms : Array Name) : IO (Array RecordEntry) :=
+  return #[recordEntry `eqnsAttribute (n, thms)]
 
 /-- Custom eliminator `n` for `typeNames`, of `induction` or of `cases`, global when `scope` is anonymous. -/
 unsafe def customEliminatorEntries (n : Name) (induction : Bool) (typeNames : Array Name) (scope : Name) :
@@ -1380,7 +1384,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       for e in moduleEntries env ext do
         let (n, thms) := eqnsEntry e
         unless old.contains n do
-          out := out.push (record [("eqns", nameToJson n), ("thms", Json.arr (thms.map nameToJson))], #[])
+          out := out.push (record [("eqns", nameToJson n), ("thms", Json.arr (thms.map nameToJson))], #[⟨`eqnsAttribute, e⟩])
   for (attr, ext) in ← grindExtensions do
     unless changed.contains ext.ext.name do continue
     for entry in newEntries ext env₀ env do
