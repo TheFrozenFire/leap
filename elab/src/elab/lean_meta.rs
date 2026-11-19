@@ -727,6 +727,15 @@ impl<C: Core> Meta<C> {
             trie::register(rt);
         })
         .unwrap_or_else(|e| panic!("loading the meta layer: {e}"));
+        // Native code compiled from the IR of the closure's modules (`lean-native`), for the modules it was compiled from.
+        if let Ok(lib) = std::env::var("LEAP_NATIVE") {
+            let images: FxHashMap<String, (std::path::PathBuf, usize)> = im.modules.iter().map(|m| (name_string(m.name), (m.path.clone(), m.ir.begin))).collect();
+            let mut image = |n: O| images.get(&name_string(n)).and_then(|(p, begin)| Some((lean_rt::native::image_hash(p).ok()?, *begin)));
+            let loaded = rt.load_native(std::path::Path::new(&lib), &mut image).unwrap_or_else(|e| panic!("LEAP_NATIVE: {e}"));
+            if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
+                eprintln!("[native] {} modules, {} functions; {} stale: {}", loaded.modules, loaded.functions, loaded.stale.len(), loaded.stale.join(" "));
+            }
+        }
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
         rt.host.tactics = keyed_entries(&mut rt, &mut im, "Lean.Elab.Tactic.tacticElabAttribute");
         rt.host.commands = keyed_entries(&mut rt, &mut im, "Lean.Elab.Command.commandElabAttribute");
@@ -1115,7 +1124,9 @@ impl<C: Core> Meta<C> {
         let queued = rt.host.elab().aux_decls.len();
         let messages0 = rt.host.messages.len();
         let aux = std::mem::replace(&mut rt.host.command_aux, queued);
+        let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
         let r = rt.call(run, &args);
+        rt.host.exts.frames_epoch = frames0;
         rt.host.command_aux = aux;
         rt.host.command = false;
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));

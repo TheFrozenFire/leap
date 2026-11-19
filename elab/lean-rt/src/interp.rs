@@ -69,6 +69,8 @@ enum Entry<H: Host> {
     Prim(Prim<H>, u64),
     /// A constant's value, once computed (persistent).
     Const(u64),
+    /// Native code, through its adapter.
+    Native(crate::native::Adapter),
 }
 
 impl<H: Host> Clone for Entry<H> {
@@ -337,6 +339,8 @@ pub struct Fun<H: Host> {
     pub code: Option<&'static Prog>,
     /// Whether the host replaces it (`over`).
     pub host: bool,
+    /// Its native code, when loaded ([`Rt::load_native`]).
+    pub native: Option<crate::native::NativeFn>,
 }
 
 /// What the interpreter asks of its host: the meaning of external objects (store handles).
@@ -586,11 +590,13 @@ pub struct Rt<H: Host> {
     pub init_order: Vec<u32>,
     /// Open files and child processes.
     pub io: crate::prims::io::Io,
+    /// Native code, once loaded.
+    pub(crate) native: Option<Box<crate::native::State>>,
 }
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default() }
+        Rt { name_prefixes: Vec::new(), fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), native: None }
     }
 
     #[inline]
@@ -709,9 +715,66 @@ impl<H: Host> Rt<H> {
         let f = &mut self.fns[id as usize];
         f.head = None;
         f.code = None;
+        let native = f.native.take().is_some();
         self.entry[id as usize] = Entry::Slow;
         self.inline_bodies.remove(&id);
         self.add_decl(d);
+        if native { self.link_native(); }
+    }
+
+    /// Run `f` from native code `n` (its signature checked by the caller).
+    pub(crate) fn set_native(&mut self, f: u32, n: crate::native::NativeFn) {
+        let fun = &mut self.fns[f as usize];
+        // A function the host replaces is reached through its replacement, never its compiled body.
+        assert!(matches!(fun.kind, Kind::Ir) && !fun.host, "native code for {}, which the host replaces", name_string(fun.name));
+        fun.native = Some(n);
+        if fun.head.as_ref().is_some_and(|h| !h.params.is_empty()) {
+            self.entry[f as usize] = Entry::Native(n.adapter);
+        }
+    }
+
+    /// Call `f` from native code, as the interpreter's `invoke` calls a primitive whose entry is resolved.
+    #[inline]
+    pub(crate) fn call_from_native(&mut self, f: u32, args: &[u64]) -> R<u64> {
+        #[cfg(not(feature = "rc-check"))]
+        if let Entry::Prim(pf, mut owned) = self.entry[f as usize]
+            && !self.trace && self.profile.is_none()
+        {
+            self.frames.push(f);
+            let metered = self.meter_switch(if self.fns[f as usize].host { 2 } else { 1 });
+            let result = pf(self, args);
+            self.meter_switch(metered);
+            while owned != 0 {
+                dec(args[owned.trailing_zeros() as usize] as O);
+                owned &= owned - 1;
+            }
+            let r = result?;
+            self.frames.pop();
+            return Ok(r);
+        }
+        self.call(f, args)
+    }
+
+    /// Whether `f`'s value is computed and cached (a constant).
+    pub(crate) fn is_constant(&self, f: u32) -> bool {
+        matches!(self.entry[f as usize], Entry::Const(_))
+    }
+
+    /// A closure of `g` with the owned arguments `args` (the IR's `pap`).
+    pub(crate) fn partial_application(&mut self, g: u32, args: &[u64]) -> R<u64> {
+        // A function whose IR the runtime lacks is the host's to resolve, as for a call.
+        let arity = match self.arity(g) {
+            Some(arity) => arity,
+            None => {
+                H::resolve(self, g)?;
+                self.arity(g).ok_or_else(|| Trap(format!("partial application of {} without a declaration", self.name_of(g))))?
+            }
+        };
+        unsafe {
+            let c = alloc_closure(g as usize, arity as u16, args.len() as u16);
+            std::ptr::copy_nonoverlapping(args.as_ptr(), closure_args(c).cast(), args.len());
+            Ok(c as u64)
+        }
     }
 
     /// The id of the function named `name`, registering the name if it is new.
@@ -727,7 +790,7 @@ impl<H: Host> Rt<H> {
             None => Kind::Missing,
         };
         let host = over.is_some();
-        self.fns.push(Fun { name, primitive_builtin: Default::default(), head: None, kind, code: None, host });
+        self.fns.push(Fun { name, primitive_builtin: Default::default(), head: None, kind, code: None, host, native: None });
         self.entry.push(Entry::Slow);
         self.by_name.insert(NameKey(name), i);
         i
@@ -778,7 +841,7 @@ impl<H: Host> Rt<H> {
         let fun = &mut self.fns[f as usize];
         fun.head = Some(head);
         fun.code = Some(c);
-        if matches!(fun.kind, Kind::Ir) && c.np > 0 {
+        if matches!(fun.kind, Kind::Ir) && c.np > 0 && fun.native.is_none() {
             self.entry[f as usize] = Entry::Ir(c);
         }
         c
@@ -1036,6 +1099,9 @@ impl<H: Host> Rt<H> {
                 if args.is_empty() && fun.head.as_ref().is_some_and(|h| h.params.is_empty()) {
                     return self.constant(f);
                 }
+                if let Some(n) = fun.native && !self.trace {
+                    return self.call_native(n.adapter, args);
+                }
                 if self.trace {
                     eprintln!("[ir] {} {:x?}", name_string(fun.name), args);
                 }
@@ -1130,6 +1196,8 @@ impl<H: Host> Rt<H> {
                 dec(r);
                 a as u64
             }
+        } else if let Some(n) = self.fns[f as usize].native && !self.trace {
+            self.call_native(n.adapter, &[])?
         } else {
             let code = self.code(f);
             self.enter(f, code, &[])?
@@ -1178,6 +1246,9 @@ impl<H: Host> Rt<H> {
                         Ok(r)
                     })
                 };
+            }
+            Entry::Native(adapter) if !self.trace => {
+                return unsafe { with_vals(fp, a, |vs| self.call_native(adapter, vs)) };
             }
             _ => {}
         }
@@ -1787,6 +1858,7 @@ impl<H: Host> Rt<H> {
                     }
                     return result;
                 }
+                Entry::Native(adapter) => return self.call_native(adapter, args),
                 _ => {}
             }
         }

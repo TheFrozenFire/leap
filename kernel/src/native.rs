@@ -392,12 +392,6 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> b
             || !matcher.expr(actual.ty, expected.ty)
             || !matcher.kind(&actual.kind, &expected.kind)
         {
-            if std::env::var_os("KERNEL_NATIVE_TRACE").is_some() {
-                eprintln!(
-                    "native package mismatch: {}",
-                    env.names[actual_name as usize]
-                );
-            }
             return false;
         }
         todo.extend(matcher.dependencies);
