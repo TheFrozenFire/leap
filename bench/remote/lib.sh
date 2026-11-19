@@ -191,6 +191,12 @@ quarantine() {
 # lease_up ROLE KEY: lease (below) a VM of ROLE for KEY and bring it up (vm_up). A VM that does not come up is
 # quarantined and the next one leased; while Boat has no machine to resume one on, it waits and tries again. Sets LEASED and LEASE_FD as lease does.
 lease_up() {
+  # A leased VM's setup runs these here: one missing from PATH (a detached unit started without the caller's PATH)
+  # would fail vm_up through no fault of the VM, and quarantine it.
+  local tool
+  for tool in boat jq ssh rsync flock timeout python3 git; do
+    command -v "$tool" > /dev/null || { say "$tool is not on PATH ($PATH): run remote-run with the usual PATH (systemd-run -E PATH=\"\$PATH\" -E HOME=\"\$HOME\" ...)"; return 1; }
+  done
   while :; do
     lease "$1" "$2" || return 1
     ! is_host "$LEASED" || return 0

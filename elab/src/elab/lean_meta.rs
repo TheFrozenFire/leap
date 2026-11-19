@@ -27,7 +27,7 @@ pub mod parser;
 mod phm;
 mod records;
 mod simp;
-pub use simp::{LeanDisch, LeanEnv, LeanSimproc};
+pub use simp::{LeanDisch, LeanEnv, LeanSimproc, LeanThms};
 pub use env::ScopeOp;
 mod state;
 mod syntax;
@@ -157,7 +157,10 @@ pub struct MetaHost<C: Core> {
     info_conv: Option<Box<info::Conv>>,
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
     macros: FxHashMap<String, Vec<Entry>>,
-    /// Syntax kinds whose imported macro entries are all from Lean core.
+    /// The macro attribute's environment extension and the state used for negative lookups.
+    macro_extension: Option<env::State>,
+    macro_state: Option<env::State>,
+    /// Syntax kinds without a build macro in this state or a non-core macro in the images.
     core_macro_kinds: rustc_hash::FxHashSet<crate::name::Name>,
     tactics: FxHashMap<String, Vec<Entry>>,
     commands: FxHashMap<String, Vec<Entry>>,
@@ -235,6 +238,11 @@ pub struct MetaHost<C: Core> {
     module_messages: Vec<String>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
     options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), O>,
+    /// `Leap.keptFrameOptions` of a scope's options object without trace classes, by the object (retained) and
+    /// whether messages go to a Lean caller; the `FrameOptions` owned.
+    frame_options: Vec<(O, bool, O)>,
+    /// `Leap.keptKeyedConfig` by configuration key, owned.
+    keyed_configs: FxHashMap<u64, O>,
     /// The scope's section variables as frames pass them (`varDecls`' names, binder types, binder kinds and `varUIds`),
     /// owned, with the variables they were made from (`frame::section_variables`).
     section_vars: Option<(Vec<frame::VarKey>, [O; 4])>,
@@ -676,6 +684,8 @@ impl<C: Core> Meta<C> {
             info_epoch: 0,
             info_conv: None,
             macros: FxHashMap::default(),
+            macro_extension: None,
+            macro_state: None,
             core_macro_kinds: rustc_hash::FxHashSet::default(),
             tactics: FxHashMap::default(),
             commands: FxHashMap::default(),
@@ -713,6 +723,8 @@ impl<C: Core> Meta<C> {
             forward_depth: 0,
             module_messages: Vec::new(),
             options_memo: FxHashMap::default(),
+            frame_options: Vec::new(),
+            keyed_configs: FxHashMap::default(),
             section_vars: None,
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
@@ -869,6 +881,12 @@ impl<C: Core> Meta<C> {
             for f in &failed {
                 eprintln!("[init] failed: {f}");
             }
+        }
+        if file_build() {
+            let f = fun(&mut rt, "Lean.Elab.macroAttribute");
+            let attr = env::State(rt.call(f, &[]).expect("the macro attribute") as O);
+            // KeyedDeclsAttribute.ext.ext.toEnvExtension.
+            rt.host.macro_extension = Some(env::State::retain(unsafe { ctor_get(ctor_get(ctor_get(attr.0, 2), 1), 0) }));
         }
         for (attr, table) in [("Lean.Elab.macroAttribute", 0), ("Lean.Elab.Tactic.tacticElabAttribute", 1), ("Lean.Elab.Command.commandElabAttribute", 2)] {
             let es = builtin_entries(&mut rt, attr);
@@ -1091,7 +1109,20 @@ impl<C: Core> Meta<C> {
     }
 
     /// Whether `kind` has an applicable macro that a dependency declares (not Lean's own).
-    fn has_dependency_macro(&mut self, native_kind: crate::name::Name, kind: &str) -> bool {
+    fn has_dependency_macro(&mut self, native_kind: crate::name::Name) -> bool {
+        if let Some(ext) = self.rt.host.macro_extension.as_ref().map(|ext| ext.0) {
+            let rt = &mut self.rt;
+            let module = rt.host.elab().module;
+            let state = env::environment(rt, module).and_then(|e| env::built_state(rt, ext, e.0))
+                .unwrap_or_else(|e| panic!("meta layer: macro attribute state: {e:?}"));
+            if state.is_none() || state != rt.host.macro_state {
+                rt.host.core_macro_kinds.clear();
+                rt.host.macro_state = state;
+            }
+        }
+        if self.rt.host.core_macro_kinds.contains(&native_kind) { return false; }
+        let kind = self.rt.host.elab().m.st_ref().names.display(native_kind);
+        let kind = kind.as_str();
         if !self.build_entries(Table::Macros, kind).is_empty() {
             return true;
         }
@@ -2227,8 +2258,13 @@ impl<C: Core> Elab<C> {
                 crate::record::Record::Tag(crate::record::Tag::Namespace, n) => self.register_namespace(n)?,
                 rec => {
                     if let Some(id) = self.take_lean_record(rec, &r.entries) {
+                        // Retaining the entries' terms reads this elaborator's store.
                         let meta = Meta::<C>::get().expect("records come from the meta layer");
-                        env::cache_record_entries(&mut meta.rt, id, r.entries).map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))?;
+                        let saved = meta.rt.host.elab;
+                        meta.rt.host.elab = self as *mut Elab<C>;
+                        let cached = env::cache_record_entries(&mut meta.rt, id, r.entries);
+                        meta.rt.host.elab = saved;
+                        cached.map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))?;
                     }
                 }
             }
@@ -2542,11 +2578,9 @@ impl<C: Core> Elab<C> {
             crate::syntax::Node::Node(k, _) => *k,
             _ => return false,
         };
-        if meta.rt.host.core_macro_kinds.contains(&native_kind) { return false; }
-        let kind = self.m.st_ref().names.display(native_kind);
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let dep = meta.has_dependency_macro(native_kind, &kind);
+        let dep = meta.has_dependency_macro(native_kind);
         meta.rt.host.elab = saved;
         dep
     }

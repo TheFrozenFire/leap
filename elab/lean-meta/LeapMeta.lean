@@ -275,17 +275,35 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
     isNoncomputableSection, isMetaSection, isPublic, varNames, varTypes, varKinds, varUIds }
 
-/-- The run's options: the scope's, terms printed raw unless messages go to a Lean caller (`runOptions`), the trace
-classes `traces` enabled. -/
+/-- A run's options with the limits `Core.Context` reads from them. -/
+structure FrameOptions where
+  options : Options
+  maxRecDepth : Nat
+  maxHeartbeats : Nat
+  deriving Inhabited
+
+/-- The run's options from the scope's `opts`: terms printed raw unless messages go to a Lean caller (`forwarded`,
+as `runOptions`), the trace classes `traces` enabled. -/
+def frameOptionsOf (opts : Options) (traces : List Name) (forwarded : Bool) : FrameOptions :=
+  let o := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (if forwarded then opts else opts.setBool `pp.raw true)
+  { options := o, maxRecDepth := maxRecDepth.get o, maxHeartbeats := Core.getMaxHeartbeats o }
+
+/-- `frameOptionsOf`, which the host keeps for each scope's options object. -/
+@[extern "leap_frame_options"] opaque keptFrameOptions (opts : @& Options) (traces : @& List Name) (forwarded : Bool) :
+  FrameOptions
+
+def FrameSpec.frameOptions (s : FrameSpec) : BaseIO FrameOptions := do
+  return keptFrameOptions s.opts s.traces ((← forwardDepth.get) > 0)
+
 def FrameSpec.options (s : FrameSpec) : BaseIO Options := do
-  return s.traces.foldl (fun o c => o.setBool (`trace ++ c) true) (← runOptions s.opts)
+  return (← s.frameOptions).options
 
 def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
-  let opts ← s.options
+  let fo ← s.frameOptions
   let (fileName, fileMap) ← fileRef.get
   let ctx : Core.Context := {
-    fileName, fileMap, options := opts, currNamespace := s.currNamespace, openDecls := s.openDecls,
-    maxRecDepth := maxRecDepth.get opts, ref := s.ref, maxHeartbeats := Core.getMaxHeartbeats opts,
+    fileName, fileMap, options := fo.options, currNamespace := s.currNamespace, openDecls := s.openDecls,
+    maxRecDepth := fo.maxRecDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
     initHeartbeats := initHeartbeats (), quotContext := s.mainModule, currMacroScope := s.nextMacroScope }
   return ctx
 
@@ -295,8 +313,15 @@ def FrameSpec.coreState (s : FrameSpec) : BaseIO Core.State := do
     env := s.env, nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen }
   return st
 
+/-- `Meta.ConfigWithKey` of a configuration's key. -/
+def keyedConfigOf (key : UInt64) : ConfigWithKey :=
+  (metaConfigOfKey key).toConfigWithKey
+
+/-- `keyedConfigOf`, which the host keeps for each key. -/
+@[extern "leap_keyed_config"] opaque keptKeyedConfig (key : UInt64) : ConfigWithKey
+
 def FrameSpec.metaContext (s : FrameSpec) : Meta.Context :=
-  { keyedConfig := (metaConfigOfKey s.configKey).toConfigWithKey, lctx := s.lctx, localInstances := s.localInstances }
+  { keyedConfig := keptKeyedConfig s.configKey, lctx := s.lctx, localInstances := s.localInstances }
 
 /-- The term context: section variables as `runTermElabM` gives them (`sectionVars` from each local's user name to
 the variable's unique name, `sectionFVars` from the unique name to the local), the rest the native elaborator's. -/
@@ -485,23 +510,46 @@ def addedInstances (env₀ env : Environment) : Array (Name × Nat) :=
       if !top₀.state.instanceNames.contains n then acc.push (n, e.priority) else acc
   | _, _ => #[]
 
+/-- A native simp tactic's theorems as Lean code it calls back reads them (`Simp.Context.simpTheorems`): its simp
+sets' own theorems (`sets`), on the first its declarations to unfold and its erasures in every direction
+(`erased`) and in one (`erasedDir`, with `erasedDirInv`). The theorems it adds stay the native run's. -/
+def callbackSimpTheorems (sets unfold erased erasedDir : Array Name) (erasedDirInv : Array Bool) :
+    MetaM SimpTheoremsArray := do
+  let mut arr : SimpTheoremsArray := #[]
+  for n in sets do
+    if let some ext ← getSimpExtension? n then
+      arr := arr.push (← ext.getTheorems)
+  let mut t := arr[0]?.getD {}
+  for n in unfold do
+    t := t.addDeclToUnfoldCore n
+  for n in erased do
+    for (post, inv) in [(true, false), (true, true), (false, false), (false, true)] do
+      t := t.eraseCore (.decl n post inv)
+  for i in [0:erasedDir.size] do
+    t := t.eraseCore (.decl erasedDir[i]! (inv := erasedDirInv[i]!))
+  return if arr.isEmpty then #[t] else arr.set! 0 t
+
 /-- What a simproc a native simp run calls back runs in (`SimpM` and below): the native run's methods, a
-`Simp.Context` with `config` and the simp congruence theorems, a fresh `Simp.State`, and the frame's Meta and Core
-contexts and states (`s`), the Meta context as `SimpM.run` sets it (`withSimpContext`: reducible, `config`'s
-`etaStruct`). -/
-def simpCallbackEnv (config : Simp.Config) (s : FrameSpec) :
+`Simp.Context` with `config`, the run's theorems (`cached`, else `mkThms`) and the simp congruence theorems, a fresh
+`Simp.State`, and the frame's Meta and Core contexts and states (`s`), the Meta context as `SimpM.run` sets it
+(`withSimpContext`: reducible, `config`'s `etaStruct`); and the run's theorems, for the next callback. -/
+def simpCallbackEnv (config : Simp.Config) (cached : Option SimpTheoremsArray) (mkThms : MetaM SimpTheoremsArray)
+    (s : FrameSpec) :
     IO (Except String (Simp.MethodsRef × Simp.Context × IO.Ref Simp.State × Meta.Context × IO.Ref Meta.State ×
-      Core.Context × IO.Ref Core.State)) := do
+      Core.Context × IO.Ref Core.State × SimpTheoremsArray)) := do
   let coreCtx ← s.coreContext
   let coreRef ← IO.mkRef (← s.coreState)
   let metaRef ← IO.mkRef ({ mctx := s.mctx } : Meta.State)
-  let mk : MetaM (Simp.Context × Meta.Context) := do
-    let sctx ← (← Simp.mkContext config #[] (← getSimpCongrTheorems)).setLctxInitIndices
+  let mk : MetaM (Simp.Context × Meta.Context × SimpTheoremsArray) := do
+    let thms ← match cached with
+      | some t => pure t
+      | none => mkThms
+    let sctx ← (← Simp.mkContext config thms (← getSimpCongrTheorems)).setLctxInitIndices
     withConfig (fun c => { c with etaStruct := config.etaStruct }) <| withReducible do
-      return (sctx, ← read)
+      return (sctx, ← read, thms)
   match ← ((mk s.metaContext metaRef) coreCtx coreRef).toBaseIO with
-  | .ok (sctx, metaCtx) =>
-    return .ok (nativeMethods.toMethodsRef, sctx, ← IO.mkRef {}, metaCtx, metaRef, coreCtx, coreRef)
+  | .ok (sctx, metaCtx, thms) =>
+    return .ok (nativeMethods.toMethodsRef, sctx, ← IO.mkRef {}, metaCtx, metaRef, coreCtx, coreRef, thms)
   | .error e => return .error (← e.toMessageData.toString)
 
 /-- The exception `throwError msg` raises. -/
@@ -1705,7 +1753,7 @@ def realizationNativeOptions (opts : Options) : Array String := #[
   toString (maxSynthPendingDepth.get opts), toString (autoImplicit.get opts),
   toString (relaxedAutoImplicit.get opts), toString (Elab.Term.«match».ignoreUnusedAlts.get opts),
   toString (Elab.async.get opts), toString (maxHeartbeats.get opts),
-  toString (synthInstance.maxHeartbeats.get opts)]
+  toString (synthInstance.maxHeartbeats.get opts), toString (backward.inferInstanceAs.wrap.reuseSubInstances.get opts)]
 
 /-- Run a realization callback with the native state belonging to its saved environment. -/
 @[extern "leap_realize_value_isolated"]

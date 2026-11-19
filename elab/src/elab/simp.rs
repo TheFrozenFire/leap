@@ -209,6 +209,9 @@ pub struct SimpCtx {
     /// The context of the `mainCore` call the run stands for, where its Lean simprocs and discharger run; none for a
     /// native simp tactic's run.
     pub lean_env: Option<super::lean_meta::LeanEnv>,
+    /// For a native simp tactic's run, its theorems as Lean's `SimpTheoremsArray`, made when Lean code it calls
+    /// back first needs them (`Simp.Context.simpTheorems`).
+    pub lean_thms: Option<super::lean_meta::LeanThms>,
     /// The simprocs of Lean code that calls `Simp.main` that leap-elab does not implement, run from IR after
     /// the native ones; `lean_simproc_pre`/`post` index them by their keys.
     pub lean_simprocs: Vec<super::lean_meta::LeanSimproc>,
@@ -262,6 +265,7 @@ impl SimpCtx {
             may_close_goal: true,
             lean_disch: None,
             lean_env: None,
+            lean_thms: None,
             lean_simprocs: Vec::new(),
             lean_simproc_pre: Trie::new(),
             lean_simproc_post: Trie::new(),

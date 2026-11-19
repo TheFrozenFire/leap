@@ -656,7 +656,7 @@ const EXTERNAL_OWNED: u8 = 1;
 static EXTERNAL_FINALIZERS: [std::sync::atomic::AtomicUsize; 256] =
     [const { std::sync::atomic::AtomicUsize::new(0) }; 256];
 
-/// An external payload owned by its object. A kind has one finalizer, which must not release Lean objects.
+/// An external payload owned by its object. A kind has one finalizer, which may release Lean objects owned by the payload.
 pub unsafe fn alloc_external_owned(kind: usize, data: usize, finalize: unsafe fn(usize)) -> O {
     use std::sync::atomic::Ordering::Relaxed;
     let slot = &EXTERNAL_FINALIZERS[kind];
@@ -828,19 +828,30 @@ unsafe fn byte_size(o: O) -> usize {
 /// Free `o` (reference count 1) and release what it references.
 #[cold]
 unsafe fn free_rec(mut o: O) {
-    thread_local! {
-        static TODO: std::cell::UnsafeCell<Vec<O>> = const { std::cell::UnsafeCell::new(Vec::new()) };
+    struct Releases {
+        pending: Vec<O>,
+        draining: bool,
     }
-    // A free running inside another (an `MPZ`'s drop does not reach here) is not possible, so one work list serves.
-    TODO.with(|t| unsafe {
-        let todo = &mut *t.get();
-        debug_assert!(todo.is_empty());
+    thread_local! {
+        static RELEASES: std::cell::UnsafeCell<Releases> = const {
+            std::cell::UnsafeCell::new(Releases { pending: Vec::new(), draining: false })
+        };
+    }
+    RELEASES.with(|cell| unsafe {
+        let releases = cell.get();
+        if (*releases).draining {
+            (*releases).pending.push(o);
+            return;
+        }
+        (*releases).draining = true;
         loop {
-            release_children(o, todo);
+            release_children(o, &mut (*releases).pending);
+            // External finalizers may call dec. No borrow of the work list spans this call.
             free_cell(o);
-            let Some(next) = todo.pop() else { break; };
+            let Some(next) = (*releases).pending.pop() else { break; };
             o = next;
         }
+        (*releases).draining = false;
     })
 }
 
@@ -960,6 +971,30 @@ mod tests {
     }
 
     #[cfg(not(feature = "rc-check"))]
+    #[test]
+    fn external_finalizers_release_owned_roots_while_other_children_are_pending() {
+        type Payload = (O, std::rc::Rc<std::cell::Cell<usize>>);
+        unsafe fn finalize(data: usize) {
+            let (root, count) = *unsafe { Box::from_raw(data as *mut Payload) };
+            count.set(count.get() + 1);
+            dec(root);
+        }
+        let count = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut root = bx(0);
+        unsafe {
+            for _ in 0..32 {
+                let pair = alloc_ctor(0, 2, 0);
+                for (index, child) in [bx(0), root].into_iter().enumerate() {
+                    let payload: Box<Payload> = Box::new((child, count.clone()));
+                    ctor_set(pair, index, alloc_external_owned(241, Box::into_raw(payload) as usize, finalize));
+                }
+                root = pair;
+            }
+        }
+        dec(root);
+        assert_eq!(count.get(), 64);
+    }
+
     #[test]
     fn cached_names_preserve_layout_and_heartbeats_while_scratch_chunks_are_reclaimed() {
         std::thread::spawn(|| {
