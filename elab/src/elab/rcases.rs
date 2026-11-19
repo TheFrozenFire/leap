@@ -255,14 +255,23 @@ impl<C: Core> Elab<C> {
                 let E::FVar(x) = self.m.st_ref().get(e) else { return err("rcases: not a free variable") };
                 self.synthesize(super::Postpone::No)?;
                 let t = self.m.infer(e)?;
-                let t = self.m.whnf(t);
+                let t = self.whnf_d(t);
                 let f = self.m.st_ref().app_fn(t);
                 let Some(ind) = self.m.st_ref().const_name(f) else { return err("rcases: not an inductive datatype") };
-                let Some(crate::env::Kind::Induct { nparams, ctors, .. }) = self.m.const_kind(ind).cloned() else {
-                    return err("rcases: not an inductive datatype");
+                let (mut r, subs) = match self.m.const_kind(ind).cloned() {
+                    Some(crate::env::Kind::Induct { nparams, ctors, .. }) => {
+                        let (names, r) = self.process_constructors(nparams as usize, &ctors, &pat.as_alts());
+                        (r, self.meta_cases(g, x, &names, true, None)?)
+                    }
+                    Some(crate::env::Kind::Quot(0)) => {
+                        let pat = pat.as_alts().into_iter().next().unwrap_or_else(|| Pat::One(self.m.n("_")));
+                        let (explicit, tuple) = pat.as_tuple();
+                        let (names, pats) = self.process_constructor(&[BI::Default], explicit, 0, &tuple);
+                        let sub = self.quot_induction(g, x, names[0])?;
+                        (vec![(sub.ctor.unwrap(), pats)], vec![sub])
+                    }
+                    _ => return err("rcases: not an inductive datatype"),
                 };
-                let (names, mut r) = self.process_constructors(nparams as usize, &ctors, &pat.as_alts());
-                let subs = self.meta_cases(g, x, &names, true, None)?;
                 let mut out = Vec::new();
                 for s in subs {
                     // `align`: the first remaining pattern for this constructor.
