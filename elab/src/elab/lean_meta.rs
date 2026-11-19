@@ -731,9 +731,11 @@ impl<C: Core> Meta<C> {
         if let Ok(lib) = std::env::var("LEAP_NATIVE") {
             let images: FxHashMap<String, (std::path::PathBuf, usize)> = im.modules.iter().map(|m| (name_string(m.name), (m.path.clone(), m.ir.begin))).collect();
             let mut image = |n: O| images.get(&name_string(n)).and_then(|(p, begin)| Some((lean_rt::native::image_hash(p).ok()?, *begin)));
+            let rss = || std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split(' ').nth(1)?.parse::<usize>().ok()).unwrap_or(0) * 4096;
+            let before = rss();
             let loaded = rt.load_native(std::path::Path::new(&lib), &mut image).unwrap_or_else(|e| panic!("LEAP_NATIVE: {e}"));
             if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
-                eprintln!("[native] {} modules, {} functions; {} stale: {}", loaded.modules, loaded.functions, loaded.stale.len(), loaded.stale.join(" "));
+                eprintln!("[native] {} modules, {} functions, resident +{} MB at load; {} stale: {}", loaded.modules, loaded.functions, (rss() - before) >> 20, loaded.stale.len(), loaded.stale.join(" "));
             }
         }
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
