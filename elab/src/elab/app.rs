@@ -147,6 +147,7 @@ impl<C: Core> Elab<C> {
         let native_restored = self.m.restore_environment(&s.environment);
         if native_restored {
             self.simp_const_thms.clear();
+            self.simp_const_thms_decl.clear();
             self.simp_param_deps.clear();
             self.simp_unify_failed.clear();
         }

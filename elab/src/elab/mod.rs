@@ -288,6 +288,9 @@ pub struct Elab<C: Core> {
     /// The simp theorems a constant gives (by constant and direction), with their keys, shared across
     /// declarations under the record of what the declaration that made them looked up (see `Core::shared_end`).
     pub simp_const_thms: rustc_hash::FxHashMap<(Name, bool), (std::rc::Rc<Vec<simp::ConstThm>>, crate::meta::Found)>,
+    /// The simp theorems of constants this declaration made that cannot be shared with later ones (they read the
+    /// hidden target or an auxiliary declaration of its own).
+    pub simp_const_thms_decl: rustc_hash::FxHashMap<(Name, bool), std::rc::Rc<Vec<simp::ConstThm>>>,
     /// Local theorem indexes made of lists of declarations (`add_local_thms`).
     pub simp_local_blocks: rustc_hash::FxHashMap<Vec<(Name, bool, bool, u32)>, simp::LocalBlock>,
     /// The constants Lean has not enabled realizations for (`enableRealizationsForConst`) when it applies an
@@ -584,6 +587,7 @@ impl<C: Core> Elab<C> {
             simp_param_deps: Default::default(),
             simp_last_unify_failed: false,
             simp_const_thms: Default::default(),
+            simp_const_thms_decl: Default::default(),
             simp_local_blocks: Default::default(),
             realizations_off: Default::default(),
         }
@@ -638,6 +642,7 @@ impl<C: Core> Elab<C> {
         self.aux_decls.clear();
         self.aux_rec_decls.clear();
         self.simp_unify_failed.clear();
+        self.simp_const_thms_decl.clear();
         self.omega_heads.clear();
         self.simp_param_deps.clear();
         let released_objects = self.in_file && lean_rt::obj::release_unused_small_objects() != 0;

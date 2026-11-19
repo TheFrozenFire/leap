@@ -3739,6 +3739,7 @@ impl<C: Core> Elab<C> {
             && b.private == private
             && decls.iter().zip(&b.consts).all(|(&(c, inv, _, _), t)| {
                 self.simp_const_thms.get(&(c, inv)).is_some_and(|(t2, found)| std::rc::Rc::ptr_eq(t, t2) && self.const_thms_readable(found, &current))
+                    || self.simp_const_thms_decl.get(&(c, inv)).is_some_and(|t2| std::rc::Rc::ptr_eq(t, t2))
             })
             && b.aux.iter().all(|&n| self.module_aux_lemmas.iter().any(|l| l.name == n) && self.m.find(n).is_some())
         {
@@ -3759,8 +3760,8 @@ impl<C: Core> Elab<C> {
         }
         let mut consts = Vec::with_capacity(decls.len());
         for &(c, inv, _, _) in decls {
-            match self.simp_const_thms.get(&(c, inv)) {
-                Some((t, _)) => consts.push(t.clone()),
+            match self.simp_const_thms.get(&(c, inv)).map(|(t, _)| t).or_else(|| self.simp_const_thms_decl.get(&(c, inv))) {
+                Some(t) => consts.push(t.clone()),
                 None => return Ok(()),
             }
         }
@@ -3775,6 +3776,15 @@ impl<C: Core> Elab<C> {
         let block = LocalBlock { consts, aux, private, local: ctx.local.clone(), pre: ctx.local_pre.clone(), post: ctx.local_post.clone() };
         self.simp_local_blocks.insert(decls.to_vec(), block);
         Ok(())
+    }
+
+    /// The theorems of constant `c` (in direction `inv`) this declaration may read: shared ones, or its own.
+    fn cached_const_thms(&mut self, c: Name, inv: bool) -> Option<std::rc::Rc<Vec<ConstThm>>> {
+        let current = self.current_found();
+        match self.simp_const_thms.get(&(c, inv)) {
+            Some((t, found)) if self.const_thms_readable(found, &current) => Some(t.clone()),
+            _ => self.simp_const_thms_decl.get(&(c, inv)).cloned(),
+        }
     }
 
     /// The record a result computed now would be shared under (`None` when this declaration looked up the hidden
@@ -3797,16 +3807,17 @@ impl<C: Core> Elab<C> {
             ctx.erased.remove(&o);
         }
         // A constant's theorems depend on the environment only, so they are shared with later declarations.
-        let current = self.current_found();
-        let thms = match self.simp_const_thms.get(&(c, inv)) {
-            Some((t, found)) if self.const_thms_readable(found, &current) => t.clone(),
-            _ => {
+        let thms = match self.cached_const_thms(c, inv) {
+            Some(t) => t,
+            None => {
                 let mark = self.m.shared_begin();
                 let t = self.const_thms(c, inv);
                 let found = self.m.shared_end(mark);
                 let t = std::rc::Rc::new(t?);
                 if let Some(found) = found {
                     self.simp_const_thms.insert((c, inv), (t.clone(), found));
+                } else {
+                    self.simp_const_thms_decl.insert((c, inv), t.clone());
                 }
                 t
             }
