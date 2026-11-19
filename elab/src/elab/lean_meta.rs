@@ -1500,7 +1500,10 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                 let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
                 crate::elab::SynthKind::Tactic { stx: code, lctx, decl_name, delay_on_mvars }
             }
-            _ => crate::elab::SynthKind::Postponed { stx: syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) }), lctx },
+            _ => {
+                let stx = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });
+                rt.host.elab().postponed_term(stx, lctx)
+            }
         };
         rt.host.elab().register(id, kind);
     }
