@@ -220,7 +220,7 @@ mod tests {
         let saved = modules.clone();
         let saved_view = saved.visible(importer);
         let shared_view = saved_view.clone();
-        assert_eq!(saved_view.data.as_ptr(), shared_view.data.as_ptr());
+        assert_eq!(saved_view.access.as_ptr(), shared_view.access.as_ptr());
         let mut without_source = shared_view;
         without_source.remove(source);
         assert!(saved_view.contains(source));
