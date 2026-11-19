@@ -20,7 +20,7 @@ pub(crate) struct FunctionIndex {
 }
 
 impl FunctionIndex {
-    fn new<H: Host>(fns: &[Fun<H>]) -> Self {
+    pub(crate) fn new<H: Host>(fns: &[Fun<H>]) -> Self {
         let len = u32::try_from(fns.len()).expect("IR function count");
         let id_mask = u32::MAX >> len.leading_zeros().min(31);
         let capacity = (fns.len() + fns.len() / 2 + 1).next_power_of_two();
@@ -198,35 +198,5 @@ impl Cache {
             return Err(e.into());
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::interp::{NoHost, Rt};
-    use crate::images::mk_name;
-    use crate::name::name_hash;
-
-    #[test]
-    fn colliding_image_names_keep_distinct_ids_after_linking_dynamic_functions() {
-        let a = mk_name("Cache.first");
-        let b = mk_name("Cache.second");
-        unsafe { *ctor_scalar(b, 2, 0).cast::<u64>() = name_hash(a); }
-        let mut rt = Rt::new(NoHost);
-        let first = rt.fun_id(a);
-        let second = rt.fun_id(b);
-        assert_ne!(first, second);
-        let mut linked = Rt::new(NoHost);
-        for name in [a, b] { linked.install_head(name, None, Kind::Ir, false); }
-        linked.imported_names = FunctionIndex::new(&rt.fns);
-        assert_eq!(linked.fun_id(a), first);
-        assert_eq!(linked.fun_id(b), second);
-        let c = mk_name("Cache.third");
-        assert_eq!(linked.fun_id(c), 2);
-        assert_eq!(linked.find(c), Some(2));
-        drop(linked);
-        drop(rt);
-        for name in [a, b, c] { dec(name); }
     }
 }

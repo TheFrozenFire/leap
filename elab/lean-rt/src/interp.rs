@@ -2422,6 +2422,30 @@ mod tests {
     }
 
     #[test]
+    fn colliding_image_names_keep_distinct_ids_after_linking_dynamic_functions() {
+        use crate::images::mk_name;
+        use crate::name::name_hash;
+        let a = mk_name("Cache.first");
+        let b = mk_name("Cache.second");
+        unsafe { *ctor_scalar(b, 2, 0).cast::<u64>() = name_hash(a); }
+        let mut rt = Rt::new(TestHost);
+        let first = rt.fun_id(a);
+        let second = rt.fun_id(b);
+        assert_ne!(first, second);
+        let mut linked = Rt::new(TestHost);
+        for name in [a, b] { linked.install_head(name, None, Kind::Ir, false); }
+        linked.imported_names = crate::load::FunctionIndex::new(&rt.fns);
+        assert_eq!(linked.fun_id(a), first);
+        assert_eq!(linked.fun_id(b), second);
+        let c = mk_name("Cache.third");
+        assert_eq!(linked.fun_id(c), 2);
+        assert_eq!(linked.find(c), Some(2));
+        drop(linked);
+        drop(rt);
+        for name in [a, b, c] { dec(name); }
+    }
+
+    #[test]
     fn specialization_overrides_can_target_one_owner() {
         fn native(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> { Ok(0) }
         let mut rt = Rt::new(TestHost);
