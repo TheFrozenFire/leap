@@ -56,11 +56,13 @@ pub fn hex(b: &[u8]) -> String {
 /// Link the index of the modules `symbols` (compiled through `work`) and their `objects` into the library `lib`,
 /// through a temporary next to it.
 pub fn link(bin: &Path, work: &Path, symbols: &[String], objects: &[PathBuf], lib: &Path) -> Result<(), String> {
-    let ll = work.join(format!("index-{}.ll", std::process::id()));
+    static LINKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = LINKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let ll = work.join(format!("index-{}-{n}.ll", std::process::id()));
     std::fs::write(&ll, emit::emit_index(symbols)).map_err(|e| e.to_string())?;
     let index = ll.with_extension("o");
     compile(bin, &ll, &index)?;
-    let tmp = lib.with_extension(format!("so.tmp{}", std::process::id()));
+    let tmp = lib.with_extension(format!("so.tmp{}-{n}", std::process::id()));
     run(Command::new(bin.join("rust-lld")).args(["-flavor", "gnu", "-shared", "--gc-sections", "-o"]).arg(&tmp).arg(&index).args(objects))?;
     std::fs::rename(&tmp, lib).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&index);
