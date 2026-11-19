@@ -540,17 +540,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
             // A deriving handler's command runs in the namespace and visibility that generated it.
-            let r = if let Some(h) = hscope {
-                let saved = (e.scope.ns, e.scope.meta, e.scope.public);
-                e.scope.ns = h.namespace;
-                e.scope.meta |= h.meta;
-                e.scope.public = h.public;
-                let r = e.run_handler_command(cmd);
-                (e.scope.ns, e.scope.meta, e.scope.public) = saved;
-                r
-            } else {
-                e.run_handler_command(cmd)
-            };
+            let r = e.run_handler_command(cmd, hscope);
             // Errors Lean code logged while the command ran fail it, as a command whose log has errors fails; they are
             // the command's whether or not it failed otherwise (an abort's message is made of them).
             let r = match r {
