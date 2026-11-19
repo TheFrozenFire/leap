@@ -234,6 +234,9 @@ pub struct MetaHost<C: Core> {
     /// How many commands Lean code has the native elaborator running (`elabCommand`): their runs' messages are their
     /// Lean callers', whose errors do not fail the native command.
     forward_depth: usize,
+    /// The parser entries the commands Lean code has the engine elaborate registered (`ParserExtension` entries with
+    /// their scopes, owned), which Lean code's command state takes up when the command returns.
+    forwarded_parser_entries: Vec<O>,
     /// The module's messages so far, as `line:column: severity: text`.
     module_messages: Vec<String>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
@@ -303,6 +306,19 @@ impl<C: Core> Host for MetaHost<C> {
         };
         mark_persistent(decl);
         rt.add_decl(decl);
+        // A constant with an initializer (`initialize`, `register_option`) of a module whose initializers have not
+        // run, the current one: Lean's interpreter runs the initializer for its value when it is first read.
+        if !rt.inits.contains_key(&f) {
+            let g = rt.find_str("Lean.getInitFnNameFor?").expect("Lean.getInitFnNameFor?");
+            let n = rt.fns[f as usize].name;
+            inc(n);
+            let init = rt.call(g, &[env.argument(rt, g, 0), n as u64])? as O;
+            if !is_scalar(init) {
+                let i = rt.fun_id(unsafe { ctor_get(init, 0) });
+                rt.inits.insert(f, i);
+            }
+            dec(init);
+        }
         Ok(true)
     }
     fn ext_tag(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<usize> {
@@ -712,6 +728,7 @@ impl<C: Core> Meta<C> {
             fresh_marks: Vec::new(),
             messages: Vec::new(),
             forward_depth: 0,
+            forwarded_parser_entries: Vec::new(),
             module_messages: Vec::new(),
             options_memo: FxHashMap::default(),
             frame_options: Vec::new(),
@@ -1798,7 +1815,16 @@ pub fn preload<C: Core>() {
 
 /// Forget the handles, conversions, names and contexts of the engine's terms and metavariables, which the store
 /// is discarding (the elaborator's `reset`, for each declaration a run or a file elaborates).
+/// Whether the engine elaborates a command for Lean code (`elabCommand`), which holds terms of the engine's: its
+/// declarations' terms stay until the command Lean code runs in ends.
+pub fn in_forwarded_command<C: Core>() -> bool {
+    Meta::<C>::get().is_some_and(|m| m.rt.host.forward_depth > 0)
+}
+
 pub fn forget_terms<C: Core>() {
+    if in_forwarded_command::<C>() {
+        return;
+    }
     if let Some(m) = Meta::<C>::get() {
         if file_build() {
             m.rt.host.exts.forget_file_terms();
@@ -2133,6 +2159,12 @@ impl<C: Core> Elab<C> {
             };
             obj(0, &[bx(k), obj(0, &[ns, entry], 0)], 0)
         }).collect();
+        if h.forward_depth > 0 {
+            for &e in &arr {
+                inc(e);
+                h.forwarded_parser_entries.push(e);
+            }
+        }
         let arr = lean_rt::prims::array::mk_array(&arr);
         let f = meta.rt.host.fns.parser_entries_command;
         let arity = meta.rt.arity(f).expect("Leap.parserEntriesCommand's arity");
