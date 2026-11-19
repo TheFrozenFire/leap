@@ -1603,6 +1603,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     let f = rt.find_str("Leap.commandScopePublic").expect("Leap.commandScopePublic");
     rt.host.elab().scope.public = rt.call_borrowing(f, &[state.0 as u64])? != 0;
     let epoch0 = rt.host.exts.epoch;
+    let parser0 = rt.host.elab().effects.parser.len();
     // A refusal of the kernel's before this command is not its.
     drop(rt.host.elab().m.take_kernel_report());
     super::info::freeze_command_trees(rt, s_ref)?;
@@ -1615,6 +1616,19 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
         Err(crate::meta::Ex::Error(m)) => throw_of(rt, m)?,
         _ => None,
     };
+    // The parser state changes as the command returns (`elabCommand`): what it registered is in force for the Lean
+    // code's next commands and for the native elaborator's.
+    let e = rt.host.elab();
+    if e.effects.parser.len() > parser0
+        && let Some(mut frontend) = e.parser_frontend.take()
+    {
+        let effects = e.effects.parser.split_off(parser0);
+        let out = frontend(effects);
+        rt.host.elab().parser_frontend = Some(frontend);
+        if let Err(x) = out {
+            return trap(format!("the parser state of a command Lean code elaborates: {x}"));
+        }
+    }
     // The command's info trees are the Lean caller's (`elabCommand`'s `withInfoTreeContext` adds them to its state).
     let trees = rt.host.elab().info.trees.split_off(trees0);
     let holes = std::mem::take(&mut rt.host.elab().info.assignment);
