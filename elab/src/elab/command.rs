@@ -1360,10 +1360,8 @@ impl<C: Core> Elab<C> {
     /// when `after_compilation`, else those applied after type checking, in order.
     pub(super) fn apply_decl_attrs_at(&mut self, decl: Name, attrs: &[Syntax], after_compilation: bool) -> R<()> {
         let attrs: Vec<&Syntax> = attrs.iter().filter(|a| a.atom_val().is_none()).collect();
-        // In the exporting context of a public declaration: what the attributes make for it is public.
-        let exporting = self.replace_exporting(!self.m.st_ref().names.is_private(decl));
         // `applyAttributesCore` under `withDeclName`.
-        let r = self.with_aux_name_base(decl, |me| {
+        self.with_aux_name_base(decl, |me| {
             for a in attrs {
                 let a = me.expand_attr_instance(a)?;
                 if me.attr_after_compilation(&a) == after_compilation {
@@ -1376,9 +1374,7 @@ impl<C: Core> Elab<C> {
                 }
             }
             Ok(())
-        });
-        self.set_exporting(exporting);
-        r
+        })
     }
 
     /// Lean's attribute application in a file: `inst`, an `attrInstance`, applied to the constant `decl`, its
@@ -1386,6 +1382,15 @@ impl<C: Core> Elab<C> {
     /// reducibility is a record when global and the scope's when `local` or `scoped`; an attribute without a record
     /// kind (`implemented_by`, `extern`, …) is an error naming it.
     pub(super) fn apply_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
+        // `applyAttributesCore` runs each handler in the visibility of its signature.
+        let public = !inst.arg(0).has_atom("local") && !self.m.st_ref().names.is_private(decl);
+        let exporting = self.replace_exporting(public);
+        let r = self.apply_attr_core(decl, inst);
+        self.set_exporting(exporting);
+        r
+    }
+
+    fn apply_attr_core(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         let local = inst.arg(0).has_atom("local") || inst.arg(0).has_atom("scoped");
         let name = self.attr_inst_name(inst);
         let (red, status) = match name.as_str() {
