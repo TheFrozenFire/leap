@@ -48,7 +48,9 @@ impl<C: Core> Elab<C> {
         if !self.module_file {
             return true;
         }
-        if c == self.decl_name {
+        // After addDecl, attributes may run in a public scope even when importers
+        // see the definition as an axiom. Use the export recorded on the constant.
+        if c == self.decl_name && !(self.in_file && self.m.env().get(c).is_some()) {
             return self.exporting();
         }
         if let Some(d) = self.aux_decls.iter().rev().find(|d| d.name == c) {
@@ -525,7 +527,7 @@ impl<C: Core> Elab<C> {
 
     /// `mkEqnProof.go`: `rfl`, `contradiction`, `whnfReducibleLHS?`, `simp` with the hypotheses (`simpTargetStar`),
     /// then `casesOnStuckLHS?` or `splitTarget?`, each new goal again.
-    fn eqn_proof_go(&mut self, g: u32, depth: usize) -> R<bool> {
+    pub(in crate::elab) fn eqn_proof_go(&mut self, g: u32, depth: usize) -> R<bool> {
         if depth > 32 {
             return Ok(false);
         }

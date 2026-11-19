@@ -49,6 +49,7 @@ enum Request {
     Check(Vec<u8>),
     Inductive(Vec<u8>),
     Query(Vec<u8>),
+    Validate(Vec<u8>),
     Declared(WireName),
     Containers(Vec<u8>),
     Quit,
@@ -91,7 +92,7 @@ impl BuildKernel {
         let mut child = command.spawn().map_err(|e| format!("start kernel worker: {e}"))?;
         let mut worker = Worker {
             output: BufReader::new(child.stdout.take().expect("piped stdout")),
-            input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None,
+            input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None, deferred_failure: None,
             confirmed: FxHashSet::default(), report: None, module: None,
         };
         worker.done()?;
@@ -106,6 +107,26 @@ impl BuildKernel {
             }
             #[cfg(test)]
             Self::Local(k) => k.check(st, cs),
+        }
+    }
+
+    /// Check a tentative declaration batch without installing it. The enclosing command may restore
+    /// its environment and retry with different declarations of the same names.
+    pub fn validate(&mut self, st: &Store, pending: &[&Const], candidates: &[&Const]) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                let mut batch = unchecked(pending, &w.confirmed);
+                batch.extend_from_slice(candidates);
+                send(&mut w.input, &Request::Validate(Writer::transport(st, &batch)))?;
+                w.done().map(|_| ())
+            }
+            #[cfg(test)]
+            Self::Local(k) => {
+                let mut batch = pending.to_vec();
+                batch.extend_from_slice(candidates);
+                validate(k, st, &batch)
+            }
         }
     }
 
@@ -172,6 +193,7 @@ impl BuildKernel {
                 if w.module.is_none() { return Ok(()) }
                 // A failed asynchronous check is discarded together with this speculative suffix.
                 let _ = w.finish();
+                w.deferred_failure = None;
                 send(&mut w.input, &Request::RollbackModule)?;
                 w.done()?;
                 for n in w.module.take().expect("active module") { w.confirmed.remove(&n); }
@@ -276,6 +298,7 @@ pub struct Worker {
     input: BufWriter<ChildStdin>,
     output: BufReader<ChildStdout>,
     pending: Option<Vec<Name>>,
+    deferred_failure: Option<String>,
     confirmed: FxHashSet<Name>,
     /// The structured exception of the last refusal.
     report: Option<super::report::Report>,
@@ -303,8 +326,13 @@ impl Worker {
         }
     }
     fn finish(&mut self) -> Result<(), String> {
+        if let Some(error) = &self.deferred_failure { return Err(error.clone()); }
         let Some(names) = self.pending.take() else { return Ok(()) };
-        self.done()?;
+        if let Err(error) = self.done() {
+            // Queries can catch this error, but the module that submitted the batch must still fail.
+            if self.module.is_some() { self.deferred_failure = Some(error.clone()); }
+            return Err(error);
+        }
         for n in names { self.confirm(n); }
         Ok(())
     }
@@ -379,6 +407,11 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 drop(bytes);
                 kernel.check(store.as_ref().unwrap(), &cs.iter().collect::<Vec<_>>()).map(|()| Vec::new())
             }
+            Request::Validate(bytes) => {
+                let cs = decode(&mut store, &bytes);
+                drop(bytes);
+                validate(kernel, store.as_ref().unwrap(), &cs.iter().collect::<Vec<_>>()).map(|()| Vec::new())
+            }
             Request::Query(bytes) => {
                 let mut cs = decode(&mut store, &bytes);
                 drop(bytes);
@@ -432,6 +465,15 @@ impl ModuleCheckpoint {
         let input = kernel.input.checkpoint().map_err(|e| e.to_string())?;
         Ok(Self { input, memo: kernel.to.checkpoint() })
     }
+}
+
+fn validate(kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<(), String> {
+    let checkpoint = ModuleCheckpoint::new(kernel)?;
+    let result = kernel.to.declare(st, &mut kernel.input, cs)
+        .and_then(|()| kernel.input.flush().map_err(|e| e.to_string()));
+    let rollback = kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string());
+    kernel.to.rollback(checkpoint.memo);
+    rollback.and(result)
 }
 
 /// The transaction of the module being built: its declarations are accepted together at its end, or discarded

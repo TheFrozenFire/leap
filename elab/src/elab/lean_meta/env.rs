@@ -791,6 +791,22 @@ fn names<C: Core>(h: &mut H<C>, ns: &[Name]) -> O {
     l
 }
 
+/// A Lean `DefinitionVal` of the `ConstantVal` `cv` (consumed), with the mutual block `all` (consumed).
+fn definition_val<C: Core>(h: &mut H<C>, cv: O, value: crate::expr::Expr, hints: Hints, all: O, unsafe_: bool) -> O {
+    let hints = match hints {
+        Hints::Opaque => bx(0),
+        Hints::Abbrev => bx(1),
+        Hints::Regular(k) => {
+            let o = mk(2, &[], 4);
+            unsafe { *(ctor_scalar(o, 0, 0) as *mut u32) = k };
+            o
+        }
+    };
+    let v = mk(0, &[cv, expr(h, value), hints, all], 1);
+    unsafe { *ctor_scalar(v, 4, 0) = if unsafe_ { 0 } else { 1 } };
+    v
+}
+
 /// The Lean `ConstantInfo` of an engine constant, borrowed from the cache, which holds a reference until the module changes.
 fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     // The engine's lookup decides visibility (the hidden target) on every access; the cache only keeps objects.
@@ -823,18 +839,8 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
             (0, v)
         }
         Kind::Def { value, hints } => {
-            let hints = match hints {
-                Hints::Opaque => bx(0),
-                Hints::Abbrev => bx(1),
-                Hints::Regular(k) => {
-                    let o = mk(2, &[], 4);
-                    unsafe { *(ctor_scalar(o, 0, 0) as *mut u32) = *k };
-                    o
-                }
-            };
-            let v = mk(0, &[cv, expr(h, *value), hints, all1(h)], 1);
-            unsafe { *ctor_scalar(v, 4, 0) = if c.unsafe_ { 0 } else { 1 } };
-            (1, v)
+            let all = all1(h);
+            (1, definition_val(h, cv, *value, *hints, all, c.unsafe_))
         }
         Kind::Thm { value } => (2, mk(0, &[cv, expr(h, *value), all1(h)], 0)),
         Kind::Opaque { value } => {
@@ -1091,7 +1097,7 @@ pub fn keep_constants_since<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize) {
     rt.host.exts.kept.extend(added);
 }
 
-fn some(o: O) -> O {
+pub(super) fn some(o: O) -> O {
     mk(1, &[o], 0)
 }
 
@@ -1764,6 +1770,28 @@ pub fn changed_plain_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> 
     Ok(out)
 }
 
+impl<C: Core> crate::elab::Elab<C> {
+    /// Look up a lemma created by Lean code in its current environment's `auxLemmasExt`.
+    pub(in crate::elab) fn interpreted_aux_lemma(&mut self, ty: crate::expr::Expr, private: bool, defeq: bool) -> Option<Name> {
+        if super::META.get().is_null() { return None; }
+        let rt = &mut super::Meta::<C>::get()?.rt;
+        let saved = std::mem::replace(&mut rt.host.elab, self);
+        let result = (|| -> R<Option<Name>> {
+            let [ext, lookup] = rt.host.fns.aux_lemma_cache;
+            let ext = State(rt.call(ext, &[])? as O);
+            let module = rt.host.elab().module;
+            let env = environment(rt, module)?;
+            let Some(state) = built_state(rt, ext.0, env.0)? else { return Ok(None) };
+            let ty = State(expr(&mut rt.host, ty));
+            let name = State(rt.call_borrowing(lookup, &[state.0 as u64, ty.0 as u64, private as u64, defeq as u64])? as O);
+            let n = native_name(&mut rt.host, name.0);
+            Ok((n != Name::ANON).then_some(n))
+        })();
+        rt.host.elab = saved;
+        result.unwrap_or_else(|e| panic!("meta layer: lookup in auxLemmasExt: {e:?}"))
+    }
+}
+
 /// The state of extension `ext` (an `EnvExtension`, borrowed) in environment `env`, when it has been built.
 pub(super) fn built_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<State>> {
     let version = exts_version(env_exts(env)?)?;
@@ -2102,7 +2130,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
         | "Lean.auxRecExt" | "Lean.noConfusionExt" | "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt"
         | "_private.Lean.Meta.Constructions.SparseCasesOn.0.Lean.Meta.sparseCasesOnInfoExt"
         | "_private.Lean.Compiler.MetaAttr.0.Lean.metaExt" | "Lean.noncomputableExt" | "Lean.Meta.matcherLikeExt"
-        | "Lean.classExtension");
+        | "Lean.classExtension" | "Lean.Elab.Structural.eqnInfoExt");
     let key = (rt.host.exts.dependency_layer, i);
     let scoped = scoped_descr(rt, i)?;
     let image_table = image_entry_table(rt, i, &name)?;
@@ -2333,10 +2361,11 @@ pub fn scope_op<C: Core>(rt: &mut Rt<H<C>>, op: ScopeOp) {
 /// operations on scoped extensions (an extension of another kind takes none), as the module's state from now on.
 fn scope_catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     let n = rt.host.exts.scope_log.len();
-    let seen = rt.host.exts.scope_seen.insert(i, n).unwrap_or(0);
+    let seen = rt.host.exts.scope_seen.get(&i).copied().unwrap_or(0);
     if seen == n {
         return Ok(s);
     }
+    rt.host.exts.scope_seen.insert(i, n);
     let r = rt.call(rt.host.fns.scoped_exts_ref, &[])? as O;
     let exts = unsafe { *cell_val(r) };
     let Some(ext) = (0..unsafe { array_size(exts) }).map(|k| unsafe { array_get(exts, k) })
@@ -3114,6 +3143,84 @@ pub(super) fn run_init<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     } as u64)
 }
 
+/// `addDecl` of an `inductDecl lparams nparams types isUnsafe` (`a` as `add_decl` takes them) from a command
+/// elaborator: the kernel declares the block, whose types, constructors and recursors are the module's constants.
+fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if !(rt.host.command && rt.host.realizing.is_empty()) {
+        return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type outside a command elaborator");
+    }
+    let d = a[0] as O;
+    let list = |mut l: O| {
+        let mut v = Vec::new();
+        while !is_scalar(l) {
+            v.push(unsafe { ctor_get(l, 0) });
+            l = unsafe { ctor_get(l, 1) };
+        }
+        v
+    };
+    let lparams: Vec<Name> = list(unsafe { ctor_get(d, 0) }).into_iter().map(|n| native_name(&mut rt.host, n)).collect();
+    let nparams = unsafe { ctor_get(d, 1) };
+    if !is_scalar(nparams) {
+        return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type's parameter count");
+    }
+    let nparams = unbx(nparams) as u32;
+    let unsafe_ = unsafe { *ctor_scalar(d, 3, 0) } != 0;
+    let mut types = Vec::new();
+    for t in list(unsafe { ctor_get(d, 2) }) {
+        let name = native_name(&mut rt.host, unsafe { ctor_get(t, 0) });
+        let ty = super::handles::to_expr(&mut rt.host, unsafe { ctor_get(t, 1) })?;
+        let mut ctors = Vec::new();
+        for k in list(unsafe { ctor_get(t, 2) }) {
+            let cn = native_name(&mut rt.host, unsafe { ctor_get(k, 0) });
+            ctors.push((cn, super::handles::to_expr(&mut rt.host, unsafe { ctor_get(k, 1) })?));
+        }
+        types.push((name, ty, ctors));
+    }
+    if let Err(e) = super::boundary::commit_command_aux(rt, a[3] as O)? {
+        return super::boundary::meta_error(rt, &format!("{e:?}"));
+    }
+    match rt.host.elab().add_lean_inductive(lparams, nparams, types, unsafe_) {
+        Ok(names) => {
+            added_constants(rt, &names, a[3] as O);
+            Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
+        }
+        Err(e) => {
+            let msg = match e {
+                crate::meta::Ex::Error(s) => s.into_text(),
+                e => format!("{e:?}"),
+            };
+            super::boundary::meta_error(rt, &msg)
+        }
+    }
+}
+
+/// `mkCasesOnImp (env) (declName)`: the native `casesOn` of the inductive type `declName` of the environment in force,
+/// as a `Declaration.defnDecl`, or `Kernel.Exception.other` with the native error.
+fn mk_cases_on_imp<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let n = native_name(&mut rt.host, a[1] as O);
+    let r = rt.host.elab().mk_cases_on(n);
+    Ok(match r {
+        Ok(c) => {
+            let Kind::Def { value, hints } = c.kind else { unreachable!("casesOn is a definition") };
+            let h = &mut rt.host;
+            let name = lean_name(h, c.name);
+            let lps = names(h, &c.lparams);
+            let ty = expr(h, c.ty);
+            let cv = mk(0, &[name, lps, ty], 0);
+            let all = names(h, &[c.name]);
+            let v = definition_val(h, cv, value, hints, all, c.unsafe_);
+            mk(1, &[mk(1, &[v], 0)], 0) as u64
+        }
+        Err(e) => {
+            let msg = match e {
+                crate::meta::Ex::Error(s) => s.into_text(),
+                e => format!("{e:?}"),
+            };
+            mk(0, &[mk(12, &[mk_string(&msg)], 0)], 0) as u64
+        }
+    })
+}
+
 /// `evalCheckMeta (env) (constName)`: `Except.ok ()`; the meta layer runs whatever IR the environment has.
 pub(super) fn eval_check_meta<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(mk(1, &[bx(0)], 0) as u64)
@@ -3121,7 +3228,8 @@ pub(super) fn eval_check_meta<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
 
 // `addDecl (decl) (forceExpose)` and the Core context and state: the declaration becomes an auxiliary
 // declaration of the one being elaborated, which later elaboration sees and the gate checks. Definitions,
-// theorems, axioms and unsafe definitions are supported; inductive types, quotients and partial definitions are not.
+// theorems, axioms, unsafe definitions and (from a command elaborator) inductive types are supported; quotients and
+// partial definitions are not.
 fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     realize::with_core_environment(rt, a[3] as O, |rt| add_decl_active(rt, a))
 }
@@ -3140,7 +3248,8 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 }
                 v
             }
-            _ => return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type or the quotient"),
+            6 => return add_inductive_decl(rt, a),
+            _ => return super::boundary::meta_error(rt, "addDecl from Lean code: the quotient"),
         }
     };
     let mut aux = Vec::new();
@@ -3209,15 +3318,29 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let force = a[1] & 1 != 0;
         let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
         let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
+        let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
+        let key = State(lean_rt::images::mk_name("Elab.async"));
+        // The native file builder sets the default checking mode. An interpreted command may
+        // override it around `addDecl` to observe a kernel exception before it continues.
+        let async_default = rt.host.elab().m.opts().elab_async;
+        let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
-        for x in aux {
-            if let Err(e) = rt.host.elab().add_lean_const(x, exporting, force) {
-                let msg = match e {
-                    crate::meta::Ex::Error(s) => s.into_text(),
-                    e => format!("{e:?}"),
-                };
-                return super::boundary::meta_error(rt, &msg);
+        let elab = rt.host.elab();
+        let result = (|| {
+            let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, exporting, force)).collect::<crate::meta::R<Vec<_>>>()?;
+            if !async_check {
+                let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
+                elab.m.validate_declarations(&batch)?;
             }
+            for (c, export) in decls { elab.publish_lean_const(c, export)?; }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            let msg = match e {
+                crate::meta::Ex::Error(s) => s.into_text(),
+                e => format!("{e:?}"),
+            };
+            return super::boundary::meta_error(rt, &msg);
         }
         added_constants(rt, &names, a[3] as O);
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
@@ -3414,6 +3537,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.grindExtensions", grind_extensions),
         ("Lean.Environment.find?", find),
         ("Lean.Kernel.Environment.find?", find),
+        ("Lean.mkCasesOnImp", mk_cases_on_imp),
         ("Lean.Environment.contains", contains),
         ("Lean.Environment.findConstVal?", find_const_val),
         ("Lean.Environment.findTask", find_task),
