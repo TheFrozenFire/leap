@@ -1400,6 +1400,7 @@ impl<C: Core> Elab<C> {
     fn congr_steps(&mut self, f: Expr, mut cur: Vec<Expr>, infos: &[ParamDeps], kinds: &[Kind], changes: Vec<(usize, SRes)>, mut new_insts: Option<&mut Vec<Expr>>) -> R<Option<SRes>> {
         let args = cur.clone();
         let mut proof: Option<Expr> = None;
+        let mut eq_proofs: FxHashMap<usize, Expr> = FxHashMap::default();
         for (i, r) in changes {
             let deps: Vec<usize> = (i + 1..args.len()).filter(|&k| infos[k].back.contains(&i)).collect();
             // A dependent proof is cast along the rewrite; its type may not depend on another
@@ -1420,6 +1421,7 @@ impl<C: Core> Elab<C> {
             } else {
                 self.get_proof(r)?
             };
+            eq_proofs.insert(i, h);
             let mut next = cur.clone();
             next[i] = r.expr;
             for &k in &deps {
@@ -1456,7 +1458,70 @@ impl<C: Core> Elab<C> {
             });
             cur = next;
         }
+        // simp's congruence (`tryAutoCongrTheorem?`) takes the theorem's right side as the result.
+        if new_insts.is_none() && kinds.contains(&Kind::Cast) {
+            self.congr_thm_casts(f, &args, &mut cur, infos, kinds, &eq_proofs)?;
+        }
         Ok(Some(SRes { expr: self.m.st().apps(f, &cur), proof }))
+    }
+
+    /// The cast arguments of `f next` as Lean's congruence theorem gives them (`mkCast`, then
+    /// `removeUnnecessaryCasts`): proof `k` cast along the equation of every `eq` argument its type mentions, the
+    /// first outermost, `Eq.refl` for an argument kept; the outer casts along `Eq.refl` dropped. The step proofs
+    /// cast along the rewritten arguments only; the two agree by proof irrelevance. A cast argument whose type
+    /// mentions an instance keeps the step proofs' cast.
+    fn congr_thm_casts(&mut self, f: Expr, args: &[Expr], next: &mut [Expr], infos: &[ParamDeps], kinds: &[Kind], eq_proofs: &FxHashMap<usize, Expr>) -> R<()> {
+        for k in 0..args.len() {
+            if kinds[k] != Kind::Cast || infos[k].back.iter().any(|&d| kinds[d] == Kind::Subsingleton) {
+                continue;
+            }
+            let deps: Vec<usize> = infos[k].back.iter().copied().filter(|&d| kinds[d] == Kind::Eq).collect();
+            let mut t = args[k];
+            for (p, &d) in deps.iter().enumerate().rev() {
+                let h = match eq_proofs.get(&d) {
+                    Some(&h) => h,
+                    None => self.mk_refl(args[d])?,
+                };
+                let alpha = self.m.infer(args[d])?;
+                let xn = self.simp_param(f, next, d)?.0;
+                let saved = self.m.lctx();
+                let motive = (|| {
+                    let xv = self.m.push_local(xn, alpha, None, BI::Default, false);
+                    let mut a = next.to_vec();
+                    for &e in &deps[..p] {
+                        a[e] = args[e];
+                    }
+                    a[d] = xv;
+                    let ty = self.simp_param_type(f, &a, k)?;
+                    self.m.mk_lambda(&[xv], ty)
+                })();
+                self.m.set_lctx(saved);
+                let motive = motive?;
+                let u2 = self.m.get_level(alpha)?;
+                t = self.mk_const_app("Eq.ndrec", &[crate::level::LevelStore::ZERO, u2], &[alpha, args[d], motive, t, next[d], h]);
+            }
+            next[k] = t;
+        }
+        // `removeUnnecessaryCasts`.
+        for a in next.iter_mut() {
+            while let Some(m) = self.dummy_eq_rec(*a) {
+                *a = m;
+            }
+        }
+        Ok(())
+    }
+
+    /// The cast term of `Eq.rec`/`Eq.ndrec` along `Eq.refl` (Lean's `isDummyEqRec`).
+    fn dummy_eq_rec(&self, e: Expr) -> Option<Expr> {
+        let st = self.m.st_ref();
+        let (head, xs) = st.app_args(e);
+        let E::Const(n, _) = st.get(head) else { return None };
+        let n = st.names.display(n);
+        if (n != "Eq.rec" && n != "Eq.ndrec") || xs.len() != 6 {
+            return None;
+        }
+        let (h, _) = st.app_args(xs[5]);
+        matches!(st.get(h), E::Const(c, _) if st.names.display(c) == "Eq.refl").then_some(xs[3])
     }
 
     /// Lean's `MVarId.congr?` on `f as = f' bs`: `f =?= f'`, the fixed arguments unified, a new goal
