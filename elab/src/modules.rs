@@ -1076,10 +1076,14 @@ impl Modules {
     #[inline]
     pub fn as_seen<'a>(&'a self, v: &ModuleSet, i: usize, c: &'a Const) -> Option<&'a Const> {
         let m = self.of_const[i];
-        let mut seen = if v.contains(m) { self.seen_through(v, m, self.form[i], i, c) } else { None };
+        let seen = if v.contains(m) { self.seen_through(v, m, self.form[i], i, c) } else { None };
         if seen.is_some_and(|k| !matches!(k.kind, Kind::Axiom)) {
             return seen;
         }
+        self.seen_with_adopters(v, i, c, seen)
+    }
+
+    fn seen_with_adopters<'a>(&'a self, v: &ModuleSet, i: usize, c: &'a Const, mut seen: Option<&'a Const>) -> Option<&'a Const> {
         for &(a, f) in self.adopted.get(&(i as u32)).into_iter().flatten() {
             if v.contains(a) && let Some(k) = self.seen_through(v, a, f, i, c) {
                 // An independent realization can make a declaration visible when its first owner hides it, or
@@ -1094,11 +1098,9 @@ impl Modules {
     }
     /// The `i`-th constant `c` as a declaration seeing `v` sees it through module `m`, which exports it as `form`.
     fn seen_through<'a>(&'a self, v: &ModuleSet, m: u32, form: Exported, i: usize, c: &'a Const) -> Option<&'a Const> {
-        if !self.is_module[m as usize] || v.private(m) {
-            return Some(c);
-        }
         match form {
             Exported::AsIs => Some(c),
+            _ if !self.is_module[m as usize] || v.private(m) => Some(c),
             Exported::Axiom => Some(self.axioms.get(&(i as u32), c).expect("an axiom export's constant")),
             Exported::Absent => None,
         }
