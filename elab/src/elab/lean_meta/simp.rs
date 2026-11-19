@@ -940,49 +940,26 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
     r
 }
 
-/// `Leap.callbackSimpTheorems`'s arguments for the run `ctx`: its simp sets; the declarations it takes as arguments
-/// whose theorems are the declarations themselves (`addConst` of a declaration that needs preprocessing would
-/// make its auxiliary lemmas anew), with `←`, post and priority; its declarations to unfold (with the definitions
-/// whose equation it rewrites with); its erasures.
-fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx) -> [O; 8] {
+/// `Leap.callbackSimpTheorems`'s arguments for the run `ctx`: its simp sets, its declarations to unfold (with the
+/// definitions whose equation it rewrites with) and its erasures.
+fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx) -> [O; 5] {
     use crate::elab::simp::LocalProof;
     let names = |rt: &mut Rt<H<C>>, ns: &[Name]| {
         let os: Vec<O> = ns.iter().map(|&n| super::syntax::lean_name(&mut rt.host, n)).collect();
         lean_rt::prims::array::mk_array(&os)
     };
-    let mut decls: Vec<(Name, bool, bool, u32)> = Vec::new();
     let mut unfold: Vec<Name> = ctx.unfold.iter().copied().collect();
-    for t in &ctx.local {
-        match (t.proof, t.origin) {
-            (LocalProof::Const(x), Some(o)) if x == o => {
-                let d = (o, t.inv, !t.pre, t.prio);
-                if !decls.contains(&d) {
-                    decls.push(d);
-                }
-            }
-            (LocalProof::Eqn1(c), _) => unfold.push(c),
-            _ => {}
-        }
-    }
-    let decl_names: Vec<Name> = decls.iter().map(|d| d.0).collect();
-    let flags: Vec<O> = decls.iter().map(|&(_, inv, post, _)| bx(inv as usize | (post as usize) << 1)).collect();
-    let prios: Vec<O> = decls.iter().map(|d| bx(d.3 as usize)).collect();
+    unfold.extend(ctx.local.iter().filter_map(|t| match t.proof {
+        LocalProof::Eqn1(c) => Some(c),
+        _ => None,
+    }));
     let erased: Vec<Name> = ctx.erased.iter().copied().collect();
     let (dir, dir_inv): (Vec<Name>, Vec<O>) = ctx.erased_dir.iter().map(|&(n, inv)| (n, bx(inv as usize))).unzip();
-    [
-        names(rt, &ctx.sets),
-        names(rt, &decl_names),
-        lean_rt::prims::array::mk_array(&flags),
-        lean_rt::prims::array::mk_array(&prios),
-        names(rt, &unfold),
-        names(rt, &erased),
-        names(rt, &dir),
-        lean_rt::prims::array::mk_array(&dir_inv),
-    ]
+    [names(rt, &ctx.sets), names(rt, &unfold), names(rt, &erased), names(rt, &dir), lean_rt::prims::array::mk_array(&dir_inv)]
 }
 
 /// `Leap.callbackSimpTheorems` applied to its arguments `fixed` (owned): a `MetaM SimpTheoremsArray`.
-fn callback_thms_closure<C: Core>(rt: &mut Rt<H<C>>, fixed: [O; 8]) -> R<O> {
+fn callback_thms_closure<C: Core>(rt: &mut Rt<H<C>>, fixed: [O; 5]) -> R<O> {
     let f = rt.find_str("Leap.callbackSimpTheorems").expect("Leap.callbackSimpTheorems");
     let arity = rt.arity(f).expect("IR of Leap.callbackSimpTheorems");
     unsafe {

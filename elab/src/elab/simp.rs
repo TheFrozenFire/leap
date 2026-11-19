@@ -156,10 +156,6 @@ pub struct LocalThm {
     pub rfl: bool,
     /// The declaration or hypothesis it stands for (for erasure), if any.
     pub origin: Option<Name>,
-    /// Given as `← c` (its origin's direction).
-    pub inv: bool,
-    /// Rewriting before its subterms are visited (`↓`).
-    pub pre: bool,
     /// The discrimination tree path of the left side.
     pub keys: Vec<crate::meta::discr::Key>,
     /// Its priority among the candidates of a rewrite.
@@ -3796,7 +3792,7 @@ impl<C: Core> Elab<C> {
             };
             let i = ctx.local.len() as u32;
             if pre { ctx.local_pre.insert(keys, i) } else { ctx.local_post.insert(keys, i) }
-            ctx.local.push(LocalThm { proof, perm: *perm, rfl, origin, inv, pre, keys: keys.clone(), prio });
+            ctx.local.push(LocalThm { proof, perm: *perm, rfl, origin, keys: keys.clone(), prio });
         }
         Ok(())
     }
@@ -3859,7 +3855,7 @@ impl<C: Core> Elab<C> {
         let Some((keys, perm)) = self.local_proof_keys_val(proof)? else { return Ok(()) };
         let i = ctx.local.len() as u32;
         if pre { ctx.local_pre.insert(&keys, i) } else { ctx.local_post.insert(&keys, i) }
-        ctx.local.push(LocalThm { proof, perm, rfl: false, origin: Some(c), inv: false, pre, keys, prio: DEFAULT_PRIO });
+        ctx.local.push(LocalThm { proof, perm, rfl: false, origin: Some(c), keys, prio: DEFAULT_PRIO });
         Ok(())
     }
 
@@ -4001,7 +3997,7 @@ impl<C: Core> Elab<C> {
             let keys = no_index_at_args(&keys);
             let i = ctx.local.len() as u32;
             if pre { ctx.local_pre.insert(&keys, i) } else { ctx.local_post.insert(&keys, i) }
-            ctx.local.push(LocalThm { proof: LocalProof::Term(p, ps), perm, rfl: false, origin, inv, pre, keys, prio });
+            ctx.local.push(LocalThm { proof: LocalProof::Term(p, ps), perm, rfl: false, origin, keys, prio });
         }
         Ok(())
     }
