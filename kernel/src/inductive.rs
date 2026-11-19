@@ -264,6 +264,25 @@ fn positive(
             argument.1 + 1, ck.en.env.names[argument.0 as usize]).into())
     }
 }
+/// Classify an unsafe constructor field by the result of its reduced telescope.
+fn recursive_argument(
+    ck: &mut Checker<'_>,
+    mut e: Expr,
+    inds: &[Ind],
+    params: &[Expr],
+    levels: &[Level],
+) -> Result<Option<(Expr, Vec<Expr>)>> {
+    let mut xs = Vec::new();
+    loop {
+        e = ck.whnf(e)?;
+        let Node::Pi(a, b) = ck.en.t.nodes[e as usize] else {
+            return Ok(ind_app(ck, e, inds, params, levels).map(|_| (e, xs)));
+        };
+        let x = ck.checked_local(a, Some(e))?;
+        xs.push(x);
+        e = ck.en.t.subst(b, x);
+    }
+}
 /// Reject `e` if it mentions one of the locals `fields`.
 fn independent(t: &Terms, e: Expr, fields: &[Expr]) -> Result<()> {
     let indices = fields
@@ -416,8 +435,9 @@ fn check_block(
         BlockRecords::Generated => reserve_names(input, &inds, &ctors, &[])?,
         BlockRecords::Export(recs) => reserve_names(input, &inds, &ctors, recs)?,
     };
-    check_ind_metadata(&inds, np, &ps, &names)?;
-    check_ctor_params(input, &ctors, &ps, np, &names, &levels)?;
+    let unsafe_ = inds[0].d.unsafe_;
+    check_ind_metadata(&inds, np, &ps, &names, unsafe_)?;
+    check_ctor_params(input, &ctors, &ps, np, &names, &levels, unsafe_)?;
     reject_block_nested_names(input, &inds, &ctors)?;
     let recnames = reserved_recursor_names(input, &names);
     check_recursor_names(input, &recnames, &names, &ctors)?;
@@ -552,13 +572,10 @@ fn reserve_names(
     }
     Ok(used)
 }
-fn check_ind_metadata(inds: &[Ind], np: usize, ps: &[Name], names: &[Name]) -> Result<()> {
+fn check_ind_metadata(inds: &[Ind], np: usize, ps: &[Name], names: &[Name], unsafe_: bool) -> Result<()> {
     for i in inds {
-        // Unsafe inductive types are outside the logic this checker vouches for.
-        if i.d.unsafe_ {
-            return Err(crate::error::Error::Unsupported(
-                "unsafe inductive declaration".into(),
-            ));
+        if i.d.unsafe_ != unsafe_ {
+            return Err("inconsistent inductive block safety".into());
         }
         if i.params != np || i.d.params != ps || i.all != names {
             return Err("inconsistent mutual inductive metadata".into());
@@ -573,10 +590,14 @@ fn check_ctor_params(
     np: usize,
     names: &[Name],
     levels: &[Level],
+    unsafe_: bool,
 ) -> Result<()> {
     let mut seen = FxHashSet::default();
     for c in ctors {
-        if c.d.unsafe_ || c.d.params != ps || c.params != np {
+        if c.d.unsafe_ != unsafe_ {
+            return Err("inconsistent inductive block safety".into());
+        }
+        if c.d.params != ps || c.params != np {
             return Err("inconsistent constructor parameters".into());
         }
         uniform(&input.t, &input.env, c.d.ty, names, levels, np, 0, &mut seen)?;
@@ -779,12 +800,14 @@ fn generate_inner(
     let np = inds[0].params;
     let ps = inds[0].d.params.clone();
     let levels = input.t.param_levels(&ps);
+    let unsafe_ = inds[0].d.unsafe_;
     // Type formers are checked before putting any member of the group in scope.
-    let mut ck = Checker::new(
+    let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
         std::mem::take(&mut input.checks),
         ps.clone(),
+        unsafe_,
     );
     let mut params = Vec::new();
     let result = check_type_formers(&mut ck, inds, np, &mut params);
@@ -794,11 +817,12 @@ fn generate_inner(
     let (result, index_levels) = result?;
     let recursive = has_recursive_ctor(&input.t, &input.env, ctors, &names);
     declare_checked_inductives(input, inds, ctors, &names, recursive, result, &index_levels)?;
-    let mut ck = Checker::new(
+    let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
         std::mem::take(&mut input.checks),
         ps.clone(),
+        unsafe_,
     );
     ck.en.initialize_locals(saved_locals);
     ck.en.local_binders = saved_binders;
@@ -808,11 +832,12 @@ fn generate_inner(
     (input.t, input.checks) = ck.into_parts();
     let (reflexive, shapes) = checked?;
     declare_constructors(input, ctors, np)?;
-    let mut ck = Checker::new(
+    let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
         std::mem::take(&mut input.checks),
         ps.clone(),
+        unsafe_,
     );
     ck.en.initialize_locals(saved_locals);
     ck.en.local_binders = saved_binders;
@@ -829,11 +854,12 @@ fn generate_inner(
         recps.insert(0, n);
         input.t.level(Univ::Param(n))
     };
-    let mut ck = Checker::new(
+    let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
         std::mem::take(&mut input.checks),
         recps.clone(),
+        unsafe_,
     );
     let generated =
         recursor_declarations(&mut ck, inds, ctors, &shapes, recnames, &recps, &levels, k, elim);
@@ -1054,7 +1080,11 @@ fn check_ctor(
             return Err(format!("universe level of type_of(arg #{}) of '{}' is too big for the corresponding inductive datatype",
                 count + 1, ck.en.env.names[c.d.name as usize]).into());
         }
-        let shape = positive(ck, a, inds, params, levels, &recursive_fields, Vec::new(), (c.d.name, count))?;
+        let shape = if c.d.unsafe_ {
+            recursive_argument(ck, a, inds, params, levels)?
+        } else {
+            positive(ck, a, inds, params, levels, &recursive_fields, Vec::new(), (c.d.name, count))?
+        };
         if matches!(ck.en.t.nodes[a as usize], Node::Pi(..)) && has_occ(&ck.en.t, ck.en.env, a, names) {
             reflexive = true;
         }
@@ -1358,7 +1388,7 @@ impl Recursors<'_> {
                     k: self.k,
                     induct: i.d.name,
                 },
-                unsafe_: false,
+                unsafe_: i.d.unsafe_,
                 partial: false,
                 identity: None,
             });
@@ -1444,11 +1474,12 @@ fn check_computation_rules(input: &mut Input, recs: &[Decl]) -> Result<()> {
     Ok(())
 }
 fn check_recursor_rules(input: &mut Input, d: &Decl) -> Result<()> {
-    let mut ck = Checker::new(
+    let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
         std::mem::take(&mut input.checks),
         d.params.clone(),
+        d.unsafe_,
     );
     let r = recursor_rules_preserve_types(&mut ck, d);
     (input.t, input.checks) = ck.into_parts();
@@ -1624,13 +1655,16 @@ fn replace(input: &mut Input, d: Decl) {
 
 /// Check a supplied recursor against the generated one of its name.
 fn verify_rec(input: &mut Input, actual: &Rec, generated: &[Decl], names: &[Name]) -> Result<()> {
-    if actual.all != names || actual.d.unsafe_ {
+    if actual.all != names {
         return Err("recursor group mismatch".into());
     }
     let expected = generated
         .iter()
         .find(|d| d.name == actual.d.name)
         .ok_or("unexpected recursor name")?;
+    if actual.d.unsafe_ != expected.unsafe_ {
+        return Err("inconsistent inductive block safety".into());
+    }
     if actual.d.params.len() != expected.params.len() {
         return Err("recursor universe arity mismatch".into());
     }
@@ -1699,11 +1733,12 @@ fn verify_rec(input: &mut Input, actual: &Rec, generated: &[Decl], names: &[Name
     if ty_same && rules_same.iter().all(|&same| same) {
         return Ok(());
     }
-    let mut ck = Checker::new(
+    let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
         std::mem::take(&mut input.checks),
         expected.params.clone(),
+        expected.unsafe_,
     );
     let r = check_supplied_recursor(
         &mut ck,
@@ -1844,6 +1879,7 @@ struct Nested {
     levels: Vec<Level>,
     ps: Vec<Name>,
     np: usize,
+    unsafe_: bool,
     inds: Vec<Ind>,
     ctors: Vec<Ctor>,
     mapping: Vec<(Name, Expr)>,
@@ -1859,11 +1895,13 @@ impl Nested {
         let np = inds[0].params;
         let ps = inds[0].d.params.clone();
         let levels = input.t.param_levels(&ps);
-        let mut ck = Checker::new(
+        let unsafe_ = inds[0].d.unsafe_;
+        let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
             std::mem::take(&mut input.checks),
             ps.clone(),
+            unsafe_,
         );
         let params = param_locals(&mut ck, inds[0].d.ty, np);
         let locals = ck.en.locals().to_vec();
@@ -1877,6 +1915,7 @@ impl Nested {
             levels,
             ps,
             np,
+            unsafe_,
             inds: inds.to_vec(),
             ctors: ctors.to_vec(),
             mapping: Vec::new(),
@@ -1943,11 +1982,12 @@ impl Nested {
     /// only the block's formers declared, so every occurrence is well typed
     /// on its own and not only as part of the constructor type it came from.
     fn check_occurrences(&self, input: &mut Input) -> Result<()> {
-        let mut ck = Checker::new(
+        let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
             std::mem::take(&mut input.checks),
             self.ps.clone(),
+            self.unsafe_,
         );
         ck.en.initialize_locals(self.locals.clone());
         ck.en.local_binders = self.local_binders.clone();
@@ -2159,7 +2199,7 @@ impl Nested {
                 params: self.ps.clone(),
                 ty,
                 kind: Kind::Axiom,
-                unsafe_: false,
+                unsafe_: self.unsafe_,
                 partial: false,
                 identity: None,
             },
@@ -2247,7 +2287,7 @@ impl Nested {
             params: self.ps.clone(),
             ty: cty,
             kind: Kind::Axiom,
-            unsafe_: false,
+            unsafe_: self.unsafe_,
             partial: false,
             identity: None,
         };
@@ -2396,7 +2436,7 @@ impl Nested {
                 k,
                 induct,
             },
-            unsafe_: false,
+            unsafe_: d.unsafe_,
             partial: false,
             identity: None,
         })
@@ -2421,11 +2461,12 @@ impl Nested {
 }
 /// Check the type and rule right-hand sides of a restored recursor.
 fn check_restored(input: &mut Input, d: &Decl) -> Result<()> {
-    let mut ck = Checker::new(
+    let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
         std::mem::take(&mut input.checks),
         d.params.clone(),
+        d.unsafe_,
     );
     let r = restored_types(&mut ck, d);
     (input.t, input.checks) = ck.into_parts();
@@ -2477,7 +2518,7 @@ fn generate_nested(
     input.checks = Store::default();
     declare_inductives(input, inds, recursive, result, &index_levels)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
-    check_ctor_types(input, inds[0].d.params.clone(), ctors)
+    check_ctor_types(input, &inds[0].d, ctors)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     nested.check_occurrences(input)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
@@ -2576,12 +2617,13 @@ fn declare(input: &mut Input, decls: &[Decl]) -> Result<()> {
     }
     Ok(())
 }
-fn check_ctor_types(input: &mut Input, ps: Vec<Name>, ctors: &[Ctor]) -> Result<()> {
-    let mut ck = Checker::new(
+fn check_ctor_types(input: &mut Input, former: &Decl, ctors: &[Ctor]) -> Result<()> {
+    let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
         std::mem::take(&mut input.checks),
-        ps,
+        former.params.clone(),
+        former.unsafe_,
     );
     let r = ctor_types(&mut ck, ctors);
     (input.t, input.checks) = ck.into_parts();
@@ -2605,6 +2647,7 @@ fn check_all_restored(input: &mut Input, restored: &[Decl]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature};
     use std::num::NonZeroUsize;
 
     /// Check a fixture of `tests/nested/`, made by its `Nest.lean`, which also
@@ -2616,6 +2659,159 @@ mod tests {
     fn rejected(source: &str, message: &str) {
         let error = check(source).unwrap_err().to_string();
         assert!(error.contains(message), "{error}");
+    }
+
+    fn negative_block(input: &mut Input, unsafe_: bool) -> InductiveBlock {
+        let name = input.env.name("Negative");
+        let ctor = input.env.str_name(name, "mk");
+        let one = input.t.succ(0);
+        let ty = input.t.node(Node::Sort(one));
+        let family = input.t.constant(name, &[]);
+        let field = input.t.node(Node::Pi(family, family));
+        let ctor_ty = input.t.node(Node::Pi(field, family));
+        InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature {
+                    name,
+                    params: vec![],
+                    ty,
+                },
+                indices: 0,
+                constructors: vec![Constructor {
+                    signature: Signature {
+                        name: ctor,
+                        params: vec![],
+                        ty: ctor_ty,
+                    },
+                    fields: 1,
+                    unsafe_,
+                }],
+                unsafe_,
+            }],
+        }
+    }
+
+    #[test]
+    fn negative_constructor_fields_get_induction_hypotheses_in_unsafe_blocks() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let block = negative_block(&mut input, false);
+        let error = input.declare(Declaration::Inductive(block)).unwrap_err();
+        assert!(error.to_string().contains("non positive occurrence"), "{error}");
+
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let block = negative_block(&mut input, true);
+        input.declare(Declaration::Inductive(block)).unwrap();
+        for name in ["Negative", "Negative.mk", "Negative.rec"] {
+            assert!(input.env.get(input.env.name_map[name]).unwrap().unsafe_);
+        }
+        let rec = input.env.name_map["Negative.rec"];
+        let Kind::Recursor { rules, .. } = &input.env.get(rec).unwrap().kind else {
+            panic!("expected a generated recursor");
+        };
+        assert!(has_occ(&input.t, &input.env, rules[0].rhs, &[rec]));
+    }
+
+    #[test]
+    fn a_safe_definition_cannot_use_an_unsafe_constructor() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let block = negative_block(&mut input, true);
+        input.declare(Declaration::Inductive(block)).unwrap();
+        let ctor = input.env.name_map["Negative.mk"];
+        let value = input.t.constant(ctor, &[]);
+        let ty = input.t.node(Node::Sort(0));
+        let name = input.env.name("SafeUse");
+        input
+            .declare(Declaration::Definition {
+                signature: Signature {
+                    name,
+                    params: vec![],
+                    ty,
+                },
+                value,
+                hints: Hints::Abbrev,
+                safety: Safety::Safe,
+            })
+            .unwrap();
+        let error = input.flush().unwrap_err();
+        assert!(error.to_string().contains("it uses unsafe declaration 'Negative.mk'"), "{error}");
+    }
+
+    #[test]
+    fn unsafe_blocks_still_check_constructor_types_and_results() {
+        for (bad_result, message) in [
+            (false, "universe level of type_of"),
+            (true, "invalid return type"),
+        ] {
+            let mut input = Input::new(NonZeroUsize::MIN);
+            let mut block = negative_block(&mut input, true);
+            let datatype = &mut block.types[0];
+            let ctor = &mut datatype.constructors[0];
+            let Node::Pi(field, family) = input.t.nodes[ctor.signature.ty as usize] else {
+                unreachable!()
+            };
+            let ty = datatype.signature.ty;
+            ctor.signature.ty = if bad_result {
+                input.t.node(Node::Pi(field, ty))
+            } else {
+                input.t.node(Node::Pi(ty, family))
+            };
+            let error = input.declare(Declaration::Inductive(block)).unwrap_err();
+            assert!(error.to_string().contains(message), "{error}");
+        }
+    }
+
+    #[test]
+    fn typed_constructor_safety_must_match_its_block() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let mut block = negative_block(&mut input, true);
+        block.types[0].constructors[0].unsafe_ = false;
+        let error = input.declare(Declaration::Inductive(block)).unwrap_err();
+        assert!(error.to_string().contains("inconsistent inductive block safety"), "{error}");
+    }
+
+    #[test]
+    fn exported_member_and_recursor_safety_must_match_their_block() {
+        let ml_list = include_str!("../tests/unsafe-inductive/ml-list.ndjson");
+        let mutual = include_str!("../tests/unsafe-inductive/mutual-tree.ndjson");
+        let flag = r#""isUnsafe":true"#;
+        for (source, flag_pos) in [
+            (ml_list, ml_list.match_indices(flag).nth(1).unwrap().0),
+            (ml_list, ml_list.rfind(flag).unwrap()),
+            (mutual, mutual.match_indices(flag).nth(1).unwrap().0),
+        ] {
+            let mut mixed = source.to_string();
+            mixed.replace_range(flag_pos..flag_pos + flag.len(), r#""isUnsafe":false"#);
+            rejected(&mixed, "inconsistent inductive block safety");
+        }
+    }
+
+    #[test]
+    fn nested_auxiliary_recursors_inherit_the_blocks_safety() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let source = include_bytes!("../tests/unsafe-inductive/mutual-tree.ndjson");
+        input.read(source.as_slice(), None).unwrap();
+        for name in ["GoalUnsafe.rec_1", "GoalUnsafe.rec_2", "GoalUnsafe.rec_3"] {
+            let decl = input.env.get(input.env.name_map[name]).unwrap();
+            assert!(decl.unsafe_);
+            assert!(matches!(decl.kind, Kind::Recursor { .. }));
+        }
+    }
+
+    #[test]
+    fn unsafe_compound_inferences_are_scoped_to_unsafe_checkers() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let block = negative_block(&mut input, true);
+        let ty = block.types[0].constructors[0].signature.ty;
+        input.declare(Declaration::Inductive(block)).unwrap();
+        let terms = std::mem::take(&mut input.t);
+        let mut ck = Checker::with_safety(terms, &input.env, Store::default(), vec![], true);
+        ck.infer_sort(ty, true).unwrap();
+
+        let (terms, store) = ck.into_parts();
+        let mut ck = Checker::new(terms, &input.env, store, vec![]);
+        let error = ck.infer_sort(ty, true).unwrap_err();
+        assert!(error.to_string().contains("it uses unsafe declaration 'Negative'"), "{error}");
     }
 
     #[test]

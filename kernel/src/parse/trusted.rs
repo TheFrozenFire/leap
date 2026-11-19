@@ -119,34 +119,37 @@ impl Input {
     }
 
     /// Unsafe packages are uninterpreted: the evaluator sees ordinary opaque
-    /// heads, never constructors, inductive metadata or iota rules. Every
-    /// signature in the package is tainted, even if its export flag is safe.
+    /// heads without constructors, inductive metadata or iota rules.
     fn trusted_unsafe_inductive(&mut self, block: Value<'_>) -> Result<bool> {
         exactly(block, &["types", "ctors", "recs"])?;
-        let mut unsafe_ = false;
+        let mut safety = None;
         for key in ["types", "ctors", "recs"] {
             for record in block.field(key)?.elements()? {
-                unsafe_ |= flag(record, "isUnsafe")?;
+                let unsafe_ = flag(record, "isUnsafe")?;
+                if let Some(old) = safety.replace(unsafe_)
+                    && old != unsafe_
+                {
+                    return Err("inconsistent inductive block safety".into());
+                }
             }
         }
-        if !unsafe_ {
+        if safety != Some(true) {
             return Ok(false);
         }
         for key in ["types", "ctors", "recs"] {
             for record in block.field(key)?.elements()? {
                 let mut d = self.base_decl(record, Kind::Axiom)?;
-                d.unsafe_ = true;
                 if key == "types" {
                     d.identity = Some(std::sync::Arc::new(crate::env::Identity::Inductive {
                         params: uint(record, "numParams")?, indices: uint(record, "numIndices")?,
                         ctors: self.names(record.field("ctors")?)?, all: self.names(record.field("all")?)?,
                         nested: uint(record, "numNested")?, recursive: flag(record, "isRec")?,
-                        reflexive: flag(record, "isReflexive")?, unsafe_: flag(record, "isUnsafe")?,
+                        reflexive: flag(record, "isReflexive")?, unsafe_: d.unsafe_,
                     }));
                 } else if key == "ctors" {
                     d.identity = Some(std::sync::Arc::new(crate::env::Identity::Constructor {
                         induct: self.name(record.field("induct")?)?, params: uint(record, "numParams")?,
-                        fields: uint(record, "numFields")?, unsafe_: flag(record, "isUnsafe")?,
+                        fields: uint(record, "numFields")?, unsafe_: d.unsafe_,
                     }));
                 }
                 self.trusted_entry(d)?;
