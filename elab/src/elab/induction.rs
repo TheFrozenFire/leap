@@ -634,14 +634,21 @@ impl<C: Core> Elab<C> {
         let mut pending: Vec<Alt> = alts;
         let mut out: Goals = Vec::new();
         if let Some(stx) = alts_stx {
-            let alt_stxs: Vec<Syntax> = stx.arg(2).args().to_vec();
-            for a in &alt_stxs {
-                let lhs = a.arg(0).arg(0);
+            // `expandInductionAlts?`: shared right-hand sides apply to each named alternative,
+            // and an omitted right-hand side is a hole that leaves the branch open.
+            let mut branches = Vec::new();
+            for alt in stx.arg(2).args() {
+                let rhs = alt.arg(1);
+                let rhs = if rhs.nargs() == 0 {
+                    Syntax::node(self.k.hole, vec![Syntax::atom("_")])
+                } else { rhs.arg(1) };
+                branches.extend(alt.arg(0).args().iter().map(|lhs| (lhs.clone(), rhs.clone())));
+            }
+            for (lhs, rhs) in branches {
                 let head = lhs.arg(1);
                 let explicit = head.arg(0).nargs() > 0;
                 let id = head.arg(1);
                 let vars: Vec<Name> = lhs.arg(2).args().iter().map(|v| v.ident_name().unwrap_or_else(|| self.m.n("_"))).collect();
-                let rhs = a.arg(1).arg(1);
                 let chosen: Vec<Alt> = if let Some(n) = id.ident_name() {
                     let n = self.m.st_ref().names.erase_macro_scopes(n);
                     let Some(i) = pending.iter().position(|alt| alt.name == n) else {
