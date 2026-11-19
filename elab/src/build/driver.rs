@@ -535,14 +535,14 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             let kernel0 = crate::instr::background();
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
-            // A deriving handler's command in its handler's scope (`meta`, visibility); any other command keeps the scope
-            // it leaves (`meta section`).
+            // A deriving handler's command runs in the namespace and visibility that generated it.
             let r = if let Some(h) = hscope {
-                let saved = (e.scope.meta, e.scope.public);
+                let saved = (e.scope.ns, e.scope.meta, e.scope.public);
+                e.scope.ns = h.namespace;
                 e.scope.meta |= h.meta;
                 e.scope.public = h.public;
                 let r = e.elab_command(&stx);
-                (e.scope.meta, e.scope.public) = saved;
+                (e.scope.ns, e.scope.meta, e.scope.public) = saved;
                 r
             } else {
                 e.elab_command(&stx)
