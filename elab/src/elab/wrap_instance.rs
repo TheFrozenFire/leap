@@ -228,7 +228,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether `e` mentions an unsafe constant (`Environment.hasUnsafe`).
-    fn mentions_unsafe(&self, e: Expr) -> bool {
+    pub(super) fn mentions_unsafe(&self, e: Expr) -> bool {
         let mut seen = rustc_hash::FxHashSet::default();
         let mut stack = vec![e];
         while let Some(e) = stack.pop() {
