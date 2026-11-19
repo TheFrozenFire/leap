@@ -958,7 +958,7 @@ impl<C: Core> Elab<C> {
         let header_raw = header;
         let header = self.m.instantiate_mvars(header);
         let value = self.m.mk_lambda(&bfvars, body)?;
-        let value = self.m.instantiate_mvars(value);
+        let value = self.fill_holes_from_where_finally(self.decl_name, value, val)?;
         let recursive = fun_local.is_some_and(|f| self.depends_on(value, f));
         let mut termination = termination;
         termination.extra_params = {

@@ -680,9 +680,9 @@ def attributeKind (env : Environment) (n : Name) : IO Nat := do
 def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
   return (getAttributeImpl env n).toOption.map (·.ref)
 
-/-- Whether attribute `n` is applied after the declaration is compiled (`AttributeApplicationTime.afterCompilation`). -/
-def attributeAfterCompilation (env : Environment) (n : Name) : IO Bool :=
-  return (getAttributeImpl env n).toOption.any (·.applicationTime == .afterCompilation)
+/-- The phase at which the registered handler runs, with the ordinary type-checking phase for unknown attributes. -/
+def attributeApplicationTime (env : Environment) (n : Name) : IO AttributeApplicationTime :=
+  return (getAttributeImpl env n).toOption.map (·.applicationTime) |>.getD .afterTypeChecking
 
 /-- `env` after the scope operations `ops` on scoped extension `ext`, in order: `pushScope` (0), `popScope` (1),
 `activateScoped ns` (2) or `setDelimitsLocal depth` (3), as Lean's `section`, `namespace`, `end`, `open` and `in`

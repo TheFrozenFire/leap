@@ -20,7 +20,8 @@ pub struct LetRecToLift {
     decl_name: Name,
     lctx: Ctx,
     ty: Expr,
-    val: Expr,
+    pub(super) parent_name: Name,
+    pub(super) val: Expr,
     pub(super) mvar: u32,
     termination: TerminationHints,
     binders: Syntax,
@@ -64,7 +65,7 @@ struct LetRecDeclView {
 }
 
 impl<C: Core> Elab<C> {
-    /// Lean's `expandWhereDecls`: `body where decls` as `let rec decls; body`.
+    /// Lean's `expandWhereDecls`: `body where decls` as `let rec decls; body` (or `body` when only `where finally`).
     pub(super) fn expand_where_decls(&mut self, where_decls: &Syntax, body: Syntax) -> Syntax {
         let mut decls = Vec::new();
         // `getSepArgs`: the declarations, every other child (a separator is `;` or an empty node).
@@ -73,6 +74,9 @@ impl<C: Core> Elab<C> {
                 decls.push(Syntax::atom(","));
             }
             decls.push(d.clone());
+        }
+        if decls.is_empty() {
+            return body;
         }
         let null = |me: &Self, v: Vec<Syntax>| Syntax::node(me.k.null, v);
         let head = null(self, vec![Syntax::atom("let"), Syntax::atom("rec")]);
@@ -128,6 +132,7 @@ impl<C: Core> Elab<C> {
                     fvar: self.m.fvar_id(x),
                     attrs: v.attrs.clone(),
                     decl_name: v.decl_name,
+                    parent_name: self.decl_name,
                     lctx,
                     ty: v.ty,
                     val: value,
