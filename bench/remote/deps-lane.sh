@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # deps-lane.sh OUT: the dependency validation of this checkout's HEAD into OUT (README): the parts of deps-part.sh,
-# each a remote-run of this checkout (small, then mathlib, on worker slots; mathlib-all at the same time on an xlarge
-# VM), a part whose remote-run fails before or around its build (exit 255) once more, then deps-board.py's board.
+# each a remote-run of this checkout (mathlib, the Mathlib modules the three projects import, first, on a worker
+# slot; then small on a worker slot and mathlib-all on an xlarge VM at the same time), a part whose remote-run fails
+# before or around its build (exit 255) once more, then deps-board.py's board.
 set -euo pipefail
 tree=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
 [ ! -e "$1" ] || { echo "deps-lane.sh: $1 exists" >&2; exit 1; }
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 git -C "$tree" rev-parse HEAD > "$out/revision"
-printf '%s\n' small mathlib mathlib-all > "$out/parts.txt"
+printf '%s\n' mathlib small mathlib-all > "$out/parts.txt"
 start=$(date +%s)
 # part PART [VAR=VALUE...]: deps-part.sh PART through remote-run, with the variables given; its stderr (the slot,
 # the build, the job's peak memory) in OUT/PART.remote.log.
@@ -24,7 +25,8 @@ part() {
   echo "$p: exit $s, $(( $(date +%s) - t )) s" >> "$out/timing.txt"
   [ "$s" = 255 ] || echo "$p" >> "$out/complete.txt"
 }
-{ part small; part mathlib; } &
+part mathlib
+part small &
 part mathlib-all REMOTE_TYPE=xlarge &
 wait
 echo "total: $(( $(date +%s) - start )) s" >> "$out/timing.txt"
