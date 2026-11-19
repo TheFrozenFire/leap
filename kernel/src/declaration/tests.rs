@@ -511,6 +511,70 @@ fn stock_eq_and_all_quotient_primitives_check_through_typed_ingress() {
     assert!(typed.declare(bad).is_err());
 }
 
+fn quotient_type_fixture() -> (Input, Signature) {
+    let mut input = input();
+    let mut doc = Document::default();
+    let source = include_str!("../../tests/api/quotient.ndjson");
+    for line in source.lines().skip(1) {
+        match crate::ingest::decode(&mut doc, line).unwrap() {
+            Record::Other(v) => {
+                if let Some(quot) = v.get("quot") {
+                    assert_eq!(&*quot.field("kind").unwrap().as_str().unwrap(), "type");
+                    let signature = raw_signature(&input, quot);
+                    return (input, signature);
+                }
+                typed_record(&mut input, v).unwrap();
+            }
+            term => input.commit(term).unwrap(),
+        }
+    }
+    panic!("missing Quot type fixture")
+}
+
+fn reject_quotient_type(input: &mut Input, signature: Signature) {
+    let name = signature.name;
+    let error = input
+        .declare(Declaration::Quotient {
+            signature,
+            kind: QuotientKind::Type,
+        })
+        .unwrap_err();
+    assert_eq!(error.to_string(), "quotient declaration type mismatch");
+    assert!(input.env.get(name).is_err());
+}
+
+#[test]
+fn quotient_type_rejects_an_unused_numeral_without_nat_constructors() {
+    let (mut input, mut signature) = quotient_type_fixture();
+    let nat = input.env.name("Nat");
+    let one = input.t.succ(0);
+    let type_one = input.t.node(Node::Sort(one));
+    input
+        .declare(Declaration::Axiom {
+            signature: sig(nat, &[], type_one),
+            unsafe_: false,
+        })
+        .unwrap();
+    input.flush().unwrap();
+    let zero = input.env.str_name(nat, "zero");
+    assert!(input.env.get(zero).is_err());
+
+    let nat_type = input.t.constant(nat, &[]);
+    let numeral = input.t.node(Node::Nat(std::sync::Arc::new(0u32.into())));
+    signature.ty = input.t.node(Node::Let(nat_type, numeral, signature.ty));
+    reject_quotient_type(&mut input, signature);
+}
+
+#[test]
+fn quotient_type_rejects_an_unused_free_local() {
+    let (mut input, mut signature) = quotient_type_fixture();
+    let universe = input.t.level(Univ::Param(signature.params[0]));
+    let sort = input.t.node(Node::Sort(universe));
+    let local = input.t.node(Node::Free(0));
+    signature.ty = input.t.node(Node::Let(sort, local, signature.ty));
+    reject_quotient_type(&mut input, signature);
+}
+
 fn sig(name: Name, params: &[Name], ty: Expr) -> Signature {
     Signature {
         name,
