@@ -304,7 +304,7 @@ def FrameSpec.termContext (s : FrameSpec) : Term.Context :=
     | none => m
   let sectionFVars := s.sectionFVars.foldl (init := {}) fun m (n, e) => m.insert n e
   { declName? := s.declName?, mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
-    heedElabAsElim := s.heedElabAsElim, inPattern := s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
+    heedElabAsElim := s.heedElabAsElim, inPattern := s.inPattern, implicitLambda := !s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
     isMetaSection := s.isMetaSection, sectionVars, sectionFVars }
 
 /-- The let variables `whnf` unfolds below default zeta-delta (`Meta.Context.zetaDeltaSet`) of Lean code calling the
