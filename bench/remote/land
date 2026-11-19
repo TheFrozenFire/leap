@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# land: land this checkout's HEAD on origin/main. Merges origin/main into it, checks that the merged tree compiles
+# (`REMOTE_BUILD=check remote-run true`: cargo check of elab and lean-meta's lake build, on the checkout's own slot,
+# whose builds are warm), and pushes HEAD to main. When the push is rejected because main moved meanwhile, merges
+# again and pushes, checking again first only when main's new commits change Rust or Lean sources or build files.
+# Needs a clean checkout (no changes to tracked files, no untracked Rust or Lean files): the check sees what the
+# checkout has, the push only what is committed. Exits nonzero, saying why, on a merge conflict, a failed check or
+# a push rejected for another reason.
+set -euo pipefail
+remote=$(dirname "$(readlink -f "$0")")
+cd "$(git rev-parse --show-toplevel)"
+dirty=$({ git status --porcelain --untracked-files=no; git ls-files -o --exclude-standard | grep -E '\.(rs|lean)$' || true; } | head -5)
+[ -z "$dirty" ] || { echo "land: commit or remove these first:"; echo "$dirty"; exit 1; } >&2
+sources='\.(rs|lean)$|(^|/)(Cargo\.(toml|lock)|build\.rs|lakefile\.(lean|toml)|lake-manifest\.json|lean-toolchain)$'
+merge() {
+  git fetch -q origin
+  git merge -q --no-edit origin/main || { echo "land: merging origin/main conflicts; resolve, commit and run land again" >&2; exit 1; }
+}
+check() {
+  echo "land: checking that $(git rev-parse --short HEAD) compiles" >&2
+  REMOTE_BUILD=check "$remote/remote-run" true || { echo "land: the merged tree does not compile (above); fix it and run land again" >&2; exit 1; }
+}
+merge
+check
+checked=$(git rev-parse origin/main)
+err=$(mktemp)
+trap 'rm -f "$err"' EXIT
+while ! git push -q origin HEAD:main 2> "$err"; do
+  git fetch -q origin
+  git merge-base --is-ancestor origin/main HEAD && { cat "$err"; echo "land: the push was rejected, not because main moved" >&2; exit 1; } >&2
+  echo "land: main moved since the merge; merging it again" >&2
+  merge
+  if git diff --name-only "$checked" origin/main | grep -qE "$sources"; then
+    check
+  else
+    echo "land: main moved without source changes; pushing again" >&2
+  fi
+  checked=$(git rev-parse origin/main)
+done
+echo "land: $(git rev-parse --short HEAD) is on main" >&2

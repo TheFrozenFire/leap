@@ -94,7 +94,7 @@ pub enum Record {
     Projection { name: Name, ctor: Name, nparams: u32, i: u32, from_class: bool },
     NoConfusion { name: Name, arity: u32, shape: NoConfusionShape },
     SparseCasesOn { name: Name, ind_name: Name, major_pos: u32, arity: u32, ctors: Vec<Name> },
-    Matcher { name: Name, num_params: u32, num_discrs: u32, alt_num_params: Vec<u32>, alt_infos: Vec<AltInfo>, u_elim_pos: Option<u32>, discr_infos: Vec<Option<Name>>, overlaps: Vec<Value> },
+    Matcher { name: Name, num_params: u32, num_discrs: u32, alt_num_params: Vec<u32>, alt_infos: Vec<AltInfo>, u_elim_pos: Option<u32>, discr_infos: Vec<Option<Name>>, overlaps: Vec<(u32, Vec<u32>)> },
     CongrKinds { name: Name, kinds: Vec<String> },
     Congr { name: Name, fun: Name, hyps: Vec<u32>, priority: u32, scope: Scope },
     FunIndInfo { name: Name, fun_name: Name, level_mask: Vec<bool>, params: Vec<String> },
@@ -284,7 +284,15 @@ impl Record {
                     let mut dr = Reader { names: r.names, v: d };
                     discr_infos.push(dr.opt_name("hName")?);
                 }
-                Record::Matcher { name, num_params, num_discrs, alt_num_params, alt_infos, u_elim_pos, discr_infos, overlaps: r.values("overlaps")? }
+                let os = r.field("overlaps")?.as_array().ok_or("matcher overlaps")?;
+                let mut overlaps = Vec::with_capacity(os.len());
+                for o in os {
+                    let alt = o[0].as_u64().ok_or_else(|| format!("a matcher overlap {o}"))? as u32;
+                    let with = o[1].as_array().ok_or_else(|| format!("a matcher overlap {o}"))?
+                        .iter().map(|x| x.as_u64().map(|x| x as u32).ok_or_else(|| format!("a matcher overlap {o}"))).collect::<R<Vec<_>>>()?;
+                    overlaps.push((alt, with));
+                }
+                Record::Matcher { name, num_params, num_discrs, alt_num_params, alt_infos, u_elim_pos, discr_infos, overlaps }
             }
             "congrKinds" => Record::CongrKinds { name: r.name("congrKinds")?, kinds: r.strings("kinds")? },
             "congr" => Record::Congr { name: r.name("congr")?, fun: r.name("fun")?, hyps: r.nats("hyps")?, priority: r.nat("priority")?, scope: r.scope()? },
@@ -384,7 +392,7 @@ impl Record {
                 put("altInfos", Value::Array(alt_infos.iter().map(|a| json!({ "hasUnitThunk": a.has_unit_thunk, "numFields": a.num_fields, "numOverlaps": a.num_overlaps })).collect()));
                 put("uElimPos", json!(u_elim_pos));
                 put("discrInfos", Value::Array(discr_infos.iter().map(|h| json!({ "hName": on(*h) })).collect()));
-                put("overlaps", Value::Array(overlaps.clone()));
+                put("overlaps", Value::Array(overlaps.iter().map(|(a, w)| json!([a, w])).collect()));
             }
             Record::CongrKinds { name, kinds } => { put("congrKinds", n(*name)); put("kinds", json!(kinds)); }
             Record::Congr { name, fun, hyps, priority, scope } => {
