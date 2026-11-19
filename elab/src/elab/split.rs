@@ -175,7 +175,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn simp_if(&mut self, hyp: Option<crate::name::Name>, goals: &mut Goals) -> R<bool> {
         let g = self.main_goal_pub(goals)?;
         self.goal_type(g);
-        let cfg = super::simp::SimpCfg { neutral: true, dsimp: false, fail_if_unchanged: false, ..Default::default() };
+        let cfg = super::simp::SimpCfg { dsimp: false, fail_if_unchanged: false, ..super::simp::SimpCfg::neutral() };
         let mut ctx = super::simp::SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
         ctx.may_close_goal = false;

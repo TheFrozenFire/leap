@@ -54,6 +54,7 @@ pub struct SimpCfg {
     pub dsimp: bool,
     pub fail_if_unchanged: bool,
     pub zeta_delta: bool,
+    pub zeta_unused: bool,
     /// Lean's `Simp.neutralConfig`: no reduction steps (`iota` off as well).
     pub neutral: bool,
     /// Matcher and recursor applications reduced or rewritten by their equations (`simpMatch`).
@@ -82,6 +83,7 @@ impl Default for SimpCfg {
             dsimp: true,
             fail_if_unchanged: true,
             zeta_delta: false,
+            zeta_unused: true,
             neutral: false,
             iota: true,
             contextual: false,
@@ -91,6 +93,12 @@ impl Default for SimpCfg {
             implicit_def_eq_proofs: true,
             congr_consts: true,
         }
+    }
+}
+
+impl SimpCfg {
+    pub fn neutral() -> Self {
+        Self { neutral: true, iota: false, zeta_unused: false, ..Default::default() }
     }
 }
 
@@ -1084,7 +1092,7 @@ impl<C: Core> Elab<C> {
         }
         let core = self.m.st().apps(f, &args[..num]);
         let extra: Vec<Expr> = args[num..].to_vec();
-        if !self.m.with_transparency(T::Instances, |m| m.is_def_eq(lhs, core))? {
+        if !self.simp_def_eq(&ctx.cfg, lhs, core)? {
             return Ok(None);
         }
         let mut modified = false;
@@ -1149,7 +1157,7 @@ impl<C: Core> Elab<C> {
             let r = self.with_new_lemmas(ctx, &locals, |me, ctx| me.simp(ctx, lhs))?;
             let (m, zs) = self.m.st_ref().app_args(args[args.len() - 1]);
             let val = self.m.mk_lambda(&zs, r.expr)?;
-            if !self.m.with_transparency(T::Instances, |me| me.is_def_eq(m, val))? {
+            if !self.simp_def_eq(&ctx.cfg, m, val)? {
                 return err("congr: hypothesis failed");
             }
             let mut proof = self.get_proof(r)?;
@@ -2356,7 +2364,7 @@ impl<C: Core> Elab<C> {
                         continue;
                     }
                     let key = (proof, extra, e);
-                    let mvar_free = !self.m.st_ref().ex.has_any_mvar(e);
+                    let mvar_free = !ctx.cfg.neutral && ctx.cfg.iota && !ctx.cfg.zeta_delta && ctx.unfold_fvars.is_empty() && !self.m.st_ref().ex.has_any_mvar(e);
                     if mvar_free && self.simp_unify_failed.contains(&key) {
                         continue;
                     }
@@ -2410,6 +2418,24 @@ impl<C: Core> Elab<C> {
         Ok(Some(r))
     }
 
+    /// `withSimpMetaConfig` at the simplifier's matching points. Synthesis and dischargers
+    /// outside the comparison use their enclosing configuration.
+    fn simp_def_eq(&mut self, cfg: &SimpCfg, lhs: Expr, rhs: Expr) -> R<bool> {
+        let old = *self.m.cfg_mut();
+        let c = self.m.cfg_mut();
+        c.no_beta = cfg.neutral;
+        c.no_iota = !cfg.iota;
+        c.no_zeta = cfg.neutral;
+        c.no_zeta_have = false;
+        c.no_zeta_unused = !cfg.zeta_unused;
+        c.proj_none = cfg.neutral;
+        c.proj_i = false;
+        c.proj_yes = false;
+        let result = self.m.with_transparency(T::Reducible, |m| m.is_def_eq(lhs, rhs));
+        *self.m.cfg_mut() = old;
+        result
+    }
+
     fn try_theorem_core(&mut self, ctx: &mut SimpCtx, e: Expr, val: Expr, perm: bool, rfl: bool) -> R<Option<SRes>> {
         // A constant at fresh universe levels over an inductive conclusion: its type's levels and binders are
         // substituted together.
@@ -2433,7 +2459,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.instantiate_mvars(ty);
         let ty = self.m.whnf(ty);
         let Some((_, lhs, rhs0, _)) = self.eq_parts(ty) else { return Ok(None) };
-        let ok = self.m.with_transparency(T::Reducible, |m| m.is_def_eq(lhs, e))?;
+        let ok = self.simp_def_eq(&ctx.cfg, lhs, e)?;
         if self.trace_simp {
             eprintln!("  try {} =?= {} : {}", self.show(lhs), self.show(e), ok);
         }
@@ -2763,7 +2789,7 @@ impl<C: Core> Elab<C> {
             }
         }
         let r = self.simp(ctx, e)?;
-        if let Some(proof) = self.discharge_rfl(r.expr)? {
+        if let Some(proof) = self.discharge_rfl(&ctx.cfg, r.expr)? {
             let h = self.get_proof(r)?;
             return Ok(Some(self.mk_const_app("Eq.mpr", &[crate::level::LevelStore::ZERO], &[e, r.expr, h, proof])));
         }
@@ -2776,7 +2802,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `dischargeRfl`: the conclusion of a quantified premise can determine
     /// a higher-order parameter absent from the left-hand side of the simp lemma.
-    fn discharge_rfl(&mut self, ty: Expr) -> R<Option<Expr>> {
+    fn discharge_rfl(&mut self, cfg: &SimpCfg, ty: Expr) -> R<Option<Expr>> {
         if !self.m.st_ref().has_mvar(ty) {
             return Ok(None);
         }
@@ -2791,7 +2817,7 @@ impl<C: Core> Elab<C> {
             {
                 return Ok(None);
             }
-            if !self.m.with_transparency(T::Reducible, |m| m.is_def_eq(lhs, rhs))? {
+            if !self.simp_def_eq(cfg, lhs, rhs)? {
                 return Ok(None);
             }
             let u = self.m.get_level(t)?;
@@ -4606,7 +4632,7 @@ impl<C: Core> Elab<C> {
                 UnfoldPre::Delta(c)
             }
         };
-        let cfg = SimpCfg { neutral: true, ..SimpCfg::default() };
+        let cfg = SimpCfg::neutral();
         let mut ctx = SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
         ctx.unfold_pre = Some(pre);
