@@ -577,10 +577,15 @@ impl<C: Core> Elab<C> {
     fn file_inductives(&mut self, cmds: &[Syntax]) -> R<()> {
         let mut names = Vec::new();
         let mut attrs: Vec<Vec<Syntax>> = Vec::new();
+        let mods = cmds[0].arg(0);
+        let unsafe_ = mods.has_atom("unsafe");
         for c in cmds {
             let mods = c.arg(0);
-            if mods.has_atom("unsafe") || mods.has_atom("partial") {
-                return err("inductive modifiers not supported yet");
+            if mods.has_atom("noncomputable") {
+                return err("Invalid modifier: Inductive declarations cannot be marked as `noncomputable`");
+            }
+            if mods.has_atom("partial") {
+                return err("Invalid modifier: Inductive declarations cannot be marked as `partial`");
             }
             attrs.push(if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() });
             let name = self.file_decl_name(c)?;
@@ -589,7 +594,14 @@ impl<C: Core> Elab<C> {
             }
             names.push(name);
         }
-        let mods = cmds[0].arg(0);
+        if let Some((_, &name)) = cmds.iter().zip(&names).find(|(c, _)| c.arg(0).has_atom("unsafe") != unsafe_) {
+            let names_store = &self.m.st_ref().names;
+            let (first, other) = if unsafe_ { ("unsafe", "safe") } else { ("safe", "unsafe") };
+            return err(format!(
+                "Invalid mutually inductive types: `{}` is {other}, but `{}` is {first}\n\nNote: Safe and unsafe inductive declarations cannot both occur in the same `mutual` block",
+                names_store.display(name), names_store.display(names[0]),
+            ));
+        }
         let private = self.decl_private(&mods);
         // A block with a `coinductive` command elaborates its types as the flat inductive predicates `p._functor`.
         let coinductive = cmds.iter().any(|c| c.arg(1).kind() == self.k.coinductive);
@@ -644,7 +656,7 @@ impl<C: Core> Elab<C> {
             super::inductive::IndView { d: d.clone(), ctors, name: names[i], short: users[i] }
         }).collect();
         let declaration_namespace = self.scope.ns;
-        let r = self.elab_inductives(&views, &vars);
+        let r = self.elab_inductives(&views, &vars, unsafe_ && !coinductive);
         self.scope = scope;
         self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
         let block = r?;
@@ -1032,7 +1044,8 @@ impl<C: Core> Elab<C> {
             let name = self.m.st().names.str(proj, "_inherited_default");
             let ty = self.m.infer(value)?;
             let ty = self.m.instantiate_mvars(ty);
-            let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false };
+            let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
+            let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_ };
             self.add_derived(c, exported, &[])?;
             self.fork_command_aux_names(1);
         }
@@ -1041,7 +1054,8 @@ impl<C: Core> Elab<C> {
             let name = self.m.st().names.str(proj, "_default");
             let ty = self.m.infer(value)?;
             let ty = self.m.instantiate_mvars(ty);
-            let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false };
+            let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
+            let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_ };
             self.add_derived(c, exported, &[])?;
             self.fork_command_aux_names(1);
             if let Some(f) = fields.iter_mut().find(|f| f.name == field) {
