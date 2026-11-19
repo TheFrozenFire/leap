@@ -670,6 +670,11 @@ impl<C: Core> Elab<C> {
         // The types were hidden only while they were elaborated; their constructions and the commands after them
         // see them.
         self.m.set_hidden(&[]);
+        for (&name, cmd) in users.iter().zip(cmds) {
+            if cmd.arg(0).arg(3).has_atom("protected") {
+                self.tag_construction(name, &["protected"]);
+            }
+        }
         // The block's recursors: each type's, then the nested occurrences' auxiliary ones (`rec_<i>`).
         let mut rec_names: Vec<Name> = block.iter().map(|c| c.name).collect();
         let nested = match self.m.env().get(types[0]).map(|c| &c.kind) {
