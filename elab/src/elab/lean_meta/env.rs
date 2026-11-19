@@ -3247,7 +3247,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
         let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
         let key = State(lean_rt::images::mk_name("Elab.async"));
-        let async_check = super::options::bool_value(opts.0, key.0, 0) != 0 && aux.len() == 1;
+        // The native file builder sets the default checking mode. An interpreted command may
+        // override it around `addDecl` to observe a kernel exception before it continues.
+        let async_default = rt.host.elab().m.opts().elab_async;
+        let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
         let elab = rt.host.elab();
         let result = (|| {
