@@ -3,7 +3,7 @@ use crate::core::Core;
 use super::{Elab, SynthKind};
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
-use crate::meta::{MKind, R, err};
+use crate::meta::{Ex, MKind, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
