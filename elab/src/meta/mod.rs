@@ -287,6 +287,8 @@ pub struct Opts {
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
+    /// `genInjectivity`
+    pub gen_injectivity: bool,
 }
 
 impl Default for Opts {
@@ -306,6 +308,7 @@ impl Default for Opts {
             proofs_in_public: false,
             defeq_use_backward: false,
             max_rec_depth: 512,
+            gen_injectivity: true,
         }
     }
 }
@@ -329,6 +332,7 @@ impl Opts {
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
+            "genInjectivity" => self.gen_injectivity = on,
             _ => {}
         }
     }
