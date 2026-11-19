@@ -22,7 +22,7 @@ use crate::name::{mk_cached_name_num, mk_cached_name_str};
 use crate::obj::*;
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 4;
+pub const VERSION: u64 = 5;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
@@ -75,6 +75,10 @@ pub struct NativeCtx {
     pub name_node: unsafe extern "C" fn(u64, u64, u64) -> u64,
     pub name_cmp: unsafe extern "C" fn(u64, u64) -> u64,
     pub app_data: unsafe extern "C" fn(u64, u64) -> u64,
+    /// The runtime thread's small-object free lists and heartbeat count (`obj::small_lists`), which native code pops
+    /// and counts as `alloc_ctor` does, calling it when a list is empty.
+    pub heads: *mut *mut u8,
+    pub beats: *mut u64,
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the
@@ -350,6 +354,8 @@ impl State {
             name_node: n_name_node,
             name_cmp: n_name_cmp,
             app_data: n_app_data,
+            heads: small_lists().0,
+            beats: small_lists().1,
         });
         Box::new(State { ctx, tables, modules: Vec::new(), by_index: Default::default(), trap: None })
     }

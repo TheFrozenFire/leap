@@ -34,6 +34,8 @@ const TABLE: u32 = 120;
 const NAME_NODE: u32 = 128;
 const NAME_CMP: u32 = 136;
 const APP_DATA: u32 = 144;
+const HEADS: u32 = 152;
+const BEATS: u32 = 160;
 
 const MAX_SMALL_NAT: u64 = (usize::MAX >> 1) as u64;
 
@@ -371,11 +373,60 @@ impl Fun<'_> {
         self.line("ret i64 0");
         MSGS.with(|m| m.borrow_mut().push((g, msg.as_bytes().to_vec())));
     }
+    /// A constructor object, its header set and its scalar area zeroed, as `obj::alloc_ctor` makes it: a small one from
+    /// the thread's free list when it has a cell (`obj::small_lists`), else from the runtime.
     fn alloc_ctor(&mut self, tag: u32, objs: u32, scalars: u32) -> String {
-        let f = self.rt_fn(ALLOC_CTOR);
-        let o = self.t();
-        self.line(&format!("{o} = call i64 {f}(i64 {tag}, i64 {objs}, i64 {scalars})"));
-        o
+        let sz = (8 + 8 * objs as u64 + scalars as u64 + 7) & !7;
+        let slow_call = |me: &mut Self| {
+            let f = me.rt_fn(ALLOC_CTOR);
+            let o = me.t();
+            me.line(&format!("{o} = call i64 {f}(i64 {tag}, i64 {objs}, i64 {scalars})"));
+            o
+        };
+        if sz > lean_rt::obj::SMALL_BYTES as u64 {
+            return slow_call(self);
+        }
+        let hp = self.t();
+        self.line(&format!("{hp} = getelementptr i8, ptr %ctx, i64 {HEADS}"));
+        let heads = self.t();
+        self.line(&format!("{heads} = load ptr, ptr {hp}"));
+        let list = self.t();
+        self.line(&format!("{list} = getelementptr ptr, ptr {heads}, i64 {}", sz / 8));
+        let cell = self.t();
+        self.line(&format!("{cell} = load ptr, ptr {list}"));
+        let none = self.t();
+        self.line(&format!("{none} = icmp eq ptr {cell}, null"));
+        let (fast, slow, done) = (self.l(), self.l(), self.l());
+        self.line(&format!("br i1 {none}, label %{slow}, label %{fast}, !prof !0"));
+        self.begin(&fast);
+        let next = self.t();
+        self.line(&format!("{next} = load ptr, ptr {cell}"));
+        self.line(&format!("store ptr {next}, ptr {list}"));
+        let bp = self.t();
+        self.line(&format!("{bp} = getelementptr i8, ptr %ctx, i64 {BEATS}"));
+        let beats = self.t();
+        self.line(&format!("{beats} = load ptr, ptr {bp}"));
+        let b = self.t();
+        self.line(&format!("{b} = load i64, ptr {beats}"));
+        let b1 = self.t();
+        self.line(&format!("{b1} = add i64 {b}, 1"));
+        self.line(&format!("store i64 {b1}, ptr {beats}"));
+        // The header: count 1, byte size, object fields, tag.
+        let header = 1u64 | (sz << 32) | ((objs as u64) << 48) | ((tag as u64) << 56);
+        self.line(&format!("store i64 {}, ptr {cell}", header as i64));
+        for w in (1 + objs as u64)..(sz / 8) {
+            let p = self.t();
+            self.line(&format!("{p} = getelementptr i64, ptr {cell}, i64 {w}"));
+            self.line(&format!("store i64 0, ptr {p}"));
+        }
+        let o_fast = self.t();
+        self.line(&format!("{o_fast} = ptrtoint ptr {cell} to i64"));
+        self.line(&format!("br label %{done}"));
+        self.begin(&slow);
+        let o_slow = slow_call(self);
+        self.line(&format!("br label %{done}"));
+        self.begin(&done);
+        self.phi((&o_fast, &fast), (&o_slow, &slow))
     }
 
     /// A call of slot `k` on argument words `vs`, through the table.

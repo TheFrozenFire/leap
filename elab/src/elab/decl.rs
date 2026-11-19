@@ -54,6 +54,8 @@ pub struct Elaborated {
     pub hints: Option<crate::env::Hints>,
     /// Added by an `addDecl` with no export rule (a mutual declaration of several definitions): exported as it is.
     pub as_is: bool,
+    /// Attributes of lifted `let rec` and `where` declarations, in the order the declarations were added.
+    pub lifted_attrs: Vec<(Name, Vec<Syntax>)>,
 }
 
 /// An entry of the elaboration data an auxiliary declaration replaced.

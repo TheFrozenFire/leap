@@ -1262,11 +1262,12 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
         let el = unsafe { &*rt.host.elab };
         el.m.assignment(i).is_some() || el.m.delayed(i).is_some()
     };
-    // The open metavariables assigned since the version: from the engine's trail while it only grew since, else by
-    // looking at each.
+    // The open metavariables assigned since the version: from the engine's trail past the lowest point it went down
+    // to since, or by looking at each when they are fewer.
     let since = if scanned { None } else {
         let el = unsafe { &*rt.host.elab };
-        rt.host.sync.versions[top].saved.as_ref().and_then(|s| el.m.assigned_since(s))
+        let v = &rt.host.sync.versions[top];
+        v.saved.as_ref().and_then(|s| el.m.assigned_since(s, v.open.len()))
     };
     let mut fresh: Vec<u32> = if scanned { Vec::new() } else if let Some(ids) = since {
         let open = &rt.host.sync.versions[top].open;
