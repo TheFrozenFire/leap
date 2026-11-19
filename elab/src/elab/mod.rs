@@ -605,6 +605,7 @@ impl<C: Core> Elab<C> {
         self.auto_bound_sorries.clear();
         self.unknown_dotted = None;
         self.aux_decls.clear();
+        self.aux_rec_decls.clear();
         self.simp_unify_failed.clear();
         self.omega_heads.clear();
         self.simp_param_deps.clear();
