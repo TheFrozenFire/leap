@@ -592,11 +592,13 @@ pub struct Rt<H: Host> {
     pub io: crate::prims::io::Io,
     /// Native code, once loaded.
     pub(crate) native: Option<Box<crate::native::State>>,
+    /// Prepared code kept across runs ([`Rt::open_prepared`]).
+    pub(crate) prepared: Option<Box<crate::prepared::Store>>,
 }
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), native: None }
+        Rt { name_prefixes: Vec::new(), fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), native: None, prepared: None }
     }
 
     #[inline]
@@ -812,8 +814,33 @@ impl<H: Host> Rt<H> {
         name_string(self.fns[f as usize].name)
     }
 
+    /// The registrations that decide how code is prepared: primitives, replacements and their ownership.
+    pub(crate) fn registrations(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        for (kind, t) in [("prim", &self.prims), ("over", &self.overrides), ("specialized", &self.specialized)] {
+            for es in t.0.values() {
+                for (n, _, own) in es {
+                    v.push(format!("{kind} {n} {own:?}"));
+                }
+            }
+        }
+        v.sort();
+        v
+    }
+
     fn code(&mut self, f: u32) -> &'static Prog {
         if let Some(c) = self.fns[f as usize].code {
+            return c;
+        }
+        if self.prepared.is_some()
+            && let Some(p) = self.prepared_code(f)
+        {
+            let c: &'static Prog = Box::leak(Box::new(p));
+            let fun = &mut self.fns[f as usize];
+            fun.code = Some(c);
+            if matches!(fun.kind, Kind::Ir) && c.np > 0 && fun.native.is_none() {
+                self.entry[f as usize] = Entry::Ir(c);
+            }
             return c;
         }
         struct Res<'a, H: Host>(&'a mut Rt<H>, Vec<u32>);
@@ -827,15 +854,22 @@ impl<H: Host> Rt<H> {
         let head = self.fns[f as usize].head.take().unwrap();
         let mut res = Res(self, Vec::new());
         let mut tree = unsafe { decode_code(&head, &mut res) };
-        for g in std::mem::take(&mut res.1) {
+        let decoded = std::mem::take(&mut res.1);
+        for &g in &decoded {
             let callee = &self.fns[g as usize];
             if matches!(callee.kind, Kind::Prim(..)) && callee.head.as_ref().is_some_and(|h| h.ext.is_some()) {
                 self.externs_reached.insert(g);
             }
         }
+        let mut inlined = Vec::new();
         if !self.trace {
-            crate::inline::inline(&mut tree, &mut |g| self.inline_body(f, g));
+            crate::inline::inline(&mut tree, &mut |g| {
+                let b = self.inline_body(f, g);
+                if b.is_some() { inlined.push(g); }
+                b
+            });
         }
+        let lits = if self.prepared.is_some() { crate::prepared::literals(&tree) } else { Vec::new() };
         let bi = |g: u32| self.builtin(g);
         let c: &'static Prog = Box::leak(Box::new(flatten(f, tree, &bi)));
         let fun = &mut self.fns[f as usize];
@@ -843,6 +877,9 @@ impl<H: Host> Rt<H> {
         fun.code = Some(c);
         if matches!(fun.kind, Kind::Ir) && c.np > 0 && fun.native.is_none() {
             self.entry[f as usize] = Entry::Ir(c);
+        }
+        if self.prepared.is_some() {
+            self.record_prepared(f, c, &decoded, &inlined, &lits);
         }
         c
     }
@@ -889,7 +926,7 @@ impl<H: Host> Rt<H> {
     }
 
     /// The inline form of a runtime primitive or core operation with a matching ownership ABI.
-    fn builtin(&self, f: u32) -> Option<Bi> {
+    pub(crate) fn builtin(&self, f: u32) -> Option<Bi> {
         let fun = &self.fns[f as usize];
         let h = fun.head.as_ref()?;
         if matches!(fun.kind, Kind::Ir) {
@@ -911,7 +948,7 @@ impl<H: Host> Rt<H> {
         }
         let bi = (*fun.primitive_builtin.get_or_init(|| builtin(&name_string(fun.name))))?;
         // These inline forms implement the corresponding host replacement with the same ownership ABI.
-        if fun.host && !matches!(bi, Bi::ExprData | Bi::ExprMkAppData | Bi::ExprApp | Bi::NameStr | Bi::NameNum | Bi::NameLt | Bi::NameCmp) {
+        if fun.host && !bi.for_host() {
             return None;
         }
         let owned = h.params.iter().any(|p| p.ty.is_obj() && !p.borrow);

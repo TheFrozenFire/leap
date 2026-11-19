@@ -146,6 +146,11 @@ impl Head {
         self.decoded.get().map_or_else(|| unsafe { tag(self.source) != 0 }, |h| h.ext.is_some())
     }
 
+    /// The declaration object the signature is decoded from (the box of 0 for one given decoded).
+    pub fn source(&self) -> O {
+        self.source
+    }
+
     pub fn extern_symbols(&self) -> Option<&[String]> {
         if self.is_extern() { self.ext.as_deref() } else { None }
     }

@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""deps-board.py OUT: the board of a dependency validation (remote/deps-lane.sh's OUT).
+
+For each part that ran (OUT/complete.txt; a part whose remote-run failed twice did not), its summary.json (complete:
+the build recorded exactly the expected modules) and, per package, the modules expected (owners.json), recorded, built
+and compatible with stock on own imports (built, compatible and not on stand-ins). Writes OUT/board.txt, OUT/passes.txt
+(`PART PACKAGE MODULE`, one compatible module on own imports each) and, against the run of the closest earlier
+revision beside OUT that has passes.txt (OUT/previous), OUT/newly-failing.txt: its passes in the parts both runs ran
+that this run lacks. Prints the board."""
+import json, subprocess, sys
+from pathlib import Path
+
+out = Path(sys.argv[1]).resolve()
+repo = Path(__file__).resolve().parent.parent
+
+
+def lines(p):
+    return p.read_text().splitlines() if p.exists() else []
+
+
+def ran(run):
+    return set(lines(run / 'complete.txt'))
+
+
+board, items = [], set()
+for part in lines(out / 'parts.txt'):
+    d = out / part
+    if part not in ran(out):
+        board.append(f'{part}: did not run (see {part}.remote.log)')
+        continue
+    summary = json.loads((d / 'summary.json').read_text()) if (d / 'summary.json').exists() else None
+    if summary is None:
+        board.append(f'{part}: no summary: the build did not start (see {part}/log)')
+        continue
+    state = 'complete' if summary['complete'] else f'INCOMPLETE ({summary["recorded"]} of {summary["expected"]} recorded)'
+    board.append(f'{part}: {summary["compatibleOnOwnImports"]}/{summary["expected"]} compatible on own imports, {state}')
+    owners = json.loads((d / 'owners.json').read_text()) if (d / 'owners.json').exists() else {}
+    for package in sorted(set(owners.values())):
+        rows = [json.loads(l) for l in lines(d / 'packages' / package / 'status.jsonl')]
+        built = [r for r in rows if r['status'] == 'built' and not r['onStandIns']]
+        good = [r for r in built if r.get('compatible')]
+        items |= {f'{part} {package} {r["module"]}' for r in good}
+        expected = sum(1 for p in owners.values() if p == package)
+        board.append(f'  {package}: {len(good)}/{expected} compatible, {len(built)} built on own imports, {len(rows)} recorded')
+(out / 'passes.txt').write_text(''.join(f'{i}\n' for i in sorted(items)))
+
+rev = (out / 'revision').read_text().strip()
+
+
+def git(*a):
+    return subprocess.run(['git', '-C', str(repo), *a], capture_output=True, text=True)
+
+
+def depth(p):
+    r = (p / 'revision').read_text().strip()
+    if git('merge-base', '--is-ancestor', r, rev).returncode != 0:
+        return None
+    return int(git('rev-list', '--count', r).stdout), (p / 'passes.txt').stat().st_mtime
+
+
+runs = [(d, p) for p in out.parent.iterdir() if p != out and (p / 'passes.txt').exists() and (p / 'revision').exists()
+        for d in [depth(p)] if d is not None]
+if runs:
+    prev = max(runs, key=lambda x: x[0])[1]
+    both = ran(out) & ran(prev)
+    before = {i for i in lines(prev / 'passes.txt') if i.split(' ', 1)[0] in both}
+    now = {i for i in items if i.split(' ', 1)[0] in both}
+    (out / 'previous').write_text(f'{prev.name}\n')
+    (out / 'newly-failing.txt').write_text(''.join(f'{i}\n' for i in sorted(before - now)))
+    board.append(f'against {prev.name} ({(prev / "revision").read_text().strip()[:12]}), parts {" ".join(sorted(both))}: '
+                 f'{len(before - now)} newly failing, {len(now - before)} newly passing')
+    board += [f'  newly failing: {i}' for i in sorted(before - now)[:50]]
+(out / 'board.txt').write_text(''.join(f'{l}\n' for l in board))
+print('\n'.join(board))

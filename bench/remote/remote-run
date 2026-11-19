@@ -86,6 +86,9 @@ tmps+=("$changed" "$deleted")
   if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f" >> "$changed"; else printf '%s\0' "$f" >> "$deleted"; fi
 done)
 [ ! -s "$changed" ] || vm_rsync "$id" -a --from0 --files-from="$changed" "$top/" "$id:$top/"
+# The copies take the time of the sync: with the caller's times, a VM that built other contents of a file later than
+# the caller last changed it would take its earlier build for current.
+[ ! -s "$changed" ] || vm_ssh "$id" "cd '$top' && xargs -0 -r touch --no-dereference" < "$changed"
 [ ! -s "$deleted" ] || vm_ssh "$id" "cd '$top' && xargs -0 rm -f" < "$deleted"
 
 if [ "$role" = kernel ]; then
