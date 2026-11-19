@@ -12,6 +12,7 @@ use crate::syntax::Syntax;
 pub mod dev;
 mod eqn_types;
 mod eqns;
+pub(super) use eqns::EquationViews;
 mod args_packer;
 pub(in crate::elab) mod decreasing;
 mod fixed_params;

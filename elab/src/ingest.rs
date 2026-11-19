@@ -11,6 +11,8 @@ struct Builder {
     st: Store,
     /// The module whose export is being read, and the functions defined by well-founded recursion so far.
     module: u32,
+    /// Stock declarations paired with differently named auxiliaries of this module's own-built imports.
+    renamed: FxHashMap<Name, Name>,
     wf: FxHashMap<Name, crate::env::WfEqnInfo>,
     structural: FxHashMap<Name, crate::env::StructuralEqnInfo>,
     consts: Vec<Const>,
@@ -78,6 +80,13 @@ impl Builder {
     fn name(&self, r: &mut R) -> Name {
         self.names[r.u() as usize]
     }
+    fn decl_name(&self, r: &mut R) -> Name {
+        let name = self.name(r);
+        self.renamed.get(&name).copied().unwrap_or(name)
+    }
+    fn decl_names(&self, r: &mut R) -> Vec<Name> {
+        (0..r.u()).map(|_| self.decl_name(r)).collect()
+    }
     fn names_of(&self, r: &mut R) -> Vec<Name> {
         (0..r.u()).map(|_| self.name(r)).collect()
     }
@@ -110,7 +119,7 @@ impl Builder {
     }
     /// A constant's name, universe parameters and type.
     fn common(&self, r: &mut R) -> (Name, Vec<Name>, Expr) {
-        let name = self.name(r);
+        let name = self.decl_name(r);
         let lparams = self.names_of(r);
         (name, lparams, self.expr(r))
     }
@@ -176,7 +185,7 @@ impl Builder {
                 for _ in 0..r.u() {
                     let (name, lparams, ty) = self.common(r);
                     let (nparams, nindices) = (r.u32(), r.u32());
-                    let (all, ctors) = (self.names_of(r), self.names_of(r));
+                    let (all, ctors) = (self.decl_names(r), self.decl_names(r));
                     let nnested = r.u32();
                     let (is_rec, reflexive, unsafe_) = (r.bool(), r.bool(), r.bool());
                     let kind = Kind::Induct { nparams, nindices, all, ctors, is_rec, reflexive, nnested };
@@ -184,18 +193,18 @@ impl Builder {
                 }
                 for _ in 0..r.u() {
                     let (name, lparams, ty) = self.common(r);
-                    let induct = self.name(r);
+                    let induct = self.decl_name(r);
                     let (cidx, nparams, nfields) = (r.u32(), r.u32(), r.u32());
                     let kind = Kind::Ctor { induct, cidx, nparams, nfields };
                     self.add(Const { name, lparams, ty, kind, unsafe_: r.bool() });
                 }
                 for _ in 0..r.u() {
                     let (name, lparams, ty) = self.common(r);
-                    let all = self.names_of(r);
+                    let all = self.decl_names(r);
                     let (nparams, nindices, nmotives, nminors) = (r.u32(), r.u32(), r.u32(), r.u32());
                     let rules = (0..r.u())
                         .map(|_| {
-                            let ctor = self.name(r);
+                            let ctor = self.decl_name(r);
                             let nfields = r.u32();
                             RecRule { ctor, nfields, rhs: self.expr(r) }
                         })
@@ -206,21 +215,21 @@ impl Builder {
                 }
             }
             36 => {
-                let n = self.name(r);
+                let n = self.decl_name(r);
                 let lparams = self.names_of(r);
                 let (ty, value) = (self.expr(r), self.expr(r));
-                let decl_names = self.names_of(r);
-                let (non_rec, num_fixed) = (self.name(r), r.u32());
+                let decl_names = self.decl_names(r);
+                let (non_rec, num_fixed) = (self.decl_name(r), r.u32());
                 let perms = (0..r.u()).map(|_| (0..r.u()).map(|_| r.u32().checked_sub(1)).collect()).collect();
                 let rev_deps = (0..r.u()).map(|_| (0..r.u()).map(|_| (0..r.u()).map(|_| r.u32()).collect()).collect()).collect();
                 let w = crate::env::WfEqnInfo { lparams, ty, value, decl_names, non_rec, num_fixed, perms, rev_deps, module: self.module };
                 self.wf.insert(n, w);
             }
             37 => {
-                let n = self.name(r);
+                let n = self.decl_name(r);
                 let lparams = self.names_of(r);
                 let (ty, value) = (self.expr(r), self.expr(r));
-                let decl_names = self.names_of(r);
+                let decl_names = self.decl_names(r);
                 let (rec_arg_pos, num_fixed) = (r.u32(), r.u32());
                 let perms = (0..r.u()).map(|_| (0..r.u()).map(|_| r.u32().checked_sub(1)).collect()).collect();
                 let rev_deps = (0..r.u()).map(|_| (0..r.u()).map(|_| (0..r.u()).map(|_| r.u32()).collect()).collect()).collect();
@@ -273,7 +282,7 @@ impl Builder {
             }
             14 => E::Sort(self.level(r)),
             15 => {
-                let n = self.name(r);
+                let n = self.decl_name(r);
                 let us: Vec<Level> = (0..r.u()).map(|_| self.level(r)).collect();
                 E::Const(n, self.st.lv.list(&us))
             }
@@ -284,7 +293,7 @@ impl Builder {
                 if tag == 17 { E::Lam(x, bi, t, b) } else { E::Pi(x, bi, t, b) }
             }
             19 => E::Let(self.name(r), self.expr(r), self.expr(r), self.expr(r), r.bool()),
-            _ => E::Proj(self.name(r), r.u32(), self.expr(r)),
+            _ => E::Proj(self.decl_name(r), r.u32(), self.expr(r)),
         };
         self.mk(e)
     }
@@ -323,7 +332,7 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
     let wf = old_wf.unwrap_or_default().into_iter().filter(|(_, w)| (w.module as usize) < keep).collect();
     let structural = old_structural.unwrap_or_default().into_iter().filter(|(_, x)| (x.module as usize) < keep).collect();
     let dups = crate::env::read_dups(snap).into_iter().filter(|[m, _]| (*m as usize) < keep).collect();
-    let mut b = Builder { st, module: 0, wf, structural, consts, index, dups, names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
+    let mut b = Builder { st, module: 0, renamed: FxHashMap::default(), wf, structural, consts, index, dups, names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
     for i in keep..n {
         b.module = i as u32;
         (b.names, b.levels) = (vec![Name::ANON], vec![LevelStore::ZERO]);
@@ -359,13 +368,13 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
 
 /// The constants of one module's export `bytes`, their terms made in `st`.
 pub fn read_module(st: Store, bytes: &[u8]) -> (Store, Vec<Const>) {
-    let (st, consts, _, _) = read_module_rec(st, 0, bytes);
+    let (st, consts, _, _) = read_module_rec(st, 0, bytes, FxHashMap::default());
     (st, consts)
 }
 
 /// The constants and recursion equation metadata (`wf`, `structural`) of one module's export `bytes`.
-pub fn read_module_rec(st: Store, module: u32, bytes: &[u8]) -> (Store, Vec<Const>, FxHashMap<Name, crate::env::WfEqnInfo>, FxHashMap<Name, crate::env::StructuralEqnInfo>) {
-    let mut b = Builder { st, module, wf: FxHashMap::default(), structural: FxHashMap::default(), consts: Vec::new(), index: FxHashMap::default(), dups: Vec::new(), names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: Vec::new() };
+pub fn read_module_rec(st: Store, module: u32, bytes: &[u8], renamed: FxHashMap<Name, Name>) -> (Store, Vec<Const>, FxHashMap<Name, crate::env::WfEqnInfo>, FxHashMap<Name, crate::env::StructuralEqnInfo>) {
+    let mut b = Builder { st, module, renamed, wf: FxHashMap::default(), structural: FxHashMap::default(), consts: Vec::new(), index: FxHashMap::default(), dups: Vec::new(), names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: Vec::new() };
     let mut r = R { b: bytes, at: 0 };
     while r.at < bytes.len() {
         b.record(&mut r);
@@ -407,7 +416,7 @@ mod structural_source_tests {
         };
         let constant = Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
         let bytes = crate::build::write::Writer::module(&st, &[&constant], &FxHashMap::from_iter([(name, info.clone())]));
-        let mut b = Builder { st, module: 0, wf: FxHashMap::default(), structural: FxHashMap::default(), consts: vec![], index: FxHashMap::default(), dups: vec![], names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: vec![] };
+        let mut b = Builder { st, module: 0, renamed: FxHashMap::default(), wf: FxHashMap::default(), structural: FxHashMap::default(), consts: vec![], index: FxHashMap::default(), dups: vec![], names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: vec![] };
         let mut r = R { b: &bytes, at: 0 };
         while r.at < bytes.len() { b.record(&mut r); }
         let actual = &b.structural[&name];

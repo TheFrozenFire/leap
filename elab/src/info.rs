@@ -42,6 +42,10 @@ impl Clone for Reducibility {
 }
 
 impl Reducibility {
+    pub fn same_view(&self, other: &Self) -> bool {
+        self.entries.ptr_eq(&other.entries) && self.imported.ptr_eq(&other.imported)
+            && crate::shared::Shared::ptr_eq(&self.sources, &other.sources)
+    }
     fn slot(n: Name) -> usize { (n.0.wrapping_mul(0x9e37_79b9) >> 26) as usize }
     fn lookup(&self, n: Name) -> Red {
         let memo = &self.memo[Self::slot(n)];
@@ -211,6 +215,20 @@ pub struct SimpThm {
     pub keys: Vec<crate::meta::discr::Key>,
     /// The module that added it.
     pub module: u32,
+}
+
+/// A declaration's state in a simp set before a local simp attribute adds it ([`Info::mark_local_simp`]): the number of
+/// theorems then, its and its converse's erased and lemma flags, and its unfold entries.
+#[derive(Clone, Debug)]
+pub struct LocalSimpMark {
+    set: Name,
+    decl: Name,
+    inv: bool,
+    thms: usize,
+    flags: [(bool, bool); 2],
+    unfold: Option<(Name, Option<Name>, u32)>,
+    unfold_erased: bool,
+    unfold_thms: Option<(Vec<Name>, u32)>,
 }
 
 /// A simp set (`@[simp]` and the sets registered with `register_simp_attr`) as the data is read, which

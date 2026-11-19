@@ -1645,6 +1645,37 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
 /// `implicitLambda`, `heedElabAsElim`, `isNoncomputableSection`, `isMetaSection`, `ignoreTCFailures`, `inPattern`,
 /// `saveRecAppSyntax`, `holesAsSyntheticOpaque`, `checkDeprecated`).
 const TERM_CTX_HOLES_AS_SYNTHETIC_OPAQUE: usize = 9;
+/// `Term.Context.autoBoundImplicitContext`, its third object field.
+const TERM_CTX_AUTO_BOUND: usize = 2;
+
+/// The caller's `Term.Context.autoBoundImplicitContext` (`term_ctx` borrowed) in force natively: inside
+/// `withAutoBoundImplicit` with `autoImplicit` on, the variables it bound so far; Lean binds unknown universes and
+/// raises for unknown identifiers there. The native elaborator's own, to restore after the call.
+fn enter_auto_bound<C: Core>(rt: &mut Rt<H<C>>, term_ctx: O) -> R<Option<Vec<Expr>>> {
+    let opt = unsafe { ctor_get(term_ctx, TERM_CTX_AUTO_BOUND) };
+    let bound = if is_scalar(opt) {
+        None
+    } else {
+        let ctx = unsafe { ctor_get(opt, 0) };
+        if unsafe { *ctor_scalar(ctx, 1, 0) } == 0 {
+            None
+        } else {
+            let f = rt.find_str("Lean.PersistentArray.toArray").expect("Lean.PersistentArray.toArray");
+            let pa = unsafe { ctor_get(ctx, 0) };
+            // Its IR signature: the array last, after an erased type argument when it keeps one.
+            let params: Vec<bool> = rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().map(|p| p.borrow).collect();
+            let mut args = vec![bx(0) as u64; params.len() - 1];
+            if !params[params.len() - 1] { inc(pa); }
+            args.push(pa as u64);
+            let arr = rt.call(f, &args)? as O;
+            let xs = (0..unsafe { array_size(arr) }).map(|i| to_expr(&mut rt.host, unsafe { array_get(arr, i) })).collect::<R<Vec<_>>>();
+            dec(arr);
+            Some(xs?)
+        }
+    };
+    Ok(std::mem::replace(&mut rt.host.elab().auto_bound, bound))
+}
+
 
 /// `Term.withLevelNames` can narrow the caller's names. Auto-bound levels discovered during
 /// elaboration belong to its term state and are visible before the caller leaves that scope.
@@ -1685,6 +1716,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
     let outer_holes = std::mem::replace(&mut rt.host.elab().holes_as_synthetic_opaque, holes_opaque);
+    let outer_auto = enter_auto_bound(rt, a[4] as O)?;
     let aux0 = enter_aux_decls(rt, meta_ctx)?;
     let pending = enter_term_state(rt, a[5] as O);
     let trees0 = rt.host.elab().info.trees.len();
@@ -1697,6 +1729,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.exts.frames_epoch = frames0;
     rt.host.elab().may_postpone = outer;
     rt.host.elab().holes_as_synthetic_opaque = outer_holes;
+    rt.host.elab().auto_bound = outer_auto;
     let r = r?;
     if rt.trace_frames {
         let e = rt.host.elab();
@@ -1722,6 +1755,7 @@ fn elab_do<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let expected = if is_scalar(a[1] as O) { None } else { Some(to_expr(&mut rt.host, unsafe { ctor_get(a[1] as O, 0) })?) };
     let may_postpone = unsafe { *ctor_scalar(a[2] as O, ctor_num_objs(a[2] as O), 0) != 0 };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
+    let outer_auto = enter_auto_bound(rt, a[2] as O)?;
     let aux0 = enter_aux_decls(rt, meta_ctx)?;
     let pending = enter_term_state(rt, a[3] as O);
     let trees0 = rt.host.elab().info.trees.len();
@@ -1733,6 +1767,7 @@ fn elab_do<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.host.exts.frames_epoch = frames0;
     rt.host.elab().may_postpone = outer;
+    rt.host.elab().auto_bound = outer_auto;
     let r = r?;
     leave(rt, ms_ref, old, r.as_ref().ok().copied().as_slice())?;
     hand_info_trees(rt, trees0, a[7] as O, ms_ref)?;
