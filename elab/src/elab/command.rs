@@ -807,10 +807,13 @@ impl<C: Core> Elab<C> {
         }
         if structure {
             self.add_structure(name, class, exported)?;
-        } else if class_inductive {
-            self.add_class_record(name)?;
         }
-        if !class {
+        if class {
+            // Structure and inductive elaboration put the implicit [class] attribute first.
+            // The next attribute may query the class extension through the Lean environment.
+            self.add_class_record(name)?;
+            self.publish_pending_entries();
+        } else {
             self.add_size_of_instances(name, constructions_export, exported)?;
             self.add_ind_pred_below(name, constructions_export)?;
             for &t in &types {
@@ -1154,9 +1157,6 @@ impl<C: Core> Elab<C> {
         self.effects.entries.push(rec);
         if class {
             self.add_parent_instances(s, &direct, &subobjects)?;
-            let (out_params, out_levels) = self.out_params(s)?;
-            let rec = crate::record::Record::Class { name: s, out_params, out_level_params: out_levels };
-            self.new_entries.push(rec);
         }
         Ok(())
     }
