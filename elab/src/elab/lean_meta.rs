@@ -157,7 +157,10 @@ pub struct MetaHost<C: Core> {
     info_conv: Option<Box<info::Conv>>,
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need.
     macros: FxHashMap<String, Vec<Entry>>,
-    /// Syntax kinds whose imported macro entries are all from Lean core.
+    /// The macro attribute's environment extension and the state used for negative lookups.
+    macro_extension: Option<env::State>,
+    macro_state: Option<env::State>,
+    /// Syntax kinds without a build macro in this state or a non-core macro in the images.
     core_macro_kinds: rustc_hash::FxHashSet<crate::name::Name>,
     tactics: FxHashMap<String, Vec<Entry>>,
     commands: FxHashMap<String, Vec<Entry>>,
@@ -675,6 +678,8 @@ impl<C: Core> Meta<C> {
             info_epoch: 0,
             info_conv: None,
             macros: FxHashMap::default(),
+            macro_extension: None,
+            macro_state: None,
             core_macro_kinds: rustc_hash::FxHashSet::default(),
             tactics: FxHashMap::default(),
             commands: FxHashMap::default(),
@@ -868,6 +873,12 @@ impl<C: Core> Meta<C> {
             for f in &failed {
                 eprintln!("[init] failed: {f}");
             }
+        }
+        if file_build() {
+            let f = fun(&mut rt, "Lean.Elab.macroAttribute");
+            let attr = env::State(rt.call(f, &[]).expect("the macro attribute") as O);
+            // KeyedDeclsAttribute.ext.ext.toEnvExtension.
+            rt.host.macro_extension = Some(env::State::retain(unsafe { ctor_get(ctor_get(ctor_get(attr.0, 2), 1), 0) }));
         }
         for (attr, table) in [("Lean.Elab.macroAttribute", 0), ("Lean.Elab.Tactic.tacticElabAttribute", 1), ("Lean.Elab.Command.commandElabAttribute", 2)] {
             let es = builtin_entries(&mut rt, attr);
@@ -1090,7 +1101,20 @@ impl<C: Core> Meta<C> {
     }
 
     /// Whether `kind` has an applicable macro that a dependency declares (not Lean's own).
-    fn has_dependency_macro(&mut self, native_kind: crate::name::Name, kind: &str) -> bool {
+    fn has_dependency_macro(&mut self, native_kind: crate::name::Name) -> bool {
+        if let Some(ext) = self.rt.host.macro_extension.as_ref().map(|ext| ext.0) {
+            let rt = &mut self.rt;
+            let module = rt.host.elab().module;
+            let state = env::environment(rt, module).and_then(|e| env::built_state(rt, ext, e.0))
+                .unwrap_or_else(|e| panic!("meta layer: macro attribute state: {e:?}"));
+            if state.is_none() || state != rt.host.macro_state {
+                rt.host.core_macro_kinds.clear();
+                rt.host.macro_state = state;
+            }
+        }
+        if self.rt.host.core_macro_kinds.contains(&native_kind) { return false; }
+        let kind = self.rt.host.elab().m.st_ref().names.display(native_kind);
+        let kind = kind.as_str();
         if !self.build_entries(Table::Macros, kind).is_empty() {
             return true;
         }
@@ -2485,11 +2509,9 @@ impl<C: Core> Elab<C> {
             crate::syntax::Node::Node(k, _) => *k,
             _ => return false,
         };
-        if meta.rt.host.core_macro_kinds.contains(&native_kind) { return false; }
-        let kind = self.m.st_ref().names.display(native_kind);
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let dep = meta.has_dependency_macro(native_kind, &kind);
+        let dep = meta.has_dependency_macro(native_kind);
         meta.rt.host.elab = saved;
         dep
     }
