@@ -1560,6 +1560,17 @@ pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)], or
     }
 }
 
+/// Make the Lean environment of `e`'s module, with its imported realization context, as stock's `finalizeImport`
+/// makes it when it imports the module's dependencies, before any of the module's declarations. An environment
+/// Lean code cannot have is left to the first frame, which reports why.
+pub fn prepare_environment<C: Core>(e: &mut Elab<C>) {
+    let Some(meta) = Meta::<C>::get() else { return };
+    let saved = meta.rt.host.elab;
+    meta.rt.host.elab = e as *mut Elab<C>;
+    let _ = env::environment(&mut meta.rt, e.module);
+    meta.rt.host.elab = saved;
+}
+
 /// The file build's remaining readers of shared dependency import folds.
 pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item = u32>) {
     let Some(meta) = Meta::<crate::meta::Meta>::get() else { return };

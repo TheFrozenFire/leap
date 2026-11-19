@@ -90,6 +90,9 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         if pre.is_ok() {
             e.m.set_scope(&e.scope.active.clone(), &e.scope.local_instances.clone(), &e.scope.erased_instances.clone());
         }
+        // Stock's replay imports the module before reading its counter: the module's Lean environment, with its
+        // imported realization context (`finalizeImport`), is made before the count starts.
+        if pre.is_ok() { crate::elab::lean_meta::prepare_environment(e); }
         if profiling { profile_declaration(i, true); }
         let i0 = crate::instr::count();
         let r = pre.and_then(|vars| {
