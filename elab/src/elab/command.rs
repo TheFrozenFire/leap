@@ -80,14 +80,39 @@ impl crate::parse::eval::NsScope for NsView<'_> {
 }
 
 impl<C: Core> Elab<C> {
-    pub fn run_handler_command(&mut self, cmd: HandlerCommand) -> R<()> {
-        match cmd {
+    pub fn run_handler_command(&mut self, cmd: HandlerCommand, scope: Option<HandlerScope>) -> R<()> {
+        let saved = (self.scope.ns, self.scope.meta, self.scope.public);
+        if let Some(h) = scope {
+            self.scope.ns = h.namespace;
+            self.scope.meta |= h.meta;
+            self.scope.public = h.public;
+        }
+        let result = match cmd {
             HandlerCommand::Elaborate(stx) => self.elab_command(&stx),
             HandlerCommand::Derive { class, targets } => {
-                self.derive_targets(class, targets)?;
-                self.finish_command()
+                self.derive_targets(class, targets).and_then(|()| self.finish_command())
             }
+        };
+        if scope.is_some() {
+            (self.scope.ns, self.scope.meta, self.scope.public) = saved;
         }
+        result
+    }
+
+    /// Lean's nested `elabCommand` returns after its deriving handlers. The next sibling or the
+    /// Lean caller can immediately refer to their declarations, in the enclosing command's scope.
+    pub(super) fn elab_nested_command(&mut self, stx: &Stx) -> R<()> {
+        let outer = std::mem::take(&mut self.effects.commands);
+        let result = self.elab_command(stx).and_then(|()| {
+            let mut pending: Vec<_> = self.effects.commands.drain(..).rev().collect();
+            while let Some((cmd, scope)) = pending.pop() {
+                self.run_handler_command(cmd, Some(scope))?;
+                pending.extend(self.effects.commands.drain(..).rev());
+            }
+            Ok(())
+        });
+        self.effects.commands = outer;
+        result
     }
 
     pub(super) fn queue_handler_command(&mut self, cmd: HandlerCommand) {
@@ -191,8 +216,8 @@ impl<C: Core> Elab<C> {
         }
         // A sequence of commands (a macro's expansion into several) is elaborated command by command.
         if stx.node_kind() == Some(self.k.null) {
-            for c in stx.args().to_vec() {
-                self.elab_command_core(&c)?;
+            for c in stx.args() {
+                self.elab_nested_command(c)?;
             }
             return Ok(());
         }
@@ -224,9 +249,7 @@ impl<C: Core> Elab<C> {
             let r = self.elab_command_core(&stx.args()[0]).and_then(|_| {
                 self.scope_effect(ParserEffect::EndLocalScope(1));
                 let before = self.scope.local_attrs_len();
-                self.elab_command_core(&stx.args()[2])?;
-                // Lean compiles the command's definitions with the scope's options (`set_option … in`).
-                self.finish_command()?;
+                self.elab_nested_command(&stx.args()[2])?;
                 Ok(self.scope.local_attrs_since(before))
             });
             self.end_scopes(None)?;
