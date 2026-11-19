@@ -184,7 +184,7 @@ mod tests {
         assert_eq!(restored.builtin, original.builtin);
         assert_eq!(restored_prefixes, prefixes);
         let imports = vec!["Project".into()];
-        assert_eq!(restored.visible(&imports), original.visible(&imports));
+        assert_eq!(restored.parser_sources(&imports), original.parser_sources(&imports));
         for (module, entries) in original.modules {
             assert_eq!(bincode::serialize(&restored.modules[&module]).unwrap(), bincode::serialize(&entries).unwrap());
         }

@@ -111,10 +111,19 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let (mut pexport, parser_prefixes) = crate::parse::cache::load_plan(&plan_cache, &mut m.st.names).unwrap_or_else(|| {
         let pexport = crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names);
         let dependency_names: rustc_hash::FxHashSet<&str> = layout.names[..layout.deps].iter().map(String::as_str).collect();
-        let prefixes = (layout.deps..layout.names.len()).filter(|&k| selected[k])
-            .filter_map(|k| pexport.modules.get(&layout.names[k])).map(|module| {
-            pexport.visible(&module.imports).into_iter().take_while(|n| dependency_names.contains(n)).map(str::to_string).collect()
-        }).collect();
+        // Warm each distinct parser prefix once, in first-use order. Module names borrow from the
+        // export while comparing paths, so only the distinct paths need owned names in the disk plan.
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut prefixes = Vec::new();
+        for k in (layout.deps..layout.names.len()).filter(|&k| selected[k]) {
+            let Some(module) = pexport.modules.get(&layout.names[k]) else { continue };
+            let prefix: Vec<_> = pexport.parser_sources(&module.imports).into_iter()
+                .take_while(|name| dependency_names.contains(name)).collect();
+            if !seen.contains(&prefix) {
+                prefixes.push(prefix.iter().map(|&name| name.to_owned()).collect());
+                seen.insert(prefix);
+            }
+        }
         assert_eq!(super::cache::parser_plan(parse, &plan), export_key, "parser export changed while preparing its import plan");
         crate::parse::cache::save_plan(&plan_cache, &m.st.names, first_export_name, pexport, prefixes)
     });
