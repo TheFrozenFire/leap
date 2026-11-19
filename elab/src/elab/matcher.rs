@@ -639,8 +639,8 @@ impl<C: Core> Elab<C> {
         let xs = self.m.ctx_fvars(self.m.lctx());
         for x in xs {
             let t = self.m.fdecl(x).ty;
-            if self.ctor_idx_has_not_bit(t).is_some() {
-                let subs = self.meta_cases(g, x, &[], false, None)?;
+            if let Some(major) = self.ctor_idx_has_not_bit(t) {
+                let subs = self.meta_cases(g, major, &[], false, None)?;
                 let mut all = true;
                 for s in subs {
                     all &= self.match_contradiction(s.g)?;
