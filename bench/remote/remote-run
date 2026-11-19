@@ -63,9 +63,18 @@ top=$1 ref=$2
 # A job the previous lease left running (its caller went away) would compete with this one.
 J=/home/agent/.remote-jobs/current
 [ ! -s $J/pgid ] || [ -e $J/status ] || kill -- -"$(cat $J/pgid)" 2>/dev/null || true
-if [ ! -e "$top/.git" ]; then
-  mkdir -p "$(dirname "$top")"
-  git -C /home/agent/code/leap worktree add -q --detach "$top" "$ref"
+# The checkout's path holds a worktree of the clone, or one is made there: over a directory already at the path (a
+# kernel VM's seed puts con-leche's Lake package at pf-SEM3's) the worktree's link is moved in, so that the checkout
+# keeps what is there besides the tracked files (Lake's packages and builds); a broken link is replaced.
+if [ "$(git -C "$top" rev-parse --show-toplevel 2>/dev/null)" != "$top" ]; then
+  [ ! -f "$top/.git" ] || rm "$top/.git"
+  git -C /home/agent/code/leap worktree prune
+  mkdir -p "$top"
+  tmp=$(mktemp -d "$(dirname "$top")/.worktree.XXXXXX")
+  git -C /home/agent/code/leap worktree add -q --no-checkout --detach "$tmp" "$ref"
+  mv "$tmp/.git" "$top/.git"
+  rmdir "$tmp"
+  git -C /home/agent/code/leap worktree repair "$top" 2> /dev/null
 fi
 git -C "$top" checkout -q --detach -f "$ref"
 git -C "$top" clean -fdq
