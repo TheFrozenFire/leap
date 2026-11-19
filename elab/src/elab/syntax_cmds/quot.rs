@@ -1205,6 +1205,58 @@ impl<H: Host> Q<'_, H> {
         }
     }
 
+    fn pattern_vars(&mut self, pat: &Pat, vars: &mut Vec<Syntax>) -> R<()> {
+        match pat {
+            Pat::Hole => {}
+            Pat::Quot(q) => vars.extend(self.antiquotation_ids(q)?.into_iter().map(Syntax::ident)),
+            Pat::Var(n) => vars.push(Syntax::ident(*n)),
+            Pat::At(n, p) => {
+                self.pattern_vars(p, vars)?;
+                vars.push(Syntax::ident(*n));
+            }
+        }
+        Ok(())
+    }
+
+    fn pattern_syntax(&mut self, pat: &Pat) -> Syntax {
+        match pat {
+            Pat::Quot(q) => self.node("Lean.Parser.Term.quot", vec![Syntax::atom("`("), q.to_syntax(), Syntax::atom(")")]),
+            Pat::Hole => self.hole(),
+            Pat::Var(n) => Syntax::ident(*n),
+            Pat::At(n, p) => {
+                let ty = self.null(vec![]);
+                let p = self.pattern_syntax(p);
+                self.node("Lean.Parser.Term.namedPattern", vec![Syntax::ident(*n), Syntax::atom("@"), ty, p])
+            }
+        }
+    }
+
+    fn let_delayed(&mut self, name: Syntax, binders: Vec<Syntax>, rhs: Syntax, body: Syntax) -> Syntax {
+        let id = self.node("Lean.Parser.Term.letId", vec![name]);
+        let binders = self.null(binders);
+        let ty = self.null(vec![]);
+        let decl = self.node("Lean.Parser.Term.letIdDecl", vec![id, binders, ty, Syntax::atom(":="), rhs]);
+        let decl = self.node("Lean.Parser.Term.letDecl", vec![decl]);
+        let semi = self.null(vec![Syntax::atom(";")]);
+        self.node("Lean.Parser.Term.let_delayed", vec![Syntax::atom("let_delayed"), decl, semi, body])
+    }
+
+    /// Lean's `deduplicate`: both branches may use this alternative. Bind its RHS once, taking
+    /// the variables of its patterns (or Unit so it is evaluated only in the selected branch).
+    fn deduplicate(&mut self, alt: &Alt, lets: &mut Vec<(Syntax, Vec<Syntax>, Syntax)>) -> R<Alt> {
+        let (pats, rhs) = alt;
+        if rhs.kind() == self.n("Lean.Parser.Term.app") && rhs.arg(0).is_ident() && rhs.arg(1).args().iter().all(Syntax::is_ident) {
+            return Ok(alt.clone());
+        }
+        let name = Syntax::ident(self.fresh("rhs"));
+        let mut vars = vec![];
+        for p in pats { self.pattern_vars(p, &mut vars)?; }
+        let args = if vars.is_empty() { vec![self.cid("Unit.unit")] } else { vars.clone() };
+        if vars.is_empty() { vars.push(self.hole()); }
+        lets.push((name.clone(), vars, rhs.clone()));
+        Ok((pats.clone(), self.app(name, args)))
+    }
+
     /// `compileStxMatch`.
     pub fn compile(&mut self, discrs: Vec<Syntax>, alts: Vec<Alt>) -> R<Syntax> {
         if discrs.is_empty() {
@@ -1220,23 +1272,42 @@ impl<H: Host> Q<'_, H> {
         let discr_var = self.fresh("__discr");
         let mut yes = Vec::new();
         let mut non_exhaustive = Vec::new();
+        let mut undecided = Vec::new();
+        let mut lets = Vec::new();
         for (i, alt) in alts.iter().enumerate() {
             let h = if i == 0 { head.clone() } else { self.head(&alt.0[0])? };
             let rest = (alt.0[1..].to_vec(), alt.1.clone());
             match self.on_match(&h, &taken, rest, discr_var) {
-                MatchResult::Covered(a, exh) => {
+                MatchResult::Covered(a, exh) if undecided.is_empty() => {
                     yes.push(a);
                     if !exh {
                         non_exhaustive.push(alt.clone());
                     }
                 }
-                MatchResult::Undecided => return Err("match (syntax): alternatives the first one's test does not decide".into()),
+                MatchResult::Undecided | MatchResult::Covered(..) => {
+                    let alt = self.deduplicate(alt, &mut lets)?;
+                    undecided.push(alt.clone());
+                    non_exhaustive.push(alt);
+                }
                 MatchResult::Uncovered => non_exhaustive.push(alt.clone()),
             }
         }
         let d = Syntax::ident(discr_var);
         let rest: Vec<Syntax> = discrs[1..].to_vec();
-        let body = match head.base() {
+        if !undecided.is_empty() {
+            let mut pats = Self::adapt(&taken, (vec![], Syntax::missing())).0;
+            let mut ds = vec![d.clone()];
+            for _ in &rest {
+                let v = self.fresh("__discr");
+                pats.push(Pat::Var(v));
+                ds.push(Syntax::ident(v));
+            }
+            let alts = undecided.into_iter().map(|(ps, rhs)| {
+                (ps.iter().map(|p| self.pattern_syntax(p)).collect(), rhs)
+            }).collect();
+            yes.push((pats, self.mk_match(ds, alts)));
+        }
+        let mut body = match head.base() {
             Head::At(..) => unreachable!("a base head"),
             Head::Unconditional(_) => self.compile(rest, yes)?,
             Head::Antiquot(ks, _) => {
@@ -1309,13 +1380,7 @@ impl<H: Host> Q<'_, H> {
                 let hole = self.node("Lean.Parser.Term.hole", vec![Syntax::atom("_")]);
                 let mut binders = vec![hole];
                 binders.extend(ids.iter().map(|&x| Syntax::ident(x)));
-                let let_id = self.node("Lean.Parser.Term.letId", vec![yes_id]);
-                let bs = self.null(binders);
-                let ty = self.null(Vec::new());
-                let decl = self.node("Lean.Parser.Term.letIdDecl", vec![let_id, bs, ty, Syntax::atom(":="), y]);
-                let decl = self.node("Lean.Parser.Term.letDecl", vec![decl]);
-                let semi = self.null(vec![Syntax::atom(";")]);
-                self.node("Lean.Parser.Term.let_delayed", vec![Syntax::atom("let_delayed"), decl, semi, body])
+                self.let_delayed(yes_id, binders, y, body)
             }
             Head::ManySplice { contents, ids, sep_by, .. } => {
                 // `match (__discr.getArgs).mapM (fun | `(contents) => some tuple | _ => none) with | some res => yes
@@ -1354,6 +1419,9 @@ impl<H: Host> Q<'_, H> {
                 self.mk_match(vec![mapped], vec![(vec![some_p], y), (vec![none_p], n)])
             }
         };
+        for (name, binders, rhs) in lets {
+            body = self.let_delayed(name, binders, rhs, body);
+        }
         Ok(self.have(d, discrs[0].clone(), body))
     }
 
