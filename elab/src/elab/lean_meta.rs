@@ -1160,7 +1160,11 @@ impl<C: Core> Meta<C> {
         rt.host.command_aux = aux;
         rt.host.command = false;
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
-        state::restore_version(rt, 0);
+        // A declaration the command's Lean code made through the engine discards the engine's terms and versions
+        // (`Elab::reset`): the engine goes on from its state then.
+        if !rt.host.sync.versions.is_empty() {
+            state::restore_version(rt, 0);
+        }
         rt.host.elab().m.set_lctx(lctx);
         for v in rt.host.sync.versions.drain(..) {
             dec(v.obj);
