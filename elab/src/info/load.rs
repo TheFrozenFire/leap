@@ -2,6 +2,7 @@
 use super::*;
 use crate::json::J;
 use crate::meta::discr::TrieRead;
+use crate::record::{Record, Tag};
 use std::io::BufRead;
 
 fn name(names: &mut Names, v: &J) -> Name {
@@ -189,14 +190,21 @@ impl Info {
         self.instances.len() > instances
     }
     fn record(&mut self, names: &mut Names, v: &J, module: u32) {
+        let r = Record::from_json(names, v).unwrap_or_else(|e| panic!("elaboration data: {e}"));
+        self.apply_record(names, &r, module);
+    }
+
+    /// Take up record `r` of module `module`: into the maps, or into `added` for what applies in order.
+    fn apply_record(&mut self, names: &mut Names, r: &Record, module: u32) {
         if self.source_order.last() != Some(&module) && !self.source_order.contains(&module) {
             self.source_order.push(module);
         }
-        let o = v.as_object().unwrap();
-        let (k, x) = o.iter().next().unwrap();
-        match *k {
-            "reducibility" => {
-                let r = match v["status"].as_str().unwrap() {
+        let keys = |names: &mut Names, big_lits: &mut FxHashMap<num_bigint::BigUint, u32>, ks: &[String]| -> Vec<Key> {
+            ks.iter().map(|k| crate::meta::discr::parse_key(names, big_lits, k)).collect()
+        };
+        match r {
+            Record::Reducibility { name, status, scope } => {
+                let red = match status.as_str() {
                     "reducible" => Red::Reducible,
                     "irreducible" => Red::Irreducible,
                     "implicitReducible" => Red::ImplicitReducible,
@@ -204,252 +212,149 @@ impl Info {
                     _ => Red::Semireducible,
                 };
                 // Only global reducibility; scoped entries are rare.
-                if v.get("scope").is_none_or(|s| s.is_null()) {
-                    self.added.push((module, Added::Red(name(names, x), r)));
+                if scope.is_none() {
+                    self.added.push((module, Added::Red(*name, red)));
                 }
             }
-            "simp" => {
-                let set = name(names, x);
-                let scope = opt_name(names, &v["scope"]);
-                if let Some(t) = v.get("thm") {
-                    if t.is_null() || v["proof"].is_null() {
-                        return;
-                    }
-                    let thm = SimpThm {
-                        origin: name(names, t),
-                        inv: v["inv"].as_bool().unwrap(),
-                        proof: name(names, &v["proof"]),
-                        prio: u(&v["priority"]),
-                        post: v["post"].as_bool().unwrap(),
-                        perm: v["perm"].as_bool().unwrap(),
-                        rfl: v["rfl"].as_bool().unwrap(),
-                        scope,
-                        keys: v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect(),
-                        module,
-                    };
-                    let flat = self.simp_sets.get(&set).copied();
-                    self.simp_data.entry(set).or_default().add_thm(flat, thm);
-                } else if let Some(n) = v.get("unfold") {
-                    let n = name(names, n);
-                    // Lean's `addDeclToUnfoldCore`: `toUnfold` is a set.
-                    let s = self.simp_data.entry(set).or_default();
-                    s.unfold_erased.remove(&n);
-                    if !s.unfold.iter().any(|u| u.0 == n) {
-                        s.unfold.push((n, scope, module));
-                    }
-                } else if let Some(n) = v.get("unfoldThms") {
-                    let n = name(names, n);
-                    let thms = v["thms"].as_array().unwrap().iter().map(|t| name(names, t)).collect();
-                    self.simp_data.entry(set).or_default().unfold_thms.insert(n, (thms, module));
-                }
-            }
-            "simproc" => {
-                self.simprocs.push(SimprocEntry {
-                    name: name(names, x),
-                    set: name(names, &v["set"]),
-                    post: v["post"].as_bool().unwrap(),
-                    keys: v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect(),
-                    scope: opt_name(names, &v["scope"]),
-                    module,
-                });
-            }
-            "instance" => {
-                let e = InstEntry {
-                    name: name(names, x),
-                    class: name(names, &v["class"]),
-                    prio: u(&v["priority"]),
-                    synth_order: std::rc::Rc::new(v["synthOrder"].as_array().unwrap().iter().map(u).collect()),
-                    scope: opt_name(names, &v["scope"]),
-                    module,
+            Record::SimpThm { set, thm, proof, inv, keys: ks, priority, post, perm, rfl, scope, .. } => {
+                let (Some(origin), Some(proof)) = (*thm, *proof) else { return };
+                let thm = SimpThm {
+                    origin, inv: *inv, proof, prio: *priority, post: *post, perm: *perm, rfl: *rfl, scope: *scope,
+                    keys: keys(names, &mut self.big_lits, ks), module,
                 };
-                let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
+                let flat = self.simp_sets.get(set).copied();
+                self.simp_data.entry(*set).or_default().add_thm(flat, thm);
+            }
+            Record::SimpUnfold { set, unfold, scope } => {
+                // Lean's `addDeclToUnfoldCore`: `toUnfold` is a set.
+                let s = self.simp_data.entry(*set).or_default();
+                s.unfold_erased.remove(unfold);
+                if !s.unfold.iter().any(|u| u.0 == *unfold) {
+                    s.unfold.push((*unfold, *scope, module));
+                }
+            }
+            Record::SimpUnfoldThms { set, unfold, thms, .. } => {
+                self.simp_data.entry(*set).or_default().unfold_thms.insert(*unfold, (thms.clone(), module));
+            }
+            Record::Simproc { name, set, post, keys: ks, scope, .. } => {
+                let keys = keys(names, &mut self.big_lits, ks);
+                self.simprocs.push(SimprocEntry { name: *name, set: *set, post: *post, keys, scope: *scope, module });
+            }
+            Record::Instance { name, class, priority, synth_order, scope, keys: ks } => {
+                let e = InstEntry {
+                    name: *name, class: class.unwrap_or(Name::ANON), prio: *priority,
+                    synth_order: std::rc::Rc::new(synth_order.clone()), scope: *scope, module,
+                };
+                let keys = keys(names, &mut self.big_lits, ks);
                 self.inst_prio.push(e.prio);
                 self.instances.push(e);
                 self.inst_keys.push(keys);
             }
-            "defaultInstance" => {
-                let class = name(names, &v["class"]);
-                let inst = name(names, x);
-                self.added.push((module, Added::DefaultInstance { class, inst, prio: u(&v["priority"]) }));
+            Record::DefaultInstance { name, class, priority } => {
+                self.added.push((module, Added::DefaultInstance { class: *class, inst: *name, prio: *priority }));
             }
-            "class" => {
-                let c = ClassInfo {
-                    out_params: v["outParams"].as_array().unwrap().iter().map(u).collect(),
-                    out_level_params: v["outLevelParams"].as_array().unwrap().iter().map(u).collect(),
-                };
-                self.classes.insert(name(names, x), c);
+            Record::Class { name, out_params, out_level_params } => {
+                self.classes.insert(*name, ClassInfo { out_params: out_params.clone(), out_level_params: out_level_params.clone() });
             }
-            "structure" => {
-                let field_names = v["fieldNames"].as_array().unwrap().iter().map(|f| name(names, f)).collect();
-                let fields = v["fields"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|f| FieldInfo {
-                        name: name(names, &f["name"]),
-                        proj_fn: name(names, &f["projFn"]),
-                        subobject: opt_name(names, &f["subobject"]),
-                        bi: match f["binderInfo"].as_str().unwrap() {
-                            "implicit" => BI::Implicit,
-                            "strictImplicit" => BI::StrictImplicit,
-                            "instImplicit" => BI::Inst,
-                            _ => BI::Default,
-                        },
-                        default: opt_name(names, &f["default"]),
-                        inherited_default: f.get("inheritedDefault").and_then(|d| opt_name(names, d)),
-                    })
-                    .collect();
-                let parents = v["parents"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|p| ParentInfo {
-                        struct_name: name(names, &p["structName"]),
-                        subobject: p["subobject"].as_bool().unwrap(),
-                        proj_fn: name(names, &p["projFn"]),
-                    })
-                    .collect();
-                let resolution_order = v
-                    .get("resolutionOrder")
-                    .and_then(|r| r.as_array())
-                    .map(|r| r.iter().map(|n| name(names, n)).collect())
-                    .unwrap_or_default();
-                self.structures.insert(name(names, x), StructInfo { field_names, fields, parents, resolution_order });
-            }
-            "projection" => {
-                let p = ProjInfo {
-                    ctor: name(names, &v["ctor"]),
-                    nparams: u(&v["nparams"]),
-                    i: u(&v["i"]),
-                    from_class: v["fromClass"].as_bool().unwrap(),
-                };
-                self.projections.insert(name(names, x), p);
-            }
-            "matcher" => {
-                let m = MatcherInfo {
-                    num_params: u(&v["numParams"]),
-                    num_discrs: u(&v["numDiscrs"]),
-                    alt_num_params: v["altNumParams"].as_array().unwrap().iter().map(u).collect(),
-                    alt_infos: (v["altInfos"].as_array().unwrap().iter())
-                        .map(|a| AltInfo {
-                            num_fields: u(&a["numFields"]),
-                            num_overlaps: u(&a["numOverlaps"]),
-                            has_unit_thunk: a["hasUnitThunk"].as_bool().unwrap(),
-                        })
-                        .collect(),
-                    uelim_pos: v["uElimPos"].as_u64().map(|k| k as u32),
-                    discr_hnames: (v["discrInfos"].as_array().unwrap().iter())
-                        .map(|d| (!d["hName"].is_null()).then(|| name(names, &d["hName"])))
-                        .collect(),
-                    overlaps: (v["overlaps"].as_array().unwrap().iter())
-                        .map(|o| (u(&o[0]), o[1].as_array().unwrap().iter().map(u).collect()))
-                        .collect(),
-                };
-                self.matchers.insert(name(names, x), m);
-            }
-            "sparseCasesOn" => {
-                let s = SparseCasesOnInfo {
-                    ind: name(names, &v["indName"]),
-                    major_pos: u(&v["majorPos"]),
-                    arity: u(&v["arity"]),
-                    ctors: v["ctors"].as_array().unwrap().iter().map(|c| name(names, c)).collect(),
-                };
-                self.sparse_cases_on.insert(name(names, x), s);
-            }
-            "customEliminator" => {
-                if v["scope"].is_null() {
-                    let types = v["typeNames"].as_array().unwrap().iter().map(|t| name(names, t)).collect();
-                    let elim = name(names, x);
-                    self.added.push((module, Added::CustomEliminator { induction: v["induction"].as_bool().unwrap(), types, elim }));
-                }
-            }
-            "ext" => {
-                if v["scope"].is_null() {
-                    let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
-                    self.added.push((module, Added::Ext(ExtEntry { name: name(names, x), prio: u(&v["priority"]), keys })));
-                }
-            }
-            "congr" => {
-                if v["scope"].is_null() {
-                    let thm = CongrThm { name: name(names, x), hyps: v["hyps"].as_array().unwrap().iter().map(u).collect(), prio: u(&v["priority"]) };
-                    self.added.push((module, Added::Congr { fun: name(names, &v["fun"]), thm }));
-                }
-            }
-            "refl" => {
-                if v["scope"].is_null() {
-                    let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
-                    self.added.push((module, Added::Refl(name(names, x), keys)));
-                }
-            }
-            "partialFixpointMonotone" => {
-                if v["scope"].is_null() {
-                    let keys = v["keys"].as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect();
-                    self.added.push((module, Added::Monotone(name(names, x), keys)));
-                }
-            }
-            "eqns" => {
-                let thms = v["thms"].as_array().unwrap().iter().map(|t| name(names, t)).collect();
-                self.added.push((module, Added::Eqns(name(names, x), thms)));
-            }
-            "wfRec" => {
-                self.wf_rec.insert(name(names, x));
-            }
-            "partialFixpoint" => {
-                self.partial_fixpoint.insert(name(names, x));
-            }
-            "defeq" => {
-                self.defeq.insert(name(names, x));
-            }
-            "backwardDefeq" => {
-                self.backward_defeq.insert(name(names, x));
-            }
-            "noIndex" => {
-                let keys = v["keys"].as_array().unwrap().iter().map(|ks| ks.as_array().unwrap().iter().map(|k| crate::meta::discr::parse_key(names, &mut self.big_lits, k.as_str().unwrap())).collect()).collect();
-                self.no_index_keys.insert((name(names, x), v["inv"].as_bool().unwrap()), keys);
-            }
-            "matchPattern" => {
-                self.added.push((module, Added::MatchPattern(name(names, x))));
-            }
-            "auxRecursor" => {
-                self.aux_recursors.insert(name(names, x));
-            }
-            "noConfusion" => {
-                self.no_confusion.insert(name(names, x));
-            }
-            "elabAsElim" => {
-                self.elab_as_elim.insert(name(names, x));
-            }
-            "elabWithoutExpectedType" => {
-                self.elab_without_expected_type.insert(name(names, x));
-            }
-            "coe" => {
-                let c = CoeInfo {
-                    kind: match v["type"].as_str().unwrap() {
-                        "coeFun" => CoeKind::CoeFun,
-                        "coeSort" => CoeKind::CoeSort,
-                        _ => CoeKind::Coe,
+            Record::Structure { name, field_names, fields, parents, resolution_order } => {
+                let fields = fields.iter().map(|f| FieldInfo {
+                    name: f.name,
+                    proj_fn: f.proj_fn,
+                    subobject: f.subobject,
+                    bi: match f.binder_info.as_str() {
+                        "implicit" => BI::Implicit,
+                        "strictImplicit" => BI::StrictImplicit,
+                        "instImplicit" => BI::Inst,
+                        _ => BI::Default,
                     },
-                    num_args: u(&v["numArgs"]),
-                    coercee: u(&v["coercee"]),
+                    default: f.default,
+                    inherited_default: f.inherited_default,
+                }).collect();
+                let parents = parents.iter().map(|p| ParentInfo { struct_name: p.struct_name, subobject: p.subobject, proj_fn: p.proj_fn }).collect();
+                self.structures.insert(*name, StructInfo { field_names: field_names.clone(), fields, parents, resolution_order: resolution_order.clone() });
+            }
+            Record::Projection { name, ctor, nparams, i, from_class } => {
+                self.projections.insert(*name, ProjInfo { ctor: *ctor, nparams: *nparams, i: *i, from_class: *from_class });
+            }
+            Record::Matcher { name, num_params, num_discrs, alt_num_params, alt_infos, u_elim_pos, discr_infos, overlaps } => {
+                let m = MatcherInfo {
+                    num_params: *num_params,
+                    num_discrs: *num_discrs,
+                    alt_num_params: alt_num_params.clone(),
+                    alt_infos: alt_infos.iter().map(|a| AltInfo { num_fields: a.num_fields, num_overlaps: a.num_overlaps, has_unit_thunk: a.has_unit_thunk }).collect(),
+                    uelim_pos: *u_elim_pos,
+                    discr_hnames: discr_infos.clone(),
+                    overlaps: overlaps.clone(),
                 };
-                self.added.push((module, Added::Coe(name(names, x), c)));
+                self.matchers.insert(*name, m);
             }
-            "coeDecl" => {
-                self.coe_decls.insert(name(names, x));
+            Record::SparseCasesOn { name, ind_name, major_pos, arity, ctors } => {
+                self.sparse_cases_on.insert(*name, SparseCasesOnInfo { ind: *ind_name, major_pos: *major_pos, arity: *arity, ctors: ctors.clone() });
             }
-            "alias" => {
-                self.added.push((module, Added::Alias(name(names, x), name(names, &v["target"]))));
+            Record::CustomEliminator { name, induction, type_names, scope } => {
+                if scope.is_none() {
+                    self.added.push((module, Added::CustomEliminator { induction: *induction, types: type_names.clone(), elim: *name }));
+                }
             }
-            "protected" => {
-                self.protected.insert(name(names, x));
+            Record::Ext { name, priority, keys: ks, scope } => {
+                if scope.is_none() {
+                    let keys = keys(names, &mut self.big_lits, ks);
+                    self.added.push((module, Added::Ext(ExtEntry { name: *name, prio: *priority, keys })));
+                }
             }
-            "namespace" => {
-                self.added.push((module, Added::Namespace(name(names, x))));
+            Record::Congr { name, fun, hyps, priority, scope } => {
+                if scope.is_none() {
+                    self.added.push((module, Added::Congr { fun: *fun, thm: CongrThm { name: *name, hyps: hyps.clone(), prio: *priority } }));
+                }
             }
-            "structuralRec" => {
-                self.structural_rec.insert(name(names, x), u(&v["recArgPos"]));
+            Record::Refl { name, keys: ks, scope } => {
+                if scope.is_none() {
+                    let keys = keys(names, &mut self.big_lits, ks);
+                    self.added.push((module, Added::Refl(*name, keys)));
+                }
             }
-            _ => {}
+            Record::PartialFixpointMonotone { name, keys: ks, scope } => {
+                if scope.is_none() {
+                    let keys = keys(names, &mut self.big_lits, ks);
+                    self.added.push((module, Added::Monotone(*name, keys)));
+                }
+            }
+            Record::Eqns { name, thms } => self.added.push((module, Added::Eqns(*name, thms.clone()))),
+            Record::NoIndex { name, inv, keys: kss } => {
+                let keys = kss.iter().map(|ks| keys(names, &mut self.big_lits, ks)).collect();
+                self.no_index_keys.insert((*name, *inv), keys);
+            }
+            Record::NoConfusion { name, .. } => { self.no_confusion.insert(*name); }
+            Record::Coe { name, ty, num_args, coercee, .. } => {
+                let kind = match ty.as_str() {
+                    "coeFun" => CoeKind::CoeFun,
+                    "coeSort" => CoeKind::CoeSort,
+                    _ => CoeKind::Coe,
+                };
+                self.added.push((module, Added::Coe(*name, CoeInfo { kind, num_args: *num_args, coercee: *coercee })));
+            }
+            Record::Alias { name, target } => self.added.push((module, Added::Alias(*name, *target))),
+            Record::StructuralRec { name, rec_arg_pos } => { self.structural_rec.insert(*name, *rec_arg_pos); }
+            Record::Tag(tag, name) => {
+                let name = *name;
+                match tag {
+                    Tag::WfRec => { self.wf_rec.insert(name); }
+                    Tag::PartialFixpoint => { self.partial_fixpoint.insert(name); }
+                    Tag::Defeq => { self.defeq.insert(name); }
+                    Tag::BackwardDefeq => { self.backward_defeq.insert(name); }
+                    Tag::MatchPattern => self.added.push((module, Added::MatchPattern(name))),
+                    Tag::AuxRecursor => { self.aux_recursors.insert(name); }
+                    Tag::ElabAsElim => { self.elab_as_elim.insert(name); }
+                    Tag::ElabWithoutExpectedType => { self.elab_without_expected_type.insert(name); }
+                    Tag::CoeDecl => { self.coe_decls.insert(name); }
+                    Tag::Protected => { self.protected.insert(name); }
+                    Tag::Namespace => self.added.push((module, Added::Namespace(name))),
+                    Tag::Meta | Tag::Noncomputable | Tag::CtorElim | Tag::MatcherLike => {}
+                }
+            }
+            Record::FunIndInfo { .. } | Record::CongrKinds { .. } | Record::UnificationHint { .. } | Record::Macro { .. }
+            | Record::TermElab { .. } | Record::DeprecatedArg { .. } | Record::GrindSymbolPrio { .. } | Record::GrindEmatch { .. }
+            | Record::GrindExt { .. } | Record::GrindCases { .. } | Record::GrindInj { .. } | Record::GrindFunCC { .. } => {}
         }
     }
 }

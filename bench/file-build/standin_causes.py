@@ -2,24 +2,37 @@
 # construct of the constant stock's export mentions that our build of an import does not make, weighted by the
 # modules each such stand-in blocks (`blocked by` chains followed to their root). Measurement only.
 import json, re, sys, collections
+from pathlib import Path
 
-board = sys.argv[1]
-projects = ['aeneas', 'comppoly', 'compstark']
+board = Path(sys.argv[1])
+if (board / 'packages').is_dir():
+    board = board / 'packages'
 status = {}
-for p in projects:
-    for s in map(json.loads, open(f'{board}/{p}/status.jsonl')):
-        status[(p, s['module'])] = s
+owner = {}
+paths = sorted(board.glob('*/status.jsonl'))
+if not paths:
+    raise SystemExit(f'no package or project statuses in {board}')
+for path in paths:
+    p = path.parent.name
+    for s in map(json.loads, path.open()):
+        key = (p, s['module'])
+        if s['module'] in owner:
+            raise SystemExit(f'duplicate module: {s["module"]}')
+        status[key] = s
+        owner[s['module']] = key
 
-def root(p, m, seen=()):
-    s = status.get((p, m))
-    if s is None or s['status'] != 'blocked' or m in seen:
-        return m
-    return root(p, s['by'], seen + (m,))
+def root(key):
+    seen = set()
+    while key in status and status[key]['status'] == 'blocked' and key not in seen:
+        seen.add(key)
+        module = status[key]['by']
+        key = owner.get(module, (key[0], module))
+    return key
 
 blocked = collections.Counter()
-for (p, m), s in status.items():
+for key, s in status.items():
     if s['status'] == 'blocked':
-        blocked[(p, root(p, m))] += 1
+        blocked[root(key)] += 1
 
 CATS = [
     (r'\._sparseCasesOn_\d+(?:\.|$)', 'sparse cases construction (_sparseCasesOn_N)'),
