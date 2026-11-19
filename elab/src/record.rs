@@ -215,6 +215,11 @@ impl<'a, 'b> Reader<'a, 'b> {
 }
 
 impl Record {
+    /// The record whose JSON form is the `serde_json` value `v`.
+    pub fn from_value(names: &mut Names, v: &Value) -> R<Record> {
+        Record::from_json(names, &J::parse(&v.to_string()))
+    }
+
     /// The record whose JSON form is `v`.
     pub fn from_json(names: &mut Names, v: &J) -> R<Record> {
         let kind = v.as_object().and_then(|o| o.first()).map(|(k, _)| *k).ok_or_else(|| format!("a record {v}"))?;

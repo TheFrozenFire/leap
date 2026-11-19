@@ -340,7 +340,7 @@ impl Names {
         }
         n
     }
-    /// `a ++ b`: the components of `b` after those of `a`.
+    /// Lean's `Name.appendCore`: the components of `b` after those of `a`.
     pub fn append(&mut self, a: Name, b: Name) -> Name {
         if a.is_anon() {
             return b;
@@ -352,6 +352,19 @@ impl Names {
         let p = self.part(b);
         let pre = self.append(a, pre);
         self.mk(pre, p)
+    }
+    /// Lean's `Name.append`: append the base names and carry the macro scopes to the end.
+    pub fn append_scoped(&mut self, a: Name, b: Name) -> Name {
+        let a_base = self.erase_macro_scopes(a);
+        let b_base = self.erase_macro_scopes(b);
+        let scopes = match (a != a_base, b != b_base) {
+            (true, true) => return Name::ANON,
+            (true, false) => self.strip_prefix(a_base, a),
+            (false, true) => self.strip_prefix(b_base, b),
+            (false, false) => None,
+        };
+        let base = self.append(a_base, b_base);
+        self.append(base, scopes.unwrap_or(Name::ANON))
     }
     pub fn is_prefix_of(&self, p: Name, mut n: Name) -> bool {
         let (lp, mut ln) = (self.num_parts(p), self.num_parts(n));

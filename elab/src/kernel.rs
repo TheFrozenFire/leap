@@ -637,7 +637,7 @@ fn append_after(st: &mut Store, n: Name, suffix: &str) -> Name {
     out
 }
 
-/// A minor premise as Lean's kernel names it: its constructor's name less the type's, and the constructor's fields,
+/// A minor premise as Lean's kernel names it: its constructor's name with the type's prefix removed, and the fields,
 /// with an `_ih` hypothesis after them for each field into the block.
 struct Minor {
     name: Name,
@@ -663,8 +663,7 @@ impl Minor {
                 recursive(st, t)
             })
             .collect();
-        let short = st.names.parts(name).split_off(st.names.parts(induct).len());
-        let name = short.into_iter().fold(Name::ANON, |pre, p| st.names.mk(pre, p));
+        let name = st.names.strip_prefix(induct, name).unwrap_or(name);
         Minor { name, fields, recursive }
     }
 

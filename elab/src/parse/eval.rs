@@ -1203,7 +1203,7 @@ impl Interp for Rt<'_> {
         };
         e.apply(f.clone(), Eval::thunk(a)).and_then(|v| e.bool(&Eval::thunk(v)))
     }
-    fn resolve_parser(&mut self, id: Name) -> Vec<Name> {
+    fn resolve_parser(&mut self, id: Name, opened: &[Name]) -> Vec<Name> {
         let ns = self.ns;
         let parser_types: Vec<Name> = ["Lean.Parser.Parser", "Lean.Parser.TrailingParser", "Lean.ParserDescr", "Lean.TrailingParserDescr"].iter().map(|t| self.names.of(t)).collect();
         let is_parser = |n: Name| self.env.get(n).is_some_and(|c| matches!(self.ex.get(c.ty), crate::expr::E::Const(t, _) if parser_types.contains(&t)));
@@ -1221,7 +1221,7 @@ impl Interp for Rt<'_> {
             }
             cur = self.names.prefix(cur);
         }
-        for o in ns.opened() {
+        for o in opened.iter().copied().chain(ns.opened()) {
             let n = self.names.append(o, id);
             if is_parser(n) && !out.contains(&n) {
                 out.push(n);

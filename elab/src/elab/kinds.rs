@@ -98,6 +98,7 @@ kinds! {
     struct_inst_array_ref = "Lean.Parser.Term.structInstArrayRef",
     struct_inst_field_def = "Lean.Parser.Term.structInstFieldDef",
     struct_inst_field_eqns = "Lean.Parser.Term.structInstFieldEqns",
+    no_index = "Lean.Parser.Term.noindex",
     no_implicit_lambda = "Lean.Parser.Term.noImplicitLambda",
     coe_notation = "coeNotation",
     coe_fun_notation = "coeFunNotation",
