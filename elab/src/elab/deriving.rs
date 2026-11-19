@@ -688,8 +688,12 @@ impl<C: Core> Elab<C> {
     /// Add `c`, a constant a handler builds as a term, as `addDecl` adds a definition of the file.
     pub(super) fn add_handler_const(&mut self, c: crate::env::Const) -> R<()> {
         let name = c.name;
-        let thm = matches!(c.kind, crate::env::Kind::Thm { .. });
-        let export = if !self.module_file || (!thm && self.scope.expose) { crate::modules::Exported::AsIs } else { crate::modules::Exported::Axiom };
+        let kind = match c.kind {
+            crate::env::Kind::Def { hints, .. } => super::decl::AuxKind::Def(hints),
+            crate::env::Kind::Thm { .. } => super::decl::AuxKind::Thm,
+            _ => return err("expected a definition or theorem from the declaration handler"),
+        };
+        let export = self.aux_export(name, kind);
         self.m.add_const(c, export);
         self.register_name_prefixes(name)?;
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
