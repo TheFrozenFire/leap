@@ -477,22 +477,19 @@ def addedInstances (env₀ env : Environment) : Array (Name × Nat) :=
   | _, _ => #[]
 
 /-- A native simp tactic's theorems as Lean code it calls back reads them (`Simp.Context.simpTheorems`): its simp
-sets' own theorems (`sets`); on the first, the theorems the run adds, each by its origin (`origins`, with `flags`:
-1 a declaration, 2 its `←` direction, 4 post), priority, universe parameters and proof, then its declarations to
-unfold, its erasures in every direction (`erased`) and in one (`erasedDir`, with `erasedDirInv`). -/
-def callbackSimpTheorems (sets : Array Name) (origins : Array Name) (flags prios : Array Nat)
-    (lparams : Array (Array Name)) (proofs : Array Expr) (unfold erased erasedDir : Array Name)
+sets' own theorems (`sets`); on the first, the declarations it takes as arguments as `elabSimpArgs` adds them
+(`addConst`, with `flags`: 1 `←`, 2 post), its declarations to unfold, its erasures in every direction
+(`erased`) and in one (`erasedDir`, with `erasedDirInv`). -/
+def callbackSimpTheorems (sets decls : Array Name) (flags prios : Array Nat) (unfold erased erasedDir : Array Name)
     (erasedDirInv : Array Bool) : MetaM SimpTheoremsArray := do
   let mut arr : SimpTheoremsArray := #[]
   for n in sets do
     if let some ext ← getSimpExtension? n then
       arr := arr.push (← ext.getTheorems)
   let mut t := arr[0]?.getD {}
-  for i in [0:origins.size] do
+  for i in [0:decls.size] do
     let f := flags[i]!
-    let (inv, post) := (f &&& 2 != 0, f &&& 4 != 0)
-    let origin := if f &&& 1 != 0 then .decl origins[i]! post inv else .other origins[i]!
-    t ← t.add origin lparams[i]! proofs[i]! (post := post) (prio := prios[i]!)
+    t ← t.addConst decls[i]! (post := f &&& 2 != 0) (inv := f &&& 1 != 0) (prio := prios[i]!)
   for n in unfold do
     t := t.addDeclToUnfoldCore n
   for n in erased do
@@ -514,9 +511,10 @@ def simpCallbackEnv (config : Simp.Config) (cached : Option SimpTheoremsArray) (
   let coreRef ← IO.mkRef (← s.coreState)
   let metaRef ← IO.mkRef ({ mctx := s.mctx } : Meta.State)
   let mk : MetaM (Simp.Context × Meta.Context × SimpTheoremsArray) := do
+    -- Made apart from the callback's state: what making them declares is not the callback's.
     let thms ← match cached with
       | some t => pure t
-      | none => mkThms
+      | none => withoutModifyingState mkThms
     let sctx ← (← Simp.mkContext config thms (← getSimpCongrTheorems)).setLctxInitIndices
     withConfig (fun c => { c with etaStruct := config.etaStruct }) <| withReducible do
       return (sctx, ← read, thms)

@@ -890,11 +890,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             Some(t) => (Some(t.0), None),
             None => (None, Some(callback_thms_inputs(rt, unsafe { &*ctx }))),
         };
-        let mut roots = vec![root];
-        if let Some((_, proofs)) = &inputs {
-            roots.extend(proofs.iter().copied());
-        }
-        let spec = super::frame::spec(rt, super::frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0) })?;
+        let spec = super::frame::spec(rt, super::frame::FrameIn { lctx: c, roots: &[root], ref_stx: bx(0) })?;
         let config = simp_config(rt, unsafe { &(*ctx).cfg })?;
         let cached = match cached {
             Some(t) => unsafe {
@@ -906,7 +902,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             None => bx(0),
         };
         let mk = match inputs {
-            Some((fixed, proofs)) => callback_thms_closure(rt, fixed, &proofs)?,
+            Some(fixed) => callback_thms_closure(rt, fixed)?,
             None => bx(0),
         };
         let args = [config as u64, cached as u64, mk as u64, spec as u64, bx(0) as u64];
@@ -944,74 +940,54 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
     r
 }
 
-/// `Leap.callbackSimpTheorems`'s arguments for the run `ctx` but the proofs (Lean objects, owned), and the proofs: its
-/// simp sets; its theorems by origin (a declaration given as an argument, a term, or none), `←`, pre and priority,
-/// over their universe parameters; its declarations to unfold (with the definitions whose equation it rewrites
-/// with); its erasures.
-fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx) -> ([O; 9], Vec<Expr>) {
+/// `Leap.callbackSimpTheorems`'s arguments for the run `ctx`: its simp sets; the declarations it takes as arguments
+/// whose theorems are the declarations themselves (`addConst` of a declaration that needs preprocessing would
+/// make its auxiliary lemmas anew), with `←`, post and priority; its declarations to unfold (with the definitions
+/// whose equation it rewrites with); its erasures.
+fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx) -> [O; 8] {
     use crate::elab::simp::LocalProof;
     let names = |rt: &mut Rt<H<C>>, ns: &[Name]| {
         let os: Vec<O> = ns.iter().map(|&n| super::syntax::lean_name(&mut rt.host, n)).collect();
         lean_rt::prims::array::mk_array(&os)
     };
-    let (mut origins, mut flags, mut prios, mut lparams, mut proofs) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut decls: Vec<(Name, bool, bool, u32)> = Vec::new();
     let mut unfold: Vec<Name> = ctx.unfold.iter().copied().collect();
     for t in &ctx.local {
-        let (proof, ps): (Expr, Vec<Name>) = match t.proof {
-            LocalProof::Const(x) => {
-                let e = rt.host.elab();
-                let ps = e.m.find(x).map(|k| k.lparams.clone()).unwrap_or_default();
-                let us: Vec<crate::level::Level> = ps.iter().map(|&p| e.m.st().lv.param(p)).collect();
-                (e.m.st().cnst(x, &us), ps)
+        match (t.proof, t.origin) {
+            (LocalProof::Const(x), Some(o)) if x == o => {
+                let d = (o, t.inv, !t.pre, t.prio);
+                if !decls.contains(&d) {
+                    decls.push(d);
+                }
             }
-            LocalProof::Term(p, ls) => {
-                let e = rt.host.elab();
-                let ps = e.m.st_ref().lv.list_get(ls).iter().filter_map(|&l| match e.m.st_ref().lv.get(l) {
-                    crate::level::LNode::Param(n) => Some(n),
-                    _ => None,
-                }).collect();
-                (p, ps)
-            }
-            LocalProof::Eqn1(c) => {
-                unfold.push(c);
-                continue;
-            }
-            LocalProof::ConstPre(..) => continue,
-        };
-        let decl = t.origin.is_some_and(|o| rt.host.elab().m.find(o).is_some());
-        origins.push(t.origin.unwrap_or(Name::ANON));
-        flags.push(bx(decl as usize | (t.inv as usize) << 1 | (!t.pre as usize) << 2));
-        prios.push(bx(t.prio as usize));
-        lparams.push(names(rt, &ps));
-        proofs.push(proof);
+            (LocalProof::Eqn1(c), _) => unfold.push(c),
+            _ => {}
+        }
     }
+    let decl_names: Vec<Name> = decls.iter().map(|d| d.0).collect();
+    let flags: Vec<O> = decls.iter().map(|&(_, inv, post, _)| bx(inv as usize | (post as usize) << 1)).collect();
+    let prios: Vec<O> = decls.iter().map(|d| bx(d.3 as usize)).collect();
     let erased: Vec<Name> = ctx.erased.iter().copied().collect();
     let (dir, dir_inv): (Vec<Name>, Vec<O>) = ctx.erased_dir.iter().map(|&(n, inv)| (n, bx(inv as usize))).unzip();
-    let fixed = [
+    [
         names(rt, &ctx.sets),
-        names(rt, &origins),
+        names(rt, &decl_names),
         lean_rt::prims::array::mk_array(&flags),
         lean_rt::prims::array::mk_array(&prios),
-        lean_rt::prims::array::mk_array(&lparams),
         names(rt, &unfold),
         names(rt, &erased),
         names(rt, &dir),
         lean_rt::prims::array::mk_array(&dir_inv),
-    ];
-    (fixed, proofs)
+    ]
 }
 
-/// `Leap.callbackSimpTheorems` applied to its arguments `fixed` (owned) and the proofs: a `MetaM SimpTheoremsArray`.
-fn callback_thms_closure<C: Core>(rt: &mut Rt<H<C>>, fixed: [O; 9], proofs: &[Expr]) -> R<O> {
+/// `Leap.callbackSimpTheorems` applied to its arguments `fixed` (owned): a `MetaM SimpTheoremsArray`.
+fn callback_thms_closure<C: Core>(rt: &mut Rt<H<C>>, fixed: [O; 8]) -> R<O> {
     let f = rt.find_str("Leap.callbackSimpTheorems").expect("Leap.callbackSimpTheorems");
     let arity = rt.arity(f).expect("IR of Leap.callbackSimpTheorems");
-    let ps: Vec<O> = proofs.iter().map(|&p| expr(&mut rt.host, p)).collect();
-    let proofs = lean_rt::prims::array::mk_array(&ps);
-    // `sets origins flags prios lparams proofs unfold erased erasedDir erasedDirInv`.
-    let args = [fixed[0], fixed[1], fixed[2], fixed[3], fixed[4], proofs, fixed[5], fixed[6], fixed[7], fixed[8]];
     unsafe {
-        let c = alloc_closure(f as usize, arity as u16, args.len() as u16);
-        for (i, &o) in args.iter().enumerate() {
+        let c = alloc_closure(f as usize, arity as u16, fixed.len() as u16);
+        for (i, &o) in fixed.iter().enumerate() {
             *closure_args(c).add(i) = o;
         }
         Ok(c)
