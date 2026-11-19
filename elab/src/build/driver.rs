@@ -81,10 +81,10 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let roots: Vec<String> = layout.roots().iter().map(|n| n.to_string()).collect();
     std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
-    crate::elab::lean_meta::set_imports(&roots);
     startup_phase("input plan", &mut phase);
     let snap = deps.join("snap");
-    let _cache_lease = deps_snapshot(&dexport, &dmeta, &snap, export);
+    let cache_lease = deps_snapshot(&dexport, &dmeta, &snap, export);
+    crate::elab::lean_meta::set_build_imports(&roots, &cache_lease.path);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;

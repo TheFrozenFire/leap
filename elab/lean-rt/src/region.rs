@@ -52,7 +52,7 @@ pub fn read(path: &std::path::Path, deps: &[Region]) -> Result<Region, Error> {
     if size < HEADER + 8 {
         return Err(Error::Format(format!("{}: too short", path.display())));
     }
-    let mut hdr = [0u8; HEADER];
+    let mut hdr = [0u8; HEADER + 8];
     std::io::Read::read_exact(&mut &f, &mut hdr)?;
     if &hdr[0..5] != b"olean" || hdr[5] != 2 {
         return Err(Error::Format(format!("{}: not a version 2 olean image", path.display())));
@@ -80,9 +80,10 @@ pub fn read(path: &std::path::Path, deps: &[Region]) -> Result<Region, Error> {
     hash.update(&(deps.len() as u64).to_le_bytes());
     for dependency in deps { hash.update(&dependency.fingerprint); }
     let mut r = Region { base, begin, size, root: std::ptr::null_mut(), fingerprint: *hash.finalize().as_bytes() };
-    let root_slot = (begin + HEADER) as *const usize;
     if begin == base && deps.iter().all(|d| d.begin == d.base) {
-        r.root = unsafe { *root_slot } as O;
+        // The root word follows the header. Reading it with the header leaves unused
+        // image parts (including relocation dependencies) out of the resident set.
+        r.root = usize::from_le_bytes(hdr[HEADER..].try_into().unwrap()) as O;
     } else {
         r.root = unsafe { relocate(&r, deps) }.map_err(|e| Error::Format(format!("{}: {e}", path.display())))?;
     }

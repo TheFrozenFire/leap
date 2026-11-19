@@ -8,6 +8,7 @@
 mod boundary;
 mod env;
 mod frame;
+mod image_index;
 mod externs;
 mod fun_ind;
 mod reserved;
@@ -233,6 +234,9 @@ pub struct MetaHost<C: Core> {
     module_messages: Vec<String>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
     options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), O>,
+    /// The scope's section variables as frames pass them (`varDecls`' names, binder types, binder kinds and `varUIds`),
+    /// owned, with the variables they were made from (`frame::section_variables`).
+    section_vars: Option<(Vec<frame::VarKey>, [O; 4])>,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -561,17 +565,18 @@ enum TermOut {
 /// namespace a scoped one needs active.
 fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> FxHashMap<String, Vec<Entry>> {
     let mut t: FxHashMap<String, Vec<Entry>> = FxHashMap::default();
-    for i in 0..im.modules.len() {
-        let parts = im.olean(i).unwrap_or_else(|e| panic!("{e}"));
+    for &(i, [public, private]) in im.extension_entries(ext).unwrap_or_else(|e| panic!("{e}")) {
         let mut exported = rustc_hash::FxHashSet::default();
-        if let Some(es) = Images::entries(parts[0].root, ext) {
+        if !public.is_null() {
+            let es = public;
             for k in 0..unsafe { array_size(es) } {
                 let e = unsafe { array_get(es, k) };
                 let a = unsafe { if tag(e) == 0 { ctor_get(e, 0) } else { ctor_get(e, 1) } };
                 exported.insert((NameKey(unsafe { ctor_get(a, 0) }), NameKey(unsafe { ctor_get(a, 1) })));
             }
         }
-        if let Some(es) = Images::entries(parts[2].root, ext) {
+        if !private.is_null() {
+            let es = private;
             for k in 0..unsafe { array_size(es) } {
                 let e = unsafe { array_get(es, k) };
                 let (ns, a) = unsafe { if tag(e) == 0 { (None, ctor_get(e, 0)) } else { (Some(name_string(ctor_get(e, 0))), ctor_get(e, 1)) } };
@@ -697,10 +702,14 @@ impl<C: Core> Meta<C> {
             forward_depth: 0,
             module_messages: Vec::new(),
             options_memo: FxHashMap::default(),
+            section_vars: None,
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
-        let (mut rt, mut im) = lean_rt::load::load(host, path.split(':').map(Into::into).collect(), &roots, |rt| {
+        let mut images = Images::imported(path.split(':').map(Into::into).collect(), &roots)
+            .unwrap_or_else(|e| panic!("loading imported Lean images: {e}"));
+        image_index::prepare(&mut images);
+        let (mut rt, mut im) = lean_rt::load::load(host, images, |rt| {
             rt.over("leap.macro.expandMacro?", m_expand_macro::<C>, Own::Decl);
             rt.over("leap.macro.getCurrNamespace", m_curr_namespace::<C>, Own::Decl);
             rt.over("leap.macro.hasDecl", m_has_decl::<C>, Own::Decl);
@@ -1637,6 +1646,12 @@ pub fn stand_in_entries<C: Core>(module: &str) -> Result<(), String> {
 /// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
 /// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules are then outside the meta layer's
 /// imports: entering a module whose view has them leaves their entries to the engine.
+pub fn set_build_imports(names: &[String], snapshot: &std::path::Path) {
+    IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
+    image_index::set_snapshot(snapshot);
+}
+
+#[cfg(test)]
 pub fn set_imports(names: &[String]) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
 }
@@ -1749,9 +1764,9 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
         }
     }
     let sync = std::mem::take(&mut m.rt.host.sync_instr);
-    let [terms, environment, building] = meters::take();
+    let [terms, environment, building, overlay] = meters::take();
     if m.rt.profile.is_some() {
-        eprintln!("meta layer boundaries: term translation {:.3} M; environment/extension access {:.3} M; extension-state construction {:.3} M instructions (exclusive)", terms as f64 / 1e6, environment as f64 / 1e6, building as f64 / 1e6);
+        eprintln!("meta layer boundaries: term translation {:.3} M; environment/extension access {:.3} M; extension-state construction {:.3} M; calling-environment overlays {:.3} M instructions (exclusive)", terms as f64 / 1e6, environment as f64 / 1e6, building as f64 / 1e6, overlay as f64 / 1e6);
     }
     if let Some(p) = m.rt.profile.take() {
         let top = |t: &[u64], k: usize, keep: &dyn Fn(u32) -> bool| {
