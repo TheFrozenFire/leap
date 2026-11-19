@@ -308,10 +308,12 @@ impl<C: Core> Elab<C> {
             return err("unsupported let declaration");
         }
         let id_stx = d.arg(0);
-        // `letId` holds the identifier or a hygiene placeholder (`this`).
-        let id = match id_stx.arg(0).ident_name() {
+        // `let _ := …` gets a fresh inaccessible identifier. A missing name denotes `this`.
+        let ident = id_stx.arg(0);
+        let id = match ident.ident_name() {
             Some(n) => n,
-            None => self.m.st().names.of("this"),
+            None if ident.kind() == self.k.hole => self.macro_scoped("x"),
+            None => self.m.n("this"),
         };
         let binders: Vec<Syntax> = d.arg(1).args().to_vec();
         let ty_stx = if d.arg(2).nargs() > 0 { d.arg(2).arg(0).arg(1) } else { self.hole() };
