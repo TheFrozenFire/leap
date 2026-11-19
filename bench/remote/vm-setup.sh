@@ -15,6 +15,9 @@ if [ ! -x $H/.elan/bin/elan ]; then
   curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none --no-modify-path
 fi
 [ -d $H/.elan/toolchains/leanprover--lean4---v4.35.0 ] || $H/.elan/bin/elan toolchain install leanprover/lean4:v4.35.0
+# elan's proxies (lake, lean, ...) are hard links to elan, which a Boat disk restore can lose; elan runs as any of them
+# through a symlink too.
+for p in lake lean leanc leanchecker leanmake leanpkg; do [ -e $H/.elan/bin/$p ] || ln -s elan $H/.elan/bin/$p; done
 if [ ! -x $H/.cargo/bin/rustup ]; then
   curl -sSf https://sh.rustup.rs | sh -s -- -y -q --default-toolchain 1.99.1 --component llvm-tools --no-modify-path
 fi
@@ -49,8 +52,7 @@ export PATH=$H/.local/remote-bin:$H/.elan/bin:$H/.cargo/bin:/usr/local/bin:/usr/
 export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
 SH
 # Disk, so that the shared data fits a `large` VM's 111 GB: the kernel's base files of older kernel ABIs untouched for
-# a day (the gate rebuilds a missing one), file-build cache entries untouched for two days, and, once per VM, one copy of the
-# byte-identical Mathlib builds that `lake exe cache get` put into the term-elab checkout and the three projects.
+# a day (the gate rebuilds a missing one) and file-build cache entries untouched for two days.
 (
   set +e
   s=$H/code/leap-scratch
@@ -58,18 +60,10 @@ SH
   find $s -name '*.kernelbase-*' -type f -printf '%T@ %p\n' 2>/dev/null | sort -rn |
     awk -v old=$(( $(date +%s) - 86400 )) '{p = $2; sub(/\.kernelbase-[^\/]*$/, "", p); if (seen[p]++ && $1 < old) print $2}' | xargs -r rm -f
   find $s/build-cache -mindepth 2 -maxdepth 2 -type d -mtime +2 -exec rm -rf {} + 2>/dev/null || true
-  if [ ! -e $H/.remote-mathlib-dedup ]; then
-    for pkg in .lake/build .lake/packages/{batteries,aesop,Qq,proofwidgets,importGraph,LeanSearchClient,plausible}/.lake/build; do
-      src=$s/ml-check/$pkg
-      [ -d "$src" ] || continue
-      for proj in projects/CompPoly projects/CompStark aeneas-lib/backends/lean; do
-        case $pkg in .lake/build) dst=$s/$proj/.lake/packages/mathlib/.lake/build ;; *) dst=$s/$proj/$pkg ;; esac
-        [ -d "$dst" ] || continue
-        (cd "$src" && find . -type f -print0) | while IFS= read -r -d '' f; do
-          [ -f "$dst/$f" ] && [ ! "$src/$f" -ef "$dst/$f" ] && cmp -s "$src/$f" "$dst/$f" && ln -f "$src/$f" "$dst/$f"
-        done
-      done
-    done
-    touch $H/.remote-mathlib-dedup
-  fi
+  # A Mathlib build that went missing (a disk restore can lose hard-linked files) comes back from Mathlib's cache.
+  for d in ml-check projects/CompPoly projects/CompStark aeneas-lib/backends/lean; do
+    m=$s/$d/.lake/build/lib/lean/Mathlib.olean
+    [ "$d" = ml-check ] || m=$s/$d/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean
+    [ ! -d "$s/$d" ] || [ -e "$m" ] || (export PATH=$H/.elan/bin:$PATH; cd "$s/$d" && lake exe cache get > /dev/null 2>&1)
+  done
 ) || true
