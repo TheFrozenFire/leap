@@ -1110,7 +1110,7 @@ impl<C: Core> Meta<C> {
             let (v, s) = (ctor_get(r, 0), ctor_get(r, 1));
             // `liftMacroM`'s `setNextMacroScope`: the scopes the expansion took (`withFreshMacroScope`'s, the context's
             // current one, and those it took itself) are taken.
-            crate::elab::hygiene::set_next_scope(unbx(ctor_get(s, 0)) as u64);
+            crate::elab::hygiene::advance_next_scope(unbx(ctor_get(s, 0)) as u64);
             if tag(r) == 0 {
                 inc(v);
                 dec(r);
@@ -1211,7 +1211,7 @@ impl<C: Core> Meta<C> {
             drop(rt, env1)?;
             let completed = env::completed_environment(rt, env0, env1).map_err(tr)?;
             let env1 = completed.0;
-            crate::elab::hygiene::set_next_scope(unbx(next) as u64);
+            crate::elab::hygiene::advance_next_scope(unbx(next) as u64);
             let changed = env::changed_extensions(rt, env0, env1).map_err(tr)?;
             let mut taken = Vec::new();
             let mut rest = Vec::new();
@@ -2589,6 +2589,8 @@ impl<C: Core> Elab<C> {
                 // Evaluate the path as Lean code before reading it relative to the source.
                 "Lean.includeStr" => Some("Lean.Elab.Term.elabIncludeStr"),
                 "Lean.Parser.Term.precheckedQuot" => Some("Lean.Elab.Term.Quotation.elabPrecheckedQuot"),
+                "Lean.Parser.Term.leading_parser" => Some("Lean.Elab.Term.elabLeadingParserMacro"),
+                "Lean.Parser.Term.trailing_parser" => Some("Lean.Elab.Term.elabTrailingParserMacro"),
                 _ => None,
             };
             builtin.and_then(|name| meta.rt.find_str(name)).into_iter().collect()
@@ -2654,8 +2656,7 @@ impl<C: Core> Elab<C> {
         let outer_depth = std::mem::replace(&mut meta.rt.host.sync.depth, 0);
         let core_state = meta.rt.host.core_state;
         if let Some(s) = core_state {
-            let next = unsafe { unbx(ctor_get(*cell_val(s), 1)) };
-            crate::elab::hygiene::set_next_scope(crate::elab::hygiene::next_scope().max(next as u64));
+            frame::take_macro_scope(s);
         }
         // An elaborator that rejects the syntax lets the next one run; an error or a postponement decides.
         let mut out = None;
@@ -2692,16 +2693,7 @@ impl<C: Core> Elab<C> {
         meta.rt.host.sync.versions = outer;
         meta.rt.host.sync.depth = outer_depth;
         if let Some(s) = core_state {
-            unsafe {
-                let mut st = *cell_val(s);
-                if !is_exclusive(st) {
-                    let c = copy_ctor(st);
-                    dec(st);
-                    st = c;
-                }
-                ctor_set(st, 1, bx(crate::elab::hygiene::next_scope() as usize));
-                *cell_val(s) = st;
-            }
+            frame::give_macro_scope(s);
         }
         out
     }
@@ -2784,8 +2776,7 @@ impl<C: Core> Elab<C> {
         let outer_depth = std::mem::replace(&mut meta.rt.host.sync.depth, 0);
         let core_state = meta.rt.host.core_state;
         if let Some(s) = core_state {
-            let next = unsafe { unbx(ctor_get(*cell_val(s), 1)) };
-            crate::elab::hygiene::set_next_scope(crate::elab::hygiene::next_scope().max(next as u64));
+            frame::take_macro_scope(s);
         }
         // Lean's `handleEx`: an elaborator's error (the engine back at the run's base) lets the next one run, and the
         // first failure is reported when none succeeds; a trap of the meta layer ends the search.
@@ -2831,16 +2822,7 @@ impl<C: Core> Elab<C> {
         meta.rt.host.sync.versions = outer;
         meta.rt.host.sync.depth = outer_depth;
         if let Some(s) = core_state {
-            unsafe {
-                let mut st = *cell_val(s);
-                if !is_exclusive(st) {
-                    let c = copy_ctor(st);
-                    dec(st);
-                    st = c;
-                }
-                ctor_set(st, 1, bx(crate::elab::hygiene::next_scope() as usize));
-                *cell_val(s) = st;
-            }
+            frame::give_macro_scope(s);
         }
         out
     }

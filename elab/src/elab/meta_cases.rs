@@ -788,7 +788,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let value = r?;
         let ty = self.m.infer(value)?;
-        let d = super::decl::AuxDecl { name, lparams: c.lparams.clone(), ty, value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: false };
+        let d = super::decl::AuxDecl { name, lparams: c.lparams.clone(), ty, value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: c.unsafe_ };
         self.add_aux_decl(d, None, Some(crate::info::Red::Reducible));
         // `mkSparseCasesOn` calls `addDecl` without `compileDecls`; in a realization, `addDecl` forks once more.
         self.fork_on_add(super::decl::AuxKind::Def(crate::env::Hints::Abbrev), false);
