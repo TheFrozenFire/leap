@@ -227,7 +227,7 @@ impl<C: Core> Elab<C> {
             return self.file_mutual(&c);
         }
         if c.kind() == self.k.deriving_cmd {
-            return self.derive_command(&c);
+            return self.derive_command(&c, stx);
         }
         if c.kind() == self.k.export {
             return self.elab_export(&c);
