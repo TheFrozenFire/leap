@@ -145,6 +145,32 @@ pub struct Src<'a> {
     pub names: &'a mut Names,
     pub ex: &'a Exprs,
     pub env: &'a Env,
+    /// Optional stock `Lean` definitions used to replay builtin parser initializers and compile
+    /// `ParserDescr` values when `env` starts without `Lean` (building `Init`/`Std` from source).
+    pub boot: Option<(&'a Exprs, &'a Env)>,
+}
+
+impl<'a> Src<'a> {
+    pub fn builtin(&mut self) -> Src<'_> {
+        let (ex, env) = self.boot.unwrap_or((self.ex, self.env));
+        Src { names: self.names, ex, env, boot: self.boot }
+    }
+}
+
+/// A fully evaluated `Lean.ParserDescr`, free of expression handles from its defining store.
+enum Descr {
+    Const(Name),
+    Unary(Name, Box<Descr>),
+    Binary(Name, Box<Descr>, Box<Descr>),
+    Node(Name, u64, Box<Descr>),
+    NodeWithAntiquot(Rc<str>, Name, Box<Descr>),
+    SepBy { one: bool, p: Box<Descr>, sep: Rc<str>, psep: Box<Descr>, allow_trailing: bool },
+    TrailingNode(Name, u64, u64, Box<Descr>),
+    Symbol(Rc<str>),
+    NonReservedSymbol(Rc<str>, bool),
+    UnicodeSymbol(Rc<str>, Rc<str>, bool),
+    Parser(Name),
+    Cat(Name, u64),
 }
 
 impl Parsers {
@@ -157,8 +183,18 @@ impl Parsers {
         r
     }
 
+    fn eval_fresh<T>(&mut self, src: &mut Src, f: impl FnOnce(&mut Eval) -> T) -> T {
+        let mut memo = Memo::default();
+        let mut e = Eval::new(src.names, src.ex, src.env, &mut self.g, &self.k, &mut memo);
+        let r = f(&mut e);
+        self.failures.append(&mut e.failures);
+        r
+    }
+
     /// Replay the builtin initializers `export` lists, in their order.
     pub fn new(src: &mut Src, export: &Export) -> Parsers {
+        let mut bsrc = src.builtin();
+        let src = &mut bsrc;
         let k = Kinds::new(src.names);
         let c = Consts::new(src.names);
         let mut ps = Parsers {
@@ -314,13 +350,47 @@ impl Parsers {
         if let Some(&r) = self.decls.get(&decl) {
             return Ok(r);
         }
-        let c = src.env.get(decl).ok_or_else(|| format!("unknown parser {}", src.names.display(decl)))?;
-        let E::Const(ty, _) = src.ex.get(c.ty) else { return Err("parser type".into()) };
+        let (in_boot, c) = match src.env.get(decl) {
+            Some(c) => (false, c),
+            None => match src.boot.and_then(|(_, benv)| benv.get(decl)) {
+                Some(c) => (true, c),
+                None => return Err(format!("unknown parser {}", src.names.display(decl))),
+            },
+        };
+        let (cex, cty) = if in_boot { (src.boot.unwrap().0, c.ty) } else { (src.ex, c.ty) };
+        let E::Const(ty, _) = cex.get(cty) else { return Err("parser type".into()) };
         let r = if ty == self.c.parser || ty == self.c.trailing_parser {
-            (ty == self.c.parser, self.eval(src, |e| e.parser_of(decl))?)
+            let p = if in_boot {
+                let mut bsrc = src.builtin();
+                self.eval(&mut bsrc, |e| e.parser_of(decl))?
+            } else if src.boot.is_some() {
+                self.eval_fresh(src, |e| e.parser_of(decl))?
+            } else {
+                self.eval(src, |e| e.parser_of(decl))?
+            };
+            (ty == self.c.parser, p)
         } else if ty == self.c.descr || ty == self.c.trailing_descr {
-            let v = self.eval(src, |e| e.eval(&Rc::new(Vec::new()), c.value().expect("parser description")))?;
-            (ty == self.c.descr, self.compile(src, cats, v)?)
+            let val = c.value().expect("parser description");
+            let p = if src.boot.is_some() {
+                let descr = if in_boot {
+                    let mut bsrc = src.builtin();
+                    let mut e = Eval::new(bsrc.names, bsrc.ex, bsrc.env, &mut self.g, &self.k, &mut self.memo);
+                    let r = e.eval(&Rc::new(Vec::new()), val).and_then(|v| Self::force_descr(&self.c.descr_ctors, &mut e, v));
+                    self.failures.append(&mut e.failures);
+                    r?
+                } else {
+                    let mut memo = Memo::default();
+                    let mut e = Eval::new(src.names, src.ex, src.env, &mut self.g, &self.k, &mut memo);
+                    let r = e.eval(&Rc::new(Vec::new()), val).and_then(|v| Self::force_descr(&self.c.descr_ctors, &mut e, v));
+                    self.failures.append(&mut e.failures);
+                    r?
+                };
+                self.compile_descr(src, cats, descr)?
+            } else {
+                let v = self.eval(src, |e| e.eval(&Rc::new(Vec::new()), val))?;
+                self.compile(src, cats, v)?
+            };
+            (ty == self.c.descr, p)
         } else {
             return Err(format!("unexpected parser type of {}", src.names.display(decl)));
         };
@@ -328,6 +398,129 @@ impl Parsers {
         self.g.info(r.1);
         self.g.decls.insert(decl, r.1);
         Ok(r)
+    }
+
+    fn force_descr(ctors: &FxHashMap<Name, String>, e: &mut Eval, d: V) -> R<Descr> {
+        let V::App(Head::Ctor(c), args) = d else { return Err("parser description".into()) };
+        let ctor = ctors.get(&c).ok_or("parser description constructor")?.as_str();
+        let force_child = |e: &mut Eval, a: &super::eval::Th| -> R<Box<Descr>> {
+            let v = e.force_pub(a)?;
+            Ok(Box::new(Self::force_descr(ctors, e, v)?))
+        };
+        Ok(match ctor {
+            "const" => Descr::Const(e.name(&args[0])?),
+            "unary" => Descr::Unary(e.name(&args[0])?, force_child(e, &args[1])?),
+            "binary" => Descr::Binary(e.name(&args[0])?, force_child(e, &args[1])?, force_child(e, &args[2])?),
+            "node" => Descr::Node(e.name(&args[0])?, e.nat(&args[1])?, force_child(e, &args[2])?),
+            "nodeWithAntiquot" => Descr::NodeWithAntiquot(e.str(&args[0])?, e.name(&args[1])?, force_child(e, &args[2])?),
+            "sepBy" | "sepBy1" => Descr::SepBy {
+                one: ctor == "sepBy1",
+                p: force_child(e, &args[0])?,
+                sep: e.str(&args[1])?,
+                psep: force_child(e, &args[2])?,
+                allow_trailing: e.bool(&args[3])?,
+            },
+            "trailingNode" => Descr::TrailingNode(e.name(&args[0])?, e.nat(&args[1])?, e.nat(&args[2])?, force_child(e, &args[3])?),
+            "symbol" => Descr::Symbol(e.str(&args[0])?),
+            "nonReservedSymbol" => Descr::NonReservedSymbol(e.str(&args[0])?, e.bool(&args[1])?),
+            "unicodeSymbol" => Descr::UnicodeSymbol(e.str(&args[0])?, e.str(&args[1])?, e.bool(&args[2])?),
+            "parser" => Descr::Parser(e.name(&args[0])?),
+            "cat" => Descr::Cat(e.name(&args[0])?, e.nat(&args[1])?),
+            _ => unreachable!(),
+        })
+    }
+
+    fn compile_descr(&mut self, src: &mut Src, cats: &FxHashSet<Name>, d: Descr) -> R<Pid> {
+        match d {
+            Descr::Const(n) | Descr::Unary(n, _) | Descr::Binary(n, _, _) => {
+                let (want, children): (usize, Vec<Descr>) = match d {
+                    Descr::Const(_) => (0, Vec::new()),
+                    Descr::Unary(_, p) => (1, vec![*p]),
+                    Descr::Binary(_, p1, p2) => (2, vec![*p1, *p2]),
+                    _ => unreachable!(),
+                };
+                let alias = self.aliases.get(&n).cloned().ok_or_else(|| format!("parser alias {} not found", src.names.display(n)))?;
+                let V::App(Head::Ctor(ac), aargs) = alias else { return Err("alias value".into()) };
+                let arity = self.c.alias_ctors[&ac];
+                if arity != want {
+                    return Err(format!("parser alias {} has another arity", src.names.display(n)));
+                }
+                let mut ps = Vec::with_capacity(children.len());
+                for c in children {
+                    ps.push(self.compile_descr(src, cats, c)?);
+                }
+                let mut bsrc = src.builtin();
+                self.eval(&mut bsrc, |e| {
+                    let mut v = e.force_pub(&aargs[1])?;
+                    for p in ps {
+                        v = e.apply(v, Eval::thunk(V::P(p)))?;
+                    }
+                    e.to_parser(v)
+                })
+            }
+            Descr::Node(kind, prec, p) => {
+                let p = self.compile_descr(src, cats, *p)?;
+                let f = self.c.leading_node;
+                let mut bsrc = src.builtin();
+                self.eval(&mut bsrc, |e| e.apply_parser(f, vec![V::Name(kind), V::Nat(prec), V::P(p)]))
+            }
+            Descr::NodeWithAntiquot(name, kind, p) => {
+                let p = self.compile_descr(src, cats, *p)?;
+                let (f, wc) = (self.c.node_with_antiquot, self.c.with_cache);
+                let mut bsrc = src.builtin();
+                self.eval(&mut bsrc, |e| {
+                    let t = e.of_bool_v(true);
+                    let q = e.apply_parser(f, vec![V::Str(name), V::Name(kind), V::P(p), t])?;
+                    e.apply_parser(wc, vec![V::Name(kind), V::P(q)])
+                })
+            }
+            Descr::SepBy { one, p, sep, psep, allow_trailing } => {
+                let p = self.compile_descr(src, cats, *p)?;
+                let psep = self.compile_descr(src, cats, *psep)?;
+                let f = if one { self.c.sep_by1 } else { self.c.sep_by };
+                let mut bsrc = src.builtin();
+                self.eval(&mut bsrc, |e| {
+                    let allow = e.of_bool_v(allow_trailing);
+                    e.apply_parser(f, vec![V::P(p), V::Str(sep), V::P(psep), allow])
+                })
+            }
+            Descr::TrailingNode(kind, prec, lhs_prec, p) => {
+                let p = self.compile_descr(src, cats, *p)?;
+                let f = self.c.trailing_node;
+                let mut bsrc = src.builtin();
+                self.eval(&mut bsrc, |e| e.apply_parser(f, vec![V::Name(kind), V::Nat(prec), V::Nat(lhs_prec), V::P(p)]))
+            }
+            Descr::Symbol(s) => {
+                let f = self.c.symbol;
+                let mut bsrc = src.builtin();
+                self.eval(&mut bsrc, |e| e.apply_parser(f, vec![V::Str(s)]))
+            }
+            Descr::NonReservedSymbol(s, include_ident) => {
+                let f = self.c.non_reserved_symbol;
+                let mut bsrc = src.builtin();
+                self.eval(&mut bsrc, |e| {
+                    let b = e.of_bool_v(include_ident);
+                    e.apply_parser(f, vec![V::Str(s), b])
+                })
+            }
+            Descr::UnicodeSymbol(s, ascii, preserve) => {
+                let f = self.c.unicode_symbol;
+                let mut bsrc = src.builtin();
+                self.eval(&mut bsrc, |e| {
+                    let b = e.of_bool_v(preserve);
+                    e.apply_parser(f, vec![V::Str(s), V::Str(ascii), b])
+                })
+            }
+            Descr::Parser(n) => Ok(self.parser_of_decl(src, cats, n)?.1),
+            Descr::Cat(n, rbp) => {
+                if !cats.contains(&n) {
+                    return Err(format!("unknown parser category `{}`", src.names.display(n)));
+                }
+                let f = self.c.category_parser;
+                let mut bsrc = src.builtin();
+                self.eval(&mut bsrc, |e| e.apply_parser(f, vec![V::Name(n), V::Nat(rbp)]))
+            }
+        }
     }
 
     /// `compileParserDescr`.
@@ -550,7 +743,8 @@ impl Parsers {
             Entry::Kind(k) => Scoped::Kind(k),
             Entry::Category { cat, decl, behavior } => {
                 let f = self.c.mk_category_antiquot;
-                let antiquot = self.eval(src, |e| e.apply_parser(f, vec![V::Name(cat)]))?;
+                let mut bsrc = src.builtin();
+                let antiquot = self.eval(&mut bsrc, |e| e.apply_parser(f, vec![V::Name(cat)]))?;
                 Scoped::Category(cat, Category { decl, behavior, tables: Tables::default(), antiquot, decls: Default::default() })
             }
             Entry::Parser { cat, decl, prio } => {

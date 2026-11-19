@@ -697,32 +697,40 @@ impl<C: Core> Elab<C> {
                 Some(m) => m,
                 None => self.guess_lex(preds, &processed, &perms, &ap)?,
             };
-            // `elabWFRel` and its continuation under `withDeclName` of the unary function.
-            let aux0 = self.aux_decls.len();
-            let v = self.with_aux_name_base(unary.name, |me| {
+            // `elabWFRel` and its continuation under `withDeclName` of the unary function: `mkFix` in an environment
+            // that is discarded (`withoutModifyingEnv'`), the constants its tactics made unfolded (`unfoldDeclsFrom`).
+            let (v, made) = self.with_aux_name_base(unary.name, |me| {
                 let rel = me.elab_wf_rel(&names, &perms, &fixed, &ap, arg_type, &measures)?;
                 me.fork_on_add_axioms(1);
-                me.mk_fix(&processed, &fixed, &ap, rel, &names, &decr)
+                let (v, made) = me.without_modifying_env(|me| me.mk_fix(&processed, &fixed, &ap, rel, &names, &decr));
+                Ok((v?, made))
             })?;
-            // Auxiliary theorems the tactics made are unfolded (`unfoldDeclsFrom`).
-            let made: Vec<(Name, Vec<Name>, Expr)> = self.aux_decls.drain(aux0..).map(|d| (d.name, d.lparams, d.value)).collect();
-            let mut v = v;
-            for (n, ps, val) in made.into_iter().rev() {
-                v = self.m.st().replace(v, &mut |st, e, _| match st.get(e) {
-                    E::Const(c, us) if c == n => {
-                        let us = st.lv.list_get(us).to_vec();
-                        Some(st.instantiate_lparams(val, &ps, &us))
-                    }
-                    _ => None,
-                });
-            }
-            Ok(v)
+            Ok(self.unfold_decls_from(v, &made))
         })();
         self.m.set_lctx(saved);
         let unary_non_rec = PreDef { value: value?, ..unary.clone() };
         self.fork_on_add_axioms(1);
         let preds_non_rec = self.preds_from_unary_non_rec(&perms, &ap, preds, &unary_non_rec)?;
         Ok(WfNonRec { unary_pre: unary, preprocessed, unary: unary_non_rec, preds: preds_non_rec, perms, ap })
+    }
+
+    /// Lean's `unfoldDeclsFrom`: `e` with the constants of `made` replaced by their values, until none is left.
+    fn unfold_decls_from(&mut self, e: Expr, made: &[(Name, Vec<Name>, Expr)]) -> Expr {
+        let mut e = e;
+        loop {
+            let mut changed = false;
+            e = self.m.st().replace(e, &mut |st, x, _| match st.get(x) {
+                E::Const(c, us) => made.iter().find(|m| m.0 == c).map(|(_, ps, val)| {
+                    changed = true;
+                    let us = st.lv.list_get(us).to_vec();
+                    st.instantiate_lparams(*val, ps, &us)
+                }),
+                _ => None,
+            });
+            if !changed {
+                return e;
+            }
+        }
     }
 
     /// Lean's `preDefsFromUnaryNonRec`.

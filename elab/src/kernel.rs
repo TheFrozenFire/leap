@@ -698,6 +698,9 @@ pub struct Kernel {
 impl Kernel {
     /// The kernel's snapshot of the export `path` (its trusted base), made when there is none for this kernel.
     pub fn load(path: &std::path::Path, threads: std::num::NonZeroUsize) -> Result<Kernel, String> {
+        if std::fs::metadata(path).is_ok_and(|m| m.len() == 0) {
+            return Ok(Kernel { input: Input::new(threads), to: ToKernel::new() });
+        }
         let load = || {
             let file = std::fs::File::open(leap_kernel::snapshot::path(path))?;
             // Snapshot writers replace the file by rename, keeping this mapping's inode immutable.
