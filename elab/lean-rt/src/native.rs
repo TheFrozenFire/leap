@@ -329,6 +329,15 @@ pub struct State {
     modules: Vec<Module>,
     by_index: rustc_hash::FxHashMap<u64, usize>,
     pub trap: Option<Trap>,
+    /// Native code of declarations the runtime has not added yet (a build module's, added on their first call), by
+    /// the declaration's address: installed when `Rt::add_decl` adds it.
+    pending: rustc_hash::FxHashMap<usize, (NativeFn, bool)>,
+    /// The functions that run from IR, by the address of their declaration: a library's function is found from the
+    /// declaration compiled, without reading the image. Seeded from the runtime's functions when the first library
+    /// loads, then kept by `Rt::add_decl`; a function leaves it when it gets native code.
+    by_decl: rustc_hash::FxHashMap<usize, u32>,
+    /// The functions installed from `pending`.
+    late: usize,
 }
 
 impl State {
@@ -357,7 +366,7 @@ impl State {
             heads: small_lists().0,
             beats: small_lists().1,
         });
-        Box::new(State { ctx, tables, modules: Vec::new(), by_index: Default::default(), trap: None })
+        Box::new(State { ctx, tables, modules: Vec::new(), by_index: Default::default(), trap: None, pending: Default::default(), by_decl: Default::default(), late: 0 })
     }
 }
 
@@ -584,7 +593,12 @@ impl<H: Host> Rt<H> {
             return Ok(Loaded::default());
         }
         if self.native.is_none() {
-            self.native = Some(State::new::<H>());
+            let mut st = State::new::<H>();
+            st.by_decl = self.fns.iter().enumerate()
+                .filter(|(_, fun)| matches!(fun.kind, Kind::Ir) && !fun.host && fun.native.is_none())
+                .filter_map(|(f, fun)| Some((fun.head.as_ref()?.source() as usize, f as u32)))
+                .collect();
+            self.native = Some(st);
         }
         let path = std::ffi::CString::new(lib.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
         let before = resident();
@@ -605,36 +619,34 @@ impl<H: Host> Rt<H> {
             return Err(format!("{} is of native version {}, not {VERSION}", lib.display(), index.version));
         }
         let mut loaded = Loaded { resident_open: resident().saturating_sub(before), ..Loaded::default() };
-        // The functions that run from an image's IR, by the address of their declaration: a function is found from
-        // the declaration compiled without reading the image.
-        let mut by_decl: Vec<(usize, u32)> = self.fns.iter().enumerate()
-            .filter(|(_, fun)| matches!(fun.kind, Kind::Ir) && !fun.host)
-            .filter_map(|(f, fun)| Some((fun.head.as_ref()?.source() as usize, f as u32)))
-            .collect();
-        by_decl.sort_unstable();
+        let mut found = Vec::new();
         for i in 0..index.n as usize {
             let d = unsafe { &**index.modules.add(i) };
             let name = unsafe { decode_name_temp(d.name) };
-            let found = image(name);
+            let im = image(name);
             let module = crate::name::name_string(name);
             dec(name);
-            let im = match found {
-                Some(im) if im.hash == unsafe { *d.image_hash } => im,
-                _ => {
-                    loaded.stale.push(module);
-                    continue;
-                }
-            };
+            match im {
+                Some(im) if im.hash == unsafe { *d.image_hash } => found.push((d, im)),
+                _ => loaded.stale.push(module),
+            }
+        }
+        for (d, im) in found {
             self.check_prims(d)?;
             let mi = module_index(d);
             for k in 0..d.nfuns as usize {
                 let fd = unsafe { &*d.funs.add(k) };
-                let Ok(i) = by_decl.binary_search_by_key(&(im.begin + fd.decl as usize), |e| e.0) else { continue };
-                let f = by_decl[i].1;
+                let decl = im.begin + fd.decl as usize;
                 let (direct, adapter) = unsafe { (rel(&fd.direct) as *const (), rel(&fd.adapter)) };
-                let adapter: Adapter = unsafe { std::mem::transmute(adapter) };
-                self.set_native(f, NativeFn { direct, adapter }, fd.nparams > 0);
-                loaded.functions += 1;
+                let n = NativeFn { direct, adapter: unsafe { std::mem::transmute::<*const u8, Adapter>(adapter) } };
+                match self.native.as_mut().unwrap().by_decl.remove(&decl) {
+                    // A declaration replaced since (`Rt::replace_decl`) runs other code.
+                    Some(f) if self.fns[f as usize].head.as_ref().is_some_and(|h| h.source() as usize == decl) => {
+                        self.set_native(f, n, fd.nparams > 0);
+                        loaded.functions += 1;
+                    }
+                    _ => { self.native.as_mut().unwrap().pending.insert(decl, (n, fd.nparams > 0)); }
+                }
             }
             let st = self.native.as_mut().unwrap();
             if !st.by_index.contains_key(&mi) {
@@ -643,8 +655,36 @@ impl<H: Host> Rt<H> {
             }
             loaded.modules += 1;
         }
-        self.link_native();
+        let by_decl = &mut self.native.as_mut().unwrap().by_decl;
+        if by_decl.len() < by_decl.capacity() / 4 {
+            by_decl.shrink_to_fit();
+        }
+        // Slots resolved before point at stubs, which reach the new native code too; linking them skips the stub.
+        if loaded.functions > 0 {
+            self.link_native();
+        }
         Ok(loaded)
+    }
+
+    /// Install the native code of `f`, whose declaration `d` was just added, if a library has some for it.
+    pub(crate) fn native_for_added(&mut self, f: u32, d: O) {
+        let Some(st) = self.native.as_mut() else { return };
+        let fun = &self.fns[f as usize];
+        if !matches!(fun.kind, Kind::Ir) || fun.host {
+            return;
+        }
+        let Some((n, params)) = st.pending.remove(&(d as usize)) else {
+            st.by_decl.insert(d as usize, f);
+            return;
+        };
+        st.late += 1;
+        // Slots resolved to `f` before keep calling it through their stubs, which reach its native code too.
+        self.set_native(f, n, params);
+    }
+
+    /// The functions installed when their declaration was added, after their library loaded.
+    pub fn native_installed_late(&self) -> usize {
+        self.native.as_ref().map_or(0, |st| st.late)
     }
 
     /// The function of a slot, resolving it on its first use from its callee's encoded `name`: the callee is registered
