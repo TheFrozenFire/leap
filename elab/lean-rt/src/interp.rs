@@ -553,14 +553,15 @@ fn core_builtin(mut n: O) -> Option<Bi> {
 
 pub struct Rt<H: Host> {
     pub fns: Vec<Fun<H>>,
-    pub by_name: FxHashMap<NameKey, u32>,
+    by_name: FxHashMap<NameKey, u32>,
+    pub(crate) imported_names: crate::load::FunctionIndex,
     name_prefixes: Vec<(O, u64)>,
     prims: ByText<H>,
     overrides: ByText<H>,
     /// Overrides of a function together with its specializations (`f._at_.g.spec_i`, their `_redArg` variants).
     specialized: ByText<H>,
     /// Original reduced bodies behind full-arity overrides, without the adapter back to the override.
-    reduced_original: FxHashMap<u32, u32>,
+    pub(crate) reduced_original: FxHashMap<u32, u32>,
     /// Initializers: a nullary declaration's value is computed by the `IO` action of its `[init]` function.
     pub inits: FxHashMap<u32, u32>,
     stack: Stack,
@@ -598,7 +599,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), fns: Vec::new(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), native: None, prepared: None }
+        Rt { name_prefixes: Vec::new(), fns: Vec::new(), imported_names: Default::default(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), native: None, prepared: None }
     }
 
     #[inline]
@@ -781,25 +782,31 @@ impl<H: Host> Rt<H> {
 
     /// The id of the function named `name`, registering the name if it is new.
     pub fn fun_id(&mut self, name: O) -> u32 {
-        if let Some(&i) = self.by_name.get(&NameKey(name)) {
-            return i;
-        }
+        if let Some(i) = self.find(name) { return i; }
         let i = self.fns.len() as u32;
+        let (kind, host) = self.registered_kind(name);
+        self.install_head(name, None, kind, host);
+        self.by_name.insert(NameKey(name), i);
+        i
+    }
+
+    pub(crate) fn registered_kind(&mut self, name: O) -> (Kind<H>, bool) {
         let h = text_hashes(name, &mut self.name_prefixes);
         let over = self.override_of(name, h);
         let kind = match over.or_else(|| self.prims.get(h, name)) {
             Some((p, o)) => Kind::Prim(p, o),
             None => Kind::Missing,
         };
-        let host = over.is_some();
-        self.fns.push(Fun { name, primitive_builtin: Default::default(), head: None, kind, code: None, host, native: None });
+        (kind, over.is_some())
+    }
+
+    pub(crate) fn install_head(&mut self, name: O, head: Option<Head>, kind: Kind<H>, host: bool) {
+        self.fns.push(Fun { name, primitive_builtin: Default::default(), head, kind, code: None, host, native: None });
         self.entry.push(Entry::Slow);
-        self.by_name.insert(NameKey(name), i);
-        i
     }
 
     pub fn find(&self, name: O) -> Option<u32> {
-        self.by_name.get(&NameKey(name)).copied()
+        self.by_name.get(&NameKey(name)).copied().or_else(|| self.imported_names.find(name, &self.fns))
     }
 
     /// Find a function by dot-separated string components, releasing the temporary lookup name.
