@@ -655,6 +655,53 @@ pub unsafe fn alloc_external(kind: usize, data: usize) -> O {
 const EXTERNAL_OWNED: u8 = 1;
 static EXTERNAL_FINALIZERS: [std::sync::atomic::AtomicUsize; 256] =
     [const { std::sync::atomic::AtomicUsize::new(0) }; 256];
+use crate::native::{EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT, EXTERNAL_FIELDS_OFFSET, EXTERNAL_TAG_OFFSET};
+
+/// An `EXTERNAL_FIELDS` external (`native::EXTERNAL_FIELDS`) of constructor tag `tag`, with no fields known yet.
+pub unsafe fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
+    let size = EXTERNAL_FIELDS_OFFSET + 8 * EXTERNAL_FIELD_COUNT;
+    unsafe {
+        let o = raw_alloc(size);
+        init(o, EXTERNAL, EXTERNAL_FIELDS, size as u16);
+        *((o as *mut u8).add(8) as *mut usize) = kind;
+        *((o as *mut u8).add(16) as *mut usize) = data;
+        *((o as *mut u8).add(EXTERNAL_TAG_OFFSET) as *mut usize) = tag + 1;
+        for i in 0..EXTERNAL_FIELD_COUNT { *((o as *mut u8).add(EXTERNAL_FIELDS_OFFSET + 8 * i) as *mut usize) = 0; }
+        o
+    }
+}
+
+/// Record field `i` of an `EXTERNAL_FIELDS` object `o` (no-op for other externals): `v`, borrowed from its keeper.
+#[inline(always)]
+pub unsafe fn set_external_field(o: O, i: usize, v: O) {
+    unsafe {
+        if (*o).other == EXTERNAL_FIELDS && i < EXTERNAL_FIELD_COUNT {
+            *((o as *mut u8).add(EXTERNAL_FIELDS_OFFSET + 8 * i) as *mut usize) = v as usize;
+        }
+    }
+}
+
+/// Forget the fields an `EXTERNAL_FIELDS` object `o` carries (no-op for other externals), when its keeper releases them.
+#[inline(always)]
+pub unsafe fn clear_external_fields(o: O) {
+    unsafe {
+        if (*o).other == EXTERNAL_FIELDS {
+            for i in 0..EXTERNAL_FIELD_COUNT { *((o as *mut u8).add(EXTERNAL_FIELDS_OFFSET + 8 * i) as *mut usize) = 0; }
+        }
+    }
+}
+
+/// Forget everything an `EXTERNAL_FIELDS` object `o` carries, its tag too (no-op for other externals): native code
+/// asks the host about it from now on.
+#[inline(always)]
+pub unsafe fn retire_external_fields(o: O) {
+    unsafe {
+        if (*o).other == EXTERNAL_FIELDS {
+            *((o as *mut u8).add(EXTERNAL_TAG_OFFSET) as *mut usize) = 0;
+            clear_external_fields(o);
+        }
+    }
+}
 
 /// An external payload owned by its object. A kind has one finalizer, which may release Lean objects owned by the payload.
 pub unsafe fn alloc_external_owned(kind: usize, data: usize, finalize: unsafe fn(usize)) -> O {
@@ -818,7 +865,7 @@ unsafe fn byte_size(o: O) -> usize {
             STRING => 32 + str_cap(o),
             CLOSURE => 24 + 8 * closure_fixed(o),
             PROMISE | REF | THUNK | TASK => if (*o).other == CELL_CONTEXT { 32 } else { 24 },
-            EXTERNAL => 24,
+            EXTERNAL => (*o).cs_sz as usize,
             MPZ => 8 + std::mem::size_of::<BigInt>(),
             _ => unreachable!("byte size of an object with tag {t}"),
         }
