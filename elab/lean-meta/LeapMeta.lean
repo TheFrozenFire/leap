@@ -995,7 +995,8 @@ def decodedExtensions : IO (Array Name) := do
       Meta.Match.Extension.extension.name, auxRecExt.name, noConfusionExt.name, sparseCasesOnExtName,
       sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, classExtension.name,
       defeqAttr.ext.name, backwardDefeqAttr.ext.name, coeExt.ext.name, instanceExtension.ext.name, protectedExt.name,
-      namespacesExtName]
+      namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
+      unificationHintExtension.ext.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -1083,6 +1084,17 @@ unsafe def extEntries (decl : Name) (keys : Array DiscrTree.Key) (priority : Nat
   let thm : Ext.ExtTheorem := { declName := decl, keys, priority }
   return #[recordEntry Ext.extExtension.ext.name (scopedEntry scope thm)]
 
+/-- Custom eliminator `n` for `typeNames`, of `induction` or of `cases`, global when `scope` is anonymous. -/
+unsafe def customEliminatorEntries (n : Name) (induction : Bool) (typeNames : Array Name) (scope : Name) :
+    IO (Array RecordEntry) :=
+  let e : CustomEliminator := { induction, typeNames, elimName := n }
+  return #[recordEntry customEliminatorExt.ext.name (scopedEntry scope e)]
+
+/-- Unification hint `n` with discrimination keys `keys`, global when `scope` is anonymous. -/
+unsafe def unificationHintEntries (n : Name) (keys : Array DiscrTree.Key) (scope : Name) : IO (Array RecordEntry) :=
+  let e : UnificationHintEntry := { keys, val := n }
+  return #[recordEntry unificationHintExtension.ext.name (scopedEntry scope e)]
+
 /-- Instance `n` as `addInstance` adds it: the constant at its universe parameters, global when `scope` is anonymous,
 else scoped to it. None for a declaration `env` lacks. -/
 unsafe def instanceEntries (env : Environment) (n : Name) (keys : Array DiscrTree.Key) (priority : Nat)
@@ -1115,7 +1127,9 @@ unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
     | 5 => defeqAttr.ext.name
     | 6 => backwardDefeqAttr.ext.name
     | 7 => protectedExt.name
-    | _ => namespacesExtName
+    | 8 => namespacesExtName
+    | 9 => Elab.Term.elabAsElim.ext.name
+    | _ => matchPatternAttr.ext.name
   return #[recordEntry ext n]
 
 /-- A coercion's type as a record names it. -/
@@ -1243,6 +1257,7 @@ def recordExtensions : IO (Array Name) := do
     #[instanceExtension.ext.name, customEliminatorExt.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
       namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
+      Elab.Term.elabAsElim.ext.name,
       coeExt.ext.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
@@ -1302,15 +1317,15 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
         ("synthOrder", toJson e.synthOrder), ("scope", scope), ("keys", toJson (e.keys.map keyToString))],
         #[recordEntry instanceExtension.ext.name entry])
   if changed.contains customEliminatorExt.ext.name then
-    for e in newEntries customEliminatorExt env₀ env do
-      let (scope, e) := scopeOf e
+    for entry in newEntries customEliminatorExt env₀ env do
+      let (scope, e) := scopeOf entry
       out := out.push (record [("customEliminator", nameToJson e.elimName), ("induction", toJson e.induction),
-        ("typeNames", Json.arr (e.typeNames.map nameToJson)), ("scope", scope)], #[])
+        ("typeNames", Json.arr (e.typeNames.map nameToJson)), ("scope", scope)], #[recordEntry customEliminatorExt.ext.name entry])
   if changed.contains unificationHintExtension.ext.name then
-    for e in newEntries unificationHintExtension env₀ env do
-      let (scope, e) := scopeOf e
+    for entry in newEntries unificationHintExtension env₀ env do
+      let (scope, e) := scopeOf entry
       out := out.push (record [("unificationHint", nameToJson e.val), ("scope", scope),
-        ("keys", toJson (e.keys.map keyToString))], #[])
+        ("keys", toJson (e.keys.map keyToString))], #[recordEntry unificationHintExtension.ext.name entry])
   if changed.contains Term.termElabAttribute.ext.ext.name then
     for e in newEntries Term.termElabAttribute.ext env₀ env do
       let (scope, e) := scopeOf e
@@ -1387,7 +1402,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for n in (matchPatternAttr.ext.getState env).toList do
       unless old.contains n do
         out := out.push (record [("matchPattern", nameToJson n)], #[recordEntry matchPatternAttr.ext.name n])
-  for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable")] do
+  for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable"), (Elab.Term.elabAsElim.ext.name, "elabAsElim")] do
     if changed.contains ext then
       let old ← tagState ext env₀
       for n in (← tagState ext env).toList do
