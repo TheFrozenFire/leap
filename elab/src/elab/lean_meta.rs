@@ -2534,20 +2534,11 @@ impl<C: Core> Elab<C> {
         Ok(names)
     }
 
-    /// A term with its macros expanded, outside `by` blocks and with its `do` blocks left whole: the `do` elaborator's
-    /// expansion of an element's terms, after lifting their nested actions.
+    /// Expand term macros while preserving the original syntax for elaborators that inspect it.
     pub(crate) fn expand_term_macros(&mut self, stx: &Stx) -> Result<Stx, String> {
-        let ks = self.expand_kinds();
-        expand_go(self, &ks, stx)
-    }
-
-    fn expand_kinds(&mut self) -> ExpandKinds {
         let names = &mut self.m.st().names;
-        let mut k = |s: &str| names.of(&format!("Lean.Parser.{s}"));
-        ExpandKinds {
-            by: [k("Term.byTactic"), k("Term.byTactic'")],
-            do_: k("Term.do"),
-        }
+        let unexpanded = ["Lean.Parser.Term.byTactic", "Lean.Parser.Term.byTactic'", "Lean.Parser.Term.do", "Lean.Parser.Term.precheckedQuot"].map(|s| names.of(s));
+        expand_go(self, &unexpanded, stx)
     }
 
     /// Lean's `expandMacro?` on `stx`: the expansion by the latest macro of its kind that does not reject it as
@@ -3057,29 +3048,17 @@ fn m_resolve_global_name<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_r
     Ok(est_ok(result, a[2] as O))
 }
 
-/// The syntax kinds `expand_term_macros`' walk distinguishes.
-struct ExpandKinds {
-    by: [crate::name::Name; 2],
-    do_: crate::name::Name,
-}
-
-
-/// `expand_term_macros`' walk: every node's macros expanded but in `by` and `do` blocks, which are left whole.
-fn expand_go<C: Core>(e: &mut Elab<C>, ks: &ExpandKinds, s: &Stx) -> Result<Stx, String> {
+fn expand_go<C: Core>(e: &mut Elab<C>, unexpanded: &[crate::name::Name], s: &Stx) -> Result<Stx, String> {
     use crate::syntax::{Node, Syntax};
     let Node::Node(k, args) = &*s.0 else { return Ok(s.clone()) };
-    if *k == ks.do_ {
-        return Ok(s.clone());
-    }
-    // A `by` block as written: its tactics see their syntax unexpanded, as Lean's do.
-    if ks.by.contains(k) {
+    if unexpanded.contains(k) {
         return Ok(s.clone());
     }
     match e.lean_meta_expand_macro(s) {
-        Some(Ok(x)) => return expand_go(e, ks, &x),
+        Some(Ok(x)) => return expand_go(e, unexpanded, &x),
         Some(Err(m)) => return Err(m),
         None => {}
     }
-    let args = args.iter().map(|a| expand_go(e, ks, a)).collect::<Result<Vec<_>, _>>()?;
+    let args = args.iter().map(|a| expand_go(e, unexpanded, a)).collect::<Result<Vec<_>, _>>()?;
     Ok(Syntax::node(*k, args))
 }
