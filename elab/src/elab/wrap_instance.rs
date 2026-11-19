@@ -44,7 +44,11 @@ impl<C: Core> Elab<C> {
             let name = self.mk_aux_decl_name("_aux");
             let implicit = self.m.with_transparency(T::Implicit, |m| m.is_def_eq(expected, inst_ty))?;
             let red = if implicit { Red::ImplicitReducible } else { Red::Semireducible };
-            return Ok(Some(self.mk_aux_definition(name, expected, inst, red, expose_aux)?));
+            let wrapped = self.mk_aux_definition(name, expected, inst, red, expose_aux)?;
+            if self.marked_meta.contains(&self.decl_name) {
+                self.mark_meta(name);
+            }
+            return Ok(Some(wrapped));
         };
         let Some(Kind::Ctor { nparams, .. }) = self.m.const_kind(ctor).cloned() else { unreachable!() };
         // `forallMetaTelescope` of the constructor's type, the binder names kept for the fields' origins.
@@ -141,6 +145,9 @@ impl<C: Core> Elab<C> {
                 let red = if implicit { Red::ImplicitReducible } else { Red::Semireducible };
                 let v = self.mk_aux_definition(name, arg_ty, arg, red, expose_aux)?;
                 self.set_inline(name, 0);
+                if self.marked_meta.contains(&self.decl_name) {
+                    self.mark_meta(name);
+                }
                 v
             };
             self.m.assign(m, v);

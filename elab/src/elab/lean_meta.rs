@@ -26,7 +26,7 @@ pub mod parser;
 mod phm;
 mod records;
 mod simp;
-pub use simp::{LeanDisch, LeanSimproc};
+pub use simp::{LeanDisch, LeanEnv, LeanSimproc};
 pub use env::ScopeOp;
 mod state;
 mod syntax;
@@ -133,8 +133,8 @@ pub struct HostFns {
 }
 
 /// Extensions a command's environment keeps (carried, the module exports their entries) whose new entries are
-/// also recorded, as stock's records hold them: the `[term_elab]` table.
-const KEPT_RECORDED_EXTENSIONS: &[&str] = &["Lean.Elab.Term.termElabAttribute"];
+/// also recorded, as stock's records hold them: the `[term_elab]` and `[macro]` tables.
+const KEPT_RECORDED_EXTENSIONS: &[&str] = &["Lean.Elab.Term.termElabAttribute", "Lean.Elab.macroAttribute"];
 /// Persistent extensions a dependency's command may change outside a file build whose entries the elaboration data of a
 /// module does not carry (`TermElab.lean meta`, the dependencies' included): documentation, alias information and the
 /// lemmas `@[simps]` generated.
@@ -2361,7 +2361,6 @@ impl<C: Core> Elab<C> {
         ExpandKinds {
             by: [k("Term.byTactic"), k("Term.byTactic'")],
             do_: k("Term.do"),
-            native: [k("Term.paren"), k("Term.typeAscription"), k("Term.tuple")],
         }
     }
 
@@ -2879,9 +2878,6 @@ fn m_resolve_global_name<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_r
 struct ExpandKinds {
     by: [crate::name::Name; 2],
     do_: crate::name::Name,
-    /// Parentheses, type ascriptions and tuples, which the native elaborator takes as `elabTermAux` reaches them
-    /// (their `·` functions included), with the scope their builtin macro's try takes.
-    native: [crate::name::Name; 3],
 }
 
 
@@ -2896,12 +2892,10 @@ fn expand_go<C: Core>(e: &mut Elab<C>, ks: &ExpandKinds, s: &Stx) -> Result<Stx,
     if ks.by.contains(k) {
         return Ok(s.clone());
     }
-    if !ks.native.contains(k) {
-        match e.lean_meta_expand_macro(s) {
-            Some(Ok(x)) => return expand_go(e, ks, &x),
-            Some(Err(m)) => return Err(m),
-            None => {}
-        }
+    match e.lean_meta_expand_macro(s) {
+        Some(Ok(x)) => return expand_go(e, ks, &x),
+        Some(Err(m)) => return Err(m),
+        None => {}
     }
     let args = args.iter().map(|a| expand_go(e, ks, a)).collect::<Result<Vec<_>, _>>()?;
     Ok(Syntax::node(*k, args))

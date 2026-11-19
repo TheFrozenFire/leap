@@ -118,6 +118,18 @@ pub enum UnfoldPre {
 /// A theorem a constant gives: its proof, keys, and whether it is a permutation.
 pub type ConstThm = (LocalProof, Vec<crate::meta::discr::Key>, bool);
 
+/// The local theorems a list of declarations (name, `←`, post, priority) gives a context without local theorems: the
+/// constants' theorems they were made of (`simp_const_thms` entries) and the auxiliary lemmas of their preprocessed
+/// forms in the context (`private`) they were made in, to check that those still hold.
+pub struct LocalBlock {
+    consts: Vec<std::rc::Rc<Vec<ConstThm>>>,
+    aux: Vec<Name>,
+    private: bool,
+    local: Vec<LocalThm>,
+    pre: Trie,
+    post: Trie,
+}
+
 #[derive(Clone, Copy)]
 pub enum LocalProof {
     Const(Name),
@@ -134,6 +146,7 @@ pub enum LocalProof {
 /// Lean's default simp theorem priority (`eval_prio default`).
 pub(crate) const DEFAULT_PRIO: u32 = 1000;
 
+#[derive(Clone)]
 pub struct LocalThm {
     pub proof: LocalProof,
     pub perm: bool,
@@ -187,6 +200,9 @@ pub struct SimpCtx {
     pub may_close_goal: bool,
     /// The discharger of Lean code that calls `Simp.main` (`lean_meta`), which replaces the default one.
     pub lean_disch: Option<super::lean_meta::LeanDisch>,
+    /// The context of the `mainCore` call the run stands for, where its Lean simprocs and discharger run; none for a
+    /// native simp tactic's run.
+    pub lean_env: Option<super::lean_meta::LeanEnv>,
     /// The simprocs of Lean code that calls `Simp.main` that leap-elab does not implement, run from IR after
     /// the native ones; `lean_simproc_pre`/`post` index them by their keys.
     pub lean_simprocs: Vec<super::lean_meta::LeanSimproc>,
@@ -238,6 +254,7 @@ impl SimpCtx {
             split_disch: None,
             may_close_goal: true,
             lean_disch: None,
+            lean_env: None,
             lean_simprocs: Vec::new(),
             lean_simproc_pre: Trie::new(),
             lean_simproc_post: Trie::new(),
@@ -1400,6 +1417,7 @@ impl<C: Core> Elab<C> {
     fn congr_steps(&mut self, f: Expr, mut cur: Vec<Expr>, infos: &[ParamDeps], kinds: &[Kind], changes: Vec<(usize, SRes)>, mut new_insts: Option<&mut Vec<Expr>>) -> R<Option<SRes>> {
         let args = cur.clone();
         let mut proof: Option<Expr> = None;
+        let mut eq_proofs: FxHashMap<usize, Expr> = FxHashMap::default();
         for (i, r) in changes {
             let deps: Vec<usize> = (i + 1..args.len()).filter(|&k| infos[k].back.contains(&i)).collect();
             // A dependent proof is cast along the rewrite; its type may not depend on another
@@ -1420,6 +1438,7 @@ impl<C: Core> Elab<C> {
             } else {
                 self.get_proof(r)?
             };
+            eq_proofs.insert(i, h);
             let mut next = cur.clone();
             next[i] = r.expr;
             for &k in &deps {
@@ -1456,7 +1475,70 @@ impl<C: Core> Elab<C> {
             });
             cur = next;
         }
+        // simp's congruence (`tryAutoCongrTheorem?`) takes the theorem's right side as the result.
+        if new_insts.is_none() && kinds.contains(&Kind::Cast) {
+            self.congr_thm_casts(f, &args, &mut cur, infos, kinds, &eq_proofs)?;
+        }
         Ok(Some(SRes { expr: self.m.st().apps(f, &cur), proof }))
+    }
+
+    /// The cast arguments of `f next` as Lean's congruence theorem gives them (`mkCast`, then
+    /// `removeUnnecessaryCasts`): proof `k` cast along the equation of every `eq` argument its type mentions, the
+    /// first outermost, `Eq.refl` for an argument kept; the outer casts along `Eq.refl` dropped. The step proofs
+    /// cast along the rewritten arguments only; the two agree by proof irrelevance. A cast argument whose type
+    /// mentions an instance keeps the step proofs' cast.
+    fn congr_thm_casts(&mut self, f: Expr, args: &[Expr], next: &mut [Expr], infos: &[ParamDeps], kinds: &[Kind], eq_proofs: &FxHashMap<usize, Expr>) -> R<()> {
+        for k in 0..args.len() {
+            if kinds[k] != Kind::Cast || infos[k].back.iter().any(|&d| kinds[d] == Kind::Subsingleton) {
+                continue;
+            }
+            let deps: Vec<usize> = infos[k].back.iter().copied().filter(|&d| kinds[d] == Kind::Eq).collect();
+            let mut t = args[k];
+            for (p, &d) in deps.iter().enumerate().rev() {
+                let h = match eq_proofs.get(&d) {
+                    Some(&h) => h,
+                    None => self.mk_refl(args[d])?,
+                };
+                let alpha = self.m.infer(args[d])?;
+                let xn = self.simp_param(f, next, d)?.0;
+                let saved = self.m.lctx();
+                let motive = (|| {
+                    let xv = self.m.push_local(xn, alpha, None, BI::Default, false);
+                    let mut a = next.to_vec();
+                    for &e in &deps[..p] {
+                        a[e] = args[e];
+                    }
+                    a[d] = xv;
+                    let ty = self.simp_param_type(f, &a, k)?;
+                    self.m.mk_lambda(&[xv], ty)
+                })();
+                self.m.set_lctx(saved);
+                let motive = motive?;
+                let u2 = self.m.get_level(alpha)?;
+                t = self.mk_const_app("Eq.ndrec", &[crate::level::LevelStore::ZERO, u2], &[alpha, args[d], motive, t, next[d], h]);
+            }
+            next[k] = t;
+        }
+        // `removeUnnecessaryCasts`.
+        for a in next.iter_mut() {
+            while let Some(m) = self.dummy_eq_rec(*a) {
+                *a = m;
+            }
+        }
+        Ok(())
+    }
+
+    /// The cast term of `Eq.rec`/`Eq.ndrec` along `Eq.refl` (Lean's `isDummyEqRec`).
+    fn dummy_eq_rec(&self, e: Expr) -> Option<Expr> {
+        let st = self.m.st_ref();
+        let (head, xs) = st.app_args(e);
+        let E::Const(n, _) = st.get(head) else { return None };
+        let n = st.names.display(n);
+        if (n != "Eq.rec" && n != "Eq.ndrec") || xs.len() != 6 {
+            return None;
+        }
+        let (h, _) = st.app_args(xs[5]);
+        matches!(st.get(h), E::Const(c, _) if st.names.display(c) == "Eq.refl").then_some(xs[3])
     }
 
     /// Lean's `MVarId.congr?` on `f as = f' bs`: `f =?= f'`, the fixed arguments unified, a new goal
@@ -1607,6 +1689,11 @@ impl<C: Core> Elab<C> {
 
     /// The type of parameter `k` of `f` given `args` for the earlier ones.
     fn simp_param_type(&mut self, f: Expr, args: &[Expr], k: usize) -> R<Expr> {
+        Ok(self.simp_param(f, args, k)?.1)
+    }
+
+    /// The binder name and type of parameter `k` of `f` given `args` for the earlier ones.
+    fn simp_param(&mut self, f: Expr, args: &[Expr], k: usize) -> R<(Name, Expr)> {
         let mut t = self.m.infer(f)?;
         for &a in args.iter().take(k) {
             if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
@@ -1618,17 +1705,18 @@ impl<C: Core> Elab<C> {
         if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
             t = self.m.whnf(t);
         }
-        let E::Pi(_, _, d, _) = self.m.st_ref().get(t) else { return err("simp: function expected") };
-        Ok(d)
+        let E::Pi(n, _, d, _) = self.m.st_ref().get(t) else { return err("simp: function expected") };
+        Ok((n, d))
     }
 
     /// The proof argument `k` cast along `h : args[i] = b`: `@Eq.ndrec _ args[i] (fun x => T x) args[k] b h`,
-    /// where `T x` is the type of parameter `k` with `args[i] := x`.
+    /// where `T x` is the type of parameter `k` with `args[i] := x` and `x` is named as parameter `i`
+    /// (Lean's `mkCast` substitutes the congruence hypothesis's variable, which has that name).
     fn cast_dep_proof(&mut self, f: Expr, args: &[Expr], i: usize, k: usize, b: Expr, h: Expr) -> R<Expr> {
         let alpha = self.m.infer(args[i])?;
+        let xn = self.simp_param(f, args, i)?.0;
         let saved = self.m.lctx();
         let motive = (|| {
-            let xn = self.m.n("x");
             let xv = self.m.push_local(xn, alpha, None, BI::Default, false);
             let mut a = args.to_vec();
             a[i] = xv;
@@ -2863,10 +2951,16 @@ impl<C: Core> Elab<C> {
         if self.is_of_nat_lit(e) || self.m.is_proof(e) {
             return Ok(e);
         }
-        // pre: `rfl` lemmas marked `↓`.
+        // pre (`dpreDefault`): `rfl` lemmas marked `↓`, then the pre `dsimproc`s.
         if let Some(r) = self.rewrite(ctx, e, false, true)? {
             return self.dsimp_go(ctx, r.expr, depth + 1, cache);
         }
+        let e = match self.lean_dsimproc(ctx, e, false)? {
+            Some(Step::Done(r)) => return Ok(r.expr),
+            Some(Step::Visit(r)) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
+            Some(Step::Continue(Some(r))) => r.expr,
+            Some(Step::Continue(None)) | None => e,
+        };
         let e = if ctx.wf_param && let Some(x) = self.wf_param_pre(e)? { x } else { e };
         let e1 = match self.m.st_ref().get(e) {
             E::App(..) => {
@@ -2956,7 +3050,7 @@ impl<C: Core> Elab<C> {
             Some((x, false)) => x,
             None => e1,
         };
-        let e1 = match self.lean_dsimproc(ctx, e1)? {
+        let e1 = match self.lean_dsimproc(ctx, e1, true)? {
             Some(Step::Done(r)) => return Ok(r.expr),
             Some(Step::Visit(r)) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
             Some(Step::Continue(Some(r))) => r.expr,
@@ -3009,13 +3103,13 @@ impl<C: Core> Elab<C> {
         (p, args[k..].to_vec())
     }
 
-    /// The Lean `dsimproc`s of `ctx` (post) whose keys match `e` or a prefix of it, up to the first that applies
+    /// The Lean `dsimproc`s of `ctx` (post or pre) whose keys match `e` or a prefix of it, up to the first that applies
     /// (Lean's `dsimprocCore`), the remaining arguments applied again.
-    fn lean_dsimproc(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Option<Step>> {
+    fn lean_dsimproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
         if ctx.lean_simprocs.is_empty() {
             return Ok(None);
         }
-        let found = self.with_simp_index(|me| me.m.dt_get_match_with_extra(&ctx.lean_simproc_post, e))?;
+        let found = self.with_simp_index(|me| me.m.dt_get_match_with_extra(if post { &ctx.lean_simproc_post } else { &ctx.lean_simproc_pre }, e))?;
         for (i, extra) in found {
             let h = ctx.lean_simprocs[i as usize].clone();
             if !h.dsimp {
@@ -3587,6 +3681,71 @@ impl<C: Core> Elab<C> {
         self.add_local_thm(ctx, c, false, false, Some(c), DEFAULT_PRIO)
     }
 
+    /// `add_local_thm` of each declaration of `decls` (name, `←`, post, priority), as its own origin. Into a context
+    /// without local theorems, the resulting index is cached by `decls` (Lean code's simp calls give the same
+    /// additions to a base set call after call) while the constants' theorems it was made of stay in
+    /// `simp_const_thms` and the auxiliary lemmas of their preprocessed forms are still the ones `mkAuxLemma` gives
+    /// (the module's, in the same private or public context).
+    pub(crate) fn add_local_thms(&mut self, ctx: &mut SimpCtx, decls: &[(Name, bool, bool, u32)]) -> R<()> {
+        let fresh = ctx.local.is_empty();
+        let private = !(self.module_file && self.exporting());
+        let current = self.current_found();
+        if fresh
+            && let Some(b) = self.simp_local_blocks.get(decls)
+            && b.private == private
+            && decls.iter().zip(&b.consts).all(|(&(c, inv, _, _), t)| {
+                self.simp_const_thms.get(&(c, inv)).is_some_and(|(t2, found)| std::rc::Rc::ptr_eq(t, t2) && self.const_thms_readable(found, &current))
+            })
+            && b.aux.iter().all(|&n| self.module_aux_lemmas.iter().any(|l| l.name == n) && self.m.find(n).is_some())
+        {
+            for &(c, inv, _, _) in decls {
+                ctx.erased_dir.insert((c, !inv));
+                ctx.erased.remove(&c);
+            }
+            ctx.local = b.local.clone();
+            ctx.local_pre = b.pre.clone();
+            ctx.local_post = b.post.clone();
+            return Ok(());
+        }
+        for &(c, inv, post, prio) in decls {
+            self.add_local_thm(ctx, c, inv, !post, Some(c), prio)?;
+        }
+        if !fresh {
+            return Ok(());
+        }
+        let mut consts = Vec::with_capacity(decls.len());
+        for &(c, inv, _, _) in decls {
+            match self.simp_const_thms.get(&(c, inv)) {
+                Some((t, _)) => consts.push(t.clone()),
+                None => return Ok(()),
+            }
+        }
+        let names: FxHashSet<Name> = decls.iter().map(|d| d.0).collect();
+        let aux: Vec<Name> = ctx.local.iter().filter_map(|l| match l.proof {
+            LocalProof::Const(n) if !names.contains(&n) => Some(n),
+            _ => None,
+        }).collect();
+        if self.simp_local_blocks.len() >= 256 {
+            self.simp_local_blocks.clear();
+        }
+        let block = LocalBlock { consts, aux, private, local: ctx.local.clone(), pre: ctx.local_pre.clone(), post: ctx.local_post.clone() };
+        self.simp_local_blocks.insert(decls.to_vec(), block);
+        Ok(())
+    }
+
+    /// The record a result computed now would be shared under (`None` when this declaration looked up the hidden
+    /// target outside one).
+    fn current_found(&mut self) -> Option<crate::meta::Found> {
+        let mark = self.m.shared_begin();
+        self.m.shared_end(mark)
+    }
+
+    /// Whether a constant's theorems shared under `found` may be used: the ones this declaration made (`current`),
+    /// which depend on the constant's type only, or ones `shared_readable` lets it read.
+    fn const_thms_readable(&self, found: &crate::meta::Found, current: &Option<crate::meta::Found>) -> bool {
+        current.as_ref().is_some_and(|c| std::rc::Rc::ptr_eq(c, found)) || self.m.shared_readable(found)
+    }
+
     pub(crate) fn add_local_thm(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
         ctx.erased_dir.insert((c, !inv));
         // `SimpTheorems.addSimpTheorem`: an added theorem is no longer erased (an `attribute [-simp]` of the scope).
@@ -3594,8 +3753,9 @@ impl<C: Core> Elab<C> {
             ctx.erased.remove(&o);
         }
         // A constant's theorems depend on the environment only, so they are shared with later declarations.
+        let current = self.current_found();
         let thms = match self.simp_const_thms.get(&(c, inv)) {
-            Some((t, found)) if self.m.shared_readable(found) => t.clone(),
+            Some((t, found)) if self.const_thms_readable(found, &current) => t.clone(),
             _ => {
                 let mark = self.m.shared_begin();
                 let t = self.const_thms(c, inv);
