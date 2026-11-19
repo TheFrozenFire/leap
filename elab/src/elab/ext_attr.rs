@@ -1,12 +1,11 @@
-//! Lean's `ext` attribute in a file build, on a theorem: its `extExtension` entry (the discrimination tree keys of
+//! Lean's `ext` attribute in a file build: its `extExtension` entry (the discrimination tree keys of
 //! the type its equation is about, priority) as the elaboration-data record stock writes (`TermElab.lean meta`),
-//! and the `ext_iff` theorem Lean realizes for it (`realizeExtIffTheorem`), whose proof (not compared, as no
-//! theorem's is) is built as a term.
+//! the `ext` theorem for a structure (`realizeExtTheorem`), and its `ext_iff` theorem (`realizeExtIffTheorem`).
 use super::Elab;
 use super::instances::AttrKind;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{Ex, R, Transparency, err};
+use crate::meta::{Ctx, Ex, MKind, R, Transparency, err};
 use crate::name::{Name, Part};
 use crate::syntax::Syntax;
 
@@ -21,10 +20,15 @@ impl<C: Core> Elab<C> {
         }
         let attr = inst.arg(1);
         let iff = attr.arg(1).nargs() == 0;
+        let flat = attr.arg(2).nargs() == 0;
         let prio = if attr.arg(3).nargs() > 0 { self.priority(&attr.arg(3).arg(0))? } else { 1000 };
-        if self.m.info().structures.contains_key(&decl) {
-            return err("ext attribute on a structure (realizeExtTheorem) not supported yet");
-        }
+        let decl = if self.m.info().structures.contains_key(&decl) {
+            self.realize_structure_ext(decl, flat)?
+        } else if !flat {
+            return err("Unexpected `flat` configuration on `[ext]` theorem");
+        } else {
+            decl
+        };
         let ty = self.m.find(decl).map(|c| c.ty).ok_or_else(|| Ex::Error("unknown constant".into()))?;
         // Validate it and take the keys of the equation's type (at default transparency, as Lean's `withDefault`).
         let s = self.m.save();
@@ -59,6 +63,101 @@ impl<C: Core> Elab<C> {
             self.realize_ext_iff(decl)?;
         }
         Ok(())
+    }
+
+    /// `realizeExtTheorem`: structure equality follows from equality of its data fields.
+    fn realize_structure_ext(&mut self, structure: Name, flat: bool) -> R<Name> {
+        let name = self.m.st().names.str(structure, "ext");
+        if self.m.find(name).is_some() {
+            return Ok(name);
+        }
+        let c = self.m.find(structure).cloned().ok_or_else(|| Ex::Error("unknown structure".into()))?;
+        let lctx = self.m.lctx();
+        let exporting = self.exporting();
+        self.m.set_lctx(Ctx(0));
+        let result: R<(Expr, Expr)> = (|| {
+            let mut params = Vec::new();
+            let mut t = c.ty;
+            while let E::Pi(n, _, d, b) = self.m.st_ref().get(t) {
+                let p = self.m.push_local(n, d, None, BI::Implicit, false);
+                params.push(p);
+                t = self.m.st().instantiate1(b, p);
+            }
+            let num_params = params.len();
+            let us: Vec<_> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+            let head = self.m.st().cnst(structure, &us);
+            let struct_ty = self.m.st().apps(head, &params);
+            let xn = self.m.n("x");
+            let yn = self.m.n("y");
+            let x = self.m.push_local(xn, struct_ty, None, BI::Implicit, false);
+            let y = self.m.push_local(yn, struct_ty, None, BI::Implicit, false);
+            let fields = if flat { self.flat_fields(structure) } else { self.m.info().structures[&structure].field_names.clone() };
+            let mut hyps = Vec::new();
+            for f in fields {
+                let lhs = self.mk_projection(x, f)?;
+                if !self.m.is_proof(lhs) {
+                    let rhs = self.mk_projection(y, f)?;
+                    hyps.push((f, self.mk_eq_heq(lhs, rhs)?));
+                }
+            }
+            let mut t = self.mk_eq(x, y)?;
+            for &(n, h) in hyps.iter().rev() {
+                t = self.m.st().pi(n, BI::Default, h, t);
+            }
+            params.extend([x, y]);
+            let ty = self.m.mk_forall(&params, t)?;
+            self.m.set_lctx(Ctx(0));
+            self.set_exporting(false);
+            let value = self.with_aux_name_base(name, |me| me.prove_structure_ext(ty, num_params, hyps.len()))?;
+            Ok((ty, value))
+        })();
+        self.m.set_lctx(lctx);
+        self.set_exporting(exporting);
+        let (ty, value) = match result {
+            Err(Ex::Error(e)) => return err(format!("Failed to generate an `ext` theorem for `{}`: {e}", self.m.st_ref().names.display(structure))),
+            r => r?,
+        };
+        let exported = if self.m.st_ref().names.is_private(name) {
+            crate::modules::Exported::Absent
+        } else {
+            crate::modules::Exported::AsIs
+        };
+        self.add_derived(crate::env::Const { name, lparams: c.lparams, ty, kind: crate::env::Kind::Thm { value }, unsafe_: false }, exported, &["protected"])?;
+        Ok(name)
+    }
+
+    /// Introduce both structures as `{..}` patterns, then substitute the equations between their fields.
+    fn prove_structure_ext(&mut self, ty: Expr, num_params: usize, num_hyps: usize) -> R<Expr> {
+        let proof = self.m.new_mvar(ty, MKind::SyntheticOpaque);
+        let (_, g) = self.intro_n(self.mvar_id(proof), num_params, &[], false, true)?;
+        let null = self.k.null;
+        let fields = self.m.n("Lean.Parser.Term.structInstFields");
+        let ellipsis = self.m.n("Lean.Parser.Term.optEllipsis");
+        let empty = Syntax::node(null, Vec::new());
+        let pattern = Syntax::node(self.k.struct_inst, vec![
+            Syntax::atom("{"),
+            empty.clone(),
+            Syntax::node(fields, vec![empty.clone()]),
+            Syntax::node(ellipsis, vec![Syntax::node(null, vec![Syntax::atom("..")])]),
+            empty,
+            Syntax::atom("}"),
+        ]);
+        let args = Syntax::node(null, vec![pattern.clone(), pattern]);
+        let before = self.aux_decls.len();
+        let mut goals = vec![g];
+        self.tac_intro(&args, &mut goals)?;
+        for g in goals {
+            let (_, g) = self.intro_n(g, num_hyps, &[], false, true)?;
+            if let Some(g) = self.subst_eqs(g)? {
+                self.tac_rfl(&mut vec![g])?;
+            }
+        }
+        let value = self.m.instantiate_mvars(proof);
+        if self.m.st_ref().ex.has_any_mvar(value) {
+            return err("Synthesized `ext` proof contains metavariables");
+        }
+        self.commit_aux_since(before)?;
+        Ok(value)
     }
 
     /// `realizeExtIffTheorem`: `x = y ↔ h₁ ∧ … ∧ hₙ` (`mkExtIffType`) under `extName_iff`, unless it exists, proved
