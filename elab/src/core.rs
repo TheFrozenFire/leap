@@ -130,6 +130,9 @@ pub trait Core: 'static {
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr;
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32>;
+    /// Whether variable `x` is in context `c`, and how many variables `c` has.
+    fn ctx_contains(&self, c: Ctx, x: u32) -> bool;
+    fn ctx_len(&self, c: Ctx) -> u32;
     fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32>;
     /// The last declaration of `c` and its persistent prefix.
     fn ctx_tail(&self, c: Ctx) -> Option<(Ctx, u32)>;
@@ -546,6 +549,12 @@ impl Core for Meta {
     }
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32> {
         Meta::ctx_fvars(self, c)
+    }
+    fn ctx_contains(&self, c: Ctx, x: u32) -> bool {
+        Meta::ctx_contains(self, c, x)
+    }
+    fn ctx_len(&self, c: Ctx) -> u32 {
+        Meta::ctx_len(self, c)
     }
     fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32> {
         Meta::ctx_find_name(self, c, name)

@@ -604,7 +604,7 @@ impl<C: Core> Elab<C> {
             DeclKind::Opaque => (d.arg(1), d.arg(2), if d.arg(3).nargs() > 0 { d.arg(3).arg(0) } else { Syntax::missing() }),
             _ => (d.arg(1), d.arg(2), d.arg(3)),
         };
-        let unsafe_ = stx.arg(0).has_atom("unsafe");
+        let unsafe_ = stx.arg(0).arg(5).nargs() > 0;
         // `def A.b` elaborates inside namespace `A`.
         let mut decl_univs: Vec<Name> = Vec::new();
         if !decl_id.is_missing() {
@@ -660,7 +660,7 @@ impl<C: Core> Elab<C> {
         let modifiers = super::predef::Modifiers {
             meta: mods.has_atom("meta"),
             noncomputable: mods.has_atom("noncomputable"),
-            unsafe_: mods.has_atom("unsafe"),
+            unsafe_,
             partial: mods.has_atom("partial"),
             nonrec: mods.has_atom("nonrec"),
             attrs,
