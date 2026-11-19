@@ -162,11 +162,20 @@ pub type Synth = im::HashMap<u32, SynthKind, std::hash::BuildHasherDefault<rustc
 pub enum SynthKind {
     TypeClass,
     Coe { e: Expr, expected: Expr },
-    Postponed { stx: Syntax, lctx: Ctx },
+    Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<PostponedContext> },
     /// A `by` block (Lean's `tacticCode`), the local context it was written in and the declaration it belongs to
     /// (Lean's `SavedContext`, whose `declName?` `decl_name%` reads); `delay_on_mvars`: it runs only once its goal has
     /// no unassigned metavariables.
     Tactic { stx: Syntax, lctx: Ctx, decl_name: Name, delay_on_mvars: bool },
+}
+
+/// The lexical context of a term resumed by synthetic metavariable synthesis.
+#[derive(Debug)]
+pub struct PostponedContext {
+    scope: Scope,
+    options: crate::meta::Opts,
+    decl_name: Name,
+    level_names: Vec<Name>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -826,9 +835,19 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(saved);
                 r.map(|()| true)
             }
-            SynthKind::Postponed { stx, lctx } => {
+            SynthKind::Postponed { stx, lctx, context } => {
                 let saved_lctx = self.m.lctx();
                 let s = self.save_elab();
+                let scope = std::mem::replace(&mut self.scope, context.scope.clone());
+                let scope_changed = self.scope.active != scope.active
+                    || self.scope.local_instances != scope.local_instances
+                    || self.scope.erased_instances != scope.erased_instances;
+                if scope_changed {
+                    self.m.set_scope(&self.scope.active, &self.scope.local_instances, &self.scope.erased_instances);
+                }
+                let opts = std::mem::replace(self.m.opts_mut(), context.options);
+                let decl_name = std::mem::replace(&mut self.decl_name, context.decl_name);
+                let levels = std::mem::replace(&mut self.level_names, context.level_names.clone());
                 self.m.set_lctx(lctx);
                 let expected = self.m.mdecl(id).ty;
                 let expected = self.m.instantiate_mvars(expected);
@@ -840,6 +859,13 @@ impl<C: Core> Elab<C> {
                     Ok(me.assign_checked(id, v))
                 });
                 self.m.set_lctx(saved_lctx);
+                self.level_names = levels;
+                self.decl_name = decl_name;
+                *self.m.opts_mut() = opts;
+                self.scope = scope;
+                if scope_changed {
+                    self.m.set_scope(&self.scope.active, &self.scope.local_instances, &self.scope.erased_instances);
+                }
                 match r {
                     Ok(b) => Ok(b),
                     Err(Ex::Postpone) => {
@@ -1266,8 +1292,18 @@ impl<C: Core> Elab<C> {
         };
         let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
-        self.register(id, SynthKind::Postponed { stx: stx.clone(), lctx: self.m.lctx() });
+        self.register(id, self.postponed_term(stx.clone(), self.m.lctx()));
         Ok(mv)
+    }
+
+    fn postponed_term(&self, stx: Syntax, lctx: Ctx) -> SynthKind {
+        let context = std::rc::Rc::new(PostponedContext {
+            scope: self.scope.clone(),
+            options: *self.m.opts(),
+            decl_name: self.decl_name,
+            level_names: self.level_names.clone(),
+        });
+        SynthKind::Postponed { stx, lctx, context }
     }
 
     /// Lean's `annotation?`: the term that `e` annotates with `kind` alone.
