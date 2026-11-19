@@ -325,11 +325,18 @@ impl<C: Core> Elab<C> {
     pub(super) fn elab_do_forward(&mut self, ctx: &DoCtx<C>, dec: DoCont<C>, arg: ForwardArg) -> R<Expr> {
         let slot_ty = self.m.new_type_mvar();
         let slot = self.m.new_mvar(slot_ty, MKind::SyntheticOpaque);
-        let mut args = arg.args;
-        args.push(self.expr_syntax(slot));
-        let args = self.null(args);
-        let app = Syntax::node(self.k.app, vec![arg.head, args]);
-        let probe = self.elab_ensuring(&app, None)?;
+        // Elaborate the partial application separately. Its elaboration can eta-expand a
+        // missing argument when named or optional parameters follow it.
+        let head = if arg.args.is_empty() {
+            arg.head
+        } else {
+            let args = self.null(arg.args);
+            Syntax::node(self.k.app, vec![arg.head, args])
+        };
+        let slot_stx = self.expr_syntax(slot);
+        let args = self.null(vec![slot_stx]);
+        let app = Syntax::node(self.k.app, vec![head, args]);
+        let probe = self.elab(&app, None)?;
         self.validate_do_forward(slot, probe)?;
         let info = self.control_info_seq(&arg.body)?;
         let forwarder = self.forwarder(ctx, &info, dec)?;
