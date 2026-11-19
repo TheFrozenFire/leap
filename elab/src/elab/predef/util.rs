@@ -230,7 +230,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `MVarId.cleanup`: the goal `g` in a context of the locals its target uses, their dependencies, and the
     /// propositions and local definitions mentioning a used local; returns the new goal. A `have`'s value is not
     /// looked at (`LocalDecl.value?`).
-    pub(super) fn mvar_cleanup(&mut self, g: u32) -> u32 {
+    pub(in crate::elab) fn mvar_cleanup(&mut self, g: u32) -> u32 {
         let saved = self.m.lctx();
         let target = self.goal_type(g);
         let lctx = self.m.lctx();
