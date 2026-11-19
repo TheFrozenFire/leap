@@ -270,6 +270,8 @@ pub struct Elab<C: Core> {
     /// The simp theorems a constant gives (by constant and direction), with their keys, shared across
     /// declarations under the record of what the declaration that made them looked up (see `Core::shared_end`).
     pub simp_const_thms: rustc_hash::FxHashMap<(Name, bool), (std::rc::Rc<Vec<simp::ConstThm>>, crate::meta::Found)>,
+    /// Local theorem indexes made of lists of declarations (`add_local_thms`).
+    pub simp_local_blocks: rustc_hash::FxHashMap<Vec<(Name, bool, bool, u32)>, simp::LocalBlock>,
     /// The constants Lean has not enabled realizations for (`enableRealizationsForConst`) when it applies an
     /// attribute this elaborator runs as a command of its own after the one that makes it, by the declaration the
     /// attribute applies to: an inductive command's constants while its `sizeOf_spec` theorems get `grind =`.
@@ -322,9 +324,9 @@ pub struct Elab<C: Core> {
     /// The attributes Lean applies after the declaration is compiled (`afterCompilation`): applied by Lean's handler
     /// once the command's definitions are compiled.
     pub after_compile: Vec<(Name, crate::syntax::Syntax, String, AttrCtx)>,
-    /// The declarations Lean's elaboration gives an inline attribute (`setInlineAttribute`, the kind as
-    /// `InlineAttributeKind` numbers them), set before the command's definitions are compiled.
-    pub inline_marks: Vec<(Name, u8)>,
+    /// The declarations given an inline attribute (the kind as `InlineAttributeKind` numbers them), set before the
+    /// command's definitions are compiled: by an attribute application (`true`) or Lean's `setInlineAttribute`.
+    pub inline_marks: Vec<(Name, u8, bool)>,
     /// The declarations Lean's elaboration gives an implementation (`setImplementedBy`), set before the command's
     /// definitions are compiled.
     pub implemented_by: Vec<(Name, Name)>,
@@ -538,6 +540,7 @@ impl<C: Core> Elab<C> {
             simp_param_deps: Default::default(),
             simp_last_unify_failed: false,
             simp_const_thms: Default::default(),
+            simp_local_blocks: Default::default(),
             realizations_off: Default::default(),
         }
     }
