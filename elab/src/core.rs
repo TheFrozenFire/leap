@@ -55,6 +55,8 @@ pub trait Core: 'static {
 
     // The declaration being elaborated.
     fn reset(&mut self);
+    /// `reset` of a declaration's settings only, its terms, contexts and metavariables kept.
+    fn reset_settings(&mut self);
     /// Hide the declaration being elaborated and the constants its command added (the target first).
     fn set_hidden(&mut self, hidden: &[Name]);
     /// Add an auxiliary declaration the current declaration's elaboration made: `find` returns it, ahead of the
@@ -417,6 +419,9 @@ impl Core for Meta {
 
     fn reset(&mut self) {
         Meta::reset(self)
+    }
+    fn reset_settings(&mut self) {
+        Meta::reset_settings(self)
     }
     fn set_hidden(&mut self, hidden: &[Name]) {
         self.set_hidden_names(hidden);

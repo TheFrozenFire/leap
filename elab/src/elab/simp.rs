@@ -2736,12 +2736,44 @@ impl<C: Core> Elab<C> {
                 return Ok(Some(h));
             }
         }
-        let r = self.simp(ctx, ty)?;
+        let r = self.simp(ctx, e)?;
+        if let Some(proof) = self.discharge_rfl(r.expr)? {
+            let h = self.get_proof(r)?;
+            return Ok(Some(self.mk_const_app("Eq.mpr", &[crate::level::LevelStore::ZERO], &[e, r.expr, h, proof])));
+        }
         if self.is_true(r.expr) {
             let h = self.get_proof(r)?;
             return Ok(Some(self.mk_of_eq_true(h)?));
         }
         Ok(None)
+    }
+
+    /// Lean's `dischargeRfl`: the conclusion of a quantified premise can determine
+    /// a higher-order parameter absent from the left-hand side of the simp lemma.
+    fn discharge_rfl(&mut self, ty: Expr) -> R<Option<Expr>> {
+        if !self.m.st_ref().has_mvar(ty) {
+            return Ok(None);
+        }
+        let saved = self.m.lctx();
+        let (xs, body) = self.m.forall_telescope(ty);
+        let result = (|| {
+            let st = self.m.st_ref();
+            let (f, args) = st.app_args(body);
+            let &[t, lhs, rhs] = args.as_slice() else { return Ok(None) };
+            if !st.is_const_of(f, self.m.k().eq)
+                || ![lhs, rhs].iter().any(|&a| matches!(st.get(st.app_fn(a)), E::MVar(_)))
+            {
+                return Ok(None);
+            }
+            if !self.m.with_transparency(T::Reducible, |m| m.is_def_eq(lhs, rhs))? {
+                return Ok(None);
+            }
+            let u = self.m.get_level(t)?;
+            let refl = self.mk_const_app("rfl", &[u], &[t, lhs]);
+            Ok(Some(self.m.mk_lambda(&xs, refl)?))
+        })();
+        self.m.set_lctx(saved);
+        result
     }
 
     /// Lean's `dischargeEqnThmHypothesis?`: `∀ xs, eqs → False` proved by introducing its binders and solving each

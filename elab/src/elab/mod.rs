@@ -105,8 +105,8 @@ pub struct Scope {
     pub erased_instances: Vec<Name>,
     /// `attribute [-simp]` declarations.
     pub erased_simp: Vec<Name>,
-    /// Local simp theorems (simp set, declaration, `←`), in force until the scope ends.
-    pub local_simp: Vec<(Name, Name, bool)>,
+    /// What local simp attributes changed in the simp sets, undone when the scope ends.
+    pub local_simp: Vec<crate::info::LocalSimpMark>,
     pub local_red: Vec<(Name, crate::info::Red)>,
     /// The module's `local` native macros (`syntax_cmds::native_macro`), by declaration order.
     pub local_macros: Vec<(u64, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
@@ -608,10 +608,15 @@ impl<C: Core> Elab<C> {
         for r in std::mem::take(&mut self.aux_restore).into_iter().rev() {
             self.undo_aux(r);
         }
-        self.m.reset();
-        self.reset_generation += 1;
-        // Discarded declaration terms need no resident pages while compilation or kernel checking runs.
-        self.m.st().ex.release_unused_pages();
+        // A command Lean code has the engine elaborate keeps the engine's terms: the Lean code holds some.
+        if lean_meta::in_forwarded_command::<C>() {
+            self.m.reset_settings();
+        } else {
+            self.m.reset();
+            self.reset_generation += 1;
+            // Discarded declaration terms need no resident pages while compilation or kernel checking runs.
+            self.m.st().ex.release_unused_pages();
+        }
         // A file's declaration elaborates with its scope's options.
         if self.in_file {
             for (k, v) in &self.scope.options {
