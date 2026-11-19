@@ -284,6 +284,9 @@ impl Environment {
             .ok_or_else(|| crate::error::Error::structured(crate::error::KernelException::UnknownConstant { name: n }, format!("unknown constant {}", self.names[n as usize])))
     }
     pub fn insert(&mut self, d: Decl) -> crate::check::Result<()> {
+        if d.name == 0 {
+            return Err("a declaration cannot have the anonymous name".into());
+        }
         if self.decls.contains_key(&d.name) {
             return Err(crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.names[d.name as usize])));
         }
@@ -362,6 +365,22 @@ pub fn copy_on_write<T: Clone>(shared: &mut Arc<T>) -> &mut T {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn declarations_cannot_have_the_anonymous_name() {
+        let mut env = Environment::new();
+        let error = env
+            .insert(Decl {
+                name: 0,
+                params: Vec::new(),
+                ty: 0,
+                kind: Kind::Axiom,
+                unsafe_: false,
+                partial: false,
+                identity: None,
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("anonymous name"), "{error}");
+    }
     #[test]
     fn checking_snapshots_share_maps_until_a_writer_needs_them() {
         let mut env = Environment::new();

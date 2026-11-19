@@ -162,17 +162,20 @@ impl<'a> Checker<'a> {
     }
     /// Register an internal local, or a local opened from the given source binder.
     pub fn local(&mut self, ty: Expr, val: Option<Expr>, binder: Option<Expr>) -> Expr {
-        let i =
-            u32::try_from(self.en.locals.len()).expect("local context exhausted its index type");
-        self.en.locals.push((ty, val));
+        let i = self.en.push_local(ty, val);
         if let Some(binder) = binder {
             self.en.local_binders.push((i, binder));
         }
         self.en.t.node(Node::Free(i))
     }
+    /// Fully infer the annotation in the current context before adding the local.
+    pub(crate) fn checked_local(&mut self, ty: Expr, binder: Option<Expr>) -> Result<Expr> {
+        self.en.infer_term(true, ty)?;
+        Ok(self.local(ty, None, binder))
+    }
     /// The annotation of local `v`.
     pub fn annotation(&self, v: Expr) -> Expr {
-        self.en.locals[self.free(v) as usize].0
+        self.en.locals()[self.free(v) as usize].0
     }
     /// The index of local `v`.
     fn free(&self, v: Expr) -> u32 {
@@ -201,7 +204,7 @@ impl<'a> Checker<'a> {
             let lo = self.free(first);
             body = self.en.t.abstract_range(body, lo, self.free(last));
             for i in (lo..lo + vars.len() as u32).rev() {
-                let ty = self.en.locals[i as usize].0;
+                let ty = self.en.locals()[i as usize].0;
                 let ty = if i > lo {
                     self.en.t.abstract_range(ty, lo, i - 1)
                 } else {
@@ -220,7 +223,7 @@ impl<'a> Checker<'a> {
                 unreachable!()
             };
             body = self.en.t.abstract_free(body, i, 0);
-            let ty = self.en.locals[i as usize].0;
+            let ty = self.en.locals()[i as usize].0;
             body = self.en.t.node(if lambda {
                 Node::Lam(ty, body)
             } else {
@@ -345,7 +348,7 @@ impl<'a> Checker<'a> {
                     ),
                     Node::Free(i) => self
                         .en
-                        .locals
+                        .locals()
                         .get(i as usize)
                         .is_some_and(|(_, v)| v.is_none()),
                     _ => false,

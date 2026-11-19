@@ -66,6 +66,8 @@ pub struct SimpCfg {
     pub decide: bool,
     /// Linear arithmetic normalization (`simpArith`).
     pub arith: bool,
+    /// A `rfl` theorem's rewrite leaves its proof implicit (`implicitDefEqProofs`).
+    pub implicit_def_eq_proofs: bool,
 }
 
 impl Default for SimpCfg {
@@ -82,6 +84,7 @@ impl Default for SimpCfg {
             unfold_partial_app: false,
             decide: false,
             arith: false,
+            implicit_def_eq_proofs: true,
         }
     }
 }
@@ -2319,7 +2322,8 @@ impl<C: Core> Elab<C> {
         if perm && !self.ac_lt(rhs, e)? {
             return Ok(None);
         }
-        let proof = if rfl {
+        // `useImplicitDefEqProof`.
+        let proof = if rfl && ctx.cfg.implicit_def_eq_proofs {
             None
         } else {
             let p = self.m.st().apps(val, &ms);
@@ -3144,8 +3148,12 @@ impl<C: Core> Elab<C> {
     /// `a = b ↦ False` by `eq_false' (fun h => noConfusion h)` when `a` and `b` are, at instances
     /// transparency, applications of different constructors.
     fn reduce_ctor_eq(&mut self, e: Expr, a: Expr, b: Expr) -> R<Option<SRes>> {
-        let (aw, bw) = self.m.with_transparency(T::Instances, |m| (m.whnf(a), m.whnf(b)));
-        let (Some(ac), Some(bc)) = (self.m.is_constructor_app(aw), self.m.is_constructor_app(bw)) else { return Ok(None) };
+        // `withReducibleAndInstances`, each side by `constructorApp'?`.
+        let old = self.m.transparency();
+        self.m.set_transparency(T::Instances);
+        let (ac, bc) = (self.ctor_args(a), self.ctor_args(b));
+        self.m.set_transparency(old);
+        let (Some((ac, _)), Some((bc, _))) = (ac, bc) else { return Ok(None) };
         if ac == bc {
             return Ok(None);
         }
@@ -3282,8 +3290,9 @@ impl<C: Core> Elab<C> {
             "decide" => cfg.decide = b(self)?,
             "arith" => cfg.arith = b(self)?,
             "iota" => cfg.iota = b(self)?,
+            "implicitDefEqProofs" => cfg.implicit_def_eq_proofs = b(self)?,
             // The fields at their default value: true.
-            "zeta" | "beta" | "eta" | "proj" | "memoize" | "index" | "implicitDefEqProofs" | "zetaUnused" | "letToHave"
+            "zeta" | "beta" | "eta" | "proj" | "memoize" | "index" | "zetaUnused" | "letToHave"
             | "congrConsts" | "bitVecOfNat" | "catchRuntime" | "warnExponents" => {
                 if !b(self)? {
                     return err(format!("simp: `-{name}` is not supported"));
