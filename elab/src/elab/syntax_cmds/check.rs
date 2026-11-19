@@ -64,6 +64,9 @@ impl Host for Checker<'_> {
         }
         self.e.m.env.get(n)
     }
+    fn publish(&mut self, c: &Const, _: crate::modules::Exported) {
+        self.made.insert(c.name, c.clone());
+    }
     fn namespace(&self) -> Name {
         self.e.scope.ns
     }
@@ -461,13 +464,12 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
                     for m in &out.errors {
                         fail(st, format!("{}: {m}", kind_of(&want)));
                     }
-                    for (c, _) in &out.consts {
+                    for c in &out.consts {
                         st.consts += 1;
                         match same(e, c) {
                             Ok(()) => st.consts_ok += 1,
                             Err(w) => fail(st, format!("constant {}: {w}", e.m.st.names.display(c.name))),
                         }
-                        made.insert(c.name, c.clone());
                     }
                     for x in out.parser.iter().filter(|x| !matches!(x.0, Entry::Kind(_))) {
                         st.entries += 1;

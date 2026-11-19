@@ -31,6 +31,8 @@ pub trait Host {
     fn st_ref(&self) -> &Store;
     /// A constant of the environment as the command sees it: the imports' and the file's so far.
     fn find(&self, n: Name) -> Option<&Const>;
+    /// Make a generated declaration visible to the subsequent parts of this syntax command.
+    fn publish(&mut self, c: &Const, export: Exported);
     fn namespace(&self) -> Name;
     fn module(&self) -> Name;
     /// The parser state in force.
@@ -71,8 +73,8 @@ pub trait Host {
 /// gave them (`@[...]` instances, applied as Lean applies a declaration's attributes).
 #[derive(Default)]
 pub struct Out {
-    /// Constants with the exported forms captured where each declaration was elaborated.
-    pub consts: Vec<(Const, Exported)>,
+    /// The declarations produced in source order.
+    pub consts: Vec<Const>,
     pub parser: Vec<(Entry, Kind)>,
     pub docs: Vec<(Name, Stx)>,
     pub attrs: Vec<(Name, Stx)>,
@@ -108,7 +110,9 @@ impl Out {
             crate::env::Kind::Opaque { value } => crate::env::Kind::Opaque { value: persist(value) },
             _ => unreachable!("the syntax commands make definitions, theorems and opaque constants"),
         };
-        self.consts.push((Const { ty, kind, ..c }, exported));
+        let c = Const { ty, kind, ..c };
+        h.publish(&c, exported);
+        self.consts.push(c);
     }
     /// A `meta def` the command makes, added as `add_const` adds it.
     pub fn add_meta_def<H: Host>(&mut self, h: &mut H, c: Const, exported: Exported) {

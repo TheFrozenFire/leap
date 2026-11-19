@@ -46,6 +46,9 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn find(&self, n: Name) -> Option<&Const> {
         self.e.m.find(n)
     }
+    fn publish(&mut self, c: &Const, export: crate::modules::Exported) {
+        self.e.m.add_const(c.clone(), export);
+    }
     fn namespace(&self) -> Name {
         self.e.scope.ns
     }
@@ -230,9 +233,8 @@ impl<C: Core> Elab<C> {
     }
 
     fn apply_out(&mut self, out: Out) -> crate::meta::R<()> {
-        for (c, export) in out.consts {
+        for c in out.consts {
             let name = c.name;
-            self.m.add_const(c.clone(), export);
             self.effects.consts.push(c);
             // `addDecl`'s `registerNamePrefixes`.
             self.register_name_prefixes(name)?;
