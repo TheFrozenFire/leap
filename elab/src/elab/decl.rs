@@ -674,9 +674,9 @@ impl<C: Core> Elab<C> {
         }
         let abbrev = matches!(kind, DeclKind::Abbrev);
         let r = self.elab_decl_core(kind, &sig, &val, unsafe_, vars, &decl_univs, attr_expose, termination, modifiers);
-        // `mkDefViewOfAbbrev`'s `@[inline]`.
+        // `mkDefViewOfAbbrev`'s `@[inline]`, an attribute after the declaration's own.
         if abbrev {
-            self.set_inline(self.decl_name, 0);
+            self.set_inline_attr(self.decl_name, 0);
         }
         for (n, r) in undo {
             self.m.info_mut().red.insert(n, r);
@@ -1086,7 +1086,13 @@ impl<C: Core> Elab<C> {
     /// Lean's `setInlineAttribute` of `n` with the kind numbered `kind` (`InlineAttributeKind`), set before the
     /// command's definitions are compiled.
     pub(in crate::elab) fn set_inline(&mut self, n: Name, kind: u8) {
-        self.inline_marks.push((n, kind));
+        self.inline_marks.push((n, kind, false));
+    }
+
+    /// The inline attribute of kind `kind` applied to `n` (`@[inline]`, …): the attribute's own `add`, whose entry
+    /// replaces one an earlier inline attribute of `n` set (`@[inline, always_inline]`).
+    pub(in crate::elab) fn set_inline_attr(&mut self, n: Name, kind: u8) {
+        self.inline_marks.push((n, kind, true));
     }
 
     /// Lean's `setImplementedBy n imp`: the compiler runs `imp` for `n`, from before the command's definitions are
