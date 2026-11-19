@@ -445,7 +445,8 @@ impl<C: Core> Elab<C> {
             super::decl::DeclKind::Opaque => crate::env::Kind::Opaque { value },
             _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)) },
         };
-        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.has_atom("unsafe") }, exported(theorem, self.exporting() || el.as_is));
+        let export = if el.as_is { crate::modules::Exported::AsIs } else { exported(theorem, self.exporting()) };
+        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.has_atom("unsafe") }, export);
         let mut consts = Vec::new();
         let aux = std::mem::take(&mut self.aux_decls);
         for (i, a) in aux.iter().enumerate() {

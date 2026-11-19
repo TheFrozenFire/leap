@@ -113,16 +113,13 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// How the definitions of an `addDecl` of `n` mutual definitions export `name`: a single one as `aux_export`
-    /// gives, several as they are (`addDeclCore` has no export rule for them), a private one not at all.
+    /// `addDeclCore` exports single definitions through its ordinary rules and
+    /// mutual definitions unchanged through its synchronous path.
     pub(crate) fn clique_export(&self, name: Name, kind: AuxKind, n: usize) -> crate::modules::Exported {
-        use crate::modules::Exported;
-        if n == 1 || !self.module_file {
+        if n == 1 {
             self.aux_export(name, kind)
-        } else if self.m.st_ref().names.is_private(name) {
-            Exported::Absent
         } else {
-            Exported::AsIs
+            crate::modules::Exported::AsIs
         }
     }
 
