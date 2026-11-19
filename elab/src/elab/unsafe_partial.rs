@@ -18,7 +18,7 @@ impl<C: Core> Elab<C> {
         let mut out = None;
         for p in clique {
             if p.name == target {
-                out = Some(Elaborated { lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints: Some(Hints::Opaque), as_is: clique.len() > 1 });
+                out = Some(Elaborated { lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints: Some(Hints::Opaque), as_is: clique.len() > 1, lifted_attrs: Vec::new() });
             } else {
                 self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: AuxKind::Def(Hints::Opaque), exported: self.clique_export(p.name, AuxKind::Def(Hints::Opaque), clique.len()), unsafe_: true }, None, None);
             }

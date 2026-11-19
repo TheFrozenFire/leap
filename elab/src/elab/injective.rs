@@ -32,7 +32,7 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let prop_intro = self.m.n("Eq.propIntro");
-        if self.m.find(prop_intro).is_none() {
+        if !self.m.opts().gen_injectivity || self.m.find(prop_intro).is_none() {
             return Ok(());
         }
         let Some(k) = self.m.find(t).cloned() else { return err("unknown inductive type") };
