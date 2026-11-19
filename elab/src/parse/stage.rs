@@ -32,7 +32,7 @@ pub fn main(args: &[String]) {
     std::fs::create_dir_all(out).expect("create OUT");
     let layout = Layout::new(export, project);
     let deps = out.join("deps");
-    let (dexport, dmeta) = layout.deps_dirs(export, meta, &deps);
+    let (dexport, dmeta, _) = layout.deps_dirs(export, meta, &deps);
     let snap = deps.join("snap");
     let _cache_lease = crate::build::driver::deps_snapshot(&dexport, &dmeta, &snap, export);
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
