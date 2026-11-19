@@ -2,10 +2,10 @@
 //! meta layer ([`LeanParsers`]): a parser's function runs from IR, and the parsers of ours it takes as arguments are
 //! native parsers its code calls back.
 use crate::elab::Elab;
-use crate::elab::lean_meta::parser::{self as lp, FirstTokens, LeanParser, NativeParsers};
+use crate::elab::lean_meta::parser::{self as lp, LeanParser, NativeParsers};
 use crate::meta::Meta;
 use crate::name::Name;
-use crate::parse::engine::{Ctx, First, LeanParsers, Pid, St};
+use crate::parse::engine::{Ctx, PInfo, LeanParsers, Pid, St};
 use std::cell::RefCell;
 
 /// The Lean parsers of an elaborator's meta layer.
@@ -31,20 +31,14 @@ impl NativeParsers for Native<'_> {
 }
 
 impl LeanParsers for ElabLeanParsers {
-    fn eval(&self, decl: Name, args: &[Pid]) -> Result<(u32, First, Vec<std::rc::Rc<str>>), String> {
+    fn eval(&self, decl: Name, args: &[Pid]) -> Result<(u32, PInfo), String> {
         let e = unsafe { &mut *self.e };
         let objs = args.iter().map(|&p| lp::native_parser(e, p)).collect::<Result<Vec<_>, _>>()?;
         let p = lp::eval_parser(e, decl, &objs)?;
-        let first = match &p.first {
-            FirstTokens::Epsilon => First::Epsilon,
-            FirstTokens::Unknown => First::Unknown,
-            FirstTokens::Tokens(ts) => First::Tokens(ts.clone()),
-            FirstTokens::OptTokens(ts) => First::Opt(ts.clone()),
-        };
-        let tokens = p.tokens.clone();
+        let info = p.info.clone();
         let mut ps = self.parsers.borrow_mut();
         ps.push(p);
-        Ok(((ps.len() - 1) as u32, first, tokens))
+        Ok(((ps.len() - 1) as u32, info))
     }
 
     fn run(&self, h: u32, input: &str, c: &Ctx, s: &mut St, native: &mut dyn FnMut(Pid, &str, &Ctx, &mut St)) -> Result<(), String> {

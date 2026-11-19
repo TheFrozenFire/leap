@@ -102,7 +102,10 @@ impl<C: Core> Elab<C> {
                 }
                 me.check_mut_shadowing(ctx, &names)?;
                 let (seq, d) = (a.arg(3), dec.clone());
-                let rhs = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &seq, d.clone(), true));
+                let rhs = me.do_elab_to_syntax(ctx, move |me, ctx, _| {
+                    let seq = me.command_syntax(&seq.to_stx())?;
+                    me.elab_do_seq(ctx, &seq, d.clone(), true)
+                });
                 new_alts.push(Syntax::node(a.kind(), vec![a.arg(0), a.arg(1), a.arg(2), rhs]));
             }
             let alts = Syntax::node(stx.arg(6).kind(), vec![me.null(new_alts)]);
@@ -290,7 +293,7 @@ impl<C: Core> Elab<C> {
             for v in &pvars {
                 let t = self.m.new_type_mvar();
                 let n = v.ident_name().unwrap_or(crate::name::Name::ANON);
-                let x = self.m.push_local(n, t, None, BI::Default, false);
+                let x = self.m.push_binder(n, t, None, BI::Default, false);
                 explicit.push(self.m.fvar_id(x));
             }
             let (ps, mt2) = self.with_synthesize(|me| me.elab_patterns(&patterns, discrs.len(), mt))?;

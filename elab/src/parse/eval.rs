@@ -504,8 +504,8 @@ impl<'a> Eval<'a> {
             return Ok(p);
         }
         let lean = self.g.lean.clone().expect("a Lean parser without what runs it");
-        let (h, first, tokens) = lean.eval(c, &ps).map_err(|e| format!("Lean parser {}: {e}", self.names.display(c)))?;
-        let p = self.g.add(P::Lean(h, c, Rc::new(PInfo::new(first, tokens))));
+        let (h, info) = lean.eval(c, &ps).map_err(|e| format!("Lean parser {}: {e}", self.names.display(c)))?;
+        let p = self.g.add(P::Lean(h, c, Rc::new(info)));
         self.g.lean_apps.insert((c, ps), p);
         Ok(p)
     }

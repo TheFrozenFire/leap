@@ -277,7 +277,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `expandExplicitFun`: `@fun | alts` is `expandMatchAltsIntoMatch` with `@fun`s.
-    fn explicit_fun_macro(&mut self, stx: &Syntax) -> Option<Syntax> {
+    pub(super) fn explicit_fun_macro(&mut self, stx: &Syntax) -> Option<Syntax> {
         let f = stx.arg(1);
         (f.kind() == self.k.fun_ && f.arg(1).kind() == self.k.match_alts).then(|| self.expand_match_alts_into_match(&f.arg(1), true))
     }
