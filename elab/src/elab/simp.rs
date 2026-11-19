@@ -4130,6 +4130,15 @@ impl<C: Core> Elab<C> {
             }
             target = t;
         }
+        match self.simp_at_hyps(ctx, g, &hyps, target)? {
+            Some(ng) => goals[0] = ng,
+            None => { goals.remove(0); }
+        }
+        Ok(())
+    }
+
+    fn simp_at_hyps(&mut self, ctx: &mut SimpCtx, g: u32, hyps: &[u32], target: bool) -> R<Option<u32>> {
+        let lctx = self.m.mdecl(g).lctx;
         // Lean's `simpGoal`: every hypothesis simplified in `g`'s context; one with a proof asserted afterwards
         // (`assertHypotheses`, the old ones cleared by `tryClearMany`), one without replaced in place
         // (`replaceLocalDeclDefEq`), here by new variables, `sub` mapping `g`'s variables to `cur`'s.
@@ -4139,7 +4148,7 @@ impl<C: Core> Elab<C> {
         let mut sub = super::goal::FVarSubst::default();
         let mut to_assert: Vec<(Name, Expr, Expr)> = Vec::new();
         let mut replaced = Vec::new();
-        for &x in &hyps {
+        for &x in hyps {
             self.m.set_lctx(lctx);
             let (name, ty) = {
                 let d = self.m.fdecl(x);
@@ -4164,16 +4173,14 @@ impl<C: Core> Elab<C> {
                     let hv = self.mk_const_app("Eq.mp", &[u], &[ty, r.expr, p, xe]);
                     if ctx.may_close_goal && self.is_false(r.expr) {
                         self.close_false(cur, &sub, hv)?;
-                        goals.remove(0);
-                        return Ok(());
+                        return Ok(None);
                     }
                     to_assert.push((name, r.expr, hv));
                 }
                 None => {
                     if self.is_false(r.expr) {
                         self.close_false(cur, &sub, xe)?;
-                        goals.remove(0);
-                        return Ok(());
+                        return Ok(None);
                     }
                     let t = self.m.instantiate_mvars(r.expr);
                     if t != ty {
@@ -4197,8 +4204,7 @@ impl<C: Core> Elab<C> {
         if target {
             match self.simp_target(ctx, cur)? {
                 None => {
-                    goals.remove(0);
-                    return Ok(());
+                    return Ok(None);
                 }
                 Some(ng) => cur = ng,
             }
@@ -4234,8 +4240,7 @@ impl<C: Core> Elab<C> {
         if fail && cur == g {
             return err("simp made no progress");
         }
-        goals[0] = cur;
-        Ok(())
+        Ok(Some(cur))
     }
 
     /// `mkFalseElim`: goal `g` closed by `h : False`, a term over the variables `sub` maps to `g`'s.
@@ -4581,6 +4586,14 @@ impl<C: Core> Elab<C> {
         let (t, lctx) = (d.ty, d.lctx);
         self.m.set_lctx(lctx);
         if using.nargs() == 0 {
+            let this = self.m.n("this");
+            if let Some(x) = self.m.ctx_find_name(lctx, this) {
+                let Some(g) = self.simp_at_hyps(&mut ctx, ng, &[x], false)? else {
+                    goals.remove(0);
+                    return Ok(());
+                };
+                goals[0] = g;
+            }
             return self.tac_assumption_pub(goals);
         }
         let e = self.with_synthesize_partial(|el| el.elab_term(&using.arg(1), None, true, true))?;
