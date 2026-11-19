@@ -99,3 +99,27 @@ fn later_assignments_restart_instantiation_at_the_original_application() {
     assert_eq!(m.instantiate_mvars(original), expected);
     assert_eq!(m.instantiate_mvars(first), a);
 }
+
+#[test]
+fn assignments_since_a_save_survive_undoing_below_it() {
+    let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+    let prop = m.st.prop();
+    let ids: Vec<u32> = (0..4).map(|_| {
+        let e = m.new_mvar(prop, MKind::Natural);
+        let E::MVar(i) = m.st.get(e) else { unreachable!() };
+        i
+    }).collect();
+    m.assign(ids[0], prop);
+    let early = m.save();
+    m.assign(ids[1], prop);
+    let saved = m.save();
+    assert_eq!(m.assigned_since(&saved, usize::MAX), Some(vec![]));
+    m.assign(ids[2], prop);
+    assert_eq!(m.assigned_since(&saved, usize::MAX), Some(vec![ids[2]]));
+    // Undoing below the save point: what is assigned now is still on the trail past the lowest point.
+    m.restore(early);
+    m.assign(ids[3], prop);
+    let since = m.assigned_since(&saved, usize::MAX).unwrap();
+    assert!(since.contains(&ids[3]) && !since.contains(&ids[2]));
+    assert_eq!(m.assigned_since(&saved, 0), None);
+}

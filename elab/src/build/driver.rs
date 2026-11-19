@@ -715,16 +715,29 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     let partial: Vec<crate::name::Name> = meta.env.since(start).map(|c| c.name).collect();
     for n in partial {
         meta.env.forget(n);
+        meta.env.wf.remove(&n);
+        meta.env.structural.remove(&n);
     }
     let name = meta.st.names.of(m);
     let modules = meta.modules.as_mut().expect("the build's modules");
     let ours = modules.index(name).expect("a project module");
-    modules.current = Some(modules.stand_in(ours));
+    let stand_in_mod = modules.stand_in(ours);
+    modules.current = Some(stand_in_mod);
     meta.entries_changed();
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
-    let (st, consts) = crate::ingest::read_module(st, &read(cx.stock_export.join(format!("{stock}.bin"))));
+    let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, stand_in_mod, &read(cx.stock_export.join(format!("{stock}.bin"))));
     meta.st = st;
+    for (n, mut w) in wf {
+        w.ty = meta.st.persist(w.ty).expect("the persistent segment is full");
+        w.value = meta.st.persist(w.value).expect("the persistent segment is full");
+        meta.env.wf.insert(n, w);
+    }
+    for (n, mut s) in structural {
+        s.ty = meta.st.persist(s.ty).expect("the persistent segment is full");
+        s.value = meta.st.persist(s.value).expect("the persistent segment is full");
+        meta.env.structural.insert(n, s);
+    }
     let v: serde_json::Value = serde_json::from_str(visibility).expect("visibility.jsonl");
     let mut form = rustc_hash::FxHashMap::default();
     for (key, f) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {

@@ -26,7 +26,8 @@ pub enum Key {
     Lit(u64),
     /// A literal beyond `u64`: its index in `Info::big_lits` (`u32::MAX` for one no key has).
     BigLit(u32),
-    Str,
+    /// The literal text interned as one name component, including dots and the empty string.
+    Str(Name),
     Const(Name, u32),
     FVar(u32, u32),
     Proj(Name, u32, u32),
@@ -51,7 +52,7 @@ impl Key {
             Key::Arrow => r(2, 0, 0, 0),
             Key::Lit(k) => r(3, k as u32, (k >> 32) as u32, 0),
             Key::BigLit(i) => r(4, i, 0, 0),
-            Key::Str => r(5, 0, 0, 0),
+            Key::Str(n) => r(5, n.0, 0, 0),
             Key::Const(n, a) => r(6, n.0, a, 0),
             Key::FVar(x, a) => r(7, x, a, 0),
             Key::Proj(n, i, a) => r(8, n.0, i, a),
@@ -65,7 +66,7 @@ impl Key {
             2 => Key::Arrow,
             3 => Key::Lit(r.a as u64 | (r.b as u64) << 32),
             4 => Key::BigLit(r.a),
-            5 => Key::Str,
+            5 => Key::Str(Name(r.a)),
             6 => Key::Const(Name(r.a), r.b),
             7 => Key::FVar(r.a, r.b),
             8 => Key::Proj(Name(r.a), r.b, r.c),
@@ -348,6 +349,22 @@ fn push_comp(names: &mut Names, n: Name, c: &str, escaped: bool) -> Name {
     }
 }
 
+/// Decode the string spelling that Lean's `keyToString` puts after `lit:`.
+pub(crate) fn quoted_literal(s: &str) -> Option<String> {
+    if s.len() < 2 || !s.starts_with('"') || !s.ends_with('"') { return None; }
+    crate::elab::syntax_cmds::decode_str(s)
+}
+
+impl Key {
+    pub(crate) fn string(names: &mut Names, value: &str) -> Self {
+        Key::Str(names.str(Name::ANON, value))
+    }
+
+    pub(crate) fn string_expr(st: &mut crate::env::Store, i: u32) -> Self {
+        Self::string(&mut st.names, &st.ex.strs[i as usize])
+    }
+}
+
 pub fn parse_key(names: &mut Names, big_lits: &mut FxHashMap<num_bigint::BigUint, u32>, s: &str) -> Key {
     match s {
         "*" => return Key::Star,
@@ -373,7 +390,7 @@ pub fn parse_key(names: &mut Names, big_lits: &mut FxHashMap<num_bigint::BigUint
                 let n = big_lits.len() as u32;
                 Key::BigLit(*big_lits.entry(b).or_insert(n))
             }
-            Err(_) => Key::Str,
+            Err(_) => quoted_literal(r).map_or(Key::Other, |v| Key::string(names, &v)),
         };
     }
     Key::Other
@@ -616,7 +633,7 @@ impl Meta {
         match self.st.get(f) {
             E::Nat(k) => Ok((Key::Lit(k), Vec::new())),
             E::BigNat(i) => Ok((self.big_lit_key(i), Vec::new())),
-            E::Str(_) => Ok((Key::Str, Vec::new())),
+            E::Str(i) => Ok((Key::string_expr(&mut self.st, i), Vec::new())),
             E::Const(c, _) => {
                 if self.cfg.stuck_ex && self.st.has_mvar(e) {
                     if self.info.red(c) == crate::info::Red::Reducible {
@@ -715,7 +732,7 @@ impl Meta {
             match k {
                 Key::Star => 0,
                 Key::Other => 1,
-                Key::Lit(_) | Key::BigLit(_) | Key::Str => 2,
+                Key::Lit(_) | Key::BigLit(_) | Key::Str(_) => 2,
                 Key::FVar(..) => 3,
                 Key::Const(..) => 4,
                 Key::Arrow => 5,
@@ -729,8 +746,9 @@ impl Meta {
         };
         match (a, b) {
             (Key::Lit(x), Key::Lit(y)) => x.cmp(&y),
-            (Key::Lit(_), Key::BigLit(_) | Key::Str) | (Key::BigLit(_), Key::Str) => Ordering::Less,
-            (Key::Str | Key::BigLit(_), Key::Lit(_)) | (Key::Str, Key::BigLit(_)) => Ordering::Greater,
+            (Key::Str(x), Key::Str(y)) => names.last_str(x).unwrap().cmp(names.last_str(y).unwrap()),
+            (Key::Lit(_), Key::BigLit(_) | Key::Str(_)) | (Key::BigLit(_), Key::Str(_)) => Ordering::Less,
+            (Key::Str(_) | Key::BigLit(_), Key::Lit(_)) | (Key::Str(_), Key::BigLit(_)) => Ordering::Greater,
             (Key::FVar(x, i), Key::FVar(y, j)) => x.cmp(&y).then(i.cmp(&j)),
             (Key::Const(x, i), Key::Const(y, j)) => quick(x, y).then(i.cmp(&j)),
             (Key::Proj(x, i, k), Key::Proj(y, j, l)) => quick(x, y).then(i.cmp(&j)).then(k.cmp(&l)),
@@ -947,6 +965,38 @@ mod tests {
             let restored: Children = bincode::deserialize(&bytes).unwrap();
             assert_eq!(restored.iter().copied().collect::<Vec<_>>(), expected);
         }
+    }
+
+    #[test]
+    fn literal_string_keys_survive_name_and_trie_snapshots() {
+        let mut names = Names::new();
+        let start = names.len();
+        let mut big = FxHashMap::default();
+        let mut trie = Trie::new();
+        let cases = [("rawStx", r#"lit:"rawStx""#), ("raw.Stx", r#"lit:"raw.Stx""#),
+            ("42", r#"lit:"42""#), ("", r#"lit:"""#), ("\0\n\t\r\\\"λ", r#"lit:"\x00\n\t\x0d\\\"λ""#)];
+        for (i, (text, spelling)) in cases.iter().enumerate() {
+            let key = parse_key(&mut names, &mut big, spelling);
+            assert_eq!(key, Key::string(&mut names, text));
+            trie.insert(&[key], i as u32);
+        }
+        trie.insert(&[Key::Lit(42)], 100);
+        for i in 0..INDEX_MIN { trie.insert(&[Key::Lit(i as u64)], 101); }
+        let delta = crate::name::NameDelta::capture(&names, start);
+        let mut restored = Names::new();
+        delta.restore(&mut restored);
+        let trie: Trie = bincode::deserialize(&bincode::serialize(&trie).unwrap()).unwrap();
+        let mut data = FlatArrays::default();
+        trie.flatten(&mut data);
+        let flat = FlatTrie { nodes: &data.nodes, vals: &data.vals, kids: &data.kids, table: &data.table };
+        let count = restored.len();
+        for (i, (text, _)) in cases.iter().enumerate() {
+            let key = Key::string(&mut restored, text);
+            assert_eq!(flat.vals(flat.child(0, key).unwrap()), &[i as u32]);
+        }
+        assert_eq!(count, restored.len());
+        assert_eq!(flat.vals(flat.child(0, Key::Lit(42)).unwrap()), &[100]);
+        assert!(flat.child(0, Key::string(&mut restored, "missing")).is_none());
     }
 
     #[test]

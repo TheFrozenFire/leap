@@ -68,7 +68,8 @@ impl<C: Core> Elab<C> {
             Some(t) => t,
             None => self.m.new_type_mvar(),
         };
-        let generalizing = match stx.arg(1).arg(0).arg(3).atom_val() {
+        let gen_val = stx.arg(1).arg(0).arg(3).arg(0);
+        let generalizing = match gen_val.atom_val() {
             Some("true") => Some(true),
             Some("false") => Some(false),
             _ => None,

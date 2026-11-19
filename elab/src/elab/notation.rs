@@ -1071,11 +1071,11 @@ impl<C: Core> Elab<C> {
         let e = stx.arg(1);
         let ty = stx.arg(3);
         if ty.nargs() == 0 {
-            // `(e :)`: elaborate without the expected type.
-            let v = self.elab(&e, None)?;
+            // `(e :)` solves its own postponed terms before enforcing the surrounding expected type.
+            let v = self.with_synthesize(|elab| elab.elab(&e, None))?;
             return self.ensure_has_type(expected, v);
         }
-        let t = self.elab_type(&ty.arg(0))?;
+        let t = self.with_synthesize_partial(|elab| elab.elab_type(&ty.arg(0)))?;
         let v = self.elab_ensuring(&e, Some(t))?;
         Ok(v)
     }
