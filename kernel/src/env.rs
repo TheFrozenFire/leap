@@ -249,16 +249,41 @@ impl Environment {
             }
         }
     }
+    /// Lean's `Name.appendAfter` extends the base of a macro-scoped name.
     pub fn append_after(&mut self, n: Name, suffix: &str) -> Name {
-        match self.name_keys[n as usize].clone() {
+        let mut tail = n;
+        while let NameKey::Num(pre, _) = self.name_key(tail) {
+            tail = *pre;
+        }
+        let mut base = n;
+        if let NameKey::Str(pre, s) = self.name_key(tail)
+            && s.as_ref() == "_hyg"
+        {
+            let mut p = *pre;
+            loop {
+                match self.name_key(p) {
+                    NameKey::Str(pre, s) if s.as_ref() == "_@" => {
+                        base = *pre;
+                        break;
+                    }
+                    NameKey::Str(pre, _) | NameKey::Num(pre, _) => p = *pre,
+                    NameKey::Root => break,
+                }
+            }
+        }
+        let out = match self.name_key(base).clone() {
             NameKey::Str(pre, s) => {
                 let mut text = String::with_capacity(s.len() + suffix.len());
                 text.push_str(&s);
                 text.push_str(suffix);
                 self.str_name(pre, &text)
             }
-            _ => self.str_name(n, suffix),
+            _ => self.str_name(base, suffix),
+        };
+        if base == n || tail == n {
+            return out;
         }
+        self.replace_prefix(n, base, out).expect("macro scope prefix")
     }
     pub fn has_root(&self, mut n: Name, root: &str) -> bool {
         loop {
@@ -464,6 +489,26 @@ mod tests {
             let appended = env.append_after(name, "42");
             assert_eq!(appended, env.str_name(prefix, &format!("{component}42")));
         }
+    }
+    #[test]
+    fn append_after_preserves_macro_scope_components() {
+        let mut env = Environment::new();
+        let field = env.name("a");
+        let hypothesis = env.name("a_ih");
+        let scoped = |env: &mut Environment, base| {
+            let at = env.str_name(base, "_@");
+            let imported = env.str_name(at, "Imported");
+            let imported = env.num_name(imported, 42u8.into());
+            let context = env.str_name(imported, "_internal");
+            let marker = env.str_name(context, "_hyg");
+            env.num_name(marker, 0u8.into())
+        };
+        let name = scoped(&mut env, field);
+        let expected = scoped(&mut env, hypothesis);
+        assert_eq!(env.append_after(name, "_ih"), expected);
+        let ordinary = env.name("a._@.field");
+        let ordinary_expected = env.name("a._@.field_ih");
+        assert_eq!(env.append_after(ordinary, "_ih"), ordinary_expected);
     }
     #[test]
     fn immutable_name_snapshots_preserve_structural_identity() {
