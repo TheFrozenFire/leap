@@ -373,6 +373,11 @@ impl<C: Core> Elab<C> {
         if k == kk.infer_instance_as {
             return self.elab_infer_instance_as(&stx.arg(stx.nargs() - 1), expected);
         }
+        if k == kk.no_index {
+            let e = self.elab(&stx.arg(1), expected)?;
+            let noindex = self.m.n("noindex");
+            return Ok(self.mk_annotation(noindex, e));
+        }
         if k == kk.no_implicit_lambda {
             // `mkNoImplicitLambdaAnnotation`.
             let nil = self.m.k().no_implicit_lambda;

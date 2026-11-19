@@ -846,26 +846,23 @@ impl Meta {
         let Some(h) = self.hidden else { return false };
         let added = &self.hidden_added;
         let names = &self.st.names;
-        let depth = names.num_parts(h);
+        // Every component is interned after its prefix. Most imported names predate the target.
+        if n.0 < h.0 || !names.is_prefix_of(h, n) {
+            return added.contains(&n);
+        }
         let mut cur = n;
-        let mut first = None;
-        let mut internal = false;
-        while names.num_parts(cur) > depth {
-            let p = names.part(cur);
-            internal |= match p {
-                crate::name::Part::Str(s) => names.sym_str(s).starts_with('_'),
-                crate::name::Part::Num(_) => true,
-            };
-            first = Some(p);
-            cur = names.prefix(cur);
+        while cur != h {
+            let parent = names.prefix(cur);
+            match names.part(cur) {
+                crate::name::Part::Num(_) => return true,
+                crate::name::Part::Str(s) => {
+                    let s = names.sym_str(s);
+                    if s.starts_with('_') || (parent == h && is_aux_component(s)) { return true; }
+                }
+            }
+            cur = parent;
         }
-        if cur != h {
-            return !added.is_empty() && added.contains(&n);
-        }
-        match first {
-            Some(crate::name::Part::Str(s)) => internal || is_aux_component(names.sym_str(s)) || added.contains(&n),
-            _ => true,
-        }
+        n == h || added.contains(&n)
     }
 
     // Local context.
