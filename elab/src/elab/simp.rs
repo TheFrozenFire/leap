@@ -1607,6 +1607,11 @@ impl<C: Core> Elab<C> {
 
     /// The type of parameter `k` of `f` given `args` for the earlier ones.
     fn simp_param_type(&mut self, f: Expr, args: &[Expr], k: usize) -> R<Expr> {
+        Ok(self.simp_param(f, args, k)?.1)
+    }
+
+    /// The binder name and type of parameter `k` of `f` given `args` for the earlier ones.
+    fn simp_param(&mut self, f: Expr, args: &[Expr], k: usize) -> R<(Name, Expr)> {
         let mut t = self.m.infer(f)?;
         for &a in args.iter().take(k) {
             if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
@@ -1618,17 +1623,18 @@ impl<C: Core> Elab<C> {
         if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
             t = self.m.whnf(t);
         }
-        let E::Pi(_, _, d, _) = self.m.st_ref().get(t) else { return err("simp: function expected") };
-        Ok(d)
+        let E::Pi(n, _, d, _) = self.m.st_ref().get(t) else { return err("simp: function expected") };
+        Ok((n, d))
     }
 
     /// The proof argument `k` cast along `h : args[i] = b`: `@Eq.ndrec _ args[i] (fun x => T x) args[k] b h`,
-    /// where `T x` is the type of parameter `k` with `args[i] := x`.
+    /// where `T x` is the type of parameter `k` with `args[i] := x` and `x` is named as parameter `i`
+    /// (Lean's `mkCast` substitutes the congruence hypothesis's variable, which has that name).
     fn cast_dep_proof(&mut self, f: Expr, args: &[Expr], i: usize, k: usize, b: Expr, h: Expr) -> R<Expr> {
         let alpha = self.m.infer(args[i])?;
+        let xn = self.simp_param(f, args, i)?.0;
         let saved = self.m.lctx();
         let motive = (|| {
-            let xn = self.m.n("x");
             let xv = self.m.push_local(xn, alpha, None, BI::Default, false);
             let mut a = args.to_vec();
             a[i] = xv;
