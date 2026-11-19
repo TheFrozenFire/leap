@@ -9,7 +9,7 @@ use crate::core::Core;
 use crate::env::{Const, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::{LNode, Level, LevelStore};
-use crate::meta::{R, err};
+use crate::meta::{MKind, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -33,14 +33,12 @@ pub(super) enum Ctors<'a> {
     Structure { block: &'a Syntax, parents: &'a Syntax, class: bool },
 }
 
-/// A structure a structure being elaborated extends through subobjects: at its universes and parameters, the local
-/// standing for its value, and the locals of its fields in order.
+/// An inherited structure at its universes and parameters, with its constructor-valued local.
 struct Ancestor {
     s: Name,
     us: Vec<Level>,
     args: Vec<Expr>,
     local: Option<Expr>,
-    fields: Vec<Expr>,
 }
 
 /// A direct parent and, when its fields share storage, its type and value abstracted over the constructor fields.
@@ -54,7 +52,8 @@ pub(super) struct StructureParent {
 #[derive(Default)]
 struct StructureFields {
     stored: Vec<Expr>,
-    lets: Vec<(u32, Expr)>,
+    /// Non-constructor locals and their expressions in the constructor telescope.
+    replacements: Vec<(u32, Expr)>,
     names: Vec<Name>,
     ancestors: Vec<Ancestor>,
     parent_lets: Vec<u32>,
@@ -612,8 +611,7 @@ impl<C: Core> Elab<C> {
         let cname = self.m.st().names.append_scoped(name, id);
         let cname = if private { self.mk_private_name(cname) } else { cname };
         let lctx = self.m.lctx();
-        // Fields reached through their parents' projections are local lets. The constructor stores
-        // subobjects when possible, and fields that belong to a copied parent individually.
+        // Field elaboration sees ordinary fields as locals and parents as constructor-valued lets.
         let mut members = StructureFields::default();
         let mut parents_with_locals = Vec::new();
         let mut defaults: Vec<(u32, Name, usize, Syntax)> = Vec::new();
@@ -698,7 +696,7 @@ impl<C: Core> Elab<C> {
                     return err(format!("field '{}' has already been declared in a parent structure", self.m.st_ref().names.display(n)));
                 }
                 let mut field_ids: Vec<u32> = members.stored.iter().map(|&x| self.m.fvar_id(x)).collect();
-                field_ids.extend(members.lets.iter().map(|&(id, _)| id));
+                field_ids.extend(members.replacements.iter().map(|&(id, _)| id));
                 let (binders, overrides) = self.elab_param_info_updates(struct_params, &raw_binders, &field_ids)?;
                 if !overrides.is_empty() {
                     param_overrides.push((n, overrides));
@@ -729,7 +727,6 @@ impl<C: Core> Elab<C> {
                 if protected {
                     self.struct_protected.push(n);
                 }
-                let t = self.zeta_lets(t, &members.lets);
                 let x = self.m.push_local(n, t, None, bi, false);
                 if let Some(v) = &default {
                     defaults.push((self.m.fvar_id(x), n, nbinders, v.clone()));
@@ -749,18 +746,28 @@ impl<C: Core> Elab<C> {
         }
         self.struct_defaults = self.elab_field_defaults(&defaults, &members)?;
         self.struct_inherited_defaults = self.inherited_field_defaults(&members)?;
+        // mkCtorLCtx replaces each non-constructor field with its projection or parent value.
+        let mut subst = rustc_hash::FxHashMap::default();
+        for &(id, expr) in &members.replacements {
+            let expr = self.m.instantiate_mvars(expr);
+            let value = self.subst_structure_fields(expr, &subst);
+            subst.insert(id, value);
+        }
         for (field, structure, local) in parents_with_locals {
             let copied = if members.stored.contains(&local) {
                 None
             } else {
                 let decl = self.m.fdecl(self.m.fvar_id(local)).clone();
-                let ty = self.zeta_lets(decl.ty, &members.lets);
-                let value = self.zeta_lets(local, &members.lets);
-                Some([self.m.mk_lambda(&members.stored, ty)?, self.m.mk_lambda(&members.stored, value)?])
+                Some([self.bind_ctor_fields(true, decl.ty, &members.stored, &subst),
+                      self.bind_ctor_fields(true, local, &members.stored, &subst)])
             };
             self.struct_parents.push(StructureParent { field, structure, copied });
         }
-        let t = self.m.mk_forall(&members.stored, result)?;
+        let t = if members.ancestors.is_empty() {
+            self.m.mk_forall(&members.stored, result)?
+        } else {
+            self.bind_ctor_fields(false, result, &members.stored, &subst)
+        };
         let mut t = self.wrap_auto_params(t, 0, &auto_params);
         if !members.ancestors.is_empty() {
             // `mkCtor` puts the entire constructor type in field normal form once every parent is known.
@@ -854,7 +861,7 @@ impl<C: Core> Elab<C> {
     fn structure_field_local(&mut self, members: &StructureFields, name: Name) -> Option<Expr> {
         members.stored.iter().copied().find(|&x| self.m.fdecl(self.m.fvar_id(x)).name == name)
             .or_else(|| {
-                let &(id, _) = members.lets.iter().find(|&&(id, _)| self.m.fdecl(id).name == name)?;
+                let &(id, _) = members.replacements.iter().find(|&&(id, _)| self.m.fdecl(id).name == name)?;
                 Some(self.m.st().fvar(id))
             })
     }
@@ -884,21 +891,13 @@ impl<C: Core> Elab<C> {
         let mut constructors = rustc_hash::FxHashMap::default();
         for ancestor in ancestors {
             let Some(local) = ancestor.local else { continue };
-            let Some((ctor, _, _)) = self.m.is_structure_like(ancestor.s) else { continue };
             let id = self.m.fvar_id(local);
-            let c = self.m.st().cnst(ctor, &ancestor.us);
-            let c = self.m.st().apps(c, &ancestor.args);
-            let value = self.m.st().apps(c, &ancestor.fields);
-            constructors.insert(id, value);
+            constructors.insert(id, self.m.fdecl(id).val.expect("constructor-valued parent"));
         }
         // A copied parent's constructor can refer to the locals of parents that came before it.
         // One pass replaces one edge of a parent dependency chain.
         for _ in 0..constructors.len() {
-            let next = self.m.st().replace(e, &mut |st, term, _| match st.get(term) {
-                E::FVar(id) => constructors.get(&id).copied(),
-                _ if !st.has_fvar(term) => Some(term),
-                _ => None,
-            });
+            let next = self.subst_structure_fields(e, &constructors);
             if next == e {
                 break;
             }
@@ -1005,15 +1004,14 @@ impl<C: Core> Elab<C> {
             }
         };
         let bi = if class && self.m.info().classes.contains_key(&pn) { BI::Inst } else { BI::Default };
-        let local = self.add_structure_parent(proj, t, bi, members)?;
+        let local = self.add_structure_parent(proj, t, bi, None, members)?;
         Ok((proj, pn, local))
     }
 
     /// Lean's `withStruct`: embed disjoint parents as subobjects. Construct a parent whose fields
     /// overlap existing ones by sharing those fields and copying only the remaining ones.
-    fn add_structure_parent(&mut self, proj: Name, t: Expr, bi: BI, members: &mut StructureFields) -> R<Expr> {
+    fn add_structure_parent(&mut self, proj: Name, t: Expr, bi: BI, within: Option<Expr>, members: &mut StructureFields) -> R<Expr> {
         let t = self.m.whnf(t);
-        let t = self.zeta_lets(t, &members.lets);
         let (head, args) = self.m.st_ref().app_args(t);
         let E::Const(s, us) = self.m.st_ref().get(head) else { return err("expected a structure") };
         let Some(si) = self.m.info().structures.get(&s).cloned() else {
@@ -1025,41 +1023,45 @@ impl<C: Core> Elab<C> {
         }
         let flat = self.flat_fields(s);
         let elide = flat.is_empty() && !members.stored.is_empty();
-        if !elide && flat.iter().all(|f| !members.names.contains(f)) {
-            let x = self.m.push_local(proj, t, None, bi, false);
-            members.stored.push(x);
-            members.names.push(proj);
-            self.struct_subobjects.push((proj, s));
-            self.parent_fields(s, &us, &args, x, members)?;
-            return Ok(x);
-        }
+        let stored = within.is_none() && !elide && flat.iter().all(|f| !members.names.contains(f));
+        // The field projections refer to the subobject before its local declaration exists.
+        let receiver = if stored { Some(self.m.new_mvar(t, MKind::Natural)) } else { within };
         let Some((ctor, _, _)) = self.m.is_structure_like(s) else { return err("expected a structure constructor") };
         let ctor = self.m.st().cnst(ctor, &us);
         let ctor = self.m.st().apps(ctor, &args);
         let mut remaining = self.m.infer(ctor)?;
         let mut fields = Vec::new();
-        for f in &si.fields {
+        let pos = members.ancestors.len();
+        members.ancestors.push(Ancestor { s, us: us.clone(), args: args.to_vec(), local: None });
+        for &name in &si.field_names {
+            let f = si.field(name).expect("field of a structure");
             let E::Pi(_, _, ty, rest) = self.m.st_ref().get(remaining) else { return err("expected a constructor field") };
+            let ty = self.m.consume_type_annotations(ty);
+            let ancestors: Vec<Name> = members.ancestors.iter().map(|p| p.s).collect();
+            let ty = self.reduce_field_projs(ty, &ancestors);
+            let projection = receiver.map(|parent| {
+                let pf = self.m.st().cnst(f.proj_fn, &us);
+                let pf = self.m.st().apps(pf, &args);
+                self.m.st().app(pf, parent)
+            });
             let x = if f.subobject.is_some() {
-                self.add_structure_parent(f.name, ty, f.bi, members)?
-            } else {
-                let ty = self.m.consume_type_annotations(ty);
-                if let Some(x) = self.structure_field_local(members, f.name) {
-                    let prior = self.m.fdecl(self.m.fvar_id(x)).ty;
-                    if !self.m.is_def_eq(ty, prior)? {
-                        return err(format!("field type mismatch for '{}'", self.m.st_ref().names.display(f.name)));
-                    }
-                    x
-                } else {
-                    let ty = self.zeta_lets(ty, &members.lets);
-                    let ancestors: Vec<Name> = members.ancestors.iter().map(|p| p.s).collect();
-                    let ty = self.reduce_field_projs(ty, &ancestors);
-                    if self.m.info().protected.contains(&f.proj_fn) { self.struct_protected.push(f.name); }
-                    let x = self.m.push_local(f.name, ty, None, f.bi, false);
-                    members.names.push(f.name);
-                    members.stored.push(x);
-                    x
+                self.add_structure_parent(name, ty, f.bi, projection, members)?
+            } else if let Some(x) = self.structure_field_local(members, name) {
+                let prior = self.m.fdecl(self.m.fvar_id(x)).ty;
+                if !self.m.is_def_eq(ty, prior)? {
+                    return err(format!("field type mismatch for '{}'", self.m.st_ref().names.display(name)));
                 }
+                x
+            } else {
+                let x = self.m.push_local(name, ty, None, f.bi, false);
+                members.names.push(name);
+                if let Some(p) = projection {
+                    members.replacements.push((self.m.fvar_id(x), p));
+                } else {
+                    if self.m.info().protected.contains(&f.proj_fn) { self.struct_protected.push(name); }
+                    members.stored.push(x);
+                }
+                x
             };
             fields.push(x);
             remaining = self.m.st().instantiate1(rest, x);
@@ -1072,14 +1074,22 @@ impl<C: Core> Elab<C> {
             let pf = self.m.st().apps(pf, &args);
             let v = self.m.st().app(pf, value);
             let ty = self.m.infer(v)?;
-            self.add_structure_parent(f, ty, BI::Default, members)?;
+            let projection = receiver.map(|r| self.m.st().app(pf, r));
+            self.add_structure_parent(f, ty, BI::Default, projection, members)?;
         }
         let local = self.m.push_local(proj, t, Some(value), bi, false);
         let id = self.m.fvar_id(local);
-        members.lets.push((id, value));
+        if stored {
+            let slot = self.mvar_id(receiver.expect("the stored parent"));
+            self.m.assign(slot, local);
+            members.stored.push(local);
+            self.struct_subobjects.push((proj, s));
+        } else {
+            members.replacements.push((id, value));
+            members.parent_lets.push(id);
+        }
         members.names.push(proj);
-        members.parent_lets.push(id);
-        members.ancestors.push(Ancestor { s, us, args: args.to_vec(), local: Some(local), fields });
+        members.ancestors[pos].local = Some(local);
         Ok(local)
     }
 
@@ -1103,157 +1113,29 @@ impl<C: Core> Elab<C> {
         Ok(None)
     }
 
-    /// The fields of structure `s` (at universes `us` and parameters `args`) of the value `x`, as locals valued by
-    /// their projections, those of its subobjects after them.
-    fn parent_fields(
-        &mut self,
-        s: Name,
-        us: &[Level],
-        args: &[Expr],
-        x: Expr,
-        members: &mut StructureFields,
-    ) -> R<()> {
-        let me = members.ancestors.len();
-        members.ancestors.push(Ancestor { s, us: us.to_vec(), args: args.to_vec(), local: Some(x), fields: Vec::new() });
-        let si = self.m.info().structures.get(&s).cloned().expect("a structure");
-        for f in si.field_names.clone() {
-            let fi = si.field(f).cloned().expect("a field of the structure");
-            let pf = self.m.st().cnst(fi.proj_fn, us);
-            let pf = self.m.st().apps(pf, args);
-            let v = self.m.st().app(pf, x);
-            let t = self.m.infer(v)?;
-            let t = self.m.instantiate_mvars(t);
-            if let Some(sub) = fi.subobject
-                && let Some(y) = self.existing_structure_parent(f, sub, t, members)?
-            {
-                members.ancestors[me].fields.push(y);
-                continue;
-            }
-            let y = self.m.push_local(f, t, Some(v), BI::Default, false);
-            members.lets.push((self.m.fvar_id(y), v));
-            members.ancestors[me].fields.push(y);
-            members.names.push(f);
-            if let Some(sub) = fi.subobject {
-                let t = self.m.whnf(t);
-                let (shead, sargs) = self.m.st().app_args(t);
-                let E::Const(_, sus) = self.m.st_ref().get(shead) else { return err("expected a structure") };
-                let sus: Vec<Level> = self.m.st_ref().lv.list_get(sus).to_vec();
-                members.parent_lets.push(self.m.fvar_id(y));
-                self.parent_fields(sub, &sus, &sargs, y, members)?;
-            }
-        }
-        let copied: Vec<Name> = si.parents.iter().filter(|p| !p.subobject).map(|p| p.proj_fn).collect();
-        for proj in copied {
-            self.copied_parent_let(proj, us, args, &mut members.lets, &mut members.names, &mut members.parent_lets, 0);
-            self.copied_parent_ancestors(proj, us, args, &mut members.ancestors, 0);
-        }
-        Ok(())
+    fn subst_structure_fields(&mut self, e: Expr, subst: &rustc_hash::FxHashMap<u32, Expr>) -> Expr {
+        self.m.st().replace(e, &mut |st, x, _| match st.get(x) {
+            E::FVar(id) => subst.get(&id).copied(),
+            _ if !st.has_fvar(x) => Some(x),
+            _ => None,
+        })
     }
 
-    /// Lean's `withStruct` for a parent that is not a subobject (`goParents`): the local `toP` valued by `P.mk` of the
-    /// locals of its fields, after the same for its own such parents; a local instance when `P` is a class, so the
-    /// later fields' instances are found as it. `None` when `P` depends on the structure's value or a field of `P` has
-    /// no local.
-    #[allow(clippy::too_many_arguments)]
-    fn copied_parent_let(
-        &mut self,
-        proj: Name,
-        us: &[Level],
-        args: &[Expr],
-        lets: &mut Vec<(u32, Expr)>,
-        taken: &mut Vec<Name>,
-        subobject_lets: &mut Vec<u32>,
-        depth: u32,
-    ) -> Option<Expr> {
-        if depth > 64 {
-            return None;
+    /// In the constructor telescope each stored subobject is an ordinary binder, and fields
+    /// reached through it are projections. Default values use the field locals themselves.
+    fn bind_ctor_fields(&mut self, lambda: bool, body: Expr, stored: &[Expr], subst: &rustc_hash::FxHashMap<u32, Expr>) -> Expr {
+        let body = self.m.instantiate_mvars(body);
+        let mut body = self.subst_structure_fields(body, subst);
+        for &x in stored.iter().rev() {
+            let id = self.m.fvar_id(x);
+            let d = self.m.fdecl(id);
+            let (n, bi, ty) = (d.name, d.bi, d.ty);
+            let ty = self.m.instantiate_mvars(ty);
+            let ty = self.subst_structure_fields(ty, subst);
+            let b = self.m.st().abstract_fvars(body, &[id]);
+            body = if lambda { self.m.st().lam(n, bi, ty, b) } else { self.m.st().pi(n, bi, ty, b) };
         }
-        let last = self.m.st_ref().names.last_str(proj)?.to_string();
-        let name = self.m.n(&last);
-        if let Some(&(id, _)) = lets.iter().find(|&&(id, _)| self.m.fdecl(id).name == name) {
-            return Some(self.m.st().fvar(id));
-        }
-        if taken.contains(&name) {
-            return None;
-        }
-        let (b, bus, bargs) = self.parent_struct_of(proj, us, args)?;
-        let si = self.m.info().structures.get(&b).cloned()?;
-        let mut vals = Vec::new();
-        for f in si.field_names.clone() {
-            let found = lets.iter().find(|&&(id, _)| self.m.fdecl(id).name == f).map(|&(id, _)| id);
-            let v = match found {
-                Some(id) => self.m.st().fvar(id),
-                None => {
-                    let fi = si.field(f)?.clone();
-                    fi.subobject?;
-                    self.copied_parent_let(fi.proj_fn, &bus, &bargs, lets, taken, subobject_lets, depth + 1)?
-                }
-            };
-            vals.push(v);
-        }
-        for p in si.parents.iter().filter(|p| !p.subobject).map(|p| p.proj_fn).collect::<Vec<_>>() {
-            self.copied_parent_let(p, &bus, &bargs, lets, taken, subobject_lets, depth + 1);
-        }
-        let Kind::Induct { ctors, .. } = self.m.env().get(b)?.kind.clone() else { return None };
-        let ctor = self.m.st().cnst(ctors[0], &bus);
-        let ctor = self.m.st().apps(ctor, &bargs);
-        let v = self.m.st().apps(ctor, &vals);
-        let t = self.m.st().cnst(b, &bus);
-        let t = self.m.st().apps(t, &bargs);
-        let y = self.m.push_local(name, t, Some(v), BI::Default, false);
-        let id = self.m.fvar_id(y);
-        lets.push((id, v));
-        taken.push(name);
-        subobject_lets.push(id);
-        Some(y)
-    }
-
-    /// `withStructFields` through a parent that is not a subobject (its fields copied): the parent the projection
-    /// `proj` of a structure at `us` and `args` gives, then all its parents in turn.
-    fn copied_parent_ancestors(&mut self, proj: Name, us: &[Level], args: &[Expr], ancestors: &mut Vec<Ancestor>, depth: u32) {
-        if depth > 64 {
-            return;
-        }
-        let Some((b, bus, bargs)) = self.parent_struct_of(proj, us, args) else { return };
-        ancestors.push(Ancestor { s: b, us: bus.clone(), args: bargs.clone(), local: None, fields: Vec::new() });
-        let parents: Vec<Name> = self.m.info().structures.get(&b).map(|si| si.parents.iter().map(|p| p.proj_fn).collect()).unwrap_or_default();
-        for p in parents {
-            self.copied_parent_ancestors(p, &bus, &bargs, ancestors, depth + 1);
-        }
-    }
-
-    /// The parent structure, at its universes and parameters, of the parent projection `proj` of a structure at `us`
-    /// and `args`; `None` when it depends on the structure's value.
-    fn parent_struct_of(&mut self, proj: Name, us: &[Level], args: &[Expr]) -> Option<(Name, Vec<Level>, Vec<Expr>)> {
-        let c = self.m.find(proj)?.clone();
-        let mut t = self.m.st().instantiate_lparams(c.ty, &c.lparams, us);
-        for &a in args {
-            let E::Pi(_, _, _, b) = self.m.st_ref().get(t) else { return None };
-            t = self.m.st().instantiate1(b, a);
-        }
-        let E::Pi(_, _, _, b) = self.m.st_ref().get(t) else { return None };
-        if self.m.st_ref().has_loose_bvar(b, 0) {
-            return None;
-        }
-        let t = self.m.st().lower_loose(b, 1, 1);
-        let t = self.m.whnf(t);
-        let (h, bargs) = self.m.st().app_args(t);
-        let E::Const(bn, bus) = self.m.st_ref().get(h) else { return None };
-        if !self.m.info().structures.contains_key(&bn) {
-            return None;
-        }
-        let bus = self.m.st_ref().lv.list_get(bus).to_vec();
-        Some((bn, bus, bargs.to_vec()))
-    }
-
-    /// `t` with the parents' field locals replaced by their values, latest first.
-    fn zeta_lets(&mut self, t: Expr, lets: &[(u32, Expr)]) -> Expr {
-        let mut t = self.m.instantiate_mvars(t);
-        for &(id, v) in lets.iter().rev() {
-            let a = self.m.st().abstract_fvars(t, &[id]);
-            t = self.m.st().instantiate1(a, v);
-        }
-        t
+        body
     }
 
     /// `t` with its metavariables instantiated; an error naming `n` when one is left (Lean's

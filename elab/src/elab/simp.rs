@@ -1633,9 +1633,19 @@ impl<C: Core> Elab<C> {
                 Kind::Cast | Kind::Subsingleton => {}
             }
         }
-        let Some(r) = self.congr_steps(f, xs.to_vec(), &infos, &kinds, changes, None)? else { return Ok(None) };
+        // `mkCongrSimp?` with `subsingletonInstImplicitRhs := false`: a dependent instance at the new arguments is an
+        // implicit binder the right side's unification assigns (`Subsingleton.elim` equates it with the left's); one
+        // left unassigned is a goal.
+        let mut insts = Vec::new();
+        let Some(r) = self.congr_steps(f, xs.to_vec(), &infos, &kinds, changes, Some(&mut insts))? else { return Ok(None) };
         if !self.m.is_def_eq(r.expr, rhs)? {
             return Ok(None);
+        }
+        for v in insts {
+            let v = self.m.instantiate_mvars(v);
+            if let E::MVar(m) = self.m.st_ref().get(v) {
+                goals.push(m);
+            }
         }
         let proof = match r.proof {
             Some(p) => p,
