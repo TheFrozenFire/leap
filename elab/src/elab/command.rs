@@ -96,6 +96,7 @@ impl<C: Core> Elab<C> {
             self.after_compile.clear();
             self.after_compile_parsers.clear();
             self.inline_marks.clear();
+            self.extern_decls.clear();
             self.implemented_by.clear();
         }
         r
@@ -1326,6 +1327,9 @@ impl<C: Core> Elab<C> {
                 return Ok(());
             }
             "specialize" | "nospecialize" | "never_extract" | "csimp" | "extern" => {
+                if name == "extern" {
+                    self.extern_decls.insert(decl);
+                }
                 return if super::lean_meta::in_file_build() { self.other_attr(decl, inst, &name) } else { Ok(()) };
             }
             // Documentation and the deprecation linter's data, which no record carries.

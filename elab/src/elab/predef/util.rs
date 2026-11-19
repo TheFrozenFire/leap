@@ -268,7 +268,7 @@ impl<C: Core> Elab<C> {
         let unused: Vec<u32> = decls.iter().copied().filter(|x| !used.contains(x)).collect();
         let new_lctx = self.m.ctx_erase(lctx, &unused);
         self.m.set_lctx(new_lctx);
-        let ng = self.m.new_mvar(target, crate::meta::MKind::SyntheticOpaque);
+        let ng = self.new_goal_of(g, target);
         self.m.set_lctx(saved);
         self.m.assign(g, ng);
         self.mvar_id(ng)

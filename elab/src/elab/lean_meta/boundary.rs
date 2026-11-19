@@ -1863,6 +1863,40 @@ fn mk_app_m_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     mk_app_m_with(rt, a, false)
 }
 
+/// `setComputedFields (computedFields)` with the Meta and Core contexts and states: the native port
+/// (`Elab::lean_computed_fields`) in the environment of Lean code's Core state, whose constants Lean code's
+/// environment has from then on, as Lean's `addDecl`s put them there.
+fn set_computed_fields<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if !(rt.host.command && rt.host.realizing.is_empty()) {
+        return meta_error(rt, "setComputedFields from Lean code outside a command elaborator");
+    }
+    let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
+    if let Err(e) = commit_command_aux(rt, a[4] as O)? {
+        leave(rt, a[2] as O, old, &[])?;
+        return meta_error(rt, &format!("{e:?}"));
+    }
+    let arr = a[0] as O;
+    let mut blocks = Vec::new();
+    for i in 0..unsafe { array_size(arr) } {
+        let pair = unsafe { array_get(arr, i) };
+        let ind = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(pair, 0) });
+        let fs = unsafe { ctor_get(pair, 1) };
+        let fields = (0..unsafe { array_size(fs) }).map(|k| super::syntax::native_name(&mut rt.host, unsafe { array_get(fs, k) })).collect();
+        blocks.push((ind, fields));
+    }
+    let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
+    let before = rt.host.elab().effects.consts.len();
+    let r = super::overlay::with(rt, env, |rt| Ok(rt.host.elab().lean_computed_fields(&blocks)))?;
+    let names: Vec<crate::name::Name> = rt.host.elab().effects.consts[before..].iter().map(|c| c.name).collect();
+    super::env::added_constants(rt, &names, a[4] as O);
+    if let Err(e) = engine_err(rt, r) {
+        leave(rt, a[2] as O, old, &[])?;
+        return e;
+    }
+    leave(rt, a[2] as O, old, &[])?;
+    ok(bx(0))
+}
+
 /// `mkAuxTheorem (type) (value) (zetaDelta) (kind?) (cache)` and the Meta context and state: the elaborator's
 /// auxiliary lemma of the closure of `value : type`, named, made private or public and taken from the module's cache
 /// as the native tactics' are, applied to what it closes over.
@@ -2021,6 +2055,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Meta.mkAuxTheorem", mk_aux_theorem),
         ("Lean.Meta.mkAppM", mk_app_m),
         ("Lean.Meta.mkAppM'", mk_app_m_term),
+        ("Lean.Elab.ComputedFields.setComputedFields", set_computed_fields),
     ];
     for (n, f) in ps {
         rt.over(n, *f, b);

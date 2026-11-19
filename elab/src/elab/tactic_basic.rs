@@ -866,35 +866,51 @@ impl<C: Core> Elab<C> {
         Ok((gp, gn))
     }
 
-    /// `decide` (Lean's `evalDecideCore`): a closed target `p` by
+    /// `decide` with its kernel and revert options (Lean's `evalDecideCore`): a closed target `p` by
     /// `of_decide_eq_true (rfl : decide p = true)`, once `decide p` reduces to `true` at default
     /// transparency; with `+kernel`, the kernel alone checks the reduction, of the proof as an auxiliary lemma.
     pub(super) fn tac_decide(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let (mut kernel, mut revert) = (false, false);
+        let mut kernel = false;
+        let mut revert = false;
         for item in stx.arg(1).arg(0).args() {
             let it = item.arg(0);
-            let value = if it.kind() == self.k.pos_config_item { true }
-                else if it.kind() == self.k.neg_config_item { false }
-                else { return err("decide: configuration not supported") };
-            let Some(field) = it.arg(1).ident_name() else { return err("decide: expected a configuration field") };
-            let field = self.m.st().names.erase_macro_scopes(field);
-            if field == self.m.n("kernel") { kernel = value }
-            else if field == self.m.n("revert") { revert = value }
-            else { return err("decide: configuration not supported") }
+            let enabled = if it.kind() == self.k.pos_config_item {
+                true
+            } else if it.kind() == self.k.neg_config_item {
+                false
+            } else if it.kind() == self.k.val_config_item {
+                match it.arg(3).ident_name().map(|n| {
+                    let n = self.m.st().names.erase_macro_scopes(n);
+                    self.m.st_ref().names.display(n)
+                }).as_deref() {
+                    Some("true" | "Bool.true") => true,
+                    Some("false" | "Bool.false") => false,
+                    _ => return err("decide: boolean configuration value expected"),
+                }
+            } else {
+                return err("decide: configuration not supported");
+            };
+            match it.arg(1).ident_name().map(|n| {
+                let n = self.m.st().names.erase_macro_scopes(n);
+                self.m.st_ref().names.display(n)
+            }).as_deref() {
+                Some("kernel") => kernel = enabled,
+                Some("revert") => revert = enabled,
+                _ => return err("decide: configuration not supported"),
+            }
         }
         if revert {
             let g = self.main_goal_pub(goals)?;
             let mut g = self.mvar_cleanup(g);
-            let locals = self.m.ctx_fvars(self.m.mdecl(g).lctx);
-            let mut to_revert = Vec::new();
-            for x in locals {
-                if self.aux_rec_decls.iter().any(|&(y, _)| y == x) {
+            let mut locals = Vec::new();
+            for x in self.m.ctx_fvars(self.m.mdecl(g).lctx) {
+                if self.aux_rec_decls.iter().any(|&(id, _)| id == x) {
                     g = self.clear(g, x)?;
                 } else {
-                    to_revert.push(x);
+                    locals.push(x);
                 }
             }
-            goals[0] = self.revert(g, &to_revert, true)?.1;
+            goals[0] = self.revert(g, &locals, false)?.1;
         }
         self.decide_core(kernel, goals)
     }
@@ -902,6 +918,7 @@ impl<C: Core> Elab<C> {
     fn decide_core(&mut self, kernel: bool, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let p = self.goal_type(g);
+        let p = if self.m.st_ref().has_fvar(p) { self.zeta_reduce(p) } else { p };
         if self.m.st_ref().has_mvar(p) {
             return err("decide: expected type must not contain metavariables");
         }
