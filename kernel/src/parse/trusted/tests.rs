@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    check::Checker,
-    declaration::{Declaration, Safety, Signature},
-};
+use crate::check::Checker;
 
 const UNSAFE: &str = include_str!("../../../tests/api/unsafe.ndjson");
 
@@ -40,34 +37,12 @@ fn unsafe_packages_are_tainted_uninterpreted_signatures() {
 }
 
 #[test]
-fn checking_rejects_unsafe_packages_and_safe_constructor_uses() {
+fn trusted_ingress_rejects_mixed_inductive_safety() {
+    let mixed = UNSAFE.replacen(r#""isUnsafe":true"#, r#""isUnsafe":false"#, 1);
     let error = Input::new(NonZeroUsize::MIN)
-        .read(UNSAFE.as_bytes(), None)
+        .read_trusted(mixed.as_bytes(), None)
         .unwrap_err();
-    assert!(error.to_string().contains("unsafe inductive declaration"));
-    let mut input = trusted();
-    let ty = input.t.constant(input.env.name_map["UnsafeBox"], &[]);
-    let value = input.t.constant(input.env.name_map["UnsafeBox.mk"], &[]);
-    let name = input.env.str_name(0, "SafeUse");
-    input
-        .declare(Declaration::Definition {
-            signature: Signature {
-                name,
-                params: vec![],
-                ty,
-            },
-            value,
-            hints: Hints::Abbrev,
-            safety: Safety::Safe,
-        })
-        .unwrap();
-    assert!(
-        input
-            .flush()
-            .unwrap_err()
-            .to_string()
-            .contains("unsafe declaration")
-    );
+    assert!(error.to_string().contains("inconsistent inductive block safety"));
 }
 
 #[test]

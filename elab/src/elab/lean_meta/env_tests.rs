@@ -363,3 +363,24 @@ fn parametric_attribute_queries_match_lean_for_both_export_orders() {
         rt.host.elab = std::ptr::null_mut();
     }).unwrap().join().unwrap();
 }
+
+#[test]
+fn ordered_entries_release_each_project_field_when_the_last_reader_leaves() {
+    for keep_reader in [false, true] {
+        let project = State(lean_rt::prims::array::mk_array(&[bx(3)]));
+        let fields = [empty_array_literal(), project.0, project.0];
+        let cached = OrderedEntries::new(&fields, vec![project.0, project.0]);
+        let reader = keep_reader.then(|| cached.array.clone());
+        assert_eq!(unsafe { (*project.0).rc }, 3);
+        drop(cached);
+        if let Some(reader) = reader {
+            assert_eq!(unsafe { array_size(reader.0) }, fields.len());
+            for (i, field) in fields.into_iter().enumerate() {
+                assert_eq!(unsafe { array_get(reader.0, i) }, field);
+            }
+            assert_eq!(unsafe { (*project.0).rc }, 3);
+            drop(reader);
+        }
+        assert_eq!(unsafe { (*project.0).rc }, 1);
+    }
+}

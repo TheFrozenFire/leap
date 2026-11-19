@@ -5,8 +5,9 @@
 - `conleche/`: con-leche's `tests/e2e` fixtures (github.com/leanprover/con-leche at e3fd221), with
   con-leche's own expectations from `tests/e2e-expected.txt`. Where con-leche gives no
   verdict (it declines, times out or crashes) we must decline or run out of time or memory too.
-- `catalog/`: langbench-eval's soundness-bug witnesses. Safe False proofs must be rejected; `catalog-acceptances.tsv` identifies inputs containing only uninterpreted unsafe/partial claims, which must be accepted.
+- `catalog/`: langbench-eval's soundness-bug witnesses. Safe False proofs must be rejected; `catalog-acceptances.tsv` identifies accepted inputs whose False claims are unsafe or partial.
 - `official-findings/`: inputs the official kernel wrongly accepts, which must be rejected.
+- `unsafe-inductive/`: reduced unsafe inductive blocks exported from Lean.
 - `slices/`: valid proofs by computation from verification projects (`tests/slices/`, made by
   `tests/slice.py`), which must be accepted within the timeout.
 
@@ -101,6 +102,11 @@ def slice_cases():
         yield ACCEPT, f"slices/{path.name}", path, TIMEOUT
 
 
+def unsafe_inductive_cases():
+    for path in sorted((ROOT / "tests/unsafe-inductive").glob("*.ndjson")):
+        yield ACCEPT, f"unsafe-inductive/{path.name}", path, TIMEOUT
+
+
 def check(path, timeout, threads):
     """Check the input at `path` with `threads` checking threads: the outcome (an exit code,
     "timeout" or "out-of-memory") and what the checker wrote to standard error."""
@@ -120,7 +126,7 @@ def check(path, timeout, threads):
 
 
 def cases():
-    return list(arena_cases()) + list(conleche_cases()) + list(rejected_cases()) + list(slice_cases())
+    return [*arena_cases(), *conleche_cases(), *rejected_cases(), *slice_cases(), *unsafe_inductive_cases()]
 
 
 def run(case):
