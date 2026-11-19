@@ -6,7 +6,8 @@
 //! context synchronized, skipping shared subtrees, and what Lean added (metavariables, assignments, universe
 //! metavariables, depth) is added to the engine. Contexts synchronized before are versions with an engine
 //! save point, so that a context Lean restores (`saveState`/`restore`, `observing?`) restores the engine.
-//! What the engine adds during a call is written back with Lean's own functions ([`write_back`]).
+//! What the engine adds during a call is written back as Lean's `MetavarContext` updates would make it
+//! ([`write_back`]).
 use super::MetaHost;
 use super::handles::{expr, fvar_name, mvar_name, to_expr};
 use super::syntax::{lean_name, native_name};
@@ -22,9 +23,11 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// `MetavarContext`'s fields.
 mod mctx {
     pub const DEPTH: usize = 0;
+    pub const LMVAR_COUNTER: usize = 2;
     pub const MVAR_COUNTER: usize = 3;
     pub const LDECLS: usize = 4;
     pub const DECLS: usize = 5;
+    pub const USER_NAMES: usize = 6;
     pub const LASSIGNMENT: usize = 7;
     pub const EASSIGNMENT: usize = 8;
     pub const DASSIGNMENT: usize = 9;
@@ -642,6 +645,100 @@ fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -
 
 /// Add to `m` (consumed) the engine's universe metavariables Lean code has seen (those with Lean names) since
 /// the version, and the assignments of those it declares without one.
+/// `MVarId` and `LMVarId` keys: the name, hashed as their derived `Hashable` (`mixHash 0 (hash name)`).
+struct IdKeys;
+impl super::phm::Keys for IdKeys {
+    type Error = std::convert::Infallible;
+    fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(lean_rt::name::mix_hash(0, unsafe { lean_rt::name::name_hash(key) })) }
+    fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(a, b) }) }
+}
+
+/// `Name` keys (`userNames`).
+struct NameKeys;
+impl super::phm::Keys for NameKeys {
+    type Error = std::convert::Infallible;
+    fn hash(&mut self, key: O) -> Result<u64, Self::Error> { Ok(unsafe { lean_rt::name::name_hash(key) }) }
+    fn equal(&mut self, a: O, b: O) -> Result<bool, Self::Error> { Ok(unsafe { lean_rt::name::name_eq(a, b) }) }
+}
+
+/// `m` (owned), unshared.
+unsafe fn exclusive(m: O) -> O {
+    unsafe {
+        if is_exclusive(m) { m } else {
+            let c = copy_ctor(m);
+            dec(m);
+            c
+        }
+    }
+}
+
+/// `PersistentHashMap.insert` into field `field` of `m` (exclusive): `key` and `value` owned.
+unsafe fn insert_field<K: super::phm::Keys<Error = std::convert::Infallible>>(m: O, field: usize, mut keys: K, key: O, value: O) {
+    unsafe {
+        let hash = keys.hash(key).unwrap();
+        let map = ctor_get(m, field);
+        let Ok(map) = super::phm::phm_insert(&mut keys, map, hash, 1, key, value);
+        ctor_set(m, field, map);
+    }
+}
+
+/// `n + 1` for a `Nat` counter (borrowed).
+fn succ_counter(n: O) -> O {
+    assert!(is_scalar(n), "a metavariable counter beyond a small natural number");
+    bx(unbx(n) + 1)
+}
+
+/// `MetavarContext.assignExp` / `assignLevelMVarExp`: `field` (`eAssignment` or `lAssignment`) of `m` (owned) maps `id`
+/// (borrowed) to `value` (owned).
+fn assign_field(m: O, field: usize, id: O, value: O) -> O {
+    unsafe {
+        let m = exclusive(m);
+        inc(id);
+        insert_field(m, field, IdKeys, id, value);
+        m
+    }
+}
+
+/// `MetavarContext.addLevelMVarDecl` on `m` (owned) for `id` (borrowed).
+fn add_level_decl(m: O, id: O) -> O {
+    unsafe {
+        let m = exclusive(m);
+        let (depth, index) = (ctor_get(m, mctx::DEPTH), ctor_get(m, mctx::LMVAR_COUNTER));
+        let decl = alloc_ctor(0, 2, 0);
+        inc(depth);
+        ctor_set(decl, 0, depth);
+        ctor_set(decl, 1, index);
+        ctor_set(m, mctx::LMVAR_COUNTER, succ_counter(index));
+        inc(id);
+        insert_field(m, mctx::LDECLS, IdKeys, id, decl);
+        m
+    }
+}
+
+/// `MetavarContext.addExprMVarDecl` on `m` (owned) for `id` (borrowed): the declaration's `userName`, `lctx`,
+/// `localInstances` and `type` owned.
+fn add_expr_decl(m: O, id: O, user_name: O, lctx: O, insts: O, ty: O, kind: u8, num_scope_args: usize) -> O {
+    unsafe {
+        let m = exclusive(m);
+        let (depth, index) = (ctor_get(m, mctx::DEPTH), ctor_get(m, mctx::MVAR_COUNTER));
+        // `MetavarDecl`: userName, lctx, type, depth, localInstances, numScopeArgs, index; kind in the scalar area.
+        let decl = alloc_ctor(0, 7, 1);
+        inc(depth);
+        for (i, v) in [user_name, lctx, ty, depth, insts, bx(num_scope_args), index].into_iter().enumerate() { ctor_set(decl, i, v); }
+        *ctor_scalar(decl, 7, 0) = kind;
+        ctor_set(m, mctx::MVAR_COUNTER, succ_counter(index));
+        let anonymous = is_scalar(user_name);
+        if !anonymous { inc(user_name); }
+        inc(id);
+        insert_field(m, mctx::DECLS, IdKeys, id, decl);
+        if !anonymous {
+            inc(id);
+            insert_field(m, mctx::USER_NAMES, NameKeys, user_name, id);
+        }
+        m
+    }
+}
+
 fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im::HashSet<u32>, usize)) -> R<(O, im::HashSet<u32>, im::HashSet<u32>, usize)> {
     let f = rt.host.sync.f;
     let (mut m, (mut lmvars, mut lopen, mut llog)) = (m, v);
@@ -652,9 +749,7 @@ fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im:
             let i = rt.host.hs.lmvar_log[llog];
             llog += 1;
             if lmvars.insert(i).is_none() {
-                let name = rt.host.hs.lmvar_name[&i];
-                let name = super::env::borrowed_argument(rt, f.add_lmvar_decl, 1, name);
-                m = call(rt, f.add_lmvar_decl, &[m as u64, name])?;
+                m = add_level_decl(m, rt.host.hs.lmvar_name[&i]);
                 lopen.insert(i);
                 check.push(i);
             }
@@ -677,8 +772,7 @@ fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im:
                     }
                 }
                 let v = super::handles::level(&mut rt.host, l);
-                let name = super::env::borrowed_argument(rt, f.assign_level, 1, name);
-                m = call(rt, f.assign_level, &[m as u64, name, v as u64])?;
+                m = assign_field(m, mctx::LASSIGNMENT, name, v);
                 lopen.remove(&i);
             }
         }
@@ -733,8 +827,7 @@ fn add_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32) -> R<O> {
     let ty = expr(&mut rt.host, d.ty);
     inc(lctx);
     inc(insts);
-    let name = super::env::borrowed_argument(rt, f.add_mvar_decl, 1, name);
-    call(rt, f.add_mvar_decl, &[m as u64, name, un as u64, lctx as u64, insts as u64, ty as u64, kind_byte(d.kind), bx(d.num_scope_args as usize) as u64])
+    Ok(add_expr_decl(m, name, un, lctx, insts, ty, kind_byte(d.kind) as u8, d.num_scope_args as usize))
 }
 
 /// The entries of map `new` that map `old` lacks or maps to another value (keys are names, with `old`'s value);
@@ -1226,8 +1319,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O
         let v = rt.host.elab().m.assignment(i).unwrap();
         let name = mvar_name(&mut rt.host, i);
         let v = expr(&mut rt.host, v);
-        let name = super::env::borrowed_argument(rt, f.assign, 1, name);
-        m = call(rt, f.assign, &[m as u64, name, v as u64])?;
+        m = assign_field(m, mctx::EASSIGNMENT, name, v);
     }
     let (m, lmvars, lopen, llog) = add_levels(rt, m, lv)?;
     let depth = rt.host.sync.versions[top].depth;
