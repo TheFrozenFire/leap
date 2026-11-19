@@ -14,6 +14,11 @@ impl<T: Default> Default for Shared<T> {
 impl<T> From<T> for Shared<T> {
     fn from(value: T) -> Self { Self(Rc::new(value)) }
 }
+impl<T> Shared<T> {
+    /// Whether `a` and `b` are the same value, not copies: no change made through either since one was cloned from
+    /// the other.
+    pub fn ptr_eq(a: &Self, b: &Self) -> bool { Rc::ptr_eq(&a.0, &b.0) }
+}
 impl<T> Deref for Shared<T> {
     type Target = T;
     fn deref(&self) -> &T { &self.0 }

@@ -363,9 +363,26 @@ pub(in crate::elab) fn environment_checkpoint<C: Core>() -> EnvironmentCheckpoin
     EnvironmentCheckpoint { records: RECORDS.with(|r| r.borrow().clone()), runtime }
 }
 
-pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoint) {
-    RECORDS.with(|r| r.replace(saved.records.clone()));
+/// Go back to `saved`. Unless `native_changed` (the native constants or metadata went back to earlier ones),
+/// nothing happens when the records, the extension view and Lean's environment are still the saved ones, and the
+/// view keeps its derived lookups.
+pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoint, native_changed: bool) {
     let ptr = META.get();
+    if !native_changed && RECORDS.with(|r| r.borrow().ptr_eq(&saved.records)) {
+        let current = ptr.is_null() || match &saved.runtime {
+            None => false,
+            Some((view, core_env)) => {
+                let m = unsafe { &*(ptr as *const Meta<C>) };
+                env::checkpoint_is_current(&m.rt.host.exts, view) && match core_env {
+                    None => true,
+                    Some((cell, env)) => m.rt.host.core_state != Some(*cell)
+                        || unsafe { ctor_get(*cell_val(*cell), 0) } == env.0,
+                }
+            }
+        };
+        if current { return; }
+    }
+    RECORDS.with(|r| r.replace(saved.records.clone()));
     if ptr.is_null() { return; }
     let m = unsafe { &mut *(ptr as *mut Meta<C>) };
     env::restore_checkpoint(&mut m.rt.host.exts, saved.runtime.as_ref().map(|(view, _)| view));

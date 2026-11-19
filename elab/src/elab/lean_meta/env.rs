@@ -11,6 +11,7 @@ use crate::name::Name;
 use lean_rt::interp::{Own, Prim, R, Rt, trap};
 use lean_rt::name::NameKey;
 use lean_rt::obj::*;
+use crate::shared::Shared;
 use rustc_hash::FxHashMap;
 
 type H<C> = MetaHost<C>;
@@ -25,6 +26,11 @@ pub(super) struct Checkpoint(realize::View);
 
 pub(super) fn checkpoint(exts: &mut Exts) -> Checkpoint {
     Checkpoint(realize::View::capture(exts))
+}
+
+/// Whether the current extension view is the one `saved` captured, unchanged since.
+pub(super) fn checkpoint_is_current(exts: &Exts, saved: &Checkpoint) -> bool {
+    saved.0.is_current(exts)
 }
 
 pub(super) fn restore_checkpoint(exts: &mut Exts, saved: Option<&Checkpoint>) {
@@ -182,7 +188,7 @@ fn constants_data(o: O) -> usize {
 pub struct Exts {
     compiler_entries: compiler::Entries,
     persistent_registry: Option<PersistentRegistry>,
-    pub base: FxHashMap<usize, O>,
+    pub base: Shared<realize::Retained<O>>,
     realizations: realize::Scopes,
     version_scopes: Vec<usize>,
     dead_versions: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
@@ -211,8 +217,8 @@ pub struct Exts {
     pub envs: FxHashMap<u32, State>,
     /// The current module's scope changes in order (`section`, `namespace`, `end`, `open`, `in`), and how many of
     /// them each scoped extension's state has had applied: a state takes them when it is read.
-    scope_log: Vec<ScopeOp>,
-    scope_seen: FxHashMap<usize, usize>,
+    scope_log: Shared<Vec<ScopeOp>>,
+    scope_seen: Shared<FxHashMap<usize, usize>>,
     /// The constants epoch: how many times Lean code has added constants. An environment object carries the epoch it
     /// was made at, and does not see the constants Lean code added later (Lean's environments are values).
     pub epoch: usize,
@@ -270,9 +276,9 @@ pub struct Exts {
     image_entry_tables: FxHashMap<usize, ImageEntryTable>,
     ir_entries: FxHashMap<usize, FxHashMap<String, O>>,
     /// The extensions in `base` that are not persistent (their state is their initial state).
-    pub initial: rustc_hash::FxHashSet<usize>,
+    pub initial: Shared<rustc_hash::FxHashSet<usize>>,
     /// Extension states adjusted for the replay declaration's visibility, rebuilt between declarations.
-    replay_local: rustc_hash::FxHashSet<usize>,
+    replay_local: Shared<rustc_hash::FxHashSet<usize>>,
     /// Instructions spent building extension states in this declaration (excluded from its count).
     pub excluded: u64,
     record_module: Option<(Name, String)>,
@@ -288,7 +294,7 @@ pub struct Exts {
     project: crate::shared::Shared<Vec<(ModuleId, bool)>>,
     /// The extensions without records whose states commands of the current module changed: the state in `base` is
     /// the module's, whose entries the module exports at its end.
-    carried: rustc_hash::FxHashSet<usize>,
+    carried: Shared<rustc_hash::FxHashSet<usize>>,
     /// The entries a build module exports (exported and private level) by extension name, for extensions without
     /// records: of the module's own build, or of stock's `.olean` for a stand-in.
     module_entries: FxHashMap<String, [FxHashMap<String, O>; 2]>,
@@ -307,7 +313,7 @@ pub struct Exts {
     registries: FxHashMap<u32, RegistryArray>,
     /// The cached states of those extensions (by index), with their `PersistentEnvExtension` and how many of the
     /// current module's records they hold.
-    pub applied: FxHashMap<usize, (O, usize)>,
+    pub applied: Shared<realize::Retained<(O, usize)>>,
     /// The persistent Lean names `contains` found in this declaration and module (a constant found stays found
     /// until either changes), by address, and the persistent environment object last checked.
     pub found: rustc_hash::FxHashSet<usize>,
