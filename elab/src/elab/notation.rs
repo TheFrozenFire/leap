@@ -888,10 +888,7 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let xn = self.macro_scoped("x");
             let x = self.m.push_local(xn, alpha, None, crate::expr::BI::Default, false);
-            let u = self.m.get_level(alpha)?;
-            let eq = self.m.k().eq;
-            let eq = self.m.st().cnst(eq, &[u]);
-            let eqt = self.m.st().apps(eq, &[alpha, lhs, x]);
+            let eqt = self.mk_eq(lhs, x)?;
             let hn = self.macro_scoped("h");
             let h = self.m.push_local(hn, eqt, None, crate::expr::BI::Default, false);
             let body = self.m.st().instantiate1(t, x);

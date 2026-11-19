@@ -118,7 +118,8 @@ impl Meta {
                 None => err(format!("unknown constant {}", self.st.names.display(c))),
             },
             _ => {
-                let cache = !self.st.has_mvar(e);
+                // A free variable can depend on assignments through its declaration.
+                let cache = !self.st.ex.has_any_mvar(e) && !self.st.ex.has_fvar(e);
                 let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
                 if cache {
                     if let Some(&t) = self.caches.infer.get(&e) {
@@ -144,7 +145,7 @@ impl Meta {
                 self.cfg = cfg;
                 self.transparency = old;
                 let t = r?;
-                if cache && !self.st.has_mvar(t) {
+                if cache && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
                     self.caches.infer.insert(e, t);
                 } else if !cache {
                     self.infer_memo[slot] = (e.0, t.0, self.assign_epoch);
