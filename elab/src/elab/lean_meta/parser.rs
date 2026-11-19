@@ -13,7 +13,7 @@ use super::{Meta, MetaHost};
 use crate::core::Core;
 use crate::elab::Elab;
 use crate::name::Name;
-use crate::parse::engine::{Ctx, Error, St};
+use crate::parse::engine::{Ctx, Error, First, PInfo, St};
 use crate::parse::stx::{Info, Stx};
 use crate::parse::tokens::TokenTable;
 use lean_rt::interp::{Own, R, Rt, Trap, trap};
@@ -23,20 +23,10 @@ use std::rc::Rc;
 
 type H<C> = MetaHost<C>;
 
-/// A `Parser` (the object, held for the run) and its info: its first tokens and the tokens it uses.
+/// A parser evaluated by the interpreter and its registration information.
 pub struct LeanParser {
     pub obj: O,
-    pub first: FirstTokens,
-    pub tokens: Vec<Rc<str>>,
-}
-
-/// Lean's `FirstTokens`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FirstTokens {
-    Epsilon,
-    Unknown,
-    Tokens(Vec<Rc<str>>),
-    OptTokens(Vec<Rc<str>>),
+    pub info: PInfo,
 }
 
 /// The parser's native parsers, which Lean code calls back.
@@ -129,19 +119,23 @@ pub fn eval_parser<C: Core>(e: &mut Elab<C>, decl: Name, args: &[O]) -> Result<L
     let fs = rt.host.parsing_fns;
     inc(obj);
     let parts = call(rt, fs.info_parts, &[obj as u64]).map_err(msg)?;
-    let (first, tokens) = unsafe {
+    let info = unsafe {
         let ft = ctor_get(parts, 0);
         let first = if is_scalar(ft) {
-            if unbx(ft) == 0 { FirstTokens::Epsilon } else { FirstTokens::Unknown }
+            if unbx(ft) == 0 { First::Epsilon } else { First::Unknown }
         } else if tag(ft) == 2 {
-            FirstTokens::Tokens(strings(ctor_get(ft, 0)))
+            First::Tokens(strings(ctor_get(ft, 0)))
         } else {
-            FirstTokens::OptTokens(strings(ctor_get(ft, 0)))
+            First::Opt(strings(ctor_get(ft, 0)))
         };
-        (first, strings(ctor_get(parts, 1)))
+        let tail = ctor_get(parts, 1);
+        let tokens = strings(ctor_get(tail, 0));
+        let ks = ctor_get(tail, 1);
+        let kinds = (0..array_size(ks)).map(|i| native_name(&mut rt.host, array_get(ks, i))).collect();
+        PInfo { first, tokens, kinds }
     };
     dec(parts);
-    Ok(LeanParser { obj, first, tokens })
+    Ok(LeanParser { obj, info })
 }
 
 /// The `Parser` whose function runs native parser `id` (owned).

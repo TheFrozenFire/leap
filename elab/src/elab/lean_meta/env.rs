@@ -3194,7 +3194,7 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// `mkCasesOnImp (env) (declName)`: the native `casesOn` of the inductive type `declName` of the environment in force,
 /// as a `Declaration.defnDecl`, or `Kernel.Exception.other` with the native error.
-fn mk_cases_on_imp<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn mk_cases_on_imp<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let n = native_name(&mut rt.host, a[1] as O);
     let r = rt.host.elab().mk_cases_on(n);
     Ok(match r {
@@ -3535,7 +3535,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.grindExtensions", grind_extensions),
         ("Lean.Environment.find?", find),
         ("Lean.Kernel.Environment.find?", find),
-        ("Lean.mkCasesOnImp", mk_cases_on_imp),
         ("Lean.Environment.contains", contains),
         ("Lean.Environment.findConstVal?", find_const_val),
         ("Lean.Environment.findTask", find_task),

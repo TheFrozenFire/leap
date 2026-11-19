@@ -371,3 +371,225 @@ pub(crate) fn mix_hash<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
     Ok(crate::name::mix_hash(a[0], a[1]))
 }
 
+
+// Floating point as Lean's runtime computes it (`lean.h`, the C library's functions the `@[extern]`s name).
+// `Float32` values are their bits in the low 32 bits of a scalar.
+
+unsafe extern "C" {
+    fn sin(x: f64) -> f64;
+    fn cos(x: f64) -> f64;
+    fn tan(x: f64) -> f64;
+    fn asin(x: f64) -> f64;
+    fn acos(x: f64) -> f64;
+    fn atan(x: f64) -> f64;
+    fn atan2(y: f64, x: f64) -> f64;
+    fn sinh(x: f64) -> f64;
+    fn cosh(x: f64) -> f64;
+    fn tanh(x: f64) -> f64;
+    fn asinh(x: f64) -> f64;
+    fn acosh(x: f64) -> f64;
+    fn atanh(x: f64) -> f64;
+    fn exp2(x: f64) -> f64;
+    fn cbrt(x: f64) -> f64;
+    fn fma(x: f64, y: f64, z: f64) -> f64;
+    fn frexp(x: f64, e: *mut i32) -> f64;
+    fn scalbn(x: f64, n: i32) -> f64;
+    fn sinf(x: f32) -> f32;
+    fn cosf(x: f32) -> f32;
+    fn tanf(x: f32) -> f32;
+    fn asinf(x: f32) -> f32;
+    fn acosf(x: f32) -> f32;
+    fn atanf(x: f32) -> f32;
+    fn atan2f(y: f32, x: f32) -> f32;
+    fn sinhf(x: f32) -> f32;
+    fn coshf(x: f32) -> f32;
+    fn tanhf(x: f32) -> f32;
+    fn asinhf(x: f32) -> f32;
+    fn acoshf(x: f32) -> f32;
+    fn atanhf(x: f32) -> f32;
+    fn expf(x: f32) -> f32;
+    fn exp2f(x: f32) -> f32;
+    fn logf(x: f32) -> f32;
+    fn log2f(x: f32) -> f32;
+    fn log10f(x: f32) -> f32;
+    fn powf(x: f32, y: f32) -> f32;
+    fn sqrtf(x: f32) -> f32;
+    fn cbrtf(x: f32) -> f32;
+    fn fmaf(x: f32, y: f32, z: f32) -> f32;
+    fn ceilf(x: f32) -> f32;
+    fn floorf(x: f32) -> f32;
+    fn roundf(x: f32) -> f32;
+    fn fabsf(x: f32) -> f32;
+    fn frexpf(x: f32, e: *mut i32) -> f32;
+    fn scalbnf(x: f32, n: i32) -> f32;
+}
+
+fn g(x: u64) -> f32 {
+    f32::from_bits(x as u32)
+}
+fn gr(x: f32) -> R<u64> {
+    Ok(x.to_bits() as u64)
+}
+macro_rules! libm1 {
+    ($name:ident, $c:ident) => {
+        pub(crate) fn $name<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+            fr(unsafe { $c(f(a[0])) })
+        }
+    };
+}
+macro_rules! libm1f {
+    ($name:ident, $c:ident) => {
+        pub(crate) fn $name<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+            gr(unsafe { $c(g(a[0])) })
+        }
+    };
+}
+macro_rules! float32_2 {
+    ($name:ident, $e:expr) => {
+        pub(crate) fn $name<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+            let h: fn(f32, f32) -> f32 = $e;
+            gr(h(g(a[0]), g(a[1])))
+        }
+    };
+}
+libm1!(fsin, sin);
+libm1!(fcos, cos);
+libm1!(ftan, tan);
+libm1!(fasin, asin);
+libm1!(facos, acos);
+libm1!(fatan, atan);
+libm1!(fsinh, sinh);
+libm1!(fcosh, cosh);
+libm1!(ftanh, tanh);
+libm1!(fasinh, asinh);
+libm1!(facosh, acosh);
+libm1!(fatanh, atanh);
+libm1!(fexp2, exp2);
+libm1!(fcbrt, cbrt);
+pub(crate) fn fatan2<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    fr(unsafe { atan2(f(a[0]), f(a[1])) })
+}
+pub(crate) fn ffma<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    fr(unsafe { fma(f(a[0]), f(a[1]), f(a[2])) })
+}
+pub(crate) fn fisnan<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    b(f(a[0]).is_nan())
+}
+pub(crate) fn fisfinite<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    b(f(a[0]).is_finite())
+}
+pub(crate) fn fisinf<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    b(f(a[0]).is_infinite())
+}
+/// `lean_float_frexp`: the mantissa and, for a finite value, the exponent (`0` otherwise).
+pub(crate) fn ffrexp<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let x = f(a[0]);
+    let mut e = 0i32;
+    let m = unsafe { frexp(x, &mut e) };
+    o(pair(crate::interp::box_scalar(&crate::ir::Ty::Float, m.to_bits()), if x.is_finite() { mk_int_i64(e as i64) } else { bx(0) }))
+}
+/// `lean_float_scaleb`: `scalbn (x) (i)` for a small `i`; for a big one, `0` when `x` is zero or `i` negative, else
+/// `x * ∞`.
+pub(crate) fn fscaleb<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let x = f(a[0]);
+    fr(match small_int(a[1] as O) {
+        Some(i) => unsafe { scalbn(x, i as i32) },
+        None if x == 0.0 || int_big(a[1] as O).is_negative() => 0.0,
+        None => x * f64::INFINITY,
+    })
+}
+fn pair(a: O, b2: O) -> O {
+    unsafe {
+        let p = alloc_ctor(0, 2, 0);
+        ctor_set(p, 0, a);
+        ctor_set(p, 1, b2);
+        p
+    }
+}
+/// `lean_float_to_int<N>` and `lean_float32_to_int<N>`: `0` for NaN, saturated beyond `[lo, hi]`, truncated toward 0.
+fn to_signed(x: f64, lo: f64, hi: f64, min: i64, max: i64, mask: u64) -> R<u64> {
+    let r = if x.is_nan() { 0 } else if lo < x { if x < hi { x as i64 } else { max } } else { min };
+    Ok(r as u64 & mask)
+}
+/// `lean_float_to_uint<N>` and `lean_float32_to_uint<N>`: `0` below 0 and for NaN, saturated at the top.
+fn to_unsigned(x: f64, top: f64, max: u64) -> R<u64> {
+    Ok(if 0.0 <= x { if x < top { x as u64 } else { max } } else { 0 })
+}
+pub(crate) fn fto_u16<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { to_unsigned(f(a[0]), 65536.0, u16::MAX as u64) }
+pub(crate) fn fto_u32<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { to_unsigned(f(a[0]), 4294967296.0, u32::MAX as u64) }
+pub(crate) fn fto_i8<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { to_signed(f(a[0]), -129.0, 128.0, i8::MIN as i64, i8::MAX as i64, 0xff) }
+pub(crate) fn fto_i16<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { to_signed(f(a[0]), -32769.0, 32768.0, i16::MIN as i64, i16::MAX as i64, 0xffff) }
+pub(crate) fn fto_i32<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { to_signed(f(a[0]), -2147483649.0, 2147483648.0, i32::MIN as i64, i32::MAX as i64, 0xffff_ffff) }
+pub(crate) fn fto_i64<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { to_signed(f(a[0]), -9223372036854775809.0, 9223372036854775808.0, i64::MIN, i64::MAX, u64::MAX) }
+pub(crate) fn fto_float32<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { gr(f(a[0]) as f32) }
+
+float32_2!(f32_add, |x, y| x + y);
+float32_2!(f32_sub, |x, y| x - y);
+float32_2!(f32_mul, |x, y| x * y);
+float32_2!(f32_div, |x, y| x / y);
+pub(crate) fn f32_neg<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { gr(-g(a[0])) }
+pub(crate) fn f32_beq<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { b(g(a[0]) == g(a[1])) }
+pub(crate) fn f32_lt<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { b(g(a[0]) < g(a[1])) }
+pub(crate) fn f32_le<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { b(g(a[0]) <= g(a[1])) }
+/// `lean_float32_of_bits` and `lean_float32_to_bits`: the same 32 bits.
+pub(crate) fn f32_bits<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { Ok(a[0] & 0xffff_ffff) }
+pub(crate) fn f32_to_string<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    // `std::to_string` of the value as a double.
+    let x = g(a[0]) as f64;
+    let s = if x.is_nan() { "NaN".to_string() } else if x.is_infinite() { if x > 0.0 { "inf".into() } else { "-inf".into() } } else { format!("{x:.6}") };
+    o(mk_string(&s))
+}
+pub(crate) fn f32_to_u8<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { to_unsigned(g(a[0]) as f64, 256.0, u8::MAX as u64) }
+pub(crate) fn f32_to_u16<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { to_unsigned(g(a[0]) as f64, 65536.0, u16::MAX as u64) }
+pub(crate) fn f32_to_u32<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { to_unsigned(g(a[0]) as f64, 4294967296.0, u32::MAX as u64) }
+pub(crate) fn f32_to_u64<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { to_unsigned(g(a[0]) as f64, 18446744073709551616.0, u64::MAX) }
+pub(crate) fn f32_to_i8<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { to_signed(g(a[0]) as f64, -129.0, 128.0, i8::MIN as i64, i8::MAX as i64, 0xff) }
+pub(crate) fn f32_to_i16<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { to_signed(g(a[0]) as f64, -32769.0, 32768.0, i16::MIN as i64, i16::MAX as i64, 0xffff) }
+pub(crate) fn f32_to_i32<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { to_signed(g(a[0]) as f64, -2147483649.0, 2147483648.0, i32::MIN as i64, i32::MAX as i64, 0xffff_ffff) }
+pub(crate) fn f32_to_i64<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { to_signed(g(a[0]) as f64, -9223372036854775809.0, 9223372036854775808.0, i64::MIN, i64::MAX, u64::MAX) }
+pub(crate) fn f32_isnan<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { b(g(a[0]).is_nan()) }
+pub(crate) fn f32_isfinite<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { b(g(a[0]).is_finite()) }
+pub(crate) fn f32_isinf<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { b(g(a[0]).is_infinite()) }
+/// `lean_float32_frexp`: the mantissa and, for a finite value, the exponent (`0` otherwise).
+pub(crate) fn f32_frexp<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let x = g(a[0]);
+    let mut e = 0i32;
+    let m = unsafe { frexpf(x, &mut e) };
+    o(pair(crate::interp::box_scalar(&crate::ir::Ty::Float32, m.to_bits() as u64), if x.is_finite() { mk_int_i64(e as i64) } else { bx(0) }))
+}
+/// `lean_float32_scaleb`, as `lean_float_scaleb`.
+pub(crate) fn f32_scaleb<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
+    let x = g(a[0]);
+    gr(match small_int(a[1] as O) {
+        Some(i) => unsafe { scalbnf(x, i as i32) },
+        None if x == 0.0 || int_big(a[1] as O).is_negative() => 0.0,
+        None => x * f32::INFINITY,
+    })
+}
+pub(crate) fn f32_to_float<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { fr(g(a[0]) as f64) }
+libm1f!(f32_sin, sinf);
+libm1f!(f32_cos, cosf);
+libm1f!(f32_tan, tanf);
+libm1f!(f32_asin, asinf);
+libm1f!(f32_acos, acosf);
+libm1f!(f32_atan, atanf);
+libm1f!(f32_sinh, sinhf);
+libm1f!(f32_cosh, coshf);
+libm1f!(f32_tanh, tanhf);
+libm1f!(f32_asinh, asinhf);
+libm1f!(f32_acosh, acoshf);
+libm1f!(f32_atanh, atanhf);
+libm1f!(f32_exp, expf);
+libm1f!(f32_exp2, exp2f);
+libm1f!(f32_log, logf);
+libm1f!(f32_log2, log2f);
+libm1f!(f32_log10, log10f);
+libm1f!(f32_sqrt, sqrtf);
+libm1f!(f32_cbrt, cbrtf);
+libm1f!(f32_ceil, ceilf);
+libm1f!(f32_floor, floorf);
+libm1f!(f32_round, roundf);
+libm1f!(f32_abs, fabsf);
+pub(crate) fn f32_atan2<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { gr(unsafe { atan2f(g(a[0]), g(a[1])) }) }
+pub(crate) fn f32_pow<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { gr(unsafe { powf(g(a[0]), g(a[1])) }) }
+pub(crate) fn f32_fma<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> { gr(unsafe { fmaf(g(a[0]), g(a[1]), g(a[2])) }) }
