@@ -699,7 +699,7 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     // Stock's records, not those of the failed build (whose auxiliary constants the stand-in does not have).
     crate::elab::lean_meta::drop_records(m);
     let meta = &mut cx.e.m;
-    let partial: Vec<crate::name::Name> = meta.env.since(start).iter().map(|c| c.name).collect();
+    let partial: Vec<crate::name::Name> = meta.env.since(start).map(|c| c.name).collect();
     for n in partial {
         meta.env.forget(n);
     }
@@ -747,7 +747,7 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
         meta.add_const(c, f);
     }
     meta.entries_changed();
-    let added: Vec<crate::env::Const> = meta.env.since(first).to_vec();
+    let added: Vec<crate::env::Const> = meta.env.since(first).cloned().collect();
     let refs: Vec<&crate::env::Const> = added.iter().filter(|c| !c.unsafe_).collect();
     let i0 = crate::instr::count_with_workers();
     let checked = match (&mut meta.kernel, &cx.unloaded) {

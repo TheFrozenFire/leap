@@ -65,7 +65,7 @@ impl Meta {
         if self.find(n).is_none() {
             return false;
         }
-        let Some((i, _)) = self.env.get_indexed(n) else { return !self.st.names.is_private(n) };
+        let Some(i) = self.env.index_of(n) else { return !self.st.names.is_private(n) };
         self.modules.as_ref().expect("the snapshot's modules").contains_public(i, self.visible.as_ref())
     }
     /// Add a constant the elaboration of a command made (Lean's `addDecl`), for the rest of the run: its terms are

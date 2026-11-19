@@ -1255,7 +1255,8 @@ unsafe def recordsExportUnsafe (env : Environment)
 def recordExtensions : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
-    #[instanceExtension.ext.name, customEliminatorExt.ext.name, reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
+    #[instanceExtension.ext.name, customEliminatorExt.ext.name, Ext.extExtension.ext.name,
+      reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
       namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
@@ -1335,6 +1336,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       let (scope, e) := scopeOf entry
       out := out.push (record [("customEliminator", nameToJson e.elimName), ("induction", toJson e.induction),
         ("typeNames", Json.arr (e.typeNames.map nameToJson)), ("scope", scope)], #[recordEntry customEliminatorExt.ext.name entry])
+  if changed.contains Ext.extExtension.ext.name then
+    for entry in newEntries Ext.extExtension env₀ env do
+      let (scope, e) := scopeOf entry
+      out := out.push (record [("ext", nameToJson e.declName), ("priority", e.priority),
+        ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[recordEntry Ext.extExtension.ext.name entry])
   if changed.contains unificationHintExtension.ext.name then
     for entry in newEntries unificationHintExtension env₀ env do
       let (scope, e) := scopeOf entry

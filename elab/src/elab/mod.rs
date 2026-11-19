@@ -213,6 +213,7 @@ pub struct Elab<C: Core> {
     pub in_file: bool,
     /// The subobject fields of the structure being elaborated (`toP`, `P`), in `extends` order.
     pub struct_subobjects: Vec<(Name, Name)>,
+    struct_parents: Vec<inductive::StructureParent>,
     /// The default values of the structure being elaborated, by field (`addDefaults`): over the fields' locals
     /// while its constructor is elaborated, then closed over its parameters.
     pub struct_defaults: Vec<(Name, Expr)>,
@@ -466,6 +467,7 @@ impl<C: Core> Elab<C> {
             new_entries: Vec::new(),
             in_file: false,
             struct_subobjects: Vec::new(),
+            struct_parents: Vec::new(),
             struct_defaults: Vec::new(),
             struct_inherited_defaults: Vec::new(),
             struct_auto_params: Vec::new(),
