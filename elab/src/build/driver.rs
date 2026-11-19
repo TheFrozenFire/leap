@@ -774,7 +774,7 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     }
     meta.entries_changed();
     let added: Vec<crate::env::Const> = meta.env.since(first).cloned().collect();
-    let refs: Vec<&crate::env::Const> = added.iter().filter(|c| !c.unsafe_).collect();
+    let refs: Vec<&crate::env::Const> = added.iter().collect();
     let i0 = crate::instr::count_with_workers();
     let checked = match (&mut meta.kernel, &cx.unloaded) {
         (Some(k), _) => k.check(&meta.st, &refs),
