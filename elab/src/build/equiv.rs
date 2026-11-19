@@ -637,7 +637,7 @@ pub fn visibility(m: &crate::meta::Meta, consts: &[&Const]) -> serde_json::Value
     use crate::modules::Exported;
     let (mut absent, mut axioms, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
     for c in consts {
-        let form = m.modules.as_ref().and_then(|ms| ms.exported_form(ms.current?, m.env.get_indexed(c.name)?.0));
+        let form = m.modules.as_ref().and_then(|ms| ms.exported_form(ms.current?, m.env.index_of(c.name)?));
         let n = crate::run::name_json(&m.st.names, c.name);
         match form {
             Some(Exported::Absent) => absent.push(n),
@@ -783,7 +783,7 @@ fn term_difference_in(st: Store, reference: &crate::env::Env, stock: &[u8], ours
         Ok(k) => st.names.num(n, k), Err(_) => st.names.str(n, p),
     });
     let (sn, on) = (parse(&mut st, sn), parse(&mut st, on));
-    let stock_by_name:FxHashMap<Name,&Const>=reference.since(0).iter().chain(s.iter()).map(|c|(c.name,c)).collect();
+    let stock_by_name:FxHashMap<Name,&Const>=reference.since(0).chain(s.iter()).map(|c|(c.name,c)).collect();
     let ours_by_name:FxHashMap<Name,&Const>=o.iter().map(|c|(c.name,c)).collect();
     if !stock_by_name.contains_key(&sn) || !ours_by_name.contains_key(&on) {
         return json!({"error":"declaration is not in both diagnostic modules", "selector":selector});
