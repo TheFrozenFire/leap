@@ -213,6 +213,7 @@ impl Meta {
     /// Elaborate the following declarations as declarations of `module`: see only its import closure and itself.
     /// Cross-declaration results that depend on what is visible (instance answers and candidates) are dropped.
     pub fn enter_module(&mut self, module: Name) {
+        self.entries_changed();
         let modules = self.modules.as_mut().expect("enter_module without the snapshot's modules");
         let m = modules.index(module).unwrap_or_else(|| panic!("module {} not in the environment", self.st.names.display(module)));
         modules.current = Some(m);
