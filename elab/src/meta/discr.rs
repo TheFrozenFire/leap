@@ -401,15 +401,24 @@ impl Trie {
         }
     }
     fn edit<R>(&mut self, n: u32, f: impl FnOnce(&mut Node) -> R) -> R {
+        self.own_reads();
         let node = Rc::make_mut(&mut self.nodes[n as usize]);
         let result = f(node);
-        if let Some(reads) = &mut self.reads { Rc::make_mut(reads)[n as usize] = node.clone(); }
+        if let Some(reads) = &mut self.reads { Rc::get_mut(reads).expect("owned read index")[n as usize] = node.clone(); }
         result
+    }
+    /// Before an edit: a read index a copy of the trie shares (a saved state) stays that copy's, and this trie reads
+    /// its persistent nodes instead of copying the whole index.
+    fn own_reads(&mut self) {
+        if self.reads.as_mut().is_some_and(|r| Rc::get_mut(r).is_none()) {
+            self.reads = None;
+        }
     }
     fn push_node(&mut self) -> u32 {
         let n = self.nodes.len() as u32;
         let node = Node::default();
-        if let Some(reads) = &mut self.reads { Rc::make_mut(reads).push(node.clone()); }
+        self.own_reads();
+        if let Some(reads) = &mut self.reads { Rc::get_mut(reads).expect("owned read index").push(node.clone()); }
         self.nodes.push_back(Rc::new(node));
         n
     }

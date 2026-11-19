@@ -15,9 +15,11 @@ esac
 sha=$(git -C "$top" rev-parse HEAD)
 # The build before CMD: the release build CMD runs (default), or with REMOTE_BUILD=check only the check that the tree
 # compiles (cargo check, lean-meta's lake build), which `land` runs.
+# A check reads no shared data, so it neither syncs nor holds it (a waiting regeneration does not hold it up).
+shared=1
 case ${REMOTE_BUILD:-release} in
   release) cargo='cargo build --release -q' ;;
-  check) cargo='cargo check -q' ;;
+  check) cargo='cargo check -q' shared= ;;
   *) echo "remote-run: REMOTE_BUILD is release, check or unset" >&2; exit 2 ;;
 esac
 key=$(echo "$top" | sha256sum | cut -c1-16)
@@ -54,9 +56,11 @@ say "$id ($role) for $top at ${sha:0:12}"
 if is_host "$id"; then
   generation=none
   if [ "$role" != kernel ]; then
-    shared_read_lock
-    generation=$(shared_generation)
-    say "shared data generation $generation"
+    if [ -n "$shared" ]; then
+      shared_read_lock
+      generation=$(shared_generation)
+      say "shared data generation $generation"
+    fi
     build=$(mktemp)
     tmps+=("$build")
     host_run "$id" bash -c "cd '$top/elab' && $cargo && cd lean-meta && lake build -q" > "$build" 2>&1 ||
@@ -120,13 +124,24 @@ if [ "$role" = kernel ]; then
   sync_packages "$id" "$top/kernel/verification/aeneas/lean"
   sync_kernel_data "$id"
   kernel_verify_build "$id" "$top/kernel/verification/aeneas/lean"
+  # Files the command names under the kernel scratch directory (probes run with `lake lean`) on the VM at the same paths.
+  for a in "${args[@]}"; do
+    case $a in
+      "$HOME"/kp-wt/scratch/*)
+        [ -f "$a" ] || continue
+        vm_ssh "$id" "mkdir -p '$(dirname "$a")'"
+        vm_rsync "$id" -a "$a" "$id:$a" ;;
+    esac
+  done
 fi
 if [ "$role" != kernel ]; then
-  shared_read_lock
-  sync_shared "$id"
-  generation=$(shared_generation)
-  shared_read_unlock
-  say "shared data generation $generation"
+  if [ -n "$shared" ]; then
+    shared_read_lock
+    sync_shared "$id"
+    generation=$(shared_generation)
+    shared_read_unlock
+    say "shared data generation $generation"
+  fi
   # The incremental build of the elaborator and the meta layer's image, as the host's tree has them: detached on the
   # VM like the job below (its own session, its log and exit status in the build directory B), and followed through
   # dropped connections by follow.py; its log comes here when it fails.
@@ -178,7 +193,8 @@ status=$?
 find /home/agent -mount \( -path /home/agent/.elan -o -path /home/agent/.cargo -o -path /home/agent/.rustup \
   -o -path /home/agent/.cache -o -path /home/agent/rk-lake -o -path /home/agent/.local -o -path /home/agent/.remote-jobs \
   -o -path /home/agent/code/leap-scratch/env-cache -o -path /home/agent/code/leap-scratch/validate-target \
-  -o -path /home/agent/code/leap-scratch/build-cache -o -path /home/agent/validate \
+  -o -path /home/agent/code/leap-scratch/build-cache -o -path '/home/agent/code/leap-scratch/snap/*/term-index.bin' \
+  -o -path /home/agent/validate \
   -o -name target -o -name .lake -o -name .git \) -prune \
   -o \( -type f -o -type l \) -newer $J/marker ! -name '*.kernelbase*' ! -name '*.gatesnap' -print0 > $J/outputs
 echo $status > $J/status.tmp && mv $J/status.tmp $J/status
