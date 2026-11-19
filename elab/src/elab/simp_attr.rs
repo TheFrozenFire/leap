@@ -117,7 +117,7 @@ impl<C: Core> Elab<C> {
         let n = self.m.st().names.str(Name::ANON, name);
         match self.dependency_attribute(n) {
             Some(super::lean_meta::AttrKind::Simp) => self.simp_attr_of(n, decl, inst),
-            Some(_) if self.lean_after_compilation(n) => {
+            Some(_) if self.lean_attr_time(n) == super::lean_meta::AttrTime::AfterCompilation => {
                 self.defer_attribute(decl, inst, name);
                 Ok(())
             }

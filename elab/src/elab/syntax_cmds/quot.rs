@@ -99,8 +99,8 @@ impl<'a, H: Host> Q<'a, H> {
         let basic = self.node("Lean.Parser.Term.basicFun", vec![b, t, Syntax::atom("=>"), body]);
         self.node("Lean.Parser.Term.fun", vec![Syntax::atom("fun"), basic])
     }
-    /// `have x := v; b`.
-    fn have(&mut self, x: Syntax, v: Syntax, b: Syntax) -> Syntax {
+    /// A local binding in a quotation expansion.
+    fn binding(&mut self, keyword: &str, x: Syntax, v: Syntax, b: Syntax) -> Syntax {
         let lid = self.node("Lean.Parser.Term.letId", vec![x]);
         let (n1, n2) = (self.null(vec![]), self.null(vec![]));
         let id_decl = self.node("Lean.Parser.Term.letIdDecl", vec![lid, n1, n2, Syntax::atom(":="), v]);
@@ -108,7 +108,7 @@ impl<'a, H: Host> Q<'a, H> {
         let cfg_args = self.null(vec![]);
         let cfg = self.node("Lean.Parser.Term.letConfig", vec![cfg_args]);
         let semi = self.null(vec![Syntax::atom(";")]);
-        self.node("Lean.Parser.Term.have", vec![Syntax::atom("have"), cfg, decl, semi, b])
+        self.node(&format!("Lean.Parser.Term.{keyword}"), vec![Syntax::atom(keyword), cfg, decl, semi, b])
     }
 
     // `quote` of values (Lean's `Quote` instances).
@@ -746,13 +746,46 @@ impl<'a, H: Host> Q<'a, H> {
         self.compile(discrs, alts)
     }
 
+    /// Lean's `floatOutAntiquotTerms`: lift non-atomic antiquotation terms inside a splice into `let __stx_lift := e`.
+    fn float_out_antiquot_terms(&mut self, stx: &Stx, lets: &mut Vec<(Name, Syntax)>) -> R<Stx> {
+        if self.is_antiquots(stx) {
+            let canon = self.canonical_antiquot(stx);
+            if !self.is_escaped(&canon) {
+                let e = self.antiquot_term(&canon);
+                if matches!(&e, Stx::Ident(_, _, n, _) if self.h.st_ref().names.prefix(*n).is_anon()) {
+                    return Ok(stx.clone());
+                }
+                let name = self.fresh("__stx_lift");
+                lets.push((name, self.conv(&e)?));
+                let replace = |stx: &Stx| {
+                    let Stx::Node(info, kind, args) = stx else { unreachable!("antiquotation node") };
+                    let mut args = args.to_vec();
+                    args[2] = Stx::Ident(crate::parse::stx::Info::None, (0, 0), name, Vec::new());
+                    Stx::Node(*info, *kind, args.into())
+                };
+                return Ok(if kind_is(self.h, stx, "choice") {
+                    Stx::node(self.n("null"), stx.args().iter().map(replace).collect())
+                } else {
+                    replace(stx)
+                });
+            }
+        }
+        if let Stx::Node(info, k, args) = stx {
+            let out = args.iter().map(|c| self.float_out_antiquot_terms(c, lets)).collect::<R<Vec<_>>>()?;
+            return Ok(Stx::Node(*info, *k, out.into()));
+        }
+        Ok(stx.clone())
+    }
+
     /// The array of nodes an antiquotation splice `$[...]?`, `$[...]*` or `$[...],*` in a quotation stands for.
     fn quote_splice(&mut self, sk: Name, splice: &Stx) -> R<Syntax> {
-        let ids = self.antiquotation_ids(splice)?;
+        let mut lets = Vec::new();
+        let splice = self.float_out_antiquot_terms(splice, &mut lets)?;
+        let ids = self.antiquotation_ids(&splice)?;
         if ids.is_empty() {
             return Err("antiquotation splice must contain at least one antiquotation".into());
         }
-        let inner = arg(splice, 3).args().iter().map(|c| self.quote_syntax(c)).collect::<R<Vec<_>>>()?;
+        let inner = arg(&splice, 3).args().iter().map(|c| self.quote_syntax(c)).collect::<R<Vec<_>>>()?;
         let id_terms: Vec<Syntax> = ids.iter().map(|x| s_ident(*x)).collect();
         let kind = self.h.st_ref().names.display(sk);
         let arr = if kind == "optional" {
@@ -769,8 +802,8 @@ impl<'a, H: Host> Q<'a, H> {
             let f = self.fun_pat(tuple, body);
             self.capp("Array.map", vec![f, zipped])
         };
-        if kind == "sepBy" {
-            let Stx::Atom(_, suffix) = arg(splice, 5) else { return Err("unsupported syntax".into()) };
+        let mut arr = if kind == "sepBy" {
+            let Stx::Atom(_, suffix) = arg(&splice, 5) else { return Err("unsupported syntax".into()) };
             let sep = suffix.strip_suffix('*').unwrap_or(&suffix).to_string();
             let sep = if sep.is_empty() {
                 self.cid("Lean.mkNullNode")
@@ -778,7 +811,12 @@ impl<'a, H: Host> Q<'a, H> {
                 let lit = self.str_lit(&sep);
                 self.capp("Lean.mkAtom", vec![lit])
             };
-            return Ok(self.capp("Lean.mkSepArray", vec![arr, sep]));
+            self.capp("Lean.mkSepArray", vec![arr, sep])
+        } else {
+            arr
+        };
+        for (a, e) in lets.into_iter().rev() {
+            arr = self.binding("let", s_ident(a), e, arr);
         }
         Ok(arr)
     }
@@ -791,8 +829,7 @@ impl<'a, H: Host> Q<'a, H> {
             if (self.is_antiquot(&x) || self.is_token_antiquot(&x)) && !self.is_escaped(&x) {
                 let t = self.antiquot_term(&x);
                 match &t {
-                    // `floatOutAntiquotTerms` lifts the others into `let`s.
-                    Stx::Ident(_, _, n, _) if self.h.st_ref().names.prefix(*n).is_anon() => out.push(*n),
+                    Stx::Ident(_, _, n, _) => out.push(*n),
                     _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => {}
                     _ => return Err("antiquotation splice with a term other than an identifier".into()),
                 }
@@ -1113,12 +1150,12 @@ impl<H: Host> Q<'_, H> {
         let d = Syntax::ident(discr);
         match b {
             Bind::None => rhs,
-            Bind::Var(x) => self.have(Syntax::ident(*x), d, rhs),
+            Bind::Var(x) => self.binding("have", Syntax::ident(*x), d, rhs),
             Bind::TSyntax(x, ks) => {
                 let ks = self.q_names(ks);
                 let mk = self.explicit("Lean.TSyntax.mk");
                 let v = self.app(mk, vec![ks, d]);
-                self.have(Syntax::ident(*x), v, rhs)
+                self.binding("have", Syntax::ident(*x), v, rhs)
             }
             Bind::Splice(x, ks, kind, sep) => {
                 let ks = self.q_names(ks);
@@ -1141,11 +1178,11 @@ impl<H: Host> Q<'_, H> {
                         self.app(mk, vec![ks, sep, args])
                     }
                 };
-                self.have(Syntax::ident(*x), v, rhs)
+                self.binding("have", Syntax::ident(*x), v, rhs)
             }
             Bind::At(x, inner) => {
                 let r = self.bind_rhs(inner, discr, rhs);
-                self.have(Syntax::ident(*x), Syntax::ident(discr), r)
+                self.binding("have", Syntax::ident(*x), Syntax::ident(discr), r)
             }
         }
     }
@@ -1156,7 +1193,7 @@ impl<H: Host> Q<'_, H> {
         match head {
             Head::At(x, inner) => match self.on_match(inner, taken, rest, discr) {
                 MatchResult::Covered((pats, rhs), exh) => {
-                    let rhs = self.have(Syntax::ident(*x), Syntax::ident(discr), rhs);
+                    let rhs = self.binding("have", Syntax::ident(*x), Syntax::ident(discr), rhs);
                     MatchResult::Covered((pats, rhs), exh)
                 }
                 r => r,
@@ -1337,7 +1374,7 @@ impl<H: Host> Q<'_, H> {
                     for id in &id_stx {
                         let proj = self.fun_pat(tuple.clone(), id.clone());
                         let m = self.capp("Array.map", vec![proj, tuples.clone()]);
-                        y = self.have(id.clone(), m, y);
+                        y = self.binding("have", id.clone(), m, y);
                     }
                     tuples
                 };
@@ -1354,7 +1391,7 @@ impl<H: Host> Q<'_, H> {
                 self.mk_match(vec![mapped], vec![(vec![some_p], y), (vec![none_p], n)])
             }
         };
-        Ok(self.have(d, discrs[0].clone(), body))
+        Ok(self.binding("have", d, discrs[0].clone(), body))
     }
 
     /// A literal pattern's value (`isLit?`): the atom's text.

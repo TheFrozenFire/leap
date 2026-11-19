@@ -701,7 +701,7 @@ impl<C: Core> Elab<C> {
                         if self.contains_pending_mvar(old) || self.contains_pending_mvar(v) {
                             return Ok(false);
                         }
-                        return err(format!("synthesized type class instance is not definitionally equal to expression inferred by typing rules: {}", self.show(ty)));
+                        return err(format!("synthesized type class instance is not definitionally equal to expression inferred by typing rules: {} (synthesized {}, inferred {})", self.show(ty), self.show(v), self.show(old)));
                     }
                 } else if !self.m.is_def_eq(mv, v)? {
                     return err(format!("failed to assign synthesized instance for {}", self.show(ty)));

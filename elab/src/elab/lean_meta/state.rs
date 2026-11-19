@@ -383,15 +383,20 @@ fn impl_detail(d: O) -> bool {
 pub fn to_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: O) -> R<Ctx> {
     if let Some(&c) = rt.host.sync.ctx_of.get(&(l as usize)) {
         if !rt.host.hs.fvar_alts.is_empty() {
-            // An ID with several declarations names the one of this context.
-            let have = rt.host.elab().m.ctx_fvars(c);
-            for d in local_decls(l) {
-                let id = unsafe { ctor_get(d, 1) };
-                if let Some(xs) = rt.host.hs.fvar_alts.get(&NameKey(id))
-                    && let Some(&x) = xs.iter().find(|x| have.contains(x))
-                {
-                    rt.host.hs.map_fvar(NameKey(id), x);
-                }
+            // An ID with several declarations names the one of this context. A variable of `c` is one of `l`'s
+            // declarations, so the IDs to look at are those with several declarations, or `l`'s, whichever are fewer.
+            let m = unsafe { &(*rt.host.elab).m };
+            let mapped: Vec<(NameKey, u32)> = if rt.host.hs.fvar_alts.len() <= m.ctx_len(c) as usize {
+                rt.host.hs.fvar_alts.iter().filter_map(|(&k, xs)| xs.iter().find(|&&x| m.ctx_contains(c, x)).map(|&x| (k, x))).collect()
+            } else {
+                let have = m.ctx_fvars(c);
+                local_decls(l).into_iter().filter_map(|d| {
+                    let id = NameKey(unsafe { ctor_get(d, 1) });
+                    rt.host.hs.fvar_alts.get(&id).and_then(|xs| xs.iter().find(|x| have.contains(x))).map(|&x| (id, x))
+                }).collect()
+            };
+            for (id, x) in mapped {
+                rt.host.hs.map_fvar(id, x);
             }
         }
         return Ok(c);
