@@ -985,7 +985,7 @@ mod tests {
             for _ in 0..32 {
                 let pair = alloc_ctor(0, 2, 0);
                 for (index, child) in [bx(0), root].into_iter().enumerate() {
-                    let payload = Box::new((child, count.clone()));
+                    let payload: Box<Payload> = Box::new((child, count.clone()));
                     ctor_set(pair, index, alloc_external_owned(241, Box::into_raw(payload) as usize, finalize));
                 }
                 root = pair;
