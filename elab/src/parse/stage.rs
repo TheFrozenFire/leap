@@ -50,7 +50,7 @@ pub fn main(args: &[String]) {
     }
     let mut ps = {
         let st = &mut m.st;
-        let mut src = Src { names: &mut st.names, ex: &st.ex, env: &m.env };
+        let mut src = Src { names: &mut st.names, ex: &st.ex, env: &m.env, boot: None };
         Parsers::new(&mut src, &pexport)
     };
     // The elaborator stays in place while the parsers refer to it.
@@ -159,7 +159,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
         let want = if header { &v["header"] } else { &v["stx"] };
         let got = {
             let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
-            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
+            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot: None };
             match &mut fe {
                 None => {
                     let (mut f, h) = Frontend::new(ps, &mut src, &text, &ns);
@@ -193,7 +193,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
         }
         let before = f.scope().clone();
         if let Some(fc) = fmt.as_deref_mut() {
-            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
+            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot: None };
             fc.at_command(idx as u64, ps, &mut src, &before.tokens, m);
         }
         e.set_parser_view(ParserView { scope: f.scope().clone(), aliases: Rc::new(ps.alias_info.clone()), src: f.file.src.clone() });
@@ -216,7 +216,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
             eprintln!("{m} command {idx} {kind}: {res}; effects {fx:?}");
         }
         for p in effects.parser {
-            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
+            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot: None };
             match p {
                 ParserEffect::Register(entry, scope) => {
                     match f.register(ps, &mut src, &entry, scope) {
