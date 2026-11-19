@@ -346,10 +346,11 @@ impl<C: Core> Elab<C> {
             }
             let pt = self.m.infer(e)?;
             let pt = self.m.whnf(pt);
-            if !self.m.st().contains_fvar(pt, xid) {
+            let instantiated = self.m.instantiate_mvars(pt);
+            if !self.m.st().contains_fvar(instantiated, xid) {
                 return Ok(Some(pt));
             }
-            let pt = reduce_self(self, x, pt)?;
+            let pt = reduce_self(self, x, instantiated)?;
             Ok((!self.m.st().contains_fvar(pt, xid)).then_some(pt))
         })();
         self.m.set_lctx(lctx);
