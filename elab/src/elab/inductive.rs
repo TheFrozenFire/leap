@@ -9,7 +9,7 @@ use crate::core::Core;
 use crate::env::{Const, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::{LNode, Level, LevelStore};
-use crate::meta::{R, err};
+use crate::meta::{Ex, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -868,6 +868,7 @@ impl<C: Core> Elab<C> {
                     let ty = self.zeta_lets(ty, &members.lets);
                     let ancestors: Vec<Name> = members.ancestors.iter().map(|p| p.s).collect();
                     let ty = self.reduce_field_projs(ty, &ancestors);
+                    if self.m.info().protected.contains(&f.proj_fn) { self.struct_protected.push(f.name); }
                     let x = self.m.push_local(f.name, ty, None, f.bi, false);
                     members.names.push(f.name);
                     members.stored.push(x);
