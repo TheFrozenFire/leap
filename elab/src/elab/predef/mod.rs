@@ -341,7 +341,7 @@ impl<C: Core> Elab<C> {
                 }
                 _ => None,
             };
-            return Ok(Some(Elaborated { lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints, as_is: false }));
+            return Ok(Some(Elaborated { lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints, as_is: false, lifted_attrs: Vec::new() }));
         }
         self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: false }, None, None);
         self.fork_on_add(kind, compiled);

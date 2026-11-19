@@ -479,6 +479,11 @@ impl<C: Core> Elab<C> {
         self.branch_realized.retain(|n| !self.async_realized.contains(n));
         // The declaration is the module's now: the commands after it see it.
         self.m.set_hidden(&[]);
+        // A lifted definition can register metadata or generate declarations used by its caller's attributes.
+        let saved = std::mem::replace(&mut self.decl_attrs, true);
+        let applied = el.lifted_attrs.iter().try_for_each(|(name, attrs)| self.apply_decl_attrs(*name, attrs));
+        self.decl_attrs = saved;
+        applied?;
         if k == self.k.instance {
             self.instance_command(c, name)?;
         }
