@@ -342,12 +342,11 @@ priority_waiting() {
   return $found
 }
 
-# priority_waiting_any: whether a live priority lease of any role waits.
-priority_waiting_any() {
-  local f
-  for f in "$R"/priority/*; do
-    [ -e "$f" ] || continue
-    priority_waiting "$(basename "${f%.*}")" && return 0
+# A priority lease may reserve a host slot shared with its role.
+priority_waiting_for_slot() {
+  local role
+  for role in $(awk -v id="$1" '$1 == id {print $2}' "$R/pool.tsv"); do
+    priority_waiting "$role" && return 0
   done
   return 1
 }
@@ -380,14 +379,15 @@ lease() {
       echo "$home" > "$R/affinity/$key"
     fi
     # The host's slots first (no VM to pay for or wait on), then the key's home VM, then the others.
-    # While a priority lease waits (any role: validation's lanes are), the host's slots, which roles share, are its.
     local hosts
     hosts=$(pool "$role" | grep '^host-' || true)
-    [ -n "$mark" ] || ! priority_waiting_any || hosts=
     ids="$hosts $home $(homes "$role" | grep -vx "$home" | grep -v '^host-' || true)"
     # A job run again after its VM lost it (remote-run's REMOTE_LOST) avoids that VM while the role has others.
     [ -z "${REMOTE_LOST:-}" ] || [ "$(pool "$role" | grep -vxc "$REMOTE_LOST")" = 0 ] || ids=$(tr ' ' '\n' <<< "$ids" | grep -vx "$REMOTE_LOST" | tr '\n' ' ')
     for id in $ids; do
+      if [[ $id == host-* ]] && [ -z "$mark" ] && priority_waiting_for_slot "$id"; then
+        continue
+      fi
       exec {LEASE_FD}>> "$R/lock/$id"
       if flock -n "$LEASE_FD"; then
         # A VM quarantined between reading the pool and taking its lock is not leased.
