@@ -94,8 +94,43 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's `naryVarNames`: use the declaration's parameter names, freshening inaccessible ones.
+    fn measure_param_names(&mut self, names: &[Name]) -> Vec<Name> {
+        let mut result = Vec::with_capacity(names.len());
+        for (i, &original) in names.iter().enumerate() {
+            let mut name = original;
+            if self.m.st_ref().names.has_macro_scopes(name) {
+                name = self.m.n(&format!("x{}", i + 1));
+                while result.contains(&name) || !self.resolve_global(name).is_empty() {
+                    name = self.m.st().names.append_after(name, "'");
+                }
+            }
+            result.push(name);
+        }
+        result
+    }
+
+    /// Lean's `withUserNames`: replace names in the local context while retaining the local ids.
+    /// The caller restores its saved context after making the measure.
+    fn rename_measure_params(&mut self, params: &[Expr], names: &[Name]) {
+        let mut ctx = self.m.lctx();
+        let mut renames: rustc_hash::FxHashMap<_, _> = params.iter().zip(names).map(|(&x, &n)| (self.m.fvar_id(x), n)).collect();
+        renames.retain(|&x, n| self.m.local_name(ctx, x) != *n);
+        let mut suffix = Vec::new();
+        while !renames.is_empty() {
+            let Some((prev, x)) = self.m.ctx_tail(ctx) else { break };
+            let name = renames.remove(&x).unwrap_or_else(|| self.m.local_name(ctx, x));
+            suffix.push((x, name, self.m.local_bi(ctx, x)));
+            ctx = prev;
+        }
+        for (x, n, bi) in suffix.into_iter().rev() {
+            ctx = self.m.ctx_push_bi(ctx, x, n, bi);
+        }
+        self.m.set_lctx(ctx);
+    }
+
     /// Lean's `simpleMeasures`.
-    fn simple_measures(&mut self, preds: &[PreDef], perms: &FixedParamPerms) -> R<Vec<Vec<BasicMeasure>>> {
+    fn simple_measures(&mut self, preds: &[PreDef], perms: &FixedParamPerms, param_names: &[Vec<Name>]) -> R<Vec<Vec<BasicMeasure>>> {
         let is_mutual = preds.len() > 1;
         let mut out = Vec::new();
         for (fidx, p) in preds.iter().enumerate() {
@@ -103,6 +138,7 @@ impl<C: Core> Elab<C> {
             let r = (|| {
                 let (params, _) = self.lambda_telescope(p.value);
                 let xs = pick_varying(&perms.perms[fidx], &params);
+                self.rename_measure_params(&xs, &param_names[fidx]);
                 let mut ret = Vec::new();
                 for &x in &xs {
                     let so = self.mk_size_of(x)?;
@@ -273,7 +309,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `complexMeasures`.
-    fn complex_measures(&mut self, preds: &[PreDef], perms: &FixedParamPerms, rcs: &[RecCall]) -> R<Vec<Vec<BasicMeasure>>> {
+    fn complex_measures(&mut self, preds: &[PreDef], perms: &FixedParamPerms, param_names: &[Vec<Name>], rcs: &[RecCall]) -> R<Vec<Vec<BasicMeasure>>> {
         let mut out = Vec::new();
         for fidx in 0..preds.len() {
             let mut measures: Vec<BasicMeasure> = Vec::new();
@@ -284,6 +320,7 @@ impl<C: Core> Elab<C> {
                 let varying = pick_varying(&perms.perms[fidx], &rc.params);
                 let saved = self.m.lctx();
                 self.m.set_lctx(rc.lctx);
+                self.rename_measure_params(&varying, &param_names[fidx]);
                 let r = (|| {
                     for x in self.m.ctx_fvars(rc.lctx) {
                         let t = self.m.fdecl(x).ty;
@@ -427,12 +464,14 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `toTerminationMeasures`.
-    fn to_termination_measures(&mut self, preds: &[PreDef], measuress: &[Vec<BasicMeasure>], solution: &[MutualMeasure]) -> R<Vec<TerminationMeasure>> {
+    fn to_termination_measures(&mut self, preds: &[PreDef], perms: &FixedParamPerms, param_names: &[Vec<Name>], measuress: &[Vec<BasicMeasure>], solution: &[MutualMeasure]) -> R<Vec<TerminationMeasure>> {
         let mut out = Vec::new();
         for (fidx, p) in preds.iter().enumerate() {
             let saved = self.m.lctx();
             let r = (|| {
                 let (params, _) = self.lambda_telescope(p.value);
+                let varying = pick_varying(&perms.perms[fidx], &params);
+                self.rename_measure_params(&varying, &param_names[fidx]);
                 let mut args = Vec::new();
                 for m in solution {
                     args.push(match m {
@@ -485,17 +524,18 @@ impl<C: Core> Elab<C> {
     /// Lean's `guessLex`.
     pub(super) fn guess_lex(&mut self, preds: &[PreDef], unary: &PreDef, perms: &FixedParamPerms, ap: &ArgsPacker) -> R<Vec<TerminationMeasure>> {
         self.fork_on_add_axioms(1);
+        let param_names: Vec<_> = ap.var_namess.iter().map(|ns| self.measure_param_names(ns)).collect();
         let rcs = self.collect_rec_calls(unary, perms, ap)?;
         let rcs = self.filter_subsumed(rcs);
-        let simple = self.simple_measures(preds, perms)?;
-        let complex = self.complex_measures(preds, perms, &rcs)?;
+        let simple = self.simple_measures(preds, perms, &param_names)?;
+        let complex = self.complex_measures(preds, perms, &param_names, &rcs)?;
         let measuress: Vec<Vec<BasicMeasure>> = simple.into_iter().zip(complex).map(|(mut a, b)| {
             a.extend(b);
             a
         }).collect();
         let mutual = self.generate_measures(&measuress.iter().map(|m| m.len()).collect::<Vec<_>>())?;
         if mutual.len() == 1 {
-            return self.to_termination_measures(preds, &measuress, &mutual);
+            return self.to_termination_measures(preds, perms, &param_names, &measuress, &mutual);
         }
         let decr: Vec<Option<Syntax>> = preds.iter().map(|p| p.termination.decreasing_by.clone()).collect();
         let mut cache: Vec<rustc_hash::FxHashMap<(usize, usize), Rel>> = (0..rcs.len()).map(|_| Default::default()).collect();
@@ -554,6 +594,6 @@ impl<C: Core> Elab<C> {
             acc.push(measures.remove(mi));
             todo = rest;
         }
-        self.to_termination_measures(preds, &measuress, &acc)
+        self.to_termination_measures(preds, perms, &param_names, &measuress, &acc)
     }
 }

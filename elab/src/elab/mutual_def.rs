@@ -79,12 +79,12 @@ impl<C: Core> Elab<C> {
         let modifiers = Modifiers {
             meta: mods.has_atom("meta"),
             noncomputable: mods.has_atom("noncomputable"),
-            unsafe_: mods.has_atom("unsafe"),
+            unsafe_: mods.arg(5).nargs() > 0,
             partial: mods.has_atom("partial"),
             nonrec: mods.has_atom("nonrec"),
             attrs,
         };
-        Ok(MutualView { name, private, kind, short, sig, val, unsafe_: mods.has_atom("unsafe"), attr_expose, modifiers, termination })
+        Ok(MutualView { name, private, kind, short, sig, val, unsafe_: modifiers.unsafe_, attr_expose, modifiers, termination })
     }
 
     /// Lean's `elabMutualDef` on the views of a `mutual` block: the block's definitions, the first returned and the
