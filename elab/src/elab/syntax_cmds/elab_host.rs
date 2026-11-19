@@ -258,13 +258,12 @@ impl<C: Core> Elab<C> {
             // Lean's `[macro k]` entry, which Lean code and the importers' macro expansion read, once `decl` is compiled.
             let inst = self.attr_instance("macro", k, kind);
             self.defer_attribute(decl, &inst, "macro");
-            let names = &self.m.st_ref().names;
             let scope = match kind {
-                Kind::Global => serde_json::Value::Null,
-                Kind::Scoped(ns) => crate::run::name_json(names, ns),
+                Kind::Global => None,
+                Kind::Scoped(ns) => Some(ns),
                 Kind::Local => continue,
             };
-            let rec = serde_json::json!({ "macro": crate::run::name_json(names, k), "decl": crate::run::name_json(names, decl), "scope": scope });
+            let rec = crate::record::Record::Macro { name: k, decl, scope };
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }

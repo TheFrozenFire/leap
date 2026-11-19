@@ -906,10 +906,8 @@ impl<C: Core> Elab<C> {
         Ok(crate::env::Const { name: thm, lparams: c.lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })
     }
 
-    pub(super) fn sparse_cases_on_record(&self, name: Name, si: &crate::info::SparseCasesOnInfo) -> serde_json::Value {
-        let names = &self.m.st_ref().names;
-        serde_json::json!({ "sparseCasesOn": crate::run::name_json(names, name), "indName": crate::run::name_json(names, si.ind),
-            "majorPos": si.major_pos, "arity": si.arity, "ctors": si.ctors.iter().map(|c| crate::run::name_json(names, *c)).collect::<Vec<_>>() })
+    pub(super) fn sparse_cases_on_record(&self, name: Name, si: &crate::info::SparseCasesOnInfo) -> crate::record::Record {
+        crate::record::Record::SparseCasesOn { name, ind_name: si.ind, major_pos: si.major_pos, arity: si.arity, ctors: si.ctors.clone() }
     }
 
     /// The module's sparse `casesOn` of `ind` with arms for `ctors`: one whose minor premises, but the last, end

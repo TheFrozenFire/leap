@@ -425,8 +425,7 @@ impl<C: Core> Elab<C> {
             for &nm in &names {
                 self.pf_eqn_infos.insert(nm, info.clone());
                 self.m.info_mut().partial_fixpoint.insert(nm);
-                let j = crate::run::name_json(&self.m.st_ref().names, nm);
-                self.new_entries.push(serde_json::json!({ "partialFixpoint": j }));
+                self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::PartialFixpoint, nm));
             }
         }
         // `Mutual.addPreDefAttributes`: irreducible unless the modifiers ask for another reducibility.

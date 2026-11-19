@@ -659,7 +659,9 @@ impl<C: Core> Elab<C> {
     /// `reduceRecMatcher?` at simp's transparency: a matcher or recursor application of `c` reduced, or an auxiliary
     /// recursor (`casesOn`, `recOn`, `brecOn`) or `noConfusion` application unfolded for the recursor step to follow.
     fn simp_reduce_rec_matcher(&mut self, c: Name, e: Expr) -> Option<Expr> {
-        if self.m.info().matchers.contains_key(&c) || matches!(self.m.const_kind(c), Some(crate::env::Kind::Rec { .. })) {
+        if self.m.info().matchers.contains_key(&c)
+            || matches!(self.m.const_kind(c), Some(crate::env::Kind::Rec { .. } | crate::env::Kind::Quot(2 | 3)))
+        {
             let r = self.m.with_transparency(T::Reducible, |m| m.whnf_core(e));
             if r != e {
                 return Some(r);

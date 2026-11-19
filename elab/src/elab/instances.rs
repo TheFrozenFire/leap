@@ -408,7 +408,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.find(name).map(|c| c.ty).ok_or_else(|| crate::meta::Ex::Error(format!("unknown constant {}", self.m.st_ref().names.display(name)).into()))?;
         if !reducibility && !self.m.is_prop(ty) {
             // In force for the declaration's attributes, which come after.
-            let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, name), "status": "instanceReducible", "scope": null });
+            let rec = crate::record::Record::Reducibility { name, status: "instanceReducible".into(), scope: None };
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
@@ -429,8 +429,7 @@ impl<C: Core> Elab<C> {
         let attr = inst.arg(1);
         let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
         let (_, class) = self.instance_keys(decl)?;
-        let names = &self.m.st_ref().names;
-        let rec = serde_json::json!({ "defaultInstance": crate::run::name_json(names, decl), "class": crate::run::name_json(names, class), "priority": prio });
+        let rec = crate::record::Record::DefaultInstance { name: decl, class, priority: prio };
         self.new_entries.push(rec);
         Ok(())
     }
@@ -443,22 +442,18 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let mut rec = self.instance_record(decl, prio)?;
-        if kind == AttrKind::Scoped {
-            rec["scope"] = crate::run::name_json(&self.m.st_ref().names, self.scope.ns);
+        if kind == AttrKind::Scoped && let crate::record::Record::Instance { scope, .. } = &mut rec {
+            *scope = Some(self.scope.ns);
         }
         self.new_entries.push(rec);
         Ok(())
     }
 
     /// The record of `decl` as a global instance of priority `prio`.
-    pub(super) fn instance_record(&mut self, decl: Name, prio: u32) -> R<serde_json::Value> {
+    pub(super) fn instance_record(&mut self, decl: Name, prio: u32) -> R<crate::record::Record> {
         let (keys, class) = self.instance_keys(decl)?;
         let synth_order = self.synth_order(decl)?;
-        let names = &self.m.st_ref().names;
-        Ok(serde_json::json!({
-            "instance": crate::run::name_json(names, decl), "class": crate::run::name_json(names, class), "priority": prio,
-            "synthOrder": synth_order, "scope": serde_json::Value::Null, "keys": keys,
-        }))
+        Ok(crate::record::Record::Instance { name: decl, class: Some(class), priority: prio, synth_order, scope: None, keys })
     }
 
     /// `mkInstanceKey`: the discrimination tree keys of `decl`'s type after its binders, as stock writes them,

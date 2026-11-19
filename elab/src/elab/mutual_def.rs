@@ -81,6 +81,7 @@ impl<C: Core> Elab<C> {
             noncomputable: mods.has_atom("noncomputable"),
             unsafe_: mods.has_atom("unsafe"),
             partial: mods.has_atom("partial"),
+            nonrec: mods.has_atom("nonrec"),
             attrs,
         };
         Ok(MutualView { name, private, kind, short, sig, val, unsafe_: mods.has_atom("unsafe"), attr_expose, modifiers, termination })
@@ -101,8 +102,7 @@ impl<C: Core> Elab<C> {
             if v.modifiers.meta || self.scope.meta {
                 self.mark_meta(v.name);
             } else if v.modifiers.noncomputable {
-                let n = crate::run::name_json(&self.m.st_ref().names, v.name);
-                self.new_entries.push(serde_json::json!({ "noncomputable": n }));
+                self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Noncomputable, v.name));
             }
         }
         let r = self.elab_mutual_defs_core(views, vars, user_univs);

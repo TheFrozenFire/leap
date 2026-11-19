@@ -983,13 +983,7 @@ impl<C: Core> Elab<C> {
 
     /// Register the correspondence of a realized principle, retaining it with the module's metadata when `exported`.
     fn set_fun_ind_info(&mut self, info: FunIndInfo, exported: bool) {
-        let names = &self.m.st_ref().names;
-        let record = serde_json::json!({
-            "funIndInfo": crate::run::name_json(names, info.induct_name),
-            "funName": crate::run::name_json(names, info.fun_name),
-            "levelMask": info.level_mask,
-            "params": info.params,
-        });
+        let record = crate::record::Record::FunIndInfo { name: info.induct_name, fun_name: info.fun_name, level_mask: info.level_mask.clone(), params: info.params.iter().map(|p| p.to_string()).collect() };
         self.fun_ind_infos.insert(info.induct_name, info);
         if self.in_file {
             self.m.add_entry(&record);

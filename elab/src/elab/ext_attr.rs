@@ -55,9 +55,8 @@ impl<C: Core> Elab<C> {
         self.m.exit_depth();
         self.m.restore(s);
         let keys = r?;
-        let names = &self.m.st_ref().names;
-        let scope = if kind == AttrKind::Scoped { crate::run::name_json(names, self.scope.ns) } else { serde_json::Value::Null };
-        let rec = serde_json::json!({ "ext": crate::run::name_json(names, decl), "priority": prio, "keys": keys, "scope": scope });
+        let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
+        let rec = crate::record::Record::Ext { name: decl, priority: prio, keys, scope };
         self.new_entries.push(rec);
         if iff {
             self.realize_ext_iff(decl)?;
@@ -181,7 +180,7 @@ impl<C: Core> Elab<C> {
         let (ty, value) = r?;
         self.add_handler_const(crate::env::Const { name, lparams: c.lparams.clone(), ty, kind: crate::env::Kind::Thm { value }, unsafe_: false })?;
         if !self.m.st_ref().names.prefix(name).is_anon() {
-            self.new_entries.push(serde_json::json!({ "protected": crate::run::name_json(&self.m.st_ref().names, name) }));
+            self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Protected, name));
         }
         Ok(())
     }

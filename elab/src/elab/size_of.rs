@@ -352,8 +352,7 @@ impl<C: Core> Elab<C> {
         let exported = if exported == Exported::Absent { Exported::Absent } else { Exported::AsIs };
         self.add_derived(res?, exported, &[])?;
         // `registerInstance`, in force at once for the block's spec theorems.
-        let nj = crate::run::name_json(&self.m.st_ref().names, name);
-        let red = serde_json::json!({ "reducibility": nj, "status": "instanceReducible", "scope": null });
+        let red = crate::record::Record::Reducibility { name, status: "instanceReducible".into(), scope: None };
         self.m.add_entry(&red);
         self.effects.entries.push(red);
         let rec = self.instance_record(name, 1000)?;
