@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# refill.sh ROLE: one new VM for ROLE: forked from the saved snapshot leap-vm at ROLE's size, checked as a lease checks
-# it (outside the pool: disk up, seeded, set up), then added to pool.tsv; deleted when it does not come up. The lane
-# (watch-main.sh, lib.sh's refill_pool) runs it while ROLE has fewer Boat VMs than targets.tsv asks for.
+# refill.sh ROLE: one new VM for ROLE: forked from the saved snapshot leap-vm-large (a large VM with the shared data)
+# at ROLE's size, checked as a lease checks it (outside the pool: disk up, seeded, set up), then added to pool.tsv;
+# deleted when it does not come up. The lane (watch-main.sh, lib.sh's refill_pool) runs it while ROLE has fewer Boat
+# VMs than targets.tsv asks for.
 set -uo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 role=$1
 log=$R/refill.log
-r=$(boat new --from leap-vm --type "$(role_type "$role")" --name "leap-$role-$(date +%m%d%H%M%S)" --json 2>&1 | grep -E '"event":"(created|error)"' | head -1)
+r=$(boat new --from leap-vm-large --type "$(role_type "$role")" --name "leap-$role-$(date +%m%d%H%M%S)" --json 2>&1 | grep -E '"event":"(created|error)"' | head -1)
 id=$(jq -r '.id // empty' <<< "$r" 2>/dev/null)
 [ -n "$id" ] || { echo "$(date -u +%FT%TZ) $role: creating a VM failed: $(jq -r '.error // empty' <<< "$r" 2>/dev/null | cut -c1-120)" >> "$log"; exit 1; }
 echo "$(date -u +%FT%TZ) $role: created $id" >> "$log"
