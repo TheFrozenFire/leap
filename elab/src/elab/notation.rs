@@ -734,24 +734,25 @@ impl<C: Core> Elab<C> {
 
     /// `h ▸ e`: rewrite with the equation `h` (Lean's `elabSubst`).
     fn elab_subst(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let expected = match expected {
-            Some(t) => {
-                let t = self.m.instantiate_mvars(t);
-                if self.m.st().ex.has_any_mvar(t) {
-                    self.try_postpone()?;
-                    if self.m.st().ex.has_any_mvar(t) { None } else { Some(t) }
-                } else {
-                    Some(t)
-                }
+        // `tryPostponeIfHasMVars?`: a later constraint can determine both the type of the
+        // equality proof and the result of the substitution, e.g. under an untyped lambda.
+        self.try_postpone_if_none_or_mvar(expected)?;
+        let expected = if let Some(t) = expected {
+            let t = self.m.instantiate_mvars(t);
+            if self.m.st_ref().ex.has_mvar(t) {
+                self.try_postpone()?;
+                None
+            } else {
+                Some(t)
             }
-            None => None,
+        } else {
+            None
         };
         self.synthesize(Postpone::Yes)?;
-        let mut heq = self.elab(&stx.arg(0), None)?;
-        self.synthesize(Postpone::No)?;
+        let mut heq = self.with_synthesize(|elab| elab.elab(&stx.arg(0), None))?;
         let ht = self.m.infer(heq)?;
         let ht = self.m.instantiate_mvars(ht);
-        let ht = self.m.whnf_r(ht);
+        let ht = if self.m.st_ref().head_const(ht) == Some(self.m.k().eq) { ht } else { self.m.whnf(ht) };
         let (f, args) = self.m.st().app_args(ht);
         if self.m.st().const_name(f) != Some(self.m.k().eq) || args.len() != 3 {
             return err("invalid `▸` notation, equality expected");
