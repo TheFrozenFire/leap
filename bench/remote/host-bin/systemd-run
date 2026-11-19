@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# systemd-run [OPTIONS] CMD... inside a host slot (lib.sh's host_run): run CMD directly, within the slot's scope.
+while [ $# -gt 0 ]; do
+  case $1 in
+    -p|-E|--setenv|--property|--slice|--unit|--working-directory) shift 2 ;;
+    --working-directory=*) cd "${1#*=}"; shift ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+exec "$@"

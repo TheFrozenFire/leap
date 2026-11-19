@@ -344,6 +344,7 @@ impl<C: Core> Elab<C> {
     /// The trees recorded so far made Lean's, before the declaration whose terms they refer to ends, those of the
     /// nodes being recorded too, all in one conversion.
     pub(crate) fn freeze_info_trees(&mut self) {
+        crate::tactic_dump::terms(self);
         // The holes' trees are of the declaration too.
         let holes = std::mem::take(&mut self.info.assignment);
         // Trees no code reads once the declaration ends are dropped with it.

@@ -43,16 +43,48 @@ budget_check() {
 
 vm_state() { bo info "$1" | jq -r .sandbox.state; }
 
-# role_type ROLE: the VM size ROLE runs on. Workers' focused jobs fit 16 GB (`large`); `worker-xl` (REMOTE_TYPE=xlarge)
-# is for the ones that do not, and validation and the kernel session keep `xlarge`.
-role_type() { case $1 in worker) echo large ;; *) echo xlarge ;; esac; }
+# role_type ROLE: the VM size ROLE runs on: `large` (16 GB), which workers' focused jobs, the validation's parts and the
+# kernel session's builds fit; `worker-xl` (REMOTE_TYPE=xlarge) is for workers' jobs that do not.
+role_type() { case $1 in worker-xl) echo xlarge ;; *) echo large ;; esac; }
 
-# vm_up ID TYPE: resume VM ID if it is not running (as size TYPE), push its auto-stop out for the lease, wait for its disk, write its
+# The host's slots in the pool (ids host-*): each runs one job in place on the host, in a slice with a memory cap, so
+# that the host's own sessions keep room: host-1 and host-2 for workers' and validation jobs in leap.slice, host-k1 and
+# host-k2 for the kernel session's in kp.slice. A lease takes a free host slot before any VM.
+is_host() { [[ $1 == host-* ]]; }
+host_slice() { case $1 in host-k*) echo kp.slice ;; *) echo leap.slice ;; esac; }
+host_memory() { case $1 in host-k*) echo 10G ;; *) echo 14G ;; esac; }
+
+# host_run SLOT CMD...: CMD in the slot's slice and memory cap, at the slices' normal CPU weight; inside, heavy-run and
+# systemd-run run their command directly (the slot is the job's budget), and builds are for the one target.
+host_run() {
+  local slot=$1
+  shift
+  REMOTE_HOST_SLOT=$slot PATH="$REMOTE_DIR/host-bin:$PATH" RUSTFLAGS=${RUSTFLAGS:--Ctarget-cpu=x86-64-v3} \
+    /usr/bin/systemd-run --user --scope -q --slice="$(host_slice "$slot")" -p MemoryMax="$(host_memory "$slot")" -p MemorySwapMax=0 "$@"
+}
+
+# seed_paths ROLE: what a VM of ROLE must have on its disk: the leap clone and the toolchains, and the shared data
+# (with Mathlib's build) or, for the kernel role, kernel-vm.sh's seed and the regress suite's data (kernel-vm.sh itself
+# brings a VM up as `kernel-seed`).
+seed_paths() {
+  echo /home/agent/code/leap/.git /home/agent/.elan/toolchains/leanprover--lean4---v4.35.0 /home/agent/.cargo/bin/cargo
+  case $1 in
+    kernel-seed) ;;
+    kernel) echo /home/agent/rk-lake/artifacts /home/agent/code/aeneas-pp/bin/aeneas /home/agent/code/aeneas-pp/charon/bin/charon \
+      /home/agent/kp-wt/pf-SEM3/kernel/verification/aeneas/lean/.lake/packages/con-leche \
+      /home/agent/bench/arena/_build/tests/mathlib.ndjson "${KERNEL_DATA[@]}" ;;
+    *) echo /home/agent/code/leap-scratch/term-elab/run2/corpus.jsonl /home/agent/code/leap-scratch/verif-elab/corpus.jsonl \
+      /home/agent/code/leap-scratch/snap/mathlib /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ;;
+  esac
+}
+
+# vm_up ID ROLE: resume VM ID if it is not running (as ROLE's size), push its auto-stop out for the lease, wait for its disk, write its
 # ssh_config, check its seed, and run vm-setup.sh on it (perf counters, job environment). Fails, saying why, for a VM
 # Boat reports broken (state `error`, health `degraded`), one that does not come up within the bounds below, and one
 # whose disk is not seeded; returns 2 while Boat has no machine to resume it on.
 vm_up() {
-  local id=$1 type=$2 info state health cur r
+  local id=$1 role=$2 type info state health cur r
+  type=$(role_type "$role")
   for _ in $(seq 100); do
     info=$(bo info "$id") || return 1
     state=$(jq -r .sandbox.state <<< "$info")
@@ -83,15 +115,17 @@ vm_up() {
   # A resumed machine downloads the disk in the background and swaps directories in place when done, under any
   # process working in them, so jobs start once it is hydrated (a resume within 10 minutes of the stop keeps the
   # machine and is hydrated at once).
-  vm_ssh "$id" 'for _ in $(seq 240); do [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && exit 0; sleep 5; done; exit 1' \
-    || { say "$id: no ssh, or its disk did not come up in 20 minutes (a healthy one takes 5 to 15)"; return 1; }
+  # Boat's downloads of a disk take 5 minutes on a good day and over half an hour on a bad one; say so while waiting.
+  local m
+  for m in $(seq 0 5 40); do
+    vm_ssh "$id" 'for _ in $(seq 60); do [ "$(stat -f -c %T /home/agent)" = ext2/ext3 ] && exit 0; sleep 5; done; exit 1' && break
+    [ "$m" != 40 ] || { say "$id: no ssh, or its disk did not come up in 45 minutes"; return 1; }
+    say "$id: its disk is still downloading ($((m + 5)) minutes)"
+  done
   # A VM whose disk lost its seed (the leap clone, the toolchains, the shared data with Mathlib's build) is no use to a
   # job; the shared data's sync record on the host would not notice.
   local missing
-  missing=$(vm_ssh "$id" 'for f in /home/agent/code/leap/.git /home/agent/.elan/toolchains/leanprover--lean4---v4.35.0 \
-    /home/agent/.cargo/bin/cargo /home/agent/code/leap-scratch/term-elab/run2/corpus.jsonl \
-    /home/agent/code/leap-scratch/verif-elab/corpus.jsonl /home/agent/code/leap-scratch/snap/mathlib \
-    /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean; do [ -e $f ] || echo $f; done') ||
+  missing=$(vm_ssh "$id" "for f in $(seed_paths "$role" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
     { say "$id: no ssh for the seed check"; return 1; }
   [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
   vm_ssh "$id" bash -s < "$REMOTE_DIR/vm-setup.sh" || { say "$id: vm-setup.sh failed"; return 1; }
@@ -113,9 +147,13 @@ quarantine() {
 lease_up() {
   while :; do
     lease "$1" "$2" || return 1
+    ! is_host "$LEASED" || return 0
     local status=0
-    vm_up "$LEASED" "$(role_type "$1")" || status=$?
-    [ "$status" != 0 ] || return 0
+    vm_up "$LEASED" "$1" || status=$?
+    if [ "$status" = 0 ]; then
+      lease_heartbeat "$LEASED"
+      return 0
+    fi
     exec {LEASE_FD}>&-
     if [ "$status" = 2 ]; then
       say "waiting two minutes for Boat capacity"
@@ -160,7 +198,39 @@ EOF
   mv "$R/ssh/$id.tmp" "$R/ssh/$id"
 }
 
-vm_ssh() { local id=$1; shift; ssh -F "$R/ssh/$id" "$id" "$@"; }
+# lease_heartbeat ID: while the calling process lives, push VM ID's auto-stop out to the lease's length every five
+# minutes, so that no stray lifetime (a 10-minute idle stop, a lifetime Boat resets) stops a leased VM. vm_release ends
+# it first.
+lease_heartbeat() {
+  local id=$1 owner=$BASHPID
+  (
+    exec {LEASE_FD}>&-
+    [ -z "${SHARED_FD:-}" ] || exec {SHARED_FD}>&-
+    while sleep 300 && kill -0 "$owner" 2>/dev/null; do bo extend "$id" --hours "$LEASE_HOURS" > /dev/null || true; done
+  ) > /dev/null 2>&1 &
+  LEASE_HEARTBEAT=$!
+}
+
+# host_key_changed STDERR_FILE: whether ssh failed because the VM's machine changed (a resume onto another machine).
+host_key_changed() { grep -qE 'REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed' "$1"; }
+
+# vm_ssh ID ARGS...: ssh to VM ID; when its host key changed (a resume onto another machine), the ssh_config is derived
+# again and the command retried once.
+vm_ssh() {
+  local id=$1 err status=0
+  shift
+  err=$(mktemp)
+  ssh -F "$R/ssh/$id" "$id" "$@" 2> >(tee "$err" >&2) || status=$?
+  if [ "$status" = 255 ] && host_key_changed "$err"; then
+    say "$id is on another machine now; deriving its ssh_config again"
+    rm -f "$err"
+    vm_ssh_config "$id" || return 255
+    ssh -F "$R/ssh/$id" "$id" "$@"
+    return
+  fi
+  rm -f "$err"
+  return "$status"
+}
 
 # vm_ssh_for SECONDS ID ARGS...: vm_ssh that gives up after SECONDS, saying so (exit 124): a step that hangs fails
 # loudly instead of holding its lane.
@@ -172,10 +242,27 @@ vm_ssh_for() {
   return "$status"
 }
 # vm_rsync ID ARGS...: rsync over the VM's ssh connection; owners and groups are the VM user's.
-vm_rsync() { rsync -e "ssh -F $R/ssh/$1" "${@:2:$#-3}" --no-owner --no-group "${@: -2}"; }
+vm_rsync() {
+  local err status=0
+  err=$(mktemp)
+  rsync -e "ssh -F $R/ssh/$1" "${@:2:$#-3}" --no-owner --no-group "${@: -2}" 2> >(tee "$err" >&2) || status=$?
+  if [ "$status" != 0 ] && host_key_changed "$err"; then
+    say "$1 is on another machine now; deriving its ssh_config again"
+    rm -f "$err"
+    vm_ssh_config "$1" || return 255
+    rsync -e "ssh -F $R/ssh/$1" "${@:2:$#-3}" --no-owner --no-group "${@: -2}"
+    return
+  fi
+  rm -f "$err"
+  return "$status"
+}
 
 # vm_release ID: the VM stops IDLE_TTL seconds from now unless another lease takes it first.
-vm_release() { bo extend "$1" --ttl "$IDLE_TTL" > /dev/null || say "could not set the idle stop of $1"; }
+vm_release() {
+  ! is_host "$1" || return 0
+  [ -z "${LEASE_HEARTBEAT:-}" ] || { kill "$LEASE_HEARTBEAT" 2>/dev/null || true; LEASE_HEARTBEAT=; }
+  bo extend "$1" --ttl "$IDLE_TTL" > /dev/null || say "could not set the idle stop of $1"
+}
 
 # pool ROLE: the VMs of ROLE, one per line.
 pool() { awk -v r="$1" '$2 == r {print $1}' "$R/pool.tsv"; }
@@ -219,11 +306,13 @@ lease() {
     # The pool is read again every round: VMs come (refills) and go (quarantine) while a lease waits.
     home=$(cat "$R/affinity/$key" 2>/dev/null || true)
     if [ -z "$home" ] || ! pool "$role" | grep -qx "$home"; then
-      home=$(homes "$role" | head -1)
+      home=$(homes "$role" | grep -v '^host-' | head -1 || true)
+      [ -n "$home" ] || home=$(pool "$role" | head -1)
       [ -n "$home" ] || { say "no VM of role $role in $R/pool.tsv"; return 1; }
       echo "$home" > "$R/affinity/$key"
     fi
-    ids="$home $(homes "$role" | grep -vx "$home" || true)"
+    # The host's slots first (no VM to pay for or wait on), then the key's home VM, then the others.
+    ids="$(pool "$role" | grep '^host-' || true) $home $(homes "$role" | grep -vx "$home" | grep -v '^host-' || true)"
     for id in $ids; do
       exec {LEASE_FD}>> "$R/lock/$id"
       if flock -n "$LEASE_FD"; then
@@ -298,15 +387,18 @@ SH
 }
 
 # reap: every running VM of the pool, or of the quarantine for over an hour, that no lease holds gets the idle stop,
-# whatever ended its last lease without releasing it.
+# whatever ended its last lease without releasing it, unless it is still downloading its disk.
 reap() {
   local id
   # A VM quarantined within the hour may still be downloading its disk for requalify to find.
-  for id in $(awk '{print $1}' "$R/pool.tsv"; awk -v old="$(date -u -d '-60 min' +%FT%TZ)" '$3 < old {print $1}' "$R/quarantine.tsv" 2>/dev/null); do
+  for id in $(awk '$1 !~ /^host-/ {print $1}' "$R/pool.tsv"; awk -v old="$(date -u -d '-60 min' +%FT%TZ)" '$3 < old {print $1}' "$R/quarantine.tsv" 2>/dev/null); do
     (
       exec 9>> "$R/lock/$id"
       flock -n 9 || exit 0
-      case $(vm_state "$id") in ready|idle|running) vm_release "$id" ;; esac
+      case $(vm_state "$id") in ready|idle|running) ;; *) exit 0 ;; esac
+      # A stop throws away a disk download in progress, which the next resume starts again.
+      [ "$(vm_ssh_for 30 "$id" 'stat -f -c %T /home/agent' 2>/dev/null)" != fuseblk ] || exit 0
+      vm_release "$id"
     )
   done
 }
@@ -333,7 +425,7 @@ sync_kernel_data() {
 requalify() {
   local id role ts reason
   while read -r id role ts reason; do
-    [ "$reason" = "did not come up for a lease" ] || continue
+    [ "$reason" = "did not come up for a lease" ] && ! is_host "$id" || continue
     case $(vm_state "$id") in ready|idle|running) ;; *) continue ;; esac
     (
       exec 9>> "$R/lock/$id"

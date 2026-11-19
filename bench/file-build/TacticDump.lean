@@ -28,9 +28,10 @@ def goals (ctx : ContextInfo) (mctx : MetavarContext) (gs : List MVarId) : IO St
   if gs.isEmpty then return "no goals"
   ctx.runMetaM {} do
     setMCtx mctx
-    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
-      (← addMessageContext (goalsToMessageData gs))
-    return (← msg.toString).trimAscii.toString
+    withOptions (fun opts => opts.setBool `pp.implementationDetailHyps true |>.setBool `pp.rawOnError true) do
+      let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
+        (← addMessageContext (goalsToMessageData gs))
+      return (← msg.toString).trimAscii.toString
 
 partial def declarations (tree : InfoTree) : Array String := Id.run do
   match tree with
@@ -39,29 +40,174 @@ partial def declarations (tree : InfoTree) : Array String := Id.run do
   | .node _ cs => return cs.toArray.flatMap declarations
   | .hole _ => return #[]
 
-def dump (input : InputContext) (h : IO.FS.Handle) (tree : InfoTree) : IO Unit := do
-  let depth ← IO.mkRef (0 : Nat)
+def dump (input : InputContext) (h : IO.FS.Handle) (tree : InfoTree) (baseDepth := 0)
+    (ranges : Option (Std.HashSet (Nat × Nat)) := none) (syntaxListing := false) : IO Unit := do
+  let depth ← IO.mkRef baseDepth
   tree.visitM' (preNode := fun _ _ _ => do depth.modify (· + 1); return true)
     (postNode := fun ctx info _ => do
     let nodeDepth ← depth.get
     depth.modify (· - 1)
     let .ofTacticInfo t := info | return
-    let .node .. := t.stx | return
     let .original .. := t.stx.getHeadInfo | return
+    let .node .. := t.stx | return
     let some range := t.stx.getRange? | return
     if range.start == range.stop then return
+    if let some ranges := ranges then
+      if !ranges.contains (range.start.byteIdx, range.stop.byteIdx) then return
     let before ← goals ctx t.mctxBefore t.goalsBefore
     let after ← goals ctx t.mctxAfter t.goalsAfter
+    let kind := t.stx.getKind.toString
+    let structural := ["null", "Lean.cdotTk", "Lean.Parser.Tactic.paren"].contains kind ||
+      (kind.splitOn "tacticSeq").length > 1 || kind.endsWith "byTactic"
+    let source := range.start.extract input.input range.stop
+    let tactic ←
+      if syntaxListing && !structural then
+        ctx.runMetaM {} do
+          return (← PrettyPrinter.ppCategory `tactic t.stx).pretty
+      else
+        pure <| if syntaxListing then (source.splitOn "\n").head! else source
     h.putStrLn <| Json.compress <| Json.mkObj [
       ("start", range.start.byteIdx), ("end", range.stop.byteIdx),
       ("line", (input.fileMap.toPosition range.start).line),
       ("kind", t.stx.getKind.toString), ("depth", nodeDepth),
-      ("tactic", range.start.extract input.input range.stop),
+      ("tactic", tactic),
       ("before", before), ("after", after),
       ("goalsBefore", t.goalsBefore.length), ("goalsAfter", t.goalsAfter.length)])
 
-partial def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
-    (out : System.FilePath) (mod : Name) (scopes : Array Json) : FrontendM Unit := do
+/-- A structural expression view: direct assignments expanded, beta-redexes and hygienic names retained. -/
+partial def rawTerm (mctx : MetavarContext) (lctx : LocalContext) (e : Expr) (fuel : Nat := 12) : String :=
+  if fuel == 0 then "…" else
+  let child := fun e => rawTerm mctx lctx e (fuel - 1)
+  match e with
+  | .bvar i => s!"#{i}"
+  | .fvar x => ((lctx.find? x).map (·.userName.toString)).getD x.name.toString
+  | .mvar x => match mctx.getExprAssignmentCore? x with
+    | some value => rawTerm mctx lctx value fuel
+    | none => "?" ++ x.name.toString
+  | .sort _ => "Sort"
+  | .const n _ => n.toString
+  | .app .. => "(" ++ rawTerm mctx lctx e.getAppFn fuel ++
+      String.join (e.getAppArgs.toList.map fun a => " " ++ child a) ++ ")"
+  | .lam n t b _ => s!"(fun {n} : {child t} => {child b})"
+  | .forallE n t b bi =>
+    let tag := match bi with | .default => "" | .implicit => "{}" | .strictImplicit => "⦃⦄" | .instImplicit => "[]"
+    s!"({tag}({n}) : {child t}) → {child b}"
+  | .letE n _ value body _ => s!"(let {n} := {child value}; {child body})"
+  | .lit (.natVal n) => toString n
+  | .lit (.strVal str) => (Json.str str).compress
+  | .proj _ i value => s!"{child value}.{i+1}"
+  | .mdata _ value => rawTerm mctx lctx value fuel
+
+partial def termShape (mctx : MetavarContext) (e : Expr) (fuel : Nat := 12) : String :=
+  if fuel == 0 then "…" else
+  let child := fun e => termShape mctx e (fuel - 1)
+  match e with
+  | .mvar x => match mctx.getExprAssignmentCore? x with
+    | some v => termShape mctx v fuel | none => "?"
+  | .bvar _ | .fvar _ => "_"
+  | .sort _ => "Sort"
+  | .const n _ => n.toString
+  | .app f x => s!"(app {child f} {child x})"
+  | .lam _ t b _ => s!"(lam {child t} {child b})"
+  | .forallE _ t b _ => s!"(pi {child t} {child b})"
+  | .letE _ t v b _ => s!"(let {child t} {child v} {child b})"
+  | .proj _ i x => s!"(proj {i} {child x})"
+  | .lit (.natVal n) => toString n
+  | .lit (.strVal s) => (Json.str s).compress
+  | .mdata _ x => termShape mctx x fuel
+
+def dumpTerms (input : InputContext) (h : IO.FS.Handle) (tree : InfoTree) (baseDepth := 0) (syntaxListing := false)
+    (ranges : Option (Std.HashSet (Nat × Nat)) := none) : IO Unit := do
+  let depth ← IO.mkRef baseDepth
+  tree.visitM' (preNode := fun _ _ _ => do depth.modify (· + 1); return true)
+    (postNode := fun ctx info _ => do
+    let nodeDepth ← depth.get
+    depth.modify (· - 1)
+    let .ofTermInfo t := info | return
+    let .original .. := t.stx.getHeadInfo | return
+    let some range := t.stx.getRange? | return
+    if range.start == range.stop then return
+    if let some ranges := ranges then
+      if !ranges.contains (range.start.byteIdx, range.stop.byteIdx) then return
+    let raw := fun e => rawTerm ctx.mctx t.lctx e 12
+    let source := range.start.extract input.input range.stop
+    let source := if syntaxListing then (source.splitOn "\n").head! else source
+    let ty := if t.isBinder then
+      match t.expr with
+      | .fvar x => (t.lctx.find? x).map fun d => raw d.type
+      | _ => none
+      else none
+    h.putStrLn <| Json.compress <| Json.mkObj [
+      ("start", range.start.byteIdx), ("end", range.stop.byteIdx),
+      ("line", (input.fileMap.toPosition range.start).line), ("kind", t.stx.getKind.toString),
+      ("depth", nodeDepth), ("source", source),
+      ("binder", toJson t.isBinder), ("expected", toJson (t.expectedType?.map raw)), ("value", raw t.expr), ("binderType", toJson ty),
+      ("valueShape", termShape ctx.mctx t.expr), ("expectedShape", toJson (t.expectedType?.map (termShape ctx.mctx ·))),
+      ("binderTypeShape", toJson (if t.isBinder then match t.expr with
+        | .fvar x => (t.lctx.find? x).map fun d => termShape ctx.mctx d.type
+        | _ => none else none))])
+
+/-- TacticInfo contexts saved before a speculative tactic's state can be restored. -/
+structure Observer where
+  trees : IO.Ref (Array (Nat × InfoTree))
+  depth : IO.Ref Nat
+  originals : IO.Ref (NameMap Tactic.Tactic)
+  doOriginals : IO.Ref (NameMap Do.DoElab)
+  doTerms : IO.Ref (Array Json)
+  input : InputContext
+
+def watched (o : Observer) (decl : Name) (f : Tactic.Tactic) : Tactic.Tactic := fun stx => do
+  let depth ← o.depth.get
+  o.depth.set (depth + 1)
+  let before ← getMCtx
+  let goals ← Tactic.getUnsolvedGoals
+  try
+    f stx
+  finally
+    let info ← withReader (fun ctx => { ctx with elaborator := decl }) <|
+      Tactic.mkTacticInfo before goals stx
+    let ctx ← CommandContextInfo.save
+    o.trees.modify (·.push (depth, .context (.commandCtx ctx) (.node info {})))
+    o.depth.set depth
+
+def watchedDo (o : Observer) (_decl : Name) (f : Do.DoElab) : Do.DoElab := fun stx cont => do
+  let expr ← f stx cont
+  if let some range := stx.raw.getRange? then
+    let expected ← Do.mkMonadApp (← readThe Do.Context).doBlockResultType
+    let mctx ← getMCtx
+    let lctx ← getLCtx
+    let raw := fun e => rawTerm mctx lctx e 32
+    let row := Json.mkObj [
+      ("start", range.start.byteIdx), ("end", range.stop.byteIdx),
+      ("line", (o.input.fileMap.toPosition range.start).line), ("depth", 0),
+      ("kind", stx.raw.getKind.toString), ("binder", false),
+      ("source", range.start.extract o.input.input range.stop),
+      ("expected", raw expected), ("value", raw expr), ("binderType", Json.null),
+      ("valueShape", termShape mctx expr 12), ("expectedShape", termShape mctx expected 12)]
+    o.doTerms.modify (·.push row)
+  return expr
+
+unsafe def instrumentAttribute {α : Type} (attr : KeyedDeclsAttribute α) (originalsRef : IO.Ref (NameMap α))
+    (wrap : Name → α → α) (env : Environment) : IO Environment := do
+  let state := attr.ext.getState env
+  let mut table := {}
+  let mut originals ← originalsRef.get
+  for (key, entries) in state.table.toList do
+    let mut wrapped := []
+    for entry in entries do
+      let original := (originals.find? entry.declName).getD entry.value
+      originals := originals.insert entry.declName original
+      wrapped := wrapped ++ [{ entry with value := wrap entry.declName original }]
+    table := table.insert key wrapped
+  originalsRef.set originals
+  return attr.ext.modifyState env fun s => { s with table }
+
+unsafe def instrument (o : Observer) (env : Environment) : IO Environment := do
+  let env ← instrumentAttribute Tactic.tacticElabAttribute o.originals (watched o) env
+  instrumentAttribute Do.doElemElabAttribute o.doOriginals (watchedDo o) env
+
+unsafe def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
+    (out : System.FilePath) (mod : Name) (scopes : Array Json) (observer : Observer) : FrontendM Unit := do
   updateCmdPos
   let state ← getCommandState
   let scope := state.scopes.head!
@@ -73,6 +219,11 @@ partial def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
     throw <| IO.userError s!"declaration or line not found: {selector}"
   let prefixEnv := state.env
   let commandIndex := state.auxDeclNGen.idx
+  observer.trees.set #[]
+  observer.doTerms.set #[]
+  observer.depth.set 0
+  let env ← instrument observer state.env
+  modify fun s => { s with commandState.env := env }
   elabCommandAtFrontend cmd
   let state ← getCommandState
   let info := state.infoState.substituteLazy.get
@@ -98,7 +249,14 @@ partial def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
       ("auxLemmas", Json.arr <| (Meta.auxLemmasExt.getState prefixEnv).lemmas.toArray.map fun (key, (name, _)) =>
         Json.mkObj [("name", nameJson name), ("private", key.isPrivate), ("defeq", key.defeq)])]
     for tree in info.trees.toArray do dump input h tree
+    for (depth, tree) in ← observer.trees.get do dump input h tree depth
     h.flush
+    let terms ← IO.FS.Handle.mk (out / "stock-terms.jsonl") .write
+    for tree in info.trees.toArray do dumpTerms input terms tree
+    terms.flush
+    let doTerms ← IO.FS.Handle.mk (out / "stock-do.jsonl") .write
+    for row in ← observer.doTerms.get do doTerms.putStrLn row.compress
+    doTerms.flush
     let messages := state.snapshotTasks.foldl (init := state.messages) fun messages task =>
       task.task.get.getAll.foldl (init := messages) fun messages snap => messages ++ snap.diagnostics.msgLog
     let texts ← messages.toList.mapM (·.toString)
@@ -116,9 +274,120 @@ partial def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
     let scopes := if scopeKinds.contains cmd.getKind || localSyntax cmd ||
       (cmd.getKind == `Lean.Parser.Command.attribute && (hasAtom cmd "local" || hasKind cmd `Lean.Parser.Command.eraseAttr)) then
       scopes.push (Json.arr #[range.start.byteIdx, range.stop.byteIdx]) else scopes
-    loop input selector h out mod scopes
+    loop input selector h out mod scopes observer
+
+def jsonName (j : Json) : Except String Name := do
+  (← j.getArr?).foldlM (init := .anonymous) fun n p => do
+    match p.getStr? with
+    | .ok s => pure (.str n s)
+    | .error _ => pure (.num n (← p.getNat?))
+
+partial def corpusSyntax (j : Json) : Except String Syntax := do
+  if j.isNull then return .missing
+  let range ← j.getObjValAs? (Array Nat) "diagnosticRange"
+  let info := SourceInfo.original "".toRawSubstring ⟨range[0]!⟩ "".toRawSubstring ⟨range[1]!⟩
+  if let .ok a := j.getObjValAs? String "a" then return .atom info a
+  if let .ok i := j.getObjVal? "i" then
+    let n ← jsonName i
+    let pre ← (← (← j.getObjVal? "p").getArr?).mapM fun p => do
+      if let .ok ns := p.getObjVal? "ns" then return Syntax.Preresolved.namespace (← jsonName ns)
+      return .decl (← jsonName (← p.getObjVal? "decl")) (← p.getObjValAs? (List String) "fields")
+    return .ident info n.toString.toRawSubstring n pre.toList
+  return .node info (← jsonName (← j.getObjVal? "k")) (← (← (← j.getObjVal? "c").getArr?).mapM corpusSyntax)
+
+partial def syntaxRanges (s : Syntax) (ranges : Std.HashSet (Nat × Nat)) : Std.HashSet (Nat × Nat) :=
+  let ranges := match s.getRange? with
+    | some r => ranges.insert (r.start.byteIdx, r.stop.byteIdx)
+    | none => ranges
+  s.getArgs.foldl (fun ranges s => syntaxRanges s ranges) ranges
+
+/-- Corpus syntax is replayed in its module view, with the same later instances hidden as in the benchmark. -/
+unsafe def corpus (lineFile outDir : String) (traces : List String) : IO Unit := do
+  let ofJ {α} (x : Except String α) : IO α := IO.ofExcept (x.mapError IO.userError)
+  let row ← ofJ <| Json.parse (← IO.FS.readFile lineFile)
+  let module := (← ofJ <| row.getObjValAs? String "module").toName
+  let target ← ofJ <| jsonName (← ofJ <| row.getObjVal? "name")
+  let cmds ← ofJ <| (← ofJ <| (← ofJ <| row.getObjVal? "preamble").getArr?).mapM corpusSyntax
+  let decl ← ofJ <| corpusSyntax (← ofJ <| row.getObjVal? "decl")
+  let ranges := (cmds.push decl).foldl (fun ranges s => syntaxRanges s ranges) ({} : Std.HashSet (Nat × Nat))
+  let later ← ofJ <| (← ofJ <| (← ofJ <| row.getObjVal? "laterInstances").getArr?).mapM jsonName
+  let options ← ofJ <| row.getObjVal? "diagnosticOptions"
+  let mut opts := ({} : Options).setBool `Elab.async false |>.setBool `debug.skipKernelTC true
+  for (name, value) in (← ofJ options.getObj?).toArray do
+    if let .ok value := value.getBool? then
+      opts := opts.setBool name.toName value
+    else
+      opts := opts.set name.toName (← ofJ value.getNat?)
+  opts := traces.foldl (fun opts name => opts.setBool ("trace." ++ name).toName true) opts
+  let imports : Array Import := #[{ module, importAll := true, isExported := true }]
+  let env ← withImporting do
+    let (_, s) ← importModulesCore imports (globalLevel := .exported) |>.run
+    finalizeImport s.markAllExported imports opts (leakEnv := false) (loadExts := true) (level := .exported) (isModule := true)
+  let out : System.FilePath := outDir
+  let input ← IO.FS.readFile (out / "syntax.txt")
+  let inputCtx := Parser.mkInputContext input (out / "syntax.txt").toString
+  let observer : Observer := {
+    trees := ← IO.mkRef #[], depth := ← IO.mkRef 0, originals := ← IO.mkRef {}
+    doOriginals := ← IO.mkRef {}, doTerms := ← IO.mkRef #[], input := inputCtx }
+  let env ← instrument observer env
+  let suffix := "_divergenceReplay"
+  let user := privateToUserName target
+  let short := user.getString!
+  let mods := decl[0].setArg 1 mkNullNode
+  let mods := if decl[1].getKind == `Lean.Parser.Command.theorem then mods else
+    mods.setArg 4 (mkNullNode #[mkNode `Lean.Parser.Command.noncomputable #[mkAtom "noncomputable"]])
+  let pos := if decl[1].getKind == `Lean.Parser.Command.instance then 3 else 1
+  let id := if pos == 3 then decl[1][pos][0] else decl[1][pos]
+  let id : Syntax := if id.isMissing then mkNode `Lean.Parser.Command.declId #[mkIdent (Name.mkSimple (short ++ suffix)), mkNullNode]
+    else id.setArg 0 (mkIdent (id[0].getId.appendAfter suffix))
+  let named := (decl.setArg 0 mods).setArg 1 (decl[1].setArg pos (if pos == 3 then mkNullNode #[id] else id))
+  let act : Command.CommandElabM Unit := do
+    for cmd in cmds do Command.elabCommand cmd
+    modifyEnv fun env => Meta.instanceExtension.modifyState env fun s => (later.push target).foldl (·.eraseCore ·) s
+    Command.elabCommand named
+    addTraceAsMessages
+  let ctx : Command.Context := { fileName := inputCtx.fileName, fileMap := inputCtx.fileMap, snap? := none, cancelTk? := none }
+  let state := { Command.mkState (env.setMainModule module) {} opts with infoState.enabled := true }
+  let result ← ((act ctx).run state).toBaseIO
+  let (_, state) ← match result with
+    | .ok result => pure result
+    | .error e => throw <| IO.userError (← e.toMessageData.toString)
+  let trees := state.infoState.substituteLazy.get.trees.toArray
+  let h ← IO.FS.Handle.mk (out / "stock.jsonl") .write
+  let terms ← IO.FS.Handle.mk (out / "stock-terms.jsonl") .write
+  for tree in trees do
+    dump inputCtx h tree (ranges := some ranges) (syntaxListing := true)
+    dumpTerms inputCtx terms tree (syntaxListing := true) (ranges := some ranges)
+  for (depth, tree) in ← observer.trees.get do
+    dump inputCtx h tree depth (ranges := some ranges) (syntaxListing := true)
+  h.flush; terms.flush
+  let doTerms ← IO.FS.Handle.mk (out / "stock-do.jsonl") .write
+  for row in ← observer.doTerms.get do
+    let start ← ofJ <| row.getObjValAs? Nat "start"
+    let stop ← ofJ <| row.getObjValAs? Nat "end"
+    if ranges.contains (start, stop) then
+      doTerms.putStrLn row.compress
+  doTerms.flush
+  IO.FS.writeFile (out / "stock.messages") (String.intercalate "\n" (← state.messages.toList.mapM (·.toString)))
+  if state.messages.hasErrors then throw <| IO.userError "stock corpus replay failed; see stock.messages"
+  let some (renamed, _) := state.env.constants.map₂.toArray.find? (fun (n, _) => privateToUserName n == user.appendAfter suffix)
+    | throw <| IO.userError "stock replay declaration not found"
+  let prefixName := module ++ `_divergenceReplay
+  let path := out / "prefix" / (prefixName.toString.replace "." "/" ++ ".olean")
+  IO.FS.createDirAll path.parent.get!
+  writeModule (state.env.setMainModule prefixName) path
+  IO.FS.writeFile (out / "command.json") <| (Json.mkObj [
+    ("start", decl.getPos?.get!.byteIdx), ("end", decl.getTailPos?.get!.byteIdx), ("line", 1), ("declarations", toJson #[target.toString]),
+    ("stockDeclaration", renamed.toString), ("prefixModule", prefixName.toString), ("sourceKind", "corpus"),
+    ("syntaxRanges", toJson ranges.toArray), ("commandIndex", 1), ("options", options),
+    ("matchers", Json.arr #[]), ("auxLemmas", Json.arr #[])]).compress
 
 unsafe def main (args : List String) : IO Unit := do
+  if let "corpus" :: lineFile :: out :: traces := args then
+    initSearchPath (← findSysroot)
+    enableInitializersExecution
+    corpus lineFile out traces
+    return
   let mod :: file :: selector :: out :: traces := args |
     throw <| IO.userError "usage: TacticDump.lean MODULE FILE DECLARATION_OR_LINE OUT"
   initSearchPath (← findSysroot)
@@ -132,7 +401,15 @@ unsafe def main (args : List String) : IO Unit := do
   if messages.hasErrors then throw <| IO.userError "stock header import failed"
   let commandState := { Command.mkState env messages opts with infoState.enabled := true }
   let h ← IO.FS.Handle.mk (out ++ "/stock.jsonl") .write
-  discard <| (loop input selector h out mod.toName #[Json.arr #[0, parserState.pos.byteIdx]]).run { inputCtx := input }
+  let observer : Observer := {
+    trees := ← IO.mkRef #[]
+    depth := ← IO.mkRef 0
+    originals := ← IO.mkRef {}
+    doOriginals := ← IO.mkRef {}
+    doTerms := ← IO.mkRef #[]
+    input := input
+  }
+  discard <| (loop input selector h out mod.toName #[Json.arr #[0, parserState.pos.byteIdx]] observer).run { inputCtx := input }
     |>.run { commandState, parserState, cmdPos := parserState.pos }
 
 end Divergence
