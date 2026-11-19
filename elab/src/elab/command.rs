@@ -28,7 +28,13 @@ pub struct CommandEffects {
     pub parser: Vec<ParserEffect>,
     /// Commands the command elaborates next in its scope (a deriving handler's `elabCommand`), each with whether the
     /// handler ran in a `meta` scope (`applyDerivingHandlers`' `withScope`).
-    pub commands: Vec<(crate::parse::stx::Stx, HandlerScope)>,
+    pub commands: Vec<(HandlerCommand, HandlerScope)>,
+}
+
+pub enum HandlerCommand {
+    Elaborate(Stx),
+    /// Resume the handler after the preceding target's declarations have entered the environment.
+    Derive { class: Name, targets: std::vec::IntoIter<Name> },
 }
 
 /// The deriving handler's namespace and the visibility set by `applyDerivingHandlers`.
@@ -74,6 +80,21 @@ impl crate::parse::eval::NsScope for NsView<'_> {
 }
 
 impl<C: Core> Elab<C> {
+    pub fn run_handler_command(&mut self, cmd: HandlerCommand) -> R<()> {
+        match cmd {
+            HandlerCommand::Elaborate(stx) => self.elab_command(&stx),
+            HandlerCommand::Derive { class, targets } => {
+                self.derive_targets(class, targets)?;
+                self.finish_command()
+            }
+        }
+    }
+
+    pub(super) fn queue_handler_command(&mut self, cmd: HandlerCommand) {
+        let scope = HandlerScope { namespace: self.scope.ns, meta: self.scope.meta, public: self.scope.public };
+        self.effects.commands.push((cmd, scope));
+    }
+
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
@@ -245,7 +266,7 @@ impl<C: Core> Elab<C> {
             return self.elab_initialize(&c);
         }
         if c.kind() == self.k.grind_pattern {
-            return self.lean_meta_grind_pattern(stx);
+            return self.lean_builtin_command("Lean.Elab.Tactic.elabGrindPattern", "grind_pattern", true, stx);
         }
         if let Some(r) = self.lean_meta_command(stx) {
             return r;
@@ -745,6 +766,17 @@ impl<C: Core> Elab<C> {
             exported
         };
         self.add_constructions(&types, constructions_export, exported)?;
+        if ds.iter().any(|d| d.kind() != self.k.structure && d.arg(5).nargs() > 0) {
+            let block = ds.iter().zip(&names).map(|(d, &name)| {
+                let fields = if d.kind() == self.k.structure { Syntax::missing() } else { d.arg(5).arg(0).arg(1) };
+                Syntax::node(self.k.null, vec![Syntax::ident(name), fields])
+            }).collect();
+            let fields = Stx::of_syntax(&Syntax::node(self.k.null, block));
+            let namespace = std::mem::replace(&mut self.scope.ns, declaration_namespace);
+            let result = self.lean_builtin_command("Leap.computedFieldsCommand", "computed fields", false, &fields);
+            self.scope.ns = namespace;
+            result?;
+        }
         if coinductive {
             return self.elab_coinductive(cmds, &users, &types, &attrs, exported);
         }
@@ -1499,7 +1531,7 @@ impl<C: Core> Elab<C> {
         let prop = self.m.st().sort(LevelStore::ZERO);
         let lctx = self.m.lctx();
         let build = (|| -> R<Vec<Const>> {
-            let arrow = |st: &mut crate::env::Store, a, b| st.pi(Name::ANON, BI::Default, a, b);
+            let arrow = |st: &mut crate::env::Store, a, b| st.pi(a_n, BI::Default, a, b);
             // `Quot.{u} {α : Sort u} (r : α → α → Prop) : Sort u`
             let alpha = self.m.push_local(alpha_n, sort_u, None, BI::Implicit, false);
             let r_ty = {

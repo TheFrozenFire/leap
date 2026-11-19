@@ -99,11 +99,7 @@ impl<C: Core> Elab<C> {
         let undo = self.apply_scope_attrs();
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
         for v in views {
-            if v.modifiers.meta || self.scope.meta {
-                self.mark_meta(v.name);
-            } else if v.modifiers.noncomputable {
-                self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Noncomputable, v.name));
-            }
+            self.mark_compute_kind(v.name, &v.modifiers);
         }
         let r = self.elab_mutual_defs_core(views, vars, user_univs);
         for v in views {

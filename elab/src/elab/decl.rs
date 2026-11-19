@@ -666,11 +666,7 @@ impl<C: Core> Elab<C> {
             attrs,
         };
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
-        if modifiers.meta || self.scope.meta {
-            self.mark_meta(self.decl_name);
-        } else if modifiers.noncomputable {
-            self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Noncomputable, self.decl_name));
-        }
+        self.mark_compute_kind(self.decl_name, &modifiers);
         let abbrev = matches!(kind, DeclKind::Abbrev);
         let r = self.elab_decl_core(kind, &sig, &val, unsafe_, vars, &decl_univs, attr_expose, termination, modifiers);
         // `mkDefViewOfAbbrev`'s `@[inline]`, an attribute after the declaration's own.
@@ -1069,6 +1065,17 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn fork_on_add_axioms(&mut self, n: usize) {
         if self.m.opts().elab_async {
             self.aux_name_idx += n;
+        }
+    }
+
+    pub(super) fn mark_compute_kind(&mut self, name: Name, modifiers: &super::predef::Modifiers) {
+        if modifiers.meta || self.scope.meta {
+            self.mark_meta(name);
+        } else if modifiers.noncomputable {
+            let tag = crate::record::Record::Tag(crate::record::Tag::Noncomputable, name);
+            if !self.new_entries.contains(&tag) {
+                self.new_entries.push(tag);
+            }
         }
     }
 

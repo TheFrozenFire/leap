@@ -117,8 +117,18 @@ impl<C: Core> Elab<C> {
             return err("deriving @[expose] not supported yet");
         }
         let class = self.resolve_deriving_ident(&cls.arg(1))?;
+        self.derive_targets(class, types.to_vec().into_iter())
+    }
+
+    pub(super) fn derive_targets(&mut self, class: Name, mut targets: std::vec::IntoIter<Name>) -> R<()> {
         let name = self.m.st_ref().names.display(class);
-        for &t in types {
+        while let Some(&t) = targets.as_slice().first() {
+            // Lean elaborates each target's generated commands before asking for the next
+            // instance name or elaborating the next handler's binders.
+            if !self.effects.commands.is_empty() {
+                self.queue_handler_command(super::command::HandlerCommand::Derive { class, targets });
+                return Ok(());
+            }
             match name.as_str() {
                 "Inhabited" => self.derive_inhabited(t)?,
                 "BEq" => self.derive_beq(t)?,
@@ -147,8 +157,9 @@ impl<C: Core> Elab<C> {
                     self.add_size_of_instances(t, functions_export, exported)?;
                 }
                 // Lean's own handlers of a class without a native port, a project's.
-                _ => return self.lean_meta_derive(class, types),
+                _ => return self.lean_meta_derive(class, targets.as_slice()),
             }
+            targets.next();
         }
         Ok(())
     }
