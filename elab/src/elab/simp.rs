@@ -118,6 +118,18 @@ pub enum UnfoldPre {
 /// A theorem a constant gives: its proof, keys, and whether it is a permutation.
 pub type ConstThm = (LocalProof, Vec<crate::meta::discr::Key>, bool);
 
+/// The local theorems a list of declarations (name, `←`, post, priority) gives a context without local theorems: the
+/// constants' theorems they were made of (`simp_const_thms` entries) and the auxiliary lemmas of their preprocessed
+/// forms in the context (`private`) they were made in, to check that those still hold.
+pub struct LocalBlock {
+    consts: Vec<std::rc::Rc<Vec<ConstThm>>>,
+    aux: Vec<Name>,
+    private: bool,
+    local: Vec<LocalThm>,
+    pre: Trie,
+    post: Trie,
+}
+
 #[derive(Clone, Copy)]
 pub enum LocalProof {
     Const(Name),
@@ -134,6 +146,7 @@ pub enum LocalProof {
 /// Lean's default simp theorem priority (`eval_prio default`).
 pub(crate) const DEFAULT_PRIO: u32 = 1000;
 
+#[derive(Clone)]
 pub struct LocalThm {
     pub proof: LocalProof,
     pub perm: bool,
@@ -3664,6 +3677,71 @@ impl<C: Core> Elab<C> {
         self.add_local_thm(ctx, c, false, false, Some(c), DEFAULT_PRIO)
     }
 
+    /// `add_local_thm` of each declaration of `decls` (name, `←`, post, priority), as its own origin. Into a context
+    /// without local theorems, the resulting index is cached by `decls` (Lean code's simp calls give the same
+    /// additions to a base set call after call) while the constants' theorems it was made of stay in
+    /// `simp_const_thms` and the auxiliary lemmas of their preprocessed forms are still the ones `mkAuxLemma` gives
+    /// (the module's, in the same private or public context).
+    pub(crate) fn add_local_thms(&mut self, ctx: &mut SimpCtx, decls: &[(Name, bool, bool, u32)]) -> R<()> {
+        let fresh = ctx.local.is_empty();
+        let private = !(self.module_file && self.exporting());
+        let current = self.current_found();
+        if fresh
+            && let Some(b) = self.simp_local_blocks.get(decls)
+            && b.private == private
+            && decls.iter().zip(&b.consts).all(|(&(c, inv, _, _), t)| {
+                self.simp_const_thms.get(&(c, inv)).is_some_and(|(t2, found)| std::rc::Rc::ptr_eq(t, t2) && self.const_thms_readable(found, &current))
+            })
+            && b.aux.iter().all(|&n| self.module_aux_lemmas.iter().any(|l| l.name == n) && self.m.find(n).is_some())
+        {
+            for &(c, inv, _, _) in decls {
+                ctx.erased_dir.insert((c, !inv));
+                ctx.erased.remove(&c);
+            }
+            ctx.local = b.local.clone();
+            ctx.local_pre = b.pre.clone();
+            ctx.local_post = b.post.clone();
+            return Ok(());
+        }
+        for &(c, inv, post, prio) in decls {
+            self.add_local_thm(ctx, c, inv, !post, Some(c), prio)?;
+        }
+        if !fresh {
+            return Ok(());
+        }
+        let mut consts = Vec::with_capacity(decls.len());
+        for &(c, inv, _, _) in decls {
+            match self.simp_const_thms.get(&(c, inv)) {
+                Some((t, _)) => consts.push(t.clone()),
+                None => return Ok(()),
+            }
+        }
+        let names: FxHashSet<Name> = decls.iter().map(|d| d.0).collect();
+        let aux: Vec<Name> = ctx.local.iter().filter_map(|l| match l.proof {
+            LocalProof::Const(n) if !names.contains(&n) => Some(n),
+            _ => None,
+        }).collect();
+        if self.simp_local_blocks.len() >= 256 {
+            self.simp_local_blocks.clear();
+        }
+        let block = LocalBlock { consts, aux, private, local: ctx.local.clone(), pre: ctx.local_pre.clone(), post: ctx.local_post.clone() };
+        self.simp_local_blocks.insert(decls.to_vec(), block);
+        Ok(())
+    }
+
+    /// The record a result computed now would be shared under (`None` when this declaration looked up the hidden
+    /// target outside one).
+    fn current_found(&mut self) -> Option<crate::meta::Found> {
+        let mark = self.m.shared_begin();
+        self.m.shared_end(mark)
+    }
+
+    /// Whether a constant's theorems shared under `found` may be used: the ones this declaration made (`current`),
+    /// which depend on the constant's type only, or ones `shared_readable` lets it read.
+    fn const_thms_readable(&self, found: &crate::meta::Found, current: &Option<crate::meta::Found>) -> bool {
+        current.as_ref().is_some_and(|c| std::rc::Rc::ptr_eq(c, found)) || self.m.shared_readable(found)
+    }
+
     pub(crate) fn add_local_thm(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
         ctx.erased_dir.insert((c, !inv));
         // `SimpTheorems.addSimpTheorem`: an added theorem is no longer erased (an `attribute [-simp]` of the scope).
@@ -3671,8 +3749,9 @@ impl<C: Core> Elab<C> {
             ctx.erased.remove(&o);
         }
         // A constant's theorems depend on the environment only, so they are shared with later declarations.
+        let current = self.current_found();
         let thms = match self.simp_const_thms.get(&(c, inv)) {
-            Some((t, found)) if self.m.shared_readable(found) => t.clone(),
+            Some((t, found)) if self.const_thms_readable(found, &current) => t.clone(),
             _ => {
                 let mark = self.m.shared_begin();
                 let t = self.const_thms(c, inv);

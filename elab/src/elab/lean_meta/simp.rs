@@ -798,9 +798,7 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// The native simp of `e` (borrowed) with the theorems `m` adds.
 fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta::R<SRes> {
     let tr = |t: lean_rt::interp::Trap| crate::meta::Ex::Error(format!("meta layer: {}", t.0));
-    for &(n, inv, post, prio) in &m.decls {
-        rt.host.elab().add_local_thm(&mut m.ctx, n, inv, !post, Some(n), prio)?;
-    }
+    rt.host.elab().add_local_thms(&mut m.ctx, &m.decls)?;
     for &(p, post, key, prio) in &m.terms {
         let h = to_expr(&mut rt.host, p).map_err(tr)?;
         rt.host.elab().add_hyp_thm_as(&mut m.ctx, h, false, !post, Some(key), prio)?;
