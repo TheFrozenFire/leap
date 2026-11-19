@@ -163,16 +163,16 @@ pub(super) fn plan_scoped<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: O) -> R<()> {
     let mut plan = ScopedPlan { planned: true, ..ScopedPlan::default() };
     let current = rt.host.exts.import_plan.current;
     let mut views = vec![Vec::new(); rt.host.exts.import_plan.modules.len() + 1];
-    let sources: Vec<_> = rt.host.exts.import_plan.occurrences.keys().copied().collect();
-    // Most scoped extensions have entries in only a few imported modules. Index each source once and visit
-    // its occurrences, rather than constructing keys for every empty prefix of every extension.
-    for (m, private) in sources {
-        let occurrences = &rt.host.exts.import_plan.occurrences[&(m, private)];
-        if occurrences.last().is_none_or(|&(reader, _)| reader < current) { continue; }
-        let Some(entries) = image_entries(rt, m, if private { 2 } else { 0 }, &name)? else { continue };
-        if unsafe { array_size(entries) } == 0 { continue; }
-        for &(reader, position) in &rt.host.exts.import_plan.occurrences[&(m, private)] {
-            if reader >= current { views[reader].push((position, entries)); }
+    // Only modules supplying this extension can extend an import fold.
+    let rows = rt.host.im.extension_entries(&name).map_err(|e| lean_rt::interp::Trap(e.to_string()))?;
+    for &(module, arrays) in rows {
+        for (side, entries) in arrays.into_iter().enumerate() {
+            if entries.is_null() { continue; }
+            let Some(readers) = rt.host.exts.import_plan.occurrences.get(&(module, side == 1)) else { continue };
+            if readers.last().is_none_or(|&(reader, _)| reader < current) || unsafe { array_size(entries) } == 0 { continue; }
+            for &(reader, position) in readers {
+                if reader >= current { views[reader].push((position, entries)); }
+            }
         }
     }
     let mut children = FxHashMap::default();
@@ -294,10 +294,9 @@ mod tests {
             let (a, b, private_b) = (entry(0), entry(1), entry(2));
             let empty = State(lean_rt::prims::array::mk_array(&[]));
             rt.host.exts.module_indices = FxHashMap::from_iter([("A".into(), 0), ("Gap".into(), 1), ("B".into(), 2)]);
-            for (module, entries) in [(0, a.0), (1, empty.0), (2, b.0)] {
-                for part in [0, 2] { rt.host.exts.image_entries.insert((module, part), FxHashMap::from_iter([(name.clone(), entries)])); }
-            }
-            rt.host.exts.image_entries.insert((2, 2), FxHashMap::from_iter([(name.clone(), private_b.0)]));
+            rt.host.im.set_entry_directory(FxHashMap::from_iter([(name.as_str().into(), vec![
+                (0, [a.0, a.0]), (1, [empty.0, empty.0]), (2, [b.0, private_b.0]),
+            ])]));
             let views = [
                 ("First", vec![("A", false), ("B", false)], vec![a.0, b.0]),
                 ("Alias", vec![("A", true), ("Gap", false), ("B", false)], vec![a.0, b.0]),
@@ -308,7 +307,7 @@ mod tests {
             let planned = views.iter().map(|(module, order, _)| ((*module).into(), order.iter().map(|&(n, private)| (rt.host.exts.module_indices[n], private)).collect())).collect::<Vec<_>>();
             plan_views(rt, planned);
             rt.host.exts.import_plan.boundaries.insert(3, vec![1]);
-            let table = image_entry_table(rt, i);
+            let table = image_entry_table(rt, i, &name).unwrap();
             let mut saved: Vec<(State, State)> = Vec::new();
             for (module, order, arrays) in &views {
                 rt.host.exts.advance_import_plan(module);
@@ -316,8 +315,8 @@ mod tests {
                 for &(module, private) in order {
                     target = rt.host.exts.imports.extend(target, ImportSource::Image(rt.host.exts.module_indices[module], private));
                 }
-                let got = State(scoped_state(rt, p, descr, ctx.0, target, |rt, m, private| {
-                    Ok(cached_image_entries(rt, m, private, &name, &table)?.expect("test entries"))
+                let got = State(scoped_state(rt, p, descr, ctx.0, target, |_, m, private| {
+                    Ok(table.get(m, private).expect("test entries"))
                 }).unwrap());
                 for &entries in arrays { inc(entries); }
                 let entries = lean_rt::prims::array::mk_array(arrays);

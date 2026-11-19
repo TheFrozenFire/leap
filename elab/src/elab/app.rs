@@ -38,20 +38,25 @@ enum LRes {
 /// The elaboration state saved for overloaded alternatives.
 pub struct ElabSaved<C: Core> {
     meta: C::Saved,
-    environment: crate::meta::realize::Checkpoint,
-    lean_environment: super::lean_meta::EnvironmentCheckpoint,
+    env: EnvSaved,
     pending: super::Pending,
     synth: super::Synth,
     level_names: usize,
     next_param_idx: u32,
     auto_bound_sorries: Vec<String>,
     unknown_dotted: Option<String>,
-    /// The auxiliary declarations, the aux lemma cache and the info they changed: Lean's environment, which `restore`
-    /// rolls back (the declaration name generator stays advanced).
+    let_recs: usize,
+}
+
+/// Lean's environment in the elaboration state: the constants, Lean code's environment, the auxiliary declarations,
+/// the aux lemma cache and the info they changed, the matchers, the records and the realizations' marks (the
+/// declaration name generator stays advanced).
+pub(super) struct EnvSaved {
+    environment: crate::meta::realize::Checkpoint,
+    lean_environment: super::lean_meta::EnvironmentCheckpoint,
     aux_decls: usize,
     aux_lemmas: usize,
     aux_restore: usize,
-    let_recs: usize,
     matchers: usize,
     entries: usize,
     effects: (usize, usize, usize, usize),
@@ -79,22 +84,14 @@ impl<C: Core> Elab<C> {
     pub fn save_elab(&self) -> ElabSaved<C> {
         ElabSaved {
             meta: self.m.save(),
-            environment: self.m.environment_checkpoint(),
-            lean_environment: super::lean_meta::environment_checkpoint::<C>(),
+            env: self.save_env(),
             pending: self.pending.clone(),
             synth: self.synth.clone(),
             level_names: self.level_names.len(),
             next_param_idx: self.next_param_idx,
             auto_bound_sorries: self.auto_bound_sorries.clone(),
             unknown_dotted: self.unknown_dotted.clone(),
-            aux_decls: self.aux_decls.len(),
-            aux_lemmas: self.module_aux_lemmas.len(),
-            aux_restore: self.aux_restore.len(),
             let_recs: self.let_recs_to_lift.len(),
-            matchers: self.module_matchers.len(),
-            entries: self.new_entries.len(),
-            effects: (self.effects.consts.len(), self.effects.entries.len(), self.effects.parser.len(), self.effects.commands.len()),
-            realized: self.realized_undo.len(),
         }
     }
     pub fn restore_elab(&mut self, s: &ElabSaved<C>) {
@@ -105,12 +102,29 @@ impl<C: Core> Elab<C> {
         self.next_param_idx = s.next_param_idx;
         self.auto_bound_sorries = s.auto_bound_sorries.clone();
         self.unknown_dotted = s.unknown_dotted.clone();
+        self.let_recs_to_lift.truncate(s.let_recs);
+        self.restore_env(&s.env);
+    }
+
+    pub(super) fn save_env(&self) -> EnvSaved {
+        EnvSaved {
+            environment: self.m.environment_checkpoint(),
+            lean_environment: super::lean_meta::environment_checkpoint::<C>(),
+            aux_decls: self.aux_decls.len(),
+            aux_lemmas: self.module_aux_lemmas.len(),
+            aux_restore: self.aux_restore.len(),
+            matchers: self.module_matchers.len(),
+            entries: self.new_entries.len(),
+            effects: (self.effects.consts.len(), self.effects.entries.len(), self.effects.parser.len(), self.effects.commands.len()),
+            realized: self.realized_undo.len(),
+        }
+    }
+    pub(super) fn restore_env(&mut self, s: &EnvSaved) {
         for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
             self.branch_aux.remove(&d.name);
         }
         self.aux_decls.truncate(s.aux_decls);
         self.module_aux_lemmas.truncate(s.aux_lemmas);
-        self.let_recs_to_lift.truncate(s.let_recs);
         while self.aux_restore.len() > s.aux_restore {
             let r = self.aux_restore.pop().expect("an entry past the saved length");
             self.undo_aux(r);
@@ -137,14 +151,42 @@ impl<C: Core> Elab<C> {
         super::lean_meta::restore_environment::<C>(&s.lean_environment, native_restored || self.m.aux_len() != aux);
     }
 
+    /// Lean's `withoutModifyingEnv'`: `f`, then the environment as it was before, and the definitions and theorems
+    /// `f` added (its auxiliary declarations and realizations among them), in the order it added them, as
+    /// `(name, level parameters, value)` for `unfoldDeclsFrom`.
+    pub(super) fn without_modifying_env<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> (R<T>, Vec<(Name, Vec<Name>, Expr)>) {
+        let s = self.save_env();
+        let consts0 = self.m.env().len();
+        let r = f(self);
+        let mut added: Vec<(Name, Vec<Name>, Expr)> = Vec::new();
+        for c in self.m.env().since(consts0) {
+            if let crate::env::Kind::Def { value, .. } | crate::env::Kind::Thm { value } = c.kind {
+                added.push((c.name, c.lparams.clone(), value));
+            }
+        }
+        for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
+            if !added.iter().any(|a| a.0 == d.name) {
+                added.push((d.name, d.lparams.clone(), d.value));
+            }
+        }
+        self.restore_env(&s);
+        (r, added)
+    }
+
     // Entry points.
 
     pub fn elab_app_stx(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let f = stx.arg(0);
+        let (named, args, ellipsis) = self.expand_app_args(stx.arg(1).args());
+        self.elab_app_aux(&f, named, args, ellipsis, expected)
+    }
+
+    /// Lean's `expandArgs`: named arguments, positional arguments, and the ellipsis flag.
+    fn expand_app_args(&mut self, stxs: &[Syntax]) -> (Vec<NamedArg>, Vec<Arg>, bool) {
         let mut named = Vec::new();
         let mut args = Vec::new();
         let mut ellipsis = false;
-        for a in stx.arg(1).args() {
+        for a in stxs {
             if a.kind() == self.k.named_argument {
                 let n = a.arg(1).ident_name().unwrap_or(Name::ANON);
                 let n = self.m.st().names.erase_macro_scopes(n);
@@ -155,7 +197,7 @@ impl<C: Core> Elab<C> {
                 args.push(Arg::Stx(a.clone()));
             }
         }
-        self.elab_app_aux(&f, named, args, ellipsis, expected)
+        (named, args, ellipsis)
     }
     pub fn elab_atom(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         self.elab_app_aux(stx, Vec::new(), Vec::new(), false, expected)
@@ -306,9 +348,10 @@ impl<C: Core> Elab<C> {
                 if f.arg(3).nargs() > 0 {
                     return err("explicit universes in `|>.` are not supported");
                 }
-                let mut args2: Vec<Arg> = f.arg(4).args().iter().map(|a| Arg::Stx(a.clone())).collect();
+                let (mut named2, mut args2, ellipsis2) = self.expand_app_args(f.arg(4).args());
+                named2.extend_from_slice(named);
                 args2.extend_from_slice(args);
-                return self.elab_app_fn(&e, all, named, &args2, expected, explicit, ellipsis, overloaded, base, results);
+                return self.elab_app_fn(&e, all, &named2, &args2, expected, explicit, ellipsis || ellipsis2, overloaded, base, results);
             }
             return self.elab_app_fn(&e, all, named, args, expected, explicit, ellipsis, overloaded, base, results);
         }

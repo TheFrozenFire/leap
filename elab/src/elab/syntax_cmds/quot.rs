@@ -182,31 +182,32 @@ impl<'a, H: Host> Q<'a, H> {
             Stx::Atom(i, v) => Ok(Syntax::with_info(Node::Atom(v.clone()), *i)),
             Stx::Ident(i, _, n, pre) => Ok(Syntax::with_info(Node::Ident(*n, pre.clone()), *i)),
             Stx::Node(i, k, args) => {
-                if self.is_quot(stx) {
+                let kind = self.kind(stx);
+                if self.is_quot(stx) || kind == "Lean.Parser.Tactic.quotSeq" {
                     return self.stx_quot_expand(stx);
                 }
-                if self.kind(stx) == "Lean.Parser.Term.match"
+                if kind == "Lean.Parser.Term.match"
                     && let Some(r) = self.match_syntax(stx)
                 {
                     return r;
                 }
-                if self.kind(stx) == "Lean.Parser.Term.fun" && self.is_fun_match_quot(stx) {
+                if kind == "Lean.Parser.Term.fun" && self.is_fun_match_quot(stx) {
                     return self.fun_match_alts(stx);
                 }
                 // Equations with quotation patterns become a term `match` (`expandMatchAltsIntoMatch`), a syntax
                 // match there (`expand_syntax_match`): their patterns stay as written.
-                if self.kind(stx) == "Lean.Parser.Term.matchAltsWhereDecls" && arg(&arg(stx, 0), 0).args().iter().any(|alt| self.has_quot_pat(alt)) {
+                if kind == "Lean.Parser.Term.matchAltsWhereDecls" && arg(&arg(stx, 0), 0).args().iter().any(|alt| self.has_quot_pat(alt)) {
                     let mut a = vec![self.conv_do_match_alts(&args[0])?];
                     a.extend(args[1..].iter().map(|x| self.conv(x)).collect::<R<Vec<_>>>()?);
                     return Ok(Syntax::node(*k, a));
                 }
                 // A `do` `match`'s patterns are the `do` elaborator's, which makes a syntax match of them a term
                 // `match` (`expand_syntax_match`).
-                let kind = self.kind(stx);
                 // So are the patterns of `let pat := e | alt` and `let pat ← e | alt`.
                 let pat_at = match kind.as_str() {
                     "Lean.Parser.Term.doLetElse" => Some(3),
                     "Lean.Parser.Term.doPatDecl" => Some(0),
+                    "Lean.Parser.Term.doIfLet" => Some(1),
                     _ => None,
                 };
                 if let Some(at) = pat_at {
