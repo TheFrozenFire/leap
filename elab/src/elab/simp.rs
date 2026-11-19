@@ -2863,10 +2863,16 @@ impl<C: Core> Elab<C> {
         if self.is_of_nat_lit(e) || self.m.is_proof(e) {
             return Ok(e);
         }
-        // pre: `rfl` lemmas marked `↓`.
+        // pre (`dpreDefault`): `rfl` lemmas marked `↓`, then the pre `dsimproc`s.
         if let Some(r) = self.rewrite(ctx, e, false, true)? {
             return self.dsimp_go(ctx, r.expr, depth + 1, cache);
         }
+        let e = match self.lean_dsimproc(ctx, e, false)? {
+            Some(Step::Done(r)) => return Ok(r.expr),
+            Some(Step::Visit(r)) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
+            Some(Step::Continue(Some(r))) => r.expr,
+            Some(Step::Continue(None)) | None => e,
+        };
         let e = if ctx.wf_param && let Some(x) = self.wf_param_pre(e)? { x } else { e };
         let e1 = match self.m.st_ref().get(e) {
             E::App(..) => {
@@ -2956,7 +2962,7 @@ impl<C: Core> Elab<C> {
             Some((x, false)) => x,
             None => e1,
         };
-        let e1 = match self.lean_dsimproc(ctx, e1)? {
+        let e1 = match self.lean_dsimproc(ctx, e1, true)? {
             Some(Step::Done(r)) => return Ok(r.expr),
             Some(Step::Visit(r)) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
             Some(Step::Continue(Some(r))) => r.expr,
@@ -3009,13 +3015,13 @@ impl<C: Core> Elab<C> {
         (p, args[k..].to_vec())
     }
 
-    /// The Lean `dsimproc`s of `ctx` (post) whose keys match `e` or a prefix of it, up to the first that applies
+    /// The Lean `dsimproc`s of `ctx` (post or pre) whose keys match `e` or a prefix of it, up to the first that applies
     /// (Lean's `dsimprocCore`), the remaining arguments applied again.
-    fn lean_dsimproc(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Option<Step>> {
+    fn lean_dsimproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
         if ctx.lean_simprocs.is_empty() {
             return Ok(None);
         }
-        let found = self.with_simp_index(|me| me.m.dt_get_match_with_extra(&ctx.lean_simproc_post, e))?;
+        let found = self.with_simp_index(|me| me.m.dt_get_match_with_extra(if post { &ctx.lean_simproc_post } else { &ctx.lean_simproc_pre }, e))?;
         for (i, extra) in found {
             let h = ctx.lean_simprocs[i as usize].clone();
             if !h.dsimp {
