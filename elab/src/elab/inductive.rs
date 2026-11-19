@@ -200,10 +200,10 @@ impl<C: Core> Elab<C> {
         // the parameters.
         let mut inds = Vec::new();
         for (v, &header) in views.iter().zip(&headers) {
-            let short = {
-                let last = self.m.st_ref().names.last_str(v.short).unwrap_or_default().to_string();
-                self.m.n(&last)
-            };
+            let (base, scopes) = self.split_macro_scopes(v.short);
+            let part = self.m.st_ref().names.part(base);
+            let short = self.m.st().names.mk(Name::ANON, part);
+            let short = self.review(short, scopes);
             let ind = self.m.push_local(short, header, None, BI::Default, false);
             self.aux_rec_decls.push((self.m.fvar_id(ind), v.name));
             inds.push(ind);
@@ -229,11 +229,17 @@ impl<C: Core> Elab<C> {
             };
             for c in cs {
                 let cmods = c.arg(2);
-                if cmods.has_atom("private") || cmods.has_atom("protected") {
-                    return err("constructor modifiers not supported yet");
+                if cmods.has_atom("private") {
+                    return err("private constructors are not supported yet");
                 }
                 let id = c.arg(3).ident_name().unwrap_or(Name::ANON);
                 let cname = self.m.st().names.append_scoped(name, id);
+                if cmods.has_atom("protected") {
+                    if self.m.st_ref().names.is_private(name) {
+                        return err("Constructor cannot be `protected` because it is already in a `private` inductive datatype");
+                    }
+                    self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Protected, cname));
+                }
                 let csig = c.arg(4);
                 let cbinders: Vec<Syntax> = csig.arg(0).args().to_vec();
                 let cspec = csig.arg(1);
