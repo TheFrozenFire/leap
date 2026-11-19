@@ -2524,9 +2524,7 @@ impl<C: Core> Elab<C> {
                 self.register_name_prefixes(rec)?;
             }
         }
-        let private = block.iter().any(|k| self.m.st_ref().names.is_private(k.name));
-        let export = if self.module_file && private { crate::modules::Exported::Absent } else { crate::modules::Exported::AsIs };
-        self.m.declare_inductive(&block, export).map_err(crate::meta::Ex::error)?;
+        self.m.declare_inductive(&block).map_err(crate::meta::Ex::error)?;
         let mut names: Vec<crate::name::Name> = block.iter().map(|c| c.name).collect();
         for &t in &all {
             names.push(self.m.st().names.str(t, "rec"));

@@ -739,9 +739,7 @@ impl<C: Core> Elab<C> {
                 self.register_name_prefixes(rec)?;
             }
         }
-        // Raw inductive blocks use `addDecl`'s synchronous path, retaining their full exported form.
-        // Private derived definitions use the declaration context above.
-        if let Err(e) = self.m.declare_inductive(&block, crate::modules::Exported::AsIs) {
+        if let Err(e) = self.m.declare_inductive(&block) {
             self.add_as_axiom(&block);
             return Err(Ex::Error(e.into()));
         }
