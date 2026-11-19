@@ -925,8 +925,9 @@ impl<C: Core> Meta<C> {
             rt.profile = Some(lean_rt::interp::Profile::new(256, crate::instr::raw));
             meters::enable();
         }
-        if file_build() { rt.meter = Some(lean_rt::interp::RunMeter::new(crate::instr::raw)); }
         if std::env::var_os("LEAP_PROFILE_BUILD").is_some() {
+            // The meter reads the instruction counter at every switch between IR and host code, a system call each.
+            if file_build() { rt.meter = Some(lean_rt::interp::RunMeter::new(crate::instr::raw)); }
             rt.categories = Some(lean_rt::interp::CategoryProfile::new(crate::instr::raw));
         }
         let m = Box::new(Meta { rt, methods });
@@ -1932,7 +1933,8 @@ pub fn memory_counts<C: Core>() -> serde_json::Value {
         "names": m.rt.host.names.len(), "simprocTables": m.rt.host.simprocs_cache.len(), "smallObjectReserved": reserved, "smallObjectLive": live})
 }
 
-/// Cumulative instructions in native callbacks and interpreted IR/runtime, without changing execution paths.
+/// Cumulative instructions in native callbacks and interpreted IR/runtime, without changing execution paths: those of
+/// `LEAP_PROFILE_BUILD`'s meter in a file build, zero without it.
 pub fn run_instructions<C: Core>() -> [u64; 2] {
     let Some(m) = Meta::<C>::get() else { return [0; 2] };
     let Some(meter) = &m.rt.meter else { return [0; 2] };
@@ -2028,10 +2030,9 @@ impl<C: Core> Elab<C> {
     /// file build, which runs their code; a corpus run gates declarations without it.
     pub(super) fn lean_meta_compile(&mut self) -> R<()> {
         let start = crate::instr::raw();
-        let metered = file_build();
-        let before = if metered { run_instructions::<C>() } else { [0; 2] };
+        let before = run_instructions::<C>();
         let r = self.lean_meta_compile_go();
-        let after = if metered { run_instructions::<C>() } else { [0; 2] };
+        let after = run_instructions::<C>();
         let elapsed = crate::instr::raw() - start;
         let mut compile = COMPILE_INSTRUCTIONS.get();
         compile.total += elapsed;
