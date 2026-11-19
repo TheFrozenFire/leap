@@ -61,16 +61,42 @@ impl<C: Core> Elab<C> {
             let f = f.clone();
             return self.elab_modify_op(stx, &f, &src_stx, expected);
         }
+        // `{ … : T }` (`expandStructInstExpectedType`'s `({ … } : T)`): the instance of type `T`.
+        let ascr = stx.arg(4);
+        let ty = if ascr.nargs() > 0 {
+            Some(self.elab_type(&ascr.arg(1))?)
+        } else {
+            expected
+        };
+        for s in &src_stx {
+            let e = self.elab(s, None)?;
+            let ty = self.m.infer(e)?;
+            let ty = self.m.whnf(ty);
+            self.try_postpone_if_mvar(ty)?;
+            srcs.push(e);
+        }
+        let (sname, sty) = self.struct_inst_name(ty, &srcs)?;
         let mut fields: Vec<Field> = Vec::new();
         // `expandFields`: a field `a.b… := v` is part of the nested field `a`, the instance `{ … with b… := v }`.
         let mut nested: Vec<(Name, Vec<Syntax>)> = Vec::new();
-        for f in stx.arg(2).arg(0).args() {
-            if f.kind() != self.k.struct_inst_field {
-                continue;
-            }
+        for f in &field_stxs {
             let lval = f.arg(0);
-            let Some(n) = lval.arg(0).ident_name() else { return err("unsupported structure instance field") };
-            let n = self.m.st().names.erase_macro_scopes(n);
+            let head = lval.arg(0);
+            let n = if let Some(n) = head.ident_name() {
+                self.m.st().names.erase_macro_scopes(n)
+            } else if head.kind() == self.k.field_idx {
+                let index = head.arg(0).atom_val().and_then(|s| s.parse::<usize>().ok());
+                if index == Some(0) {
+                    return err("invalid field index, index must be greater than 0");
+                }
+                let fields = &self.m.info().structures[&sname].field_names;
+                let Some(&n) = index.and_then(|i| fields.get(i - 1)) else {
+                    return err(format!("invalid field index, structure `{}` has only {} fields", self.m.st_ref().names.display(sname), fields.len()));
+                };
+                n
+            } else {
+                return err("unexpected structure syntax");
+            };
             let parts = self.m.st_ref().names.parts(n);
             if parts.len() == 1 && lval.arg(1).nargs() > 0 {
                 // `a[i]… := v` or `a.b… := v` written as a path: part of the nested field `a`, its rest the subfield's.
@@ -124,21 +150,6 @@ impl<C: Core> Elab<C> {
             };
             fields.push(Field { name: n, val: FieldVal::Term(val) });
         }
-        // `{ … : T }` (`expandStructInstExpectedType`'s `({ … } : T)`): the instance of type `T`.
-        let ascr = stx.arg(4);
-        let ty = if ascr.nargs() > 0 {
-            Some(self.elab_type(&ascr.arg(1))?)
-        } else {
-            expected
-        };
-        for s in &src_stx {
-            let e = self.elab(s, None)?;
-            let ty = self.m.infer(e)?;
-            let ty = self.m.whnf(ty);
-            self.try_postpone_if_mvar(ty)?;
-            srcs.push(e);
-        }
-        let (sname, sty) = self.struct_inst_name(ty, &srcs)?;
         // `processField` of a nested field: the instance of its subfields over the sources' projections to it
         // (`addSourceFields`: the sources that have the field), with the instance's ellipsis.
         for (head, subs) in nested {
