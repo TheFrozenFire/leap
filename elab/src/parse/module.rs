@@ -99,6 +99,7 @@ impl File {
                 break;
             }
         }
+        if let Some(failure) = e.lean_error.take() { ps.failures.push(failure); }
         self.needed = std::mem::take(&mut e.needed);
         for (n, k) in e.unsupported.drain() {
             *self.unsupported.entry(n).or_default() += k;
