@@ -1,9 +1,11 @@
 //! The images of an import closure: each module's `.ir` (with `.ir.sig`) and, on demand, its `.olean`
 //! parts, found on a search path laid out as Lean's `LEAN_PATH` (`A/B/C.ir` for module `A.B.C`).
-use crate::name::{Comp, components, name_string};
+use crate::name::{Comp, NameKey, components, name_string};
 use crate::obj::*;
 use crate::region::{self, Region, module_data};
 use std::path::PathBuf;
+use std::rc::Rc;
+use rustc_hash::FxHashMap;
 
 pub struct Module {
     pub name: O,
@@ -13,11 +15,15 @@ pub struct Module {
     pub path: PathBuf,
 }
 
+/// Nonempty directory rows are kept in module order. A null slot denotes a missing entry.
+pub type ImageEntries = FxHashMap<Rc<str>, Vec<(usize, [O; 2])>>;
+
 pub struct Images {
     pub search: Vec<PathBuf>,
     pub modules: Vec<Module>,
     /// Changes when another immutable object region is mapped.
     pub generation: usize,
+    entries: Option<ImageEntries>,
 }
 
 fn rel_path(n: O) -> PathBuf {
@@ -33,7 +39,59 @@ fn rel_path(n: O) -> PathBuf {
 
 impl Images {
     pub fn new(search: Vec<PathBuf>) -> Self {
-        Images { search, modules: Vec::new(), generation: 1 }
+        Images { search, modules: Vec::new(), generation: 1, entries: None }
+    }
+
+    pub fn imported(search: Vec<PathBuf>, roots: &[O]) -> Result<Self, region::Error> {
+        let mut images = Self::new(search);
+        images.load(roots)?;
+        Ok(images)
+    }
+
+    /// The first array of each extension in each public and private image, in import order.
+    pub fn entry_directory(&mut self) -> Result<&ImageEntries, region::Error> {
+        if self.entries.is_none() {
+            let mut directory = ImageEntries::default();
+            let mut names = FxHashMap::default();
+            for i in 0..self.modules.len() {
+                let parts = self.olean(i)?;
+                for (side, part) in [0, 2].into_iter().enumerate() {
+                    let entries = unsafe { ctor_get(parts[part].root, module_data::ENTRIES) };
+                    for k in 0..unsafe { array_size(entries) } {
+                        let pair = unsafe { array_get(entries, k) };
+                        let name = unsafe { ctor_get(pair, 0) };
+                        let text = names.entry(NameKey(name)).or_insert_with(|| Rc::from(name_string(name)));
+                        let rows = directory.entry(Rc::clone(text)).or_default();
+                        if rows.last().is_none_or(|r| r.0 != i) {
+                            rows.push((i, [std::ptr::null_mut(); 2]));
+                        }
+                        let slot = &mut rows.last_mut().unwrap().1[side];
+                        if slot.is_null() { *slot = unsafe { ctor_get(pair, 1) }; }
+                    }
+                }
+            }
+            self.entries = Some(directory);
+        }
+        Ok(self.entries.as_ref().unwrap())
+    }
+
+    pub fn extension_entries(&mut self, ext: &str) -> Result<&[(usize, [O; 2])], region::Error> {
+        Ok(self.entry_directory()?.get(ext).map_or(&[], Vec::as_slice))
+    }
+
+    pub fn index_entries(entries: O) -> FxHashMap<String, O> {
+        let mut index = FxHashMap::default();
+        for i in 0..unsafe { array_size(entries) } {
+            let pair = unsafe { array_get(entries, i) };
+            let name = name_string(unsafe { ctor_get(pair, 0) });
+            index.entry(name).or_insert_with(|| unsafe { ctor_get(pair, 1) });
+        }
+        index
+    }
+
+    /// Install borrowed arrays from this module's mapped images. The mappings own them for the process lifetime.
+    pub fn set_entry_directory(&mut self, entries: ImageEntries) {
+        self.entries = Some(entries);
     }
 
     /// The path of module `n` without extension: where its `.olean` is.
@@ -44,6 +102,7 @@ impl Images {
 
     /// Load the IR of `roots` and everything they import, in import order (dependencies first).
     pub fn load(&mut self, roots: &[O]) -> Result<(), region::Error> {
+        self.entries = None;
         let mut seen = rustc_hash::FxHashSet::default();
         // Depth-first, post-order, with an explicit stack: (module, its image, next import index).
         let mut stack: Vec<(O, Option<(Region, PathBuf)>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();

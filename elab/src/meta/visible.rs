@@ -105,6 +105,11 @@ impl Meta {
             k => k,
         };
         let c = Const { ty, kind, ..c };
+        // A recursive function's provisional axiom lives in the declaration overlay. Publishing its
+        // definition must replace that lookup too, while earlier checkpoints retain their axiom.
+        if self.aux.get(c.name).is_some() {
+            self.aux.push(c.clone());
+        }
         if self.kernel.is_some() {
             self.kernel_pending.push(c.name);
         }
@@ -258,5 +263,29 @@ fn alpha_eq(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rustc_hash::FxH
         (E::MData(_, x), _) => alpha_eq(st, x, b, seen),
         (_, E::MData(_, y)) => alpha_eq(st, a, y, seen),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Env, Hints, Store};
+
+    #[test]
+    fn final_constant_supersedes_recursive_axiom_and_rolls_back() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let name = m.st.names.of("recursive");
+        let value = m.st.prop();
+        let one = m.st.lv.of_nat(1);
+        let ty = m.st.sort(one);
+        let prototype = Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
+        m.aux.push(prototype.clone());
+        let before = m.environment_checkpoint();
+        m.add_const(Const { kind: Kind::Def { value, hints: Hints::Abbrev }, ..prototype }, Exported::AsIs);
+        assert!(matches!(m.find(name).unwrap().kind, Kind::Def { .. }));
+        assert!(matches!(m.env.get(name).unwrap().kind, Kind::Def { .. }));
+        assert!(m.restore_environment(&before));
+        assert!(m.env.get(name).is_none());
+        assert!(matches!(m.find(name).unwrap().kind, Kind::Axiom));
     }
 }
