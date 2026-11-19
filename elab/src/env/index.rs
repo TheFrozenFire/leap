@@ -16,6 +16,9 @@ fn mapped(file: &File) -> std::io::Result<Mmap> {
 /// Read the exact index of this snapshot prefix. Its source-file identities and binary build identity
 /// invalidate the disk cache without reading the source tables on a warm load.
 pub(super) fn load(dir: &Path, nodes: usize) -> (&'static [Info], &'static [u32], &'static [u16]) {
+    if nodes == 0 {
+        return (&[], &[], &[]);
+    }
     let info_file = File::open(dir.join("info.bin")).expect("info.bin");
     let table_file = File::open(dir.join("table.bin")).expect("table.bin");
     let info_id = lean_rt::region::file_identity(&info_file.metadata().expect("info.bin identity"));

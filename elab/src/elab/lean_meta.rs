@@ -410,6 +410,8 @@ thread_local! {
     static META_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The modules a file build's meta layer imports (its dependencies' roots), given before the meta layer loads.
     static IMPORTS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    /// The file build's own modules, excluded from stock image extension entries even when loaded by `LeapMeta`.
+    static BUILD_MODULES: std::cell::RefCell<rustc_hash::FxHashSet<String>> = std::cell::RefCell::new(Default::default());
     /// The records of a file build's own modules whose entries the module states of extensions take (simp sets,
     /// `grind`, `ext`, …), by module, in the order the modules added them.
     static RECORD_REVISION: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1142,10 +1144,10 @@ impl<C: Core> Meta<C> {
         let env0_root = env::environment(rt, module_n).map_err(tr)?;
         let env0 = env0_root.0;
         let epoch0 = rt.host.exts.epoch;
-        // The engine's local context, which Lean code running in the command does not leave changed. A command's
-        // Lean code starts from the empty local context (`runTermElabM` makes its own), and from the engine's
-        // metavariable state as the frame's first version, which the engine returns to.
+        // A command starts in an empty local context. If it does not run a native declaration that
+        // resets the arena, restore the caller's context and metavariable baseline afterward.
         let lctx = rt.host.elab().m.lctx();
+        let generation = rt.host.elab().reset_generation;
         let spec = frame::spec(rt, frame::FrameIn { lctx: crate::meta::Ctx(0), roots: &[], ref_stx }).map_err(tr)?;
         let mut args = vec![spec as u64];
         args.extend_from_slice(lead);
@@ -1160,8 +1162,10 @@ impl<C: Core> Meta<C> {
         rt.host.command_aux = aux;
         rt.host.command = false;
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
-        state::restore_version(rt, 0);
-        rt.host.elab().m.set_lctx(lctx);
+        if rt.host.elab().reset_generation == generation {
+            state::restore_version(rt, 0);
+            rt.host.elab().m.set_lctx(lctx);
+        }
         for v in rt.host.sync.versions.drain(..) {
             dec(v.obj);
         }
@@ -1692,9 +1696,14 @@ pub fn stand_in_entries<C: Core>(module: &str) -> Result<(), String> {
 /// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
 /// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules are then outside the meta layer's
 /// imports: entering a module whose view has them leaves their entries to the engine.
-pub fn set_build_imports(names: &[String], snapshot: &std::path::Path) {
+pub fn set_build_imports(names: &[String], build_modules: &[String], snapshot: &std::path::Path) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
+    BUILD_MODULES.with(|b| *b.borrow_mut() = build_modules.iter().cloned().collect());
     image_index::set_snapshot(snapshot);
+}
+
+pub(self) fn is_build_module(name: &str) -> bool {
+    BUILD_MODULES.with(|b| b.borrow().contains(name))
 }
 
 #[cfg(test)]
@@ -2888,11 +2897,50 @@ fn m_has_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::interp::
     let has = rt.host.elab().m.find(n).is_some();
     Ok(est_ok(bx(has as usize), a[2] as O))
 }
-fn m_resolve_namespace<C: Core>(_: &mut Rt<MetaHost<C>>, _: &[u64]) -> lean_rt::interp::R<u64> {
-    lean_rt::interp::trap("Macro.resolveNamespace")
+fn macro_list_cons(head: O, tail: O) -> O {
+    unsafe {
+        let cell = alloc_ctor(1, 2, 0);
+        ctor_set(cell, 0, head);
+        ctor_set(cell, 1, tail);
+        cell
+    }
 }
-fn m_resolve_global_name<C: Core>(_: &mut Rt<MetaHost<C>>, _: &[u64]) -> lean_rt::interp::R<u64> {
-    lean_rt::interp::trap("Macro.resolveGlobalName")
+
+fn m_resolve_namespace<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::interp::R<u64> {
+    let n = syntax::native_name(&mut rt.host, a[0] as O);
+    dec(a[0] as O);
+    dec(a[1] as O);
+    // Macro.Methods returns an empty overload list for an unknown namespace.
+    let candidates = rt.host.elab().resolve_namespace(n).unwrap_or_default();
+    let mut result = bx(0);
+    for candidate in candidates.into_iter().rev() {
+        let name = syntax::lean_name(&mut rt.host, candidate);
+        result = macro_list_cons(name, result);
+    }
+    Ok(est_ok(result, a[2] as O))
+}
+fn m_resolve_global_name<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::interp::R<u64> {
+    let n = syntax::native_name(&mut rt.host, a[0] as O);
+    dec(a[0] as O);
+    dec(a[1] as O);
+    let candidates = rt.host.elab().resolve_global(n);
+    let mut result = bx(0);
+    for (candidate, fields) in candidates.into_iter().rev() {
+        let mut projections = bx(0);
+        for field in fields.into_iter().rev() {
+            let text = rt.host.elab().m.st_ref().names.display(field);
+            projections = macro_list_cons(mk_string(&text), projections);
+        }
+        let name = syntax::lean_name(&mut rt.host, candidate);
+        let pair = unsafe {
+            let pair = alloc_ctor(0, 2, 0);
+            ctor_set(pair, 0, name);
+            ctor_set(pair, 1, projections);
+            pair
+        };
+        result = macro_list_cons(pair, result);
+    }
+    Ok(est_ok(result, a[2] as O))
 }
 
 /// The syntax kinds `expand_term_macros`' walk distinguishes.
