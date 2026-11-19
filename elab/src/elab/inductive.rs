@@ -800,11 +800,19 @@ impl<C: Core> Elab<C> {
         let E::Const(pn, _) = self.m.st_ref().get(head) else { return err("expected a structure") };
         let proj = match p.arg(0).nargs() {
             0 => {
-                let last = self.m.st_ref().names.last_str(pn).unwrap_or_default().to_string();
+                let names = &self.m.st_ref().names;
+                let last = names.last_str(names.erase_macro_scopes(pn)).unwrap_or_default().to_string();
                 self.m.n(&format!("to{last}"))
             }
-            _ => p.arg(0).arg(0).ident_name()
-                .ok_or_else(|| Ex::Error("parent projection name".into()))?,
+            _ => {
+                let Some(raw) = p.arg(0).arg(0).ident_name() else { return err("parent projection name") };
+                let names = &self.m.st_ref().names;
+                let name = names.erase_macro_scopes(raw);
+                if !names.prefix(name).is_anon() {
+                    return err(format!("parent projection name '{}' must be atomic", names.display(name)));
+                }
+                name
+            }
         };
         let bi = if class && self.m.info().classes.contains_key(&pn) { BI::Inst } else { BI::Default };
         let local = self.add_structure_parent(proj, t, bi, members)?;
