@@ -309,6 +309,7 @@ impl<C: Core> Elab<C> {
         self.module_file = module_file;
         self.scope = Scope::default();
         self.scopes.clear();
+        self.equation_views.new_file(&self.m.info().red);
         self.async_realized.clear();
         self.branch_only_realized.clear();
         self.file_namespaces.clear();
@@ -582,6 +583,9 @@ impl<C: Core> Elab<C> {
                 let rec = crate::record::Record::Reducibility { name, status: "reducible".into(), scope: None };
                 self.m.add_entry(&rec);
                 self.effects.entries.push(rec);
+            }
+            if matches!(self.m.find(name).map(|c| &c.kind), Some(crate::env::Kind::Def { .. })) {
+                self.equation_views.enable(name, &self.m.info().red);
             }
             self.apply_decl_attrs_at(name, &attrs, true)
         })();
@@ -904,9 +908,9 @@ impl<C: Core> Elab<C> {
     pub(super) fn add_constructions(
         &mut self, types: &[Name], exported: crate::modules::Exported, index_export: crate::modules::Exported,
     ) -> R<()> {
-        let has_unit = self.m.env().get(self.m.k().punit).is_some();
+        let has_unit = self.m.find(self.m.k().punit).is_some();
         let prod = self.m.n("Prod");
-        let has_prod = self.m.env().get(prod).is_some();
+        let has_prod = self.m.find(prod).is_some();
         for &ind in types {
             self.add_type_constructions(ind, exported, index_export)?;
             if has_unit && has_prod {
@@ -926,7 +930,7 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let ctor_idx = self.m.st().names.str(ind, "ctorIdx");
-        if self.m.env().get(ctor_idx).is_some() {
+        if self.m.find(ctor_idx).is_some() {
             return Ok(());
         }
         if let Some(c) = self.mk_ctor_idx(ind)? {
@@ -967,10 +971,10 @@ impl<C: Core> Elab<C> {
     fn add_type_constructions(
         &mut self, ind: Name, exported: crate::modules::Exported, index_export: crate::modules::Exported,
     ) -> R<()> {
-        let has_unit = self.m.env().get(self.m.k().punit).is_some();
-        let has_eq = self.m.env().get(self.m.k().eq).is_some();
-        let has_heq = self.m.env().get(self.m.k().heq).is_some();
-        let has_nat = self.m.env().get(self.m.k().nat).is_some();
+        let has_unit = self.m.find(self.m.k().punit).is_some();
+        let has_eq = self.m.find(self.m.k().eq).is_some();
+        let has_heq = self.m.find(self.m.k().heq).is_some();
+        let has_nat = self.m.find(self.m.k().nat).is_some();
         if has_unit {
             let c = self.mk_cases_on(ind)?;
             self.add_derived(c, exported, &["reducible", "auxRecursor"])?;
@@ -996,7 +1000,7 @@ impl<C: Core> Elab<C> {
         };
         let no_conf_enum = self.m.n("noConfusionEnum");
         let ctor_idx = self.m.st().names.str(ind, "ctorIdx");
-        if self.is_enum_type(ind) && self.m.env().get(no_conf_enum).is_some() && self.m.env().get(ctor_idx).is_some() {
+        if self.is_enum_type(ind) && self.m.find(no_conf_enum).is_some() && self.m.find(ctor_idx).is_some() {
             let (t, c) = self.mk_no_confusion_enum(ind)?;
             self.add_derived(t, exported, &["reducible"])?;
             let n = c.name;

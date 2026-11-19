@@ -258,7 +258,7 @@ impl<C: Core> Elab<C> {
             }
             s.push(x);
             let d = self.m.fdecl(x);
-            let (t, v) = (d.ty, d.val);
+            let (t, v) = (d.ty, d.visible_value());
             todo.extend(self.fvars_of(t));
             if let Some(v) = v {
                 todo.extend(self.fvars_of(v));
@@ -284,10 +284,10 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let d = self.m.fdecl(y);
-            if d.bi == BI::Inst {
+            if d.bi == BI::Inst || self.aux_rec_decls.iter().any(|&(x, _)| x == y) {
                 continue;
             }
-            let (t, v) = (d.ty, d.val);
+            let (t, v) = (d.ty, d.visible_value());
             let mut fs = self.fvars_of(t);
             if let Some(v) = v {
                 fs.extend(self.fvars_of(v));
@@ -763,7 +763,7 @@ impl<C: Core> Elab<C> {
             };
             let e = self.with_synthesize(|el| el.elab_term(&t.arg(1), None, true, true))?;
             let e = self.m.instantiate_mvars(e);
-            let is_var = matches!(self.m.st_ref().get(e), E::FVar(x) if self.m.fdecl(x).val.is_none());
+            let is_var = matches!(self.m.st_ref().get(e), E::FVar(x) if self.m.fdecl(x).visible_value().is_none());
             to_gen.push(if h.is_some() || !is_var { Some(h) } else { None });
             es.push(e);
         }

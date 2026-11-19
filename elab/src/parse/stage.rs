@@ -65,7 +65,6 @@ pub fn main(args: &[String]) {
     let mut fmt_total = crate::pretty::check::FormatCheck::default();
     for k in layout.deps..layout.names.len() {
         let name = &layout.names[k];
-        let exported: Vec<String> = (layout.imports[k].iter()).filter(|(_, f)| f.contains('p')).map(|(j, _)| layout.names[*j].clone()).collect();
         // The first import, transitively, whose parser state is incomplete.
         let mut seen = vec![false; k];
         let mut todo: Vec<usize> = layout.imports[k].iter().map(|&(j, _)| j).collect();
@@ -82,7 +81,7 @@ pub fn main(args: &[String]) {
         }
         let rel = name.replace('.', "/");
         let mut fmt = pp_dumps.as_ref().and_then(|d| crate::pretty::check::FormatCheck::load(&Path::new(d).join(format!("{name}.jsonl"))));
-        let r = module(&mut e, &mut ps, &mut pexport, project, &stock.join(format!("{rel}.jsonl")), name, exported, fmt.as_mut());
+        let r = module(&mut e, &mut ps, &mut pexport, project, &stock.join(format!("{rel}.jsonl")), name, fmt.as_mut());
         if let Some(f) = fmt {
             fmt_total.add(f);
         }
@@ -134,7 +133,7 @@ struct ModuleParse {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &Path, stock: &Path, m: &str, exported: Vec<String>, mut fmt: Option<&mut crate::pretty::check::FormatCheck>) -> ModuleParse {
+fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &Path, stock: &Path, m: &str, mut fmt: Option<&mut crate::pretty::check::FormatCheck>) -> ModuleParse {
     let mut r = ModuleParse { commands: 0, first_difference: None, incomplete_at: None, incomplete: None, incomplete_blocks: false, error: None };
     let (text, stock_text) = match (std::fs::read_to_string(source(project, m)), std::fs::read_to_string(stock)) {
         (Ok(t), Ok(s)) => (t, s),
@@ -262,7 +261,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
     }
     let _ = e.end_file();
     let imports = fe.map(|f| f.imports.clone()).unwrap_or_default();
-    export.add(m.to_string(), Module { imports, exported, entries: parser_entries });
+    export.add(m.to_string(), Module { imports, entries: parser_entries });
     r
 }
 

@@ -891,7 +891,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             Some(t) => (Some(t.0), None),
             None => (None, Some(callback_thms_inputs(rt, unsafe { &*ctx }))),
         };
-        let spec = super::frame::spec(rt, super::frame::FrameIn { lctx: c, roots: &[root], ref_stx: bx(0) })?;
+        let spec = env::State(super::frame::spec(rt, super::frame::FrameIn { lctx: c, roots: &[root], ref_stx: bx(0) })?);
         let config = simp_config(rt, unsafe { &(*ctx).cfg })?;
         let cached = match cached {
             Some(t) => unsafe {
@@ -906,8 +906,10 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             Some(fixed) => callback_thms_closure(rt, fixed)?,
             None => bx(0),
         };
-        let args = [config as u64, cached as u64, mk as u64, spec as u64, bx(0) as u64];
-        let out = rt.call(rt.host.fns.simp_callback_env, &args)? as O;
+        let entry = rt.host.fns.simp_callback_env;
+        let args = [config as u64, cached as u64, mk as u64, spec.argument(rt, entry, 3), bx(0) as u64];
+        let out = rt.call(entry, &args)? as O;
+        drop(spec);
         // `EST.Out.ok (Except String (MethodsRef × Context × … × IO.Ref Core.State × SimpTheoremsArray))`.
         let ex = unsafe { ctor_get(out, 0) };
         if unsafe { tag(ex) } == 0 {
@@ -962,6 +964,7 @@ fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx) -> [O; 5] {
 /// `Leap.callbackSimpTheorems` applied to its arguments `fixed` (owned): a `MetaM SimpTheoremsArray`.
 fn callback_thms_closure<C: Core>(rt: &mut Rt<H<C>>, fixed: [O; 5]) -> R<O> {
     let f = rt.find_str("Leap.callbackSimpTheorems").expect("Leap.callbackSimpTheorems");
+    let f = super::boxed_function(rt, f)?;
     let arity = rt.arity(f).expect("IR of Leap.callbackSimpTheorems");
     unsafe {
         let c = alloc_closure(f as usize, arity as u16, fixed.len() as u16);
@@ -982,7 +985,6 @@ fn callback<C: Core>(rt: &mut Rt<H<C>>, h: &LeanFn, ctx: *mut SimpCtx, root: Exp
 /// Call `f` (borrowed) on `root` in the context `e`.
 fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut SimpCtx, root: Expr) -> R<Result<O, String>> {
     let depth = unsafe { (*ctx).discharge_depth };
-    let arg = expr(&mut rt.host, root);
     let t0 = crate::instr::count();
     let [methods, sctx, sref, meta_ctx, ms_ref, core_ctx, cs_ref] = e.objs;
     state::truncate(rt, e.versions);
@@ -1008,7 +1010,8 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
         *(ctor_scalar(s, 10, 4) as *mut u32) = depth;
         s
     };
-    for o in [f, arg, methods, sref, ms_ref, core_ctx, cs_ref] {
+    let arg = expr(&mut rt.host, root);
+    for o in [f, methods, sref, ms_ref, core_ctx, cs_ref] {
         inc(o);
     }
     let t1 = crate::instr::count();
