@@ -330,10 +330,6 @@ fn ctor_fields(ck: &mut Checker<'_>, c: &Ctor, params: &[Expr]) -> Result<(Vec<E
     ck.telescope(ty, |ck, _, a, binder| Ok(Some(ck.checked_local(a, Some(binder))?)))
 }
 pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
-    // The declaration's checks share values over its terms, which the
-    // committer reclaims after it, and over constants, which the nested
-    // auxiliaries of another declaration may name differently.
-    input.checks = Store::default();
     exactly(v, &["types", "ctors", "recs"])?;
     let inds = read_inds(input, v.field("types")?)?;
     let header = block_header(input, &inds)?;
@@ -381,7 +377,6 @@ pub(crate) fn add_typed(
     input: &mut Input,
     block: crate::declaration::InductiveBlock,
 ) -> Result<()> {
-    input.checks = Store::default();
     let names = block
         .types
         .iter()

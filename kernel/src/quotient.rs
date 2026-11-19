@@ -14,7 +14,6 @@ pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
     declare(input, d, kind)
 }
 pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
-    input.checks = crate::nbe::Store::default();
     let expected = match kind {
         "type" => "Quot",
         "ctor" => "Quot.mk",

@@ -598,14 +598,12 @@ impl Input {
             return Err("record must contain exactly one constructor".into());
         }
         if let Some(v) = v.get("inductive") {
-            crate::inductive::add(self, v)?;
-            self.count += 1;
-            return Ok(());
+            let result = crate::inductive::add(self, v);
+            return self.finish_package(result);
         }
         if let Some(v) = v.get("quot") {
-            crate::quotient::add(self, v)?;
-            self.count += 1;
-            return Ok(());
+            let result = crate::quotient::add(self, v);
+            return self.finish_package(result);
         }
         for (key, c) in [
             ("axiom", Constant::Axiom),
@@ -618,6 +616,15 @@ impl Input {
             }
         }
         Err("unknown record".into())
+    }
+    /// A package's intermediate NbE values may refer to its temporary terms
+    /// and auxiliary declarations. Only declarations and syntax escape the
+    /// check, so a subsequent package must start with a fresh store.
+    pub(crate) fn finish_package(&mut self, result: Result<()>) -> Result<()> {
+        self.checks = Store::default();
+        result?;
+        self.count += 1;
+        Ok(())
     }
     /// Add the record `v` of an axiom, definition, opaque constant or
     /// theorem.
@@ -1003,17 +1010,13 @@ impl Input {
         let result = crate::verified_driver::Results::finish(result);
         result.map_err(|mut error| { error.import(&mut self.t); error })
     }
-    /// Return the memory of the checking value stores: the pooled worker
-    /// stores and the store of the last inductive or quotient declaration's
-    /// checks. They hold only values and caches; declarations, handles and the
-    /// environment are kept, and later checks start with empty stores. Call it
-    /// after [`Input::flush`], with no checks queued.
+    /// Release the pooled workers' value stores after [`Input::flush`], with
+    /// no checks queued. Declarations and handles survive in the environment.
     pub fn release_checking_memory(&mut self) -> Result<()> {
         if !self.jobs.is_empty() || !self.pending.is_empty() {
             return Err("flush before releasing checking memory".into());
         }
         self.stores = Vec::new();
-        self.checks = Store::default();
         Ok(())
     }
     /// Finish all queued declaration checks, reporting the first failing
@@ -1146,7 +1149,8 @@ fn check_jobs(
         t = checked;
         store = kept;
         if let Err(e) = r {
-            return (t, store, Err(e.context(&env.names[job.decl.name as usize])));
+            // The diagnostic owns its syntax. A failed run has no more jobs.
+            return (t, Store::default(), Err(e.context(&env.names[job.decl.name as usize])));
         }
         let size = store.size();
         if size > STORE_BYTES {
