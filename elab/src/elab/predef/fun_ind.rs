@@ -43,7 +43,7 @@ type Cell = RefCell<St>;
 /// The error of `r` prefixed with the stage it comes from (Lean's `prependError`).
 fn at<T>(stage: &str, r: R<T>) -> R<T> {
     r.map_err(|e| match e {
-        crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("{stage}: {m}")),
+        crate::meta::Ex::Error(m) => crate::meta::Ex::Error(format!("{stage}: {m}").into()),
         e => e,
     })
 }

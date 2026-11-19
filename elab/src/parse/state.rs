@@ -49,13 +49,15 @@ struct ImportNode {
     name: String,
     imports: Vec<usize>,
     exported: Vec<usize>,
+    /// An immutable dependency whose import fold is the identity.
+    empty_dependency: bool,
 }
 
 impl ImportGraph {
     fn intern(&mut self, name: &str) -> usize {
         if let Some(&i) = self.index.get(name) { return i; }
         let i = self.nodes.len();
-        self.nodes.push(ImportNode { name: name.into(), imports: Vec::new(), exported: Vec::new() });
+        self.nodes.push(ImportNode { name: name.into(), imports: Vec::new(), exported: Vec::new(), empty_dependency: false });
         self.index.insert(name.into(), i);
         i
     }
@@ -66,6 +68,7 @@ impl ImportGraph {
         let exported = module.exported.iter().map(|m| self.intern(m)).collect();
         self.nodes[i].imports = imports;
         self.nodes[i].exported = exported;
+        self.nodes[i].empty_dependency = false;
     }
 
     fn post_order(&self, i: usize, done: &mut [bool], out: &mut Vec<usize>) {
@@ -152,12 +155,21 @@ impl Export {
         let node = &mut self.graph.nodes[self.graph.index[name]];
         node.imports.clear();
         node.exported.clear();
+        node.empty_dependency = false;
         Some(module)
     }
-    /// The modules whose entries a file importing `imports` sees, in the order Lean imports them: the
-    /// imports and transitively the imports each of them exports, ordered as Lean's `importModules` visits
-    /// the whole import graph (each module after its imports).
-    pub fn visible<'s>(&'s self, imports: &'s [String]) -> Vec<&'s str> {
+    /// Project modules delimit the dependency prefix even when stock exported no parser entries for
+    /// them. Their own builds can introduce categories used when later parser entries are compiled.
+    pub fn omit_empty_dependencies(&mut self, dependencies: &[String]) {
+        for name in dependencies {
+            if self.modules.get(name).is_some_and(|m| m.entries.is_empty()) {
+                self.graph.nodes[self.graph.index[name]].empty_dependency = true;
+            }
+        }
+    }
+    /// Visible sources of parser entries, in Lean's postorder. Both traversals include empty modules:
+    /// their exports decide visibility and their private imports can decide the order of two visible sources.
+    pub fn parser_sources<'s>(&'s self, imports: &'s [String]) -> Vec<&'s str> {
         let graph = &self.graph;
         let mut seen = vec![false; graph.nodes.len()];
         let mut stack: Vec<usize> = imports.iter().filter_map(|m| graph.index.get(m).copied()).collect();
@@ -172,7 +184,7 @@ impl Export {
         for m in imports {
             if let Some(&i) = graph.index.get(m) {
                 graph.post_order(i, &mut done, &mut order);
-                out.extend(order.drain(..).filter(|&j| seen[j]).map(|j| graph.nodes[j].name.as_str()));
+                out.extend(order.drain(..).filter(|&j| seen[j] && !graph.nodes[j].empty_dependency).map(|j| graph.nodes[j].name.as_str()));
             } else if missing.insert(m.as_str()) {
                 out.push(m.as_str());
             }
@@ -191,25 +203,31 @@ mod tests {
         let module = |imports: &[&str], exported: &[&str]| Module {
             imports: imports.iter().map(|s| (*s).into()).collect(),
             exported: exported.iter().map(|s| (*s).into()).collect(),
-            entries: Vec::new(),
+            entries: vec![(None, Entry::Kind(Name(3)))],
         };
         export.add("A".into(), module(&[], &[]));
         export.add("B".into(), module(&["A"], &[]));
         export.add("C".into(), module(&["B"], &["B"]));
         let imports = vec!["C".into(), "A".into(), "Missing".into(), "Missing".into()];
-        assert_eq!(export.visible(&imports), ["A", "B", "C", "Missing"]);
-        assert_eq!(export.visible(&["C".into()]), ["B", "C"]);
+        assert_eq!(export.parser_sources(&imports), ["A", "B", "C", "Missing"]);
+        assert_eq!(export.parser_sources(&["C".into()]), ["B", "C"]);
         let saved = export.remove("C").unwrap();
-        assert_eq!(export.visible(&imports), ["C", "A", "Missing"]);
+        assert_eq!(export.parser_sources(&imports), ["C", "A", "Missing"]);
         export.add("C".into(), saved);
-        assert_eq!(export.visible(&imports), ["A", "B", "C", "Missing"]);
+        assert_eq!(export.parser_sources(&imports), ["A", "B", "C", "Missing"]);
         export.add("C".into(), module(&["A"], &["A"]));
-        assert_eq!(export.visible(&imports), ["A", "C", "Missing"]);
+        assert_eq!(export.parser_sources(&imports), ["A", "C", "Missing"]);
         export.add("C".into(), module(&["Ghost"], &["Ghost"]));
-        assert_eq!(export.visible(&["C".into()]), ["Ghost", "C"]);
+        assert_eq!(export.parser_sources(&["C".into()]), ["Ghost", "C"]);
         export.add("Ghost".into(), module(&["A"], &["A"]));
-        assert_eq!(export.visible(&["C".into()]), ["A", "Ghost", "C"]);
+        assert_eq!(export.parser_sources(&["C".into()]), ["A", "Ghost", "C"]);
+        let mut empty = module(&["Ghost"], &["Ghost"]);
+        empty.entries.clear();
+        export.add("Bridge".into(), empty);
+        assert_eq!(export.parser_sources(&["Bridge".into(), "B".into()]), ["A", "Ghost", "Bridge", "B"]);
+        export.omit_empty_dependencies(&["Bridge".into()]);
+        assert_eq!(export.parser_sources(&["Bridge".into()]), ["A", "Ghost"]);
         let restored = Export::from_modules(export.builtin, export.modules);
-        assert_eq!(restored.visible(&["C".into()]), ["A", "Ghost", "C"]);
+        assert_eq!(restored.parser_sources(&["C".into()]), ["A", "Ghost", "C"]);
     }
 }

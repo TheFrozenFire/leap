@@ -212,7 +212,7 @@ fn alter<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: O, value: O, node: O, h: us
                 return Ok(collision(cell, old_keys, values));
             }
             inc(key);
-            return Ok(map_insert::<DiscrKey>(node, h, depth, key, create(keys, value, 1)));
+            return Ok(map_insert::<DiscrKey>(node, h, depth, key, create(rt, keys, value, 1)));
         }
         let (cell, entries) = take_one(node);
         let entries = lean_rt::prims::array::exclusive(entries, 0);
@@ -221,7 +221,7 @@ fn alter<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: O, value: O, node: O, h: us
         *array_data(entries).add(j) = bx(2);
         let new = if is_scalar(entry) {
             inc(key);
-            join(bx(0), key, create(keys, value, 1))
+            join(bx(0), key, create(rt, keys, value, 1))
         } else if tag(entry) == 1 {
             let (cell, child) = take_one(entry);
             let child = alter::<C, V>(rt, keys, value, child, h >> 5, depth + 1, key)?;
@@ -240,7 +240,7 @@ fn alter<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: O, value: O, node: O, h: us
                 join(cell, key, insert::<C, V>(rt, keys, value, 1, child)?)
             } else {
                 dec(cell);
-                one(bx(0), 1, collision(bx(0), lean_rt::prims::array::mk_array(&[old_key, key]), lean_rt::prims::array::mk_array(&[child, create(keys, value, 1)])))
+                one(bx(0), 1, collision(bx(0), lean_rt::prims::array::mk_array(&[old_key, key]), lean_rt::prims::array::mk_array(&[child, create(rt, keys, value, 1)])))
             }
         };
         *array_data(entries).add(j) = new;

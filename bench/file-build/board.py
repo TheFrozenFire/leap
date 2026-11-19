@@ -37,7 +37,7 @@ def count(row, p, k=1):
     rows[row][p] += k
 
 
-STAGES = ('load', 'parse', 'elaborate', 'check', 'write')
+STAGES = ('load', 'parse', 'elaborate', 'compile', 'check', 'write')
 
 
 def blocker(s):

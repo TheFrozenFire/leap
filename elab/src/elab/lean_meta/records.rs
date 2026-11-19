@@ -165,9 +165,13 @@ fn scope(v: &Value) -> R<A> {
 
 /// The `RecordEntry`s (an owned array) of native record `v`, made in `env` (borrowed), and whether they are final:
 /// those of a declaration `env` does not have yet are made again once it does.
+/// The records of a declaration in an extension whose entry is its name, in `Leap.tagEntries`'s order of kinds.
+const TAGS: [&str; 11] = ["meta", "noncomputable", "auxRecursor", "ctorElim", "matcherLike", "defeq", "backwardDefeq", "protected", "namespace",
+    "elabAsElim", "matchPattern"];
+
 pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, v: &Value) -> R<(O, bool)> {
     let has = |k: &str| v.get(k).is_some();
-    let env_dependent = has("reducibility") || has("congrKinds") || has("funIndInfo");
+    let env_dependent = has("reducibility") || has("congrKinds") || has("funIndInfo") || has("instance");
     let out = if let Some(set) = v.get("simp") {
         let set = A::O(name(set)?);
         if has("unfold") {
@@ -209,9 +213,17 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, v: &Value) -> R<(O, boo
     } else if has("reducibility") {
         let args = vec![name_at(v, "reducibility")?, A::O(str_of(field(v, "status")?)?), scope(v)?];
         call(rt, "Leap.reducibilityEntries", Some(env), args, true)?
-    } else if let Some(kind) = ["meta", "noncomputable", "auxRecursor", "ctorElim", "matcherLike", "defeq", "backwardDefeq"].iter().position(|&k| has(k)) {
-        let k = ["meta", "noncomputable", "auxRecursor", "ctorElim", "matcherLike", "defeq", "backwardDefeq"][kind];
-        call(rt, "Leap.tagEntries", None, vec![A::O(bx(kind)), name_at(v, k)?], true)?
+    } else if let Some(kind) = TAGS.iter().position(|&k| has(k)) {
+        call(rt, "Leap.tagEntries", None, vec![A::O(bx(kind)), name_at(v, TAGS[kind])?], true)?
+    } else if has("customEliminator") {
+        let args = vec![name_at(v, "customEliminator")?, bool_at(v, "induction")?, array_at(v, "typeNames", name)?, scope(v)?];
+        call(rt, "Leap.customEliminatorEntries", None, args, true)?
+    } else if has("unificationHint") {
+        let args = vec![name_at(v, "unificationHint")?, keys_at(rt, v, "keys")?, scope(v)?];
+        call(rt, "Leap.unificationHintEntries", None, args, true)?
+    } else if has("instance") {
+        let args = vec![name_at(v, "instance")?, keys_at(rt, v, "keys")?, nat_at(v, "priority")?, array_at(v, "synthOrder", nat_of)?, scope(v)?];
+        call(rt, "Leap.instanceEntries", Some(env), args, true)?
     } else if has("noConfusion") {
         let per_ctor = has("fields");
         let (fields, lhs, rhs) = if per_ctor {

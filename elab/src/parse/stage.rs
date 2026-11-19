@@ -203,7 +203,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
             let kind = got.node_kind().map(|k| e.m.st.names.display(k)).unwrap_or_default();
             let res = match &res {
                 Ok(()) => "ok".to_string(),
-                Err(crate::meta::Ex::Error(x)) => x.clone(),
+                Err(crate::meta::Ex::Error(x)) => x.to_string(),
                 Err(_) => "postponed".into(),
             };
             let fx: Vec<String> = effects.parser.iter().map(|p| match p {
@@ -244,7 +244,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
         {
             let kind = got.node_kind().map(|k| e.m.st.names.display(k)).unwrap_or_default();
             let (why, blocks) = match &res {
-                Err(crate::meta::Ex::Error(msg)) => (msg.clone(), true),
+                Err(crate::meta::Ex::Error(msg)) => (msg.to_string(), true),
                 Err(_) => ("postponed or out of fuel".into(), true),
                 Ok(()) => (format!("its parser state change differs: {d}"), false),
             };

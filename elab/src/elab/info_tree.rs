@@ -220,7 +220,7 @@ impl<C: Core> Elab<C> {
         let trees = match c {
             Context::Command if self.info_readers > 0 => match self.lean_meta_info_trees(&trees, &self.info.assignment.clone()) {
                 Some(Ok(ts)) => ts.into_iter().map(Tree::Frozen).collect(),
-                Some(Err(m)) => return Err(crate::meta::Ex::Error(m)),
+                Some(Err(m)) => return Err(crate::meta::Ex::Error(m.into())),
                 None => trees,
             },
             _ => trees,

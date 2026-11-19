@@ -45,9 +45,94 @@ pub enum Transparency {
     All,
 }
 
+/// An error message: its text, and for a message made of terms, its structure in the local context it was made in,
+/// from which Lean code receives the error as Lean raises it, for Lean's pretty printer to render.
+#[derive(Clone)]
+pub struct ErrMsg(Box<ErrBody>);
+
+#[derive(Clone)]
+struct ErrBody {
+    text: String,
+    structure: Option<(Msg, Ctx)>,
+}
+
+/// A message's structure, for Lean code to raise the error as Lean does.
+#[derive(Clone)]
+pub enum Msg {
+    /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
+    /// metavariables instantiated).
+    Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
+}
+
+/// The Lean core `MetaM` functions that raise native errors as Lean raises them.
+#[derive(Clone, Copy, Debug)]
+pub enum LeanThrow {
+    /// `throwAppTypeMismatch f a`.
+    AppTypeMismatch,
+}
+
+impl LeanThrow {
+    pub fn name(self) -> &'static str {
+        match self {
+            LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
+        }
+    }
+}
+
+impl ErrMsg {
+    /// A message made of terms in local context `ctx`; `text` is how the engine shows it.
+    pub fn structured(text: String, msg: Msg, ctx: Ctx) -> ErrMsg {
+        ErrMsg(Box::new(ErrBody { text, structure: Some((msg, ctx)) }))
+    }
+    pub fn structure(&self) -> Option<&(Msg, Ctx)> {
+        self.0.structure.as_ref()
+    }
+    pub fn into_text(self) -> String {
+        self.0.text
+    }
+}
+
+impl From<String> for ErrMsg {
+    fn from(text: String) -> ErrMsg {
+        ErrMsg(Box::new(ErrBody { text, structure: None }))
+    }
+}
+
+impl From<&str> for ErrMsg {
+    fn from(text: &str) -> ErrMsg {
+        ErrMsg::from(text.to_string())
+    }
+}
+
+impl std::ops::Deref for ErrMsg {
+    type Target = String;
+    fn deref(&self) -> &String {
+        &self.0.text
+    }
+}
+
+impl std::fmt::Display for ErrMsg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0.text)
+    }
+}
+
+impl std::fmt::Debug for ErrMsg {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0.text, f)
+    }
+}
+
+impl Ex {
+    /// `Ex::Error` of a message's text, for `map_err`.
+    pub fn error(text: impl Into<ErrMsg>) -> Ex {
+        Ex::Error(text.into())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Ex {
-    Error(String),
+    Error(ErrMsg),
     /// Elaboration must wait for more information (Lean's `postpone`).
     Postpone,
     /// Unification is stuck on an unassigned metavariable (`isDefEqStuck`).
@@ -64,7 +149,8 @@ pub type R<T> = Result<T, Ex>;
 pub const MAX_REC_DEPTH_MESSAGE: &str = "maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit\nuse `set_option diagnostics true` to get diagnostic information";
 
 pub fn err<T>(s: impl Into<String>) -> R<T> {
-    Err(Ex::Error(s.into()))
+    let text: String = s.into();
+    Err(Ex::Error(text.into()))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

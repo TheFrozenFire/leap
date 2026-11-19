@@ -58,21 +58,68 @@ impl Resolve for Slots {
     }
 }
 
-/// The inline forms native code runs, the function's call being the fallback: `Nat` and fixed-width operations on
-/// scalars (Lean core's functions of those names, whatever implements them), and `Array` reads, whose functions must
-/// borrow their object arguments (the loader checks it).
-fn inline_form(name: &str, nargs: usize) -> Option<Bi> {
+/// An operation native code runs inline in its common case, the function's call being the fallback.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Form {
+    /// `Nat` and fixed-width operations on scalars, `Array` sizes and reads by index.
+    Bi(Bi),
+    PtrAddr,
+    NameEq,
+    StrEq,
+    RefGet,
+    RefTake,
+    Push,
+    Set { usize: bool },
+    GetD { owned: bool },
+    /// `UIntN.ofNat` of a small number.
+    OfNat(u8),
+    MixHash,
+}
+
+impl Form {
+    /// What the function must take owned or borrowed, by argument (`b` borrowed, `o` owned, `-` either), or `B` for
+    /// every object argument borrowed: the loader checks it. Forms reading scalars only have no requirement.
+    fn rule(self) -> Option<&'static str> {
+        match self {
+            Form::Bi(Bi::ArraySize | Bi::ArrayUSize | Bi::Get { .. }) | Form::PtrAddr | Form::NameEq | Form::StrEq
+            | Form::RefGet | Form::RefTake | Form::GetD { .. } => Some("B"),
+            Form::Push => Some("-oo"),
+            Form::Set { .. } => Some("-o-o"),
+            _ => None,
+        }
+    }
+}
+
+/// The inline form of a call of `name` on `nargs` arguments. The scalar forms are Lean core's functions of those names,
+/// whatever implements them; the forms on objects mirror the runtime's primitives of the name, and the functions must
+/// take their arguments as [`Form::rule`] says.
+fn inline_form(name: &str, nargs: usize) -> Option<Form> {
+    match name {
+        "String.decEq" if nargs == 2 => return Some(Form::StrEq),
+        "UInt8.ofNat" | "UInt16.ofNat" | "UInt32.ofNat" | "UInt64.ofNat" | "USize.ofNat" if nargs == 1 => {
+            let bits = match name { "UInt8.ofNat" => 8, "UInt16.ofNat" => 16, "UInt32.ofNat" => 32, _ => 64 };
+            return Some(Form::OfNat(bits));
+        }
+        _ => {}
+    }
     let bi = builtin(name)?;
-    let ok = match bi {
-        Bi::NatAdd | Bi::NatSub | Bi::NatMul | Bi::NatDiv | Bi::NatMod | Bi::NatEq | Bi::NatLt | Bi::NatLe => nargs == 2,
+    Some(match bi {
+        Bi::NatAdd | Bi::NatSub | Bi::NatMul | Bi::NatDiv | Bi::NatMod | Bi::NatEq | Bi::NatLt | Bi::NatLe if nargs == 2 => Form::Bi(bi),
         Bi::Add(_) | Bi::Sub(_) | Bi::Mul(_) | Bi::Land(_) | Bi::Lor(_) | Bi::Xor(_) | Bi::Shl(_) | Bi::Shr(_)
-        | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) => nargs == 2,
-        Bi::ToNat(_) | Bi::Trunc(_) => nargs == 1,
-        Bi::ArraySize | Bi::ArrayUSize => nargs == 2,
-        Bi::Get { .. } => nargs >= 3,
-        _ => false,
-    };
-    ok.then_some(bi)
+        | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) if nargs == 2 => Form::Bi(bi),
+        Bi::ToNat(_) | Bi::Trunc(_) if nargs == 1 => Form::Bi(bi),
+        Bi::ArraySize | Bi::ArrayUSize if nargs == 2 => Form::Bi(bi),
+        Bi::Get { .. } if nargs >= 3 => Form::Bi(bi),
+        Bi::PtrAddr if nargs == 2 => Form::PtrAddr,
+        Bi::NameEq if nargs == 2 => Form::NameEq,
+        Bi::RefGet if nargs == 4 => Form::RefGet,
+        Bi::RefTake if nargs == 4 => Form::RefTake,
+        Bi::Push if nargs == 3 => Form::Push,
+        Bi::Set { usize } if nargs >= 4 => Form::Set { usize },
+        Bi::GetD { owned } if nargs == 4 => Form::GetD { owned },
+        Bi::MixHash if nargs == 2 => Form::MixHash,
+        _ => return None,
+    })
 }
 
 struct Lits {
@@ -117,7 +164,7 @@ struct Fun<'a> {
     nslots: usize,
     slots: &'a [Slot],
     lits: &'a mut Lits,
-    prims: &'a mut Vec<String>,
+    prims: &'a mut Vec<(String, &'static str)>,
     /// The words of the argument buffer runtime calls take.
     buf: usize,
     /// Where the module's IR image is mapped, and its size.
@@ -513,6 +560,155 @@ impl Fun<'_> {
         }
     }
 
+    /// An inline form on objects (or `mixHash`) on argument words `vs`, calling slot `k` where it does not apply.
+    fn inline_obj(&mut self, form: Form, k: u32, vs: &[String]) -> String {
+        match form {
+            Form::PtrAddr => return vs[1].clone(),
+            Form::MixHash => {
+                // `lean_uint64_mix_hash`.
+                let m = 0xc6a4a7935bd1e995u64;
+                let k1 = self.t();
+                self.line(&format!("{k1} = mul i64 {}, {}", vs[1], m as i64));
+                let k2 = self.t();
+                self.line(&format!("{k2} = lshr i64 {k1}, 47"));
+                let k3 = self.t();
+                self.line(&format!("{k3} = xor i64 {k1}, {k2}"));
+                let k4 = self.t();
+                self.line(&format!("{k4} = xor i64 {k3}, {}", m as i64));
+                let h1 = self.t();
+                self.line(&format!("{h1} = xor i64 {}, {k4}", vs[0]));
+                let h2 = self.t();
+                self.line(&format!("{h2} = mul i64 {h1}, {}", m as i64));
+                return h2;
+            }
+            Form::RefGet | Form::RefTake => {
+                let p = self.at(&vs[2], 8);
+                let v = self.t();
+                self.line(&format!("{v} = load i64, ptr {p}"));
+                if form == Form::RefTake {
+                    self.line(&format!("store i64 1, ptr {p}"));
+                } else {
+                    self.inc_n(&v, 1);
+                }
+                return v;
+            }
+            _ => {}
+        }
+        let (fast, slow, done) = (self.l(), self.l(), self.l());
+        // The condition of the common case, then its value there.
+        let cond = match form {
+            Form::NameEq | Form::StrEq => {
+                let c = self.t();
+                self.line(&format!("{c} = icmp eq i64 {}, {}", vs[0], vs[1]));
+                c
+            }
+            Form::OfNat(_) => self.is_scalar(&vs[0]),
+            Form::GetD { .. } => {
+                let s = self.is_scalar(&vs[3]);
+                let ok = self.l();
+                let r = self.t();
+                // Evaluate the bound only for a small index.
+                self.line(&format!("br i1 {s}, label %{ok}, label %{slow}"));
+                self.begin(&ok);
+                let i = self.unbx(&vs[3]);
+                let n = self.load("i64", &vs[2], 8);
+                self.line(&format!("{r} = icmp ult i64 {i}, {n}"));
+                r
+            }
+            Form::Push => {
+                let rc = self.load("i32", &vs[1], 0);
+                let e = self.t();
+                self.line(&format!("{e} = icmp eq i64 {rc}, 1"));
+                let n = self.load("i64", &vs[1], 8);
+                let cap = self.load("i64", &vs[1], 16);
+                let room = self.t();
+                self.line(&format!("{room} = icmp ult i64 {n}, {cap}"));
+                let c = self.t();
+                self.line(&format!("{c} = and i1 {e}, {room}"));
+                c
+            }
+            Form::Set { usize } => {
+                let ok = self.l();
+                if !usize {
+                    let s = self.is_scalar(&vs[2]);
+                    self.line(&format!("br i1 {s}, label %{ok}, label %{slow}"));
+                    self.begin(&ok);
+                }
+                let i = if usize { vs[2].clone() } else { self.unbx(&vs[2]) };
+                let rc = self.load("i32", &vs[1], 0);
+                let e = self.t();
+                self.line(&format!("{e} = icmp eq i64 {rc}, 1"));
+                let n = self.load("i64", &vs[1], 8);
+                let inb = self.t();
+                self.line(&format!("{inb} = icmp ult i64 {i}, {n}"));
+                let c = self.t();
+                self.line(&format!("{c} = and i1 {e}, {inb}"));
+                c
+            }
+            _ => unreachable!("{form:?}"),
+        };
+        self.line(&format!("br i1 {cond}, label %{fast}, label %{slow}"));
+        self.begin(&fast);
+        let v = match form {
+            Form::NameEq | Form::StrEq => "1".to_string(),
+            Form::OfNat(bits) => {
+                let x = self.unbx(&vs[0]);
+                if bits == 64 { x } else {
+                    let m = self.t();
+                    self.line(&format!("{m} = and i64 {x}, {}", (1u64 << bits) - 1));
+                    m
+                }
+            }
+            Form::GetD { owned } => {
+                let i = self.unbx(&vs[3]);
+                let off = self.t();
+                self.line(&format!("{off} = shl i64 {i}, 3"));
+                let base = self.at(&vs[2], 24);
+                let p = self.t();
+                self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
+                let x = self.t();
+                self.line(&format!("{x} = load i64, ptr {p}"));
+                if owned { self.inc_n(&x, 1); }
+                x
+            }
+            Form::Push => {
+                let n = self.load("i64", &vs[1], 8);
+                let off = self.t();
+                self.line(&format!("{off} = shl i64 {n}, 3"));
+                let base = self.at(&vs[1], 24);
+                let p = self.t();
+                self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
+                self.line(&format!("store i64 {}, ptr {p}", vs[2]));
+                let n1 = self.t();
+                self.line(&format!("{n1} = add i64 {n}, 1"));
+                self.store("i64", &vs[1], 8, &n1);
+                vs[1].clone()
+            }
+            Form::Set { usize } => {
+                let i = if usize { vs[2].clone() } else { self.unbx(&vs[2]) };
+                let off = self.t();
+                self.line(&format!("{off} = shl i64 {i}, 3"));
+                let base = self.at(&vs[1], 24);
+                let p = self.t();
+                self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
+                let old = self.t();
+                self.line(&format!("{old} = load i64, ptr {p}"));
+                self.dec(&old);
+                self.line(&format!("store i64 {}, ptr {p}", vs[3]));
+                vs[1].clone()
+            }
+            _ => unreachable!("{form:?}"),
+        };
+        let fast_end = self.cur();
+        self.line(&format!("br label %{done}"));
+        self.begin(&slow);
+        let s = self.call_slot(k, vs, false);
+        let slow_end = self.cur();
+        self.line(&format!("br label %{done}"));
+        self.begin(&done);
+        self.phi((&v, &fast_end), (&s, &slow_end))
+    }
+
     fn block(&mut self, b: &Block) {
         let n = b.instrs.len();
         // A call whose result the block returns, directly or through a join point that only returns its parameter.
@@ -692,9 +888,12 @@ impl Fun<'_> {
                 }
                 let vs: Vec<String> = ys.iter().map(|a| self.arg(a)).collect();
                 let name = name_string(self.slots[*g as usize].name);
-                if let Some(bi) = inline_form(&name, ys.len()) {
-                    if matches!(bi, Bi::ArraySize | Bi::ArrayUSize | Bi::Get { .. }) && !self.prims.contains(&name) { self.prims.push(name); }
-                    return self.inline(bi, *g, &vs);
+                if let Some(form) = inline_form(&name, ys.len()) {
+                    if let Some(rule) = form.rule() && !self.prims.iter().any(|p| p.0 == name) { self.prims.push((name, rule)); }
+                    return match form {
+                        Form::Bi(bi) => self.inline(bi, *g, &vs),
+                        _ => self.inline_obj(form, *g, &vs),
+                    };
                 }
                 self.call_slot(*g, &vs, false)
             }
@@ -856,6 +1055,12 @@ thread_local! {
     static MSGS: std::cell::RefCell<Vec<(String, Vec<u8>)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// The LLVM symbol of a function's code (named by its Lean name, for profiles), its interpreter entry (`#entry`) or a
+/// slot's stub (`#stub`).
+fn symbol_of(name: &str, suffix: &str) -> String {
+    format!("@\"{}{suffix}\"", bytes_lit(name.as_bytes()))
+}
+
 fn scalar_ty(t: &Ty) -> &'static str {
     match t {
         Ty::U8 => "i8",
@@ -971,7 +1176,8 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
         let buf = f.buf;
         let nparams = f.nparams;
         let params: Vec<String> = (0..nparams).map(|i| format!("i64 %a{i}")).collect();
-        let _ = writeln!(out, "; {fname}\ndefine internal tailcc i64 @f{fi}(ptr %ctx{}{}) {{\nentry:", if params.is_empty() { "" } else { ", " }, params.join(", "));
+        let sym = symbol_of(&fname, "");
+        let _ = writeln!(out, "define internal tailcc i64 {sym}(ptr %ctx{}{}) {{\nentry:", if params.is_empty() { "" } else { ", " }, params.join(", "));
         for v in 0..code.nvars {
             let _ = writeln!(out, "  %v{v} = alloca i64");
         }
@@ -989,7 +1195,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
         }
         // The interpreter's entry.
         let loads: Vec<String> = (0..nparams).map(|i| format!("  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load i64, ptr %p{i}")).collect();
-        let _ = writeln!(out, "define internal i64 @f{fi}.a(ptr %ctx, ptr %args) {{\n{}\n  %r = call tailcc i64 @f{fi}(ptr %ctx{}{})\n  ret i64 %r\n}}\n",
+        let _ = writeln!(out, "define internal i64 {}(ptr %ctx, ptr %args) {{\n{}\n  %r = call tailcc i64 {sym}(ptr %ctx{}{})\n  ret i64 %r\n}}\n", symbol_of(&fname, "#entry"),
             loads.join("\n"), if params.is_empty() { "" } else { ", " }, params.join(", "));
         funs.push((head.name, fi, sig_hash(&head.params, head.ret)));
     }
@@ -997,7 +1203,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
     for (k, s) in slots.slots.iter().enumerate() {
         let Some(n) = s.arity else { continue };
         let params: Vec<String> = (0..n).map(|i| format!("i64 %a{i}")).collect();
-        let _ = writeln!(out, "define internal tailcc i64 @s{k}(ptr %ctx, {}) {{\n  %buf = alloca [{n} x i64]", params.join(", "));
+        let _ = writeln!(out, "define internal tailcc i64 {}(ptr %ctx, {}) {{\n  %buf = alloca [{n} x i64]", symbol_of(&name_string(s.name), "#stub"), params.join(", "));
         for i in 0..n {
             let _ = writeln!(out, "  %p{i} = getelementptr i64, ptr %buf, i64 {i}\n  store i64 %a{i}, ptr %p{i}");
         }
@@ -1018,23 +1224,27 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
     for (j, (_, s)) in lits.items.iter().enumerate() {
         cstr(&mut out, &format!("lit.{j}"), s.as_bytes());
     }
-    for (i, p) in prims.iter().enumerate() {
+    for (i, (p, rule)) in prims.iter().enumerate() {
         let n = lean_rt::images::mk_name(p);
         cstr(&mut out, &format!("prim.{i}"), &encode_name(n));
+        cstr(&mut out, &format!("prim.rule.{i}"), format!("{rule}\0").as_bytes());
     }
-    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (_, fi, sig))| format!("{{ ptr, ptr, ptr, i64 }} {{ ptr @fn.name.{i}, ptr @f{fi}, ptr @f{fi}.a, i64 {sig} }}")).collect();
+    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (n, _, sig))| {
+        let n = name_string(*n);
+        format!("{{ ptr, ptr, ptr, i64 }} {{ ptr @fn.name.{i}, ptr {}, ptr {}, i64 {sig} }}", symbol_of(&n, ""), symbol_of(&n, "#entry"))
+    }).collect();
     let _ = writeln!(out, "@funs = private constant [{} x {{ ptr, ptr, ptr, i64 }}] [{}]", funs.len(), fun_entries.join(", "));
     let names: Vec<String> = (0..nslots).map(|k| format!("ptr @slot.name.{k}")).collect();
     let _ = writeln!(out, "@slot.names = private constant [{nslots} x ptr] [{}]", names.join(", "));
-    let stubs: Vec<String> = slots.slots.iter().enumerate().map(|(k, s)| if s.arity.is_some() { format!("ptr @s{k}") } else { "ptr null".into() }).collect();
+    let stubs: Vec<String> = slots.slots.iter().map(|s| if s.arity.is_some() { format!("ptr {}", symbol_of(&name_string(s.name), "#stub")) } else { "ptr null".into() }).collect();
     let _ = writeln!(out, "@slot.stubs = private constant [{nslots} x ptr] [{}]", stubs.join(", "));
     let lit_entries: Vec<String> = lits.items.iter().enumerate().map(|(j, (kind, s))| {
         let len = if *kind == 2 { s.clone() } else { s.len().to_string() };
         format!("{{ i64, ptr, i64 }} {{ i64 {kind}, ptr @lit.{j}, i64 {len} }}")
     }).collect();
     let _ = writeln!(out, "@lits = private constant [{} x {{ i64, ptr, i64 }}] [{}]", lits.items.len(), lit_entries.join(", "));
-    let prim_entries: Vec<String> = (0..prims.len()).map(|i| format!("ptr @prim.{i}")).collect();
-    let _ = writeln!(out, "@prims = private constant [{} x ptr] [{}]", prims.len(), prim_entries.join(", "));
+    let prim_entries: Vec<String> = (0..prims.len()).map(|i| format!("{{ ptr, ptr }} {{ ptr @prim.{i}, ptr @prim.rule.{i} }}")).collect();
+    let _ = writeln!(out, "@prims = private constant [{} x {{ ptr, ptr }}] [{}]", prims.len(), prim_entries.join(", "));
     let _ = writeln!(out, "@{symbol} = constant {{ ptr, ptr, ptr, i64, ptr, i64, ptr, ptr, i64, ptr, i64, ptr }} {{ ptr @modidx, ptr @mod.name, ptr @mod.hash, i64 {}, ptr @funs, i64 {nslots}, ptr @slot.names, ptr @slot.stubs, i64 {}, ptr @lits, i64 {}, ptr @prims }}",
         funs.len(), lits.items.len(), prims.len());
     out
