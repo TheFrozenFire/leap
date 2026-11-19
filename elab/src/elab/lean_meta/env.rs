@@ -1790,6 +1790,22 @@ pub fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<
     Ok(out)
 }
 
+/// A scoped extension can change its active state without appending an exportable entry
+/// (`ScopedEnvExtension.addLocalEntry`). Replaying this module's records cannot recreate that change.
+pub(super) fn local_scoped_change<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O, i: usize) -> R<bool> {
+    if scoped_descr(rt, i)?.is_none() {
+        return Ok(false);
+    }
+    let p = persistent_ext(rt, i)?.expect("a scoped extension is persistent");
+    let ext = unsafe { ctor_get(p, 0) };
+    let before = state(rt, ext, exts_version(env_exts(env0)?)?)?;
+    let after = state(rt, ext, exts_version(env_exts(env)?)?)?;
+    // PersistentEnvExtensionState.state is the ScopedEnvExtension.StateStack;
+    // global and scoped additions cons onto newEntries, while local additions only change stateStack.
+    let entries = |s: &State| unsafe { ctor_get(ctor_get(s.0, 1), 2) };
+    Ok(entries(&before) == entries(&after))
+}
+
 /// The extensions without a persistent part whose states differ between environments `env0` and `env` (borrowed).
 pub fn changed_plain_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<usize>> {
     let (v0, v) = (exts_version(env_exts(env0)?)?, exts_version(env_exts(env)?)?);
