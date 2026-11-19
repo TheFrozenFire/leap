@@ -45,7 +45,8 @@ fn command() {
             tactic_dump::init(&build::layout::source(p(2), &args[7]), p(6), args[8].parse().expect("START"), args[9].parse().expect("END"), &args[10..]);
             build::driver::build(p(2), p(3), p(4), p(5), std::path::Path::new(""), p(6), &args[7..8]);
         }
-        Some("build") => {
+        Some("build") => std::process::exit(build::recovery::supervise(&args[2..])),
+        Some("build-worker") => {
             lean_rt::obj::prepare_file_build_allocator();
             // build PROJECT EXPORT META PARSE KERNEL OUT [MODULE…]: build every module of the project checked out at
             // PROJECT, or the named ones and the project modules they import (build/driver.rs).
