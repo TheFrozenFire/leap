@@ -16,6 +16,7 @@
 //! compatible with stock's (`equiv::compatible`), and the user instructions of each stage.
 //! `OUT/deps/roots.txt` lists the dependency modules the project's modules import, one per line.
 use super::layout::Layout;
+use super::recovery::{self, Phase, Recovery};
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
@@ -65,8 +66,9 @@ impl Stages {
     }
 }
 
-pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String]) {
+pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>) {
     let startup = crate::instr::count_with_workers();
+    let recovery = Recovery::start();
     std::fs::create_dir_all(out).expect("create OUT");
     let memory = super::memory::Tracker::start(out);
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
@@ -84,7 +86,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     startup_phase("input plan", &mut phase);
     let snap = deps.join("snap");
     let cache_lease = deps_snapshot(&dexport, &dmeta, &snap, export);
-    crate::elab::lean_meta::set_build_imports(&roots, &cache_lease.path);
+    crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..], &cache_lease.path);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;
@@ -159,12 +161,14 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     startup_phase("compile-time import plan", &mut phase);
     let mut e = crate::elab::Elab::new(m);
     e.compiled_at_once = compiled_at_once;
+    let parser_boot = parser_bootstrap.map(|dir| load_parser_bootstrap(dir, &mut e.m.st.names));
+    let boot_key = parser_bootstrap.map(|dir| super::cache::dependencies(&[dir]));
     let first_parser_name = e.m.st.names.len();
     let runtime = crate::elab::lean_meta::cache_inputs::<crate::meta::Meta>();
     startup_phase("Lean runtime load", &mut phase);
     crate::elab::lean_meta::plan_imports(&e,
         (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| k as u32));
-    let plan = bincode::serialize(&(&layout.names, &layout.imports, &parser_prefixes)).expect("parser import plan");
+    let plan = bincode::serialize(&(&layout.names, &layout.imports, &parser_prefixes, &boot_key)).expect("parser import plan");
     let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
     drop(plan);
     drop(runtime);
@@ -173,7 +177,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let restored = cached.is_some();
     let ps = cached.unwrap_or_else(|| {
         let st = &mut e.m.st;
-        let mut src = crate::parse::parsers::Src { names: &mut st.names, ex: &st.ex, env: &e.m.env };
+        let boot = parser_boot.as_ref().map(|(ex, env)| (ex, env));
+        let mut src = crate::parse::parsers::Src { names: &mut st.names, ex: &st.ex, env: &e.m.env, boot };
         let mut ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
         ps.dependencies(&pexport);
         ps
@@ -182,14 +187,15 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     // `lake build` runs Lean's command line, which sets `Elab.async` where the project leaves it unset.
     e.m.project_opts.set("Elab.async", "true");
     crate::tactic_dump::options(&mut e);
-    let mut cx = Cx { e, ps, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
+    let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
         stock_parse, visibility, out: out.to_path_buf() };
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
     cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
     if restored { crate::parse::cache::bind(&mut cx.ps); }
     {
         let st = &mut cx.e.m.st;
-        let mut src = crate::parse::parsers::Src { names: &mut st.names, ex: &st.ex, env: &cx.e.m.env };
+        let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
+        let mut src = crate::parse::parsers::Src { names: &mut st.names, ex: &st.ex, env: &cx.e.m.env, boot };
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
     }
     if !restored {
@@ -225,34 +231,48 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let module_start = crate::instr::count_with_workers();
         let mut stages = Stages::default();
         let start = cx.e.m.env.len();
-        let s = match blocker {
-            Some(j) => Status::Blocked { by: layout.names[j].clone() },
-            None => {
-                let exported: Vec<String> = (layout.imports[k].iter()).filter(|(_, f)| f.contains('p')).map(|(j, _)| layout.names[*j].clone()).collect();
-                // Messages Lean code logged outside a module's commands are not the module's.
-                drop(crate::elab::lean_meta::take_module_messages());
-                let s = module(&mut cx, project, m, layout.stock[k], exported, &mut stages);
-                // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
-                let msgs = crate::elab::lean_meta::take_module_messages();
-                if !msgs.is_empty() {
-                    std::fs::write(cx.out.join(format!("{m}.messages")), msgs.join("\n") + "\n").expect("module messages");
-                }
-                s
+        let failure = recovery.failure(m);
+        let s = if let Some(j) = blocker {
+            Status::Blocked { by: layout.names[j].clone() }
+        } else if let Some(failure) = failure {
+            let reason = failure.build.clone().unwrap_or_else(|| format!("installing stock stand-in: {}",
+                failure.stand_in.as_deref().expect("a recorded panic")));
+            Status::Failed { stage: "panic", command: None, line: None, kind: None, reason }
+        } else {
+            recovery.enter(m, Phase::Build);
+            let exported: Vec<String> = (layout.imports[k].iter()).filter(|(_, f)| f.contains('p')).map(|(j, _)| layout.names[*j].clone()).collect();
+            // Messages Lean code logged outside a module's commands are not the module's.
+            drop(crate::elab::lean_meta::take_module_messages());
+            let s = module(&mut cx, project, m, layout.stock[k], exported, &mut stages);
+            // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
+            let msgs = crate::elab::lean_meta::take_module_messages();
+            if !msgs.is_empty() {
+                std::fs::write(cx.out.join(format!("{m}.messages")), msgs.join("\n") + "\n").expect("module messages");
             }
+            s
         };
         present[k] = matches!(s, Status::Built { .. });
         let mut stood_in = None;
         if !crate::tactic_dump::enabled() && let Status::Failed { .. } = s {
-            let i0 = crate::instr::count_with_workers();
-            if let Some(kernel) = &mut cx.e.m.kernel {
-                kernel.rollback_module().expect("rollback the kernel module transaction");
-            }
-            stages.check += crate::instr::count_with_workers() - i0;
-            let parse = cx.stock_parse.remove(m).unwrap_or_default();
-            let visibility = cx.visibility[layout.stock[k]].clone();
-            let i0 = crate::instr::count_with_workers();
-            let r = stand_in(&mut cx, m, layout.stock[k], &visibility, start, parse, &mut stages);
-            stages.stand_in += crate::instr::count_with_workers() - i0 - stages.stand_in_check;
+            let r = if let Some(reason) = failure.and_then(|f| f.stand_in.as_deref()) {
+                Err(format!("panic installing stock stand-in: {reason}"))
+            } else {
+                let i0 = crate::instr::count_with_workers();
+                if let Some(kernel) = &mut cx.e.m.kernel {
+                    kernel.rollback_module().expect("rollback the kernel module transaction");
+                }
+                stages.check += crate::instr::count_with_workers() - i0;
+                recovery.enter(m, Phase::StandIn);
+                let i0 = crate::instr::count_with_workers();
+                if failure.is_some() {
+                    enter_module(&mut cx, m);
+                }
+                let parse = cx.stock_parse.remove(m).unwrap_or_default();
+                let visibility = cx.visibility[layout.stock[k]].clone();
+                let r = stand_in(&mut cx, m, layout.stock[k], &visibility, start, parse, &mut stages);
+                stages.stand_in += crate::instr::count_with_workers() - i0 - stages.stand_in_check;
+                r
+            };
             present[k] = r.is_ok();
             stood_in = Some(r.err());
         }
@@ -266,6 +286,10 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         unsafe extern "C" { fn mi_collect(force: bool); }
         unsafe { mi_collect(true); }
         stages.elaborated(i0, meta0, kernel0);
+        recovery.leave();
+        if recovery.replaying() && !matches!(s, Status::Built { .. }) {
+            recovery::remove_outputs(out, m).expect("remove incomplete module outputs");
+        }
         let line = match s {
             Status::Probed => json!({"module": m, "status": "probed"}),
             Status::Built { compatible, first_difference } => {
@@ -383,11 +407,29 @@ pub(crate) fn deps_snapshot(export: &Path, meta: &Path, snap: &Path, source: &Pa
     lease
 }
 
+/// Load stock `Lean` declarations into a separate expression store and environment sharing `names`,
+/// for builtin parser initializers and `ParserDescr` compilation when `e.m.env` starts without `Lean`.
+fn load_parser_bootstrap(dir: &Path, names: &mut crate::name::Names) -> (crate::expr::Exprs, crate::env::Env) {
+    let n = std::fs::read_to_string(dir.join("modules.txt")).expect("parser bootstrap modules.txt").lines().count();
+    let mut st = crate::env::Store::empty();
+    st.names = std::mem::take(names);
+    let mut consts = Vec::new();
+    for i in 0..n {
+        let bytes = std::fs::read(dir.join(format!("{i}.bin"))).expect("parser bootstrap module");
+        let (next, cs) = crate::ingest::read_module(st, &bytes);
+        st = next;
+        consts.extend(cs);
+    }
+    *names = st.names;
+    (st.ex, crate::env::Env::new(consts))
+}
+
 /// What the build keeps across modules: the environment, the parsers and the parser-extension entries of the modules
 /// built so far.
 struct Cx {
     e: crate::elab::Elab<crate::meta::Meta>,
     ps: crate::parse::parsers::Parsers,
+    parser_boot: Option<(crate::expr::Exprs, crate::env::Env)>,
     export: crate::parse::state::Export,
     /// Why the kernel did not load, if it did not.
     unloaded: Option<String>,
@@ -399,14 +441,7 @@ struct Cx {
     out: std::path::PathBuf,
 }
 
-/// Build module `m` of the project: its header, then each command parsed with the parser state the commands
-/// before it left, elaborated, and its constants checked; then its output written and compared with stock's.
-fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<String>, stages: &mut Stages) -> Status {
-    use crate::elab::command::ParserEffect;
-    use crate::parse::module::Frontend;
-    use crate::parse::parsers::Src;
-    let i0 = crate::instr::raw();
-    let text = std::fs::read_to_string(super::layout::source(project, m));
+fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
     let name = cx.e.m.st.names.of(m);
     cx.e.m.enter_module(name);
     // Lean code run for the module sees what a build of it imports, as the engine does.
@@ -414,6 +449,22 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     crate::elab::lean_meta::enter_module(&cx.e, &view, &order);
     // Theorems made of constants under one module's entries.
     cx.e.simp_const_thms.clear();
+    name
+}
+
+/// Build module `m` of the project: its header, then each command parsed with the parser state the commands
+/// before it left, elaborated, and its constants checked; then its output written and compared with stock's.
+fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<String>, stages: &mut Stages) -> Status {
+    use crate::elab::command::ParserEffect;
+    use crate::parse::module::Frontend;
+    use crate::parse::parsers::Src;
+    let i0 = crate::instr::raw();
+    // Package graphs map module names to their source files with symlinks. Lean's file path also
+    // supplies the base directory for `include_str` and other source-relative reads.
+    let file = super::layout::source(project, m);
+    let file = file.canonicalize().unwrap_or(file);
+    let text = std::fs::read_to_string(&file);
+    let name = enter_module(cx, m);
     stages.load += crate::instr::raw() - i0;
     let text = match text {
         Ok(t) => t,
@@ -427,10 +478,11 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     }
     stages.check += crate::instr::count_with_workers() - i0;
     let e = &mut cx.e;
+    let boot = cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
     let i0 = crate::instr::raw();
     let (mut fe, header) = {
         let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
-        let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
+        let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
         let (mut fe, header) = Frontend::new(&cx.ps, &mut src, &text, &ns);
         if crate::tactic_dump::enabled() { fe.imports.push(format!("{m}._divergencePrefix")); }
         fe.start(&mut cx.ps, &mut src, &cx.export);
@@ -438,7 +490,6 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
     };
     stages.parse += crate::instr::raw() - i0;
     e.new_file(name, header.to_syntax().has_atom("module"));
-    let file = super::layout::source(project, m);
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
@@ -451,7 +502,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
         let start = fe.file.pos as usize;
         let stx = {
             let ns = crate::elab::command::NsView { scope: &e.scope, namespaces: &e.m.info.namespaces, file: &e.file_namespaces };
-            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
+            let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
             fe.next_command(&mut cx.ps, &mut src, &ns)
         };
         stages.parse += crate::instr::raw() - i0;
@@ -522,7 +573,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             for p in effects.parser {
                 match p {
                     ParserEffect::Register(entry, scope) => {
-                        let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env };
+                        let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
                         let added = match fe.register(&mut cx.ps, &mut src, &entry, scope) {
                             Ok(added) => added,
                             Err(x) => return Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x },

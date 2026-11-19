@@ -195,6 +195,8 @@ pub struct AttrCtx {
 }
 
 pub struct Elab<C: Core> {
+    /// The lifetime of native term and local-context indices, advanced by `reset`.
+    reset_generation: u64,
     pub m: C,
     pub k: Kinds,
     pub scope: Scope,
@@ -447,7 +449,13 @@ impl<C: Core> Elab<C> {
 
     pub fn new(mut m: C) -> Self {
         let k = Kinds::new(&mut m.st().names);
+        Self::with_kinds(m, k)
+    }
+
+    /// An elaborator on `m` with the syntax kinds `k`, interned in `m`'s name table.
+    pub fn with_kinds(m: C, k: Kinds) -> Self {
         Elab {
+            reset_generation: 0,
             m,
             k,
             scope: Scope::default(),
@@ -565,6 +573,7 @@ impl<C: Core> Elab<C> {
             self.undo_aux(r);
         }
         self.m.reset();
+        self.reset_generation += 1;
         // Discarded declaration terms need no resident pages while compilation or kernel checking runs.
         self.m.st().ex.release_unused_pages();
         // A file's declaration elaborates with its scope's options.

@@ -47,24 +47,30 @@ impl<C: Core> Elab<C> {
     }
 
     /// The `deriving instance C₁, … for T₁, …` command (hook in `elab_command_core`).
-    pub(super) fn derive_command(&mut self, c: &Syntax) -> R<()> {
+    pub(super) fn derive_command(&mut self, c: &Syntax, stx: &crate::parse::stx::Stx) -> R<()> {
+        let mut types = Vec::new();
+        let mut delta = false;
+        for t in c.arg(5).args().iter().filter(|a| a.atom_val().is_none()) {
+            let Some(id) = t.ident_name() else { return self.delta_derive_command(stx) };
+            let n = self.resolve_global_const(id)?;
+            delta |= matches!(self.m.find(n).map(|c| &c.kind), Some(crate::env::Kind::Def { .. }));
+            types.push(n);
+        }
+        if delta {
+            return self.delta_derive_command(stx);
+        }
         if c.arg(1).nargs() > 0 {
             return err("deriving noncomputable instance not supported yet");
         }
-        let classes: Vec<Syntax> = c.arg(3).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect();
-        let mut types = Vec::new();
-        for t in c.arg(5).args().iter().filter(|a| a.atom_val().is_none()) {
-            let Some(id) = t.ident_name() else { return err("deriving for a term that is no identifier not supported yet") };
-            let n = self.resolve_global_const(id)?;
-            if !matches!(self.m.find(n).map(|c| &c.kind), Some(crate::env::Kind::Induct { .. })) {
-                return err("deriving for a definition (delta deriving) not supported yet");
-            }
-            types.push(n);
-        }
-        for cls in classes {
-            self.derive_class(&cls, &types)?;
+        for cls in c.arg(3).args().iter().filter(|a| a.atom_val().is_none()) {
+            self.derive_class(cls, &types)?;
         }
         Ok(())
+    }
+
+    /// Lean's standalone delta deriving accepts applied definitions and class expressions, in command scope.
+    fn delta_derive_command(&mut self, stx: &crate::parse::stx::Stx) -> R<()> {
+        self.lean_meta_command(stx).unwrap_or_else(|| err("delta deriving without the meta layer"))
     }
 
     /// `realizeGlobalConstNoOverload`.
