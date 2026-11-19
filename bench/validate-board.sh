@@ -10,16 +10,28 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 out=$(cd "$1" && pwd)
 s=${SCRATCH:-$HOME/code/leap-scratch}
-python3 "$repo/elab/score.py" "$out/term" "$s/term-elab/run2/corpus.jsonl" > "$out/term-board.txt" 2>&1 || true
-{ cat "$out"/verification-*.log | grep -E '^(term|tac) [a-z]+: ' || true
+# Parts that did not complete (remote/validate.sh lists the parts and the complete ones): every board says so first.
+missing=
+if [ -e "$out/parts.txt" ]; then
+  missing=$(grep -vxF -f <(cat "$out/complete.txt" 2>/dev/null; echo) "$out/parts.txt" | tr '\n' ' ' | sed 's/ $//' || true)
+fi
+header() { [ -z "$missing" ] || echo "INCOMPLETE: parts $missing did not complete; their numbers are left out"; }
+{ header; python3 "$repo/elab/score.py" "$out/term" "$s/term-elab/run2/corpus.jsonl"; } > "$out/term-board.txt" 2>&1 || true
+{ header; cat "$out"/verification-*.log | grep -E '^(term|tac) [a-z]+: ' || true
   python3 "$repo/elab/verif.py" "$out/verification" "$s/verif-elab/baseline.jsonl"; } > "$out/verif-board.txt" 2>&1 || true
-python3 "$repo/bench/file-build/board.py" "$out/files" "$s/baseline-run/out" > "$out/file-board.md" 2>&1 || true
+{ header; python3 "$repo/bench/file-build/board.py" "$out/files" "$s/baseline-run/out"; } > "$out/file-board.md" 2>&1 || true
 python3 "$repo/bench/file-build/standin_causes.py" "$out/files" > "$out/standin-causes.txt" 2>&1 || true
 
-python3 - "$out" "$repo" <<'EOF'
+python3 - "$out" "$repo" "$missing" <<'EOF'
 import subprocess, sys
 from pathlib import Path
-out, repo = Path(sys.argv[1]), sys.argv[2]
+out, repo, missing = Path(sys.argv[1]), sys.argv[2], sys.argv[3].split()
+# The items of parts that did not complete are on neither side of the comparison.
+def of_missing(item):
+    kind, rest = item.split(' ', 1)
+    project = rest.split(' ', 1)[0]
+    return (kind == 'term' and 'term' in missing) or (kind == 'verification' and f'verification-{project}' in missing) or \
+        (kind in ('built', 'compatible') and f'files-{project}' in missing)
 sys.dont_write_bytecode = True
 sys.path.insert(0, f'{repo}/bench')
 from passes import passes
@@ -39,10 +51,24 @@ runs = [(d, p) for p in out.parent.iterdir() if p != out and (p / 'passes.txt').
         for d in [depth(p)] if d is not None]
 if runs:
     prev = max(runs, key=lambda x: x[0])[1]
-    before = set((prev / 'passes.txt').read_text().splitlines())
+    before = {x for x in (prev / 'passes.txt').read_text().splitlines() if not of_missing(x)}
+    if missing:
+        print(f'INCOMPLETE: parts {" ".join(missing)} did not complete; the comparison leaves their items out')
     (out / 'previous').write_text(f'{prev.name}\n')
     (out / 'newly-failing.txt').write_text(''.join(f'{p}\n' for p in sorted(before - items)))
     print(f'against {prev.name} ({(prev / "revision").read_text().strip()[:12]}):')
+    # Instruction counts depend on the build's target and on each part's processor (cpus.txt).
+    def cpus(p):
+        f = p / 'cpus.txt'
+        return dict(l.split(' ', 1) for l in f.read_text().splitlines() if ' ' in l) if f.exists() else {}
+    a, b = cpus(prev), cpus(out)
+    if a.get('target') != b.get('target'):
+        print(f'  new reference: built for {b.get("target", "an unknown target")}, the previous run for '
+              f'{a.get("target", "an unknown target")}; instruction counts are NOT comparable with it')
+        (out / 'timing.txt').open('a').write(f'new reference: built for {b.get("target")}\n')
+    differ = sorted(k for k in a.keys() & b.keys() if k != 'target' and a[k] != b[k])
+    if differ:
+        print('  instruction counts are NOT comparable with it: ' + ', '.join(f'{k} ran on {b[k]} here, {a[k]} there' for k in differ))
     for p in sorted(before - items):
         print(f'  newly failing: {p}')
     for p in sorted(items - before):

@@ -20,6 +20,10 @@ pub(super) struct Scopes {
     objects: super::super::handles::Objects,
     immutable: Rc<std::cell::RefCell<FxHashMap<usize, usize>>>,
     native_options: Option<NativeOptions>,
+    /// Constant lookups answered in frozen contexts (`lookup_constant`), by context, environment epoch, exporting
+    /// view and name: the constant (retained) or none. A context does not change once frozen; its answers go when its
+    /// slot expires.
+    lookups: FxHashMap<(usize, usize, bool, u32), Option<O>>,
 }
 
 struct NativeOptions {
@@ -203,6 +207,13 @@ impl Scopes {
         loop {
             let expired = std::mem::take(&mut *self.expired.borrow_mut());
             let any_expired = !expired.is_empty();
+            for &id in &expired {
+                self.lookups.retain(|k, v| {
+                    if k.0 != id { return true; }
+                    if let Some(o) = *v { dec(o); }
+                    false
+                });
+            }
             for id in expired {
                 debug_assert_eq!(self.contexts[id - 1].strong_count(), 0);
                 // Weak references keep the entire Context allocation reserved after its fields die.
@@ -216,6 +227,15 @@ impl Scopes {
             drop(retired);
         }
         collected
+    }
+    /// The answer of a lookup `lookup_constant` made in a frozen context, if it made it (the constant borrowed).
+    pub(super) fn lookup(&self, key: (usize, usize, bool, u32)) -> Option<Option<O>> {
+        self.lookups.get(&key).copied()
+    }
+    /// Keep a frozen context's lookup answer (`value` retained).
+    pub(super) fn keep_lookup(&mut self, key: (usize, usize, bool, u32), value: Option<O>) {
+        if let Some(o) = value { inc(o); }
+        if let Some(Some(old)) = self.lookups.insert(key, value) { dec(old); }
     }
     pub(super) fn root(&self, id: usize) -> Root {
         Root { id, context: Some(self.context(id)), retired: self.retired.clone() }
@@ -690,6 +710,14 @@ mod tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(vec![]), crate::info::Info::default()));
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
+            let graph = mk(0, &[mk_string("command-local conversion memo")], 0);
+            let retained = owned(rt, graph).unwrap();
+            dec(graph);
+            assert!(!unsafe { is_exclusive(retained) });
+            rt.host.exts.forget_file_terms();
+            assert!(unsafe { is_exclusive(retained) });
+            assert_eq!(unsafe { str_ref(ctor_get(retained, 0)) }, "command-local conversion memo");
+            dec(retained);
             let opts = super::super::super::options::caller(rt).unwrap() as O;
             let profile = rt.profile.replace(lean_rt::interp::Profile::new(u64::MAX, || 0));
             let original = native_options(rt, opts).unwrap();
@@ -832,15 +860,14 @@ mod tests {
             dec(root);
             assert!(rt.host.exts.realizations.immutable.borrow().contains_key(&(cached as usize)));
             dec(frozen);
-            rt.host.exts.forget_terms();
+            rt.host.exts.forget_file_terms();
             assert!(rt.host.exts.realizations.contexts[id - 1].upgrade().is_some());
             dec(branch);
-            rt.host.exts.forget_terms();
-            assert!(rt.host.exts.realizations.contexts[id - 1].upgrade().is_some());
-            rt.host.exts.realizations.forget_imported();
-            rt.host.exts.forget_terms();
+            rt.host.exts.forget_file_terms();
             assert!(rt.host.exts.realizations.contexts[id - 1].upgrade().is_none());
             assert!(!rt.host.exts.realizations.immutable.borrow().contains_key(&(cached as usize)));
+            rt.host.exts.realizations.forget_imported();
+            rt.host.exts.forget_terms();
             let held = State(freeze(rt, env, false).unwrap());
             let held_id = scope(held.0);
             let held_context = rt.host.exts.realizations.context(held_id);

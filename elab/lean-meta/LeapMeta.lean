@@ -372,7 +372,7 @@ def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out Strin
     ppGoal := fun ctx g => ctx.runMetaM (Meta.ppGoal g)
   }
   runFrame { s with env := ppExt.setState s.env fns } do
-    withOptions (fun opts => opts.setBool `pp.raw (pp.raw.get s.opts)) do
+    withOptions (fun opts => opts.setBool `pp.raw (pp.raw.get s.opts) |>.setBool `pp.implementationDetailHyps true |>.setBool `pp.rawOnError true) do
       let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
         (← addMessageContext m!"unsolved goals\n{goalsToMessageData goals}")
       msg.toString

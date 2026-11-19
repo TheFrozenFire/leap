@@ -742,6 +742,7 @@ impl<C: Core> Meta<C> {
             assign: fun(&mut rt, "Lean.assignExp"),
             mk_local_decl: fun(&mut rt, "Lean.LocalContext.mkLocalDecl"),
             mk_let_decl: fun(&mut rt, "Lean.LocalContext.mkLetDecl"),
+            mk_aux_decl: fun(&mut rt, "Lean.LocalContext.mkAuxDecl"),
             lctx_empty: fun(&mut rt, "Lean.LocalContext.empty"),
             mctx_empty: fun(&mut rt, "Lean.instInhabitedMetavarContext"),
             phm_insert: fun(&mut rt, "Lean.PersistentHashMap.insert"),
@@ -1462,6 +1463,7 @@ pub fn lean_goals<C: Core>(h: &mut MetaHost<C>, goals: &[u32]) -> O {
     let mut l = bx(0);
     for &g in goals.iter().rev() {
         let n = handles::mvar_name(h, g);
+        inc(n);
         unsafe {
             let c = alloc_ctor(1, 2, 0);
             ctor_set(c, 0, n);
@@ -1640,7 +1642,11 @@ pub fn preload<C: Core>() {
 /// is discarding (the elaborator's `reset`, for each declaration a run or a file elaborates).
 pub fn forget_terms<C: Core>() {
     if let Some(m) = Meta::<C>::get() {
-        m.rt.host.exts.forget_terms();
+        if file_build() {
+            m.rt.host.exts.forget_file_terms();
+        } else {
+            m.rt.host.exts.forget_terms();
+        }
         m.rt.host.hs.end_declaration();
         m.rt.host.sync.end_declaration();
         m.rt.host.term_states.clear();

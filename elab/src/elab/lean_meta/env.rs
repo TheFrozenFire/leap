@@ -125,7 +125,7 @@ impl State {
     pub(super) fn into_object(self) -> O { let o = self.0; std::mem::forget(self); o }
 }
 
-fn borrowed_argument<C: Core>(rt: &Rt<H<C>>, f: u32, index: usize, o: O) -> u64 {
+pub(super) fn borrowed_argument<C: Core>(rt: &Rt<H<C>>, f: u32, index: usize, o: O) -> u64 {
     let p = &rt.fns[f as usize].head.as_ref().expect("interpreted function signature").params[index];
     assert!(p.ty.is_obj(), "an object argument");
     if !p.borrow { inc(o); }
@@ -436,6 +436,12 @@ impl Exts {
             if retired.is_empty() && !collected { break; }
             for o in retired { dec(o); }
         }
+    }
+
+    /// File commands keep their extension states and release their term-conversion roots.
+    pub fn forget_file_terms(&mut self) {
+        self.realizations.end_declaration();
+        self.forget_terms();
     }
 
     pub fn end_declaration(&mut self) {
@@ -1066,11 +1072,24 @@ impl Drop for Constant {
 pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<Constant>> {
     check_env(env)?;
     let n = native_name(&mut rt.host, name);
-    let value = realize::with_environment(rt, env, |rt| Ok(match () {
-        _ if hidden(rt, env, n) => None,
-        _ if exporting(env) => public_constant(&mut rt.host, n),
-        _ => constant_info(&mut rt.host, n),
-    }.map(Constant::retain)))?;
+    // A frozen context other than the running one answers from its kept lookups, without forking its elaborator.
+    let id = realize::scope(env);
+    let key = (id != 0 && rt.host.exts.realizations.active() != id).then(|| (id, env_epoch(env), exporting(env), n.0));
+    let kept = key.and_then(|k| rt.host.exts.realizations.lookup(k));
+    let value = match kept {
+        Some(v) => v.map(Constant::retain),
+        None => {
+            let value = realize::with_environment(rt, env, |rt| Ok(match () {
+                _ if hidden(rt, env, n) => None,
+                _ if exporting(env) => public_constant(&mut rt.host, n),
+                _ => constant_info(&mut rt.host, n),
+            }.map(Constant::retain)))?;
+            if let Some(k) = key {
+                rt.host.exts.realizations.keep_lookup(k, value.as_ref().map(|c| c.0));
+            }
+            value
+        }
+    };
     rt.host.grind_simprocs.read_constant(name, value.as_ref().map(|c| c.0));
     Ok(value)
 }

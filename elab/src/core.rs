@@ -73,6 +73,10 @@ pub trait Core: 'static {
     fn forget_const(&mut self, n: Name) -> Result<(), String>;
     /// Take up `c`, realized by the current module, as an identical constant another module added (`Meta::adopt_const`).
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool;
+    /// The declarations of `n`'s well-founded recursion clique, when an import defined `n` by it (Lean's
+    /// `WF.eqnInfoExt`).
+    fn wf_decl_names(&self, n: Name) -> Option<&[Name]>;
+
     /// `Meta::adopt_stand_in_realization`.
     fn adopt_stand_in_realization(&mut self, c: &Const, export: crate::modules::Exported) -> bool;
     /// Lean's `addDecl` of an inductive block (its types and constructors): checked by the kernel at once, then its
@@ -181,6 +185,7 @@ pub trait Core: 'static {
     fn lassign_set(&mut self, m: u32, l: Level);
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
+    fn mctx_depth(&self) -> u32;
     /// Enter a new metavariable context depth (`withNewMCtxDepth`), to leave with `exit_depth`.
     fn enter_depth(&mut self);
     fn exit_depth(&mut self);
@@ -436,6 +441,10 @@ impl Core for Meta {
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
         Meta::adopt_const(self, c, export)
     }
+    fn wf_decl_names(&self, n: Name) -> Option<&[Name]> {
+        self.wf_eqn_info(n).map(|i| i.decl_names.as_slice())
+    }
+
     fn adopt_stand_in_realization(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
         Meta::adopt_stand_in_realization(self, c, export)
     }
@@ -644,6 +653,9 @@ impl Core for Meta {
     }
     fn enter_depth(&mut self) {
         self.depth += 1;
+    }
+    fn mctx_depth(&self) -> u32 {
+        self.depth
     }
     fn exit_depth(&mut self) {
         self.depth -= 1;
