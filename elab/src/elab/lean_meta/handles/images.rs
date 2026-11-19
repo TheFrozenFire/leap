@@ -3,6 +3,7 @@
 #[derive(Default)]
 pub(super) struct ImageRanges {
     generation: usize,
+    exports: Vec<(usize, usize)>,
     ranges: Vec<(usize, usize)>,
     hit: (usize, usize),
     miss: (usize, usize),
@@ -17,9 +18,19 @@ impl ImageRanges {
         self.generation = images.generation;
     }
 
+    /// A build module's published entry region contains only immutable serialized data.
+    pub(super) fn insert_export(&mut self, begin: usize, size: usize) {
+        let range = (begin, begin + size);
+        self.exports.push(range);
+        let pos = self.ranges.partition_point(|r| r.0 < begin);
+        self.ranges.insert(pos, range);
+        self.miss = (0, 0);
+    }
+
     fn reset(&mut self, ranges: impl Iterator<Item = (usize, usize)>) {
         self.ranges.clear();
         self.ranges.extend(ranges);
+        self.ranges.extend_from_slice(&self.exports);
         self.ranges.sort_unstable();
         self.ranges.dedup();
         self.hit = (0, 0);
@@ -44,6 +55,18 @@ impl ImageRanges {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn published_module_entries_invalidate_cached_gaps_and_survive_image_loads() {
+        let mut images = ImageRanges::default();
+        images.reset([(100, 200)].into_iter());
+        assert!(!images.contains(50));
+        images.insert_export(48, 8);
+        assert!(images.contains(50));
+        images.reset([(120, 200)].into_iter());
+        assert!(images.contains(55));
+        assert!(!images.contains(56));
+    }
 
     #[test]
     fn cached_images_and_gaps_match_membership_across_image_changes() {

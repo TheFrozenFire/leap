@@ -155,6 +155,10 @@ struct Application {
 }
 
 impl Handles {
+    pub(super) fn register_export(&mut self, region: lean_rt::region::Region) {
+        self.images.insert_export(region.begin, region.size);
+    }
+
     pub(super) fn memory_counts(&self) -> serde_json::Value {
         serde_json::json!({"lastingTerms": self.lasting.len(), "localTerms": self.local.len(),
             "lastingLevels": self.lasting_lv.len(), "localLevels": self.local_lv.len(),
