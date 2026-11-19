@@ -777,9 +777,11 @@ impl Meta {
     }
 
     pub fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
-        if self.active_ns != active || self.local_insts != local || self.erased_insts != erased {
-            self.environment_generation += 1;
+        // The scope in force already, its local instances in the index: its caches stay valid.
+        if self.active_ns == active && self.local_insts == local && self.erased_insts == erased && self.local.applied == local {
+            return;
         }
+        self.environment_generation += 1;
         self.active_ns = active.to_vec();
         self.set_local_instances(local);
         self.local_insts = local.to_vec();
