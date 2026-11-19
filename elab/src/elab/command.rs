@@ -475,6 +475,8 @@ impl<C: Core> Elab<C> {
             let added = self.m.env().get(name).cloned().expect("a constant add_const added");
             self.effects.consts.push(added);
         }
+        // Attributes run on the main branch, without the realizations known only on the proof branch.
+        self.branch_realized.retain(|n| !self.async_realized.contains(n));
         // The declaration is the module's now: the commands after it see it.
         self.m.set_hidden(&[]);
         if k == self.k.instance {
