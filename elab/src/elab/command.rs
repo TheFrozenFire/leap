@@ -31,10 +31,10 @@ pub struct CommandEffects {
     pub commands: Vec<(crate::parse::stx::Stx, HandlerScope)>,
 }
 
-/// The scope a deriving handler runs its commands in (`applyDerivingHandlers`' `withScope`): `meta` when every type is,
-/// public unless a type is private.
+/// The deriving handler's namespace and the visibility set by `applyDerivingHandlers`.
 #[derive(Clone, Copy)]
 pub struct HandlerScope {
+    pub namespace: Name,
     pub meta: bool,
     pub public: bool,
 }
@@ -626,6 +626,7 @@ impl<C: Core> Elab<C> {
             };
             super::inductive::IndView { d: d.clone(), ctors, name: names[i], short: users[i] }
         }).collect();
+        let declaration_namespace = self.scope.ns;
         let r = self.elab_inductives(&views, &vars);
         self.scope = scope;
         self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
@@ -708,7 +709,10 @@ impl<C: Core> Elab<C> {
             self.decl_attrs = false;
             applied?;
         }
-        self.derive_block(cmds, &names)?;
+        let namespace = std::mem::replace(&mut self.scope.ns, declaration_namespace);
+        let derived = self.derive_block(cmds, &names);
+        self.scope.ns = namespace;
+        derived?;
         for (&n, a) in names.iter().zip(&attrs) {
             self.decl_attrs = true;
             let applied = self.apply_decl_attrs_at(n, a, true);
@@ -934,6 +938,7 @@ impl<C: Core> Elab<C> {
         let inherited = std::mem::take(&mut self.struct_inherited_defaults);
         let mut resolved: Vec<(Name, usize, crate::expr::Expr)> = Vec::new();
         for (field, from, value) in inherited {
+            if self.struct_defaults.iter().any(|&(name, _)| name == field) { continue }
             let Some(i) = order.iter().position(|&n| n == from) else { continue };
             match resolved.iter_mut().find(|(f, _, _)| *f == field) {
                 Some(r) => {
