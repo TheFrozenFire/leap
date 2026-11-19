@@ -203,41 +203,30 @@ pub fn hash_node(n: &Node) -> u32 {
 }
 
 /// Linear probing over local node indices and hash fingerprints. Empty slots are zero; occupied slots hold
-/// `(index + 1)` above the fingerprint. Full node equality resolves fingerprint collisions.
+/// the one-based index below the hash bits outside the table mask. Full equality resolves collisions.
 struct LocalTable {
     slots: Vec<u32>,
     len: usize,
 }
 
-const LOCAL_HASH_BITS: u32 = 3;
-const _: () = assert!(LOCAL_CAP < 1 << (32 - LOCAL_HASH_BITS));
-
 impl LocalTable {
-    #[inline]
-    fn entry(h: u32, idx: u32) -> u32 {
-        ((idx + 1) << LOCAL_HASH_BITS) | (h >> (32 - LOCAL_HASH_BITS))
-    }
     fn new() -> LocalTable {
         LocalTable { slots: vec![0; 1 << 12], len: 0 }
-    }
-    #[inline]
-    fn start(&self, h: u32) -> usize {
-        ((h as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32) as usize & (self.slots.len() - 1)
     }
     /// The local index of a node equal to `n`, or the slot where it would go.
     #[inline(always)]
     fn find(&self, h: u32, n: &Node, nodes: &[Node]) -> Result<u32, usize> {
         let mask = self.slots.len() - 1;
-        let mut i = self.start(h);
+        let fingerprint = h & !(mask as u32);
+        let mut i = h as usize & mask;
         loop {
             let s = self.slots[i];
             if s == 0 {
                 return Err(i);
             }
-            if s & ((1 << LOCAL_HASH_BITS) - 1) == h >> (32 - LOCAL_HASH_BITS)
-                && nodes[((s >> LOCAL_HASH_BITS) - 1) as usize].same_term(n)
-            {
-                return Ok((s >> LOCAL_HASH_BITS) - 1);
+            let id = (s ^ fingerprint).wrapping_sub(1) as usize;
+            if id < nodes.len() && nodes[id].same_term(n) {
+                return Ok(id as u32);
             }
             i = (i + 1) & mask;
         }
@@ -245,7 +234,8 @@ impl LocalTable {
     /// Record local index `idx` with hash `h` at the empty `slot` returned by `find`.
     #[inline]
     fn insert(&mut self, slot: usize, h: u32, idx: u32, infos: &[Info]) {
-        self.slots[slot] = Self::entry(h, idx);
+        let mask = self.slots.len() as u32 - 1;
+        self.slots[slot] = (idx + 1) | (h & !mask);
         self.len += 1;
         // Large declarations keep the index at most 75% full before committing another large array.
         // The small tables retain spare buckets for their frequent unsuccessful probes.
@@ -263,11 +253,11 @@ impl LocalTable {
         self.len = 0;
         let mask = cap - 1;
         for (idx, inf) in infos.iter().enumerate() {
-            let mut i = self.start(inf.hash);
+            let mut i = inf.hash as usize & mask;
             while self.slots[i] != 0 {
                 i = (i + 1) & mask;
             }
-            self.slots[i] = Self::entry(inf.hash, idx as u32);
+            self.slots[i] = (idx as u32 + 1) | (inf.hash & !(mask as u32));
             self.len += 1;
         }
     }
