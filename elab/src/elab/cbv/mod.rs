@@ -96,7 +96,7 @@ impl<C: Core> Elab<C> {
     /// `Leap.cbvData`'s JSON decoded.
     fn cbv_data(&mut self) -> R<CbvData> {
         let json = self.lean_meta_cbv_data()?;
-        let v: serde_json::Value = serde_json::from_str(&json).map_err(|e| crate::meta::Ex::Error(format!("cbvData: {e}")))?;
+        let v: serde_json::Value = serde_json::from_str(&json).map_err(|e| crate::meta::Ex::error(format!("cbvData: {e}")))?;
         let mut d = CbvData::default();
         let names = |me: &mut Self, v: &serde_json::Value| crate::syntax::name_of_json(&mut me.m.st().names, v);
         for n in v["opaque"].as_array().into_iter().flatten() {
