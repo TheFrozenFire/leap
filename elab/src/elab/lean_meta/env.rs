@@ -221,8 +221,9 @@ pub struct Exts {
     pub kept: rustc_hash::FxHashSet<u32>,
     /// The epoch at which Lean code added each constant.
     pub added_at: im::HashMap<u32, usize, rustc_hash::FxBuildHasher>,
-    /// The highest constants epoch the environments of finished Lean frames ended at (`Out.env`): what Lean code the
-    /// native elaborator ran added and kept.
+    /// The highest constants epoch the environments of the Lean frames that finished during the running native call
+    /// ended at (`Out.env`): what Lean code the native elaborator ran for its Lean caller added and kept. Each call that
+    /// hands it to its caller (`elabTerm`, `elabDo`) and each Lean command counts afresh.
     pub frames_epoch: usize,
     /// `ConstantInfo`s by constant name.
     pub consts: FxHashMap<u32, O>,
