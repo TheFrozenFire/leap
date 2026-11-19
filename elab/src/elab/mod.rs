@@ -403,6 +403,7 @@ pub struct Elab<C: Core> {
     /// Realizations an asynchronous proof made that stay on its branch (not reserved names): the module's
     /// environment does not contain them, so map-declaration extensions export no entry of theirs.
     pub(in crate::elab) branch_only_realized: rustc_hash::FxHashSet<Name>,
+    equation_views: predef::EquationViews,
     /// The realizations on the current declaration's branch.
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
@@ -566,6 +567,7 @@ impl<C: Core> Elab<C> {
             decl_attrs: false,
             branch_aux: Default::default(),
             async_realized: Default::default(),
+            equation_views: Default::default(),
             branch_only_realized: Default::default(),
             branch_realized: Default::default(),
             realized_undo: Vec::new(),
@@ -1232,6 +1234,7 @@ impl<C: Core> Elab<C> {
         match self.lean_meta_expand_dependency_macro(stx) {
             Some(Ok(x)) => Ok(Some(x)),
             Some(Err(m)) => err(m),
+            None if k == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
             None => Ok(None),
         }
     }

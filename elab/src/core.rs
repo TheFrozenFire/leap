@@ -213,6 +213,8 @@ pub trait Core: 'static {
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T;
     /// Run `f` with structure eta on or off (Lean's `Meta.Config.etaStruct`, `.all` or `.none`).
     fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T;
+    fn enter_eta_struct(&mut self, on: bool) -> Option<crate::meta::EtaSaved>;
+    fn exit_eta_struct(&mut self, saved: Option<crate::meta::EtaSaved>);
     /// Run `f` with Lean's `smartUnfolding` option as `on`.
     fn with_smart_unfolding<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T;
     /// Run `f` with Lean's `Meta.Config.zetaDelta` as `on`, the let variables of `set` unfolding regardless
@@ -725,6 +727,14 @@ impl Core for Meta {
     }
     fn with_eta_struct<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
         Meta::with_eta_struct(self, on, f)
+    }
+    fn enter_eta_struct(&mut self, on: bool) -> Option<crate::meta::EtaSaved> {
+        (self.eta_struct != on).then(|| Meta::enter_eta_struct(self, on))
+    }
+    fn exit_eta_struct(&mut self, saved: Option<crate::meta::EtaSaved>) {
+        if let Some(saved) = saved {
+            Meta::exit_eta_struct(self, saved);
+        }
     }
     fn with_smart_unfolding<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
         Meta::with_smart_unfolding(self, on, f)
