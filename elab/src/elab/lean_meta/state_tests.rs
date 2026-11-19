@@ -87,9 +87,10 @@ fn check_goal_tags() {
         dec(ctor_get(changed, mctx::DECLS));
         ctor_set(changed, mctx::DECLS, map2);
     }
+    // The declaration keeps the index the engine metavariable was made for: the same metavariable, redeclared in place.
     sync(rt, changed).unwrap();
     let second = rt.host.hs.mvar_of[&NameKey(name)];
-    assert_ne!(second, first);
+    assert_eq!(second, first);
     let y = elab.n("branch.y");
     assert_eq!(elab.m.mdecl(second).user_name, y);
     assert_eq!(elab.m.mdecl(second).ty, other_ty);
@@ -101,6 +102,29 @@ fn check_goal_tags() {
     restore_version(rt, first_version);
     assert_eq!(rt.host.hs.mvar_of[&NameKey(name)], first);
     assert_eq!(elab.m.mdecl(first).user_name, x);
+    assert_eq!(elab.m.mdecl(first).ty, ty);
+
+    // Another index at the same name is another metavariable (a restarted name generator's): a new engine one.
+    let other = unsafe { copy_ctor(changed) };
+    let decl2 = unsafe { copy_ctor(declaration(changed)) };
+    unsafe {
+        let index = unbx(ctor_get(decl2, 6));
+        dec(ctor_get(decl2, 6));
+        ctor_set(decl2, 6, bx(index + 1000));
+    }
+    let map = unsafe { ctor_get(other, mctx::DECLS) };
+    inc(map);
+    let (beq, hash) = (call(rt, f.beq_mvar, &[]).unwrap(), call(rt, f.hash_mvar, &[]).unwrap());
+    let map3 = call(rt, f.phm_insert, &[bx(0) as u64, bx(0) as u64, beq as u64, hash as u64, map as u64, name as u64, decl2 as u64]).unwrap();
+    unsafe {
+        dec(ctor_get(other, mctx::DECLS));
+        ctor_set(other, mctx::DECLS, map3);
+    }
+    sync(rt, other).unwrap();
+    let third = rt.host.hs.mvar_of[&NameKey(name)];
+    assert_ne!(third, first);
+    assert_eq!(elab.m.mdecl(third).user_name, y);
+    dec(other);
     dec(round_trip);
     dec(changed);
     dec(fresh);
