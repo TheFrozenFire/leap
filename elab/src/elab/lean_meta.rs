@@ -312,19 +312,6 @@ impl<C: Core> Host for MetaHost<C> {
         };
         mark_persistent(decl);
         rt.add_decl(decl);
-        // A constant with an initializer (`initialize`, `register_option`) of a module whose initializers have not
-        // run, the current one: Lean's interpreter runs the initializer for its value when it is first read.
-        if !rt.inits.contains_key(&f) {
-            let g = rt.find_str("Lean.getInitFnNameFor?").expect("Lean.getInitFnNameFor?");
-            let n = rt.fns[f as usize].name;
-            inc(n);
-            let init = rt.call(g, &[env.argument(rt, g, 0), n as u64])? as O;
-            if !is_scalar(init) {
-                let i = rt.fun_id(unsafe { ctor_get(init, 0) });
-                rt.inits.insert(f, i);
-            }
-            dec(init);
-        }
         Ok(true)
     }
     fn ext_tag(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<usize> {
