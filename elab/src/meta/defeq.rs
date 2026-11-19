@@ -223,16 +223,18 @@ impl Meta {
         if self.postponed.is_empty() {
             return true;
         }
-        if self.process_postponed(true) && (may_postpone || self.postponed.is_empty()) {
-            return true;
-        }
-        if may_postpone {
+        if !self.process_postponed(true) {
             return false;
         }
-        let old = self.cfg.univ_approx;
+        if may_postpone || self.postponed.is_empty() {
+            return true;
+        }
+        if self.cfg.in_tc || self.cfg.univ_approx {
+            return false;
+        }
         self.cfg.univ_approx = true;
         let r = self.process_postponed(false);
-        self.cfg.univ_approx = old;
+        self.cfg.univ_approx = false;
         r
     }
 

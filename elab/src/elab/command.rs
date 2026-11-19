@@ -385,6 +385,12 @@ impl<C: Core> Elab<C> {
         if cmds.is_empty() || !cmds.iter().all(|d| d.kind() == self.k.declaration && defs.contains(&d.arg(1).kind())) {
             return err("invalid mutual block: either all elements of the block must be inductive/structure declarations, or they must all be definitions/theorems/abbrevs");
         }
+        if cmds.iter().any(|c| c.arg(0).has_atom("nonrec")) {
+            if cmds.len() == 1 {
+                return self.file_declaration(&cmds[0]);
+            }
+            return err("invalid use of 'nonrec' modifier in 'mutual' block");
+        }
         let ids: Vec<Name> = cmds.iter().map(|d| d.arg(1).arg(1).arg(0).ident_name().unwrap_or(Name::ANON)).collect();
         let hint = super::hygiene::names_hash(&self.m.st_ref().names, &ids);
         self.with_decl_quot_context(hint, |me| {
@@ -445,7 +451,8 @@ impl<C: Core> Elab<C> {
             super::decl::DeclKind::Opaque => crate::env::Kind::Opaque { value },
             _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)) },
         };
-        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.has_atom("unsafe") }, exported(theorem, self.exporting() || el.as_is));
+        let export = if el.as_is { crate::modules::Exported::AsIs } else { exported(theorem, self.exporting()) };
+        let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.has_atom("unsafe") }, export);
         let mut consts = Vec::new();
         let aux = std::mem::take(&mut self.aux_decls);
         for (i, a) in aux.iter().enumerate() {
@@ -669,6 +676,11 @@ impl<C: Core> Elab<C> {
         // The types were hidden only while they were elaborated; their constructions and the commands after them
         // see them.
         self.m.set_hidden(&[]);
+        for (&name, cmd) in users.iter().zip(cmds) {
+            if cmd.arg(0).arg(3).has_atom("protected") {
+                self.tag_construction(name, &["protected"]);
+            }
+        }
         // The block's recursors: each type's, then the nested occurrences' auxiliary ones (`rec_<i>`).
         let mut rec_names: Vec<Name> = block.iter().map(|c| c.name).collect();
         let nested = match self.m.env().get(types[0]).map(|c| &c.kind) {
