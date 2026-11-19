@@ -1200,11 +1200,10 @@ impl Meta {
                 self.lctx = saved;
                 r
             }
-            E::Let(x, t, v, b, _) => {
-                self.check_go(t, seen)?;
-                self.check_go(v, seen)?;
+            E::Let(x, t, v, b, nd) => {
+                self.check_let_value(t, v, seen)?;
                 let saved = self.lctx;
-                let h = self.push_local_raw(x, t, Some(v), BI::Default);
+                let h = self.push_local(x, t, Some(v), BI::Default, nd);
                 let r = self.check_binder_body(b, smallvec::smallvec![h]);
                 self.lctx = saved;
                 r
@@ -1226,12 +1225,11 @@ impl Meta {
                     locals.push(self.push_local_raw(x, d, None, bi));
                     body = b;
                 }
-                E::Let(x, t, v, b, _) => {
+                E::Let(x, t, v, b, nd) => {
                     let t = self.st.instantiate_rev(t, &locals);
-                    self.check_go(t, &mut seen)?;
                     let v = self.st.instantiate_rev(v, &locals);
-                    self.check_go(v, &mut seen)?;
-                    locals.push(self.push_local_raw(x, t, Some(v), BI::Default));
+                    self.check_let_value(t, v, &mut seen)?;
+                    locals.push(self.push_local(x, t, Some(v), BI::Default, nd));
                     body = b;
                 }
                 _ => {
@@ -1242,6 +1240,15 @@ impl Meta {
             // Each opened binder gives its body a distinct local context.
             seen.clear();
         }
+    }
+
+    fn check_let_value(&mut self, ty: Expr, value: Expr, seen: &mut rustc_hash::FxHashSet<Expr>) -> R<()> {
+        self.check_go(ty, seen)?;
+        let value_ty = self.infer(value)?;
+        if !self.defeq(ty, value_ty)? {
+            return Err(Ex::Error("let declaration type mismatch".into()));
+        }
+        self.check_go(value, seen)
     }
 
     fn process_assignment(&mut self, mvar_app: Expr, v: Expr) -> R<bool> {
