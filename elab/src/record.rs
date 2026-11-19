@@ -1,0 +1,453 @@
+//! The records of the elaboration data: what declarations add to the environment's extensions (simp sets,
+//! instances, reducibility, structures, matchers, …), as the native elaborator makes them and as stock's metadata
+//! (`TermElab.lean meta`) and a module's `M.jsonl` write them. A record's JSON form is an object whose first key
+//! names its kind; names are arrays of components, discrimination keys strings (`const:Nat:0`, `*`).
+use crate::json::J;
+use crate::name::{Name, Names, Part};
+use serde_json::{json, Map, Value};
+
+/// Where a record's entry applies: everywhere, or in a namespace's scope (`scoped`).
+pub type Scope = Option<Name>;
+
+/// The kinds whose record is a declaration's name alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tag {
+    Protected,
+    Defeq,
+    BackwardDefeq,
+    Namespace,
+    AuxRecursor,
+    Meta,
+    Noncomputable,
+    CtorElim,
+    ElabAsElim,
+    WfRec,
+    MatchPattern,
+    MatcherLike,
+    PartialFixpoint,
+    CoeDecl,
+    ElabWithoutExpectedType,
+}
+
+const TAGS: [(Tag, &str); 15] = [
+    (Tag::Protected, "protected"), (Tag::Defeq, "defeq"), (Tag::BackwardDefeq, "backwardDefeq"),
+    (Tag::Namespace, "namespace"), (Tag::AuxRecursor, "auxRecursor"), (Tag::Meta, "meta"),
+    (Tag::Noncomputable, "noncomputable"), (Tag::CtorElim, "ctorElim"), (Tag::ElabAsElim, "elabAsElim"),
+    (Tag::WfRec, "wfRec"), (Tag::MatchPattern, "matchPattern"), (Tag::MatcherLike, "matcherLike"),
+    (Tag::PartialFixpoint, "partialFixpoint"), (Tag::CoeDecl, "coeDecl"),
+    (Tag::ElabWithoutExpectedType, "elabWithoutExpectedType"),
+];
+
+impl Tag {
+    pub fn key(self) -> &'static str {
+        TAGS.iter().find(|(t, _)| *t == self).expect("a tag kind").1
+    }
+}
+
+/// A matcher alternative (`Match.AltParamInfo`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AltInfo {
+    pub has_unit_thunk: bool,
+    pub num_fields: u32,
+    pub num_overlaps: u32,
+}
+
+/// A structure field (`StructureFieldInfo`, with the defaults the structure command made).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    pub auto_param: Option<Name>,
+    pub binder_info: String,
+    pub default: Option<Name>,
+    pub inherited_default: Option<Name>,
+    pub name: Name,
+    pub proj_fn: Name,
+    pub subobject: Option<Name>,
+}
+
+/// A structure parent (`StructureParentInfo`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Parent {
+    pub proj_fn: Name,
+    pub struct_name: Name,
+    pub subobject: bool,
+}
+
+/// A `noConfusion` declaration: of a constructor (its fields) or of the type (the indices of the two sides).
+#[derive(Clone, Debug, PartialEq)]
+pub enum NoConfusionShape {
+    Fields(u32),
+    Sides { lhs: u32, rhs: u32 },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Record {
+    Tag(Tag, Name),
+    Reducibility { name: Name, status: String, scope: Scope },
+    SimpThm { set: Name, thm: Option<Name>, proof: Option<Name>, level_params: Vec<Name>, inv: bool, keys: Vec<String>, priority: u32, post: bool, perm: bool, rfl: bool, scope: Scope },
+    SimpUnfold { set: Name, unfold: Name, scope: Scope },
+    SimpUnfoldThms { set: Name, unfold: Name, thms: Vec<Name>, scope: Scope },
+    Simproc { name: Name, set: Name, builtin: Option<bool>, post: bool, keys: Vec<String>, scope: Scope },
+    Instance { name: Name, class: Option<Name>, priority: u32, synth_order: Vec<u32>, scope: Scope, keys: Vec<String> },
+    DefaultInstance { name: Name, class: Name, priority: u32 },
+    Class { name: Name, out_params: Vec<u32>, out_level_params: Vec<u32> },
+    Structure { name: Name, field_names: Vec<Name>, fields: Vec<Field>, parents: Vec<Parent>, resolution_order: Vec<Name> },
+    Projection { name: Name, ctor: Name, nparams: u32, i: u32, from_class: bool },
+    NoConfusion { name: Name, arity: u32, shape: NoConfusionShape },
+    SparseCasesOn { name: Name, ind_name: Name, major_pos: u32, arity: u32, ctors: Vec<Name> },
+    Matcher { name: Name, num_params: u32, num_discrs: u32, alt_num_params: Vec<u32>, alt_infos: Vec<AltInfo>, u_elim_pos: Option<u32>, discr_infos: Vec<Option<Name>>, overlaps: Vec<Value> },
+    CongrKinds { name: Name, kinds: Vec<String> },
+    Congr { name: Name, fun: Name, hyps: Vec<u32>, priority: u32, scope: Scope },
+    FunIndInfo { name: Name, fun_name: Name, level_mask: Vec<bool>, params: Vec<String> },
+    StructuralRec { name: Name, rec_arg_pos: u32 },
+    Ext { name: Name, priority: u32, keys: Vec<String>, scope: Scope },
+    Refl { name: Name, keys: Vec<String>, scope: Scope },
+    PartialFixpointMonotone { name: Name, keys: Vec<String>, scope: Scope },
+    NoIndex { name: Name, inv: bool, keys: Vec<Vec<String>> },
+    Coe { name: Name, ty: String, num_args: u32, coercee: u32, scope: Scope },
+    CustomEliminator { name: Name, induction: bool, type_names: Vec<Name>, scope: Scope },
+    UnificationHint { name: Name, scope: Scope, keys: Vec<String> },
+    Macro { name: Name, decl: Name, scope: Scope },
+    TermElab { name: Name, decl: Name, scope: Scope },
+    Alias { name: Name, target: Name },
+    Eqns { name: Name, thms: Vec<Name> },
+    DeprecatedArg { name: Name, old_arg: Name, new_arg: Option<Name> },
+    GrindSymbolPrio { name: Name, prio: u32, scope: Scope },
+    GrindEmatch { set: Name, thm: Name, proof: Name, kind: String, min_indexable: bool, num_params: u32, patterns: Vec<Value>, symbols: Vec<Value>, level_params: Vec<Name>, cnstrs: Vec<Value>, scope: Scope },
+    GrindExt { set: Name, ext: Name, scope: Scope },
+    GrindCases { set: Name, cases: Name, eager: bool, scope: Scope },
+    GrindInj { set: Name, inj: Name, proof: Name, symbols: Vec<Value>, level_params: Vec<Name>, scope: Scope },
+    GrindFunCC { set: Name, fun_cc: Name, scope: Scope },
+}
+
+/// A name as the JSON array of its components.
+pub fn name_json(names: &Names, n: Name) -> Value {
+    let mut parts = Vec::new();
+    let mut cur = n;
+    while cur != Name::ANON {
+        parts.push(match names.part(cur) {
+            Part::Str(s) => Value::String(names.sym_str(s).to_string()),
+            Part::Num(k) => json!(k),
+        });
+        cur = names.prefix(cur);
+    }
+    parts.reverse();
+    Value::Array(parts)
+}
+
+fn opt_name_json(names: &Names, n: Option<Name>) -> Value {
+    n.map_or(Value::Null, |n| name_json(names, n))
+}
+
+fn names_json(names: &Names, ns: &[Name]) -> Value {
+    Value::Array(ns.iter().map(|&n| name_json(names, n)).collect())
+}
+
+/// Reading a record's JSON form: a field that is missing or of another shape is an error naming the record.
+struct Reader<'a, 'b> {
+    names: &'a mut Names,
+    v: &'a J<'b>,
+}
+
+type R<T> = Result<T, String>;
+
+impl<'a, 'b> Reader<'a, 'b> {
+    fn field(&self, k: &str) -> R<&'a J<'b>> {
+        self.v.get(k).ok_or_else(|| format!("record without `{k}`: {}", self.v))
+    }
+    fn name_of(&mut self, v: &J) -> R<Name> {
+        let mut n = Name::ANON;
+        for c in v.as_array().ok_or_else(|| format!("a name {v}"))? {
+            n = match c {
+                J::Str(s) => self.names.str(n, s),
+                c => self.names.num(n, c.as_u64().ok_or_else(|| format!("a name component {c}"))?),
+            };
+        }
+        Ok(n)
+    }
+    fn name(&mut self, k: &str) -> R<Name> {
+        let v = self.field(k)?;
+        self.name_of(v)
+    }
+    fn opt_name(&mut self, k: &str) -> R<Option<Name>> {
+        let v = self.field(k)?;
+        if v.is_null() { Ok(None) } else { self.name_of(v).map(Some) }
+    }
+    fn scope(&mut self) -> R<Scope> {
+        self.opt_name("scope")
+    }
+    fn names(&mut self, k: &str) -> R<Vec<Name>> {
+        let vs = self.field(k)?.as_array().ok_or_else(|| format!("`{k}` of {}", self.v))?;
+        vs.iter().map(|v| self.name_of(v)).collect()
+    }
+    fn nat(&self, k: &str) -> R<u32> {
+        let v = self.field(k)?;
+        v.as_u64().map(|x| x as u32).ok_or_else(|| format!("`{k}` of {}", self.v))
+    }
+    fn opt_nat(&self, k: &str) -> R<Option<u32>> {
+        let v = self.field(k)?;
+        if v.is_null() { Ok(None) } else { v.as_u64().map(|x| Some(x as u32)).ok_or_else(|| format!("`{k}` of {}", self.v)) }
+    }
+    fn nats(&self, k: &str) -> R<Vec<u32>> {
+        let vs = self.field(k)?.as_array().ok_or_else(|| format!("`{k}` of {}", self.v))?;
+        vs.iter().map(|v| v.as_u64().map(|x| x as u32).ok_or_else(|| format!("`{k}` of {}", self.v))).collect()
+    }
+    fn bool(&self, k: &str) -> R<bool> {
+        self.field(k)?.as_bool().ok_or_else(|| format!("`{k}` of {}", self.v))
+    }
+    fn string(&self, k: &str) -> R<String> {
+        self.field(k)?.as_str().map(str::to_string).ok_or_else(|| format!("`{k}` of {}", self.v))
+    }
+    fn strings_of(&self, v: &J) -> R<Vec<String>> {
+        let vs = v.as_array().ok_or_else(|| format!("strings {v}"))?;
+        vs.iter().map(|s| s.as_str().map(str::to_string).ok_or_else(|| format!("a string {s}"))).collect()
+    }
+    fn strings(&self, k: &str) -> R<Vec<String>> {
+        let v = self.field(k)?;
+        self.strings_of(v)
+    }
+    fn values(&self, k: &str) -> R<Vec<Value>> {
+        let vs = self.field(k)?.as_array().ok_or_else(|| format!("`{k}` of {}", self.v))?;
+        vs.iter().map(|v| serde_json::from_str(&v.to_string()).map_err(|e| format!("`{k}`: {e}"))).collect()
+    }
+    fn has(&self, k: &str) -> bool {
+        self.v.get(k).is_some()
+    }
+}
+
+impl Record {
+    /// The record whose JSON form is `v`.
+    pub fn from_json(names: &mut Names, v: &J) -> R<Record> {
+        let kind = v.as_object().and_then(|o| o.first()).map(|(k, _)| *k).ok_or_else(|| format!("a record {v}"))?;
+        let mut r = Reader { names, v };
+        if let Some(&(tag, k)) = TAGS.iter().find(|(_, k)| *k == kind) {
+            return Ok(Record::Tag(tag, r.name(k)?));
+        }
+        Ok(match kind {
+            "reducibility" => Record::Reducibility { name: r.name("reducibility")?, status: r.string("status")?, scope: r.scope()? },
+            "simp" => {
+                let set = r.name("simp")?;
+                if r.has("thm") {
+                    Record::SimpThm { set, thm: r.opt_name("thm")?, proof: r.opt_name("proof")?, level_params: r.names("levelParams")?,
+                        inv: r.bool("inv")?, keys: r.strings("keys")?, priority: r.nat("priority")?, post: r.bool("post")?,
+                        perm: r.bool("perm")?, rfl: r.bool("rfl")?, scope: r.scope()? }
+                } else if r.has("unfoldThms") {
+                    Record::SimpUnfoldThms { set, unfold: r.name("unfoldThms")?, thms: r.names("thms")?, scope: r.scope()? }
+                } else {
+                    Record::SimpUnfold { set, unfold: r.name("unfold")?, scope: r.scope()? }
+                }
+            }
+            "simproc" => Record::Simproc { name: r.name("simproc")?, set: r.name("set")?,
+                builtin: if r.has("builtin") { Some(r.bool("builtin")?) } else { None }, post: r.bool("post")?, keys: r.strings("keys")?, scope: r.scope()? },
+            "instance" => Record::Instance { name: r.name("instance")?, class: r.opt_name("class")?, priority: r.nat("priority")?,
+                synth_order: r.nats("synthOrder")?, scope: r.scope()?, keys: r.strings("keys")? },
+            "defaultInstance" => Record::DefaultInstance { name: r.name("defaultInstance")?, class: r.name("class")?, priority: r.nat("priority")? },
+            "class" => Record::Class { name: r.name("class")?, out_params: r.nats("outParams")?, out_level_params: r.nats("outLevelParams")? },
+            "structure" => {
+                let name = r.name("structure")?;
+                let field_names = r.names("fieldNames")?;
+                let fs = r.field("fields")?.as_array().ok_or("structure fields")?;
+                let mut fields = Vec::with_capacity(fs.len());
+                for f in fs {
+                    let mut fr = Reader { names: r.names, v: f };
+                    let inherited_default = if fr.has("inheritedDefault") { fr.opt_name("inheritedDefault")? } else { None };
+                    fields.push(Field { auto_param: fr.opt_name("autoParam")?, binder_info: fr.string("binderInfo")?, default: fr.opt_name("default")?,
+                        inherited_default, name: fr.name("name")?, proj_fn: fr.name("projFn")?, subobject: fr.opt_name("subobject")? });
+                }
+                let ps = r.field("parents")?.as_array().ok_or("structure parents")?;
+                let mut parents = Vec::with_capacity(ps.len());
+                for p in ps {
+                    let mut pr = Reader { names: r.names, v: p };
+                    parents.push(Parent { proj_fn: pr.name("projFn")?, struct_name: pr.name("structName")?, subobject: pr.bool("subobject")? });
+                }
+                Record::Structure { name, field_names, fields, parents, resolution_order: r.names("resolutionOrder")? }
+            }
+            "projection" => Record::Projection { name: r.name("projection")?, ctor: r.name("ctor")?, nparams: r.nat("nparams")?, i: r.nat("i")?, from_class: r.bool("fromClass")? },
+            "noConfusion" => {
+                let (name, arity) = (r.name("noConfusion")?, r.nat("arity")?);
+                let shape = if r.has("fields") { NoConfusionShape::Fields(r.nat("fields")?) } else { NoConfusionShape::Sides { lhs: r.nat("lhs")?, rhs: r.nat("rhs")? } };
+                Record::NoConfusion { name, arity, shape }
+            }
+            "sparseCasesOn" => Record::SparseCasesOn { name: r.name("sparseCasesOn")?, ind_name: r.name("indName")?, major_pos: r.nat("majorPos")?, arity: r.nat("arity")?, ctors: r.names("ctors")? },
+            "matcher" => {
+                let name = r.name("matcher")?;
+                let (num_params, num_discrs, alt_num_params) = (r.nat("numParams")?, r.nat("numDiscrs")?, r.nats("altNumParams")?);
+                let alts = r.field("altInfos")?.as_array().ok_or("matcher altInfos")?;
+                let mut alt_infos = Vec::with_capacity(alts.len());
+                for a in alts {
+                    let ar = Reader { names: r.names, v: a };
+                    alt_infos.push(AltInfo { has_unit_thunk: ar.bool("hasUnitThunk")?, num_fields: ar.nat("numFields")?, num_overlaps: ar.nat("numOverlaps")? });
+                }
+                let u_elim_pos = r.opt_nat("uElimPos")?;
+                let ds = r.field("discrInfos")?.as_array().ok_or("matcher discrInfos")?;
+                let mut discr_infos = Vec::with_capacity(ds.len());
+                for d in ds {
+                    let mut dr = Reader { names: r.names, v: d };
+                    discr_infos.push(dr.opt_name("hName")?);
+                }
+                Record::Matcher { name, num_params, num_discrs, alt_num_params, alt_infos, u_elim_pos, discr_infos, overlaps: r.values("overlaps")? }
+            }
+            "congrKinds" => Record::CongrKinds { name: r.name("congrKinds")?, kinds: r.strings("kinds")? },
+            "congr" => Record::Congr { name: r.name("congr")?, fun: r.name("fun")?, hyps: r.nats("hyps")?, priority: r.nat("priority")?, scope: r.scope()? },
+            "funIndInfo" => {
+                let mask = r.field("levelMask")?.as_array().ok_or("funIndInfo levelMask")?.iter().map(|b| b.as_bool().ok_or("a levelMask entry")).collect::<Result<Vec<_>, _>>()?;
+                Record::FunIndInfo { name: r.name("funIndInfo")?, fun_name: r.name("funName")?, level_mask: mask, params: r.strings("params")? }
+            }
+            "structuralRec" => Record::StructuralRec { name: r.name("structuralRec")?, rec_arg_pos: r.nat("recArgPos")? },
+            "ext" => Record::Ext { name: r.name("ext")?, priority: r.nat("priority")?, keys: r.strings("keys")?, scope: r.scope()? },
+            "refl" => Record::Refl { name: r.name("refl")?, keys: r.strings("keys")?, scope: r.scope()? },
+            "partialFixpointMonotone" => Record::PartialFixpointMonotone { name: r.name("partialFixpointMonotone")?, keys: r.strings("keys")?, scope: r.scope()? },
+            "noIndex" => {
+                let ks = r.field("keys")?.as_array().ok_or("noIndex keys")?;
+                let keys = ks.iter().map(|k| r.strings_of(k)).collect::<R<Vec<_>>>()?;
+                Record::NoIndex { name: r.name("noIndex")?, inv: r.bool("inv")?, keys }
+            }
+            "coe" => Record::Coe { name: r.name("coe")?, ty: r.string("type")?, num_args: r.nat("numArgs")?, coercee: r.nat("coercee")?, scope: r.scope()? },
+            "customEliminator" => Record::CustomEliminator { name: r.name("customEliminator")?, induction: r.bool("induction")?, type_names: r.names("typeNames")?, scope: r.scope()? },
+            "unificationHint" => Record::UnificationHint { name: r.name("unificationHint")?, scope: r.scope()?, keys: r.strings("keys")? },
+            "macro" => Record::Macro { name: r.name("macro")?, decl: r.name("decl")?, scope: r.scope()? },
+            "termElab" => Record::TermElab { name: r.name("termElab")?, decl: r.name("decl")?, scope: r.scope()? },
+            "alias" => Record::Alias { name: r.name("alias")?, target: r.name("target")? },
+            "eqns" => Record::Eqns { name: r.name("eqns")?, thms: r.names("thms")? },
+            "deprecatedArg" => Record::DeprecatedArg { name: r.name("deprecatedArg")?, old_arg: r.name("oldArg")?, new_arg: r.opt_name("newArg")? },
+            "grindSymbolPrio" => Record::GrindSymbolPrio { name: r.name("grindSymbolPrio")?, prio: r.nat("prio")?, scope: r.scope()? },
+            "grind" => {
+                let set = r.name("grind")?;
+                if r.has("ematch") {
+                    Record::GrindEmatch { set, thm: r.name("ematch")?, proof: r.name("proof")?, kind: r.string("kind")?, min_indexable: r.bool("minIndexable")?,
+                        num_params: r.nat("numParams")?, patterns: r.values("patterns")?, symbols: r.values("symbols")?, level_params: r.names("levelParams")?,
+                        cnstrs: r.values("cnstrs")?, scope: r.scope()? }
+                } else if r.has("ext") {
+                    Record::GrindExt { set, ext: r.name("ext")?, scope: r.scope()? }
+                } else if r.has("cases") {
+                    Record::GrindCases { set, cases: r.name("cases")?, eager: r.bool("eager")?, scope: r.scope()? }
+                } else if r.has("inj") {
+                    Record::GrindInj { set, inj: r.name("inj")?, proof: r.name("proof")?, symbols: r.values("symbols")?, level_params: r.names("levelParams")?, scope: r.scope()? }
+                } else if r.has("funCC") {
+                    Record::GrindFunCC { set, fun_cc: r.name("funCC")?, scope: r.scope()? }
+                } else {
+                    return Err(format!("a grind record of an unknown kind: {v}"));
+                }
+            }
+            k => return Err(format!("a record of an unknown kind `{k}`: {v}")),
+        })
+    }
+
+    /// The record's JSON form, as stock writes it.
+    pub fn to_json(&self, names: &Names) -> Value {
+        let n = |x: Name| name_json(names, x);
+        let on = |x: Option<Name>| opt_name_json(names, x);
+        let ns = |xs: &[Name]| names_json(names, xs);
+        let mut o = Map::new();
+        let mut put = |k: &str, v: Value| { o.insert(k.to_string(), v); };
+        match self {
+            Record::Tag(t, x) => put(t.key(), n(*x)),
+            Record::Reducibility { name, status, scope } => { put("reducibility", n(*name)); put("status", json!(status)); put("scope", on(*scope)); }
+            Record::SimpThm { set, thm, proof, level_params, inv, keys, priority, post, perm, rfl, scope } => {
+                put("simp", n(*set)); put("thm", on(*thm)); put("proof", on(*proof)); put("levelParams", ns(level_params)); put("inv", json!(inv));
+                put("keys", json!(keys)); put("priority", json!(priority)); put("post", json!(post)); put("perm", json!(perm)); put("rfl", json!(rfl)); put("scope", on(*scope));
+            }
+            Record::SimpUnfold { set, unfold, scope } => { put("simp", n(*set)); put("unfold", n(*unfold)); put("scope", on(*scope)); }
+            Record::SimpUnfoldThms { set, unfold, thms, scope } => { put("simp", n(*set)); put("unfoldThms", n(*unfold)); put("thms", ns(thms)); put("scope", on(*scope)); }
+            Record::Simproc { name, set, builtin, post, keys, scope } => {
+                put("simproc", n(*name)); put("set", n(*set));
+                if let Some(b) = builtin { put("builtin", json!(b)); }
+                put("post", json!(post)); put("keys", json!(keys)); put("scope", on(*scope));
+            }
+            Record::Instance { name, class, priority, synth_order, scope, keys } => {
+                put("instance", n(*name)); put("class", on(*class)); put("priority", json!(priority)); put("synthOrder", json!(synth_order));
+                put("scope", on(*scope)); put("keys", json!(keys));
+            }
+            Record::DefaultInstance { name, class, priority } => { put("defaultInstance", n(*name)); put("class", n(*class)); put("priority", json!(priority)); }
+            Record::Class { name, out_params, out_level_params } => { put("class", n(*name)); put("outParams", json!(out_params)); put("outLevelParams", json!(out_level_params)); }
+            Record::Structure { name, field_names, fields, parents, resolution_order } => {
+                put("structure", n(*name)); put("fieldNames", ns(field_names));
+                put("fields", Value::Array(fields.iter().map(|f| json!({ "autoParam": on(f.auto_param), "binderInfo": f.binder_info, "default": on(f.default),
+                    "inheritedDefault": on(f.inherited_default), "name": n(f.name), "projFn": n(f.proj_fn), "subobject": on(f.subobject) })).collect()));
+                put("parents", Value::Array(parents.iter().map(|p| json!({ "projFn": n(p.proj_fn), "structName": n(p.struct_name), "subobject": p.subobject })).collect()));
+                put("resolutionOrder", ns(resolution_order));
+            }
+            Record::Projection { name, ctor, nparams, i, from_class } => {
+                put("projection", n(*name)); put("ctor", n(*ctor)); put("nparams", json!(nparams)); put("i", json!(i)); put("fromClass", json!(from_class));
+            }
+            Record::NoConfusion { name, arity, shape } => {
+                put("noConfusion", n(*name)); put("arity", json!(arity));
+                match shape {
+                    NoConfusionShape::Fields(f) => put("fields", json!(f)),
+                    NoConfusionShape::Sides { lhs, rhs } => { put("lhs", json!(lhs)); put("rhs", json!(rhs)); }
+                }
+            }
+            Record::SparseCasesOn { name, ind_name, major_pos, arity, ctors } => {
+                put("sparseCasesOn", n(*name)); put("indName", n(*ind_name)); put("majorPos", json!(major_pos)); put("arity", json!(arity)); put("ctors", ns(ctors));
+            }
+            Record::Matcher { name, num_params, num_discrs, alt_num_params, alt_infos, u_elim_pos, discr_infos, overlaps } => {
+                put("matcher", n(*name)); put("numParams", json!(num_params)); put("numDiscrs", json!(num_discrs)); put("altNumParams", json!(alt_num_params));
+                put("altInfos", Value::Array(alt_infos.iter().map(|a| json!({ "hasUnitThunk": a.has_unit_thunk, "numFields": a.num_fields, "numOverlaps": a.num_overlaps })).collect()));
+                put("uElimPos", json!(u_elim_pos));
+                put("discrInfos", Value::Array(discr_infos.iter().map(|h| json!({ "hName": on(*h) })).collect()));
+                put("overlaps", Value::Array(overlaps.clone()));
+            }
+            Record::CongrKinds { name, kinds } => { put("congrKinds", n(*name)); put("kinds", json!(kinds)); }
+            Record::Congr { name, fun, hyps, priority, scope } => {
+                put("congr", n(*name)); put("fun", n(*fun)); put("hyps", json!(hyps)); put("priority", json!(priority)); put("scope", on(*scope));
+            }
+            Record::FunIndInfo { name, fun_name, level_mask, params } => {
+                put("funIndInfo", n(*name)); put("funName", n(*fun_name)); put("levelMask", json!(level_mask)); put("params", json!(params));
+            }
+            Record::StructuralRec { name, rec_arg_pos } => { put("structuralRec", n(*name)); put("recArgPos", json!(rec_arg_pos)); }
+            Record::Ext { name, priority, keys, scope } => { put("ext", n(*name)); put("priority", json!(priority)); put("keys", json!(keys)); put("scope", on(*scope)); }
+            Record::Refl { name, keys, scope } => { put("refl", n(*name)); put("keys", json!(keys)); put("scope", on(*scope)); }
+            Record::PartialFixpointMonotone { name, keys, scope } => { put("partialFixpointMonotone", n(*name)); put("keys", json!(keys)); put("scope", on(*scope)); }
+            Record::NoIndex { name, inv, keys } => { put("noIndex", n(*name)); put("inv", json!(inv)); put("keys", json!(keys)); }
+            Record::Coe { name, ty, num_args, coercee, scope } => {
+                put("coe", n(*name)); put("type", json!(ty)); put("numArgs", json!(num_args)); put("coercee", json!(coercee)); put("scope", on(*scope));
+            }
+            Record::CustomEliminator { name, induction, type_names, scope } => {
+                put("customEliminator", n(*name)); put("induction", json!(induction)); put("typeNames", ns(type_names)); put("scope", on(*scope));
+            }
+            Record::UnificationHint { name, scope, keys } => { put("unificationHint", n(*name)); put("scope", on(*scope)); put("keys", json!(keys)); }
+            Record::Macro { name, decl, scope } => { put("macro", n(*name)); put("decl", n(*decl)); put("scope", on(*scope)); }
+            Record::TermElab { name, decl, scope } => { put("termElab", n(*name)); put("decl", n(*decl)); put("scope", on(*scope)); }
+            Record::Alias { name, target } => { put("alias", n(*name)); put("target", n(*target)); }
+            Record::Eqns { name, thms } => { put("eqns", n(*name)); put("thms", ns(thms)); }
+            Record::DeprecatedArg { name, old_arg, new_arg } => { put("deprecatedArg", n(*name)); put("oldArg", n(*old_arg)); put("newArg", on(*new_arg)); }
+            Record::GrindSymbolPrio { name, prio, scope } => { put("grindSymbolPrio", n(*name)); put("prio", json!(prio)); put("scope", on(*scope)); }
+            Record::GrindEmatch { set, thm, proof, kind, min_indexable, num_params, patterns, symbols, level_params, cnstrs, scope } => {
+                put("grind", n(*set)); put("ematch", n(*thm)); put("proof", n(*proof)); put("kind", json!(kind)); put("minIndexable", json!(min_indexable));
+                put("numParams", json!(num_params)); put("patterns", Value::Array(patterns.clone())); put("symbols", Value::Array(symbols.clone()));
+                put("levelParams", ns(level_params)); put("cnstrs", Value::Array(cnstrs.clone())); put("scope", on(*scope));
+            }
+            Record::GrindExt { set, ext, scope } => { put("grind", n(*set)); put("ext", n(*ext)); put("scope", on(*scope)); }
+            Record::GrindCases { set, cases, eager, scope } => { put("grind", n(*set)); put("cases", n(*cases)); put("eager", json!(eager)); put("scope", on(*scope)); }
+            Record::GrindInj { set, inj, proof, symbols, level_params, scope } => {
+                put("grind", n(*set)); put("inj", n(*inj)); put("proof", n(*proof)); put("symbols", Value::Array(symbols.clone()));
+                put("levelParams", ns(level_params)); put("scope", on(*scope));
+            }
+            Record::GrindFunCC { set, fun_cc, scope } => { put("grind", n(*set)); put("funCC", n(*fun_cc)); put("scope", on(*scope)); }
+        }
+        Value::Object(o)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One record of every kind and shape in stock's metadata, and every kind the native elaborator makes.
+    const SAMPLES: &str = include_str!("record_samples.jsonl");
+
+    #[test]
+    fn every_record_reads_and_writes_back_its_json() {
+        let mut names = Names::new();
+        let mut kinds = std::collections::BTreeSet::new();
+        for line in SAMPLES.lines().filter(|l| !l.is_empty()) {
+            let j = J::parse(line);
+            let r = Record::from_json(&mut names, &j).unwrap_or_else(|e| panic!("{e}"));
+            let back = r.to_json(&names);
+            let original: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(back, original, "round trip of {line}");
+            assert_eq!(back.to_string(), original.to_string(), "key order of {line}");
+            kinds.insert(line.split('"').nth(1).unwrap().to_string());
+        }
+        assert!(kinds.len() >= 44, "kinds covered: {kinds:?}");
+    }
+}

@@ -60,9 +60,10 @@ GIT_SSH_COMMAND="ssh -F $R/ssh/$id" git -C "$top" push -q -f "$id:/home/agent/co
 vm_ssh "$id" bash -s -- "$top" "$ref" <<'EOF'
 set -euo pipefail
 top=$1 ref=$2
-# A job the previous lease left running (its caller went away) would compete with this one.
-J=/home/agent/.remote-jobs/current
-[ ! -s $J/pgid ] || [ -e $J/status ] || kill -- -"$(cat $J/pgid)" 2>/dev/null || true
+# A build or job the previous lease left running (its caller went away) would compete with this one.
+for J in /home/agent/.remote-jobs/build /home/agent/.remote-jobs/current; do
+  [ ! -s $J/pgid ] || [ -e $J/status ] || kill -- -"$(cat $J/pgid)" 2>/dev/null || true
+done
 # The checkout's path holds a worktree of the clone, or one is made there: over a directory already at the path (a
 # kernel VM's seed puts con-leche's Lake package at pf-SEM3's) the worktree's link is moved in, so that the checkout
 # keeps what is there besides the tracked files (Lake's packages and builds); a broken link is replaced.
@@ -99,8 +100,22 @@ if [ "$role" != kernel ]; then
   generation=$(shared_generation)
   shared_read_unlock
   say "shared data generation $generation"
-  # The incremental build of the elaborator and the meta layer's image, as the host's tree has them.
-  vm_ssh "$id" ". /home/agent/.remote-env && cd '$top/elab' && { cargo build --release -q && (cd lean-meta && lake build -q); } > /tmp/remote-build.log 2>&1 || { cat /tmp/remote-build.log; exit 1; }" >&2
+  # The incremental build of the elaborator and the meta layer's image, as the host's tree has them: detached on the
+  # VM like the job below (its own session, its log and exit status in the build directory B), and followed through
+  # dropped connections by follow.py; its log comes here when it fails.
+  B=/home/agent/.remote-jobs/build
+  vm_ssh "$id" "rm -rf $B && mkdir -p $B && cat > $B/build.sh" <<EOF
+echo \$\$ > $B/pgid
+. /home/agent/.remote-env
+cd '$top/elab' && { cargo build --release -q && (cd lean-meta && lake build -q); } > $B/log 2>&1 || { cat $B/log >&2; false; }
+echo \$? > $B/status.tmp && mv $B/status.tmp $B/status
+EOF
+  trap 'vm_ssh "$id" "kill -- -\$(cat $B/pgid)" 2>/dev/null; exit 130' INT TERM HUP
+  vm_ssh "$id" "setsid nohup bash $B/build.sh > $B/out 2> $B/err < /dev/null &"
+  build=0
+  python3 "$REMOTE_DIR/follow.py" "$R/ssh/$id" "$id" "$B" >&2 || build=$?
+  [ "$build" != 255 ] || exit 255
+  [ "$build" = 0 ] || { say "the build on $id failed"; exit 1; }
 fi
 
 # The environment the job inherits: the variables leap's scripts and Lean read, and those CMD hands to systemd-run
