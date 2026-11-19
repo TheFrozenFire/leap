@@ -29,7 +29,7 @@ impl<C: Core> Elab<C> {
     /// `mkInjectiveTheorems` for the inductive type `t`.
     pub(super) fn add_injective_theorems(&mut self, t: Name) -> R<()> {
         let prop_intro = self.m.n("Eq.propIntro");
-        if self.m.find(prop_intro).is_none() {
+        if !self.m.opts().gen_injectivity || self.m.find(prop_intro).is_none() {
             return Ok(());
         }
         let Some(k) = self.m.find(t).cloned() else { return err("unknown inductive type") };

@@ -146,6 +146,9 @@ impl<C: Core> Elab<C> {
         if k == kk.num {
             return self.elab_num(stx, expected);
         }
+        if k == kk.raw_nat_lit {
+            return Ok(self.parse_nat_lit(&stx.arg(1)));
+        }
         if k == kk.str {
             let s = stx.arg(0).atom_val().unwrap_or("\"\"").to_string();
             let s = super::syntax_cmds::decode_str(&s).ok_or_else(|| crate::meta::Ex::Error(format!("invalid string literal {s}").into()))?;
@@ -937,7 +940,7 @@ impl<C: Core> Elab<C> {
         self.ensure_has_type(Some(et), inst)
     }
 
-    fn elab_num(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+    fn parse_nat_lit(&mut self, stx: &Syntax) -> Expr {
         let s = stx.arg(0).atom_val().unwrap_or("0").replace('_', "");
         let v: num_bigint::BigUint = if let Some(h) = s.strip_prefix("0x").or(s.strip_prefix("0X")) {
             num_bigint::BigUint::parse_bytes(h.as_bytes(), 16).unwrap_or_default()
@@ -948,7 +951,11 @@ impl<C: Core> Elab<C> {
         } else {
             s.parse().unwrap_or_default()
         };
-        let lit = self.m.mk_nat_big(v);
+        self.m.mk_nat_big(v)
+    }
+
+    fn elab_num(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let lit = self.parse_nat_lit(stx);
         let u = self.m.new_lmvar();
         let su = self.m.st().sort(u);
         let ty = self.m.new_mvar(su, MKind::Synthetic);

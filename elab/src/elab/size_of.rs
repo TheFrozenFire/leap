@@ -31,7 +31,7 @@ impl<C: Core> Elab<C> {
     /// `mkSizeOfInstances` for the block of `ty`, its constants exported as `exported`.
     pub(super) fn add_size_of_instances(&mut self, ty: Name, exported: Exported) -> R<()> {
         let size_of = self.m.n("SizeOf");
-        if self.m.find(size_of).is_none() {
+        if !self.m.opts().gen_size_of || self.m.find(size_of).is_none() {
             return Ok(());
         }
         let Some(k) = self.m.find(ty).cloned() else { return err("unknown inductive type") };

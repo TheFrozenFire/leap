@@ -569,6 +569,15 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             // A declaration's entry of a map or tag extension (`MapDeclarationExtension`, `TagAttribute`) is one per
             // declaration: a realization repeated on another branch adds none.
             for rec in effects.entries {
+                if rec.get("reducibility").is_some() && rec.get("scope") == Some(&serde_json::Value::Null) {
+                    entries.retain(|e: &serde_json::Value| {
+                        !(e.get("reducibility") == rec.get("reducibility") && e.get("scope") == Some(&serde_json::Value::Null))
+                    });
+                    if rec.get("status").and_then(|s| s.as_str()) != Some("semireducible") {
+                        entries.push(rec);
+                    }
+                    continue;
+                }
                 let keyed = ["congrKinds", "funIndInfo", "eqns", "defeq", "backwardDefeq", "matchPattern"].iter().any(|k| rec.get(*k).is_some());
                 if !keyed || keyed_entries.insert(rec.to_string()) {
                     entries.push(rec);

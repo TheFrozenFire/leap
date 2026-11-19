@@ -183,6 +183,9 @@ impl<'a, H: Host> Q<'a, H> {
             Stx::Ident(i, _, n, pre) => Ok(Syntax::with_info(Node::Ident(*n, pre.clone()), *i)),
             Stx::Node(i, k, args) => {
                 let kind = self.kind(stx);
+                if kind == "Lean.Parser.Term.precheckedQuot" && args.len() > 1 {
+                    return self.conv(&args[1]);
+                }
                 if self.is_quot(stx) || kind == "Lean.Parser.Tactic.quotSeq" {
                     return self.stx_quot_expand(stx);
                 }

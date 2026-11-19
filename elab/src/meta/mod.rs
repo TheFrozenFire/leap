@@ -287,6 +287,16 @@ pub struct Opts {
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
+    /// `genCtorIdx`
+    pub gen_ctor_idx: bool,
+    /// `genSizeOf`
+    pub gen_size_of: bool,
+    /// `genInjectivity`
+    pub gen_injectivity: bool,
+    /// `bootstrap.genMatcherCode`
+    pub bootstrap_gen_matcher_code: bool,
+    /// `backward.linearNoConfusionType`
+    pub backward_linear_no_confusion_type: bool,
 }
 
 impl Default for Opts {
@@ -306,6 +316,11 @@ impl Default for Opts {
             proofs_in_public: false,
             defeq_use_backward: false,
             max_rec_depth: 512,
+            gen_ctor_idx: true,
+            gen_size_of: true,
+            gen_injectivity: true,
+            bootstrap_gen_matcher_code: true,
+            backward_linear_no_confusion_type: true,
         }
     }
 }
@@ -329,6 +344,11 @@ impl Opts {
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
+            "genCtorIdx" => self.gen_ctor_idx = on,
+            "genSizeOf" => self.gen_size_of = on,
+            "genInjectivity" => self.gen_injectivity = on,
+            "bootstrap.genMatcherCode" => self.bootstrap_gen_matcher_code = on,
+            "backward.linearNoConfusionType" => self.backward_linear_no_confusion_type = on,
             _ => {}
         }
     }

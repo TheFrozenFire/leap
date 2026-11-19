@@ -2014,8 +2014,11 @@ impl<C: Core> Elab<C> {
         let red = (!private).then_some(crate::info::Red::InstanceReducible);
         self.pending_matcher = Some((d, red));
         // `mkMatcherAuxDefinition`'s (and the splitter's) `setInlineAttribute`.
-        self.set_inline(name, 0);
-        if !splitter {
+        let compile = self.m.opts().bootstrap_gen_matcher_code;
+        if compile {
+            self.set_inline(name, 0);
+        }
+        if !splitter && compile {
             self.module_matchers.push(name);
         }
         Ok((mk(self, name), true))
@@ -2039,7 +2042,9 @@ impl<C: Core> Elab<C> {
         let (kind, name) = (d.kind, d.name);
         self.add_aux_decl(d, Some(mi), red);
         self.fork_on_add(kind, true);
-        self.compile_later(&[name]);
+        if self.m.opts().bootstrap_gen_matcher_code {
+            self.compile_later(&[name]);
+        }
         Ok(())
     }
 
