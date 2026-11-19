@@ -154,6 +154,7 @@ fn elab_notation<H: Host>(h: &mut H, c: &NotationCmd, out: &mut Out) -> R<()> {
     let kind = attr_kind(h, &c.kind_stx);
     let cmd = SyntaxCmd { doc: c.doc.clone(), attrs, kind, prec: c.prec.clone(), name: c.name.clone(), prio, ps, cat: term };
     let k = elab_syntax(h, &cmd, out)?;
+    h.finish_syntax(out)?;
     let vars: Vec<Name> = c.items.iter().filter(|i| kind_is(h, i, "Lean.Parser.Command.identPrec")).filter_map(|i| ident(&arg(i, 0))).collect();
     let qrhs = antiquote(h, &vars, &c.rhs);
     let pat_args = c.items.iter().map(|i| item_pattern(h, i)).collect::<R<Vec<_>>>()?;
@@ -451,6 +452,7 @@ fn macro_syntax<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<(Name, Vec<St
     let kind = attr_kind(h, &arg(stx, 2));
     let cmd = SyntaxCmd { doc: arg(stx, 0), attrs: arg(stx, 1), kind, prec: arg(stx, 4), name: arg(stx, 5), prio, ps, cat };
     let k = elab_syntax(h, &cmd, out)?;
+    h.finish_syntax(out)?;
     Ok((k, pats, kind))
 }
 
