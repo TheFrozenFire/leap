@@ -1716,7 +1716,7 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path, co
 /// library (`built/`). Lean code runs from its IR until the library is loaded (`load_built_native`).
 fn compile_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &std::path::Path, region: &lean_rt::region::Region) {
     let Ok(lib) = std::env::var("LEAP_NATIVE") else { return };
-    let Some(&decls) = rt.host.exts.module_ir_entries.get(module).and_then(|es| es.get("Lean.IR.declMapExt")) else { return };
+    let Some(decls) = env::module_ir_decls(rt, module) else { return };
     let decls: Vec<O> = (0..unsafe { array_size(decls) }).map(|k| unsafe { array_get(decls, k) }).collect();
     if decls.is_empty() { return; }
     let Ok(bytes) = std::fs::read(path) else { return };
