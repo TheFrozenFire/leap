@@ -323,12 +323,13 @@ def prepare_environment(out, project, module, source, envdir, parser_export, env
             subprocess.run([str(LEAN.parent / 'lake'), 'build', '-q'],
                            cwd=ROOT / 'bench/term-elab/export', env=env, stdout=log,
                            stderr=subprocess.STDOUT, check=True)
+        bootstrap = ['Lean'] if envdir == out / 'stock-inputs' else []
         modules = out / 'environment/modules'
         metadata = out / 'environment/meta'
-        subprocess.run([str(exporter), f'--modules={modules}', prefix, '--', prefix],
+        subprocess.run([str(exporter), f'--modules={modules}', *bootstrap, prefix, '--', prefix],
                        cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
         subprocess.run([str(LEAN), '--run', str(ROOT / 'bench/term-elab/TermElab.lean'),
-                        'meta', str(metadata), prefix, '--', prefix],
+                        'meta', str(metadata), *bootstrap, prefix, '--', prefix],
                        cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
         subprocess.run([str(LEAN), '--run', str(HERE / 'ParseExport.lean'),
                         str(out / 'environment/parse.jsonl'), prefix],
@@ -417,10 +418,10 @@ def run(args):
                                env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
                 subprocess.run([str(LEAN.parent / 'lake'), 'build', '+' + args.module + ':olean'],
                                cwd=PROJECTS['comppoly'], env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
-                subprocess.run([str(exporter), f'--modules={envdir / "modules"}', args.module], cwd=project,
+                subprocess.run([str(exporter), f'--modules={envdir / "modules"}', 'Lean', args.module], cwd=project,
                                env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
                 subprocess.run([str(LEAN), '--run', str(ROOT / 'bench/term-elab/TermElab.lean'),
-                                'meta', str(envdir / 'meta'), args.module], cwd=project, env=env,
+                                'meta', str(envdir / 'meta'), 'Lean', args.module], cwd=project, env=env,
                                stdout=log, stderr=subprocess.STDOUT, check=True)
                 parser_export = envdir / 'parse.jsonl'
                 subprocess.run([str(LEAN), '--run', str(HERE / 'ParseExport.lean'), str(parser_export), args.module],

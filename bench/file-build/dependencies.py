@@ -47,11 +47,13 @@ def import_plan(export):
 
 
 def filter_inputs(export, meta, destination, targets):
-    """Keep exactly the targets' import closure, preserving import flags and module ownership."""
+    """Keep the targets' import closure and parser bootstrap, preserving import flags and module ownership."""
     names, imports = import_plan(export)
     by_name = {name: i for i, name in enumerate(names)}
     keep = set()
+    # Builtin parser initializers come from Lean's frontend even when a source imports a smaller core subset.
     todo = [by_name[name] for name in targets]
+    todo.extend(i for i, name in enumerate(names) if name.split('.')[0] in {'Init', 'Std', 'Lean', 'Lake'})
     while todo:
         i = todo.pop()
         if i in keep:
@@ -116,8 +118,8 @@ def main():
         stock = inputs / 'stock'
         stock.mkdir()
         export, meta = stock / 'modules', stock / 'meta'
-        run([exporter, f'--modules={export}', *targets], env, PROJECTS['comppoly'])
-        run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', meta, *targets], env, PROJECTS['comppoly'])
+        run([exporter, f'--modules={export}', 'Lean', *targets], env, PROJECTS['comppoly'])
+        run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', meta, 'Lean', *targets], env, PROJECTS['comppoly'])
     names, imports = filter_inputs(export, meta, inputs, targets)
     owners = {}
     checkout = inputs / 'source'
@@ -143,7 +145,7 @@ def main():
     (inputs / 'lean-path.txt').write_text(env['LEAN_PATH'] + '\n')
     # Export only the external roots: no target or rebuilt package declaration may enter the trusted base.
     with (inputs / 'kernel.ndjson').open('w') as f:
-        run([exporter, *external], env, stdout=f)
+        run([exporter, '--export-unsafe', 'Lean', *external], env, stdout=f)
     run([LEAN, '--run', HERE / 'ParseExport.lean', inputs / 'parse.jsonl', *targets], env)
     env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(ROOT / 'elab/lean-meta/.lake/build/lib/lean')
     build = out / 'build'

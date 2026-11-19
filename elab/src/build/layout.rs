@@ -62,6 +62,11 @@ impl Layout {
             keep[k] = true;
             todo.extend(self.imports[k].iter().map(|(j, _)| *j));
         }
+        // The frontend's builtin parser initializers need their core declarations even when the file
+        // imports only a subset. Module visibility still follows the target's actual imports.
+        for (k, name) in self.names.iter().enumerate() {
+            if matches!(name.split('.').next(), Some("Init" | "Std" | "Lean" | "Lake")) { keep[k] = true; }
+        }
         let order: Vec<_> = (0..self.names.len()).filter(|&k| keep[k] && k != target).chain([target]).collect();
         let mut index = vec![0; self.names.len()];
         for (i, &k) in order.iter().enumerate() { index[k] = i; }

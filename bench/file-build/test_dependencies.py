@@ -14,17 +14,17 @@ class Inputs(unittest.TestCase):
             export, meta, out = root / 'export', root / 'meta', root / 'filtered'
             export.mkdir()
             meta.mkdir()
-            names = ['Init', 'Unused', 'Batteries.A', 'Mathlib.A', 'CompPoly.A']
+            names = ['Init', 'Unused', 'Batteries.A', 'Mathlib.A', 'CompPoly.A', 'Lean.Frontend']
             (export / 'modules.txt').write_text('\n'.join(names) + '\n')
-            (export / 'imports.txt').write_text('\n0\n0pa\n2pm\n3p\n')
+            (export / 'imports.txt').write_text('\n0\n0pa\n2pm\n3p\n0p\n')
             (export / 'visibility.jsonl').write_text(''.join(json.dumps({'module': m}) + '\n' for m in names))
             (meta / 'head.jsonl').write_text('head\n')
             for i in range(len(names)):
                 (export / f'{i}.bin').write_bytes(bytes([i]))
                 (meta / f'{i}.jsonl').write_text(str(i))
             selected, imports = filter_inputs(export, meta, out, ['Mathlib.A'])
-            self.assertEqual(selected, ['Init', 'Batteries.A', 'Mathlib.A'])
-            self.assertEqual(imports, [[], [(0, 'pa')], [(1, 'pm')]])
+            self.assertEqual(selected, ['Init', 'Batteries.A', 'Mathlib.A', 'Lean.Frontend'])
+            self.assertEqual(imports, [[], [(0, 'pa')], [(1, 'pm')], [(0, 'p')]])
             self.assertEqual(import_plan(out / 'modules'), (selected, imports))
             self.assertEqual((out / 'modules/2.bin').read_bytes(), b'\x03')
             self.assertEqual((out / 'meta/2.jsonl').read_text(), '3')
