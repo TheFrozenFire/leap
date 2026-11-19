@@ -8,8 +8,8 @@ pub enum J<'a> {
     Null,
     Bool(bool),
     Nat(u64),
-    /// A number with a sign, fraction or exponent, or beyond `u64` (which the data does not read).
-    Num,
+    /// A number with a sign, fraction or exponent, or beyond `u64`: its text.
+    Num(&'a str),
     Str(Cow<'a, str>),
     Arr(Vec<J<'a>>),
     /// Keys in their order (keys with escapes are not read).
@@ -17,6 +17,37 @@ pub enum J<'a> {
 }
 
 static NULL: J<'static> = J::Null;
+
+/// The value's JSON text.
+impl std::fmt::Display for J<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let string = |f: &mut std::fmt::Formatter<'_>, s: &str| write!(f, "{}", serde_json::Value::String(s.to_string()));
+        match self {
+            J::Null => write!(f, "null"),
+            J::Bool(b) => write!(f, "{b}"),
+            J::Nat(k) => write!(f, "{k}"),
+            J::Num(t) => write!(f, "{t}"),
+            J::Str(s) => string(f, s),
+            J::Arr(xs) => {
+                write!(f, "[")?;
+                for (i, x) in xs.iter().enumerate() {
+                    if i > 0 { write!(f, ",")?; }
+                    write!(f, "{x}")?;
+                }
+                write!(f, "]")
+            }
+            J::Obj(kvs) => {
+                write!(f, "{{")?;
+                for (i, (k, v)) in kvs.iter().enumerate() {
+                    if i > 0 { write!(f, ",")?; }
+                    string(f, k)?;
+                    write!(f, ":{v}")?;
+                }
+                write!(f, "}}")
+            }
+        }
+    }
+}
 
 impl<'a> J<'a> {
     /// The value of the JSON text `s`.
@@ -152,9 +183,10 @@ impl<'a> P<'a> {
         while self.at < self.s.len() && matches!(self.s[self.at], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9') {
             self.at += 1;
         }
-        match self.src[start..self.at].parse::<u64>() {
+        let text = &self.src[start..self.at];
+        match text.parse::<u64>() {
             Ok(k) => J::Nat(k),
-            Err(_) => J::Num,
+            Err(_) => J::Num(text),
         }
     }
     /// A string at `at` (its opening quote), borrowed unless it has escapes.
@@ -231,7 +263,7 @@ mod tests {
                 (J::Null, serde_json::Value::Null) => true,
                 (J::Bool(x), serde_json::Value::Bool(y)) => x == y,
                 (J::Nat(x), serde_json::Value::Number(y)) => y.as_u64() == Some(*x),
-                (J::Num, serde_json::Value::Number(y)) => y.as_u64().is_none(),
+                (J::Num(t), serde_json::Value::Number(y)) => y.as_u64().is_none() && t.parse::<serde_json::Number>().ok().as_ref() == Some(y),
                 (J::Str(x), serde_json::Value::String(y)) => x == y,
                 (J::Arr(x), serde_json::Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same(a, b)),
                 (J::Obj(x), serde_json::Value::Object(y)) => {

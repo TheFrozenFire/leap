@@ -1194,7 +1194,7 @@ impl<C: Core> Elab<C> {
             // Code generation hints, which no record carries: the compiler's, in a file build.
             "inline" | "noinline" | "macro_inline" | "inline_if_reduce" | "always_inline" => {
                 let kind = ["inline", "noinline", "macro_inline", "inline_if_reduce", "always_inline"].iter().position(|k| *k == name).expect("an inline kind");
-                self.set_inline(decl, kind as u8);
+                self.set_inline_attr(decl, kind as u8);
                 return Ok(());
             }
             "specialize" | "nospecialize" | "never_extract" | "csimp" | "extern" => {

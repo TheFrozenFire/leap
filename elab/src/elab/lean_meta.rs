@@ -26,7 +26,7 @@ pub mod parser;
 mod phm;
 mod records;
 mod simp;
-pub use simp::{LeanDisch, LeanSimproc};
+pub use simp::{LeanDisch, LeanEnv, LeanSimproc};
 pub use env::ScopeOp;
 mod state;
 mod syntax;
@@ -133,8 +133,8 @@ pub struct HostFns {
 }
 
 /// Extensions a command's environment keeps (carried, the module exports their entries) whose new entries are
-/// also recorded, as stock's records hold them: the `[term_elab]` table.
-const KEPT_RECORDED_EXTENSIONS: &[&str] = &["Lean.Elab.Term.termElabAttribute"];
+/// also recorded, as stock's records hold them: the `[term_elab]` and `[macro]` tables.
+const KEPT_RECORDED_EXTENSIONS: &[&str] = &["Lean.Elab.Term.termElabAttribute", "Lean.Elab.macroAttribute"];
 /// Persistent extensions a dependency's command may change outside a file build whose entries the elaboration data of a
 /// module does not carry (`TermElab.lean meta`, the dependencies' included): documentation, alias information and the
 /// lemmas `@[simps]` generated.
@@ -1853,7 +1853,7 @@ impl<C: Core> Elab<C> {
         // attempt added and then rolled back is not).
         groups.retain(|(g, _)| g.iter().all(|&n| self.m.env().get(n).is_some()));
         let mut inlines = std::mem::take(&mut self.inline_marks);
-        inlines.retain(|&(n, _)| self.m.env().get(n).is_some());
+        inlines.retain(|&(n, _, _)| self.m.env().get(n).is_some());
         let mut impls = std::mem::take(&mut self.implemented_by);
         impls.retain(|&(n, i)| self.m.env().get(n).is_some() && self.m.env().get(i).is_some());
         if (groups.is_empty() && inlines.is_empty() && impls.is_empty()) || !file_build() {
@@ -1873,10 +1873,13 @@ impl<C: Core> Elab<C> {
             }
         }).collect();
         let arr = lean_rt::prims::array::mk_array(&arr);
-        let inlines: Vec<O> = inlines.iter().map(|&(n, k)| unsafe {
+        let inlines: Vec<O> = inlines.iter().map(|&(n, k, attr)| unsafe {
+            let rest = alloc_ctor(0, 2, 0);
+            ctor_set(rest, 0, bx(k as usize));
+            ctor_set(rest, 1, bx(attr as usize));
             let pair = alloc_ctor(0, 2, 0);
             ctor_set(pair, 0, syntax::lean_name(&mut meta.rt.host, n));
-            ctor_set(pair, 1, bx(k as usize));
+            ctor_set(pair, 1, rest);
             pair
         }).collect();
         let inlines = lean_rt::prims::array::mk_array(&inlines);
@@ -2372,7 +2375,6 @@ impl<C: Core> Elab<C> {
         ExpandKinds {
             by: [k("Term.byTactic"), k("Term.byTactic'")],
             do_: k("Term.do"),
-            native: [k("Term.paren"), k("Term.typeAscription"), k("Term.tuple")],
         }
     }
 
@@ -2851,9 +2853,6 @@ fn m_resolve_global_name<C: Core>(_: &mut Rt<MetaHost<C>>, _: &[u64]) -> lean_rt
 struct ExpandKinds {
     by: [crate::name::Name; 2],
     do_: crate::name::Name,
-    /// Parentheses, type ascriptions and tuples, which the native elaborator takes as `elabTermAux` reaches them
-    /// (their `·` functions included), with the scope their builtin macro's try takes.
-    native: [crate::name::Name; 3],
 }
 
 
@@ -2868,12 +2867,10 @@ fn expand_go<C: Core>(e: &mut Elab<C>, ks: &ExpandKinds, s: &Stx) -> Result<Stx,
     if ks.by.contains(k) {
         return Ok(s.clone());
     }
-    if !ks.native.contains(k) {
-        match e.lean_meta_expand_macro(s) {
-            Some(Ok(x)) => return expand_go(e, ks, &x),
-            Some(Err(m)) => return Err(m),
-            None => {}
-        }
+    match e.lean_meta_expand_macro(s) {
+        Some(Ok(x)) => return expand_go(e, ks, &x),
+        Some(Err(m)) => return Err(m),
+        None => {}
     }
     let args = args.iter().map(|a| expand_go(e, ks, a)).collect::<Result<Vec<_>, _>>()?;
     Ok(Syntax::node(*k, args))

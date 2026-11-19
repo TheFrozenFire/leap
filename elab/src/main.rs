@@ -21,6 +21,7 @@ mod qlog;
 mod probe;
 mod tactic_dump;
 mod gate;
+mod record;
 mod run;
 mod stack;
 mod syntax;
