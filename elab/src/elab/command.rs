@@ -982,8 +982,10 @@ impl<C: Core> Elab<C> {
         for (i, &pname) in projs.iter().enumerate() {
             let f = self.m.st_ref().names.last_str(pname).map(|x| x.to_string()).unwrap_or_default();
             let fname = self.m.n(&f);
+            // The compiler recognizes these projections when it compiles a coercion to a copied parent.
             let rec = crate::record::Record::Projection { name: pname, ctor, nparams: nparams as u32, i: i as u32, from_class: class };
-            self.new_entries.push(rec);
+            self.m.add_entry(&rec);
+            self.effects.entries.push(rec);
             let sub = subobjects.iter().find(|(p, _)| *p == fname).map(|(_, q)| *q);
             let bi = match bis.get(i) {
                 Some(crate::expr::BI::Implicit) => "implicit",
