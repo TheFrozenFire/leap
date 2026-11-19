@@ -1721,8 +1721,8 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
         eprintln!("meta layer boundaries: term translation {:.3} M; environment/extension access {:.3} M; extension-state construction {:.3} M instructions (exclusive)", terms as f64 / 1e6, environment as f64 / 1e6, building as f64 / 1e6);
     }
     if let Some(p) = m.rt.profile.take() {
-        let top = |t: &FxHashMap<u32, u64>, k: usize, keep: &dyn Fn(u32) -> bool| {
-            let mut v: Vec<_> = t.iter().filter(|(f, _)| keep(**f)).map(|(&f, &n)| (n, f)).collect();
+        let top = |t: &[u64], k: usize, keep: &dyn Fn(u32) -> bool| {
+            let mut v: Vec<_> = t.iter().enumerate().filter(|(f, n)| **n > 0 && keep(*f as u32)).map(|(f, &n)| (n, f as u32)).collect();
             v.sort_unstable_by(|a, b| b.cmp(a));
             v.into_iter().take(k).map(|(n, f)| format!("  {:8.1}M {}", n as f64 / 1e6, m.rt.name_of(f))).collect::<Vec<_>>().join("\n")
         };
@@ -1733,18 +1733,18 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
             _ => 1,
         };
         let mut by = [0u64; 3];
-        for (&f, &n) in &p.own {
-            by[kind(f)] += n;
+        for (f, &n) in p.own.iter().enumerate().filter(|(_, n)| **n > 0) {
+            by[kind(f as u32)] += n;
         }
         // Nothing sampled: no Lean code ran since the last report.
-        if !p.own.is_empty() {
+        if by.iter().any(|&n| n != 0) {
             eprintln!(
                 "meta layer profile: host functions (engine, bridge, native simp) {:.1} M, of which synchronization {:.1} M; runtime primitives {:.1} M; interpreted IR {:.1} M\ninclusive:\n{}\nself, interpreted IR:\n{}\nself, host functions:\n{}\nself, runtime primitives:\n{}",
                 by[0] as f64 / 1e6,
                 sync as f64 / 1e6,
                 by[1] as f64 / 1e6,
                 by[2] as f64 / 1e6,
-                top(&p.incl, 60, &|f| p.own.get(&f).copied().unwrap_or(0) >= 500_000),
+                top(&p.incl, 60, &|f| p.own.get(f as usize).copied().unwrap_or(0) >= 500_000),
                 top(&p.own, 40, &|f| kind(f) == 2),
                 top(&p.own, 15, &|f| kind(f) == 0),
                 top(&p.own, 15, &|f| kind(f) == 1)

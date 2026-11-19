@@ -217,14 +217,16 @@ pub struct Profile {
     pub every: u64,
     pub clock: fn() -> u64,
     last: u64,
-    pub incl: FxHashMap<u32, u64>,
-    pub own: FxHashMap<u32, u64>,
-    seen: rustc_hash::FxHashSet<u32>,
+    /// Totals indexed by the runtime's dense function IDs.
+    pub incl: Vec<u64>,
+    pub own: Vec<u64>,
+    seen: Vec<u64>,
+    sample_id: u64,
 }
 
 impl Profile {
     pub fn new(every: u64, clock: fn() -> u64) -> Profile {
-        Profile { calls: 0, every, clock, last: clock(), incl: FxHashMap::default(), own: FxHashMap::default(), seen: Default::default() }
+        Profile { calls: 0, every, clock, last: clock(), incl: Vec::new(), own: Vec::new(), seen: Vec::new(), sample_id: 0 }
     }
     fn call(&mut self, frames: &[u32]) {
         self.calls += 1;
@@ -235,14 +237,27 @@ impl Profile {
         // The clock steps back when instructions are excluded after the fact: nothing is charged then.
         let d = now.saturating_sub(self.last);
         self.last = now;
-        self.seen.clear();
+        if d == 0 { return; }
+        self.sample_id = self.sample_id.wrapping_add(1);
+        if self.sample_id == 0 {
+            self.seen.fill(0);
+            self.sample_id = 1;
+        }
         for &f in frames {
-            if self.seen.insert(f) {
-                *self.incl.entry(f).or_default() += d;
+            let f = f as usize;
+            if f >= self.seen.len() {
+                let len = (f + 1).next_power_of_two();
+                self.seen.resize(len, 0);
+                self.incl.resize(len, 0);
+                self.own.resize(len, 0);
+            }
+            if self.seen[f] != self.sample_id {
+                self.seen[f] = self.sample_id;
+                self.incl[f] += d;
             }
         }
         if let Some(&f) = frames.last() {
-            *self.own.entry(f).or_default() += d;
+            self.own[f as usize] += d;
         }
         // Attribution walks the stack and updates maps. Keep those instructions out of the next sample.
         self.last = (self.clock)();
@@ -1926,6 +1941,36 @@ mod tests {
         fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
         fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
         fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
+    }
+
+    #[test]
+    fn profile_charges_recursive_functions_once_and_handles_clock_resets() {
+        thread_local! { static CLOCK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+        fn clock() -> u64 { CLOCK.get() }
+        CLOCK.set(100);
+        let mut p = Profile::new(1, clock);
+        CLOCK.set(140);
+        p.call(&[2, 5, 2]);
+        assert_eq!(p.incl[2], 40);
+        assert_eq!(p.incl[5], 40);
+        assert_eq!(p.own[2], 40);
+        assert_eq!(p.own[5], 0);
+        CLOCK.set(200);
+        p.call(&[5, 1001]);
+        assert_eq!(p.incl[5], 100);
+        assert_eq!(p.incl[1001], 60);
+        assert_eq!(p.own[1001], 60);
+        // Excluding a completed span may move the clock back. Charge only subsequent work.
+        CLOCK.set(150);
+        p.call(&[1001]);
+        CLOCK.set(170);
+        p.call(&[1001]);
+        assert_eq!(p.own[1001], 80);
+        CLOCK.set(250);
+        p.reset();
+        CLOCK.set(260);
+        p.call(&[2]);
+        assert_eq!(p.own[2], 50);
     }
 
     #[test]
