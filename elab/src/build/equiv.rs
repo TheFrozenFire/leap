@@ -144,6 +144,12 @@ impl<'a> Renaming<'a> {
         self.trail.extend([Undo::Map(a), Undo::Inv(b)]);
         true
     }
+    /// Pair `a` with `b` as an earlier comparison of the full constants established: two of stock's names may pair
+    /// with one of ours there (copies), which the export forms (an absent constant dropped) can no longer show.
+    fn establish(&mut self, a: Name, b: Name) {
+        self.map.insert(a, b);
+        self.inv.entry(b).or_insert(a);
+    }
     /// Whether stock's constants `a` and `b` are structurally identical, up to their own names and a renaming of
     /// the auxiliary names they mention.
     fn copies(&self, a: Name, b: Name) -> bool {
@@ -347,7 +353,7 @@ fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free:
         let aux_thms = free;
         let mut rn = Renaming::new(st, &stock_by_name, &aux_thms);
         for &(a, b) in renamed {
-            assert!(rn.name(a, b), "an injective hygienic renaming");
+            rn.establish(a, b);
         }
         let mut pending: Vec<&Const> = s.iter().collect();
         let mut one_sided = Vec::new();
