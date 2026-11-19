@@ -217,6 +217,20 @@ pub struct SimpThm {
     pub module: u32,
 }
 
+/// A declaration's state in a simp set before a local simp attribute adds it ([`Info::mark_local_simp`]): the number of
+/// theorems then, its and its converse's erased and lemma flags, and its unfold entries.
+#[derive(Clone, Debug)]
+pub struct LocalSimpMark {
+    set: Name,
+    decl: Name,
+    inv: bool,
+    thms: usize,
+    flags: [(bool, bool); 2],
+    unfold: Option<(Name, Option<Name>, u32)>,
+    unfold_erased: bool,
+    unfold_thms: Option<(Vec<Name>, u32)>,
+}
+
 /// A simp set (`@[simp]` and the sets registered with `register_simp_attr`) as the data is read, which
 /// [`Info::save`] writes to `simp.bin` for [`SimpSets`] to read in place.
 #[derive(Default)]

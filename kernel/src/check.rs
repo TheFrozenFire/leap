@@ -122,6 +122,10 @@ fn check_typed(en: &mut Engine<'_>, d: &Decl, value: Option<Expr>, theorem: bool
 /// locals.
 pub struct Checker<'a> {
     pub en: Engine<'a>,
+    #[cfg(test)]
+    pub(crate) reductions: usize,
+    #[cfg(test)]
+    pub(crate) certifications: usize,
 }
 impl<'a> Checker<'a> {
     /// A checker with no locals, owning the term storage `t` and keeping its
@@ -141,6 +145,10 @@ impl<'a> Checker<'a> {
         store.new_local_context();
         Self {
             en: Engine::new(t, None, None, env, store, params, unsafe_, false),
+            #[cfg(test)]
+            reductions: 0,
+            #[cfg(test)]
+            certifications: 0,
         }
     }
     /// The term storage and the store, handed back to their owner.
@@ -317,6 +325,10 @@ impl<'a> Checker<'a> {
     }
     /// The weak head normal form of `e`, read back without a certificate.
     pub fn reduce(&mut self, e: Expr) -> Result<Expr> {
+        #[cfg(test)]
+        {
+            self.reductions += 1;
+        }
         if self.is_whnf(e) {
             return Ok(e);
         }
@@ -330,6 +342,10 @@ impl<'a> Checker<'a> {
     pub fn certify(&mut self, e: Expr, w: Expr) -> Result<()> {
         if w == e {
             return Ok(());
+        }
+        #[cfg(test)]
+        {
+            self.certifications += 1;
         }
         self.infer_sort(e, true)?;
         self.infer_sort(w, true)?;
