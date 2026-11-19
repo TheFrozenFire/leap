@@ -475,6 +475,8 @@ impl<C: Core> Elab<C> {
             let added = self.m.env().get(name).cloned().expect("a constant add_const added");
             self.effects.consts.push(added);
         }
+        // Attributes run on the main branch, without the realizations known only on the proof branch.
+        self.branch_realized.retain(|n| !self.async_realized.contains(n));
         // The declaration is the module's now: the commands after it see it.
         self.m.set_hidden(&[]);
         if k == self.k.instance {
@@ -650,7 +652,7 @@ impl<C: Core> Elab<C> {
         // Private derived definitions use the declaration context above.
         if let Err(e) = self.m.declare_inductive(&block, crate::modules::Exported::AsIs) {
             self.add_as_axiom(&block);
-            return Err(Ex::Error(e));
+            return Err(Ex::Error(e.into()));
         }
         // `elabInductiveViews` compiles the types before their constructions; a `meta` type and its constructors are
         // `meta` (`inductiveSyntaxToView`, `structureSyntaxToView`).
@@ -1088,7 +1090,7 @@ impl<C: Core> Elab<C> {
         let mut attr = inst.arg(1);
         let mut expanded = false;
         while let Some(r) = self.lean_meta_expand_macro(&attr) {
-            attr = r.map_err(Ex::Error)?;
+            attr = r.map_err(Ex::error)?;
             expanded = true;
         }
         if !expanded {

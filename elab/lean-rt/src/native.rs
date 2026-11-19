@@ -101,10 +101,10 @@ pub struct Desc {
     pub slot_stubs: *const *const (),
     pub nlits: u64,
     pub lits: *const LitDesc,
-    /// The functions whose common case the code runs inline on objects, by name: they must take their object
-    /// arguments borrowed.
+    /// The functions whose common case the code runs inline on objects: they must take their arguments as the rule
+    /// says.
     pub nprims: u64,
-    pub prims: *const *const u8,
+    pub prims: *const PrimDesc,
 }
 
 #[repr(C)]
@@ -113,6 +113,14 @@ pub struct FunDesc {
     pub direct: *const (),
     pub adapter: Option<Adapter>,
     pub sig: u64,
+}
+
+/// A function native code runs inline in its common case, and how it must take its arguments: by argument, `b`
+/// borrowed, `o` owned, `-` either (NUL-terminated), or `B` for every object argument borrowed.
+#[repr(C)]
+pub struct PrimDesc {
+    pub name: *const u8,
+    pub rule: *const std::ffi::c_char,
 }
 
 /// A literal: the object at offset `len` of the module's IR image (kind 2), or one made from `bytes`: a string (kind 0,
@@ -166,6 +174,27 @@ pub unsafe fn decode_name(p: *const u8) -> O {
     }
 }
 
+/// [`decode_name`] as an ordinary (owned, releasable) object, for lookups.
+unsafe fn decode_name_temp(p: *const u8) -> O {
+    unsafe {
+        let rd = |at: usize, n: usize| std::slice::from_raw_parts(p.add(at), n);
+        let k = u32::from_le_bytes(rd(0, 4).try_into().unwrap());
+        let mut at = 4;
+        let mut n = bx(0);
+        for _ in 0..k {
+            if *p.add(at) == 1 {
+                let len = u32::from_le_bytes(rd(at + 1, 4).try_into().unwrap()) as usize;
+                n = crate::name::mk_name_str(n, std::str::from_utf8_unchecked(rd(at + 5, len)));
+                at += 5 + len;
+            } else {
+                n = crate::name::mk_name_num(n, u64::from_le_bytes(rd(at + 1, 8).try_into().unwrap()) as usize);
+                at += 9;
+            }
+        }
+        n
+    }
+}
+
 fn ty_code(t: Ty) -> u8 {
     match t {
         Ty::Float => 0,
@@ -202,11 +231,9 @@ pub fn sig_hash(params: &[Param], ret: Ty) -> u64 {
 /// (`path` without extension, as [`crate::images::Module::path`]).
 pub fn image_hash(path: &std::path::Path) -> std::io::Result<[u8; 32]> {
     let mut h = blake3::Hasher::new();
-    if path.with_extension("ir").exists() {
-        h.update(&std::fs::read(path.with_extension("ir"))?);
-        h.update(&std::fs::read(path.with_extension("ir.sig"))?);
-    } else {
-        h.update(&std::fs::read(path.with_extension("olean"))?);
+    let parts: &[&str] = if path.with_extension("ir").exists() { &["ir", "ir.sig"] } else { &["olean"] };
+    for ext in parts {
+        h.update_reader(std::fs::File::open(path.with_extension(ext))?)?;
     }
     Ok(*h.finalize().as_bytes())
 }
@@ -426,11 +453,14 @@ impl<H: Host> Rt<H> {
         let mut loaded = Loaded::default();
         for i in 0..index.n as usize {
             let d = unsafe { &**index.modules.add(i) };
-            let name = unsafe { decode_name(d.name) };
-            let begin = match image(name) {
+            let name = unsafe { decode_name_temp(d.name) };
+            let found = image(name);
+            let module = crate::name::name_string(name);
+            dec(name);
+            let begin = match found {
                 Some((hash, begin)) if hash == unsafe { *d.image_hash } => begin,
                 _ => {
-                    loaded.stale.push(crate::name::name_string(name));
+                    loaded.stale.push(module);
                     continue;
                 }
             };
@@ -438,8 +468,7 @@ impl<H: Host> Rt<H> {
             let mi = module_index(d);
             let mut table = vec![0u64; SLOT_WORDS * d.nslots as usize + d.nlits as usize].into_boxed_slice();
             for k in 0..d.nslots as usize {
-                let callee = unsafe { decode_name(*d.slot_names.add(k)) };
-                table[SLOT_WORDS * k + 1] = self.fun_id(callee) as u64;
+                table[SLOT_WORDS * k + 1] = self.slot_fun(unsafe { *d.slot_names.add(k) }) as u64;
             }
             for j in 0..d.nlits as usize {
                 let l = unsafe { &*d.lits.add(j) };
@@ -462,8 +491,10 @@ impl<H: Host> Rt<H> {
             for k in 0..d.nfuns as usize {
                 let fd = unsafe { &*d.funs.add(k) };
                 let Some(adapter) = fd.adapter else { continue };
-                let n = unsafe { decode_name(fd.name) };
-                let Some(f) = self.find(n) else { continue };
+                let n = unsafe { decode_name_temp(fd.name) };
+                let f = self.find(n);
+                dec(n);
+                let Some(f) = f else { continue };
                 let fun = &self.fns[f as usize];
                 let Some(h) = &fun.head else { continue };
                 if !matches!(fun.kind, Kind::Ir) || fun.host || h.ext.is_some() || sig_hash(&h.params, h.ret) != fd.sig {
@@ -481,15 +512,36 @@ impl<H: Host> Rt<H> {
         Ok(loaded)
     }
 
-    /// The functions a module runs inline on objects must borrow their object arguments.
+    /// The function named by the encoded name at `p`, registered if it is new.
+    fn slot_fun(&mut self, p: *const u8) -> u32 {
+        let n = unsafe { decode_name_temp(p) };
+        let f = self.find(n);
+        dec(n);
+        f.unwrap_or_else(|| self.fun_id(unsafe { decode_name(p) }))
+    }
+
+    /// The functions a module runs inline on objects must take their arguments as its code assumes.
     fn check_prims(&mut self, d: &Desc) -> Result<(), String> {
         for k in 0..d.nprims as usize {
-            let n = unsafe { decode_name(*d.prims.add(k)) };
-            let Some(f) = self.find(n) else { continue };
-            let fun = &self.fns[f as usize];
-            let ok = fun.head.as_ref().is_none_or(|h| h.params.iter().all(|p| !p.ty.is_obj() || p.borrow));
+            let p = unsafe { &*d.prims.add(k) };
+            let n = unsafe { decode_name_temp(p.name) };
+            let f = self.find(n);
+            let name = crate::name::name_string(n);
+            dec(n);
+            let Some(f) = f else { continue };
+            let rule = unsafe { std::ffi::CStr::from_ptr(p.rule) }.to_bytes();
+            let Some(h) = &self.fns[f as usize].head else { continue };
+            let ok = if rule == b"B" {
+                h.params.iter().all(|p| !p.ty.is_obj() || p.borrow)
+            } else {
+                rule.len() <= h.params.len() && rule.iter().zip(&h.params).all(|(r, p)| match r {
+                    b'b' => !p.ty.is_obj() || p.borrow,
+                    b'o' => p.ty.is_obj() && !p.borrow,
+                    _ => true,
+                })
+            };
             if !ok {
-                return Err(format!("native code runs {} inline, which here takes an object argument owned", crate::name::name_string(n)));
+                return Err(format!("native code runs {name} inline, which here does not take its arguments as {}", String::from_utf8_lossy(rule)));
             }
         }
         Ok(())

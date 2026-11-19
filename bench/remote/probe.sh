@@ -49,4 +49,4 @@ fi
 EOF
 done
 vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
-  --include='/files/*/status.jsonl' --exclude='*' "$id:$vout/" "$out/"
+  --include='/files/*/status.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*.report' --exclude='*' "$id:$vout/" "$out/"

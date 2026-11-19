@@ -165,7 +165,7 @@ impl<C: Core> Elab<C> {
                             self.m.restore(s);
                             self.m.set_lctx(lctx);
                             self.aux_decls.truncate(aux);
-                            self.wf_recursion(&clique, measures, target).map_err(|e2| crate::meta::Ex::Error(format!("fail to show termination: structural recursion: {e1:?}; well-founded recursion: {e2:?}")))?
+                            self.wf_recursion(&clique, measures, target).map_err(|e2| crate::meta::Ex::Error(format!("fail to show termination: structural recursion: {e1:?}; well-founded recursion: {e2:?}").into()))?
                         }
                     }
                 };
