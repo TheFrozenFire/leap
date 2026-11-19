@@ -208,7 +208,7 @@ impl Meta {
     }
 
     pub fn restore_realization(&mut self, mut inner: Meta) {
-        inner.restore(super::Saved { trail: 0, postponed: Vec::new() });
+        inner.restore(super::Saved { trail: 0, postponed: Vec::new(), undo: 0 });
         let Parent { revision, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
         inner.env.select(revision);
         inner.env.wf = wf;

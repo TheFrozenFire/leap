@@ -416,6 +416,8 @@ enum SnapEntry {
 pub struct Saved {
     trail: usize,
     postponed: Vec<Postponed>,
+    /// `undo_epoch` when saved: while it is unchanged, the trail past `trail` is what happened since.
+    undo: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1242,7 +1244,16 @@ impl Meta {
         d == self.depth || (self.allow_level_assign && d <= self.depth)
     }
     pub fn save(&self) -> Saved {
-        Saved { trail: self.trail.len(), postponed: self.postponed.clone() }
+        Saved { trail: self.trail.len(), postponed: self.postponed.clone(), undo: self.undo_epoch }
+    }
+    /// The metavariables assigned or delayed-assigned since `s` was saved, possibly repeated, when nothing was undone
+    /// since; `None` otherwise.
+    pub fn assigned_since(&self, s: &Saved) -> Option<Vec<u32>> {
+        if s.undo != self.undo_epoch || self.trail.len() < s.trail { return None; }
+        Some(self.trail[s.trail..].iter().filter_map(|u| match *u {
+            Undo::Assign(m) | Undo::SetAssignment(m, _) | Undo::Reassign(m, _) | Undo::Delayed(m) => Some(m),
+            _ => None,
+        }).collect())
     }
     pub fn restore(&mut self, s: Saved) {
         if let Some((_, mark, _)) = &self.snap_mark
@@ -1349,7 +1360,7 @@ impl Meta {
             cur = s.parent.as_deref();
         }
         let trail = if k == 0 { base.trail } else { self.snap_path.1[k - 1].1 };
-        self.restore(Saved { trail, postponed: base.postponed.clone() });
+        self.restore(Saved { trail, postponed: base.postponed.clone(), undo: base.undo });
         if k == 0 {
             self.snap_path = (base.trail, Vec::new());
         } else {
