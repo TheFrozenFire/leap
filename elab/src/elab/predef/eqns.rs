@@ -422,7 +422,10 @@ impl<C: Core> Elab<C> {
     }
 
     fn eqns_for_core(&mut self, c: Name) -> R<Option<Vec<Name>>> {
-        if !self.should_generate_eqn_thms(c) {
+        // getEqnsFor? checks findAsync? in the caller's environment. An unexposed
+        // definition is an axiom there when exporting, even with an `import all`.
+        // getUnfoldEqnFor?, by contrast, checks the private environment.
+        if self.exporting() && !self.has_exposed_body(c) || !self.should_generate_eqn_thms(c) {
             return Ok(None);
         }
         // `alreadyGenerated?`. Equations an earlier declaration's asynchronous proof realized are not on this branch:
