@@ -274,9 +274,28 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
             let args = vec![nm(rt, *name), names(rt, thms)];
             call(rt, "Leap.eqnsEntries", None, args, true)?
         }
-        Record::DefaultInstance { .. } | Record::Congr { .. } | Record::StructuralRec { .. } | Record::Refl { .. }
-        | Record::PartialFixpointMonotone { .. } | Record::NoIndex { .. } | Record::Macro { .. } | Record::TermElab { .. }
-        | Record::Alias { .. } | Record::DeprecatedArg { .. } => lean_rt::prims::array::mk_array(&[]),
+        Record::Refl { name, keys: ks, scope } => {
+            let args = vec![nm(rt, *name), keys(rt, ks)?, opt(rt, *scope)];
+            call(rt, "Leap.reflEntries", None, args, true)?
+        }
+        Record::PartialFixpointMonotone { name, keys: ks, scope } => {
+            let args = vec![nm(rt, *name), keys(rt, ks)?, opt(rt, *scope)];
+            call(rt, "Leap.monotoneEntries", None, args, true)?
+        }
+        Record::Congr { name, fun, hyps, priority, scope } => {
+            let args = vec![nm(rt, *name), nm(rt, *fun), nats(hyps), nat(*priority), opt(rt, *scope)];
+            call(rt, "Leap.congrEntries", None, args, true)?
+        }
+        Record::DefaultInstance { name, class, priority } => {
+            let args = vec![nm(rt, *name), nm(rt, *class), nat(*priority)];
+            call(rt, "Leap.defaultInstanceEntries", None, args, true)?
+        }
+        Record::Alias { name, target } => {
+            let args = vec![nm(rt, *name), nm(rt, *target)];
+            call(rt, "Leap.aliasEntries", None, args, true)?
+        }
+        Record::StructuralRec { .. } | Record::NoIndex { .. } | Record::Macro { .. } | Record::TermElab { .. }
+        | Record::DeprecatedArg { .. } => lean_rt::prims::array::mk_array(&[]),
     };
     let made = unsafe { array_size(out) } > 0;
     Ok((out, made || !env_dependent))
@@ -355,6 +374,11 @@ mod tests {
                     "uElimPos": 0, "discrInfos": [{"hName": null}], "overlaps": [[1, [0]]]}), 1),
                 (json!({"class": ["RecordTest", "C"], "outParams": [1], "outLevelParams": []}), 1),
                 (json!({"projection": ["RecordTest", "S", "x"], "ctor": ["RecordTest", "S", "mk"], "nparams": 0, "i": 0, "fromClass": false}), 1),
+                (json!({"refl": ["RecordTest", "r"], "keys": ["const:Eq:3", "*", "*", "*"], "scope": null}), 1),
+                (json!({"partialFixpointMonotone": ["RecordTest", "m"], "keys": ["*"], "scope": ["RecordTest"]}), 1),
+                (json!({"congr": ["RecordTest", "c"], "fun": ["Nat", "add"], "hyps": [2], "priority": 1000, "scope": null}), 1),
+                (json!({"defaultInstance": ["RecordTest", "i"], "class": ["RecordTest", "C"], "priority": 100}), 1),
+                (json!({"alias": ["RecordTest", "a"], "target": ["Nat", "add"]}), 1),
             ];
             let record = |rt: &mut Rt<H<Native>>, v: &Value| Record::from_json(&mut rt.host.elab().m.st().names, &crate::json::J::parse(&v.to_string())).unwrap();
             for (v, count) in cases {
