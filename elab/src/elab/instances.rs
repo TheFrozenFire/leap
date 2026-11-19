@@ -155,11 +155,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `expandWhereStructInst`: the body `where f₁ := v₁; …` of a declaration as the structure instance
-    /// `{ f₁ := v₁, … }`.
+    /// `{ f₁ := v₁, … }`, with trailing helper declarations expanded as `let rec`.
     pub(super) fn expand_where_struct_inst(&mut self, val: &Syntax) -> R<Syntax> {
-        if val.arg(2).nargs() > 0 {
-            return err("unsupported declaration body: where declarations after a structure instance");
-        }
         let null = self.k.null;
         let args = vec![
             Syntax::atom("{"),
@@ -169,7 +166,12 @@ impl<C: Core> Elab<C> {
             Syntax::node(null, Vec::new()),
             Syntax::atom("}"),
         ];
-        Ok(Syntax::node(self.k.struct_inst, args))
+        let body = Syntax::node(self.k.struct_inst, args);
+        Ok(if val.arg(2).nargs() > 0 {
+            self.expand_where_decls(&val.arg(2).arg(0), body)
+        } else {
+            body
+        })
     }
 
     /// Lean's `mkInstanceName`: the binders and type elaborated on their own (with the section variables, as
