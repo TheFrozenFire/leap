@@ -17,6 +17,8 @@
 //! `OUT/deps/roots.txt` lists the dependency modules the project's modules import, one per line.
 use super::layout::Layout;
 use super::recovery::{self, Phase, Recovery};
+use crate::name::Name;
+use rustc_hash::FxHashMap;
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
@@ -185,7 +187,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     e.m.project_opts.set("Elab.async", "true");
     crate::tactic_dump::options(&mut e);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
-        stock_parse, visibility, out: out.to_path_buf() };
+        stock_parse, visibility, renamed: FxHashMap::default(), out: out.to_path_buf() };
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
     cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
     if restored { crate::parse::cache::bind(&mut cx.ps); }
@@ -434,7 +436,9 @@ struct Cx {
     stock_export: std::path::PathBuf,
     stock_meta: std::path::PathBuf,
     stock_parse: rustc_hash::FxHashMap<String, crate::parse::state::Module>,
-    visibility: rustc_hash::FxHashMap<usize, String>,
+    visibility: FxHashMap<usize, String>,
+    /// Checked pairs of stock and own auxiliary declarations, by defining module.
+    renamed: FxHashMap<u32, Vec<(Name, Name)>>,
     out: std::path::PathBuf,
 }
 
@@ -713,12 +717,29 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     let name = meta.st.names.of(m);
     let modules = meta.modules.as_mut().expect("the build's modules");
     let ours = modules.index(name).expect("a project module");
+    let visible = modules.visible(ours);
+    // A declaration realized in independent imports can have several owners. Only use
+    // an imported name when its owners agree on the destination.
+    let mut renamed = FxHashMap::default();
+    for (&owner, pairs) in &cx.renamed {
+        if visible.contains(owner) {
+            for &(stock, own) in pairs {
+                let target = renamed.entry(stock).or_insert(Some(own));
+                if *target != Some(own) {
+                    *target = None;
+                }
+            }
+        }
+    }
+    let renamed: FxHashMap<_, _> = renamed.into_iter().filter_map(|(a, b)| Some((a, b?))).collect();
+    let pairs: Vec<_> = renamed.iter().map(|(&a, &b)| (a, b)).collect();
+    let records = super::equiv::RecordRenaming::new(&meta.st.names, &pairs);
     let stand_in_mod = modules.stand_in(ours);
     modules.current = Some(stand_in_mod);
     meta.entries_changed();
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
-    let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, stand_in_mod, &read(cx.stock_export.join(format!("{stock}.bin"))));
+    let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, stand_in_mod, &read(cx.stock_export.join(format!("{stock}.bin"))), renamed);
     meta.st = st;
     for (n, mut w) in wf {
         w.ty = meta.st.persist(w.ty).expect("the persistent segment is full");
@@ -730,7 +751,7 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
         s.value = meta.st.persist(s.value).expect("the persistent segment is full");
         meta.env.structural.insert(n, s);
     }
-    let v: serde_json::Value = serde_json::from_str(visibility).expect("visibility.jsonl");
+    let v: serde_json::Value = records.apply(serde_json::from_str(visibility).expect("visibility.jsonl"));
     let mut form = rustc_hash::FxHashMap::default();
     for (key, f) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
         for n in v[key].as_array().into_iter().flatten() {
@@ -776,9 +797,14 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     };
     stages.stand_in_check += crate::instr::count_with_workers() - i0;
     checked?;
-    let records = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
+    let stock_records = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
     // Their Lean entries are those of stock's `.olean` (`stand_in_entries`).
-    for l in records.lines().filter(|l| !l.is_empty()) {
+    for l in stock_records.lines().filter(|l| !l.is_empty()) {
+        let translated;
+        let l = if records.is_empty() { l } else {
+            translated = records.apply(serde_json::from_str(l).expect("stock record")).to_string();
+            &translated
+        };
         let r = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(l)).unwrap_or_else(|e| panic!("stock's record: {e}"));
         meta.add_held_entry(&r);
     }
@@ -843,6 +869,22 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     let stock_parser = cx.stock_parse.get(m).map_or(json!([]), |p| super::equiv::parser_entries(names, p));
     let our_parser = super::equiv::parser_entries(names, parser);
     let incompatibility = super::equiv::incompatibility(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser]);
+    // A comparison may also pair names it saw only as references, or private
+    // declarations whose exported form agrees but whose full definitions differ.
+    if incompatibility.is_none() && !r.renamed.is_empty() {
+        let declared: rustc_hash::FxHashSet<_> = stock_consts.iter().map(|c| c.name).collect();
+        let own: rustc_hash::FxHashSet<_> = our_consts.iter().map(|c| c.name).collect();
+        let live = &mut cx.e.m.st.names;
+        let mut intern = |n| crate::info::name(live, &crate::record::name_json(&st.names, n));
+        let pairs: Vec<_> = r.renamed.iter().filter(|(a, b)| {
+            declared.contains(a) && own.contains(b) && !r.differ.iter().any(|(n, _)| n == a)
+                && !r.one_sided[0].contains(a) && !r.one_sided[1].contains(b)
+        }).map(|&(a, b)| (intern(a), intern(b))).collect();
+        if !pairs.is_empty() {
+            let owner = cx.e.m.modules.as_ref().expect("the build's modules").current.expect("the built module");
+            cx.renamed.insert(owner, pairs);
+        }
+    }
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
     let diff = json!({"missing": display(&r.missing), "extra": display(&r.extra),
         "differ": r.differ.iter().map(|(n, f)| json!({"name": st.names.display(*n), "field": f})).collect::<Vec<_>>(),
