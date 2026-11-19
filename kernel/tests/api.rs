@@ -6,7 +6,11 @@ use leap_kernel::{
     snapshot,
     term::Node,
 };
-use std::{num::NonZeroUsize, path::PathBuf};
+use std::{
+    num::NonZeroUsize,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
+};
 
 struct Export(PathBuf);
 impl Drop for Export {
@@ -14,6 +18,26 @@ impl Drop for Export {
         let _ = std::fs::remove_file(snapshot::path(&self.0));
         let _ = std::fs::remove_file(&self.0);
     }
+}
+
+#[test]
+#[should_panic(expected = "used an invalid child")]
+fn typed_sort_rejects_a_missing_universe_handle() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    input.t.node(Node::Sort(1));
+}
+
+#[test]
+fn unused_typed_constant_rejects_a_missing_universe_handle_before_flush() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let name = input.env.str_name(0, "unused");
+    let param = input.env.str_name(0, "u");
+    let level = input.t.param_levels(&[param])[0];
+    let prefix = input.t.checkpoint();
+    let result = catch_unwind(AssertUnwindSafe(|| input.t.constant(name, &[level, u32::MAX])));
+    assert!(result.is_err());
+    input.flush().unwrap();
+    assert_eq!(input.t.checkpoint(), prefix);
 }
 
 #[test]
