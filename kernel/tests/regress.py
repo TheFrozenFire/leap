@@ -8,6 +8,7 @@
 - `catalog/`: langbench-eval's soundness-bug witnesses. Safe False proofs must be rejected; `catalog-acceptances.tsv` identifies accepted inputs whose False claims are unsafe or partial.
 - `official-findings/`: inputs the official kernel wrongly accepts, which must be rejected.
 - `unsafe-inductive/`: reduced unsafe inductive blocks exported from Lean.
+- `malformed-input/`: syntactically valid exports with invalid records.
 - `slices/`: valid proofs by computation from verification projects (`tests/slices/`, made by
   `tests/slice.py`), which must be accepted within the timeout.
 
@@ -107,6 +108,11 @@ def unsafe_inductive_cases():
         yield ACCEPT, f"unsafe-inductive/{path.name}", path, TIMEOUT
 
 
+def malformed_cases():
+    for path in sorted((ROOT / "tests/malformed-input").glob("*.ndjson")):
+        yield REJECT, f"malformed-input/{path.name}", path, TIMEOUT
+
+
 def check(path, timeout, threads):
     """Check the input at `path` with `threads` checking threads: the outcome (an exit code,
     "timeout" or "out-of-memory") and what the checker wrote to standard error."""
@@ -126,7 +132,10 @@ def check(path, timeout, threads):
 
 
 def cases():
-    return [*arena_cases(), *conleche_cases(), *rejected_cases(), *slice_cases(), *unsafe_inductive_cases()]
+    return [
+        *arena_cases(), *conleche_cases(), *rejected_cases(),
+        *slice_cases(), *unsafe_inductive_cases(), *malformed_cases(),
+    ]
 
 
 def run(case):

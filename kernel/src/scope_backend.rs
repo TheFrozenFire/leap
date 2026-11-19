@@ -332,10 +332,16 @@ impl Storage {
         index
     }
     pub fn construct(&mut self, node: Node, levels: &Arena<crate::level_ast::Univ>) -> Option<u32> {
+        if !crate::verified_leaf_scope::levels_before(&node, levels.len()) {
+            return None;
+        }
         let leaf = crate::verified_leaf_scope::parameters(&node, levels);
         self.node(node, leaf, true)
     }
     pub fn import(&mut self, node: Node, levels: &Arena<crate::level_ast::Univ>) -> Option<u32> {
+        if !crate::verified_leaf_scope::levels_before(&node, levels.len()) {
+            return None;
+        }
         let leaf = crate::verified_leaf_scope::parameters(&node, levels);
         let hints = matches!(
             node,

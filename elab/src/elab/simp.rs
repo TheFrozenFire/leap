@@ -4130,6 +4130,15 @@ impl<C: Core> Elab<C> {
             }
             target = t;
         }
+        match self.simp_at_hyps(ctx, g, &hyps, target)? {
+            Some(ng) => goals[0] = ng,
+            None => { goals.remove(0); }
+        }
+        Ok(())
+    }
+
+    fn simp_at_hyps(&mut self, ctx: &mut SimpCtx, g: u32, hyps: &[u32], target: bool) -> R<Option<u32>> {
+        let lctx = self.m.mdecl(g).lctx;
         // Lean's `simpGoal`: every hypothesis simplified in `g`'s context; one with a proof asserted afterwards
         // (`assertHypotheses`, the old ones cleared by `tryClearMany`), one without replaced in place
         // (`replaceLocalDeclDefEq`), here by new variables, `sub` mapping `g`'s variables to `cur`'s.
@@ -4139,7 +4148,7 @@ impl<C: Core> Elab<C> {
         let mut sub = super::goal::FVarSubst::default();
         let mut to_assert: Vec<(Name, Expr, Expr)> = Vec::new();
         let mut replaced = Vec::new();
-        for &x in &hyps {
+        for &x in hyps {
             self.m.set_lctx(lctx);
             let (name, ty) = {
                 let d = self.m.fdecl(x);
@@ -4164,16 +4173,14 @@ impl<C: Core> Elab<C> {
                     let hv = self.mk_const_app("Eq.mp", &[u], &[ty, r.expr, p, xe]);
                     if ctx.may_close_goal && self.is_false(r.expr) {
                         self.close_false(cur, &sub, hv)?;
-                        goals.remove(0);
-                        return Ok(());
+                        return Ok(None);
                     }
                     to_assert.push((name, r.expr, hv));
                 }
                 None => {
                     if self.is_false(r.expr) {
                         self.close_false(cur, &sub, xe)?;
-                        goals.remove(0);
-                        return Ok(());
+                        return Ok(None);
                     }
                     let t = self.m.instantiate_mvars(r.expr);
                     if t != ty {
@@ -4197,8 +4204,7 @@ impl<C: Core> Elab<C> {
         if target {
             match self.simp_target(ctx, cur)? {
                 None => {
-                    goals.remove(0);
-                    return Ok(());
+                    return Ok(None);
                 }
                 Some(ng) => cur = ng,
             }
@@ -4234,8 +4240,7 @@ impl<C: Core> Elab<C> {
         if fail && cur == g {
             return err("simp made no progress");
         }
-        goals[0] = cur;
-        Ok(())
+        Ok(Some(cur))
     }
 
     /// `mkFalseElim`: goal `g` closed by `h : False`, a term over the variables `sub` maps to `g`'s.
@@ -4581,44 +4586,49 @@ impl<C: Core> Elab<C> {
         let (t, lctx) = (d.ty, d.lctx);
         self.m.set_lctx(lctx);
         if using.nargs() == 0 {
+            let this = self.m.n("this");
+            if let Some(x) = self.m.ctx_find_name(lctx, this) {
+                let Some(g) = self.simp_at_hyps(&mut ctx, ng, &[x], false)? else {
+                    goals.remove(0);
+                    return Ok(());
+                };
+                goals[0] = g;
+            }
             return self.tac_assumption_pub(goals);
         }
+        let first_mvar = self.m.num_mvars();
         let e = self.with_synthesize_partial(|el| el.elab_term(&using.arg(1), None, true, true))?;
         let e = self.m.instantiate_mvars(e);
-        let et = self.m.infer(e)?;
-        let et = self.m.instantiate_mvars(et);
-        let r = self.simp(&mut ctx, et)?;
-        let h = match r.proof {
-            None => e,
-            Some(p) => {
-                let u = self.m.get_level(et)?;
-                self.mk_const_app("Eq.mp", &[u], &[et, r.expr, p, e])
+        if self.m.collect_mvars(e).contains(&ng) {
+            return err("simpa: using term contains the goal");
+        }
+        // Elaborate the simplified hypothesis as an identifier against the goal. This also
+        // inserts implicit arguments and implicit lambdas when its type is a function.
+        let name = self.m.n("h");
+        let name = self.inaccessible(name);
+        let ty = self.m.infer(e)?;
+        let copy = self.new_goal_of(ng, t);
+        let noted = self.assert_hyp(self.mvar_id(copy), name, ty, e)?;
+        let (xs, noted) = self.intro_n(noted, 1, &[], false, true)?;
+        if let Some(g) = self.simp_at_hyps(&mut ctx, noted, &xs, false)? {
+            let target = self.goal_type(g);
+            let h = self.elab(&Syntax::ident(name), Some(target))?;
+            self.synthesize(super::Postpone::No)?;
+            let actual = self.m.infer(h)?;
+            let old = self.m.cfg_mut().assign_synthetic_opaque;
+            self.m.cfg_mut().assign_synthetic_opaque = true;
+            let ok = self.m.with_transparency(T::Reducible, |m| m.is_def_eq(target, actual));
+            self.m.cfg_mut().assign_synthetic_opaque = old;
+            if !ok? {
+                return err(format!("simpa: type mismatch: {} expected {}", self.show(actual), self.show(target)));
             }
-        };
-        let t = self.m.instantiate_mvars(t);
-        if self.is_false(r.expr) {
-            let u = self.m.get_level(t)?;
-            let v = self.mk_const_app("False.elim", &[u], &[t, h]);
-            self.m.assign(ng, v);
-            goals.remove(0);
-            return Ok(());
+            let e = self.m.instantiate_mvars(e);
+            if self.m.collect_mvars(e).iter().any(|&m| m as usize >= first_mvar) {
+                return err("simpa: using term has unassigned metavariables");
+            }
+            self.m.assign(g, h);
         }
-        // Lean elaborates the renamed hypothesis against the goal (the app elaborator's expected-type propagation,
-        // whose failure is ignored), then `Term.synthesizeSyntheticMVarsNoPostponing` solves the term's pending
-        // problems (default instances among them) before the types are compared.
-        self.m.is_def_eq(t, r.expr)?;
-        self.synthesize(super::Postpone::No)?;
-        // `isCompatible`: `withAssignableSyntheticOpaque <| isDefEq gType hType` (a proof goal a rewrite left in the
-        // target is assigned by it).
-        let rt = self.m.instantiate_mvars(r.expr);
-        let old = self.m.cfg_mut().assign_synthetic_opaque;
-        self.m.cfg_mut().assign_synthetic_opaque = true;
-        let ok = self.m.is_def_eq(t, rt);
-        self.m.cfg_mut().assign_synthetic_opaque = old;
-        if !ok? {
-            return err(format!("simpa: type mismatch: {} expected {}", self.show(rt), self.show(t)));
-        }
-        self.m.assign(ng, h);
+        self.m.assign(ng, copy);
         goals.remove(0);
         Ok(())
     }
