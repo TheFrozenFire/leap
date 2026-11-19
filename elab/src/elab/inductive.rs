@@ -13,9 +13,7 @@ use crate::meta::{MKind, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
-/// One type of an inductive block: its command's declaration syntax, constructors and name, and the name whose last
-/// component names the type's local while it is elaborated (`shortDeclName`; a `coinductive` predicate's, for its
-/// flat type).
+/// An inductive declaration and its recursive local name (`shortDeclName`).
 pub(super) struct IndView<'a> {
     pub d: Syntax,
     pub ctors: Ctors<'a>,
@@ -61,12 +59,6 @@ struct StructureFields {
 }
 
 impl<C: Core> Elab<C> {
-    /// The constants of an `inductive` or `structure` command `d` declaring `name`: the type first, then its
-    /// constructors in order.
-    pub(super) fn elab_inductive(&mut self, d: &Syntax, ctors_stx: Ctors, name: Name, vars: &[Var]) -> R<Vec<Const>> {
-        self.elab_inductives(&[IndView { d: d.clone(), ctors: ctors_stx, name, short: name }], vars, false)
-    }
-
     /// Lean's `elabInductiveViews` for the block `views` (a `mutual` block's inductive types, or one `inductive` or
     /// `structure`): its types, then their constructors in order. The types share the first header's parameters
     /// (`checkHeaders`), each header's own parameters checked against them; the indices every constructor of the
@@ -200,11 +192,7 @@ impl<C: Core> Elab<C> {
         // the parameters.
         let mut inds = Vec::new();
         for (v, &header) in views.iter().zip(&headers) {
-            let (base, scopes) = self.split_macro_scopes(v.short);
-            let part = self.m.st_ref().names.part(base);
-            let short = self.m.st().names.mk(Name::ANON, part);
-            let short = self.review(short, scopes);
-            let ind = self.m.push_local(short, header, None, BI::Default, false);
+            let ind = self.m.push_local(v.short, header, None, BI::Default, false);
             self.aux_rec_decls.push((self.m.fvar_id(ind), v.name));
             inds.push(ind);
         }

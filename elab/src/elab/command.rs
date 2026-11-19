@@ -690,7 +690,8 @@ impl<C: Core> Elab<C> {
             let root = self.m.k().root_prefix;
             if self.m.st().names.root(id) == root { Name::ANON } else { self.m.st().names.prefix(id) }
         }).collect();
-        if !prefixes[0].is_anon() && prefixes.iter().all(|&p| p == prefixes[0]) {
+        let namespaced = !prefixes[0].is_anon() && prefixes.iter().all(|&p| p == prefixes[0]);
+        if namespaced {
             for p in self.m.st().names.parts(prefixes[0]) {
                 self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
                 let ns = self.scope.ns;
@@ -702,15 +703,17 @@ impl<C: Core> Elab<C> {
         self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
         let ctor_stxs: Vec<Syntax> = ds.iter().map(|d| d.arg(4)).collect();
         let parent_stxs: Vec<Syntax> = ds.iter().map(|d| d.arg(3)).collect();
-        let views: Vec<super::inductive::IndView> = (0..cmds.len()).map(|i| {
+        let views: Vec<super::inductive::IndView> = (0..cmds.len()).map(|i| -> R<_> {
             let d = &ds[i];
             let ctors = if d.kind() == self.k.inductive || d.kind() == self.k.class_inductive || d.kind() == self.k.coinductive {
                 super::inductive::Ctors::Inductive(&ctor_stxs[i])
             } else {
                 super::inductive::Ctors::Structure { block: &ctor_stxs[i], parents: &parent_stxs[i], class: d.arg(0).has_atom("class") }
             };
-            super::inductive::IndView { d: d.clone(), ctors, name: names[i], short: users[i] }
-        }).collect();
+            let id = d.arg(1).arg(0).ident_name().ok_or_else(|| Ex::Error("inductive name expected".into()))?;
+            let short = self.short_decl_name(id, namespaced, cmds[i].arg(0).arg(3).has_atom("protected"))?;
+            Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], short })
+        }).collect::<R<_>>()?;
         let declaration_namespace = self.scope.ns;
         let before_aux = self.aux_decls.len();
         let r = self.elab_inductives(&views, &vars, unsafe_ && !coinductive);
@@ -736,9 +739,7 @@ impl<C: Core> Elab<C> {
                 self.register_name_prefixes(rec)?;
             }
         }
-        // Raw inductive blocks use `addDecl`'s synchronous path, retaining their full exported form.
-        // Private derived definitions use the declaration context above.
-        if let Err(e) = self.m.declare_inductive(&block, crate::modules::Exported::AsIs) {
+        if let Err(e) = self.m.declare_inductive(&block) {
             self.add_as_axiom(&block);
             return Err(Ex::Error(e.into()));
         }
@@ -1360,10 +1361,8 @@ impl<C: Core> Elab<C> {
     /// when `after_compilation`, else those applied after type checking, in order.
     pub(super) fn apply_decl_attrs_at(&mut self, decl: Name, attrs: &[Syntax], after_compilation: bool) -> R<()> {
         let attrs: Vec<&Syntax> = attrs.iter().filter(|a| a.atom_val().is_none()).collect();
-        // In the exporting context of a public declaration: what the attributes make for it is public.
-        let exporting = self.replace_exporting(!self.m.st_ref().names.is_private(decl));
         // `applyAttributesCore` under `withDeclName`.
-        let r = self.with_aux_name_base(decl, |me| {
+        self.with_aux_name_base(decl, |me| {
             for a in attrs {
                 let a = me.expand_attr_instance(a)?;
                 if me.attr_after_compilation(&a) == after_compilation {
@@ -1376,9 +1375,7 @@ impl<C: Core> Elab<C> {
                 }
             }
             Ok(())
-        });
-        self.set_exporting(exporting);
-        r
+        })
     }
 
     /// Lean's attribute application in a file: `inst`, an `attrInstance`, applied to the constant `decl`, its
@@ -1386,6 +1383,15 @@ impl<C: Core> Elab<C> {
     /// reducibility is a record when global and the scope's when `local` or `scoped`; an attribute without a record
     /// kind (`implemented_by`, `extern`, …) is an error naming it.
     pub(super) fn apply_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
+        // `applyAttributesCore` runs each handler in the visibility of its signature.
+        let public = !inst.arg(0).has_atom("local") && !self.m.st_ref().names.is_private(decl);
+        let exporting = self.replace_exporting(public);
+        let r = self.apply_attr_core(decl, inst);
+        self.set_exporting(exporting);
+        r
+    }
+
+    fn apply_attr_core(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         let local = inst.arg(0).has_atom("local") || inst.arg(0).has_atom("scoped");
         let name = self.attr_inst_name(inst);
         let (red, status) = match name.as_str() {

@@ -408,7 +408,11 @@ impl<C: Core> Elab<C> {
                 let t = self.m.instantiate_mvars(t);
                 if self.m.st_ref().has_mvar(t) {
                     self.try_postpone()?;
-                    return err(format!("Invalid match expression: The type of pattern variable contains metavariables: {}", self.show(t)));
+                    self.run_pending_tactics_at(t)?;
+                    let t = self.m.instantiate_mvars(t);
+                    if self.m.st_ref().has_mvar(t) {
+                        return err(format!("Invalid match expression: The type of pattern variable contains metavariables: {}", self.show(t)));
+                    }
                 }
             }
             let mut pats = Vec::new();
