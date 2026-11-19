@@ -259,10 +259,7 @@ impl Store {
         if subst.len() == 1 || range == 1 {
             return self.instantiate1_open(e, last);
         }
-        let mut cache = self.pool.take();
-        let r = self.inst_go(e, 0, subst, &mut cache);
-        self.pool.give(cache);
-        r
+        self.inst_root(e, subst)
     }
     /// Replace `#0` by `v`.
     pub fn instantiate1(&mut self, e: Expr, v: Expr) -> Expr {
@@ -275,12 +272,24 @@ impl Store {
         if let Some(r) = self.ex.inst1_get(e, v) {
             return r;
         }
-        let mut cache = self.pool.take();
-        let r = self.inst_go(e, 0, &[v], &mut cache);
-        self.pool.give(cache);
+        let r = self.inst_root(e, &[v]);
         self.ex.inst1_put(e, v, r);
         r
     }
+    /// The root is known to contain a loose variable and occurs only once in its traversal.
+    fn inst_root(&mut self, e: Expr, subst: &[Expr]) -> Expr {
+        let node = *self.ex.node(e);
+        if node.tag == T_BVAR {
+            let index = node.a as usize;
+            return if index < subst.len() { subst[subst.len() - 1 - index] }
+                else { self.bvar(node.a - subst.len() as u32) };
+        }
+        let mut cache = self.pool.take();
+        let result = self.inst_children(e, node, 0, subst, &mut cache);
+        self.pool.give(cache);
+        result
+    }
+
     #[inline(always)]
     fn inst_go(&mut self, e: Expr, off: u32, subst: &[Expr], cache: &mut TCache) -> Expr {
         if self.ex.lbr(e) <= off {
@@ -291,7 +300,7 @@ impl Store {
 
     #[inline(never)]
     fn inst_open(&mut self, e: Expr, off: u32, subst: &[Expr], cache: &mut TCache) -> Expr {
-        let mut node = *self.ex.node(e);
+        let node = *self.ex.node(e);
         // Substitute variable leaves without a traversal-cache lookup.
         if node.tag == T_BVAR {
             let n = subst.len() as u32;
@@ -305,6 +314,13 @@ impl Store {
         if let Some(r) = cache.get(e, off) {
             return r;
         }
+        let r = self.inst_children(e, node, off, subst, cache);
+        cache.put(e, off, r);
+        r
+    }
+
+    #[inline(always)]
+    fn inst_children(&mut self, e: Expr, mut node: Node, off: u32, subst: &[Expr], cache: &mut TCache) -> Expr {
         match node.tag & 0xff {
             T_APP => {
                 node.a = self.inst_go(Expr(node.a), off, subst, cache).0;
@@ -325,9 +341,7 @@ impl Store {
             T_MDATA => node.b = self.inst_go(Expr(node.b), off, subst, cache).0,
             _ => return e,
         }
-        let r = self.ex.intern(&self.lv, node);
-        cache.put(e, off, r);
-        r
+        self.ex.intern(&self.lv, node)
     }
     /// Add `k` to loose bound variables at index `>= s`.
     pub fn lift_loose(&mut self, e: Expr, s: u32, k: u32) -> Expr {
