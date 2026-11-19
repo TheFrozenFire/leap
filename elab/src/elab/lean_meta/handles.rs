@@ -510,6 +510,8 @@ fn expr_uncached<C: Core>(h: &mut MetaHost<C>, e: Expr, lasting: bool) -> O {
 }
 
 pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> O {
+    // Lean IR can copy a known nullary constructor without retaining it.
+    if l == crate::level::LevelStore::ZERO { return bx(0); }
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     let lasting = h.elab().m.st_ref().lv.is_lasting(l);
     let map = if lasting { &h.hs.lasting_lv } else { &h.hs.local_lv };
@@ -1661,6 +1663,11 @@ mod tests {
             for (kind, ids) in [(K_LEVEL, levels.iter().map(|u| u.0).collect::<Vec<_>>()), (K_EXPR, terms.iter().map(|e| e.0).collect())] {
                 for id in ids {
                     let handle = if kind == K_EXPR { expr(&mut rt.host, Expr(id)) } else { level(&mut rt.host, Level(id)) };
+                    if kind == K_LEVEL && Level(id) == crate::level::LevelStore::ZERO {
+                        assert_eq!(handle, bx(0));
+                        assert_eq!(to_level(&mut rt.host, handle).unwrap(), Level(id));
+                        continue;
+                    }
                     if kind == K_EXPR {
                         for mdata in [false, true] {
                             let slots = rt.host.hs.local.len() + rt.host.hs.lasting.len();
