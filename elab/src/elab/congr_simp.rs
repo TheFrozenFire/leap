@@ -30,6 +30,12 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    pub(super) fn congr_simp_generic_head(&mut self, c: Name) -> Option<(Expr, Vec<Name>)> {
+        let params = self.m.env().get(c)?.lparams.clone();
+        let us: Vec<Level> = params.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        Some((self.m.st().cnst(c, &us), params))
+    }
+
     fn realize_congr_simp_core(&mut self, f: Expr) -> R<()> {
         let E::Const(c, _) = self.m.st_ref().get(f) else { return Ok(()) };
         if self.m.info().matchers.contains_key(&c) {
@@ -39,21 +45,23 @@ impl<C: Core> Elab<C> {
         if self.m.find(name).is_some() && !self.realizes(name) {
             return Ok(());
         }
-        let Some(k) = self.m.env().get(c).cloned() else { return Ok(()) };
-        let us: Vec<Level> = k.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
-        let fc = self.m.st().cnst(c, &us);
-        let infos = self.param_deps(fc, usize::MAX);
-        let kinds = Self::congr_kinds(&infos);
-        if kinds.iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) {
+        // Simp requests a theorem at the application's universes. The reserved-name
+        // action constructs it at the declaration's universes, where a proof argument
+        // at the call site can be an ordinary argument.
+        let actual = self.param_deps(f, usize::MAX);
+        if Self::congr_kinds(&actual).iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) {
             return Ok(());
         }
+        let Some((fc, lparams)) = self.congr_simp_generic_head(c) else { return Ok(()) };
+        let infos = self.param_deps(fc, usize::MAX);
+        let kinds = Self::congr_kinds(&infos);
         let backs: Vec<Vec<usize>> = infos.iter().map(|p| p.back.clone()).collect();
         let saved = self.m.lctx();
         let r = self.mk_congr_simp(fc, &backs, &kinds);
         self.m.set_lctx(saved);
         let Ok(Some((ty, value))) = r else { return Ok(()) };
         self.realize_const(name, |me| {
-            me.add_realized_const(c, Const { name, lparams: k.lparams, ty, kind: CKind::Thm { value }, unsafe_: false })?;
+            me.add_realized_const(c, Const { name, lparams, ty, kind: CKind::Thm { value }, unsafe_: false })?;
             // The entry belongs to the realization; an `example` discards it with its environment.
             if me.in_file && !me.in_example {
                 let kinds: Vec<String> = kinds.iter().map(|k| match k {

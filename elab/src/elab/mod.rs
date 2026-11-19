@@ -13,6 +13,7 @@ mod coinductive;
 pub mod command;
 pub mod constructions;
 mod cases_on_same_ctor;
+mod computed_fields;
 mod config_eval;
 mod core_macros;
 mod inductive;
@@ -315,8 +316,8 @@ pub struct Elab<C: Core> {
     /// `try`, `any_goals`, termination-proof probes): an unsolved-goals failure under them skips rendering its goals,
     /// as Lean's lazy message data would.
     pub discarding_errors: u32,
-    /// Metavariables named by `let_mvar%`.
-    pub named_mvars: Vec<(Name, Expr)>,
+    /// Metavariables named by `?x` or `let_mvar%` in the current elaboration branch.
+    pub named_mvars: crate::shared::Shared<Vec<(Name, Expr)>>,
     /// Terms embedded in syntax by `leap.exprStx` nodes.
     pub expr_stx: Vec<Expr>,
     /// The info trees of the command being elaborated.
@@ -344,6 +345,8 @@ pub struct Elab<C: Core> {
     /// The declarations given an inline attribute (the kind as `InlineAttributeKind` numbers them), set before the
     /// command's definitions are compiled: by an attribute application (`true`) or Lean's `setInlineAttribute`.
     pub inline_marks: Vec<(Name, u8, bool)>,
+    /// The declarations the command gave `@[extern]` (Lean's `isExtern`).
+    pub extern_decls: rustc_hash::FxHashSet<Name>,
     /// The declarations Lean's elaboration gives an implementation (`setImplementedBy`), set before the command's
     /// definitions are compiled.
     pub implemented_by: Vec<(Name, Name)>,
@@ -520,7 +523,7 @@ impl<C: Core> Elab<C> {
             trace: std::env::var_os("LEAP_TRACE").is_some(),
             discarding_errors: 0,
             depth: 0,
-            named_mvars: Vec::new(),
+            named_mvars: Default::default(),
             expr_stx: Vec::new(),
             info: Default::default(),
             info_readers: 0,
@@ -532,6 +535,7 @@ impl<C: Core> Elab<C> {
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
             inline_marks: Vec::new(),
+            extern_decls: Default::default(),
             implemented_by: Vec::new(),
             after_compile_parsers: Vec::new(),
             marked_meta: Default::default(),
@@ -1228,7 +1232,8 @@ impl<C: Core> Elab<C> {
         if !self.m.tick() {
             return Err(self.m.limit_error("elaborator"));
         }
-        if implicit_lambda && let Some(et) = expected {
+        // Lean disables implicit lambdas throughout elabPatterns, including constructor fields.
+        if implicit_lambda && !self.in_pattern && let Some(et) = expected {
             match self.try_implicit_lambda(stx, et)? {
                 ImplicitLambda::Done(r) => return Ok(r),
                 // A local variable whose type is still a metavariable: wait for its type.

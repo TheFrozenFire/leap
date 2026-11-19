@@ -49,6 +49,7 @@ pub(crate) enum Step {
 #[derive(Clone, Copy)]
 pub struct SimpCfg {
     pub max_steps: u32,
+    pub single_pass: bool,
     pub max_discharge_depth: u32,
     pub dsimp: bool,
     pub fail_if_unchanged: bool,
@@ -76,6 +77,7 @@ impl Default for SimpCfg {
     fn default() -> Self {
         SimpCfg {
             max_steps: 100_000,
+            single_pass: false,
             max_discharge_depth: 2,
             dsimp: true,
             fail_if_unchanged: true,
@@ -183,6 +185,9 @@ pub struct SimpCtx {
     pub simprocs: bool,
     /// The simprocs given as arguments, which run when the default ones do not.
     pub listed_simprocs: FxHashSet<Name>,
+    /// The phases (`post`) the run's simproc sets and arguments give the native `reduceIte`, `reduceDIte` and
+    /// `reduceCtorEq`; a run without them gives each its builtin phase.
+    pub native_phases: FxHashSet<(Name, bool)>,
     pub erased_simprocs: FxHashSet<Name>,
     pub unfold_pre: Option<UnfoldPre>,
     /// A step of `norm_cast`'s `derive`, whose `post` method replaces simp's rewriting.
@@ -206,6 +211,9 @@ pub struct SimpCtx {
     /// The context of the `mainCore` call the run stands for, where its Lean simprocs and discharger run; none for a
     /// native simp tactic's run.
     pub lean_env: Option<super::lean_meta::LeanEnv>,
+    /// For a native simp tactic's run, its theorems as Lean's `SimpTheoremsArray`, made when Lean code it calls
+    /// back first needs them (`Simp.Context.simpTheorems`).
+    pub lean_thms: Option<super::lean_meta::LeanThms>,
     /// The simprocs of Lean code that calls `Simp.main` that leap-elab does not implement, run from IR after
     /// the native ones; `lean_simproc_pre`/`post` index them by their keys.
     pub lean_simprocs: Vec<super::lean_meta::LeanSimproc>,
@@ -246,6 +254,7 @@ impl SimpCtx {
             cfg,
             simprocs: true,
             listed_simprocs: FxHashSet::default(),
+            native_phases: FxHashSet::default(),
             erased_simprocs: FxHashSet::default(),
             unfold_pre: None,
             norm_cast: None,
@@ -258,6 +267,7 @@ impl SimpCtx {
             may_close_goal: true,
             lean_disch: None,
             lean_env: None,
+            lean_thms: None,
             lean_simprocs: Vec::new(),
             lean_simproc_pre: Trie::new(),
             lean_simproc_post: Trie::new(),
@@ -528,7 +538,7 @@ impl<C: Core> Elab<C> {
             Step::Continue(None) => r,
             Step::Visit(r2) | Step::Continue(Some(r2)) => self.trans(r, r2)?,
         };
-        if !self.eqv(ctx, e, r.expr) {
+        if !ctx.cfg.single_pass && !self.eqv(ctx, e, r.expr) {
             let r2 = self.simp_loop(ctx, r.expr)?;
             return self.trans(r, r2);
         }
@@ -579,9 +589,8 @@ impl<C: Core> Elab<C> {
             }
             return Ok(match self.unfold_step(ctx, u, e)? {
                 Some(r) => {
-                    let (f, _) = self.m.st_ref().app_args(r.expr);
-                    let reduced = match self.m.st_ref().const_name(f) {
-                        Some(c) if self.m.info().matchers.contains_key(&c) => self.m.with_transparency(T::Reducible, |m| m.whnf_core(r.expr)),
+                    let reduced = match self.m.reduce_matcher(r.expr) {
+                        crate::meta::whnf::Matcher::Reduced(e) => e,
                         _ => r.expr,
                     };
                     Step::Done(SRes { expr: reduced, proof: r.proof })
@@ -1625,9 +1634,19 @@ impl<C: Core> Elab<C> {
                 Kind::Cast | Kind::Subsingleton => {}
             }
         }
-        let Some(r) = self.congr_steps(f, xs.to_vec(), &infos, &kinds, changes, None)? else { return Ok(None) };
+        // `mkCongrSimp?` with `subsingletonInstImplicitRhs := false`: a dependent instance at the new arguments is an
+        // implicit binder the right side's unification assigns (`Subsingleton.elim` equates it with the left's); one
+        // left unassigned is a goal.
+        let mut insts = Vec::new();
+        let Some(r) = self.congr_steps(f, xs.to_vec(), &infos, &kinds, changes, Some(&mut insts))? else { return Ok(None) };
         if !self.m.is_def_eq(r.expr, rhs)? {
             return Ok(None);
+        }
+        for v in insts {
+            let v = self.m.instantiate_mvars(v);
+            if let E::MVar(m) = self.m.st_ref().get(v) {
+                goals.push(m);
+            }
         }
         let proof = match r.proof {
             Some(p) => p,
@@ -3087,6 +3106,16 @@ impl<C: Core> Elab<C> {
 
     // Simprocs.
 
+    /// Whether the native simproc `n` (`reduceIte`, `reduceDIte` or `reduceCtorEq`) runs in this phase: as an entry
+    /// of the run's simproc sets or arguments has it (`Simprocs.addCore` puts an entry in the `pre` or `post` tree by
+    /// its `post` flag), else at its builtin phase.
+    fn native_on(&self, ctx: &SimpCtx, n: &str, post: bool) -> bool {
+        let names = &self.m.st_ref().names;
+        let mut entries = ctx.native_phases.iter().filter(|&&(x, _)| names.display(x) == n).peekable();
+        let phase = if entries.peek().is_some() { entries.any(|&(_, p)| p == post) } else { post == (n == "reduceCtorEq") };
+        phase && self.simproc_on(ctx, n)
+    }
+
     pub(super) fn simproc_on(&self, ctx: &SimpCtx, n: &str) -> bool {
         let names = &self.m.st_ref().names;
         (ctx.simprocs || ctx.listed_simprocs.iter().any(|&x| names.display(x) == n))
@@ -3154,10 +3183,10 @@ impl<C: Core> Elab<C> {
         let (f, args) = self.m.st_ref().app_args(e);
         let Some(c) = self.m.st_ref().const_name(f) else { return Ok(None) };
         let (ite, dite) = (self.m.k().ite, self.m.k().dite);
-        if !post {
+        {
             // `reduceIte`, `reduceDIte`: a condition that simplifies to `True` or `False`; on an application with
             // further arguments, the `ite` prefix, the result taking them again (`Step.addExtraArgs`).
-            if (c == ite && args.len() >= 5 && self.simproc_on(ctx, "reduceIte")) || (c == dite && args.len() >= 5 && self.simproc_on(ctx, "reduceDIte")) {
+            if (c == ite && args.len() >= 5 && self.native_on(ctx, "reduceIte", post)) || (c == dite && args.len() >= 5 && self.native_on(ctx, "reduceDIte", post)) {
                 let cond = args[1];
                 let rc = self.simp(ctx, cond)?;
                 let is_true = self.is_true(rc.expr);
@@ -3185,6 +3214,13 @@ impl<C: Core> Elab<C> {
                 let r = args[5..].iter().try_fold(SRes { expr: res, proof: Some(proof) }, |r, &a| self.congr_fun_res(r, a))?;
                 return Ok(Some(Step::Visit(r)));
             }
+        }
+        if !post {
+            if c == self.m.k().eq && args.len() == 3 && self.native_on(ctx, "reduceCtorEq", false)
+                && let Some(r) = self.reduce_ctor_eq(e, args[1], args[2])?
+            {
+                return Ok(Some(Step::Done(r)));
+            }
             return Ok(None);
         }
         // The `Nat` and `Int` literal simprocs.
@@ -3210,7 +3246,7 @@ impl<C: Core> Elab<C> {
             return Ok(Some(Step::Done(SRes { expr: r, proof: Some(proof) })));
         }
         // `reduceCtorEq`: an equation between applications of different constructors is `False`.
-        if c == self.m.k().eq && args.len() == 3 && self.simproc_on(ctx, "reduceCtorEq")
+        if c == self.m.k().eq && args.len() == 3 && self.native_on(ctx, "reduceCtorEq", true)
             && let Some(r) = self.reduce_ctor_eq(e, args[1], args[2])?
         {
             return Ok(Some(Step::Done(r)));
@@ -3284,6 +3320,8 @@ impl<C: Core> Elab<C> {
         self.m.set_transparency(old);
         self.m.set_lctx(saved);
         let proof = self.mk_const_app("eq_false'", &[], &[e, lam?]);
+        // Lean's names drawn for it: `h`'s `FVarId` and `mkAppM`'s metavariable for `eq_false'`'s `{p}`.
+        self.m.draw_lean_fresh(2);
         Ok(Some(SRes { expr: fls, proof: Some(proof) }))
     }
 
@@ -3398,6 +3436,7 @@ impl<C: Core> Elab<C> {
         match name {
             "maxSteps" => cfg.max_steps = n(self)?,
             "maxDischargeDepth" => cfg.max_discharge_depth = n(self)?,
+            "singlePass" => cfg.single_pass = b(self)?,
             "contextual" => cfg.contextual = b(self)?,
             "dsimp" => cfg.dsimp = b(self)?,
             "failIfUnchanged" => cfg.fail_if_unchanged = b(self)?,
@@ -3416,7 +3455,7 @@ impl<C: Core> Elab<C> {
                 }
             }
             // The fields at their default value: false.
-            "singlePass" | "ground" | "autoUnfold" | "suggestions" | "locals" => {
+            "ground" | "autoUnfold" | "suggestions" | "locals" => {
                 if b(self)? {
                     return err(format!("simp: `+{name}` is not supported"));
                 }
@@ -3559,6 +3598,7 @@ impl<C: Core> Elab<C> {
                 };
                 if let Some(sp) = simproc {
                     ctx.listed_simprocs.insert(sp);
+                    ctx.native_phases.insert((sp, post));
                     lean_listed.push((sp, post));
                     continue;
                 }

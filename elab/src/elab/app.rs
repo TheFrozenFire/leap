@@ -41,6 +41,7 @@ pub struct ElabSaved<C: Core> {
     env: EnvSaved,
     pending: super::Pending,
     synth: super::Synth,
+    named_mvars: crate::shared::Shared<Vec<(Name, Expr)>>,
     level_names: usize,
     next_param_idx: u32,
     auto_bound_sorries: Vec<String>,
@@ -87,6 +88,7 @@ impl<C: Core> Elab<C> {
             env: self.save_env(),
             pending: self.pending.clone(),
             synth: self.synth.clone(),
+            named_mvars: self.named_mvars.clone(),
             level_names: self.level_names.len(),
             next_param_idx: self.next_param_idx,
             auto_bound_sorries: self.auto_bound_sorries.clone(),
@@ -98,6 +100,7 @@ impl<C: Core> Elab<C> {
         self.m.restore(s.meta.clone());
         self.pending = s.pending.clone();
         self.synth = s.synth.clone();
+        self.named_mvars = s.named_mvars.clone();
         self.level_names.truncate(s.level_names);
         self.next_param_idx = s.next_param_idx;
         self.auto_bound_sorries = s.auto_bound_sorries.clone();
@@ -1042,25 +1045,6 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Match unresolved applied type families without approximate assignment before arguments constrain them.
-    /// Bare type metavariables retain context pruning; concrete types retain constructor inference and coercions.
-    fn propagate_type(&mut self, expected: Expr, actual: Expr) -> bool {
-        let expected = self.m.instantiate_mvars(expected);
-        let head = self.m.st_ref().app_fn(expected);
-        if head == expected || !matches!(self.m.st_ref().get(head), E::MVar(_)) {
-            return self.m.is_def_eq(expected, actual).unwrap_or(false);
-        }
-        let old = *self.m.cfg_mut();
-        let cfg = self.m.cfg_mut();
-        cfg.fo_approx = false;
-        cfg.ctx_approx = false;
-        cfg.quasi_pattern_approx = false;
-        cfg.const_approx = false;
-        let result = self.m.is_def_eq(expected, actual).unwrap_or(false);
-        *self.m.cfg_mut() = old;
-        result
-    }
-
     fn propagate_expected(&mut self, s: &mut AppState, a: &Arg) -> R<()> {
         if !self.should_propagate_for(a) || !s.eta_args.is_empty() || !s.propagate_expected {
             return Ok(());
@@ -1073,7 +1057,7 @@ impl<C: Core> Elab<C> {
         }
         if let Some(rt) = self.resulting_type(s)? {
             self.try_synth_app_inst_mvars(s)?;
-            if self.propagate_type(et, rt) {
+            if self.m.is_def_eq(et, rt).unwrap_or(false) {
                 s.propagate_expected = false;
             }
         }

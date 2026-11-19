@@ -5,8 +5,9 @@
 //! possibly on a new input string. `ParserContext` and `ParserState` are built and read by `LeapMeta`'s
 //! helpers (their constructors are private); syntax, source information, syntax stacks and errors here.
 //!
-//! The token table of a context is an external object holding the index of the parser's context it came from,
-//! so that a callback's context keeps that context's scope; Lean code only passes it on.
+//! Lean parsers receive the token trie of the active parser scope. Native callbacks recover the scope from the
+//! enclosing parse and the cacheable fields from the context supplied by Lean.
+use super::env::State;
 use super::syntax::{lean_name, native_name};
 use super::{Meta, MetaHost};
 use crate::core::Core;
@@ -14,15 +15,13 @@ use crate::elab::Elab;
 use crate::name::Name;
 use crate::parse::engine::{Ctx, Error, St};
 use crate::parse::stx::{Info, Stx};
+use crate::parse::tokens::TokenTable;
 use lean_rt::interp::{Own, R, Rt, Trap, trap};
 use lean_rt::obj::*;
 use lean_rt::prims::array::mk_array;
 use std::rc::Rc;
 
 type H<C> = MetaHost<C>;
-
-/// The external object kind of a parser context's token table.
-pub const K_TOKENS: usize = 13;
 
 /// A `Parser` (the object, held for the run) and its info: its first tokens and the tokens it uses.
 pub struct LeanParser {
@@ -50,13 +49,15 @@ pub trait NativeParsers {
 #[derive(Default)]
 pub struct Parsing {
     native: Vec<*mut dyn NativeParsers>,
-    ctxs: Vec<Ctx>,
+    ctxs: Vec<(State, Ctx)>,
+    tokens: Option<(TokenTable, State)>,
 }
 
 /// `LeapMeta`'s helpers.
 #[derive(Clone, Copy, Default)]
 pub struct Fns {
     run: u32,
+    tokens: u32,
     state: u32,
     state_parts: u32,
     context_parts: u32,
@@ -74,6 +75,7 @@ pub fn fns<C: Core>(rt: &mut Rt<H<C>>) -> Fns {
     let mut f = |n: &str| super::fun(rt, n);
     Fns {
         run: f("Leap.runParserFn"),
+        tokens: f("Leap.parserTokens"),
         state: f("Leap.parserState"),
         state_parts: f("Leap.parserStateParts"),
         context_parts: f("Leap.parserContextParts"),
@@ -157,15 +159,17 @@ pub fn run_parser_fn<C: Core>(e: &mut Elab<C>, p: &LeanParser, input: &str, file
     // The callbacks run while `native` is borrowed here.
     let native: *mut (dyn NativeParsers + '_) = native;
     rt.host.parsing.native.push(unsafe { std::mem::transmute::<*mut (dyn NativeParsers + '_), *mut dyn NativeParsers>(native) });
-    let r = run_go(rt, p.obj, input, file, ctx, st);
+    let r = tokens(rt, &ctx.scope.tokens).and_then(|tokens| {
+        rt.host.parsing.ctxs.push((tokens.clone(), ctx.clone()));
+        let r = run_go(rt, p.obj, input, file, ctx, tokens, st);
+        rt.host.parsing.ctxs.pop();
+        r
+    });
     rt.host.parsing.native.pop();
-    if rt.host.parsing.native.is_empty() {
-        rt.host.parsing.ctxs.clear();
-    }
     r.map_err(msg)
 }
 
-fn run_go<C: Core>(rt: &mut Rt<H<C>>, p: O, input: &str, file: &str, ctx: &Ctx, st: &mut St) -> R<()> {
+fn run_go<C: Core>(rt: &mut Rt<H<C>>, p: O, input: &str, file: &str, ctx: &Ctx, tokens: State, st: &mut St) -> R<()> {
     let fs = rt.host.parsing_fns;
     let f = unsafe { ctor_get(p, 1) };
     inc(f);
@@ -178,18 +182,22 @@ fn run_go<C: Core>(rt: &mut Rt<H<C>>, p: O, input: &str, file: &str, ctx: &Ctx, 
     let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
     let ns = rt.host.elab().scope.ns;
     let ns = lean_name(&mut rt.host, ns);
-    let tokens = tokens(rt, ctx);
     inc(inp);
-    let r = call(rt, fs.run, &[f as u64, inp as u64, mk_string(file) as u64, env as u64, opts as u64, ns as u64, tokens as u64, cc as u64, s as u64])?;
+    let r = call(rt, fs.run, &[f as u64, inp as u64, mk_string(file) as u64, env as u64, opts as u64, ns as u64, tokens.into_object() as u64, cc as u64, s as u64])?;
     decode_state(rt, r, st)?;
     dec(inp);
     Ok(())
 }
 
-/// The token table object of a context: the index of `ctx` among the contexts token tables refer to (owned).
-fn tokens<C: Core>(rt: &mut Rt<H<C>>, ctx: &Ctx) -> O {
-    rt.host.parsing.ctxs.push(ctx.clone());
-    unsafe { alloc_external(K_TOKENS, rt.host.parsing.ctxs.len() - 1) }
+/// Share the interpreted trie across parser invocations until the token scope changes.
+fn tokens<C: Core>(rt: &mut Rt<H<C>>, table: &TokenTable) -> R<State> {
+    if let Some((old, trie)) = &rt.host.parsing.tokens && old.shares_root(table) {
+        return Ok(trie.clone());
+    }
+    let names = table.iter().map(mk_string).collect::<Vec<_>>();
+    let trie = State(call(rt, rt.host.parsing_fns.tokens, &[mk_array(&names) as u64])?);
+    rt.host.parsing.tokens = Some((table.clone(), trie.clone()));
+    Ok(trie)
 }
 
 /// The `CacheableParserContext` of `ctx` (owned).
@@ -273,11 +281,11 @@ fn native_parser_fn<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let rest2 = ctor_get(rest, 1);
         (str_ref(ctor_get(parts, 0)).to_string(), str_ref(ctor_get(rest, 0)).to_string(), ctor_get(rest2, 0), ctor_get(rest2, 1))
     };
-    let k = unsafe { if !is_scalar(tokens) && tag(tokens) == EXTERNAL { external_kind(tokens) } else { 0 } };
-    if k != K_TOKENS {
-        return trap("a parser context whose token table is not the meta layer's");
-    }
-    let mut ctx = rt.host.parsing.ctxs[unsafe { external_data(tokens) }].clone();
+    let Some((_, ctx)) = rt.host.parsing.ctxs.iter().rev().find(|(trie, _)| trie.0 == tokens) else {
+        dec(parts);
+        return trap("a native parser called with an unknown token table");
+    };
+    let mut ctx = ctx.clone();
     inc(cc);
     let ccp = call(rt, fs.cacheable_parts, &[cc as u64])?;
     unsafe {

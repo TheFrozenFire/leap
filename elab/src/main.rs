@@ -39,11 +39,15 @@ fn command() {
     match args.get(1).map(String::as_str) {
         Some("kernel-worker") => kernel::worker::serve(std::path::Path::new(&args[2])),
         Some("tactic-dump") => {
-            // tactic-dump PROJECT EXPORT META PARSE OUT MODULE START END
+            // tactic-dump PROJECT EXPORT META PARSE OUT MODULE START END [--parser-bootstrap EXPORT] [TRACE…]
             lean_rt::obj::prepare_file_build_allocator();
             let p = |i: usize| std::path::Path::new(&args[i]);
-            tactic_dump::init(&build::layout::source(p(2), &args[7]), p(6), args[8].parse().expect("START"), args[9].parse().expect("END"), &args[10..]);
-            build::driver::build(p(2), p(3), p(4), p(5), std::path::Path::new(""), p(6), &args[7..8], None);
+            let (bootstrap, traces) = match &args[10..] {
+                [flag, dir, traces @ ..] if flag == "--parser-bootstrap" => (Some(std::path::Path::new(dir)), traces),
+                traces => (None, traces),
+            };
+            tactic_dump::init(&build::layout::source(p(2), &args[7]), p(6), args[8].parse().expect("START"), args[9].parse().expect("END"), traces);
+            build::driver::build(p(2), p(3), p(4), p(5), std::path::Path::new(""), p(6), &args[7..8], bootstrap);
         }
         Some("build") => std::process::exit(build::recovery::supervise(&args[2..])),
         Some("build-worker") => {

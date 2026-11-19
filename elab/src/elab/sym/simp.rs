@@ -652,7 +652,10 @@ impl<C: Core> Elab<C> {
             // `mkCongrSimpForConst?`: the realized `f.congr_simp`.
             self.realize_congr_simp(f)?;
             let name = self.m.st().names.str(c, "congr_simp");
-            if self.m.find(name).is_some() {
+            if self.m.find(name).is_some()
+                && let Some((head, _)) = self.congr_simp_generic_head(c)
+                && Self::congr_kinds(&self.param_deps(head, usize::MAX)) == kinds
+            {
                 let proof = self.m.st().cnst_l(name, us);
                 let ty = self.m.infer(proof)?;
                 return Ok(CongrInfo::Theorem(proof, ty, Rc::new(kinds)));
