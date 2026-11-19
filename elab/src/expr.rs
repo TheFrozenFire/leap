@@ -954,6 +954,15 @@ mod tests {
         assert_eq!(pool.persist(value(12)), PERSIST_BASE);
         assert_eq!(pool[PERSIST_BASE as usize].0, 12);
         assert_eq!(pool[(PERSIST_BASE + 1) as usize].0, 1000);
+        for n in 2000..2500 { assert_eq!(pool.intern(value(n)), 512 + n - 2000); }
+        pool.truncate(512);
+        assert_eq!(pool.intern(value(2300)), 512);
+        assert_eq!(pool.persist(value(2300)), PERSIST_BASE + 2);
+        pool.truncate(512);
+        assert_eq!(pool.intern(value(2300)), PERSIST_BASE + 2);
+        let mut cold = Pool::new((0..10).map(value).collect());
+        cold.truncate(3);
+        assert_eq!(cold.intern(value(8)), 3);
         assert_eq!(clones.get(), 0);
     }
 
