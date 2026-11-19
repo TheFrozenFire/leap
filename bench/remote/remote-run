@@ -55,7 +55,12 @@ if is_host "$id"; then
   tmps+=("$peak")
   status=0
   REMOTE_SHARED_GENERATION=$generation host_run "$id" /usr/bin/time -o "$peak" -f %M "$@" || status=$?
-  say "peak memory $(( $(tail -1 "$peak" 2>/dev/null || echo 0) / 1048576 )) GiB on $id (the host, $(host_slice "$id"), at most $(host_memory "$id"))"
+  peak_kib=$(tail -1 "$peak" 2>/dev/null || true)
+  if [[ "$peak_kib" =~ ^[0-9]+$ ]]; then
+    say "peak memory $(( peak_kib / 1048576 )) GiB on $id (the host, $(host_slice "$id"), at most $(host_memory "$id"))"
+  else
+    say "peak memory unavailable on $id (exit $status)"
+  fi
   [ "$status" != 137 ] || say "the job was killed (exit 137), most likely by $id's memory cap of $(host_memory "$id"); REMOTE_TYPE=xlarge runs it on a 32 GB VM"
   exit "$status"
 fi
