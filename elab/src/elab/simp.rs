@@ -2737,11 +2737,40 @@ impl<C: Core> Elab<C> {
             }
         }
         let r = self.simp(ctx, ty)?;
+        if let Some(p) = self.discharge_rfl(r.expr)? {
+            let h = self.get_proof(r)?;
+            return Ok(Some(self.mk_const_app("Eq.mpr", &[crate::level::LevelStore::ZERO], &[ty, r.expr, h, p])));
+        }
         if self.is_true(r.expr) {
             let h = self.get_proof(r)?;
             return Ok(Some(self.mk_of_eq_true(h)?));
         }
         Ok(None)
+    }
+
+    /// `dischargeRfl` assigns a missing rule argument from an equation such as `∀ xs, ?f xs = rhs`.
+    fn discharge_rfl(&mut self, ty: Expr) -> R<Option<Expr>> {
+        if !self.m.st_ref().has_mvar(ty) {
+            return Ok(None);
+        }
+        let saved = self.m.lctx();
+        let r = (|| {
+            let (xs, body) = self.m.forall_telescope(ty);
+            let st = self.m.st_ref();
+            let (f, args) = st.app_args(body);
+            if !st.is_const_of(f, self.m.k().eq) || args.len() != 3 {
+                return Ok(None);
+            }
+            let (t, a, b) = (args[0], args[1], args[2]);
+            if ![a, b].iter().any(|&e| matches!(st.get(st.app_fn(e)), E::MVar(_))) || !self.m.is_def_eq(a, b)? {
+                return Ok(None);
+            }
+            let u = self.m.get_level(t)?;
+            let p = self.mk_const_app("rfl", &[u], &[t, a]);
+            Ok(Some(self.m.mk_lambda(&xs, p)?))
+        })();
+        self.m.set_lctx(saved);
+        r
     }
 
     /// Lean's `dischargeEqnThmHypothesis?`: `∀ xs, eqs → False` proved by introducing its binders and solving each
