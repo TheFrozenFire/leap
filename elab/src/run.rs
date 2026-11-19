@@ -60,6 +60,10 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
             e.simp_const_thms.clear();
         }
         e.module = module;
+        if crate::tactic_dump::enabled() {
+            let source=std::path::Path::new(out_dir).parent().unwrap().join("syntax.txt");
+            crate::elab::lean_meta::diagnostic_file(e,source.to_str().unwrap(),&std::fs::read_to_string(&source).unwrap()).expect("corpus source context");
+        }
         let mut hidden = vec![target];
         if let Some(aux) = v["aux"].as_array() {
             hidden.extend(aux.iter().map(|a| syntax::name_of_json(&mut e.m.st().names, a)));
@@ -117,6 +121,18 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                 ok += 1;
                 d.ty = e.m.st().strip_mdata(d.ty);
                 d.value = e.m.st().strip_mdata(d.value);
+                if crate::tactic_dump::enabled() {
+                    crate::tactic_dump::terms(e);
+                    let mut cs:Vec<_>=e.aux_decls.iter().map(|a|crate::gate::decl(a.name,&a.lparams,a.ty,a.value,match a.kind {
+                        AuxKind::Thm | AuxKind::ExposedThm=>crate::gate::Part::Thm,
+                        AuxKind::Def(_)=>crate::gate::Part::Def, AuxKind::Opaque=>crate::gate::Part::Opaque, AuxKind::Axiom=>crate::gate::Part::Axiom,
+                    })).collect();
+                    cs.push(crate::gate::decl(target,&d.lparams,d.ty,d.value,match d.kind {
+                        DeclKind::Theorem=>crate::gate::Part::Thm,DeclKind::Opaque=>crate::gate::Part::Opaque,_=>crate::gate::Part::Def,
+                    }));
+                    let bytes=crate::build::write::Writer::module(&e.m.st,&cs.iter().collect::<Vec<_>>(),&e.m.env.structural);
+                    std::fs::write(format!("{out_dir}/command.bin"),bytes).expect("corpus diagnostic terms");
+                }
                 let gate = e.m.st().names.of("leap.gate");
                 let me = e.m.st().names.str(gate, &format!("d{i}"));
                 let mut aux = std::mem::take(&mut e.aux_decls);
@@ -165,6 +181,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                 }
             }
             Err(x) => {
+                crate::tactic_dump::terms(e);
                 let msg = match x {
                     _ if crate::stack::take_exceeded() => "declined: recursion depth".to_string(),
                     Ex::Error(s) => s,
@@ -182,6 +199,11 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                     eprintln!("[{i}] FAIL {tname}: {}", msg.chars().take(300).collect::<String>());
                 }
             }
+        }
+        if crate::tactic_dump::enabled() {
+            let messages=crate::elab::lean_meta::take_module_messages();
+            let module=e.m.st_ref().names.display(module);
+            std::fs::write(format!("{out_dir}/{module}.messages"),messages.join("\n")).expect("corpus messages");
         }
     }
     crate::elab::lean_meta::end_declaration::<crate::meta::Meta>();

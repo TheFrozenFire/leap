@@ -46,7 +46,7 @@ cat > $H/.remote-env <<SH
 export HOME=$H ELAN_HOME=$H/.elan CARGO_HOME=$H/.cargo RUSTUP_HOME=$H/.rustup
 export PATH=$H/.local/remote-bin:$H/.elan/bin:$H/.cargo/bin:/usr/local/bin:/usr/bin:/bin
 # Every build on a VM is for one target, whichever processor the VM runs on (elab/build.sh sets the same).
-export RUSTFLAGS=-Ctarget-cpu=znver4
+export RUSTFLAGS=-Ctarget-cpu=x86-64-v3
 SH
 # Disk, so that the shared data fits a `large` VM's 111 GB: the kernel's base files of older kernel ABIs untouched for
 # a day (the gate rebuilds a missing one), file-build cache entries untouched for two days, and, once per VM, one copy of the

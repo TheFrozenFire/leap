@@ -162,6 +162,15 @@ pub fn name_of_json(names: &mut Names, v: &Value) -> Name {
 }
 
 pub fn of_json(names: &mut Names, v: &Value) -> Syntax {
+    let mut s=of_json_core(names,v);
+    if let Some(r)=v.get("diagnosticRange").and_then(Value::as_array) {
+        let (pos,end)=(r[0].as_u64().unwrap() as u32,r[1].as_u64().unwrap() as u32);
+        s.1=Info::Orig {lead:pos,pos,end,trail:end};
+    }
+    s
+}
+
+fn of_json_core(names: &mut Names, v: &Value) -> Syntax {
     if v.is_null() {
         return Syntax::missing();
     }

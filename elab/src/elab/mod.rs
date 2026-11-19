@@ -2,6 +2,7 @@
 pub mod ac;
 pub mod app;
 mod app_builder;
+pub mod cbv;
 pub mod axiom_example;
 #[cfg(test)]
 mod synth_tests;
@@ -63,6 +64,7 @@ pub mod size_of;
 pub mod split;
 pub mod split_match;
 pub mod structinst;
+pub mod sym;
 pub mod syntax_cmds;
 pub mod tactic;
 pub mod tactic_basic;
@@ -370,6 +372,9 @@ pub struct Elab<C: Core> {
     /// The module's realizations made on an asynchronous proof's branch only: a later declaration's branch lacks them,
     /// and its `realizeConst` realizes them again.
     pub(in crate::elab) async_realized: rustc_hash::FxHashSet<Name>,
+    /// Realizations an asynchronous proof made that stay on its branch (not reserved names): the module's
+    /// environment does not contain them, so map-declaration extensions export no entry of theirs.
+    pub(in crate::elab) branch_only_realized: rustc_hash::FxHashSet<Name>,
     /// The realizations on the current declaration's branch.
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
@@ -512,6 +517,7 @@ impl<C: Core> Elab<C> {
             decl_attrs: false,
             branch_aux: Default::default(),
             async_realized: Default::default(),
+            branch_only_realized: Default::default(),
             branch_realized: Default::default(),
             realized_undo: Vec::new(),
             async_branch: false,

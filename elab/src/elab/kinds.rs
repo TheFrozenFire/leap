@@ -334,6 +334,8 @@ kinds! {
     tactic_guard_target = "Lean.Parser.Tactic.guardTarget",
     tactic_guard_hyp = "Lean.Parser.Tactic.guardHyp",
     tactic_delta = "Lean.Parser.Tactic.delta",
+    tactic_cbv = "Lean.Parser.Tactic.cbv",
+    tactic_decide_cbv = "Lean.Parser.Tactic.decide_cbv",
     tactic_rotate_left = "Lean.Parser.Tactic.rotateLeft",
     tactic_rotate_right = "Lean.Parser.Tactic.rotateRight",
     tactic_revert = "Lean.Parser.Tactic.revert",
