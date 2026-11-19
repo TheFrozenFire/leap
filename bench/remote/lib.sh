@@ -368,6 +368,8 @@ lease() {
     hosts=$(pool "$role" | grep '^host-' || true)
     [ -n "$mark" ] || ! priority_waiting_any || hosts=
     ids="$hosts $home $(homes "$role" | grep -vx "$home" | grep -v '^host-' || true)"
+    # A job run again after its VM lost it (remote-run's REMOTE_LOST) avoids that VM while the role has others.
+    [ -z "${REMOTE_LOST:-}" ] || [ "$(pool "$role" | grep -vxc "$REMOTE_LOST")" = 0 ] || ids=$(tr ' ' '\n' <<< "$ids" | grep -vx "$REMOTE_LOST" | tr '\n' ' ')
     for id in $ids; do
       exec {LEASE_FD}>> "$R/lock/$id"
       if flock -n "$LEASE_FD"; then
