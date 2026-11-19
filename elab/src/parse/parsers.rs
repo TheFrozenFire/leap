@@ -125,7 +125,8 @@ pub struct Parsers {
     scopes: FxHashMap<(usize, String), usize>,
     #[serde(skip)]
     layers: Vec<Scope>,
-    /// Complete dependency prefixes of the parser import order, persisted with the compiled graph.
+    /// Complete dependency scopes. Their compiled module entries are stored once in the parser archive.
+    #[serde(skip)]
     bases: FxHashMap<Vec<String>, Scope>,
     dependencies: FxHashSet<String>,
     #[serde(skip)]
@@ -428,7 +429,46 @@ impl Parsers {
         self.dependencies = export.modules.keys().cloned().collect();
     }
     pub fn warm(&mut self, src: &mut Src, export: &Export, prefixes: &[Vec<String>]) {
-        for prefix in prefixes { self.base(src, export, prefix); }
+        // Number each distinct edge in first-use order, so compiling a module's parser entries reads
+        // the same category environment as the first import that reached it.
+        let mut edges = FxHashMap::default();
+        let mut paths = Vec::new();
+        let mut children = vec![0usize];
+        let mut finished = FxHashMap::default();
+        for prefix in prefixes {
+            let mut parent = 0;
+            for module in prefix {
+                let edge = (parent, module.as_str());
+                parent = *edges.entry(edge).or_insert_with(|| {
+                    paths.push(edge);
+                    children[parent] += 1;
+                    children.push(0);
+                    paths.len()
+                });
+            }
+            finished.insert(parent, prefix);
+        }
+        // Only branch points need a copy. A module can update its predecessor's scope in place once
+        // the other children have taken theirs. Keep the completed scopes for the files that use them.
+        let mut live = FxHashMap::default();
+        live.insert(0, self.builtin.clone());
+        if let Some(prefix) = finished.get(&0) {
+            self.bases.insert(prefix.to_vec(), self.builtin.clone());
+        }
+        for (index, (parent, module)) in paths.into_iter().enumerate() {
+            children[parent] -= 1;
+            let mut scope = if children[parent] == 0 {
+                live.remove(&parent).expect("live parser prefix")
+            } else {
+                live[&parent].clone()
+            };
+            self.apply_module(src, export, &mut scope, module);
+            let layer = index + 1;
+            if let Some(prefix) = finished.get(&layer) {
+                self.bases.insert(prefix.to_vec(), scope.clone());
+            }
+            if children[layer] != 0 { live.insert(layer, scope); }
+        }
     }
     /// Completed dependency scopes live in `bases`; intermediate import layers and evaluated constants are
     /// rebuildable scratch, just as when the compiled parser environment is loaded from its cache.
@@ -461,17 +501,21 @@ impl Parsers {
                 continue;
             }
             let mut scope = self.layers[layer].clone();
-            for (ns, e) in self.module_entries(src, export, &scope, m).iter() {
-                match ns {
-                    None => scope.apply(e),
-                    Some(ns) => scope.scoped.entry(*ns).or_default().push_back(e.clone()),
-                }
-            }
+            self.apply_module(src, export, &mut scope, m);
             layer = self.layers.len();
             self.layers.push(scope);
             self.scopes.insert(key, layer);
         }
         layer
+    }
+
+    fn apply_module(&mut self, src: &mut Src, export: &Export, scope: &mut Scope, module: &str) {
+        for (ns, entry) in self.module_entries(src, export, scope, module).iter() {
+            match ns {
+                None => scope.apply(entry),
+                Some(ns) => scope.scoped.entry(*ns).or_default().push_back(entry.clone()),
+            }
+        }
     }
 
     /// A module's entries, with the namespace each scoped one is scoped to, read once.

@@ -179,12 +179,13 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         stock_parse, visibility, out: out.to_path_buf() };
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
     cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
-    if restored {
-        crate::parse::cache::bind(&mut cx.ps);
-    } else {
+    if restored { crate::parse::cache::bind(&mut cx.ps); }
+    {
         let st = &mut cx.e.m.st;
         let mut src = crate::parse::parsers::Src { names: &mut st.names, ex: &st.ex, env: &cx.e.m.env };
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
+    }
+    if !restored {
         cx.ps = crate::parse::cache::save(&parser_cache, &cx.e.m.st.names, first_parser_name, cx.ps);
     }
     drop(parser_prefixes);
