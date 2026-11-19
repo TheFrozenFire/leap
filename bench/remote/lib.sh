@@ -475,3 +475,19 @@ budget_warn() {
     rm -f "$R/budget-warning"
   fi
 }
+
+# refill_pool: for each role in $R/targets.tsv (ROLE COUNT), start refill.sh units until the role's Boat VMs in the pool
+# and the ones being made reach COUNT (at most two new ones a round; none below the budget floor).
+refill_pool() {
+  local role n have making k
+  [ -e "$R/targets.tsv" ] || return 0
+  budget_check || return 0
+  while read -r role n; do
+    have=$(pool "$role" | grep -vc '^host-' || true)
+    making=$(systemctl --user list-units --state=active --plain --no-legend "remote-refill-$role-*" | wc -l)
+    for k in $(seq $(( n - have - making > 2 ? 2 : n - have - making ))); do
+      systemd-run --user --unit="remote-refill-$role-$(date +%s%N)" --collect -E PATH="$PATH" -E HOME="$HOME" \
+        "$REMOTE_DIR/refill.sh" "$role" > /dev/null 2>&1 && say "refilling $role: a new VM is on its way"
+    done
+  done < "$R/targets.tsv"
+}
