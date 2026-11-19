@@ -64,6 +64,17 @@ impl Host for Checker<'_> {
         }
         self.e.m.env.get(n)
     }
+    fn finish_syntax(&mut self, out: &mut Out) -> R<()> {
+        for (c, _) in &out.consts {
+            self.made.insert(c.name, c.clone());
+        }
+        for (entry, _) in &out.parser {
+            if let Entry::Kind(k) = entry {
+                self.kinds.insert(*k);
+            }
+        }
+        Ok(())
+    }
     fn namespace(&self) -> Name {
         self.e.scope.ns
     }
