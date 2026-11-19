@@ -1858,7 +1858,10 @@ impl<C: Core> Elab<C> {
             })
             .collect();
         let mut st = MState::default();
+        let matcher_lctx = self.m.lctx();
         self.process(Problem { g: self.mvar_id(mv), vars: vars.clone(), alts, examples }, &mut st)?;
+        // Branch refinement may remove captured locals; the matcher closes in its original context.
+        self.m.set_lctx(matcher_lctx);
         let mut body = mv;
         if has_eqs {
             body = self.m.mk_lambda(&vars, mv)?;
