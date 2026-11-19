@@ -296,11 +296,12 @@ impl Meta {
     /// literal into one).
     pub fn project_core(&mut self, e: Expr, i: u32) -> Option<Expr> {
         let e = self.to_ctor_if_lit(e);
-        let (f, args) = self.st.app_args(e);
+        let (f, arity) = self.st.app_head(e);
         let E::Const(c, _) = self.st.get(f) else { return None };
         let Kind::Ctor { nparams, .. } = self.find(c)?.kind else { return None };
-        let idx = (nparams + i) as usize;
-        args.get(idx).copied()
+        let field = nparams + i;
+        if field >= arity { return None; }
+        Some(self.st.app_arg_rev(e, (arity - 1 - field) as usize))
     }
     pub fn project(&mut self, e: Expr, i: u32) -> Option<Expr> {
         let e = self.whnf(e);
@@ -743,7 +744,7 @@ impl Meta {
     /// Unfold a class projection applied to an instance that reduces to a
     /// constructor (at instances transparency).
     pub fn unfold_proj_inst(&mut self, e: Expr) -> Option<Expr> {
-        let (f, args) = self.st.app_args(e);
+        let f = self.st.app_fn(e);
         let E::Const(c, us) = self.st.get(f) else { return None };
         if !self.is_proj_inst(c) {
             return None;
@@ -751,6 +752,7 @@ impl Meta {
         if self.info.red(c) == Red::Irreducible {
             return None;
         }
+        let (_, args) = self.st.app_args(e);
         let r = self.delta_beta(c, us, &args, e)?;
         let (rf, rargs) = self.st.app_args(r);
         let E::Proj(_, i, s) = self.st.get(rf) else { return None };

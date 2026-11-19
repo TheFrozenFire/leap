@@ -804,14 +804,23 @@ impl<C: Core> Elab<C> {
             let body2 = if pre.name == unary_name { self.m.st().beta(preprocessed.0, &xs) } else { body };
             let alpha = self.m.infer(lhs)?;
             let u = self.m.get_level(alpha)?;
-            // `mkUnfoldProof`: the arguments `WF.Fix` added to matchers pushed back into their alternatives.
-            let pushed = self.push_matcher_args(lhs_new)?;
-            let h2 = match pushed {
-                Some((pushed, h)) if self.m.is_def_eq(pushed, body2)? => h,
-                None if self.m.is_def_eq(lhs_new, body2)? => {
-                    let refl = self.m.n("Eq.refl");
-                    let refl = self.cnst(refl, &[u]);
-                    self.m.st().apps(refl, &[alpha, body2])
+            // `mkUnfoldProof`: `simp` on the goal `lhs_new = body2` pushes the arguments `WF.Fix` added to matchers
+            // back into their alternatives, on both sides in turn, then `refl`.
+            let pushed_lhs = self.push_matcher_args(lhs_new)?;
+            let pushed_rhs = self.push_matcher_args(body2)?;
+            let refl = self.m.n("Eq.refl");
+            let refl = self.cnst(refl, &[u]);
+            let (l2, hl) = match pushed_lhs {
+                Some((l2, hl)) => (l2, hl),
+                None => (lhs_new, self.m.st().apps(refl, &[alpha, lhs_new])),
+            };
+            let h2 = match pushed_rhs {
+                None if self.m.is_def_eq(l2, body2)? => hl,
+                Some((r2, hr)) if self.m.is_def_eq(l2, r2)? => {
+                    let symm = self.m.n("Eq.symm");
+                    let symm = self.cnst(symm, &[u]);
+                    let hr_symm = self.m.st().apps(symm, &[alpha, body2, r2, hr]);
+                    self.push_eq_trans(lhs_new, r2, body2, hl, hr_symm)?
                 }
                 _ => return Ok(None),
             };

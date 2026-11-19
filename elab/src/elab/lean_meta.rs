@@ -2574,6 +2574,12 @@ impl<C: Core> Elab<C> {
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
         let fs = meta.imported(Table::Terms, &kind);
+        // File inclusion evaluates the path as Lean code before reading it relative to the source.
+        let fs = if fs.is_empty() && kind == "Lean.includeStr" {
+            meta.rt.find_str("Lean.Elab.Term.elabIncludeStr").into_iter().collect()
+        } else {
+            fs
+        };
         let out = if fs.is_empty() {
             None
         } else if let Some(e) = &meta.rt.host.exts.module_error {

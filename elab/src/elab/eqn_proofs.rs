@@ -369,8 +369,9 @@ impl<C: Core> Elab<C> {
 
     /// `WF.mkUnfoldProof`'s single pass of `simp` with the `matcherPushArg` simproc: every matcher application whose
     /// first extra argument is `fun y _ => f y` (`MatcherApp.addArg` made it) rewritten by the matcher's arg pusher to
-    /// the matcher with that argument in its alternatives, top down. `e` rewritten and the proof of `e = e'`, `None`
-    /// when nothing is rewritten; `let`s on the way are unfolded (`zeta`).
+    /// the matcher with that argument in its alternatives, top down, the congruence theorems of the heads it continues
+    /// into realized as `simp` realizes them (`congrConsts`). `e` rewritten and the proof of `e = e'`, `None` when
+    /// nothing is rewritten; `let`s on the way are unfolded (`zeta`).
     pub(in crate::elab) fn push_matcher_args(&mut self, e: Expr) -> R<Option<(Expr, Expr)>> {
         let e = self.m.st().head_beta(e);
         if let Some((r, h)) = self.push_matcher_arg_step(e)? {
@@ -382,6 +383,8 @@ impl<C: Core> Elab<C> {
         match self.m.st_ref().get(e) {
             E::App(..) => {
                 let (f, args) = self.m.st_ref().app_args(e);
+                // `congrDefault`'s `mkCongrSimp?` on the head, as `simp` asks for it at an application it continues into.
+                self.realize_congr_simp(f)?;
                 let mut cur = f;
                 let mut cur_new = f;
                 let mut proof: Option<Expr> = None;
@@ -512,7 +515,7 @@ impl<C: Core> Elab<C> {
         Ok(Some((rhs, proof)))
     }
 
-    fn push_eq_trans(&mut self, a: Expr, b: Expr, c: Expr, h1: Expr, h2: Expr) -> R<Expr> {
+    pub(in crate::elab) fn push_eq_trans(&mut self, a: Expr, b: Expr, c: Expr, h1: Expr, h2: Expr) -> R<Expr> {
         let t = self.m.infer(a)?;
         let u = self.m.get_level(t)?;
         Ok(self.mk_const_app("Eq.trans", &[u], &[t, a, b, c, h1, h2]))
