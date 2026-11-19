@@ -3292,8 +3292,9 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 dec(records);
                 for (record, entries) in pairs {
                     let entries = super::frame::Owned(entries);
-                    let record = serde_json::from_str(&record).map_err(|e| lean_rt::interp::Trap(format!("realization metadata: {e}")))?;
                     let elab = rt.host.elab();
+                    let record = crate::record::Record::from_json(&mut elab.m.st().names, &crate::json::J::parse(&record))
+                        .map_err(|e| lean_rt::interp::Trap(format!("realization metadata: {e}")))?;
                     // An enclosing realization can include a nested realization's same map entry.
                     if !elab.effects.entries.contains(&record) && let Some(id) = elab.take_lean_record(record, &entries) {
                         cache_record_entries(rt, id, entries)?;

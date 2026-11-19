@@ -39,9 +39,8 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         self.m.restore(s);
         let keys = r?;
-        let names = &self.m.st_ref().names;
-        let scope = if kind == AttrKind::Scoped { crate::run::name_json(names, self.scope.ns) } else { serde_json::Value::Null };
-        let rec = serde_json::json!({ "partialFixpointMonotone": crate::run::name_json(names, decl), "keys": keys, "scope": scope });
+        let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
+        let rec = crate::record::Record::PartialFixpointMonotone { name: decl, keys, scope };
         self.new_entries.push(rec);
         Ok(())
     }

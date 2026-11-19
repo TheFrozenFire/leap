@@ -666,11 +666,10 @@ impl<C: Core> Elab<C> {
             attrs,
         };
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
-        let n = crate::run::name_json(&self.m.st_ref().names, self.decl_name);
         if modifiers.meta || self.scope.meta {
             self.mark_meta(self.decl_name);
         } else if modifiers.noncomputable {
-            self.new_entries.push(serde_json::json!({ "noncomputable": n }));
+            self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Noncomputable, self.decl_name));
         }
         let abbrev = matches!(kind, DeclKind::Abbrev);
         let r = self.elab_decl_core(kind, &sig, &val, unsafe_, vars, &decl_univs, attr_expose, termination, modifiers);
@@ -1077,7 +1076,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `markMeta`: `n` is a `meta` declaration from now on (the compiler sees it), recorded for its importers.
     pub(in crate::elab) fn mark_meta(&mut self, n: Name) {
         if self.marked_meta.insert(n) {
-            let rec = serde_json::json!({ "meta": crate::run::name_json(&self.m.st_ref().names, n) });
+            let rec = crate::record::Record::Tag(crate::record::Tag::Meta, n);
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }

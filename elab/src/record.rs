@@ -345,6 +345,12 @@ impl Record {
         })
     }
 
+    /// Whether one of the record's own fields (not a nested part) is the name `n`: a record of `n`'s.
+    pub fn mentions(&self, names: &Names, n: Name) -> bool {
+        let j = name_json(names, n);
+        matches!(self.to_json(names), Value::Object(o) if o.values().any(|v| *v == j))
+    }
+
     /// The record's JSON form, as stock writes it.
     pub fn to_json(&self, names: &Names) -> Value {
         let n = |x: Name| name_json(names, x);

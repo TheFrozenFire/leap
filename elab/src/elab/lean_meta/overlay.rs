@@ -15,7 +15,7 @@ const CACHED: usize = 4;
 /// What an environment adds to the module's (`Leap.envOverlay`'s records and namespaces, and the instances).
 #[derive(Default)]
 pub(super) struct Additions {
-    records: Vec<serde_json::Value>,
+    records: Vec<crate::record::Record>,
     namespaces: Vec<crate::name::Name>,
     instances: Vec<(crate::name::Name, u32)>,
 }
@@ -80,7 +80,11 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
     let out = super::env::est_value(rt, out? as O, "Leap.envOverlay")?;
     let (records, namespaces) = unsafe { (ctor_get(out, 0), ctor_get(out, 1)) };
     let records = (0..unsafe { array_size(records) })
-        .map(|i| serde_json::from_str(unsafe { str_ref(array_get(records, i)) }).map_err(|e| lean_rt::interp::Trap(format!("Leap.envOverlay: {e}"))))
+        .map(|i| {
+            let names = &mut rt.host.elab().m.st().names;
+            crate::record::Record::from_json(names, &crate::json::J::parse(unsafe { str_ref(array_get(records, i)) }))
+                .map_err(|e| lean_rt::interp::Trap(format!("Leap.envOverlay: {e}")))
+        })
         .collect::<R<Vec<_>>>()?;
     let namespaces = (0..unsafe { array_size(namespaces) })
         .map(|i| super::syntax::native_name(&mut rt.host, unsafe { array_get(namespaces, i) }))

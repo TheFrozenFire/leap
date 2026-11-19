@@ -209,8 +209,7 @@ impl<C: Core> Elab<C> {
                 rev_deps: nr.perms.rev_deps.iter().map(|ds| ds.iter().map(|d| d.iter().map(|&k| k as u32).collect()).collect()).collect(),
                 module: u32::MAX,
             });
-            let n = crate::run::name_json(&self.m.st_ref().names, p.name);
-            self.new_entries.push(serde_json::json!({ "structuralRec": n, "recArgPos": pos }));
+            self.new_entries.push(crate::record::Record::StructuralRec { name: p.name, rec_arg_pos: pos as u32 });
             let su = self.smart_unfolding_pre_def(&p, pos)?;
             self.add_non_rec(su, target, true, false, false)?;
         }
@@ -228,8 +227,7 @@ impl<C: Core> Elab<C> {
         // `registerEqnsInfo` (`WF.eqnInfoExt`), unless the clique is all theorems or all propositions.
         if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !clique.iter().all(|p| self.m.is_prop(p.ty)) {
             for &n in &names {
-                let n = crate::run::name_json(&self.m.st_ref().names, n);
-                self.new_entries.push(serde_json::json!({ "wfRec": n }));
+                self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::WfRec, n));
             }
         }
         let mut out = None;

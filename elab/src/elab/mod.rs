@@ -207,7 +207,7 @@ pub struct Elab<C: Core> {
     /// The namespaces the current command registered that importers do not know yet.
     pub new_namespaces: Vec<Name>,
     /// The elaboration data records the current command made, for importers (`TermElab.lean meta`'s kinds).
-    pub new_entries: Vec<serde_json::Value>,
+    pub new_entries: Vec<crate::record::Record>,
     /// Whether commands come from a file being built (`new_file`), rather than a corpus preamble's replay, whose
     /// effects are already in the snapshot.
     pub in_file: bool,

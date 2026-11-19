@@ -597,7 +597,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, exported: Vec<Stri
             // A declaration's entry of a map or tag extension (`MapDeclarationExtension`, `TagAttribute`) is one per
             // declaration: a realization repeated on another branch adds none.
             for rec in effects.entries {
-                let keyed = ["congrKinds", "funIndInfo", "eqns", "defeq", "backwardDefeq", "matchPattern"].iter().any(|k| rec.get(*k).is_some());
+                use crate::record::{Record, Tag};
+                let keyed = matches!(rec, Record::CongrKinds { .. } | Record::FunIndInfo { .. } | Record::Eqns { .. }
+                    | Record::Tag(Tag::Defeq | Tag::BackwardDefeq | Tag::MatchPattern, _));
+                let rec = rec.to_json(&e.m.st.names);
                 if !keyed || keyed_entries.insert(rec.to_string()) {
                     entries.push(rec);
                 }
@@ -759,7 +762,8 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     let records = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
     // Their Lean entries are those of stock's `.olean` (`stand_in_entries`).
     for l in records.lines().filter(|l| !l.is_empty()) {
-        meta.add_held_entry(&serde_json::from_str(l).expect("a JSON record"));
+        let r = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(l)).unwrap_or_else(|e| panic!("stock's record: {e}"));
+        meta.add_held_entry(&r);
     }
     crate::elab::lean_meta::stand_in_entries::<crate::meta::Meta>(m)?;
     cx.export.add(m.to_string(), parse);

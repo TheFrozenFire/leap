@@ -87,11 +87,9 @@ pub trait Core: 'static {
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
     /// force at once.
-    fn add_entry(&mut self, e: &serde_json::Value);
+    fn add_entry(&mut self, r: &crate::record::Record);
     /// `add_entry` of a record whose entry the meta layer's extension state already holds (Lean code made it).
-    fn add_held_entry(&mut self, e: &serde_json::Value);
-    /// `add_held_entry` of the typed record `r`.
-    fn add_held_record(&mut self, r: &crate::record::Record);
+    fn add_held_entry(&mut self, r: &crate::record::Record);
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
@@ -100,7 +98,7 @@ pub trait Core: 'static {
     /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the records
     /// `records` (Lean's extension states hold their entries), the scoped entries of the namespaces `active`, and the
     /// instances `instances` (with their priorities), until `exit_entries` brings the engine's back.
-    fn enter_entries(&mut self, records: &[serde_json::Value], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved;
+    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved;
     fn exit_entries(&mut self, saved: EntriesSaved);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
@@ -459,14 +457,11 @@ impl Core for Meta {
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())
     }
-    fn add_entry(&mut self, e: &serde_json::Value) {
-        Meta::add_entry(self, e)
+    fn add_entry(&mut self, r: &crate::record::Record) {
+        Meta::add_entry(self, r)
     }
-    fn add_held_entry(&mut self, e: &serde_json::Value) {
-        Meta::add_held_entry(self, e)
-    }
-    fn add_held_record(&mut self, r: &crate::record::Record) {
-        Meta::add_held_record(self, r)
+    fn add_held_entry(&mut self, r: &crate::record::Record) {
+        Meta::add_held_entry(self, r)
     }
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)
@@ -474,7 +469,7 @@ impl Core for Meta {
     fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>) {
         (self.active_ns.clone(), self.local_insts.clone(), self.erased_insts.clone())
     }
-    fn enter_entries(&mut self, records: &[serde_json::Value], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved {
+    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved {
         let scope = Core::instance_scope(self);
         let saved = EntriesSaved { entries: self.save_entries(), scope: scope.clone() };
         for r in records {
