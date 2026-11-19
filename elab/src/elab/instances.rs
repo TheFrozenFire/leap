@@ -403,7 +403,7 @@ impl<C: Core> Elab<C> {
         let d = c.arg(1);
         let attrs: Vec<String> = c.arg(0).arg(1).args().iter().flat_map(|a| a.arg(1).args().to_vec()).map(|a| a.arg(1).head_token(&self.m.st().names)).collect();
         let reducibility = attrs.iter().any(|a| matches!(a.as_str(), "reducible" | "instance_reducible" | "implicit_reducible" | "irreducible"));
-        let ty = self.m.find(name).map(|c| c.ty).ok_or_else(|| crate::meta::Ex::Error(format!("unknown constant {}", self.m.st_ref().names.display(name))))?;
+        let ty = self.m.find(name).map(|c| c.ty).ok_or_else(|| crate::meta::Ex::Error(format!("unknown constant {}", self.m.st_ref().names.display(name)).into()))?;
         if !reducibility && !self.m.is_prop(ty) {
             // In force for the declaration's attributes, which come after.
             let rec = serde_json::json!({ "reducibility": crate::run::name_json(&self.m.st_ref().names, name), "status": "instanceReducible", "scope": null });
@@ -467,7 +467,7 @@ impl<C: Core> Elab<C> {
         self.m.enter_depth();
         let r = (|| {
             let (_, _, t) = self.meta_telescope_reducing(ty);
-            let class = self.m.is_class(t).ok_or_else(|| crate::meta::Ex::Error(format!("instance {} of no class", self.m.st_ref().names.display(decl))))?;
+            let class = self.m.is_class(t).ok_or_else(|| crate::meta::Ex::Error(format!("instance {} of no class", self.m.st_ref().names.display(decl)).into()))?;
             let keys = self.m.with_transparency(crate::meta::Transparency::Reducible, |m| m.dt_path(t))?;
             let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;
             Ok((keys, class))

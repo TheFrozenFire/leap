@@ -125,7 +125,7 @@ impl<C: Core> Elab<C> {
             return self.collect_pattern(&t, vars);
         }
         if let Some(r) = self.lean_meta_expand_macro(stx) {
-            return self.collect_pattern(&r.map_err(crate::meta::Ex::Error)?, vars);
+            return self.collect_pattern(&r.map_err(crate::meta::Ex::error)?, vars);
         }
         err("Invalid pattern")
     }

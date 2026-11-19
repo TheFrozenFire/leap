@@ -91,7 +91,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn const_type(&self, n: Name) -> R<Expr> {
-        self.m.find(n).map(|c| c.ty).ok_or_else(|| Ex::Error(format!("unknown constant {}", self.m.st_ref().names.display(n))))
+        self.m.find(n).map(|c| c.ty).ok_or_else(|| Ex::Error(format!("unknown constant {}", self.m.st_ref().names.display(n)).into()))
     }
 
     /// `withEqLhsRhs`: `k` on the sides of `ty`'s conclusion, an equation after its binders at all transparency.

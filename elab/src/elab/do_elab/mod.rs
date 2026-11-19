@@ -654,7 +654,7 @@ impl<C: Core> Elab<C> {
     /// `elabDoElem`: the element's macro expanded, its nested actions lifted, then its elaborator.
     fn elab_do_elem(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>, catch_postpone: bool) -> R<Expr> {
         if let Some(r) = self.lean_meta_expand_macro(stx) {
-            let s = r.map_err(Ex::Error)?;
+            let s = r.map_err(Ex::error)?;
             return self.elab_do_elem(ctx, &s, dec, catch_postpone);
         }
         let (mut lifted, stx) = self.expand_nested_actions(stx)?;
@@ -699,7 +699,7 @@ impl<C: Core> Elab<C> {
         let compound = self.is_do_elem(stx) || [kk.do_id_decl, kk.do_pat_decl, kk.let_decl, kk.let_pat_decl, kk.let_id_decl, kk.let_id_decl_no_binders, kk.do_if_prop, kk.do_for_decl, kk.do_catch, kk.do_catch_match, kk.null].contains(k)
             || self.contains_seq(stx);
         if !compound {
-            return self.expand_term_macros(stx).map_err(Ex::Error);
+            return self.expand_term_macros(stx).map_err(Ex::error);
         }
         let mut out = Vec::with_capacity(args.len());
         for (i, a) in args.iter().enumerate() {
