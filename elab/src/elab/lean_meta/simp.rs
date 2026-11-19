@@ -23,19 +23,15 @@ type H<C> = MetaHost<C>;
 
 pub(super) mod trie;
 
-/// A Lean function a native simp run calls (a closure, one reference held) and where it runs.
+/// A Lean function a native simp run calls (a closure, one reference held). It runs in the run's `LeanEnv`, or, for
+/// a native simp tactic's run, in a context made for each call with the run's configuration.
 pub struct LeanFn {
     f: O,
-    env: CallEnv,
 }
 
-/// Where a Lean function a native simp run calls runs: in the `SimpM` and `MetaM` context of the `mainCore` call
-/// that brought it, or, for a simproc a native simp tactic uses, in a context made for each call with the run's
-/// configuration.
-enum CallEnv {
-    Main(Rc<SimpEnv>),
-    Native,
-}
+/// The `SimpM` and `MetaM` context of the `mainCore` call a native simp run stands for, where its Lean functions run.
+#[derive(Clone)]
+pub struct LeanEnv(Rc<SimpEnv>);
 
 /// A `SimpM` and `MetaM` context: methods, `Simp.Context`, `Simp.State` reference, `Meta.Context`, `Meta.State`
 /// reference, `Core.Context`, `Core.State` reference (references held), and the number of synchronized versions
@@ -563,26 +559,51 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
     }
     // Simprocs: the default set turns the native ones on; the Lean ones the native simp does not run are called
     // back.
-    take_simprocs(rt, &mut ctx, simprocs, env, &|| CallEnv::Main(senv.clone()))?;
+    take_simprocs(rt, &mut ctx, simprocs, env)?;
+    ctx.lean_env = Some(LeanEnv(senv.clone()));
     let disch = unsafe { ctor_get(methods, 4) };
     if closure_of(rt, disch, 0).as_deref() != Some("Lean.Meta.Simp.dischargeDefault?._boxed") {
         inc(disch);
-        ctx.lean_disch = Some(LeanDisch(Rc::new(LeanFn { f: disch, env: CallEnv::Main(senv.clone()) })));
+        ctx.lean_disch = Some(LeanDisch(Rc::new(LeanFn { f: disch })));
     }
     Ok(Mapped { ctx, decls, terms })
 }
 
 /// The Lean simprocs of `simprocs` (a `SimprocsArray`, borrowed) that the native simp does not implement, into `ctx`,
-/// each running in `call_env()`: their erasures too, and the native ones on when the array has the default set.
-fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: O, env: O, call_env: &dyn Fn() -> CallEnv) -> Result<(), String> {
+/// called back in the run's context (`SimpCtx::lean_env`): their erasures too, and the native ones on when the array
+/// has the default set.
+fn take_simprocs<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, simprocs: O, env: O) -> Result<(), String> {
     let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
     let sp_bases = bases(rt, "Lean.Meta.Simp.simprocExtensionMapRef", env).map_err(tr)?;
     for i in 0..unsafe { array_size(simprocs) } {
         let sp = unsafe { array_get(simprocs, i) };
-        let s = simprocs_of(rt, sp, default_simprocs(sp, &sp_bases), call_env)?;
+        let s = cached_simprocs_of(rt, sp, &sp_bases)?;
         add_simprocs(ctx, &s);
     }
     Ok(())
+}
+
+/// `simprocs_of` of `sp` (borrowed), cached per its trees and its default-set interpretation under `sp_bases`.
+fn cached_simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, sp_bases: &[(O, env::State)]) -> Result<Rc<SimprocsOf>, String> {
+    // A reference-counted state, held by the cache, keeps its address while the entry lives; a persistent one can be
+    // reclaimed with its environment, so it is converted on each call.
+    let cached = unsafe { (*sp).rc != 0 };
+    // Equal wrappers share their immutable trees. The source reference keeps those trees alive; the default-set
+    // interpretation is recomputed under the current environment's registry.
+    let default = default_simprocs(sp, sp_bases);
+    let key = (std::array::from_fn(|i| unsafe { ctor_get(sp, i) as usize }), default);
+    if cached && let Some((_, s)) = rt.host.simprocs_cache.get(&key) {
+        return Ok(s.clone());
+    }
+    let s = Rc::new(simprocs_of(rt, sp, default)?);
+    if cached {
+        inc(sp);
+        if rt.host.simprocs_cache.len() >= 256 {
+            clear_simprocs_cache(rt);
+        }
+        rt.host.simprocs_cache.insert(key, (sp, s.clone()));
+    }
+    Ok(s)
 }
 
 /// What one `Simprocs` of a `SimprocsArray` gives a native run: whether it is the default set (the native default
@@ -605,8 +626,8 @@ fn default_simprocs(sp: O, sp_bases: &[(O, env::State)]) -> bool {
     default
 }
 
-/// The `Simprocs` `sp` (borrowed) for a native run, its simprocs called back in `call_env`.
-fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, default: bool, call_env: &dyn Fn() -> CallEnv) -> Result<SimprocsOf, String> {
+/// The `Simprocs` `sp` (borrowed) for a native run.
+fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, default: bool) -> Result<SimprocsOf, String> {
     let mut erased = Vec::new();
     unsafe { phm_all(ctor_get(sp, 3), &mut erased) };
     let erased: Vec<Name> = erased.into_iter().map(|(n, _)| native_name(&mut rt.host, n)).collect();
@@ -632,7 +653,7 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, default: bool, call_env: &dyn 
         }
         let (dsimp, f) = unsafe { (tag(proc_) == 1, ctor_get(proc_, 0)) };
         inc(f);
-        let h = Rc::new(LeanFn { f, env: call_env() });
+        let h = Rc::new(LeanFn { f });
         procs.push(LeanSimproc { name, post, dsimp, keys, h });
     }
     Ok(SimprocsOf { default, erased, natives, procs, indexes: Default::default() })
@@ -881,9 +902,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         let entry = rt.host.sync.versions.last().expect("the callback's entry state").obj;
         inc(entry);
         let senv = Rc::new(SimpEnv { objs, versions: rt.host.sync.versions.len(), mctx: entry });
-        inc(f);
-        let h = LeanFn { f, env: CallEnv::Main(senv) };
-        callback(rt, &h, ctx, root)
+        callback_in(rt, f, &senv, ctx, root)
     })();
     for v in rt.host.sync.versions.drain(..) {
         dec(v.obj);
@@ -894,10 +913,14 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
 }
 
 fn callback<C: Core>(rt: &mut Rt<H<C>>, h: &LeanFn, ctx: *mut SimpCtx, root: Expr) -> R<Result<O, String>> {
-    let e = match &h.env {
-        CallEnv::Main(e) => e,
-        CallEnv::Native => return native_callback(rt, h.f, ctx, root),
-    };
+    match unsafe { (*ctx).lean_env.clone() } {
+        Some(e) => callback_in(rt, h.f, &e.0, ctx, root),
+        None => native_callback(rt, h.f, ctx, root),
+    }
+}
+
+/// Call `f` (borrowed) on `root` in the context `e`.
+fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut SimpCtx, root: Expr) -> R<Result<O, String>> {
     let depth = unsafe { (*ctx).discharge_depth };
     let arg = expr(&mut rt.host, root);
     let t0 = crate::instr::count();
@@ -925,12 +948,12 @@ fn callback<C: Core>(rt: &mut Rt<H<C>>, h: &LeanFn, ctx: *mut SimpCtx, root: Exp
         *(ctor_scalar(s, 10, 4) as *mut u32) = depth;
         s
     };
-    for o in [h.f, arg, methods, sref, ms_ref, core_ctx, cs_ref] {
+    for o in [f, arg, methods, sref, ms_ref, core_ctx, cs_ref] {
         inc(o);
     }
     let t1 = crate::instr::count();
     rt.host.simp_runs.push(ActiveRun { methods, ctx });
-    let r = rt.apply(h.f, &[arg, methods, sctx2, sref, meta_ctx2, ms_ref, core_ctx, cs_ref, bx(0)]);
+    let r = rt.apply(f, &[arg, methods, sctx2, sref, meta_ctx2, ms_ref, core_ctx, cs_ref, bx(0)]);
     rt.host.simp_runs.pop();
     let r = r?;
     let t2 = crate::instr::count();
@@ -1019,31 +1042,11 @@ impl<C: Core> Elab<C> {
             let sp_bases = bases(rt, "Lean.Meta.Simp.simprocExtensionMapRef", env)?;
             for i in 0..unsafe { array_size(simprocs) } {
                 let sp = unsafe { array_get(simprocs, i) };
-                // A reference-counted state, held by the cache, keeps its address while the entry lives; a persistent
-                // one can be reclaimed with its environment, so it is converted on each call.
-                let cached = unsafe { (*sp).rc != 0 };
-                // Equal wrappers share their immutable trees. The source reference keeps those trees alive;
-                // the default-set interpretation is recomputed under the current environment's registry.
-                let default = default_simprocs(sp, &sp_bases);
-                let key = (std::array::from_fn(|i| unsafe { ctor_get(sp, i) as usize }), default);
-                let s = match rt.host.simprocs_cache.get(&key).filter(|_| cached) {
-                    Some((_, s)) => s.clone(),
-                    None => {
-                        let s = match simprocs_of(rt, sp, default, &|| CallEnv::Native) {
-                            Ok(s) => Rc::new(s),
-                            Err(m) => {
-                                dec(out);
-                                return Ok(Err(m));
-                            }
-                        };
-                        if cached {
-                            inc(sp);
-                            if rt.host.simprocs_cache.len() >= 256 {
-                                clear_simprocs_cache(rt);
-                            }
-                            rt.host.simprocs_cache.insert(key, (sp, s.clone()));
-                        }
-                        s
+                let s = match cached_simprocs_of(rt, sp, &sp_bases) {
+                    Ok(s) => s,
+                    Err(m) => {
+                        dec(out);
+                        return Ok(Err(m));
                     }
                 };
                 add_simprocs(ctx, &s);
@@ -1326,7 +1329,7 @@ mod tests {
         let make_proc = |i: u32| LeanSimproc {
             name: Name(i + 10), post: i % 2 == 0, dsimp: false,
             keys: vec![Key::Const(Name(i % 5 + 100), 1), Key::Star],
-            h: Rc::new(LeanFn { f: bx(0), env: CallEnv::Native }),
+            h: Rc::new(LeanFn { f: bx(0) }),
         };
         let s = SimprocsOf { default: true, erased: vec![Name(2)], natives: vec![Name(1), Name(2)],
             procs: (0..40).map(make_proc).collect(), indexes: Default::default() };

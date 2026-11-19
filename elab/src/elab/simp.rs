@@ -200,6 +200,9 @@ pub struct SimpCtx {
     pub may_close_goal: bool,
     /// The discharger of Lean code that calls `Simp.main` (`lean_meta`), which replaces the default one.
     pub lean_disch: Option<super::lean_meta::LeanDisch>,
+    /// The context of the `mainCore` call the run stands for, where its Lean simprocs and discharger run; none for a
+    /// native simp tactic's run.
+    pub lean_env: Option<super::lean_meta::LeanEnv>,
     /// The simprocs of Lean code that calls `Simp.main` that leap-elab does not implement, run from IR after
     /// the native ones; `lean_simproc_pre`/`post` index them by their keys.
     pub lean_simprocs: Vec<super::lean_meta::LeanSimproc>,
@@ -251,6 +254,7 @@ impl SimpCtx {
             split_disch: None,
             may_close_goal: true,
             lean_disch: None,
+            lean_env: None,
             lean_simprocs: Vec::new(),
             lean_simproc_pre: Trie::new(),
             lean_simproc_post: Trie::new(),
