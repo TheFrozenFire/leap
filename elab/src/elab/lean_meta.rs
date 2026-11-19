@@ -233,6 +233,9 @@ pub struct MetaHost<C: Core> {
     module_messages: Vec<String>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
     options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), O>,
+    /// The scope's section variables as frames pass them (`varDecls`' names, binder types, binder kinds and `varUIds`),
+    /// owned, with the variables they were made from (`frame::section_variables`).
+    section_vars: Option<(Vec<frame::VarKey>, [O; 4])>,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -697,6 +700,7 @@ impl<C: Core> Meta<C> {
             forward_depth: 0,
             module_messages: Vec::new(),
             options_memo: FxHashMap::default(),
+            section_vars: None,
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
@@ -1749,9 +1753,9 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
         }
     }
     let sync = std::mem::take(&mut m.rt.host.sync_instr);
-    let [terms, environment, building] = meters::take();
+    let [terms, environment, building, overlay] = meters::take();
     if m.rt.profile.is_some() {
-        eprintln!("meta layer boundaries: term translation {:.3} M; environment/extension access {:.3} M; extension-state construction {:.3} M instructions (exclusive)", terms as f64 / 1e6, environment as f64 / 1e6, building as f64 / 1e6);
+        eprintln!("meta layer boundaries: term translation {:.3} M; environment/extension access {:.3} M; extension-state construction {:.3} M; calling-environment overlays {:.3} M instructions (exclusive)", terms as f64 / 1e6, environment as f64 / 1e6, building as f64 / 1e6, overlay as f64 / 1e6);
     }
     if let Some(p) = m.rt.profile.take() {
         let top = |t: &[u64], k: usize, keep: &dyn Fn(u32) -> bool| {

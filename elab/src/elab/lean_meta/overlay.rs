@@ -32,6 +32,7 @@ pub(super) struct Entered(Option<EntriesSaved>);
 
 /// Bring what `env` (borrowed) has beyond the module environment into force for a native run.
 pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Entered> {
+    let _meter = super::meters::enter(super::meters::Kind::Overlay);
     let module = rt.host.elab().module;
     let env0 = super::env::environment(rt, module)?;
     if env == env0.0 {
@@ -46,6 +47,7 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Entered> {
 
 /// Bring back the native elaborator's state `enter` replaced.
 pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, entered: Entered) {
+    let _meter = super::meters::enter(super::meters::Kind::Overlay);
     if let Some(saved) = entered.0 {
         rt.host.elab().m.exit_entries(saved);
     }

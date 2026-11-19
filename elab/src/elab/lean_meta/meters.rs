@@ -2,13 +2,13 @@
 use std::cell::Cell;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind { Terms, Environment, ExtensionBuild }
+pub(super) enum Kind { Terms, Environment, ExtensionBuild, Overlay }
 
 #[derive(Clone, Copy, Default)]
 struct Counts {
     active: Option<Kind>,
     since: u64,
-    totals: [u64; 3],
+    totals: [u64; 4],
 }
 
 impl Counts {
@@ -20,7 +20,7 @@ impl Counts {
 
 thread_local! {
     static ENABLED: Cell<bool> = const { Cell::new(false) };
-    static COUNTS: Cell<Counts> = const { Cell::new(Counts { active: None, since: 0, totals: [0; 3] }) };
+    static COUNTS: Cell<Counts> = const { Cell::new(Counts { active: None, since: 0, totals: [0; 4] }) };
 }
 
 pub(super) fn enable() {
@@ -75,7 +75,7 @@ impl Drop for Span {
     }
 }
 
-pub(super) fn take() -> [u64; 3] {
+pub(super) fn take() -> [u64; 4] {
     COUNTS.with(|cell| {
         let mut counts = cell.get();
         if counts.active.is_some() { counts.tick(crate::instr::raw()); }
@@ -104,9 +104,9 @@ mod tests {
         })();
         assert!(error.is_err());
         assert!(COUNTS.get().active.is_none());
-        let [terms, environment, build] = take();
+        let [terms, environment, build, overlay] = take();
         assert!(terms > 0 && environment > 0);
-        assert_eq!(build, 0);
-        assert_eq!(take(), [0; 3]);
+        assert_eq!((build, overlay), (0, 0));
+        assert_eq!(take(), [0; 4]);
     }
 }
