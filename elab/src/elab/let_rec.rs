@@ -345,7 +345,6 @@ impl<C: Core> Elab<C> {
             p.ty = self.level_mvar_to_param(p.ty, false);
         }
         for p in preds.iter_mut() {
-            p.value = self.level_mvar_to_param(p.value, false);
             p.ty = self.m.instantiate_mvars(p.ty);
             p.value = self.m.instantiate_mvars(p.value);
         }
@@ -361,6 +360,9 @@ impl<C: Core> Elab<C> {
                 });
             }
             p.lparams = lparams.clone();
+            if self.m.st_ref().ex.has_any_mvar(p.value) {
+                return err(format!("don't know how to synthesize placeholder in value of {}", self.m.st_ref().names.display(p.name)));
+            }
             if self.m.st_ref().has_fvar(p.ty) || self.m.st_ref().has_fvar(p.value) {
                 return err(format!("elaborated term of {} mentions free variables", self.m.st_ref().names.display(p.name)));
             }
