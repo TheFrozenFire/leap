@@ -337,11 +337,10 @@ pub struct Meta<C: Core> {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct RecordKey { count: usize, revision: usize }
-/// A record the log keeps: the native elaborator's (`serde_json`) form, and the id its Lean entries are cached by
-/// (`env::record_entries`).
+/// A record the log keeps, and the id its Lean entries are cached by (`env::record_entries`).
 pub(crate) struct Logged {
     pub id: u64,
-    pub record: serde_json::Value,
+    pub record: crate::record::Record,
 }
 #[derive(Clone, Default)]
 struct RecordLog { key: RecordKey, entries: im::Vector<std::rc::Rc<Logged>> }
@@ -425,9 +424,10 @@ thread_local! {
 
 /// Note a record of the current module's: a `[term_elab]` entry's syntax kind, whose elaborators run before the
 /// builtin one.
-pub fn note_record(v: &serde_json::Value) {
-    if let Some(k) = v.get("termElab").and_then(|k| k.as_array()) {
-        let kind = k.iter().map(|c| c.as_str().map_or_else(|| c.to_string(), |s| s.to_string())).collect::<Vec<_>>().join(".");
+pub fn note_record(names: &crate::name::Names, r: &crate::record::Record) {
+    if let crate::record::Record::TermElab { name, .. } = r {
+        let k = crate::record::name_json(names, *name);
+        let kind = k.as_array().expect("a name").iter().map(|c| c.as_str().map_or_else(|| c.to_string(), |s| s.to_string())).collect::<Vec<_>>().join(".");
         if TERM_ELAB_KINDS.with(|t| t.borrow_mut().insert(kind)) {
             TERM_ELAB_KIND_CACHE.with(|c| c.borrow_mut().clear());
         }
@@ -444,20 +444,20 @@ struct LeanRecord {
 /// Log a record the native elaborator made for module `module` of a file build (or stock's, for a module that
 /// failed): the entries it holds of extensions (`records::native`) enter the module's states (`env::catch_up`) and
 /// its export.
-pub fn log_record(module: impl FnOnce() -> String, v: &serde_json::Value) {
+pub fn log_record(module: impl FnOnce() -> String, r: &crate::record::Record) {
     if file_build() {
-        push_record(module(), v);
+        push_record(module(), r);
     }
 }
 
-/// Log record `v` of `module`; its id.
-fn push_record(module: String, v: &serde_json::Value) -> u64 {
+/// Log record `rec` of `module`; its id.
+fn push_record(module: String, rec: &crate::record::Record) -> u64 {
     RECORDS.with(|r| {
         let mut records = r.borrow_mut();
         let log = records.entry(module).or_default();
         let revision = RECORD_REVISION.get() + 1;
         RECORD_REVISION.set(revision);
-        log.entries.push_back(std::rc::Rc::new(Logged { id: revision as u64, record: v.clone() }));
+        log.entries.push_back(std::rc::Rc::new(Logged { id: revision as u64, record: rec.clone() }));
         log.key = RecordKey { count: log.entries.len(), revision };
         revision as u64
     })
@@ -2227,9 +2227,10 @@ impl<C: Core> Elab<C> {
     /// log id it gives (the caller caches the entries by it); any other entry is in Lean's extension state already
     /// (`run_lean_command` carries it).
     pub(in crate::elab::lean_meta) fn take_lean_record(&mut self, v: serde_json::Value, entries: &frame::Owned) -> Option<u64> {
+        let r = crate::record::Record::from_value(&mut self.m.st().names, &v).unwrap_or_else(|e| panic!("Lean code's record: {e}"));
         let id = (file_build() && unsafe { array_size(entries.0) } > 0)
-            .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &v));
-        self.m.add_held_entry(&v);
+            .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &r));
+        self.m.add_held_record(&r);
         // An `example` discards its environment, the entries its Lean code's realizations made with it.
         if !self.in_example {
             self.effects.entries.push(v);
