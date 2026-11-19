@@ -117,6 +117,7 @@ impl<C: Core> Elab<C> {
         self.aux_name_base = decl;
         self.aux_name_idx = 1;
         self.aux_name_parents.clear();
+        self.let_recs_to_lift.clear();
         let private = self.m.st_ref().names.display(self.m.st_ref().names.root(decl)) == "_private";
         self.set_exporting(!private && self.syntax_exposed(attrs));
         let ty = self.m.st().cnst(ty, &[]);
@@ -127,15 +128,41 @@ impl<C: Core> Elab<C> {
             self.synthesize(crate::elab::Postpone::No)?;
             Ok(x)
         })();
-        let x = match r {
+        let mut x = match r {
             Ok(x) => self.m.instantiate_mvars(x),
             Err(crate::meta::Ex::Error(m)) => return Err(format!("elaboration: {m}")),
             Err(_) => return Err("elaboration: postponed or out of fuel".into()),
         };
+        let (mut lparams, mut ty, mut aux_before, mut custom_hints) = (Vec::new(), ty, None, None);
+        if !self.let_recs_to_lift.is_empty() {
+            let main = crate::elab::let_rec::MainDef {
+                name: decl,
+                kind: crate::elab::decl::DeclKind::Def,
+                header: ty,
+                value: x,
+                fun_local: None,
+                var_ids: Vec::new(),
+                used: None,
+                user_univs: Vec::new(),
+                modifiers: crate::elab::predef::Modifiers { meta: true, ..Default::default() },
+                termination: crate::elab::predef::TerminationHints::none(),
+            };
+            let elab = self.let_rec_closure(vec![main]).map_err(|e| match e {
+                crate::meta::Ex::Error(m) => format!("elaboration: {m}"),
+                _ => "elaboration: postponed or out of fuel".into(),
+            })?;
+            lparams = elab.lparams;
+            ty = elab.ty;
+            x = elab.value;
+            aux_before = Some(elab.aux_before);
+            custom_hints = elab.hints;
+        }
         let mut out = Vec::new();
-        for a in std::mem::take(&mut self.aux_decls) {
-            let (ty, value) = (crate::env::strip_unexported_mdata(self.m.st(), a.ty), crate::env::strip_unexported_mdata(self.m.st(), a.value));
-            if self.m.st_ref().ex.has_any_mvar(ty) || self.m.st_ref().ex.has_any_mvar(value) {
+        let aux_all = std::mem::take(&mut self.aux_decls);
+        let split = aux_before.unwrap_or(aux_all.len()).min(aux_all.len());
+        let push_aux = |me: &mut Self, a: crate::elab::decl::AuxDecl, out: &mut Vec<(Const, crate::modules::Exported)>| -> R<()> {
+            let (ty, value) = (crate::env::strip_unexported_mdata(me.m.st(), a.ty), crate::env::strip_unexported_mdata(me.m.st(), a.value));
+            if me.m.st_ref().ex.has_any_mvar(ty) || me.m.st_ref().ex.has_any_mvar(value) {
                 return Err("elaboration: an auxiliary declaration has metavariables left".into());
             }
             let kind = match a.kind {
@@ -145,15 +172,23 @@ impl<C: Core> Elab<C> {
                 crate::elab::decl::AuxKind::Axiom => crate::env::Kind::Axiom,
             };
             out.push((Const { name: a.name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ }, a.exported));
+            Ok(())
+        };
+        let mut aux_iter = aux_all.into_iter();
+        for a in aux_iter.by_ref().take(split) {
+            push_aux(self, a, &mut out)?;
         }
         self.commit_aux_info();
         if self.m.st_ref().ex.has_any_mvar(x) {
             return Err("elaboration: the value has metavariables left".into());
         }
-        let hints = self.regular_hints(x);
-        let c = Const { name: decl, lparams: Vec::new(), ty, kind: crate::env::Kind::Def { value: x, hints }, unsafe_: false };
+        let hints = custom_hints.unwrap_or_else(|| self.regular_hints(x));
+        let c = Const { name: decl, lparams, ty, kind: crate::env::Kind::Def { value: x, hints }, unsafe_: false };
         let exported = self.syntax_export(&c, attrs);
         out.push((c, exported));
+        for a in aux_iter {
+            push_aux(self, a, &mut out)?;
+        }
         Ok(out)
     }
 
@@ -230,6 +265,24 @@ impl<C: Core> Elab<C> {
     }
 
     fn apply_out(&mut self, out: Out) -> crate::meta::R<()> {
+        // Parser declaration attributes may inspect whether the declaration already exists.
+        let mut after_attrs = Vec::new();
+        for (decl, attrs) in out.attrs {
+            let attrs = self.command_syntax(&attrs)?;
+            for inst in attrs.arg(1).args() {
+                if inst.kind() != self.k.attr_instance { continue }
+                let inst = self.expand_attr_instance(inst)?;
+                let attr = self.attr_inst_name(&inst);
+                let name = self.m.st().names.str(Name::ANON, &attr);
+                if self.lean_attr_time(name) == crate::elab::lean_meta::AttrTime::BeforeElaboration {
+                    let before = self.aux_decls.len();
+                    self.with_aux_name_base(decl, |me| me.apply_attr(decl, &inst))?;
+                    self.commit_aux_since(before)?;
+                } else {
+                    after_attrs.push((decl, inst));
+                }
+            }
+        }
         for (c, export) in out.consts {
             let name = c.name;
             self.m.add_const(c.clone(), export);
@@ -272,15 +325,8 @@ impl<C: Core> Elab<C> {
             let inst = self.attr_instance("app_unexpander", c, kind);
             self.defer_attribute(decl, &inst, "app_unexpander");
         }
-        for (decl, attrs) in out.attrs {
-            // The attributes as `attribute [...] decl` gives them.
-            let attrs = self.command_syntax(&attrs)?;
-            let k = |s: &str, me: &mut Self| me.m.st().names.of(s);
-            let (cmd, null) = (k("Lean.Parser.Command.attribute", self), k("null", self));
-            let instances = attrs.arg(1);
-            let target = crate::syntax::Syntax::node(null, vec![crate::syntax::Syntax::ident(decl)]);
-            let c = crate::syntax::Syntax::node(cmd, vec![crate::syntax::Syntax::atom("attribute"), crate::syntax::Syntax::atom("["), instances, crate::syntax::Syntax::atom("]"), target]);
-            self.process_attribute(&c)?;
+        for (decl, inst) in after_attrs {
+            self.with_aux_name_base(decl, |me| me.apply_attr(decl, &inst))?;
         }
         // What the command made stays, as after the errors Lean logs.
         if !out.errors.is_empty() {
