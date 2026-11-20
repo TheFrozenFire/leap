@@ -254,6 +254,27 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Look up a generated flat constructor in the declaration environment at this use site.
+    fn flat_constructor(&mut self, ctor: Name) -> R<&crate::env::Const> {
+        let flat = self.m.st().names.str_scoped(ctor, "_flat_ctor");
+        let public = self.module_file && self.exporting();
+        if let Some(c) = self.m.find(flat).filter(|_| !public || self.m.contains_public(flat)) {
+            return Ok(c);
+        }
+        let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(flat));
+        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownConstant(flat), args: Vec::new() };
+        Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())))
+    }
+
+    fn flat_constructor_value(&mut self, flat: Name, levels: crate::level::Levels) -> R<Expr> {
+        if (!self.module_file || !self.exporting() || self.has_exposed_body(flat))
+            && let Some(value) = self.m.instantiate_value(flat, levels)
+        {
+            return Ok(value);
+        }
+        err(format!("Not a definition or theorem: {}", self.m.st_ref().names.display(flat)))
+    }
+
     /// Lean's `mkCtorHeader`: apply the flat constructor to fresh parameters, unify the structure with its
     /// expected type, and synthesize the instance parameters before elaborating its fields.
     fn ctor_header(&mut self, sname: Name, wt: Option<Expr>) -> R<CtorHeader> {
@@ -264,12 +285,8 @@ impl<C: Core> Elab<C> {
             let name = self.private_to_user(sname);
             return err(format!("invalid {{...}} notation, constructor for `{}` is marked as private", self.m.st_ref().names.display(name)));
         }
-        let flat = self.m.st().names.str_scoped(ctor, "_flat_ctor");
-        let Some((lps, cty)) = self.m.find(flat).map(|k| (k.lparams.clone(), k.ty)) else {
-            let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(flat));
-            let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownConstant(flat), args: Vec::new() };
-            return Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())));
-        };
+        let info = self.flat_constructor(ctor)?;
+        let (flat, cty, lps) = (info.name, info.ty, info.lparams.clone());
         let us: Vec<Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
         let mut t = self.m.st().instantiate_lparams(cty, &lps, &us);
         let mut params = Vec::with_capacity(nparams as usize);
@@ -294,7 +311,7 @@ impl<C: Core> Elab<C> {
             let _ = self.m.is_def_eq(wt, sty)?;
         }
         let levels = self.m.st().lv.list(&us);
-        let Some(value) = self.m.instantiate_value(flat, levels) else { return err(format!("Not a definition or theorem: {}", self.m.st_ref().names.display(flat))) };
+        let value = self.flat_constructor_value(flat, levels)?;
         let value = self.m.st().beta(value, &params);
         self.synth_app_inst_mvars(&insts, value)?;
         Ok(CtorHeader { ty: sty, value, fields_ty: t, levels: us, params })
@@ -624,8 +641,8 @@ impl<C: Core> Elab<C> {
             let E::Const(_, us) = me.m.st_ref().get(h) else { return Ok(StructVisit::Done(e)) };
             let Some((ctor, np, _)) = me.m.one_ctor_induct(parent) else { return Ok(StructVisit::Done(e)) };
             if params.len() != np as usize { return Ok(StructVisit::Done(e)); }
-            let flat = me.m.st().names.str_scoped(ctor, "_flat_ctor");
-            let Some(val) = me.m.instantiate_value(flat, us) else { return err("parent has no flat constructor") };
+            let flat = me.flat_constructor(ctor)?.name;
+            let val = me.flat_constructor_value(flat, us)?;
             let mut args = Vec::with_capacity(params.len() + values.len());
             for p in params {
                 args.push(me.normalize_field_type(p, top)?);
