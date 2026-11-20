@@ -33,17 +33,62 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkAppM c xs` in parts, under a new metavariable context depth (`withNewMCtxDepth`): the
     /// metavariables of `xs` stay as they are.
     pub(in crate::elab) fn mk_app_m_built(&mut self, c: Name, xs: &[Expr]) -> R<Built> {
+        self.with_new_mctx_depth(|me| {
+            let (f, t) = me.app_builder_const(c)?;
+            me.mk_app_m_args(f, t, xs)
+        })
+    }
+
+    fn app_builder_const(&mut self, c: Name) -> R<(Expr, Expr)> {
         let Some((lparams, ty)) = self.m.find(c).map(|k| (k.lparams.clone(), k.ty)) else {
             return err(format!("unknown constant '{}'", self.m.st_ref().names.display(c)));
         };
+        let us: Vec<Level> = lparams.iter().map(|_| self.m.new_lmvar()).collect();
+        self.app_builder_fresh += us.len() as u64;
+        let f = self.m.st().cnst(c, &us);
+        Ok((f, self.m.st().instantiate_lparams(ty, &lparams, &us)))
+    }
+
+    /// `mkAppOptM` takes positions in the entire telescope. A later argument can
+    /// determine the type of an earlier instance, so synthesis follows argument checking.
+    pub(super) fn mk_app_opt_m(&mut self, c: Name, xs: &[Option<Expr>]) -> R<Expr> {
         self.with_new_mctx_depth(|me| {
-            // `mkFun`: the constant at new universe metavariables.
-            let us: Vec<Level> = lparams.iter().map(|_| me.m.new_lmvar()).collect();
-            me.app_builder_fresh += us.len() as u64;
-            let f = me.m.st().cnst(c, &us);
-            let t = me.m.st().instantiate_lparams(ty, &lparams, &us);
-            me.mk_app_m_args(f, t, xs)
+            let (f, mut ty) = me.app_builder_const(c)?;
+            let mut args = Vec::with_capacity(xs.len());
+            let mut insts = Vec::new();
+            for &x in xs {
+                if !matches!(me.m.st_ref().get(ty), E::Pi(..)) {
+                    ty = me.whnf_d(ty);
+                }
+                let E::Pi(n, bi, dom, body) = me.m.st_ref().get(ty) else {
+                    return err(format!("AppBuilder for `mkAppOptM`, too many arguments provided to\n  {}\narguments#[{}]",
+                        me.show(f), xs.iter().flatten().map(|&x| me.show(x)).collect::<Vec<_>>().join(", ")));
+                };
+                let arg = if let Some(x) = x {
+                    let xt = me.m.infer(x)?;
+                    if !me.m.is_def_eq(dom, xt)? {
+                        return me.app_builder_mismatch(f, &args, x, xt, dom);
+                    }
+                    x
+                } else {
+                    me.app_builder_fresh += 1;
+                    let kind = if bi == BI::Inst { MKind::Synthetic } else { MKind::Natural };
+                    let m = me.m.new_mvar_named(dom, kind, n);
+                    if bi == BI::Inst { insts.push(m); }
+                    m
+                };
+                args.push(arg);
+                ty = me.m.st().instantiate1(body, arg);
+            }
+            let (head, args) = me.app_builder_final("mkAppOptM", f, args, insts)?;
+            Ok(me.m.st().apps(head, &args))
         })
+    }
+
+    fn app_builder_mismatch<T>(&mut self, f: Expr, args: &[Expr], x: Expr, ty: Expr, dom: Expr) -> R<T> {
+        let fa = self.m.st().apps(f, args);
+        err(format!("Application type mismatch: The argument\n  {}\nhas type\n  {}\nbut is expected to have type\n  {}\nin the application\n  {}",
+            self.show(x), self.show(ty), self.show(dom), self.show(fa)))
     }
 
     /// Lean's `mkAppM' f xs` in parts: `mkAppM` of the term `f`, whose type is inferred before the new depth.
@@ -84,9 +129,7 @@ impl<C: Core> Elab<C> {
                     let xt = self.m.infer(x)?;
                     let at_least = self.m.transparency().max(Transparency::Default);
                     if !self.m.with_transparency(at_least, |m| m.is_def_eq(d, xt))? {
-                        let fa = self.m.st().apps(f, &args);
-                        return err(format!("Application type mismatch: The argument\n  {}\nhas type\n  {}\nbut is expected to have type\n  {}\nin the application\n  {}",
-                            self.show(x), self.show(xt), self.show(d), self.show(fa)));
+                        return self.app_builder_mismatch(f, &args, x, xt, d);
                     }
                     i += 1;
                     x
@@ -96,7 +139,11 @@ impl<C: Core> Elab<C> {
             args.push(a);
             t = self.m.st().instantiate1(b, a);
         }
-        // `mkAppMFinal`.
+        let (head, args) = self.app_builder_final("mkAppM", f, args, insts)?;
+        Ok(Built { head, args, from })
+    }
+
+    fn app_builder_final(&mut self, method: &str, f: Expr, args: Vec<Expr>, insts: Vec<Expr>) -> R<(Expr, Vec<Expr>)> {
         for m in insts {
             let id = self.mvar_id(m);
             let ty = self.m.mdecl(id).ty;
@@ -114,8 +161,8 @@ impl<C: Core> Elab<C> {
         let assignable = self.m.collect_mvars(r).iter().any(|&m| self.m.is_assignable(m))
             || lmvars.iter().any(|&l| self.m.is_lassignable(l));
         if assignable {
-            return err(format!("AppBuilder for `mkAppM`, result contains metavariables\n  {}", self.show(r)));
+            return err(format!("AppBuilder for `{method}`, result contains metavariables\n  {}", self.show(r)));
         }
-        Ok(Built { head, args, from })
+        Ok((head, args))
     }
 }
