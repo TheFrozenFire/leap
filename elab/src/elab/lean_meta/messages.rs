@@ -13,6 +13,8 @@ pub(super) struct Functions {
     has_errors: u32,
     all: u32,
     parts: u32,
+    file: u32,
+    force: u32,
     core_get: u32,
     core_set: u32,
     command_get: u32,
@@ -27,6 +29,8 @@ impl Functions {
             has_errors: fun(rt, "Lean.MessageLog.hasErrors"),
             all: fun(rt, "Leap.allMessages"),
             parts: fun(rt, "Leap.messageParts"),
+            file: fun(rt, "Leap.diagnosticFile"),
+            force: fun(rt, "Leap.forceDiagnostic"),
             core_get: fun(rt, "Leap.coreStateMessages"),
             core_set: fun(rt, "Leap.setCoreMessages"),
             command_get: fun(rt, "Leap.commandStateMessages"),
@@ -41,8 +45,38 @@ pub(crate) struct StructuredMessage(Rc<std::cell::RefCell<Diagnostic>>);
 
 enum Diagnostic {
     Native(crate::meta::projection::DiagnosticContext, crate::meta::Msg),
-    Pending(env::State),
+    Pending(Rc<Captured>),
     Ready(env::State),
+}
+
+/// Lean values containing engine terms own their declaration-local handles. The file map,
+/// options, names and positioned syntax consist entirely of ordinary immutable Lean data.
+struct Captured {
+    file: env::State,
+    environment: env::State,
+    options: env::State,
+    traces: env::State,
+    namespace: env::State,
+    opens: env::State,
+    reference: env::State,
+    lctx: env::State,
+    insts: env::State,
+    mctx: env::State,
+    config: u64,
+    exporting: bool,
+    action: env::State,
+}
+
+impl Captured {
+    fn force<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
+        let args = [self.file.0 as u64, self.environment.0 as u64, self.options.0 as u64,
+            self.traces.0 as u64, self.namespace.0 as u64, self.opens.0 as u64, self.reference.0 as u64,
+            self.lctx.0 as u64, self.insts.0 as u64, self.mctx.0 as u64, self.config,
+            self.exporting as u64, self.action.0 as u64, bx(0) as u64];
+        let r = rt.call_borrowing(rt.host.fns.messages.force, &args)?;
+        let out = env::State(env::est_value(rt, r as O, "a diagnostic")?);
+        env::retain_value(rt, out.0).map(env::State)
+    }
 }
 
 impl StructuredMessage {
@@ -90,23 +124,32 @@ impl StructuredMessage {
     fn pending<C: Core>(
         rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, lctx: crate::meta::Ctx,
         config: u64, mctx: env::State, action: env::State,
-    ) -> RuntimeResult<env::State> {
+    ) -> RuntimeResult<Rc<Captured>> {
         let el = rt.host.elab();
         let (module, ns, exporting) = (el.module, el.scope.ns, el.exporting());
-        let environment = env::environment(rt, module)?;
+        let environment = env::diagnostic_environment(rt, module)?;
         let options = env::State(options::caller(rt)? as O);
         let ns = env::State(syntax::lean_name(&mut rt.host, ns));
         let opens = env::State(open_decls(&mut rt.host));
         let ref_stx = env::State(syntax::to_lean(&mut rt.host, reference));
         let insts = state::lean_insts(rt, lctx)?;
         let lctx = state::lean_lctx(rt, lctx)?;
-        let traces = env::State(trace_classes());
-        let f = fun(rt, "Leap.mkPendingDiagnostic");
-        let pending = env::State(rt.call_borrowing(f, &[environment.0 as u64, options.0 as u64,
-            traces.0 as u64, ns.0 as u64, opens.0 as u64, ref_stx.0 as u64, lctx as u64,
-            insts as u64, mctx.0 as u64, config, exporting as u64,
-            action.0 as u64, bx(0) as u64])? as O);
-        env::retain_value(rt, pending.0).map(env::State)
+        let pending = Captured {
+            file: env::State(rt.call(rt.host.fns.messages.file, &[bx(0) as u64])? as O),
+            environment,
+            options,
+            traces: env::State(trace_classes()),
+            namespace: ns,
+            opens,
+            reference: ref_stx,
+            lctx: env::State(env::retain_value(rt, lctx)?),
+            insts: env::State(env::retain_value(rt, insts)?),
+            mctx: env::State(env::retain_value(rt, mctx.0)?),
+            config,
+            exporting,
+            action: env::State(env::retain_value(rt, action.0)?),
+        };
+        Ok(Rc::new(pending))
     }
 
     pub(super) fn data<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
@@ -119,12 +162,7 @@ impl StructuredMessage {
             Diagnostic::Ready(data) => return Ok(data.clone()),
             Diagnostic::Pending(pending) => pending.clone(),
         };
-        let out = isolated(rt, |rt| {
-            let f = fun(rt, "Leap.forceDiagnostic");
-            let r = rt.call_borrowing(f, &[pending.0 as u64, bx(0) as u64])?;
-            let out = env::State(env::est_value(rt, r as O, "a diagnostic")?);
-            env::retain_value(rt, out.0).map(env::State)
-        })?;
+        let out = isolated(rt, |rt| pending.force(rt))?;
         let (data, trees) = unsafe { (env::State::retain(ctor_get(out.0, 0)), info::lean_trees(ctor_get(out.0, 1))) };
         rt.host.elab().push_lean_info_trees(trees);
         *self.0.borrow_mut() = Diagnostic::Ready(data.clone());

@@ -170,6 +170,10 @@ impl Drop for State {
     fn drop(&mut self) { dec(self.0); }
 }
 
+/// Extension roots owned by the module environment. A realization retains the same
+/// persistent map. Replacing one entry leaves the other roots and all older views shared.
+type ExtensionStates = im::HashMap<usize, State>;
+
 struct Version {
     index: usize,
     dead: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
@@ -231,7 +235,7 @@ fn constants_data(o: O) -> usize {
 pub struct Exts {
     compiler_entries: compiler::Entries,
     persistent_registry: Option<PersistentRegistry>,
-    pub base: Shared<realize::Retained<O>>,
+    pub base: ExtensionStates,
     realizations: realize::Scopes,
     version_scopes: Vec<usize>,
     dead_versions: std::rc::Rc<std::cell::RefCell<Vec<usize>>>,
@@ -261,6 +265,8 @@ pub struct Exts {
     checked_extensions: rustc_hash::FxHashSet<usize>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, State>,
+    /// The most recently captured environment and its declaration-independent representation.
+    diagnostic_env: Option<(State, State)>,
     /// The current module's scope changes in order (`section`, `namespace`, `end`, `open`, `in`), and how many of
     /// them each scoped extension's state has had applied: a state takes them when it is read.
     scope_log: Shared<Vec<ScopeOp>>,
@@ -479,6 +485,7 @@ impl Exts {
     }
 
     pub fn forget_terms(&mut self) {
+        self.diagnostic_env = None;
         self.checked_env = None;
         for (_, o) in self.consts.drain() { dec(o); }
         loop {
@@ -501,7 +508,7 @@ impl Exts {
         self.realizations.end_declaration();
         self.collect_versions();
         for i in self.replay_local.drain() {
-            if let Some(s) = self.base.remove(&i) { dec(s); }
+            self.base.remove(&i);
         }
         // A non-persistent extension's state (often a cache updated in place) starts afresh in each environment
         // stock Lean elaborates in, so each declaration gets its initial state again, unless a command of the
@@ -510,9 +517,7 @@ impl Exts {
             if self.carried.contains(&i) {
                 continue;
             }
-            if let Some(s) = self.base.remove(&i) {
-                dec(s);
-            }
+            self.base.remove(&i);
         }
     }
 }
@@ -578,6 +583,21 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     let env = State(env);
     rt.host.exts.envs.insert(module.0, env.clone());
     Ok(env)
+}
+
+/// A diagnostic owns the environment that produced it. The environment is a persistent value,
+/// and writes to its escaped cells retain their contents. Further messages can share its owned
+/// representation while the environment has the same identity.
+pub(super) fn diagnostic_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
+    let current = environment(rt, module)?;
+    if let Some((key, owned)) = &rt.host.exts.diagnostic_env
+        && *key == current
+    {
+        return Ok(owned.clone());
+    }
+    let owned = State(retain_value(rt, current.0)?);
+    rt.host.exts.diagnostic_env = Some((current, owned.clone()));
+    Ok(owned)
 }
 
 /// Lean's `Import`.
@@ -1257,12 +1277,12 @@ pub fn forwarded_constants<C: Core>(rt: &mut Rt<H<C>>, before: ForwardedStart, n
 /// A command Lean code elaborated natively: its constants epoch and the module's extension states before it.
 struct Forwarded {
     epoch: usize,
-    base: Shared<realize::Retained<O>>,
+    base: ExtensionStates,
     carried: Shared<rustc_hash::FxHashSet<usize>>,
 }
 
 /// The module's extension states before a command Lean code elaborates natively.
-pub struct ForwardedStart(Shared<realize::Retained<O>>, Shared<rustc_hash::FxHashSet<usize>>);
+pub struct ForwardedStart(ExtensionStates, Shared<rustc_hash::FxHashSet<usize>>);
 
 pub fn forwarded_start<C: Core>(rt: &Rt<H<C>>) -> ForwardedStart {
     ForwardedStart(rt.host.exts.base.clone(), rt.host.exts.carried.clone())
@@ -2116,7 +2136,7 @@ fn built_state_active<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<O>
     {
         return Ok(Some(s));
     }
-    match rt.host.exts.base.get(&i).copied() {
+    match rt.host.exts.base.get(&i).map(|s| s.0) {
         Some(s) => {
             let s = if pending_records(rt, i) {
                 let (r, d) = crate::instr::excluding(|| catch_up(rt, i, s));
@@ -2138,6 +2158,17 @@ fn pending_records<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> bool {
         rt.host.exts.record_module = Some((module, name));
     }
     record_count(&rt.host.exts.record_module.as_ref().expect("current module").1) > count
+}
+
+/// Cross the declaration-lifetime boundary when a state enters the module map.
+fn install_state<C: Core>(rt: &mut Rt<H<C>>, index: usize, input: State) -> R<O> {
+    if rt.host.exts.base.get(&index).is_some_and(|s| s.0 == input.0) {
+        return Ok(input.0);
+    }
+    let prior = rt.host.exts.base.get(&index).cloned();
+    let state = realize::updated_state(rt, input.0, prior.as_ref().map_or(bx(0), |s| s.0))?.0;
+    rt.host.exts.base.insert(index, State(state));
+    Ok(state)
 }
 
 /// The cached state `s` of extension `i` with the records the current module has added since it was built, each
@@ -2166,11 +2197,13 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
         }
         dec(es);
     }
-    inc(imported);
-    let out = mk(0, &[imported, st], 0);
-    if let Some(old) = rt.host.exts.base.insert(i, out) {
-        dec(old);
-    }
+    let out = if st == unsafe { ctor_get(s, 1) } {
+        dec(st);
+        s
+    } else {
+        inc(imported);
+        install_state(rt, i, State(mk(0, &[imported, st], 0)))?
+    };
     rt.host.exts.applied.insert(i, (p, n + recs.len()));
     Ok(out)
 }
@@ -2245,14 +2278,13 @@ fn state<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<State> {
         return realize::with_scope(rt, scope, |rt| state(rt, ext, 0));
     }
     let s = match rt.host.exts.base.get(&i) {
-        Some(&s) => s,
+        Some(s) => s.0,
         None => {
             let (r, d) = crate::instr::excluding(|| build_state(rt, ext));
             rt.host.exts.excluded += d;
             // The cache holds a reference: Lean code sees the state shared, so it never updates it in place.
             let s = r?;
-            rt.host.exts.base.insert(i, s);
-            s
+            install_state(rt, i, State(s))?
         }
     };
     // The current module's records made since the state was built, or all of them for a state built now.
@@ -2636,9 +2668,7 @@ fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.carried.clear();
     rt.host.exts.scope_log.clear();
     rt.host.exts.scope_seen.clear();
-    for (_, s) in rt.host.exts.base.drain() {
-        dec(s);
-    }
+    rt.host.exts.base.clear();
     rt.host.exts.initial.clear();
     for (_, (p, _)) in rt.host.exts.applied.drain() {
         dec(p);
@@ -2655,12 +2685,9 @@ pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
     let v = exts_version(env_exts(env)?)?;
     for &i in idxs {
         let s = rt.host.exts.versions[v - 1][&i].0;
-        let previous = if rt.host.exts.carried.contains(&i) { rt.host.exts.base.get(&i).copied().unwrap_or(bx(0)) } else { bx(0) };
+        let previous = if rt.host.exts.carried.contains(&i) { rt.host.exts.base.get(&i).map(|s| s.0).unwrap_or(bx(0)) } else { bx(0) };
         super::handles::make_lasting(&mut rt.host, s, previous)?;
-        inc(s);
-        if let Some(old) = rt.host.exts.base.insert(i, s) {
-            dec(old);
-        }
+        install_state(rt, i, State::retain(s))?;
         rt.host.exts.carried.insert(i);
     }
     Ok(())
@@ -2703,10 +2730,7 @@ fn scope_catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: O) -> R<O> {
     let env1 = rt.call(rt.host.fns.scope_ops, &[env_root.argument(rt, rt.host.fns.scope_ops, 0), ext as u64, ops as u64])? as O;
     let v = exts_version(env_exts(env1)?)?;
     let s = rt.host.exts.versions[v - 1][&i].0;
-    inc(s);
-    if let Some(old) = rt.host.exts.base.insert(i, s) {
-        dec(old);
-    }
+    let s = install_state(rt, i, State::retain(s))?;
     dec(env1);
     Ok(s)
 }
