@@ -3439,11 +3439,11 @@ pub(super) fn run_init<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// `addDecl` of an `inductDecl lparams nparams types isUnsafe` (`a` as `add_decl` takes them) from a command
 /// elaborator: the kernel declares the block, whose types, constructors and recursors are the module's constants.
-fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if !(rt.host.command && rt.host.realizing.is_empty()) {
-        return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type outside a command elaborator");
-    }
-    let d = a[0] as O;
+/// An `inductDecl` (borrowed): its universe parameters, parameter count, types with their constructors, and whether
+/// it is unsafe; `None` when the parameter count is not a small number.
+type InductDecl = (Vec<Name>, u32, Vec<(Name, Expr, Vec<(Name, Expr)>)>, bool);
+
+fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Option<InductDecl>> {
     let list = |mut l: O| {
         let mut v = Vec::new();
         while !is_scalar(l) {
@@ -3455,7 +3455,7 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let lparams: Vec<Name> = list(unsafe { ctor_get(d, 0) }).into_iter().map(|n| native_name(&mut rt.host, n)).collect();
     let nparams = unsafe { ctor_get(d, 1) };
     if !is_scalar(nparams) {
-        return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type's parameter count");
+        return Ok(None);
     }
     let nparams = unbx(nparams) as u32;
     let unsafe_ = unsafe { *ctor_scalar(d, 3, 0) } != 0;
@@ -3470,6 +3470,72 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
         types.push((name, ty, ctors));
     }
+    Ok(Some((lparams, nparams, types, unsafe_)))
+}
+
+/// Lean's `addDeclCheck` (`lean_elab_add_decl`, under `Environment.addDeclCore`): Lean code adding a declaration to an
+/// environment `a[0]` (owned) itself. The kernel checks it once (a tentative layer, or an inductive block at once);
+/// accepted, its constants are published at a new constants epoch and the environment at that epoch is returned
+/// (one that drops it gives them up, `forget_unseen`); refused, the kernel's exception.
+fn add_decl_check<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let env = a[0] as O;
+    let d = a[3] as O;
+    let added: crate::meta::R<Vec<Name>> = match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
+        0..=3 | 5 => {
+            let aux = decode_decls(rt, d)?;
+            let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
+            let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
+            let elab = rt.host.elab();
+            (|| {
+                let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, exporting, false)).collect::<crate::meta::R<Vec<_>>>()?;
+                elab.m.check_declarations(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>())?;
+                for (c, export) in decls {
+                    if let Err(e) = elab.publish_lean_const(c, export) {
+                        elab.m.retract_declarations(&names);
+                        return Err(e);
+                    }
+                }
+                Ok(names)
+            })()
+        }
+        6 => match decode_inductive(rt, d)? {
+            Some((lparams, nparams, types, unsafe_)) => rt.host.elab().add_lean_inductive(lparams, nparams, types, unsafe_),
+            None => Err(crate::meta::Ex::error("an inductive type's parameter count")),
+        },
+        _ => Err(crate::meta::Ex::error("the quotient")),
+    };
+    match added {
+        Ok(names) => {
+            rt.host.exts.epoch += 1;
+            let epoch = rt.host.exts.epoch;
+            for n in &names {
+                rt.host.exts.added_at.insert(n.0, epoch);
+            }
+            rt.host.exts.envs.clear();
+            let out = with_epoch(rt, env, epoch);
+            dec(env);
+            Ok(mk(1, &[out], 0) as u64)
+        }
+        Err(e) => {
+            dec(env);
+            let text = match e {
+                crate::meta::Ex::Error(s) => s.into_text(),
+                e => format!("{e:?}"),
+            };
+            let report = rt.host.elab().m.take_kernel_report();
+            let ex = super::kernel_exception::exception_object(rt, report.as_ref(), &text)?;
+            Ok(mk(0, &[ex], 0) as u64)
+        }
+    }
+}
+
+fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    if !(rt.host.command && rt.host.realizing.is_empty()) {
+        return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type outside a command elaborator");
+    }
+    let Some((lparams, nparams, types, unsafe_)) = decode_inductive(rt, a[0] as O)? else {
+        return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type's parameter count");
+    };
     if let Err(e) = super::boundary::commit_command_aux(rt, a[3] as O)? {
         return super::boundary::meta_error(rt, &format!("{e:?}"));
     }
@@ -3528,22 +3594,20 @@ fn add_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     realize::with_core_environment(rt, a[3] as O, |rt| add_decl_active(rt, a))
 }
 
-fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let d = a[0] as O;
+/// The constants of a definition, theorem, axiom, opaque or mutual-definition `Declaration` (borrowed), as auxiliary
+/// declarations exported as the module exports one of its own.
+fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Vec<crate::elab::decl::AuxDecl>> {
     let decls: Vec<O> = unsafe {
-        match if is_scalar(d) { 4 } else { tag(d) } {
-            0..=3 => vec![d],
-            5 => {
-                let mut v = Vec::new();
-                let mut l = ctor_get(d, 0);
-                while !is_scalar(l) {
-                    v.push(l);
-                    l = ctor_get(l, 1);
-                }
-                v
+        if tag(d) == 5 {
+            let mut v = Vec::new();
+            let mut l = ctor_get(d, 0);
+            while !is_scalar(l) {
+                v.push(l);
+                l = ctor_get(l, 1);
             }
-            6 => return add_inductive_decl(rt, a),
-            _ => return super::boundary::meta_error(rt, "addDecl from Lean code: the quotient"),
+            v
+        } else {
+            vec![d]
         }
     };
     let mut aux = Vec::new();
@@ -3591,6 +3655,17 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let exported = rt.host.elab().aux_export(name, kind);
         aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind, exported, unsafe_ });
     }
+    Ok(aux)
+}
+
+fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let d = a[0] as O;
+    match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
+        0..=3 | 5 => {}
+        6 => return add_inductive_decl(rt, a),
+        _ => return super::boundary::meta_error(rt, "addDecl from Lean code: the quotient"),
+    }
+    let aux = decode_decls(rt, d)?;
     // Attributes use the native declaration's equations, while realizations for an already visible
     // declaration run in the attribute's context and keep their original proofs and export metadata.
     let older = rt.host.realizing.last().copied().flatten();
@@ -3873,6 +3948,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         rt.over(n, *f, b);
     }
     rt.over("_private.Lean.Environment.0.Lean.EnvExtension.modifyStateImpl", modify_state_impl, Own::Decl);
+    rt.over("_private.Lean.Environment.0.Lean.Environment.addDeclCheck", add_decl_check, Own::Decl);
     rt.over("_private.Lean.Environment.0.Lean.EnvExtension.setStateImpl", set_state_impl, Own::Decl);
     let specialized: &[(&str, Prim<H<C>>)] =
         &[("Std.DHashMap.Internal.Raw₀.contains._at_.Lean.Environment.realizeValue", realize::modules_contains), ("Lean.Environment.realizeValue", realize::value), ("Lean.SMap.find?", smap_find), ("Lean.SMap.find?'", smap_find), ("Lean.SMap.contains", smap_contains)];

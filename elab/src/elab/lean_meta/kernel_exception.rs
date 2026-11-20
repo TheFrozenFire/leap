@@ -231,6 +231,32 @@ pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64>
     out
 }
 
+/// The Lean `Kernel.Exception` of `rep` (`Leap.kernelException`), or of the kernel's message `text` when it has no
+/// structured exception (`Kernel.Exception.other`).
+pub(super) fn exception_object<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>, text: &str) -> R<O> {
+    let module = rt.host.elab().module;
+    let env_root = env::environment(rt, module)?;
+    let f = super::fun(rt, "Leap.kernelException");
+    let Some(rep) = rep else {
+        let lctx = env::State::retain(state::lean_lctx(rt, crate::meta::Ctx::default())?);
+        let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&[])), env::State(lean_rt::prims::array::mk_array(&[])));
+        let msg = env::State(mk_string(text));
+        return rt.call_borrowing(f, &[env_root.0 as u64, lctx.0 as u64, bx(12) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64]).map(|o| o as O);
+    };
+    let r = read(rt, rep);
+    let out = (|| {
+        let lctx_native = rt.host.elab().m.lctx();
+        let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
+        let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x)).collect();
+        let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
+        let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));
+        let msg = env::State(mk_string(&r.msg));
+        rt.call_borrowing(f, &[env_root.0 as u64, lctx.0 as u64, bx(r.kind) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64]).map(|o| o as O)
+    })();
+    release(rt, r);
+    out
+}
+
 /// Log the kernel's refusal `rep` of a declaration checked after its command, at `reference` (Lean's message of the
 /// exception, `Leap.nativeKernelMessage`).
 pub(in crate::elab) fn log_refusal<C: Core>(e: &mut crate::elab::Elab<C>, reference: &crate::syntax::Syntax, rep: &Report) -> crate::meta::R<()> {
