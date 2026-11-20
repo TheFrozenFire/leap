@@ -22,6 +22,8 @@ VERUS=path/to/verus python3 verification/check_formal.py   # Verus proofs
 
 [REPORT.md](REPORT.md) has the measurements against the official kernel, the full design, and the soundness argument with its limits; [SPEC.md](SPEC.md) is the task specification the kernel was built to.
 
+The kernel does not have to match Lean's kernel exactly: the goal is a kernel that is sound, complete and practically as powerful as Lean's. Being stricter than Lean on inputs no elaborator produces is fine; rejecting anything real code needs is not.
+
 ## Trusted environment bases
 
 `leap-kernel snapshot EXPORT` reads a trusted stock lean4export stream and writes `EXPORT.kernelbase-<abi>` (keyed by the kernel build's ABI fingerprint; the newest two per export are kept) through a temporary file and an atomic rename. The producer preserves unsafe and partial declaration flags. This command constructs trusted state; it does not establish the correctness of the dependency export.

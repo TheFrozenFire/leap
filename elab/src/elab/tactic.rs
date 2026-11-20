@@ -31,7 +31,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn mk_tactic_mvar(&mut self, stx: &Syntax, ty: Expr, delay_on_mvars: bool) -> Expr {
         let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
-        self.register(id, SynthKind::Tactic { stx: stx.clone(), lctx: self.m.lctx(), decl_name: self.decl_name, delay_on_mvars });
+        self.register(id, SynthKind::Tactic { stx: stx.clone(), lctx: self.m.lctx(), decl_name: self.decl_name, fixed_scope: self.fixed_scope.clone(), delay_on_mvars });
         mv
     }
 
@@ -1960,7 +1960,7 @@ impl<C: Core> Elab<C> {
         let simp_arith = |me: &mut Self, gs: &mut Goals| {
             let g = me.main_goal(gs)?;
             let none = Syntax::node(me.k.null, vec![]);
-            let mut ctx = me.simp_ctx(false, &none, &none, g, false)?;
+            let mut ctx = me.simp_ctx(false, &none, &none, super::simp_args::SimpKind::Simp)?;
             ctx.cfg.arith = true;
             let mut main = vec![g];
             me.simp_location(&mut ctx, &none, &mut main)?;
