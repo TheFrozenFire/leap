@@ -876,14 +876,8 @@ impl Meta {
     fn smart_unfolding_beta(&mut self, aux: Name, us: crate::level::Levels, args: &[Expr], app: Expr) -> Option<Expr> {
         if let Some(&r) = self.caches.delta.get(&(aux, app)) { return Some(r); }
         if self.find(aux)?.lparams.len() != self.st.lv.list_get(us).len() { return None; }
-        let mut body = self.instantiate_value(aux, us)?;
-        let mut used = 0;
-        while used < args.len() && let E::Lam(_, _, _, b) = self.st.get(body) {
-            body = b;
-            used += 1;
-        }
-        let body = self.st.instantiate_rev(body, &args[..used]);
-        let r = self.st.apps(body, &args[used..]);
+        let body = self.instantiate_value(aux, us)?;
+        let r = self.st.beta_with(body, args, crate::term::BetaMode::PreserveMData);
         self.caches.delta.insert((aux, app), r);
         Some(r)
     }
