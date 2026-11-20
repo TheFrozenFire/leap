@@ -1724,7 +1724,8 @@ impl<H: Host> Rt<H> {
                     }
                     #[cfg(feature = "rc-check")]
                     let _ = (owned, usize);
-                    let value = self.invoke(g, fp, &[erased, array, index])?;
+                    // The proof argument is erased as the type argument is.
+                    let value = self.invoke(g, fp, &[erased, array, index, erased])?;
                     wr!(x, value);
                 }
                 Op::Bi { x, bi, a, n, f: g } => {
@@ -3573,13 +3574,14 @@ mod tests {
                             Param { x: 0, borrow: true, ty: Ty::Erased },
                             Param { x: 1, borrow: true, ty: Ty::Object },
                             Param { x: 2, borrow: true, ty: if usize { Ty::USize } else { Ty::Object } },
+                            Param { x: 3, borrow: true, ty: Ty::Erased },
                         ], ret: Ty::Object, ext: None, body: bx(0),
                     }.into());
                     let f = named(&mut rt, "reader");
                     let code = Code {
                         params: vec![0, 1], nvars: 3, jps: vec![],
                         body: Block {
-                            instrs: vec![Instr::VDecl(2, Ty::Object, Expr::Fap(get, vec![Arg::Erased, Arg::Var(0), Arg::Var(1)]))],
+                            instrs: vec![Instr::VDecl(2, Ty::Object, Expr::Fap(get, vec![Arg::Erased, Arg::Var(0), Arg::Var(1), Arg::Erased]))],
                             term: Box::new(Term::Ret(Arg::Var(2))),
                         },
                     };

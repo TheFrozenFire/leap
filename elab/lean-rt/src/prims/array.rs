@@ -69,23 +69,23 @@ crate::prim! {
     }
 }
 crate::prim! {
-    /// `Array.getInternal (a : @& Array α) (i : @& Nat) (h)`: the element, owned. The IR passes no proofs.
-    pub(crate) fn a_fget(rt, _t: Erased, a: Ref, i: Ref) -> Obj {
+    /// `Array.getInternal (a : @& Array α) (i : @& Nat) (h)`: the element, owned.
+    pub(crate) fn a_fget(rt, _t: Erased, a: Ref, i: Ref, _h: Erased) -> Obj {
         Ok(a.array_get(i.unbox()).to_owned())
     }
 }
 crate::prim! {
-    pub(crate) fn a_fget_borrowed(rt, _t: Erased, a: Ref, i: Ref) -> Lent {
+    pub(crate) fn a_fget_borrowed(rt, _t: Erased, a: Ref, i: Ref, _h: Erased) -> Lent {
         Ok(Lent::of(a.array_get(i.unbox())))
     }
 }
 crate::prim! {
-    pub(crate) fn a_uget(rt, _t: Erased, a: Ref, i: usize) -> Obj {
+    pub(crate) fn a_uget(rt, _t: Erased, a: Ref, i: usize, _h: Erased) -> Obj {
         Ok(a.array_get(i).to_owned())
     }
 }
 crate::prim! {
-    pub(crate) fn a_uget_borrowed(rt, _t: Erased, a: Ref, i: usize) -> Lent {
+    pub(crate) fn a_uget_borrowed(rt, _t: Erased, a: Ref, i: usize, _h: Erased) -> Lent {
         Ok(Lent::of(a.array_get(i)))
     }
 }
@@ -135,13 +135,19 @@ fn set_core(arr: Obj, i: usize, v: Obj) -> Obj {
     }
 }
 crate::prim! {
-    /// `Array.set (xs) (i : @& Nat) (v) (h)` and `Array.set!`; the IR passes no proofs.
+    /// `Array.set (xs) (i : @& Nat) (v) (h)`.
+    pub(crate) fn a_fset(rt, _t: Erased, arr: Obj, i: Ref, v: Obj, _h: Erased) -> Obj {
+        Ok(set_core(arr, i.index(), v))
+    }
+}
+crate::prim! {
+    /// `Array.set! (xs) (i : @& Nat) (v)`.
     pub(crate) fn a_set(rt, _t: Erased, arr: Obj, i: Ref, v: Obj) -> Obj {
         Ok(set_core(arr, i.index(), v))
     }
 }
 crate::prim! {
-    pub(crate) fn a_uset(rt, _t: Erased, arr: Obj, i: usize, v: Obj) -> Obj {
+    pub(crate) fn a_uset(rt, _t: Erased, arr: Obj, i: usize, v: Obj, _h: Erased) -> Obj {
         Ok(set_core(arr, i, v))
     }
 }
@@ -171,7 +177,13 @@ pub fn swap_core(arr: O, i: usize, j: usize) -> O {
     }
 }
 crate::prim! {
-    /// `Array.swap (xs) (i j : @& Nat) (hi) (hj)` and `Array.swapIfInBounds`.
+    /// `Array.swap (xs) (i j : @& Nat) (hi) (hj)`.
+    pub(crate) fn a_fswap(rt, _t: Erased, arr: Obj, i: Ref, j: Ref, _hi: Erased, _hj: Erased) -> Obj {
+        Ok(unsafe { Obj::from_raw(swap_core(arr.into_raw(), i.index(), j.index())) })
+    }
+}
+crate::prim! {
+    /// `Array.swapIfInBounds (xs) (i j : @& Nat)`.
     pub(crate) fn a_swap(rt, _t: Erased, arr: Obj, i: Ref, j: Ref) -> Obj {
         Ok(unsafe { Obj::from_raw(swap_core(arr.into_raw(), i.index(), j.index())) })
     }
