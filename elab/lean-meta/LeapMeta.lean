@@ -1807,6 +1807,14 @@ def computedFieldsCommand : Command.CommandElab := fun block => do
     { (default : Command.InductiveView) with declName := type[0].getId, computedFields }
   Command.applyComputedFields views
 
+/-- Save equation-affecting options and enable the clique's realizations in elaboration order. -/
+def finishPreDefRealizations : Command.CommandElab := fun actions => Command.liftTermElabM do
+  for action in actions.getArgs do
+    if action.isIdent then
+      enableRealizationsForConst action.getId
+    else
+      Meta.saveEqnAffectingOptions action[0].getId
+
 /-- Save the Markdown comment of a native declaration in the current module's documentation extension. -/
 def markdownDocCommand : Command.CommandElab := fun stx =>
   addMarkdownDocString stx[0].getId ⟨stx[1]⟩

@@ -1,6 +1,7 @@
 //! Definitions from elaborated bodies to kernel constants (Lean's `Elab/PreDefinition`): `addPreDefinitions`
 //! splits a command's pre-definitions into cliques of mutual recursion and adds each clique as Lean does.
-use super::decl::{AuxDecl, AuxKind, DeclKind, Elaborated};
+use super::decl::{AuxDecl, AuxKind, DeclKind, Elaborated, PreDefRealization};
+use super::decl::PreDefRealization::{Enable, SaveOptions};
 use super::Elab;
 use crate::core::Core;
 use crate::env::Hints;
@@ -119,10 +120,14 @@ impl<C: Core> Elab<C> {
             }
         }
         let mut out = None;
+        let mut groups = Vec::new();
         for clique in self.partition_pre_defs(&preds) {
             let clique: Vec<PreDef> = clique.into_iter().map(|i| preds[i].clone()).collect();
+            let members = clique.iter().map(|p| (p.name, p.modifiers.attrs.clone())).collect();
+            let mut realizations = Vec::new();
             if clique.len() == 1 && !self.mentions_any(clique[0].value, &[clique[0].name]) {
                 let p = clique.into_iter().next().unwrap();
+                realizations.extend([SaveOptions(p.name), Enable(p.name)]);
                 if !p.termination.is_none() {
                     return err(format!("unused termination hints, function {} is not recursive", self.m.st_ref().names.display(p.name)));
                 }
@@ -137,6 +142,9 @@ impl<C: Core> Elab<C> {
                 if !clique.iter().all(|p| p.termination.is_none()) {
                     return err("termination hints on a partial definition");
                 }
+                for p in &clique {
+                    realizations.extend([SaveOptions(p.name), Enable(p.name)]);
+                }
                 if let Some(e) = self.add_partial(&clique, target)? {
                     out = Some(e);
                 }
@@ -144,6 +152,8 @@ impl<C: Core> Elab<C> {
                 if !clique.iter().all(|p| p.termination.partial_fixpoint.is_some()) {
                     return err("partial_fixpoint: every function of the clique needs a fixpoint annotation");
                 }
+                realizations.extend(clique.iter().map(|p| SaveOptions(p.name)));
+                realizations.extend(clique.iter().rev().map(|p| Enable(p.name)));
                 if let Some(e) = self.partial_fixpoint(&clique, target)? {
                     out = Some(e);
                 }
@@ -152,22 +162,23 @@ impl<C: Core> Elab<C> {
                 let structural = clique.iter().any(|p| matches!(&p.termination.by, Some(b) if b.structural));
                 let wf = clique.iter().any(|p| matches!(&p.termination.by, Some(b) if !b.structural) || p.termination.decreasing_by.is_some());
                 let r = if wf && !structural {
-                    self.wf_recursion(&clique, measures, target)?
+                    self.wf_recursion(&clique, measures, target, &mut realizations)?
                 } else if structural {
-                    self.structural_recursion(&clique, &measures, target)?
+                    self.structural_recursion(&clique, &measures, target, &mut realizations)?
                 } else {
                     // Lean tries structural recursion, then well-founded recursion.
                     let s = self.m.save();
                     let lctx = self.m.lctx();
                     let (aux, matchers) = (self.aux_decls.len(), self.module_matchers.len());
-                    match self.structural_recursion(&clique, &measures, target) {
+                    match self.structural_recursion(&clique, &measures, target, &mut realizations) {
                         Ok(r) => r,
                         Err(e1) => {
+                            realizations.clear();
                             self.m.restore(s);
                             self.m.set_lctx(lctx);
                             self.aux_decls.truncate(aux);
                             self.module_matchers.truncate(matchers);
-                            self.wf_recursion(&clique, measures, target).map_err(|e2| crate::meta::Ex::Error(format!("fail to show termination: structural recursion: {e1:?}; well-founded recursion: {e2:?}").into()))?
+                            self.wf_recursion(&clique, measures, target, &mut realizations).map_err(|e2| crate::meta::Ex::Error(format!("fail to show termination: structural recursion: {e1:?}; well-founded recursion: {e2:?}").into()))?
                         }
                     }
                 };
@@ -176,15 +187,16 @@ impl<C: Core> Elab<C> {
                     out = r;
                 }
             }
+            groups.push(super::decl::PreDefGroup { members, realizations });
         }
         match out {
-            Some(e) => Ok(e),
+            Some(mut e) => { e.groups = groups; Ok(e) },
             None => err(format!("the command does not define {}", self.m.st_ref().names.display(target))),
         }
     }
 
     /// Lean's `structuralRecursion` without termination hints; returns the target if the clique defines it.
-    fn structural_recursion(&mut self, clique: &[PreDef], measures: &[Option<termination::TerminationMeasure>], target: Name) -> R<Option<Elaborated>> {
+    fn structural_recursion(&mut self, clique: &[PreDef], measures: &[Option<termination::TerminationMeasure>], target: Name, realizations: &mut Vec<PreDefRealization>) -> R<Option<Elaborated>> {
         let mut out = None;
         let nr = self.structural_non_rec(clique, measures)?;
         let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
@@ -213,13 +225,16 @@ impl<C: Core> Elab<C> {
             });
             self.new_entries.push(crate::record::Record::StructuralRec { name: p.name, rec_arg_pos: pos as u32 });
             let su = self.smart_unfolding_pre_def(&p, pos)?;
+            realizations.extend([SaveOptions(su.name), Enable(su.name)]);
             self.add_non_rec(su, target, true, false, false)?;
         }
+        realizations.extend(names.iter().copied().map(SaveOptions));
+        realizations.extend(names.into_iter().map(Enable));
         Ok(out)
     }
 
     /// Lean's `wfRecursion` without `wf_preprocess` and without the unfold lemmas it proves eagerly.
-    pub(super) fn wf_recursion(&mut self, clique: &[PreDef], measures: Vec<Option<termination::TerminationMeasure>>, target: Name) -> R<Option<Elaborated>> {
+    pub(super) fn wf_recursion(&mut self, clique: &[PreDef], measures: Vec<Option<termination::TerminationMeasure>>, target: Name, realizations: &mut Vec<PreDefRealization>) -> R<Option<Elaborated>> {
         let mut nr = self.wf_non_rec(clique, measures)?;
         let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
         let info = std::rc::Rc::new(fun_ind::RecEqnInfo::Wf { decl_names: names.clone(), non_rec: nr.unary.name, ap: nr.ap.clone(), perms: nr.perms.clone() });
@@ -288,6 +303,9 @@ impl<C: Core> Elab<C> {
         if self.in_file {
             self.equation_views.enable(unary_name, &self.m.info().red);
         }
+        realizations.push(Enable(unary_name));
+        realizations.extend(names.iter().copied().map(SaveOptions));
+        realizations.extend(names.iter().rev().copied().map(Enable));
         for p in clique {
             let overridden = p.modifiers.attrs.iter().any(|a| {
                 matches!(a.arg(1).head_token(&self.m.st_ref().names).as_str(),
@@ -344,7 +362,7 @@ impl<C: Core> Elab<C> {
                 }
                 _ => None,
             };
-            return Ok(Some(Elaborated { lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints, as_is: false, lifted_attrs: Vec::new() }));
+            return Ok(Some(Elaborated { lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints, as_is: false, groups: Vec::new() }));
         }
         let (name, modifiers) = (p.name, p.modifiers.clone());
         self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_ }, None, None);

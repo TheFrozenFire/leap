@@ -45,15 +45,18 @@ impl<C: Core> Elab<C> {
         self.effects.consts.push(added);
         self.m.set_hidden(&[]);
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
-        self.decl_attrs = true;
-        let applied = self.apply_decl_attrs(name, &attrs);
-        self.decl_attrs = false;
-        applied?;
-        // `elabAxiom`: an `@[extern]` axiom is compiled (its IR is the extern's).
-        if self.extern_decls.contains(&name) {
-            self.compile_later(&[name]);
-        }
-        Ok(())
+        let previous = std::mem::replace(&mut self.decl_attrs, true);
+        let result = (|| {
+            self.apply_decl_attrs_at(name, &attrs, false)?;
+            if self.extern_decls.contains(&name) {
+                self.compile_published(name)?;
+            }
+            self.add_markdown_doc(name, &mods)?;
+            self.apply_decl_attrs_at(name, &attrs, true)?;
+            self.enable_declaration_realizations(std::iter::once(name))
+        })();
+        self.decl_attrs = previous;
+        result
     }
 
     /// The axiom's type and universe parameters from its signature `sig` (`declSig`).

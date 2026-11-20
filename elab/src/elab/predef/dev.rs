@@ -326,7 +326,7 @@ impl<C: Core> Elab<C> {
                 let s = self.m.save();
                 let lctx = self.m.lctx();
                 // A relation other than stock's means the source had `termination_by`, which the corpus line lacks.
-                let guessed = match self.wf_recursion(&preds, vec![None; preds.len()], target) {
+                let guessed = match self.wf_recursion(&preds, vec![None; preds.len()], target, &mut Vec::new()) {
                     Ok(d) if self.dev_wf_relation_is_stocks(target, d.as_ref()) => Ok(d),
                     Ok(_) => Err("guessLex chose another relation than stock's".to_string()),
                     Err(e) => Err(format!("guessLex failed: {e:?}")),
@@ -338,7 +338,7 @@ impl<C: Core> Elab<C> {
                         self.m.restore(s);
                         self.m.set_lctx(lctx);
                         self.aux_decls.truncate(aux0);
-                        self.wf_recursion(&preds, ms.into_iter().map(Some).collect(), target)?
+                        self.wf_recursion(&preds, ms.into_iter().map(Some).collect(), target, &mut Vec::new())?
                     }
                 };
                 let d = d.ok_or_else(|| crate::meta::Ex::Error("no target".into()))?;
