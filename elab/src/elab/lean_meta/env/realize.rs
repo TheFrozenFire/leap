@@ -859,6 +859,13 @@ mod tests {
             let version = exts_version(env_exts(frozen).unwrap()).unwrap();
             assert_eq!(super::super::state(rt, ext, version).unwrap().0, cached);
             assert_eq!(built_state(rt, ext, frozen).unwrap().unwrap().0, cached);
+            {
+                let context = rt.host.exts.realizations.context(scope(frozen));
+                assert!(context.view.base.ptr_eq(&rt.host.exts.base));
+                install_state(rt, cached_index, State(mk_string("later state"))).unwrap();
+                assert!(!context.view.base.ptr_eq(&rt.host.exts.base));
+                assert_eq!(version_state(rt, version, cached_index), Some(cached));
+            }
             assert_eq!(rt.host.exts.realizations.next_invocation, invocation);
             dec(ext);
             let auxiliary = lean_name(&mut rt.host, auxiliary);
