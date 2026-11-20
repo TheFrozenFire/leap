@@ -526,6 +526,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     for (key, value) in &e.project_options { e.m.project_opts.set(key, value); }
     e.m.opts = e.m.project_opts;
     let (mut consts, mut entries, mut parser_entries) = (Vec::new(), Vec::new(), Vec::new());
+    // The module's first failed command. Lean's `elabCommandTopLevel` logs an exception that escapes a command and
+    // goes on with the next one: the module is elaborated to its end, its messages complete, and fails then.
+    let mut failure: Option<Status> = None;
     let mut keyed_entries: rustc_hash::FxHashSet<String> = Default::default();
     let aliases = std::rc::Rc::new(cx.ps.alias_info.clone());
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
@@ -591,21 +594,33 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             e.parser_frontend = None;
             // Errors Lean code logged while the command ran fail it, as a command whose log has errors fails; they are
             // the command's whether or not it failed otherwise (an abort's message is made of them).
+            let mut logged_errors = false;
             let r = match r {
                 Err(crate::meta::Ex::Abort | crate::meta::Ex::AbortTactic) => r,
                 r => match (r, e.command_logged_errors()) {
-                    (Ok(()), errs) if !errs.is_empty() => Err(crate::meta::Ex::Error(errs.join("\n").into())),
+                    (Ok(()), errs) if !errs.is_empty() => {
+                        logged_errors = true;
+                        Err(crate::meta::Ex::Error(errs.join("\n").into()))
+                    }
                     (r, _) => r,
                 },
             };
             stages.elaborated(i0, meta0, kernel0);
             if profiling { profile_command(m, cmd_line, false); }
             if let Err(x) = r {
+                // A logged error (the abort's, or the command's own log) is in the messages already.
+                if !matches!(x, crate::meta::Ex::Abort | crate::meta::Ex::AbortTactic) && !logged_errors {
+                    let logged = e.log_exception(&x);
+                    e.command_logged_errors();
+                    if let Err(y) = logged {
+                        return Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: message(e, y) };
+                    }
+                }
                 let mut reason = message(e, x);
                 if !std::rc::Rc::ptr_eq(&text, &fe.file.src) {
                     reason = format!("{reason} (in a deriving handler's command)");
                 }
-                return Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason };
+                failure.get_or_insert(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind: kind.clone(), reason });
             }
             if let Err(x) = e.add_no_index_records() {
                 let reason = message(e, x);
@@ -662,6 +677,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
         e.mark_kernel_batch();
+    }
+    if let Some(failure) = failure {
+        return failure;
     }
     let meta0 = meta_instructions();
     let kernel0 = crate::instr::background();

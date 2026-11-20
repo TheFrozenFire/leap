@@ -156,6 +156,8 @@ impl<C: Core> Elab<C> {
     /// reducibility `red`): later elaboration sees it in place of the hidden stock constant of the same name, and
     /// the gate checks it.
     pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) {
+        // Lean's `addDecl` of it happens here, at the current reference.
+        self.note_added(d.name);
         let kind = match d.kind {
             AuxKind::Thm | AuxKind::ExposedThm => crate::env::Kind::Thm { value: d.value },
             AuxKind::Def(hints) => crate::env::Kind::Def { value: d.value, hints },

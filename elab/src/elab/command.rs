@@ -552,7 +552,9 @@ impl<C: Core> Elab<C> {
         let d = c.arg(1);
         let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
         for (c, e) in consts {
-            self.with_ref(&decl_id, |me| {
+            // The declaration at its identifier (`withRef preDef.ref`), an auxiliary one where it was made.
+            let reference = if c.name == name { decl_id.clone() } else { self.decl_refs.get(&c.name).cloned().unwrap_or_else(|| decl_id.clone()) };
+            self.with_ref(&reference, |me| {
                 me.note_added(c.name);
                 me.warn_if_uses_sorry(&c)
             })?;
