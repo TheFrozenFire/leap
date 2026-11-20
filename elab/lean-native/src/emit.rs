@@ -37,6 +37,14 @@ const APP_DATA: u32 = 144;
 const HEADS: u32 = 152;
 const BEATS: u32 = 160;
 const EXPR_APP: u32 = 168;
+const INC: u32 = 176;
+const LIVE: u32 = 184;
+
+/// Code for a runtime that checks reference counts (`rc-check`, [`lean_rt::native::CHECKED`]): every reference count
+/// operation and allocation goes to the runtime's, an object's liveness is checked before native code reads or writes
+/// its header or fields and at function entry, and calls that the interpreter would check (primitives and every
+/// function the inline forms replace) go through the runtime.
+const CHECKED: bool = lean_rt::native::CHECKED;
 
 const MAX_SMALL_NAT: u64 = (usize::MAX >> 1) as u64;
 
@@ -106,6 +114,9 @@ impl Form {
 /// whatever implements them; the forms on objects mirror the runtime's primitives of the name, and the functions must
 /// take their arguments as [`Form::rule`] says.
 fn inline_form(name: &str, nargs: usize) -> Option<Form> {
+    if CHECKED {
+        return None;
+    }
     match name {
         "String.decEq" if nargs == 2 => return Some(Form::StrEq),
         "UInt8.ofNat" | "UInt16.ofNat" | "UInt32.ofNat" | "UInt64.ofNat" | "USize.ofNat" if nargs == 1 => {
@@ -302,10 +313,27 @@ impl Fun<'_> {
         a
     }
     fn inc_n(&mut self, o: &str, n: u32) {
+        if CHECKED {
+            let f = self.rt_fn(INC);
+            self.line(&format!("call void {f}(i64 {o}, i32 {n})"));
+            return;
+        }
         self.line(&format!("call void @lean_inc(i64 {o}, i32 {n})"));
     }
     fn dec(&mut self, o: &str) {
+        if CHECKED {
+            let f = self.rt_fn(FREE);
+            self.line(&format!("call void {f}(i64 {o})"));
+            return;
+        }
         self.line(&format!("call void @lean_dec(ptr %ctx, i64 {o})"));
+    }
+    /// With [`CHECKED`], that `o` (an object or a scalar) is not freed.
+    fn live(&mut self, o: &str) {
+        if CHECKED {
+            let f = self.rt_fn(LIVE);
+            self.line(&format!("call void {f}(i64 {o})"));
+        }
     }
     /// A value of type `ty` from either of two branches.
     fn phi(&mut self, a: (&str, &str), b: (&str, &str)) -> String {
@@ -322,6 +350,7 @@ impl Fun<'_> {
     /// `proj[i] o`, the host's for an external object: the field an `EXTERNAL_FIELDS` object carries, else the host's
     /// answer.
     fn proj(&mut self, o: &str, i: u32) -> String {
+        self.live(o);
         let tg = self.load("i8", o, 7);
         let c = self.t();
         self.line(&format!("{c} = icmp eq i64 {tg}, {EXTERNAL}"));
@@ -367,6 +396,7 @@ impl Fun<'_> {
     }
     /// The constructor tag of a value of an object type, the host's for an external object.
     fn obj_tag(&mut self, v: &str) -> String {
+        self.live(v);
         let s = self.is_scalar(v);
         let (sc, ob, ext, done) = (self.l(), self.l(), self.l(), self.l());
         self.line(&format!("br i1 {s}, label %{sc}, label %{ob}"));
@@ -428,7 +458,7 @@ impl Fun<'_> {
             me.line(&format!("{o} = call i64 {f}(i64 {tag}, i64 {objs}, i64 {scalars})"));
             o
         };
-        if sz > lean_rt::obj::SMALL_BYTES as u64 {
+        if CHECKED || sz > lean_rt::obj::SMALL_BYTES as u64 {
             return slow_call(self);
         }
         let hp = self.t();
@@ -955,20 +985,24 @@ impl Fun<'_> {
             }
             Instr::Set(x, i, y) => {
                 let o = self.rd(*x);
+                self.live(&o);
                 let v = self.arg(y);
                 self.store("i64", &o, 8 + 8 * *i as u64, &v);
             }
             Instr::SetTag(x, c) => {
                 let o = self.rd(*x);
+                self.live(&o);
                 self.store("i8", &o, 7, &c.to_string());
             }
             Instr::USet(x, i, y) => {
                 let o = self.rd(*x);
+                self.live(&o);
                 let v = self.rd(*y);
                 self.store("i64", &o, 8 + 8 * *i as u64, &v);
             }
             Instr::SSet(x, n, off, y, ty) => {
                 let o = self.rd(*x);
+                self.live(&o);
                 let v = self.rd(*y);
                 self.store(scalar_ty(ty), &o, 8 + 8 * *n as u64 + *off as u64, &v);
             }
@@ -984,6 +1018,7 @@ impl Fun<'_> {
             }
             Instr::Del(x) => {
                 let o = self.rd(*x);
+                self.live(&o);
                 let s = self.is_scalar(&o);
                 let (del, done) = (self.l(), self.l());
                 self.line(&format!("br i1 {s}, label %{done}, label %{del}"));
@@ -1015,6 +1050,7 @@ impl Fun<'_> {
             }
             Expr::Reset(n, y) => {
                 let o = self.rd(*y);
+                self.live(&o);
                 let rc = self.load("i32", &o, 0);
                 let c = self.t();
                 self.line(&format!("{c} = icmp eq i64 {rc}, 1"));
@@ -1042,6 +1078,7 @@ impl Fun<'_> {
                 let n = self.alloc_ctor(info.cidx, info.size, 8 * info.usize + info.ssize);
                 self.line(&format!("br label %{done}"));
                 self.begin(&keep);
+                self.live(&o);
                 if *upd {
                     self.store("i8", &o, 7, &info.cidx.to_string());
                 }
@@ -1057,10 +1094,12 @@ impl Fun<'_> {
             }
             Expr::UProj(i, y) => {
                 let o = self.rd(*y);
+                self.live(&o);
                 self.load("i64", &o, 8 + 8 * *i as u64)
             }
             Expr::SProj(n, off, y) => {
                 let o = self.rd(*y);
+                self.live(&o);
                 let tg = self.load("i8", &o, 7);
                 let c = self.t();
                 self.line(&format!("{c} = icmp eq i64 {tg}, {EXTERNAL}"));
@@ -1135,6 +1174,7 @@ impl Fun<'_> {
             }
             Expr::Unbox(y) => {
                 let o = self.rd(*y);
+                self.live(&o);
                 match ty {
                     Ty::U8 | Ty::U16 | Ty::U32 => self.unbx(&o),
                     Ty::U64 | Ty::USize | Ty::Float => self.load("i64", &o, 8),
@@ -1169,6 +1209,7 @@ impl Fun<'_> {
             }
             Expr::IsShared(y) => {
                 let o = self.rd(*y);
+                self.live(&o);
                 let rc = self.load("i32", &o, 0);
                 let c = self.t();
                 self.line(&format!("{c} = icmp ne i64 {rc}, 1"));
@@ -1405,6 +1446,14 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
         }
         for (i, p) in code.params.iter().enumerate() {
             let _ = writeln!(out, "  store i64 %a{i}, ptr %v{p}");
+        }
+        if CHECKED {
+            // The arguments that are objects are live, as the interpreter checks a call's.
+            for (i, prm) in head.params.iter().enumerate() {
+                if matches!(prm.ty, Ty::Object | Ty::TObject | Ty::Tagged) {
+                    let _ = writeln!(out, "  %live.p{i} = getelementptr i8, ptr %ctx, i64 {LIVE}\n  %live.f{i} = load ptr, ptr %live.p{i}\n  call void %live.f{i}(i64 %a{i})");
+                }
+            }
         }
         let _ = writeln!(out, "  %tab = call ptr @lean_table(ptr %ctx)\n  br label %start");
         out.push_str(&body);
