@@ -119,6 +119,7 @@ pub(super) struct StructureState {
     pub(super) class: bool,
     field_context: crate::meta::Ctx,
     fields: Vec<(Name, Expr)>,
+    constructor_fields: Vec<(Name, Syntax)>,
     parent_types: Vec<Expr>,
     /// The subobject fields of the structure being elaborated (`toP`, `P`), in `extends` order.
     pub(super) subobjects: Vec<(Name, Name)>,
@@ -159,6 +160,7 @@ struct StructureFields {
     /// Non-constructor locals and their expressions in the constructor telescope.
     replacements: Vec<(u32, Expr)>,
     names: Vec<Name>,
+    locals: rustc_hash::FxHashMap<Name, Expr>,
     ancestors: Vec<Ancestor>,
     parent_lets: Vec<u32>,
     inherited: usize,
@@ -517,12 +519,12 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let state = StructureState {
             view: view.clone(), class, field_context: lctx, subobjects: vec![], parents: vec![],
-            ordinary_fields: vec![], ancestors: vec![], fields: vec![], parent_types: vec![],
+            ordinary_fields: vec![], ancestors: vec![], fields: vec![], constructor_fields: vec![], parent_types: vec![],
             defaults: vec![], resolved_tactics: Default::default(), auto_params: vec![],
             protected_fields: vec![], param_overrides: vec![], private_fields: vec![], subobject_refs: vec![],
         };
         let mut members = StructureFields {
-            state, stored: vec![], replacements: vec![], names: vec![], ancestors: vec![],
+            state, stored: vec![], replacements: vec![], names: vec![], locals: Default::default(), ancestors: vec![],
             parent_lets: vec![], inherited: 0, copied_fields: vec![], inherited_projections: Default::default(),
         };
         let mut parents_with_locals = Vec::new();
@@ -634,7 +636,9 @@ impl<C: Core> Elab<C> {
                 if field.protected {
                     members.state.protected_fields.push(n);
                 }
-                let x = me.m.push_local(n, t, None, bi, false);
+                let x = me.m.push_local(id.ident_name().expect("a field identifier"), t, None, bi, false);
+                members.locals.insert(n, x);
+                members.state.constructor_fields.push((n, id.clone()));
                 me.add_local_var_info(id, x);
                 if field.default.is_some() {
                     defaults.push(DefaultSite { field, local: x, new_field_binders: Some(nbinders) });
@@ -658,7 +662,8 @@ impl<C: Core> Elab<C> {
         let mut auto_params = Vec::new();
         for (index, &field) in members.stored.iter().enumerate() {
             let decl = self.m.fdecl(self.m.fvar_id(field));
-            if let Some(&tactic) = members.state.resolved_tactics.get(&decl.name) {
+            let name = members.state.constructor_fields[index].0;
+            if let Some(&tactic) = members.state.resolved_tactics.get(&name) {
                 let level = self.m.get_level(decl.ty)?;
                 auto_params.push((index, tactic, level));
             }
@@ -864,11 +869,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn structure_field_local(&mut self, members: &StructureFields, name: Name) -> Option<Expr> {
-        members.stored.iter().copied().find(|&x| self.m.fdecl(self.m.fvar_id(x)).name == name)
-            .or_else(|| {
-                let &(id, _) = members.replacements.iter().find(|&&(id, _)| self.m.fdecl(id).name == name)?;
-                Some(self.m.st().fvar(id))
-            })
+        members.locals.get(&name).copied()
     }
 
     /// `addDefault`'s value: `id v` (the marker) under a binder for each of the `fields` it mentions, in order, of
@@ -999,11 +1000,12 @@ impl<C: Core> Elab<C> {
             return err("Structure cannot extend types defined in the same mutual block");
         }
         let E::Const(pn, _) = self.m.st_ref().get(head) else { return err("expected a structure") };
-        let proj = match p.arg(0).nargs() {
+        let (raw_proj, proj) = match p.arg(0).nargs() {
             0 => {
                 let names = &self.m.st_ref().names;
                 let last = names.last_str(names.erase_macro_scopes(pn)).unwrap_or_default().to_string();
-                self.m.n(&format!("to{last}"))
+                let name = self.m.n(&format!("to{last}"));
+                (name, name)
             }
             _ => {
                 let Some(raw) = p.arg(0).arg(0).ident_name() else { return err("parent projection name") };
@@ -1012,7 +1014,7 @@ impl<C: Core> Elab<C> {
                 if !names.prefix(name).is_anon() {
                     return err(format!("parent projection name '{}' must be atomic", names.display(name)));
                 }
-                name
+                (raw, name)
             }
         };
         let bi = if class && self.m.info().classes.contains_key(&pn) { BI::Inst } else { BI::Default };
@@ -1027,13 +1029,14 @@ impl<C: Core> Elab<C> {
             let field = self.m.st_ref().names.display(proj);
             return err(format!("Field `{field}` has already been declared\n\nHint: The `toParent : P` syntax can be used to adjust the name for the parent projection"));
         }
-        let local = self.with_ref(&reference, |me| me.add_structure_parent(proj, t, bi, None, members, &reference))?;
+        let local = self.with_ref(&reference, |me| me.add_structure_parent(raw_proj, t, bi, None, members, &reference))?;
         Ok(Some(OpenParent { field: proj, structure: pn, local, reference, named }))
     }
 
     /// Lean's `withStruct`: embed disjoint parents as subobjects. Construct a parent whose fields
     /// overlap existing ones by sharing those fields and copying only the remaining ones.
-    fn add_structure_parent(&mut self, proj: Name, t: Expr, bi: BI, within: Option<Expr>, members: &mut StructureFields, proj_ref: &Syntax) -> R<Expr> {
+    fn add_structure_parent(&mut self, raw_proj: Name, t: Expr, bi: BI, within: Option<Expr>, members: &mut StructureFields, proj_ref: &Syntax) -> R<Expr> {
+        let proj = self.m.st_ref().names.erase_macro_scopes(raw_proj);
         let t = self.m.whnf(t);
         let (head, args) = self.m.st_ref().app_args(t);
         let E::Const(s, us) = self.m.st_ref().get(head) else { return err("expected a structure") };
@@ -1079,12 +1082,14 @@ impl<C: Core> Elab<C> {
                 let x = self.m.push_local(name, ty, None, f.bi, false);
                 members.names.push(name);
                 members.inherited_projections.insert(name, f.proj_fn);
+                members.locals.insert(name, x);
                 if let Some(p) = projection {
                     members.replacements.push((self.m.fvar_id(x), p));
                 } else {
                     if self.m.info().protected.contains(&f.proj_fn) { members.state.protected_fields.push(name); }
                     members.copied_fields.push((name, f.proj_fn, self.get_ref().clone()));
                     if self.m.st_ref().names.is_private(f.proj_fn) { members.state.private_fields.push(name); }
+                    members.state.constructor_fields.push((name, self.get_ref().clone()));
                     members.stored.push(x);
                 }
                 x
@@ -1103,11 +1108,13 @@ impl<C: Core> Elab<C> {
             let projection = receiver.map(|r| self.m.st().app(pf, r));
             self.add_structure_parent(f, ty, BI::Default, projection, members, &Syntax::missing())?;
         }
-        let local = self.m.push_local(proj, t, Some(value), bi, false);
+        let local = self.m.push_local(raw_proj, t, Some(value), bi, false);
+        members.locals.insert(proj, local);
         let id = self.m.fvar_id(local);
         if stored {
             let slot = self.mvar_id(receiver.expect("the stored parent"));
             self.m.assign(slot, local);
+            members.state.constructor_fields.push((proj, proj_ref.clone()));
             members.stored.push(local);
             members.state.subobjects.push((proj, s));
             members.state.subobject_refs.push((proj, proj_ref.clone()));
@@ -1347,20 +1354,27 @@ impl<C: Core> Elab<C> {
     /// projections. Each declaration is added before the next field is processed; data projections of a non-class
     /// are reducible.
     pub(super) fn mk_projections(&mut self, s: Name, state: &StructureState, exported: crate::modules::Exported) -> R<Vec<Name>> {
+        let lctx = self.m.lctx();
+        self.m.set_lctx(crate::meta::Ctx(0));
+        let result = self.mk_projections_in_context(s, state, exported);
+        self.m.set_lctx(lctx);
+        result
+    }
+
+    fn mk_projections_in_context(&mut self, s: Name, state: &StructureState, exported: crate::modules::Exported) -> R<Vec<Name>> {
         let class = state.class;
         let Some(info) = self.m.env().get(s).cloned() else { return err("not an inductive type") };
-        let Kind::Induct { nparams, ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
-        let Some(ctor) = self.m.env().get(ctors[0]).cloned() else { return err("no constructor") };
-        let np = nparams as usize;
+        let Kind::Induct { nparams, ctors, .. } = &info.kind else { return err("not an inductive type") };
+        let &[ctor_name] = ctors.as_slice() else {
+            return err(format!("cannot generate projections for `{}`, does not have exactly one constructor", self.m.st_ref().names.display(s)));
+        };
+        let predicate = self.is_inductive_predicate_name(s);
+        let ctor = self.m.env().get(ctor_name).expect("registered structure constructor").ty;
+        let np = *nparams as usize;
         let lvls: Vec<Level> = info.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
-        let lctx = self.m.lctx();
-        let mut params = Vec::new();
-        let mut t = ctor.ty;
-        for _ in 0..np {
-            let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { unreachable!("the constructor's parameters") };
-            let h = self.m.push_local(x, d, None, bi, false);
-            params.push(h);
-            t = self.m.st().instantiate1(b, h);
+        let (params, mut t) = self.forall_bounded(ctor, np);
+        if params.len() != np {
+            return err(format!("projection generation failed, `{}` is an ill-formed inductive datatype", self.m.st_ref().names.display(s)));
         }
         // The parameters' binder kinds: inferred again but for instance-implicit ones (implicit for a class) and
         // out-parameters (implicit).
@@ -1381,49 +1395,60 @@ impl<C: Core> Elab<C> {
         let self_ty = self.m.st().apps(k, &params);
         let sn = self.m.n("self");
         let me = self.m.push_local(sn, self_ty, None, if class { BI::Inst } else { BI::Default }, false);
-        let mut args = params.clone();
+        let mut args = params;
         args.push(me);
-        let mut out = Vec::new();
-        let mut i = 0u32;
-        while let E::Pi(f, _, d, b) = self.m.st_ref().get(t) {
-            // The projection's type is the field's without its auto-param annotation.
-            let d = self.m.consume_type_annotations(d);
-            let d = self.m.st().strip_mdata(d);
-            let is_prop = self.m.is_prop(d);
-            let name = self.m.st().names.append(s, f);
-            let name = if state.private_fields.contains(&f) { self.mk_private_name(name) } else { name };
-            let ty = self.m.mk_forall(&args, d)?;
-            let ty = self.with_binder_infos(ty, &bis);
-            let ty = self.infer_implicit(ty, np);
-            let ty = if let Some((_, ovs)) = state.param_overrides.iter().find(|(fname, _)| *fname == f) {
-                self.update_forall_binder_infos(ty, 0, ovs)
-            } else {
-                ty
-            };
-            let pv = self.m.st().mk(E::Proj(s, i, me));
-            let value = self.m.mk_lambda(&args, pv)?;
-            let value = self.with_lambda_binder_infos(value, &bis);
-            let kind = match (is_prop, info.unsafe_) {
-                (true, false) => Kind::Thm { value },
-                (true, true) => Kind::Opaque { value },
-                (false, _) => Kind::Def { value, hints: crate::env::Hints::Abbrev },
-            };
-            let c = Const { name, lparams: info.lparams.clone(), ty, kind, unsafe_: info.unsafe_ };
-            // Later fields can refer to this projection in their types. A `protected` field's projection is protected.
-            let tags: &[&str] = match (!is_prop && !class, state.protected_fields.contains(&f)) {
-                (true, true) => &["reducible", "protected"],
-                (true, false) => &["reducible"],
-                (false, true) => &["protected"],
-                (false, false) => &[],
-            };
-            self.add_derived(c, exported, tags)?;
+        let mut out = Vec::with_capacity(state.constructor_fields.len());
+        for (i, (field, reference)) in state.constructor_fields.iter().enumerate() {
+            let name = self.m.st().names.append(s, *field);
+            let name = if state.private_fields.contains(field) { self.mk_private_name(name) } else { name };
+            let exporting = self.exporting();
+            if self.m.st_ref().names.is_private(name) { self.set_exporting(false); }
+            let result = self.with_ref(reference, |el| {
+                let failure = |el: &Self, why: &str| {
+                    format!("failed to generate projection `{}` for `{}`, {why}", el.m.st_ref().names.display(name), el.m.st_ref().names.display(s))
+                };
+                let E::Pi(_, _, d, b) = el.m.st_ref().get(t) else { return err(failure(el, "not enough constructor fields")); };
+                let overrides = state.param_overrides.iter().find(|(f, _)| f == field).map(|(_, ovs)| ovs.as_slice()).unwrap_or(&[]);
+                if overrides.iter().any(|&(p, _)| p >= np) { return err(failure(el, "too many structure parameter overrides")); }
+                let d = el.m.consume_type_annotations(d);
+                let is_prop = el.m.is_prop(d);
+                if predicate && !is_prop {
+                    let names = &el.m.st_ref().names;
+                    return err(format!("failed to generate projection `{}` for the 'Prop'-valued type `{}`, field must be a proof, but it has type\n  {}",
+                        names.display(name), names.display(s), el.show(d)));
+                }
+                let ty = el.m.mk_forall(&args, d)?;
+                let ty = el.with_binder_infos(ty, &bis);
+                let ty = el.infer_implicit(ty, np);
+                let ty = el.update_forall_binder_infos(ty, 0, overrides);
+                let pv = el.m.st().mk(E::Proj(s, i as u32, me));
+                let value = el.m.mk_lambda(&args, pv)?;
+                let value = el.with_lambda_binder_infos(value, &bis);
+                let unsafe_ = el.mentions_unsafe(ty) || el.mentions_unsafe(value);
+                let kind = match (is_prop, unsafe_) {
+                    (true, false) => Kind::Thm { value },
+                    (true, true) => Kind::Opaque { value },
+                    (false, _) => Kind::Def { value, hints: crate::env::Hints::Abbrev },
+                };
+                let c = Const { name, lparams: info.lparams.clone(), ty, kind, unsafe_ };
+                let tags: &[&str] = match (!is_prop && !class, state.protected_fields.contains(field)) {
+                    (true, true) => &["reducible", "protected"],
+                    (true, false) => &["reducible"],
+                    (false, true) => &["protected"],
+                    (false, false) => &[],
+                };
+                el.add_derived(c, exported, tags)?;
+                let rec = crate::record::Record::Projection { name, ctor: ctor_name, nparams: *nparams, i: i as u32, from_class: class };
+                el.m.add_entry(&rec);
+                el.effects.entries.push(rec);
+                let pf = el.m.st().cnst(name, &lvls);
+                let proj = el.m.st().apps(pf, &args);
+                Ok(el.m.st().instantiate1(b, proj))
+            });
+            self.set_exporting(exporting);
+            t = result?;
             out.push(name);
-            let pf = self.m.st().cnst(name, &lvls);
-            let proj = self.m.st().apps(pf, &args);
-            t = self.m.st().instantiate1(b, proj);
-            i += 1;
         }
-        self.m.set_lctx(lctx);
         Ok(out)
     }
 

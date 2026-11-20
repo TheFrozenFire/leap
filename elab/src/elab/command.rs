@@ -1233,12 +1233,11 @@ impl<C: Core> Elab<C> {
     /// Lean's structure finalization: the projections (`mkProjections`) with their projection records, the
     /// structure's record (`registerStructure`, `setStructureParents`), and a class's (`addClass`).
     fn prefinalize_structure(&mut self, s: Name, state: &mut super::inductive::StructureState, exported: crate::modules::Exported) -> R<Vec<Name>> {
-        let class = state.class;
         let Some(crate::env::Kind::Induct { nparams, ctors, .. }) = self.m.env().get(s).map(|c| c.kind.clone()) else {
             return err("not an inductive type");
         };
-        let ctor = ctors[0];
         let projs = self.mk_projections(s, state, exported)?;
+        let ctor = ctors[0];
         let mut ranges = Vec::new();
         for (field, selection) in &state.subobject_refs {
             let decl = self.m.st().names.append(s, *field);
@@ -1265,10 +1264,6 @@ impl<C: Core> Elab<C> {
         for (i, &pname) in projs.iter().enumerate() {
             let f = self.m.st_ref().names.last_str(pname).map(|x| x.to_string()).unwrap_or_default();
             let fname = self.m.n(&f);
-            // The compiler recognizes these projections when it compiles a coercion to a copied parent.
-            let rec = crate::record::Record::Projection { name: pname, ctor, nparams: nparams as u32, i: i as u32, from_class: class };
-            self.m.add_entry(&rec);
-            self.effects.entries.push(rec);
             let sub = state.subobjects.iter().find(|(p, _)| *p == fname).map(|(_, q)| *q);
             let bi = match bis.get(i) {
                 Some(crate::expr::BI::Implicit) => "implicit",
@@ -1314,7 +1309,7 @@ impl<C: Core> Elab<C> {
         for p in &state.parents {
             let proj = self.m.st().names.append(s, p.field);
             if let Some(terms) = p.copied {
-                self.add_copied_parent_projection(s, proj, p.structure, terms, &projs, &order[1..], class, exported)?;
+                self.add_copied_parent_projection(s, proj, p.structure, terms, &projs, &order[1..], state.class, exported)?;
                 let range = self.declaration_range_entry(proj, &state.view.reference, &p.reference);
                 self.add_inductive_ranges(vec![range])?;
                 self.fork_command_aux_names(1);
