@@ -2533,6 +2533,36 @@ mod apply_tests {
     }
 
     #[test]
+    fn checked_assignment_translates_local_declarations_between_goal_contexts() {
+        let mut m = Meta::new(Store::empty(), Env::new(vec![]), Default::default());
+        let sort = m.st.prop();
+        let ty = m.new_type_mvar();
+        let local = m.push_local_raw(Name::ANON, ty, None, BI::Default);
+        let original_ctx = m.lctx();
+        let outer = m.new_mvar(sort, MKind::SyntheticOpaque);
+        let inner = m.new_mvar(sort, MKind::SyntheticOpaque);
+        let (E::MVar(ty_id), E::MVar(outer), E::MVar(inner)) = (m.st.get(ty), m.st.get(outer), m.st.get(inner)) else { unreachable!() };
+        m.assign(ty_id, sort);
+        m.instantiate_mvar_decl_mvars(inner);
+        let inner_ctx = m.mdecl(inner).lctx;
+        let id = m.ctx_fvars(inner_ctx)[0];
+        let version = m.st.fvar(id);
+        assert_ne!(local, version);
+        assert!(m.is_sub_prefix(original_ctx, inner_ctx, &[]));
+        assert!(m.is_sub_prefix(inner_ctx, original_ctx, &[]));
+        assert!(m.is_def_eq(local, version).unwrap());
+        assert!(m.st.contains_fvar(local, id));
+        let original = m.fvar_id(local);
+        assert!(m.st.contains_fvar(version, original));
+        let unrelated = m.push_local_raw(Name::ANON, sort, None, BI::Default);
+        assert!(!m.checked_assign(inner, unrelated).unwrap());
+        assert!(m.checked_assign(inner, local).unwrap());
+        assert_eq!(m.assignment(inner), Some(version));
+        assert!(m.checked_assign(outer, version).unwrap());
+        assert_eq!(m.assignment(outer), Some(local));
+    }
+
+    #[test]
     fn apply_preserves_telescope_order_within_each_dependency_partition() {
         let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
         let prop = el.m.st.prop();

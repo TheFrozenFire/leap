@@ -77,6 +77,11 @@ impl Store {
     pub fn fvar_root(&self, x: u32) -> u32 {
         self.fvar_alias.get(&x).copied().unwrap_or(x)
     }
+    #[inline]
+    pub fn same_fvar(&self, x: u32, y: u32) -> bool {
+        x == y || !self.fvar_alias.is_empty() && self.fvar_root(x) == self.fvar_root(y)
+    }
+
     /// The position in `xs` of the last free variable `x` is or stands for.
     #[inline]
     pub fn fvar_pos(&self, xs: &[u32], x: u32) -> Option<usize> {
