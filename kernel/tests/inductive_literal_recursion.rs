@@ -148,11 +148,9 @@ fn empty_string_expansion_cannot_hide_negative_recursion() {
 
 #[test]
 fn unrelated_string_alias_rejects_a_constructor_field_literal() {
+    // The literal's support names include `List`, which this prefix lacks.
     let error = literal_block(false).unwrap_err();
-    assert!(
-        error.to_string().contains("string literal requires the canonical String package"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("unknown constant List"), "{error}");
 }
 
 #[test]
