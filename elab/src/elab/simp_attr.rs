@@ -199,10 +199,6 @@ impl<C: Core> Elab<C> {
         }
         let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
         let unfold = crate::record::Record::SimpUnfold { set, unfold: decl, scope };
-        if kind == AttrKind::Local {
-            let mark = self.m.info_mut().mark_local_simp(set, decl, false);
-            self.scope.local_simp.push(mark);
-        }
         let ignore = self.m.info().projections.contains_key(&decl) || self.m.info().red(decl) == crate::info::Red::Reducible;
         // applyAttributesCore runs exported attributes in the public environment.
         // getOriginalConstKind? still recognizes a definition with an axiom export,
@@ -229,7 +225,7 @@ impl<C: Core> Elab<C> {
     /// exported), else the module's.
     fn add_simp_record(&mut self, rec: crate::record::Record, kind: AttrKind) {
         if kind == AttrKind::Local {
-            self.m.add_entry(&rec);
+            self.m.add_local_simp_entry(&rec, self.scope.simp_depth);
         } else {
             self.new_entries.push(rec);
         }
@@ -257,10 +253,6 @@ impl<C: Core> Elab<C> {
         for proof in proofs {
             let pv = self.m.st().cnst(proof, &us);
             let Some((keys, perm)) = self.thm_keys(pv, false, Default::default(), false)? else { return err("Unexpected kind of simp theorem") };
-            if kind == AttrKind::Local {
-                let mark = self.m.info_mut().mark_local_simp_theorem(set, decl, inv, proof, post, &keys);
-                self.scope.local_simp.push(mark);
-            }
             let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;
             let rfl = self.m.info().defeq.contains(&proof);
             let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);

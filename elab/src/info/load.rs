@@ -163,67 +163,47 @@ impl Info {
             false
         }
     }
-    /// The state of `(decl, inv)` in simp set `set` before a local simp attribute adds it, for
-    /// [`Info::undo_local_simp`].
-    pub fn mark_local_simp(&mut self, set: Name, decl: Name, inv: bool) -> LocalSimpMark {
-        let s = self.simp_data.entry(set).or_default();
-        let flags = |k: (Name, bool)| (s.erased.contains(&k), s.lemma_names.contains(&k));
-        LocalSimpMark {
-            set, decl, inv,
-            thms: s.thms.len(),
-            overwritten: None,
-            flags: [flags((decl, inv)), flags((decl, !inv))],
-            unfold: s.unfold.iter().find(|u| u.0 == decl).copied(),
-            unfold_erased: s.unfold_erased.contains(&decl),
-            unfold_thms: s.unfold_thms.get(&decl).cloned(),
-        }
-    }
-    /// Save the entry that `insertVal` will replace in place, including its priority and owning module.
-    pub fn mark_local_simp_theorem(&mut self, set: Name, decl: Name, inv: bool, proof: Name, post: bool, keys: &[Key]) -> LocalSimpMark {
-        let mut mark = self.mark_local_simp(set, decl, inv);
-        let s = &self.simp_data[&set];
-        mark.overwritten = s.find_thm(proof, post, keys).map(|j| (j, s.thms[j].clone()));
-        mark
-    }
-    /// The end of a local simp attribute's scope: the set as before it (Lean restores the scoped extension's state),
-    /// with what was added since by others kept. The theorems it added leave the trees.
-    pub fn undo_local_simp(&mut self, m: &LocalSimpMark) {
-        let s = self.simp_data.entry(m.set).or_default();
-        for j in m.thms..s.thms.len() {
-            let t = &s.thms[j];
-            if t.origin != m.decl || t.inv != m.inv {
-                continue;
+    /// Lean's scoped extension applies a permanent entry to every state on the stack. A local
+    /// entry reaches the states down to its delimiting scope. Save a set only when a local entry
+    /// first changes it at that depth; imported flat sets remain mapped throughout.
+    fn update_simp_set<T: Clone>(&mut self, name: Name, depth: Option<usize>, entry: T, mut apply: impl FnMut(&mut SimpSet, T)) {
+        if let Some(d) = depth {
+            let start = self.saved_simp.partition_point(|s| s.depth < d);
+            let end = self.saved_simp.partition_point(|s| s.depth <= d);
+            if !self.saved_simp[start..end].iter().any(|s| s.name == name) {
+                let previous = match self.saved_simp[end..].iter().find(|s| s.name == name) {
+                    Some(inner) => inner.previous.clone(),
+                    None => self.simp_data.get(&name).cloned(),
+                };
+                self.saved_simp.insert(end, SavedSimpSet { depth: d, name, previous });
             }
-            let (keys, post) = (t.keys.clone(), t.post);
-            if s.replaced.values().any(|&r| r == j as u32) {
-                s.replaced.retain(|_, r| *r != j as u32);
-            } else if post {
-                s.post.remove(&keys, j as u32);
+        }
+        let start = depth.map_or(0, |d| self.saved_simp.partition_point(|s| s.depth <= d));
+        if start < self.saved_simp.len() {
+            for saved in &mut self.saved_simp[start..] {
+                if saved.name == name {
+                    apply(saved.previous.get_or_insert_with(Default::default), entry.clone());
+                }
+            }
+        }
+        apply(self.simp_data.entry(name).or_default(), entry);
+    }
+
+    pub fn leave_local_simp_scope(&mut self, depth: usize) {
+        while self.saved_simp.last().is_some_and(|s| s.depth >= depth) {
+            let saved = self.saved_simp.pop().expect("a saved simp scope");
+            if let Some(previous) = saved.previous {
+                self.simp_data.insert(saved.name, previous);
             } else {
-                s.pre.remove(&keys, j as u32);
+                self.simp_data.remove(&saved.name);
             }
         }
-        if let Some((j, old)) = &m.overwritten {
-            s.thms[*j] = old.clone();
-        }
-        for (k, (erased, lemma)) in [((m.decl, m.inv), m.flags[0]), ((m.decl, !m.inv), m.flags[1])] {
-            if erased { s.erased.insert(k); } else { s.erased.remove(&k); }
-            if lemma { s.lemma_names.insert(k); } else { s.lemma_names.remove(&k); }
-        }
-        s.unfold.retain(|u| u.0 != m.decl);
-        if let Some(u) = m.unfold {
-            s.unfold.push(u);
-        }
-        if m.unfold_erased { s.unfold_erased.insert(m.decl); } else { s.unfold_erased.remove(&m.decl); }
-        match &m.unfold_thms {
-            Some(t) => { s.unfold_thms.insert(m.decl, t.clone()); }
-            None => { s.unfold_thms.remove(&m.decl); }
-        }
     }
+
     /// The simp set `n` as a run sees it: the mapped set and what the run added to it.
     pub fn simp_set(&self, n: Name) -> Option<SimpSetView<'_>> {
         let (flat, added) = (self.simp_sets.get(&n), self.simp_data.get(&n));
-        (flat.is_some() || added.is_some()).then_some(SimpSetView { flat, added })
+        (flat.is_some() || added.is_some()).then_some(SimpSetView { flat, added: added.map(|s| &**s) })
     }
     /// Every simp set as a run sees it.
     pub fn simp_sets_all(&self) -> impl Iterator<Item = SimpSetView<'_>> + '_ {
@@ -239,7 +219,7 @@ impl Info {
     /// the mapped sets', see [`Info::simp_set`]). Whether it added instances is returned.
     pub fn add_record(&mut self, names: &mut Names, r: &Record, module: u32) -> bool {
         let (added, instances) = (self.added.len(), self.instances.len());
-        self.apply_record(names, r, module);
+        self.apply_record(names, r, module, None);
         for i in added..self.added.len() {
             let a = self.added[i].1.clone();
             self.apply(a);
@@ -248,11 +228,11 @@ impl Info {
     }
     fn record(&mut self, names: &mut Names, v: &J, module: u32) {
         let r = Record::from_json(names, v).unwrap_or_else(|e| panic!("elaboration data: {e}"));
-        self.apply_record(names, &r, module);
+        self.apply_record(names, &r, module, None);
     }
 
     /// Take up record `r` of module `module`: into the maps, or into `added` for what applies in order.
-    fn apply_record(&mut self, names: &mut Names, r: &Record, module: u32) {
+    pub(crate) fn apply_record(&mut self, names: &mut Names, r: &Record, module: u32, local_depth: Option<usize>) {
         if self.source_order.last() != Some(&module) && !self.source_order.contains(&module) {
             self.source_order.push(module);
         }
@@ -280,18 +260,19 @@ impl Info {
                     keys: keys(names, &mut self.big_lits, ks), module,
                 };
                 let flat = self.simp_sets.get(set).copied();
-                self.simp_data.entry(*set).or_default().add_thm(flat, thm);
+                self.update_simp_set(*set, local_depth, thm, |s, thm| s.add_thm(flat, thm));
             }
             Record::SimpUnfold { set, unfold, scope } => {
                 // Lean's `addDeclToUnfoldCore`: `toUnfold` is a set.
-                let s = self.simp_data.entry(*set).or_default();
-                s.unfold_erased.remove(unfold);
-                if !s.unfold.iter().any(|u| u.0 == *unfold) {
-                    s.unfold.push((*unfold, *scope, module));
-                }
+                self.update_simp_set(*set, local_depth, (*unfold, *scope, module), |s, u| {
+                    s.unfold_erased.remove(&u.0);
+                    if !s.unfold.iter().any(|old| old.0 == u.0) { s.unfold.push(u); }
+                });
             }
             Record::SimpUnfoldThms { set, unfold, thms, .. } => {
-                self.simp_data.entry(*set).or_default().unfold_thms.insert(*unfold, (thms.clone(), module));
+                self.update_simp_set(*set, local_depth, (thms.clone(), module), |s, entry| {
+                    s.unfold_thms.insert(*unfold, entry);
+                });
             }
             Record::Simproc { name, set, post, keys: ks, scope, .. } => {
                 let keys = keys(names, &mut self.big_lits, ks);
@@ -515,13 +496,33 @@ mod tests {
         let keys = vec![Key::Const(Name(3), 1), Key::Star];
         let mut imported = thm(keys.clone(), true, 60);
         imported.module = 4;
-        let (origin, proof) = (imported.origin, imported.proof);
-        info.simp_data.entry(set).or_default().add_thm(None, imported);
-        let mark = info.mark_local_simp_theorem(set, origin, false, proof, true, &keys);
-        info.simp_data.get_mut(&set).unwrap().add_thm(None, thm(keys, true, 80));
-        info.undo_local_simp(&mark);
+        let add = |s: &mut SimpSet, t| s.add_thm(None, t);
+        info.update_simp_set(set, None, imported, add);
+        info.update_simp_set(set, Some(1), thm(keys, true, 80), add);
+        info.leave_local_simp_scope(1);
         let restored = info.simp_set(set).unwrap().thm(0);
         assert_eq!((restored.module, restored.prio), (4, 60));
+    }
+
+    #[test]
+    fn local_simp_scope_keeps_later_global_registrations_in_order() {
+        let mut info = Info::default();
+        let set = Name(5);
+        let keys = vec![Key::Star];
+        let add = |s: &mut SimpSet, t| s.add_thm(None, t);
+        info.update_simp_set(set, Some(1), thm(keys.clone(), true, 10), add);
+        let mut other = thm(keys.clone(), true, 20);
+        other.proof = Name(6);
+        info.update_simp_set(set, None, other, add);
+        info.update_simp_set(set, Some(2), thm(keys.clone(), true, 30), add);
+        info.update_simp_set(set, None, thm(keys.clone(), true, 40), add);
+        info.update_simp_set(set, Some(2), thm(keys, true, 50), add);
+        info.leave_local_simp_scope(2);
+        assert_eq!(info.simp_set(set).unwrap().thm(0).prio, 40);
+        info.leave_local_simp_scope(1);
+        let view = info.simp_set(set).unwrap();
+        assert_eq!((view.thm(0).proof, view.thm(0).prio), (Name(6), 20));
+        assert_eq!((view.thm(1).proof, view.thm(1).prio), (Name(2), 40));
     }
 
     #[test]
@@ -543,6 +544,7 @@ impl Clone for Info {
             big_lits: self.big_lits.clone(),
             simp_sets: self.simp_sets.clone(),
             simp_data: self.simp_data.clone(),
+            saved_simp: self.saved_simp.clone(),
             simprocs: self.simprocs.clone(),
             red: self.red.clone(),
             instances: self.instances.clone(),

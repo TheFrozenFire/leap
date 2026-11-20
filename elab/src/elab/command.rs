@@ -254,6 +254,7 @@ impl<C: Core> Elab<C> {
             self.push_scope(Name::ANON, ns)?;
             let r = self.elab_command_core(&stx.args()[0]).and_then(|_| {
                 self.scope_effect(ParserEffect::EndLocalScope(1));
+                self.scope.simp_depth = self.scopes.last().expect("the in-command scope").saved.simp_depth;
                 let before = self.scope.local_attrs_len();
                 self.elab_nested_command(&stx.args()[2])?;
                 Ok(self.scope.local_attrs_since(before))
@@ -331,11 +332,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// Restore registrations shadowed by local simp attributes in the scopes being left.
-    pub(crate) fn leave_local_simp_scope(&mut self, kept: usize) {
-        while self.scope.local_simp.len() > kept {
-            let mark = self.scope.local_simp.pop().unwrap();
-            self.m.info_mut().undo_local_simp(&mark);
-        }
+    pub(crate) fn leave_local_simp_scope(&mut self, depth: usize) {
+        self.m.info_mut().leave_local_simp_scope(depth);
     }
 
     /// Lean's `elabDeclaration` for a non-recursive `def`, `theorem` or `abbrev` of a file: the declaration named
@@ -1886,6 +1884,7 @@ impl<C: Core> Elab<C> {
         self.register_namespace(ns)?;
         let saved = self.scope.clone();
         self.scopes.push(OuterScope { header, saved });
+        self.scope.simp_depth = self.scopes.len();
         self.scope.ns = ns;
         self.scope_effect(ParserEffect::PushScope);
         Ok(())
@@ -1945,7 +1944,7 @@ impl<C: Core> Elab<C> {
                 });
             }
             // The scope's local simp theorems leave their sets.
-            self.leave_local_simp_scope(outer.saved.local_simp.len());
+            self.leave_local_simp_scope(self.scopes.len() + 1);
             self.scope = outer.saved;
             self.scope_effect(ParserEffect::PopScope);
         }
