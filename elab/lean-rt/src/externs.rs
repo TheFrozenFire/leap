@@ -242,6 +242,7 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
         t("lean_io_prim_handle_write", "IO.FS.Handle.write", Opaque, io::write()),
         t("lean_io_create_tempfile", "IO.FS.createTempFile", Opaque, io::create_temp_file()),
         t("lean_io_remove_file", "IO.FS.removeFile", Opaque, io::remove_file()),
+        t("lean_io_realpath", "IO.FS.realPath", Opaque, io::real_path()),
         t("lean_io_process_child_kill", "IO.Process.Child.kill", Opaque, io::child_kill()),
         t("lean_io_process_child_pid", "IO.Process.Child.pid", Opaque, io::child_pid_prim()),
         t("lean_io_process_child_try_wait", "IO.Process.Child.tryWait", Opaque, io::child_try_wait()),

@@ -23,6 +23,9 @@ pub struct File {
     /// Parser declarations the last command named that are not read yet: read them
     /// (`Parsers::parser_of_decl`), [`File::rewind`] and parse the command again.
     pub needed: Vec<Name>,
+    /// The errors parsing the last command reported (`parseCommand`'s messages): where each is, where its range ends,
+    /// and its text.
+    pub errors: Vec<(u32, Option<u32>, String)>,
 }
 
 /// Where a file's next command starts, to parse it again.
@@ -35,7 +38,7 @@ pub struct Mark {
 
 impl File {
     pub fn new(src: &str) -> File {
-        File { src: src.into(), lines: line_starts(src), pos: 0, recovering: false, has_leading: true, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new() }
+        File { src: src.into(), lines: line_starts(src), pos: 0, recovering: false, has_leading: true, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new(), errors: Vec::new() }
     }
 
     pub fn mark(&self) -> Mark {
@@ -68,6 +71,7 @@ impl File {
         let c = Parsers::ctx(scope.clone());
         let mut e = Engine::new(&ps.g, rt, &ps.k, &self.src, &self.lines, ps.antiquot_expr);
         let mut stx;
+        self.errors.clear();
         loop {
             if self.pos as usize >= self.src.len() {
                 let p = self.pos;
@@ -80,6 +84,9 @@ impl File {
             e.whitespace(&c, &mut s);
             if !s.has_error() {
                 e.run(ps.command, &c, &mut s);
+            }
+            for (pos, trailing, err) in s.recovered.drain(..) {
+                self.errors.push(err.report(pos, trailing));
             }
             self.pos = s.pos;
             if self.recovering && s.size() > 0 && is_antiquot(&e, &s.back()) {
@@ -94,6 +101,10 @@ impl File {
                 self.pos = e.token_end(&c, self.pos).unwrap_or(self.pos + 1);
             }
             let ignore = s.size() == 0 || s.back().head_info().and_then(Info::pos).is_none();
+            if !(self.recovering && ignore) {
+                let err = s.err.as_ref().expect("a parse error");
+                self.errors.push(err.report(s.pos, s.last_trailing()));
+            }
             self.recovering = true;
             if !ignore {
                 stx = s.back();
