@@ -282,8 +282,11 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        // `Mutual.addPreDefAttributes`: well-founded definitions are irreducible unless their modifiers
-        // explicitly request another reducibility status. Set it before later equation realizations use it.
+        // `wfRecursion` enables the unary function's realizations before `addPreDefAttributes`
+        // marks the user definitions irreducible. For a unary definition these are the same constant.
+        if self.in_file {
+            self.equation_views.enable(unary_name, &self.m.info().red);
+        }
         for p in clique {
             let overridden = p.modifiers.attrs.iter().any(|a| {
                 matches!(a.arg(1).head_token(&self.m.st_ref().names).as_str(),
