@@ -2492,6 +2492,47 @@ mod apply_tests {
     use crate::{env::{Env, Store}, meta::{ApplySubject, Meta}};
 
     #[test]
+    fn tactic_entry_instantiates_local_declarations_without_changing_other_goals() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let one = el.m.st.lv.one();
+        let sort = el.m.st.sort(one);
+        let missing = el.m.new_mvar(sort, MKind::Natural);
+        let a = el.m.n("A");
+        let aux_name = el.m.n("example.helper");
+        let local = el.m.push_local_raw(a, missing, None, BI::Default);
+        let original = el.m.fvar_id(local);
+        el.aux_rec_decls.push((original, aux_name));
+        let value = el.m.new_mvar(missing, MKind::Natural);
+        let h = el.m.push_local(Name::ANON, missing, Some(value), BI::Implicit, true);
+        let original_ctx = el.m.lctx();
+        let selected = el.m.new_mvar(local, MKind::SyntheticOpaque);
+        let sibling = el.m.new_mvar(local, MKind::SyntheticOpaque);
+        let g = el.mvar_id(selected);
+        el.m.assign(el.mvar_id(missing), prop);
+        el.m.assign(el.mvar_id(value), local);
+        let saved = el.m.save();
+        el.m.instantiate_mvar_decl_mvars(g);
+        let d = el.m.mdecl(g);
+        let (ctx, target) = (d.lctx, d.ty);
+        let locals = el.m.ctx_fvars(ctx);
+        assert_eq!(locals.len(), 2);
+        assert_eq!(el.m.fdecl(locals[0]).ty, prop);
+        assert_eq!(el.aux_rec_name(locals[0]), Some(aux_name));
+        assert_eq!(el.m.st.fvar_root(locals[0]), original);
+        assert_eq!(el.m.fvar_id(target), locals[0]);
+        assert_eq!(el.m.fdecl(locals[1]).ty, prop);
+        assert_eq!(el.m.fdecl(locals[1]).val, Some(target));
+        assert!(el.m.fdecl(locals[1]).nondep);
+        assert_eq!(el.m.fdecl(locals[1]).bi, BI::Implicit);
+        assert_eq!(el.m.mdecl(el.mvar_id(sibling)).lctx, original_ctx);
+        assert_eq!(el.m.fdecl(el.m.fvar_id(h)).val, Some(value));
+        el.m.restore(saved);
+        assert_eq!(el.m.mdecl(g).lctx, original_ctx);
+        assert_eq!(el.m.mdecl(g).ty, local);
+    }
+
+    #[test]
     fn apply_preserves_telescope_order_within_each_dependency_partition() {
         let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
         let prop = el.m.st.prop();
