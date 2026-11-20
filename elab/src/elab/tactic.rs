@@ -217,7 +217,7 @@ impl<C: Core> Elab<C> {
     /// `evalTactic`: the tactic `stx` on `goals`, under its info node (`withTacticInfoContext`) with the unsolved
     /// goals before and after it.
     pub(super) fn eval_tactic(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        self.with_ref(stx, |me| me.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_tactic_core(stx, gs)))
+        self.with_ref(stx, |me| me.with_inc_rec_depth(|me| me.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_tactic_core(stx, gs))))
     }
 
     fn with_tactic_info(
@@ -1497,7 +1497,7 @@ impl<C: Core> Elab<C> {
                 let text = format!("Type mismatch: Hypothesis `{}` has type\n  {}\nbut is expected to have type\n  {}\ndue to the provided type annotation",
                     self.show(fvar), self.show(original), self.show(annotated));
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::IntroAnnotation, args: vec![fvar, original, annotated] };
-                return Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())));
+                return Err(Ex::Error(self.structured_message(text, msg)));
             }
             let annotated = self.m.instantiate_mvars(annotated);
             let mut holes = self.m.get_mvars(annotated);

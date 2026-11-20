@@ -213,7 +213,7 @@ impl<C: Core> Elab<C> {
         // `withFreshMacroScope`: the command's quotations take that scope.
         let k = self.fresh_macro_scope();
         let outer = std::mem::replace(&mut self.command_scope, k);
-        let r = self.elab_command_scoped(stx);
+        let r = self.with_inc_rec_depth(|me| me.elab_command_scoped(stx));
         self.command_scope = outer;
         r
     }
@@ -516,7 +516,7 @@ impl<C: Core> Elab<C> {
 
     /// The declaration `name` that `elab_declaration` gave `el` added, with its auxiliary constants, then its
     /// attributes applied.
-    fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], private: bool, el: R<super::decl::Elaborated>) -> R<()> {
+    pub(super) fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], private: bool, el: R<super::decl::Elaborated>) -> R<()> {
         let mods = commands[0].arg(0);
         let name = names[0];
         let el = el?;

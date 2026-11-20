@@ -1,14 +1,12 @@
 //! Lean's `grind` attributes (`grind`, `grind!`, `grind?`, `grind!?`, `lia`, …; `mkGrindAttr`) in a file build. The
-//! kinds that need no E-matching pattern are native: `cases`, `ext`, `funCC`, `inj` of a constant, `symbol`, and
-//! `norm` and `unfold` (grind's normalizer, a simp set). Their entries are the elaboration-data records stock writes
-//! (`TermElab.lean meta`'s `emitGrindEntries`). The pattern kinds (`=`, `.`, `→`, `←`, `intro`, a bare attribute and
-//! the rest) and `inj` of a function of several symbols run Lean's own attribute code on the meta layer, which gives
-//! the records.
+//! kinds that need no E-matching pattern are native: `cases`, `ext`, `funCC`, `symbol`, and `norm` and `unfold`
+//! (grind's normalizer, a simp set). Their entries are the elaboration-data records stock writes (`TermElab.lean
+//! meta`'s `emitGrindEntries`). The pattern kinds (`=`, `.`, `→`, `←`, `intro`, a bare attribute and the rest) and
+//! `inj` (whose handler traces `grind.inj`) run Lean's own attribute code on the meta layer, which gives the records.
 use super::Elab;
 use super::instances::AttrKind;
 use crate::core::Core;
 use crate::env::Kind;
-use crate::expr::{E, Expr};
 use crate::meta::{Ex, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
@@ -22,8 +20,8 @@ impl<C: Core> Elab<C> {
         let modifier = inst.arg(1).arg(1);
         let m = if modifier.nargs() > 0 { self.text(&modifier.arg(0)) } else { String::new() };
         let toks: Vec<&str> = m.split_whitespace().collect();
-        let simple = matches!(toks.as_slice(), ["cases"] | ["cases", "eager"] | ["ext"] | ["funCC"] | ["inj"] | ["symbol", ..] | ["norm", ..] | ["unfold"]);
-        if kind == AttrKind::Local || !simple || toks.as_slice() == ["inj"] && !self.injective_of_constant(decl) {
+        let simple = matches!(toks.as_slice(), ["cases"] | ["cases", "eager"] | ["ext"] | ["funCC"] | ["symbol", ..] | ["norm", ..] | ["unfold"]);
+        if kind == AttrKind::Local || !simple {
             return self.lean_meta_grind_attribute(decl, inst, name);
         }
         let set = self.m.st().names.str(Name::ANON, ext);
@@ -51,11 +49,6 @@ impl<C: Core> Elab<C> {
                 crate::record::Record::GrindExt { set, ext: decl, scope }
             }
             ["funCC"] => crate::record::Record::GrindFunCC { set, fun_cc: decl, scope },
-            ["inj"] => {
-                let f = self.injective_fn(decl)?;
-                let symbols = vec![serde_json::json!({ "const": crate::record::name_json(&self.m.st_ref().names, f) })];
-                crate::record::Record::GrindInj { set, inj: decl, proof: decl, symbols, level_params: Vec::new(), scope }
-            }
             ["symbol", prio @ ..] => {
                 only_grind("symbol priorities")?;
                 // A numeral or one of `Init.Notation`'s named priorities.
@@ -84,38 +77,5 @@ impl<C: Core> Elab<C> {
         };
         self.new_entries.push(rec);
         Ok(())
-    }
-
-    /// `mkInjectiveTheorem`'s function: `f` of the conclusion `Function.Injective f`, a constant.
-    fn injective_fn(&mut self, decl: Name) -> R<Name> {
-        match self.injective_conclusion(decl)? {
-            Some(f) => match self.m.st_ref().get(f) {
-                E::Const(n, _) => Ok(n),
-                _ => err("`[grind inj]` of a function of several symbols is the meta layer's"),
-            },
-            None => err("invalid `[grind inj]` theorem, resulting type is not of the form `Function.Injective <fun>`"),
-        }
-    }
-
-    /// Whether `decl`'s conclusion is `Function.Injective f` with `f` a constant (else the attribute is the meta
-    /// layer's, which also reports a conclusion of another form).
-    fn injective_of_constant(&mut self, decl: Name) -> bool {
-        matches!(self.injective_conclusion(decl), Ok(Some(f)) if matches!(self.m.st_ref().get(f), E::Const(..)))
-    }
-
-    /// The `f` of `decl`'s conclusion `Function.Injective f`, eta-reduced.
-    fn injective_conclusion(&mut self, decl: Name) -> R<Option<Expr>> {
-        let c = self.m.find(decl).cloned().ok_or_else(|| Ex::Error("unknown constant".into()))?;
-        let lctx = self.m.lctx();
-        let (_, body) = self.m.forall_telescope(c.ty);
-        let inj = self.m.n("Function.Injective");
-        let r = if self.m.st_ref().is_app_of(body, inj, 3) {
-            let f = self.m.st_ref().app_arg(body, 2);
-            Some(super::instances::eta_expanded_strict(self.m.st_ref(), f).unwrap_or(f))
-        } else {
-            None
-        };
-        self.m.set_lctx(lctx);
-        Ok(r)
     }
 }
