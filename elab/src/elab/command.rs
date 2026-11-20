@@ -1278,7 +1278,7 @@ impl<C: Core> Elab<C> {
         }
         // Otherwise the attribute's own application time (`AttributeImpl.applicationTime`): a dependency's simp set or
         // grind attribute (`register_grind_attr`) is applied after compilation.
-        let n = self.m.st().names.str(Name::ANON, &name);
+        let n = self.m.n(&name);
         self.lean_attr_time(n) == super::lean_meta::AttrTime::AfterCompilation
     }
 
