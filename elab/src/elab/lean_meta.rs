@@ -41,6 +41,7 @@ use super::Elab;
 use super::tactic::Goals;
 use crate::core::Core;
 use crate::meta::{R, err};
+use crate::name::Name;
 use crate::syntax::Syntax as Stx;
 use lean_rt::images::{Images, mk_name};
 use lean_rt::interp::{Host, Own, Rt, Trap};
@@ -2123,9 +2124,26 @@ impl<C: Core> Elab<C> {
     /// Lean's `compileDecls` on the definitions the command compiles (`compile_queue`), now in the environment: in a
     /// file build, which runs their code; a corpus run gates declarations without it.
     pub(super) fn lean_meta_compile(&mut self) -> R<()> {
+        let mut groups = std::mem::take(&mut self.compile_queue);
+        // Lean's `compileDecls` compiles nothing unless every name is in the environment (one an elaboration
+        // attempt added and then rolled back is not).
+        groups.retain(|(g, _)| g.iter().all(|&n| self.m.env().get(n).is_some()));
+        let mut inlines = std::mem::take(&mut self.inline_marks);
+        inlines.retain(|&(n, _, _)| self.m.env().get(n).is_some());
+        let mut impls = std::mem::take(&mut self.implemented_by);
+        impls.retain(|&(n, i)| self.m.env().get(n).is_some() && self.m.env().get(i).is_some());
+        self.compile_batch(&groups, &inlines, &impls)
+    }
+
+    /// Compile a published declaration at its creation site while its enclosing command is still elaborating.
+    pub(super) fn compile_published(&mut self, name: Name) -> R<()> {
+        self.compile_batch(&[(vec![name], self.scope.noncomputable)], &[], &[])
+    }
+
+    fn compile_batch(&mut self, groups: &[(Vec<Name>, bool)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)]) -> R<()> {
         let start = crate::instr::raw();
         let before = run_instructions::<C>();
-        let r = self.lean_meta_compile_go();
+        let r = self.lean_meta_compile_go(groups, inlines, impls);
         let after = run_instructions::<C>();
         let elapsed = crate::instr::raw() - start;
         let mut compile = COMPILE_INSTRUCTIONS.get();
@@ -2135,15 +2153,7 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    fn lean_meta_compile_go(&mut self) -> R<()> {
-        let mut groups = std::mem::take(&mut self.compile_queue);
-        // Lean's `compileDecls` compiles nothing unless every name is in the environment (one an elaboration
-        // attempt added and then rolled back is not).
-        groups.retain(|(g, _)| g.iter().all(|&n| self.m.env().get(n).is_some()));
-        let mut inlines = std::mem::take(&mut self.inline_marks);
-        inlines.retain(|&(n, _, _)| self.m.env().get(n).is_some());
-        let mut impls = std::mem::take(&mut self.implemented_by);
-        impls.retain(|&(n, i)| self.m.env().get(n).is_some() && self.m.env().get(i).is_some());
+    fn lean_meta_compile_go(&mut self, groups: &[(Vec<Name>, bool)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)]) -> R<()> {
         if (groups.is_empty() && inlines.is_empty() && impls.is_empty()) || !file_build() {
             return Ok(());
         }
@@ -2767,6 +2777,22 @@ impl<C: Core> Elab<C> {
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         Ok(())
+    }
+
+    /// `isMarkedMeta` for the native command's declarations and imported declarations.
+    pub(super) fn is_marked_meta(&mut self, n: crate::name::Name) -> R<bool> {
+        if self.marked_meta.contains(&n) { return Ok(true); }
+        let Some(meta) = Meta::<C>::get() else { return Ok(false) };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let rt = &mut meta.rt;
+        let result = env::environment(rt, self.module).and_then(|env| {
+            let f = fun(rt, "Lean.isMarkedMeta");
+            let name = syntax::lean_name(&mut rt.host, n);
+            rt.call(f, &[env.argument(rt, f, 0), name as u64])
+        });
+        meta.rt.host.elab = saved;
+        result.map(|b| b != 0).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
     /// Lean's `getInlineAttribute?` of `n` in the current module's Lean environment (`InlineAttributeKind`'s index):

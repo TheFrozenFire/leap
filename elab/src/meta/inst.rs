@@ -216,6 +216,8 @@ impl Meta {
                         }
                     }
                     // Lean's `instantiateMVars` beta-reduces only an application whose head was a metavariable.
+                    // Where Lean builds `?new v` and we build `(fun h => ?g) v` directly (`MVarId.assert` with
+                    // `intro`, `replaceLocalDecl`), our construction site must beta-reduce (`st.beta`).
                     _ => {
                         let f2 = self.imv(f, cache);
                         let args2: crate::term::Args = args.iter().map(|&a| self.imv(a, cache)).collect();
