@@ -199,10 +199,6 @@ impl<C: Core> Elab<C> {
         }
         let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
         let unfold = crate::record::Record::SimpUnfold { set, unfold: decl, scope };
-        if kind == AttrKind::Local {
-            let mark = self.m.info_mut().mark_local_simp(set, decl, false);
-            self.scope.local_simp.push(mark);
-        }
         let ignore = self.m.info().projections.contains_key(&decl) || self.m.info().red(decl) == crate::info::Red::Reducible;
         // applyAttributesCore runs exported attributes in the public environment.
         // getOriginalConstKind? still recognizes a definition with an axiom export,
@@ -229,7 +225,7 @@ impl<C: Core> Elab<C> {
     /// exported), else the module's.
     fn add_simp_record(&mut self, rec: crate::record::Record, kind: AttrKind) {
         if kind == AttrKind::Local {
-            self.m.add_entry(&rec);
+            self.m.add_local_simp_entry(&rec, self.scope.simp_depth);
         } else {
             self.new_entries.push(rec);
         }
@@ -240,10 +236,6 @@ impl<C: Core> Elab<C> {
     /// simp set record.
     pub(super) fn add_simp_theorem(&mut self, set: Name, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<()> {
         let c = self.m.find(decl).cloned().ok_or_else(|| Ex::Error("unknown constant".into()))?;
-        if kind == AttrKind::Local {
-            let mark = self.m.info_mut().mark_local_simp(set, decl, inv);
-            self.scope.local_simp.push(mark);
-        }
         let us: Vec<_> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let val = self.m.st().cnst(decl, &us);
         let preprocess = inv || !self.concludes_with_eq(c.ty);
