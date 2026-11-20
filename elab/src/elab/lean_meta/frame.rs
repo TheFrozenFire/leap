@@ -17,6 +17,9 @@ pub(super) struct FrameIn<'a> {
     pub roots: &'a [Expr],
     /// The syntax the run elaborates (`Core.Context.ref`), consumed.
     pub ref_stx: O,
+    /// Whether the run is a command's: its universe names are the scope's (`Command.Scope.levelNames`), not those of
+    /// the term being elaborated.
+    pub command: bool,
 }
 
 /// `Leap.mkFrameSpec` for the current module and the native elaborator's scope, declaration and term settings.
@@ -53,7 +56,8 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
             }
         }
     };
-    let levels = encode_levels(rt);
+    let names = if input.command { rt.host.elab().scope.univs.clone() } else { rt.host.elab().level_names.clone() };
+    let levels = encode_levels(rt, &names);
     let autos = match rt.host.elab().auto_bound.clone() {
         None => bx(0),
         Some(xs) => unsafe {
@@ -91,10 +95,10 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     Ok(rt.call(f, &args)? as O)
 }
 
-/// `Term.State.levelNames` lists the newest name first.
-pub(super) fn encode_levels<C: Core>(rt: &mut Rt<H<C>>) -> O {
+/// Universe names, oldest first, as Lean lists them (`Term.State.levelNames`, `Command.Scope.levelNames`): newest first.
+pub(super) fn encode_levels<C: Core>(rt: &mut Rt<H<C>>, names: &[crate::name::Name]) -> O {
     let mut list = bx(0);
-    for name in rt.host.elab().level_names.clone() {
+    for &name in names {
         let ln = syntax::lean_name(&mut rt.host, name);
         unsafe {
             let cell = alloc_ctor(1, 2, 0);

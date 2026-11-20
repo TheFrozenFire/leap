@@ -252,6 +252,7 @@ fn positive(
                 argument.1 + 1, ck.en.env.names[argument.0 as usize]).into());
         }
         independent(&ck.en.t, a, earlier)?;
+        let a = unannotated(ck, a);
         let x = ck.checked_local(a, Some(e))?;
         xs.push(x);
         let b = ck.en.t.subst(b, x);
@@ -279,10 +280,83 @@ fn recursive_argument(
         let Node::Pi(a, b) = ck.en.t.nodes[e as usize] else {
             return Ok(ind_app(ck, e, inds, params, levels).map(|_| (e, xs)));
         };
+        let a = unannotated(ck, a);
         let x = ck.checked_local(a, Some(e))?;
         xs.push(x);
         e = ck.en.t.subst(b, x);
     }
+}
+/// The type annotation gadgets that have Lean's canonical definitions:
+/// `outParam` and `semiOutParam` are `fun (α : Sort u) => α`, `optParam` and
+/// `autoParam` are `fun (α : Sort u) _ => α`.
+#[derive(Clone, Copy)]
+pub(crate) struct Gadgets {
+    unary: [Option<Name>; 2],
+    binary: [Option<Name>; 2],
+}
+impl Gadgets {
+    fn find(t: &Terms, env: &Environment) -> Self {
+        let canonical = |name: &str, binary: bool| {
+            let n = *env.name_map.get(name)?;
+            let d = env.decls.get(&n)?;
+            let Kind::Definition { value, .. } = d.kind else {
+                return None;
+            };
+            if d.unsafe_ || d.partial || d.params.len() != 1 {
+                return None;
+            }
+            let Node::Lam(sort, mut body) = t.nodes[value as usize] else {
+                return None;
+            };
+            let Node::Sort(l) = t.nodes[sort as usize] else {
+                return None;
+            };
+            if !matches!(t.u.levels[l as usize], Univ::Param(p) if p == d.params[0]) {
+                return None;
+            }
+            if binary {
+                let Node::Lam(_, b) = t.nodes[body as usize] else {
+                    return None;
+                };
+                body = b;
+            }
+            let first = u32::from(binary);
+            matches!(t.nodes[body as usize], Node::Bound(i) if i == first).then_some(n)
+        };
+        Self {
+            unary: [canonical("outParam", false), canonical("semiOutParam", false)],
+            binary: [canonical("optParam", true), canonical("autoParam", true)],
+        }
+    }
+}
+/// Binder type `ty` without its outer type annotations: `outParam α` and
+/// `semiOutParam α` read as `α`, `optParam α d` and `autoParam α t` as `α`.
+/// Lean's inductive checker types every binder it opens this way
+/// (`consume_type_annotations`), so the recursors generated here are Lean's.
+/// Only gadgets with their canonical definitions are dropped, so the plain
+/// type is the annotated one by δβ.
+fn unannotated(ck: &mut Checker<'_>, ty: Expr) -> Expr {
+    let gadgets = match ck.gadgets {
+        Some(g) => g,
+        None => {
+            let g = Gadgets::find(&ck.en.t, ck.en.env);
+            ck.gadgets = Some(g);
+            g
+        }
+    };
+    let t = &ck.en.t;
+    let mut e = ty;
+    while let Node::App(f, a) = t.nodes[e as usize] {
+        e = match t.nodes[f as usize] {
+            Node::Const(n, _) if gadgets.unary.contains(&Some(n)) => a,
+            Node::App(g, b) => match t.nodes[g as usize] {
+                Node::Const(n, _) if gadgets.binary.contains(&Some(n)) => b,
+                _ => break,
+            },
+            _ => break,
+        };
+    }
+    e
 }
 /// Reject `e` if it mentions one of the locals `fields`.
 fn independent(t: &Terms, e: Expr, fields: &[Expr]) -> Result<()> {
@@ -327,7 +401,10 @@ fn ctor_fields(ck: &mut Checker<'_>, c: &Ctor, params: &[Expr]) -> Result<(Vec<E
     if ps.len() < params.len() {
         return Err("constructor has fewer parameters than its inductive".into());
     }
-    ck.telescope(ty, |ck, _, a, binder| Ok(Some(ck.checked_local(a, Some(binder))?)))
+    ck.telescope(ty, |ck, _, a, binder| {
+        let a = unannotated(ck, a);
+        Ok(Some(ck.checked_local(a, Some(binder))?))
+    })
 }
 pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
     exactly(v, &["types", "ctors", "recs"])?;
@@ -645,6 +722,7 @@ fn reject_block_nested_names(input: &Input, inds: &[Ind], ctors: &[Ctor]) -> Res
         if input.env.has_root(d.name, "_nested") {
             return Err(format!("invalid declaration '{}', it uses the reserved prefix '_nested'", input.env.names[d.name as usize]).into());
         }
+        input.reject_copy_name(d.name)?;
         reject_nested_names(input, d.name, d.ty)?;
     }
     Ok(())
@@ -1135,6 +1213,7 @@ fn check_ctor(
         if matches!(ck.en.t.nodes[a as usize], Node::Pi(..)) && has_occ(&ck.en.t, ck.en.env, a, names) {
             reflexive = true;
         }
+        let a = unannotated(ck, a);
         let x = ck.local(a, None, Some(binder));
         match shape {
             Some((family, xs)) => {
@@ -1206,6 +1285,7 @@ fn type_former_telescope(
     while let Node::Pi(a, b) = ck.en.t.nodes[ty as usize] {
         let x = if count < np {
             if first {
+                let a = unannotated(ck, a);
                 let x = ck.checked_local(a, Some(ty))?;
                 params.push(x);
                 x
@@ -1225,6 +1305,7 @@ fn type_former_telescope(
                 None => l,
                 Some(m) => ck.en.t.max(m, l),
             });
+            let a = unannotated(ck, a);
             ck.local(a, None, Some(ty))
         };
         ty = ck.en.t.subst(b, x);
@@ -1244,6 +1325,7 @@ fn binder_locals(ck: &mut Checker<'_>, mut ty: Expr, n: usize) -> Result<Vec<Exp
     let mut locals = Vec::new();
     for _ in 0..n {
         let (binder, a, b) = ck.pi(ty)?;
+        let a = unannotated(ck, a);
         let x = ck.checked_local(a, Some(binder))?;
         locals.push(x);
         ty = ck.en.t.subst(b, x);
@@ -1266,6 +1348,7 @@ fn index_locals(ck: &mut Checker<'_>, mut ty: Expr) -> Result<Vec<Expr>> {
         let Node::Pi(a, b) = ck.en.t.nodes[ty as usize] else {
             return Ok(indices);
         };
+        let a = unannotated(ck, a);
         let x = ck.checked_local(a, Some(ty))?;
         indices.push(x);
         ty = ck.en.t.subst(b, x);
@@ -1343,7 +1426,12 @@ fn minor_premise(
             // Reopen the reduced type at this context's parameters and
             // earlier fields, with fresh locals for the field's arguments.
             let (values, family) = ck.telescope(shape, |ck, i, a, binder| {
-                Ok(Some(if i < opened.len() { opened[i] } else { ck.checked_local(a, Some(binder))? }))
+                Ok(Some(if i < opened.len() {
+                    opened[i]
+                } else {
+                    let a = unannotated(ck, a);
+                    ck.checked_local(a, Some(binder))?
+                }))
             })?;
             if values.len() != opened.len() + nargs {
                 return Err("recursive field's argument count differs from its constructor check's".into());
@@ -1860,6 +1948,7 @@ fn param_locals(ck: &mut Checker<'_>, mut ty: Expr, np: usize) -> Result<Vec<Exp
         let Node::Pi(a, b) = ck.en.t.nodes[ty as usize] else {
             return Err("invalid inductive datatype declaration, incorrect number of parameters".into());
         };
+        let a = unannotated(ck, a);
         let p = ck.checked_local(a, Some(ty))?;
         params.push(p);
         ty = ck.en.t.subst(b, p);

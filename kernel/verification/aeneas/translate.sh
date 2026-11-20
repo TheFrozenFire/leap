@@ -24,7 +24,8 @@ mkdir -p "$(dirname "$llbc")"
 #   Pages<T> denotes a fixed sequence; get(i) returns its ith value unchanged by
 #   cache initialization (lean/Kernel/TypesExternal.lean and FunsExternal.lean).
 # - Input checkpoint coordination: worker joins and transaction-token identity.
-#   A checkpoint records an accepted prefix; rollback restores that prefix.
+#   A checkpoint records an accepted prefix; rollback restores that prefix. Checkpoints also journal the
+#   module views (Input.views), which no checking function reads.
 opaque=(
   leap_kernel::main
   leap_kernel::ingest::lines

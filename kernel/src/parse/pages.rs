@@ -3,7 +3,7 @@
 use super::Input;
 use crate::storage::PageCache;
 
-const LIMIT: usize = 96 << 20;
+const LIMIT: usize = 48 << 20;
 
 pub(crate) fn trim_decoded_pages(input: &mut Input) {
     trim(input, LIMIT);

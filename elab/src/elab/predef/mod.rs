@@ -159,13 +159,14 @@ impl<C: Core> Elab<C> {
                     // Lean tries structural recursion, then well-founded recursion.
                     let s = self.m.save();
                     let lctx = self.m.lctx();
-                    let aux = self.aux_decls.len();
+                    let (aux, matchers) = (self.aux_decls.len(), self.module_matchers.len());
                     match self.structural_recursion(&clique, &measures, target) {
                         Ok(r) => r,
                         Err(e1) => {
                             self.m.restore(s);
                             self.m.set_lctx(lctx);
                             self.aux_decls.truncate(aux);
+                            self.module_matchers.truncate(matchers);
                             self.wf_recursion(&clique, measures, target).map_err(|e2| crate::meta::Ex::Error(format!("fail to show termination: structural recursion: {e1:?}; well-founded recursion: {e2:?}").into()))?
                         }
                     }
@@ -282,8 +283,11 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        // `Mutual.addPreDefAttributes`: well-founded definitions are irreducible unless their modifiers
-        // explicitly request another reducibility status. Set it before later equation realizations use it.
+        // `wfRecursion` enables the unary function's realizations before `addPreDefAttributes`
+        // marks the user definitions irreducible. For a unary definition these are the same constant.
+        if self.in_file {
+            self.equation_views.enable(unary_name, &self.m.info().red);
+        }
         for p in clique {
             let overridden = p.modifiers.attrs.iter().any(|a| {
                 matches!(a.arg(1).head_token(&self.m.st_ref().names).as_str(),

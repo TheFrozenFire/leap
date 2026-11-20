@@ -13,8 +13,9 @@ WARM_TTL=5400
 # The longest a leased VM runs before Boat stops it, should its lease never end.
 LEASE_HOURS=12
 
-# Leases are refused once the plan's included compute left falls below this many dollars, so that no running job
-# loses its VM for want of compute; below BUDGET_WARN, budget_warn says so once, in time to add credits.
+# Leases are refused once the compute credit left (the plan's included compute plus purchased credit packs) falls
+# below this many dollars, so that no running job loses its VM for want of compute; below BUDGET_WARN, budget_warn
+# says so once, in time to add credits.
 BUDGET_FLOOR=15
 BUDGET_WARN=30
 
@@ -34,13 +35,13 @@ bo() {
   return 1
 }
 
-# budget_left: dollars of the plan's included compute left this billing period.
-budget_left() { bo limits | jq '.subscriptionRemainingSeconds / .creditSecondsPerDollar | floor'; }
+# budget_left: dollars of compute credit left: the plan's included compute this billing period plus credit packs.
+budget_left() { bo limits | jq '.creditBalanceSeconds / .creditSecondsPerDollar | floor'; }
 
 budget_check() {
   local left
   left=$(budget_left)
-  [ "$left" -ge "$BUDGET_FLOOR" ] || { say "only \$$left of the plan's compute is left; no VM starts"; return 1; }
+  [ "$left" -ge "$BUDGET_FLOOR" ] || { say "only \$$left of compute credit is left; no VM starts"; return 1; }
 }
 
 vm_state() { bo info "$1" | jq -r .sandbox.state; }
@@ -159,13 +160,42 @@ vm_up() {
 
 # vm_setup ID: run vm-setup.sh on VM ID (which also frees disk space by removing what can be made again), and fail,
 # saying so, when it has less than FREE_MIN_GB free after that.
-FREE_MIN_GB=30
+FREE_MIN_GB=25
 vm_setup() {
   local id=$1 free
   vm_ssh "$id" "SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
     { say "$id: vm-setup.sh failed"; return 1; }
   free=$(vm_ssh "$id" "df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9") || { say "$id: no ssh for the disk check"; return 1; }
   [ "$free" -ge "$FREE_MIN_GB" ] || { say "$id has $free GB of disk free after removing what can be made again, below $FREE_MIN_GB GB"; return 1; }
+}
+
+# The native code objects leap-elab compiles (~/.cache/leap/native/objects) are content-addressed and each written once
+# by rename, so a copy from any machine is valid: the pool shares them through the host's store. A VM gets the host's
+# objects used in the last three days before it works (native_objects_get, skipped while the store is as at its last
+# copy there) and gives back those it made (native_objects_put).
+NATIVE_OBJECTS=$HOME/.cache/leap/native/objects
+native_objects_get() {
+  local id=$1 sig list
+  ! is_host "$id" || return 0
+  mkdir -p "$NATIVE_OBJECTS"
+  sig="$(ls "$NATIVE_OBJECTS" | wc -l) $(find "$NATIVE_OBJECTS" -maxdepth 1 -name '*.o' -printf '%T@\n' | sort -n | tail -1)"
+  [ "$(cat "$R/shared/$id-native" 2>/dev/null)" != "$sig" ] || return 0
+  list=$(mktemp)
+  (cd "$NATIVE_OBJECTS" && find . -maxdepth 1 -name '*.o' \( -atime -3 -o -mtime -3 \) -printf '%f\n') > "$list"
+  vm_ssh "$id" "mkdir -p /home/agent/leap-cache/native/objects" &&
+    vm_rsync "$id" -a --ignore-existing --files-from="$list" "$NATIVE_OBJECTS/" "$id:/home/agent/leap-cache/native/objects/" &&
+    echo "$sig" > "$R/shared/$id-native"
+  rm -f "$list"
+}
+# native_objects_put ID MARKER: the objects VM ID made since its file MARKER (a path there), into the host's store.
+native_objects_put() {
+  local id=$1 marker=$2 list
+  ! is_host "$id" || return 0
+  list=$(mktemp)
+  vm_ssh "$id" "cd /home/agent/leap-cache/native/objects 2> /dev/null && find . -maxdepth 1 -name '*.o' -newer $marker -printf '%f\n' || true" > "$list" &&
+    { [ ! -s "$list" ] || vm_rsync "$id" -a --ignore-existing --files-from="$list" "$id:/home/agent/leap-cache/native/objects/" "$NATIVE_OBJECTS/"; } ||
+    say "could not copy $id's new native objects to the host"
+  rm -f "$list"
 }
 
 # vm_failed ID REASON: record that VM ID failed a job through no fault of the job (a dropped connection, a failed
@@ -547,14 +577,14 @@ shared_read_lock() {
 
 shared_read_unlock() { [ -z "${SHARED_FD:-}" ] || { exec {SHARED_FD}>&-; SHARED_FD=; }; }
 
-# budget_warn: when the plan's compute left is below BUDGET_WARN, one line to stderr and to $R/budget-warning (written
+# budget_warn: when the compute credit left is below BUDGET_WARN, one line to stderr and to $R/budget-warning (written
 # once; removed when the compute left is above BUDGET_WARN again).
 budget_warn() {
   local left
   left=$(budget_left) || return 0
   if [ "$left" -lt "$BUDGET_WARN" ]; then
     [ -e "$R/budget-warning" ] && return 0
-    echo "$(date -u +%FT%TZ) Boat plan compute left: \$$left, below \$$BUDGET_WARN; leases stop at \$$BUDGET_FLOOR: add credits" | tee "$R/budget-warning" >&2
+    echo "$(date -u +%FT%TZ) Boat compute credit left: \$$left, below \$$BUDGET_WARN; leases stop at \$$BUDGET_FLOOR: add credits" | tee "$R/budget-warning" >&2
   else
     rm -f "$R/budget-warning"
   fi

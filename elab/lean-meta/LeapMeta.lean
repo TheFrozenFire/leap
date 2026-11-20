@@ -19,6 +19,47 @@ public section
 namespace Leap
 open Lean Elab Meta
 
+private def privateModule? : Name → Option Name
+  | .num p 0 => if p.getRoot == `_private then some (p.replacePrefix `_private .anonymous) else privateModule? p
+  | .num p _ | .str p _ => privateModule? p
+  | .anonymous => none
+
+structure LakeSetting where
+  name : String
+  value : LeanOptionValue
+  frontend : Bool
+  deriving FromJson
+
+/-- The raw, typed setup options supplied to Lean's header import, including weak prefixes. -/
+def importOptions (json : String) : IO (Array LakeSetting × Options) := do
+  let settings : Array LakeSetting ← IO.ofExcept <| Json.parse json >>= fromJson?
+  return (settings, settings.foldl (init := {}) fun opts s => opts.insert s.name.toName s.value.toDataValue)
+
+/-- Reparse Lake's settings after the header has run the imported initializers. An initializer
+from an unrelated module in the same build can also have registered an option in the process. -/
+def moduleOptions (env : Environment) (setup : Array LakeSetting × Options) : IO (Array (String × String)) := do
+  let (settings, opts) := setup
+  let decls ← getOptionDecls
+  let mut raw : Options := {}
+  for entry in settings do
+    let key := entry.name.toName
+    let name := key.replacePrefix `weak .anonymous
+    let imported := (decls.find? name).any fun decl =>
+      let owner := env.getModuleIdxFor? decl.declName <|> (privateModule? decl.declName).bind env.getModuleIdx?
+      owner.any fun i =>
+        Elab.inServer.get opts || env.header.modules[i.toNat]!.irPhases != .runtime || getIRPhases env decl.declName != .runtime
+    unless entry.frontend || imported do
+      if key.getRoot == `weak then continue
+      throw <| IO.userError s!"invalid -D parameter, unknown configuration option '{name}'\n\nIf the option is defined in a library, use '-D{`weak ++ name}' to set it conditionally"
+    raw := raw.insert key entry.value.toDataValue
+  let mut entries := #[]
+  for (key, value) in ← Language.Lean.reparseOptions raw do
+    let literal := match value with
+      | .ofString s => reprStr s
+      | _ => toString value
+    entries := entries.push (key.toString, literal)
+  return entries
+
 /-- Source option literals applied to the caller's option snapshot, in scope order. -/
 def scopeOptions (base : Options) (entries : Array (String × String)) : IO Options := do
   let mut opts := base
@@ -1679,10 +1720,9 @@ def defDerivingCommand (declName : Name) (classes : Array Syntax) : Command.Comm
 attribute's `add`, Lean's own marks `setInlineAttribute`) and the
 implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group of `groups` in turn, as a
 command (run by `runCommand`): a group in a `noncomputable section` logs no error unless one of its definitions is
-`meta` (`PreDefinition.compileDecl`). Code is generated at once, as stock's builds do (`compiler.postponeCompile`
-off). -/
-def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool)) :
-    Command.CommandElab := fun _ =>
+`meta` (`PreDefinition.compileDecl`). -/
+def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool))
+    (postpone : Bool) : Command.CommandElab := fun _ =>
   Command.liftCoreM do
     for (n, k, attr) in inlines do
       let kind : Compiler.InlineAttributeKind := match k with
@@ -1695,8 +1735,12 @@ def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name 
         setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
     for (n, i) in impls do
       Lean.setImplementedBy n i
-    for (names, noncomputableSection) in groups do
-      compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
+    -- With `postpone`, Lean's checks run now and code is generated when something needs it
+    -- (`compiler.postponeCompile`): `meta` definitions at once, others when a compilation that runs code reaches them
+    -- (`resumeCompilation`). A module whose code other modules run at compile time is compiled at once.
+    withOptions (Compiler.compiler.postponeCompile.set · postpone) do
+      for (names, noncomputableSection) in groups do
+        compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
 
 /-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
 scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `addParserCategory` and the parser attributes add them;
@@ -1739,7 +1783,7 @@ def resumeInitsCommand : Command.CommandElab := fun _ => Command.liftCoreM do
 process: each `[init]` declaration at most once (`interpretedModInits`, per declaration since each module's importers
 reach it with their own phases), when the import's IR phases run it. -/
 unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveImport) (modIdx : Nat) : IO Unit := do
-  let initRuntime := mod.irPhases != .runtime
+  let initRuntime := Elab.inServer.get opts || mod.irPhases != .runtime
   let modEntries := regularInitAttr.ext.getModuleEntries env modIdx
   let modEntries := modEntries ++ (regularInitAttr.ext.getModuleIREntries env modIdx).filter (!modEntries.contains ·)
   for (decl, initDecl) in modEntries do
@@ -1904,11 +1948,6 @@ def scopeLinters (env : Environment) : IO Unit := do
   let all ← allLintersRef.get
   let all := all ++ (← Command.lintersRef.get).filter fun l => !all.any (·.name == l.name)
   allLintersRef.set all
-  -- A private declaration's name has its module: `_private.<module>.0.<name>`.
-  let rec privateModule? : Name → Option Name
-    | .num p 0 => if p.getRoot == `_private then some (p.replacePrefix `_private .anonymous) else privateModule? p
-    | .num p _ | .str p _ => privateModule? p
-    | .anonymous => none
   let core (m : Name) := [`Lean, `Init, `Std].contains m.getRoot
   Command.lintersRef.set <| all.filter fun l => match privateModule? l.name with
     | some m => core m || (env.getModuleIdx? m).isSome

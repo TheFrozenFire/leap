@@ -1,3 +1,4 @@
+use crate::declaration::{MutualDefinition, Safety, Signature};
 use crate::ingest::{Exact, ExprRecord, Index, LevelRecord, NamePart, Record, exactly, index};
 use crate::json::Value;
 use crate::nbe::Store;
@@ -190,6 +191,20 @@ pub struct Input {
     /// declarations are never replaced, so the verdict is kept once it holds,
     /// until a rollback to a prefix before it.
     string_package: bool,
+    /// The unsafe or partial definition records read so far of a mutual
+    /// block whose members are still to come.
+    clique: Option<Clique>,
+    /// The module views of a file build.
+    views: views::ModuleViews,
+}
+/// Definition records sharing an `all` list of several names, which Lean
+/// adds as one unsafe or partial mutual block. Members follow each other
+/// among the declaration records, in `all` order; name, universe and
+/// expression records may come between them.
+struct Clique {
+    all: Vec<Name>,
+    safety: Safety,
+    defs: Vec<MutualDefinition>,
 }
 /// A count from the input. Counts are at most `u32::MAX`, so sums of a few
 /// of them cannot overflow.
@@ -214,7 +229,7 @@ impl Drop for Input {
 }
 impl Input {
     pub(crate) fn ensure_quiescent(&self) -> std::io::Result<()> {
-        if self.jobs.is_empty() && self.pending.is_empty() && self.transaction.is_none() { Ok(()) }
+        if self.jobs.is_empty() && self.pending.is_empty() && self.transaction.is_none() && self.clique.is_none() { Ok(()) }
         else { Err(std::io::Error::other("snapshot requires a reader without pending checks")) }
     }
     pub fn new(threads: NonZeroUsize) -> Self {
@@ -236,6 +251,8 @@ impl Input {
             dependency_undo: Vec::new(),
             transaction_failed: false,
             string_package: false,
+            clique: None,
+            views: views::ModuleViews::default(),
         }
     }
     pub fn name(&self, v: Value<'_>) -> Result<Name> {
@@ -301,11 +318,14 @@ impl Input {
                 if let Some(len) = self.fast_line(rest) {
                     return Ok(len);
                 }
-                if let Some((d, value, theorem, len)) = self.fast_declaration(rest) {
-                    return self
-                        .declaration(d, Some(value), theorem)
-                        .map(|()| len)
-                        .map_err(|e| e.context(&format!("line {line_no}")));
+                // Within a mutual block, the general reader checks the next member.
+                if self.clique.is_none() {
+                    if let Some((d, value, theorem, len)) = self.fast_declaration(rest) {
+                        return self
+                            .declaration(d, Some(value), theorem)
+                            .map(|()| len)
+                            .map_err(|e| e.context(&format!("line {line_no}")));
+                    }
                 }
             }
             let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
@@ -465,6 +485,7 @@ impl Input {
                     c.literal(b"}}")?;
                     let len = c.line_end()?;
                     self.names.fresh(id)?;
+                    self.read_name_part(part);
                     (self.env.str_name(pre, part), len)
                 } else {
                     c.literal(b",\"num\":{\"i\":")?;
@@ -519,7 +540,10 @@ impl Input {
         }
         let p = self.name_index(&prefix)?;
         let n = match part {
-            NamePart::Str(part) => self.env.str_name(p, &part),
+            NamePart::Str(part) => {
+                self.read_name_part(&part);
+                self.env.str_name(p, &part)
+            }
             NamePart::Num(i) => self.env.num_name(p, i),
         };
         self.names.insert(id, n);
@@ -605,6 +629,12 @@ impl Input {
         if v.len() != 1 {
             return Err("record must contain exactly one constructor".into());
         }
+        if let Some(clique) = &self.clique {
+            if v.get("def").is_none() {
+                let next = clique.all[clique.defs.len()];
+                return Err(format!("mutual definition block interrupted before '{}'", self.env.names[next as usize]).into());
+            }
+        }
         if let Some(v) = v.get("inductive") {
             let result = crate::inductive::add(self, v);
             return self.finish_package(result);
@@ -681,17 +711,20 @@ impl Input {
         if matches!(c, Constant::Axiom | Constant::Opaque) {
             flag(v, "isUnsafe")?;
         }
-        if c != Constant::Axiom {
-            self.names(v.field("all")?)?;
-        }
+        let all = if c == Constant::Axiom { Vec::new() } else { self.names(v.field("all")?)? };
         let mut d = self.base_decl(v, kind)?;
         if c == Constant::Definition {
-            match &*v.field("safety")?.as_str()? {
-                "safe" => {}
-                "unsafe" => d.unsafe_ = true,
-                "partial" => d.partial = true,
+            let safety = match &*v.field("safety")?.as_str()? {
+                "safe" => Safety::Safe,
+                "unsafe" => Safety::Unsafe,
+                "partial" => Safety::Partial,
                 _ => return Err("unknown definition safety".into()),
+            };
+            if self.clique.is_some() || (!matches!(safety, Safety::Safe) && all.len() > 1) {
+                return self.clique_member(d, all, safety);
             }
+            d.unsafe_ = matches!(safety, Safety::Unsafe);
+            d.partial = matches!(safety, Safety::Partial);
         }
         let value = if c == Constant::Axiom {
             None
@@ -699,6 +732,50 @@ impl Input {
             Some(self.expr(v.field("value")?)?)
         };
         self.declaration(d, value, c == Constant::Theorem)
+    }
+    /// Add the definition record `d` to the mutual block it belongs to, and
+    /// declare the block once its last member is read. Lean rejects mixed
+    /// safety in a mutual block; safe records sharing an `all` list are
+    /// separate declarations.
+    fn clique_member(&mut self, d: Decl, all: Vec<Name>, safety: Safety) -> Result<()> {
+        let mut clique = self.clique.take().unwrap_or_else(|| Clique {
+            defs: Vec::with_capacity(all.len()),
+            all: all.clone(),
+            safety,
+        });
+        let next = clique.all[clique.defs.len()];
+        if all != clique.all {
+            return Err(format!(
+                "inconsistent mutual definition block: '{}' has a different 'all' list than its block",
+                self.env.names[d.name as usize],
+            ).into());
+        }
+        if d.name != next {
+            return Err(format!(
+                "mutual definition record '{}' out of order: expected '{}'",
+                self.env.names[d.name as usize], self.env.names[next as usize],
+            ).into());
+        }
+        let same = matches!(
+            (safety, clique.safety),
+            (Safety::Unsafe, Safety::Unsafe) | (Safety::Partial, Safety::Partial)
+        );
+        if !same {
+            return Err("invalid mutual definition, declarations must have the same safety annotation".into());
+        }
+        let Kind::Definition { value, hints } = d.kind else {
+            unreachable!("definition records have definition kinds")
+        };
+        clique.defs.push(MutualDefinition {
+            signature: Signature { name: d.name, params: d.params, ty: d.ty },
+            value,
+            hints,
+        });
+        if clique.defs.len() < clique.all.len() {
+            self.clique = Some(clique);
+            return Ok(());
+        }
+        self.mutual_definition_block(clique.defs, clique.safety)
     }
     /// Install a plain declaration. Safe entries are queued for typing;
     /// unsafe and partial entries, which reserved names reject, receive structural checks and remain
@@ -709,6 +786,7 @@ impl Input {
         value: Option<Expr>,
         theorem: bool,
     ) -> Result<()> {
+        self.reject_copy_name(d.name)?;
         if self.env.decls.contains_key(&d.name) {
             return Err(
                 crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
@@ -775,6 +853,7 @@ impl Input {
         let scope: Vec<(Name, usize)> =
             decls.iter().map(|(d, _)| (d.name, d.params.len())).collect();
         for (d, value) in &decls {
+            self.reject_copy_name(d.name)?;
             if self.env.decls.contains_key(&d.name) {
                 return Err(
                     crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
@@ -1099,12 +1178,23 @@ impl Input {
         Ok(())
     }
     /// Finish all queued declaration checks, reporting the first failing
-    /// declaration in submission order. After failure, roll back the active
-    /// checkpoint or discard the input.
+    /// declaration in submission order, then require every mutual definition
+    /// block begun by NDJSON records to be complete. After failure, roll back
+    /// the active checkpoint or discard the input.
     pub fn flush(&mut self) -> Result<()> {
         self.transaction_ready()?;
-        let result = self.submit(STORE_BYTES).and_then(|()| self.finish());
+        let result = self.submit(STORE_BYTES).and_then(|()| self.finish()).and_then(|()| self.clique_complete());
         self.transaction_result(result)
+    }
+    /// Every mutual definition block that was begun has all its members.
+    fn clique_complete(&self) -> Result<()> {
+        match &self.clique {
+            None => Ok(()),
+            Some(clique) => {
+                let next = clique.all[clique.defs.len()];
+                Err(format!("incomplete mutual definition block: missing '{}'", self.env.names[next as usize]).into())
+            }
+        }
     }
     fn submit(&mut self, store_budget: usize) -> Result<()> {
         self.finish()?;
@@ -1831,12 +1921,17 @@ mod tests {
 pub mod trusted;
 #[path = "parse/transaction.rs"]
 mod transaction;
+#[path = "parse/views.rs"]
+mod views;
 #[path = "parse/pages.rs"]
 pub(crate) mod pages;
 pub use transaction::Checkpoint;
 #[cfg(test)]
 #[path = "parse/closed_tests.rs"]
 mod closed_tests;
+#[cfg(test)]
+#[path = "parse/mutual_tests.rs"]
+mod mutual_tests;
 
 #[cfg(test)]
 mod redeclaration_tests {

@@ -20,7 +20,7 @@ mkdir -p "$out/$part"
 status=0
 python3 -B bench/file-build/dependencies.py "$w" "${args[@]}" > "$out/$part/log" 2>&1 || status=$?
 for f in summary.json inputs/expected-modules.txt inputs/owners.json; do [ ! -e "$w/$f" ] || cp "$w/$f" "$out/$part/"; done
-[ ! -e "$w/build/status.jsonl" ] || cp "$w/build/status.jsonl" "$out/$part/"
+for f in status.jsonl memory.json memory-samples.jsonl; do [ ! -e "$w/build/$f" ] || cp "$w/build/$f" "$out/$part/"; done
 for f in "$w"/packages/*/status.jsonl; do
   [ -e "$f" ] || continue
   p=$(basename "$(dirname "$f")")
