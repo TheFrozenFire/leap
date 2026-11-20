@@ -88,6 +88,8 @@ pub struct HostFns {
     mk_stuck_exception: u32,
     mk_postpone_exception: u32,
     mk_abort_tactic_exception: u32,
+    mk_abort_term_exception: u32,
+    mk_abort_command_exception: u32,
     options_empty: u32,
     option_registry: [u32; 2],
     scope_options: u32,
@@ -598,6 +600,7 @@ enum TermOut {
     Term(crate::expr::Expr),
     Unsupported,
     Postponed,
+    AbortTerm,
     AbortTactic,
 }
 
@@ -868,7 +871,7 @@ impl<C: Core> Meta<C> {
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
         rt.host.info_fns = info::Fns::resolve(&mut rt);
-        rt.host.fns = HostFns { native_fixed_term: fun(&mut rt, "Leap.nativeFixedTerm"), run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), resume_inits_command: fun(&mut rt, "Leap.resumeInitsCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_config: fun(&mut rt, "Leap.simpConfig"), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instance_helpers: ["Lean.Meta.instanceExtension", "Lean.PersistentEnvExtension.getState._redArg"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), assignment_helpers: ["Lean.MetavarContext.getExprAssignmentCore?", "Lean.MetavarContext.getDelayedMVarAssignmentCore?"].map(|n| fun(&mut rt, n)), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), mk_postpone_exception: fun(&mut rt, "Leap.mkPostponeException"), mk_abort_tactic_exception: fun(&mut rt, "Leap.mkAbortTacticException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), cbv_data: fun(&mut rt, "Leap.cbvData"), mk_frame_spec: fun(&mut rt, "Leap.mkFrameSpec"), zeta_delta_fvars: fun(&mut rt, "Leap.zetaDeltaFVarIds"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), attribute_application_time: fun(&mut rt, "Leap.attributeApplicationTime"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), begin_forward: fun(&mut rt, "Leap.beginForward"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), end_forward: fun(&mut rt, "Leap.endForward"), take_pending: fun(&mut rt, "Leap.takePending"),
+        rt.host.fns = HostFns { native_fixed_term: fun(&mut rt, "Leap.nativeFixedTerm"), run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), resume_inits_command: fun(&mut rt, "Leap.resumeInitsCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_config: fun(&mut rt, "Leap.simpConfig"), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instance_helpers: ["Lean.Meta.instanceExtension", "Lean.PersistentEnvExtension.getState._redArg"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), assignment_helpers: ["Lean.MetavarContext.getExprAssignmentCore?", "Lean.MetavarContext.getDelayedMVarAssignmentCore?"].map(|n| fun(&mut rt, n)), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), mk_postpone_exception: fun(&mut rt, "Leap.mkPostponeException"), mk_abort_tactic_exception: fun(&mut rt, "Leap.mkAbortTacticException"), mk_abort_term_exception: fun(&mut rt, "Leap.mkAbortTermException"), mk_abort_command_exception: fun(&mut rt, "Leap.mkAbortCommandException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), cbv_data: fun(&mut rt, "Leap.cbvData"), mk_frame_spec: fun(&mut rt, "Leap.mkFrameSpec"), zeta_delta_fvars: fun(&mut rt, "Leap.zetaDeltaFVarIds"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), attribute_application_time: fun(&mut rt, "Leap.attributeApplicationTime"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), begin_forward: fun(&mut rt, "Leap.beginForward"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), end_forward: fun(&mut rt, "Leap.endForward"), take_pending: fun(&mut rt, "Leap.takePending"),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             classify: ["inferConstType", "inferFVarType", "inferMVarType", "isArrowProposition", "isArrowProp"].map(|n| fun(&mut rt, &format!("_private.Lean.Meta.InferType.0.Lean.Meta.{n}"))),
             option_registry: ["Lean.getOptionDecls", "Lean.Name.toString"].map(|n| fun(&mut rt, n)),
@@ -1397,6 +1400,7 @@ impl<C: Core> Meta<C> {
             Err(frame::Thrown::AutoBound(n)) => return Ok(TermOut::AutoBound(n)),
             Err(frame::Thrown::Postpone) => return Ok(TermOut::Postponed),
             Err(frame::Thrown::AbortTactic) => return Ok(TermOut::AbortTactic),
+            Err(frame::Thrown::AbortTerm) => return Ok(TermOut::AbortTerm),
             Err(frame::Thrown::Unsupported) => return Ok(TermOut::Unsupported),
             Err(t) => return Err(thrown_message(rt, t)),
         };
@@ -1486,7 +1490,7 @@ fn thrown_message<C: Core>(rt: &mut Rt<MetaHost<C>>, t: frame::Thrown) -> String
         frame::Thrown::Postpone => "postponed".into(),
         frame::Thrown::Stuck => "stuck".into(),
         frame::Thrown::Unsupported => "unsupported syntax".into(),
-        frame::Thrown::Abort | frame::Thrown::AbortTactic => {
+        frame::Thrown::Abort | frame::Thrown::AbortTerm | frame::Thrown::AbortTactic => {
             let errs = pending_errors(rt, 0);
             if errs.is_empty() { "elaboration aborted".into() } else { errs.join("\n") }
         }
@@ -1523,11 +1527,11 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                 let code = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });
                 let kind = unsafe { ctor_get(p, 2) };
                 let kind = if is_scalar(kind) {
-                    super::TacticMVarKind::Term
+                    super::tactic::TacticKind::Term
                 } else {
                     let name = syntax::native_name(&mut rt.host, unsafe { ctor_get(kind, 0) });
-                    if unsafe { tag(kind) } == 1 { super::TacticMVarKind::AutoParam(name) }
-                    else { super::TacticMVarKind::FieldAutoParam(name, syntax::native_name(&mut rt.host, unsafe { ctor_get(kind, 1) })) }
+                    if unsafe { tag(kind) } == 1 { super::tactic::TacticKind::AutoParam(name) }
+                    else { super::tactic::TacticKind::FieldAutoParam(name, syntax::native_name(&mut rt.host, unsafe { ctor_get(kind, 1) })) }
                 };
                 let context = term_reader::saved(rt, unsafe { ctor_get(p, 3) })?;
                 let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
@@ -3255,6 +3259,7 @@ impl<C: Core> Elab<C> {
                 Ok(TermOut::Term(e)) => out = Some(Ok(e)),
                 Ok(TermOut::AutoBound(n)) => out = Some(Err(crate::meta::Ex::AutoBound(n))),
                 Ok(TermOut::AbortTactic) => out = Some(Err(crate::meta::Ex::AbortTactic)),
+                Ok(TermOut::AbortTerm) => out = Some(Err(crate::meta::Ex::AbortTerm)),
                 Ok(TermOut::Postponed) => out = Some(Err(crate::meta::Ex::Postpone)),
                 Err(msg) => {
                     if meta.rt.trace_frames {

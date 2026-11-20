@@ -14,6 +14,16 @@ use crate::syntax::Syntax;
 /// The goals of a tactic block, the main goal first.
 pub type Goals = Vec<u32>;
 
+/// Lean's `TacticMVarKind`: what a `by` block's metavariable stands for.
+#[derive(Clone, Copy, Debug)]
+pub enum TacticKind {
+    Term,
+    /// The default of the application argument named so.
+    AutoParam(Name),
+    /// The default of a structure instance's field: the field and the structure.
+    FieldAutoParam(Name, Name),
+}
+
 impl<C: Core> Elab<C> {
     /// `by tac` (`elabByTactic`): a metavariable of the expected type, solved by the tactic block later.
     pub fn elab_by(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
@@ -24,11 +34,11 @@ impl<C: Core> Elab<C> {
         // A proof leaving the exporting context waits for a goal without metavariables, which could otherwise carry
         // private data back into it.
         let delay_on_mvars = self.module_file && self.exporting() && !self.m.opts().proofs_in_public;
-        self.mk_tactic_mvar(stx, et, super::TacticMVarKind::Term, delay_on_mvars)
+        self.mk_tactic_mvar(stx, et, TacticKind::Term, delay_on_mvars)
     }
 
     /// Lean's `mkTacticMVar`: a metavariable of type `ty` solved by the `by` block `stx` later.
-    pub(super) fn mk_tactic_mvar(&mut self, stx: &Syntax, ty: Expr, kind: super::TacticMVarKind, delay_on_mvars: bool) -> R<Expr> {
+    pub(super) fn mk_tactic_mvar(&mut self, stx: &Syntax, ty: Expr, kind: TacticKind, delay_on_mvars: bool) -> R<Expr> {
         if self.scope_option("debug.byAsSorry").as_deref() == Some("true") && self.m.is_prop(ty) {
             return self.with_ref(stx, |me| me.mk_labeled_sorry(ty, false, true));
         }
@@ -38,7 +48,7 @@ impl<C: Core> Elab<C> {
         Ok(mv)
     }
 
-    pub(super) fn auto_param_hole(&mut self, code: Syntax, reference: &Syntax, ty: Expr, kind: super::TacticMVarKind) -> R<Expr> {
+    pub(super) fn auto_param_hole(&mut self, code: Syntax, reference: &Syntax, ty: Expr, kind: TacticKind) -> R<Expr> {
         use crate::syntax::Info;
         let info = match reference.head_info() {
             Some(Info::Orig { pos, end, .. } | Info::Synth { pos, end, .. }) => Info::Synth { pos, end, canonical: false },
@@ -50,103 +60,114 @@ impl<C: Core> Elab<C> {
         Ok(value)
     }
 
-    fn log_auto_param_error(&mut self, stx: &Syntax, kind: super::TacticMVarKind) -> R<()> {
-        let names = &self.m.st_ref().names;
-        let subject = match kind {
-            super::TacticMVarKind::Term => return Ok(()),
-            super::TacticMVarKind::AutoParam(n) => format!("parameter '{}'", names.display(n)),
-            super::TacticMVarKind::FieldAutoParam(f, s) => format!("field '{}' of '{}'", names.display(f), names.display(s)),
-        };
-        self.log_at(stx, super::log::Severity::Error, format!("could not synthesize default value for {subject} using tactics").into())
-    }
-
-    fn admit_tactic_goal(&mut self, goal: u32, stx: &Syntax) -> R<()> {
-        let d = self.m.mdecl(goal);
-        let (ctx, ty) = (d.lctx, d.ty);
-        let outer = self.m.lctx();
-        self.m.set_lctx(ctx);
-        let sorry = self.with_ref(stx, |me| me.mk_labeled_sorry(ty, true, true));
-        self.m.set_lctx(outer);
-        self.m.assign(goal, sorry?);
-        Ok(())
-    }
-
-    /// Lean's `runTactic`: run `code` on the goal `mvar`; every goal must be solved. A proof leaves a module's
-    /// exporting context: the tactics run on a fresh goal, whose proof becomes an auxiliary theorem made back in the
-    /// exporting context, so that the exported term mentions no private declaration.
-    pub(super) fn run_tactic(&mut self, mvar: u32, stx: &Syntax, kind: super::TacticMVarKind) -> R<()> {
+    /// Lean's `runTactic` (reporting): run the `by` block `by` on the goal `mvar`. Goals it leaves are reported
+    /// (`reportUnsolvedGoals`) and admitted; under `errToSorry` its failure is logged and the goal's metavariables
+    /// admitted. A proof leaves a module's exporting context: the tactics run on a fresh goal, whose proof becomes an
+    /// auxiliary theorem made back in the exporting context, so that the exported term mentions no private
+    /// declaration.
+    pub(super) fn run_tactic(&mut self, mvar: u32, by: &Syntax, kind: TacticKind) -> R<()> {
         let d = self.m.mdecl(mvar).clone();
         let was_exporting = self.module_file && self.exporting();
-        if !was_exporting || self.m.opts().proofs_in_public || !self.m.is_prop(d.ty) {
-            return self.run_tactic_core(mvar, stx, kind);
-        }
-        let saved_lctx = self.m.lctx();
-        self.m.set_lctx(d.lctx);
-        let fresh = self.m.new_mvar(d.ty, d.kind);
-        self.m.set_lctx(saved_lctx);
-        let goal = self.mvar_id(fresh);
-        self.set_exporting(false);
-        let r = self.run_tactic_core(goal, stx, kind);
-        self.set_exporting(true);
-        r?;
-        let e = self.m.instantiate_mvars(fresh);
-        let e = if matches!(self.m.st_ref().get(e), E::FVar(_)) {
-            e
-        } else {
+        let leaving = was_exporting && !self.m.opts().proofs_in_public && self.m.is_prop(d.ty);
+        let goal = if leaving {
             let saved_lctx = self.m.lctx();
             self.m.set_lctx(d.lctx);
-            let ty = self.m.instantiate_mvars(d.ty);
-            let cache = !self.has_sorry(e);
-            let base = self.aux_name_base;
-            let r = self.mk_aux_theorem(ty, e, base, cache);
+            let fresh = self.m.new_mvar(d.ty, d.kind);
             self.m.set_lctx(saved_lctx);
-            r?
+            self.mvar_id(fresh)
+        } else {
+            mvar
         };
-        self.m.assign(mvar, e);
-        Ok(())
+        let r = (|| {
+            if leaving {
+                self.set_exporting(false);
+            }
+            let remaining = self.tactic_run(goal, &by.arg(1), kind);
+            if leaving {
+                self.set_exporting(true);
+            }
+            let remaining = remaining?;
+            if !remaining.is_empty() {
+                self.log_tactic_kind_error(by, kind)?;
+                self.report_unsolved_goals(&remaining)?;
+            }
+            if leaving {
+                let fresh = self.m.st().mvar(goal);
+                let e = self.m.instantiate_mvars(fresh);
+                let e = if matches!(self.m.st_ref().get(e), E::FVar(_)) {
+                    e
+                } else {
+                    let saved_lctx = self.m.lctx();
+                    self.m.set_lctx(d.lctx);
+                    let ty = self.m.instantiate_mvars(d.ty);
+                    let cache = !self.has_sorry(e);
+                    let base = self.aux_name_base;
+                    let r = self.mk_aux_theorem(ty, e, base, cache);
+                    self.m.set_lctx(saved_lctx);
+                    r?
+                };
+                self.m.assign(mvar, e);
+            }
+            Ok(())
+        })();
+        match r {
+            // `tryCatchRuntimeEx`; the native stack guard's failure is not Lean's.
+            Err(ex) if !crate::stack::exceeded() => {
+                self.log_tactic_kind_error(by, kind)?;
+                if !self.err_to_sorry {
+                    return Err(ex);
+                }
+                let g = self.m.st().mvar(goal);
+                let g = self.m.instantiate_mvars(g);
+                for m in self.m.get_mvars(g) {
+                    self.admit_goal(m, true)?;
+                }
+                self.log_exception(&ex)
+            }
+            r => r,
+        }
     }
-    fn run_tactic_core(&mut self, mvar: u32, stx: &Syntax, kind: super::TacticMVarKind) -> R<()> {
+
+    /// Lean's `Tactic.run`: `code` on the goal `g` in a fresh tactic context (recovering, except an auto-param's block:
+    /// `maybeWithoutRecovery`), then the synthetic metavariables it left synthesized; the goals it leaves (also after
+    /// `throwAbortTactic`).
+    fn tactic_run(&mut self, g: u32, code: &Syntax, kind: TacticKind) -> R<Goals> {
         let saved_lctx = self.m.lctx();
         let saved_pending = std::mem::take(&mut self.pending);
         // The enclosing synthesis step's permission to run tactic blocks is not the tactic's: its
         // own elaborations synthesize as their callers ask (Lean's `runTactics` argument).
         let saved_run = std::mem::replace(&mut self.run_tactics, false);
-        let mut goals: Goals = vec![mvar];
-        let recover = self.err_to_sorry;
-        let tactic_recover = self.tactic_recover;
-        if !matches!(kind, super::TacticMVarKind::Term) {
-            self.err_to_sorry = false;
-            self.tactic_recover = false;
-        }
-        let r = (|| {
-            self.eval_tactic(&stx.arg(1), &mut goals)?;
-            self.synthesize(Postpone::No)
-        })();
-        self.err_to_sorry = recover;
-        self.tactic_recover = tactic_recover;
+        let recover = !matches!(kind, TacticKind::AutoParam(_) | TacticKind::FieldAutoParam(..));
+        let saved_recover = std::mem::replace(&mut self.tactic_recover, recover);
+        let mut goals: Goals = vec![g];
+        let r = self.with_err_to_sorry(recover, |me| {
+            me.eval_tactic(code, &mut goals)?;
+            me.synthesize(Postpone::No)
+        });
+        self.tactic_recover = saved_recover;
         self.run_tactics = saved_run;
         self.pending = saved_pending;
         self.m.set_lctx(saved_lctx);
-        // A tactic abort preserves its diagnostics, assignments, and current goals.
-        if let Err(ex) = r && !matches!(ex, Ex::AbortTactic) {
-            self.log_auto_param_error(stx, kind)?;
-            if !recover || !matches!(ex, Ex::Error(_) | Ex::Abort) { return Err(ex); }
-            // Structured exceptions render in the goal state in which the tactic failed.
-            self.log_exception(&ex)?;
-            let root = self.m.st().mvar(mvar);
-            for goal in self.m.collect_mvars(root) {
-                if !self.m.is_assigned(goal) { self.admit_tactic_goal(goal, stx)?; }
+        match r {
+            Ok(()) | Err(Ex::AbortTactic) => {
+                self.prune(&mut goals);
+                Ok(goals)
             }
-            return Ok(());
+            Err(ex) => Err(ex),
         }
-        self.prune(&mut goals);
-        if !goals.is_empty() {
-            self.log_auto_param_error(stx, kind)?;
-            let ex = self.unsolved_goals_error(&goals);
-            self.log_exception(&ex)?;
-            for goal in goals { self.admit_tactic_goal(goal, stx)?; }
-        }
-        Ok(())
+    }
+
+    /// `TacticMVarKind.logError`: an auto-param's block that fails says whose default it is.
+    fn log_tactic_kind_error(&mut self, by: &Syntax, kind: TacticKind) -> R<()> {
+        let names = &self.m.st_ref().names;
+        let msg = match kind {
+            TacticKind::Term => return Ok(()),
+            TacticKind::AutoParam(a) => format!("could not synthesize default value for parameter '{}' using tactics", names.display(a)),
+            TacticKind::FieldAutoParam(f, s) => {
+                format!("could not synthesize default value for field '{}' of '{}' using tactics", names.display(f), names.display(s))
+            }
+        };
+        self.log_at(by, super::log::Severity::Error, msg.into())
     }
 
     /// Drop solved goals.
@@ -263,7 +284,8 @@ impl<C: Core> Elab<C> {
             return self.eval_seq_items(&stx.arg(0), goals);
         }
         if k == kk.tactic_seq_bracketed {
-            return self.eval_seq_items(&stx.arg(1), goals);
+            // Lean's `evalTacticSeqBracketed`: `closeUsingOrAdmit` at the closing brace.
+            return self.with_ref(&stx.arg(2), |me| me.close_using_or_admit(goals, |me, gs| me.eval_seq_items(&stx.arg(1), gs)));
         }
         // `expandEval`: the module's own tactic macros are the latest of their kinds, tried before the elaborators
         // and Lean's own macros (natively ported ones among them), which run when the expansion fails.
@@ -327,7 +349,9 @@ impl<C: Core> Elab<C> {
             return self.tac_assumption(goals);
         }
         if k == kk.tactic_cdot {
-            return self.tac_focus(&stx.arg(1), goals);
+            // Lean's `evalTacticCDot`: `closeUsingOrAdmit` under `withCaseRef`.
+            let r = Syntax::node(self.k.null, vec![stx.arg(0), stx.arg(1)]);
+            return self.with_ref(&r, |me| me.tac_focus(&stx.arg(1), goals));
         }
         if k == kk.tactic_rw || k == kk.tactic_rewrite || k == kk.tactic_erw {
             // `erw` is `rw (transparency := .default)`.
@@ -655,7 +679,7 @@ impl<C: Core> Elab<C> {
             let alts = stx.arg(1);
             let Some((last, earlier)) = alts.args().split_last() else { return err("first: no alternatives") };
             for alt in earlier {
-                let result = self.without_tactic_recovery(|me| {
+                let result = self.without_recover(|me| {
                     me.discarding(|me| me.backtracking(goals, |me, gs| me.eval_tactic(&alt.arg(1), gs)))
                 });
                 if result.is_ok() { return Ok(()); }
@@ -663,9 +687,8 @@ impl<C: Core> Elab<C> {
             return self.eval_tactic(&last.arg(1), goals);
         }
         if k == kk.tactic_try {
-            let _ = self.without_tactic_recovery(|me| {
-                me.discarding(|me| me.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs)))
-            });
+            // `first | tac | skip`.
+            let _ = self.discarding(|me| me.without_recover(|me| me.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs))));
             return Ok(());
         }
         if k == kk.tactic_all_goals {
@@ -724,16 +747,18 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         if k == kk.tactic_repeat {
-            // `repeat t`: `first | (t; repeat t) | skip`, on the main goal each time.
-            for _ in 0..100_000 {
-                if self.without_tactic_recovery(|me| me.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs))).is_err() {
-                    break;
+            // Lean's `evalRepeat`: `t` until it fails, without recovery.
+            return self.without_recover(|me| {
+                for _ in 0..100_000 {
+                    if me.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs)).is_err() {
+                        break;
+                    }
+                    if me.main_goal(goals).is_err() {
+                        break;
+                    }
                 }
-                if self.main_goal(goals).is_err() {
-                    break;
-                }
-            }
-            return Ok(());
+                Ok(())
+            });
         }
         if k == kk.tactic_skip {
             return Ok(());
@@ -754,14 +779,11 @@ impl<C: Core> Elab<C> {
             if stx.arg(1).nargs() > 0 {
                 self.tac_rename_i(stx, goals)?;
             }
-            return self.tac_focus(&seq, goals);
+            let r = Syntax::node(self.k.null, vec![stx.arg(2), seq.clone()]);
+            return self.with_ref(&r, |me| me.tac_focus(&seq, goals));
         }
         if k == kk.tactic_done {
-            self.prune(goals);
-            if !goals.is_empty() {
-                return Err(self.unsolved_goals_error(goals));
-            }
-            return Ok(());
+            return self.tactic_done(goals);
         }
         if k == kk.tactic_let {
             // `let d` is `refine_lift let d; ?_`.
@@ -855,12 +877,6 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `withoutRecover` sets the reader context for the entire tactic, including interpreted calls.
-    pub(super) fn without_tactic_recovery<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let saved = std::mem::replace(&mut self.tactic_recover, false);
-        let result = f(self);
-        self.tactic_recover = saved;
-        result
-    }
 
     pub(super) fn backtracking(&mut self, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<()>) -> R<()> {
         let s = self.save_elab();
@@ -882,16 +898,34 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// `all_goals t`: `t` on each goal, the new goals in order.
+    /// Lean's `evalAllGoals`: `t` on each goal, the new goals in order. Under `recover`, a goal `t` fails on is
+    /// admitted (the state restored, the messages kept) and the tactic aborts after the last goal.
     fn all_goals(&mut self, t: &Syntax, goals: &mut Goals) -> R<()> {
         let mut out = Vec::new();
+        let mut abort = false;
         for g in goals.clone() {
             if self.m.is_assigned(g) {
                 continue;
             }
             let mut gs = vec![g];
-            self.eval_tactic(t, &mut gs)?;
-            out.extend(gs);
+            let saved = self.save_elab();
+            let lctx = self.m.lctx();
+            match self.eval_tactic(t, &mut gs) {
+                Ok(()) => out.extend(gs),
+                Err(ex) if self.tactic_recover && !ex.is_runtime() => {
+                    self.log_exception(&ex)?;
+                    let messages = self.messages.clone();
+                    self.restore_elab(&saved);
+                    self.messages = messages;
+                    self.m.set_lctx(lctx);
+                    self.admit_goal(g, true)?;
+                    abort = true;
+                }
+                Err(ex) => return Err(ex),
+            }
+        }
+        if abort {
+            return Err(Ex::AbortTactic);
         }
         *goals = out;
         Ok(())
@@ -2138,18 +2172,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// `· tacs`: run on the main goal alone, which must be solved.
+    /// `closeUsingOrAdmit (evalTactic seq)`.
     fn tac_focus(&mut self, seq: &Syntax, goals: &mut Goals) -> R<()> {
-        let g = self.main_goal(goals)?;
-        let mut inner = vec![g];
-        self.eval_tactic(seq, &mut inner)?;
-        self.prune(&mut inner);
-        if !inner.is_empty() {
-            let ty = self.m.mdecl(inner[0]).ty;
-            let ty = self.m.instantiate_mvars(ty);
-            return err(format!("unsolved goals: {}", self.show(ty)));
-        }
-        goals.remove(0);
-        Ok(())
+        self.close_using_or_admit(goals, |me, gs| me.eval_tactic(seq, gs))
     }
 
     /// `rewrite [rules] (at loc)?`: each rule in turn, at each location (Lean's `withRWRulesSeq`
@@ -2524,7 +2549,7 @@ mod tactic_term_tests {
         let id = el.mvar_id(hole);
         el.register(id, SynthKind::Coe { e: p, expected: prop });
 
-        el.without_tactic_recovery(|el| {
+        el.without_recover(|el| {
             el.run_term_elab(Postpone::No, |el| {
                 assert!(!el.err_to_sorry);
                 assert!(el.pending.contains(&id));
