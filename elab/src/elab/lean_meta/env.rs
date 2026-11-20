@@ -1214,12 +1214,15 @@ impl Drop for Constant {
 }
 
 /// The version removed from the native index while this constants map was still alive.
-fn retired_constant(exts: &Exts, consts: O, n: Name, public: bool) -> Option<Option<O>> {
+fn retired_constant<C: Core>(rt: &mut Rt<H<C>>, consts: O, n: Name, public: bool) -> Option<Option<O>> {
     let map = unsafe { &*(external_data(consts) as *const Constants) };
+    if map.bindings.ptr_eq(&rt.host.exts.added_at) { return None; }
     let binding = map.bindings.get(&n.0)?;
     let forms = binding.retired.get()?;
-    exts.sees_epoch(realize::epoch(map.epoch_scope), binding.epoch)
-        .then(|| forms[public as usize].as_ref().map(|s| s.0))
+    if !rt.host.exts.sees_epoch(realize::epoch(map.epoch_scope), binding.epoch) { return None; }
+    let m = &rt.host.elab().m;
+    if m.is_hidden(n) && m.find(n).is_none() { return Some(None); }
+    Some(forms[public as usize].as_ref().map(|s| s.0))
 }
 
 /// A retained constant, after this environment's visibility and hidden-target checks.
@@ -1235,7 +1238,7 @@ pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<
         None => {
             let value = realize::with_environment(rt, env, |rt| {
                 let public = exporting(env);
-                let value = if let Some(value) = retired_constant(&rt.host.exts, env_constants(env), n, public) { value }
+                let value = if let Some(value) = retired_constant(rt, env_constants(env), n, public) { value }
                     else if hidden(rt, env, n) { None }
                     else if public { public_constant(&mut rt.host, n) }
                     else { constant_info(&mut rt.host, n) };
@@ -1485,8 +1488,8 @@ fn original_kind_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     check_env(env)?;
     let n = native_name(&mut rt.host, a[1] as O);
     let consts = env_constants(env);
-    if let Some(visible) = retired_constant(&rt.host.exts, consts, n, exporting(env)) {
-        let original = visible.and_then(|_| retired_constant(&rt.host.exts, consts, n, false).flatten());
+    if let Some(visible) = retired_constant(rt, consts, n, exporting(env)) {
+        let original = visible.and_then(|_| retired_constant(rt, consts, n, false).flatten());
         return Ok(original.map_or(bx(0), |c| some(bx(info_kind(c)))) as u64);
     }
     if hidden(rt, env, n) {
@@ -1531,7 +1534,7 @@ fn constants_find_active<C: Core>(rt: &mut Rt<H<C>>, consts: O, key: O) -> Optio
 }
 
 fn constant_at<C: Core>(rt: &mut Rt<H<C>>, consts: O, n: Name) -> Option<O> {
-    if let Some(ci) = retired_constant(&rt.host.exts, consts, n, false) { return ci; }
+    if let Some(ci) = retired_constant(rt, consts, n, false) { return ci; }
     if rt.host.exts.hidden_at(realize::epoch(constants_data(consts)), n) {
         return None;
     }
@@ -1610,7 +1613,7 @@ fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
             scope: realize::scope(env), exporting: exporting(env) });
     }
     let n = native_name(&mut rt.host, name);
-    if let Some(value) = retired_constant(&rt.host.exts, env_constants(env), n, exporting(env)) {
+    if let Some(value) = retired_constant(rt, env_constants(env), n, exporting(env)) {
         return Ok(value.is_some() as u64);
     }
     if exporting(env) {
