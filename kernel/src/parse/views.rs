@@ -1,0 +1,432 @@
+//! Module views: which declarations a module of a file build sees, as Lean resolves names per import closure.
+//!
+//! Two modules outside each other's import closures may each declare the same name. The second declaration is
+//! installed under a fresh structural name `n._leap_copy.k` (a copy of display name `n`), which only
+//! [`Input::declaration_name`] mints, so every installed declaration keeps a unique name and everything after
+//! name resolution works on these names unchanged. A module's view maps each display name with several copies to
+//! the one its import closure sees; two visible copies are an import clash unless one subsumes the other as stock's
+//! `subsumesInfo` decides (equal types and universe parameters, a theorem over a theorem or an axiom, or two
+//! propositional axioms), and then resolve to the subsuming one.
+//!
+//! Base declarations have no module unless [`Input::base_owner`] names one, and every module sees them. The NDJSON
+//! reader never enters a module: without a view, resolution is the identity, so a repeated name stays a duplicate
+//! declaration. Checkpoints journal the views; a view lasts until the checkpoint that entered it closes.
+use super::Input;
+use crate::check::Result;
+use crate::env::{Environment, Identity, Kind, NameKey};
+use crate::expr_ast::Node;
+use crate::storage::Map;
+use crate::term::{Expr, Name, Terms};
+
+/// The name component of copies.
+pub(crate) const COPY: &str = "_leap_copy";
+
+#[derive(Default)]
+pub(crate) struct ModuleViews {
+    /// The ordinal of each module entered, by the caller's module index.
+    modules: Map<u32, u32>,
+    /// Each module's import closure, itself included, as a bitset over ordinals.
+    closures: Vec<Vec<u64>>,
+    /// The number of base modules, which take the first ordinals.
+    base: usize,
+    /// The module of each declaration installed in a module, and of the base declarations given one.
+    owner: Map<Name, u32>,
+    /// Every installed declaration of each display name that has copies, in installation order.
+    copies: Map<Name, Vec<Name>>,
+    /// The display name of each installed copy.
+    copy_of: Map<Name, Name>,
+    /// The display names that have copies, in the order they got their first.
+    repeated: Vec<Name>,
+    /// The current module's ordinal.
+    current: Option<u32>,
+    /// The current view's declaration of each display name it does not resolve to itself.
+    local: Map<Name, Name>,
+    /// The copies minted in the current view, with their display names.
+    minted: Map<Name, Name>,
+    generation: u64,
+    /// Whether an export name record had the component [`COPY`].
+    read_copy_component: bool,
+}
+
+/// Where the views stand at a checkpoint.
+pub(crate) struct ViewsMark {
+    closures: usize,
+    repeated: usize,
+    current: Option<u32>,
+}
+
+impl ModuleViews {
+    pub(crate) fn begin(&mut self) -> ViewsMark {
+        self.modules.begin();
+        self.owner.begin();
+        self.copies.begin();
+        self.copy_of.begin();
+        ViewsMark { closures: self.closures.len(), repeated: self.repeated.len(), current: self.current }
+    }
+    /// Keep the changes since `mark`; the view ends with the checkpoint that entered it.
+    pub(crate) fn commit(&mut self, mark: &ViewsMark) {
+        self.modules.commit();
+        self.owner.commit();
+        self.copies.commit();
+        self.copy_of.commit();
+        if mark.current.is_none() && self.current.is_some() {
+            self.current = None;
+            self.clear_view();
+        }
+    }
+    pub(crate) fn rollback(&mut self, t: &Terms, env: &Environment, mark: ViewsMark) {
+        self.modules.rollback();
+        self.owner.rollback();
+        self.copies.rollback();
+        self.copy_of.rollback();
+        self.closures.truncate(mark.closures);
+        self.repeated.truncate(mark.repeated);
+        self.current = mark.current;
+        self.clear_view();
+        if self.current.is_some() {
+            self.select_all(t, env).expect("a rollback removes copies only");
+        }
+    }
+    fn clear_view(&mut self) {
+        if self.local.len() != 0 || self.minted.len() != 0 {
+            self.generation += 1;
+        }
+        self.local = Map::default();
+        self.minted = Map::default();
+    }
+    fn add_module(&mut self, module: u32, imports: &[u32]) -> Result<u32> {
+        if self.modules.contains_key(&module) {
+            return Err(format!("module {module} is entered already").into());
+        }
+        let ordinal = u32::try_from(self.closures.len()).map_err(|_| "too many modules")?;
+        let mut closure = vec![0u64; ordinal as usize / 64 + 1];
+        closure[ordinal as usize / 64] |= 1 << (ordinal % 64);
+        for &i in imports {
+            let Some(&o) = self.modules.get(&i) else {
+                return Err(format!("module {module} imports module {i}, which is not entered").into());
+            };
+            let imported = &self.closures[o as usize];
+            let mut w = 0;
+            while w < imported.len() {
+                closure[w] |= imported[w];
+                w += 1;
+            }
+        }
+        self.closures.push(closure);
+        self.modules.insert(module, ordinal);
+        Ok(ordinal)
+    }
+    fn visible(&self, n: Name) -> bool {
+        let (Some(current), Some(&owner)) = (self.current, self.owner.get(&n)) else { return true };
+        let closure = &self.closures[current as usize];
+        closure.get(owner as usize / 64).is_some_and(|w| w & (1 << (owner % 64)) != 0)
+    }
+    /// Build the current view's resolution of every repeated display name.
+    fn select_all(&mut self, t: &Terms, env: &Environment) -> Result<()> {
+        let mut i = 0;
+        while i < self.repeated.len() {
+            let display = self.repeated[i];
+            if let Some(chosen) = self.select(t, env, display)?
+                && chosen != display
+            {
+                self.local.insert(display, chosen);
+            }
+            i += 1;
+        }
+        if self.local.len() != 0 {
+            self.generation += 1;
+        }
+        Ok(())
+    }
+    /// The declaration of `display` the current view sees, as stock's import keeps one of several copies.
+    fn select(&self, t: &Terms, env: &Environment, display: Name) -> Result<Option<Name>> {
+        let copies = &self.copies[&display];
+        let mut chosen: Option<Name> = None;
+        let mut i = 0;
+        while i < copies.len() {
+            let c = copies[i];
+            i += 1;
+            if !self.visible(c) {
+                continue;
+            }
+            chosen = match chosen {
+                None => Some(c),
+                Some(prev) if subsumes(t, env, c, prev) => Some(c),
+                Some(prev) if subsumes(t, env, prev, c) => Some(prev),
+                Some(_) => {
+                    return Err(crate::error::Error::structured(
+                        crate::error::KernelException::AlreadyDeclared { name: display },
+                        format!("import failed, environment already contains '{}' from another module", env.names[display as usize]),
+                    ));
+                }
+            };
+        }
+        Ok(chosen)
+    }
+    /// Record `n`, just installed, as the current module's, and as a copy of its display name `display`.
+    fn register(&mut self, n: Name, display: Name, env: &Environment) {
+        let Some(current) = self.current else { return };
+        self.owner.insert(n, current);
+        if display == n {
+            return;
+        }
+        let mut copies = match self.copies.get(&display) {
+            Some(copies) => copies.clone(),
+            None => {
+                self.repeated.push(display);
+                if env.decls.contains_key(&display) { vec![display] } else { Vec::new() }
+            }
+        };
+        copies.push(n);
+        self.copies.insert(display, copies);
+        self.copy_of.insert(n, display);
+        if self.local.get(&display) != Some(&n) {
+            self.local.insert(display, n);
+            self.generation += 1;
+        }
+    }
+}
+
+/// Stock's `subsumesInfo`: `a` may stand for `b` when both have the same type and universe parameters and `a` is a
+/// theorem and `b` a theorem or a safe axiom, or both are axioms of the same safety with propositional types.
+fn subsumes(t: &Terms, env: &Environment, a: Name, b: Name) -> bool {
+    let (Ok(a), Ok(b)) = (env.get(a), env.get(b)) else { return false };
+    if a.ty != b.ty || a.params != b.params {
+        return false;
+    }
+    let theorem = |d: &crate::env::Decl| {
+        matches!(d.kind, Kind::Opaque) && matches!(d.identity.as_deref(), Some(Identity::Body { theorem: true, .. }))
+    };
+    if theorem(a) {
+        return theorem(b) || (matches!(b.kind, Kind::Axiom) && !b.unsafe_);
+    }
+    matches!((&a.kind, &b.kind), (Kind::Axiom, Kind::Axiom)) && a.unsafe_ == b.unsafe_ && prop_cheap(t, env, a.ty)
+}
+
+/// Stock's `isPropCheap`: `ty = ∀ ..., p xs...` where `p : ∀ args..., Prop` has as many binders as `xs`.
+fn prop_cheap(t: &Terms, env: &Environment, ty: Expr) -> bool {
+    let mut e = ty;
+    while let Node::Pi(_, body) = t.nodes[e as usize] {
+        e = body;
+    }
+    let mut args = 0usize;
+    while let Node::App(f, _) = t.nodes[e as usize] {
+        e = f;
+        args += 1;
+    }
+    let Node::Const(p, _) = t.nodes[e as usize] else { return false };
+    let Ok(p) = env.get(p) else { return false };
+    let mut p = p.ty;
+    while args > 0 {
+        let Node::Pi(_, body) = t.nodes[p as usize] else { return false };
+        p = body;
+        args -= 1;
+    }
+    matches!(t.nodes[p as usize], Node::Sort(0))
+}
+
+/// Whether some component of `n` is the reserved [`COPY`].
+fn has_copy_component(env: &Environment, mut n: Name) -> bool {
+    loop {
+        match env.name_key(n) {
+            NameKey::Root => return false,
+            NameKey::Str(pre, s) => {
+                if s.as_ref() == COPY {
+                    return true;
+                }
+                n = *pre;
+            }
+            NameKey::Num(pre, _) => n = *pre,
+        }
+    }
+}
+
+impl Input {
+    /// Enter the dependencies' modules once, before any other: module `i` imports `imports[i]`, modules entered
+    /// before it. Base declarations stay visible everywhere unless [`Input::base_owner`] gives them a module.
+    pub fn base_modules(&mut self, imports: &[Vec<u32>]) -> Result<()> {
+        if self.views.closures.len() != 0 {
+            return Err("base modules must be entered first".into());
+        }
+        let mut i = 0;
+        while i < imports.len() {
+            self.views.add_module(i as u32, &imports[i])?;
+            i += 1;
+        }
+        self.views.base = imports.len();
+        Ok(())
+    }
+    /// The base declaration `n` belongs to base module `module`: only modules importing it see `n`. Give it before
+    /// declaring a copy of `n`.
+    pub fn base_owner(&mut self, n: Name, module: u32) -> Result<()> {
+        if !self.env.decls.contains_key(&n) || self.views.owner.contains_key(&n) {
+            return Err(format!("'{}' is not an unowned base declaration", self.env.names[n as usize]).into());
+        }
+        match self.views.modules.get(&module) {
+            Some(&o) if (o as usize) < self.views.base => {
+                self.views.owner.insert(n, o);
+                Ok(())
+            }
+            _ => Err(format!("module {module} is not a base module").into()),
+        }
+    }
+    /// Enter module `module` (the caller's index, entered once), whose direct imports `imports` are base modules or
+    /// modules entered and committed before. It requires an active checkpoint; the view lasts until that checkpoint
+    /// closes, whose commit keeps the module importable and whose rollback forgets it. Two visible copies of a name,
+    /// neither subsuming the other, are an import clash.
+    pub fn enter_module(&mut self, module: u32, imports: &[u32]) -> Result<()> {
+        if self.transaction.is_none() {
+            return Err("entering a module requires an active checkpoint".into());
+        }
+        if self.views.current.is_some() {
+            return Err("a module is entered already".into());
+        }
+        let ordinal = self.views.add_module(module, imports)?;
+        self.views.current = Some(ordinal);
+        self.views.select_all(&self.t, &self.env)
+    }
+    /// The current view's declaration of display name `n`: the visible copy, else `n`.
+    pub fn visible_constant(&self, n: Name) -> Name {
+        if self.views.local.len() == 0 {
+            return n;
+        }
+        self.views.local.get(&n).copied().unwrap_or(n)
+    }
+    /// The name to declare display name `n` under in the current view: its visible declaration, or `n` when no
+    /// declaration has it; when all of them are invisible, a fresh copy, which [`Input::visible_constant`] returns
+    /// for `n` from now on in this view. Without a view, `n`.
+    pub fn declaration_name(&mut self, n: Name) -> Name {
+        if self.views.current.is_none() {
+            return n;
+        }
+        if let Some(&c) = self.views.local.get(&n) {
+            return c;
+        }
+        if !self.env.decls.contains_key(&n) || self.views.visible(n) {
+            return n;
+        }
+        let marker = self.env.str_name(n, COPY);
+        let mut k: u32 = 1;
+        let copy = loop {
+            let copy = self.env.num_name(marker, k.into());
+            if !self.env.decls.contains_key(&copy) && !self.views.minted.contains_key(&copy) {
+                break copy;
+            }
+            k += 1;
+        };
+        self.views.minted.insert(copy, n);
+        self.views.local.insert(n, copy);
+        self.views.generation += 1;
+        copy
+    }
+    /// Whether the current view sees a declaration of display name `n`.
+    pub fn declared(&self, n: Name) -> bool {
+        let c = self.visible_constant(n);
+        self.env.decls.contains_key(&c) && self.views.visible(c)
+    }
+    /// The display name of `n`: a copy's original name, also inside the names generated from a copy (`T'.rec`).
+    pub fn display_name(&mut self, n: Name) -> Name {
+        if self.views.copy_of.len() == 0 && self.views.minted.len() == 0 {
+            return n;
+        }
+        self.display(n)
+    }
+    fn display(&mut self, n: Name) -> Name {
+        if let Some(&d) = self.views.copy_of.get(&n).or_else(|| self.views.minted.get(&n)) {
+            return d;
+        }
+        match self.env.name_key(n).clone() {
+            NameKey::Root => n,
+            NameKey::Str(pre, s) => {
+                let p = self.display(pre);
+                if p == pre { n } else { self.env.str_name(p, &s) }
+            }
+            NameKey::Num(pre, i) => {
+                let p = self.display(pre);
+                if p == pre { n } else { self.env.num_name(p, i) }
+            }
+        }
+    }
+    /// Whether display name `n` has copies or a view-specific declaration: terms naming it depend on the view.
+    pub fn repeated(&self, n: Name) -> bool {
+        self.views.copies.contains_key(&n) || self.views.local.contains_key(&n)
+    }
+    /// Changes whenever the current view's resolution of some display name changes.
+    pub fn view_generation(&self) -> u64 {
+        self.views.generation
+    }
+    /// Note an export name record with component `part`.
+    pub(crate) fn read_name_part(&mut self, part: &str) {
+        if part == COPY {
+            self.views.read_copy_component = true;
+        }
+    }
+    /// Reject an export's declaration of a name with the reserved component [`COPY`]. Export names only have it
+    /// after a name record with that component.
+    pub(crate) fn reject_copy_name(&self, n: Name) -> Result<()> {
+        if !self.views.read_copy_component {
+            return Ok(());
+        }
+        self.screen_copy_name(n)
+    }
+    /// Only [`Input::declaration_name`] makes names with the reserved component [`COPY`]. An unknown handle is
+    /// left to the declaration's own validation.
+    pub(crate) fn screen_copy_name(&self, n: Name) -> Result<()> {
+        if self.env.name_keys.try_get(n as usize).is_none() {
+            return Ok(());
+        }
+        if has_copy_component(&self.env, n) && !self.views.minted.contains_key(&n) {
+            return Err(format!("invalid declaration '{}', it uses the reserved component '{COPY}'", self.env.names[n as usize]).into());
+        }
+        Ok(())
+    }
+    pub(crate) fn screen_copy_names(&self, names: &[Name]) -> Result<()> {
+        let mut i = 0;
+        while i < names.len() {
+            self.screen_copy_name(names[i])?;
+            i += 1;
+        }
+        Ok(())
+    }
+    pub(crate) fn in_module(&self) -> bool {
+        self.views.current.is_some()
+    }
+    /// Record the declarations `names`, just installed in the current module, with the recursors generated for
+    /// the inductive `types` among them (`T.rec`, and the nested `T.rec_i` of the first).
+    pub(crate) fn register_installed(&mut self, names: &[Name], types: &[Name]) {
+        let mut installed = names.to_vec();
+        let mut i = 0;
+        while i < types.len() {
+            installed.push(self.env.str_name(types[i], "rec"));
+            i += 1;
+        }
+        if let Some(&first) = types.first() {
+            let mut k: u64 = 1;
+            loop {
+                let mut suffix = String::from("rec_");
+                crate::env::push_decimal(&mut suffix, k);
+                let n = self.env.str_name(first, &suffix);
+                if !self.env.decls.contains_key(&n) {
+                    break;
+                }
+                installed.push(n);
+                k += 1;
+            }
+        }
+        let mut i = 0;
+        while i < installed.len() {
+            let n = installed[i];
+            i += 1;
+            // An identical redeclaration installs nothing.
+            if self.views.owner.contains_key(&n) {
+                continue;
+            }
+            let display = self.display_name(n);
+            self.views.register(n, display, &self.env);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "views_tests.rs"]
+mod tests;
