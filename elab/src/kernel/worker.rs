@@ -1150,15 +1150,16 @@ mod tests {
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
-        for success in [true, true, false, true, true, false] {
+        // The refused theorem is replaced by an axiom at its type (`addAsAxiom`).
+        for success in [true, true, true, true, true, false] {
             let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.is_ok(), success);
         }
-        for expected in [vec![1], vec![0]] {
+        for expected in [vec![1], vec![1]] {
             let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.unwrap(), expected);
         }
         assert!(output.is_empty());
-        assert_eq!(kernel.input.count, 2);
+        assert_eq!(kernel.input.count, 3);
     }
 }
