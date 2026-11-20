@@ -10,6 +10,9 @@ WRITER = 'bench/term-elab/export/LeapExport'
 
 
 def revision(rev):
+    if not subprocess.check_output(['git', '-C', REPO, 'ls-tree', rev, f'{WRITER}/Binary.lean']):
+        return 'no-module-binary'
+
     def source(file):
         return subprocess.check_output(['git', '-C', REPO, 'show', f'{rev}:{WRITER}/{file}.lean'])
 
