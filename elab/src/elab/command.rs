@@ -361,6 +361,13 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Hide preloaded declarations while replaying a command. In a source build, earlier declarations
+    /// under the new name's namespace are already in scope, including their generated auxiliaries.
+    pub(super) fn hide_existing_file_targets(&mut self, names: &[Name]) {
+        let existing: Vec<_> = names.iter().copied().filter(|&n| self.m.env().index_of(n).is_some()).collect();
+        self.m.set_hidden(&existing);
+    }
+
     fn file_declaration_in_context(&mut self, c: &Syntax) -> R<()> {
         let mods = c.arg(0);
         let d = c.arg(1);
@@ -380,7 +387,7 @@ impl<C: Core> Elab<C> {
         let private = self.decl_private(&mods);
         let name = self.file_decl_name(c)?;
         self.reset();
-        self.m.set_hidden(&[name]);
+        self.hide_existing_file_targets(&[name]);
         self.decl_name = name;
         self.set_exporting(!private);
         let vars = self.scope.vars.clone();
@@ -461,7 +468,7 @@ impl<C: Core> Elab<C> {
                 names.push(me.file_decl_name(d)?);
             }
             me.reset();
-            me.m.set_hidden(&names);
+            me.hide_existing_file_targets(&names);
             let mut views = Vec::new();
             for (i, d) in cmds.iter().enumerate() {
                 views.push(me.mutual_view(d, names[i], privates[i])?);
@@ -668,10 +675,10 @@ impl<C: Core> Elab<C> {
             names = users.iter().map(|&n| self.m.st().names.str(n, "_functor")).collect();
             hidden.extend(&names);
             self.reset();
-            self.m.set_hidden(&hidden);
+            self.hide_existing_file_targets(&hidden);
         } else {
             self.reset();
-            self.m.set_hidden(&names);
+            self.hide_existing_file_targets(&names);
         }
         let name = names[0];
         self.decl_name = name;
