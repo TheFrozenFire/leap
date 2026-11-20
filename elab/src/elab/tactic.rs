@@ -30,7 +30,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkTacticMVar`: a metavariable of type `ty` solved by the `by` block `stx` later.
     pub(super) fn mk_tactic_mvar(&mut self, stx: &Syntax, ty: Expr, kind: super::TacticMVarKind, delay_on_mvars: bool) -> R<Expr> {
         if self.scope_option("debug.byAsSorry").as_deref() == Some("true") && self.m.is_prop(ty) {
-            return self.mk_labeled_sorry(stx, ty, false, true);
+            return self.with_ref(stx, |me| me.mk_labeled_sorry(ty, false, true));
         }
         let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
@@ -65,7 +65,7 @@ impl<C: Core> Elab<C> {
         let (ctx, ty) = (d.lctx, d.ty);
         let outer = self.m.lctx();
         self.m.set_lctx(ctx);
-        let sorry = self.mk_labeled_sorry(stx, ty, true, true);
+        let sorry = self.with_ref(stx, |me| me.mk_labeled_sorry(ty, true, true));
         self.m.set_lctx(outer);
         self.m.assign(goal, sorry?);
         Ok(())

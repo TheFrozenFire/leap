@@ -28,7 +28,6 @@ kinds! {
     pipe_proj = "Lean.Parser.Term.pipeProj",
     dot_ident = "Lean.Parser.Term.dotIdent",
     hole = "Lean.Parser.Term.hole",
-    sorry = "Lean.Parser.Term.sorry",
     synthetic_hole = "Lean.Parser.Term.syntheticHole",
     sorry = "Lean.Parser.Term.sorry",
     type_of = "Lean.Parser.Term.typeOf",

@@ -1256,7 +1256,7 @@ impl<C: Core> Elab<C> {
 
     fn synthetic_sorry_for(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let ty = expected.unwrap_or_else(|| self.m.new_type_mvar());
-        self.mk_labeled_sorry(stx, ty, true, false)
+        self.with_ref(stx, |me| me.mk_labeled_sorry(ty, true, false))
     }
 
     fn exception_to_sorry(&mut self, ex: Ex, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {

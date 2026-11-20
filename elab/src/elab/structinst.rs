@@ -1017,7 +1017,7 @@ impl<C: Core> Elab<C> {
         for p in pending {
             if let Some(id) = self.field_mvar(p.field.value) {
                 let ty = self.m.mdecl(id).ty;
-                let sorry = self.mk_labeled_sorry(stx, ty, true, true)?;
+                let sorry = self.with_ref(stx, |me| me.mk_labeled_sorry(ty, true, true))?;
                 self.m.assign(id, sorry);
             }
         }
