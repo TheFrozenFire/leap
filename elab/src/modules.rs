@@ -393,18 +393,21 @@ mod tests {
                 for (m, v) in &records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); replay.add_record(&mut st.names, &r, *m); }
                 replay.view(&st.names, |m, private| m == ALWAYS || modules.sees_entry(&visible, m, || private));
                 assert_eq!(info.aliases, replay.aliases);
-                assert_eq!(info.inst_index, replay.inst_index);
                 assert_eq!(info.namespaces, replay.namespaces);
                 let red = st.names.of("red");
                 assert_eq!(info.red.get(&red), replay.red.get(&red));
                 assert!(info.red.get(&red).is_some());
-                for &i in info.inst_index.values() {
-                    assert_eq!(info.instance_priority(i), replay.instances[i as usize].prio);
+                for entry in info.instances.iter() {
+                    let slot = info.inst_index.get(&entry.name);
+                    assert_eq!(slot, replay.inst_index.get(&entry.name));
+                    if let Some(i) = slot {
+                        assert_eq!(info.instance_priority(i), replay.instances[i as usize].prio);
+                    }
                 }
                 let first_public = info.instances.iter().position(|e| e.name == public).unwrap();
                 assert_eq!(info.instance_priority(first_public as u32), replay.instances[first_public].prio);
-                assert_eq!(info.inst_index.contains_key(&private), m != b);
-                assert!(info.inst_index.contains_key(&public));
+                assert_eq!(info.inst_index.get(&private).is_some(), m != b);
+                assert!(info.inst_index.get(&public).is_some());
             }
         }
         // Project sources arrive as the build proceeds; retiring cached prefixes must preserve their replay.
@@ -431,7 +434,9 @@ mod tests {
             for (source, v) in &built_records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); replay.add_record(&mut st.names, &r, *source); }
             replay.view(&st.names, |source, private| source == ALWAYS || modules.sees_entry(&visible, source, || private));
             assert_eq!(project.aliases, replay.aliases);
-            assert_eq!(project.inst_index, replay.inst_index);
+            for entry in project.instances.iter() {
+                assert_eq!(project.inst_index.get(&entry.name), replay.inst_index.get(&entry.name));
+            }
             let first_public = project.instances.iter().position(|e| e.name == public).unwrap();
             assert_eq!(project.instance_priority(first_public as u32), replay.instances[first_public].prio);
         }

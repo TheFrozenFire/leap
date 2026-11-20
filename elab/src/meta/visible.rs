@@ -236,7 +236,7 @@ impl Meta {
                 let n = self.info.instances[i].name;
                 // As at load: a re-registered instance keeps its first slot, with the new priority.
                 match self.info.inst_index.get(&n) {
-                    Some(&j) => self.info.set_instance_priority(j, self.info.instances[i].prio),
+                    Some(j) => self.info.set_instance_priority(j, self.info.instances[i].prio),
                     None => {
                         let keys = self.info.inst_keys(i).to_vec();
                         self.inst_trie.insert(&keys, i as u32);
