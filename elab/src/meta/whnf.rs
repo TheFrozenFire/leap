@@ -897,7 +897,7 @@ impl Meta {
     }
 
     /// The boolean records whether this visit left both the expression and the meta state untouched.
-    /// Such application prefixes can be reused throughout this input DAG. Binders allocate fresh
+    /// Such subterms can be reused throughout this input DAG. Binders allocate fresh
     /// names on each occurrence, and a marked matcher can synthesize a pending instance.
     fn smart_unfolding_visit(&mut self, e: Expr, inert: &mut FxHashSet<Expr>) -> Option<(Expr, bool)> {
         match self.st.get(e) {
@@ -949,8 +949,10 @@ impl Meta {
                 }
                 Some((result, pure))
             }
+            E::Proj(..) | E::MData(..) if inert.contains(&e) => Some((e, true)),
             E::Proj(s, i, x) => {
                 let (value, pure) = self.smart_unfolding_visit(x, inert)?;
+                if pure { inert.insert(e); }
                 Some((if x == value { e } else { self.st.mk(E::Proj(s, i, value)) }, pure))
             }
             E::MData(kv, x) if self.st.annotation_key(kv) == Some("sunfoldMatch") => {
@@ -958,6 +960,7 @@ impl Meta {
             }
             E::MData(kv, x) => {
                 let (value, pure) = self.smart_unfolding_visit(x, inert)?;
+                if pure { inert.insert(e); }
                 Some((if x == value { e } else { self.st.mdata(kv, value) }, pure))
             }
             _ => Some((e, true)),
@@ -1464,13 +1467,14 @@ mod tests {
     #[test]
     fn smart_unfolding_shares_inert_applications_and_visits_each_binder_occurrence() {
         let (mut m, x) = nat_variable();
-        let mut dag = x;
+        let projected = m.st.mk(E::Proj(m.k.nat, 0, x));
+        let mut dag = mark(&mut m, "noindex", projected);
         for _ in 0..64 {
             dag = m.st.app(dag, dag);
         }
         let mut inert = FxHashSet::default();
         assert_eq!(m.smart_unfolding_visit(dag, &mut inert), Some((dag, true)));
-        assert_eq!(inert.len(), 64);
+        assert_eq!(inert.len(), 66);
 
         let ty = m.st.cnst(m.k.nat, &[]);
         let b = m.st.bvar(0);
