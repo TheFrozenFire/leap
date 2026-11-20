@@ -106,9 +106,9 @@ PY
     [ -e "$s/$d/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean" ] || (cd "$s/$d" && lake exe cache get > /dev/null 2>&1)
   done
 ) || true
-# Disk: a job needs room (lib.sh's FREE_MIN_GB). Below 35 GB free (about what a large VM's shared data, toolchains and
-# system leave), what is made again when missing goes, least recently used first, until 35 GB are free; what was used
-# in the last six hours goes only while below 25 GB. On a kernel VM first Lake's cache artifacts outside the host's
+# Disk: a job needs room (lib.sh's FREE_MIN_GB; a validation lane's builds and parts take about 25 GB). Below 45 GB
+# free, what is made again when missing goes, least recently used first, until 45 GB are free (a large VM's shared
+# data, toolchains and system leave about 50); what was used in the last six hours goes only while below 35 GB. On a kernel VM first Lake's cache artifacts outside the host's
 # working set (rk-lake/.keep, from rk-keep.py, and the kernel worktrees' builds). The candidates: kernel base files (the
 # gate rebuilds a missing one), leap-elab's cache files (leap-cache; its native objects last, since everything else in
 # it is made from them in seconds, and their compilation takes minutes), the build directories of the clone's
@@ -116,7 +116,7 @@ PY
 # ~/code/leap-scratch's entries outside the shared data (job outputs, which remote-run copied back to the host, and
 # caches), ~/validate's outputs and this user's files in /tmp.
 free_gb() { df -BG --output=avail $H | tail -1 | tr -dc 0-9; }
-if [ "$(free_gb)" -lt 35 ] && [ -d $H/rk-lake/artifacts ]; then
+if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ]; then
   (
     set +e
     keep=$(mktemp)
@@ -125,11 +125,11 @@ if [ "$(free_gb)" -lt 35 ] && [ -d $H/rk-lake/artifacts ]; then
     rm -f $keep
   ) || true
 fi
-[ "$(free_gb)" -ge 35 ] || SHARED_ROOTS=${SHARED_ROOTS:-} python3 - <<'EOF' || true
+[ "$(free_gb)" -ge 45 ] || SHARED_ROOTS=${SHARED_ROOTS:-} python3 - <<'EOF' || true
 import os, shutil, subprocess, time
 H = '/home/agent'
 S = f'{H}/code/leap-scratch'
-TARGET = 35
+TARGET = 45
 
 
 def free():
@@ -200,7 +200,7 @@ for n in os.listdir('/tmp'):
 # Entries used in the last six hours (the native environment the last job built, say) go only when the disk would
 # otherwise stay below what a lease needs (lib.sh's FREE_MIN_GB): on a VM whose shared data leaves less than TARGET
 # free, the target is out of reach, and pruning them would only make the next job build them again.
-FLOOR, RECENT = 25, 6 * 3600
+FLOOR, RECENT = 35, 6 * 3600
 OBJECTS, WORK = f'{H}/leap-cache/native/objects/', f'{H}/leap-cache/native/work/'
 before, removed, now = free(), 0, time.time()
 for target, recent in ((TARGET, False), (FLOOR, True)):
