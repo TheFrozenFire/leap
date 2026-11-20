@@ -45,8 +45,6 @@ pub struct ElabSaved<C: Core> {
     mvar_errors: super::mvar_errors::MVarErrors,
     level_names: usize,
     next_param_idx: u32,
-    auto_bound_sorries: Vec<String>,
-    unknown_dotted: Option<String>,
     let_recs: usize,
 }
 
@@ -135,8 +133,6 @@ impl<C: Core> Elab<C> {
             mvar_errors: self.mvar_errors.clone(),
             level_names: self.level_names.len(),
             next_param_idx: self.next_param_idx,
-            auto_bound_sorries: self.auto_bound_sorries.clone(),
-            unknown_dotted: self.unknown_dotted.clone(),
             let_recs: self.let_recs_to_lift.len(),
         }
     }
@@ -148,8 +144,6 @@ impl<C: Core> Elab<C> {
         self.mvar_errors = s.mvar_errors.clone();
         self.level_names.truncate(s.level_names);
         self.next_param_idx = s.next_param_idx;
-        self.auto_bound_sorries = s.auto_bound_sorries.clone();
-        self.unknown_dotted = s.unknown_dotted.clone();
         self.let_recs_to_lift.truncate(s.let_recs);
         self.restore_env(&s.env);
     }
@@ -455,10 +449,13 @@ impl<C: Core> Elab<C> {
     ) -> R<()> {
         let k = f.kind();
         if k == self.k.choice {
-            for alt in f.args() {
-                self.elab_app_fn(alt, lvals.clone(), named, args, expected, explicit, ellipsis, true, base, results)?;
-            }
-            return Ok(());
+            // Without `errToSorry`: each alternative's failure is its own result.
+            return self.without_err_to_sorry(|me| {
+                for alt in f.args() {
+                    me.elab_app_fn(alt, lvals.clone(), named, args, expected, explicit, ellipsis, true, base, results)?;
+                }
+                Ok(())
+            });
         }
         // `elabPipeProj` passes `e |>.f args`'s arguments on only at the top: as the function of further projections or
         // arguments, it is no `elabAppFn` projection form but a term elaborated first.
@@ -561,10 +558,6 @@ impl<C: Core> Elab<C> {
             Ok(c) if c.is_empty() => {
                 let d = self.m.st().names.erase_macro_scopes(n);
                 let msg = format!("Unknown identifier `{}`", self.m.st().names.display(d));
-                let root = self.m.st_ref().names.root(n);
-                if self.auto_bound.is_some() && root != n && self.auto_bound_name_ok(root) {
-                    self.unknown_dotted = Some(msg.clone());
-                }
                 results.push((err(msg), None));
                 return Ok(());
             }
@@ -575,18 +568,21 @@ impl<C: Core> Elab<C> {
             }
         };
         let overloaded = overloaded || cands.len() > 1;
-        for (fe, fields) in cands {
-            let mut lv: Vec<LVal> = fields.into_iter().map(|f| LVal::Field(f, Vec::new())).collect();
-            lv.extend(lvals.iter().cloned());
-            let (named2, args2) = (named.to_vec(), args.to_vec());
-            self.observe(base, overloaded, results, move |me| {
-                // `elabAppFn`'s `addTermInfo` for the function the identifier resolved to.
-                me.add_term_info(id, fe, expected, None, super::info_tree::Elaborator::Anonymous, false);
-                let e = me.elab_app_lvals(fe, lv, named2, args2, expected, explicit, ellipsis)?;
-                if overloaded { me.ensure_has_type(expected, e) } else { Ok(e) }
-            })?;
-        }
-        Ok(())
+        // `elabAppFnResolutions`: `errToSorry` only for a single resolution.
+        self.with_err_to_sorry(cands.len() == 1, |me| {
+            for (fe, fields) in cands {
+                let mut lv: Vec<LVal> = fields.into_iter().map(|f| LVal::Field(f, Vec::new())).collect();
+                lv.extend(lvals.iter().cloned());
+                let (named2, args2) = (named.to_vec(), args.to_vec());
+                me.observe(base, overloaded, results, move |me| {
+                    // `elabAppFn`'s `addTermInfo` for the function the identifier resolved to.
+                    me.add_term_info(id, fe, expected, None, super::info_tree::Elaborator::Anonymous, false);
+                    let e = me.elab_app_lvals(fe, lv, named2, args2, expected, explicit, ellipsis)?;
+                    if overloaded { me.ensure_has_type(expected, e) } else { Ok(e) }
+                })?;
+            }
+            Ok(())
+        })
     }
 
     /// `.id` with the namespace of the expected type's head.
@@ -1105,8 +1101,11 @@ impl<C: Core> Elab<C> {
             Arg::Expr(v) => v,
             Arg::Stx(stx) => self.elab(&stx, Some(et))?,
         };
-        // `ensureArgType`.
-        let v = self.ensure_has_type_of(Some(et), v, Some(s.f))?;
+        // `ensureArgType`: under `errToSorry`, a mismatch is logged and the argument is a `sorry`.
+        let v = match self.ensure_has_type_of(Some(et), v, Some(s.f)) {
+            Err(ex @ Ex::Error(_)) if self.err_to_sorry && !ex.is_runtime() => self.exception_to_sorry(&ex, Some(et))?,
+            r => r?,
+        };
         self.add_new_arg(s, v);
         Ok(())
     }
@@ -1400,7 +1399,8 @@ impl<C: Core> Elab<C> {
                 let code = self.eval_syntax_constant(c)?;
                 let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]);
                 let et = self.m.consume_type_annotations(pt);
-                let mv = self.mk_tactic_mvar(&by, et, false);
+                let E::Pi(arg_name, ..) = self.m.st().get(s.ftype) else { unreachable!() };
+                let mv = self.mk_tactic_mvar(&by, et, false, super::tactic::TacticKind::AutoParam(arg_name));
                 self.add_new_arg(s, mv);
                 return Ok(true);
             }

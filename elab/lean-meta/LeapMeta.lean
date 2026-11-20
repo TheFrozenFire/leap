@@ -254,7 +254,8 @@ up as its own: the metavariable as an expression, and what its kind needs. -/
 inductive PendingOut where
   | typeClass (mvar : Expr)
   | coe (mvar : Expr) (expectedType e : Expr)
-  | tactic (mvar : Expr) (code : Syntax) (delayOnMVars : Bool)
+  /-- `kind`: `TacticMVarKind`'s constructor index, with its names (`.anonymous` where it has fewer). -/
+  | tactic (mvar : Expr) (code : Syntax) (kind : Nat) (name₁ name₂ : Name) (delayOnMVars : Bool)
   | postponed (mvar : Expr) (stx : Syntax)
 
 /-- The synthetic metavariables pending in `ts` (`Term.State.pendingMVars`), in registration order. -/
@@ -263,7 +264,11 @@ def pendingOuts (ts : Term.State) : Array PendingOut :=
     match d.kind with
     | .typeClass .. => .typeClass (.mvar m)
     | .coe _ expectedType e .. => .coe (.mvar m) expectedType e
-    | .tactic code _ _ delayOnMVars => .tactic (.mvar m) code delayOnMVars
+    | .tactic code _ kind delayOnMVars =>
+      match kind with
+      | .term => .tactic (.mvar m) code 0 .anonymous .anonymous delayOnMVars
+      | .autoParam argName => .tactic (.mvar m) code 1 argName .anonymous delayOnMVars
+      | .fieldAutoParam fieldName structName => .tactic (.mvar m) code 2 fieldName structName delayOnMVars
     | .postponed .. => .postponed (.mvar m) d.stx
 
 /-- The synthetic metavariables pending in the term state, taken out of it for the native synthesis loop, which
@@ -484,7 +489,8 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
       nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], infoTrees := #[] }
 
 /-- What exception `e` is, for the native caller: an error (0) with its message, a postponement (1), a stuck
-unification (2), a rejected syntax (3), an abort after logged errors (4), another internal exception (5), named, or a tactic abort (6). -/
+unification (2), a rejected syntax (3), a command abort after logged errors (4), another internal exception (5), named, a
+tactic abort (6) or a term abort (7). -/
 def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat × String) := do
   match e with
   | .error .. => return (0, ← msgString env opts e.toMessageData)
@@ -493,6 +499,7 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     if id == isDefEqStuckExceptionId then return (2, "")
     if id == unsupportedSyntaxExceptionId then return (3, "")
     if id == abortTacticExceptionId then return (6, "")
+    if id == abortTermExceptionId then return (7, "")
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
 
@@ -590,7 +597,13 @@ instantiated; the synthetic metavariables it leaves pending go back to the nativ
 def runTerm (s : FrameSpec) (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr) : IO (Out Expr) :=
   runFrame s do
     markTermStateRoot
-    instantiateMVars (← elabFn stx expectedType?)
+    -- `elabUsingElabFnsAux`: under `errToSorry`, an error or a term abort is logged and the term is a `sorry`.
+    let e ← try elabFn stx expectedType? catch ex => match ex with
+      | .error .. =>
+        if (← read).errToSorry then Term.exceptionToSorry ex expectedType? else throw ex
+      | .internal id _ =>
+        if (← read).errToSorry && id == abortTermExceptionId then Term.exceptionToSorry ex expectedType? else throw ex
+    instantiateMVars e
 
 /-! Simprocs of a native simp run: the sets a `simp` call uses, and what a simproc it calls back runs in. -/
 
@@ -714,6 +727,14 @@ def mkPostponeException (_ : Unit) : Exception :=
 /-- The internal exception that stops tactic execution after diagnostics have been logged. -/
 def mkAbortTacticException (_ : Unit) : Exception :=
   .internal abortTacticExceptionId
+
+/-- The internal exception that stops a term's elaboration after its errors have been logged. -/
+def mkAbortTermException (_ : Unit) : Exception :=
+  .internal abortTermExceptionId
+
+/-- The internal exception that stops a command after its errors have been logged. -/
+def mkAbortCommandException (_ : Unit) : Exception :=
+  .internal abortCommandExceptionId
 
 /-- The restart requested by an auto-bound identifier in a native term callback. -/
 def mkAutoBoundException (n : Name) : Exception :=

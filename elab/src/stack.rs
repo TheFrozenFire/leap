@@ -40,6 +40,11 @@ pub fn ok() -> bool {
     false
 }
 
+/// Whether the limit was exceeded since the last `take_exceeded`.
+pub fn exceeded() -> bool {
+    EXCEEDED.with(|e| e.get())
+}
+
 /// Whether the limit was exceeded since the last call, which clears the record.
 pub fn take_exceeded() -> bool {
     EXCEEDED.with(|e| e.replace(false))

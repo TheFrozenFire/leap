@@ -219,13 +219,26 @@ pub enum Ex {
     Stuck,
     /// An unbound identifier to bind as an implicit argument (Lean's `autoBoundImplicitLocal`).
     AutoBound(crate::name::Name),
-    /// Lean code stopped after logging its errors (Lean's abort exceptions), which fail the command at its end.
+    /// The command stopped after logging its errors (Lean's `throwAbortCommand`), which fail it at its end.
     Abort,
+    /// A term's elaboration stopped after logging its errors (Lean's `throwAbortTerm`): `sorry` under `errToSorry`.
+    AbortTerm,
     /// Stop the current tactic sequence after logging errors (Lean’s `throwAbortTactic`).
     AbortTactic,
 }
 
 pub type R<T> = Result<T, Ex>;
+
+impl Ex {
+    /// Lean's `Exception.isRuntime`: a heartbeat or recursion-depth error (the native stack guard's too), which
+    /// `try … catch` lets through.
+    pub fn is_runtime(&self) -> bool {
+        match self {
+            Ex::Error(m) => m.starts_with("(deterministic) timeout") || m.contains("maximum recursion depth") || crate::stack::exceeded(),
+            _ => false,
+        }
+    }
+}
 
 /// Lean's `maxRecDepthErrorMessage`.
 pub const MAX_REC_DEPTH_MESSAGE: &str = "maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit\nuse `set_option diagnostics true` to get diagnostic information";

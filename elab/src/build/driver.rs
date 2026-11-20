@@ -592,7 +592,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             // Errors Lean code logged while the command ran fail it, as a command whose log has errors fails; they are
             // the command's whether or not it failed otherwise (an abort's message is made of them).
             let r = match r {
-                Err(crate::meta::Ex::Abort | crate::meta::Ex::AbortTactic) => r,
+                Err(crate::meta::Ex::Abort | crate::meta::Ex::AbortTerm | crate::meta::Ex::AbortTactic) => r,
                 r => match (r, e.command_logged_errors()) {
                     (Ok(()), errs) if !errs.is_empty() => Err(crate::meta::Ex::Error(errs.join("\n").into())),
                     (r, _) => r,
@@ -900,7 +900,7 @@ fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> 
         Ex::Postpone => "postponed".to_string(),
         Ex::Stuck => "stuck".to_string(),
         Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st.names.display(n)),
-        Ex::Abort | Ex::AbortTactic => e.logged_errors_message(),
+        Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => e.logged_errors_message(),
     }
 }
 

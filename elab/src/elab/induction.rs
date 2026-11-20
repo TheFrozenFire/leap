@@ -821,8 +821,9 @@ impl<C: Core> Elab<C> {
         {
             return Ok(*e);
         }
+        // `elabTermForElim`: without `errToSorry` and `heedElabAsElim`.
         let saved = std::mem::replace(&mut self.heed_elab_as_elim, false);
-        let r = self.with_synthesize_as(super::Postpone::Partial, |me| me.elab_term(&term, None, true, false));
+        let r = self.without_err_to_sorry(|me| me.with_synthesize_as(super::Postpone::Partial, |me| me.elab_term(&term, None, true, false)));
         self.heed_elab_as_elim = saved;
         let e = self.m.instantiate_mvars(r?);
         let e = self.eta_elim(e);
