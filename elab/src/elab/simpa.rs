@@ -17,13 +17,15 @@ impl<C: Core> Elab<C> {
             Some((rest.arg(4), rest.arg(5)))
         };
         let args = rest.arg(3).arg(0);
-        self.enter_goal(g);
-        let mut ctx = self.simp_ctx(rest.arg(2).nargs() != 0, &rest.arg(0), &args, super::simp_args::SimpKind::Simp)?;
-        ctx.disch = Self::discharger(&rest.arg(1));
-        ctx.cfg.auto_unfold |= stx.arg(2).nargs() != 0;
-        ctx.cfg.fail_if_unchanged = false;
         let lctx = self.m.lctx();
-        let result = self.simpa_goal(stx, &initial, &mut ctx, g, using.as_ref(), reducible, goals);
+        self.enter_goal(g);
+        let result = (|| {
+            let mut ctx = self.simp_ctx(rest.arg(2).nargs() != 0, &rest.arg(0), &args, super::simp_args::SimpKind::Simp)?;
+            ctx.disch = Self::discharger(&rest.arg(1));
+            ctx.cfg.auto_unfold |= stx.arg(2).nargs() != 0;
+            ctx.cfg.fail_if_unchanged = false;
+            self.simpa_goal(stx, &initial, &mut ctx, g, using.as_ref(), reducible, goals)
+        })();
         self.m.set_lctx(lctx);
         let stats = result?;
         if self.m.opts().simp_trace || stx.arg(1).nargs() != 0 {
@@ -32,6 +34,7 @@ impl<C: Core> Elab<C> {
             let replacement = self.simpa_only(stx, &only, using.as_ref().map(|(_, arg)| arg));
             self.add_tactic_suggestion(&stx.arg(0), stx, &replacement)?;
         }
+        self.report_simp_diag(&stats.diag)?;
         self.prune(goals);
         goals.extend(tail);
         Ok(())
