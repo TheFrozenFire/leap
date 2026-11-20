@@ -42,9 +42,17 @@ impl MessageLog {
         log.items.push_back(Rc::new(message));
     }
 
+    pub fn iter_from(&self, from: usize) -> impl Iterator<Item = &Rc<Message>> {
+        self.0.iter().flat_map(move |log| log.items.iter().skip(from))
+    }
+
+    pub fn has_errors_since(&self, from: usize) -> bool {
+        self.has_errors() && (from == 0 || self.iter_from(from).any(|m| m.severity == Severity::Error))
+    }
+
     pub fn errors_since(&self, from: usize) -> Vec<String> {
         if !self.has_errors() { return Vec::new(); }
-        self.0.iter().flat_map(|log| log.items.iter().skip(from))
+        self.iter_from(from)
             .filter(|m| m.severity == Severity::Error).map(|m| m.text.clone()).collect()
     }
 
@@ -77,7 +85,9 @@ impl<C: Core> Elab<C> {
         result
     }
 
-    pub(crate) fn has_errors(&self) -> bool { self.messages.has_errors() }
+    pub(crate) fn has_errors(&self) -> R<bool> {
+        super::lean_meta::has_errors(self)
+    }
 
     pub(crate) fn log_at(&mut self, reference: &Syntax, severity: Severity, msg: MessageData) -> R<()> {
         let reference = if reference.head_pos().is_some() { reference } else { self.get_ref() }.clone();
@@ -146,7 +156,7 @@ mod tests {
         el.log_at(&r, Severity::Error, "discard".into()).unwrap();
         let failed = el.save_elab();
         el.restore_elab(&base);
-        assert!(!el.has_errors());
+        assert!(!el.has_errors().unwrap());
         el.log_at(&r, Severity::Warning, "keep".into()).unwrap();
         let good = el.save_elab();
         el.restore_elab(&failed);

@@ -145,6 +145,17 @@ def runOptions (opts : Options) : BaseIO Options := do
 that called it (its `Core.State` or, for `elabCommand`, its `Command.State`), else in the module's messages. -/
 @[extern "leap_pass_messages"] opaque passMessages : Array Message → BaseIO Unit
 
+/-- Messages already present when native elaboration invokes Lean. The parent log belongs to
+the enclosing Lean callback and the array contains the messages emitted natively since entry. -/
+@[extern "leap_messages_before_frame"] opaque messagesBeforeFrame : BaseIO (Option MessageLog × Array Message)
+
+def coreStateMessages (s : Core.State) : MessageLog := s.messages
+def commandStateMessages (s : Command.State) : MessageLog := s.messages
+
+private def reportedMessages : BaseIO MessageLog := do
+  let (parent?, pending) ← messagesBeforeFrame
+  return (pending.foldl (·.add ·) (parent?.getD {})).markAllReported
+
 /-- Log the messages `log` of a run in environment `env` with options `opts`, formatted now, in the environment they
 were logged in (Lean's environments are values, while the module environment Lean code sees changes with the native
 scope: `end` deactivates scoped delaborators). -/
@@ -372,7 +383,7 @@ def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
 def FrameSpec.coreState (s : FrameSpec) : BaseIO Core.State := do
   let auxDeclNGen ← auxDeclNGen
   let st : Core.State := {
-    env := s.env, nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen }
+    env := s.env, messages := ← reportedMessages, nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen }
   return st
 
 /-- `Meta.ConfigWithKey` of a configuration's key. -/
@@ -711,6 +722,7 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     fileName, fileMap, quotContext? := s.mainModule, currMacroScope := s.nextMacroScope, ref := s.ref,
     snap? := none, cancelTk? := none }
   let st : Command.State := { Command.mkState s.env {} opts with
+    messages := ← reportedMessages
     scopes := [{
       header := "", opts, currNamespace := s.currNamespace, openDecls := s.openDecls,
       levelNames := s.levelNames, isPublic := s.isPublic, isMeta := s.isMetaSection,

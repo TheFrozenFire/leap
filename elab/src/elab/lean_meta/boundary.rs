@@ -199,7 +199,8 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx
     let key = config_key(meta_ctx);
     let mark = rt.host.elab().m.lean_fresh();
     let from = rt.host.elab().messages.len();
-    rt.host.fresh_marks.push((mark, cs_ref, from));
+    let outer = rt.host.message_scope.replace(super::MessageScope { state: cs_ref, command: false, from });
+    rt.host.fresh_marks.push((mark, cs_ref, from, outer));
     Ok(Some(rt.host.elab().m.enter_meta_config(key, zeta_set, univ_approx, in_tc, track, can_unfold)))
 }
 
@@ -282,7 +283,8 @@ pub(super) fn exit_config<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Option<cra
     let Some(old) = old else { return Ok(()) };
     let tracked = rt.host.elab().m.exit_meta_config(old);
     // The names Lean's implementation would have drawn during the call.
-    let (mark, cs_ref, messages0) = rt.host.fresh_marks.pop().expect("an engine call's entry mark");
+    let (mark, cs_ref, messages0, outer) = rt.host.fresh_marks.pop().expect("an engine call's entry mark");
+    rt.host.message_scope = outer;
     // The messages the Lean code it ran logged, in the caller's log, as Lean's one `Core.State` has them.
     if rt.host.elab().messages.len() > messages0 {
         let arr = super::forward_messages(rt, messages0);
@@ -962,6 +964,27 @@ pub(super) fn set_core_decl_ngen(state: O, g: O) {
 fn aux_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(decl_ngen(&mut rt.host) as u64)
 }
+// The parent log is observed as reported by a new Lean frame. Only messages that frame adds
+// return through passMessages; its backtracking and message capture operate on its own state.
+fn messages_before_frame<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
+    let scope = rt.host.message_scope;
+    let parent = match scope {
+        Some(s) => super::env::some(s.log(rt)?.into_object()),
+        None => bx(0),
+    };
+    let pending: Vec<_> = rt.host.elab().messages.iter_from(scope.map_or(0, |s| s.from)).map(|m| {
+        let o = m.lean.as_ref().expect("message in Lean frame").0.0;
+        inc(o);
+        o
+    }).collect();
+    unsafe {
+        let pair = alloc_ctor(0, 2, 0);
+        ctor_set(pair, 0, parent);
+        ctor_set(pair, 1, lean_rt::prims::array::mk_array(&pending));
+        Ok(pair as u64)
+    }
+}
+
 // `passMessages (msgs) : BaseIO Unit`: the messages a run logged, pending until Lean code that called the native
 // elaborator takes them into its log, or the module's messages do.
 fn pass_messages<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -1550,7 +1573,9 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let f = rt.host.fns.begin_forward;
     let begun = rt.call(f, &[bx(0) as u64, bx(0) as u64]).map(|_| ());
     rt.host.forward_depth += 1;
+    let outer_scope = rt.host.message_scope.replace(super::MessageScope { state: s_ref, command: true, from: messages0 });
     let r = begun.and_then(|()| forwarded_command(rt, a, &stx));
+    rt.host.message_scope = outer_scope;
     rt.host.forward_depth = forward_depth;
     rt.host.elab().scope.ns = outer_ns;
     rt.host.elab().scope.public = outer_public;
@@ -2201,6 +2226,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.auxDeclNGen", aux_decl_ngen),
         ("Leap.setAuxDeclNGen", set_aux_decl_ngen),
         ("Leap.passMessages", pass_messages),
+        ("Leap.messagesBeforeFrame", messages_before_frame),
         ("_private.Lean.Meta.InferType.0.Lean.Meta.inferConstType", infer_const_type),
         ("Lean.Meta.synthInstance?", synth_instance),
         ("Lean.Meta.synthInstanceCore?", synth_instance),

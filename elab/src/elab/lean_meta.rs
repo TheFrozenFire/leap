@@ -227,7 +227,8 @@ pub struct MetaHost<C: Core> {
     /// For each running engine call from Lean code: the engine's `lean_fresh` at its start, the caller's Core state
     /// reference (borrowed), whose name generator the call advances and whose log takes the messages its runs logged,
     /// and how many messages were pending at its start.
-    fresh_marks: Vec<(u64, O, usize)>,
+    fresh_marks: Vec<(u64, O, usize, Option<MessageScope>)>,
+    message_scope: Option<MessageScope>,
     /// How many commands Lean code has the native elaborator running (`elabCommand`): their runs' messages are their
     /// Lean callers', whose errors do not fail the native command.
     forward_depth: usize,
@@ -720,6 +721,7 @@ impl<C: Core> Meta<C> {
             term_states: Default::default(),
             unfold_failure: None,
             fresh_marks: Vec::new(),
+            message_scope: None,
             forward_depth: 0,
             forwarded_parser_entries: Vec::new(),
             file_setup: None,
@@ -1459,6 +1461,37 @@ fn message_parts<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> lean_rt::interp::R<
     Ok(parts)
 }
 
+/// The suspended Lean caller's state cell and the first message emitted during its native call.
+#[derive(Copy, Clone)]
+struct MessageScope {
+    state: O,
+    command: bool,
+    from: usize,
+}
+
+impl MessageScope {
+    fn log<C: Core>(self, rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::R<env::State> {
+        let getter = if self.command { "Leap.commandStateMessages" } else { "Leap.coreStateMessages" };
+        let f = rt.find_str(getter).expect("Lean message log accessor");
+        let st = unsafe { *cell_val(self.state) };
+        Ok(env::State(rt.call_borrowing(f, &[st as u64])? as O))
+    }
+}
+
+pub(super) fn has_errors<C: Core>(el: &Elab<C>) -> R<bool> {
+    let ptr = META.get();
+    if ptr.is_null() { return Ok(el.messages.has_errors_since(0)); }
+    let rt = unsafe { &mut (*(ptr as *mut Meta<C>)).rt };
+    let scope = rt.host.message_scope.filter(|_| std::ptr::eq(rt.host.elab, el));
+    let Some(scope) = scope else { return Ok(el.messages.has_errors_since(0)); };
+    if el.messages.has_errors_since(scope.from) { return Ok(true); }
+    let result = scope.log(rt).and_then(|log| {
+        let f = rt.find_str("Lean.MessageLog.hasErrors").expect("Lean.MessageLog.hasErrors");
+        rt.call_borrowing(f, &[log.0 as u64])
+    });
+    result.map(|b| b != 0).map_err(|Trap(s)| crate::meta::Ex::error(s))
+}
+
 /// A retained Lean message, including its full source span, trace and widget data.
 pub(super) struct LeanMessage(env::State);
 
@@ -1515,7 +1548,7 @@ mod message_tests {
             receive_message(rt, original).unwrap();
             rt.host.elab = previous;
             el.log_exception(&err).unwrap();
-            assert!(el.has_errors());
+            assert!(el.has_errors().unwrap());
             assert_eq!(el.command_logged_errors(), ["warning", "warning", "term failed"]);
             assert_eq!(el.take_module_messages(), ["2:2: error: warning", "2:2: error: warning", "2:2: error: term failed"]);
         }).unwrap().join().unwrap();
