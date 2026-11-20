@@ -383,6 +383,9 @@ struct Mapped {
     decls: Vec<(Name, bool, bool, u32)>,
     /// Theorem terms (references held), whether post, the key of their origin (what erases them), priority.
     terms: Vec<(O, bool, Name, u32)>,
+    /// The origins Lean's theorems erased. Erasure keeps a theorem in its tree, so the added theorems include erased
+    /// ones: these are erased again once the theorems are added.
+    erased: Vec<crate::elab::simp_stats::OriginId>,
 }
 
 fn unmapped<T>(why: &str) -> Result<T, String> {
@@ -484,7 +487,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
     // declarations to unfold.
     let thms = unsafe { ctor_get(lctx_ctx, 6) };
     let simp_bases = bases(rt, "Lean.Meta.simpExtensionMapRef", env).map_err(tr)?;
-    let (mut decls, mut terms) = (Vec::new(), Vec::new());
+    let (mut decls, mut terms, mut erased_ids) = (Vec::new(), Vec::new(), Vec::new());
     for i in 0..unsafe { array_size(thms) } {
         let t = unsafe { array_get(thms, i) };
         let base = closest_base(rt, &simp_bases, t);
@@ -493,6 +496,10 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
             let n = native_name(&mut rt.host, simp_bases[j].0);
             // A set without theorems or declarations to unfold has no native index (the export has no entries).
             if rt.host.elab().m.info().simp_set(n).is_some() {
+                // The first theorem set (`thmsArray[0]`) holds the context's erasures.
+                if i == 0 {
+                    ctx.base = Some(n);
+                }
                 ctx.sets.push(n);
                 // Its declarations to unfold (`SimpTheorems.toUnfold`), as the native simp's own contexts take them.
                 rt.host.elab().add_set_unfolds(&mut ctx, n);
@@ -535,11 +542,11 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
             // `Origin.key`: a declaration with its direction, a hypothesis or term by its name.
             let n = native_name(&mut rt.host, unsafe { ctor_get(o, 0) });
             if unsafe { tag(o) } == 0 {
-                ctx.erased_dir.insert((n, unsafe { *ctor_scalar(o, 1, 1) != 0 }));
+                erased_ids.push(crate::elab::simp_stats::OriginId::Decl(n, unsafe { *ctor_scalar(o, 1, 1) != 0 }));
                 // `SimpTheorems.eraseCore` takes an erased declaration out of `toUnfold` too.
                 ctx.unfold.remove(&n);
             } else {
-                ctx.erased.insert(n);
+                erased_ids.push(crate::elab::simp_stats::OriginId::Key(n));
             }
         }
         let mut unfold = Vec::new();
@@ -576,7 +583,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
         inc(disch);
         ctx.lean_disch = Some(LeanDisch(Rc::new(LeanFn { f: disch })));
     }
-    Ok(Mapped { ctx, decls, terms })
+    Ok(Mapped { ctx, decls, terms, erased: erased_ids })
 }
 
 /// The Lean simprocs of `simprocs` (a `SimprocsArray`, borrowed) that the native simp does not implement, into `ctx`,
@@ -843,6 +850,7 @@ fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta:
         let h = to_expr(&mut rt.host, p).map_err(tr)?;
         rt.host.elab().add_hyp_thm_as(&mut m.ctx, h, false, !post, crate::elab::simp_stats::Origin::Other(key), prio)?;
     }
+    m.ctx.erased.extend(m.erased.iter().copied());
     let e = to_expr(&mut rt.host, e).map_err(tr)?;
     rt.host.elab().simp(&mut m.ctx, e)
 }
@@ -957,7 +965,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
 
 /// `Leap.callbackSimpTheorems`'s arguments for the run `ctx`: its simp sets, its declarations to unfold (with the
 /// definitions whose equation it rewrites with) and its erasures.
-fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx) -> [O; 5] {
+fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx) -> [O; 4] {
     use crate::elab::simp::LocalProof;
     let names = |rt: &mut Rt<H<C>>, ns: &[Name]| {
         let os: Vec<O> = ns.iter().map(|&n| super::syntax::lean_name(&mut rt.host, n)).collect();
@@ -968,13 +976,15 @@ fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx) -> [O; 5] {
         LocalProof::Eqn1(c) => Some(c),
         _ => None,
     }));
-    let erased: Vec<Name> = ctx.erased.iter().copied().collect();
-    let (dir, dir_inv): (Vec<Name>, Vec<O>) = ctx.erased_dir.iter().map(|&(n, inv)| (n, bx(inv as usize))).unzip();
-    [names(rt, &ctx.sets), names(rt, &unfold), names(rt, &erased), names(rt, &dir), lean_rt::prims::array::mk_array(&dir_inv)]
+    let (dir, dir_inv): (Vec<Name>, Vec<O>) = ctx.erased.iter().filter_map(|o| match *o {
+        crate::elab::simp_stats::OriginId::Decl(n, inv) => Some((n, bx(inv as usize))),
+        _ => None,
+    }).unzip();
+    [names(rt, &ctx.sets), names(rt, &unfold), names(rt, &dir), lean_rt::prims::array::mk_array(&dir_inv)]
 }
 
 /// `Leap.callbackSimpTheorems` applied to its arguments `fixed` (owned): a `MetaM SimpTheoremsArray`.
-fn callback_thms_closure<C: Core>(rt: &mut Rt<H<C>>, fixed: [O; 5]) -> R<O> {
+fn callback_thms_closure<C: Core>(rt: &mut Rt<H<C>>, fixed: [O; 4]) -> R<O> {
     let f = rt.find_str("Leap.callbackSimpTheorems").expect("Leap.callbackSimpTheorems");
     let f = super::boxed_function(rt, f)?;
     let arity = rt.arity(f).expect("IR of Leap.callbackSimpTheorems");

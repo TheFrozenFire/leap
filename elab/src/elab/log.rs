@@ -85,7 +85,7 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn log_exception(&mut self, ex: &Ex) -> R<()> {
         let msg: MessageData = match ex {
-            Ex::Abort => return Ok(()),
+            Ex::Abort | Ex::AbortTactic => return Ok(()),
             Ex::Error(msg) => msg.clone(),
             Ex::Postpone => "internal exception: postpone".into(),
             Ex::Stuck => "internal exception: isDefEqStuck".into(),
@@ -154,6 +154,7 @@ mod tests {
         el.take_module_messages();
         el.restore_elab(&good);
         el.log_exception(&Ex::Abort).unwrap();
+        el.log_exception(&Ex::AbortTactic).unwrap();
         assert_eq!(el.take_module_messages(), ["1:0: info: first", "1:0: warning: keep"]);
     }
 

@@ -32,6 +32,7 @@ pub struct Fns {
     field_info: u32,
     fvar_alias_info: u32,
     body_info: u32,
+    unused_simp_args_info: u32,
     command_ctx: u32,
     parent_decl_ctx: u32,
     auto_implicit_ctx: u32,
@@ -62,6 +63,7 @@ impl Fns {
             field_info: f("Leap.fieldInfo"),
             fvar_alias_info: f("Leap.fvarAliasInfo"),
             body_info: f("Leap.bodyInfo"),
+            unused_simp_args_info: f("Leap.unusedSimpArgsInfo"),
             command_ctx: f("Leap.commandCtx"),
             parent_decl_ctx: f("Leap.parentDeclCtx"),
             auto_implicit_ctx: f("Leap.autoImplicitCtx"),
@@ -487,6 +489,12 @@ impl Conv {
                 let stx = self.syntax(rt, stx);
                 let value = self.opt_term(rt, *value)?;
                 call(rt, f.body_info, &[stx as u64, value as u64])
+            }
+            Info::UnusedSimpArgs { stx, mask } => {
+                let stx = self.syntax(rt, stx);
+                let mask: Vec<O> = mask.iter().map(|&b| bx(b as usize)).collect();
+                let mask = lean_rt::prims::array::mk_array(&mask);
+                call(rt, f.unused_simp_args_info, &[stx as u64, mask as u64])
             }
         }
     }

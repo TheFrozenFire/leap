@@ -1394,7 +1394,14 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut goals = super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) })?;
     let outer = enter_term_state(rt, a[4] as O);
     let trees0 = rt.host.elab().info.trees.len();
+    let recover = unsafe { *ctor_scalar(a[1] as O, 1, 0) != 0 };
+    let sorry = term_err_to_sorry(a[3] as O);
+    let el = rt.host.elab();
+    let outer_recover = std::mem::replace(&mut el.tactic_recover, recover);
+    let outer_sorry = std::mem::replace(&mut el.err_to_sorry, sorry);
     let r = super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals));
+    rt.host.elab().tactic_recover = outer_recover;
+    rt.host.elab().err_to_sorry = outer_sorry;
     leave_term_state(rt, a[4] as O, outer);
     let r = r?;
     if rt.trace_frames
@@ -1402,20 +1409,22 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     {
         eprintln!("[meta] evalTactic `{}` failed: {e:?}", rt.host.elab().text(&stx).chars().take(200).collect::<String>());
     }
-    let roots: Vec<Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
+    let mut roots: Vec<Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
+    if let Err(crate::meta::Ex::Error(m)) = &r
+        && let Some(s) = m.structure()
+    {
+        roots.extend_from_slice(s.base.roots());
+    }
     leave(rt, ms_ref, old, &roots)?;
     hand_info_trees(rt, trees0, a[8] as O, ms_ref)?;
+    let gl = super::lean_goals(&mut rt.host, &goals);
+    unsafe {
+        dec(*cell_val(ts_ref));
+        *cell_val(ts_ref) = gl;
+    }
     match r {
-        Ok(()) => {
-            let gl = super::lean_goals(&mut rt.host, &goals);
-            unsafe {
-                dec(*cell_val(ts_ref));
-                *cell_val(ts_ref) = gl;
-            }
-            ok(bx(0))
-        }
-        Err(crate::meta::Ex::Error(s)) => meta_error(rt, &s),
-        Err(e) => meta_error(rt, &format!("{e:?}")),
+        Ok(()) => ok(bx(0)),
+        Err(e) => raise(rt, e, meta_ctx, ms_ref, a[7] as O, a[8] as O),
     }
 }
 
@@ -1530,8 +1539,12 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
                 Ok(r as u64)
             }
         }
-        crate::meta::Ex::Stuck | crate::meta::Ex::Postpone => {
-            let f = if matches!(e, crate::meta::Ex::Stuck) { rt.host.fns.mk_stuck_exception } else { rt.host.fns.mk_postpone_exception };
+        crate::meta::Ex::Stuck | crate::meta::Ex::Postpone | crate::meta::Ex::AbortTactic => {
+            let f = match e {
+                crate::meta::Ex::Stuck => rt.host.fns.mk_stuck_exception,
+                crate::meta::Ex::Postpone => rt.host.fns.mk_postpone_exception,
+                _ => rt.host.fns.mk_abort_tactic_exception,
+            };
             let e = rt.call(f, &[bx(0) as u64])? as O;
             unsafe {
                 let r = alloc_ctor(1, 1, 0);
@@ -1559,7 +1572,6 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let outer_depth = std::mem::replace(&mut rt.host.sync.depth, 0);
     rt.host.sync.scanned_revision = None;
     let command = std::mem::replace(&mut rt.host.command, false);
-    let (outer_ns, outer_public, outer_expose) = (rt.host.elab().scope.ns, rt.host.elab().scope.public, rt.host.elab().scope.expose);
     let outer_parser_entries = std::mem::take(&mut rt.host.forwarded_parser_entries);
     let forward_depth = rt.host.forward_depth;
     let f = rt.host.fns.begin_forward;
@@ -1569,9 +1581,6 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let r = begun.and_then(|()| forwarded_command(rt, a, &stx));
     let messages = super::messages::leave(rt, scope);
     rt.host.forward_depth = forward_depth;
-    rt.host.elab().scope.ns = outer_ns;
-    rt.host.elab().scope.public = outer_public;
-    rt.host.elab().scope.expose = outer_expose;
     rt.host.command = command;
     for v in rt.host.sync.versions.drain(..) {
         dec(v.obj);
@@ -1588,6 +1597,8 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             dec(e);
         }
     }
+    // The scopes the command leaves are the caller's (`elabCommand` runs it on `Command.State.scopes`).
+    let scopes = super::scopes::all(rt);
     unsafe {
         let mut st = *cell_val(s_ref);
         if !is_exclusive(st) {
@@ -1596,8 +1607,13 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             st = c;
         }
         ctor_set(st, 4, bx(crate::elab::hygiene::next_scope() as usize));
+        if let Ok(l) = scopes {
+            dec(ctor_get(st, 2));
+            ctor_set(st, 2, l);
+        }
         *cell_val(s_ref) = st;
     }
+    scopes?;
     let f = rt.host.fns.end_forward;
     rt.call(f, &[bx(0) as u64, bx(0) as u64])?;
     messages?;
@@ -1617,15 +1633,12 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     // The command elaborates in the caller's environment: what Lean code added that it no longer sees is gone
     // (`#eval` runs its action after dropping its `_eval`), and the command's later epoch does not bring it back.
     super::forget_unseen(rt, 0, unsafe { ctor_get(state.0, 0) }).map_err(lean_rt::interp::Trap)?;
-    // In the current namespace of Lean's innermost scope (`withWeakNamespace` changes it).
-    let ns = unsafe { super::syntax::native_name(&mut rt.host, ctor_get(ctor_get(ctor_get(state.0, 2), 0), 2)) };
+    // In the caller's scopes (`Command.State.scopes`), which Lean code may have changed (`withWeakNamespace`,
+    // `withScope`, `modifyScope`, the commands it ran).
+    if let Err(e) = super::scopes::set_native(rt, unsafe { ctor_get(state.0, 2) })? {
+        return Ok(Err(e));
+    }
     let opts = rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O;
-    rt.host.elab().scope.ns = ns;
-    // And with the scope's visibility (`isPublic`), which names its declarations private or public.
-    let f = rt.find_str("Leap.commandScopePublic").expect("Leap.commandScopePublic");
-    rt.host.elab().scope.public = rt.call_borrowing(f, &[state.0 as u64])? != 0;
-    let f = rt.find_str("Leap.commandScopeExpose").expect("Leap.commandScopeExpose");
-    rt.host.elab().scope.expose = rt.call_borrowing(f, &[state.0 as u64])? != 0;
     let consts0 = rt.host.elab().effects.consts.len();
     let before = super::env::forwarded_start(rt);
     let parser0 = rt.host.elab().effects.parser.len();
@@ -1693,6 +1706,11 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
 /// `implicitLambda`, `heedElabAsElim`, `isNoncomputableSection`, `isMetaSection`, `ignoreTCFailures`, `inPattern`,
 /// `saveRecAppSyntax`, `holesAsSyntheticOpaque`, `checkDeprecated`).
 const TERM_CTX_HOLES_AS_SYNTHETIC_OPAQUE: usize = 9;
+
+/// The second Bool in Lean's Term.Context.
+fn term_err_to_sorry(ctx: O) -> bool {
+    unsafe { *ctor_scalar(ctx, ctor_num_objs(ctx), 1) != 0 }
+}
 /// The offset of `Term.Context.ignoreTCFailures` among the same `Bool`s.
 const TERM_CTX_IGNORE_TC_FAILURES: usize = 6;
 
@@ -1773,6 +1791,7 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
     let outer_holes = std::mem::replace(&mut rt.host.elab().holes_as_synthetic_opaque, holes_opaque);
+    let outer_sorry = std::mem::replace(&mut rt.host.elab().err_to_sorry, term_err_to_sorry(a[4] as O));
     let outer_ignore = enter_ignore_tc_failures(rt, a[4] as O);
     let outer_auto = enter_auto_bound(rt, a[4] as O)?;
     let aux0 = enter_aux_decls(rt, meta_ctx)?;
@@ -1787,6 +1806,7 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.exts.frames_epoch = frames0;
     rt.host.elab().may_postpone = outer;
     rt.host.elab().holes_as_synthetic_opaque = outer_holes;
+    rt.host.elab().err_to_sorry = outer_sorry;
     rt.host.elab().ignore_tc_failures = outer_ignore;
     rt.host.elab().auto_bound = outer_auto;
     let r = r?;

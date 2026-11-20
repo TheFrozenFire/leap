@@ -451,6 +451,26 @@ fn hash_bytes(bytes: impl Iterator<Item = u8>) -> u64 {
     bytes.fold(0xcbf29ce484222325, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
 }
 
+/// `hash_bytes` of the text of `n`'s last component (a number in decimal), as [`text_hashes`] reads it.
+unsafe fn component_hash(n: O) -> u64 {
+    unsafe {
+        let component = ctor_get(n, 1);
+        if tag(n) == 1 {
+            return hash_bytes(str_bytes(component).iter().copied());
+        }
+        let mut k = if is_scalar(component) { unbx(component) as u64 } else { u64::MAX };
+        let mut digits = [0u8; 20];
+        let mut first = digits.len();
+        loop {
+            first -= 1;
+            digits[first] = b'0' + (k % 10) as u8;
+            k /= 10;
+            if k == 0 { break; }
+        }
+        hash_bytes(digits[first..].iter().copied())
+    }
+}
+
 /// Hash each prefix in one forward pass. The scratch entries stay in deepest-first order so
 /// specialization resolution can prefer the nearest registered ancestor.
 fn text_hashes(mut n: O, prefixes: &mut Vec<(O, u64)>) -> u64 {
@@ -560,6 +580,10 @@ pub struct Rt<H: Host> {
     by_name: FxHashMap<NameKey, u32>,
     pub(crate) imported_names: crate::load::FunctionIndex,
     name_prefixes: Vec<(O, u64)>,
+    /// The hashes (`hash_bytes`) of every dot-separated suffix of the registered primitives', overrides' and
+    /// specialized overrides' names: a name whose last component's text is none of them is none of theirs, nor is a
+    /// specialization of one unless the name before its `_at_`/`spec_` component ends in one.
+    registered_suffixes: rustc_hash::FxHashSet<u64>,
     prims: ByText<H>,
     overrides: ByText<H>,
     /// Overrides of a function together with its specializations (`f._at_.g.spec_i`, their `_redArg` variants).
@@ -603,7 +627,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), fns: Vec::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), native: None, prepared: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Vec::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), native: None, prepared: None }
     }
 
     #[inline]
@@ -614,13 +638,46 @@ impl<H: Host> Rt<H> {
     /// Register the primitive implementing the extern `name` (Lean's C runtime), before the IR is added.
     pub fn prim(&mut self, name: &str, f: Prim<H>, own: Own) {
         assert!(self.fns.is_empty(), "primitive {name} registered after the IR");
+        self.register_suffixes(name);
         self.prims.insert(name, f, own);
     }
 
+    fn register_suffixes(&mut self, name: &str) {
+        self.registered_suffixes.insert(hash_bytes(name.bytes()));
+        for (i, _) in name.match_indices('.') {
+            self.registered_suffixes.insert(hash_bytes(name[i + 1..].bytes()));
+        }
+    }
+
+    /// Whether `name` can be a registered primitive, override or specialization of one (`registered_suffixes`), so
+    /// that most names skip hashing their whole text.
+    fn may_be_registered(&self, name: O) -> bool {
+        unsafe {
+            if is_scalar(name) || self.registered_suffixes.contains(&component_hash(name)) {
+                return true;
+            }
+            let mut n = name;
+            while !is_scalar(n) {
+                if tag(n) == 1 {
+                    let c = str_bytes(ctor_get(n, 1));
+                    let parent = ctor_get(n, 0);
+                    if (c == b"_at_" || c.starts_with(b"spec_")) && (is_scalar(parent) || self.registered_suffixes.contains(&component_hash(parent))) {
+                        return true;
+                    }
+                }
+                n = ctor_get(n, 0);
+            }
+            false
+        }
+    }
+
     /// Replace the function `name`, whatever its IR, by a primitive (the host's boundary), before the IR
-    /// is added.
+    /// is added. With [`Own::Borrow`] the interpreter releases the owned arguments after the primitive returns, so a
+    /// primitive that runs the replaced IR for arguments it does not serve does so with [`Rt::fallback`]: a plain
+    /// `call_ir` lets the IR consume them too, a double release.
     pub fn over(&mut self, name: &str, f: Prim<H>, own: Own) {
         assert!(self.fns.is_empty(), "override {name} registered after the IR");
+        self.register_suffixes(name);
         self.overrides.insert(name, f, own);
     }
 
@@ -636,6 +693,7 @@ impl<H: Host> Rt<H> {
     /// variant's IR through [`Rt::fallback`] for the arguments it does not serve.
     pub fn over_specialized(&mut self, name: &str, f: Prim<H>) {
         assert!(self.fns.is_empty(), "override {name} registered after the IR");
+        self.register_suffixes(name);
         self.specialized.insert(name, f, Own::Borrow);
     }
 
@@ -661,7 +719,8 @@ impl<H: Host> Rt<H> {
         None
     }
 
-    /// Run the IR of the function a primitive of [`Rt::over_specialized`] replaces, on the arguments it received.
+    /// Run the IR of the function a primitive of [`Rt::over_specialized`] or a borrowing [`Rt::over`] replaces, on the
+    /// arguments it received.
     pub fn fallback(&mut self, args: &[u64]) -> R<u64> {
         let mut f = self.current();
         let reduced;
@@ -809,6 +868,9 @@ impl<H: Host> Rt<H> {
     }
 
     pub(crate) fn registered_kind(&mut self, name: O) -> (Kind<H>, bool) {
+        if !self.may_be_registered(name) {
+            return (Kind::Missing, false);
+        }
         let h = text_hashes(name, &mut self.name_prefixes);
         let over = self.override_of(name, h);
         let kind = match over.or_else(|| self.prims.get(h, name)) {

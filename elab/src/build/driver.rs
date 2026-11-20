@@ -89,21 +89,24 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
     startup_phase("input plan", &mut phase);
     let snap = deps.join("snap");
-    let cache_lease = deps_snapshot(&dexport, &dmeta, &snap, export);
-    crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..], &cache_lease.path);
+    // Held to the end of the build, so that no other process prunes the snapshot meanwhile.
+    let _cache_lease = deps_snapshot(&dexport, &dmeta, &snap, export);
+    crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..]);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
     startup_phase("native environment", &mut phase);
     let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
+    #[derive(serde::Deserialize)]
+    struct VisibilityHeader { module: bool }
     for k in layout.deps..layout.names.len() {
         let name = crate::info::name(&mut m.st.names, &serde_json::Value::Array(
             layout.names[k].split('.').map(|c| serde_json::Value::String(c.into())).collect()));
         let imports: Vec<(u32, bool, bool, bool)> =
             layout.imports[k].iter().map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m'))).collect();
-        // Every project module is a `module` file: the build checks it against the header it parses.
-        modules.add_module(name, &imports, true);
+        let header: VisibilityHeader = serde_json::from_str(&visibility[&layout.stock[k]]).expect("module flag in visibility.jsonl");
+        modules.add_module(name, &imports, header.module);
     }
     m.modules = Some(modules);
     m.info.cache_views(&snap);
@@ -589,7 +592,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             // Errors Lean code logged while the command ran fail it, as a command whose log has errors fails; they are
             // the command's whether or not it failed otherwise (an abort's message is made of them).
             let r = match r {
-                Err(crate::meta::Ex::Abort) => r,
+                Err(crate::meta::Ex::Abort | crate::meta::Ex::AbortTactic) => r,
                 r => match (r, e.command_logged_errors()) {
                     (Ok(()), errs) if !errs.is_empty() => Err(crate::meta::Ex::Error(errs.join("\n").into())),
                     (r, _) => r,
@@ -897,7 +900,7 @@ fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> 
         Ex::Postpone => "postponed".to_string(),
         Ex::Stuck => "stuck".to_string(),
         Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st.names.display(n)),
-        Ex::Abort => e.logged_errors_message(),
+        Ex::Abort | Ex::AbortTactic => e.logged_errors_message(),
     }
 }
 

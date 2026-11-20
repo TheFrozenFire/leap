@@ -7,11 +7,11 @@ public import Lean
 # The binary form of the export records
 
 The records of the NDJSON export, in the same order, each as a tag byte and its fields: names (1, 2), levels
-(3–6) and expressions (10–20) as `Basic.lean` writes them, constants (30–35) from their JSON objects here. Numbers (and natural
+(3–6) and expressions (10–21) as `Basic.lean` writes them, constants (30–35) from their JSON objects here. Numbers (and natural
 number literals) are LEB128, strings and lists are a length and their contents, booleans a byte. The indices
 of names, levels and expressions are left out: they are dense, so a record's index is its position among the
 records of its kind. Of metadata only the compiler's `borrowed` annotation (10, as the annotated expression) and the
-`noindex` annotation (21, the annotated expression and the metadata's entries) are written.
+`noindex`, `sunfoldMatch` and `sunfoldMatchAlt` annotations (21, the annotated expression and metadata entries) are written.
 -/
 
 open Lean

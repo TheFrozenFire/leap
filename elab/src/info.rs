@@ -420,6 +420,14 @@ impl<'a> SimpSetView<'a> {
         t.erased |= self.added.is_some_and(|a| a.erased.contains(&(t.origin, t.inv)));
         t
     }
+    /// Whether the set has a theorem of declaration `origin` in direction `inv` it did not erase (Lean's `isLemma`).
+    pub fn has_lemma(&self, origin: Name, inv: bool) -> bool {
+        if self.added.is_some_and(|a| a.erased.contains(&(origin, inv))) {
+            return false;
+        }
+        self.flat.is_some_and(|f| f.has_lemma(origin, inv)) || self.added.is_some_and(|a| a.thms.iter().any(|t| t.origin == origin && t.inv == inv))
+    }
+
     /// The discrimination tree path of theorem `i`'s left side.
     pub fn keys(&self, i: u32) -> Vec<crate::meta::discr::Key> {
         let n = self.added_from();
