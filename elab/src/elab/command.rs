@@ -44,6 +44,7 @@ pub struct HandlerScope {
     pub meta: bool,
     pub public: bool,
     pub exporting: bool,
+    pub expose: bool,
 }
 
 /// An enclosing scope (Lean's `Command.Scope` below the current one): the `namespace` or `section` component that
@@ -82,11 +83,12 @@ impl crate::parse::eval::NsScope for NsView<'_> {
 
 impl<C: Core> Elab<C> {
     pub fn run_handler_command(&mut self, cmd: HandlerCommand, scope: Option<HandlerScope>) -> R<()> {
-        let saved = (self.scope.ns, self.scope.meta, self.scope.public, self.exporting());
+        let saved = (self.scope.ns, self.scope.meta, self.scope.public, self.scope.expose, self.exporting());
         if let Some(h) = scope {
             self.scope.ns = h.namespace;
             self.scope.meta |= h.meta;
             self.scope.public = h.public;
+            self.scope.expose = h.expose;
             self.set_exporting(h.exporting);
         }
         let result = match cmd {
@@ -97,7 +99,7 @@ impl<C: Core> Elab<C> {
         };
         if scope.is_some() {
             let exporting;
-            (self.scope.ns, self.scope.meta, self.scope.public, exporting) = saved;
+            (self.scope.ns, self.scope.meta, self.scope.public, self.scope.expose, exporting) = saved;
             self.set_exporting(exporting);
         }
         result
@@ -120,7 +122,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn queue_handler_command(&mut self, cmd: HandlerCommand) {
-        let scope = HandlerScope { namespace: self.scope.ns, meta: self.scope.meta, public: self.scope.public, exporting: self.exporting() };
+        let scope = HandlerScope { namespace: self.scope.ns, meta: self.scope.meta, public: self.scope.public, expose: self.scope.expose, exporting: self.exporting() };
         self.effects.commands.push((cmd, scope));
     }
 
@@ -807,10 +809,13 @@ impl<C: Core> Elab<C> {
         }
         if structure {
             self.add_structure(name, class, exported)?;
-        } else if class_inductive {
-            self.add_class_record(name)?;
         }
-        if !class {
+        if class {
+            // Structure and inductive elaboration put the implicit [class] attribute first.
+            // The next attribute may query the class extension through the Lean environment.
+            self.add_class_record(name)?;
+            self.publish_pending_entries();
+        } else {
             self.add_size_of_instances(name, constructions_export, exported)?;
             self.add_ind_pred_below(name, constructions_export)?;
             for &t in &types {
@@ -1154,9 +1159,6 @@ impl<C: Core> Elab<C> {
         self.effects.entries.push(rec);
         if class {
             self.add_parent_instances(s, &direct, &subobjects)?;
-            let (out_params, out_levels) = self.out_params(s)?;
-            let rec = crate::record::Record::Class { name: s, out_params, out_level_params: out_levels };
-            self.new_entries.push(rec);
         }
         Ok(())
     }
@@ -1320,7 +1322,7 @@ impl<C: Core> Elab<C> {
     /// local auxiliaries has the same import and namespace behavior as one published immediately.
     fn publish_decl(&mut self, c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
         let name = c.name;
-        let branch = self.branch_aux.remove(&name);
+        let branch = self.branch_decls.remove(&name);
         if self.branch_realized.contains(&name) {
             self.publish_realized_const(c, exported)?;
         } else {
@@ -1361,10 +1363,8 @@ impl<C: Core> Elab<C> {
     /// when `after_compilation`, else those applied after type checking, in order.
     pub(super) fn apply_decl_attrs_at(&mut self, decl: Name, attrs: &[Syntax], after_compilation: bool) -> R<()> {
         let attrs: Vec<&Syntax> = attrs.iter().filter(|a| a.atom_val().is_none()).collect();
-        // In the exporting context of a public declaration: what the attributes make for it is public.
-        let exporting = self.replace_exporting(!self.m.st_ref().names.is_private(decl));
         // `applyAttributesCore` under `withDeclName`.
-        let r = self.with_aux_name_base(decl, |me| {
+        self.with_aux_name_base(decl, |me| {
             for a in attrs {
                 let a = me.expand_attr_instance(a)?;
                 if me.attr_after_compilation(&a) == after_compilation {
@@ -1377,9 +1377,7 @@ impl<C: Core> Elab<C> {
                 }
             }
             Ok(())
-        });
-        self.set_exporting(exporting);
-        r
+        })
     }
 
     /// Lean's attribute application in a file: `inst`, an `attrInstance`, applied to the constant `decl`, its
@@ -1387,6 +1385,15 @@ impl<C: Core> Elab<C> {
     /// reducibility is a record when global and the scope's when `local` or `scoped`; an attribute without a record
     /// kind (`implemented_by`, `extern`, …) is an error naming it.
     pub(super) fn apply_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
+        // `applyAttributesCore` runs each handler in the visibility of its signature.
+        let public = !inst.arg(0).has_atom("local") && !self.m.st_ref().names.is_private(decl);
+        let exporting = self.replace_exporting(public);
+        let r = self.apply_attr_core(decl, inst);
+        self.set_exporting(exporting);
+        r
+    }
+
+    fn apply_attr_core(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         let local = inst.arg(0).has_atom("local") || inst.arg(0).has_atom("scoped");
         let name = self.attr_inst_name(inst);
         let (red, status) = match name.as_str() {

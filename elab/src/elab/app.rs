@@ -130,7 +130,7 @@ impl<C: Core> Elab<C> {
     }
     pub(super) fn restore_env(&mut self, s: &EnvSaved) {
         for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
-            self.branch_aux.remove(&d.name);
+            self.branch_decls.remove(&d.name);
         }
         self.aux_decls.truncate(s.aux_decls);
         self.module_aux_lemmas.truncate(s.aux_lemmas);
@@ -674,7 +674,7 @@ impl<C: Core> Elab<C> {
                 if i == 0 {
                     return err("invalid projection: index must be greater than 0");
                 }
-                let Some((_, _, nf)) = self.m.is_structure_like(s) else { return err("invalid projection: not a structure") };
+                let Some((_, _, nf)) = self.m.one_ctor_induct(s) else { return err("invalid projection: not a structure") };
                 if i - 1 >= nf {
                     return err("invalid projection: index out of range");
                 }

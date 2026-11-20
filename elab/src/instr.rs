@@ -10,6 +10,7 @@ thread_local! {
     static EXCLUDED: Cell<u64> = const { Cell::new(0) };
     static EXCLUDING: Cell<u32> = const { Cell::new(0) };
     static BACKGROUND: Cell<u64> = const { Cell::new(0) };
+    static UNCHARGED: Cell<u64> = const { Cell::new(0) };
 }
 
 fn open(inherit: bool) -> i32 {
@@ -62,8 +63,17 @@ pub fn background() -> u64 { BACKGROUND.get() }
 
 pub fn set_background(value: u64) { BACKGROUND.set(value); }
 
-/// The build thread, its checker threads, and its separate kernel process.
-pub fn count_with_workers() -> u64 { count_with_threads() + background() }
+/// The build thread, its checker threads, and its separate kernel process, without [`uncharged`] spans.
+pub fn count_with_workers() -> u64 { count_with_threads() + background() - UNCHARGED.get() }
+
+/// Run `f` without charging its instructions to [`count_with_workers`]: work a machine does once per content and
+/// keeps (native code compiled for a module), which a build does or skips depending on what is cached.
+pub fn uncharged<T>(f: impl FnOnce() -> T) -> T {
+    let a = raw();
+    let r = f();
+    UNCHARGED.set(UNCHARGED.get() + (raw() - a));
+    r
+}
 
 /// Instructions retired by this thread, including environment-extension preparation.
 pub fn raw() -> u64 {

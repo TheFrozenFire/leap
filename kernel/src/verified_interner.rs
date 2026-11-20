@@ -61,12 +61,6 @@ verified_impl! {
         pub fn get_local(&self,key:&K) -> (result:Option<&V>)
         []
         {self.tail.get(key)}
-        pub fn get_base(&self,key:&K) -> (result:Option<&V>)
-        []
-        {self.base.get(key)}
-        pub fn get_for_insert(&self,key:&K) -> (result:Option<&V>)
-        []
-        {if self.private {self.tail.get(key)} else {self.get(key)}}
         pub fn clear_local(&mut self) -> (_done:())
         [ensures final(self).frozen(),]
         {if self.tail.capacity()<=16384 {self.tail.clear();} else {self.tail=FxHashMap::default();}}
@@ -93,30 +87,6 @@ verified_impl! {
         }
     }
 }
-verified_impl! {
-    [impl HintBucket] {
-        pub fn copy(&self) -> (result:Self)
-        []
-        {Self {id:self.id,rest:match &self.rest {Some(rest)=>Some(rest.clone()),None=>None}}}
-
-        pub fn extend(previous:Option<&Self>,id:u32) -> (result:Self)
-        []
-        {Self {id,rest:match previous {Some(previous)=>Some(Arc::new(previous.copy())),None=>None}}}
-
-        pub fn below(&self,length:usize,limit:usize) -> (result:Option<Self>)
-        []
-        {
-            let mut current=self;let mut remaining=limit;
-            verified_while! { (remaining>0) [invariant remaining<=limit,decreases remaining,] {
-                if (current.id as usize)<length {return Some(current.copy());}
-                remaining-=1;
-                match &current.rest {Some(next)=>current=&**next,None=>return None}
-            }}
-            None
-        }
-    }
-}
-
 verified_impl! {
     [impl<K:Hash+Eq+StableHash+Copy,V:Clone> Interner<K,V>] {
         pub fn freeze(&mut self) -> (result:bool)

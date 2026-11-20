@@ -24,7 +24,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn find_ite_cond(&mut self, e: Expr) -> Option<Expr> {
-        match self.find_split_kind(e, false)? {
+        match self.find_split_kind(e, false, &[])? {
             Split::If(c) => Some(c),
             Split::Match(_) => unreachable!(),
         }
@@ -36,7 +36,7 @@ impl<C: Core> Elab<C> {
             return err("split: a term to split is not supported");
         }
         let g = self.main_goal_pub(goals)?;
-        let target = self.goal_type(g);
+        self.goal_type(g);
         let hyp = match self.expand_location(&stx.arg(2)) {
             Some((hs, true)) if hs.is_empty() => None,
             Some((hs, false)) if hs.len() == 1 => {
@@ -51,37 +51,56 @@ impl<C: Core> Elab<C> {
             None => self.split_wildcard_hyp(g),
             _ => return err("split: one hypothesis or the target expected"),
         };
-        let e = match hyp {
-            None => target,
-            Some(n) => {
-                let (x, _) = self.resolve_local(n).unwrap();
-                let x = self.m.fvar_id(x);
-                let t = self.m.fdecl(x).ty;
-                self.m.instantiate_mvars(t)
-            }
-        };
-        let cond = match self.find_split(e) {
-            Some(Split::If(c)) => c,
-            Some(Split::Match(m)) => {
-                // `splitMatch` on the target, or (`splitLocalDecl?`) with the hypothesis reverted and introduced again.
-                let gs = match hyp {
-                    None => self.split_match(g, m)?,
-                    Some(n) => {
-                        let (x, _) = self.resolve_local(n).unwrap();
-                        let x = self.m.fvar_id(x);
-                        let (xs, g2) = self.revert(g, &[x], true)?;
-                        let mut out = Vec::new();
-                        for sg in self.split_match(g2, m)? {
-                            out.push(self.intro_n(sg, xs.len(), &[], false, true)?.1);
-                        }
-                        out
+        let gs = if let Some(n) = hyp {
+            let (x, _) = self.resolve_local(n).unwrap();
+            let x = self.m.fvar_id(x);
+            let ty = self.m.fdecl(x).ty;
+            match self.find_split(ty) {
+                Some(Split::If(cond)) => self.split_if_at(g, Some(n), cond)?,
+                Some(Split::Match(m)) => {
+                    let (xs, g2) = self.revert(g, &[x], true)?;
+                    let mut out = Vec::new();
+                    for sg in self.split_match(g2, m)? {
+                        out.push(self.intro_n(sg, xs.len(), &[], false, true)?.1);
                     }
-                };
-                goals.splice(0..1, gs);
-                return Ok(());
+                    out
+                }
+                None => return err("split: no `if` or `match` to split"),
             }
-            None => return err("split: no `if` or `match` to split"),
+        } else if let Some(gs) = self.split_target(g)? {
+            gs
+        } else {
+            return err("split: no `if` or `match` to split");
         };
+        goals.splice(0..1, gs);
+        Ok(())
+    }
+
+    /// Lean's `splitTarget?`: when a match cannot be generalized in the target,
+    /// try the remaining candidates in the same traversal order.
+    pub(super) fn split_target(&mut self, g: u32) -> R<Option<Goals>> {
+        let target = self.goal_type(g);
+        let mut excluded = Vec::new();
+        while let Some(candidate) = self.find_split_kind(target, true, &excluded) {
+            match candidate {
+                Split::If(cond) => return self.split_if_at(g, None, cond).map(Some),
+                Split::Match(m) => {
+                    let saved = self.save_elab();
+                    match self.split_match(g, m) {
+                        Ok(goals) => return Ok(Some(goals)),
+                        Err(_) => {
+                            self.restore_elab(&saved);
+                            self.goal_type(g);
+                            excluded.push(m);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn split_if_at(&mut self, g: u32, hyp: Option<Name>, cond: Expr) -> R<Goals> {
         let h = self.m.n("h");
         let h = self.inaccessible(h);
         let tags = self.by_cases_dec_tags(g);
@@ -96,8 +115,7 @@ impl<C: Core> Elab<C> {
         if !changed {
             return err("split: failed to simplify the target using the new hypotheses");
         }
-        goals.splice(0..1, out);
-        Ok(())
+        Ok(out)
     }
 
     /// The hypothesis `split at *` splits: the first of `getNondepPropHyps` with an `if` or a `match` to split,
@@ -116,18 +134,18 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `findSplit?` prefers a split inside the condition of a candidate conditional.
     pub(super) fn find_split(&mut self, e: Expr) -> Option<Split> {
-        self.find_split_kind(e, true)
+        self.find_split_kind(e, true, &[])
     }
 
-    fn find_split_kind(&mut self, e: Expr, matchers: bool) -> Option<Split> {
+    fn find_split_kind(&mut self, e: Expr, matchers: bool, excluded: &[Expr]) -> Option<Split> {
         let e = self.m.instantiate_mvars(e);
-        match self.split_candidate(e, matchers, &mut Default::default())? {
-            Split::If(c) => self.find_split_kind(c, matchers).or(Some(Split::If(c))),
+        match self.split_candidate(e, matchers, excluded, &mut Default::default())? {
+            Split::If(c) => self.find_split_kind(c, matchers, excluded).or(Some(Split::If(c))),
             found => Some(found),
         }
     }
 
-    fn split_candidate(&mut self, e: Expr, matchers: bool, seen: &mut rustc_hash::FxHashSet<Expr>) -> Option<Split> {
+    fn split_candidate(&mut self, e: Expr, matchers: bool, excluded: &[Expr], seen: &mut rustc_hash::FxHashSet<Expr>) -> Option<Split> {
         if !seen.insert(e) {
             return None;
         }
@@ -141,14 +159,17 @@ impl<C: Core> Elab<C> {
                 let end = start + mi.num_discrs as usize;
                 let arity = end + mi.alt_num_params.len();
                 if args.len() >= arity && args[start..end].iter().all(|&d| self.m.st_ref().ex.lbr(d) == 0) {
-                    return Some(Split::Match(self.m.st().apps(f, &args[..arity])));
+                    let app = self.m.st().apps(f, &args[..arity]);
+                    if !excluded.iter().any(|&other| self.alpha_eq(app, other)) {
+                        return Some(Split::Match(app));
+                    }
                 }
             }
         }
         if self.m.st_ref().ex.lbr(e) == 0 && self.m.is_proof(e) {
             return None;
         }
-        let mut visit = |me: &mut Self, x| me.split_candidate(x, matchers, seen);
+        let mut visit = |me: &mut Self, x| me.split_candidate(x, matchers, excluded, seen);
         match self.m.st_ref().get(e) {
             E::App(..) => {
                 // FindSplitImpl.visitApp? searches explicit, non-proof arguments before the head.
@@ -175,7 +196,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn simp_if(&mut self, hyp: Option<crate::name::Name>, goals: &mut Goals) -> R<bool> {
         let g = self.main_goal_pub(goals)?;
         self.goal_type(g);
-        let cfg = super::simp::SimpCfg { neutral: true, dsimp: false, fail_if_unchanged: false, ..Default::default() };
+        let cfg = super::simp::SimpCfg { dsimp: false, fail_if_unchanged: false, ..super::simp::SimpCfg::neutral() };
         let mut ctx = super::simp::SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
         ctx.may_close_goal = false;

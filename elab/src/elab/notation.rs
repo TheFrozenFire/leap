@@ -1428,38 +1428,36 @@ impl<C: Core> Elab<C> {
 
     fn elab_binrel(&mut self, stx: &Syntax, expected: Option<Expr>, no_prop: bool) -> R<Expr> {
         let f = self.resolve_op(&stx.arg(1))?;
-        let r = (|| {
-            let lhs = self.to_tree(&stx.arg(2))?;
-            let rhs = self.to_tree(&stx.arg(3))?;
+        self.with_synthesize_partial(|me| {
+            let lhs = me.to_tree(&stx.arg(2))?;
+            let rhs = me.to_tree(&stx.arg(3))?;
             let tree = Tree::BinOp(OpKind::Regular, f, Box::new(lhs), Box::new(rhs));
-            let a = self.analyze(&tree, None)?;
+            let a = me.analyze(&tree, None)?;
             let Tree::BinOp(_, _, lhs, rhs) = tree else { unreachable!() };
             if a.uncomparable || a.max.is_none() {
-                let l = self.to_expr_core(*lhs)?;
-                let r = self.to_expr_core(*rhs)?;
-                let l = self.to_bool_if_necessary(l, no_prop)?;
-                let r = self.to_bool_if_necessary(r, no_prop)?;
-                let lt = self.m.infer(l)?;
-                let r = self.ensure_has_type(Some(lt), r)?;
-                return self.elab_app_args(f, Vec::new(), vec![Arg::Expr(l), Arg::Expr(r)], expected, false, false, false);
+                let l = me.to_expr_core(*lhs)?;
+                let r = me.to_expr_core(*rhs)?;
+                let l = me.to_bool_if_necessary(l, no_prop)?;
+                let r = me.to_bool_if_necessary(r, no_prop)?;
+                let lt = me.m.infer(l)?;
+                let r = me.ensure_has_type(Some(lt), r)?;
+                return me.elab_app_args(f, Vec::new(), vec![Arg::Expr(l), Arg::Expr(r)], expected, false, false, false);
             }
             let mut max = a.max.unwrap();
             if no_prop {
-                let p = self.m.st().prop();
-                let s = self.m.save();
-                let is_prop = self.m.new_depth(|m| m.is_def_eq(max, p)).unwrap_or(false);
-                self.m.restore(s);
+                let p = me.m.st().prop();
+                let s = me.m.save();
+                let is_prop = me.m.new_depth(|m| m.is_def_eq(max, p)).unwrap_or(false);
+                me.m.restore(s);
                 if is_prop {
-                    let b = self.n("Bool");
-                    max = self.m.st().cnst(b, &[]);
+                    let b = me.n("Bool");
+                    max = me.m.st().cnst(b, &[]);
                 }
             }
             let tree = Tree::BinOp(OpKind::Regular, f, lhs, rhs);
-            let t = self.apply_coe(tree, max, true)?;
-            self.to_expr_core(t)
-        })()?;
-        self.synthesize(Postpone::Yes)?;
-        Ok(r)
+            let t = me.apply_coe(tree, max, true)?;
+            me.to_expr_core(t)
+        })
     }
 
     fn to_bool_if_necessary(&mut self, e: Expr, no_prop: bool) -> R<Expr> {

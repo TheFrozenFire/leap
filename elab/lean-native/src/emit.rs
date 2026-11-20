@@ -13,7 +13,7 @@ use lean_rt::name::{NameKey, name_string};
 use lean_rt::native::{SLOT_WORDS, encode_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT, EXTERNAL_FIELDS_OFFSET, EXTERNAL_TAG_OFFSET};
 use lean_rt::obj::*;
 use lean_rt::prog::{Bi, builtin};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt::Write;
 
 // Offsets of `NativeCtx`'s fields (`trapped` is at 0).
@@ -36,6 +36,7 @@ const NAME_CMP: u32 = 136;
 const APP_DATA: u32 = 144;
 const HEADS: u32 = 152;
 const BEATS: u32 = 160;
+const EXPR_APP: u32 = 168;
 
 const MAX_SMALL_NAT: u64 = (usize::MAX >> 1) as u64;
 
@@ -170,6 +171,8 @@ struct Fun<'a> {
     tmp: u32,
     label: u32,
     code: &'a Code,
+    /// This function's position in the module, which names its globals.
+    fi: usize,
     /// This function's slot, for calls of itself.
     me: u32,
     name: String,
@@ -409,7 +412,7 @@ impl Fun<'_> {
     /// Raise a trap with message `msg` and return.
     fn trap(&mut self, msg: &str) {
         self.tmp += 1;
-        let g = format!("@msg.{}.{}", self.me, self.tmp);
+        let g = format!("@msg.{}.{}", self.fi, self.tmp);
         let f = self.rt_fn(TRAP);
         self.line(&format!("call void {f}(ptr %ctx, ptr {g}, i64 {})", msg.len()));
         self.line("ret i64 0");
@@ -843,6 +846,13 @@ impl Fun<'_> {
             me.line(&format!("{r} = call i64 {f}({})", a.join(", ")));
             r
         };
+        let helper_ctx = |me: &mut Self, off: u32, a: &str, b: &str| {
+            let f = me.rt_fn(off);
+            let r = me.t();
+            me.line(&format!("{r} = call i64 {f}(ptr %ctx, i64 {a}, i64 {b})"));
+            me.check();
+            r
+        };
         match bi {
             Bi::ExprMkAppData => return helper(self, APP_DATA, &[&vs[0], &vs[1]]),
             Bi::NameStr => return helper(self, NAME_NODE, &[&vs[0], &vs[1], "1"]),
@@ -887,7 +897,8 @@ impl Fun<'_> {
         let fast_end = self.cur();
         self.line(&format!("br label %{done}"));
         self.begin(&slow);
-        let s = self.call_slot(k, vs, false);
+        // The host's applications of external objects, without the slot's call.
+        let s = if bi == Bi::ExprApp { helper_ctx(self, EXPR_APP, &vs[0], &vs[1]) } else { self.call_slot(k, vs, false) };
         let slow_end = self.cur();
         self.line(&format!("br label %{done}"));
         self.begin(&done);
@@ -1361,13 +1372,14 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
     out.push_str("@modidx = internal global i64 0\n\n");
     let _ = writeln!(out, "define internal ptr @lean_table(ptr %ctx) alwaysinline {{\nentry:\n  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p\n  %mi = load i64, ptr @modidx\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p\n  %none = icmp eq ptr %tab, null\n  br i1 %none, label %make, label %done, !prof !0\nmake:\n  %fp = getelementptr i8, ptr %ctx, i64 {TABLE}\n  %f = load ptr, ptr %fp\n  %made = call ptr %f(ptr %ctx, i64 %mi)\n  br label %done\ndone:\n  %r = phi ptr [ %tab, %entry ], [ %made, %make ]\n  ret ptr %r\n}}\n");
     let mut funs = Vec::new();
+    let mut seen = FxHashSet::default();
     for (head, code, me, decl) in &codes {
         // Native code is installed for functions of the module's image only.
         let Some(off) = (decls[*decl] as usize).checked_sub(image.0).filter(|&o| o < image.1) else { continue };
         let fi = funs.len();
         let fname = name_string(head.name);
         let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else { "" };
-        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image };
+        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image };
         f.block(&code.body);
         for (j, jp) in code.jps.iter().enumerate() {
             f.begin(&format!("jp{j}"));
@@ -1377,7 +1389,10 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
         let buf = f.buf;
         let nparams = f.nparams;
         let params: Vec<String> = (0..nparams).map(|i| format!("i64 %a{i}")).collect();
-        let sym = symbol_of(&fname, "");
+        // A module's IR can hold two declarations of one name (the last one compiled wins in Lean's map): each gets
+        // a symbol of its own, and the runtime installs the one it runs (by the declaration's address).
+        let sym_name = if seen.insert(fname.clone()) { fname.clone() } else { format!("{fname}#{fi}") };
+        let sym = symbol_of(&sym_name, "");
         let _ = writeln!(out, "define internal tailcc i64 {sym}(ptr %ctx{}{}){section} {{\nentry:", if params.is_empty() { "" } else { ", " }, params.join(", "));
         if layout.profile {
             let _ = writeln!(out, "  %hit = getelementptr i8, ptr @hits, i64 {fi}\n  store i8 1, ptr %hit");
@@ -1399,9 +1414,9 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
         }
         // The interpreter's entry.
         let loads: Vec<String> = (0..nparams).map(|i| format!("  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load i64, ptr %p{i}")).collect();
-        let _ = writeln!(out, "define internal i64 {}(ptr %ctx, ptr %args){section} {{\n{}\n  %r = call tailcc i64 {sym}(ptr %ctx{}{})\n  ret i64 %r\n}}\n", symbol_of(&fname, "#entry"),
+        let _ = writeln!(out, "define internal i64 {}(ptr %ctx, ptr %args){section} {{\n{}\n  %r = call tailcc i64 {sym}(ptr %ctx{}{})\n  ret i64 %r\n}}\n", symbol_of(&sym_name, "#entry"),
             loads.join("\n"), if params.is_empty() { "" } else { ", " }, params.join(", "));
-        funs.push((head.name, off, head.params.len()));
+        funs.push((sym_name, off, head.params.len()));
     }
     // Stubs: a slot's callee through the runtime.
     for (k, s) in slots.slots.iter().enumerate() {
@@ -1438,9 +1453,8 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
     let nf = funs.len();
     let fty = "{ i64, i64, i64, i64 }";
     let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (n, decl, nparams))| {
-        let n = name_string(*n);
         let at = |f: u32| format!("getelementptr ([{nf} x {fty}], ptr @funs, i64 0, i64 {i}, i32 {f})");
-        format!("{fty} {{ i64 {decl}, {}, {}, i64 {nparams} }}", rel(&symbol_of(&n, ""), at(1)), rel(&symbol_of(&n, "#entry"), at(2)))
+        format!("{fty} {{ i64 {decl}, {}, {}, i64 {nparams} }}", rel(&symbol_of(n, ""), at(1)), rel(&symbol_of(n, "#entry"), at(2)))
     }).collect();
     let _ = writeln!(out, "@funs = private constant [{nf} x {fty}] [{}], section \"lean_load\"", fun_entries.join(", "));
     let stubs: Vec<String> = slots.slots.iter().enumerate().map(|(k, s)| if s.arity.is_some() {

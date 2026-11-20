@@ -75,7 +75,9 @@ impl Meta {
     /// The indexes of the environment's instances that sharing across declarations consults; built with the
     /// environment, as they depend only on it.
     pub fn prepare_instance_indexes(&mut self) {
-        for i in self.info.instances.iter().skip(self.local.base) {
+        let registered = self.info.instances.len() - self.local.entries.len();
+        for i in self.local.base..registered {
+            let i = &self.info.instances[i];
             let mut n = i.name;
             while n != Name::ANON && !self.xcache.inst_prefixes.contains(&n) {
                 self.xcache.inst_prefixes.insert(n);
@@ -85,7 +87,7 @@ impl Meta {
         }
         self.prepare_instance_lparams();
         self.info.prepare_instance_priorities();
-        self.prepare_local_instances();
+        self.prepare_local_instances(registered);
     }
 
     /// Count `n` and its prefixes among the instances' names, for a local instance.
