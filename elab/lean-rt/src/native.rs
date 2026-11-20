@@ -22,7 +22,7 @@ use crate::name::{mk_cached_name_num, mk_cached_name_str};
 use crate::obj::*;
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 6;
+pub const VERSION: u64 = 7;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
@@ -88,6 +88,8 @@ pub struct NativeCtx {
     /// and counts as `alloc_ctor` does, calling it when a list is empty.
     pub heads: *mut *mut u8,
     pub beats: *mut u64,
+    /// `expr_app(ctx, f, a)`: `Expr.app._override` on owned arguments ([`Rt::expr_app`]), for those of the host.
+    pub expr_app: unsafe extern "C" fn(*mut NativeCtx, u64, u64) -> u64,
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the
@@ -374,6 +376,7 @@ impl State {
             app_data: n_app_data,
             heads: small_lists().0,
             beats: small_lists().1,
+            expr_app: n_expr_app::<H>,
         });
         Box::new(State { ctx, tables, modules: Vec::new(), by_index: Default::default(), trap: None, pending: Default::default(), by_decl: Default::default(), late: 0 })
     }
@@ -503,6 +506,13 @@ unsafe extern "C" fn n_ext_tag<H: Host>(ctx: *mut NativeCtx, o: u64) -> u64 {
 unsafe extern "C" fn n_ext_proj<H: Host>(ctx: *mut NativeCtx, o: u64, i: u64) -> u64 {
     unsafe {
         let r = H::ext_proj(rt::<H>(ctx), o as O, i as usize).map(|v| v as u64);
+        ok::<H>(ctx, r)
+    }
+}
+
+unsafe extern "C" fn n_expr_app<H: Host>(ctx: *mut NativeCtx, f: u64, a: u64) -> u64 {
+    unsafe {
+        let r = rt::<H>(ctx).expr_app(f as O, a as O).map(|v| v as u64);
         ok::<H>(ctx, r)
     }
 }
