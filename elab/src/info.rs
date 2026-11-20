@@ -725,6 +725,8 @@ pub struct Info {
     pub aliases: SharedMap<Name, Vec<Name>>,
     pub protected: crate::shared::Shared<FxHashSet<Name>>,
     pub namespaces: crate::name::NameSet,
+    /// Declarations tagged by Lean’s `Meta.recExt`, including packed functions and recursive theorems.
+    pub recursive: crate::name::NameSet,
     pub structural_rec: crate::shared::LayeredMap<Name, u32>,
     /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): the
     /// eliminator by whether it is for `induction` and the head constants of the targets' types,

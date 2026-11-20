@@ -948,6 +948,7 @@ def emitConstant (o : MetaOut) (n : Name) : CoreM Unit := do
     o.emit <| ("noConfusion", j) :: match info with
       | .regular arity lhs rhs => [("arity", toJson arity), ("lhs", toJson lhs), ("rhs", toJson rhs)]
       | .perCtor arity fields => [("arity", toJson arity), ("fields", toJson fields)]
+  if Meta.recExt.isTagged env n then o.emit [("recursive", j)]
   if let some info := Elab.Structural.eqnInfoExt.find? env n then
     o.emit [("structuralRec", j), ("recArgPos", info.recArgPos)]
   if (Elab.WF.eqnInfoExt.find? env n).isSome then o.emit [("wfRec", j)]
