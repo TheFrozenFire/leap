@@ -3081,8 +3081,8 @@ fn persistent_ext<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<O>> {
     Ok(rt.host.exts.persistent_descriptor(pexts, i))
 }
 
-/// The state of extension `ext` among the IR extension states (`irBaseExts`): its initial state with its entries in
-/// each imported module's `.ir` (`setImportedEntries` on the IR data, read by `getModuleIREntries`).
+/// The state of extension `ext` among the IR extension states (`irBaseExts`): its initial state with each imported
+/// module's entries in its IR data (`setImportedEntries` on the IR data, read by `getModuleIREntries`).
 fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let i = ext_idx(ext);
     let module = rt.host.elab().module;
@@ -3091,18 +3091,38 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     }
     let Some(p) = persistent_ext(rt, i)? else { return trap("IR extension state of an extension that is not persistent") };
     let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+    // `ImportedModule.irData?`: a module's `.ir` when the import needs its IR (reached through a `meta` import,
+    // imported with `import all`, or imported by a file that is not a `module`, which imports at the private level),
+    // else its exported data; a file that is not a `module` has no `.ir` and gives its data. Lean's `mkIRData` makes
+    // the `.ir` of the IR declarations, initializers and package names (`exportIREntries`) alone, so other extensions
+    // have no entries in it. Without a header every module's IR is imported.
+    let ir_modules: Option<FxHashSet<String>> = rt.host.elab().m.module_header(module).filter(|h| h.is_module).map(|h| {
+        let names = &rt.host.elab().m.st_ref().names;
+        h.modules.iter().filter(|(_, e)| e.needs_ir_trans || e.import_all).map(|(n, _)| names.display(*n).to_string()).collect()
+    });
+    let needs_ir = |text: &str| ir_modules.as_ref().is_none_or(|s| s.contains(text));
     let mut build = FxHashMap::default();
-    // A build module's `.ir` as Lean's `mkIRData` makes it: `exportIREntries`, and every other extension's entries
-    // at the private level.
     for (m, _) in rt.host.exts.project.clone().iter().copied() {
-        let text = rt.host.exts.module_name(m);
-        let es = match module_ir_entries(rt, &text, &name) {
-            Some(es) => es,
-            None => module_entries(rt, m, true, &name),
+        let text = rt.host.exts.module_name(m).to_string();
+        let n = rt.host.elab().m.st().names.of(&text);
+        let is_module = rt.host.elab().m.module_imports(n).is_some_and(|(is_module, _)| is_module);
+        let es = if !needs_ir(&text) {
+            module_entries(rt, m, false, &name)
+        } else if !is_module {
+            module_entries(rt, m, true, &name)
+        } else {
+            module_ir_entries(rt, &text, &name).unwrap_or_else(empty_array_literal)
         };
-        build.insert(text.to_string(), es);
+        build.insert(text, es);
     }
-    let ir: Vec<Option<O>> = (0..rt.host.im.modules.len()).map(|m| ir_entries(rt, m, &name)).collect();
+    let image_table = image_entry_table(rt, i, &name)?;
+    let ir: Vec<Option<O>> = (0..rt.host.im.modules.len()).map(|m| {
+        if needs_ir(&lean_rt::name::name_string(rt.host.im.modules[m].name)) {
+            ir_entries(rt, m, &name)
+        } else {
+            image_table.get(m, false)
+        }
+    }).collect();
     let entries = lean_entries(rt, module, i, EntrySource::Ir, &name, |_, m| Ok(ir[m]), &build)?;
     let init = unsafe { ctor_get(ext, 1) };
     inc(init);

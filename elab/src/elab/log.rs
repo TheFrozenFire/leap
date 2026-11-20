@@ -85,7 +85,7 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn log_exception(&mut self, ex: &Ex) -> R<()> {
         let msg: MessageData = match ex {
-            Ex::Abort | Ex::AbortTactic => return Ok(()),
+            Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => return Ok(()),
             Ex::Error(msg) => msg.clone(),
             Ex::Postpone => "internal exception: postpone".into(),
             Ex::Stuck => "internal exception: isDefEqStuck".into(),

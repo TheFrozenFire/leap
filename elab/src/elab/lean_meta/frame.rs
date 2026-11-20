@@ -104,8 +104,30 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let omits = to_list(rt, &omits);
     let outer = if input.command { super::scopes::outer(rt)? } else { bx(0) };
     args.extend([mk_string(&header) as u64, includes as u64, omits as u64, outer as u64]);
+    let fixed = rt.host.elab().fixed_scope.clone();
+    args.push(fixed_array(rt, &fixed)? as u64);
     args.extend(flags.iter().map(|&b| b as u64));
     Ok(rt.call(f, &args)? as O)
+}
+
+/// Export the lexical callback array to the term reader without copying an interpreted prefix
+/// when the native elaborator has not extended it.
+fn fixed_array<C: Core>(rt: &mut Rt<H<C>>, scope: &crate::elab::do_elab::FixedScope) -> R<O> {
+    if scope.native_ids().is_empty() && let Some(prefix) = &scope.interpreted {
+        return Ok(prefix.clone().into_raw());
+    }
+    let mut entries = Vec::new();
+    if let Some(prefix) = &scope.interpreted {
+        entries.extend(super::boundary::objs(prefix.borrow().raw()).iter().map(|&f| {
+            inc(f);
+            f
+        }));
+    }
+    for &id in scope.native_ids() {
+        let f = rt.host.fns.native_fixed_term;
+        entries.push(rt.call(f, &[bx(id) as u64])? as O);
+    }
+    Ok(lean_rt::prims::array::mk_array(&entries))
 }
 
 /// Universe names, oldest first, as Lean lists them (`Term.State.levelNames`, `Command.Scope.levelNames`): newest first.
@@ -162,8 +184,10 @@ pub(super) enum Thrown {
     Stuck,
     /// The elaborator rejects the syntax (`unsupportedSyntax`).
     Unsupported,
-    /// An abort after logged errors.
+    /// A command abort after logged errors.
     Abort,
+    /// A term abort after logged errors.
+    AbortTerm,
     AbortTactic,
     AutoBound(crate::name::Name),
     Internal(String),
@@ -250,6 +274,7 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
             3 => Thrown::Unsupported,
             4 => Thrown::Abort,
             6 => Thrown::AbortTactic,
+            7 => Thrown::AbortTerm,
             _ => {
                 let f = rt.find_str("Lean.Elab.isAutoBoundImplicitLocalException?").expect("auto-bound exception predicate");
                 let opt = Owned(rt.call_borrowing(f, &[ex as u64])? as O);
