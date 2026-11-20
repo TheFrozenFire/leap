@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""board.py OUT: the board of run.py's builds into OUT (OUT/ours-*.jsonl, with stock's results and the selection from
+~/code/leap-scratch/lean-tests/inputs): OUT/board.md, the pass set OUT/passes.txt (`lean-tests DIR/NAME.lean` per file
+we pass) and, against the run of the closest earlier revision beside OUT that has passes.txt (OUT/revision,
+OUT/previous), OUT/newly-failing.txt: its passes this run lacks, among the files both runs ran.
+
+The board: per directory the files run, those stock passes (the baseline: only they count), ours among them, and ours
+when end positions are ignored; our failures grouped by the command kind they stopped at (or `output differs`, with
+the first line that differs) and by first error message, names and numbers left out; the skipped files by reason and
+the directories not run; and our instructions against stock's for the files both pass."""
+import json, re, subprocess, sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+out = Path(sys.argv[1]).resolve()
+repo = Path(__file__).resolve().parent.parent.parent
+
+
+def rows(name):
+    p = out / name
+    return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
+
+
+def normal(text):
+    text = str(text or '').strip().splitlines()[0] if str(text or '').strip() else ''
+    return re.sub(r'\s+', ' ', re.sub(r'`[^`]*`|«[^»]*»|_private\S*|\S*[.]\S+|\d+', '…', text)).strip()[:90]
+
+
+def first_difference(got, want):
+    g, w = got.splitlines(), (want or '').splitlines()
+    for i in range(max(len(g), len(w))):
+        a, b = (g[i] if i < len(g) else None), (w[i] if i < len(w) else None)
+        if a != b:
+            if a is None:
+                return f'missing: {normal(b)}'
+            if b is None:
+                return f'extra: {normal(a)}'
+            return f'differs: {normal(b)}'
+    return 'exit status'
+
+
+prep = Path.home() / 'code/leap-scratch/lean-tests/inputs'
+items = [json.loads(l) for l in (prep / 'items.jsonl').read_text().splitlines()]
+stock = {(r['dir'], r['name']): r for r in map(json.loads, (prep / 'stock.jsonl').read_text().splitlines())}
+ours = [json.loads(l) for f in sorted(out.glob('ours-*.jsonl')) for l in f.read_text().splitlines()]
+tests = repo / 'bench/lean-tests'
+src = Path.home() / 'code/leap-scratch/lean4-src/tests'
+lines = ['# Lean 4.35 test suite through leap', '']
+lines += ['| directory | files | skipped | run | stock passes | ours pass | ours, ignoring end positions |', '| --- | ---: | ---: | ---: | ---: | ---: | ---: |']
+for d in sorted({i['dir'] for i in items}):
+    n = sum(i['dir'] == d for i in items)
+    sk = sum(i['dir'] == d and bool(i['skipped']) for i in items)
+    st = [r for k, r in stock.items() if k[0] == d]
+    o = [r for r in ours if r['dir'] == d]
+    lines.append(f'| {d} | {n} | {sk} | {len(st)} | {sum(r["pass"] for r in st)} | {sum(r["pass"] for r in o)} / {len(o)} | '
+                 f'{sum(r["passIgnoringEndPos"] for r in o)} / {len(o)} |')
+fails = [r for r in ours if not r['pass']]
+by_kind, by_msg, example = Counter(), Counter(), {}
+for r in fails:
+    want = (src / r['dir'] / f'{r["name"]}.lean.out.expected')
+    want = want.read_text() if want.exists() else ''
+    if r['status'] == 'failed':
+        kind = f'{r["stage"]}: {r["kind"]}'
+        msg = normal(r['reason'])
+    elif r['status'] in ('not built', 'no header'):
+        kind, msg = r['status'], ''
+    else:
+        kind, msg = 'output differs', first_difference(r['output'], want)
+    by_kind[kind] += 1
+    by_msg[(kind, msg)] += 1
+    example.setdefault((kind, msg), f'{r["dir"]}/{r["name"]}.lean')
+lines += ['', f'## Our failures ({len(fails)}), by where they stopped', '', '| stage: command kind | files |', '| --- | ---: |']
+lines += [f'| {k} | {n} |' for k, n in by_kind.most_common(25)]
+lines += ['', '## By first error message', '', '| stage: command kind | message | files | e.g. |', '| --- | --- | ---: | --- |']
+lines += [f'| {k} | {m.replace("|", "∣")} | {n} | {example[(k, m)]} |' for (k, m), n in by_msg.most_common(40)]
+skips = Counter(i['skipped'] for i in items if i['skipped'])
+lines += ['', '## Skipped', '', '| reason | files |', '| --- | ---: |'] + [f'| {w} | {n} |' for w, n in skips.most_common()]
+dirs = json.loads((prep / 'skipped-dirs.json').read_text())
+lines += ['', 'Directories not run: ' + '; '.join(f'{d} ({w})' for d, w in sorted(dirs.items()))]
+both = [r for r in ours if r['pass'] and r.get('instructions') and stock.get((r['dir'], r['name']), {}).get('instructions')]
+if both:
+    a, b = sum(r['instructions'] for r in both), sum(stock[(r['dir'], r['name'])]['instructions'] for r in both)
+    lines += ['', f'Instructions for the {len(both)} files both pass: ours {a / 1e9:.1f} G, stock {b / 1e9:.1f} G ({a / b:.2f}×; ours '
+              'counts the module build, stock the whole `lean` process).']
+passes = sorted(f'lean-tests {r["dir"]}/{r["name"]}.lean' for r in ours if r['pass'])
+(out / 'passes.txt').write_text(''.join(p + '\n' for p in passes))
+rev = (out / 'revision').read_text().strip() if (out / 'revision').exists() else None
+
+
+def git(*a):
+    return subprocess.run(['git', '-C', str(repo), *a], capture_output=True, text=True)
+
+
+if rev:
+    runs = []
+    for p in out.parent.iterdir():
+        if p != out and (p / 'passes.txt').exists() and (p / 'revision').exists():
+            r = (p / 'revision').read_text().strip()
+            if git('merge-base', '--is-ancestor', r, rev).returncode == 0:
+                runs.append((int(git('rev-list', '--count', r).stdout), p))
+    if runs:
+        prev = max(runs)[1]
+        ran = {f'lean-tests {r["dir"]}/{r["name"]}.lean' for r in ours}
+        before = {x for x in (prev / 'passes.txt').read_text().splitlines() if x in ran}
+        lost = sorted(before - set(passes))
+        (out / 'previous').write_text(prev.name + '\n')
+        (out / 'newly-failing.txt').write_text(''.join(x + '\n' for x in lost))
+        lines += ['', f'Against {prev.name}: {len(lost)} newly failing, {len(set(passes) - before)} newly passing.']
+(out / 'board.md').write_text('\n'.join(lines) + '\n')
+print('\n'.join(lines))
