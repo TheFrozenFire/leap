@@ -386,8 +386,8 @@ fn check_builtin(ps: &Parsers, names: &mut Names, export: &Export) -> Vec<String
             }
             for e in stock {
                 let tk = e[0].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect::<Vec<_>>().join(".");
-                let o = table.get(tk.as_str()).cloned().unwrap_or_default();
-                check(names, &mut out, format!("{cname} {key}[{tk}]"), &e[1], &o);
+                let candidates = table.get(tk.as_str()).map_or(&[][..], |row| row.as_ref());
+                check(names, &mut out, format!("{cname} {key}[{tk}]"), &e[1], candidates);
             }
         }
         check(names, &mut out, format!("{cname} leadingParsers"), &t["leadingParsers"], &ours.tables.leading_parsers);

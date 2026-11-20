@@ -343,7 +343,7 @@ impl Parsers {
     fn add_category(&mut self, src: &mut Src, cat: Name, decl: Name, behavior: Behavior) -> R<()> {
         let f = self.c.mk_category_antiquot;
         let antiquot = self.eval(src, |e| e.apply_parser(f, vec![V::Name(cat)]))?;
-        self.builtin.cats.entry(cat).or_insert(Category { decl, behavior, tables: Tables::default(), antiquot, decls: Default::default() });
+        self.builtin.cats.entry(cat).or_insert_with(|| Category { decl, behavior, tables: Tables::default(), antiquot, decls: Default::default() }.into());
         Ok(())
     }
 
@@ -772,7 +772,7 @@ impl Parsers {
                 let f = self.c.mk_category_antiquot;
                 let mut bsrc = src.builtin();
                 let antiquot = self.eval(&mut bsrc, |e| e.apply_parser(f, vec![V::Name(cat)]))?;
-                Scoped::Category(cat, Category { decl, behavior, tables: Tables::default(), antiquot, decls: Default::default() })
+                Scoped::Category(cat, Category { decl, behavior, tables: Tables::default(), antiquot, decls: Default::default() }.into())
             }
             Entry::Parser { cat, decl, prio } => {
                 let (leading, p) = self.parser_of_decl(src, cats, decl).map_err(|e| format!("{}: {e}", src.names.display(decl)))?;
@@ -809,8 +809,11 @@ pub fn remove_parser(scope: &mut Scope, cat: Name, decl: Name) {
     let Some(p) = ct.decls.remove(&decl) else { return };
     let t = &mut ct.tables;
     for table in [&mut t.leading_table, &mut t.trailing_table] {
-        for key in table.keys().cloned().collect::<Vec<_>>() {
-            table.get_mut(&key).expect("parser table key").retain(|x| x.0 != p);
+        let replacements: Vec<_> = table.iter().filter(|(_, row)| row.iter().any(|&(parser, _)| parser == p))
+            .map(|(key, row)| (key.clone(), row.iter().copied().filter(|&(parser, _)| parser != p).collect()))
+            .collect();
+        for (key, candidates) in replacements {
+            table.insert(key, candidates);
         }
     }
     t.leading_parsers.retain(|x| x.0 != p);
@@ -822,6 +825,30 @@ mod tests {
     use super::*;
     use crate::expr::Base;
     use crate::parse::state::Module;
+
+    #[test]
+    fn saved_parser_scopes_keep_token_candidates_in_registration_order() {
+        let mut names = Names::new();
+        let mut scope = Parsers::empty(&mut names).builtin;
+        let cat = names.of("term");
+        let first = names.of("left");
+        let second = names.of("right");
+        scope.apply(&Scoped::Category(cat, Category {
+            decl: cat, behavior: Behavior::Both, antiquot: 0, decls: Default::default(), tables: Tables::default(),
+        }.into()));
+        let register = |scope: &mut Scope, decl, p, prio| scope.apply(&Scoped::Parser {
+            cat, decl, p, prio, leading: true, first: super::super::engine::First::Tokens(vec!["x".into(), "x".into()]),
+        });
+        register(&mut scope, first, 3, 100);
+        let saved = scope.clone();
+        register(&mut scope, second, 7, 25);
+        assert_eq!(&*saved.cats[&cat].tables.leading_table["x"], &[(3, 100)]);
+        let restored: Scope = bincode::deserialize(&bincode::serialize(&scope).unwrap()).unwrap();
+        remove_parser(&mut scope, cat, first);
+        assert_eq!(&*scope.cats[&cat].tables.leading_table["x"], &[(7, 25)]);
+        assert_eq!(&*restored.cats[&cat].tables.leading_table["x"], &[(7, 25), (3, 100)]);
+        assert_eq!(&*saved.cats[&cat].tables.leading_table["x"], &[(3, 100)]);
+    }
 
     #[test]
     fn parser_scopes_share_forks_and_preserve_entry_order() {
