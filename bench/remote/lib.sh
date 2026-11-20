@@ -165,10 +165,10 @@ vm_up() {
 
 # vm_setup ID: run vm-setup.sh on VM ID (which also frees disk space by removing what can be made again), and fail,
 # saying so, when it has less than FREE_MIN_GB free after that.
-FREE_MIN_GB=25
+FREE_MIN_GB=35
 vm_setup() {
   local id=$1 free
-  vm_ssh "$id" "SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+  vm_ssh "$id" "SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
     { say "$id: vm-setup.sh failed"; return 1; }
   free=$(vm_ssh "$id" "df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9") || { say "$id: no ssh for the disk check"; return 1; }
   [ "$free" -ge "$FREE_MIN_GB" ] || { say "$id has $free GB of disk free after removing what can be made again, below $FREE_MIN_GB GB"; return 1; }

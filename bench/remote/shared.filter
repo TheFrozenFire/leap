@@ -1,5 +1,5 @@
 # The shared data jobs on a VM read, as rsync filter rules on ~/code/leap-scratch (first match wins). Mathlib's
-# build and its dependencies' builds are not here: vm-data.sh fetches them with Mathlib's `lake exe cache get`.
+# build and its dependencies' builds are not here: vm-setup.sh fetches them with Mathlib's `lake exe cache get`.
 - *.old
 - *.prev*
 - *.preown
@@ -7,14 +7,14 @@
 - *.gatesnap
 - /snap/*/term-index.bin
 - *heldout*
-- .lake/packages/mathlib/.lake/build/
-- .lake/packages/batteries/.lake/build/
-- .lake/packages/aesop/.lake/build/
-- .lake/packages/Qq/.lake/build/
-- .lake/packages/proofwidgets/.lake/build/
-- .lake/packages/importGraph/.lake/build/
-- .lake/packages/LeanSearchClient/.lake/build/
-- .lake/packages/plausible/.lake/build/
+- .lake/packages/mathlib/.lake/build
+- .lake/packages/batteries/.lake/build
+- .lake/packages/aesop/.lake/build
+- .lake/packages/Qq/.lake/build
+- .lake/packages/proofwidgets/.lake/build
+- .lake/packages/importGraph/.lake/build
+- .lake/packages/LeanSearchClient/.lake/build
+- .lake/packages/plausible/.lake/build
 - /ml-check/.lake/build/
 + /term-elab/
 + /term-elab/run2/***
