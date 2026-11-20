@@ -207,7 +207,7 @@ impl<C: Core> Elab<C> {
                     else if ty.nargs() > 0 { Some(ty.arg(0).arg(1)) }
                     else { None }
                 }).unwrap_or_else(|| views[0].d.clone());
-                self.log_inductive_universe_warning(&levels, &crate::parse::stx::Stx::of_syntax(&reference))?;
+                self.log_inductive_universe_warning(&levels, &reference)?;
             }
         }
         Ok((result, Some((m, inferred))))

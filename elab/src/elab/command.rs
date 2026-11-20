@@ -713,8 +713,8 @@ impl<C: Core> Elab<C> {
         // A block with a `coinductive` command elaborates its types as the flat inductive predicates `p._functor`.
         let coinductive = cmds.iter().any(|c| c.arg(1).kind() == self.k.coinductive);
         if let Some((first, second, msg)) = self.inductive_name_conflict(cmds, &names, coinductive) {
-            self.log_command_error_at(&Stx::of_syntax(&first), &msg)?;
-            return self.log_command_error_at(&Stx::of_syntax(&second), &msg);
+            self.log_command_error_at(&first, &msg)?;
+            return self.log_command_error_at(&second, &msg);
         }
         for c in cmds {
             let mods = c.arg(0);
