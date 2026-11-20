@@ -147,6 +147,11 @@ pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
     extend(rt, base, &entries).map(|o| o as u64)
 }
 
+/// The project's options extended with a source scope's `set_option`s (`entries`, owned).
+pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, entries: Vec<(String, String)>) -> R<O> {
+    memoized(rt, entries)
+}
+
 /// The project's options extended with the source scope's `scope` (owned): Lean's `Options` are values, so each
 /// combination is made once.
 fn memoized<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: Vec<(String, String)>) -> R<O> {

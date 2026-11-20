@@ -8,6 +8,13 @@ use smallvec::SmallVec;
 
 pub type Args = SmallVec<[Expr; 8]>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BetaMode {
+    Default,
+    Zeta,
+    PreserveMData,
+}
+
 impl Store {
     /// Whether `e` structurally contains the free variable `x`, without following metavariable assignments.
     pub fn contains_fvar(&mut self, e: Expr, x: u32) -> bool {
@@ -154,10 +161,19 @@ impl Store {
     pub fn kv_get(&self, kv: KV, k: Name) -> Option<&KVal> {
         self.kv_entries(kv).iter().find(|(x, _)| *x == k).map(|(_, v)| v)
     }
+    /// The atomic key of a singleton true-valued annotation.
+    pub fn annotation_key(&self, kv: KV) -> Option<&str> {
+        match self.kv_entries(kv) {
+            [(key, KVal::Bool(true))] if self.names.prefix(*key).is_anon() => self.names.last_str(*key),
+            _ => None,
+        }
+    }
+    pub fn is_exported_mdata(&self, kv: KV) -> bool {
+        matches!(self.annotation_key(kv), Some("borrowed" | "noindex" | "sunfoldMatch" | "sunfoldMatchAlt"))
+    }
     /// Whether `kv` is the compiler's `borrowed` annotation (`@&`), as Lean's `isMarkedBorrowed` reads it.
     pub fn is_borrowed(&self, kv: KV) -> bool {
-        matches!(self.kv_entries(kv), [(k, KVal::Bool(true))]
-            if self.names.prefix(*k).is_anon() && self.names.last_str(*k) == Some("borrowed"))
+        self.annotation_key(kv) == Some("borrowed")
     }
     /// `e` with the compiler's `borrowed` annotation (Lean's `markBorrowed`).
     pub fn mark_borrowed(&mut self, e: Expr) -> Expr {
@@ -735,61 +751,64 @@ impl Store {
         cache.put(e, off | 1 << 31, r);
         r
     }
-    /// `beta` of `f` with its universe parameters `ps` replaced by `us`, substituting both in one pass.
-    pub fn beta_lparams(&mut self, f: Expr, args: &[Expr], ps: &[Name], us: &[Level]) -> Expr {
-        let mut body = f;
-        let mut k = 0;
-        while k < args.len()
-            && let E::Lam(_, _, _, b) = self.get(body)
-        {
-            body = b;
-            k += 1;
-        }
-        let f = self.instantiate_rev_lparams(body, &args[..k], ps, us);
-        self.beta(f, &args[k..])
-    }
-    /// Beta-reduce `f` applied to `args`, substituting each consecutive lambda prefix in one traversal.
-    pub fn beta(&mut self, mut f: Expr, args: &[Expr]) -> Expr {
-        let mut i = 0;
-        while i < args.len() {
-            let start = i;
-            while i < args.len() && let E::Lam(_, _, _, body) = self.get(f) {
-                f = body;
-                i += 1;
-            }
-            if i == start { break; }
-            f = self.instantiate_rev(f, &args[start..i]);
-        }
-        self.apps(f, &args[i..])
-    }
-    /// Lean's `Expr.betaRev (useZeta := true)`: `beta`, with a `let` met before the arguments run out
-    /// zeta-reduced and metadata skipped, as `instantiateMVars` beta-reduces an assigned metavariable's value.
-    pub fn beta_zeta(&mut self, f: Expr, args: &[Expr]) -> Expr {
-        let mut e = f;
-        let mut i = 0;
-        let mut pending: Vec<Expr> = Vec::new();
-        while i < args.len() {
-            match self.get(e) {
-                E::Lam(_, _, _, body) => {
-                    pending.push(args[i]);
-                    e = body;
-                    i += 1;
+    /// Lean's `Expr.betaRev` reads the original function spine until the arguments run out.
+    /// A lambda exposed by substituting an argument stays in the resulting application.
+    #[inline]
+    fn beta_prefix(&mut self, mut body: Expr, arity: usize, mode: BetaMode) -> (Expr, usize) {
+        let mut used = 0;
+        while used < arity {
+            let n = self.ex.node(body);
+            match n.tag & 0xff {
+                T_LAM => {
+                    body = Expr(n.c);
+                    used += 1;
                 }
-                E::Let(_, _, v, body, _) => {
-                    e = self.instantiate1(body, v);
-                }
-                E::MData(_, b) => e = b,
+                T_MDATA if mode != BetaMode::PreserveMData => body = Expr(n.b),
+                T_LET if mode == BetaMode::Zeta => body = self.instantiate1(Expr(n.d), Expr(n.c)),
                 _ => break,
             }
         }
-        let e = self.instantiate_rev(e, &pending);
-        self.apps(e, &args[i..])
+        (body, used)
+    }
+
+    /// Instantiate the definition's universes and its consumed binder prefix together.
+    pub fn beta_lparams(&mut self, f: Expr, args: &[Expr], ps: &[Name], us: &[Level]) -> Expr {
+        let (body, used) = self.beta_prefix(f, args.len(), BetaMode::Default);
+        let body = self.instantiate_rev_lparams(body, &args[..used], ps, us);
+        self.apps(body, &args[used..])
+    }
+
+    pub(crate) fn beta_with(&mut self, f: Expr, args: &[Expr], mode: BetaMode) -> Expr {
+        let (body, used) = self.beta_prefix(f, args.len(), mode);
+        let body = self.instantiate_rev(body, &args[..used]);
+        self.apps(body, &args[used..])
+    }
+
+    pub fn beta(&mut self, f: Expr, args: &[Expr]) -> Expr {
+        self.beta_with(f, args, BetaMode::Default)
+    }
+    pub fn beta_zeta(&mut self, f: Expr, args: &[Expr]) -> Expr {
+        self.beta_with(f, args, BetaMode::Zeta)
+    }
+
+    /// `isHeadBetaTargetFn false`: metadata can surround the lambda.
+    pub fn is_beta_fn(&self, mut f: Expr) -> bool {
+        loop {
+            let n = self.ex.node(f);
+            match n.tag & 0xff {
+                T_LAM => return true,
+                T_MDATA => f = Expr(n.b),
+                _ => return false,
+            }
+        }
+    }
+    pub fn is_head_beta_target(&self, e: Expr) -> bool {
+        let (f, nargs) = self.app_head(e);
+        nargs != 0 && self.is_beta_fn(f)
     }
     pub fn head_beta(&mut self, e: Expr) -> Expr {
+        if !self.is_head_beta_target(e) { return e; }
         let (f, args) = self.app_args(e);
-        if args.is_empty() || !matches!(self.get(f), E::Lam(..)) {
-            return e;
-        }
         self.beta(f, &args)
     }
     /// Lean's `Expr.collectMVars`. A shared subtree contributes its expression
@@ -862,8 +881,8 @@ impl Store {
 mod tests {
     use crate::env::{MapPool, Store};
     use crate::expr::{BI, Base, E, Exprs, KVal};
-    use crate::level::LevelStore;
-    use crate::name::Names;
+    use crate::level::{Level, LevelStore};
+    use crate::name::{Name, Names};
     use num_bigint::BigUint;
 
     fn store() -> Store {
@@ -875,7 +894,7 @@ mod tests {
     }
 
     #[test]
-    fn batched_beta_matches_successive_substitutions() {
+    fn beta_instantiates_the_original_lambda_prefix() {
         let mut st = store();
         let p = st.prop();
         let x = st.fvar(0);
@@ -895,10 +914,13 @@ mod tests {
             }
             for f in terms {
                 for n in 0..=args.len() {
+                    let mut spine = f;
                     let mut expected = f;
                     let mut used = 0;
                     while used < n {
-                        let E::Lam(_, _, _, body) = st.get(expected) else { break; };
+                        let E::Lam(_, _, _, next) = st.get(spine) else { break; };
+                        spine = next;
+                        let E::Lam(_, _, _, body) = st.get(expected) else { unreachable!() };
                         expected = st.instantiate1(body, args[used]);
                         used += 1;
                     }
@@ -907,6 +929,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn beta_stops_at_a_substituted_lambda_and_at_the_last_argument() {
+        let mut st = store();
+        let ty = st.prop();
+        let var = st.bvar(0);
+        let id = st.lam(Name::ANON, BI::Default, ty, var);
+        let arg = st.fvar(0);
+        let app = st.app(id, arg);
+        assert_eq!(st.beta(id, &[id, arg]), app);
+        assert_eq!(st.beta_zeta(id, &[id, arg]), app);
+
+        let param = st.names.of("u");
+        let level = st.lv.param(param);
+        let level_ty = st.sort(level);
+        let polymorphic_id = st.lam(Name::ANON, BI::Default, level_ty, var);
+        let applied = st.app(polymorphic_id, level_ty);
+        assert_eq!(st.beta_lparams(polymorphic_id, &[polymorphic_id, level_ty], &[param], &[Level(0)]), applied);
+
+        let mark = st.kv(&[]);
+        let inner = st.mdata(mark, id);
+        let wrapped = st.mdata(mark, inner);
+        let outer = st.lam(Name::ANON, BI::Default, ty, wrapped);
+        assert_eq!(st.beta(wrapped, &[]), wrapped);
+        assert_eq!(st.beta(outer, &[arg]), wrapped);
+        assert_eq!(st.beta(outer, &[arg, arg]), arg);
+        let app = st.app(wrapped, arg);
+        assert_eq!(st.head_beta(app), arg);
+        assert_eq!(st.beta_with(outer, &[arg, arg], super::BetaMode::PreserveMData), app);
+        let marked_var = st.mdata(mark, arg);
+        let neutral = st.app(marked_var, ty);
+        assert_eq!(st.head_beta(neutral), neutral);
+        let plain = st.app(arg, ty);
+        assert_eq!(st.beta(marked_var, &[ty]), plain);
+
+        // The let value refers to the enclosing lambda. Zeta substitutes it under that binder.
+        let let_id = st.mk(E::Let(Name::ANON, ty, var, id, false));
+        let let_arg = st.mk(E::Let(Name::ANON, ty, var, var, false));
+        let f = st.lam(Name::ANON, BI::Default, ty, let_arg);
+        let app = st.app(id, arg);
+        assert_eq!(st.beta_zeta(f, &[id, arg]), app);
+        assert_eq!(st.beta_zeta(let_id, &[arg]), arg);
     }
 
     #[test]

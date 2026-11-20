@@ -867,7 +867,7 @@ impl Meta {
             E::MVar(n) => self.ca_mvar(m, lctx, fvars, hcl, n)?,
             E::App(..) => match self.ca_app(m, lctx, fvars, hcl, e, cache) {
                 Ok(r) => r,
-                Err(CA::Fail) | Err(CA::OutOfScope) if self.is_head_beta_target(e) => {
+                Err(CA::Fail) | Err(CA::OutOfScope) if self.st.is_head_beta_target(e) => {
                     let e2 = self.st.head_beta(e);
                     self.ca_app(m, lctx, fvars, hcl, e2, cache)?
                 }
@@ -877,10 +877,6 @@ impl Meta {
         };
         cache.insert(e, r);
         Ok(r)
-    }
-    fn is_head_beta_target(&self, e: Expr) -> bool {
-        let f = self.st.app_fn(e);
-        matches!(self.st.get(f), E::Lam(..))
     }
     fn ca_mvar(&mut self, m: u32, lctx: super::Ctx, fvars: &[u32], hcl: bool, n: u32) -> Result<Expr, CA> {
         let e = self.st.mvar(n);
