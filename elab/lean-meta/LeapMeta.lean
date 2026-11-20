@@ -590,6 +590,12 @@ def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
 def throwProjectedFieldType (field parent : Name) (actual expected : Expr) : MetaM Unit := do
   throwError m!"type of field `{field}` from structure `{.ofConstName parent}` " ++ (← mkHasTypeButIsExpectedMsg actual expected)
 
+def throwInheritedFieldType (field parent : Name) (actual expected : Expr) : MetaM Unit := do
+  throwError m!"Field type mismatch: Field `{field}` from parent `{.ofConstName parent}` " ++ (← mkHasTypeButIsExpectedMsg actual expected)
+
+def throwParentTypeMismatch (actual expected : Expr) : MetaM Unit := do
+  throwError m!"Parent type mismatch: {← mkHasTypeButIsExpectedMsg actual expected}"
+
 def throwInferredFieldType (field : Name) (actual expected : Expr) : MetaM Unit := do
   throwError m!"field `{field}` inferred from a parent class " ++ (← mkHasTypeButIsExpectedMsg actual expected)
 

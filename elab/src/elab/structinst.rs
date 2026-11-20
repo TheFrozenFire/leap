@@ -807,7 +807,7 @@ impl<C: Core> Elab<C> {
         Err(self.struct_field_type_error(prefix, crate::meta::LeanThrow::ProjectedFieldType { field, parent }, actual, expected))
     }
 
-    fn struct_field_type_error(&mut self, prefix: String, lean: crate::meta::LeanThrow, actual: Expr, expected: Expr) -> Ex {
+    pub(super) fn struct_field_type_error(&mut self, prefix: String, lean: crate::meta::LeanThrow, actual: Expr, expected: Expr) -> Ex {
         let text = format!("{prefix} has type\n  {}\nbut is expected to have type\n  {}", self.show(actual), self.show(expected));
         let msg = crate::meta::Msg::Throw { lean, args: vec![actual, expected] };
         Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx()))

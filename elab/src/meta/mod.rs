@@ -146,6 +146,8 @@ pub enum LeanThrow {
     InductiveParamMismatch,
     InductiveParamMissing,
     ProjectedFieldType { field: Name, parent: Name },
+    InheritedFieldType { field: Name, parent: Name },
+    ParentTypeMismatch,
     InferredFieldType(Name),
     UnknownConstant(Name),
     DeclarationValueLevel(Name),
@@ -182,7 +184,7 @@ impl LeanThrow {
         match self {
             Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) | Self::InferredFieldType(n) | Self::UnknownConstant(n) => smallvec::smallvec![n],
             Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => smallvec::smallvec![n],
-            Self::ProjectedFieldType { field, parent } => smallvec::smallvec![field, parent],
+            Self::ProjectedFieldType { field, parent } | Self::InheritedFieldType { field, parent } => smallvec::smallvec![field, parent],
             _ => smallvec::SmallVec::new(),
         }
     }
@@ -197,6 +199,8 @@ impl LeanThrow {
                 LevelErrorSite::FieldDefault(_) => "Leap.throwFieldDefaultLevel",
             },
             LeanThrow::ProjectedFieldType { .. } => "Leap.throwProjectedFieldType",
+            LeanThrow::InheritedFieldType { .. } => "Leap.throwInheritedFieldType",
+            LeanThrow::ParentTypeMismatch => "Leap.throwParentTypeMismatch",
             LeanThrow::InferredFieldType(_) => "Leap.throwInferredFieldType",
             LeanThrow::UnknownConstant(_) => "Leap.throwUnknownConstInTerm",
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
