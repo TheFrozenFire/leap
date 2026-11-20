@@ -216,7 +216,7 @@ pub struct MetaHost<C: Core> {
     realizations_off: std::rc::Rc<Vec<crate::name::Name>>,
     /// The tasks running (`Host::task_begin`), each with the declaration's auxiliary declarations, cached lemmas and
     /// name generator as it began, and the parent's heartbeat budgets for scheduled tasks.
-    tasks: Vec<(usize, usize, usize, Vec<usize>, Option<crate::meta::Heartbeats>)>,
+    tasks: Vec<(usize, usize, usize, usize, Vec<usize>, Option<crate::meta::Heartbeats>)>,
     /// The environments of the `evalConst`s running, innermost last: where the IR of a function the runtime lacks
     /// is found (`Host::resolve`).
     eval_envs: Vec<O>,
@@ -249,6 +249,11 @@ pub struct MetaHost<C: Core> {
     built_native: Vec<(String, usize, [u8; 32], std::thread::JoinHandle<Result<std::path::PathBuf, String>>)>,
     /// The environment's native library, when Lean code runs from native code (`native_mode`).
     native_lib: Option<std::path::PathBuf>,
+    /// The modules the environment's library has code for but of another image (`LEAP_NATIVE_REPORT`).
+    native_stale: Vec<String>,
+    /// The build's modules' regions (name, begin, size) and those whose library is loaded (`LEAP_NATIVE_REPORT`).
+    built_regions: Vec<(String, usize, usize)>,
+    built_libraries: rustc_hash::FxHashSet<String>,
     /// The modules whose built library loaded, the functions installed at load, and the instructions of loading them
     /// (`LEAP_NATIVE_REPORT`).
     built_loaded: (usize, usize, u64),
@@ -272,22 +277,23 @@ impl<C: Core> Host for MetaHost<C> {
     fn cell_context(rt: &mut Rt<Self>) -> usize { env::cell_context(rt) }
     fn retain_value(rt: &mut Rt<Self>, value: O) -> lean_rt::interp::R<O> { env::retain_value(rt, value) }
     /// A task runs on its own copy of Lean's state (`Core.wrapAsync`): the auxiliary declarations it adds and the
-    /// lemmas it caches are the copy's, which the task's caller does not get, and it names them from a child of the
+    /// lemmas and matchers it caches are the copy's, which the task's caller does not get, and it names them from a child of the
     /// declaration name generator (`DeclNameGenerator.mkChild`), the parent moving past one index.
     fn task_begin(rt: &mut Rt<Self>, isolated: bool) {
         let e = rt.host.elab();
         let hb = isolated.then(|| e.m.enter_task_heartbeats());
-        let mark = (e.aux_decls.len(), e.module_aux_lemmas.len(), e.aux_name_idx, e.aux_name_parents.clone(), hb);
+        let mark = (e.aux_decls.len(), e.module_aux_lemmas.len(), e.module_matchers.len(), e.aux_name_idx, e.aux_name_parents.clone(), hb);
         e.aux_name_parents.push(e.aux_name_idx);
         e.aux_name_idx = 1;
         rt.host.tasks.push(mark);
     }
     fn task_end(rt: &mut Rt<Self>) {
-        let (decls, lemmas, idx, parents, hb) = rt.host.tasks.pop().expect("a task began");
+        let (decls, lemmas, matchers, idx, parents, hb) = rt.host.tasks.pop().expect("a task began");
         let e = rt.host.elab();
         if let Some(hb) = hb { e.m.leave_task_heartbeats(hb); }
         e.aux_decls.truncate(decls);
         e.module_aux_lemmas.truncate(lemmas);
+        e.module_matchers.truncate(matchers);
         e.aux_name_idx = idx + 1;
         e.aux_name_parents = parents;
     }
@@ -733,6 +739,9 @@ impl<C: Core> Meta<C> {
             options_memo: FxHashMap::default(),
             built_native: Vec::new(),
             native_lib: None,
+            native_stale: Vec::new(),
+            built_regions: Vec::new(),
+            built_libraries: Default::default(),
             built_loaded: (0, 0, 0),
             frame_options: Vec::new(),
             keyed_configs: FxHashMap::default(),
@@ -777,8 +786,9 @@ impl<C: Core> Meta<C> {
         hashes.save();
         let mode = native_mode();
         if mode != NativeMode::Off {
-            let key = lean_native::env_key(im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), *h)), mode == NativeMode::Profile);
-            let lib = env_library(&names, &key, mode == NativeMode::Profile);
+            let indirect = rt.not_from_ir();
+            let key = lean_native::env_key(im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), *h)), mode == NativeMode::Profile, &indirect);
+            let lib = env_library(&names, &indirect, &key, mode == NativeMode::Profile);
             let images: FxHashMap<String, (usize, [u8; 32])> = im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), (m.ir.begin, *h))).collect();
             let mut image = |n: O| images.get(&name_string(n)).map(|&(begin, hash)| lean_rt::native::Image { hash, begin });
             let before = lean_rt::native::resident();
@@ -788,6 +798,7 @@ impl<C: Core> Meta<C> {
                     lean_rt::native::resident().saturating_sub(before) >> 20, loaded.resident_open >> 20, loaded.stale.len(), loaded.stale.join(" "));
             }
             rt.host.native_lib = Some(lib);
+            rt.host.native_stale = loaded.stale;
         }
         let images = im.modules.iter().zip(&hashed).map(|(m, h)| lean_rt::prepared::PreparedImage {
             name: name_string(m.name), begin: m.ir.begin, size: m.ir.size, hash: *h,
@@ -1191,6 +1202,7 @@ impl<C: Core> Meta<C> {
         let env0_root = env::environment(rt, module_n).map_err(tr)?;
         let env0 = env0_root.0;
         let epoch0 = rt.host.exts.epoch;
+        let forwarded0 = env::forwarded_mark(rt);
         // A command starts in an empty local context. If it does not run a native declaration that
         // resets the arena, restore the caller's context and metavariable baseline afterward.
         let lctx = rt.host.elab().m.lctx();
@@ -1216,23 +1228,13 @@ impl<C: Core> Meta<C> {
         for v in rt.host.sync.versions.drain(..) {
             dec(v.obj);
         }
-        // The constants Lean code added that the command's environment does not keep: the environment of a command
-        // that declines or traps is discarded (the one it started from is kept), and the one a command leaves, with
-        // or without errors, drops what it restored away (`withoutModifyingEnv`).
+        // The constants Lean code added that the command's environment does not keep, and the extension states of
+        // the commands it elaborated natively that it does not keep: the environment of a command that declines or
+        // traps is discarded (the one it started from is kept), and the one a command leaves, with or without errors,
+        // drops what it restored away (`withoutModifyingEnv`).
         let drop = |rt: &mut Rt<MetaHost<C>>, env: O| -> Result<(), String> {
-            for n in env::dropped_constants(rt, epoch0, env) {
-                let e = rt.host.elab();
-                e.m.forget_const(n)?;
-                e.effects.consts.retain(|c| c.name != n);
-                e.aux_decls.retain(|a| a.name != n);
-                e.module_aux_lemmas.retain(|a| a.name != n);
-                e.unregister_name_prefixes(n);
-                // Its records go with it (an `_eval`'s matcher's `Match.Extension` entry), as with the environment
-                // that had them.
-                let names = &e.m.st_ref().names;
-                e.effects.entries.retain(|r| !r.mentions(names, n));
-            }
-            Ok(())
+            env::end_forwarded(rt, forwarded0, env);
+            forget_unseen(rt, epoch0, env)
         };
         let r = match r {
             Ok(r) => r as O,
@@ -1639,6 +1641,58 @@ pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item
     env::lifetimes::plan(&mut meta.rt, e, targets);
 }
 
+/// With native code and `LEAP_NATIVE_REPORT`, the functions that ran from their IR (`Rt::ran_from_ir`), by why they had
+/// no native code: where their declaration is (an image the environment's library compiled, one it compiled from
+/// another image, a module the build made, or no image) or that they ran before their library loaded, with up to 40
+/// names each.
+fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Place { Env, Built }
+    let mut regions: Vec<(usize, usize, &str, Place)> = rt.host.im.modules.iter()
+        .map(|m| (m.ir.begin, m.ir.begin + m.ir.size, "", Place::Env)).collect();
+    let names: Vec<String> = rt.host.im.modules.iter().map(|m| name_string(m.name)).collect();
+    for (r, n) in regions.iter_mut().zip(&names) { r.2 = n.as_str(); }
+    regions.extend(rt.host.built_regions.iter().map(|(n, b, sz)| (*b, b + sz, n.as_str(), Place::Built)));
+    regions.sort_unstable_by_key(|r| r.0);
+    let stale: rustc_hash::FxHashSet<&str> = rt.host.native_stale.iter().map(String::as_str).collect();
+    let mut by: std::collections::BTreeMap<&str, Vec<String>> = Default::default();
+    for (name, addr, native) in rt.ran_from_ir() {
+        let at = regions.partition_point(|r| r.0 <= addr).checked_sub(1).map(|k| regions[k]).filter(|r| addr < r.1);
+        let why = match at {
+            _ if native => "ran before its native code was loaded",
+            None => "declared in memory (no image)",
+            Some((_, _, m, Place::Env)) if stale.contains(m) => "the library compiled another image of its module",
+            Some((_, _, _, Place::Env)) => "its module is compiled, it has no native code",
+            Some((_, _, m, Place::Built)) if rt.host.built_libraries.contains(m) => "its built module's library has no native code for it",
+            Some((_, _, _, Place::Built)) => "its built module's library is not loaded",
+        };
+        by.entry(why).or_default().push(name);
+    }
+    for (why, mut ns) in by {
+        ns.sort();
+        eprintln!("[native] ran from IR: {} functions: {why}: {}", ns.len(), ns.iter().take(40).cloned().collect::<Vec<_>>().join(" "));
+    }
+}
+
+/// Forget the constants Lean code added after constants epoch `epoch0` that environment `env` (borrowed) does not see:
+/// Lean code went back to an environment before them (`withoutModifyingEnv`, as `#eval` does with its `_eval`), so
+/// they leave the module with their auxiliary declarations and records (an `_eval`'s matcher's `Match.Extension`
+/// entry), as with the environment that had them.
+pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
+    for n in env::dropped_constants(rt, epoch0, env) {
+        let e = rt.host.elab();
+        e.m.forget_const(n)?;
+        e.effects.consts.retain(|c| c.name != n);
+        e.aux_decls.retain(|a| a.name != n);
+        e.module_aux_lemmas.retain(|a| a.name != n);
+        e.module_matchers.retain(|a| a.name != n);
+        e.unregister_name_prefixes(n);
+        let names = &e.m.st_ref().names;
+        e.effects.entries.retain(|r| !r.mentions(names, n));
+    }
+    Ok(())
+}
+
 /// The end of a run: write the interpreter's code prepared in it to the prepared-code store (`cache_dir`), and with
 /// `LEAP_NATIVE_REPORT` say how much of the native library is resident.
 pub fn finish_run<C: Core>() {
@@ -1663,6 +1717,7 @@ pub fn finish_run<C: Core>() {
         let (modules, functions, load) = meta.rt.host.built_loaded;
         let late = meta.rt.native_installed_late();
         eprintln!("[native] the build's modules: {modules} libraries loaded, {functions} functions at load, {late} when added; loading {:.3} G instructions", load as f64 / 1e9);
+        interpreted_report(&meta.rt);
     }
     if let Some((hits, recorded)) = meta.rt.prepared_counts() {
         eprintln!("[prepared] {hits} functions from the store, {recorded} prepared");
@@ -1783,14 +1838,16 @@ pub fn module_ir_difference<C: Core>(module: &str) -> Option<Result<env::IrDiffe
 /// processes of their own, and the first module built after it that imports it loads the library (`load_built_native`).
 fn compile_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &std::path::Path, region: &lean_rt::region::Region) {
     if rt.host.native_lib.is_none() { return; }
+    rt.host.built_regions.push((module.to_string(), region.begin, region.size));
     let Some(decls) = env::module_ir_decls(rt, module) else { return };
     let decls: Vec<O> = (0..unsafe { array_size(decls) }).map(|k| unsafe { array_get(decls, k) }).collect();
     if decls.is_empty() { return; }
     let dir = cache_dir().join("native").join("built");
     let made = crate::instr::uncharged(|| {
         let hash = *blake3::hash(&std::fs::read(path).map_err(|e| e.to_string())?).as_bytes();
+        let indirect = decls.iter().filter(|&&d| !rt.runs_from_ir(unsafe { ctor_get(d, 0) })).map(|&d| name_string(unsafe { ctor_get(d, 0) })).collect();
         let n = mk_name(module);
-        let r = lean_native::module_library(&dir, n, &hash, (region.begin, region.size), &decls);
+        let r = lean_native::module_library(&dir, n, &hash, (region.begin, region.size), &decls, indirect, native_mode() == NativeMode::Profile);
         dec(n);
         r.map(|lib| (hash, lib))
     });
@@ -1812,6 +1869,7 @@ fn load_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: crate::name::Nam
         let lib = job.join().expect("a native compile thread").unwrap_or_else(|e| panic!("native code for {module}: {e}"));
         let mut image = |n: O| (name_string(n) == module).then_some(lean_rt::native::Image { hash, begin });
         let l = rt.load_native(&lib, &mut image).unwrap_or_else(|e| panic!("native code for {module}: {e}"));
+        rt.host.built_libraries.insert(module.clone());
         rt.host.built_loaded.0 += l.modules;
         rt.host.built_loaded.1 += l.functions;
         rt.host.built_loaded.2 += crate::instr::raw() - start;
@@ -1844,9 +1902,9 @@ fn cache_dir() -> std::path::PathBuf {
 }
 
 /// The native library of the environment of the modules `roots` and their imports, whose key is `key`
-/// (`lean_native::env_key`): from the cache, built there first if missing, by `leap-elab native-env` in a process of
-/// its own (uncharged to the run), one process at a time.
-fn env_library(roots: &[String], key: &str, profile: bool) -> std::path::PathBuf {
+/// (`lean_native::env_key`), calling the functions `indirect` through the table: from the cache, built there first if
+/// missing, by `leap-elab native-env` in a process of its own (uncharged to the run), one process at a time.
+fn env_library(roots: &[String], indirect: &[String], key: &str, profile: bool) -> std::path::PathBuf {
     let dir = cache_dir().join("native").join("env");
     let lib = dir.join(format!("{key}.so"));
     if lib.exists() { return lib; }
@@ -1858,7 +1916,9 @@ fn env_library(roots: &[String], key: &str, profile: bool) -> std::path::PathBuf
     if !lib.exists() {
         let list = dir.join(format!("{key}.modules"));
         std::fs::write(&list, roots.join("\n")).unwrap_or_else(|e| panic!("{}: {e}", list.display()));
-        let args = [lib.display().to_string(), list.display().to_string(), if profile { "profile" } else { "native" }.to_string()];
+        let ind = dir.join(format!("{key}.indirect"));
+        std::fs::write(&ind, indirect.join("\n")).unwrap_or_else(|e| panic!("{}: {e}", ind.display()));
+        let args = [lib.display().to_string(), list.display().to_string(), if profile { "profile" } else { "native" }.to_string(), ind.display().to_string()];
         // Unit tests run in the test harness's executable, which has no leap-elab commands: they build in process.
         #[cfg(test)]
         native_env(&args);
@@ -1870,17 +1930,20 @@ fn env_library(roots: &[String], key: &str, profile: bool) -> std::path::PathBuf
         }
         assert!(lib.exists(), "building the environment's native library made no {}", lib.display());
         let _ = std::fs::remove_file(&list);
+        let _ = std::fs::remove_file(&ind);
     }
     lib
 }
 
-/// `leap-elab native-env LIB MODULES MODE`: build the native library `LIB` of the environment of the modules the file
-/// MODULES lists and their imports, found on `LEAP_LEAN_PATH`; MODE is `native`, or `profile` for `LEAP_NATIVE=profile`.
+/// `leap-elab native-env LIB MODULES MODE INDIRECT`: build the native library `LIB` of the environment of the modules the
+/// file MODULES lists and their imports, found on `LEAP_LEAN_PATH`, calling the functions the file INDIRECT lists
+/// through the table; MODE is `native`, or `profile` for `LEAP_NATIVE=profile`.
 pub fn native_env(args: &[String]) {
     let path = std::env::var("LEAP_LEAN_PATH").expect("LEAP_LEAN_PATH");
     let roots: Vec<O> = std::fs::read_to_string(&args[1]).unwrap_or_else(|e| panic!("{}: {e}", args[1])).lines().map(mk_name).collect();
     let images = Images::imported(path.split(':').map(Into::into).collect(), &roots).unwrap_or_else(|e| panic!("loading imported Lean images: {e}"));
-    lean_native::build_env(&images, args[2] == "profile", &cache_dir().join("native"), std::path::Path::new(&args[0])).unwrap_or_else(|e| panic!("{e}"));
+    let indirect = std::fs::read_to_string(&args[3]).unwrap_or_else(|e| panic!("{}: {e}", args[3])).lines().map(String::from).collect();
+    lean_native::build_env(&images, args[2] == "profile", indirect, &cache_dir().join("native"), std::path::Path::new(&args[0])).unwrap_or_else(|e| panic!("{e}"));
 }
 
 /// Take what stock's `.olean` of `module` exports to the persistent extensions without records, for a stand-in.
@@ -2588,6 +2651,15 @@ impl<C: Core> Elab<C> {
         if let Some(state) = rt.host.core_state {
             env::added_constants(rt, &[n], state);
         }
+    }
+
+    pub(super) fn lean_meta_local_simp(&mut self, set: crate::name::Name, record: &crate::record::Record) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(()) };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let result = records::local_simp(&mut meta.rt, set, record);
+        meta.rt.host.elab = saved;
+        result.or_else(|Trap(t)| err(format!("local simp entry: {t}")))
     }
 
     /// A scope change mirrored on the scoped extensions of the current module's Lean environment.

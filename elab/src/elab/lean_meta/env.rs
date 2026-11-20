@@ -231,10 +231,7 @@ pub struct Exts {
     /// The constants epoch: how many times Lean code has added constants. An environment object carries the epoch it
     /// was made at, and does not see the constants Lean code added later (Lean's environments are values).
     pub epoch: usize,
-    /// The constants a command Lean code elaborated natively added (they and what Lean code under it added): they
-    /// stay with the module, whatever environment the enclosing Lean command ends with.
-    pub kept: rustc_hash::FxHashSet<u32>,
-    /// The epoch at which Lean code added each constant.
+    /// The epoch at which Lean code, or a command it elaborated natively, added each constant.
     pub added_at: im::HashMap<u32, usize, rustc_hash::FxBuildHasher>,
     /// The highest constants epoch the environments of the Lean frames that finished during the running native call
     /// ended at (`Out.env`): what Lean code the native elaborator ran for its Lean caller added and kept. Each call that
@@ -306,6 +303,10 @@ pub struct Exts {
     /// The extensions without records whose states commands of the current module changed: the state in `base` is
     /// the module's, whose entries the module exports at its end.
     carried: Shared<rustc_hash::FxHashSet<usize>>,
+    /// The commands Lean code elaborated natively in the running Lean commands, innermost last: the constants epoch
+    /// each made and the module's extension states before it, which Lean code that goes back to an earlier
+    /// environment goes back to.
+    forwarded: Vec<Forwarded>,
     /// The entries a build module exports (exported and private level) by extension name, for extensions without
     /// records: of the module's own build, or of stock's `.olean` for a stand-in.
     module_entries: FxHashMap<String, [FxHashMap<String, O>; 2]>,
@@ -1025,7 +1026,6 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O)
     let epoch = rt.host.exts.epoch;
     for n in names {
         rt.host.exts.added_at.insert(n.0, epoch);
-        rt.host.exts.kept.remove(&n.0);
     }
     rt.host.exts.envs.clear();
     set_state_epoch(rt, state_ref, epoch);
@@ -1074,8 +1074,7 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> V
         return Vec::new();
     }
     let seen = env_epoch(env);
-    let kept = &rt.host.exts.kept;
-    let dropped: Vec<u32> = rt.host.exts.added_at.iter().filter(|&(n, &e)| e > epoch0 && e > seen && !kept.contains(n)).map(|(&n, _)| n).collect();
+    let dropped: Vec<u32> = rt.host.exts.added_at.iter().filter(|&(_, &e)| e > epoch0 && e > seen).map(|(&n, _)| n).collect();
     for &n in &dropped {
         rt.host.exts.added_at.remove(&n);
         if let Some(o) = rt.host.exts.consts.remove(&n) {
@@ -1093,10 +1092,52 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> V
     dropped.into_iter().map(Name).collect()
 }
 
-/// Keep the constants Lean code added after epoch `epoch0`, during a command it elaborated natively.
-pub fn keep_constants_since<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize) {
-    let added: Vec<u32> = rt.host.exts.added_at.iter().filter(|&(_, &e)| e > epoch0).map(|(&n, _)| n).collect();
-    rt.host.exts.kept.extend(added);
+/// A command Lean code elaborated natively (the Lean caller's Command state reference `state_ref`) added constants
+/// `names`, starting from the module's extension states `before`: a new constants epoch, at which the caller's
+/// environment sees them, what Lean code added under the command and the extension states it left; an earlier
+/// environment sees none of it ([`end_forwarded`]).
+pub fn forwarded_constants<C: Core>(rt: &mut Rt<H<C>>, before: ForwardedStart, names: &[Name], state_ref: O) {
+    rt.host.exts.epoch += 1;
+    let epoch = rt.host.exts.epoch;
+    for n in names {
+        rt.host.exts.added_at.insert(n.0, epoch);
+    }
+    rt.host.exts.envs.clear();
+    set_state_epoch(rt, state_ref, epoch);
+    rt.host.exts.forwarded.push(Forwarded { epoch, base: before.0, carried: before.1 });
+}
+
+/// A command Lean code elaborated natively: its constants epoch and the module's extension states before it.
+struct Forwarded {
+    epoch: usize,
+    base: Shared<realize::Retained<O>>,
+    carried: Shared<rustc_hash::FxHashSet<usize>>,
+}
+
+/// The module's extension states before a command Lean code elaborates natively.
+pub struct ForwardedStart(Shared<realize::Retained<O>>, Shared<rustc_hash::FxHashSet<usize>>);
+
+pub fn forwarded_start<C: Core>(rt: &Rt<H<C>>) -> ForwardedStart {
+    ForwardedStart(rt.host.exts.base.clone(), rt.host.exts.carried.clone())
+}
+
+/// How many commands Lean code elaborated natively in the running Lean commands.
+pub fn forwarded_mark<C: Core>(rt: &Rt<H<C>>) -> usize {
+    rt.host.exts.forwarded.len()
+}
+
+/// A Lean command that started at `mark` ends with environment `env` (borrowed): the module's extension states go
+/// back to those before the first command Lean code elaborated natively in it that `env` does not see (it went back
+/// to an earlier environment: `withoutModifyingEnv`, a docstring's examples).
+pub fn end_forwarded<C: Core>(rt: &mut Rt<H<C>>, mark: usize, env: O) {
+    let seen = env_epoch(env);
+    let exts = &mut rt.host.exts;
+    let ended: Vec<Forwarded> = exts.forwarded.drain(mark..).collect();
+    if let Some(f) = ended.into_iter().find(|f| f.epoch > seen) {
+        exts.base = f.base;
+        exts.carried = f.carried;
+        exts.envs.clear();
+    }
 }
 
 pub(super) fn some(o: O) -> O {
@@ -1178,7 +1219,6 @@ pub(super) fn module_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: O) -> R<O>
     Ok(map)
 }
 
-/// Whether `env` (borrowed) is an `Environment` in its public scope (`isExporting`).
 /// Names `contains` found: persistent ones by address, those Lean code built by their structure (retained), and the
 /// latest found objects by address in a direct-mapped table (Lean code asks for the same name objects again and again).
 #[derive(Default)]
@@ -1266,6 +1306,7 @@ impl Drop for Found {
     }
 }
 
+/// Whether `env` (borrowed) is an `Environment` in its public scope (`isExporting`).
 pub(super) fn exporting(env: O) -> bool {
     unsafe { ctor_num_objs(env) == 8 && *ctor_scalar(env, 8, 0) != 0 }
 }
@@ -2635,7 +2676,12 @@ pub fn module_ir_decls<C: Core>(rt: &Rt<H<C>>, module: &str) -> Option<O> {
 /// How build module `module`'s IR (its exported `.ir` entries, `exportIREntries`) differs from stock's `.ir` of the
 /// module: the IR declarations (`declMapExt`, by name) stock has that ours lacks, ours has that stock lacks, and those
 /// both have that differ, and the other extensions whose entries differ. Empty when they are the same Lean objects
-/// up to sharing.
+/// up to sharing and the naming of extracted closed terms (`_closed_N`).
+///
+/// Closed terms compare by value: a reference to one is the same as a reference to the other when their declarations
+/// are the same. Which declaration's closed term another one reuses follows Lean's closed-term cache
+/// (`closedTermCacheExt`), which realizations and asynchronous compilations take up from their own environment
+/// branches and no module exports.
 #[derive(Default, serde::Serialize)]
 pub struct IrDifference {
     pub missing: Vec<String>,
@@ -2677,17 +2723,22 @@ pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDiffe
     let entries = |m: &FxHashMap<String, O>, k: &str| -> Vec<O> {
         m.get(k).map_or(Vec::new(), |&a| (0..unsafe { array_size(a) }).map(|i| unsafe { array_get(a, i) }).collect())
     };
-    let mut seen = FxHashSet::default();
+    let name = |d: O| lean_rt::name::name_string(unsafe { ctor_get(d, 0) });
+    let decls = |m: &FxHashMap<String, O>| -> FxHashMap<String, O> {
+        entries(m, "Lean.IR.declMapExt").into_iter().map(|d| (name(d), d)).collect()
+    };
+    let mut cx = Compare { closed: [decls(&ours), decls(&stock)], seen: FxHashSet::default() };
     for ext in exts {
         let (a, b) = (entries(&ours, ext), entries(&stock, ext));
         if ext == "Lean.IR.declMapExt" {
-            let name = |d: O| lean_rt::name::name_string(unsafe { ctor_get(d, 0) });
+            let (a, b): (Vec<O>, Vec<O>) = (a.into_iter().filter(|&d| !is_closed_term(unsafe { ctor_get(d, 0) })).collect(),
+                b.into_iter().filter(|&d| !is_closed_term(unsafe { ctor_get(d, 0) })).collect());
             let by_name: FxHashMap<String, O> = b.iter().map(|&d| (name(d), d)).collect();
             let ours_names: FxHashSet<String> = a.iter().map(|&d| name(d)).collect();
             for &d in &a {
                 match by_name.get(&name(d)) {
                     None => out.extra.push(name(d)),
-                    Some(&e) if !same_object(d, e, &mut seen) => {
+                    Some(&e) if !cx.same(d, e) => {
                         out.differ.push(name(d));
                         if out.shown.len() < 5 {
                             let f = rt.find_str("Lean.IR.declToString").expect("Lean.IR.declToString");
@@ -2707,52 +2758,78 @@ pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDiffe
                 }
             }
             out.missing = b.iter().map(|&d| name(d)).filter(|n| !ours_names.contains(n)).collect();
-        } else if a.len() != b.len() || a.iter().zip(&b).any(|(&x, &y)| !same_object(x, y, &mut seen)) {
+        } else if a.len() != b.len() || a.iter().zip(&b).any(|(&x, &y)| !cx.same(x, y)) {
             out.extensions.push(ext.clone());
         }
     }
     Ok(out)
 }
 
-/// Whether Lean objects `a` and `b` (borrowed) are the same value: the same constructor, scalars and fields, arrays,
-/// strings and numbers, whatever their sharing (`seen` holds the pairs already found the same).
-fn same_object(a: O, b: O, seen: &mut FxHashSet<(usize, usize)>) -> bool {
-    if a == b {
-        return true;
-    }
-    if is_scalar(a) || is_scalar(b) {
-        return false;
-    }
-    if !seen.insert((a as usize, b as usize)) {
-        return true;
-    }
+/// Whether Lean object `n` is the name of an extracted closed term: `Name.str _ "_closed_N"`.
+fn is_closed_term(n: O) -> bool {
     unsafe {
-        let t = tag(a);
-        if t != tag(b) {
+        !is_scalar(n) && tag(n) == 1 && ctor_num_objs(n) == 2 && !is_scalar(ctor_get(n, 1)) && tag(ctor_get(n, 1)) == STRING
+            && std::str::from_utf8(str_bytes(ctor_get(n, 1))).ok()
+                .and_then(|s| s.strip_prefix("_closed_")).is_some_and(|i| !i.is_empty() && i.bytes().all(|c| c.is_ascii_digit()))
+    }
+}
+
+/// Comparison of two modules' IR: `closed` holds each side's IR declarations by name, through which closed terms
+/// compare; `seen` holds the pairs of objects already found the same.
+struct Compare {
+    closed: [FxHashMap<String, O>; 2],
+    seen: FxHashSet<(usize, usize)>,
+}
+
+impl Compare {
+    /// Whether Lean objects `a` (ours) and `b` (stock's, both borrowed) are the same value: the same constructor,
+    /// scalars and fields, arrays, strings and numbers, whatever their sharing, and closed terms of the same value.
+    fn same(&mut self, a: O, b: O) -> bool {
+        if a == b {
+            return true;
+        }
+        if is_scalar(a) || is_scalar(b) {
             return false;
         }
-        if t <= MAX_CTOR_TAG {
-            let n = ctor_num_objs(a);
-            if n != ctor_num_objs(b) {
-                return false;
-            }
-            // The scalar area, without the allocators' padding.
-            let scalars = ((*a).cs_sz as usize).min((*b).cs_sz as usize) - 8 - 8 * n;
-            let (sa, sb) = (ctor_scalar(a, n, 0) as *const u8, ctor_scalar(b, n, 0) as *const u8);
-            if std::slice::from_raw_parts(sa, scalars) != std::slice::from_raw_parts(sb, scalars) {
-                return false;
-            }
-            return (0..n).all(|i| same_object(ctor_get(a, i), ctor_get(b, i), seen));
+        if !self.seen.insert((a as usize, b as usize)) {
+            return true;
         }
-        match t {
-            ARRAY => array_size(a) == array_size(b) && (0..array_size(a)).all(|i| same_object(array_get(a, i), array_get(b, i), seen)),
-            STRING => str_bytes(a) == str_bytes(b),
-            SCALAR_ARRAY => {
-                let bytes = |o: O| std::slice::from_raw_parts(sarray_data(o) as *const u8, array_size(o) * (*o).other as usize);
-                (*a).other == (*b).other && bytes(a) == bytes(b)
+        if is_closed_term(a) && is_closed_term(b) {
+            let decl = |k: usize, n: O| self.closed[k].get(&lean_rt::name::name_string(n)).copied();
+            if let (Some(x), Some(y)) = (decl(0, a), decl(1, b)) {
+                // The declarations after their names.
+                return unsafe { ctor_num_objs(x) == ctor_num_objs(y) && tag(x) == tag(y)
+                    && (1..ctor_num_objs(x)).all(|i| self.same(ctor_get(x, i), ctor_get(y, i))) };
             }
-            MPZ => mpz_value(a) == mpz_value(b),
-            _ => false,
+        }
+        unsafe {
+            let t = tag(a);
+            if t != tag(b) {
+                return false;
+            }
+            if t <= MAX_CTOR_TAG {
+                let n = ctor_num_objs(a);
+                if n != ctor_num_objs(b) {
+                    return false;
+                }
+                // The scalar area, without the allocators' padding.
+                let scalars = ((*a).cs_sz as usize).min((*b).cs_sz as usize) - 8 - 8 * n;
+                let (sa, sb) = (ctor_scalar(a, n, 0) as *const u8, ctor_scalar(b, n, 0) as *const u8);
+                if std::slice::from_raw_parts(sa, scalars) != std::slice::from_raw_parts(sb, scalars) {
+                    return false;
+                }
+                return (0..n).all(|i| self.same(ctor_get(a, i), ctor_get(b, i)));
+            }
+            match t {
+                ARRAY => array_size(a) == array_size(b) && (0..array_size(a)).all(|i| self.same(array_get(a, i), array_get(b, i))),
+                STRING => str_bytes(a) == str_bytes(b),
+                SCALAR_ARRAY => {
+                    let bytes = |o: O| std::slice::from_raw_parts(sarray_data(o) as *const u8, array_size(o) * (*o).other as usize);
+                    (*a).other == (*b).other && bytes(a) == bytes(b)
+                }
+                MPZ => mpz_value(a) == mpz_value(b),
+                _ => false,
+            }
         }
     }
 }
@@ -3585,18 +3662,13 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if !rt.host.elab().realizes(n) {
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
-    for &x in &a[2..7] {
-        inc(x as O);
-    }
-    let mut args: Vec<O> = a[3..8].iter().map(|&x| x as O).collect();
-    let fresh = rt.find_str("Leap.freshMetaContext").expect("Leap.freshMetaContext");
-    dec(args[0]);
-    args[0] = rt.call(fresh, &[bx(0) as u64])? as O;
     let for_const = native_name(&mut rt.host, a[0] as O);
     if rt.host.realizations_off.contains(&for_const) {
         let s = format!("trying to realize `Lean.ConstantInfo` value but `enableRealizationsForConst` must be called for '{}' first", rt.host.elab().m.st_ref().names.display(for_const));
         return super::boundary::meta_error(rt, &s);
     }
+    let fresh = rt.find_str("Leap.freshMetaContext").expect("Leap.freshMetaContext");
+    let meta_ctx = rt.call(fresh, &[bx(0) as u64])? as O;
     let older = !rt.host.elab().m.is_hidden(for_const);
     let again = rt.host.elab().m.find(n).is_some();
     let env0 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
@@ -3610,6 +3682,11 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let prefix = super::syntax::lean_name(&mut rt.host, prefix);
     super::boundary::set_core_decl_ngen(a[6] as O, mk(0, &[prefix, bx(1), bx(0)], 0));
     rt.host.realizing.push(older.then_some(for_const));
+    let args = [meta_ctx, a[4] as O, a[5] as O, a[6] as O, a[7] as O];
+    inc(a[2] as O);
+    for &state_or_context in &args[1..4] {
+        inc(state_or_context);
+    }
     let r = rt.apply(a[2] as O, &args);
     rt.host.realizing.pop();
     super::boundary::set_core_decl_ngen(a[6] as O, caller_gen);

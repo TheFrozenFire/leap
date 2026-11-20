@@ -56,6 +56,8 @@ IR has three consumers:
 
 The runtime is Rust, with the stack's own object layout; there is no `lean.h` ABI compatibility. Third-party C code builds against the stack's own header, source-compatible with `lean.h`.
 
+Reference counting is correct by construction. Rust code holds Lean objects only through two handle types: an owned object, which releases its reference when dropped and takes another only by an explicit clone, and a borrowed object tied to a lifetime, which can be neither released nor kept past it. Raw object pointers exist only inside the object layer. Primitives, overrides and the compiled code's calls into the host declare their parameters and results in these types, and registration checks each signature against the IR's borrow annotations of the declaration it implements, so an owned/borrowed mismatch is a compile or registration error. Compiled code takes its increments and decrements from the IR alone. The reference-count checker is a test of the runtime, not its protection.
+
 Every extern is in one table: symbol, Lean model, implementation, status. A compiled program reports the unverified externs it reaches, and a high-assurance mode rejects them. The goal is verified externs, written in a low-level layer of the stack's own pipeline, with refinement against the Lean model as the proof obligation.
 
 ### Trust

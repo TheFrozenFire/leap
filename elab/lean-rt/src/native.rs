@@ -723,6 +723,37 @@ impl<H: Host> Rt<H> {
         self.set_native(f, n, params);
     }
 
+    /// The functions with an IR declaration that the runtime does not run from it (primitives, host replacements,
+    /// expansions of replaced functions), by name, sorted: native code calls them through its module's table.
+    pub fn not_from_ir(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.fns.iter().filter(|f| f.head.is_some() && (f.host || !matches!(f.kind, Kind::Ir)))
+            .map(|f| crate::name::name_string(f.name)).collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Whether the runtime runs the function named `name` from its IR declaration (see [`Rt::not_from_ir`]).
+    pub fn runs_from_ir(&mut self, name: O) -> bool {
+        match self.find(name) {
+            Some(f) => {
+                let f = &self.fns[f as usize];
+                !f.host && matches!(f.kind, Kind::Ir)
+            }
+            // Not registered yet: as it would be once its declaration is added.
+            None => {
+                let (kind, host) = self.registered_kind(name);
+                !host && !matches!(kind, Kind::Prim(..))
+            }
+        }
+    }
+
+    /// The functions that ran from their IR in this run (the interpreter prepared their code), by name, with the address
+    /// of their declaration and whether they have native code now (installed after they ran).
+    pub fn ran_from_ir(&self) -> Vec<(String, usize, bool)> {
+        self.fns.iter().filter(|f| f.code.is_some() && matches!(f.kind, Kind::Ir) && !f.host)
+            .map(|f| (crate::name::name_string(f.name), f.head.as_ref().map_or(0, |h| h.source() as usize), f.native.is_some())).collect()
+    }
+
     /// The functions installed when their declaration was added, after their library loaded.
     pub fn native_installed_late(&self) -> usize {
         self.native.as_ref().map_or(0, |st| st.late)

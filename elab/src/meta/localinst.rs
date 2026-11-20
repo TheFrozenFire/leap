@@ -79,6 +79,7 @@ impl Meta {
         }
         let ty = self.env.get(n)?.ty;
         let (nm, nl, lctx) = (self.mvars.len(), self.lmvars.len(), self.lctx);
+        let user_names = self.user_names.clone();
         self.qdepth += 1;
         let r = self.with_transparency(T::Reducible, |m| {
             let mut t = ty;
@@ -95,6 +96,7 @@ impl Meta {
         });
         self.qdepth -= 1;
         self.mvars.truncate(nm);
+        self.user_names = user_names;
         self.massign.truncate(nm);
         self.lmvars.truncate(nl);
         self.lassign.truncate(nl);
@@ -146,6 +148,50 @@ mod tests {
         m.set_scope(&[], &[(instance, 1000)], &[]);
         assert_eq!(m.get_instances(ty).unwrap().len(), 1);
     }
+
+    /// A class `Class : Prop` with instances `names` (axioms of it), indexed.
+    fn class_with_instances(names: &[&str]) -> (Meta, crate::expr::Expr) {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let class = m.st.names.of("Class");
+        let sort = m.st.prop();
+        let ty = m.st.cnst(class, &[]);
+        m.env.push(Const { name: class, lparams: vec![], ty: sort, kind: Kind::Axiom, unsafe_: false });
+        m.info.classes.insert(class, ClassInfo::default());
+        for n in names { add_instance(&mut m, n); }
+        m.prepare_instance_indexes();
+        (m, ty)
+    }
+
+    fn add_instance(m: &mut Meta, n: &str) {
+        let class = m.st.names.of("Class");
+        let name = m.st.names.of(n);
+        let ty = m.st.cnst(class, &[]);
+        m.env.push(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+        let i = m.info.instances.len() as u32;
+        m.info.instances.push(InstEntry { name, class, prio: 1000, synth_order: Default::default(), scope: None, module: ALWAYS });
+        m.inst_trie.insert(&[Key::Const(class, 0)], i);
+    }
+
+    #[test]
+    fn an_instance_added_while_entered_is_gone_after_the_restore() {
+        let (mut m, ty) = class_with_instances(&[]);
+        assert_eq!(m.get_instances(ty).unwrap().len(), 0);
+        let saved = m.save_entries();
+        add_instance(&mut m, "entered");
+        // As `add_held_entry` does for an instance record.
+        m.prepare_instance_indexes();
+        m.xcache.clear_answers();
+        m.xcands.clear();
+        m.synth.clear_scope_caches();
+        // Synthesis while entered finds the instance, and caches its candidates.
+        assert_eq!(m.get_instances(ty).unwrap().len(), 1);
+        m.restore_entries(saved);
+        // After the restore neither the instance nor a candidate list cached with it is found.
+        let hits = m.xcands.hits;
+        assert_eq!(m.get_instances(ty).unwrap().len(), 0);
+        assert_eq!(m.xcands.hits, hits, "a candidate list cached while entered was reused after the restore");
+        assert_eq!(m.info.instances.len(), 0);
+    }
 }
 
 /// The engine's environment entries `Meta::save_entries` saved: its records' effects on `Info` and the instance
@@ -187,5 +233,6 @@ impl Meta {
         self.prepare_instance_indexes();
         self.xcache.clear_answers();
         self.xcands.clear();
+        self.synth.clear_scope_caches();
     }
 }

@@ -151,12 +151,17 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     startup_phase("parser import plan", &mut phase);
     // The project's modules whose code another one runs at compile time: those a `meta import` reaches. An `import all`
     // makes a module's code available at compile time too (`IRPhases.all`); the importer's `meta` code resumes what it
-    // uses of it when it is compiled.
+    // uses of it when it is compiled. Lean core's modules (Init, Std, Lean) are compiled at once, as stock does: their
+    // IR is the meta layer's runtime.
     let compiled_at_once: rustc_hash::FxHashSet<crate::name::Name> = {
         let modules = m.modules.as_ref().expect("the build's modules");
         let roots = (layout.deps..layout.names.len()).map(|k| k as u32);
+        let core = (layout.deps..layout.names.len())
+            .filter(|&k| matches!(layout.names[k].split('.').next(), Some("Init" | "Std" | "Lean")))
+            .map(|k| modules.name(k as u32));
         modules.compile_time_imports(roots).into_iter()
             .filter(|&name| modules.index(name).is_some_and(|i| i as usize >= layout.deps))
+            .chain(core)
             .collect()
     };
     startup_phase("compile-time import plan", &mut phase);
@@ -233,15 +238,16 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let s = if let Some(j) = blocker {
             Status::Blocked { by: layout.names[j].clone() }
         } else if let Some(failure) = failure {
-            let reason = failure.build.clone().unwrap_or_else(|| format!("installing stock stand-in: {}",
-                failure.stand_in.as_deref().expect("a recorded panic")));
-            Status::Failed { stage: "panic", command: None, line: None, kind: None, reason }
+            let cause = failure.build.as_ref().or(failure.stand_in.as_ref()).expect("recorded module failure");
+            let reason = if failure.build.is_some() { cause.reason() } else { format!("installing stock stand-in: {}", cause.reason()) };
+            Status::Failed { stage: cause.stage(), command: None, line: None, kind: None, reason }
         } else {
             recovery.enter(m, Phase::Build);
             // Messages Lean code logged outside a module's commands are not the module's.
             drop(crate::elab::lean_meta::take_module_messages());
             let settings = settings.remove(m);
             let s = module(&mut cx, project, m, layout.stock[k], settings.as_deref().map(|raw| raw.get()), &mut stages);
+            cx.e.leave_local_simp_scope(0);
             // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
             let msgs = crate::elab::lean_meta::take_module_messages();
             if !msgs.is_empty() {
@@ -252,15 +258,15 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         present[k] = matches!(s, Status::Built { .. });
         let mut stood_in = None;
         if !crate::tactic_dump::enabled() && let Status::Failed { .. } = s {
-            let r = if let Some(reason) = failure.and_then(|f| f.stand_in.as_deref()) {
-                Err(format!("panic installing stock stand-in: {reason}"))
+            let r = if let Some(cause) = failure.and_then(|f| f.stand_in.as_ref()) {
+                Err(format!("{} installing stock stand-in: {}", cause.stage(), cause.reason()))
             } else {
+                recovery.enter(m, Phase::StandIn);
                 let i0 = crate::instr::count_with_workers();
                 if let Some(kernel) = &mut cx.e.m.kernel {
                     kernel.rollback_module().expect("rollback the kernel module transaction");
                 }
                 stages.check += crate::instr::count_with_workers() - i0;
-                recovery.enter(m, Phase::StandIn);
                 let i0 = crate::instr::count_with_workers();
                 if failure.is_some() {
                     enter_module(&mut cx, m);
@@ -285,7 +291,6 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         unsafe extern "C" { fn mi_collect(force: bool); }
         unsafe { mi_collect(true); }
         stages.elaborated(i0, meta0, kernel0);
-        recovery.leave();
         if recovery.replaying() && !matches!(s, Status::Built { .. }) {
             recovery::remove_outputs(out, m).expect("remove incomplete module outputs");
         }
@@ -329,6 +334,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         if profiling { profile_module(m, false); }
         // `LEAP_PROFILE_META`'s profile of the module's interpreted Lean code.
         crate::elab::lean_meta::report_profile::<crate::meta::Meta>();
+        recovery.leave();
     }
     status.flush().expect("write status");
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();

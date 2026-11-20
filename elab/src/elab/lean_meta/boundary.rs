@@ -467,26 +467,20 @@ pub(super) fn check_system<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return lean_throw(rt, "Leap.throwInterrupt", &[], &a[1..3]);
     }
     // `checkMaxHeartbeats`.
-    let max = nat(max)? as u64;
-    if max != 0 && lean_rt::obj::heartbeats().saturating_sub(nat(init)? as u64) > max {
-        let max = lean_rt::prims::num::mk_nat_u64(max);
-        inc(a[0] as O);
+    let limit = nat(max)? as u64;
+    if limit != 0 && lean_rt::obj::heartbeats().saturating_sub(nat(init)? as u64) > limit {
         return lean_throw(rt, "Leap.throwHeartbeats", &[a[0], max as u64], &a[1..3]);
     }
     ok(bx(0))
 }
 
-/// The exception Lean's `thrower` (`CoreM` or `MetaM`) makes, on `args` (owned) and the monad's contexts and state
-/// references `ctx` (borrowed).
+/// The exception Lean's `thrower` (`CoreM` or `MetaM`) makes, on the borrowed arguments, contexts and state references.
 fn lean_throw<C: Core>(rt: &mut Rt<H<C>>, thrower: &str, args: &[u64], ctx: &[u64]) -> R<u64> {
     let f = rt.find_str(thrower).unwrap_or_else(|| panic!("{thrower}"));
-    for &c in ctx {
-        inc(c as O);
-    }
     let mut all = args.to_vec();
     all.extend_from_slice(ctx);
     all.push(bx(0) as u64);
-    rt.call(f, &all)
+    rt.call_borrowing(f, &all)
 }
 
 fn id_decl(map: O, id: O) -> R<Option<O>> {
@@ -513,7 +507,6 @@ fn fvar_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if n < 6 {
         return trap(format!("FVarId.getType of an undeclared variable through a {n}-argument variant"));
     }
-    inc(a[0] as O);
     lean_throw(rt, "Leap.throwUnknownFVarId", &[a[0]], &a[n - 3..n - 1])
 }
 
@@ -543,7 +536,6 @@ fn whnf_easy_cases<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 let lctx = unsafe { ctor_get(meta_ctx, MCTX_LCTX) };
                 let Some(decl) = local_decl(lctx, id)? else {
                     let fv = terms::field(rt, e, 0)?;
-                    inc(fv);
                     return lean_throw(rt, "Leap.throwUnknownFVarId", &[fv as u64], &a[4..6]);
                 };
                 // `LocalDecl.ldecl` with `nondep := false`; its kind after `nondep`.
@@ -635,13 +627,11 @@ fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], no_exception: bool) -> 
         }
         if !no_exception || kind != 0 { return ok(bx(0)); }
         // The NoEx query records the axiom it would unfold (`recordUnfoldAxiom`).
-        inc(a[0] as O);
         let r = lean_throw(rt, "Leap.recordUnfoldAxiomOf", &[a[0]], &a[1..5])? as O;
         if unsafe { tag(r) } != 0 { return Ok(r as u64); }
         dec(r);
         return ok(bx(0));
     } else if no_exception { return ok(bx(0)); }
-    inc(a[0] as O);
     lean_throw(rt, "Leap.throwUnknownConst", &[a[0]], &a[3..5])
 }
 
@@ -702,18 +692,24 @@ fn infer_const_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     // `getConstVal` and `throwIncorrectNumberOfLevels`.
     let unknown = is_scalar(found);
-    inc(a[0] as O);
     if unknown {
         return lean_throw(rt, "Leap.throwUnknownConst", &[a[0]], &a[4..6]);
     }
-    inc(a[1] as O);
     lean_throw(rt, "Leap.throwIncorrectLevels", &[a[0], a[1]], &a[2..6])
 }
 pub(super) fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[2] as O, a[3] as O, a[4] as O, a[5] as O)?;
     let x = to_expr_here(rt, a[0] as O)?;
     let y = to_expr_here(rt, a[1] as O)?;
-    let r = rt.host.elab().m.is_def_eq(x, y);
+    // In the caller's environment: what its Lean code added (reducibility, instances, …) is in force.
+    let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
+    let r = match super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.is_def_eq(x, y))) {
+        Ok(r) => r,
+        Err(t) => {
+            leave(rt, a[3] as O, old, &[])?;
+            return Err(t);
+        }
+    };
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
@@ -730,8 +726,10 @@ pub(super) fn is_level_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let y = to_level(&mut rt.host, a[1] as O)?;
     let sx = rt.host.elab().m.st().sort(x);
     let sy = rt.host.elab().m.st().sort(y);
-    let r = rt.host.elab().m.is_def_eq(sx, sy).unwrap_or(false);
+    let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
+    let r = super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.is_def_eq(sx, sy).unwrap_or(false)));
     leave(rt, a[3] as O, old, &[])?;
+    let r = r?;
     ok(bx(r as usize))
 }
 /// `synthPending (mvarId)` and the Meta and Core contexts and state references (borrowed): Lean's `synthPendingImp`,
@@ -1618,6 +1616,9 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::stx::Stx) -> R<(crate::meta::R<()>, Option<Throw>)> {
     let s_ref = a[2] as O;
     let state = super::env::State::retain(unsafe { *cell_val(s_ref) });
+    // The command elaborates in the caller's environment: what Lean code added that it no longer sees is gone
+    // (`#eval` runs its action after dropping its `_eval`), and the command's later epoch does not bring it back.
+    super::forget_unseen(rt, 0, unsafe { ctor_get(state.0, 0) }).map_err(lean_rt::interp::Trap)?;
     // In the current namespace of Lean's innermost scope (`withWeakNamespace` changes it).
     let ns = unsafe { super::syntax::native_name(&mut rt.host, ctor_get(ctor_get(ctor_get(state.0, 2), 0), 2)) };
     let opts = rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O;
@@ -1627,7 +1628,8 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     rt.host.elab().scope.public = rt.call_borrowing(f, &[state.0 as u64])? != 0;
     let f = rt.find_str("Leap.commandScopeExpose").expect("Leap.commandScopeExpose");
     rt.host.elab().scope.expose = rt.call_borrowing(f, &[state.0 as u64])? != 0;
-    let epoch0 = rt.host.exts.epoch;
+    let consts0 = rt.host.elab().effects.consts.len();
+    let before = super::env::forwarded_start(rt);
     let parser0 = rt.host.elab().effects.parser.len();
     // A refusal of the kernel's before this command is not its.
     drop(rt.host.elab().m.take_kernel_report());
@@ -1658,9 +1660,11 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     let trees = rt.host.elab().info.trees.split_off(trees0);
     let holes = std::mem::take(&mut rt.host.elab().info.assignment);
     super::info::push_command_trees(rt, s_ref, &trees, &holes)?;
-    // What the command added stays, whatever environment the Lean code around it ends with; Lean code's parser
-    // extension takes up the syntax it declared (`elabCommand` changes the command's environment).
-    super::env::keep_constants_since(rt, epoch0);
+    // What the command added is in the Lean caller's environment (`elabCommand` changes `Command.State.env`): Lean code
+    // that goes back to an earlier environment drops it, as it drops what Lean code adds (`withoutModifyingEnv`, a
+    // docstring's examples). Lean code's parser extension takes up the syntax it declared.
+    let added: Vec<crate::name::Name> = rt.host.elab().effects.consts[consts0..].iter().map(|c| c.name).collect();
+    super::env::forwarded_constants(rt, before, &added, s_ref);
     if !rt.host.forwarded_parser_entries.is_empty() {
         let entries = rt.host.forwarded_parser_entries.clone();
         for &e in &entries {
@@ -1684,6 +1688,14 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
 /// `implicitLambda`, `heedElabAsElim`, `isNoncomputableSection`, `isMetaSection`, `ignoreTCFailures`, `inPattern`,
 /// `saveRecAppSyntax`, `holesAsSyntheticOpaque`, `checkDeprecated`).
 const TERM_CTX_HOLES_AS_SYNTHETIC_OPAQUE: usize = 9;
+/// The offset of `Term.Context.ignoreTCFailures` among the same `Bool`s.
+const TERM_CTX_IGNORE_TC_FAILURES: usize = 6;
+
+/// The caller's `Term.Context.ignoreTCFailures` (`term_ctx` borrowed) in force natively; the native one, to restore.
+fn enter_ignore_tc_failures<C: Core>(rt: &mut Rt<H<C>>, term_ctx: O) -> bool {
+    let on = unsafe { *ctor_scalar(term_ctx, ctor_num_objs(term_ctx), TERM_CTX_IGNORE_TC_FAILURES) != 0 };
+    std::mem::replace(&mut rt.host.elab().ignore_tc_failures, on)
+}
 /// `Term.Context.autoBoundImplicitContext`, its third object field.
 const TERM_CTX_AUTO_BOUND: usize = 2;
 
@@ -1756,6 +1768,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
     let outer_holes = std::mem::replace(&mut rt.host.elab().holes_as_synthetic_opaque, holes_opaque);
+    let outer_ignore = enter_ignore_tc_failures(rt, a[4] as O);
     let outer_auto = enter_auto_bound(rt, a[4] as O)?;
     let aux0 = enter_aux_decls(rt, meta_ctx)?;
     let pending = enter_term_state(rt, a[5] as O);
@@ -1769,6 +1782,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.exts.frames_epoch = frames0;
     rt.host.elab().may_postpone = outer;
     rt.host.elab().holes_as_synthetic_opaque = outer_holes;
+    rt.host.elab().ignore_tc_failures = outer_ignore;
     rt.host.elab().auto_bound = outer_auto;
     let r = r?;
     if rt.trace_frames {
@@ -1835,20 +1849,18 @@ fn synthesize_no_postponing<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// core contexts and references `c` (borrowed) and the world: the native ones and those Lean code registered in it
 /// (`Leap.takePending`).
 fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::Postpone, ignore_stuck_tc: bool) -> R<u64> {
-    for &x in &c[..6] {
-        inc(x as O);
-    }
-    let f = rt.host.fns.take_pending;
-    let out = rt.call(f, c)? as O;
+    let out = rt.call_borrowing(rt.host.fns.take_pending, c)? as O;
     if unsafe { tag(out) } != 0 {
         return Ok(out as u64);
     }
     let old = enter(rt, c[2] as O, c[3] as O, c[4] as O, c[5] as O)?;
     let outer = enter_term_state(rt, c[1] as O);
+    let outer_ignore = enter_ignore_tc_failures(rt, c[0] as O);
     let r = super::register_pending(rt, unsafe { ctor_get(out, 0) });
     dec(out);
     let trees0 = rt.host.elab().info.trees.len();
     let r = r.and_then(|()| super::options::with_core(rt, c[4] as O, c[5] as O, |e| e.synthesize_stuck_tc(postpone, ignore_stuck_tc)));
+    rt.host.elab().ignore_tc_failures = outer_ignore;
     leave_term_state(rt, c[1] as O, outer);
     let r = r?;
     leave(rt, c[3] as O, old, &[])?;
@@ -2547,11 +2559,14 @@ mod expression_tests {
                         inc(module);
                         let expected = rt.call_ir(f, &args).unwrap() as O;
                         lean_rt::obj::set_heartbeats(now);
+                        let references = (*ctx).rc;
                         let actual = check_system(rt, &args).unwrap() as O;
                         assert_eq!(tag(expected), tag(actual), "cancel {cancel}, init {init}, max {max}, now {now}");
                         if tag(expected) == 0 { assert_eq!(ctor_get(expected, 0), ctor_get(actual, 0)); }
                         else { assert_eq!(obj_tag(ctor_get(expected, 0)), obj_tag(ctor_get(actual, 0))); }
-                        dec(expected); dec(actual);
+                        dec(actual);
+                        assert_eq!((*ctx).rc, references, "checkSystem retained its caller's context");
+                        dec(expected);
                     }
                     ctor_set(cold, 10, bx(0)); dec(value); dec(tk);
                 }

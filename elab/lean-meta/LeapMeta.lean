@@ -538,14 +538,14 @@ def cachedAuxLemma (s : AuxLemmas) (type : Expr) (isPrivate defeq : Bool) : Name
 
 /-- The `Simp.Config` of a native simp run: Lean's default (`Simp.neutralConfig` when `neutral`) with the run's
 settings. -/
-def simpConfig (neutral implicitDefEqProofs' useDsimp failIfUnchanged' zetaDelta' zetaUnused' iota' contextual' unfoldPartialApp' autoUnfold' decide' arith' : Bool)
+def simpConfig (neutral implicitDefEqProofs' useDsimp failIfUnchanged' zetaDelta' zetaUnused' iota' contextual' unfoldPartialApp' autoUnfold' decide' arith' instances' : Bool)
     (maxSteps' maxDischargeDepth' : Nat) : Simp.Config :=
   let c : Simp.Config := if neutral then Simp.neutralConfig else {}
   let c := { c with maxSteps := maxSteps', maxDischargeDepth := maxDischargeDepth', «dsimp» := useDsimp }
   let c := { c with implicitDefEqProofs := implicitDefEqProofs' }
   let c := { c with failIfUnchanged := failIfUnchanged', zetaDelta := zetaDelta', zetaUnused := zetaUnused', iota := iota' }
   let c := { c with contextual := contextual', unfoldPartialApp := unfoldPartialApp', autoUnfold := autoUnfold' }
-  { c with «decide» := decide', arith := arith' }
+  { c with «decide» := decide', arith := arith', instances := instances' }
 
 /-- The `pre` step (`kind` 0) or `post` step of the native simp run whose callback runs, on `e`. The host replaces
 it; the body uses every argument so that the compiler keeps them all. -/
@@ -1188,6 +1188,14 @@ unsafe def simpUnfoldEntries (set decl : Name) (withThms : Bool) (thms : Array N
   let e : SimpEntry := if withThms then .toUnfoldThms decl thms else .toUnfold decl
   return #[recordEntry (← simpSetExt set).ext.name (scopedEntry scope e)]
 
+/-- Install a prepared simp entry in the current local scope. -/
+unsafe def addLocalSimpEntry (env : Environment) (set : Name) (entries : Array RecordEntry) : IO (Environment × Nat) := do
+  let ext ← simpSetExt set
+  let #[r] := entries | throw <| IO.userError "expected one simp entry"
+  let .global e := (unsafeCast r.entry : ScopedEnvExtension.Entry SimpEntry)
+    | throw <| IO.userError "unexpected namespace on a local simp entry"
+  return (ext.addLocalEntry env e, ext.ext.toEnvExtension.idx)
+
 /-- A `grind` attribute `attr`'s entry: `cases decl eager` (0), `ext decl` (1), `funCC decl` (2), or the injectivity
 theorem `decl` (3) proved by `proof` about the functions `symbols`. -/
 unsafe def grindEntries (env : Environment) (attr : Name) (kind : Nat) (decl : Name) (eager : Bool) (proof : Name)
@@ -1703,6 +1711,10 @@ def computedFieldsCommand : Command.CommandElab := fun block => do
         matchAlts := ⟨cf[4]⟩ : Command.ComputedFieldView }
     { (default : Command.InductiveView) with declName := type[0].getId, computedFields }
   Command.applyComputedFields views
+
+/-- Save the Markdown comment of a native declaration in the current module's documentation extension. -/
+def markdownDocCommand : Command.CommandElab := fun stx =>
+  addMarkdownDocString stx[0].getId ⟨stx[1]⟩
 
 /-- Lean's delta deriving for the definition `declName` (`elabMutualDef`'s `processDeriving`): each class of its
 `deriving` clause (`classes`, `derivingClass` syntax), as a command. -/

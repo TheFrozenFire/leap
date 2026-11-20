@@ -653,6 +653,62 @@ fn generated_recursors_and_their_terms_survive_and_reduce() {
     assert!(ck.defeq(rec, major).unwrap());
 }
 
+/// A block whose parameter is annotated `outParam Type`, where
+/// `outParam.{u} : Sort u → Sort u` is `fun α => α` when `canonical`, and
+/// otherwise `fun α => (fun β => β) α`. Returns whether the generated
+/// recursor's parameter is `Type` and whether it is the annotated type.
+fn annotated_parameter_recursor_binder(canonical: bool) -> (bool, bool) {
+    let mut input = input();
+    let out = input.env.name("outParam");
+    let u = input.env.name("u");
+    let lu = input.t.level(Univ::Param(u));
+    let su = input.t.node(Node::Sort(lu));
+    let gadget_ty = input.t.node(Node::Pi(su, su));
+    let bound0 = input.t.node(Node::Bound(0));
+    let identity = input.t.node(Node::Lam(su, bound0));
+    let value = if canonical {
+        identity
+    } else {
+        let applied = input.t.app(identity, bound0);
+        input.t.node(Node::Lam(su, applied))
+    };
+    input.declare(Declaration::Definition {
+        signature: sig(out, &[u], gadget_ty), value,
+        hints: Hints::Abbrev, safety: Safety::Safe,
+    }).unwrap();
+    let b = input.env.name("Box");
+    let mk = input.env.str_name(b, "mk");
+    let one = input.t.succ(0);
+    let two = input.t.succ(one);
+    let ty = input.t.node(Node::Sort(one));
+    let gadget = input.t.constant(out, &[two]);
+    let annotated = input.t.app(gadget, ty);
+    let box_ty = input.t.node(Node::Pi(annotated, ty));
+    let bound1 = input.t.node(Node::Bound(1));
+    let box_const = input.t.constant(b, &[]);
+    let boxed = input.t.app(box_const, bound1);
+    let field = input.t.node(Node::Pi(bound0, boxed));
+    let mk_ty = input.t.node(Node::Pi(annotated, field));
+    let r = input.declare(Declaration::Inductive(InductiveBlock {
+        params: 1,
+        types: vec![ind(sig(b, &[], box_ty), vec![ctor(mk, &[], mk_ty, 1)])],
+    })).and_then(|()| input.flush());
+    if let Err(e) = r {
+        panic!("{e}");
+    }
+    let rec = input.env.str_name(b, "rec");
+    let Node::Pi(first, _) = input.t.nodes[input.env.get(rec).unwrap().ty as usize] else {
+        panic!("recursor type is not a Π");
+    };
+    (first == ty, first == annotated)
+}
+
+#[test]
+fn generated_recursors_drop_canonical_type_annotations_as_lean_does() {
+    assert_eq!(annotated_parameter_recursor_binder(true), (true, false));
+    assert_eq!(annotated_parameter_recursor_binder(false), (false, true));
+}
+
 #[test]
 fn mutual_inductives_generate_each_recursor() {
     let mut input = input();

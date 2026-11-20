@@ -217,18 +217,12 @@ pub struct SimpThm {
     pub module: u32,
 }
 
-/// A declaration's state in a simp set before a local simp attribute adds it ([`Info::mark_local_simp`]): the number of
-/// theorems then, its and its converse's erased and lemma flags, and its unfold entries.
-#[derive(Clone, Debug)]
-pub struct LocalSimpMark {
-    set: Name,
-    decl: Name,
-    inv: bool,
-    thms: usize,
-    flags: [(bool, bool); 2],
-    unfold: Option<(Name, Option<Name>, u32)>,
-    unfold_erased: bool,
-    unfold_thms: Option<(Vec<Name>, u32)>,
+/// The additions to one simp set before a local attribute in the given scope.
+#[derive(Clone)]
+struct SavedSimpSet {
+    depth: usize,
+    name: Name,
+    previous: Option<crate::shared::Shared<SimpSet>>,
 }
 
 /// A simp set (`@[simp]` and the sets registered with `register_simp_attr`) as the data is read, which
@@ -478,7 +472,7 @@ impl SimpSets {
     /// Write `sets` to `path`, after the stamp of the snapshot whose name table holds their names and the
     /// fingerprint of the types they are written as: a header, a directory of the arrays below as byte ranges,
     /// then the arrays.
-    fn save(sets: &FxHashMap<Name, SimpSet>, path: &std::path::Path, stamp: u64) -> std::io::Result<()> {
+    fn save(sets: &FxHashMap<Name, crate::shared::Shared<SimpSet>>, path: &std::path::Path, stamp: u64) -> std::io::Result<()> {
         let (mut recs, mut thms, mut keys, mut tries) = (Vec::new(), Vec::new(), Vec::new(), FlatArrays::default());
         let (mut unfold, mut unfold_thms, mut unfold_names) = (Vec::new(), Vec::new(), Vec::new());
         for (&name, s) in sets {
@@ -619,7 +613,9 @@ pub struct Info {
     /// The simp sets while the data is read, which `save` writes to `simp.bin`; during a run, what the run adds to
     /// them (`Meta::add_entry`), which [`Info::simp_set`] shows after the mapped sets.
     #[serde(skip)]
-    simp_data: crate::shared::Shared<FxHashMap<Name, SimpSet>>,
+    simp_data: crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
+    #[serde(skip)]
+    saved_simp: crate::shared::Shared<Vec<SavedSimpSet>>,
     pub simprocs: crate::shared::Shared<Vec<SimprocEntry>>,
     pub red: Reducibility,
     pub instances: crate::shared::AppendVec<InstEntry>,
