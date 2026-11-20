@@ -25,17 +25,17 @@ impl<C: Core> Elab<C> {
         let mut ctx = SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
         ctx.norm_cast = Some(NormCastStep::Numerals);
-        let r = self.simp(&mut ctx, e)?;
+        let r = self.simp_main(&mut ctx, e)?;
         let up = self.norm_cast_set("up");
         let mut ctx = SimpCtx::new(vec![up], cfg);
         ctx.simprocs = false;
         ctx.norm_cast = Some(NormCastStep::Up);
-        let r2 = self.simp(&mut ctx, r.expr)?;
+        let r2 = self.simp_main(&mut ctx, r.expr)?;
         let r = self.trans(r, r2)?;
         let squash = self.norm_cast_set("squash");
         let mut ctx = SimpCtx::new(vec![squash], cfg);
         ctx.simproc_only = Some("reduceCtorEq");
-        let r3 = self.simp(&mut ctx, r.expr)?;
+        let r3 = self.simp_main(&mut ctx, r.expr)?;
         self.trans(r, r3)
     }
 
@@ -181,8 +181,8 @@ impl<C: Core> Elab<C> {
         self.m.set_transparency(T::Reducible);
         let r = (|| {
             let mut ctx = SimpCtx::new(vec![down], SimpCfg::default());
-            let ra = self.simp(&mut ctx, a)?;
-            let rb = self.simp(&mut ctx, b)?;
+            let ra = self.simp_main(&mut ctx, a)?;
+            let rb = self.simp_main(&mut ctx, b)?;
             if !self.m.is_def_eq(ra.expr, rb.expr)? {
                 return Ok(None);
             }
@@ -401,22 +401,27 @@ impl<C: Core> Elab<C> {
     /// declaration's type or visible value and not the target mention. Implementation details take no
     /// part, and a `have`'s value is not visible (`LocalDecl.value?` without `allowNondep`).
     pub(super) fn nondep_prop_hyps(&mut self, g: u32) -> Vec<u32> {
-        let t = self.goal_type(g);
-        let xs = self.m.ctx_fvars(self.m.lctx());
-        let mut candidates: Vec<u32> = Vec::new();
-        for &x in &xs {
-            if self.aux_rec_decls.iter().any(|&(y, _)| y == x) || self.m.fdecl(x).impl_detail {
-                continue;
+        let target = self.goal_type(g);
+        let locals = self.local_hyps();
+        let mut candidates = rustc_hash::FxHashSet::default();
+        let remove_deps = |el: &mut Self, expr, candidates: &mut rustc_hash::FxHashSet<u32>| {
+            if candidates.is_empty() { return; }
+            for id in el.fvars_of(expr) {
+                candidates.remove(&el.m.st_ref().fvar_root(id));
             }
+        };
+        for &x in &locals {
             let d = self.m.fdecl(x);
-            let (ty, val) = (d.ty, if d.nondep { None } else { d.val });
-            candidates.retain(|&c| !self.depends_on(ty, c) && !val.is_some_and(|v| self.depends_on(v, c)));
-            if val.is_none() && self.m.is_prop(ty) {
-                candidates.push(x);
+            let (ty, value) = (d.ty, if d.nondep { None } else { d.val });
+            remove_deps(self, ty, &mut candidates);
+            if let Some(value) = value {
+                remove_deps(self, value, &mut candidates);
+            } else if self.m.is_prop(ty) {
+                candidates.insert(self.m.st_ref().fvar_root(x));
             }
         }
-        candidates.retain(|&c| !self.depends_on(t, c));
-        candidates
+        remove_deps(self, target, &mut candidates);
+        locals.into_iter().filter(|&x| candidates.contains(&self.m.st_ref().fvar_root(x))).collect()
     }
 
     /// Lean's `applySimpResultToTarget`.
@@ -438,12 +443,13 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_push_cast(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let only = stx.arg(3).nargs() > 0;
-        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), g, false)?;
+        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), super::simp_args::SimpKind::Simp)?;
         if !only {
             let push = self.m.n("push_cast");
             ctx.sets = vec![push];
         }
         ctx.cfg.fail_if_unchanged = false;
-        self.simp_location_pub(&mut ctx, &stx.arg(5), goals)
+        self.simp_location(&mut ctx, &stx.arg(5), goals)?;
+        Ok(())
     }
 }

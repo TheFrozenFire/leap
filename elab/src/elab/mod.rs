@@ -49,8 +49,10 @@ pub mod norm_cast;
 pub mod norm_cast_attr;
 pub mod kinds;
 pub mod lean_meta;
+pub(crate) mod log;
 pub mod let_rec;
 pub mod mutual_def;
+mod mvar_errors;
 pub mod notation;
 pub mod omega;
 pub mod omega_tac;
@@ -59,8 +61,10 @@ pub mod rcases;
 pub mod resolve;
 pub mod simp;
 pub mod simp_arith;
+pub mod simp_args;
 pub mod simp_attr;
 pub mod simp_lit;
+pub mod simp_stats;
 pub mod size_of;
 pub mod split;
 pub mod split_match;
@@ -118,7 +122,11 @@ pub struct Scope {
     pub noncomputable: bool,
     /// An enclosing `public section` (Lean's `Scope.isPublic`): in a `module` file, its declarations are public.
     pub public: bool,
-    /// The `variable`s in scope.
+    /// The `variable` binders as Lean keeps them (`Scope.varDecls`, after `replaceBinderAnnotation`).
+    pub var_decls: Vec<Syntax>,
+    /// One unique name per identifier of `var_decls` (`Scope.varUIds`).
+    pub var_uids: Vec<Name>,
+    /// The `variable`s in scope, from `var_decls` and `var_uids`.
     pub vars: Vec<decl::Var>,
     /// The `set_option`s in force, in order, over the project's options (Lean's `Scope.opts`).
     pub options: Vec<(String, String)>,
@@ -201,13 +209,15 @@ pub struct AttrCtx {
     pub aux_name_base: Name,
     pub aux_name_idx: usize,
     pub aux_name_parents: Vec<usize>,
-    pub exporting: bool,
 }
 
 pub struct Elab<C: Core> {
     /// The lifetime of native term and local-context indices, advanced by `reset`.
     reset_generation: u64,
     pub m: C,
+    reference: Syntax,
+    messages: log::MessageLog,
+    module_messages: Vec<String>,
     pub k: Kinds,
     pub scope: Scope,
     /// Command-line options used to import the environment.
@@ -244,14 +254,15 @@ pub struct Elab<C: Core> {
     pub decl_short: Name,
     /// Lean's `auxDeclToFullName`: the locals standing for definitions being defined, with their full names.
     pub aux_rec_decls: Vec<(u32, Name)>,
-    /// The option `tactic.hygienic`: whether introduced binders without a given name get fresh macro scopes, or
-    /// else an accessible name unused in the local context. Equation lemmas are made with it off.
-    pub tactic_hygienic: bool,
+    /// Equation generation locally disables tactic hygiene for its binder names.
+    suppress_tactic_hygiene: bool,
     /// The index of the command's declaration name generator (`auxDeclNGen` outside declarations, prefix
     /// `_private.M.0`), which carries over from command to command.
     pub command_aux_name_idx: usize,
     /// The enclosing scopes, outermost first.
     pub scopes: Vec<command::OuterScope>,
+    /// Changes whenever `scopes` does (a scope pushed or popped, Lean's scopes taken up).
+    pub scope_generation: u64,
     /// The effects of the commands since `take_effects`.
     pub effects: command::CommandEffects,
     /// The parser state the current command was parsed in, for the syntax commands and quotations.
@@ -279,12 +290,17 @@ pub struct Elab<C: Core> {
     /// Parameters made from level metavariables of the final declaration.
     pub extra_level_names: Vec<Name>,
     pub next_param_idx: u32,
+    mvar_errors: mvar_errors::MVarErrors,
     pub may_postpone: bool,
+    pub(super) err_to_sorry: bool,
+    pub(super) tactic_recover: bool,
     /// Elaborate recursor applications using the expected motive (Lean's `heedElabAsElim`).
     pub heed_elab_as_elim: bool,
     /// Global simp lemmas, with the arguments left out, whose left side did not unify with a metavariable-free
     /// term in this declaration: unification at reducible transparency fails again on the same term.
     pub simp_unify_failed: rustc_hash::FxHashSet<(Name, u32, Expr)>,
+    /// The version of the reducibility statuses `simp_unify_failed` and `simp_param_deps` hold results for.
+    pub simp_red: u64,
     /// Simp's parameter information of metavariable-free functions, by function, number of arguments and
     /// transparency (as Lean's `getFunInfo` cache).
     pub simp_param_deps: rustc_hash::FxHashMap<(Expr, usize, crate::meta::Transparency), std::rc::Rc<Vec<simp::ParamDeps>>>,
@@ -324,8 +340,6 @@ pub struct Elab<C: Core> {
     /// `try`, `any_goals`, termination-proof probes): an unsolved-goals failure under them skips rendering its goals,
     /// as Lean's lazy message data would.
     pub discarding_errors: u32,
-    /// Metavariables named by `?x` or `let_mvar%` in the current elaboration branch.
-    pub named_mvars: crate::shared::Shared<Vec<(Name, Expr)>>,
     /// Terms embedded in syntax by `leap.exprStx` nodes.
     pub expr_stx: Vec<Expr>,
     /// The info trees of the command being elaborated.
@@ -347,9 +361,8 @@ pub struct Elab<C: Core> {
     /// The definitions Lean's elaboration compiles, a group per `compileDecl` with whether it is in a `noncomputable
     /// section`, in order, until the command's constants are added.
     pub compile_queue: Vec<(Vec<Name>, bool)>,
-    /// The attributes Lean applies after the declaration is compiled (`afterCompilation`): applied by Lean's handler
-    /// once the command's definitions are compiled.
-    pub after_compile: Vec<(Name, crate::syntax::Syntax, String, AttrCtx)>,
+    /// The declaration's `afterCompilation` attributes, in source order.
+    pub after_compile: Vec<(Name, crate::syntax::Syntax, AttrCtx)>,
     /// The declarations given an inline attribute (the kind as `InlineAttributeKind` numbers them), set before the
     /// command's definitions are compiled: by an attribute application (`true`) or Lean's `setInlineAttribute`.
     pub inline_marks: Vec<(Name, u8, bool)>,
@@ -370,6 +383,9 @@ pub struct Elab<C: Core> {
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
     pub module_matchers: Vec<matcher::ModuleMatcher>,
+    /// The equation theorems registered for their definitions by `getEqnsFor?` in the module's environment, each
+    /// with its definition (Lean's `eqnsExt` `mapInv`, not exported).
+    pub(in crate::elab) eqn_thm_owner: im::HashMap<Name, Name>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
     pub(in crate::elab) module_macros: Vec<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// The declaration order of the module's native macros.
@@ -428,6 +444,8 @@ pub struct Elab<C: Core> {
     pub in_pattern: bool,
     /// Lean's `holesAsSyntheticOpaque` (set by `refine'`): `_` outside patterns makes a synthetic opaque metavariable.
     pub holes_as_synthetic_opaque: bool,
+    /// Lean's `ignoreTCFailures` (Lean code's `elabPattern`): a failed instance search leaves its metavariable.
+    pub ignore_tc_failures: bool,
     /// Set by `elab_patterns` when a pattern's type mismatch can be repaired by matching on an index of its
     /// discriminant's type (Lean's `PatternElabException`): the pattern's position and the path to the index.
     pub(in crate::elab) pattern_refinement: Option<(usize, Vec<usize>)>,
@@ -483,6 +501,16 @@ impl<C: Core> Elab<C> {
         old
     }
 
+    fn with_exporting<T>(&mut self, exporting: bool, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if !self.module_file || self.exporting() == exporting {
+            return f(self);
+        }
+        let saved = self.replace_exporting(exporting);
+        let result = f(self);
+        self.set_exporting(saved);
+        result
+    }
+
     pub fn new(mut m: C) -> Self {
         let k = Kinds::new(&mut m.st().names);
         Self::with_kinds(m, k)
@@ -493,10 +521,14 @@ impl<C: Core> Elab<C> {
         Elab {
             reset_generation: 0,
             m,
+            reference: Syntax::missing(),
+            messages: Default::default(),
+            module_messages: Vec::new(),
             k,
             scope: Scope::default(),
             project_options: Vec::new(),
             scopes: Vec::new(),
+            scope_generation: 0,
             file_namespaces: rustc_hash::FxHashSet::default(),
             new_namespaces: Vec::new(),
             new_entries: Vec::new(),
@@ -512,7 +544,7 @@ impl<C: Core> Elab<C> {
             struct_private: Vec::new(),
             decl_short: Name::ANON,
             aux_rec_decls: Vec::new(),
-            tactic_hygienic: true,
+            suppress_tactic_hygiene: false,
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
             command_scope: 0,
@@ -527,7 +559,10 @@ impl<C: Core> Elab<C> {
             level_names: Vec::new(),
             extra_level_names: Vec::new(),
             next_param_idx: 1,
+            mvar_errors: Default::default(),
             may_postpone: true,
+            err_to_sorry: true,
+            tactic_recover: true,
             heed_elab_as_elim: true,
             run_tactics: false,
             realizing_async: false,
@@ -541,7 +576,6 @@ impl<C: Core> Elab<C> {
             trace: std::env::var_os("LEAP_TRACE").is_some(),
             discarding_errors: 0,
             depth: 0,
-            named_mvars: Default::default(),
             expr_stx: Vec::new(),
             info: Default::default(),
             info_readers: 0,
@@ -560,6 +594,7 @@ impl<C: Core> Elab<C> {
             compiled_at_once: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
+            eqn_thm_owner: Default::default(),
             module_macros: Vec::new(),
             macro_seq: 0,
             module_aux_lemmas: Vec::new(),
@@ -585,15 +620,35 @@ impl<C: Core> Elab<C> {
             pending_matcher: None,
             in_pattern: false,
             holes_as_synthetic_opaque: false,
+            ignore_tc_failures: false,
             method_specs: Default::default(),
             pattern_refinement: None,
             simp_unify_failed: Default::default(),
+            simp_red: 0,
             simp_param_deps: Default::default(),
             simp_last_unify_failed: false,
             simp_const_thms: Default::default(),
             simp_const_thms_decl: Default::default(),
             simp_local_blocks: Default::default(),
             realizations_off: Default::default(),
+        }
+    }
+
+    /// The registrations of the auxiliary declarations registered since the `aux_restore` entry `from`, as they are
+    /// now.
+    pub(super) fn aux_registrations(&self, from: usize) -> Vec<decl::AuxRestore> {
+        let info = self.m.info();
+        self.aux_restore[from.min(self.aux_restore.len())..].iter().map(|r| match r {
+            decl::AuxRestore::Matcher(n, _) => decl::AuxRestore::Matcher(*n, info.matchers.get(n).cloned()),
+            decl::AuxRestore::Sparse(n, _) => decl::AuxRestore::Sparse(*n, info.sparse_cases_on.get(n).cloned()),
+            decl::AuxRestore::Red(n, _) => decl::AuxRestore::Red(*n, info.red.get(n).copied()),
+        }).collect()
+    }
+
+    /// Put back registrations `aux_registrations` gave.
+    pub(super) fn restore_aux_registrations(&mut self, made: Vec<decl::AuxRestore>) {
+        for r in made {
+            self.undo_aux(r);
         }
     }
 
@@ -640,9 +695,9 @@ impl<C: Core> Elab<C> {
         self.level_names.clear();
         self.extra_level_names.clear();
         self.next_param_idx = 1;
+        self.mvar_errors = Default::default();
         self.may_postpone = true;
         self.errors.clear();
-        self.named_mvars.clear();
         self.expr_stx.clear();
         self.fixed_elabs.clear();
         self.auto_bound = None;
@@ -738,6 +793,7 @@ impl<C: Core> Elab<C> {
                 Ok(true)
             }
             Err(Ex::Stuck) => Ok(false),
+            Ok(None) if self.ignore_tc_failures => Ok(false),
             Ok(None) => {
                 if self.m.st().ex.has_any_mvar(ty) && self.has_assignable_mvar_in(ty) {
                     // Lean reports failure here; a later assignment cannot help
@@ -902,7 +958,7 @@ impl<C: Core> Elab<C> {
                         self.restore_elab(&s);
                         Ok(false)
                     }
-                    Err(e @ (Ex::AutoBound(_) | Ex::Abort)) => Err(e),
+                    Err(e @ (Ex::AutoBound(_) | Ex::Abort | Ex::AbortTactic)) => Err(e),
                     Err(e) => {
                         if postpone_on_error {
                             self.restore_elab(&s);
@@ -1156,8 +1212,16 @@ impl<C: Core> Elab<C> {
             }
             break;
         }
-        if postpone == Postpone::No && !self.m.process_postponed(false) {
-            return err("universe level constraints could not be solved");
+        if postpone == Postpone::No {
+            let stuck = self.m.postponed_levels();
+            if !self.m.process_postponed(false) {
+                // Lean's `mkLevelStuckErrorMessage` for the constraints left.
+                let shown: Vec<String> = stuck.iter().map(|&(l, r)| {
+                    let (l, r) = (self.m.st().sort(l), self.m.st().sort(r));
+                    format!("{} =?= {}", self.show(l), self.show(r))
+                }).collect();
+                return err(format!("stuck at solving universe constraint\n  {}", shown.join("\n  ")));
+            }
         }
         Ok(())
     }
@@ -1235,6 +1299,10 @@ impl<C: Core> Elab<C> {
 
     /// `elabTerm`, with postponement and implicit lambdas.
     pub fn elab_term(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
+        self.with_ref(stx, |me| me.elab_term_at(stx, expected, catch_postpone, implicit_lambda))
+    }
+
+    fn elab_term_at(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         self.elab_term_scopes(stx);
         // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
         if let Some(x) = self.term_macro_expansion(stx)? {
@@ -1324,7 +1392,7 @@ impl<C: Core> Elab<C> {
         match r {
             // `exceptionToSorry` on an unknown dotted identifier while binding names implicitly: the pass
             // goes on, as a later name may be bound and the pass restarted.
-            Err(Ex::Error(msg)) if self.auto_bound.is_some() && self.unknown_dotted.as_ref() == Some(&*msg) => {
+            Err(Ex::Error(msg)) if self.err_to_sorry && self.auto_bound.is_some() && self.unknown_dotted.as_ref() == Some(&*msg) => {
                 self.unknown_dotted = None;
                 self.auto_bound_sorries.push(msg.into_text());
                 let ty = match expected {

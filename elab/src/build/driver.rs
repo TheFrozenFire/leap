@@ -89,21 +89,24 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
     startup_phase("input plan", &mut phase);
     let snap = deps.join("snap");
-    let cache_lease = deps_snapshot(&dexport, &dmeta, &snap, export);
-    crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..], &cache_lease.path);
+    // Held to the end of the build, so that no other process prunes the snapshot meanwhile.
+    let _cache_lease = deps_snapshot(&dexport, &dmeta, &snap, export);
+    crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..]);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
     startup_phase("native environment", &mut phase);
     let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
+    #[derive(serde::Deserialize)]
+    struct VisibilityHeader { module: bool }
     for k in layout.deps..layout.names.len() {
         let name = crate::info::name(&mut m.st.names, &serde_json::Value::Array(
             layout.names[k].split('.').map(|c| serde_json::Value::String(c.into())).collect()));
         let imports: Vec<(u32, bool, bool, bool)> =
             layout.imports[k].iter().map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m'))).collect();
-        // Every project module is a `module` file: the build checks it against the header it parses.
-        modules.add_module(name, &imports, true);
+        let header: VisibilityHeader = serde_json::from_str(&visibility[&layout.stock[k]]).expect("module flag in visibility.jsonl");
+        modules.add_module(name, &imports, header.module);
     }
     m.modules = Some(modules);
     m.info.cache_views(&snap);
@@ -210,7 +213,15 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
     if let Some(kernel_worker) = kernel_worker {
         cx.unloaded = match kernel_worker {
-            Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
+            Ok(mut kernel) => {
+                // The dependencies' import graph: the kernel's base modules, before any module of the build.
+                let ms = cx.e.m.modules.as_ref().expect("the build's modules");
+                let imports = (0..layout.deps as u32).map(|i| ms.import_indices(i)).collect();
+                match kernel.base_modules(imports) {
+                    Ok(()) => { cx.e.m.kernel = Some(kernel); None }
+                    Err(reason) => Some(reason),
+                }
+            }
             Err(reason) => Some(reason),
         };
     }
@@ -238,18 +249,18 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         let s = if let Some(j) = blocker {
             Status::Blocked { by: layout.names[j].clone() }
         } else if let Some(failure) = failure {
-            let reason = failure.build.clone().unwrap_or_else(|| format!("installing stock stand-in: {}",
-                failure.stand_in.as_deref().expect("a recorded panic")));
-            Status::Failed { stage: "panic", command: None, line: None, kind: None, reason }
+            let cause = failure.build.as_ref().or(failure.stand_in.as_ref()).expect("recorded module failure");
+            let reason = if failure.build.is_some() { cause.reason() } else { format!("installing stock stand-in: {}", cause.reason()) };
+            Status::Failed { stage: cause.stage(), command: None, line: None, kind: None, reason }
         } else {
             recovery.enter(m, Phase::Build);
             // Messages Lean code logged outside a module's commands are not the module's.
-            drop(crate::elab::lean_meta::take_module_messages());
+            drop(cx.e.take_module_messages());
             let settings = settings.remove(m);
             let s = module(&mut cx, project, m, layout.stock[k], settings.as_deref().map(|raw| raw.get()), &mut stages);
             cx.e.leave_local_simp_scope(0);
             // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
-            let msgs = crate::elab::lean_meta::take_module_messages();
+            let msgs = cx.e.take_module_messages();
             if !msgs.is_empty() {
                 std::fs::write(cx.out.join(format!("{m}.messages")), msgs.join("\n") + "\n").expect("module messages");
             }
@@ -258,15 +269,15 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         present[k] = matches!(s, Status::Built { .. });
         let mut stood_in = None;
         if !crate::tactic_dump::enabled() && let Status::Failed { .. } = s {
-            let r = if let Some(reason) = failure.and_then(|f| f.stand_in.as_deref()) {
-                Err(format!("panic installing stock stand-in: {reason}"))
+            let r = if let Some(cause) = failure.and_then(|f| f.stand_in.as_ref()) {
+                Err(format!("{} installing stock stand-in: {}", cause.stage(), cause.reason()))
             } else {
+                recovery.enter(m, Phase::StandIn);
                 let i0 = crate::instr::count_with_workers();
                 if let Some(kernel) = &mut cx.e.m.kernel {
                     kernel.rollback_module().expect("rollback the kernel module transaction");
                 }
                 stages.check += crate::instr::count_with_workers() - i0;
-                recovery.enter(m, Phase::StandIn);
                 let i0 = crate::instr::count_with_workers();
                 if failure.is_some() {
                     enter_module(&mut cx, m);
@@ -291,7 +302,6 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         unsafe extern "C" { fn mi_collect(force: bool); }
         unsafe { mi_collect(true); }
         stages.elaborated(i0, meta0, kernel0);
-        recovery.leave();
         if recovery.replaying() && !matches!(s, Status::Built { .. }) {
             recovery::remove_outputs(out, m).expect("remove incomplete module outputs");
         }
@@ -335,6 +345,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         if profiling { profile_module(m, false); }
         // `LEAP_PROFILE_META`'s profile of the module's interpreted Lean code.
         crate::elab::lean_meta::report_profile::<crate::meta::Meta>();
+        recovery.leave();
     }
     status.flush().expect("write status");
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
@@ -484,8 +495,11 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
         Err(e) => return Status::Failed { stage: "load", command: None, line: None, kind: None, reason: e.to_string() },
     };
     let i0 = crate::instr::count_with_workers();
+    let ms = cx.e.m.modules.as_ref().expect("the build's modules");
+    let index = ms.current.expect("the module entered");
+    let imports = ms.import_indices(index);
     if let Some(kernel) = &mut cx.e.m.kernel {
-        if let Err(reason) = kernel.begin_module() {
+        if let Err(reason) = kernel.begin_module(index, imports) {
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
@@ -578,8 +592,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             // Errors Lean code logged while the command ran fail it, as a command whose log has errors fails; they are
             // the command's whether or not it failed otherwise (an abort's message is made of them).
             let r = match r {
-                Err(crate::meta::Ex::Abort) => r,
-                r => match (r, crate::elab::lean_meta::command_logged_errors()) {
+                Err(crate::meta::Ex::Abort | crate::meta::Ex::AbortTactic) => r,
+                r => match (r, e.command_logged_errors()) {
                     (Ok(()), errs) if !errs.is_empty() => Err(crate::meta::Ex::Error(errs.join("\n").into())),
                     (r, _) => r,
                 },
@@ -659,7 +673,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
         let i0 = crate::instr::count_with_workers();
         let m = &mut cx.e.m;
         let r = match (&mut m.kernel, &cx.unloaded) {
-            (Some(k), _) => k.submit(&m.st, &refs),
+            (Some(k), _) => k.submit(&m.st, &m.env, &refs),
             (None, e) => Err(e.clone().unwrap_or_else(|| "no kernel".into())),
         };
         stages.check += crate::instr::count_with_workers() - i0;
@@ -704,7 +718,7 @@ fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, sta
     let i0 = crate::instr::count_with_workers();
     let pending: Vec<_> = m.kernel_pending.iter().filter_map(|&n| m.env.get(n)).collect();
     let result = match &mut m.kernel {
-        Some(kernel) => kernel.submit(&m.st, &pending),
+        Some(kernel) => kernel.submit(&m.st, &m.env, &pending),
         None => Err(unloaded.clone().unwrap_or_else(|| "no kernel".into())),
     };
     stages.check += crate::instr::count_with_workers() - i0;
@@ -805,8 +819,13 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     let (mut added, unsafe_defs): (Vec<_>, Vec<_>) = meta.env.since(first).partition(|c| !c.unsafe_);
     added.extend(unsafe_defs);
     let i0 = crate::instr::count_with_workers();
+    // The stand-in is a module of its own for the kernel, under its own index and the imports re-pointed to it.
+    let imports = meta.modules.as_ref().expect("the build's modules").import_indices(stand_in_mod);
     let checked = match (&mut meta.kernel, &cx.unloaded) {
-        (Some(k), _) => k.check(&meta.st, &added),
+        (Some(k), _) => k.begin_module(stand_in_mod, imports)
+            .and_then(|()| k.check(&meta.st, &meta.env, &added))
+            .and_then(|()| k.commit_module())
+            .inspect_err(|_| { let _ = k.rollback_module(); }),
         (None, e) => Err(e.clone().unwrap_or_else(|| "no kernel".into())),
     };
     stages.stand_in_check += crate::instr::count_with_workers() - i0;
@@ -868,7 +887,7 @@ fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: &mut crate:
 }
 
 /// An elaboration error as the board shows it.
-fn message(e: &crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> String {
+fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> String {
     use crate::meta::Ex;
     match x {
         _ if crate::stack::take_exceeded() => "declined: recursion depth".to_string(),
@@ -881,7 +900,7 @@ fn message(e: &crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> Stri
         Ex::Postpone => "postponed".to_string(),
         Ex::Stuck => "stuck".to_string(),
         Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st.names.display(n)),
-        Ex::Abort => crate::elab::lean_meta::logged_errors_message(),
+        Ex::Abort | Ex::AbortTactic => e.logged_errors_message(),
     }
 }
 
@@ -907,21 +926,12 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     let stock_parser = cx.stock_parse.get(m).map_or(json!([]), |p| super::equiv::parser_entries(names, p));
     let our_parser = super::equiv::parser_entries(names, parser);
     let incompatibility = super::equiv::incompatibility(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser]);
-    // A comparison may also pair names it saw only as references, or private
-    // declarations whose exported form agrees but whose full definitions differ.
-    if incompatibility.is_none() && !r.renamed.is_empty() {
-        let declared: rustc_hash::FxHashSet<_> = stock_consts.iter().map(|c| c.name).collect();
-        let own: rustc_hash::FxHashSet<_> = our_consts.iter().map(|c| c.name).collect();
+    if !r.matched_renames.is_empty() {
         let live = &mut cx.e.m.st.names;
         let mut intern = |n| crate::info::name(live, &crate::record::name_json(&st.names, n));
-        let pairs: Vec<_> = r.renamed.iter().filter(|(a, b)| {
-            declared.contains(a) && own.contains(b) && !r.differ.iter().any(|(n, _)| n == a)
-                && !r.one_sided[0].contains(a) && !r.one_sided[1].contains(b)
-        }).map(|&(a, b)| (intern(a), intern(b))).collect();
-        if !pairs.is_empty() {
-            let owner = cx.e.m.modules.as_ref().expect("the build's modules").current.expect("the built module");
-            cx.renamed.insert(owner, pairs);
-        }
+        let pairs = r.matched_renames.iter().map(|&(a, b)| (intern(a), intern(b))).collect();
+        let owner = cx.e.m.modules.as_ref().expect("the build's modules").current.expect("the built module");
+        cx.renamed.insert(owner, pairs);
     }
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
     // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.

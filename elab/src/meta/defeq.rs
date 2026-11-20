@@ -574,6 +574,7 @@ impl Meta {
 
     fn defeq_binding(&mut self, a: Expr, b: Expr) -> R<bool> {
         let key = (a, b, self.lctx, self.transparency, self.cfg.bits() | (self.allow_level_assign as u32) << 31, self.depth, self.at_matcher);
+        self.sync_reducibility();
         if let Some(&(epoch, r, let_mvar)) = self.caches.binding.get(&key)
             && epoch == self.assign_epoch
         {
@@ -945,7 +946,7 @@ impl Meta {
             E::MVar(n) => self.ca_mvar(m, lctx, fvars, hcl, n)?,
             E::App(..) => match self.ca_app(m, lctx, fvars, hcl, e, cache) {
                 Ok(r) => r,
-                Err(CA::Fail) | Err(CA::OutOfScope) if self.is_head_beta_target(e) => {
+                Err(CA::Fail) | Err(CA::OutOfScope) if self.st.is_head_beta_target(e) => {
                     let e2 = self.st.head_beta(e);
                     self.ca_app(m, lctx, fvars, hcl, e2, cache)?
                 }
@@ -955,10 +956,6 @@ impl Meta {
         };
         cache.insert(e, r);
         Ok(r)
-    }
-    fn is_head_beta_target(&self, e: Expr) -> bool {
-        let f = self.st.app_fn(e);
-        matches!(self.st.get(f), E::Lam(..))
     }
     fn ca_mvar(&mut self, m: u32, lctx: super::Ctx, fvars: &[u32], hcl: bool, n: u32) -> Result<Expr, CA> {
         let e = self.st.mvar(n);
@@ -1017,7 +1014,7 @@ impl Meta {
         Ok(nm)
     }
     /// Lean's `LocalContext.isSubPrefixOf`: `a`'s variables, but for `extra`, are in `b` in their order.
-    fn is_sub_prefix(&self, mut a: super::Ctx, mut b: super::Ctx, extra: &[u32]) -> bool {
+    pub(super) fn is_sub_prefix(&self, mut a: super::Ctx, mut b: super::Ctx, extra: &[u32]) -> bool {
         // Reverse subsequence matching follows the contexts' persistent tails and stops at a shared prefix.
         while a.0 != 0 && a != b {
             let an = self.ctx_nodes[a.0 as usize];
@@ -1717,6 +1714,7 @@ impl Meta {
         let perm = !self.st.ex.has_any_mvar(t) && !self.st.ex.has_any_mvar(s) && self.can_unfold_custom.is_none();
         let key = self.defeq_key(t, s);
         let closed = perm && !self.st.ex.has_fvar(t) && !self.st.ex.has_fvar(s);
+        self.sync_reducibility();
         if closed {
             let stamp = (self.environment_generation, self.exporting);
             if self.caches.closed_stamp != stamp {

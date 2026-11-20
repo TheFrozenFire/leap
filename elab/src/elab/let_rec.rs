@@ -179,6 +179,7 @@ impl<C: Core> Elab<C> {
             let r = (|| {
                 let xs = self.elab_binders(&binders)?;
                 let t = self.elab_type(&ty_stx)?;
+                self.register_custom_error_if_mvar(t, &ty_stx, |_| "failed to infer 'let rec' declaration type".into());
                 Ok((self.m.mk_forall(&xs, t)?, xs.len()))
             })();
             self.m.set_lctx(saved);

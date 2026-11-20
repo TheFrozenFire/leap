@@ -10,7 +10,7 @@ use num_traits::ToPrimitive;
 
 pub enum Matcher {
     Reduced(Expr),
-    Stuck,
+    Stuck(Option<Expr>),
     NotMatcher,
     Partial,
 }
@@ -250,7 +250,7 @@ impl Meta {
         }
         match self.reduce_matcher(e) {
             Matcher::Reduced(r) => return self.whnf_core(r),
-            Matcher::Partial | Matcher::Stuck => return e,
+            Matcher::Partial | Matcher::Stuck(_) => return e,
             Matcher::NotMatcher => {}
         }
         // The head reduced to may be an application itself: its function's constant, the new term's arguments.
@@ -411,10 +411,17 @@ impl Meta {
             }
         };
         let pre = (nparams + nmotives + nminors) as usize;
-        let mut rhs = self.st.apps(rhs, &args[..pre]);
         let np = margs.len() - nfields as usize;
-        rhs = self.st.apps(rhs, &margs[np..]);
-        Some(self.st.apps(rhs, &args[major_idx + 1..]))
+        let mut rule_args = crate::term::Args::from_slice(&args[..pre]);
+        rule_args.extend_from_slice(&margs[np..]);
+        rule_args.extend_from_slice(&args[major_idx + 1..]);
+        // whnfCore's next step consumes a literal lambda's original binder prefix.
+        // Pass it the arguments directly so the temporary application spine never enters the store.
+        Some(if !self.cfg.no_beta && matches!(self.st.get(rhs), E::Lam(..)) {
+            self.st.beta(rhs, &rule_args)
+        } else {
+            self.st.apps(rhs, &rule_args)
+        })
     }
 
     pub(crate) fn rec_major_induct(&self, rec: Name, all: &[Name]) -> Option<Name> {
@@ -627,7 +634,8 @@ impl Meta {
         Some(self.st.apps(r, &args[major_pos + 1..]))
     }
 
-    pub fn reduce_matcher(&mut self, e: Expr) -> Matcher {
+    pub fn reduce_matcher(&mut self, mut e: Expr) -> Matcher {
+        while let E::MData(_, inner) = self.st.get(e) { e = inner; }
         let f = self.st.app_fn(e);
         let E::Const(c, us) = self.st.get(f) else { return Matcher::NotMatcher };
         let Some(mi) = self.info.matchers.get(&c) else { return Matcher::NotMatcher };
@@ -652,22 +660,27 @@ impl Meta {
         }
         let key = (head, self.transparency, self.cfg.whnf_bits());
         let plain = !self.st.ex.has_any_mvar(head);
+        self.sync_reducibility();
         if plain && let Some(r) = self.caches.matcher.get(&key) {
             return match r {
-                Some((j, rargs)) => {
+                Ok((j, rargs)) => {
                     let rargs = smallvec::SmallVec::<[Expr; 4]>::from_slice(rargs);
                     self.matcher_alt(&args, prefix, nalts, j, &rargs)
                 }
-                None => Matcher::Stuck,
+                Err(stuck) => Matcher::Stuck(Some(stuck)),
             };
         }
-        let (r, local) = self.matcher_alt_of(c, us, &args, prefix, nalts);
-        if plain && !local {
-            self.caches.matcher.insert(key, r.as_ref().map(|(j, args)| (*j, args.as_slice())));
-        }
-        match r {
-            Some((j, rargs)) => self.matcher_alt(&args, prefix, nalts, j, &rargs),
-            None => Matcher::Stuck,
+        match self.matcher_alt_of(c, us, &args, prefix, nalts) {
+            Ok((j, rargs, local)) => {
+                if plain && !local { self.caches.matcher.insert(key, Ok((j, &rargs))); }
+                self.matcher_alt(&args, prefix, nalts, j, &rargs)
+            }
+            Err(stuck) => {
+                if plain && let Some(r) = stuck && !self.st.ex.has_any_mvar(r) {
+                    self.caches.matcher.insert(key, Err(r));
+                }
+                Matcher::Stuck(stuck)
+            }
         }
     }
     fn matcher_alt(&mut self, args: &[Expr], prefix: usize, nalts: usize, j: usize, rargs: &[Expr]) -> Matcher {
@@ -675,16 +688,15 @@ impl Meta {
         let res = self.st.apps(alt, &args[prefix + nalts..]);
         Matcher::Reduced(self.st.head_beta(res))
     }
-    /// The alternative a matcher application reduces to and the alternative's arguments, `None` when stuck; and
-    /// whether the arguments mention the locals standing for the alternatives.
-    #[allow(clippy::type_complexity)]
-    fn matcher_alt_of(&mut self, c: Name, us: crate::level::Levels, args: &[Expr], prefix: usize, nalts: usize) -> (Option<(usize, Vec<Expr>)>, bool) {
-        let Some(mut fv) = self.instantiate_value(c, us) else { return (None, false) };
+    /// The selected alternative, its arguments and whether they mention the telescope locals.
+    /// On a stuck reduction keep its auxiliary application's WHNF for `getStuckMVar?`.
+    fn matcher_alt_of(&mut self, c: Name, us: crate::level::Levels, args: &[Expr], prefix: usize, nalts: usize) -> Result<(usize, crate::term::Args, bool), Option<Expr>> {
+        let Some(mut fv) = self.instantiate_value(c, us) else { return Err(None) };
         if matches!(self.transparency, T::Reducible | T::Instances | T::Implicit) {
             fv = self.unfold_nested_dite(fv);
         }
         let aux = self.st.apps(fv, &args[..prefix]);
-        let Ok(aux_ty) = self.infer(aux) else { return (None, false) };
+        let Ok(aux_ty) = self.infer(aux) else { return Err(None) };
         let saved = self.lctx;
         let mut hs = Vec::with_capacity(nalts);
         let mut ty = aux_ty;
@@ -703,7 +715,7 @@ impl Meta {
                 ty = self.whnf(ty);
                 if !matches!(self.st.get(ty), E::Pi(..)) {
                     self.lctx = saved;
-                    return (None, false);
+                    return Err(None);
                 }
             }
         }
@@ -715,10 +727,10 @@ impl Meta {
         self.at_matcher = old;
         self.lctx = saved;
         let (rf, rargs) = self.st.app_args(r);
-        let Some(j) = hs.iter().position(|&h| rf == h) else { return (None, false) };
+        let Some(j) = hs.iter().position(|&h| rf == h) else { return Err(Some(r)) };
         let first = self.fvar_id(hs[0]);
         let local = self.mentions_fvar_from(&rargs, first);
-        (Some((j, rargs.to_vec())), local)
+        Ok((j, rargs, local))
     }
 
     /// Whether the arguments mention a free variable numbered `first` or later, sharing one traversal memo.
@@ -794,6 +806,7 @@ impl Meta {
             return self.unfold_definition_core(e, false);
         }
         let key = (e, self.transparency, self.cfg.whnf_bits());
+        self.sync_reducibility();
         if let Some(&r) = self.caches.unfold.get(&key) {
             return r;
         }
@@ -821,13 +834,12 @@ impl Meta {
                     }
                     return None;
                 }
-                if self.info.matchers.contains_key(&c) {
-                    return None;
-                }
                 let (_, args) = self.st.app_args(e);
-                if let Some(sc) = self.smart_unfolding(c) {
-                    let r = self.delta_beta(sc, us, &args, e)?;
-                    let r = self.smart_unfolding_reduce(r, c)?;
+                if let Some(sc) = self.smart_unfolding(c)
+                    && self.find(sc).is_some_and(|ci| matches!(ci.kind, Kind::Def { .. }))
+                {
+                    let r = self.smart_unfolding_beta(sc, us, &args, e)?;
+                    let r = self.smart_unfolding_reduce(r)?;
                     if let Some(&pos) = self.info.structural_rec.get(&c) {
                         let pos = pos as usize;
                         if pos >= args.len() {
@@ -841,6 +853,9 @@ impl Meta {
                         self.is_constructor_app(a)?;
                     }
                     return Some(r);
+                }
+                if self.smart_unfolding && self.info.matchers.contains_key(&c) {
+                    return None;
                 }
                 let r = self.delta_beta(c, us, &args, e)?;
                 if self.transparency == T::Reducible && self.is_proj_inst(c) {
@@ -883,159 +898,87 @@ impl Meta {
         r
     }
 
-    /// `smartUnfoldingReduce?` on an unfolded `f._sunfold` application. The export drops `mdata`, so the
-    /// `sunfoldMatch`/`sunfoldMatchAlt` markers are recomputed as `addSmartUnfoldingDef` places them: a matcher
-    /// application is marked iff it contains a recursive call of `f` whose recursion argument mentions variables
-    /// bound inside it, and a reduced alternative is marked iff it contains no marked matcher.
-    pub(crate) fn smart_unfolding_reduce(&mut self, e: Expr, f: Name) -> Option<Expr> {
-        let pos = *self.info.structural_rec.get(&f)? as usize;
-        self.sunfold_go(e, f, pos)
+    /// `deltaBetaDefinition (preserveMData := true)`: consume the value's lambda prefix,
+    /// then apply any remaining arguments outside the annotated body.
+    fn smart_unfolding_beta(&mut self, aux: Name, us: crate::level::Levels, args: &[Expr], app: Expr) -> Option<Expr> {
+        if let Some(&r) = self.caches.delta.get(&(aux, app)) { return Some(r); }
+        if self.find(aux)?.lparams.len() != self.st.lv.list_get(us).len() { return None; }
+        let body = self.instantiate_value(aux, us)?;
+        let r = self.st.beta_with(body, args, crate::term::BetaMode::PreserveMData);
+        self.caches.delta.insert((aux, app), r);
+        Some(r)
     }
 
-    fn sunfold_go(&mut self, e: Expr, f: Name, pos: usize) -> Option<Expr> {
+    /// Lean's `smartUnfoldingReduce?` visits the term under binders and reduces just the matches
+    /// marked by the structural recursion compiler.
+    fn smart_unfolding_reduce(&mut self, e: Expr) -> Option<Expr> {
         match self.st.get(e) {
             E::Let(n, t, v, b, nd) => {
-                let v2 = self.sunfold_go(v, f, pos)?;
-                let b2 = self.sunfold_go(b, f, pos)?;
-                Some(self.st.mk(E::Let(n, t, v2, b2, nd)))
+                let v = self.smart_unfolding_reduce(v)?;
+                let saved = self.lctx;
+                self.lean_fresh += 1;
+                let x = self.push_local(n, t, Some(v), crate::expr::BI::Default, nd);
+                let id = self.fvar_id(x);
+                let b = self.st.instantiate1(b, x);
+                let r = self.smart_unfolding_reduce(b)
+                    .and_then(|b| self.mk_binding_ext(true, &[id], b, false, true, false).ok());
+                self.lctx = saved;
+                r
             }
-            E::Lam(n, bi, t, b) => {
-                let b2 = self.sunfold_go(b, f, pos)?;
-                Some(self.st.mk(E::Lam(n, bi, t, b2)))
+            E::Lam(..) => {
+                let saved = self.lctx;
+                let mut xs = Vec::new();
+                let mut b = e;
+                while let E::Lam(n, bi, t, body) = self.st.get(b) {
+                    let t = self.st.instantiate_rev(t, &xs);
+                    self.lean_fresh += 1;
+                    xs.push(self.push_local(n, t, None, bi, false));
+                    b = body;
+                }
+                let b = self.st.instantiate_rev(b, &xs);
+                let r = self.smart_unfolding_reduce(b).and_then(|b| self.mk_lambda(&xs, b).ok());
+                self.lctx = saved;
+                r
             }
             E::App(..) => {
-                if self.sunfold_marked(e, f, pos) {
-                    return self.sunfold_match(e, f, pos);
-                }
-                let (h, args) = self.st.app_args(e);
-                let mut r = self.sunfold_go(h, f, pos)?;
+                let (head, args) = self.st.app_args(e);
+                let mut r = self.smart_unfolding_reduce(head)?;
                 for a in args {
-                    let a2 = self.sunfold_go(a, f, pos)?;
-                    r = self.st.app(r, a2);
+                    let a = self.smart_unfolding_reduce(a)?;
+                    r = self.st.app(r, a);
                 }
                 Some(r)
             }
-            E::Proj(n, i, x) => {
-                let x2 = self.sunfold_go(x, f, pos)?;
-                Some(self.st.mk(E::Proj(n, i, x2)))
+            E::Proj(s, i, x) => {
+                let x = self.smart_unfolding_reduce(x)?;
+                Some(self.st.mk(E::Proj(s, i, x)))
+            }
+            E::MData(kv, x) if self.st.annotation_key(kv) == Some("sunfoldMatch") => self.sunfold_match(x),
+            E::MData(kv, x) => {
+                let x = self.smart_unfolding_reduce(x)?;
+                Some(self.st.mdata(kv, x))
             }
             _ => Some(e),
         }
     }
 
-    /// `smartUnfoldingReduce?.goMatch`: a stuck `match` is retried once the pending instance problem it is stuck on
-    /// is synthesized (`getStuckMVar?` reaches it through the matcher's `casesOn` on a discriminant).
-    fn sunfold_match(&mut self, e: Expr, f: Name, pos: usize) -> Option<Expr> {
-        match self.reduce_matcher(e) {
-            Matcher::Reduced(r) => {
-                if self.sunfold_contains_marked(r, f, pos) {
-                    self.sunfold_go(r, f, pos)
-                } else {
-                    Some(r)
+    fn sunfold_match(&mut self, e: Expr) -> Option<Expr> {
+        loop {
+            match self.reduce_matcher(e) {
+                Matcher::Reduced(r) => {
+                    if let E::MData(kv, alt) = self.st.get(r)
+                        && self.st.annotation_key(kv) == Some("sunfoldMatchAlt")
+                    {
+                        return Some(alt);
+                    }
+                    return self.smart_unfolding_reduce(r);
                 }
-            }
-            Matcher::Stuck => {
-                let m = self.matcher_stuck_mvar(e)?;
-                if self.synth_pending(m).unwrap_or(false) { self.sunfold_match(e, f, pos) } else { None }
-            }
-            _ => None,
-        }
-    }
-
-    /// The metavariable a stuck matcher application waits on: that of one of its discriminants, reduced as the
-    /// matcher's reduction reduces them (`whnfMatcher`, at instances transparency).
-    fn matcher_stuck_mvar(&mut self, e: Expr) -> Option<u32> {
-        // Without metavariables nothing waits on one.
-        if !self.st.has_mvar(e) {
-            return None;
-        }
-        let c = self.st.head_const(e)?;
-        let mi = self.info.matchers.get(&c)?;
-        let (np, nd) = (mi.num_params as usize, mi.num_discrs as usize);
-        let (_, args) = self.st.app_args(e);
-        for i in np + 1..np + 1 + nd {
-            let a = *args.get(i)?;
-            let d = self.with_transparency(T::Instances, |m| m.whnf(a));
-            if let Some(m) = self.get_stuck_mvar(d) {
-                return Some(m);
-            }
-        }
-        None
-    }
-
-    /// Whether `e` is a full matcher application carrying a `sunfoldMatch` marker.
-    pub(crate) fn sunfold_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
-        if let Some(r) = self.caches.sunfold_marked.get(e, f) {
-            return r;
-        }
-        let r = self.sunfold_marked_go(e, f, pos);
-        self.caches.sunfold_marked.insert(e, f, r);
-        r
-    }
-    fn sunfold_marked_go(&mut self, e: Expr, f: Name, pos: usize) -> bool {
-        let (h, args) = self.st.app_args(e);
-        let Some(c) = self.st.const_name(h) else { return false };
-        let Some(mi) = self.info.matchers.get(&c) else { return false };
-        if args.len() < (mi.num_params + 1 + mi.num_discrs) as usize + mi.alt_num_params.len() {
-            return false;
-        }
-        self.rec_arg_bound_inside(e, f, pos, 0)
-    }
-
-    fn rec_arg_bound_inside(&mut self, e: Expr, f: Name, pos: usize, d: u32) -> bool {
-        let mut memo = std::mem::take(&mut self.caches.rec_arg_bound);
-        let r = self.rec_arg_bound_inside_go(e, f, pos, d, &mut memo);
-        self.caches.rec_arg_bound = memo;
-        r
-    }
-    /// Memoized for the declaration: the terms are shared, and a walk without memo is exponential.
-    fn rec_arg_bound_inside_go(&self, e: Expr, f: Name, pos: usize, d: u32, memo: &mut super::boolcache::BoolCache<(u32, Name)>) -> bool {
-        if let Some(r) = memo.get(e, (d, f)) {
-            return r;
-        }
-        let r = match self.st.get(e) {
-            E::App(..) => {
-                let (h, args) = self.st.app_args(e);
-                if self.st.const_name(h) == Some(f) && args.len() > pos && self.st.has_loose_bvar_below(args[pos], d) {
-                    true
-                } else {
-                    self.rec_arg_bound_inside_go(h, f, pos, d, memo) || args.iter().any(|&a| self.rec_arg_bound_inside_go(a, f, pos, d, memo))
+                Matcher::Stuck(stuck) => {
+                    let m = self.get_stuck_mvar(stuck?)?;
+                    if !self.synth_pending(m).unwrap_or(false) { return None; }
                 }
+                Matcher::NotMatcher | Matcher::Partial => return None,
             }
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.rec_arg_bound_inside_go(t, f, pos, d, memo) || self.rec_arg_bound_inside_go(b, f, pos, d + 1, memo),
-            E::Let(_, t, v, b, _) => {
-                self.rec_arg_bound_inside_go(t, f, pos, d, memo) || self.rec_arg_bound_inside_go(v, f, pos, d, memo) || self.rec_arg_bound_inside_go(b, f, pos, d + 1, memo)
-            }
-            E::Proj(_, _, x) | E::MData(_, x) => self.rec_arg_bound_inside_go(x, f, pos, d, memo),
-            _ => false,
-        };
-        memo.insert(e, (d, f), r);
-        r
-    }
-
-    fn sunfold_contains_marked(&mut self, e: Expr, f: Name, pos: usize) -> bool {
-        if let Some(r) = self.caches.sunfold_contains.get(e, f) {
-            return r;
-        }
-        let r = self.sunfold_contains_marked_go(e, f, pos);
-        self.caches.sunfold_contains.insert(e, f, r);
-        r
-    }
-    fn sunfold_contains_marked_go(&mut self, e: Expr, f: Name, pos: usize) -> bool {
-        match self.st.get(e) {
-            E::App(..) => {
-                if self.sunfold_marked(e, f, pos) {
-                    return true;
-                }
-                let (h, args) = self.st.app_args(e);
-                self.sunfold_contains_marked(h, f, pos) || args.iter().any(|&a| self.sunfold_contains_marked(a, f, pos))
-            }
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.sunfold_contains_marked(t, f, pos) || self.sunfold_contains_marked(b, f, pos),
-            E::Let(_, t, v, b, _) => {
-                self.sunfold_contains_marked(t, f, pos) || self.sunfold_contains_marked(v, f, pos) || self.sunfold_contains_marked(b, f, pos)
-            }
-            E::Proj(_, _, x) | E::MData(_, x) => self.sunfold_contains_marked(x, f, pos),
-            _ => false,
         }
     }
 
@@ -1188,6 +1131,7 @@ impl Meta {
         let bits = self.cfg.whnf_bits();
         let variant = bits != 0 || self.can_unfold_custom.is_some();
         let use_cache = !self.st.has_mvar(e) && self.can_unfold_custom.is_none();
+        self.sync_reducibility();
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
         if use_cache {
             if let Some(&r) = self.caches.whnf.get(&(e, self.transparency, bits)) {
@@ -1454,6 +1398,123 @@ mod tests {
         let f = m.st.cnst(m.k.nat_add, &[]);
         let k = m.st.nat_lit(offset);
         m.st.apps(f, &[base, k])
+    }
+
+    fn mark(m: &mut Meta, key: &str, e: Expr) -> Expr {
+        let name = m.n(key);
+        let kv = m.st.kv(&[(name, crate::expr::KVal::Bool(true))]);
+        m.st.mdata(kv, e)
+    }
+
+    #[test]
+    fn recursor_rule_applies_fields_and_excess_arguments_with_the_current_beta_setting() {
+        let (mut m, x) = nat_variable();
+        let induct = m.n("Wrap");
+        let ctor = m.n("Wrap.mk");
+        let rec = m.n("Wrap.rec");
+        let ty = m.st.prop();
+        let minor = m.st.bvar(1);
+        let field = m.st.bvar(0);
+        let mut rhs = m.st.app(minor, field);
+        for _ in 0..3 { rhs = m.st.lam(Name::ANON, BI::Default, ty, rhs); }
+        m.env.push(crate::env::Const {
+            name: rec, lparams: vec![], ty, unsafe_: false,
+            kind: Kind::Rec { all: vec![induct], nparams: 0, nindices: 0, nmotives: 1, nminors: 1,
+                rules: vec![crate::env::RecRule { ctor, nfields: 1, rhs }], k: false },
+        });
+        let mk = m.st.cnst(ctor, &[]);
+        let major = m.st.app(mk, x);
+        let branch_name = m.n("branch");
+        let branch = m.st.cnst(branch_name, &[]);
+        let extra = m.st.nat_lit(7);
+        let rec = m.st.cnst(rec, &[]);
+        let call = m.st.apps(rec, &[ty, branch, major, extra]);
+        let expected = m.st.apps(branch, &[x, extra]);
+        assert_eq!(m.whnf_core(call), expected);
+
+        m.cfg.no_beta = true;
+        let unreduced = m.st.apps(rhs, &[ty, branch, x, extra]);
+        assert_eq!(m.whnf_core(call), unreduced);
+    }
+
+    #[test]
+    fn smart_unfolding_reduces_only_marked_matches_and_stops_at_the_selected_alt() {
+        let (mut m, x) = nat_variable();
+        let bad = mark(&mut m, "sunfoldMatch", x);
+        let alt = mark(&mut m, "sunfoldMatchAlt", bad);
+        let matcher = m.n("test.match_1");
+        m.info.matchers.insert(matcher, crate::info::MatcherInfo {
+            num_params: 0, num_discrs: 1, alt_num_params: vec![0], alt_infos: vec![],
+            uelim_pos: None, discr_hnames: vec![None], overlaps: vec![],
+        });
+        let f = m.st.cnst(matcher, &[]);
+        let prefix = m.st.apps(f, &[x, x]);
+        m.caches.matcher.insert((prefix, m.transparency, m.cfg.whnf_bits()), Ok((0, &[])));
+        let app = m.st.app(prefix, alt);
+        let wrapped = mark(&mut m, "noindex", app);
+        let marked = mark(&mut m, "sunfoldMatch", wrapped);
+        assert_eq!(m.smart_unfolding_reduce(marked), Some(bad));
+        assert_eq!(m.smart_unfolding_reduce(app), None);
+        let app = m.st.app(prefix, x);
+        assert_eq!(m.smart_unfolding_reduce(app), Some(app));
+        let marked = mark(&mut m, "sunfoldMatch", app);
+        let extra = m.st.app(marked, x);
+        let want = m.st.app(x, x);
+        assert_eq!(m.smart_unfolding_reduce(extra), Some(want));
+    }
+
+    #[test]
+    fn smart_unfolding_restores_context_on_failure_and_drops_unused_lets() {
+        let (mut m, x) = nat_variable();
+        let saved = m.lctx;
+        let name = m.n("y");
+        let ty = m.st.cnst(m.k.nat, &[]);
+        let unused = m.st.mk(E::Let(name, ty, x, x, true));
+        assert_eq!(m.smart_unfolding_reduce(unused), Some(x));
+        let b = m.st.bvar(0);
+        let used = m.st.mk(E::Let(name, ty, x, b, true));
+        assert_eq!(m.smart_unfolding_reduce(used), Some(used));
+        let bad = mark(&mut m, "sunfoldMatch", b);
+        let lam = m.st.lam(name, BI::Default, ty, bad);
+        let term = m.st.mk(E::Let(name, ty, x, lam, false));
+        assert_eq!(m.smart_unfolding_reduce(term), None);
+        assert_eq!(m.lctx, saved);
+    }
+
+    #[test]
+    fn reduction_caches_follow_reducibility_changes_and_restores() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let name = m.n("redTarget");
+        let ty = m.st.cnst(m.k.nat, &[]);
+        let seven = m.st.nat_lit(7);
+        m.add_const(crate::env::Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value: seven, hints: Hints::Regular(1) }, unsafe_: false },
+            crate::modules::Exported::AsIs);
+        let target = m.st.cnst(name, &[]);
+        // The environment's copy of the value: `add_const` persists it.
+        let seven = m.find(name).and_then(|c| c.value()).expect("the definition's value");
+        let saved = m.info.red.clone();
+        let at_reducible = |m: &mut Meta| {
+            let t = std::mem::replace(&mut m.transparency, T::Reducible);
+            let r = (m.whnf(target), m.is_def_eq(target, seven).unwrap());
+            m.transparency = t;
+            r
+        };
+        let (w, d) = at_reducible(&mut m);
+        assert!(w == target && !d, "semireducible: whnf unfolded {}, defeq {d}", w != target);
+        m.info.red.insert(name, crate::info::Red::Reducible);
+        let (w, d) = at_reducible(&mut m);
+        let found = m.find(name).is_some();
+        let red = m.info.red(name);
+        let t = std::mem::replace(&mut m.transparency, T::Reducible);
+        let can = m.can_unfold_name(name);
+        let unfoldable = m.unfoldable_value(name).is_some();
+        m.transparency = T::Default;
+        let at_default = m.whnf(target) == seven;
+        m.transparency = t;
+        assert!(w == seven && d, "reducible: whnf unfolded {}, defeq {d}; found {found}, status {red:?}, can unfold {can}, unfoldable {unfoldable}, unfolds at default {at_default}", w == seven);
+        m.info.red = saved;
+        let (w, d) = at_reducible(&mut m);
+        assert!(w == target && !d, "restored: whnf unfolded {}, defeq {d}", w != target);
     }
 
     #[test]

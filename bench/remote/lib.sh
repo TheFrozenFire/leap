@@ -1,6 +1,6 @@
 # Host-side functions of the Boat VM pool, sourced by remote-run and the remote validation. State lives in
 # $R = ~/code/leap-scratch/remote: pool.tsv (one line per VM: id, role), lock/ID (held for the length of a lease),
-# ssh/ID (the ssh_config of the VM's current machine), shared/ID (the signature of the shared data last synced to it)
+# ssh/ID (the ssh_config of the VM's current machine), shared/ID (the generation of the shared data last synced to it)
 # and affinity/ (the VM a checkout last ran on).
 R=${REMOTE_STATE:-$HOME/code/leap-scratch/remote}
 REMOTE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -51,8 +51,10 @@ vm_state() { bo info "$1" | jq -r .sandbox.state; }
 role_type() { case $1 in worker-xl) echo xlarge ;; *) echo large ;; esac; }
 
 # The host's slots in the pool (ids host-*): each runs one job in place on the host, in a slice with a memory cap, so
-# that the host's own sessions keep room: host-1 and host-2 for workers' and validation jobs in leap.slice, host-k1 and
-# host-k2 for the kernel session's in kp.slice. A lease takes a free host slot before any VM.
+# that the host's own sessions keep room: host-1 and host-2 for compile checks (role `check`, remote-run's
+# REMOTE_BUILD=check) in leap.slice, host-k1 and host-k2 for the kernel session's in kp.slice. A lease takes a free host
+# slot before any VM. Jobs that read the shared data run on VMs: a job in place reads the host's working copy of it,
+# which a regeneration changes under it, not a published generation (shared_pin).
 is_host() { [[ $1 == host-* ]]; }
 host_slice() { case $1 in host-k*) echo kp.slice ;; *) echo leap.slice ;; esac; }
 host_memory() { case $1 in host-k*) echo 10G ;; *) echo 14G ;; esac; }
@@ -62,8 +64,11 @@ host_memory() { case $1 in host-k*) echo 10G ;; *) echo 14G ;; esac; }
 host_run() {
   local slot=$1
   shift
+  # The scope is named after the slot and the calling process (remote-$slot-$$-…), so that the caller can stop it: a
+  # scope outlives the process that started it.
   REMOTE_HOST_SLOT=$slot PATH="$REMOTE_DIR/host-bin:$PATH" RUSTFLAGS=${RUSTFLAGS:--Ctarget-cpu=x86-64-v3} \
-    /usr/bin/systemd-run --user --scope -q --slice="$(host_slice "$slot")" -p MemoryMax="$(host_memory "$slot")" -p MemorySwapMax=0 "$@"
+    /usr/bin/systemd-run --user --scope -q --collect --unit="remote-$slot-$$-$(date +%s%N)" --slice="$(host_slice "$slot")" -p MemoryMax="$(host_memory "$slot")" \
+    -p MemorySwapMax=0 "$@"
 }
 
 # seed_paths ROLE: what a VM of ROLE must have on its disk: the leap clone and the toolchains, and the shared data
@@ -434,27 +439,22 @@ lease() {
   done
 }
 
-# shared_signature: what the shared data's sync depends on: every file's path, size and modification time.
-shared_signature() {
-  (cd "$HOME/code/leap-scratch" && rsync -anH --out-format='%n %l %M' --filter="merge $REMOTE_DIR/shared.filter" ./ /nonexistent/ 2>/dev/null) | sha256sum | cut -c1-16
-}
-
-# sync_shared ID: bring the VM's copy of the shared data up to the host's (a no-op when the signature it was last
-# synced at is current).
+# sync_shared ID GENERATION: the VM's copy of the shared data made generation GENERATION's (a no-op when it is already),
+# or with GENERATION `live` the host's working copy's (a regeneration's own jobs read what it has written so far).
 sync_shared() {
-  local id=$1 sig
-  sig=$(shared_signature)
-  [ "$(cat "$R/shared/$id" 2>/dev/null)" = "$sig" ] && return 0
-  say "syncing shared data to $id"
-  # One rsync per top-level directory, each on a connection of its own: one ssh connection carries ~40 MB/s.
-  local root pids=() ok=0
-  for root in $(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u); do
-    (cd "$HOME/code/leap-scratch" && rsync -e "ssh -F $R/ssh/$id -o ControlPath=none" -aHR --delete --no-owner --no-group \
-      --filter="merge $REMOTE_DIR/shared.filter" "./$root" "$id:/home/agent/code/leap-scratch/") & pids+=($!)
-  done
-  for root in "${pids[@]}"; do wait "$root" || ok=1; done
-  [ $ok = 0 ] || return 1
-  echo "$sig" > "$R/shared/$id"
+  local id=$1 gen=$2 src
+  if [ "$gen" = live ]; then src=$HOME/code/leap-scratch; else
+    [ "$(cat "$R/shared/$id" 2>/dev/null)" != "$gen" ] || return 0
+    src=$GENERATIONS/$gen
+  fi
+  say "syncing shared data (generation $gen) to $id"
+  # One rsync per top-level directory, each on a connection of its own (one ssh connection carries ~40 MB/s), six at a
+  # time: sshd drops new connections at random beyond ten being set up at once.
+  rm -f "$R/shared/$id"
+  sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u |
+    (cd "$src" && xargs -P 6 -I{} rsync -e "ssh -F $R/ssh/$id -o ControlPath=none" -aHR --delete --no-owner \
+      --no-group --filter="merge $REMOTE_DIR/shared.filter" "./{}" "$id:/home/agent/code/leap-scratch/") || return 1
+  echo "$gen" > "$R/shared/$id"
 }
 
 # sync_packages ID PROJECT: the Lake project PROJECT's dependencies (.lake/packages, builds included) on the VM as on
@@ -556,26 +556,78 @@ requalify() {
   done < <(cat "$R/quarantine.tsv" 2>/dev/null)
 }
 
-# The shared data's generation: a number shared-write increments after each regeneration of the shared data, which it
-# runs under the exclusive lock $R/shared.lock. Readers take the lock shared: a job for its sync, a validation for its
-# whole run, so that nothing reads a regeneration's half-written state and one validation reads one generation.
+# The shared data comes in generations. Regenerations (shared-write, one at a time) work on the host's working copy,
+# ~/code/leap-scratch; each one that succeeds publishes it as the next generation, a copy of its shared part (the files
+# shared.filter selects) in GENERATIONS/N, with the files unchanged since generation N-1 hard-linked to that one's, and
+# then points $R/shared-generation at N. A reader (a job, a validation, a bisection) pins the current generation when it
+# starts and syncs that one to its VMs however long it runs, so that it reads one generation and no regeneration waits
+# for it, nor it for a regeneration. A generation goes once it is older than the current one and not pinned by a live process.
+GENERATIONS=$HOME/code/leap-scratch/generations
 shared_generation() { cat "$R/shared-generation" 2>/dev/null || echo 0; }
 
-# shared_read_lock: take the shared data's lock shared (descriptor SHARED_FD), waiting while a regeneration runs or
-# waits to run (so readers cannot starve it). A no-op inside a regeneration (REMOTE_SHARED_WRITER) or under a reader
-# that holds the lock for its children (REMOTE_SHARED_HELD).
-shared_read_lock() {
-  [ -z "${REMOTE_SHARED_WRITER:-}" ] && [ -z "${REMOTE_SHARED_HELD:-}" ] || return 0
-  local pid waited=
-  while pid=$(cat "$R/shared.pending" 2>/dev/null) && kill -0 "$pid" 2>/dev/null; do
-    [ -n "$waited" ] || { say "a shared-data regeneration (pid $pid) is pending or running; waiting"; waited=1; }
-    sleep 10
-  done
-  exec {SHARED_FD}>> "$R/shared.lock"
-  flock -s "$SHARED_FD"
+# shared_pin: pin a generation of the shared data for this process (SHARED_PINNED): the one a reader that started this
+# process pinned (REMOTE_SHARED_GENERATION, which it hands on), or the current one. Fails when it is not published.
+shared_pin() {
+  local fd gen
+  mkdir -p "$R/pins" "$GENERATIONS"
+  exec {fd}>> "$R/generations.lock"
+  flock "$fd"
+  gen=${REMOTE_SHARED_GENERATION:-}
+  [[ $gen =~ ^[0-9]+$ ]] || gen=$(shared_generation)
+  if [ -d "$GENERATIONS/$gen" ]; then echo "$gen" > "$R/pins/$$"; fi
+  exec {fd}>&-
+  [ -d "$GENERATIONS/$gen" ] || { say "generation $gen of the shared data is not published (in $GENERATIONS)"; return 1; }
+  SHARED_PINNED=$gen
 }
 
-shared_read_unlock() { [ -z "${SHARED_FD:-}" ] || { exec {SHARED_FD}>&-; SHARED_FD=; }; }
+# shared_unpin: let go of this process's pin, and remove the generations no one needs any longer.
+shared_unpin() { rm -f "$R/pins/$$"; shared_gc; }
+
+# shared_gc: remove the generations older than the current one that no live process pins (and dead processes' pins).
+shared_gc() {
+  local fd f pid cur keep d n
+  mkdir -p "$R/pins" "$GENERATIONS"
+  exec {fd}>> "$R/generations.lock"
+  flock "$fd"
+  # Only generations older than the current one go: a newer one is being published.
+  cur=$(shared_generation)
+  keep=" "
+  for f in "$R"/pins/*; do
+    [ -e "$f" ] || continue
+    pid=${f##*/}
+    if kill -0 "$pid" 2> /dev/null; then keep+="$(cat "$f") "; else rm -f "$f"; fi
+  done
+  for d in "$GENERATIONS"/*; do
+    n=${d##*/}
+    [ -d "$d" ] && [[ $n =~ ^[0-9]+$ ]] && [ "$n" -lt "$cur" ] && [[ $keep != *" $n "* ]] || continue
+    mv "$d" "$(mktemp -d "$GENERATIONS/.trash.XXXXXX")/"
+  done
+  exec {fd}>&-
+  # Removed outside the lock: trash of this collection and of any earlier one that did not finish. Copies of read-only
+  # sources (a Lean toolchain's) are removed too.
+  for d in "$GENERATIONS"/.trash.*; do
+    [ -d "$d" ] || continue
+    chmod -R u+w "$d" && rm -rf "$d" || say "removing $d failed; the next collection tries again"
+  done
+}
+
+# shared_publish: publish the working copy's shared part as the next generation (see above).
+shared_publish() {
+  local cur new fd
+  mkdir -p "$GENERATIONS"
+  cur=$(shared_generation)
+  new=$(( cur + 1 ))
+  rm -rf "$GENERATIONS/$new.tmp"
+  (cd "$HOME/code/leap-scratch" && rsync -aH --filter="merge $REMOTE_DIR/shared.filter" \
+    $([ ! -d "$GENERATIONS/$cur" ] || echo --link-dest="$GENERATIONS/$cur/") ./ "$GENERATIONS/$new.tmp/")
+  # Under the lock, with the pointer: a collection reads both under it.
+  exec {fd}>> "$R/generations.lock"
+  flock "$fd"
+  mv "$GENERATIONS/$new.tmp" "$GENERATIONS/$new"
+  echo "$new" > "$R/shared-generation.tmp" && mv "$R/shared-generation.tmp" "$R/shared-generation"
+  exec {fd}>&-
+  shared_gc
+}
 
 # budget_warn: when the compute credit left is below BUDGET_WARN, one line to stderr and to $R/budget-warning (written
 # once; removed when the compute left is above BUDGET_WARN again).

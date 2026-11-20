@@ -79,6 +79,7 @@ impl Meta {
         }
         let ty = self.env.get(n)?.ty;
         let (nm, nl, lctx) = (self.mvars.len(), self.lmvars.len(), self.lctx);
+        let user_names = self.user_names.clone();
         self.qdepth += 1;
         let r = self.with_transparency(T::Reducible, |m| {
             let mut t = ty;
@@ -95,6 +96,7 @@ impl Meta {
         });
         self.qdepth -= 1;
         self.mvars.truncate(nm);
+        self.user_names = user_names;
         self.massign.truncate(nm);
         self.lmvars.truncate(nl);
         self.lassign.truncate(nl);

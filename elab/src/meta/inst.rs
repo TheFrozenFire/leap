@@ -63,9 +63,6 @@ impl Caches {
         self.matcher.clear();
         crate::shared::clear_map(&mut self.is_class);
         crate::shared::clear_map(&mut self.sunfold);
-        self.sunfold_marked.clear();
-        self.sunfold_contains.clear();
-        self.rec_arg_bound.clear();
         crate::shared::clear_map(&mut self.defeq);
         crate::shared::clear_map(&mut self.defeq_closed);
         crate::shared::clear_map(&mut self.binding);
@@ -90,9 +87,6 @@ impl Default for Caches {
             matcher: Default::default(),
             is_class: FxHashMap::default(),
             sunfold: FxHashMap::default(),
-            sunfold_marked: Default::default(),
-            sunfold_contains: Default::default(),
-            rec_arg_bound: Default::default(),
             defeq: FxHashMap::default(),
             defeq_closed: FxHashMap::default(),
             closed_stamp: (0, false),
@@ -129,6 +123,16 @@ impl Meta {
         self.st.pool.give(cache);
         r
     }
+    /// Expand an assignment in its declaration's local context. A nested goal may have
+    /// replaced a hypothesis with a definitionally equal declaration of the same FVarId.
+    fn instantiate_assignment(&mut self, m: u32, v: Expr, cache: &mut TCache) -> Expr {
+        let value = self.imv(v, cache);
+        if value == v { return v; }
+        let value = self.fvars_in_context(self.mdecl(m).lctx, value);
+        self.reassign_pub(m, value);
+        value
+    }
+
     pub fn instantiate_levels(&mut self, us: Levels) -> Levels {
         if self.st.lv.list_flags(us) & crate::level::HAS_MVAR == 0 {
             return us;
@@ -181,13 +185,7 @@ impl Meta {
                 if us2 == us { e } else { self.st.cnst_l(c, us2) }
             }
             E::MVar(m) => match self.assignment(m) {
-                Some(v) => {
-                    let v2 = self.imv(v, cache);
-                    if v2 != v {
-                        self.reassign_pub(m, v2);
-                    }
-                    v2
-                }
+                Some(v) => self.instantiate_assignment(m, v, cache),
                 None => e,
             },
             // These heads cannot become lambdas. Walking the shared prefixes keeps the same left-to-right
@@ -209,10 +207,7 @@ impl Meta {
                         }
                         let rebuild = |st: &mut crate::env::Store| if changed { st.apps(f, &args) } else { e };
                         if let Some(v) = self.assignment(m) {
-                            let v2 = self.imv(v, cache);
-                            if v2 != v {
-                                self.reassign_pub(m, v2);
-                            }
+                            let v2 = self.instantiate_assignment(m, v, cache);
                             // `betaRev (useZeta := true)`.
                             let r = self.st.beta_zeta(v2, &args);
                             // Beta may expose new assigned heads.
@@ -237,6 +232,8 @@ impl Meta {
                         }
                     }
                     // Lean's `instantiateMVars` beta-reduces only an application whose head was a metavariable.
+                    // Where Lean builds `?new v` and we build `(fun h => ?g) v` directly (`MVarId.assert` with
+                    // `intro`, `replaceLocalDecl`), our construction site must beta-reduce (`st.beta`).
                     _ => {
                         let f2 = self.imv(f, cache);
                         let args2: crate::term::Args = args.iter().map(|&a| self.imv(a, cache)).collect();
@@ -286,7 +283,39 @@ impl Meta {
         self.st.ex.has_any_mvar(e)
     }
 
-    /// The unassigned expression metavariables of `e`, in order of occurrence.
+    /// Lean's `Meta.getMVars`: collect the instantiated expression's own metavariables in
+    /// occurrence order, then visit each delayed assignment's pending expression.
+    pub fn get_mvars(&mut self, e: Expr) -> Vec<u32> {
+        if !self.st.has_mvar(e) { return Vec::new(); }
+        let mut seen = self.take_set();
+        let mut result = Vec::new();
+        let mut pending = vec![e];
+        let mut terms = Vec::new();
+        while let Some(root) = pending.pop() {
+            let start = result.len();
+            terms.push(self.instantiate_mvars(root));
+            while let Some(e) = terms.pop() {
+                if !self.st.has_mvar(e) || !seen.insert(e) { continue; }
+                match self.st.get(e) {
+                    E::MVar(m) => result.push(m),
+                    E::App(f, a) => terms.extend([a, f]),
+                    E::Pi(_, _, t, b) | E::Lam(_, _, t, b) => terms.extend([b, t]),
+                    E::Let(_, t, v, b, _) => terms.extend([b, v, t]),
+                    E::Proj(_, _, x) | E::MData(_, x) => terms.push(x),
+                    _ => {}
+                }
+            }
+            for m in result[start..].iter().rev() {
+                if let Some(d) = self.dassign.get(m) {
+                    pending.push(self.st.mvar(d.pending));
+                }
+            }
+        }
+        self.give_set(seen);
+        result
+    }
+
+    /// Unassigned metavariables reachable through the expression, their types and delayed assignments.
     pub fn collect_mvars(&mut self, e: Expr) -> Vec<u32> {
         let e = self.instantiate_mvars(e);
         let mut out = Vec::new();
@@ -436,7 +465,7 @@ impl Meta {
 
     fn elim_mvar(&mut self, xs: &[u32], m: u32, args: &[Expr], cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
         let decl = self.mvars[m as usize].clone();
-        let to_revert: Vec<u32> = xs.iter().copied().filter(|&x| self.ctx_contains(decl.lctx, x)).collect();
+        let to_revert: Vec<u32> = xs.iter().filter_map(|&x| self.local_fvar(decl.lctx, x)).collect();
         let args2: Vec<Expr> = args.iter().map(|&a| self.elim(xs, a, cache)).collect::<R<_>>()?;
         let mv = self.st.mvar(m);
         if to_revert.is_empty() {
@@ -546,13 +575,13 @@ impl Meta {
             }
             match self.st.get(e) {
                 E::FVar(x) => {
-                    if xs.contains(&x) {
+                    if self.st.fvar_pos(xs, x).is_some() {
                         return true;
                     }
                 }
                 E::MVar(m) => {
                     let c = self.mvars[m as usize].lctx;
-                    if xs.iter().any(|&x| self.ctx_contains(c, x)) {
+                    if xs.iter().any(|&x| self.local_fvar(c, x).is_some()) {
                         return true;
                     }
                 }

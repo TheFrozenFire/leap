@@ -47,6 +47,8 @@ pub struct Checkpoint {
     pending: usize,
     aux: usize,
     limit: usize,
+    /// How many records each open overlay had added (`Meta::overlay_entries`).
+    overlay: Vec<usize>,
 }
 
 /// The metadata and instance tables of a checkpoint. Checkpoints taken while the environment is unchanged
@@ -86,6 +88,7 @@ impl Meta {
             exporting: self.exporting, revision: self.env.revision(), generation: self.environment_generation, tables,
             active: self.active_ns.clone(), instances: self.local_insts.clone(), erased: self.erased_insts.clone(),
             pending: self.kernel_pending.len(), aux: self.aux.len(), limit: self.environment_limit,
+            overlay: self.overlay_entries.iter().map(Vec::len).collect(),
         }
     }
 
@@ -95,8 +98,21 @@ impl Meta {
         self.entries_version += 1;
     }
 
+    /// The declarations queued for the kernel since `saved`.
+    pub fn kernel_pending_since(&self, saved: &Checkpoint) -> Vec<Name> {
+        self.kernel_pending[saved.pending.min(self.kernel_pending.len())..].to_vec()
+    }
+    /// Queue `names` for the kernel again (a replayed elaboration's declarations).
+    pub fn requeue_kernel_pending(&mut self, names: &[Name]) {
+        self.kernel_pending.extend_from_slice(names);
+    }
+
     pub fn restore_environment(&mut self, saved: &Checkpoint) -> bool {
         self.aux.truncate(saved.aux);
+        // The records the native run added after the checkpoint are gone with it, also for the overlays they were in.
+        for (added, &n) in self.overlay_entries.iter_mut().zip(&saved.overlay) {
+            added.truncate(n);
+        }
         if self.env.revision() == saved.revision && self.environment_generation == saved.generation && self.exporting == saved.exporting {
             return false;
         }
@@ -114,6 +130,9 @@ impl Meta {
         self.active_ns = saved.active.clone();
         self.local_insts = saved.instances.clone();
         self.erased_insts = saved.erased.clone();
+        if let Some(kernel) = self.kernel.as_mut() && self.kernel_pending.len() > saved.pending {
+            kernel.retract(&self.kernel_pending[saved.pending..]);
+        }
         self.kernel_pending.truncate(saved.pending);
         self.environment_limit = saved.limit;
         self.caches.clear();
@@ -208,7 +227,7 @@ impl Meta {
     }
 
     pub fn restore_realization(&mut self, mut inner: Meta) {
-        inner.restore(super::Saved { trail: 0, postponed: Vec::new(), undo: 0 });
+        inner.restore(super::Saved { trail: 0, user_names: Default::default(), postponed: Vec::new(), undo: 0 });
         let Parent { revision, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
         inner.env.select(revision);
         inner.env.wf = wf;

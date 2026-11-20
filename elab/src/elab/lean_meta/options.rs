@@ -125,6 +125,11 @@ pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
     extend(rt, base, &entries).map(|o| o as u64)
 }
 
+/// The project's options extended with a source scope's `set_option`s (`entries`, owned).
+pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, entries: Vec<(String, String)>) -> R<O> {
+    memoized(rt, entries)
+}
+
 /// The project's options extended with the source scope's `scope` (owned): Lean's `Options` are values, so each
 /// combination is made once.
 fn memoized<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: Vec<(String, String)>) -> R<O> {
@@ -200,11 +205,15 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
     // In the environment of the caller's Core state.
     let env = unsafe { ctor_get(*cell_val(state), 0) };
     let exporting = rt.host.elab().replace_exporting(env::exporting(env));
+    let caller = super::messages::Caller::Core(state);
+    let scope = (rt.host.message_scope != Some(caller)).then(|| super::messages::enter(rt, caller));
     let result = super::overlay::with(rt, env, |rt| with_native(rt, opts, |rt| f(rt.host.elab())));
+    let messages = scope.map(|s| super::messages::leave(rt, s)).transpose();
     rt.host.elab().set_exporting(exporting);
     super::boundary::decl_ngen_to_core(&mut rt.host, state);
     super::frame::give_macro_scope(state);
     rt.host.core_state = outer;
+    messages?;
     result
 }
 

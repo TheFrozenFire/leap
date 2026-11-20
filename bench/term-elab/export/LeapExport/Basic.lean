@@ -184,14 +184,19 @@ def dumpNames (uparams : List Name) : M Json := do
   let nameIdxs ← uparams.mapM dumpName
   return nameIdxs.toJson
 
-/-- `e` without metadata but the compiler's `borrowed` annotations (`@&`), which code generation reads, and the
-`no_index` annotations (`noindex`), from which simp's and grind's discrimination tree keys are computed. -/
+private def exportedAnnotation? (e : Expr) : Option Name :=
+  if Meta.DiscrTree.hasNoindexAnnotation e then some `noindex
+  else if (Meta.smartUnfoldingMatch? e).isSome then some `sunfoldMatch
+  else if (Meta.smartUnfoldingMatchAlt? e).isSome then some `sunfoldMatchAlt
+  else none
+
+/-- Retain the metadata used by code generation, discrimination trees and smart unfolding. -/
 def removeMData (e : Expr) : M Expr := do
   if let some x := (← get).noMDataExprs[(e : ExprStructEq)]? then
     return x
   let e' ← match e with
   | .mdata _ e' =>
-    if isMarkedBorrowed e || Meta.DiscrTree.hasNoindexAnnotation e then pure <| e.updateMData! (← removeMData e')
+    if isMarkedBorrowed e || (exportedAnnotation? e).isSome then pure <| e.updateMData! (← removeMData e')
     else removeMData e'
   | .fvar .. | .mvar ..=> unreachable!
   | .bvar .. | .sort .. | .const .. | .lit _ => pure e
@@ -221,10 +226,8 @@ public partial def dumpExprAux (e : Expr) : M Nat := do
     | .fvar .. | .mvar .. => panic! "cannot export free variables or metavariables"
     | .mdata a e' =>
       let x ← dumpExprAux e'
-      -- The binary form keeps the two annotations `removeMData` keeps: `borrowed` (10, the annotated expression) and
-      -- `noindex` (21, metadata with its entries: the key's name, the value's kind, the value).
-      let bin ← if Meta.DiscrTree.hasNoindexAnnotation e then
-          let k ← dumpName `noindex
+      let bin ← if let some key := exportedAnnotation? e then
+          let k ← dumpName key
           pure fun (_ : Unit) => Binary.bool ((Binary.nat (Binary.nat (Binary.nat (Binary.tag 21) x) 1) k).push 1) true
         else pure fun (_ : Unit) => Binary.nat (Binary.tag 10) x
       record bin fun _ => .mkObj [
@@ -352,19 +355,21 @@ public partial def dumpConstant (c : Name) : M Unit := do
       ])
     ]
   | .defnInfo val => do
-    dumpDeps val.type
-    dumpDeps val.value
-    dumpObj [
-      ("def", Json.mkObj [
-        ("name", ← dumpName val.name),
-        ("levelParams", ← dumpUparams val.levelParams),
-        ("type", ← dumpExpr val.type),
-        ("value", ← dumpExpr val.value),
-        ("hints", val.hints.toJson),
-        ("safety", val.safety.toJson),
-        ("all", ← dumpNames val.all)
-      ])
-    ]
+    if val.safety != .safe && val.all matches _ :: _ :: _ then
+      -- A mutualDefnDecl is installed as one block. A selected root can reach
+      -- only one member through its body, even though its `all` names the rest.
+      let own := (← get).own
+      let env := (← read).env
+      let members ← val.all.mapM fun n => do
+        let some (.defnInfo d) := own.find? n <|> env.find? n
+          | throw <| IO.userError s!"missing member {n} of mutual definition {c}"
+        modify fun st => { st with visitedConstants := st.visitedConstants.insert n }
+        pure d
+      -- Emit every external dependency before the consecutive definition records.
+      let fields ← members.mapM defFields
+      fields.forM dumpObj
+    else
+      dumpObj (← defFields val)
   | .opaqueInfo val => do
     dumpDeps val.type
     dumpDeps val.value
@@ -503,6 +508,20 @@ where
   dumpDeps e := do
     for c in e.getUsedConstants do
       dumpConstant c
+  defFields (val : DefinitionVal) : M (List (String × Json)) := do
+    dumpDeps val.type
+    dumpDeps val.value
+    return [
+      ("def", Json.mkObj [
+        ("name", ← dumpName val.name),
+        ("levelParams", ← dumpUparams val.levelParams),
+        ("type", ← dumpExpr val.type),
+        ("value", ← dumpExpr val.value),
+        ("hints", val.hints.toJson),
+        ("safety", val.safety.toJson),
+        ("all", ← dumpNames val.all)
+      ])
+    ]
   /- Return these for inclusion inline with the exported `recInfo`. -/
   dumpRecRule (rule : RecursorRule) : M Json := do
     return Json.mkObj [

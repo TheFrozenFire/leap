@@ -152,7 +152,9 @@ const TAGS: [Tag; 12] = [Tag::Meta, Tag::Noncomputable, Tag::AuxRecursor, Tag::C
     Tag::Protected, Tag::Namespace, Tag::ElabAsElim, Tag::MatchPattern, Tag::ElabWithoutExpectedType];
 
 /// The `RecordEntry`s (an owned array) of native record `r`, made in `env` (borrowed), and whether they are final:
-/// those of a declaration `env` does not have yet are made again once it does.
+/// those of a declaration `env` does not have yet are made again once it does. A build module's entries reach Lean's
+/// extension states and its export only this way: a record kind without a `Leap.*Entries` producer here, or an
+/// extension missing from `Leap.decodedExtensions`, is invisible to importers' Lean code.
 pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bool)> {
     let env_dependent = matches!(r, Record::Reducibility { .. } | Record::CongrKinds { .. } | Record::FunIndInfo { .. } | Record::Instance { .. });
     let empty = || objs(Vec::new());
@@ -319,6 +321,17 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
     };
     let made = unsafe { array_size(out) } > 0;
     Ok((out, made || !env_dependent))
+}
+
+/// Apply a native simp entry to Lean's local extension state without appending a module record.
+pub(super) fn local_simp<C: Core>(rt: &mut Rt<H<C>>, set: Name, record: &Record) -> R<()> {
+    let module = rt.host.elab().module;
+    let env = super::env::environment(rt, module)?;
+    let (entries, _) = native(rt, env.0, record)?;
+    let args = vec![nm(rt, set), A::O(entries)];
+    let out = super::env::State(call(rt, "Leap.addLocalSimpEntry", Some(env.0), args, true)?);
+    let (env, index) = unsafe { (ctor_get(out.0, 0), unbx(ctor_get(out.0, 1))) };
+    super::env::carry(rt, env, &[index])
 }
 
 /// `Leap.grindEntries` of attribute `set` for declaration `decl` of the kind numbered `kind`.

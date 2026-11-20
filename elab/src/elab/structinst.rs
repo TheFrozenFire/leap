@@ -278,20 +278,9 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `elabStructInstDefault` (`struct_inst_default%`): the instance of the expected type with no fields
     /// given, each field from its default value or else from `Inhabited`.
-    pub(super) fn elab_struct_inst_default(&mut self, ty: Expr) -> R<Expr> {
-        let ty = self.m.instantiate_mvars(ty);
-        let w = self.m.whnf(ty);
-        let h = self.m.st().app_fn(w);
-        let E::Const(sname, _) = self.m.st().get(h) else {
-            if matches!(self.m.st().get(h), E::MVar(_)) {
-                self.try_postpone()?;
-            }
-            return err("invalid structure instance: expected type is not a structure");
-        };
-        if !self.m.info().structures.contains_key(&sname) {
-            return err("invalid structure instance: not a structure");
-        }
-        self.with_synthesize_partial(|me| me.elab_struct_inst_view(Vec::new(), &[], sname, Some(w), Some(ty), true, false))
+    pub(super) fn elab_struct_inst_default(&mut self, expected: Option<Expr>) -> R<Expr> {
+        let (name, ty) = self.struct_inst_name(expected, &[])?;
+        self.with_synthesize_partial(|me| me.elab_struct_inst_view(Vec::new(), &[], name, ty, expected, true, false))
     }
 
     /// Lean's `elabStructInstView` of the instance of structure `sname`, of the structure type `sty` when known, with
@@ -854,6 +843,12 @@ impl<C: Core> Elab<C> {
             }
             if !progress {
                 if ellipsis {
+                    let reference = self.get_ref().clone();
+                    for (field, mv) in rest {
+                        self.register_custom_error_if_mvar(mv, &reference, |el| {
+                            format!("Cannot synthesize placeholder for field `{}`", el.m.st_ref().names.display(field)).into()
+                        });
+                    }
                     return Ok(());
                 }
                 let names: Vec<String> = rest.iter().map(|(f, _)| self.m.st().names.display(*f)).collect();

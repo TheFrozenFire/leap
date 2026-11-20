@@ -34,6 +34,8 @@ pub struct Report {
     pub extra_records: Vec<String>,
     /// The renaming's pairs of an auxiliary name of stock's and a different name of ours.
     pub renamed: Vec<(Name, Name)>,
+    /// Renamings of two actual, structurally matched declarations in this module.
+    pub matched_renames: Vec<(Name, Name)>,
     /// The auxiliary constants of stock's and of ours the renaming pairs with none of the other side's.
     pub one_sided: [Vec<Name>; 2],
     /// The auxiliary theorems stock's and our definition bodies use (with those their statements use): free proofs.
@@ -265,6 +267,35 @@ impl<'a> Renaming<'a> {
         }
         d
     }
+    /// Try an unforced pairing. Every new pair of local auxiliary references must agree
+    /// in the same transaction. In particular an inductive header only names its
+    /// constructors, whose types distinguish families with otherwise identical headers.
+    fn matches_candidate(&mut self, a: &Const, b: &Const, ours: &FxHashMap<Name, &Const>) -> bool {
+        let checkpoint = self.trail.len();
+        let mut next = checkpoint;
+        if self.difference(a, b).is_some() {
+            return false;
+        }
+        // A name enters the trail only on its first pairing. This visits mutually
+        // recursive declarations once even when a constructor refers back to its family.
+        while let Some(entry) = self.trail.get(next) {
+            next += 1;
+            let Undo::Map(n) = *entry else { continue };
+            if n == a.name || self.aux_thms[0].contains(&n) {
+                continue;
+            }
+            let Some(&x) = self.stock.get(&n) else { continue };
+            if !auxiliary(&self.st.names, n) {
+                continue;
+            }
+            let Some(&y) = ours.get(&self.map[&n]) else { continue };
+            if self.fields(x, y).is_some() {
+                self.rollback(checkpoint);
+                return false;
+            }
+        }
+        true
+    }
     fn fields(&mut self, a: &Const, b: &Const) -> Option<&'static str> {
         // A declaration's own binder renaming: the pairs found equal under another declaration's do not carry over.
         self.binders.clear();
@@ -372,7 +403,7 @@ fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free:
                     None => c.name,
                 };
                 match by_name.get(&target) {
-                    Some(d) if !paired.contains(&target) => {
+                    Some(d) => {
                         paired.insert(target);
                         if let Some(f) = rn.difference(c, d) {
                             r.differ.push((c.name, f));
@@ -391,8 +422,8 @@ fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free:
                 // the first unpaired auxiliary one of ours it agrees with, if any.
                 let c = pending.remove(0);
                 let same = by_name.get(&c.name).filter(|d| !paired.contains(&d.name));
-                let found = same.copied().filter(|d| rn.difference(c, d).is_none()).or_else(|| {
-                    o.iter().find(|d| d.name != c.name && auxiliary(&st.names, d.name) && !paired.contains(&d.name) && std::mem::discriminant(&d.kind) == std::mem::discriminant(&c.kind) && rn.difference(c, d).is_none())
+                let found = same.copied().filter(|d| rn.matches_candidate(c, d, &by_name)).or_else(|| {
+                    o.iter().find(|d| d.name != c.name && auxiliary(&st.names, d.name) && !paired.contains(&d.name) && std::mem::discriminant(&d.kind) == std::mem::discriminant(&c.kind) && rn.matches_candidate(c, d, &by_name))
                 });
                 match found {
                     Some(d) => {
@@ -417,6 +448,17 @@ fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free:
         r.free = aux_thms.clone();
         r.renamed = rn.map.iter().filter(|(a, b)| a != b).map(|(&a, &b)| (a, b)).collect();
         r.renamed.sort_by_key(|&(a, _)| st.names.display(a).to_string());
+        // A pair established by a reference can name a different or absent declaration.
+        // Check its full declaration under the same renaming (also for many-to-one copies).
+        for &(a, b) in &r.renamed {
+            let (Some(x), Some(y)) = (stock_by_name.get(&a), by_name.get(&b)) else { continue };
+            if rn.aux_thms[0].contains(&a) || !paired.contains(&b) { continue; }
+            let cp = rn.trail.len();
+            if rn.difference(x, y).is_none() && !rn.trail[cp..].iter().any(|u| matches!(u, Undo::Map(n) if rn.map[n] != *n)) {
+                r.matched_renames.push((a, b));
+            }
+            rn.rollback(cp);
+        }
     }
     r
 }
@@ -661,9 +703,12 @@ fn scoped_skeleton(v: &serde_json::Value) -> (String, Vec<String>) {
 /// record of.
 pub fn visibility(m: &crate::meta::Meta, consts: &[&Const]) -> serde_json::Value {
     use crate::modules::Exported;
+    let modules = m.modules.as_ref().expect("file build module table");
+    let current = modules.current.expect("active file build module");
+    if !modules.is_module(current) { return serde_json::json!({"module": false}); }
     let (mut absent, mut axioms, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
     for c in consts {
-        let form = m.modules.as_ref().and_then(|ms| ms.exported_form(ms.current?, m.env.index_of(c.name)?));
+        let form = m.env.index_of(c.name).and_then(|i| modules.exported_form(current, i));
         let n = crate::run::name_json(&m.st.names, c.name);
         match form {
             Some(Exported::Absent) => absent.push(n),
@@ -1030,6 +1075,82 @@ fn show_level(st: &Store, l: crate::level::Level) -> String {
 #[cfg(test)]
 mod diagnostic_tests {
     use super::*;
+
+    #[test]
+    fn unforced_auxiliary_pairings_check_their_references() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let one = st.lv.of_nat(1);
+        let ty = st.sort(one);
+        let root = st.names.of("publicRoot");
+        let mut family = |prefix: &str, field_type| {
+            let name = st.names.of(prefix);
+            let ctor = st.names.str(name, "mk");
+            let result = st.cnst(name, &[]);
+            let ctor_type = st.pi(Name::ANON, crate::expr::BI::Default, field_type, result);
+            [
+                Const { name, ty, kind: Kind::Induct { nparams: 0, nindices: 0,
+                    all: vec![name], ctors: vec![ctor], is_rec: false, reflexive: false, nnested: 0 },
+                    unsafe_: false, lparams: vec![] },
+                Const { name: ctor, ty: ctor_type, kind: Kind::Ctor {
+                    induct: name, cidx: 0, nparams: 0, nfields: 1 }, unsafe_: false, lparams: vec![] },
+            ]
+        };
+        let [a, b, x, y] = [
+            family("_a", prop), family("_b", ty), family("_x", ty), family("_y", prop),
+        ];
+        let stock = [&a[..], &b].concat();
+        let ours = [&x[..], &y].concat();
+        for reverse in [false, true] {
+            let mut ordered = ours.clone();
+            if reverse { ordered.reverse(); }
+            let report = declarations(&st, &stock, &ordered);
+            assert!(report.first_difference(&st.names).is_none());
+            assert_eq!(report.matched_renames.len(), 4);
+            for i in 0..2 {
+                assert!(report.matched_renames.contains(&(a[i].name, y[i].name)));
+                assert!(report.matched_renames.contains(&(b[i].name, x[i].name)));
+            }
+        }
+
+        // A public reference forces a particular family. A mismatching constructor
+        // must then appear in the report even though an alternative family would match.
+        let mut public = |n| Const { name: root, lparams: vec![], ty: st.cnst(n, &[]),
+            kind: Kind::Axiom, unsafe_: false };
+        let mut stock = stock;
+        let mut ours = ours;
+        stock.push(public(a[0].name));
+        ours.push(public(x[0].name));
+        let report = declarations(&st, &stock, &ours);
+        assert!(report.differ.contains(&(a[1].name, "type")));
+        assert!(!report.matched_renames.contains(&(a[1].name, x[1].name)));
+    }
+
+    #[test]
+    fn stand_in_renames_require_matching_local_declarations() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let one = st.lv.of_nat(1);
+        let ty = st.sort(one);
+        let public = st.names.of("root");
+        let and = st.names.of("And");
+        let and = st.cnst(and, &[]);
+        let stock = ["f._simp_1", "g._aux_1", "external._aux_1"].map(|n| st.names.of(n));
+        let ours = ["f._simp_2", "g._aux_2", "external._aux_2"].map(|n| st.names.of(n));
+        let axiom = |name, ty| Const { name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false };
+        let mut declarations_for = |names: [Name; 3], second_type| {
+            let [a, b, external] = names.map(|n| st.cnst(n, &[]));
+            let right = st.apps(and, &[b, external]);
+            let root = st.apps(and, &[a, right]);
+            [axiom(public, root), axiom(names[0], prop), axiom(names[1], second_type)]
+        };
+        let left = declarations_for(stock, prop);
+        let right = declarations_for(ours, ty);
+        let report = declarations(&st, &left, &right);
+        assert_eq!(report.renamed.len(), 3);
+        assert_eq!(report.differ, [(stock[1], "type")]);
+        assert_eq!(report.matched_renames, [(stock[0], ours[0])]);
+    }
 
     #[test]
     fn term_diagnostic_locates_the_first_changed_application_argument() {

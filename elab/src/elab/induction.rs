@@ -438,11 +438,12 @@ impl<C: Core> Elab<C> {
         let simp = self.m.n("simp");
         let cfg = super::simp::SimpCfg { arith: true, ..Default::default() };
         let mut ctx = super::simp::SimpCtx::new(vec![simp], cfg);
+        ctx.base = Some(simp);
         ctx.simprocs = false;
         ctx.user_congr = false;
         self.add_set_unfolds(&mut ctx, simp);
-        for &n in &self.scope.erased_simp {
-            self.erase_simp_decl(&mut ctx, n, Some(simp));
+        for &n in &self.scope.erased_simp.clone() {
+            self.simp_theorems_erase(&mut ctx, &super::simp_stats::Origin::decl(n), None)?;
         }
         if self.simp_target(&mut ctx, self.mvar_id(hlt))?.is_some() {
             return Ok(false);
@@ -731,8 +732,7 @@ impl<C: Core> Elab<C> {
                 let d = self.m.mdecl(new);
                 if d.user_name.is_anon() {
                     let tag = self.m.mdecl(g).user_name;
-                    let d = d.clone();
-                    self.m.redeclare_mvar(new, d.ty, d.lctx, d.kind, d.depth, tag);
+                    self.m.set_mvar_user_name(new, tag);
                 }
             }
             out.extend(gs);

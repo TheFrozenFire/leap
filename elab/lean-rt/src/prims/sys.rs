@@ -6,10 +6,14 @@
 use super::num::mk_nat_u64;
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
+use crate::typed::Erased;
 
-fn o(x: O) -> R<u64> {
-    Ok(x as u64)
+/// A new value, owned by the caller.
+fn o(x: O) -> R<Obj> {
+    Ok(unsafe { Obj::from_raw(x) })
 }
+/// `EST.Out.ok v`, the result of an `IO`, `EIO` or `CoreM` primitive. A `BaseIO` primitive returns `v` itself (`Unit`
+/// as `bx(0)`): Lean would take the wrapper for its value.
 pub fn io_ok(v: O) -> O {
     unsafe {
         let r = alloc_ctor(0, 1, 0);
@@ -48,17 +52,23 @@ fn stored<H: Host>(rt: &mut Rt<H>, target: O, value: O) -> R<O> {
 }
 
 // `ST.Ref`: `(σ α : erased) (r : @& Ref) ... (world)`.
-pub(crate) fn ref_mk<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(cell(rt, REF, a[2] as O, bx(0)))
+crate::prim! {
+    pub(crate) fn ref_mk(rt, _s: Erased, _t: Erased, v: Obj, _w: Erased) -> Obj {
+        o(cell(rt, REF, v.into_raw(), bx(0)))
+    }
 }
-pub(crate) fn ref_get<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let v = unsafe { *cell_val(a[2] as O) };
-    inc(v);
-    o(v)
+crate::prim! {
+    pub(crate) fn ref_get(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
+        let v = unsafe { *cell_val(r.raw()) };
+        inc(v);
+        o(v)
+    }
 }
-pub(crate) fn ref_put<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    ref_set(rt, a[2] as O, a[3] as O)?;
-    o(bx(0))
+crate::prim! {
+    pub(crate) fn ref_put(rt, _s: Erased, _t: Erased, r: Ref, v: Obj, _w: Erased) -> Obj {
+        ref_set(rt, r.raw(), v.into_raw())?;
+        Ok(Obj::scalar(0))
+    }
 }
 
 /// Store an owned value with the same escaped-cell handling as `ST.Prim.Ref.put`.
@@ -72,33 +82,43 @@ pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: O, value: O) -> R<()> {
     }
     Ok(())
 }
-pub(crate) fn ref_swap<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let value = stored(rt, a[2] as O, a[3] as O)?;
-    unsafe {
-        let p = cell_val(a[2] as O);
-        let old = *p;
-        *p = value;
-        o(old)
+crate::prim! {
+    pub(crate) fn ref_swap(rt, _s: Erased, _t: Erased, r: Ref, v: Obj, _w: Erased) -> Obj {
+        let value = stored(rt, r.raw(), v.into_raw())?;
+        unsafe {
+            let p = cell_val(r.raw());
+            let old = *p;
+            *p = value;
+            o(old)
+        }
     }
 }
-pub(crate) fn ref_take<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    unsafe {
-        let p = cell_val(a[2] as O);
-        let old = *p;
-        *p = bx(0);
-        o(old)
+crate::prim! {
+    pub(crate) fn ref_take(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
+        unsafe {
+            let p = cell_val(r.raw());
+            let old = *p;
+            *p = bx(0);
+            o(old)
+        }
     }
 }
-pub(crate) fn ref_ptr_eq<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    Ok((unsafe { *cell_val(a[2] as O) == *cell_val(a[3] as O) }) as u64)
+crate::prim! {
+    pub(crate) fn ref_ptr_eq(rt, _s: Erased, _t: Erased, r1: Ref, r2: Ref, _w: Erased) -> bool {
+        Ok(unsafe { *cell_val(r1.raw()) == *cell_val(r2.raw()) })
+    }
 }
 
 // Thunks: the value, or null while the closure (taking `Unit`) has not run.
-pub(crate) fn thunk_mk<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(cell(rt, THUNK, std::ptr::null_mut(), a[1] as O))
+crate::prim! {
+    pub(crate) fn thunk_mk(rt, _t: Erased, f: Obj) -> Obj {
+        o(cell(rt, THUNK, std::ptr::null_mut(), f.into_raw()))
+    }
 }
-pub(crate) fn thunk_pure<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(cell(rt, THUNK, a[1] as O, bx(0)))
+crate::prim! {
+    pub(crate) fn thunk_pure(rt, _t: Erased, v: Obj) -> Obj {
+        o(cell(rt, THUNK, v.into_raw(), bx(0)))
+    }
 }
 pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: O) -> R<O> {
     unsafe {
@@ -117,10 +137,12 @@ pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: O) -> R<O> {
         Ok(v)
     }
 }
-pub(crate) fn thunk_get<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let v = thunk_force(rt, a[1] as O)?;
-    inc(v);
-    o(v)
+crate::prim! {
+    pub(crate) fn thunk_get(rt, _t: Erased, t: Ref) -> Obj {
+        let v = thunk_force(rt, t.raw())?;
+        inc(v);
+        o(v)
+    }
 }
 
 // Tasks, run eagerly.
@@ -138,12 +160,16 @@ pub(crate) fn with_task<H: Host, T>(rt: &mut Rt<H>, isolated: bool, action: impl
     result
 }
 
-pub(crate) fn task_pure<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(cell(rt, TASK, a[1] as O, bx(0)))
+crate::prim! {
+    pub(crate) fn task_pure(rt, _t: Erased, v: Obj) -> Obj {
+        o(cell(rt, TASK, v.into_raw(), bx(0)))
+    }
 }
-/// `Task.get (t)`, consuming `t`.
-pub(crate) fn task_get_own<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    task_value(rt, a[1] as O).map(|v| v as u64)
+crate::prim! {
+    /// `Task.get (t)`, consuming `t`.
+    pub(crate) fn task_get_own(rt, _t: Erased, t: Obj) -> Obj {
+        task_value(rt, t.into_raw()).and_then(o)
+    }
 }
 
 fn task_force<H: Host>(rt: &mut Rt<H>, t: O) -> R<O> {
@@ -178,260 +204,338 @@ fn task_value<H: Host>(rt: &mut Rt<H>, t: O) -> R<O> {
     result
 }
 
-fn pending(t: O) -> bool { unsafe { (*cell_val(t)).is_null() } }
+fn pending(t: Ref) -> bool { unsafe { (*cell_val(t.raw())).is_null() } }
 
-fn continuation<H: Host>(rt: &mut Rt<H>, source: O, f: O, kind: u8) -> O {
+/// A task waiting on `source` to run `f` (both consumed) as continuation kind `kind`.
+fn continuation<H: Host>(rt: &mut Rt<H>, source: Obj, f: Obj, kind: u8) -> R<Obj> {
     unsafe {
         let action = alloc_ctor(kind, 2, 0);
-        ctor_set(action, 0, source);
-        ctor_set(action, 1, f);
-        cell(rt, TASK, std::ptr::null_mut(), action)
+        ctor_set(action, 0, source.into_raw());
+        ctor_set(action, 1, f.into_raw());
+        o(cell(rt, TASK, std::ptr::null_mut(), action))
     }
 }
 
-/// `Task.map (f) (t) (prio) (sync)`.
-pub(crate) fn task_map<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    dec(a[4] as O);
-    if pending(a[3] as O) { return o(continuation(rt, a[3] as O, a[2] as O, 0)); }
-    let v = task_value(rt, a[3] as O)?;
-    let r = if a[5] != 0 { rt.apply(a[2] as O, &[v]) }
-        else { with_task(rt, true, |rt| rt.apply(a[2] as O, &[v])) }?;
-    o(cell(rt, TASK, r, bx(0)))
-}
-/// `Task.bind (t) (f) (prio) (sync)`.
-pub(crate) fn task_bind<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    dec(a[4] as O);
-    if pending(a[2] as O) { return o(continuation(rt, a[2] as O, a[3] as O, 1)); }
-    let v = task_value(rt, a[2] as O)?;
-    let r = if a[5] != 0 { rt.apply(a[3] as O, &[v]) }
-        else { with_task(rt, true, |rt| rt.apply(a[3] as O, &[v])) }?;
-    o(r)
-}
-/// `Task.spawn (fn) (prio)`: the task of `fn ()`, run now.
-pub(crate) fn task_spawn<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let r = with_task(rt, true, |rt| rt.apply(a[1] as O, &[bx(0)]))?;
-    dec(a[2] as O);
-    o(cell(rt, TASK, r, bx(0)))
-}
-/// `BaseIO.asTask (act) (prio) (world)`: the task of `act`'s result (a `BaseIO` action returns its value).
-pub(crate) fn io_as_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let r = with_task(rt, true, |rt| rt.apply(a[1] as O, &[bx(0)]))?;
-    dec(a[2] as O);
-    o(cell(rt, TASK, r, bx(0)))
-}
-/// `BaseIO.mapTask (f) (t) (prio) (sync) (world)`.
-pub(crate) fn io_map_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    if pending(a[3] as O) {
-        dec(a[4] as O);
-        return o(continuation(rt, a[3] as O, a[2] as O, 2));
+crate::prim! {
+    /// `Task.map (f) (t) (prio) (sync)`.
+    pub(crate) fn task_map(rt, _a: Erased, _b: Erased, f: Obj, t: Obj, _prio: Obj, sync: u8) -> Obj {
+        if pending(t.borrow()) { return continuation(rt, t, f, 0); }
+        let v = task_value(rt, t.into_raw())?;
+        let r = if sync != 0 { rt.apply(f.into_raw(), &[v]) }
+            else { with_task(rt, true, |rt| rt.apply(f.into_raw(), &[v])) }?;
+        o(cell(rt, TASK, r, bx(0)))
     }
-    let v = task_value(rt, a[3] as O)?;
-    let r = with_task(rt, a[5] == 0, |rt| rt.apply(a[2] as O, &[v, bx(0)]))?;
-    dec(a[4] as O);
-    o(cell(rt, TASK, r, bx(0)))
 }
-/// `BaseIO.bindTask (t) (f) (prio) (sync) (world)`: `f` returns the task.
-pub(crate) fn io_bind_task<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    if pending(a[2] as O) {
-        dec(a[4] as O);
-        return o(continuation(rt, a[2] as O, a[3] as O, 3));
-    }
-    let v = task_value(rt, a[2] as O)?;
-    let r = with_task(rt, a[5] == 0, |rt| rt.apply(a[3] as O, &[v, bx(0)]))?;
-    dec(a[4] as O);
-    o(r)
-}
-pub(crate) fn io_wait<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    task_value(rt, a[1] as O).map(|v| v as u64)
-}
-pub(crate) fn io_task_state<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    Ok(if pending(a[1] as O) { 0 } else { 2 })
-}
-pub(crate) fn io_cancel<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    o(bx(0))
-}
-pub(crate) fn io_check_canceled<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    Ok(0)
-}
-/// A promise owns its pending result task. Dropping the promise resolves an unfulfilled result to `none`.
-pub(crate) fn promise_new<H: Host>(rt: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    let task = cell(rt, TASK, std::ptr::null_mut(), bx(0));
-    o(cell(rt, PROMISE, task, bx(0)))
-}
-/// `IO.Promise.resolve (v) (p : @&) (world)`: the first resolution wins.
-pub(crate) fn promise_resolve<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    unsafe {
-        let task = *cell_val(a[2] as O);
-        if !(*cell_val(task)).is_null() {
-            dec(a[1] as O);
-            return o(bx(0));
-        }
-        let r = alloc_ctor(1, 1, 0);
-        ctor_set(r, 0, a[1] as O);
-        *cell_val(task) = stored(rt, task, r)?;
-    }
-    o(bx(0))
-}
-/// `IO.Promise.result? (p : @&)`.
-pub(crate) fn promise_result_opt<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let task = unsafe { *cell_val(a[1] as O) };
-    inc(task);
-    o(task)
-}
-
-pub(crate) fn option_get_or_block<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let option = a[a.len() - 1] as O;
-    if is_scalar(option) { return crate::interp::trap("waiting on a dropped promise"); }
-    let value = unsafe { ctor_get(option, 0) };
-    inc(value);
-    o(value)
-}
-
-// Mutexes: one thread runs, so a mutex is a placeholder that is always free.
-pub(crate) fn mutex_new<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    o(bx(0))
-}
-pub(crate) fn mutex_lock<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    o(bx(0))
-}
-pub(crate) fn mutex_try_lock<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    Ok(1)
-}
-/// `IO.getRandomBytes (n)`: deterministic bytes (they seed `IO.stdGenRef`), so that runs repeat.
-pub(crate) fn random_bytes<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let n = a[0] as usize;
-    let bytes: Vec<u8> = (0..n).map(|i| (i as u8).wrapping_mul(151).wrapping_add(17)).collect();
-    o(io_ok(super::string::mk_byte_array(&bytes)))
-}
-/// Lean 4.35.0's version.
-pub(crate) fn version_major<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    o(bx(4))
-}
-pub(crate) fn version_minor<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    o(bx(35))
-}
-/// The defaults of a Lean built without memory or heartbeat limits, verbose.
-pub(crate) fn zero_nat<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    o(bx(0))
-}
-pub(crate) fn true_<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    Ok(1)
-}
-// `IO`.
-pub(crate) fn heartbeats<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    o(mk_nat_u64(crate::obj::heartbeats()))
-}
-pub(crate) fn set_heartbeats<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let n = a[0] as O;
-    crate::obj::set_heartbeats(if is_scalar(n) { unbx(n) as u64 } else { u64::MAX });
-    dec(n);
-    o(bx(0))
-}
-pub(crate) fn mono_nanos<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    use std::sync::OnceLock;
-    static START: OnceLock<std::time::Instant> = OnceLock::new();
-    o(mk_nat_u64(START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64))
-}
-pub(crate) fn mono_ms<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let n = mono_nanos(rt, a)? as O;
-    o(mk_nat_u64(unbx(n) as u64 / 1_000_000))
-}
-pub(crate) fn get_tid<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    Ok(0)
-}
-/// `IO.setStdout (s) (world)` and friends return the previous stream; output is not redirected.
-pub(crate) fn set_stream<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(a[0] as O)
-}
-pub(crate) fn panic_fn<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let msg = a[2] as O;
-    eprintln!("PANIC: {}", unsafe { str_ref(msg) });
-    dec(msg);
-    let d = a[1] as O;
-    inc(d);
-    o(d)
-}
-pub(crate) fn dbg_trace<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let msg = a[1] as O;
-    eprintln!("{}", unsafe { str_ref(msg) });
-    dec(msg);
-    o(rt.apply(a[2] as O, &[bx(0)])?)
-}
-pub(crate) fn dbg_trace_if_shared<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    Ok(a[2])
-}
-pub(crate) fn dbg_stack_trace<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(rt.apply(a[1] as O, &[bx(0)])?)
-}
-/// `dbgSleep (ms) (f)`: `IO.sleep`'s implementation, which polling loops such as bv_decide's wait on a solver measure time by.
-pub(crate) fn dbg_sleep<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    std::thread::sleep(std::time::Duration::from_millis(a[1] as u32 as u64));
-    o(rt.apply(a[2] as O, &[bx(0)])?)
-}
-pub(crate) fn ptr_addr<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    Ok(a[1])
-}
-pub(crate) fn share_common_quick<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    inc(a[1] as O);
-    Ok(a[1])
-}
-/// `ShareCommon.State.shareCommon (factory : @&) (s) (a)`: `(a, s)`.
-pub(crate) fn share_common_state<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    unsafe {
-        let r = alloc_ctor(0, 2, 0);
-        ctor_set(r, 0, a[3] as O);
-        ctor_set(r, 1, a[2] as O);
+crate::prim! {
+    /// `Task.bind (t) (f) (prio) (sync)`.
+    pub(crate) fn task_bind(rt, _a: Erased, _b: Erased, t: Obj, f: Obj, _prio: Obj, sync: u8) -> Obj {
+        if pending(t.borrow()) { return continuation(rt, t, f, 1); }
+        let v = task_value(rt, t.into_raw())?;
+        let r = if sync != 0 { rt.apply(f.into_raw(), &[v]) }
+            else { with_task(rt, true, |rt| rt.apply(f.into_raw(), &[v])) }?;
         o(r)
     }
 }
-pub(crate) fn share_common_eq<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    Ok((a[0] == a[1]) as u64)
-}
-pub(crate) fn share_common_hash<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    Ok(a[0])
-}
-pub(crate) fn void_mk<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    dec(a[1] as O);
-    o(bx(0))
-}
-pub(crate) fn name_eq<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    Ok(unsafe { crate::name::name_eq(a[0] as O, a[1] as O) } as u64)
-}
-pub(crate) fn konst_nat<const N: u64, H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    o(mk_nat_u64(N))
-}
-pub(crate) fn initializing<H: Host>(rt: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    Ok((rt.initializing > 0) as u64)
-}
-pub(crate) fn konst_false<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    Ok(0)
-}
-pub(crate) fn githash<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    o(mk_string("eb6cafb7290e8bd5f2937522d8d804f58f02bafc"))
-}
-pub(crate) fn empty_string<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    o(mk_string(""))
-}
-pub(crate) fn max_small_nat<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    o(bx(super::num::MAX_SMALL_NAT as usize))
-}
-/// `Lean.profileit (category : @&) (opts : @&) (fn : Unit → α) (decl)`: run `fn`.
-pub(crate) fn profileit<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    dec(a[4] as O);
-    let start = rt.categories.as_ref().map(|p| {
-        let name = unsafe { str_ref(a[1] as O) }.to_owned();
-        (name, (p.clock)(), rt.meter.as_ref().map_or([0; 2], |m| m.totals()))
-    });
-    let result = rt.apply(a[3] as O, &[bx(0)]);
-    if let Some((name, start, before)) = start {
-        let after = rt.meter.as_ref().map_or([0; 2], |m| m.totals());
-        let profile = rt.categories.as_mut().expect("category profile");
-        let elapsed = (profile.clock)() - start;
-        let total = profile.totals.entry(name).or_default();
-        total[0] += 1;
-        total[1] += elapsed;
-        for i in 0..2 { total[i + 2] += after[i] - before[i]; }
+crate::prim! {
+    /// `Task.spawn (fn) (prio)`: the task of `fn ()`, run now.
+    pub(crate) fn task_spawn(rt, _t: Erased, f: Obj, _prio: Obj) -> Obj {
+        let r = with_task(rt, true, |rt| rt.apply(f.into_raw(), &[bx(0)]))?;
+        o(cell(rt, TASK, r, bx(0)))
     }
-    o(result?)
+}
+crate::prim! {
+    /// `BaseIO.asTask (act) (prio) (world)`: the task of `act`'s result (a `BaseIO` action returns its value).
+    pub(crate) fn io_as_task(rt, _t: Erased, act: Obj, _prio: Obj, _w: Erased) -> Obj {
+        let r = with_task(rt, true, |rt| rt.apply(act.into_raw(), &[bx(0)]))?;
+        o(cell(rt, TASK, r, bx(0)))
+    }
+}
+crate::prim! {
+    /// `BaseIO.mapTask (f) (t) (prio) (sync) (world)`.
+    pub(crate) fn io_map_task(rt, _a: Erased, _b: Erased, f: Obj, t: Obj, _prio: Obj, sync: u8, _w: Erased) -> Obj {
+        if pending(t.borrow()) { return continuation(rt, t, f, 2); }
+        let v = task_value(rt, t.into_raw())?;
+        let r = with_task(rt, sync == 0, |rt| rt.apply(f.into_raw(), &[v, bx(0)]))?;
+        o(cell(rt, TASK, r, bx(0)))
+    }
+}
+crate::prim! {
+    /// `BaseIO.bindTask (t) (f) (prio) (sync) (world)`: `f` returns the task.
+    pub(crate) fn io_bind_task(rt, _a: Erased, _b: Erased, t: Obj, f: Obj, _prio: Obj, sync: u8, _w: Erased) -> Obj {
+        if pending(t.borrow()) { return continuation(rt, t, f, 3); }
+        let v = task_value(rt, t.into_raw())?;
+        let r = with_task(rt, sync == 0, |rt| rt.apply(f.into_raw(), &[v, bx(0)]))?;
+        o(r)
+    }
+}
+crate::prim! {
+    pub(crate) fn io_wait(rt, _t: Erased, t: Obj, _w: Erased) -> Obj {
+        task_value(rt, t.into_raw()).and_then(o)
+    }
+}
+crate::prim! {
+    pub(crate) fn io_task_state(rt, _t: Erased, t: Ref, _w: Erased) -> u8 {
+        Ok(if pending(t) { 0 } else { 2 })
+    }
+}
+crate::prim! {
+    pub(crate) fn io_cancel(rt, _t: Erased, _task: Ref, _w: Erased) -> Obj {
+        Ok(Obj::scalar(0))
+    }
+}
+crate::prim! {
+    pub(crate) fn io_check_canceled(rt, _w: Erased) -> bool {
+        Ok(false)
+    }
+}
+crate::prim! {
+    /// A promise owns its pending result task. Dropping the promise resolves an unfulfilled result to `none`.
+    pub(crate) fn promise_new(rt, _t: Erased, _h: Erased, _w: Erased) -> Obj {
+        let task = cell(rt, TASK, std::ptr::null_mut(), bx(0));
+        o(cell(rt, PROMISE, task, bx(0)))
+    }
+}
+crate::prim! {
+    /// `IO.Promise.resolve (v) (p : @&) (world)`: the first resolution wins.
+    pub(crate) fn promise_resolve(rt, _t: Erased, v: Obj, p: Ref, _w: Erased) -> Obj {
+        unsafe {
+            let task = *cell_val(p.raw());
+            if !(*cell_val(task)).is_null() {
+                return Ok(Obj::scalar(0));
+            }
+            let r = alloc_ctor(1, 1, 0);
+            ctor_set(r, 0, v.into_raw());
+            *cell_val(task) = stored(rt, task, r)?;
+        }
+        Ok(Obj::scalar(0))
+    }
+}
+crate::prim! {
+    /// `IO.Promise.result? (p : @&)`.
+    pub(crate) fn promise_result_opt(rt, _t: Erased, p: Ref) -> Obj {
+        let task = unsafe { *cell_val(p.raw()) };
+        inc(task);
+        o(task)
+    }
 }
 
+crate::prim! {
+    /// `IO.Option.getOrBlock! [Nonempty α] (promise? : Option α)`.
+    pub(crate) fn option_get_or_block(rt, _t: Erased, _h: Erased, option: Obj) -> Obj {
+        let option = option.borrow();
+        if option.is_scalar() { return crate::interp::trap("waiting on a dropped promise"); }
+        Ok(option.field(0).to_owned())
+    }
+}
+
+// Mutexes: one thread runs, so a mutex is a placeholder that is always free.
+crate::prim! {
+    pub(crate) fn mutex_new(rt, _w: Erased) -> Obj {
+        Ok(Obj::scalar(0))
+    }
+}
+crate::prim! {
+    /// `Std.BaseMutex.lock` and `unlock`.
+    pub(crate) fn mutex_lock(rt, _m: Ref, _w: Erased) -> Obj {
+        Ok(Obj::scalar(0))
+    }
+}
+crate::prim! {
+    pub(crate) fn mutex_try_lock(rt, _m: Ref, _w: Erased) -> bool {
+        Ok(true)
+    }
+}
+crate::prim! {
+    /// `IO.getRandomBytes (n)`: deterministic bytes (they seed `IO.stdGenRef`), so that runs repeat.
+    pub(crate) fn random_bytes(rt, n: usize, _w: Erased) -> Obj {
+        let bytes: Vec<u8> = (0..n).map(|i| (i as u8).wrapping_mul(151).wrapping_add(17)).collect();
+        o(io_ok(super::string::mk_byte_array(&bytes)))
+    }
+}
+/// `f (u : Unit) : Nat`, a constant.
+macro_rules! konst {
+    ($(#[$m:meta])* $name:ident, $n:expr) => {
+        crate::prim! {
+            $(#[$m])*
+            pub(crate) fn $name(rt, _u: Obj) -> Obj {
+                o(mk_nat_u64($n))
+            }
+        }
+    };
+}
+konst!(
+    /// Lean 4.35.0's version.
+    version_major, 4
+);
+konst!(version_minor, 35);
+konst!(
+    /// The patch version, and the defaults of a Lean built without memory or heartbeat limits.
+    zero_nat, 0
+);
+konst!(closure_max_args, 16);
+konst!(max_ctor_fields, 256);
+konst!(max_ctor_scalars_size, 1024);
+konst!(max_ctor_tag, 243);
+konst!(
+    /// `USize`'s and the platform's number of bits.
+    word_bits, 64
+);
+crate::prim! {
+    /// The default of a verbose Lean.
+    pub(crate) fn true_(rt, _u: Obj) -> bool {
+        Ok(true)
+    }
+}
+// `IO`.
+crate::prim! {
+    pub(crate) fn heartbeats(rt, _w: Erased) -> Obj {
+        o(mk_nat_u64(crate::obj::heartbeats()))
+    }
+}
+crate::prim! {
+    pub(crate) fn set_heartbeats(rt, n: Obj, _w: Erased) -> Obj {
+        let n = n.borrow();
+        crate::obj::set_heartbeats(if n.is_scalar() { n.unbox() as u64 } else { u64::MAX });
+        Ok(Obj::scalar(0))
+    }
+}
+fn nanos() -> u64 {
+    use std::sync::OnceLock;
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
+}
+crate::prim! {
+    pub(crate) fn mono_nanos(rt, _w: Erased) -> Obj {
+        o(mk_nat_u64(nanos()))
+    }
+}
+crate::prim! {
+    pub(crate) fn mono_ms(rt, _w: Erased) -> Obj {
+        o(mk_nat_u64(nanos() / 1_000_000))
+    }
+}
+crate::prim! {
+    pub(crate) fn get_tid(rt, _w: Erased) -> u64 {
+        Ok(0)
+    }
+}
+crate::prim! {
+    /// `panicCore [@& Inhabited α] (msg)`.
+    pub(crate) fn panic_fn(rt, _t: Erased, default: Ref, msg: Obj) -> Obj {
+        eprintln!("PANIC: {}", msg.borrow().str());
+        drop(msg);
+        Ok(default.to_owned())
+    }
+}
+crate::prim! {
+    pub(crate) fn dbg_trace(rt, _t: Erased, msg: Obj, f: Obj) -> Obj {
+        eprintln!("{}", msg.borrow().str());
+        drop(msg);
+        o(rt.apply(f.into_raw(), &[bx(0)])?)
+    }
+}
+crate::prim! {
+    pub(crate) fn dbg_trace_if_shared(rt, _t: Erased, _s: Ref, a: Obj) -> Obj {
+        Ok(a)
+    }
+}
+crate::prim! {
+    pub(crate) fn dbg_stack_trace(rt, _t: Erased, f: Obj) -> Obj {
+        o(rt.apply(f.into_raw(), &[bx(0)])?)
+    }
+}
+crate::prim! {
+    /// `dbgSleep (ms) (f)`: `IO.sleep`'s implementation, which polling loops such as bv_decide's wait on a solver measure time by.
+    pub(crate) fn dbg_sleep(rt, _t: Erased, ms: u32, f: Obj) -> Obj {
+        std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+        o(rt.apply(f.into_raw(), &[bx(0)])?)
+    }
+}
+crate::prim! {
+    pub(crate) fn ptr_addr(rt, _t: Erased, a: Ref) -> usize {
+        Ok(a.raw() as usize)
+    }
+}
+crate::prim! {
+    pub(crate) fn share_common_quick(rt, _t: Erased, a: Ref) -> Obj {
+        Ok(a.to_owned())
+    }
+}
+crate::prim! {
+    /// `ShareCommon.State.shareCommon (factory : @&) (s) (a)`: `(a, s)`.
+    pub(crate) fn share_common_state(rt, _t: Erased, _factory: Ref, s: Obj, a: Obj) -> Obj {
+        unsafe {
+            let r = alloc_ctor(0, 2, 0);
+            ctor_set(r, 0, a.into_raw());
+            ctor_set(r, 1, s.into_raw());
+            o(r)
+        }
+    }
+}
+crate::prim! {
+    pub(crate) fn share_common_eq(rt, a: Ref, b: Ref) -> bool {
+        Ok(a.same(b))
+    }
+}
+crate::prim! {
+    pub(crate) fn share_common_hash(rt, a: Ref) -> u64 {
+        Ok(a.raw() as u64)
+    }
+}
+crate::prim! {
+    /// `Void.mk (x : Empty)`, which no value reaches.
+    pub(crate) fn void_mk(rt, _t: Erased, _x: Obj) -> u64 {
+        Ok(bx(0) as u64)
+    }
+}
+crate::prim! {
+    pub(crate) fn name_eq(rt, a: Ref, b: Ref) -> bool {
+        Ok(unsafe { crate::name::name_eq(a.raw(), b.raw()) })
+    }
+}
+crate::prim! {
+    pub(crate) fn initializing(rt, _w: Erased) -> bool {
+        Ok(rt.initializing > 0)
+    }
+}
+crate::prim! {
+    /// `false` (`isStage0`, `version.getIsRelease`, the platform tests).
+    pub(crate) fn konst_false(rt, _u: Obj) -> bool {
+        Ok(false)
+    }
+}
+crate::prim! {
+    pub(crate) fn githash(rt, _u: Obj) -> Obj {
+        o(mk_string("eb6cafb7290e8bd5f2937522d8d804f58f02bafc"))
+    }
+}
+crate::prim! {
+    pub(crate) fn empty_string(rt, _u: Obj) -> Obj {
+        o(mk_string(""))
+    }
+}
+crate::prim! {
+    pub(crate) fn max_small_nat(rt, _u: Obj) -> Obj {
+        o(bx(super::num::MAX_SMALL_NAT as usize))
+    }
+}
+crate::prim! {
+    /// `Lean.profileit (category : @&) (opts : @&) (fn : Unit → α) (decl)`: run `fn`.
+    pub(crate) fn profileit(rt, _t: Erased, category: Ref, _opts: Ref, f: Obj, _decl: Obj) -> Obj {
+        let start = rt.categories.as_ref().map(|p| {
+            let name = category.str().to_owned();
+            (name, (p.clock)(), rt.meter.as_ref().map_or([0; 2], |m| m.totals()))
+        });
+        let result = rt.apply(f.into_raw(), &[bx(0)]);
+        if let Some((name, start, before)) = start {
+            let after = rt.meter.as_ref().map_or([0; 2], |m| m.totals());
+            let profile = rt.categories.as_mut().expect("category profile");
+            let elapsed = (profile.clock)() - start;
+            let total = profile.totals.entry(name).or_default();
+            total[0] += 1;
+            total[1] += elapsed;
+            for i in 0..2 { total[i + 2] += after[i] - before[i]; }
+        }
+        o(result?)
+    }
+}

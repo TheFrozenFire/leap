@@ -111,26 +111,20 @@ impl<C: Core> Elab<C> {
     }
 
     /// An attribute `apply_attr` has no case for, named `name`: a simp set the imports register (Lean's
-    /// `register_simp_attr`) is applied as `simp` is; any other by Lean's handler, once the command's definitions
-    /// are compiled when Lean applies it after the declaration's compilation.
+    /// `register_simp_attr`) is applied as `simp` is, and other attributes use their registered Lean handler.
     pub(super) fn other_attr(&mut self, decl: Name, inst: &Syntax, name: &str) -> R<()> {
         let n = self.m.n(name);
         match self.dependency_attribute(n) {
             Some(super::lean_meta::AttrKind::Simp) => self.simp_attr_of(n, decl, inst),
-            Some(_) if self.lean_attr_time(n) == super::lean_meta::AttrTime::AfterCompilation => {
-                self.defer_attribute(decl, inst, name);
-                Ok(())
-            }
             _ => self.lean_attribute(decl, inst, name),
         }
     }
 
-    /// Apply the attribute `name` on `decl` (`inst`) once the command's definitions are compiled, in the context it is
-    /// applied in now.
-    pub(super) fn defer_attribute(&mut self, decl: Name, inst: &Syntax, name: &str) {
+    /// Keep the declaration name generator for an attribute that runs after compilation.
+    pub(super) fn defer_attribute(&mut self, decl: Name, inst: &Syntax) {
         let ctx = super::AttrCtx { decl_attrs: self.decl_attrs, aux_name_base: self.aux_name_base, aux_name_idx: self.aux_name_idx,
-            aux_name_parents: self.aux_name_parents.clone(), exporting: self.exporting() };
-        self.after_compile.push((decl, inst.clone(), name.to_string(), ctx));
+            aux_name_parents: self.aux_name_parents.clone() };
+        self.after_compile.push((decl, inst.clone(), ctx));
     }
 
     /// Lean's handler of the attribute `name` on `decl` (`inst`, an `attrInstance`).
@@ -205,30 +199,30 @@ impl<C: Core> Elab<C> {
         // while getEqnsFor? only generates equations when findAsync? sees a definition.
         let public = self.module_file && kind != AttrKind::Local && !self.m.st_ref().names.is_private(decl);
         if ignore || (public && !self.has_exposed_body(decl)) {
-            self.add_simp_record(unfold, kind);
-            return Ok(());
+            return self.add_simp_record(set, unfold, kind);
         }
         let Some(eqns) = self.eqns_for(decl)? else {
-            self.add_simp_record(unfold, kind);
-            return Ok(());
+            return self.add_simp_record(set, unfold, kind);
         };
         eqns.iter().try_for_each(|&e| self.add_simp_theorem(set, e, post, false, prio, kind))?;
-        self.add_simp_record(crate::record::Record::SimpUnfoldThms { set, unfold: decl, thms: eqns.clone(), scope }, kind);
+        self.add_simp_record(set, crate::record::Record::SimpUnfoldThms { set, unfold: decl, thms: eqns.clone(), scope }, kind)?;
         let sunfold = self.m.st().names.str(decl, "_sunfold");
         if self.m.find(sunfold).is_some() || !self.is_recursive_definition(decl) {
-            self.add_simp_record(unfold, kind);
+            self.add_simp_record(set, unfold, kind)?;
         }
         Ok(())
     }
 
     /// A simp set record of an attribute of kind `kind`: a local one in force in this scope only (`addLocalEntry`, not
     /// exported), else the module's.
-    fn add_simp_record(&mut self, rec: crate::record::Record, kind: AttrKind) {
+    fn add_simp_record(&mut self, set: Name, rec: crate::record::Record, kind: AttrKind) -> R<()> {
         if kind == AttrKind::Local {
+            self.lean_meta_local_simp(set, &rec)?;
             self.m.add_local_simp_entry(&rec, self.scope.simp_depth);
         } else {
             self.new_entries.push(rec);
         }
+        Ok(())
     }
 
     /// `addSimpTheorem` (`mkSimpTheoremFromConst`): the theorem itself when its conclusion is an equation and
@@ -257,7 +251,7 @@ impl<C: Core> Elab<C> {
             let rfl = self.m.info().defeq.contains(&proof);
             let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
             let rec = crate::record::Record::SimpThm { set, thm: Some(decl), proof: Some(proof), level_params: Vec::new(), inv, keys, priority: prio, post, perm, rfl, scope };
-            self.add_simp_record(rec, kind);
+            self.add_simp_record(set, rec, kind)?;
         }
         Ok(())
     }

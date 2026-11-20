@@ -101,6 +101,7 @@ pub(crate) const TC_FVAR_BASE: u32 = 0xF000_0000;
 impl Meta {
     /// `synthInstance?`: an instance of the class `ty`, if one is found.
     pub fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>> {
+        self.sync_reducibility();
         if let Some(r) = self.q_synth(ty) {
             return r;
         }

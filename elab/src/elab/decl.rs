@@ -59,6 +59,7 @@ pub struct Elaborated {
 }
 
 /// An entry of the elaboration data an auxiliary declaration replaced.
+#[derive(Clone)]
 pub enum AuxRestore {
     Matcher(Name, Option<crate::info::MatcherInfo>),
     Sparse(Name, Option<crate::info::SparseCasesOnInfo>),
@@ -67,6 +68,7 @@ pub enum AuxRestore {
 
 /// A declaration the elaboration of the current one added (a matcher, a `where` helper, an equation lemma), under
 /// the name Lean gives it.
+#[derive(Clone)]
 pub struct AuxDecl {
     pub name: Name,
     pub lparams: Vec<Name>,
@@ -214,8 +216,8 @@ impl<C: Core> Elab<C> {
     /// one.
     pub(in crate::elab) fn realize_const<T>(&mut self, key: Name, realize: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let fresh = self.realizes(key);
-        // The realization's options are the context's, not the caller's: `tactic.hygienic` at its default.
-        let hygienic = std::mem::replace(&mut self.tactic_hygienic, true);
+        // A realization starts outside the enclosing equation generator's local override.
+        let suppressed = std::mem::take(&mut self.suppress_tactic_hygiene);
         // Its environment is the one the declaration enabled realizations in (`enableRealizationsForConst`), public
         // for a public declaration, whatever scope asks for it.
         let exporting = self.replace_exporting(!self.m.st_ref().names.is_private(key));
@@ -225,7 +227,7 @@ impl<C: Core> Elab<C> {
         let r = self.with_realization_quot_context(|me| me.with_aux_name_base(key, realize));
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
-        self.tactic_hygienic = hygienic;
+        self.suppress_tactic_hygiene = suppressed;
         self.set_exporting(exporting);
         if fresh {
             self.note_realized(key);
@@ -269,7 +271,7 @@ impl<C: Core> Elab<C> {
             let user = me.private_to_user_name(x);
             me.m.is_hidden(x) || me.m.is_hidden(user)
         };
-        let taken = |me: &mut Self, x: Name| me.aux_decls.iter().any(|d| d.name == x) || (!hidden(me, x) && me.m.env().get(x).is_some());
+        let taken = |me: &mut Self, x: Name| me.aux_decls.iter().any(|d| d.name == x) || (!hidden(me, x) && me.m.sees_name(x));
         if taken(self, n) {
             return true;
         }
@@ -476,36 +478,9 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// The variables of the binder `b` added to `vars`, their unique names (`uid`) left to `variable_uids`.
+    /// The variables of the binder `b`, one of the scope's `varDecls`, added to `vars`, their unique names (`uid`)
+    /// left to the caller.
     pub(super) fn add_variable(&mut self, vars: &mut Vec<Var>, b: &Syntax) -> R<()> {
-        let k = b.kind();
-        // Without a type, identifiers naming variables update their binder annotation (Lean's
-        // `replaceBinderAnnotation`); the others are new variables.
-        let untyped = (k == self.k.explicit_binder || k == self.k.implicit_binder || k == self.k.strict_implicit_binder)
-            && b.arg(2).nargs() == 0
-            && b.arg(1).args().iter().all(|i| i.ident_name().is_some());
-        if untyped && b.arg(1).args().iter().any(|i| vars.iter().any(|v| Some(v.name) == i.ident_name())) {
-            let bi = if k == self.k.explicit_binder {
-                BI::Default
-            } else if k == self.k.implicit_binder {
-                BI::Implicit
-            } else {
-                BI::StrictImplicit
-            };
-            let mut new = Vec::new();
-            for i in b.arg(1).args() {
-                let n = i.ident_name().unwrap();
-                match vars.iter_mut().rev().find(|v| v.name == n) {
-                    Some(v) => v.bi = bi,
-                    None => new.push(n),
-                }
-            }
-            for name in new {
-                let ty = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
-                vars.push(Var { name, uid: Name::ANON, bi, ty, anonymous: false, tactic: None });
-            }
-            return Ok(());
-        }
         // `[C]`: Lean keeps the binder as written, and each declaration that elaborates it names it afresh
         // (`expandOptIdent`).
         let anonymous = b.kind() == self.k.inst_binder && b.arg(1).nargs() == 0;
@@ -520,6 +495,131 @@ impl<C: Core> Elab<C> {
             vars.push(Var { name: v.id, uid: Name::ANON, bi: v.bi, ty: v.ty, anonymous, tactic });
         }
         Ok(())
+    }
+
+    /// The section variables of the scope's `varDecls` with their `varUIds`, in order.
+    pub(super) fn vars_of_decls(&mut self, decls: &[Syntax], uids: &[Name]) -> R<Vec<Var>> {
+        let mut vars = Vec::new();
+        for b in decls {
+            self.add_variable(&mut vars, b)?;
+        }
+        for (v, &u) in vars.iter_mut().zip(uids) {
+            v.uid = u;
+        }
+        Ok(vars)
+    }
+
+    /// Lean's `typelessBinder?`: the identifiers (or holes) and annotation of `(xs)`, `{xs}`, `⦃xs⦄` or `[x]`.
+    fn typeless_binder(&self, b: &Syntax) -> Option<(Vec<Syntax>, BI)> {
+        let k = b.kind();
+        if k == self.k.inst_binder {
+            return (b.arg(1).nargs() == 0 && b.arg(2).is_ident()).then(|| (vec![b.arg(2)], BI::Inst));
+        }
+        let bi = if k == self.k.explicit_binder {
+            if b.arg(3).nargs() != 0 { return None }
+            BI::Default
+        } else if k == self.k.implicit_binder {
+            BI::Implicit
+        } else if k == self.k.strict_implicit_binder {
+            BI::StrictImplicit
+        } else {
+            return None;
+        };
+        (b.arg(2).nargs() == 0).then(|| (b.arg(1).args().to_vec(), bi))
+    }
+
+    /// The binder of the one identifier `id` with annotation `bi` and type `ty` (`mkBinder`): `($id : $ty)`,
+    /// `{$id : $ty}`, `{{$id : $ty}}` or `[$id : $ty]`.
+    fn single_binder(&self, id: &Syntax, bi: BI, ty: Option<&Syntax>) -> Syntax {
+        let null = |xs: Vec<Syntax>| Syntax::node(self.k.null, xs);
+        let ty_spec = || null(ty.map(|t| vec![Syntax::atom(":"), t.clone()]).unwrap_or_default());
+        match bi {
+            BI::Default => Syntax::node(self.k.explicit_binder, vec![Syntax::atom("("), null(vec![id.clone()]), ty_spec(), null(vec![]), Syntax::atom(")")]),
+            BI::Implicit => Syntax::node(self.k.implicit_binder, vec![Syntax::atom("{"), null(vec![id.clone()]), ty_spec(), Syntax::atom("}")]),
+            BI::StrictImplicit => Syntax::node(self.k.strict_implicit_binder, vec![Syntax::atom("{{"), null(vec![id.clone()]), ty_spec(), Syntax::atom("}}")]),
+            BI::Inst => Syntax::node(self.k.inst_binder, vec![Syntax::atom("["), null(vec![id.clone(), Syntax::atom(":")]),
+                ty.cloned().expect("an instance binder's type"), Syntax::atom("]")]),
+        }
+    }
+
+    /// Lean's `replaceBinderAnnotation` for the `variable` binder `binder`: a typeless binder naming variables of the
+    /// scope updates their annotation in `varDecls` (each binder holding one is split into one binder per identifier),
+    /// and the identifiers it does not name are the residue it returns; any other binder is returned as it is.
+    pub(super) fn replace_binder_annotation(&mut self, binder: &Syntax) -> R<Vec<Syntax>> {
+        let Some((mut binder_ids, bi)) = self.typeless_binder(binder) else { return Ok(vec![binder.clone()]) };
+        let contains = |ids: &[Syntax], id: &Syntax| id.is_ident() && ids.iter().any(|i| i.ident_name() == id.ident_name());
+        let initial = binder_ids.len();
+        let decls = self.scope.var_decls.clone();
+        let mut new_rev: Vec<Syntax> = Vec::new();
+        let mut modified = false;
+        // In reverse, to respect shadowing.
+        for decl in decls.iter().rev() {
+            let k = decl.kind();
+            let (ids, ty, bi2): (Vec<Syntax>, Option<Syntax>, BI) = if k == self.k.explicit_binder {
+                let ids = decl.arg(1).args().to_vec();
+                if decl.arg(3).nargs() != 0 && binder_ids.iter().any(|b| contains(&ids, b)) {
+                    return err("cannot update binder annotation of variables with default values/tactics");
+                }
+                (ids, (decl.arg(2).nargs() > 0).then(|| decl.arg(2).arg(1)), BI::Default)
+            } else if k == self.k.implicit_binder || k == self.k.strict_implicit_binder {
+                let bi2 = if k == self.k.implicit_binder { BI::Implicit } else { BI::StrictImplicit };
+                (decl.arg(1).args().to_vec(), (decl.arg(2).nargs() > 0).then(|| decl.arg(2).arg(1)), bi2)
+            } else if k == self.k.inst_binder && decl.arg(1).nargs() > 0 {
+                (vec![decl.arg(1).arg(0)], Some(decl.arg(2)), BI::Inst)
+            } else {
+                new_rev.push(decl.clone());
+                continue;
+            };
+            if bi == bi2 {
+                if binder_ids.iter().any(|b| contains(&ids, b)) {
+                    return err("redundant binder annotation update");
+                }
+                new_rev.push(decl.clone());
+            } else if binder_ids.iter().all(|b| !contains(&ids, b)) {
+                new_rev.push(decl.clone());
+            } else {
+                for id in ids.iter().rev() {
+                    let found = binder_ids.iter().position(|b| b.is_ident() && b.ident_name() == id.ident_name());
+                    match found {
+                        Some(i) => {
+                            binder_ids.remove(i);
+                            modified = true;
+                            if bi == BI::Inst {
+                                let Some(t) = &ty else {
+                                    let x = self.m.st_ref().names.display(id.ident_name().unwrap_or(Name::ANON));
+                                    return err(format!("cannot update binder annotation of variable `{x}` to instance implicit:\nvariable was originally declared without an explicit type"));
+                                };
+                                // The new binder elaborated, to make sure it is valid as instance implicit.
+                                let b = self.single_binder(id, bi, Some(t));
+                                let mut vars = self.scope.vars.clone();
+                                self.add_variable(&mut vars, &b)?;
+                                let lctx = self.m.lctx();
+                                let r = self.with_command_aux_names(|me| me.elab_section_vars(&vars));
+                                self.m.set_lctx(lctx);
+                                if let Err(e) = r {
+                                    let x = self.m.st_ref().names.display(id.ident_name().unwrap_or(Name::ANON));
+                                    let msg = match e { crate::meta::Ex::Error(m) => m.to_string(), other => format!("{other:?}") };
+                                    return err(format!("cannot update binder annotation of variable `{x}` to instance implicit:\n{msg}"));
+                                }
+                            }
+                            new_rev.push(self.single_binder(id, bi, ty.as_ref()));
+                        }
+                        None => new_rev.push(self.single_binder(id, bi2, ty.as_ref())),
+                    }
+                }
+            }
+        }
+        if modified {
+            new_rev.reverse();
+            self.scope.var_decls = new_rev;
+        }
+        if binder_ids.len() == initial {
+            return Ok(vec![binder.clone()]);
+        }
+        binder_ids.iter().map(|id| match bi {
+            BI::Inst => err("unsupported syntax"),
+            _ => Ok(self.single_binder(id, bi, None)),
+        }).collect()
     }
 
     /// The section variables' types as `runTermElabM` elaborates them, on the command's name generator: a tactic
@@ -679,7 +779,7 @@ impl<C: Core> Elab<C> {
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
         self.mark_compute_kind(self.decl_name, &modifiers);
         let abbrev = matches!(kind, DeclKind::Abbrev);
-        let r = self.elab_decl_core(kind, &sig, &val, unsafe_, vars, &decl_univs, attr_expose, termination, modifiers);
+        let r = self.elab_decl_core(kind, &d, &sig, &val, unsafe_, vars, &decl_univs, attr_expose, termination, modifiers);
         // `mkDefViewOfAbbrev`'s `@[inline]`, an attribute after the declaration's own.
         if abbrev {
             self.set_inline_attr(self.decl_name, 0);
@@ -794,7 +894,7 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_univs: &[Name], attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
+    fn elab_decl_core(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_univs: &[Name], attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
         let (var_fvars, var_autos) = self.elab_section_vars(vars)?;
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
@@ -837,6 +937,7 @@ impl<C: Core> Elab<C> {
                 Some(t) => me.elab_type(t)?,
                 None => me.m.new_type_mvar(),
             };
+            me.register_def_type_error(ty, decl, ty_stx.as_ref(), kind);
             me.synthesize(Postpone::No)?;
             Ok(((binder_ids, bfvars), ty))
         }))?;
@@ -856,6 +957,9 @@ impl<C: Core> Elab<C> {
         let thm_like = kind == DeclKind::Theorem || is_prop;
         if thm_like {
             header = self.level_mvar_to_param(header, true);
+        }
+        if ty_stx.is_some() {
+            self.log_header_errors(header, kind == DeclKind::Theorem, kind == DeclKind::Opaque, &binders)?;
         }
         // Lean's `allUserLevelNames`: the universe names once the header is elaborated.
         let user_univs = self.level_names.clone();
@@ -990,6 +1094,7 @@ impl<C: Core> Elab<C> {
         let fty = self.m.instantiate_mvars(fty);
         let fval = self.m.instantiate_mvars(fval);
         if self.m.st().ex.has_any_mvar(fty) || self.m.st().ex.has_any_mvar(fval) {
+            self.log_predef_mvar_errors(fty, fval)?;
             let which = if self.m.st().ex.has_any_mvar(fty) { "type" } else { "value" };
             return err(format!("don't know how to synthesize placeholder in {which}: {}", self.show(if which == "type" { fty } else { fval })));
         }

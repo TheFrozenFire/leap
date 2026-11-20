@@ -929,6 +929,10 @@ impl Modules {
         self.is_module[m as usize]
     }
     /// Module `m`'s direct imports, retaining their order and flags.
+    /// Module `m`'s direct imports, by index.
+    pub fn import_indices(&self, m: u32) -> Vec<u32> {
+        self.imports[m as usize].iter().map(|i| i.module).collect()
+    }
     pub fn direct_imports(&self, m: u32) -> (bool, Vec<(Name, bool, bool, bool)>) {
         (self.is_module[m as usize], self.imports[m as usize].iter().map(|i| (self.names[i.module as usize], i.public, i.all, i.meta)).collect())
     }
