@@ -24,15 +24,11 @@ fn location(source: &str, pos: u32) -> Option<(usize, usize)> {
     Some((line, prefix[line..].encode_utf16().count()))
 }
 
-fn start(stx: &Syntax) -> Option<u32> {
-    stx.head_info()?.pos()
-}
-
 fn comma_style(source: &str, raw: &[Syntax], comma: Option<Name>) -> bool {
     if raw.len() < 3 { return false; }
     let sep = (raw.len() - 1) / 2 * 2 - 1;
     if raw[sep].atom_val() != Some(",") && Some(raw[sep].kind()) != comma { return false; }
-    let position = |s: &Syntax| location(source, start(s)?);
+    let position = |s: &Syntax| location(source, s.head_pos()?);
     let (Some(prev), Some(last)) = (position(&raw[sep - 1]), position(&raw[sep + 1])) else { return false };
     raw[sep + 1].tail_end().is_some() && (prev.0 == last.0 || last.1 < prev.1)
 }
@@ -59,11 +55,11 @@ impl Layout {
         let closing = stx.arg(5);
         let raw = stx.arg(2).arg(0);
         let fields = raw.args();
-        let first = fields.first().and_then(start);
+        let first = fields.first().and_then(Syntax::head_pos);
         let last = fields.iter().step_by(2).next_back().and_then(Syntax::tail_end);
-        let (_, opening_col) = location(source, start(&opening)?)?;
-        let (closing_line, closing_col) = location(source, start(&closing)?)?;
-        let (leader_line, _) = location(source, start(leader)?)?;
+        let (_, opening_col) = location(source, opening.head_pos()?)?;
+        let (closing_line, closing_col) = location(source, closing.head_pos()?)?;
+        let (leader_line, _) = location(source, leader.head_pos()?)?;
         let tail = leader.tail_end()?;
         let indent = match first {
             Some(p) => location(source, p)?.1,

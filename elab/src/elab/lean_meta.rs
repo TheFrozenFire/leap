@@ -2466,7 +2466,7 @@ impl<C: Core> Elab<C> {
 
     /// Emit plain text directly. Structured errors go through the throwing Lean function
     /// with the captured local context so the printer and synthetic-sorry filter see the terms.
-    pub(super) fn emit_message(&mut self, reference: &crate::syntax::Syntax, severity: super::log::Severity, msg: crate::meta::ErrMsg, linter: Option<Name>) -> R<()> {
+    pub(super) fn emit_message(&mut self, reference: &crate::syntax::Syntax, severity: super::log::Severity, msg: crate::meta::ErrMsg, linter: Option<crate::name::Name>) -> R<()> {
         use super::log::{Message, Severity};
         let start = reference.head_pos().unwrap_or(0);
         let stop = reference.tail_end().unwrap_or(start);

@@ -47,14 +47,6 @@ impl Syntax {
     pub fn with_info(node: Node, info: Info) -> Syntax {
         Syntax(Rc::new(node), info)
     }
-    fn head_info(&self) -> Option<Info> {
-        match (&*self.0, self.1) {
-            (Node::Missing, _) => None,
-            (Node::Node(_, args), Info::None) => args.iter().find_map(Syntax::head_info),
-            (_, info) => Some(info),
-        }
-    }
-
     /// Lean's `getPos?`: the position of the leftmost token or positioned node.
     pub fn head_pos(&self) -> Option<u32> {
         self.head_info().and_then(|info| info.pos())
