@@ -95,6 +95,15 @@ impl Syntax {
             _ => Name::ANON,
         }
     }
+    /// Lean's `Syntax.getKind`, including the pseudo-kinds of leaves.
+    pub fn kind_in(&self, names: &mut Names) -> Name {
+        match &*self.0 {
+            Node::Node(k, _) => *k,
+            Node::Ident(..) => names.of("ident"),
+            Node::Atom(value) => names.str(Name::ANON, value),
+            Node::Missing => names.of("missing"),
+        }
+    }
     pub fn args(&self) -> &[Syntax] {
         match &*self.0 {
             Node::Node(_, a) => a,

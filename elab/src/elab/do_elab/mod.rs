@@ -997,7 +997,7 @@ impl<C: Core> Elab<C> {
                 )));
             }
             let arg = self.expand_nested_actions_aux(base, in_quot, in_binder, &stx.arg(1), lifts)?;
-            let act = if self.is_do_elem(&arg) { arg } else { Syntax::node(self.k.do_expr, vec![arg]) };
+            let act = if self.is_do_elem(&arg)? { arg } else { Syntax::node(self.k.do_expr, vec![arg]) };
             let id = self.m.st().names.num(base, lifts.len() as u64);
             let id = Syntax::with_info(Node::Ident(id, vec![]), self.get_ref().synth_info());
             lifts.push(self.do_let_arrow(id.clone(), act));
@@ -1010,9 +1010,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether `stx` is a `do` element.
-    fn is_do_elem(&self, stx: &Syntax) -> bool {
-        self.parser_view.as_ref().and_then(|v| v.scope.cats.get(&self.k.do_elem_category))
-            .is_some_and(|cat| cat.decls.contains_key(&stx.kind()))
+    fn is_do_elem(&mut self, stx: &Syntax) -> R<bool> {
+        let category = self.k.do_elem_category;
+        let kind = stx.kind_in(&mut self.m.st().names);
+        if let Some(view) = &self.parser_view {
+            return Ok(view.scope.cats.get(&category).is_some_and(|cat| cat.decls.contains_key(&kind)));
+        }
+        self.imported_parser_category_contains(category, kind)
     }
 
     // Syntax.

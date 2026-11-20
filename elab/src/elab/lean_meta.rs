@@ -2884,6 +2884,21 @@ impl<C: Core> Elab<C> {
         expand_go(self, &unexpanded, stx)
     }
 
+    /// Pre-parsed declarations use their imported module's parser environment.
+    pub(super) fn imported_parser_category_contains(&mut self, category: Name, kind: Name) -> R<bool> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(false) };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = env::environment(rt, self.module).and_then(|env| {
+            let category = syntax::lean_name(&mut rt.host, category);
+            let kind = syntax::lean_name(&mut rt.host, kind);
+            let f = fun(rt, "Leap.parserCategoryContains");
+            rt.call_borrowing(f, &[env.0 as u64, category as u64, kind as u64])
+        });
+        rt.host.elab = caller;
+        result.map(|v| v != 0).map_err(|Trap(t)| crate::meta::Ex::error(t))
+    }
+
     /// Lean's `expandMacro?` on `stx`: the expansion by the latest macro of its kind that does not reject it as
     /// unsupported, `None` when no macro applies, the error a macro throws otherwise.
     pub(crate) fn lean_meta_expand_macro(&mut self, stx: &Stx) -> Option<Result<Stx, String>> {

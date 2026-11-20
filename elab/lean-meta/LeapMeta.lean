@@ -920,6 +920,10 @@ def scopeOps (env : Environment) (ext : ScopedEnvExtension EnvExtensionEntry Env
     | 2 => ext.activateScoped env ns
     | _ => ext.setDelimitsLocal env depth
 
+/-- Parser-category membership in the environment of a pre-parsed declaration. -/
+def parserCategoryContains (env : Environment) (category kind : Name) : Bool :=
+  (Parser.getParserCategory? env category).any (·.kinds.contains kind)
+
 /-- The declarations of the `[macro]`, `[command_elab]`, `[term_elab]` or `[tactic]` entries (`table` 0 to 3) for
 syntax kind `kind` in `env`, the latest first (`KeyedDeclsAttribute.getEntries`). -/
 def keyedDecls (env : Environment) (table : Nat) (kind : Name) : IO (Array Name) := do
