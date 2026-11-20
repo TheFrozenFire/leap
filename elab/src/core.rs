@@ -219,6 +219,8 @@ pub trait Core: 'static {
     fn snapshot(&self, base: &Self::Saved) -> Self::Snap;
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
     fn process_postponed(&mut self, may_postpone: bool) -> bool;
+    /// The postponed level constraints, `lhs =?= rhs`.
+    fn postponed_levels(&self) -> Vec<(crate::level::Level, crate::level::Level)>;
 
     // Queries.
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T;
@@ -755,6 +757,9 @@ impl Core for Meta {
     }
     fn process_postponed(&mut self, may_postpone: bool) -> bool {
         self.process_postponed_cfg(may_postpone)
+    }
+    fn postponed_levels(&self) -> Vec<(crate::level::Level, crate::level::Level)> {
+        self.postponed.iter().map(|p| (p.lhs, p.rhs)).collect()
     }
 
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T {
