@@ -245,7 +245,7 @@ impl Meta {
         if c != s {
             return err("invalid projection: structure mismatch");
         }
-        let Some((ctor, nparams, _)) = self.is_structure_like(c) else { return err("invalid projection: not a structure") };
+        let Some((ctor, nparams, _)) = self.one_ctor_induct(c) else { return err("invalid projection: not a structure") };
         // The constructor's type starts with a binder for each parameter, so this is substitution alone.
         let mut ct = match self.caches.ctor_type.get(&t) {
             Some(&ct) => ct,
@@ -492,59 +492,61 @@ impl Meta {
         if let Some(&r) = self.caches.is_class.get(&ty) {
             return r;
         }
-        let r = self.is_class_go(ty, 0);
+        // `isClassQuick?` can look under binders without introducing locals. Reduction, on the other
+        // hand, must see the entire telescope so its body is instantiated before we normalize it.
+        let mut e = ty;
+        let r = loop {
+            match self.st.get(e) {
+                E::Pi(_, _, _, b) | E::MData(_, b) => e = b,
+                E::MVar(m) => e = self.assignment(m)?,
+                E::Let(..) | E::Proj(..) => break self.is_class_reducing(ty),
+                E::Const(..) | E::App(..) => {
+                    let head = self.st.app_fn(e);
+                    let head = match self.st.get(head) {
+                        E::MVar(m) => {
+                            let val = self.assignment(m)?;
+                            let h = self.st.app_fn(val);
+                            if self.st.const_name(h).is_none() { break self.is_class_reducing(ty); }
+                            h
+                        }
+                        E::Lam(..) => break self.is_class_reducing(ty),
+                        _ => head,
+                    };
+                    let Some(c) = self.st.const_name(head) else { break None };
+                    if self.info.is_class(c) { break Some(c); }
+                    if matches!(self.const_kind(c), Some(Kind::Def { .. })) {
+                        // The quick test of a definition depends on transparency.
+                        if self.info.red(c) == crate::info::Red::Reducible {
+                            break self.is_class_reducing(ty);
+                        }
+                        if self.transparency < super::Transparency::Default {
+                            return None;
+                        }
+                        let result = self.is_class_reducing(ty);
+                        if result.is_some() { return result; }
+                        break None;
+                    }
+                    break None;
+                }
+                _ => break None,
+            }
+        };
         if !self.st.has_mvar(ty) {
             self.caches.is_class.insert(ty, r);
         }
         r
     }
-    fn is_class_go(&mut self, ty: Expr, depth: u32) -> Option<Name> {
-        if depth > 64 {
-            return None;
-        }
-        match self.st.get(ty) {
-            E::Pi(_, _, _, b) => self.is_class_go(b, depth + 1),
-            E::Sort(_) | E::Lam(..) | E::Nat(_) | E::BigNat(_) | E::Str(_) => None,
-            E::MVar(m) => {
-                let v = self.assignment(m)?;
-                self.is_class_go(v, depth + 1)
-            }
-            _ => {
-                let f = self.st.app_fn(ty);
-                if let E::Const(c, _) = self.st.get(f) {
-                    if self.info.is_class(c) {
-                        return Some(c);
-                    }
-                    if self.st.ex.closed(ty) {
-                        let t2 = self.whnf_r(ty);
-                        if t2 != ty {
-                            return self.is_class_go(t2, depth + 1);
-                        }
-                    }
-                    // A reducible definition may unfold to a class even
-                    // under binders (loose bvars): unfold the head.
-                    let (f, args) = self.st.app_args(ty);
-                    if let E::Const(c, us) = self.st.get(f)
-                        && self.info.red(c) == crate::info::Red::Reducible
-                        && let Some(v) = self.instantiate_value(c, us)
-                    {
-                        let t2 = self.st.beta(v, &args);
-                        return self.is_class_go(t2, depth + 1);
-                    }
-                    None
-                } else if let E::MVar(m) = self.st.get(f) {
-                    let v = self.assignment(m)?;
-                    let e2 = self.instantiate_mvars(ty);
-                    if e2 == ty {
-                        let _ = v;
-                        return None;
-                    }
-                    self.is_class_go(e2, depth + 1)
-                } else {
-                    None
-                }
-            }
-        }
+
+    /// Lean's `isClassExpensive?`: reduce at reducible transparency under the binders of the original type.
+    fn is_class_reducing(&mut self, ty: Expr) -> Option<Name> {
+        self.with_transparency(super::Transparency::Reducible, |m| {
+            let saved = m.lctx;
+            let (_, body) = m.forall_telescope_reducing(ty);
+            let body = m.whnf(body);
+            let name = m.st.const_name(m.st.app_fn(body)).filter(|&c| m.info.is_class(c));
+            m.lctx = saved;
+            name
+        })
     }
 
     /// A local declaration that is not registered as a local instance.
@@ -574,3 +576,34 @@ pub enum LB3 {
 /// A universe substitution (parameters, levels) still to be applied to a constant's type.
 #[derive(Default)]
 pub struct LSub(SmallVec<[Name; 4]>, SmallVec<[Level; 4]>);
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Const, Env, Store};
+    use crate::info::ClassInfo;
+
+    #[test]
+    fn local_instance_type_can_reduce_to_a_class_under_a_binder() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let class = m.n("C");
+        let level = m.st.lv.succ(Level(0));
+        let ty = m.st.sort(level);
+        let prop = m.st.prop();
+        let class_ty = m.st.pi(Name::ANON, BI::Default, ty, prop);
+        m.env.push(Const { name: class, lparams: vec![], ty: class_ty, kind: Kind::Axiom, unsafe_: false });
+        m.info.classes.insert(class, ClassInfo::default());
+        let cls = m.st.cnst(class, &[]);
+        let f = m.st.bvar(0);
+        let arg = m.st.bvar(1);
+        let body = m.st.app(f, arg);
+        let body = m.st.mk(E::Let(Name::ANON, class_ty, cls, body, false));
+        let instance_ty = m.st.pi(Name::ANON, BI::Default, ty, body);
+        let ctx = m.lctx;
+        assert_eq!(m.is_class(instance_ty), Some(class));
+        assert_eq!(m.lctx, ctx);
+        let instance = m.push_local(Name::ANON, instance_ty, None, BI::Default, false);
+        assert_eq!(m.ctx_insts(m.lctx), vec![m.fvar_id(instance)]);
+    }
+}

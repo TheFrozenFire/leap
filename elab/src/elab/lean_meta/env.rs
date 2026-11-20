@@ -2625,6 +2625,131 @@ pub fn module_ir_decls<C: Core>(rt: &Rt<H<C>>, module: &str) -> Option<O> {
     rt.host.exts.module_ir_entries.get(module)?.get("Lean.IR.declMapExt").copied()
 }
 
+/// How build module `module`'s IR (its exported `.ir` entries, `exportIREntries`) differs from stock's `.ir` of the
+/// module: the IR declarations (`declMapExt`, by name) stock has that ours lacks, ours has that stock lacks, and those
+/// both have that differ, and the other extensions whose entries differ. Empty when they are the same Lean objects
+/// up to sharing.
+#[derive(Default, serde::Serialize)]
+pub struct IrDifference {
+    pub missing: Vec<String>,
+    pub extra: Vec<String>,
+    pub differ: Vec<String>,
+    pub extensions: Vec<String>,
+    /// The first differing declarations as Lean prints them (`declToString`): name, ours, stock's.
+    pub shown: Vec<(String, String, String)>,
+}
+
+impl IrDifference {
+    pub fn is_empty(&self) -> bool {
+        self.missing.is_empty() && self.extra.is_empty() && self.differ.is_empty() && self.extensions.is_empty()
+    }
+    /// The difference in a line: its first item of each kind, and their counts.
+    pub fn summary(&self) -> Option<String> {
+        if self.is_empty() {
+            return None;
+        }
+        let part = |what: &str, xs: &[String]| xs.first().map(|x| format!("{} {what} ({x}{})", xs.len(), if xs.len() > 1 { ", …" } else { "" }));
+        let parts: Vec<String> = [part("missing", &self.missing), part("extra", &self.extra), part("differing", &self.differ),
+            part("extensions differing", &self.extensions)].into_iter().flatten().collect();
+        Some(format!("IR: {}", parts.join("; ")))
+    }
+}
+
+pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDifference, String> {
+    let ours = rt.host.exts.module_ir_entries.get(module).ok_or_else(|| format!("no IR entries of {module}"))?.clone();
+    let stock_root = match rt.host.im.find_ir(module).map_err(|e| format!("{e}"))? {
+        Some(ir) => ir.root,
+        None => rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
+            .ok_or_else(|| format!("stock's .olean of {module} is not on the search path"))?[2].root,
+    };
+    let stock = Images::index_entries(unsafe { ctor_get(stock_root, lean_rt::region::module_data::ENTRIES) });
+    let mut out = IrDifference::default();
+    let mut exts: Vec<&String> = ours.keys().chain(stock.keys()).collect();
+    exts.sort();
+    exts.dedup();
+    let entries = |m: &FxHashMap<String, O>, k: &str| -> Vec<O> {
+        m.get(k).map_or(Vec::new(), |&a| (0..unsafe { array_size(a) }).map(|i| unsafe { array_get(a, i) }).collect())
+    };
+    let mut seen = FxHashSet::default();
+    for ext in exts {
+        let (a, b) = (entries(&ours, ext), entries(&stock, ext));
+        if ext == "Lean.IR.declMapExt" {
+            let name = |d: O| lean_rt::name::name_string(unsafe { ctor_get(d, 0) });
+            let by_name: FxHashMap<String, O> = b.iter().map(|&d| (name(d), d)).collect();
+            let ours_names: FxHashSet<String> = a.iter().map(|&d| name(d)).collect();
+            for &d in &a {
+                match by_name.get(&name(d)) {
+                    None => out.extra.push(name(d)),
+                    Some(&e) if !same_object(d, e, &mut seen) => {
+                        out.differ.push(name(d));
+                        if out.shown.len() < 5 {
+                            let f = rt.find_str("Lean.IR.declToString").expect("Lean.IR.declToString");
+                            let mut show = |x: O| -> R<String> {
+                                inc(x);
+                                let s = rt.call(f, &[x as u64])? as O;
+                                let t = unsafe { str_ref(s) }.to_string();
+                                dec(s);
+                                Ok(t)
+                            };
+                            let tr = |lean_rt::interp::Trap(t)| t;
+                            let (p, q) = (show(d).map_err(tr)?, show(e).map_err(tr)?);
+                            out.shown.push((name(d), p, q));
+                        }
+                    }
+                    Some(_) => {}
+                }
+            }
+            out.missing = b.iter().map(|&d| name(d)).filter(|n| !ours_names.contains(n)).collect();
+        } else if a.len() != b.len() || a.iter().zip(&b).any(|(&x, &y)| !same_object(x, y, &mut seen)) {
+            out.extensions.push(ext.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// Whether Lean objects `a` and `b` (borrowed) are the same value: the same constructor, scalars and fields, arrays,
+/// strings and numbers, whatever their sharing (`seen` holds the pairs already found the same).
+fn same_object(a: O, b: O, seen: &mut FxHashSet<(usize, usize)>) -> bool {
+    if a == b {
+        return true;
+    }
+    if is_scalar(a) || is_scalar(b) {
+        return false;
+    }
+    if !seen.insert((a as usize, b as usize)) {
+        return true;
+    }
+    unsafe {
+        let t = tag(a);
+        if t != tag(b) {
+            return false;
+        }
+        if t <= MAX_CTOR_TAG {
+            let n = ctor_num_objs(a);
+            if n != ctor_num_objs(b) {
+                return false;
+            }
+            // The scalar area, without the allocators' padding.
+            let scalars = ((*a).cs_sz as usize).min((*b).cs_sz as usize) - 8 - 8 * n;
+            let (sa, sb) = (ctor_scalar(a, n, 0) as *const u8, ctor_scalar(b, n, 0) as *const u8);
+            if std::slice::from_raw_parts(sa, scalars) != std::slice::from_raw_parts(sb, scalars) {
+                return false;
+            }
+            return (0..n).all(|i| same_object(ctor_get(a, i), ctor_get(b, i), seen));
+        }
+        match t {
+            ARRAY => array_size(a) == array_size(b) && (0..array_size(a)).all(|i| same_object(array_get(a, i), array_get(b, i), seen)),
+            STRING => str_bytes(a) == str_bytes(b),
+            SCALAR_ARRAY => {
+                let bytes = |o: O| std::slice::from_raw_parts(sarray_data(o) as *const u8, array_size(o) * (*o).other as usize);
+                (*a).other == (*b).other && bytes(a) == bytes(b)
+            }
+            MPZ => mpz_value(a) == mpz_value(b),
+            _ => false,
+        }
+    }
+}
+
 /// The build's modules among those module `module`'s environment imports.
 pub fn build_imports<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Vec<String>> {
     let builds: Vec<Name> = imported(rt, module)?.srcs.iter().filter_map(|(s, _)| match s { Src::Build(n) => Some(*n), Src::Image(_) => None }).collect();
@@ -3444,9 +3569,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 // `Meta.realizeConst (forConst) (constName) (realize)` and the Meta and Core contexts and states: `realize` runs
-// in the caller's context when the branch lacks the constant (missing, or made on an earlier declaration's
-// asynchronous branch, whose records the module already has). Stock runs it in a fresh Core and Meta state, which a
-// single engine context cannot stand beside; what it adds (through `addDecl`) is the same. As stock's, it names
+// when the branch lacks the constant (missing, or made on an earlier declaration's asynchronous branch, whose records
+// the module already has), in a fresh `Meta.Context` as stock's (the default configuration, whatever the caller's
+// transparency, and an empty local context). Stock also gives it a fresh Core and Meta state, which a single engine
+// context cannot stand beside; what it adds (through `addDecl`) is the same. As stock's, it names
 // auxiliary declarations under the constant's name (`withDeclNameForAuxNaming`, the private name under this module
 // for a private constant), and the caller's generator moves past a child (`wrapAsyncAsSnapshot`).
 fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -3459,6 +3585,8 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let s = format!("trying to realize `Lean.ConstantInfo` value but `enableRealizationsForConst` must be called for '{}' first", rt.host.elab().m.st_ref().names.display(for_const));
         return super::boundary::meta_error(rt, &s);
     }
+    let fresh = rt.find_str("Leap.freshMetaContext").expect("Leap.freshMetaContext");
+    let meta_ctx = rt.call(fresh, &[bx(0) as u64])? as O;
     let older = !rt.host.elab().m.is_hidden(for_const);
     let again = rt.host.elab().m.find(n).is_some();
     let env0 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
@@ -3472,10 +3600,11 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let prefix = super::syntax::lean_name(&mut rt.host, prefix);
     super::boundary::set_core_decl_ngen(a[6] as O, mk(0, &[prefix, bx(1), bx(0)], 0));
     rt.host.realizing.push(older.then_some(for_const));
-    for &x in &a[2..7] {
-        inc(x as O);
+    let args = [meta_ctx, a[4] as O, a[5] as O, a[6] as O, a[7] as O];
+    inc(a[2] as O);
+    for &state_or_context in &args[1..4] {
+        inc(state_or_context);
     }
-    let args: Vec<O> = a[3..8].iter().map(|&x| x as O).collect();
     let r = rt.apply(a[2] as O, &args);
     rt.host.realizing.pop();
     super::boundary::set_core_decl_ngen(a[6] as O, caller_gen);

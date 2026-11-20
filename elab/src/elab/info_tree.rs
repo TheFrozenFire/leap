@@ -291,7 +291,17 @@ impl<C: Core> Elab<C> {
     /// their syntax, `mkPatternWithRef`, for `savePatternInfo`).
     pub(crate) fn with_term_info_context(&mut self, elaborator: Elaborator, stx: &Syntax, expected: Option<Expr>, f: impl FnOnce(&mut Self) -> R<Expr>) -> R<Expr> {
         if self.in_pattern {
-            return f(self);
+            let e = f(self)?;
+            let key = self.m.k().pattern_ref;
+            if let E::MData(kv, _) = self.m.st_ref().get(e)
+                && matches!(self.m.st_ref().kv_get(kv, key), Some(crate::expr::KVal::Syntax(_)))
+            {
+                return Ok(e);
+            }
+            let src = self.parser_view.as_ref().map_or_else(|| "".into(), |v| v.src.clone());
+            let stx = crate::expr::syntax_value::SyntaxValue::capture(stx, &self.m.st_ref().names, &src);
+            let kv = self.m.st().kv(&[(key, crate::expr::KVal::Syntax(stx.into()))]);
+            return Ok(self.m.st().mdata(kv, e));
         }
         self.with_info_context(
             f,

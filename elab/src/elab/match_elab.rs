@@ -1007,7 +1007,7 @@ impl<C: Core> Elab<C> {
         }
         // `elabPatterns`.
         let (ps, mt) = self.with_synthesize(|me| me.elab_patterns(&patterns, discrs.len(), match_type))?;
-        let (decls, pats, mt) = self.to_dep_elim_patterns(&explicit, &pvars, &ps, mt)?;
+        let (decls, pats, mt) = self.to_dep_elim_patterns(&explicit, &ps, mt)?;
         let eqs = self.alt_eqs(discrs, &pats)?;
         let mt = self.m.instantiate_mvars(mt);
         let (h, _) = self.m.st_ref().app_args(mt);
@@ -1109,8 +1109,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `ToDepElimPattern.main`: the patterns normalized, their variables (explicit ones and the metavariables
     /// left for implicit ones) redeclared in dependency order, and the patterns as `Pattern`s over them.
-    /// `binders`: the explicit variables' syntax, which their binders' info is recorded at (`savePatternInfo`).
-    pub(super) fn to_dep_elim_patterns(&mut self, explicit: &[u32], binders: &[Syntax], ps: &[Expr], match_type: Expr) -> R<(Vec<u32>, Vec<Pattern>, Expr)> {
+    pub(super) fn to_dep_elim_patterns(&mut self, explicit: &[u32], ps: &[Expr], match_type: Expr) -> R<(Vec<u32>, Vec<Pattern>, Expr)> {
         let mut st = DepElim { explicit: explicit.to_vec(), vars: Vec::new(), mvar_names: Vec::new() };
         let mut ps2 = Vec::new();
         for &p in ps {
@@ -1135,6 +1134,7 @@ impl<C: Core> Elab<C> {
         let mut decls = Vec::new();
         let mut names = st.mvar_names;
         for &p in ps2.iter().rev() {
+            let p = self.erase_pattern_refs(p);
             self.set_mvar_user_names_at(p, &vars, &mut names, &mut std::collections::HashSet::new())?;
         }
         for &v in &vars {
@@ -1174,37 +1174,88 @@ impl<C: Core> Elab<C> {
         let mut pats = Vec::new();
         for p in ps2 {
             let p = self.unpack_apply(&s, &ms, p);
-            let p = self.m.st().replace(p, &mut Self::reduce_pattern_binder_type);
+            let p = self.save_pattern_info(p, false)?;
             pats.push(self.dep_to_pattern(p)?);
         }
         let mt = self.unpack_apply(&s, &ms, match_type);
         let mt = self.erase_pattern_annotations(mt);
-        // `savePatternInfo`: each explicit pattern variable's binder, with its variable in the alternative.
-        for (stx, x) in binders.iter().zip(explicit) {
-            if let Some(&y) = s.get(x) {
-                self.add_local_var_info(stx, y);
-            }
-        }
         Ok((decls, pats, mt))
     }
 
-    /// `savePatternInfo` rebuilds each lambda and forall using `mkBinding`, which head-beta reduces its domain.
-    fn reduce_pattern_binder_type(st: &mut crate::env::Store, e: Expr, _: u32) -> Option<Expr> {
-        let kind = st.get(e);
-        let (name, bi, ty, body) = match kind {
-            E::Lam(name, bi, ty, body) | E::Pi(name, bi, ty, body) => (name, bi, ty, body),
-            _ => return None,
-        };
-        if !matches!(st.get(ty), E::App(..)) || !matches!(st.get(st.app_fn(ty)), E::Lam(..)) {
-            return None;
+    /// `savePatternInfo`: restore term info in the pattern variables' context and remove its source annotations.
+    fn save_pattern_info(&mut self, e: Expr, inaccessible: bool) -> R<Expr> {
+        use super::info_tree::Elaborator;
+        match self.m.st_ref().get(e) {
+            E::MData(kv, b) => {
+                let key = self.m.k().pattern_ref;
+                if let Some(crate::expr::KVal::Syntax(stx)) = self.m.st_ref().kv_get(kv, key) {
+                    if !self.info.enabled {
+                        return self.save_pattern_info(b, inaccessible);
+                    }
+                    let stx = stx.clone().to_syntax(&mut self.m.st().names);
+                    return self.with_info_context(
+                        |me| me.save_pattern_info(b, inaccessible),
+                        |me, &p| me.mk_term_info(Elaborator::Anonymous, &stx, p, None, None,
+                            !inaccessible && matches!(me.m.st_ref().get(p), E::FVar(_))),
+                        |me| me.mk_partial_term_info(Elaborator::Anonymous, &stx, None, None),
+                    );
+                }
+                let inaccessible = inaccessible || self.inaccessible_of(e).is_some();
+                let b = self.save_pattern_info(b, inaccessible)?;
+                Ok(self.m.st().mdata(kv, b))
+            }
+            E::App(f, a) => {
+                let f = self.save_pattern_info(f, inaccessible)?;
+                let a = self.save_pattern_info(a, inaccessible)?;
+                Ok(self.m.st().app(f, a))
+            }
+            E::Proj(n, i, x) => {
+                let x = self.save_pattern_info(x, inaccessible)?;
+                Ok(self.m.st().mk(E::Proj(n, i, x)))
+            }
+            k @ (E::Lam(n, _, t, b) | E::Pi(n, _, t, b) | E::Let(n, t, _, b, _)) => {
+                let t = self.save_pattern_info(t, inaccessible)?;
+                let (bi, v, nd) = match k {
+                    E::Pi(_, bi, _, _) | E::Lam(_, bi, _, _) => (bi, None, false),
+                    E::Let(_, _, v, _, nd) => (BI::Default, Some(self.save_pattern_info(v, inaccessible)?), nd),
+                    _ => unreachable!(),
+                };
+                let saved = self.m.lctx();
+                let x = self.m.push_local(n, t, v, bi, nd);
+                let b = self.m.st().instantiate1(b, x);
+                let result = self.save_pattern_info(b, inaccessible).and_then(|b| {
+                    match k {
+                        E::Pi(..) => self.m.mk_forall(&[x], b),
+                        E::Let(..) => {
+                            let id = self.m.fvar_id(x);
+                            self.m.mk_let_fvars(&[id], b, true)
+                        }
+                        _ => self.m.mk_lambda(&[x], b),
+                    }
+                });
+                self.m.set_lctx(saved);
+                result
+            }
+            _ => Ok(e),
         }
-        let ty = st.replace(ty, &mut Self::reduce_pattern_binder_type);
-        let ty = st.head_beta(ty);
-        let body = st.replace(body, &mut Self::reduce_pattern_binder_type);
-        Some(match kind {
-            E::Pi(..) => st.pi(name, bi, ty, body),
-            _ => st.lam(name, bi, ty, body),
-        })
+    }
+
+    fn erase_pattern_refs(&mut self, e: Expr) -> Expr {
+        let key = self.m.k().pattern_ref;
+        fn erase(st: &mut crate::env::Store, key: Name, e: Expr) -> Expr {
+            if st.ex.flags(e) & crate::expr::F_MDATA == 0 { return e; }
+            st.replace(e, &mut |st, e, _| {
+                if st.ex.flags(e) & crate::expr::F_MDATA == 0 {
+                    return Some(e);
+                }
+                match st.get(e) {
+                    E::MData(kv, b) if matches!(st.kv_get(kv, key), Some(crate::expr::KVal::Syntax(_))) =>
+                        Some(erase(st, key, b)),
+                    _ => None,
+                }
+            })
+        }
+        erase(self.m.st(), key, e)
     }
 
     /// `e` with its metavariables instantiated and the pattern variables, free variables (`s`) and metavariables
@@ -1288,22 +1339,27 @@ impl<C: Core> Elab<C> {
 
     /// `eraseInaccessibleAnnotations` and `erasePatternRefAnnotations`.
     fn erase_pattern_annotations(&mut self, e: Expr) -> Expr {
+        let e = self.erase_pattern_refs(e);
+        self.erase_inaccessible(e)
+    }
+
+    fn erase_inaccessible(&mut self, e: Expr) -> Expr {
         match self.m.st_ref().get(e) {
-            E::MData(_, x) if self.inaccessible_of(e).is_some() => self.erase_pattern_annotations(x),
+            E::MData(_, x) if self.inaccessible_of(e).is_some() => self.erase_inaccessible(x),
             E::App(f, a) => {
-                let (f2, a2) = (self.erase_pattern_annotations(f), self.erase_pattern_annotations(a));
+                let (f2, a2) = (self.erase_inaccessible(f), self.erase_inaccessible(a));
                 if (f2, a2) == (f, a) { e } else { self.m.st().app(f2, a2) }
             }
             E::Lam(n, bi, t, b) => {
-                let (t2, b2) = (self.erase_pattern_annotations(t), self.erase_pattern_annotations(b));
+                let (t2, b2) = (self.erase_inaccessible(t), self.erase_inaccessible(b));
                 if (t2, b2) == (t, b) { e } else { self.m.st().lam(n, bi, t2, b2) }
             }
             E::Pi(n, bi, t, b) => {
-                let (t2, b2) = (self.erase_pattern_annotations(t), self.erase_pattern_annotations(b));
+                let (t2, b2) = (self.erase_inaccessible(t), self.erase_inaccessible(b));
                 if (t2, b2) == (t, b) { e } else { self.m.st().pi(n, bi, t2, b2) }
             }
             E::MData(kv, x) => {
-                let x2 = self.erase_pattern_annotations(x);
+                let x2 = self.erase_inaccessible(x);
                 if x2 == x { e } else { self.m.st().mk(E::MData(kv, x2)) }
             }
             _ => e,
@@ -1350,6 +1406,17 @@ impl<C: Core> Elab<C> {
         if let Some(x) = self.inaccessible_of(e) {
             return self.dep_process_inaccessible(st, x, user_name);
         }
+        if let E::MData(kv, b) = self.m.st_ref().get(e)
+            && matches!(self.m.st_ref().kv_get(kv, self.m.k().pattern_ref), Some(crate::expr::KVal::Syntax(_)))
+        {
+            let b = self.dep_normalize(st, b, user_name)?;
+            if let E::MData(inner, _) = self.m.st_ref().get(b)
+                && matches!(self.m.st_ref().kv_get(inner, self.m.k().pattern_ref), Some(crate::expr::KVal::Syntax(_)))
+            {
+                return Ok(b);
+            }
+            return Ok(self.m.st().mdata(kv, b));
+        }
         if let Some((t, xs)) = self.array_lit(e) {
             let mut ys = Vec::new();
             for x in xs {
@@ -1387,18 +1454,18 @@ impl<C: Core> Elab<C> {
             }
             return err(format!("Invalid pattern {}", self.show(e)));
         }
-        let e2 = self.m.whnf(e);
+        let e2 = self.whnf_preserving_pattern_refs(e);
         if e2 != e {
             return self.dep_normalize(st, e2, user_name);
         }
         let Some(c) = self.m.st_ref().const_name(h) else {
             let e2 = self.m.instantiate_mvars(e);
-            let e2 = self.erase_pattern_annotations(e2);
+            let e2 = self.erase_inaccessible(e2);
             return Ok(self.mk_inaccessible(e2));
         };
         let Some(Kind::Ctor { nparams, nfields, .. }) = self.m.const_kind(c).cloned() else {
             let e2 = self.m.instantiate_mvars(e);
-            let e2 = self.erase_pattern_annotations(e2);
+            let e2 = self.erase_inaccessible(e2);
             return Ok(self.mk_inaccessible(e2));
         };
         let args = self.m.st_ref().app_args(e).1.to_vec();
@@ -1412,6 +1479,34 @@ impl<C: Core> Elab<C> {
         Ok(self.m.st().apps(h, &new_args))
     }
 
+    /// Keep references on surviving subterms when reduction exposes a match pattern.
+    fn whnf_preserving_pattern_refs(&mut self, e: Expr) -> Expr {
+        let whnf = self.m.whnf(e);
+        if whnf == e || self.m.st_ref().ex.flags(e) & crate::expr::F_MDATA == 0 || self.m.is_constructor_app(whnf).is_some() {
+            return whnf;
+        }
+        let key = self.m.k().pattern_ref;
+        let mut refs = rustc_hash::FxHashMap::default();
+        self.m.st().replace(e, &mut |st, x, _| {
+            if st.ex.flags(x) & crate::expr::F_MDATA == 0 { return Some(x); }
+            if let E::MData(kv, b) = st.get(x)
+                && matches!(st.kv_get(kv, key), Some(crate::expr::KVal::Syntax(_)))
+            {
+                refs.insert(b, x);
+            }
+            None
+        });
+        if refs.is_empty() { return whnf; }
+        self.m.st().replace(whnf, &mut |st, x, _| {
+            if let E::MData(kv, _) = st.get(x)
+                && matches!(st.kv_get(kv, key), Some(crate::expr::KVal::Syntax(_)))
+            {
+                return Some(x);
+            }
+            refs.get(&x).copied()
+        })
+    }
+
     fn dep_add_var(&mut self, st: &mut DepElim, e: Expr) {
         if !st.vars.contains(&e) {
             st.vars.push(e);
@@ -1419,37 +1514,39 @@ impl<C: Core> Elab<C> {
     }
 
     fn dep_process_var(&mut self, st: &mut DepElim, e: Expr, user_name: Name) -> Expr {
-        if st.vars.contains(&e) {
-            let e2 = self.erase_pattern_annotations(e);
+        let bare = self.erase_pattern_refs(e);
+        if st.vars.contains(&bare) {
+            let e2 = self.erase_inaccessible(e);
             return self.mk_inaccessible(e2);
         }
         // A named pattern hole can be assigned to an unnamed implicit field.
         // Keep its outer name when abstracting the field as a pattern variable.
-        if !user_name.is_anon() && matches!(self.m.st_ref().get(e), E::MVar(_)) {
-            st.mvar_names.push((e, user_name));
+        if !user_name.is_anon() && matches!(self.m.st_ref().get(bare), E::MVar(_)) {
+            st.mvar_names.push((bare, user_name));
         }
-        st.vars.push(e);
+        st.vars.push(bare);
         e
     }
 
     fn dep_process_inaccessible(&mut self, st: &mut DepElim, e: Expr, user_name: Name) -> R<Expr> {
-        if let E::FVar(_) = self.m.st_ref().get(e) {
-            return Ok(if self.is_explicit_pattern_var(st, e) { self.dep_process_var(st, e, user_name) } else { self.mk_inaccessible(e) });
+        let bare = self.erase_pattern_refs(e);
+        if let E::FVar(_) = self.m.st_ref().get(bare) {
+            return Ok(if self.is_explicit_pattern_var(st, bare) { self.dep_process_var(st, e, user_name) } else { self.mk_inaccessible(e) });
         }
-        let (h, _) = self.m.st_ref().app_args(e);
+        let (h, _) = self.m.st_ref().app_args(bare);
         if let E::MVar(m) = self.m.st_ref().get(h) {
             let user_name = if user_name.is_anon() { self.m.mdecl(m).user_name } else { user_name };
-            let e2 = self.m.instantiate_mvars(e);
-            if e2 != e {
+            let e2 = self.m.instantiate_mvars(bare);
+            if e2 != bare {
                 return self.dep_process_inaccessible(st, e2, user_name);
             }
-            if matches!(self.m.st_ref().get(e), E::MVar(_)) {
-                return Ok(self.dep_process_var(st, e, user_name));
+            if matches!(self.m.st_ref().get(bare), E::MVar(_)) {
+                return Ok(self.dep_process_var(st, bare, user_name));
             }
             return err(format!("Invalid pattern {}", self.show(e)));
         }
         let e2 = self.m.instantiate_mvars(e);
-        let e2 = self.erase_pattern_annotations(e2);
+        let e2 = self.erase_inaccessible(e2);
         Ok(self.mk_inaccessible(e2))
     }
 

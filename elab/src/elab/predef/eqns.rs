@@ -77,7 +77,16 @@ impl<C: Core> Elab<C> {
     /// Whether `c` is defined by recursion (Lean's `isRecursiveDefinition`).
     pub(in crate::elab) fn is_recursive_definition(&self, c: Name) -> bool {
         let i = self.m.info();
-        i.structural_rec.contains_key(&c) || i.wf_rec.contains(&c) || i.partial_fixpoint.contains(&c)
+        if i.structural_rec.contains_key(&c) || i.wf_rec.contains(&c) || i.partial_fixpoint.contains(&c) {
+            return true;
+        }
+        // WF also marks its packed function as recursive. Its equation info belongs to the source
+        // declaration, which is the prefix chosen by `mutualName` for a separate packed function.
+        let owner = self.m.st_ref().names.prefix(c);
+        match self.rec_eqn_infos.get(&owner) {
+            Some(info) => matches!(&**info, super::fun_ind::RecEqnInfo::Wf { non_rec, .. } if *non_rec == c),
+            None => self.m.env().wf.get(&owner).is_some_and(|info| info.non_rec == c),
+        }
     }
 
     /// The functions of `c`'s recursive clique (Lean's `info.all` of a recursive definition), empty for a
