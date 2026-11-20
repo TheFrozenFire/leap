@@ -1435,6 +1435,14 @@ unsafe def defaultInstanceEntries (n cls : Name) (priority : Nat) : IO (Array Re
   let e : DefaultInstanceEntry := { className := cls, instanceName := n, priority }
   return #[recordEntry defaultInstanceExtension.name e]
 
+/-- The source ranges of declaration `n` (`addDeclarationRanges`): the declaration's and its name's, each as line,
+column and UTF-16 column of its start and its end. -/
+unsafe def declRangeEntries (n : Name) (range selection : Array Nat) : IO (Array RecordEntry) := do
+  let mk (a : Array Nat) : DeclarationRange :=
+    { pos := ⟨a[0]!, a[1]!⟩, charUtf16 := a[2]!, endPos := ⟨a[3]!, a[4]!⟩, endCharUtf16 := a[5]! }
+  let r : DeclarationRanges := { range := mk range, selectionRange := mk selection }
+  return #[recordEntry declRangeExt.name (n, r)]
+
 /-- The alias `a` of `t` (`export`). -/
 unsafe def aliasEntries (a t : Name) : IO (Array RecordEntry) :=
   return #[recordEntry aliasExtension.name ((a, t) : AliasEntry)]

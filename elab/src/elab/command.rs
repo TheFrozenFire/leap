@@ -347,6 +347,7 @@ impl<C: Core> Elab<C> {
     /// as `mkDeclName` does (the current namespace, `_root_`, `private`), elaborated, and its constants added as
     /// `addDecl` adds them, the auxiliary ones in their order around it.
     pub(super) fn file_declaration(&mut self, c: &Syntax) -> R<()> {
+        let source = c;
         let c = &self.instance_decl(c)?;
         let d = c.arg(1);
         let k = d.kind();
@@ -369,8 +370,8 @@ impl<C: Core> Elab<C> {
             id(&d).map(|n| super::hygiene::names_hash(names, &[n]))
         };
         match hint {
-            Some(h) => self.with_decl_quot_context(h, |me| me.file_declaration_in_context(c)),
-            None => self.file_declaration_in_context(c),
+            Some(h) => self.with_decl_quot_context(h, |me| me.file_declaration_in_context(c, source)),
+            None => self.file_declaration_in_context(c, source),
         }
     }
 
@@ -381,7 +382,8 @@ impl<C: Core> Elab<C> {
         self.m.set_hidden(&existing);
     }
 
-    fn file_declaration_in_context(&mut self, c: &Syntax) -> R<()> {
+    /// `c`, the declaration command `source` with an instance's attribute and name made explicit.
+    fn file_declaration_in_context(&mut self, c: &Syntax, source: &Syntax) -> R<()> {
         let mods = c.arg(0);
         let d = c.arg(1);
         let k = d.kind();
@@ -402,6 +404,7 @@ impl<C: Core> Elab<C> {
         self.reset();
         self.hide_existing_file_targets(&[name]);
         self.decl_name = name;
+        self.add_builtin_declaration_ranges(name, source);
         self.set_exporting(!private);
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
@@ -471,6 +474,7 @@ impl<C: Core> Elab<C> {
             }
             return err("invalid use of 'nonrec' modifier in 'mutual' block");
         }
+        let sources = cmds.clone();
         let cmds = cmds.iter().map(|c| self.instance_decl(c)).collect::<R<Vec<_>>>()?;
         let ids: Vec<_> = cmds.iter().map(|c| {
             let d = c.arg(1);
@@ -487,6 +491,9 @@ impl<C: Core> Elab<C> {
             }
             me.reset();
             me.hide_existing_file_targets(&names);
+            for (c, &n) in sources.iter().zip(&names) {
+                me.add_builtin_declaration_ranges(n, c);
+            }
             let mut views = Vec::new();
             for (i, d) in cmds.iter().enumerate() {
                 views.push(me.mutual_view(d, names[i], privates[i])?);
@@ -566,6 +573,66 @@ impl<C: Core> Elab<C> {
         self.decl_attrs = saved;
         applied?;
         self.decl_finish(c, name, el.kind == super::decl::DeclKind::Abbrev)
+    }
+
+    /// `addDeclarationRangesFromSyntax`: `decl`'s range is `range`'s and its selection range `selection`'s (`range`'s
+    /// when `selection` has none); nothing when `range` has no position or `decl` is anonymous.
+    pub(super) fn add_declaration_ranges(&mut self, decl: Name, range: &Syntax, selection: &Syntax) {
+        if decl == Name::ANON {
+            return;
+        }
+        let Some(r) = self.declaration_range(range) else { return };
+        let selection = self.declaration_range(selection).unwrap_or(r);
+        let rec = crate::record::Record::DeclRanges { name: decl, range: r, selection };
+        self.m.add_entry(&rec);
+        self.effects.entries.push(rec);
+    }
+
+    /// `addDeclarationRangesForBuiltin`: the range of the declaration command `c` (modifiers and declaration), its
+    /// selection the declaration's name (`getDeclarationSelectionRef`); none for an `example`.
+    ///
+    /// A declaration named `A.b` is elaborated as `b` in namespace `A` (`expandDeclNamespace?`), whose identifier
+    /// `setDeclIdName` makes with the head information of the declaration's `declId` (for syntax a quotation made, the
+    /// quotation's).
+    pub(super) fn add_builtin_declaration_ranges(&mut self, decl: Name, c: &Syntax) {
+        let d = c.arg(1);
+        if d.kind() == self.k.example {
+            return;
+        }
+        let selection = self.declaration_selection_ref(&d);
+        let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
+        let id = if decl_id.is_ident() { decl_id.ident_name() } else { decl_id.arg(0).ident_name() };
+        let namespaced = match id {
+            Some(n) => {
+                let root = self.m.k().root_prefix;
+                let names = &mut self.m.st().names;
+                let n = names.erase_macro_scopes(n);
+                names.strip_prefix(root, n).is_none() && names.prefix(n) != Name::ANON && names.last_str(n).is_some()
+            }
+            None => false,
+        };
+        let selection = match (namespaced, decl_id.head_info()) {
+            (false, _) => selection,
+            (true, Some(info)) => Syntax::with_info(crate::syntax::Node::Atom("".into()), info),
+            (true, None) => Syntax::missing(),
+        };
+        self.add_declaration_ranges(decl, c, &selection);
+    }
+
+    /// `getDeclarationRange?` (`DeclarationRange.ofStringPositions`): the line, column and UTF-16 column of the start
+    /// and the end of `stx` in the file.
+    fn declaration_range(&self, stx: &Syntax) -> Option<[u32; 6]> {
+        let (start, stop) = (stx.head_pos()?, stx.tail_end()?);
+        let src = &self.parser_view.as_ref()?.src;
+        let at = |i: u32| -> Option<[u32; 3]> {
+            let prefix = src.get(..i as usize)?;
+            let line_start = prefix.rfind('\n').map_or(0, |k| k + 1);
+            let line = &prefix[line_start..];
+            Some([1 + prefix.bytes().filter(|&b| b == b'\n').count() as u32, line.chars().count() as u32,
+                line.encode_utf16().count() as u32])
+        };
+        let (a, b) = (at(start)?, at(stop)?);
+        Some([a[0], a[1], a[2], b[0], b[1], b[2]])
     }
 
     /// A declaration's `protected` and attributes, applied after `addDecl` (Lean's `applyAttributes`).
@@ -683,6 +750,7 @@ impl<C: Core> Elab<C> {
             if names.contains(&name) {
                 return err(format!("'{}' has already been declared", self.m.st_ref().names.display(name)));
             }
+            self.add_builtin_declaration_ranges(name, c);
             names.push(name);
         }
         if let Some((_, &name)) = cmds.iter().zip(&names).find(|(c, _)| (c.arg(0).arg(5).nargs() > 0) != unsafe_) {
@@ -871,6 +939,20 @@ impl<C: Core> Elab<C> {
             let applied = self.apply_decl_attrs_at(n, a, true);
             self.decl_attrs = false;
             applied?;
+        }
+        // Each constructor's range (`inductiveSyntaxToView`'s `addDeclarationRangesFromSyntax ctorName ctor ctor[3]`).
+        for (c, &n) in cmds.iter().zip(&names) {
+            let d = c.arg(1);
+            if d.kind() == self.k.structure {
+                continue;
+            }
+            let ctors = match self.m.find(n).map(|k| &k.kind) {
+                Some(crate::env::Kind::Induct { ctors, .. }) => ctors.clone(),
+                _ => Vec::new(),
+            };
+            for (ctor, k) in d.arg(4).args().iter().zip(ctors) {
+                self.add_declaration_ranges(k, ctor, &ctor.arg(3));
+            }
         }
         // `addTermInfoViews`: each type's name, and each constructor's written in the source, binds its constant.
         self.with_save_info_context(|me| {

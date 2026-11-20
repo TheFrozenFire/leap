@@ -392,7 +392,8 @@ impl Info {
             }
             Record::FunIndInfo { .. } | Record::CongrKinds { .. } | Record::UnificationHint { .. } | Record::Macro { .. }
             | Record::TermElab { .. } | Record::DeprecatedArg { .. } | Record::GrindSymbolPrio { .. } | Record::GrindEmatch { .. }
-            | Record::GrindExt { .. } | Record::GrindCases { .. } | Record::GrindInj { .. } | Record::GrindFunCC { .. } => {}
+            | Record::GrindExt { .. } | Record::GrindCases { .. } | Record::GrindInj { .. } | Record::GrindFunCC { .. }
+            | Record::DeclRanges { .. } => {}
         }
     }
 }

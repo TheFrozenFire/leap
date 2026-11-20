@@ -979,6 +979,11 @@ opaque eqnsEntries (env : Environment) (i : ModuleIdx) : Array (Name × Array Na
 def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Unit := do
   for (decl, thms) in eqnsEntries env i do
     o.emit [("eqns", nameToJson decl), ("thms", Json.arr (thms.map nameToJson))]
+  -- A declaration's source ranges (`addDeclarationRanges`): line, column and UTF-16 column of the start and the end.
+  let rangeJson (r : DeclarationRange) : Json :=
+    toJson [r.pos.line, r.pos.column, r.charUtf16, r.endPos.line, r.endPos.column, r.endCharUtf16]
+  for (decl, r) in declRangeExt.toPersistentEnvExtension.getModuleEntries env i do
+    o.emit [("declRanges", nameToJson decl), ("range", rangeJson r.range), ("selection", rangeJson r.selectionRange)]
   for e in Meta.instanceExtension.ext.getModuleEntries env i do
     let (scope, e) := scopeOf e
     let some n := e.globalName? | continue

@@ -21,6 +21,7 @@ impl<C: Core> Elab<C> {
         self.aux_name_idx = 1;
         self.aux_name_parents.clear();
         self.set_exporting(!private);
+        self.add_builtin_declaration_ranges(name, c);
         let decl_id = d.arg(1);
         let mut user_univs = self.scope.univs.clone();
         if decl_id.arg(1).nargs() > 0 {
