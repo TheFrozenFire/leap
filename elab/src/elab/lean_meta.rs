@@ -2622,6 +2622,10 @@ impl<C: Core> Elab<C> {
 
     fn publish_lean_const(&mut self, c: crate::env::Const, export: crate::modules::Exported) -> R<()> {
         let name = c.name;
+        // The kernel's `alreadyDeclared`.
+        if self.m.env().get(name).is_some() {
+            return err(format!("(kernel) constant has already been declared '{}'", self.m.st_ref().names.display(name)));
+        }
         self.m.add_const(c, export);
         self.register_name_prefixes(name)?;
         // The environment's copy, whose terms outlive this command's.
