@@ -200,16 +200,22 @@ impl<C: Core> Elab<C> {
             let t = me.m.instantiate_mvars(t);
             me.m.mk_forall(&xs, t)
         });
-        let name = match header {
-            Ok((t, _)) => self.base_name_with_suffix("inst", t),
-            Err(e) => Err(e),
-        };
+        let name = header.and_then(|(t, _)| self.base_name_with_suffix("inst", t));
         self.m.set_lctx(lctx);
         self.level_names = univs;
         self.section_fvars = section_fvars;
         self.reset();
         self.restore_elab(&saved);
-        self.unused_base_name(name?)
+        // `mkBaseNameWithSuffix'`: when the binders or type do not elaborate on their own, `mkFreshUserName `inst`.
+        let name = match name {
+            Ok(n) => n,
+            Err(_) => {
+                let inst = self.m.n("inst");
+                let k = self.fresh_macro_scope();
+                self.add_scope(inst, k)
+            }
+        };
+        self.unused_base_name(name)
     }
 
     /// `mkUnusedBaseName`: `name`, or `name_i` for the first `i` from 1 on, whichever the current namespace does not

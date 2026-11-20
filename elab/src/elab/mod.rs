@@ -227,9 +227,10 @@ pub struct Elab<C: Core> {
     /// The default values of the structure being elaborated, by field (`addDefaults`): over the fields' locals
     /// while its constructor is elaborated, then closed over its parameters.
     pub struct_defaults: Vec<(Name, Expr)>,
-    /// The defaults the structure being elaborated inherits, by field: from each ancestor that has one for the field
-    /// (`getFieldDefault?`), as `struct_defaults`; the first in the resolution order is the field's.
-    pub struct_inherited_defaults: Vec<(Name, Name, Expr)>,
+    /// Inherited default values selected by the structure's resolution order, abstracted as `struct_defaults`.
+    pub struct_inherited_defaults: Vec<(Name, Expr)>,
+    /// Tactic defaults for all constructor fields after resolving overrides and inheritance.
+    struct_resolved_tactics: rustc_hash::FxHashMap<Name, Name>,
     /// The auto-param tactics of the structure being elaborated, by field: their `S.x._autoParam` constants.
     pub struct_auto_params: Vec<(Name, Name)>,
     /// The fields of the structure being elaborated declared `protected`.
@@ -365,9 +366,7 @@ pub struct Elab<C: Core> {
     aux_restore: Vec<decl::AuxRestore>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
-    pub module_matchers: Vec<Name>,
-    /// Subset of `module_matchers` created with `bootstrap.genMatcherCode = false` (`MatcherKey.compile = false`).
-    pub module_uncompiled_matchers: rustc_hash::FxHashSet<Name>,
+    pub module_matchers: Vec<matcher::ModuleMatcher>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
     pub(in crate::elab) module_macros: Vec<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// The declaration order of the module's native macros.
@@ -503,6 +502,7 @@ impl<C: Core> Elab<C> {
             struct_parents: Vec::new(),
             struct_defaults: Vec::new(),
             struct_inherited_defaults: Vec::new(),
+            struct_resolved_tactics: Default::default(),
             struct_auto_params: Vec::new(),
             struct_protected: Vec::new(),
             struct_param_overrides: Vec::new(),
@@ -556,7 +556,6 @@ impl<C: Core> Elab<C> {
             marked_meta: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
-            module_uncompiled_matchers: Default::default(),
             module_macros: Vec::new(),
             macro_seq: 0,
             module_aux_lemmas: Vec::new(),

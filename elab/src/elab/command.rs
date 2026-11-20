@@ -319,7 +319,6 @@ impl<C: Core> Elab<C> {
         self.new_entries.clear();
         self.marked_meta.clear();
         self.module_matchers.clear();
-        self.module_uncompiled_matchers.clear();
         self.module_macros.clear();
         self.command_aux_name_idx = 1;
         self.module_aux_lemmas.clear();
@@ -1073,50 +1072,15 @@ impl<C: Core> Elab<C> {
             });
             field_names.push(fname);
         }
-        // Lean's resolution order: direct parents constrain the merge before inherited orders.
-        let mut lists = vec![direct.iter().map(|parent| parent.structure).collect::<Vec<_>>()];
-        for p in &direct {
-            let parent = p.structure;
-            let order = self.m.info().structures.get(&parent).map(|si| si.resolution_order.clone()).unwrap_or_default();
-            lists.push(if order.is_empty() { vec![parent] } else { order });
-        }
-        let mut order = vec![s];
-        lists.retain(|l| !l.is_empty());
-        while !lists.is_empty() {
-            let head = (1..=lists.len()).rev().find_map(|n| {
-                let prefix = &lists[..n];
-                prefix.iter().map(|l| l[0]).find(|&h| !prefix.iter().any(|l| l[1..].contains(&h)))
-            }).expect("one list always has a consistent head");
-            order.push(head);
-            for l in &mut lists { l.retain(|&p| p != head); }
-            lists.retain(|l| !l.is_empty());
-        }
+        let parent_names: Vec<_> = direct.iter().map(|p| p.structure).collect();
+        let order = self.structure_resolution_order(s, &parent_names);
         let c = self.mk_flat_ctor(s, &subobjects, &order[1..])?;
         self.add_derived(c, exported, &[])?;
         self.fork_command_aux_names(1);
         // Lean's `addDefaults`: `S.x._default`, the default value as an abbreviation over the parameters and the
         // fields it uses.
         let lparams = self.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
-        // `resolveFieldDefaults`: a parent's field takes the inherited default of the ancestor first in the
-        // resolution order, `S.x._inherited_default`, unless this structure overrides it; the parents' fields come
-        // before the structure's own.
-        let inherited = std::mem::take(&mut self.struct_inherited_defaults);
-        let mut resolved: Vec<(Name, usize, crate::expr::Expr)> = Vec::new();
-        for (field, from, value) in inherited {
-            if self.struct_defaults.iter().any(|&(name, _)| name == field) {
-                continue;
-            }
-            let Some(i) = order.iter().position(|&n| n == from) else { continue };
-            match resolved.iter_mut().find(|(f, _, _)| *f == field) {
-                Some(r) => {
-                    if i < r.1 {
-                        *r = (field, i, value);
-                    }
-                }
-                None => resolved.push((field, i, value)),
-            }
-        }
-        for (field, _, value) in resolved {
+        for (field, value) in std::mem::take(&mut self.struct_inherited_defaults) {
             let proj = self.m.st().names.append(s, field);
             let name = self.m.st().names.str(proj, "_inherited_default");
             let ty = self.m.infer(value)?;

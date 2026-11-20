@@ -326,7 +326,9 @@ fn read_kvs(r: &mut R<'_>) -> Vec<Box<[(Name, KVal)]>> {
                         1 => KVal::Bool(r.u32() != 0),
                         2 => KVal::Name(Name(r.u32())),
                         3 => KVal::Nat(BigUint::from_bytes_le(r.bytes())),
-                        _ => KVal::Int(num_bigint::BigInt::from_signed_bytes_le(r.bytes())),
+                        4 => KVal::Int(num_bigint::BigInt::from_signed_bytes_le(r.bytes())),
+                        5 => KVal::Syntax(bincode::deserialize(r.bytes()).expect("snapshot syntax")),
+                        _ => panic!("unknown metadata value"),
                     };
                     (k, v)
                 })
@@ -630,6 +632,7 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
                 KVal::Name(n) => { w.u32(2); w.u32(n.0) }
                 KVal::Nat(n) => { w.u32(3); w.bytes(&n.to_bytes_le()) }
                 KVal::Int(i) => { w.u32(4); w.bytes(&i.to_signed_bytes_le()) }
+                KVal::Syntax(s) => { w.u32(5); w.bytes(&bincode::serialize(s).expect("serialize syntax")) }
             }
         }
     }
