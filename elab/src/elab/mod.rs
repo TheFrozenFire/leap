@@ -1588,7 +1588,7 @@ impl<C: Core> Elab<C> {
                 let Some(f) = f else { return err(text) };
                 let args = vec![self.m.instantiate_mvars(f), self.m.instantiate_mvars(e)];
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
-                Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())))
+                Err(Ex::Error(self.structured_message(text, msg)))
             }
             Err(Ex::Stuck) => {
                 // Delay the coercion until the types are known.

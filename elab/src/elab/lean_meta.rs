@@ -22,6 +22,7 @@ mod instances;
 mod kernel_exception;
 mod meters;
 mod messages;
+pub(crate) use messages::StructuredMessage;
 pub(super) use messages::{LeanMessage, LeanMessageLog, has_errors};
 mod options;
 pub use options::ScopeOptions;
@@ -2505,8 +2506,52 @@ impl<C: Core> Elab<C> {
         id
     }
 
-    /// Emit plain text directly. Structured errors go through the throwing Lean function
-    /// with the captured local context so the printer and synthetic-sorry filter see the terms.
+    /// Lean's throwError captures the diagnostic before speculative elaboration can restore its state.
+    pub(crate) fn structured_message(&mut self, text: String, msg: crate::meta::Msg) -> crate::meta::ErrMsg {
+        self.capture_message(text.into(), msg.roots(), |rt, text| boundary::throw_action(rt, text, &msg))
+    }
+
+    pub(crate) fn with_message_hint(
+        &mut self, msg: crate::meta::ErrMsg, reference: Stx, text: String, suggestions: Vec<crate::meta::HintSuggestion>,
+    ) -> crate::meta::ErrMsg {
+        let hint = crate::meta::DiagnosticHint { reference, text, suggestions };
+        self.capture_message(msg, &[], |rt, msg| boundary::hint_action(rt, msg, &hint))
+    }
+
+    fn capture_message(
+        &mut self, msg: crate::meta::ErrMsg, roots: &[crate::expr::Expr],
+        action: impl FnOnce(&mut Rt<MetaHost<C>>, &crate::meta::ErrMsg) -> lean_rt::interp::R<env::State>,
+    ) -> crate::meta::ErrMsg {
+        let Some(meta) = Meta::<C>::get() else { return msg };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let lctx = self.m.lctx();
+        // A free variable can mention metavariables through its declaration alone.
+        let mut roots = roots.to_vec();
+        for x in self.m.ctx_fvars(lctx) {
+            let decl = self.m.fdecl(x);
+            roots.push(decl.ty);
+            roots.extend(decl.val);
+        }
+        let reference = self.get_ref().clone();
+        let saved = self.m.save();
+        let pending = self.pending.clone();
+        let data = messages::run_frame(rt, &reference, lctx, &roots, |rt, spec| {
+            let k = action(rt, &msg)?;
+            let capture = fun(rt, "Leap.captureDiagnostic");
+            rt.call_borrowing(capture, &[spec as u64, k.0 as u64, bx(0) as u64])
+        });
+        self.m.restore(saved);
+        self.m.set_lctx(lctx);
+        self.pending = pending;
+        rt.host.elab = caller;
+        match data {
+            Ok(data) => msg.with_structure(StructuredMessage(data)),
+            Err(Trap(error)) => format!("could not construct diagnostic ({msg}): {error}").into(),
+        }
+    }
+
+    /// Log a previously constructed message at its reporting location.
     pub(super) fn emit_message(
         &mut self,
         reference: &crate::syntax::Syntax,
@@ -2533,12 +2578,11 @@ impl<C: Core> Elab<C> {
         let caller = std::mem::replace(&mut rt.host.elab, self);
         let result = (|| {
             let sev = bx(severity as usize) as u64;
-            if let Some(s) = msg.structure() {
-                messages::run_frame(rt, reference, s.ctx, s.base.roots(), |rt, spec| {
-                    let throw = boundary::throw_of(rt, &msg)?.expect("structured exception");
+            if let Some(data) = msg.structure() {
+                messages::run_frame(rt, reference, self.m.lctx(), &[], |rt, spec| {
                     let f = fun(rt, "Leap.nativeStructuredMessage");
                     let opt = env::State(linter.map_or(bx(0), |n| env::some(syntax::lean_name(&mut rt.host, n))));
-                    rt.call_borrowing(f, &[spec as u64, sev, opt.0 as u64, throw.k.0 as u64, bx(0) as u64])
+                    rt.call_borrowing(f, &[spec as u64, sev, opt.0 as u64, data.0.0 as u64, bx(0) as u64])
                 })?;
             } else {
                 let opts = options::caller(rt)?;

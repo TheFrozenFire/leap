@@ -54,14 +54,7 @@ pub struct ErrMsg(Box<ErrBody>);
 struct ErrBody {
     reference: Option<crate::syntax::Syntax>,
     text: String,
-    structure: Option<Box<StructuredMessage>>,
-}
-
-#[derive(Clone)]
-pub(crate) struct StructuredMessage {
-    pub base: Msg,
-    pub ctx: Ctx,
-    pub hints: Vec<DiagnosticHint>,
+    structure: Option<crate::elab::lean_meta::StructuredMessage>,
 }
 
 #[derive(Clone)]
@@ -151,21 +144,12 @@ impl ErrMsg {
             self.0.reference = Some(reference.clone());
         }
     }
-    /// A message made of terms in local context `ctx`; `text` is how the engine shows it.
-    pub fn structured(text: String, msg: Msg, ctx: Ctx) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text, structure: Some(Box::new(StructuredMessage { base: msg, ctx, hints: Vec::new() })) }))
-    }
-    pub(crate) fn in_context(mut self, ctx: Ctx) -> Self {
-        self.0.structure.get_or_insert_with(|| Box::new(StructuredMessage { base: Msg::Text, ctx, hints: Vec::new() }));
+    pub(crate) fn with_structure(mut self, data: crate::elab::lean_meta::StructuredMessage) -> Self {
+        self.0.structure = Some(data);
         self
     }
-    pub fn with_hint(self, ctx: Ctx, reference: crate::syntax::Syntax, hint: impl Into<String>, suggestions: Vec<HintSuggestion>) -> Self {
-        let mut msg = self.in_context(ctx);
-        msg.0.structure.as_mut().unwrap().hints.push(DiagnosticHint { reference, text: hint.into(), suggestions });
-        msg
-    }
-    pub(crate) fn structure(&self) -> Option<&StructuredMessage> {
-        self.0.structure.as_deref()
+    pub(crate) fn structure(&self) -> Option<&crate::elab::lean_meta::StructuredMessage> {
+        self.0.structure.as_ref()
     }
     pub fn into_text(self) -> String {
         self.0.text
