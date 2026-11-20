@@ -561,7 +561,7 @@ requalify() {
 # shared.filter selects) in GENERATIONS/N, with the files unchanged since generation N-1 hard-linked to that one's, and
 # then points $R/shared-generation at N. A reader (a job, a validation, a bisection) pins the current generation when it
 # starts and syncs that one to its VMs however long it runs, so that it reads one generation and no regeneration waits
-# for it, nor it for a regeneration. A generation goes once it is neither current nor pinned by a live process.
+# for it, nor it for a regeneration. A generation goes once it is older than the current one and not pinned by a live process.
 GENERATIONS=$HOME/code/leap-scratch/generations
 shared_generation() { cat "$R/shared-generation" 2>/dev/null || echo 0; }
 
@@ -583,24 +583,32 @@ shared_pin() {
 # shared_unpin: let go of this process's pin, and remove the generations no one needs any longer.
 shared_unpin() { rm -f "$R/pins/$$"; shared_gc; }
 
-# shared_gc: remove the generations that are neither current nor pinned by a live process (and dead processes' pins).
+# shared_gc: remove the generations older than the current one that no live process pins (and dead processes' pins).
 shared_gc() {
-  local fd f pid keep d trash
+  local fd f pid cur keep d n
   mkdir -p "$R/pins" "$GENERATIONS"
   exec {fd}>> "$R/generations.lock"
   flock "$fd"
-  keep=" $(shared_generation) "
+  # Only generations older than the current one go: a newer one is being published.
+  cur=$(shared_generation)
+  keep=" "
   for f in "$R"/pins/*; do
     [ -e "$f" ] || continue
     pid=${f##*/}
     if kill -0 "$pid" 2> /dev/null; then keep+="$(cat "$f") "; else rm -f "$f"; fi
   done
-  trash=$(mktemp -d "$GENERATIONS/.trash.XXXXXX")
   for d in "$GENERATIONS"/*; do
-    [ -d "$d" ] && [[ ${d##*/} =~ ^[0-9]+$ ]] && [[ $keep != *" ${d##*/} "* ]] && mv "$d" "$trash/" || true
+    n=${d##*/}
+    [ -d "$d" ] && [[ $n =~ ^[0-9]+$ ]] && [ "$n" -lt "$cur" ] && [[ $keep != *" $n "* ]] || continue
+    mv "$d" "$(mktemp -d "$GENERATIONS/.trash.XXXXXX")/"
   done
   exec {fd}>&-
-  rm -rf "$trash"
+  # Removed outside the lock: trash of this collection and of any earlier one that did not finish. Copies of read-only
+  # sources (a Lean toolchain's) are removed too.
+  for d in "$GENERATIONS"/.trash.*; do
+    [ -d "$d" ] || continue
+    chmod -R u+w "$d" && rm -rf "$d" || say "removing $d failed; the next collection tries again"
+  done
 }
 
 # shared_publish: publish the working copy's shared part as the next generation (see above).
@@ -612,9 +620,10 @@ shared_publish() {
   rm -rf "$GENERATIONS/$new.tmp"
   (cd "$HOME/code/leap-scratch" && rsync -aH --filter="merge $REMOTE_DIR/shared.filter" \
     $([ ! -d "$GENERATIONS/$cur" ] || echo --link-dest="$GENERATIONS/$cur/") ./ "$GENERATIONS/$new.tmp/")
-  mv "$GENERATIONS/$new.tmp" "$GENERATIONS/$new"
+  # Under the lock, with the pointer: a collection reads both under it.
   exec {fd}>> "$R/generations.lock"
   flock "$fd"
+  mv "$GENERATIONS/$new.tmp" "$GENERATIONS/$new"
   echo "$new" > "$R/shared-generation.tmp" && mv "$R/shared-generation.tmp" "$R/shared-generation"
   exec {fd}>&-
   shared_gc

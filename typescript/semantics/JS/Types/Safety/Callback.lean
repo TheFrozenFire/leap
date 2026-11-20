@@ -153,7 +153,8 @@ end calls
 
 /-- A loop over a range followed by a continuation, from facts `I 0 init` on: each step either
 continues with the facts at the next index or ends the loop, and the end of the range continues
-with the facts at its end. -/
+with the facts at its end. Contracts of built-ins whose loops return early apply it to the goal;
+restating the elaborated `do` body does not match it (`MProd` loop state, match auxiliaries). -/
 theorem forIn_range_bind {β γ : Type} {n : Nat} {f : Nat → β → M (ForInStep β)} {k : β → M γ}
     {Q : Except Abort γ × State → Prop} (I : Nat → β → State → Prop)
     (hstep : ∀ i acc s, i < n → I i acc s →

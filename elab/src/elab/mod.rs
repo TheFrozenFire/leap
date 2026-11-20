@@ -62,6 +62,7 @@ pub mod rcases;
 pub mod resolve;
 pub mod simp;
 pub mod simp_arith;
+pub mod simp_args;
 pub mod simp_attr;
 pub mod simp_lit;
 pub mod simp_stats;
