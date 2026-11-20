@@ -124,7 +124,7 @@ pub struct Parsers {
     #[serde(skip)]
     scopes: FxHashMap<(usize, String), usize>,
     #[serde(skip)]
-    layers: Vec<Scope>,
+    layers: Vec<Option<Box<Scope>>>,
     /// Complete dependency scopes. Their compiled module entries are stored once in the parser archive.
     #[serde(skip)]
     bases: FxHashMap<Vec<String>, Scope>,
@@ -191,16 +191,11 @@ impl Parsers {
         r
     }
 
-    /// Replay the builtin initializers `export` lists, in their order.
-    pub fn new(src: &mut Src, export: &Export) -> Parsers {
-        let mut bsrc = src.builtin();
-        let src = &mut bsrc;
-        let k = Kinds::new(src.names);
-        let c = Consts::new(src.names);
-        let mut ps = Parsers {
+    fn empty(names: &mut Names) -> Parsers {
+        Parsers {
             g: Graph::default(),
-            k,
-            c,
+            k: Kinds::new(names),
+            c: Consts::new(names),
             memo: Memo::default(),
             builtin: Scope { tokens: TokenTable::default(), cats: Default::default(), scoped: Default::default(), active: Default::default(), kinds: Default::default() },
             aliases: FxHashMap::default(),
@@ -217,7 +212,14 @@ impl Parsers {
             header_tokens: TokenTable::default(),
             command: 0,
             failures: Vec::new(),
-        };
+        }
+    }
+
+    /// Replay the builtin initializers `export` lists, in their order.
+    pub fn new(src: &mut Src, export: &Export) -> Parsers {
+        let mut bsrc = src.builtin();
+        let src = &mut bsrc;
+        let mut ps = Parsers::empty(src.names);
         for d in export.builtin["inits"].as_array().expect("inits") {
             let d = name_in(src.names, d);
             let v = src.env.get(d).and_then(|c| c.value()).unwrap_or_else(|| panic!("initializer {} not in the environment", src.names.display(d)));
@@ -611,8 +613,8 @@ impl Parsers {
         let split = order.iter().position(|m| !self.bases_dependency(m)).unwrap_or(order.len());
         let prefix: Vec<String> = order[..split].iter().map(|m| m.to_string()).collect();
         let layer = self.base(src, export, &prefix);
-        let layer = self.extend_scope(src, export, layer, order[split..].iter().copied());
-        self.layers[layer].clone()
+        let layer = self.extend_scope(src, export, layer, &order[split..]);
+        self.checkpoint(layer).clone()
     }
     fn bases_dependency(&self, module: &str) -> bool {
         self.dependencies.contains(module)
@@ -673,32 +675,57 @@ impl Parsers {
     }
     fn base(&mut self, src: &mut Src, export: &Export, prefix: &[String]) -> usize {
         if let Some(&layer) = self.base_layers.get(prefix) { return layer; }
-        if self.layers.is_empty() { self.layers.push(self.builtin.clone()); }
+        if self.layers.is_empty() { self.layers.push(Some(Box::new(self.builtin.clone()))); }
         let layer = if let Some(scope) = self.bases.get(prefix) {
             let layer = self.layers.len();
-            self.layers.push(scope.clone());
+            self.layers.push(Some(Box::new(scope.clone())));
             layer
         } else {
-            let layer = self.extend_scope(src, export, 0, prefix.iter().map(String::as_str));
-            self.bases.insert(prefix.to_vec(), self.layers[layer].clone());
+            let layer = self.extend_scope(src, export, 0, prefix);
+            self.bases.insert(prefix.to_vec(), self.checkpoint(layer).clone());
             layer
         };
         self.base_layers.insert(prefix.to_vec(), layer);
         layer
     }
-    fn extend_scope<'a>(&mut self, src: &mut Src, export: &Export, mut layer: usize, order: impl Iterator<Item = &'a str>) -> usize {
-        for m in order {
-            let key = (layer, m.to_string());
-            if let Some(&next) = self.scopes.get(&key) {
-                layer = next;
-                continue;
+    fn checkpoint(&self, layer: usize) -> &Scope {
+        self.layers[layer].as_deref().expect("materialized parser scope")
+    }
+
+    /// Store scopes at requested endpoints and shared forks. A new fork inside an existing path
+    /// replays its compiled entries from the nearest checkpoint, in their original import order.
+    fn extend_scope<S: AsRef<str>>(&mut self, src: &mut Src, export: &Export, mut layer: usize, order: &[S]) -> usize {
+        let mut checkpoint = layer;
+        let mut from = 0;
+        let mut matched = 0;
+        for module in order {
+            let Some(&next) = self.scopes.get(&(layer, module.as_ref().to_owned())) else { break };
+            layer = next;
+            matched += 1;
+            if self.layers[layer].is_some() {
+                checkpoint = layer;
+                from = matched;
             }
-            let mut scope = self.layers[layer].clone();
-            self.apply_module(src, export, &mut scope, m);
-            layer = self.layers.len();
-            self.layers.push(scope);
-            self.scopes.insert(key, layer);
         }
+        if layer != checkpoint {
+            let mut scope = self.checkpoint(checkpoint).clone();
+            for module in &order[from..matched] {
+                self.apply_module(src, export, &mut scope, module.as_ref());
+            }
+            self.layers[layer] = Some(Box::new(scope));
+        }
+        if matched == order.len() { return layer; }
+
+        let mut scope = self.checkpoint(layer).clone();
+        for module in &order[matched..] {
+            let module = module.as_ref();
+            self.apply_module(src, export, &mut scope, module);
+            let next = self.layers.len();
+            self.scopes.insert((layer, module.to_owned()), next);
+            self.layers.push(None);
+            layer = next;
+        }
+        self.layers[layer] = Some(Box::new(scope));
         layer
     }
 
@@ -788,4 +815,42 @@ pub fn remove_parser(scope: &mut Scope, cat: Name, decl: Name) {
     }
     t.leading_parsers.retain(|x| x.0 != p);
     t.trailing_parsers.retain(|x| x.0 != p);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::expr::Base;
+    use crate::parse::state::Module;
+
+    #[test]
+    fn parser_scopes_share_forks_and_preserve_entry_order() {
+        let mut names = Names::new();
+        let ns = names.of("X");
+        let mut parsers = Parsers::empty(&mut names);
+        let exprs = Exprs::new(Base { nodes: &[], info: &[], table: &[], properties: &[] }, vec![], vec![], vec![]);
+        let env = Env::new(vec![]);
+        let mut src = Src { names: &mut names, ex: &exprs, env: &env, boot: None };
+        let mut export = Export::default();
+        for module in ["A", "B", "C", "D", "E"] {
+            export.add(module.to_owned(), Module {
+                entries: vec![(Some(ns), Entry::Token(module.into()))],
+                ..Module::default()
+            });
+        }
+
+        let root = parsers.base(&mut src, &export, &[]);
+        for order in [&["A", "B", "C", "D"][..], &["A", "B", "E"], &["A"], &["A", "B"], &["A", "B", "C", "D"]] {
+            let layer = parsers.extend_scope(&mut src, &export, root, order);
+            let tokens: Vec<_> = parsers.checkpoint(layer).scoped[&ns].iter().map(|entry| match entry {
+                Scoped::Token(token) => token.as_ref(),
+                _ => unreachable!(),
+            }).collect();
+            assert_eq!(tokens, order);
+        }
+        let a = parsers.scopes[&(root, "A".to_owned())];
+        let b = parsers.scopes[&(a, "B".to_owned())];
+        let c = parsers.scopes[&(b, "C".to_owned())];
+        assert!(parsers.layers[c].is_none());
+    }
 }

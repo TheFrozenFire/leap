@@ -192,7 +192,7 @@ oom=$(awk '$1 == "oom_kill" {print $2}' /proc/vmstat)
 status=$?
 [ "$(awk '$1 == "oom_kill" {print $2}' /proc/vmstat)" = "$oom" ] || touch $J/oom
 find /home/agent -mount \( -path /home/agent/.elan -o -path /home/agent/.cargo -o -path /home/agent/.rustup \
-  -o -path /home/agent/.cache -o -path /home/agent/rk-lake -o -path /home/agent/.local -o -path /home/agent/.remote-jobs \
+  -o -path /home/agent/.cache -o -path /home/agent/rk-lake -o -path /home/agent/leap-cache -o -path /home/agent/.local -o -path /home/agent/.remote-jobs \
   -o -path /home/agent/code/leap-scratch/env-cache -o -path /home/agent/code/leap-scratch/validate-target \
   -o -path /home/agent/code/leap-scratch/build-cache -o -path '/home/agent/code/leap-scratch/snap/*/term-index.bin' \
   -o -path /home/agent/validate \

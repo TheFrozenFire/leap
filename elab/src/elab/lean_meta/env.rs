@@ -2625,6 +2625,12 @@ pub fn module_ir_decls<C: Core>(rt: &Rt<H<C>>, module: &str) -> Option<O> {
     rt.host.exts.module_ir_entries.get(module)?.get("Lean.IR.declMapExt").copied()
 }
 
+/// The build's modules among those module `module`'s environment imports.
+pub fn build_imports<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Vec<String>> {
+    let builds: Vec<Name> = imported(rt, module)?.srcs.iter().filter_map(|(s, _)| match s { Src::Build(n) => Some(*n), Src::Image(_) => None }).collect();
+    Ok(builds.into_iter().map(|n| lean_rt::name::name_string(lean_name(&mut rt.host, n))).collect())
+}
+
 /// The extension of Lean's postponed compilations.
 const POSTPONED: &str = "Lean.Compiler.LCNF.postponedCompileDeclsExt";
 
@@ -3072,6 +3078,10 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
         return Ok(mk(0, &[msg], 0) as u64);
     }
     let v = match rt.arity(f).expect("a function with IR") {
+        0 if !rt.inits.contains_key(&f) && regular_init_fn(rt, env, n)? => {
+            let msg = format!("cannot evaluate `[init]` declaration '{}' in the same module", lean_rt::name::name_string(n));
+            return Ok(mk(0, &[mk_string(&msg)], 0) as u64);
+        }
         0 => {
             // An unboxed result is boxed, as Lean's interpreter boxes it for `evalConst`'s caller.
             let ret = rt.fns[f as usize].head.as_ref().map(|h| h.ret.clone());
@@ -3094,6 +3104,15 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
         }
     };
     Ok(mk(1, &[v], 0) as u64)
+}
+/// Whether `n` has a regular `[init]` initializer in `env` (borrowed): `getRegularInitFnNameFor?`.
+fn regular_init_fn<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<bool> {
+    let g = rt.find_str("Lean.getRegularInitFnNameFor?").expect("Lean.getRegularInitFnNameFor?");
+    inc(n);
+    let init = rt.call(g, &[borrowed_argument(rt, g, 0, env), n as u64])? as O;
+    let some = !is_scalar(init);
+    dec(init);
+    Ok(some)
 }
 /// Lean's `runInitAttrs` on module `module`'s environment for the build's modules it imports (`Leap.runModuleInits`,
 /// each `[init]` declaration at most once in the process): stock's modules ran theirs when the runtime started, as their native

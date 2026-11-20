@@ -32,7 +32,9 @@ use std::sync::Arc;
 pub type Result<T> = std::result::Result<T, Failure>;
 
 mod diagnostic;
+mod env_index;
 use diagnostic::{DiagnosticExpr, DiagnosticKind};
+use env_index::EnvIndex;
 
 /// A verdict failure or immutable codes retained for boundary readback.
 pub enum Failure {
@@ -237,6 +239,20 @@ struct EnvNode {
     pruned: EnvId,
 }
 
+#[inline]
+fn binding_hash(parent: EnvId, value: V) -> u32 {
+    (pack(parent.0, value.0).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as u32
+}
+
+fn frame_hash(subst: u32, mask: u64, values: &[V]) -> u32 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let mut hash = (u64::from(subst) ^ mask.rotate_left(32)).wrapping_mul(K);
+    for v in values {
+        hash = (hash.rotate_left(5) ^ u64::from(v.0)).wrapping_mul(K);
+    }
+    (hash >> 32) as u32
+}
+
 struct Subst {
     params: Arc<[Name]>,
     levels: List,
@@ -294,7 +310,7 @@ pub struct Store {
     /// set bit in that environment's `presence` mask.
     frame_values: Vec<V>,
     /// Frames by a hash of their substitution, mask and values.
-    frame_ids: Table<EnvId>,
+    frame_ids: EnvIndex,
     /// Sorted exact loose-variable sets, including indices beyond 63.
     exact_vars: FxHashMap<Expr, Vec<u32>>,
     /// Representatives agreeing on the universe substitution and listed variables.
@@ -316,7 +332,7 @@ pub struct Store {
     heads: Table<V>,
     vars: Table<V>,
     sorts: FxHashMap<Level, V>,
-    extended: Table<EnvId>,
+    extended: EnvIndex,
     subst_ids: FxHashMap<(Name, List), u32>,
     /// Locals by local context, index, type and value.
     local_ids: FxHashMap<(u32, u32, Expr, Option<Expr>), V>,
@@ -528,6 +544,17 @@ impl Store {
         self.init();
     }
 
+    /// After a successful declaration check, only the store holds NbE IDs.
+    /// Release their arenas and dependent caches together before IDs are reused.
+    /// Signatures and native authorizations refer only to declaration names.
+    pub(crate) fn release_values(&mut self) {
+        *self = Self {
+            native: std::mem::take(&mut self.native),
+            signatures: std::mem::take(&mut self.signatures),
+            ..Self::default()
+        };
+    }
+
     /// The entries every store starts with: the unused value, the empty
     /// spine, the root environment and the empty level list.
     fn init(&mut self) {
@@ -582,14 +609,14 @@ impl Store {
             + vec(&self.spines)
             + vec(&self.envs)
             + vec(&self.frame_values)
-            + table(&self.frame_ids)
+            + self.frame_ids.size()
             + map(&self.exact_vars)
             + map(&self.sparse_envs)
             + table(&self.sparse_keys)
             + table(&self.complete_envs)
             + self.sparse_bytes
             + table(&self.apps)
-            + table(&self.extended)
+            + self.extended.size()
             + table(&self.eval)
             + table(&self.consts)
             + table(&self.const_infer)
@@ -612,6 +639,12 @@ impl Store {
 }
 
 mod string_schema;
+
+/// Whether `env` declares the string literal support names with the
+/// signatures string literal expansion requires.
+pub(crate) fn canonical_string_package(t: &Terms, env: &Environment) -> bool {
+    string_schema::supported(t, env, Known::new(env))
+}
 
 /// Names the engine treats specially, resolved once per engine.
 #[derive(Clone, Copy)]
@@ -1366,8 +1399,19 @@ impl<'a> Engine<'a> {
     // ------------------------------------------------------------ environments
 
     fn extend(&mut self, parent: EnvId, value: V) -> EnvId {
-        let key = pack(parent.0, value.0);
-        let slot = match self.s.extended.probe(key) {
+        let hash = binding_hash(parent, value);
+        let envs = &self.s.envs;
+        let slot = match self.s.extended.probe(
+            hash,
+            |id| {
+                let n = &envs[id.0 as usize];
+                n.parent == parent && n.value == value
+            },
+            |id| {
+                let n = &envs[id.0 as usize];
+                binding_hash(n.parent, n.value)
+            },
+        ) {
             Probe::Found(e) => return e,
             Probe::Vacant(slot) => slot,
         };
@@ -1382,7 +1426,7 @@ impl<'a> Engine<'a> {
             presence: (p.presence << 1) | 1,
             pruned: ROOT,
         });
-        self.s.extended.insert_at(slot, key, e);
+        self.s.extended.insert_at(slot, hash, e);
         e
     }
 
@@ -1655,28 +1699,32 @@ impl<'a> Engine<'a> {
             self.s.frame_values.truncate(start);
             return Err(e);
         }
-        let hash = {
-            const K: u64 = 0x517c_c1b7_2722_0a95;
-            let mut h = (u64::from(node.subst) ^ m.rotate_left(32)).wrapping_mul(K);
-            for v in &self.s.frame_values[start..] {
-                h = (h.rotate_left(5) ^ u64::from(v.0)).wrapping_mul(K);
-            }
-            h >> 1
-        };
-        let n = self.s.frame_values.len() - start;
-        let existing = self.s.frame_ids.get(hash).filter(|&f| {
-            let fnode = self.s.envs[f.0 as usize];
-            let old = fnode.frame_start as usize;
-            fnode.subst == node.subst
-                && fnode.presence == m
-                && self.s.frame_values[old..old + n] == self.s.frame_values[start..]
-        });
-        let f = match existing {
-            Some(f) => {
+        let values = &self.s.frame_values;
+        let captured = &values[start..];
+        let hash = frame_hash(node.subst, m, captured);
+        let envs = &self.s.envs;
+        let probe = self.s.frame_ids.probe(
+            hash,
+            |id| {
+                let f = &envs[id.0 as usize];
+                let old = f.frame_start as usize;
+                f.subst == node.subst
+                    && f.presence == m
+                    && values[old..old + captured.len()] == *captured
+            },
+            |id| {
+                let f = &envs[id.0 as usize];
+                let old = f.frame_start as usize;
+                let end = old + f.presence.count_ones() as usize;
+                frame_hash(f.subst, f.presence, &values[old..end])
+            },
+        );
+        let f = match probe {
+            Probe::Found(f) => {
                 self.s.frame_values.truncate(start);
                 f
             }
-            None => {
+            Probe::Vacant(slot) => {
                 let f = EnvId(id(self.s.envs.len()));
                 self.s.envs.push(EnvNode {
                     parent: ROOT,
@@ -1687,9 +1735,7 @@ impl<'a> Engine<'a> {
                     presence: m,
                     pruned: ROOT,
                 });
-                if let Probe::Vacant(slot) = self.s.frame_ids.probe(hash) {
-                    self.s.frame_ids.insert_at(slot, hash, f);
-                }
+                self.s.frame_ids.insert_at(slot, hash, f);
                 f
             }
         };
@@ -2761,15 +2807,24 @@ impl<'a> Engine<'a> {
         if i != induct || self.view().has_projections(sp) {
             return Ok(major);
         }
-        if self.is_prop_type(ty)? && !self.proof_only_structure(induct, ls, sp)? {
+        let is_prop = self.is_prop_type(ty)?;
+        if is_prop && !self.proof_only_structure(induct, ls, sp)? {
             return Ok(major);
         }
         let Kind::Inductive {
-            params, ref ctors, ..
+            params,
+            ref ctors,
+            result,
+            ..
         } = self.view().decl(induct)?.kind
         else {
             return Ok(major);
         };
+        // A parent whose installed result level is identically zero is a proposition at every
+        // instance, so a data expansion also needs that stored level to be not identically zero.
+        if !is_prop && self.t.level_eq(result, 0) {
+            return Ok(major);
+        }
         let ctor = ctors[0];
         let Kind::Constructor { fields, .. } = self.view().decl(ctor)?.kind else {
             return Ok(major);
@@ -4801,6 +4856,19 @@ mod tests {
     }
 
     #[test]
+    fn releasing_values_drops_arenas_and_preserves_name_caches() {
+        let mut store = Store::default();
+        let name = Environment::new().name("f");
+        store.native.insert(name, true);
+        store.signatures.entry(name).or_default().argument_props = 3;
+        store.envs.reserve(1024);
+        store.release_values();
+        assert_eq!(store.envs.capacity(), Store::default().envs.capacity());
+        assert_eq!(store.native.get(&name), Some(&true));
+        assert_eq!(store.signatures[&name].argument_props, 3);
+    }
+
+    #[test]
     fn closedness_cache_tracks_immutable_graphs_and_is_cleared_with_values() {
         let environment = Environment::new();
         let mut engine = Engine::new(
@@ -5104,4 +5172,68 @@ mod tests {
         assert_eq!(engine.view().lookup(key, 2).ok(), Some(one));
     }
 
+    /// Whether η expands a local of structure `n`, and whether two such locals are convertible.
+    fn structure_eta_at_a_local(input: &mut crate::parse::Input, n: Name) -> (bool, bool) {
+        let ty = input.t.constant(n, &[]);
+        let mut ck =
+            crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, Store::default(), vec![]);
+        let a = ck.local(ty, None, None);
+        let b = ck.local(ty, None, None);
+        let convertible = ck.defeq(a, b).unwrap();
+        let major = ck.en.eval_term(a).unwrap();
+        let expanded = ck.en.structure_eta(n, major).ok().unwrap() != major;
+        input.t = ck.into_parts().0;
+        (expanded, convertible)
+    }
+
+    #[test]
+    fn structure_eta_declines_prop_structures_and_installed_prop_results() {
+        use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Signature};
+        let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        let one = input.t.succ(0);
+        let prop = input.t.node(Node::Sort(0));
+        let type_ = input.t.node(Node::Sort(one));
+        let data = input.env.name("N");
+        input
+            .declare(Declaration::Axiom {
+                signature: Signature { name: data, params: vec![], ty: type_ },
+                unsafe_: false,
+            })
+            .unwrap();
+        let field = input.t.constant(data, &[]);
+        let structure = |input: &mut crate::parse::Input, name: &str, sort: Expr| {
+            let n = input.env.name(name);
+            let mk = input.env.str_name(n, "mk");
+            let target = input.t.constant(n, &[]);
+            let ctor_ty = input.t.node(Node::Pi(field, target));
+            input
+                .declare(Declaration::Inductive(InductiveBlock {
+                    params: 0,
+                    types: vec![Inductive {
+                        signature: Signature { name: n, params: vec![], ty: sort },
+                        indices: 0,
+                        constructors: vec![Constructor {
+                            signature: Signature { name: mk, params: vec![], ty: ctor_ty },
+                            fields: 1,
+                            unsafe_: false,
+                        }],
+                        unsafe_: false,
+                    }],
+                }))
+                .unwrap();
+            n
+        };
+        let proof = structure(&mut input, "Ex", prop);
+        let boxed = structure(&mut input, "Box", type_);
+        input.flush().unwrap();
+        // A Prop structure with a data field is not expanded; its inhabitants agree by proof irrelevance.
+        assert_eq!(structure_eta_at_a_local(&mut input, proof), (false, true));
+        assert_eq!(structure_eta_at_a_local(&mut input, boxed), (true, false));
+        // A data structure whose installed result level reads zero is not expanded either.
+        let mut d = input.env.get(boxed).unwrap().clone();
+        let Kind::Inductive { result, .. } = &mut d.kind else { unreachable!() };
+        *result = 0;
+        copy_on_write(&mut input.env.decls).insert(boxed, Arc::new(d));
+        assert_eq!(structure_eta_at_a_local(&mut input, boxed), (false, false));
+    }
 }
