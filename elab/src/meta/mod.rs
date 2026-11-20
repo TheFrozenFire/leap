@@ -396,6 +396,9 @@ pub struct Opts {
     pub simprocs: bool,
     /// `diagnostics`
     pub diagnostics: bool,
+    /// `linter.unusedSimpArgs` and `linter.all`, when set (`Linter.getLinterValue`).
+    pub linter_unused_simp_args: Option<bool>,
+    pub linter_all: Option<bool>,
 }
 
 impl Default for Opts {
@@ -425,6 +428,8 @@ impl Default for Opts {
             backward_linear_no_confusion_type: true,
             simprocs: true,
             diagnostics: false,
+            linter_unused_simp_args: None,
+            linter_all: None,
         }
     }
 }
@@ -458,6 +463,8 @@ impl Opts {
             "backward.linearNoConfusionType" => self.backward_linear_no_confusion_type = on,
             "simprocs" => self.simprocs = on,
             "diagnostics" => self.diagnostics = on,
+            "linter.unusedSimpArgs" => self.linter_unused_simp_args = Some(on),
+            "linter.all" => self.linter_all = Some(on),
             _ => {}
         }
     }
