@@ -305,8 +305,6 @@ impl Info {
                         "instImplicit" => BI::Inst,
                         _ => BI::Default,
                     },
-                    default: f.default,
-                    inherited_default: f.inherited_default,
                 }).collect();
                 let parents = parents.iter().map(|p| ParentInfo { struct_name: p.struct_name, subobject: p.subobject, proj_fn: p.proj_fn }).collect();
                 self.structures.insert(*name, StructInfo { field_names: field_names.clone(), fields, parents, resolution_order: resolution_order.clone() });

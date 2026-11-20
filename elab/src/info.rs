@@ -137,8 +137,6 @@ pub struct FieldInfo {
     pub proj_fn: Name,
     pub subobject: Option<Name>,
     pub bi: BI,
-    pub default: Option<Name>,
-    pub inherited_default: Option<Name>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
