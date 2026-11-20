@@ -53,7 +53,7 @@ impl<C: Core> Elab<C> {
         if self.extern_decls.contains(&name) {
             self.compile_later(&[name]);
         }
-        Ok(())
+        self.add_decl_binder_info(&d.arg(1), name, true)
     }
 
     /// The axiom's type and universe parameters from its signature `sig` (`declSig`).
