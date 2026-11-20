@@ -507,6 +507,15 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
 def throwDoResultTypeMismatch (contType elementType : Expr) : MetaM Unit :=
   throwError (Lean.Elab.Do.mkMonadicResultTypeMismatchError contType elementType)
 
+def throwDoDependentMatch (block result : Expr) : MetaM Unit := do
+  throwError "Dependent match is not supported when the result type of the `do` block \
+    {indentExpr block}\n is different to the result type of the `match` \
+    {indentExpr result}"
+
+def throwDoRefinedResult (expected monadic : Expr) : MetaM Unit := do
+  throwError "Could not determine dependently-refined result type of `do` block.\n
+        Expected type {expected} was not def eq to {monadic}"
+
 /-- Log the structured message of a native operation using its captured context. -/
 def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (linter? : Option Name) (k : MetaM Unit) : IO (Out Unit) :=
   runFrame s do

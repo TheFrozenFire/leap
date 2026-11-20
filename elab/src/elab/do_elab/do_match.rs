@@ -6,14 +6,33 @@ use super::super::matcher::{AltLhs, DiscrInfo, MkMatcherInput};
 use super::{DoCont, DoCtx};
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{R, err};
+use crate::meta::{ErrMsg, Ex, LeanThrow, Msg, R, err};
 use crate::syntax::Syntax;
 use std::rc::Rc;
 
 impl<C: Core> Elab<C> {
     /// `elabDoMatch`.
     pub(super) fn elab_do_match(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
-        let discrs: Vec<Syntax> = stx.arg(4).args().iter().filter(|d| d.kind() == self.k.match_discr).cloned().collect();
+        let alternatives = stx.arg(6).arg(0);
+        if alternatives.args().iter().any(|alt| alt.arg(1).nargs() > 1) {
+            let mut expanded = Vec::new();
+            for alt in alternatives.args() {
+                let groups = alt.arg(1);
+                if groups.nargs() <= 1 {
+                    expanded.push(alt.clone());
+                } else {
+                    for patterns in groups.args().iter().step_by(2) {
+                        expanded.push(alt.set_arg(1, self.null(vec![patterns.clone()])));
+                    }
+                }
+            }
+            let expanded = stx.set_arg(6, stx.arg(6).set_arg(0, self.null(expanded)));
+            return self.with_macro_expansion_info(stx, &expanded, |me| me.elab_do_elem(ctx, &expanded, dec, true));
+        }
+        let discrs: Vec<Syntax> = stx.arg(4).args().iter().step_by(2).cloned().collect();
+        if discrs.iter().any(|d| d.is_missing() || d.arg(1).is_missing()) {
+            return Err(Ex::Abort);
+        }
         let alts = self.do_match_alt_views(&stx.arg(6));
         // Non-atomic discriminants elaborated first, as independent problems (`expandNonAtomicDiscrs?`).
         if !discrs.iter().all(|d| self.is_atomic_do_discr(&d.arg(1))) {
@@ -35,10 +54,11 @@ impl<C: Core> Elab<C> {
             args[1] = self.null(vec![]);
             args[4] = self.null(sep);
             let s = Syntax::node(stx.kind(), args);
-            return self.elab_do_elem(ctx, &s, dec, true);
+            let e = self.with_macro_expansion_info(stx, &s, |me| me.elab_do_elem(ctx, &s, dec, true))?;
+            return Ok(self.mk_save_info_annotation(e));
         }
         // `match d with | y => seq` with `y` a pattern variable: `let y := d; do seq`.
-        if alts.len() == 1 && alts[0].patterns.len() == 1 && discrs.len() == 1 && discrs[0].arg(0).nargs() == 0 {
+        if alts.len() == 1 && alts[0].patterns.len() == 1 && !discrs.is_empty() && discrs[0].arg(0).nargs() == 0 {
             let y = alts[0].patterns[0].clone();
             if y.is_ident() && self.is_pattern_var(&y)? {
                 let id = Syntax::node(self.k.let_id, vec![y]);
@@ -46,7 +66,7 @@ impl<C: Core> Elab<C> {
                 let l = Syntax::node(self.k.do_let, vec![Syntax::atom("let"), self.null(vec![]), self.empty_let_config(), Syntax::node(self.k.let_decl, vec![d])]);
                 let nested = Syntax::node(self.k.do_nested, vec![Syntax::atom("do"), alts[0].rhs.clone()]);
                 let seq = self.do_seq(vec![l, nested]);
-                return self.elab_do_seq(ctx, &seq, dec, true);
+                return self.with_macro_expansion_info(stx, &seq, |me| me.elab_do_seq(ctx, &seq, dec, true));
             }
         }
         if alts.iter().any(|a| a.patterns.iter().any(|p| self.is_quot(p) || p.kind() == self.k.named_pattern && self.is_quot(&p.arg(3)))) {
@@ -57,20 +77,14 @@ impl<C: Core> Elab<C> {
             return self.do_match_to_term_match(ctx, stx, dec);
         }
         if stx.arg(3).nargs() > 0 {
-            return err("The `do` elaborator does not support custom motives.\nIf you want a dependent match, try `(dependent := true)`.\nIf you want to provide an expected type, do so via type ascription on the bind.");
+            return self.with_ref(&stx.arg(3).arg(0), |_| err("The `do` elaborator does not support custom motives.\nIf you want a dependent match, try `(dependent := true)`.\nIf you want to provide an expected type, do so via type ascription on the bind."));
         }
         if stx.arg(2).nargs() > 0 {
-            return err("The `do` elaborator does not support dependent matches and generalization by default. Try `(dependent := true)`.");
+            return self.with_ref(&stx.arg(2).arg(0).arg(3), |_| err("The `do` elaborator does not support dependent matches and generalization by default. Try `(dependent := true)`."));
         }
         for alt in &alts {
             let vars = self.do_pattern_vars(&alt.patterns)?;
             self.check_mut_shadowing(ctx, &vars)?;
-        }
-        let mut alts = alts;
-        for alt in &mut alts {
-            for p in &mut alt.patterns {
-                *p = self.expand_term_macros(p).map_err(crate::meta::Ex::error)?;
-            }
         }
         let mut info = super::control_info::ControlInfo::empty();
         for a in &alts {
@@ -91,8 +105,14 @@ impl<C: Core> Elab<C> {
             let (rt, bt) = (dec.ty, ctx.block_ty);
             let same = self.with_new_mctx_depth(|me| me.m.is_def_eq(rt, bt).unwrap_or(false));
             if !same {
-                let (bt, rt) = (self.show(bt), self.show(rt));
-                return err(format!("Dependent match is not supported when the result type of the `do` block \n  {bt}\n is different to the result type of the `match` \n  {rt}"));
+                let block = self.m.instantiate_mvars(bt);
+                let result = self.m.instantiate_mvars(rt);
+                let text = format!(
+                    "Dependent match is not supported when the result type of the `do` block \n  {}\n is different to the result type of the `match` \n  {}",
+                    self.show(block), self.show(result)
+                );
+                let msg = Msg::Throw { lean: LeanThrow::DoDependentMatch, args: vec![block, result] };
+                return Err(Ex::Error(ErrMsg::structured(text, msg, self.m.lctx())));
             }
         }
         let mut info = super::control_info::ControlInfo::empty();
@@ -105,19 +125,18 @@ impl<C: Core> Elab<C> {
             me.with_fixed_scope(|me| {
                 let mut new_alts = Vec::new();
                 for a in &alts {
-                    for group in a.arg(1).args().iter().step_by(2) {
-                        let patterns = group.args().iter().step_by(2).cloned().collect::<Vec<_>>();
-                        let vars = me.do_pattern_vars(&patterns)?;
-                        me.check_mut_shadowing(ctx, &vars)?;
-                    }
+                    let patterns: Vec<_> = a.arg(1).arg(0).args().iter().step_by(2).cloned().collect();
+                    let vars = me.do_pattern_vars(&patterns)?;
+                    me.check_mut_shadowing(ctx, &vars)?;
                     let (seq, d) = (a.arg(3), dec.clone());
-                    let rhs = me.do_elab_to_syntax(ctx, move |me, ctx, ty| {
+                    let mut rhs = me.do_elab_to_syntax(ctx, move |me, ctx, ty| {
                         match ty {
                             Some(ty) if dependent => me.elab_do_seq_refined(ctx, ty, &seq, d.clone()),
                             _ => me.elab_do_seq(ctx, &seq, d.clone(), true),
                         }
                     });
-                    new_alts.push(Syntax::node(a.kind(), vec![a.arg(0), a.arg(1), a.arg(2), rhs]));
+                    rhs.1 = a.arg(3).synth_info();
+                    new_alts.push(a.set_arg(3, rhs));
                 }
                 let alts = Syntax::node(stx.arg(6).kind(), vec![me.null(new_alts)]);
                 let term = Syntax::node(me.k.match_, vec![Syntax::atom("match"), stx.arg(2), stx.arg(3), stx.arg(4), Syntax::atom("with"), alts]);
@@ -139,20 +158,24 @@ impl<C: Core> Elab<C> {
     /// `ty = m γ` refines, the continuation's and the `return` continuation's result type too.
     fn elab_do_seq_refined(&mut self, ctx: &DoCtx<C>, ty: Expr, seq: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let u = ctx.mi.u;
-        let refined = self.with_new_mctx_depth(|me| {
+        let gamma = self.with_new_mctx_depth(|me| {
             let su = me.m.st().lv.succ(u);
             let sort = me.m.st().sort(su);
             let g = me.m.new_mvar(sort, crate::meta::MKind::Natural);
             let mg = me.monad_app(ctx, g);
-            if me.m.is_def_eq(ty, mg).unwrap_or(false) { Ok(me.m.instantiate_mvars(g)) } else { Err(mg) }
-        });
-        let gamma = match refined {
-            Ok(g) => g,
-            Err(mg) => {
-                let (t, mg) = (self.show(ty), self.show(mg));
-                return err(format!("Could not determine dependently-refined result type of `do` block.\n\n        Expected type {t} was not def eq to {mg}"));
+            if me.do_def_eq_guarded(ty, mg) {
+                return Ok(me.m.instantiate_mvars(g));
             }
-        };
+            // Capture the assignments made inside this depth while they are still visible.
+            let expected = me.m.instantiate_mvars(ty);
+            let monadic = me.m.instantiate_mvars(mg);
+            let text = format!(
+                "Could not determine dependently-refined result type of `do` block.\n\n        Expected type {} was not def eq to {}",
+                me.show(expected), me.show(monadic)
+            );
+            let msg = Msg::Throw { lean: LeanThrow::DoRefinedResult, args: vec![expected, monadic] };
+            Err(Ex::Error(ErrMsg::structured(text, msg, me.m.lctx())))
+        })?;
         let dec = DoCont { ty: gamma, ..dec };
         let ci = super::ContInfo { ret: super::ReturnCont { ty: gamma, k: ctx.ci.ret.k.clone() }, brk: ctx.ci.brk.clone(), cont: ctx.ci.cont.clone() };
         let ctx = DoCtx { block_ty: gamma, ci: Rc::new(ci), ..ctx.clone() };
@@ -183,13 +206,15 @@ impl<C: Core> Elab<C> {
                     let vars = me.do_expr_pattern_vars(&p)?;
                     me.check_mut_shadowing(ctx, &vars)?;
                     let (seq, d) = (a.arg(3), dec.clone());
-                    let rhs = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &seq, d.clone(), true));
-                    new_alts.push(Syntax::node(a.kind(), vec![a.arg(0), p, a.arg(2), rhs]));
+                    let mut rhs = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &seq, d.clone(), true));
+                    rhs.1 = a.arg(3).synth_info();
+                    new_alts.push(a.set_arg(3, rhs));
                 }
                 let e = alts.arg(1);
                 let (seq, d) = (e.arg(3), dec.clone());
-                let rhs = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &seq, d.clone(), true));
-                let els = Syntax::node(e.kind(), vec![e.arg(0), e.arg(1), e.arg(2), rhs]);
+                let mut rhs = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &seq, d.clone(), true));
+                rhs.1 = e.arg(3).synth_info();
+                let els = e.set_arg(3, rhs);
                 let alts = Syntax::node(alts.kind(), vec![me.null(new_alts), els]);
                 let term = Syntax::node(me.k.match_expr, vec![Syntax::atom("match_expr"), discr.clone(), Syntax::atom("with"), alts]);
                 let term = me.expand_term_macros(&term).map_err(crate::meta::Ex::error)?;
@@ -200,19 +225,11 @@ impl<C: Core> Elab<C> {
         self.with_duplicable_cont(ctx, dec, info, caller)
     }
 
-    /// The alternatives of `matchAlts`, one per pattern sequence (`expandMatchAlts?`).
     fn do_match_alt_views(&self, alts: &Syntax) -> Vec<AltView> {
-        let mut out = Vec::new();
-        for alt in alts.arg(0).args() {
-            for group in alt.arg(1).args() {
-                if group.atom_val() == Some("|") {
-                    continue;
-                }
-                let patterns = group.args().iter().filter(|p| p.atom_val() != Some(",")).cloned().collect();
-                out.push(AltView { patterns, rhs: alt.arg(3) });
-            }
-        }
-        out
+        alts.arg(0).args().iter().map(|alt| {
+            let patterns = alt.arg(1).arg(0).args().iter().step_by(2).cloned().collect();
+            AltView { patterns, rhs: alt.arg(3) }
+        }).collect()
     }
 
     /// `isAtomicDiscr`, a term `exprToSyntax` made included.
@@ -228,14 +245,22 @@ impl<C: Core> Elab<C> {
             let t = self.m.infer(e)?;
             self.try_postpone_if_mvar(t)?;
         }
-        let s = self.save_elab();
+        let saved = self.save_elab();
+        let trees = self.info.trees.len();
+        let holes = self.info.assignment.clone();
         let r = (|| {
             let discrs = self.with_synthesize(|me| me.do_match_discrs(discr_stxs))?;
+            let mut alts = alts.to_vec();
+            for alt in &mut alts {
+                for p in &mut alt.patterns {
+                    *p = self.expand_term_macros(p).map_err(Ex::error)?;
+                }
+            }
             let mg = self.monad_app(ctx, ctx.block_ty);
             let mt = self.dep_match_motive(&discrs, mg)?;
             let mut lhss = Vec::new();
             let mut rhss = Vec::new();
-            for a in alts {
+            for a in &alts {
                 let (l, r) = self.do_match_alt(ctx, &discrs, mt, a, dec.clone())?;
                 lhss.push(l);
                 rhss.push(r);
@@ -244,8 +269,10 @@ impl<C: Core> Elab<C> {
             let lhss = self.instantiate_alt_lhss(lhss)?;
             Ok((discrs, mt, lhss, rhss))
         })();
-        if r.is_err() {
-            self.restore_elab(&s);
+        if matches!(r, Err(Ex::Postpone)) {
+            self.restore_elab(&saved);
+            self.info.trees.truncate(trees);
+            self.info.assignment = holes;
         }
         let (discrs, mt, lhss, rhss) = r?;
         let mt = self.m.instantiate_mvars(mt);

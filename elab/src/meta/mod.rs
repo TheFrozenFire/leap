@@ -131,6 +131,8 @@ pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
     DoResultTypeMismatch,
+    DoDependentMatch,
+    DoRefinedResult,
     IntroAnnotation,
     SubstInvalidEq,
 }
@@ -140,6 +142,8 @@ impl LeanThrow {
         match self {
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
             LeanThrow::DoResultTypeMismatch => "Leap.throwDoResultTypeMismatch",
+            LeanThrow::DoDependentMatch => "Leap.throwDoDependentMatch",
+            LeanThrow::DoRefinedResult => "Leap.throwDoRefinedResult",
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
         }

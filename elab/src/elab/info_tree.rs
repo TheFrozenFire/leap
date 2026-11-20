@@ -277,6 +277,16 @@ impl<C: Core> Elab<C> {
         Info::PartialTerm { elaborator, stx: stx.clone(), lctx: lctx.unwrap_or(self.m.lctx()), expected }
     }
 
+    /// Keep info for a surrounding expansion when its inner term postponed.
+    pub(super) fn mk_save_info_annotation(&mut self, e: Expr) -> Expr {
+        if matches!(self.m.st_ref().get(e), E::MVar(_)) {
+            let key = self.m.n("save_info");
+            self.mk_annotation(key, e)
+        } else {
+            e
+        }
+    }
+
     /// `removeSaveInfoAnnotation`.
     fn remove_save_info_annotation(&self, mut e: Expr) -> Expr {
         let k = self.m.st_ref().names.find_str(Name::ANON, "save_info");

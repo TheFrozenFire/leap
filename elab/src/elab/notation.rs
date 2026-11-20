@@ -350,11 +350,7 @@ impl<C: Core> Elab<C> {
             let mid = self.mvar_id(mv);
             self.m.assign(mid, v);
             let body = self.elab_term(&stx.arg(6), expected, true, true)?;
-            if matches!(self.m.st_ref().get(body), E::MVar(_)) {
-                let save_info = self.m.n("save_info");
-                return Ok(self.mk_annotation(save_info, body));
-            }
-            return Ok(body);
+            return Ok(self.mk_save_info_annotation(body));
         }
         if k == kk.wait_if_type_mvar || k == kk.wait_if_type_contains_mvar || k == kk.wait_if_contains_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
