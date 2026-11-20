@@ -19,8 +19,8 @@ checker does not vouch for unsafe code, and declining does not accept it.
 than con-leche, each with its reason.
 
 Each case runs in its own systemd scope capped at REGRESS_MEMORY. Source roots come from the environment (CONLECHE, CATALOG_WITNESSES, OFFICIAL_FINDINGS,
-ARENA); the defaults are this machine's paths. Prints every mismatch and exits 1 if there
-is any.
+ARENA); the defaults are this machine's paths. A missing or empty fixture folder, or an Arena test
+without its outcome file, is an error. Prints every mismatch and exits 1 if there is any.
 """
 import concurrent.futures
 import gzip
@@ -48,13 +48,21 @@ CONLECHE_OUTCOMES = {"0": ACCEPT, "1": REJECT, "2": NO_VERDICT, "3": REJECT, "12
 DEVIATION_OUTCOMES = {"accept": ACCEPT, "reject": REJECT, "decline": DECLINE}
 
 
+def fixtures(paths, root):
+    """`paths` (the fixtures found under `root`) as a sorted list; exits if there are none."""
+    paths = sorted(paths)
+    if not paths:
+        sys.exit(f"no fixtures in {root}")
+    return paths
+
+
 def arena_cases():
     exports = ARENA / "_build/tests"
     for folder in ["tutorial", "bugs", "other", "corner-cases", "perf"]:
-        for path in sorted((exports / folder).rglob("*.ndjson")):
+        for path in fixtures((exports / folder).rglob("*.ndjson"), exports / folder):
             expected, timeout = REJECT if "bad" in path.parts else ACCEPT, TIMEOUT
             config = ARENA / "tests" / path.relative_to(exports).with_suffix(".yaml")
-            if path.parent.name not in ("good", "bad") and config.exists():
+            if path.parent.name not in ("good", "bad"):
                 config = yaml.safe_load(config.read_text())
                 expected = {"accept": ACCEPT, "reject": REJECT, "either": ACCEPT | REJECT}[config["outcome"]]
                 timeout = max(timeout, config.get("timeout", 0))
@@ -86,7 +94,7 @@ def rejected_cases():
             accepted[name] = reason
     unsafe = [b'"isUnsafe":true', b'"safety":"unsafe"', b'"safety":"partial"']
     for prefix, root in [("catalog", CATALOG), ("official-findings", FINDINGS)]:
-        for path in sorted(root.rglob("*.ndjson")):
+        for path in fixtures(root.rglob("*.ndjson"), root):
             data = path.read_bytes()
             expected = REJECT | DECLINE if any(u in data for u in unsafe) else REJECT
             name = f"{prefix}/{path.relative_to(root)}"
@@ -99,17 +107,17 @@ def rejected_cases():
 
 
 def slice_cases():
-    for path in sorted((ROOT / "tests/slices").glob("*.ndjson.gz")):
+    for path in fixtures((ROOT / "tests/slices").glob("*.ndjson.gz"), ROOT / "tests/slices"):
         yield ACCEPT, f"slices/{path.name}", path, TIMEOUT
 
 
 def unsafe_inductive_cases():
-    for path in sorted((ROOT / "tests/unsafe-inductive").glob("*.ndjson")):
+    for path in fixtures((ROOT / "tests/unsafe-inductive").glob("*.ndjson"), ROOT / "tests/unsafe-inductive"):
         yield ACCEPT, f"unsafe-inductive/{path.name}", path, TIMEOUT
 
 
 def malformed_cases():
-    for path in sorted((ROOT / "tests/malformed-input").glob("*.ndjson")):
+    for path in fixtures((ROOT / "tests/malformed-input").glob("*.ndjson"), ROOT / "tests/malformed-input"):
         yield REJECT, f"malformed-input/{path.name}", path, TIMEOUT
 
 

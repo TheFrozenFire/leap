@@ -216,12 +216,8 @@ impl<C: Core> Elab<C> {
         let binders: Vec<Syntax> = b.arg(0).args().to_vec();
         let opt_ty = b.arg(1);
         let body = b.arg(3);
-        // Lean's `expandFunBinders`: pattern binders as variables matched in the body.
-        if let Some((binders, body)) = self.expand_fun_binders(&binders, &body)? {
-            let bf = Syntax::node(self.k.basic_fun, vec![Syntax::node(self.k.null, binders), opt_ty, b.arg(2), body]);
-            let f = Syntax::node(stx.kind(), vec![stx.arg(0), bf]);
-            return self.elab_term(&f, expected, true, true);
-        }
+        // Elaborate the expanded patterns under this lambda's implicit-binder policy.
+        let (binders, body) = self.expand_fun_binders(&binders, &body)?.unwrap_or((binders, body));
         // `fun x y : T => b`: the type applies to every binder.
         let mut views = Vec::new();
         for bd in &binders {

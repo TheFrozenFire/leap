@@ -261,6 +261,15 @@ impl Meta {
         self.with_trans(t, f)
     }
 
+    /// Lean's `withInferTypeConfig` also enables structure eta for classes.
+    pub(super) fn with_infer_type_config<X>(&mut self, f: impl FnOnce(&mut Self) -> X) -> X {
+        let eta_not_classes = self.cfg.eta_not_classes;
+        self.cfg.eta_not_classes = false;
+        let r = self.with_at_least(T::Default, |m| m.with_eta_struct(true, f));
+        self.cfg.eta_not_classes = eta_not_classes;
+        r
+    }
+
     // Function information.
 
     pub fn fun_info(&mut self, f: Expr, nargs: usize) -> FunInfo {
@@ -1458,7 +1467,23 @@ impl Meta {
         Some(self.st.apps(p, &args[d.fvars.len()..]))
     }
 
+    fn inaccessible_pattern(&self, e: Expr) -> Option<Expr> {
+        let E::MData(kv, body) = self.st.get(e) else { return None };
+        match self.st.kv_entries(kv) {
+            [(k, crate::expr::KVal::Bool(true))] if *k == self.k.inaccessible => Some(body),
+            _ => None,
+        }
+    }
+
     fn quick_other(&mut self, t: Expr, s: Expr) -> R<LB> {
+        // Pattern annotations belong to their occurrence. An assignment must not
+        // mark an independent occurrence of the same pattern as inaccessible.
+        if let Some(body) = self.inaccessible_pattern(t) {
+            return self.quick(body, s);
+        }
+        if let Some(body) = self.inaccessible_pattern(s) {
+            return self.quick(t, body);
+        }
         if t == s {
             return Ok(LB::True);
         }
@@ -1552,7 +1577,12 @@ impl Meta {
         }
         let tt = self.infer(t)?;
         let st = self.infer(s)?;
-        Ok(lb(self.defeq(tt, st)?))
+        let eq = if self.opts.respect_transparency {
+            self.defeq(tt, st)
+        } else {
+            self.with_infer_type_config(|m| m.defeq(tt, st))
+        };
+        Ok(lb(eq?))
     }
 
     // The main loop.

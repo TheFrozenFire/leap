@@ -432,6 +432,7 @@ fn check_block(
         ps,
         levels,
     } = header;
+    check_block_closed(input, &inds, &ctors, &recursors)?;
     let mut used = match &recursors {
         BlockRecords::Generated => reserve_names(input, &inds, &ctors, &[])?,
         BlockRecords::Export(recs) => reserve_names(input, &inds, &ctors, recs)?,
@@ -461,6 +462,23 @@ fn check_block(
     install_inductive_metadata(input, &inds, recursive, reflexive, nested, result, &index_levels);
     validate_all(input, used)
         .map_err(|error| package_error(input, &inds, &ctors, &generated, error))
+}
+/// The block's submitted types and recursor rules are closed.
+fn check_block_closed(input: &Input, inds: &[Ind], ctors: &[Ctor], recursors: &BlockRecords) -> Result<()> {
+    for d in inds.iter().map(|i| &i.d).chain(ctors.iter().map(|c| &c.d)) {
+        input.check_closed(d.name, d.ty)?;
+    }
+    if let BlockRecords::Export(recs) = recursors {
+        for r in recs {
+            input.check_closed(r.d.name, r.d.ty)?;
+            if let Kind::Recursor { rules, .. } = &r.d.kind {
+                for rule in rules {
+                    input.check_closed(r.d.name, rule.rhs)?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn read_inds(input: &mut Input, types: Value<'_>) -> Result<Vec<Ind>> {

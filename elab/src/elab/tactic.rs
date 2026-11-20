@@ -1979,19 +1979,15 @@ impl<C: Core> Elab<C> {
     fn tac_assumption(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let t = self.enter_goal(g);
-        for x in self.m.ctx_fvars(self.m.lctx()).into_iter().rev() {
-            let xt = self.m.fdecl(x).ty;
-            let s = self.m.save();
-            // `findLocalDeclWithType?`: an exception of `isDefEq` (as `maxRecDepth`) fails the tactic.
-            if self.m.is_def_eq(xt, t)? {
-                let v = self.m.st().fvar(x);
-                self.m.assign(g, v);
-                goals.remove(0);
-                return Ok(());
-            }
-            self.m.restore(s);
-        }
-        err("assumption: no hypothesis of the target type")
+        // Lean's `evalAssumption` lets unification assign goals introduced by a preceding tactic.
+        let old = self.m.cfg_mut().assign_synthetic_opaque;
+        self.m.cfg_mut().assign_synthetic_opaque = true;
+        let hyp = self.local_of_type(t);
+        self.m.cfg_mut().assign_synthetic_opaque = old;
+        let Some(hyp) = hyp? else { return err("assumption: no hypothesis of the target type") };
+        self.m.assign(g, hyp);
+        goals.remove(0);
+        Ok(())
     }
 
     /// `· tacs`: run on the main goal alone, which must be solved.

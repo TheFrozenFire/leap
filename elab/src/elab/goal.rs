@@ -33,6 +33,15 @@ impl<C: Core> Elab<C> {
 
     /// Whether `e` mentions the free variable `x`.
     pub(super) fn depends_on(&mut self, e: Expr, x: u32) -> bool {
+        self.fvar_dependency(e, x, false)
+    }
+
+    /// Lean's `exprDependsOn` includes a free variable an unassigned metavariable could capture.
+    fn expr_depends_on(&mut self, e: Expr, x: u32) -> bool {
+        self.fvar_dependency(e, x, true)
+    }
+
+    fn fvar_dependency(&mut self, e: Expr, x: u32, include_mvar_context: bool) -> bool {
         let mut seen = self.m.st().pool.take();
         let mut todo = vec![e];
         let mut found = false;
@@ -44,7 +53,14 @@ impl<C: Core> Elab<C> {
             if seen.get(e, 0).is_some() { continue; }
             seen.put(e, 0, e);
             match self.m.st_ref().get(e) {
-                E::MVar(m) => todo.extend(self.m.assignment(m)),
+                E::MVar(m) => {
+                    if let Some(value) = self.m.assignment(m) {
+                        todo.push(value);
+                    } else if include_mvar_context && self.m.ctx_contains(self.m.mdecl(m).lctx, x) {
+                        found = true;
+                        break;
+                    }
+                }
                 E::App(f, a) => {
                     // Instantiation beta-reduces assigned metavariable heads, which can discard arguments.
                     let head = self.m.st_ref().app_fn(e);
@@ -69,7 +85,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn decl_depends_on(&mut self, y: u32, x: u32) -> bool {
         let d = self.m.fdecl(y);
         let (t, v) = (d.ty, if d.nondep { None } else { d.val });
-        self.depends_on(t, x) || v.is_some_and(|v| self.depends_on(v, x))
+        self.expr_depends_on(t, x) || v.is_some_and(|v| self.expr_depends_on(v, x))
     }
 
     /// Lean's `collectForwardDeps`: `xs` and the later variables of the current context that depend
@@ -269,7 +285,7 @@ impl<C: Core> Elab<C> {
                 return err("clear: a variable depends on it");
             }
         }
-        if self.depends_on(target, x) {
+        if self.expr_depends_on(target, x) {
             return err("clear: the target depends on it");
         }
         let c = self.m.ctx_erase(lctx, &[x]);
@@ -811,7 +827,14 @@ mod dependency_tests {
         }
         let open = e.m.new_mvar(ty, MKind::Natural);
         terms.push(open);
-        terms.push(e.m.st.app(open, argument));
+        let open_app = e.m.st.app(open, argument);
+        terms.push(open_app);
+        let later = e.m.push_local_raw(Name::ANON, ty, None, BI::Default);
+        let later = e.m.fvar_id(later);
+        for term in [open, open_app] {
+            assert!(xs.iter().all(|&x| e.expr_depends_on(term, x)));
+            assert!(!e.expr_depends_on(term, later));
+        }
         for term in terms {
             let free = e.fvars_of(term);
             for &x in &xs { assert_eq!(e.depends_on(term, x), free.contains(&x)); }

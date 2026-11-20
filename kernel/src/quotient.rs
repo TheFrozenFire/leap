@@ -14,6 +14,7 @@ pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
     declare(input, d, kind)
 }
 pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
+    input.check_closed(d.name, d.ty)?;
     input.checks = crate::nbe::Store::default();
     let expected = match kind {
         "type" => "Quot",
@@ -175,9 +176,11 @@ fn check_quotient_type(
         }
         _ => unreachable!(),
     };
-    if !ck.defeq(d.ty, expected)? {
+    if !ck.en.t.same_structure(d.ty, expected) {
         return Err("quotient declaration type mismatch".into());
     }
+    // `d.ty` is the canonical signature up to binder names: its sort is the
+    // typing fact the installed declaration carries.
     ck.infer_sort(d.ty, true)?;
     Ok(())
 }
