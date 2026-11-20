@@ -133,13 +133,19 @@ impl<C: Core> Elab<C> {
     /// otherwise with the identifier `mkInstanceName` gives it.
     pub(super) fn instance_decl(&mut self, c: &Syntax) -> R<Syntax> {
         let d = c.arg(1);
-        if d.arg(3).nargs() > 0 {
-            return Ok(c.clone());
-        }
+        let declared = d.arg(3);
+        let tracing = self.m.opts().trace_instance_name;
+        if declared.nargs() > 0 && !tracing { return Ok(c.clone()); }
         let sig = d.arg(4);
         // The previous declaration's name is hidden until the next one sets its own.
         self.m.set_hidden(&[]);
-        let name = self.mk_instance_name(sig.arg(0).args(), &sig.arg(1).arg(1))?;
+        let name = self.without_modifying_quot(|me| me.mk_instance_name(sig.arg(0).args(), &sig.arg(1).arg(1)))?;
+        if tracing {
+            let full = self.m.st().names.append(self.scope.ns, name);
+            let input = Syntax::node(self.k.null, vec![d.arg(1), Syntax::ident(full), declared.clone()]);
+            self.lean_builtin_command("Leap.traceInstanceName", "instance name", false, &input.to_stx())?;
+        }
+        if declared.nargs() > 0 { return Ok(c.clone()); }
         let (null, decl_id) = (self.k.null, self.m.n("Lean.Parser.Command.declId"));
         let mut ident = Syntax::ident(name);
         if let crate::syntax::Info::Synth { pos, end, .. } = d.arg(1).synth_info() {
@@ -192,6 +198,10 @@ impl<C: Core> Elab<C> {
         self.reset();
         self.m.set_scope(&self.scope.active, &self.scope.local_instances, &self.scope.erased_instances);
         let saved = self.save_elab();
+        let info = std::mem::take(&mut self.info);
+        self.info.enabled = info.enabled;
+        let aux_gen = (self.aux_name_base, self.aux_name_idx, self.command_aux_name_idx, std::mem::take(&mut self.aux_name_parents));
+        let saved_errors = std::mem::take(&mut self.errors);
         let lctx = self.m.lctx();
         let univs = std::mem::replace(&mut self.level_names, self.scope.univs.clone());
         let vars = self.scope.vars.clone();
@@ -205,19 +215,16 @@ impl<C: Core> Elab<C> {
             self.section_fvars.extend(vars.iter().map(|v| v.uid).zip(declared.iter().copied()));
             let (name, _) = self.with_auto_bound(|me| {
                 let xs = me.elab_binders(binders)?;
-                let t = me.elab_type(ty)?;
+                let recover = std::mem::replace(&mut me.err_to_sorry, false);
+                let t = me.elab_type(ty);
+                me.err_to_sorry = recover;
+                let t = t?;
                 let t = me.m.instantiate_mvars(t);
                 let t = me.m.mk_forall(&xs, t)?;
                 me.base_name_with_suffix("inst", t)
             })?;
             Ok(name)
         })();
-        self.m.set_lctx(lctx);
-        self.level_names = univs;
-        self.section_fvars = section_fvars;
-        self.reset();
-        self.restore_elab(&saved);
-        // `mkBaseNameWithSuffix'`: when the binders or type do not elaborate on their own, `mkFreshUserName `inst`.
         let name = match name {
             Ok(n) => n,
             Err(_) => {
@@ -226,7 +233,15 @@ impl<C: Core> Elab<C> {
                 self.add_scope(inst, k)
             }
         };
-        self.unused_base_name(name)
+        let result = self.unused_base_name(name);
+        self.restore_elab(&saved);
+        self.m.set_lctx(lctx);
+        self.level_names = univs;
+        self.section_fvars = section_fvars;
+        self.info = info;
+        self.errors = saved_errors;
+        (self.aux_name_base, self.aux_name_idx, self.command_aux_name_idx, self.aux_name_parents) = aux_gen;
+        result
     }
 
     /// `mkUnusedBaseName`: `name`, or `name_i` for the first `i` from 1 on, whichever the current namespace does not
