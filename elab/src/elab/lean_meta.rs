@@ -774,8 +774,9 @@ impl<C: Core> Meta<C> {
         hashes.save();
         let mode = native_mode();
         if mode != NativeMode::Off {
-            let key = lean_native::env_key(im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), *h)), mode == NativeMode::Profile);
-            let lib = env_library(&names, &key, mode == NativeMode::Profile);
+            let indirect = rt.not_from_ir();
+            let key = lean_native::env_key(im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), *h)), mode == NativeMode::Profile, &indirect);
+            let lib = env_library(&names, &indirect, &key, mode == NativeMode::Profile);
             let images: FxHashMap<String, (usize, [u8; 32])> = im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), (m.ir.begin, *h))).collect();
             let mut image = |n: O| images.get(&name_string(n)).map(|&(begin, hash)| lean_rt::native::Image { hash, begin });
             let before = lean_rt::native::resident();
@@ -1780,8 +1781,9 @@ fn compile_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &
     let dir = cache_dir().join("native").join("built");
     let made = crate::instr::uncharged(|| {
         let hash = *blake3::hash(&std::fs::read(path).map_err(|e| e.to_string())?).as_bytes();
+        let indirect = decls.iter().filter(|&&d| !rt.runs_from_ir(unsafe { ctor_get(d, 0) })).map(|&d| name_string(unsafe { ctor_get(d, 0) })).collect();
         let n = mk_name(module);
-        let r = lean_native::module_library(&dir, n, &hash, (region.begin, region.size), &decls);
+        let r = lean_native::module_library(&dir, n, &hash, (region.begin, region.size), &decls, indirect);
         dec(n);
         r.map(|lib| (hash, lib))
     });
@@ -1835,9 +1837,9 @@ fn cache_dir() -> std::path::PathBuf {
 }
 
 /// The native library of the environment of the modules `roots` and their imports, whose key is `key`
-/// (`lean_native::env_key`): from the cache, built there first if missing, by `leap-elab native-env` in a process of
-/// its own (uncharged to the run), one process at a time.
-fn env_library(roots: &[String], key: &str, profile: bool) -> std::path::PathBuf {
+/// (`lean_native::env_key`), calling the functions `indirect` through the table: from the cache, built there first if
+/// missing, by `leap-elab native-env` in a process of its own (uncharged to the run), one process at a time.
+fn env_library(roots: &[String], indirect: &[String], key: &str, profile: bool) -> std::path::PathBuf {
     let dir = cache_dir().join("native").join("env");
     let lib = dir.join(format!("{key}.so"));
     if lib.exists() { return lib; }
@@ -1849,7 +1851,9 @@ fn env_library(roots: &[String], key: &str, profile: bool) -> std::path::PathBuf
     if !lib.exists() {
         let list = dir.join(format!("{key}.modules"));
         std::fs::write(&list, roots.join("\n")).unwrap_or_else(|e| panic!("{}: {e}", list.display()));
-        let args = [lib.display().to_string(), list.display().to_string(), if profile { "profile" } else { "native" }.to_string()];
+        let ind = dir.join(format!("{key}.indirect"));
+        std::fs::write(&ind, indirect.join("\n")).unwrap_or_else(|e| panic!("{}: {e}", ind.display()));
+        let args = [lib.display().to_string(), list.display().to_string(), if profile { "profile" } else { "native" }.to_string(), ind.display().to_string()];
         // Unit tests run in the test harness's executable, which has no leap-elab commands: they build in process.
         #[cfg(test)]
         native_env(&args);
@@ -1861,17 +1865,20 @@ fn env_library(roots: &[String], key: &str, profile: bool) -> std::path::PathBuf
         }
         assert!(lib.exists(), "building the environment's native library made no {}", lib.display());
         let _ = std::fs::remove_file(&list);
+        let _ = std::fs::remove_file(&ind);
     }
     lib
 }
 
-/// `leap-elab native-env LIB MODULES MODE`: build the native library `LIB` of the environment of the modules the file
-/// MODULES lists and their imports, found on `LEAP_LEAN_PATH`; MODE is `native`, or `profile` for `LEAP_NATIVE=profile`.
+/// `leap-elab native-env LIB MODULES MODE INDIRECT`: build the native library `LIB` of the environment of the modules the
+/// file MODULES lists and their imports, found on `LEAP_LEAN_PATH`, calling the functions the file INDIRECT lists
+/// through the table; MODE is `native`, or `profile` for `LEAP_NATIVE=profile`.
 pub fn native_env(args: &[String]) {
     let path = std::env::var("LEAP_LEAN_PATH").expect("LEAP_LEAN_PATH");
     let roots: Vec<O> = std::fs::read_to_string(&args[1]).unwrap_or_else(|e| panic!("{}: {e}", args[1])).lines().map(mk_name).collect();
     let images = Images::imported(path.split(':').map(Into::into).collect(), &roots).unwrap_or_else(|e| panic!("loading imported Lean images: {e}"));
-    lean_native::build_env(&images, args[2] == "profile", &cache_dir().join("native"), std::path::Path::new(&args[0])).unwrap_or_else(|e| panic!("{e}"));
+    let indirect = std::fs::read_to_string(&args[3]).unwrap_or_else(|e| panic!("{}: {e}", args[3])).lines().map(String::from).collect();
+    lean_native::build_env(&images, args[2] == "profile", indirect, &cache_dir().join("native"), std::path::Path::new(&args[0])).unwrap_or_else(|e| panic!("{e}"));
 }
 
 /// Take what stock's `.olean` of `module` exports to the persistent extensions without records, for a stand-in.
