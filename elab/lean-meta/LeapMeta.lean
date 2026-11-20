@@ -1969,7 +1969,10 @@ def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name 
       Lean.setImplementedBy n i
     -- With `postpone`, Lean's checks run now and code is generated when something needs it
     -- (`compiler.postponeCompile`): `meta` definitions at once, others when a compilation that runs code reaches them
-    -- (`resumeCompilation`). A module whose code other modules run at compile time is compiled at once.
+    -- (`resumeCompilation`). A module whose code other modules run at compile time is compiled at once. A file that
+    -- sets `compiler.postponeCompile` itself has it as set.
+    let opts ← getOptions
+    let postpone := if opts.contains `compiler.postponeCompile then Compiler.compiler.postponeCompile.get opts else postpone
     withOptions (Compiler.compiler.postponeCompile.set · postpone) do
       for (names, noncomputableSection) in groups do
         compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
