@@ -87,7 +87,7 @@ impl<C: Core> Elab<C> {
             0 => self.ds_hole(),
             1 => vars.pop().unwrap(),
             _ => {
-                let vars = vars.into_iter().enumerate().flat_map(|(i, v)| (i != 0).then(|| Syntax::atom(",")).into_iter().chain([v])).collect();
+                let vars = crate::elab::deriving_stx::sep(vars, ",");
                 self.stx(r#"(Lean.Parser.Term.anonymousCtor "⟨" $xs "⟩")"#, &[("xs", One(self.null(vars)))])
             }
         }
