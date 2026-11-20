@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# shared-write bench/remote/export-snapshots.sh: replace the four per-module exports and
-# their elaborator snapshots from the pinned oleans and matching per-module metadata.
+# shared-write bench/remote/export-snapshots.sh: replace the four per-module exports, their stock metadata
+# (TermElab.lean `meta`) and the elaborator snapshots built from both, from the pinned oleans.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.."
@@ -8,6 +8,9 @@ s=$HOME/code/leap-scratch
 projects=(comppoly compstark aeneas mathlib)
 modules() {
   if [[ $1 == mathlib ]]; then echo "$s/term-elab/mathlib-modules"; else echo "$s/verif-elab/$1-env/modules"; fi
+}
+metadata() {
+  if [[ $1 == mathlib ]]; then echo "$s/term-elab/meta"; else echo "$s/verif-elab/$1-env/meta"; fi
 }
 
 if [[ ${1:-} == stage ]]; then
@@ -23,17 +26,18 @@ if [[ ${1:-} == stage ]]; then
     if [[ $p == mathlib ]]; then
       roots=(Mathlib)
       lp=$(cat "$s/pgo/mathlib-lean-path.txt")
-      meta=$s/term-elab/meta
     else
       mapfile -t roots < "$s/verif-elab/$p/imports.txt"
       lp=$(cat "$s/verif-elab/$p-env/lean-path.txt")
-      meta=$s/verif-elab/$p-env/meta
     fi
     echo "Exporting $p from ${#roots[@]} roots"
     LEAN_PATH="$lp" LEAN_NUM_THREADS=2 "$exporter/.lake/build/bin/leapexport" "--modules=$dir/modules" "${roots[@]}"
-    cmp "$meta/modules.txt" "$dir/modules/modules.txt"
+    # The stock metadata, by this checkout's TermElab.lean with the exporter's pinned Lean.
+    LEAN_PATH="$lp" lean --run "$(dirname "$exporter")/TermElab.lean" meta "$dir/meta" "${roots[@]}"
+    python3 "$here/export-format.py" meta HEAD > "$dir/meta/export-format"
+    cmp "$dir/meta/modules.txt" "$dir/modules/modules.txt"
     cmp "$(modules "$p")/imports.txt" "$dir/modules/imports.txt"
-    "$bin" build-env "$dir/modules" "$meta" "$dir/snap"
+    "$bin" build-env "$dir/modules" "$dir/meta" "$dir/snap"
   done
   exit 0
 fi
@@ -57,13 +61,15 @@ schema=$(python3 "$here/snap-schema.py" rev origin/main)
 format=$(python3 "$here/export-format.py" rev HEAD)
 pairs=()
 for p in "${projects[@]}"; do
-  cmp <(printf '%s\n' "$format") "$stage/$p/modules/export-format"
+  cmp <(printf '%s\n' "${format%%/*}") "$stage/$p/modules/export-format"
+  cmp <(printf '%s\n' "${format#*/}") "$stage/$p/meta/export-format"
+  cmp "$(metadata "$p")/modules.txt" "$stage/$p/meta/modules.txt"
   cmp "$stage/$p/modules/export-format" "$stage/$p/snap/export-format"
   cmp "$(modules "$p")/modules.txt" "$stage/$p/modules/modules.txt"
   cmp "$(modules "$p")/imports.txt" "$stage/$p/modules/imports.txt"
   cmp "$stage/$p/modules/modules.txt" "$stage/$p/snap/modules.txt"
   cmp "$stage/$p/modules/imports.txt" "$stage/$p/snap/imports.txt"
-  pairs+=("$stage/$p/modules" "$(modules "$p")" "$stage/$p/snap" "$s/snap/$p")
+  pairs+=("$stage/$p/modules" "$(modules "$p")" "$stage/$p/meta" "$(metadata "$p")" "$stage/$p/snap" "$s/snap/$p")
 done
 python3 - "$schema" "${pairs[@]}" <<'PY'
 import ctypes
@@ -81,6 +87,11 @@ for incoming, _ in pairs:
         for i in range(count):
             if not (directory / f"{i}.bin").is_file():
                 raise SystemExit(f"{directory}: missing module {i}")
+    elif directory.name == "meta":
+        count = len((directory / "modules.txt").read_text().splitlines())
+        for f in ["head.jsonl"] + [f"{i}.jsonl" for i in range(count)]:
+            if not (directory / f).is_file():
+                raise SystemExit(f"{directory}: missing {f}")
     else:
         stamp, = unpack("<Q", (directory / "stamp.bin").read_bytes())
         for file in ("elab.bin", "simp.bin"):
