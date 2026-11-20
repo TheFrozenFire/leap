@@ -44,7 +44,8 @@ def lakefile():
     """The test checkout's lakefile.toml: a library per directory, with the runner's options for its files."""
     out = ['name = "leanTests"']
     for d, opts in OPTIONS.items():
-        table = ', '.join(f'"{k}" = {str(v).lower()}' for k, v in opts.items())
+        # Bare dotted keys: Lake reads `linter.all` as the option's hierarchical name (a quoted key is one component).
+        table = ', '.join(f'{k} = {str(v).lower()}' for k, v in opts.items())
         out += ['', '[[lean_lib]]', f'name = "{d}"', f'globs = ["{d}.+"]', f'leanOptions = {{{table}}}']
     return '\n'.join(out) + '\n'
 SKIPPED_DIRS = {
