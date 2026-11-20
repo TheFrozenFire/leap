@@ -171,7 +171,7 @@ impl<C: Core> Elab<C> {
             return r;
         }
         let (f, args) = self.m.st_ref().app_args(e);
-        let r = if !args.is_empty() && matches!(self.m.st_ref().get(f), E::Lam(..)) && self.mentions_any(f, names) {
+        let r = if !args.is_empty() && self.m.st_ref().is_beta_fn(f) && self.mentions_any(f, names) {
             let r = self.m.st().head_beta(e);
             self.beta_rec_visit(r, names, cache)
         } else {

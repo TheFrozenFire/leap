@@ -258,8 +258,7 @@ impl<C: Core> Elab<C> {
             E::MData(_, b) => self.target_arity(b),
             E::Pi(_, _, _, b) => self.target_arity(b) + 1,
             E::App(..) => {
-                let (h, _) = self.m.st_ref().app_args(t);
-                if matches!(self.m.st_ref().get(h), E::Lam(..)) {
+                if self.m.st_ref().is_head_beta_target(t) {
                     let t2 = self.m.st().head_beta(t);
                     self.target_arity(t2)
                 } else {
@@ -1031,8 +1030,7 @@ impl<C: Core> Elab<C> {
         }
         let r = match self.m.st_ref().get(e) {
             E::App(..) => {
-                let (h, _) = self.m.st_ref().app_args(e);
-                if matches!(self.m.st_ref().get(h), E::Lam(..)) {
+                if self.m.st_ref().is_head_beta_target(e) {
                     let e2 = self.m.st().head_beta(e);
                     self.beta_go(e2, cache)
                 } else {

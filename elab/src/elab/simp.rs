@@ -862,11 +862,8 @@ impl<C: Core> Elab<C> {
             return Ok(e);
         }
         let (f, args) = self.m.st_ref().app_args(e);
-        match self.m.st_ref().get(f) {
-            E::MVar(_) => return Ok(self.m.instantiate_mvars(e)),
-            E::Lam(..) if !args.is_empty() => return Ok(self.m.st().beta(f, &args)),
-            _ => {}
-        }
+        if matches!(self.m.st_ref().get(f), E::MVar(_)) { return Ok(self.m.instantiate_mvars(e)); }
+        if !args.is_empty() && self.m.st_ref().is_beta_fn(f) { return Ok(self.m.st().beta(f, &args)); }
         if let E::Proj(_, i, s) = self.m.st_ref().get(f) {
             let s2 = self.m.with_transparency(T::Reducible, |m| m.whnf(s));
             if let Some(v) = self.m.project_core(s2, i) {
@@ -4526,8 +4523,7 @@ impl<C: Core> Elab<C> {
             proof: Expr,
         }
         let fail = ctx.cfg.fail_if_unchanged;
-        let target = self.goal_type(g);
-        let xs = self.local_hyps();
+        let nondep: FxHashSet<u32> = self.nondep_prop_hyps(g).into_iter().collect();
         let id_base = self.m.n("_simp_all");
         let mut next_id = 0u64;
         let mut entries = Vec::new();
@@ -4542,11 +4538,7 @@ impl<C: Core> Elab<C> {
             let h = self.m.st().fvar(x);
             let id = super::simp_stats::Origin::Fvar(x);
             self.add_hyp_thm_as(ctx, h, false, false, id.clone(), DEFAULT_PRIO)?;
-            let dep = self.mentions(target, x) || xs.iter().any(|&y| y != x && {
-                let t = self.m.fdecl(y).ty;
-                self.mentions(t, x)
-            });
-            if !dep {
+            if nondep.contains(&x) {
                 let ty = self.m.instantiate_mvars(ty);
                 entries.push(Entry { fvar: x, name, id, orig: ty, ty, proof: h });
             }
@@ -4621,27 +4613,27 @@ impl<C: Core> Elab<C> {
                 changed = true;
             }
         }
-        if fail && cur == g && assert.is_empty() && clear.is_empty() {
-            return err("simp_all made no progress");
-        }
-        let t = self.goal_type(cur);
-        let saved = self.m.lctx();
-        let mut hs = Vec::new();
-        for &(n, ty, _) in &assert {
-            hs.push(self.m.push_local(n, ty, None, BI::Default, false));
-        }
-        let ng = self.m.new_mvar(t, crate::meta::MKind::SyntheticOpaque);
-        let lam = self.m.mk_lambda(&hs, ng)?;
-        self.m.set_lctx(saved);
-        let proofs: Vec<Expr> = assert.iter().map(|a| a.2).collect();
-        // `assertHypotheses` and `introNP`: the application beta-reduced as `instantiateMVars` does it.
-        let v = self.m.st().beta(lam, &proofs);
-        self.m.assign(cur, v);
-        let mut out = self.mvar_id(ng);
-        for x in clear.into_iter().rev() {
-            if let Ok(g2) = self.clear(out, x) {
-                out = g2;
+        if !assert.is_empty() {
+            let target = self.goal_type(cur);
+            let saved = self.m.lctx();
+            let mut hs = Vec::new();
+            for &(name, ty, _) in &assert {
+                hs.push(self.m.push_local(name, ty, None, BI::Default, false));
             }
+            let next = self.new_goal_of(cur, target);
+            let lam = self.m.mk_lambda(&hs, next);
+            self.m.set_lctx(saved);
+            let proofs: Vec<Expr> = assert.iter().map(|a| a.2).collect();
+            let value = self.m.st().beta(lam?, &proofs);
+            self.m.assign(cur, value);
+            cur = self.mvar_id(next);
+        }
+        let mut out = cur;
+        for x in clear.into_iter().rev() {
+            out = self.try_clear(out, x);
+        }
+        if fail && out == g {
+            return err("simp_all made no progress");
         }
         Ok(Some(out))
     }

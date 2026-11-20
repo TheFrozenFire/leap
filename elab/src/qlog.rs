@@ -719,7 +719,7 @@ impl Meta {
             }
             Ex::Stuck => q.rec.b(2),
             Ex::Postpone => q.rec.b(3),
-            Ex::AutoBound(_) | Ex::Abort => unreachable!("raised by the elaborator only"),
+            Ex::AutoBound(_) | Ex::Abort | Ex::AbortTactic => unreachable!("raised by the elaborator only"),
         };
         match a {
             Answer::Bool(r) => match r {
@@ -1609,6 +1609,11 @@ fn run_query(c: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &
             list.push(line);
         }
     }
+    // A stuck matcher WHNF can mention the fresh locals standing for its alternatives.
+    // Replay reuses the discarded IDs for the next logged query.
+    if m.fvars.len() > lens.0 {
+        m.caches.matcher.clear();
+    }
     m.fvars.truncate(lens.0);
     m.ctx_nodes.truncate(lens.1);
     m.clear_ctx_membership();
@@ -1657,7 +1662,7 @@ fn err_tag(x: &Ex) -> u8 {
         Ex::Error(_) => 1,
         Ex::Stuck => 2,
         Ex::Postpone => 3,
-        Ex::AutoBound(_) | Ex::Abort => unreachable!("raised by the elaborator only"),
+        Ex::AutoBound(_) | Ex::Abort | Ex::AbortTactic => unreachable!("raised by the elaborator only"),
     }
 }
 
