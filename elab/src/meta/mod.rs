@@ -21,6 +21,7 @@ pub mod localinst;
 mod ctx;
 mod termcache;
 mod visible;
+pub(crate) use visible::alpha_eq;
 #[cfg(test)]
 mod assignment_tests;
 
