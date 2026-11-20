@@ -722,6 +722,7 @@ fn reject_block_nested_names(input: &Input, inds: &[Ind], ctors: &[Ctor]) -> Res
         if input.env.has_root(d.name, "_nested") {
             return Err(format!("invalid declaration '{}', it uses the reserved prefix '_nested'", input.env.names[d.name as usize]).into());
         }
+        input.reject_copy_name(d.name)?;
         reject_nested_names(input, d.name, d.ty)?;
     }
     Ok(())
