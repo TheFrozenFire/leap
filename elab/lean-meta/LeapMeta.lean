@@ -471,6 +471,12 @@ def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String)
       (← addMessageContext msg)
     msg.toString
 
+/-- Print a term suggested in a source edit. Unsolved metavariables delaborate to holes. -/
+def hintTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
+  runFrame s do
+    let stx ← withOptions (pp.mvars.set · false) <| PrettyPrinter.delab value
+    pure (← PrettyPrinter.ppCategory `term stx).pretty
+
 /-- Goal diagnostics use Lean's delaborator and formatter, independently of the imported environment's printer. -/
 def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) := do
   let fns : PPFns := {

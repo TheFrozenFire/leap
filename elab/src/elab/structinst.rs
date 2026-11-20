@@ -1,4 +1,6 @@
 //! Structure instances `{ x := v, .. }` and `{ s with x := v }` (after Lean's `StructInst.lean`).
+mod hint;
+
 use crate::core::Core;
 use super::{Elab, SynthKind};
 use crate::expr::{E, Expr, BI};
@@ -915,7 +917,7 @@ impl<C: Core> Elab<C> {
             }
             if solved.is_empty() {
                 if ellipsis { return Ok(()); }
-                return self.missing_struct_fields(&pending, errors);
+                return self.missing_struct_fields(&top.stx, &pending, errors);
             }
             for n in solved { unresolved.remove(&n); }
             pending.retain(|p| p.default.is_none() || unresolved.contains(&p.field.name));
@@ -923,24 +925,28 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    fn missing_struct_fields(&mut self, pending: &[PendingField], mut reasons: Vec<String>) -> R<()> {
+    fn missing_struct_fields(&mut self, stx: &Syntax, pending: &[PendingField], mut reasons: Vec<String>) -> R<()> {
         let all_have_defaults = pending.iter().all(|p| p.default.is_some());
-        let mut names = Vec::new();
+        let mut missing = Vec::new();
         for p in pending {
             let field = &p.field;
             let name = self.m.st_ref().names.display(field.name);
-            if p.default.is_none() || all_have_defaults { names.push(format!("`{name}`")); }
             let value = self.m.instantiate_mvars(field.value);
-            if !matches!(self.m.st_ref().get(value), E::MVar(_)) {
+            let inferred = !matches!(self.m.st_ref().get(value), E::MVar(_));
+            if inferred {
                 reasons.push(format!("Field `{name}` must be explicitly provided; its synthesized value is\n  {}", self.show(value)));
             }
+            if p.default.is_none() || all_have_defaults {
+                missing.push((name, inferred.then_some(value)));
+            }
         }
+        let names: Vec<_> = missing.iter().map(|(name, _)| format!("`{name}`")).collect();
         let mut message = format!("Fields missing: {}", names.join(", "));
         for reason in reasons {
             message.push_str("\n\n");
             message.push_str(&reason);
         }
-        err(message)
+        Err(Ex::Error(self.missing_fields_hint(message.into(), stx, &missing)?))
     }
 }
 
