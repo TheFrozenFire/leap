@@ -19,6 +19,34 @@ pub fn mk_string_bytes(s: &[u8]) -> O {
     unsafe { alloc_string_cap(s, s.len() + 1, n) }
 }
 
+/// `lean_mk_string_from_bytes`: a string of `s`, each invalid UTF-8 sequence (a byte that starts no valid character,
+/// with the continuation bytes after it) replaced by U+FFFD.
+pub fn mk_string_from_bytes(s: &[u8]) -> O {
+    let (mut v, mut n, mut i) = (Vec::with_capacity(s.len()), 0, 0);
+    while i < s.len() {
+        match char_len(s, i) {
+            Some(k) => {
+                v.extend_from_slice(&s[i..i + k]);
+                i += k;
+            }
+            None => {
+                v.extend_from_slice("\u{fffd}".as_bytes());
+                i += 1;
+                while i < s.len() && s[i] & 0xc0 == 0x80 {
+                    i += 1;
+                }
+            }
+        }
+        n += 1;
+    }
+    unsafe { alloc_string_cap(&v, v.len() + 1, n) }
+}
+/// `validate_utf8_one`: the length of the valid character at byte `i` of `s`, if one starts there.
+fn char_len(s: &[u8], i: usize) -> Option<usize> {
+    let c = s[i];
+    let k = if c & 0x80 == 0 { 1 } else if c & 0xe0 == 0xc0 { 2 } else if c & 0xf0 == 0xe0 { 3 } else if c & 0xf8 == 0xf0 { 4 } else { return None };
+    if k == 1 { Some(1) } else if i + k <= s.len() && s[i + 1..i + k].iter().all(|b| b & 0xc0 == 0x80) && get_at(s, i).is_some() { Some(k) } else { None }
+}
 fn first_byte(c: u8) -> bool {
     c & 0x80 == 0 || c & 0xe0 == 0xc0 || c & 0xf0 == 0xe0 || c & 0xf8 == 0xf0
 }

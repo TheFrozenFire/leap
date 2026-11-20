@@ -356,6 +356,8 @@ pub trait Host: Sized {
     fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> R<O>;
     /// The scalar at `sproj[n, off]` of an external object.
     fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> R<u64>;
+    /// The plain Lean value (owned) external object `o` stands for, as a compacted region stores it.
+    fn ext_value(_: &mut Rt<Self>, _o: O) -> R<O> { trap("an external object has no plain value") }
     /// The IR of function `f`, which the runtime does not have, added with [`Rt::add_decl`]: whether it was.
     fn resolve(_: &mut Rt<Self>, _f: u32) -> R<bool> {
         Ok(false)
@@ -619,6 +621,8 @@ pub struct Rt<H: Host> {
     pub init_order: Vec<u32>,
     /// Open files and child processes.
     pub io: crate::prims::io::Io,
+    /// The pending tasks' dependents.
+    pub tasks: crate::prims::sys::Tasks,
     /// Native code, once loaded.
     pub(crate) native: Option<Box<crate::native::State>>,
     /// Prepared code kept across runs ([`Rt::open_prepared`]).
@@ -627,7 +631,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Vec::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), native: None, prepared: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Vec::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None }
     }
 
     #[inline]

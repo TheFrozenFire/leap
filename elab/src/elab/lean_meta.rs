@@ -283,6 +283,7 @@ impl<C: Core> MetaHost<C> {
 impl<C: Core> Host for MetaHost<C> {
     fn cell_context(rt: &mut Rt<Self>) -> usize { env::cell_context(rt) }
     fn retain_value(rt: &mut Rt<Self>, value: O) -> lean_rt::interp::R<O> { env::retain_value(rt, value) }
+    fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> { handles::native_term(rt, o) }
     /// A task runs on its own copy of Lean's state (`Core.wrapAsync`): the auxiliary declarations it adds and the
     /// lemmas and matchers it caches are the copy's, which the task's caller does not get, and it names them from a child of the
     /// declaration name generator (`DeclNameGenerator.mkChild`), the parent moving past one index.
@@ -2121,6 +2122,7 @@ pub fn end_declaration<C: Core>() {
         m.rt.host.sync.end_declaration();
         m.rt.host.term_states.clear();
         m.rt.host.exts.end_declaration();
+        m.rt.tasks.end_declaration();
         m.rt.io.end_declaration();
         let c = std::mem::take(&mut m.rt.host.simp_counts);
         if c.native.0 > 0 || !c.fallback.is_empty() {
