@@ -96,7 +96,7 @@ impl BuildKernel {
         let mut worker = Worker {
             output: BufReader::new(child.stdout.take().expect("piped stdout")),
             input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None, deferred_failure: None,
-            confirmed: FxHashSet::default(), report: None, module: None, tentative: Vec::new(),
+            confirmed: Confirmed::default(), report: None,
         };
         worker.read_done()??;
         Ok(Self::Background(worker))
@@ -122,12 +122,11 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                let mut batch = unchecked(pending, &w.confirmed);
+                let mut batch = w.confirmed.unchecked(pending);
                 batch.extend_from_slice(candidates);
                 w.request(&Request::Tentative(Writer::transport(st, &batch)));
                 w.done()?;
-                let names = batch.iter().filter_map(|c| w.confirm(c.name).then_some(c.name)).collect();
-                w.tentative.push(names);
+                w.confirmed.add_layer(&batch);
                 Ok(())
             }
             #[cfg(test)]
@@ -144,12 +143,10 @@ impl BuildKernel {
     pub fn retract(&mut self, names: &[Name]) {
         match self {
             Self::Background(w) => {
-                let Some(depth) = w.tentative.iter().position(|layer| layer.iter().any(|n| names.contains(n))) else { return };
+                let Some(depth) = w.confirmed.layer_holding(names) else { return };
                 w.request(&Request::Retract(depth as u32));
                 w.done().expect("retract tentative kernel declarations");
-                let retracted: FxHashSet<Name> = w.tentative.drain(depth..).flatten().collect();
-                for n in &retracted { w.confirmed.remove(n); }
-                if let Some(module) = &mut w.module { module.retain(|n| !retracted.contains(n)); }
+                w.confirmed.retract(depth);
             }
             #[cfg(test)]
             Self::Local(_) => {}
@@ -188,10 +185,9 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                assert!(w.module.is_none());
                 w.request(&Request::BeginModule);
                 w.done()?;
-                w.module = Some(Vec::new());
+                w.confirmed.begin_module();
                 Ok(())
             }
             #[cfg(test)]
@@ -205,7 +201,7 @@ impl BuildKernel {
                 w.finish()?;
                 w.request(&Request::CommitModule);
                 w.done()?;
-                w.module.take().expect("active module");
+                w.confirmed.commit_module();
                 Ok(())
             }
             #[cfg(test)]
@@ -216,13 +212,13 @@ impl BuildKernel {
     pub fn rollback_module(&mut self) -> Result<(), String> {
         match self {
             Self::Background(w) => {
-                if w.module.is_none() { return Ok(()) }
+                if !w.confirmed.in_module() { return Ok(()) }
                 // A failed asynchronous check is discarded together with this speculative suffix.
                 let _ = w.finish();
                 w.deferred_failure = None;
                 w.request(&Request::RollbackModule);
                 w.done()?;
-                for n in w.module.take().expect("active module") { w.confirmed.remove(&n); }
+                w.confirmed.rollback_module();
                 Ok(())
             }
             #[cfg(test)]
@@ -325,19 +321,15 @@ pub struct Worker {
     output: BufReader<ChildStdout>,
     pending: Option<Vec<Name>>,
     deferred_failure: Option<String>,
-    confirmed: FxHashSet<Name>,
+    confirmed: Confirmed,
     /// The structured exception of the last refusal.
     report: Option<super::report::Report>,
-    /// Names confirmed since the module started, which a module rollback discards.
-    module: Option<Vec<Name>>,
-    /// The names each open tentative layer confirmed, oldest first.
-    tentative: Vec<Vec<Name>>,
 }
 
 impl Worker {
     fn submit(&mut self, st: &Store, cs: &[&Const]) -> Result<(), String> {
         self.finish()?;
-        let cs = unchecked(cs, &self.confirmed);
+        let cs = self.confirmed.unchecked(cs);
         if cs.is_empty() { return Ok(()) }
         self.request(&Request::Check(Writer::transport(st, &cs)));
         self.pending = Some(cs.iter().map(|c| c.name).collect());
@@ -347,7 +339,7 @@ impl Worker {
     // so the build supervisor replays the checked prefix with a fresh kernel worker.
     fn request(&mut self, request: &Request) {
         // Any other request makes the open tentative layers part of the module, as the worker does.
-        if settles(request) { self.tentative.clear(); }
+        if settles(request) { self.confirmed.settle(); }
         send(&mut self.input, request).expect("send request to kernel worker");
     }
 
@@ -371,17 +363,68 @@ impl Worker {
         let Some(names) = self.pending.take() else { return Ok(()) };
         if let Err(error) = self.done() {
             // Queries can catch this error, but the module that submitted the batch must still fail.
-            if self.module.is_some() { self.deferred_failure = Some(error.clone()); }
+            if self.confirmed.in_module() { self.deferred_failure = Some(error.clone()); }
             return Err(error);
         }
         for n in names { self.confirm(n); }
         Ok(())
     }
+    fn confirm(&mut self, n: Name) {
+        self.confirmed.confirm(n);
+    }
+}
+
+/// The declarations the worker's kernel holds, as the elaborator's side knows them.
+#[derive(Default)]
+struct Confirmed {
+    names: FxHashSet<Name>,
+    /// Names confirmed since the module started, which a module rollback discards.
+    module: Option<Vec<Name>>,
+    /// The names each open tentative layer confirmed, oldest first.
+    tentative: Vec<Vec<Name>>,
+}
+
+impl Confirmed {
     /// Whether `n` was not confirmed before.
     fn confirm(&mut self, n: Name) -> bool {
-        let new = self.confirmed.insert(n);
+        let new = self.names.insert(n);
         if new && let Some(module) = &mut self.module { module.push(n); }
         new
+    }
+    fn unchecked<'a>(&self, cs: &[&'a Const]) -> Vec<&'a Const> {
+        unchecked(cs, &self.names)
+    }
+    fn in_module(&self) -> bool {
+        self.module.is_some()
+    }
+    fn begin_module(&mut self) {
+        assert!(self.module.is_none());
+        self.module = Some(Vec::new());
+    }
+    fn commit_module(&mut self) {
+        self.module.take().expect("active module");
+    }
+    fn rollback_module(&mut self) {
+        for n in self.module.take().expect("active module") { self.names.remove(&n); }
+    }
+    /// A batch the worker installed as a tentative layer.
+    fn add_layer(&mut self, batch: &[&Const]) {
+        let names = batch.iter().filter_map(|c| self.confirm(c.name).then_some(c.name)).collect();
+        self.tentative.push(names);
+    }
+    /// The depth of the first open layer holding any of `names`.
+    fn layer_holding(&self, names: &[Name]) -> Option<usize> {
+        self.tentative.iter().position(|layer| layer.iter().any(|n| names.contains(n)))
+    }
+    /// The layers from `depth` on are rolled back: their names are no longer confirmed.
+    fn retract(&mut self, depth: usize) {
+        let retracted: FxHashSet<Name> = self.tentative.drain(depth..).flatten().collect();
+        for n in &retracted { self.names.remove(n); }
+        if let Some(module) = &mut self.module { module.retain(|n| !retracted.contains(n)); }
+    }
+    /// The open layers are part of the module now.
+    fn settle(&mut self) {
+        self.tentative.clear();
     }
 }
 
@@ -697,6 +740,32 @@ mod tests {
         }
         assert!(output.is_empty());
         assert_eq!(kernel.input.count, 0);
+    }
+
+    #[test]
+    fn retracted_names_are_submitted_again_and_settled_ones_are_not() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let a = Const { name: st.names.of("a"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let b = Const { name: st.names.of("b"), ..a.clone() };
+        let c = Const { name: st.names.of("c"), ..a.clone() };
+        let mut confirmed = Confirmed::default();
+        confirmed.begin_module();
+        confirmed.add_layer(&[&a]);
+        confirmed.add_layer(&[&b]);
+        assert!(confirmed.unchecked(&[&a, &b]).is_empty());
+        // Dropping `b` retracts its layer only; dropping `a` would retract both.
+        assert_eq!(confirmed.layer_holding(&[b.name]), Some(1));
+        assert_eq!(confirmed.layer_holding(&[c.name]), None);
+        confirmed.retract(1);
+        let names = |cs: Vec<&Const>| cs.iter().map(|c| c.name).collect::<Vec<_>>();
+        assert_eq!(names(confirmed.unchecked(&[&a, &b])), [b.name]);
+        confirmed.settle();
+        assert_eq!(confirmed.layer_holding(&[a.name]), None);
+        assert!(confirmed.unchecked(&[&a]).is_empty());
+        confirmed.add_layer(&[&c]);
+        confirmed.rollback_module();
+        assert_eq!(names(confirmed.unchecked(&[&a, &c])), [a.name, c.name]);
     }
 
     #[test]
