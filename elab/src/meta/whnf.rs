@@ -1243,10 +1243,7 @@ impl Meta {
     /// Lean's `getAuxParentProjectionInfo?`: for the projection `S.toP` to a parent `P` that is not a subobject of
     /// the structure `S`, the number of parameters of `S` and whether `S` and `P` are classes (`fromClass`).
     pub fn aux_parent_projection(&self, c: Name) -> Option<(u32, bool)> {
-        let s = self.st.names.prefix(c);
-        let p = self.info.structures.get(&s)?.parents.iter().find(|p| !p.subobject && p.proj_fn == c)?;
-        let Some(Kind::Induct { nparams, .. }) = self.find(s).map(|ci| &ci.kind) else { return None };
-        Some((*nparams, self.info.classes.contains_key(&s) && self.info.classes.contains_key(&p.struct_name)))
+        self.info.aux_parent_projections.get(&c).copied()
     }
 
     /// Binder infos of the first `n` binders of a function type.

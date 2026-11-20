@@ -91,6 +91,7 @@ pub enum Record {
     DefaultInstance { name: Name, class: Name, priority: u32 },
     Class { name: Name, out_params: Vec<u32>, out_level_params: Vec<u32> },
     Structure { name: Name, field_names: Vec<Name>, fields: Vec<Field>, parents: Vec<Parent>, resolution_order: Vec<Name> },
+    AuxParentProjection { name: Name, nparams: u32, from_class: bool },
     Projection { name: Name, ctor: Name, nparams: u32, i: u32, from_class: bool },
     NoConfusion { name: Name, arity: u32, shape: NoConfusionShape },
     SparseCasesOn { name: Name, ind_name: Name, major_pos: u32, arity: u32, ctors: Vec<Name> },
@@ -266,6 +267,7 @@ impl Record {
                 }
                 Record::Structure { name, field_names, fields, parents, resolution_order: r.names("resolutionOrder")? }
             }
+            "auxParentProjection" => Record::AuxParentProjection { name: r.name("auxParentProjection")?, nparams: r.nat("nparams")?, from_class: r.bool("fromClass")? },
             "projection" => Record::Projection { name: r.name("projection")?, ctor: r.name("ctor")?, nparams: r.nat("nparams")?, i: r.nat("i")?, from_class: r.bool("fromClass")? },
             "noConfusion" => {
                 let (name, arity) = (r.name("noConfusion")?, r.nat("arity")?);
@@ -384,6 +386,9 @@ impl Record {
                     "inheritedDefault": on(f.inherited_default), "name": n(f.name), "projFn": n(f.proj_fn), "subobject": on(f.subobject) })).collect()));
                 put("parents", Value::Array(parents.iter().map(|p| json!({ "projFn": n(p.proj_fn), "structName": n(p.struct_name), "subobject": p.subobject })).collect()));
                 put("resolutionOrder", ns(resolution_order));
+            }
+            Record::AuxParentProjection { name, nparams, from_class } => {
+                put("auxParentProjection", n(*name)); put("nparams", json!(nparams)); put("fromClass", json!(from_class));
             }
             Record::Projection { name, ctor, nparams, i, from_class } => {
                 put("projection", n(*name)); put("ctor", n(*ctor)); put("nparams", json!(nparams)); put("i", json!(i)); put("fromClass", json!(from_class));

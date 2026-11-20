@@ -1348,7 +1348,7 @@ def decodedExtensions : IO (Array Name) := do
   return (← simpSets).map (·.2.ext.name) ++ (← grindExtensions).map (·.2.ext.name) ++
     (← Simp.simprocExtensionMapRef.get).toArray.map (·.2.ext.name) ++
     #[grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, reducibilityCoreExt.name,
-      reducibilityExtraExt.ext.name, Ext.extExtension.ext.name, structureExtName, projectionFnInfoExt.name,
+      reducibilityExtraExt.ext.name, Ext.extExtension.ext.name, structureExtName, projectionFnInfoExt.name, auxParentProjInfoExt.name,
       Meta.Match.Extension.extension.name, auxRecExt.name, noConfusionExt.name, sparseCasesOnExtName,
       sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, classExtension.name,
       defeqAttr.ext.name, backwardDefeqAttr.ext.name, coeExt.ext.name, instanceExtension.ext.name, protectedExt.name,
@@ -1640,6 +1640,10 @@ class's too. -/
 unsafe def classEntries (n : Name) (outParams outLevelParams : Array Nat) : IO (Array RecordEntry) :=
   let e : ClassEntry := { name := n, outParams, outLevelParams }
   return #[recordEntry classExtension.name e]
+
+unsafe def auxParentProjectionEntries (n : Name) (numParams : Nat) (fromClass : Bool) : IO (Array RecordEntry) := do
+  let p : AuxParentProjectionInfo := { numParams, fromClass }
+  return #[recordEntry auxParentProjInfoExt.name (n, p)]
 
 unsafe def projectionEntries (n ctorName : Name) (numParams i : Nat) (fromClass : Bool) : IO (Array RecordEntry) :=
   let p : ProjectionFunctionInfo := { ctorName, numParams, i, fromClass }

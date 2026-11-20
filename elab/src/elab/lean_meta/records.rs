@@ -266,6 +266,10 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
             let args = vec![nm(rt, *name), nats(out_params), nats(out_level_params)];
             call(rt, "Leap.classEntries", None, args, true)?
         }
+        Record::AuxParentProjection { name, nparams, from_class } => {
+            let args = vec![nm(rt, *name), nat(*nparams), A::B(*from_class)];
+            call(rt, "Leap.auxParentProjectionEntries", None, args, true)?
+        }
         Record::Projection { name, ctor, nparams, i, from_class } => {
             let args = vec![nm(rt, *name), nm(rt, *ctor), nat(*nparams), nat(*i), A::B(*from_class)];
             call(rt, "Leap.projectionEntries", None, args, true)?
@@ -404,6 +408,7 @@ mod tests {
                     "altInfos": [{"numFields": 0, "numOverlaps": 0, "hasUnitThunk": true}, {"numFields": 1, "numOverlaps": 1, "hasUnitThunk": false}],
                     "uElimPos": 0, "discrInfos": [{"hName": null}], "overlaps": [[1, [0]]]}), 1),
                 (json!({"class": ["RecordTest", "C"], "outParams": [1], "outLevelParams": []}), 1),
+                (json!({"auxParentProjection": ["RecordTest", "S", "toParent"], "nparams": 0, "fromClass": true}), 1),
                 (json!({"projection": ["RecordTest", "S", "x"], "ctor": ["RecordTest", "S", "mk"], "nparams": 0, "i": 0, "fromClass": false}), 1),
                 (json!({"refl": ["RecordTest", "r"], "keys": ["const:Eq:3", "*", "*", "*"], "scope": null}), 1),
                 (json!({"partialFixpointMonotone": ["RecordTest", "m"], "keys": ["*"], "scope": ["RecordTest"]}), 1),

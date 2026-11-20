@@ -1533,6 +1533,9 @@ impl<C: Core> Elab<C> {
                 self.compile_later(&[proj]);
                 self.lean_meta_compile()?;
             }
+            let rec = crate::record::Record::AuxParentProjection { name: proj, nparams: params.len() as u32, from_class: instance };
+            self.m.add_entry(&rec);
+            self.effects.entries.push(rec);
             Ok(())
         })();
         self.m.set_lctx(saved);
