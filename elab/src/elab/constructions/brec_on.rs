@@ -2,7 +2,7 @@
 //! recursor `brecOn.go`, its first projection `brecOn`, and its constructor equation.
 use super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Hints, Kind};
+use crate::env::{Const, Hints, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::{Level, LevelStore};
 use crate::meta::{MKind, R, err};
@@ -126,7 +126,7 @@ impl<C: Core> Elab<C> {
             let sort = self.m.st().sort(rlvl);
             let ty = self.m.mk_forall(&bs, sort)?;
             let value = self.m.mk_lambda(&bs, value)?;
-            Ok(Const { name, lparams: c.lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: c.unsafe_ })
+            Ok(Const { name, lparams: c.lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: c.unsafe_ })
         })();
         self.m.set_lctx(saved);
         r
@@ -241,13 +241,13 @@ impl<C: Core> Elab<C> {
         let ty = self.m.mk_forall(&args, prod)?;
         let value = self.m.mk_lambda(&args, value)?;
         let go = self.m.st().names.str(name, "go");
-        self.add_derived(Const { name: go, lparams: c.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: c.unsafe_ }, exported, &["reducible", "protected"])?;
+        self.add_derived(Const { name: go, lparams: c.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: c.unsafe_ }, exported, &["reducible", "protected"])?;
         let f = self.m.st().cnst(go, &us);
         let go_app = self.m.st().apps(f, &args);
         let body = self.mk_pprod_fst_m(go_app)?;
         let value = self.m.mk_lambda(&args, body)?;
         let ty = self.m.mk_forall(&args, motive_app)?;
-        self.add_derived(Const { name, lparams: c.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: c.unsafe_ }, exported, &["reducible", "auxRecursor", "protected"])?;
+        self.add_derived(Const { name, lparams: c.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: c.unsafe_ }, exported, &["reducible", "auxRecursor", "protected"])?;
         let f = self.m.st().cnst(name, &us);
         let lhs = self.m.st().apps(f, &args);
         let rhs = self.m.st().apps(fs[idx], major_args);
@@ -268,7 +268,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&args, value)?;
         let ty = self.m.mk_forall(&args, ty)?;
         let eq = self.m.st().names.str(name, "eq");
-        let kind = if c.unsafe_ { Kind::Def { value, hints: Hints::Opaque } } else { Kind::Thm { value } };
+        let kind = if c.unsafe_ { Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false } } else { Kind::Thm { value, all: Block::Alone } };
         self.add_derived(Const { name: eq, lparams: c.lparams, ty, kind, unsafe_: c.unsafe_ }, exported, &["protected"])
     }
 }

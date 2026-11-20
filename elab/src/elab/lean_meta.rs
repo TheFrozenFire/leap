@@ -2809,12 +2809,7 @@ impl<C: Core> Elab<C> {
             return err(format!("addDecl from Lean code: {} has free variables or metavariables", st.names.display(d.name)));
         }
         let thm = matches!(d.kind, super::decl::AuxKind::Thm);
-        let kind = match d.kind {
-            super::decl::AuxKind::Thm | super::decl::AuxKind::ExposedThm => crate::env::Kind::Thm { value },
-            super::decl::AuxKind::Def(hints) => crate::env::Kind::Def { value, hints },
-            super::decl::AuxKind::Opaque => crate::env::Kind::Opaque { value },
-            super::decl::AuxKind::Axiom => crate::env::Kind::Axiom,
-        };
+        let kind = d.const_kind(value);
         let private = self.m.st_ref().names.display(self.m.st_ref().names.root(d.name)) == "_private";
         let export = match () {
             _ if !self.module_file => crate::modules::Exported::AsIs,

@@ -3,7 +3,7 @@
 //! names, levels and terms its constants mention, numbered from the file's start, each before its first use, then
 //! the constants. A definition's, theorem's or opaque's mutual block (`all`) is not kept in the environment and is
 //! written empty, and a partial definition is written unsafe; metadata is dropped, as the export drops it.
-use crate::env::{Const, Hints, Kind, Store};
+use crate::env::{Const, Hints, Block, Kind, Store};
 use crate::expr::{E, Expr, BI};
 use crate::level::{LNode, Level, LevelStore};
 use crate::name::{Name, Part};
@@ -40,7 +40,7 @@ mod tests {
         let annotated = st.mdata(kv, term);
         assert_eq!(crate::env::strip_unexported_mdata(&mut st, annotated), term);
         let c = Const { name: st.names.of("f._sunfold"), lparams: vec![], ty: prop,
-            kind: Kind::Def { value: annotated, hints: Hints::Abbrev }, unsafe_: false };
+            kind: Kind::Def { value: annotated, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false };
         let packet = Writer::module(&st, &[&c], &FxHashMap::default());
         let (_, cs) = crate::ingest::read_module(st, &packet);
         assert_eq!(cs[0].value(), Some(term));
@@ -424,8 +424,9 @@ impl<'a> Writer<'a> {
                 self.raw(&head);
                 self.bool(c.unsafe_);
             }
-            Kind::Def { value, hints } => {
+            Kind::Def { value, hints, partial, .. } => {
                 let value = self.expr(*value);
+                let all = self.names_of(c.all());
                 self.out.push(31);
                 self.raw(&head);
                 self.nat(value);
@@ -437,23 +438,26 @@ impl<'a> Writer<'a> {
                         self.nat(*h as u64);
                     }
                 }
-                self.out.push(if c.unsafe_ { 0 } else { 1 });
-                self.nats(&[]);
+                // `DefinitionSafety`: unsafe, safe, partial.
+                self.out.push(if c.unsafe_ { 0 } else if *partial { 2 } else { 1 });
+                self.nats(&all);
             }
-            Kind::Opaque { value } => {
+            Kind::Opaque { value, .. } => {
                 let value = self.expr(*value);
+                let all = self.names_of(c.all());
                 self.out.push(32);
                 self.raw(&head);
                 self.nat(value);
-                self.nats(&[]);
+                self.nats(&all);
                 self.bool(c.unsafe_);
             }
-            Kind::Thm { value } => {
+            Kind::Thm { value, .. } => {
                 let value = self.expr(*value);
+                let all = self.names_of(c.all());
                 self.out.push(33);
                 self.raw(&head);
                 self.nat(value);
-                self.nats(&[]);
+                self.nats(&all);
             }
             Kind::Quot(k) => {
                 self.out.push(34);

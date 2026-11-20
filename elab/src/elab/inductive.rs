@@ -6,7 +6,7 @@
 use super::decl::Var;
 use super::{Elab, Postpone};
 use crate::core::Core;
-use crate::env::{Const, Kind};
+use crate::env::{Const, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::{LNode, Level, LevelStore};
 use crate::meta::{MKind, R, err};
@@ -1870,9 +1870,9 @@ impl<C: Core> Elab<C> {
             let value = self.m.mk_lambda(&args, pv)?;
             let value = self.with_lambda_binder_infos(value, &bis);
             let kind = match (is_prop, info.unsafe_) {
-                (true, false) => Kind::Thm { value },
-                (true, true) => Kind::Opaque { value },
-                (false, _) => Kind::Def { value, hints: crate::env::Hints::Abbrev },
+                (true, false) => Kind::Thm { value, all: Block::Alone },
+                (true, true) => Kind::Opaque { value, all: Block::Alone },
+                (false, _) => Kind::Def { value, hints: crate::env::Hints::Abbrev, all: Block::Alone, partial: false },
             };
             let c = Const { name, lparams: info.lparams.clone(), ty, kind, unsafe_: info.unsafe_ };
             // Later fields can refer to this projection in their types. A `protected` field's projection is protected.
@@ -1933,9 +1933,9 @@ impl<C: Core> Elab<C> {
             let value = self.eta_struct_reduce(value, ancestors)?;
             let value = self.m.mk_lambda(&binders, value)?;
             let kind = match (is_prop, info.unsafe_) {
-                (true, false) => Kind::Thm { value },
-                (true, true) => Kind::Opaque { value },
-                (false, _) => Kind::Def { value, hints: crate::env::Hints::Abbrev },
+                (true, false) => Kind::Thm { value, all: Block::Alone },
+                (true, true) => Kind::Opaque { value, all: Block::Alone },
+                (false, _) => Kind::Def { value, hints: crate::env::Hints::Abbrev, all: Block::Alone, partial: false },
             };
             let tags: &[&str] = if !is_prop && !instance { &["reducible"] } else { &[] };
             let c = Const { name: proj, lparams: info.lparams.clone(), ty, kind, unsafe_: info.unsafe_ };
@@ -2030,7 +2030,7 @@ impl<C: Core> Elab<C> {
         let ty = self.infer_implicit(ty, np);
         self.m.set_lctx(lctx);
         let name = self.m.st().names.str(ctor.name, "_flat_ctor");
-        Ok(Const { name, lparams: info.lparams.clone(), ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: info.unsafe_ })
+        Ok(Const { name, lparams: info.lparams.clone(), ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: info.unsafe_ })
     }
 
     /// The fields of the parent `p` at the subobject type `ty` (`p` applied to its parameters), as locals pushed onto

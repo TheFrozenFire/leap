@@ -6,7 +6,7 @@ use super::fixed_params::{FixedParamPerms, pick_fixed, pick_varying};
 use super::{PreDef, DeclKind};
 use super::super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Kind};
+use crate::env::{Const, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::{Level, LevelStore};
 use crate::meta::{MKind, R, err};
@@ -533,7 +533,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let (ty, value) = r?;
-        self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
+        self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
         Ok(true)
     }
 

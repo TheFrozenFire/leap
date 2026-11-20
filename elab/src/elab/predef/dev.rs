@@ -8,7 +8,7 @@ use super::super::decl::{AuxDecl, AuxKind, Elaborated};
 use super::termination::TerminationMeasure;
 use super::{Modifiers, PreDef, TerminationHints};
 use crate::core::Core;
-use crate::env::Kind;
+use crate::env::{Block, Kind};
 use crate::expr::{E, Expr};
 use crate::meta::{Meta, R, err};
 use crate::name::Name;
@@ -217,7 +217,7 @@ impl<C: Core> Elab<C> {
         };
         if self.m.find(target).and_then(|c| c.value()).is_none() {
             let hints = self.regular_hints(d.value);
-            self.add_realized(crate::env::Const { name: target, lparams: d.lparams.clone(), ty: d.ty, kind: Kind::Def { value: d.value, hints }, unsafe_: false });
+            self.add_realized(crate::env::Const { name: target, lparams: d.lparams.clone(), ty: d.ty, kind: Kind::Def { value: d.value, hints, all: Block::Alone, partial: false }, unsafe_: false });
         }
         let suffixes = ["induct", "induct_unfolding", "mutual_induct", "mutual_induct_unfolding", "fun_cases", "fun_cases_unfolding"];
         let mut fns = names.clone();
@@ -748,14 +748,14 @@ impl<C: Core> Elab<C> {
         }
         for c in ordered {
             let (value, kind) = match c.kind {
-                Kind::Def { value, hints } => (value, AuxKind::Def(hints)),
-                Kind::Thm { value } => (value, AuxKind::Thm),
+                Kind::Def { value, hints, .. } => (value, AuxKind::Def(hints)),
+                Kind::Thm { value, .. } => (value, AuxKind::Thm),
                 _ => return err("unexpected dependency kind"),
             };
             let mi = self.m.info().matchers.get(&c.name).cloned();
             let red = self.m.info().red.get(&c.name).copied();
             let name = c.name;
-            self.add_aux_decl(AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported: self.aux_export(name, kind), unsafe_: false }, mi, red);
+            self.add_aux_decl(AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported: self.aux_export(name, kind), unsafe_: false, partial: false, all: crate::env::Block::Alone }, mi, red);
             self.fork_on_add(kind, true);
             self.compile_later(&[name]);
         }
@@ -1348,7 +1348,7 @@ pub fn rec_census<C: Core>(e: &mut Elab<C>) {
     for i in 0..n {
         let c = Name(i);
         let Some(k) = e.m.env().get(c).cloned() else { continue };
-        let Kind::Thm { value } = k.kind else { continue };
+        let Kind::Thm { value, .. } = k.kind else { continue };
         let mut inds: Vec<Name> = Vec::new();
         let mut stack = vec![value];
         let mut seen = rustc_hash::FxHashSet::default();

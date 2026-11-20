@@ -77,8 +77,26 @@ pub struct AuxDecl {
     pub kind: AuxKind,
     /// The exported view fixed in the context that added the declaration, including reserved-name realizations.
     pub exported: crate::modules::Exported,
-    /// Unsafe (a `partial` definition's `_unsafe_rec`, a member of an `unsafe` clique).
+    /// Unsafe (a member of an `unsafe` clique).
     pub unsafe_: bool,
+    /// A definition of Lean's `DefinitionSafety.partial` (a `partial` definition's `_unsafe_rec`).
+    pub partial: bool,
+    /// The mutual block (Lean's `all`).
+    pub all: crate::env::Block,
+}
+
+impl AuxDecl {
+    /// The kind of the constant the declaration adds, with the value `value`.
+    pub fn const_kind(&self, value: Expr) -> crate::env::Kind {
+        use crate::env::Kind;
+        let all = self.all.clone();
+        match self.kind {
+            AuxKind::Thm | AuxKind::ExposedThm => Kind::Thm { value, all },
+            AuxKind::Def(hints) => Kind::Def { value, hints, all, partial: self.partial },
+            AuxKind::Opaque => Kind::Opaque { value, all },
+            AuxKind::Axiom => Kind::Axiom,
+        }
+    }
 }
 
 /// What an auxiliary declaration is.
@@ -158,12 +176,7 @@ impl<C: Core> Elab<C> {
     pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) {
         // Lean's `addDecl` of it happens here, at the current reference.
         self.note_added(d.name);
-        let kind = match d.kind {
-            AuxKind::Thm | AuxKind::ExposedThm => crate::env::Kind::Thm { value: d.value },
-            AuxKind::Def(hints) => crate::env::Kind::Def { value: d.value, hints },
-            AuxKind::Opaque => crate::env::Kind::Opaque { value: d.value },
-            AuxKind::Axiom => crate::env::Kind::Axiom,
-        };
+        let kind = d.const_kind(d.value);
         if self.async_proof {
             self.branch_decls.insert(d.name);
         }

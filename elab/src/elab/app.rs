@@ -277,7 +277,7 @@ impl<C: Core> Elab<C> {
         let r = f(self);
         let mut added: Vec<(Name, Vec<Name>, Expr)> = Vec::new();
         for c in self.m.env().since(consts0) {
-            if let crate::env::Kind::Def { value, .. } | crate::env::Kind::Thm { value } = c.kind {
+            if let crate::env::Kind::Def { value, .. } | crate::env::Kind::Thm { value, .. } = c.kind {
                 added.push((c.name, c.lparams.clone(), value));
             }
         }

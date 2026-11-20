@@ -2,7 +2,7 @@
 //! `f.eq_1`, `f.eq_2`, …, realized on demand for definitions of earlier declarations with Lean's statements.
 use super::super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Kind};
+use crate::env::{Const, Block, Kind};
 use crate::expr::{E, Expr};
 use crate::meta::{R, Transparency, err};
 use crate::name::Name;
@@ -178,7 +178,7 @@ impl<C: Core> Elab<C> {
                 if self.in_file && !rfl
                     && let Some(value) = self.eqn_realization_value(|me| me.structural_unfold_proof(c, ty))?
                 {
-                    self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                    self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
                     return Ok(Some(name));
                 }
                 self.realize_unfold_eqn(c, name, lparams, ty, rfl)?;
@@ -198,7 +198,7 @@ impl<C: Core> Elab<C> {
                 {
                     let us: Vec<crate::level::Level> = k.lparams.iter().map(|&l| self.m.st().lv.param(l)).collect();
                     let value = self.m.st().cnst(theirs, &us);
-                    self.add_realized_const(c, Const { name, lparams: k.lparams, ty: k.ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                    self.add_realized_const(c, Const { name, lparams: k.lparams, ty: k.ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
                     return Ok(Some(name));
                 }
             }
@@ -341,7 +341,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let (ty, value) = self.finish_eqn_proof(ty, r?)?;
-        self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
+        self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
         self.infer_eqn_defeq_attr(for_const, name, ty, value);
         Ok(())
     }
@@ -481,21 +481,21 @@ impl<C: Core> Elab<C> {
                 && let Some(value) = self.eqn_realization_value(|me| me.prove_eqn_from_unfold(c, ty))?
             {
                 let (ty, value) = self.finish_eqn_proof(ty, value)?;
-                self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
                 // `mkEqns`' `doRealize`: `inferDefEqAttr`.
                 self.infer_eqn_defeq_attr(c, n, ty, value);
             } else if self.in_file
                 && let Some(value) = self.eqn_realization_value(|me| me.prove_by_cases(ty, 0))?
             {
                 let (ty, value) = self.finish_eqn_proof(ty, value)?;
-                self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
                 // `mkEqns`' `doRealize`: `inferDefEqAttr`.
                 self.infer_eqn_defeq_attr(c, n, ty, value);
             } else if self.in_file
                 && let Some(value) = self.eqn_realization_value(|me| me.mk_eqn_proof_goal(c, ty))?
             {
                 let (ty, value) = self.finish_eqn_proof(ty, value)?;
-                self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
                 // `mkEqns`' `doRealize`: `inferDefEqAttr`.
                 self.infer_eqn_defeq_attr(c, n, ty, value);
             } else {

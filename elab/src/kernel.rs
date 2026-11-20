@@ -5,7 +5,7 @@
 //! and at each part of a gate block ([`ToKernel::part`]). The kernel's terms leave out binder names and kinds and
 //! `let`'s non-dependence flag; metadata, free and meta variables never reach it. Lasting entries are logged, so
 //! that a rollback of the kernel's input to a checkpoint drops the ones made after it, whose handles it voids.
-use crate::env::{Const, Hints, Kind, Store};
+use crate::env::{Const, Hints, Block, Kind, Store};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
 use crate::name::{Name, Part};
@@ -277,8 +277,9 @@ impl ToKernel {
     /// Declare the constants `cs` in order: an inductive type with its block (its types and constructors, by name
     /// among `cs`; the kernel makes the recursors), where its first type is; an unsafe definition with the unsafe
     /// definitions among `cs` not declared yet that its value reaches through them (Lean's mutual `unsafe` or
-    /// `_unsafe_rec` clique, one `addDecl`) as one mutual block. Other definitions, theorems and opaques are declared
-    /// as themselves alone.
+    /// `_unsafe_rec` clique, one `addDecl`) as one mutual block; a partial definition with the members of its block
+    /// (`all`) among `cs` as one mutual block, as `addAndCompileUnsafe` adds them. Other definitions, theorems and
+    /// opaques are declared as themselves alone.
     pub fn declare(&mut self, st: &Store, k: &mut Input, cs: &[&Const]) -> Result<(), String> {
         let by_name: FxHashMap<Name, &Const> = cs.iter().map(|c| (c.name, *c)).collect();
         let mut done = rustc_hash::FxHashSet::default();
@@ -288,24 +289,30 @@ impl ToKernel {
             }
             let d = match &c.kind {
                 Kind::Axiom => Declaration::Axiom { signature: self.signature(st, k, c), unsafe_: c.unsafe_ },
-                Kind::Def { value, hints } => {
-                    let clique = if c.unsafe_ { unsafe_clique(st, c, &by_name, &done) } else { Vec::new() };
-                    if !clique.is_empty() {
+                Kind::Def { value, hints, partial, .. } => {
+                    let clique = if c.unsafe_ {
+                        unsafe_clique(st, c, &by_name, &done)
+                    } else if *partial {
+                        c.all().iter().filter(|&&n| n != c.name && !done.contains(&n)).filter_map(|n| by_name.get(n).copied()).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    if !clique.is_empty() || *partial {
                         let mut defs = Vec::new();
                         for m in std::iter::once(*c).chain(clique.iter().copied()) {
                             done.insert(m.name);
-                            let Kind::Def { value, hints } = &m.kind else { unreachable!("a clique of definitions") };
+                            let Kind::Def { value, hints, .. } = &m.kind else { unreachable!("a clique of definitions") };
                             defs.push(MutualDefinition { signature: self.signature(st, k, m), value: self.expr(st, k, *value), hints: kernel_hints(hints) });
                         }
-                        Declaration::MutualDefinitions { defs, safety: Safety::Unsafe }
+                        Declaration::MutualDefinitions { defs, safety: if *partial { Safety::Partial } else { Safety::Unsafe } }
                     } else {
                         let signature = self.signature(st, k, c);
                         let safety = if c.unsafe_ { Safety::Unsafe } else { Safety::Safe };
                         Declaration::Definition { signature, value: self.expr(st, k, *value), hints: kernel_hints(hints), safety }
                     }
                 }
-                Kind::Thm { value } => Declaration::Theorem { signature: self.signature(st, k, c), value: self.expr(st, k, *value) },
-                Kind::Opaque { value } => {
+                Kind::Thm { value, .. } => Declaration::Theorem { signature: self.signature(st, k, c), value: self.expr(st, k, *value) },
+                Kind::Opaque { value, .. } => {
                     Declaration::Opaque { signature: self.signature(st, k, c), value: self.expr(st, k, *value), unsafe_: c.unsafe_ }
                 }
                 Kind::Quot(q) => {
@@ -904,7 +911,7 @@ impl Kernel {
                 if self.input.env.get(key).is_err() { break name }
             };
             let query = Const { name: query_name, lparams: params.to_vec(), ty,
-                kind: Kind::Def { value, hints: Hints::Opaque }, unsafe_: false };
+                kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: false };
             let mut declarations: Vec<&Const> = aux.iter().collect();
             declarations.push(&query);
             self.to.declare(st, &mut self.input, &declarations)?;
@@ -1486,7 +1493,7 @@ impl crate::meta::Meta {
                 let mut c = c.clone();
                 c.ty = self.st.strip_mdata(c.ty);
                 match &mut c.kind {
-                    Kind::Def { value, .. } | Kind::Thm { value } | Kind::Opaque { value } => *value = self.st.strip_mdata(*value),
+                    Kind::Def { value, .. } | Kind::Thm { value, .. } | Kind::Opaque { value, .. } => *value = self.st.strip_mdata(*value),
                     _ => {}
                 }
                 if self.st.ex.has_fvar(c.ty) || c.value().is_some_and(|v| self.st.ex.has_fvar(v)) {
@@ -1796,7 +1803,7 @@ mod kernel_query_tests {
         let ty = m.st.pi(Name::ANON, BI::Default, p, body_ty);
         let body = m.st.lam(Name::ANON, BI::Default, x, x);
         let value = m.st.lam(Name::ANON, BI::Default, p, body);
-        Const { name, lparams: vec![], ty, kind: Kind::Thm { value }, unsafe_: false }
+        Const { name, lparams: vec![], ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false }
     }
 
     #[test]
@@ -1831,9 +1838,9 @@ mod kernel_query_tests {
         let dependency = identity(&mut m, "dependency");
         let mut candidate = identity(&mut m, "candidate");
         m.add_const(dependency.clone(), crate::modules::Exported::AsIs);
-        candidate.kind = Kind::Thm { value: m.st.prop() };
+        candidate.kind = Kind::Thm { value: m.st.prop(), all: Block::Alone };
         assert!(m.check_declarations(&[&candidate]).is_err());
-        candidate.kind = Kind::Thm { value: m.st.cnst(dependency.name, &[]) };
+        candidate.kind = Kind::Thm { value: m.st.cnst(dependency.name, &[]), all: Block::Alone };
         m.check_declarations(&[&candidate]).unwrap();
         let kernel = m.kernel.as_mut().unwrap();
         assert!(!kernel.declared(&m.st, &m.env, candidate.name));
@@ -1910,7 +1917,7 @@ mod kernel_query_tests {
             (k.input.t.checkpoint(), k.input.env.names.len(), k.input.count)
         };
         let mut bad = c.clone();
-        bad.kind = Kind::Thm { value: m.st.prop() };
+        bad.kind = Kind::Thm { value: m.st.prop(), all: Block::Alone };
         m.add_aux(bad);
         // The valid stock declaration of the same name cannot conceal the invalid current proof.
         assert!(m.check_with_kernel(term).is_err());
@@ -1934,7 +1941,7 @@ mod kernel_query_tests {
         let sort = m.st.sort(level);
         let next = m.st.lv.succ(level);
         let ty = m.st.sort(next);
-        m.env.push(Const { name, lparams: vec![u], ty, kind: Kind::Def { value: sort, hints: Hints::Abbrev }, unsafe_: false });
+        m.env.push(Const { name, lparams: vec![u], ty, kind: Kind::Def { value: sort, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false });
         m.kernel_pending.push(name);
         let term = m.st.cnst(name, &[level]);
         let result = m.check_with_kernel(term).unwrap();

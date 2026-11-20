@@ -50,7 +50,8 @@ pub(super) fn open_decls<C: Core>(h: &mut H<C>, opens: &[OpenDecl]) -> O {
     l
 }
 
-fn names_of<C: Core>(h: &mut H<C>, mut l: O) -> Vec<Name> {
+/// The names of the Lean `List Name` `l` (borrowed).
+pub(super) fn names_of<C: Core>(h: &mut H<C>, mut l: O) -> Vec<Name> {
     let mut out = Vec::new();
     while !is_scalar(l) {
         out.push(syntax::native_name(h, unsafe { ctor_get(l, 0) }));

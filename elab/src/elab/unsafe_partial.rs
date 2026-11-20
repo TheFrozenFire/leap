@@ -1,7 +1,6 @@
 //! Lean's `addAndCompileUnsafe` and `addAndCompilePartialRec` (`PreDefinition/Basic.lean`): a recursive `unsafe`
 //! definition added as itself, and the `f._unsafe_rec` definition the compiler runs for a `partial` definition and for
-//! one by structural or well-founded recursion, the clique's recursive calls renamed to their `_unsafe_rec`. Our
-//! constants have no partial safety: a partial definition is unsafe, as the export writes it.
+//! one by structural or well-founded recursion, the clique's recursive calls renamed to their `_unsafe_rec`.
 use super::Elab;
 use super::decl::{AuxDecl, AuxKind, DeclKind, Elaborated};
 use super::predef::PreDef;
@@ -20,7 +19,7 @@ impl<C: Core> Elab<C> {
             if p.name == target {
                 out = Some(Elaborated { lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints: Some(Hints::Opaque), as_is: clique.len() > 1, lifted_attrs: Vec::new() });
             } else {
-                self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: AuxKind::Def(Hints::Opaque), exported: self.clique_export(p.name, AuxKind::Def(Hints::Opaque), clique.len()), unsafe_: true }, None, None);
+                self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: AuxKind::Def(Hints::Opaque), exported: self.clique_export(p.name, AuxKind::Def(Hints::Opaque), clique.len()), unsafe_: true, partial: false, all: crate::env::Block::Alone }, None, None);
             }
         }
         // One mutual declaration: one `addDecl`, one `compileDecl`.
@@ -44,7 +43,7 @@ impl<C: Core> Elab<C> {
                 E::Const(n, us) => names.iter().position(|&m| m == n).map(|i| st.cnst_l(recs[i], us)),
                 _ => None,
             });
-            self.add_aux_decl(AuxDecl { name: rec, lparams: p.lparams.clone(), ty: p.ty, value, kind: AuxKind::Def(Hints::Opaque), exported: self.clique_export(rec, AuxKind::Def(Hints::Opaque), clique.len()), unsafe_: true }, None, None);
+            self.add_aux_decl(AuxDecl { name: rec, lparams: p.lparams.clone(), ty: p.ty, value, kind: AuxKind::Def(Hints::Opaque), exported: self.clique_export(rec, AuxKind::Def(Hints::Opaque), clique.len()), unsafe_: false, partial: true, all: crate::env::Block::of(rec, recs.clone()) }, None, None);
         }
         // `addAndCompileUnsafe`: one mutual declaration, one `addDecl` and one `compileDecl`.
         self.fork_on_add(AuxKind::Def(Hints::Opaque), true);

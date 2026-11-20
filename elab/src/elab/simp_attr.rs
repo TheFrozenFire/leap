@@ -5,7 +5,7 @@
 use super::Elab;
 use super::instances::AttrKind;
 use crate::core::Core;
-use crate::env::{Const, Kind};
+use crate::env::{Const, Block, Kind};
 use crate::expr::{E, Expr};
 use crate::meta::{Ex, R, Transparency, err};
 use crate::name::Name;
@@ -280,7 +280,7 @@ impl<C: Core> Elab<C> {
         let name = self.with_aux_name_base(Name::ANON, |me| me.with_aux_name_base(decl, |me| me.mk_aux_decl_name("_simp")));
         let value = self.m.instantiate_mvars(value);
         let value = crate::env::strip_unexported_mdata(self.m.st(), value);
-        self.m.add_const(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false }, crate::modules::Exported::AsIs);
+        self.m.add_const(Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false }, crate::modules::Exported::AsIs);
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         self.module_aux_lemmas.push(super::AuxLemma { name, private, defeq });

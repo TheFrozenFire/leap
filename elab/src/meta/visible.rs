@@ -2,7 +2,7 @@
 //! what a build of M sees.
 use super::Meta;
 use crate::info::ALWAYS;
-use crate::env::{Const, Kind, RecRule};
+use crate::env::{Const, Block, Kind, RecRule};
 use crate::expr::Expr;
 use crate::modules::Exported;
 use crate::name::Name;
@@ -113,9 +113,9 @@ impl Meta {
         let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
         let ty = persist(c.ty);
         let kind = match c.kind {
-            Kind::Def { value, hints } => Kind::Def { value: persist(value), hints },
-            Kind::Thm { value } => Kind::Thm { value: persist(value) },
-            Kind::Opaque { value } => Kind::Opaque { value: persist(value) },
+            Kind::Def { value, hints, all, partial } => Kind::Def { value: persist(value), hints, all, partial },
+            Kind::Thm { value, all } => Kind::Thm { value: persist(value), all },
+            Kind::Opaque { value, all } => Kind::Opaque { value: persist(value), all },
             Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k } => {
                 let rules = rules.into_iter().map(|r| RecRule { rhs: persist(r.rhs), ..r }).collect();
                 Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k }
@@ -155,9 +155,10 @@ impl Meta {
         let st = &mut self.st;
         let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
         let same_value = match (&c.kind, &k.kind) {
-            (Kind::Thm { .. }, Kind::Thm { .. }) | (Kind::Axiom, Kind::Axiom) => true,
-            (Kind::Def { value: a, hints: h }, Kind::Def { value: b, hints: g }) => h == g && persist(*a) == *b,
-            (Kind::Opaque { value: a }, Kind::Opaque { value: b }) => persist(*a) == *b,
+            (Kind::Thm { all: x, .. }, Kind::Thm { all: y, .. }) => x == y,
+            (Kind::Axiom, Kind::Axiom) => true,
+            (Kind::Def { value: a, hints: h, all: x, partial: p }, Kind::Def { value: b, hints: g, all: y, partial: q }) => h == g && x == y && p == q && persist(*a) == *b,
+            (Kind::Opaque { value: a, all: x }, Kind::Opaque { value: b, all: y }) => x == y && persist(*a) == *b,
             _ => false,
         };
         // `subsumesInfo`: the types `==`, which is alpha equivalence (binder names aside).
@@ -187,10 +188,11 @@ impl Meta {
             return false;
         }
         let same = match (&c.kind, &k.kind) {
-            (Kind::Thm { .. }, Kind::Thm { .. }) | (Kind::Axiom, Kind::Axiom) => true,
-            (Kind::Def { value: a, hints: h }, Kind::Def { value: b, hints: g }) => {
+            (Kind::Thm { all: x, .. }, Kind::Thm { all: y, .. }) => x == y,
+            (Kind::Axiom, Kind::Axiom) => true,
+            (Kind::Def { value: a, hints: h, all: x, partial: p }, Kind::Def { value: b, hints: g, all: y, partial: q }) => {
                 let a = self.st.persist(*a).expect("the persistent segment is full");
-                h == g && alpha_eq(&self.st, a, *b, &mut seen)
+                h == g && x == y && p == q && alpha_eq(&self.st, a, *b, &mut seen)
             }
             _ => false,
         };
@@ -344,7 +346,7 @@ mod tests {
         let prototype = Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
         m.aux.push(prototype.clone());
         let before = m.environment_checkpoint();
-        m.add_const(Const { kind: Kind::Def { value, hints: Hints::Abbrev }, ..prototype }, Exported::AsIs);
+        m.add_const(Const { kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, ..prototype }, Exported::AsIs);
         assert!(matches!(m.find(name).unwrap().kind, Kind::Def { .. }));
         assert!(matches!(m.env.get(name).unwrap().kind, Kind::Def { .. }));
         assert!(m.restore_environment(&before));

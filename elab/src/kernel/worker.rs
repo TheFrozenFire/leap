@@ -3,7 +3,7 @@
 //! recursors return to the elaborator for binder-name reconstruction.
 use super::Kernel;
 use crate::build::write::Writer;
-use crate::env::{Const, Env, Hints, Kind, Store};
+use crate::env::{Const, Env, Hints, Block, Kind, Store};
 use crate::expr::Expr;
 use crate::name::{Name, Part};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -188,7 +188,7 @@ impl BuildKernel {
                 // The packet keeps one constant per name: each query has a name of its own, which no constant has.
                 let prefix = st.names.of("_leap_kernel_query");
                 let qs: Vec<Const> = queries.iter().enumerate().map(|(i, &value)| Const {
-                    name: st.names.num(prefix, i as u64), lparams: params.to_vec(), ty: value, kind: Kind::Def { value, hints: Hints::Opaque }, unsafe_: false,
+                    name: st.names.num(prefix, i as u64), lparams: params.to_vec(), ty: value, kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: false,
                 }).collect();
                 let mut cs: Vec<&Const> = aux.iter().collect();
                 cs.extend(qs.iter());
@@ -332,7 +332,7 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                let query = Const { name: Name::ANON, lparams: params.to_vec(), ty, kind: Kind::Def { value, hints: Hints::Opaque }, unsafe_: false };
+                let query = Const { name: Name::ANON, lparams: params.to_vec(), ty, kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: false };
                 let mut cs: Vec<_> = aux.iter().collect();
                 cs.push(&query);
                 w.request(&Request::Query(Writer::transport(st, &cs)));
@@ -622,7 +622,7 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 let op = if whnf { super::Op::Whnf } else { super::Op::IsDefEq };
                 kernel.query(st, &params, &cs, &terms, nlocals as usize, op).map(|answer| match answer {
                     super::Answer::Whnf(e) => {
-                        let c = Const { name: Name::ANON, lparams: params, ty: e, kind: Kind::Def { value: e, hints: Hints::Opaque }, unsafe_: false };
+                        let c = Const { name: Name::ANON, lparams: params, ty: e, kind: Kind::Def { value: e, hints: Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: false };
                         Writer::transport(st, &[&c])
                     }
                     super::Answer::IsDefEq(b) => vec![u8::from(b)],
@@ -888,7 +888,7 @@ mod tests {
         // Refused, and no replacement is accepted either: its type names no constant.
         let nope = st.names.of("Nope");
         let nope = st.cnst(nope, &[]);
-        let bad = Const { name: st.names.of("bad"), ty: nope, kind: Kind::Def { value: nope, hints: Hints::Opaque }, ..kept.clone() };
+        let bad = Const { name: st.names.of("bad"), ty: nope, kind: Kind::Def { value: nope, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..kept.clone() };
         let mut input = Vec::new();
         let packet = |c: &Const| Writer::transport(&st, &[c]);
         for request in [Request::Check(packet(&kept)), Request::BeginModule { module: 1, imports: Vec::new() }, Request::Check(packet(&pending)),
@@ -930,8 +930,8 @@ mod tests {
         let value = st.cnst(aux.name, &[]);
         let mut input = Vec::new();
         for request in [Request::BeginModule { module: 3, imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&prefix])),
-            Request::Query(Writer::transport(&st, &[&aux, &Const { name: Name::ANON, kind: Kind::Def { value, hints: Hints::Opaque }, ..prefix.clone() }])),
-            Request::Query(Writer::transport(&st, &[&aux, &Const { name: Name::ANON, kind: Kind::Def { value: prop, hints: Hints::Opaque }, ..prefix.clone() }])),
+            Request::Query(Writer::transport(&st, &[&aux, &Const { name: Name::ANON, kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..prefix.clone() }])),
+            Request::Query(Writer::transport(&st, &[&aux, &Const { name: Name::ANON, kind: Kind::Def { value: prop, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..prefix.clone() }])),
             Request::Check(Writer::transport(&st, &[&suffix])), Request::RollbackModule,
             Request::Declared(name(&st, prefix.name)), Request::Declared(name(&st, suffix.name)),
             Request::Declared(name(&st, aux.name)), Request::Quit] {
@@ -993,7 +993,7 @@ mod tests {
         let good = Const { name: st.names.of("good"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         let other = Const { name: st.names.of("other"), ..good.clone() };
         let after = Const { name: st.names.of("after"), ..good.clone() };
-        let bad = Const { name: st.names.of("bad"), kind: Kind::Thm { value: prop }, ..good.clone() };
+        let bad = Const { name: st.names.of("bad"), kind: Kind::Thm { value: prop, all: Block::Alone }, ..good.clone() };
         let packet = |c: &Const| Writer::transport(&st, &[c]);
         let declared = |c: &Const| Request::Declared(name(&st, c.name));
         let mut input = Vec::new();
@@ -1023,11 +1023,11 @@ mod tests {
         let prop = st.prop();
         let first = Const { name: st.names.of("first"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         // Its value is not a proof of its type, which is a proposition: an axiom at the type replaces it.
-        let bad_thm = Const { name: st.names.of("badThm"), kind: Kind::Thm { value: prop }, ..first.clone() };
+        let bad_thm = Const { name: st.names.of("badThm"), kind: Kind::Thm { value: prop, all: Block::Alone }, ..first.clone() };
         // Its type names no constant: no replacement is accepted either.
         let nope = st.names.of("Nope");
         let nope = st.cnst(nope, &[]);
-        let bad_def = Const { name: st.names.of("badDef"), ty: nope, kind: Kind::Def { value: nope, hints: Hints::Opaque }, ..first.clone() };
+        let bad_def = Const { name: st.names.of("badDef"), ty: nope, kind: Kind::Def { value: nope, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..first.clone() };
         let after = Const { name: st.names.of("after"), ..first.clone() };
         let declared = |c: &Const| Request::Declared(name(&st, c.name));
         let mut input = Vec::new();
@@ -1060,7 +1060,7 @@ mod tests {
         let good = Const { name: st.names.of("good"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         let nope = st.names.of("Nope");
         let nope = st.cnst(nope, &[]);
-        let bad = Const { name: st.names.of("bad"), ty: nope, kind: Kind::Def { value: nope, hints: Hints::Opaque }, ..good.clone() };
+        let bad = Const { name: st.names.of("bad"), ty: nope, kind: Kind::Def { value: nope, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..good.clone() };
         let mut input = Vec::new();
         for request in [Request::BeginModule { module: 4, imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&bad])),
             Request::Check(Writer::transport(&st, &[&good])), Request::CommitModule,
@@ -1185,13 +1185,13 @@ mod tests {
         let ty = st.pi(Name::ANON, BI::Default, prop, body);
         let value = st.lam(Name::ANON, BI::Default, x, x);
         let value = st.lam(Name::ANON, BI::Default, prop, value);
-        let good = Const { name: st.names.of("identity"), lparams: vec![], ty, kind: Kind::Thm { value }, unsafe_: false };
-        let bad = Const { name: st.names.num(good.name, 17), kind: Kind::Thm { value: prop }, ..good.clone() };
+        let good = Const { name: st.names.of("identity"), lparams: vec![], ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false };
+        let bad = Const { name: st.names.num(good.name, 17), kind: Kind::Thm { value: prop, all: Block::Alone }, ..good.clone() };
         let other = Const { name: st.names.of("other"), ty: prop, kind: Kind::Axiom, ..good.clone() };
         let mut input = Vec::new();
         for c in [&good, &good, &bad, &other] { send(&mut input, &Request::Check(Writer::transport(&st, &[c]))).unwrap(); }
         for value in [value, prop] {
-            let query = Const { name: Name::ANON, kind: Kind::Def { value, hints: Hints::Opaque }, ..good.clone() };
+            let query = Const { name: Name::ANON, kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, ..good.clone() };
             send(&mut input, &Request::Query(Writer::transport(&st, &[&query]))).unwrap();
         }
         send(&mut input, &Request::Declared(name(&st, good.name))).unwrap();

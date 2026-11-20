@@ -13,7 +13,7 @@
 //! record of a namespace only auxiliary constants are in, left out.
 //! A module is compatible when what importers read is: the exported constants in their export forms, the
 //! elaboration-data records and the parser entries.
-use crate::env::{Const, Kind, Store};
+use crate::env::{Const, Block, Kind, Store};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level, Levels};
 use crate::name::Name;
@@ -312,18 +312,21 @@ impl<'a> Renaming<'a> {
         }
         let same = match (&a.kind, &b.kind) {
             (Kind::Axiom, Kind::Axiom) => true,
-            (Kind::Def { value: v, hints: h }, Kind::Def { value: w, hints: g }) => {
+            (Kind::Def { value: v, hints: h, partial: p, .. }, Kind::Def { value: w, hints: g, partial: q, .. }) => {
                 if !self.expr(*v, *w) {
                     return Some("value");
                 }
                 if h != g {
                     return Some("reducibility hints");
                 }
+                if p != q {
+                    return Some("safety");
+                }
                 true
             }
             // A theorem's value is its proof, which may differ.
             (Kind::Thm { .. }, Kind::Thm { .. }) => true,
-            (Kind::Opaque { value: v }, Kind::Opaque { value: w }) => {
+            (Kind::Opaque { value: v, .. }, Kind::Opaque { value: w, .. }) => {
                 if !self.expr(*v, *w) {
                     return Some("value");
                 }
@@ -350,6 +353,9 @@ impl<'a> Renaming<'a> {
         };
         if !same {
             return Some("kind's fields");
+        }
+        if matches!(a.kind, Kind::Def { .. } | Kind::Thm { .. } | Kind::Opaque { .. }) && !self.names(a.all(), b.all()) {
+            return Some("mutual block");
         }
         (a.unsafe_ != b.unsafe_).then_some("safety")
     }
@@ -472,7 +478,7 @@ fn body_proofs(st: &Store, cs: &[Const]) -> FxHashSet<Name> {
     // An equation theorem's statement (`f.eq_def`, `f.eq_N`) restates the body: its proofs are the body's.
     let equation = |n: Name| st.names.last_str(n).is_some_and(|s| s == "eq_def" || s.strip_prefix("eq_").is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())));
     let mut todo: Vec<Expr> = cs.iter().filter_map(|c| match &c.kind {
-        Kind::Def { value, .. } | Kind::Opaque { value } => Some(*value),
+        Kind::Def { value, .. } | Kind::Opaque { value, .. } => Some(*value),
         Kind::Thm { .. } if equation(c.name) => Some(c.ty),
         _ => None,
     }).collect();
@@ -801,7 +807,7 @@ pub fn show_difference(stock: &[u8], ours: &[u8], name: &str, depth: u32) -> Str
     let (sn, on) = (parse(&mut st.names, sn), parse(&mut st.names, on));
     let (Some(a), Some(b)) = (s.iter().find(|c| c.name == sn), o.iter().find(|c| c.name == on)) else { return format!("{name}: not in both modules") };
     let value = |c: &Const| match &c.kind {
-        Kind::Def { value, .. } | Kind::Thm { value } => Some(*value),
+        Kind::Def { value, .. } | Kind::Thm { value, .. } => Some(*value),
         _ => None,
     };
     let (x, y) = match (value(a), value(b)) {
@@ -883,7 +889,7 @@ fn term_difference_in(st: Store, reference: &crate::env::Env, stock: &[u8], ours
         let mut path=vec!["type".to_string()];
         let found=locate_term(&mut rn,a.ty,b.ty,corpus,&local,&mut path).or_else(|| {
             match (&a.kind,&b.kind) {
-                (Kind::Def {value:x,..},Kind::Def {value:y,..}) | (Kind::Opaque {value:x},Kind::Opaque {value:y})=> {
+                (Kind::Def {value:x,..},Kind::Def {value:y,..}) | (Kind::Opaque {value:x,..},Kind::Opaque {value:y,..})=> {
                     path[0]="value".into();
                     locate_term(&mut rn,*x,*y,corpus,&local,&mut path)
                 },
@@ -1165,7 +1171,7 @@ mod diagnostic_tests {
         let y=st.app(f,b);
         let x=st.lam(Name::ANON,crate::expr::BI::Default,prop,x);
         let y=st.lam(Name::ANON,crate::expr::BI::Default,prop,y);
-        let constant=|value| Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def {value,hints:crate::env::Hints::Abbrev},unsafe_:false};
+        let constant=|value| Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def { value,hints:crate::env::Hints::Abbrev, all: Block::Alone, partial: false },unsafe_:false};
         let stock=crate::build::write::Writer::module(&st,&[&constant(x)],&FxHashMap::default());
         let ours=crate::build::write::Writer::module(&st,&[&constant(y)],&FxHashMap::default());
         let d=term_difference(&stock,&ours,"definition",None);
@@ -1184,7 +1190,7 @@ mod diagnostic_tests {
         let b=st.names.of("y");
         let x=st.lam(a,crate::expr::BI::Default,prop,body);
         let y=st.lam(b,crate::expr::BI::Implicit,prop,body);
-        let constant=|value| Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def {value,hints:crate::env::Hints::Abbrev},unsafe_:false};
+        let constant=|value| Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def { value,hints:crate::env::Hints::Abbrev, all: Block::Alone, partial: false },unsafe_:false};
         let stock=crate::build::write::Writer::module(&st,&[&constant(x)],&FxHashMap::default());
         let ours=crate::build::write::Writer::module(&st,&[&constant(y)],&FxHashMap::default());
         assert_eq!(term_difference(&stock,&ours,"definition",None)["path"],serde_json::json!(["value"]));
@@ -1200,8 +1206,8 @@ mod diagnostic_tests {
         let one=st.lv.of_nat(1);
         let sort=st.sort(one);
         let value=st.cnst(proof,&[]);
-        let root=Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def {value,hints:crate::env::Hints::Abbrev},unsafe_:false};
-        let theorem=|ty| Const {name:proof,lparams:vec![],ty,kind:Kind::Thm {value:prop},unsafe_:false};
+        let root=Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def { value,hints:crate::env::Hints::Abbrev, all: Block::Alone, partial: false },unsafe_:false};
+        let theorem=|ty| Const {name:proof,lparams:vec![],ty,kind:Kind::Thm { value:prop, all: Block::Alone },unsafe_:false};
         let stock=crate::build::write::Writer::module(&st,&[&root,&theorem(prop)],&FxHashMap::default());
         let ours=crate::build::write::Writer::module(&st,&[&root,&theorem(sort)],&FxHashMap::default());
         let d=term_difference_in(Store::empty(),&crate::env::Env::new(vec![]),&stock,&ours,"definition",true);

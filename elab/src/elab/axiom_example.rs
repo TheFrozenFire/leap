@@ -139,10 +139,10 @@ impl<C: Core> Elab<C> {
         let r = r.and_then(|el| {
             for a in std::mem::take(&mut self.aux_decls) {
                 let reference = self.decl_refs.get(&a.name).cloned().unwrap_or_else(|| d.arg(0));
-                let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind: crate::env::Kind::Def { value: a.value, hints: crate::env::Hints::Opaque }, unsafe_: a.unsafe_ };
+                let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind: crate::env::Kind::Def { value: a.value, hints: crate::env::Hints::Opaque, all: crate::env::Block::Alone, partial: false }, unsafe_: a.unsafe_ };
                 self.with_ref(&reference, |me| me.warn_if_uses_sorry(&c))?;
             }
-            let c = crate::env::Const { name, lparams: el.lparams.clone(), ty: el.ty, kind: crate::env::Kind::Def { value: el.value, hints: crate::env::Hints::Opaque }, unsafe_: false };
+            let c = crate::env::Const { name, lparams: el.lparams.clone(), ty: el.ty, kind: crate::env::Kind::Def { value: el.value, hints: crate::env::Hints::Opaque, all: crate::env::Block::Alone, partial: false }, unsafe_: false };
             self.with_ref(&d.arg(0), |me| me.warn_if_uses_sorry(&c))?;
             Ok(el)
         });

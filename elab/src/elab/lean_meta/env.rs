@@ -6,7 +6,7 @@ use super::MetaHost;
 use super::handles::expr;
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
-use crate::env::{Hints, Kind};
+use crate::env::{Hints, Block, Kind};
 use crate::name::Name;
 use lean_rt::images::Images;
 use lean_rt::interp::{Own, Prim, R, Rt, trap};
@@ -817,8 +817,9 @@ fn names<C: Core>(h: &mut H<C>, ns: &[Name]) -> O {
     l
 }
 
-/// A Lean `DefinitionVal` of the `ConstantVal` `cv` (consumed), with the mutual block `all` (consumed).
-fn definition_val<C: Core>(h: &mut H<C>, cv: O, value: crate::expr::Expr, hints: Hints, all: O, unsafe_: bool) -> O {
+/// A Lean `DefinitionVal` of the `ConstantVal` `cv` (consumed), with the mutual block `all` (consumed) and the
+/// `DefinitionSafety` `safety` (unsafe 0, safe 1, partial 2).
+fn definition_val<C: Core>(h: &mut H<C>, cv: O, value: crate::expr::Expr, hints: Hints, all: O, safety: u8) -> O {
     let hints = match hints {
         Hints::Opaque => bx(0),
         Hints::Abbrev => bx(1),
@@ -829,8 +830,17 @@ fn definition_val<C: Core>(h: &mut H<C>, cv: O, value: crate::expr::Expr, hints:
         }
     };
     let v = mk(0, &[cv, expr(h, value), hints, all], 1);
-    unsafe { *ctor_scalar(v, 4, 0) = if unsafe_ { 0 } else { 1 } };
+    unsafe { *ctor_scalar(v, 4, 0) = safety };
     v
+}
+
+/// The `DefinitionSafety` of the definition `c` as [`definition_val`] takes it.
+fn definition_safety(c: &crate::env::Const) -> u8 {
+    match c.kind {
+        _ if c.unsafe_ => 0,
+        Kind::Def { partial: true, .. } => 2,
+        _ => 1,
+    }
 }
 
 /// The Lean `ConstantInfo` of an engine constant, borrowed from the cache, which holds a reference until the module changes.
@@ -857,19 +867,19 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     let lps = names(h, &c.lparams);
     let ty = expr(h, c.ty);
     let cv = mk(0, &[name, lps, ty], 0);
-    let all1 = |h: &mut H<C>| names(h, &[c.name]);
+    let all1 = |h: &mut H<C>| names(h, c.all());
     let (tag, val) = match &c.kind {
         Kind::Axiom => {
             let v = mk(0, &[cv], 1);
             unsafe { *ctor_scalar(v, 1, 0) = c.unsafe_ as u8 };
             (0, v)
         }
-        Kind::Def { value, hints } => {
+        Kind::Def { value, hints, .. } => {
             let all = all1(h);
-            (1, definition_val(h, cv, *value, *hints, all, c.unsafe_))
+            (1, definition_val(h, cv, *value, *hints, all, definition_safety(&c)))
         }
-        Kind::Thm { value } => (2, mk(0, &[cv, expr(h, *value), all1(h)], 0)),
-        Kind::Opaque { value } => {
+        Kind::Thm { value, .. } => (2, mk(0, &[cv, expr(h, *value), all1(h)], 0)),
+        Kind::Opaque { value, .. } => {
             let v = mk(0, &[cv, expr(h, *value), all1(h)], 1);
             unsafe { *ctor_scalar(v, 3, 0) = c.unsafe_ as u8 };
             (3, v)
@@ -1436,7 +1446,7 @@ fn public_constant<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
         return Some(o);
     }
     let c = h.elab().m.find(n)?.clone();
-    // A definition's `isUnsafe` is its `safety != .safe`; a theorem's is false.
+    // `ConstantInfo.isUnsafe`: a definition's is its `safety == .unsafe`, a theorem's false.
     let unsafe_ = c.unsafe_ && !matches!(c.kind, Kind::Thm { .. });
     let (name, lps, ty) = (lean_name(h, c.name), names(h, &c.lparams), expr(h, c.ty));
     let v = mk(0, &[mk(0, &[name, lps, ty], 0)], 1);
@@ -2788,7 +2798,7 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, memo: &mut FxHashMap<Na
         None => (false, Vec::new(), Vec::new()),
         Some(k) => match &k.kind {
             Kind::Axiom => (true, vec![k.ty], Vec::new()),
-            Kind::Def { value, .. } | Kind::Thm { value } | Kind::Opaque { value } => (false, vec![k.ty, *value], Vec::new()),
+            Kind::Def { value, .. } | Kind::Thm { value, .. } | Kind::Opaque { value, .. } => (false, vec![k.ty, *value], Vec::new()),
             Kind::Quot(_) => (false, Vec::new(), Vec::new()),
             Kind::Ctor { .. } | Kind::Rec { .. } => (false, vec![k.ty], Vec::new()),
             Kind::Induct { ctors, .. } => (false, vec![k.ty], ctors.to_vec()),
@@ -3738,14 +3748,14 @@ pub(super) fn mk_cases_on_imp<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let r = rt.host.elab().mk_cases_on(n);
     Ok(match r {
         Ok(c) => {
-            let Kind::Def { value, hints } = c.kind else { unreachable!("casesOn is a definition") };
+            let Kind::Def { value, hints, .. } = c.kind else { unreachable!("casesOn is a definition") };
             let h = &mut rt.host;
             let name = lean_name(h, c.name);
             let lps = names(h, &c.lparams);
             let ty = expr(h, c.ty);
             let cv = mk(0, &[name, lps, ty], 0);
-            let all = names(h, &[c.name]);
-            let v = definition_val(h, cv, value, hints, all, c.unsafe_);
+            let all = names(h, c.all());
+            let v = definition_val(h, cv, value, hints, all, definition_safety(&c));
             mk(1, &[mk(1, &[v], 0)], 0) as u64
         }
         Err(e) => {
@@ -3793,16 +3803,18 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Vec<crate::elab::decl::Au
         let (t, v) = unsafe { if tag(d) == 5 { (1, ctor_get(x, 0)) } else { (tag(d), ctor_get(d, 0)) } };
         let cv = unsafe { ctor_get(v, 0) };
         let name = native_name(&mut rt.host, unsafe { ctor_get(cv, 0) });
-        let mut lparams = Vec::new();
-        let mut l = unsafe { ctor_get(cv, 1) };
-        while !is_scalar(l) {
-            lparams.push(native_name(&mut rt.host, unsafe { ctor_get(l, 0) }));
-            l = unsafe { ctor_get(l, 1) };
-        }
+        let lparams = super::scopes::names_of(&mut rt.host, unsafe { ctor_get(cv, 1) });
         let ty = super::handles::to_expr(&mut rt.host, unsafe { ctor_get(cv, 2) })?;
         // `AxiomVal`: object toConstantVal, scalar isUnsafe; an axiom has no value.
         let value = if t == 0 { ty } else { super::handles::to_expr(&mut rt.host, unsafe { ctor_get(v, 1) })? };
         let mut unsafe_ = false;
+        let mut partial = false;
+        // `all`: field 3 of a `DefinitionVal`, field 2 of a `TheoremVal` or `OpaqueVal`.
+        let all = match t {
+            0 => crate::env::Block::Alone,
+            1 => crate::env::Block::of(name, super::scopes::names_of(&mut rt.host, unsafe { ctor_get(v, 3) })),
+            _ => crate::env::Block::of(name, super::scopes::names_of(&mut rt.host, unsafe { ctor_get(v, 2) })),
+        };
         let kind = match t {
             0 => {
                 unsafe_ = unsafe { *ctor_scalar(v, 1, 0) } != 0;
@@ -3810,10 +3822,9 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Vec<crate::elab::decl::Au
             }
             // `DefinitionVal`: objects toConstantVal, value, hints, all; scalar safety (unsafe, safe, partial).
             1 => {
-                // `DefinitionSafety`: unsafe, safe, partial; a partial definition is unsafe, as our constants have it
-                // (`unsafe_partial.rs`).
                 let safety = unsafe { *ctor_scalar(v, 4, 0) };
-                unsafe_ = safety != 1;
+                unsafe_ = safety == 0;
+                partial = safety == 2;
                 let h = unsafe { ctor_get(v, 2) };
                 let hints = if is_scalar(h) {
                     if unbx(h) == 0 { Hints::Opaque } else { Hints::Abbrev }
@@ -3830,7 +3841,7 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Vec<crate::elab::decl::Au
             }
         };
         let exported = rt.host.elab().aux_export(name, kind);
-        aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind, exported, unsafe_ });
+        aux.push(crate::elab::decl::AuxDecl { name, lparams, ty, value, kind, exported, unsafe_, partial, all });
     }
     Ok(aux)
 }
@@ -3901,12 +3912,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
     for x in aux {
         if let Some(parent) = older {
-            let kind = match x.kind {
-                crate::elab::decl::AuxKind::Thm | crate::elab::decl::AuxKind::ExposedThm => Kind::Thm { value: x.value },
-                crate::elab::decl::AuxKind::Def(hints) => Kind::Def { value: x.value, hints },
-                crate::elab::decl::AuxKind::Opaque => Kind::Opaque { value: x.value },
-                crate::elab::decl::AuxKind::Axiom => Kind::Axiom,
-            };
+            let kind = x.const_kind(x.value);
             let needs_reservation = {
                 let elab = rt.host.elab();
                 elab.module_file && (elab.async_proof || elab.m.st_ref().names.is_private(x.name))
@@ -4271,7 +4277,7 @@ mod import_tests {
             let var = e.m.st.bvar(0);
             let ty = e.m.st.pi(Name::ANON, crate::expr::BI::Default, prop, prop);
             let value = e.m.st.lam(Name::ANON, crate::expr::BI::Default, prop, var);
-            e.m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false }, crate::modules::Exported::AsIs);
+            e.m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false }, crate::modules::Exported::AsIs);
             let original = e.m.env.get(name).unwrap().clone();
             layer.rt.host.elab = &mut e;
             let rt = &mut layer.rt;

@@ -5,7 +5,7 @@
 //! [`P::Unsupported`].
 use super::engine::{Antiquot, Arg, First, Graph, Interp, Kinds, P, PInfo, Pid};
 use super::stx::{Info, Stx};
-use crate::env::{Env, Kind};
+use crate::env::{Env, Block, Kind};
 use crate::expr::{E, Expr, Exprs};
 use crate::name::{Name, Names, Part};
 use rustc_hash::FxHashMap;
@@ -1275,7 +1275,7 @@ mod tests {
         let ty = st.prop();
         let first = st.nat_lit(1);
         let second = st.nat_lit(2);
-        let constant = |value| Const { name: n, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false };
+        let constant = |value| Const { name: n, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false };
         let mut env = Env::new(vec![constant(first)]);
         let mut g = Graph::default();
         let mut memo = Memo::default();

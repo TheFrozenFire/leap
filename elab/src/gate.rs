@@ -31,7 +31,7 @@
 //! lines' results. The lines after a restart are elaborated without the cross-declaration caches the earlier lines
 //! filled. A crash the process cannot outlive (a stack overflow, running out of memory) ends the elaboration of the
 //! remaining lines too.
-use crate::env::{Const, Env, Hints, Kind, Store};
+use crate::env::{Const, Env, Hints, Block, Kind, Store};
 use crate::expr::{E, Expr};
 use crate::name::Name;
 use std::collections::HashMap;
@@ -435,9 +435,9 @@ fn check(k: &mut crate::kernel::Kernel, st: &Store, env: &Env, b: &Block, watch:
 /// constant or an axiom, all safe.
 pub fn decl(name: Name, lparams: &[Name], ty: Expr, value: Expr, kind: Part) -> Const {
     let kind = match kind {
-        Part::Def => Kind::Def { value, hints: Hints::Regular(1) },
-        Part::Thm => Kind::Thm { value },
-        Part::Opaque => Kind::Opaque { value },
+        Part::Def => Kind::Def { value, hints: Hints::Regular(1), all: Block::Alone, partial: false },
+        Part::Thm => Kind::Thm { value, all: Block::Alone },
+        Part::Opaque => Kind::Opaque { value, all: Block::Alone },
         Part::Axiom => Kind::Axiom,
     };
     Const { name, lparams: lparams.to_vec(), ty, kind, unsafe_: false }
