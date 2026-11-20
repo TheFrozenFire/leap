@@ -13,8 +13,9 @@ WARM_TTL=5400
 # The longest a leased VM runs before Boat stops it, should its lease never end.
 LEASE_HOURS=12
 
-# Leases are refused once the plan's included compute left falls below this many dollars, so that no running job
-# loses its VM for want of compute; below BUDGET_WARN, budget_warn says so once, in time to add credits.
+# Leases are refused once the compute credit left (the plan's included compute plus purchased credit packs) falls
+# below this many dollars, so that no running job loses its VM for want of compute; below BUDGET_WARN, budget_warn
+# says so once, in time to add credits.
 BUDGET_FLOOR=15
 BUDGET_WARN=30
 
@@ -34,13 +35,13 @@ bo() {
   return 1
 }
 
-# budget_left: dollars of the plan's included compute left this billing period.
-budget_left() { bo limits | jq '.subscriptionRemainingSeconds / .creditSecondsPerDollar | floor'; }
+# budget_left: dollars of compute credit left: the plan's included compute this billing period plus credit packs.
+budget_left() { bo limits | jq '.creditBalanceSeconds / .creditSecondsPerDollar | floor'; }
 
 budget_check() {
   local left
   left=$(budget_left)
-  [ "$left" -ge "$BUDGET_FLOOR" ] || { say "only \$$left of the plan's compute is left; no VM starts"; return 1; }
+  [ "$left" -ge "$BUDGET_FLOOR" ] || { say "only \$$left of compute credit is left; no VM starts"; return 1; }
 }
 
 vm_state() { bo info "$1" | jq -r .sandbox.state; }
@@ -576,14 +577,14 @@ shared_read_lock() {
 
 shared_read_unlock() { [ -z "${SHARED_FD:-}" ] || { exec {SHARED_FD}>&-; SHARED_FD=; }; }
 
-# budget_warn: when the plan's compute left is below BUDGET_WARN, one line to stderr and to $R/budget-warning (written
+# budget_warn: when the compute credit left is below BUDGET_WARN, one line to stderr and to $R/budget-warning (written
 # once; removed when the compute left is above BUDGET_WARN again).
 budget_warn() {
   local left
   left=$(budget_left) || return 0
   if [ "$left" -lt "$BUDGET_WARN" ]; then
     [ -e "$R/budget-warning" ] && return 0
-    echo "$(date -u +%FT%TZ) Boat plan compute left: \$$left, below \$$BUDGET_WARN; leases stop at \$$BUDGET_FLOOR: add credits" | tee "$R/budget-warning" >&2
+    echo "$(date -u +%FT%TZ) Boat compute credit left: \$$left, below \$$BUDGET_WARN; leases stop at \$$BUDGET_FLOOR: add credits" | tee "$R/budget-warning" >&2
   else
     rm -f "$R/budget-warning"
   fi
