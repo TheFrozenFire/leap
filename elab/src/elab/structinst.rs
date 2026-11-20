@@ -555,15 +555,27 @@ impl<C: Core> Elab<C> {
     /// Lean's `getStructureFieldsFlattened (includeSubobjectFields := false)`: the fields of `s`, those of its
     /// subobject parents in their place.
     pub(super) fn flat_fields(&self, s: Name) -> Vec<Name> {
-        let Some(si) = self.m.info().structures.get(&s) else { return Vec::new() };
-        let mut out = Vec::new();
-        for &f in &si.field_names {
-            match si.field(f).and_then(|fi| fi.subobject) {
-                Some(p) => out.extend(self.flat_fields(p)),
-                None => out.push(f),
+        let mut fields = Vec::new();
+        self.collect_flat_fields(s, &mut fields);
+        fields
+    }
+
+    fn collect_flat_fields(&self, s: Name, fields: &mut Vec<Name>) {
+        let Some(info) = self.m.info().structures.get(&s) else { return };
+        let subobjects: smallvec::SmallVec<[(Name, Name); 4]> = info.fields.iter()
+            .filter_map(|f| Some((f.name, f.subobject?)))
+            .collect();
+        if subobjects.is_empty() {
+            fields.extend_from_slice(&info.field_names);
+            return;
+        }
+        for &name in &info.field_names {
+            if let Some(&(_, parent)) = subobjects.iter().find(|(field, _)| *field == name) {
+                self.collect_flat_fields(parent, fields);
+            } else {
+                fields.push(name);
             }
         }
-        out
     }
 
     /// `getParentStructType?` reduces parent projections of `self` using the fields already inferred by the
