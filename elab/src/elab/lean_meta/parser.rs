@@ -173,11 +173,11 @@ fn run_go<C: Core>(rt: &mut Rt<H<C>>, p: O, input: &str, file: &str, ctx: &Ctx, 
     let module = rt.host.elab().module;
     let env_root = super::env::environment(rt, module)?;
     let env = env_root.into_object();
-    let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
+    let opts = super::options::caller(rt)?;
     let ns = rt.host.elab().scope.ns;
     let ns = lean_name(&mut rt.host, ns);
     inc(inp);
-    let r = call(rt, fs.run, &[f as u64, inp as u64, mk_string(file) as u64, env as u64, opts as u64, ns as u64, tokens.into_object() as u64, cc as u64, s as u64])?;
+    let r = call(rt, fs.run, &[f as u64, inp as u64, mk_string(file) as u64, env as u64, opts, ns as u64, tokens.into_object() as u64, cc as u64, s as u64])?;
     decode_state(rt, r, st)?;
     dec(inp);
     Ok(())

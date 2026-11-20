@@ -6,5 +6,6 @@ pub mod driver;
 pub mod equiv;
 pub mod layout;
 mod memory;
+mod options;
 pub(crate) mod recovery;
 pub mod write;
