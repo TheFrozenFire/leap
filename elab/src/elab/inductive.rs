@@ -277,7 +277,7 @@ impl<C: Core> Elab<C> {
                 let cmods = c.arg(2);
                 let cname = self.inductive_ctor_name(v, &c, &cmods)?;
                 let csig = c.arg(4);
-                let (cbinders, binders) = self.elab_param_info_updates(&params, csig.arg(0).args(), &[])?;
+                let (cbinders, binders) = self.elab_param_info_updates(&params, csig.arg(0).args(), |_, _| true)?;
                 let cspec = csig.arg(1);
                 let cty_stx = if cspec.kind() == self.k.type_spec {
                     Some(cspec.arg(1))
@@ -482,7 +482,7 @@ impl<C: Core> Elab<C> {
         &mut self,
         struct_params: &[Expr],
         binders: &[Syntax],
-        field_ids: &[u32],
+        maybe_param: impl Fn(&Self, u32) -> bool,
     ) -> R<(Vec<Syntax>, Vec<(usize, BI)>)> {
         let lctx = self.m.lctx();
         let mut overrides = Vec::new();
@@ -500,7 +500,7 @@ impl<C: Core> Elab<C> {
                 return Ok((binders[i..].to_vec(), overrides));
             };
             let decls: Option<Vec<_>> = ids.iter().map(|id| {
-                self.m.ctx_find_name(lctx, id.ident_name()?).filter(|fid| !field_ids.contains(fid))
+                self.m.ctx_find_name(lctx, id.ident_name()?).filter(|&fid| maybe_param(self, fid))
             }).collect();
             let Some(decls) = decls else {
                 return Ok((binders[i..].to_vec(), overrides));
@@ -560,9 +560,11 @@ impl<C: Core> Elab<C> {
             let exporting = self.exporting();
             if self.m.st_ref().names.is_private(field.decl) { self.set_exporting(false); }
             let field_result = self.with_ref(id, |me| {
-                let mut field_ids: Vec<u32> = members.stored.iter().map(|&x| me.m.fvar_id(x)).collect();
-                field_ids.extend(members.replacements.iter().map(|&(id, _)| id));
-                if let Some(inherited) = me.structure_field_local(&members, n) {
+                let maybe_param = |el: &Self, fid: u32| {
+                    let name = el.m.st_ref().names.erase_macro_scopes(el.m.fdecl(fid).name);
+                    !members.locals.get(&name).is_some_and(|&x| el.m.fvar_id(x) == fid)
+                };
+                if let Some(inherited) = members.locals.get(&n).copied() {
                     let names = &me.m.st_ref().names;
                     let field_name = names.display(n);
                     if let Some(p) = parents_with_locals.iter().find(|p| p.field == n) {
@@ -594,7 +596,7 @@ impl<C: Core> Elab<C> {
                     }
                     match default {
                         FieldDefaultSyntax::Value(_) => {
-                            let (_, overrides) = me.elab_param_info_updates(struct_params, raw_binders, &field_ids)?;
+                            let (_, overrides) = me.elab_param_info_updates(struct_params, raw_binders, maybe_param)?;
                             if !overrides.is_empty() {
                                 let params = overrides.iter().map(|&(i, _)| me.show(struct_params[i])).collect::<Vec<_>>().join(", ");
                                 return err(format!("Cannot override structure parameter binder kinds when overriding the default value: {params}"));
@@ -613,7 +615,7 @@ impl<C: Core> Elab<C> {
                     defaults.push(DefaultSite { field, local: inherited, constructor_binders });
                     return Ok(());
                 }
-                let (binders, overrides) = me.elab_param_info_updates(struct_params, raw_binders, &field_ids)?;
+                let (binders, overrides) = me.elab_param_info_updates(struct_params, raw_binders, maybe_param)?;
                 // Lean's `elabFieldType`: the field's binders around its type.
                 let flctx = me.m.lctx();
                 me.auto_bound_forbidden.push(n);
@@ -723,7 +725,7 @@ impl<C: Core> Elab<C> {
             t = self.eta_struct_reduce(t, &ancestors)?;
         }
         let binders = opt.arg(0).arg(2);
-        let (rest, overrides) = self.elab_param_info_updates(struct_params, binders.args(), &[])?;
+        let (rest, overrides) = self.elab_param_info_updates(struct_params, binders.args(), |_, _| true)?;
         if !rest.is_empty() {
             return err("Expecting binders that update binder kinds of type parameters.");
         }
@@ -870,10 +872,6 @@ impl<C: Core> Elab<C> {
         });
         self.m.set_lctx(outer);
         result
-    }
-
-    fn structure_field_local(&mut self, members: &StructureFields, name: Name) -> Option<Expr> {
-        members.locals.get(&name).copied()
     }
 
     /// `addDefault`'s value: `id v` (the marker) under a binder for each of the `fields` it mentions, in order, of
@@ -1062,7 +1060,7 @@ impl<C: Core> Elab<C> {
             let ty = self.m.consume_type_annotations(ty);
             let x = if f.subobject.is_some() {
                 self.add_structure_parent(name, ty, f.bi, receiver, members, proj_ref, Some(s))?
-            } else if let Some(x) = self.structure_field_local(members, name) {
+            } else if let Some(x) = members.locals.get(&name).copied() {
                 if self.scope_option("structureDiamondWarning").as_deref() == Some("true") {
                     let names = &self.m.st_ref().names;
                     let msg = format!("Field `{}` from `{}` has already been declared", names.display(name), names.display(s));
