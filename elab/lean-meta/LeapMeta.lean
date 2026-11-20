@@ -1725,11 +1725,6 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       let e : DefaultInstanceEntry := unsafeCast entry
       out := out.push (record [("defaultInstance", nameToJson e.instanceName), ("class", nameToJson e.className),
         ("priority", e.priority)], #[⟨defaultInstanceExtension.name, entry⟩])
-  if changed.contains Meta.recExt.name then
-    let old := Meta.recExt.getState env₀
-    for n in (Meta.recExt.getState env).toList do
-      unless old.contains n do
-        out := out.push (record [("recursive", nameToJson n)], #[recordEntry Meta.recExt.name n])
   if changed.contains Structural.eqnInfoExt.name then
     let old := Structural.eqnInfoExt.getState env₀
     for (n, info) in (Structural.eqnInfoExt.getState env).toList do
@@ -1847,9 +1842,8 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for e in ← newModuleEntries env₀ env Meta.Match.Extension.extension.name do
       let m : Meta.Match.Extension.Entry := unsafeCast e
       out := out.push (matcherRecord m.name m.info, #[⟨Meta.Match.Extension.extension.name, e⟩])
-  for (attr, key) in [(Elab.Term.elabAsElim, "elabAsElim"),
-      (Elab.Term.elabWithoutExpectedTypeAttr, "elabWithoutExpectedType")] do
-    let ext := attr.ext
+  for (ext, key) in [(Elab.Term.elabAsElim.ext, "elabAsElim"),
+      (Elab.Term.elabWithoutExpectedTypeAttr.ext, "elabWithoutExpectedType"), (Meta.recExt, "recursive")] do
     if changed.contains ext.name then
       let old := ext.getState env₀
       for n in (ext.getState env).toList do
