@@ -1479,7 +1479,7 @@ pub(super) fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R
     let mut args: Vec<State> = match &s.base {
         Msg::Text => vec![State(mk_string(m))],
         Msg::Throw { lean, args } => {
-            let mut fixed: Vec<_> = lean.owner().into_iter().map(|n| State(super::syntax::lean_name(&mut rt.host, n))).collect();
+            let mut fixed: Vec<_> = lean.name_args().into_iter().map(|n| State(super::syntax::lean_name(&mut rt.host, n))).collect();
             fixed.extend(args.iter().map(|&x| State(expr(&mut rt.host, x))));
             fixed
         }

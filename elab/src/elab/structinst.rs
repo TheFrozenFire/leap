@@ -511,8 +511,7 @@ impl<C: Core> Elab<C> {
             }
         };
         let stx = parent_field.stx.clone();
-        let v = self.elab(&stx, Some(pt))?;
-        let v = self.ensure_has_type(Some(pt), v)?;
+        let v = self.elab_ensuring(&stx, Some(pt))?;
         if let Some(proj) = proj {
             let field = parent_field.ident.ident_name().expect("a parent field");
             self.push_info_leaf(super::info_tree::Info::Field { proj, field, lctx: self.m.lctx(), val: v, stx: parent_field.ident.clone() });
@@ -741,7 +740,8 @@ impl<C: Core> Elab<C> {
                 let ty = self.m.infer(value)?;
                 if !self.m.is_def_eq(raw, ty)? {
                     let name = self.m.st_ref().names.display(fname);
-                    return err(format!("field `{name}` inferred from a parent class has type\n  {}\nbut is expected to have type\n  {}", self.show(ty), self.show(raw)));
+                    let prefix = format!("field `{name}` inferred from a parent class");
+                    return Err(self.struct_field_type_error(prefix, crate::meta::LeanThrow::InferredFieldType(fname), ty, raw));
                 }
                 value
             } else if let Some(field) = fields.get(&fname) {
@@ -752,18 +752,21 @@ impl<C: Core> Elab<C> {
                         self.elab_flat_field(top, fname, field, &stx, d)?
                     }
                     FieldVal::Source(src) => {
-                        let v = self.mk_projection(*src, fname)?;
-                        self.ensure_has_type(Some(d), v)?
+                        self.with_ref(&field.ident, |me| {
+                            let value = me.mk_projection(*src, fname)?;
+                            me.ensure_has_type(Some(d), value)
+                        })?
                     }
                     FieldVal::Proj(i) => {
-                        let x = self.lifted_local(top, &mut lifted[*i], &mut bound, values)?;
-                        let e = self.mk_projection(x, fname)?;
-                        let et = self.m.infer(e)?;
-                        if !self.m.is_def_eq(et, d)? {
-                            let names = &self.m.st_ref().names;
-                            return err(format!("type of field `{}` from structure `{}` does not match", names.display(fname), names.display(lifted[*i].parent)));
-                        }
-                        e
+                        self.with_ref(&field.ident, |me| {
+                            let parent = lifted[*i].parent;
+                            let local = me.lifted_local(top, &mut lifted[*i], &mut bound, values)?;
+                            let projected = me.project_parent_field(local, parent, fname, d);
+                            match projected {
+                                Err(ex) if me.err_to_sorry => me.exception_to_sorry(ex, &field.ident, Some(d)),
+                                result => result,
+                            }
+                        })?
                     }
                 }
             } else if top.use_defaults && bi == BI::Inst {
@@ -791,6 +794,21 @@ impl<C: Core> Elab<C> {
         Ok((value, bound))
     }
 
+    fn project_parent_field(&mut self, local: Expr, parent: Name, field: Name, expected: Expr) -> R<Expr> {
+        let value = self.mk_projection(local, field)?;
+        let actual = self.m.infer(value)?;
+        if self.m.is_def_eq(actual, expected)? { return Ok(value); }
+        let names = &self.m.st_ref().names;
+        let prefix = format!("type of field `{}` from structure `{}`", names.display(field), names.display(parent));
+        Err(self.struct_field_type_error(prefix, crate::meta::LeanThrow::ProjectedFieldType { field, parent }, actual, expected))
+    }
+
+    fn struct_field_type_error(&mut self, prefix: String, lean: crate::meta::LeanThrow, actual: Expr, expected: Expr) -> Ex {
+        let text = format!("{prefix} has type\n  {}\nbut is expected to have type\n  {}", self.show(actual), self.show(expected));
+        let msg = crate::meta::Msg::Throw { lean, args: vec![actual, expected] };
+        Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx()))
+    }
+
     /// Missing fields come from the first source with the field. Nested fields keep every such
     /// source in order for the recursively elaborated structure instance.
     fn add_source_fields(&self, target: Name, sources: &[ExplicitSource], fields: &mut FxHashMap<Name, Field>) {
@@ -801,7 +819,9 @@ impl<C: Core> Elab<C> {
                 if !target_fields.contains(&name) { continue; }
                 match fields.entry(name) {
                     std::collections::hash_map::Entry::Vacant(entry) => {
-                        entry.insert(Field { ident: source.stx.clone(), val: FieldVal::Source(source.local) });
+                        let mut ident = source.stx.clone();
+                        ident.1 = source.stx.synth_info();
+                        entry.insert(Field { ident, val: FieldVal::Source(source.local) });
                     }
                     std::collections::hash_map::Entry::Occupied(mut entry) => {
                         if let FieldVal::Nested { sources, .. } = &mut entry.get_mut().val {

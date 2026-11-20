@@ -145,6 +145,8 @@ pub enum LeanThrow {
     UnassignedLevels(LevelErrorSite),
     InductiveParamMismatch,
     InductiveParamMissing,
+    ProjectedFieldType { field: Name, parent: Name },
+    InferredFieldType(Name),
     DeclarationValueLevel(Name),
     InductiveTypeLevel(Name),
     InductiveFieldLevel(Name),
@@ -175,11 +177,12 @@ impl LevelErrorSite {
 }
 
 impl LeanThrow {
-    pub fn owner(self) -> Option<Name> {
+    pub fn name_args(self) -> smallvec::SmallVec<[Name; 2]> {
         match self {
-            Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) => Some(n),
-            Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => Some(n),
-            _ => None,
+            Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) | Self::InferredFieldType(n) => smallvec::smallvec![n],
+            Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => smallvec::smallvec![n],
+            Self::ProjectedFieldType { field, parent } => smallvec::smallvec![field, parent],
+            _ => smallvec::SmallVec::new(),
         }
     }
 
@@ -192,6 +195,8 @@ impl LeanThrow {
                 LevelErrorSite::Field(_) => "Leap.throwFieldLevel",
                 LevelErrorSite::FieldDefault(_) => "Leap.throwFieldDefaultLevel",
             },
+            LeanThrow::ProjectedFieldType { .. } => "Leap.throwProjectedFieldType",
+            LeanThrow::InferredFieldType(_) => "Leap.throwInferredFieldType",
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
             LeanThrow::InductiveParamMismatch => "Leap.throwInductiveParamMismatch",
             LeanThrow::InductiveParamMissing => "Leap.throwInductiveParamMissing",

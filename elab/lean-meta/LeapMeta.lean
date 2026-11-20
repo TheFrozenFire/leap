@@ -585,6 +585,12 @@ def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
     (← mkHasTypeButIsExpectedMsg actual annotated (trailing? := "due to the provided type annotation"))
 
+def throwProjectedFieldType (field parent : Name) (actual expected : Expr) : MetaM Unit := do
+  throwError m!"type of field `{field}` from structure `{.ofConstName parent}` " ++ (← mkHasTypeButIsExpectedMsg actual expected)
+
+def throwInferredFieldType (field : Name) (actual expected : Expr) : MetaM Unit := do
+  throwError m!"field `{field}` inferred from a parent class " ++ (← mkHasTypeButIsExpectedMsg actual expected)
+
 def throwAssumptionFailed (goal : Expr) : MetaM Unit := do
   goal.mvarId!.checkNotAssigned `assumption
   throwTacticEx `assumption goal.mvarId!
