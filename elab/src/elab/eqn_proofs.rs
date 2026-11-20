@@ -185,38 +185,11 @@ impl<C: Core> Elab<C> {
         self.m.st().pi(x, BI::Default, a, b)
     }
 
-    /// A matcher's or a `casesOn`'s information as `splitMatchOrCasesOn` reads it, and what splits on it: the
-    /// matcher's splitter (`splitMatch` realizes it and the matcher's equations) or the `casesOn` itself.
-    fn split_info(&mut self, m: Name) -> R<(crate::info::MatcherInfo, Name)> {
-        if let Some(mi) = self.m.info().matchers.get(&m).cloned() {
-            let splitter = self.match_eqns(m)?.splitter;
-            return Ok((mi, splitter));
-        }
-        let ind = self.m.st_ref().names.prefix(m);
-        let (Some(c), Some(k)) = (self.m.find(ind).cloned(), self.m.find(m).cloned()) else { return err("arg pusher: neither a matcher nor a casesOn") };
-        let Kind::Induct { nparams, nindices, ctors, .. } = c.kind else { return err("arg pusher: neither a matcher nor a casesOn") };
-        let mut alt_num_params = Vec::new();
-        for ctor in &ctors {
-            let Some(Kind::Ctor { nfields, .. }) = self.m.find(*ctor).map(|c| c.kind.clone()) else { return err("arg pusher: a constructor expected") };
-            alt_num_params.push(nfields);
-        }
-        let nd = nindices + 1;
-        let mi = crate::info::MatcherInfo {
-            num_params: nparams,
-            num_discrs: nd,
-            alt_infos: alt_num_params.iter().map(|&k| crate::info::AltInfo { num_fields: k, num_overlaps: 0, has_unit_thunk: false }).collect(),
-            alt_num_params,
-            uelim_pos: (k.lparams.len() > c.lparams.len()).then_some(0),
-            discr_hnames: vec![None; nd as usize],
-            overlaps: Vec::new(),
-        };
-        Ok((mi, m))
-    }
-
     /// Lean's `mkMatchArgPusher`: `_private.….m._arg_pusher : ∀ params motive α β f rel discrs alts, m params (fun xs
     /// => ((y : α) → rel xs y → β y) → motive xs) discrs alts (fun y _ => f y) = m params motive discrs (fun zs => alt
     /// zs (fun y _ => f y)) …` for a matcher or a `casesOn` `m`, realized when missing.
-    pub(in crate::elab) fn mk_match_arg_pusher(&mut self, m: Name) -> R<Name> {
+    fn mk_match_arg_pusher(&mut self, matcher: &super::predef::MatcherApp) -> R<Name> {
+        let m = matcher.matcher_name;
         let base = self.mk_private_name(m);
         let name = self.m.st().names.str(base, "_arg_pusher");
         if self.m.find(name).is_some() {
@@ -226,15 +199,15 @@ impl<C: Core> Elab<C> {
         // escape through `allRealizations`, including when the enclosing definition is synchronous.
         let saved = self.async_branch;
         self.async_branch = true;
-        let r = self.realize_const(name, |me| me.mk_match_arg_pusher_core(m, name));
+        let r = self.realize_const(name, |me| me.mk_match_arg_pusher_core(matcher, name));
         self.async_branch = saved;
         r
     }
 
-    fn mk_match_arg_pusher_core(&mut self, m: Name, name: Name) -> R<Name> {
-        let (mi, splitter) = self.split_info(m)?;
+    fn mk_match_arg_pusher_core(&mut self, matcher: &super::predef::MatcherApp, name: Name) -> R<Name> {
+        let m = matcher.matcher_name;
         let Some(c) = self.m.find(m).cloned() else { return err("arg pusher: unknown matcher") };
-        let (np, nd, na) = (mi.num_params as usize, mi.num_discrs as usize, mi.alt_num_params.len());
+        let (np, nd, na) = (matcher.num_params, matcher.num_discrs, matcher.alts.len());
         let saved = self.m.lctx();
         let r = (|| {
             let (xs, _) = self.forall_bounded(c.ty, np + 1);
@@ -294,12 +267,8 @@ impl<C: Core> Elab<C> {
             };
             let ms: Vec<Level> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
             let mut lhs_levels = ms.clone();
-            let mut split_levels = ms.clone();
-            match mi.uelim_pos {
-                Some(pos) => {
-                    lhs_levels[pos as usize] = u_elim;
-                    split_levels[pos as usize] = LevelStore::ZERO;
-                }
+            match matcher.uelim_pos {
+                Some(pos) => lhs_levels[pos] = u_elim,
                 None if u_elim != LevelStore::ZERO => return err("arg pusher: the matcher's motive is not a proposition"),
                 None => {}
             }
@@ -316,11 +285,11 @@ impl<C: Core> Elab<C> {
             let lt = self.m.infer(lhs)?;
             let (alts, _) = self.forall_bounded(lt, na);
             let lhs = self.m.st().apps(lhs, &alts);
-            for (&alt, &anp) in alts.iter().zip(&mi.alt_num_params) {
+            for (&alt, &anp) in alts.iter().zip(&matcher.alt_num_params) {
                 let s = self.m.lctx();
                 let alt2 = (|| {
                     let at = self.m.infer(alt)?;
-                    let (ys, body_ty) = self.forall_bounded(at, anp as usize);
+                    let (ys, body_ty) = self.forall_bounded(at, anp);
                     let body_ty = self.m.whnf(body_ty);
                     let E::Pi(_, _, dom, _) = self.m.st_ref().get(body_ty) else { return err("arg pusher: an alternative without the extra argument") };
                     let s2 = self.m.lctx();
@@ -347,41 +316,20 @@ impl<C: Core> Elab<C> {
             let extra = self.m.st().lam(yn, BI::Default, alpha, inner);
             let lhs = self.m.st().app(lhs, extra);
             let goal = self.mk_eq(lhs, rhs)?;
-            let proof = if mi.overlaps.is_empty() {
-                // On disjoint patterns both matcher applications reduce definitionally in every splitter case.
-                let split_motive = self.m.mk_lambda(&discrs, goal)?;
-                let sp = self.m.st().cnst(splitter, &split_levels);
-                let mut proof = self.m.st().apps(sp, &params);
-                proof = self.m.st().app(proof, split_motive);
-                proof = self.m.st().apps(proof, &discrs);
-                for &anp in &mi.alt_num_params {
-                    let pt = self.m.infer(proof)?;
-                    let pt = self.m.whnf(pt);
-                    let E::Pi(_, _, alt_ty, _) = self.m.st_ref().get(pt) else { return err("arg pusher: the splitter's type") };
-                    let s = self.m.lctx();
-                    let alt_proof = (|| {
-                        let (ws, case) = self.forall_bounded(alt_ty, anp as usize);
-                        let case_goal = self.m.st().head_beta(case);
-                        let Some((alpha, _, r)) = self.match_eq(case_goal) else { return err("arg pusher: a case is not an equation") };
-                        let u = self.m.get_level(alpha)?;
-                        let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, r]);
-                        self.m.mk_lambda(&ws, refl)
-                    })();
-                    self.m.set_lctx(s);
-                    proof = self.m.st().app(proof, alt_proof?);
-                }
-                proof
+            let ctx = self.m.lctx();
+            let root = self.m.new_mvar(goal, crate::meta::MKind::SyntheticOpaque);
+            let g = self.mvar_id(root);
+            let mut cases = if self.m.info().matchers.contains_key(&m) {
+                self.split_match(g, rhs)?
             } else {
-                // The conditional matcher equations use the splitter's hypotheses excluding earlier alternatives.
-                let ctx = self.m.lctx();
-                let root = self.m.new_mvar(goal, crate::meta::MKind::SyntheticOpaque);
-                let mut cases = self.split_match(self.mvar_id(root), rhs)?;
-                while !cases.is_empty() {
-                    self.tac_eq_refl(&mut cases)?;
-                }
-                self.m.set_lctx(ctx);
-                self.m.instantiate_mvars(root)
+                let major = self.m.fvar_id(*discrs.last().expect("casesOn has a major premise"));
+                self.meta_cases(g, major, &[], false, None)?.into_iter().map(|c| c.g).collect()
             };
+            while !cases.is_empty() {
+                self.tac_eq_refl(&mut cases)?;
+            }
+            self.m.set_lctx(ctx);
+            let proof = self.m.instantiate_mvars(root);
             let mut bs = params.clone();
             bs.extend([motive_p, alpha, beta, f, rel]);
             bs.extend(&discrs);
@@ -514,7 +462,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(s);
         let Some((motive2, rel, u_elim)) = shapes? else { return Ok(None) };
-        let pusher = self.mk_match_arg_pusher(ma.matcher_name)?;
+        let pusher = self.mk_match_arg_pusher(&ma)?;
         let mut levels = ma.matcher_levels.clone();
         if let Some(pos) = ma.uelim_pos {
             levels[pos] = u_elim;
