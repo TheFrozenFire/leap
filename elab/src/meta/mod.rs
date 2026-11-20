@@ -71,14 +71,27 @@ pub enum LeanThrow {
     AppTypeMismatch,
     InductiveParamMismatch,
     InductiveParamMissing,
+    InductiveTypeLevel(Name),
+    InductiveFieldLevel(Name),
+    InductiveCtorLevel(Name),
 }
 
 impl LeanThrow {
+    pub fn owner(self) -> Option<Name> {
+        match self {
+            Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) => Some(n),
+            _ => None,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
             LeanThrow::InductiveParamMismatch => "Leap.throwInductiveParamMismatch",
             LeanThrow::InductiveParamMissing => "Leap.throwInductiveParamMissing",
+            LeanThrow::InductiveTypeLevel(_) => "Leap.throwInductiveTypeLevel",
+            LeanThrow::InductiveFieldLevel(_) => "Leap.throwInductiveFieldLevel",
+            LeanThrow::InductiveCtorLevel(_) => "Leap.throwInductiveCtorLevel",
         }
     }
 }

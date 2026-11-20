@@ -1472,7 +1472,9 @@ fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R<Option<Thr
     let throw = rt.find_str(lean.name()).expect("a Lean function raising a native error");
     // Its explicit terms after the erased type arguments, before the Meta and Core contexts, references and world.
     let arity = rt.arity(throw).expect("IR of a Lean function raising a native error");
-    let mut fixed: Vec<O> = vec![bx(0); arity - 5 - args.len()];
+    let owner = lean.owner();
+    let mut fixed: Vec<O> = vec![bx(0); arity - 5 - args.len() - usize::from(owner.is_some())];
+    if let Some(n) = owner { fixed.push(super::syntax::lean_name(&mut rt.host, n)); }
     fixed.extend(args.iter().map(|&x| expr(&mut rt.host, x)));
     let k = unsafe {
         let c = alloc_closure(throw as usize, arity as u16, fixed.len() as u16);
