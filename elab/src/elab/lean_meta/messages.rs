@@ -348,6 +348,7 @@ mod tests {
             use crate::expr::{BI, E};
             set_imports(&["Lean".into()]);
             let mut el = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            el.scope.options.push(("pp.raw".into(), "true".into()));
             diagnostic_file(&mut el, "Projection.lean", "example").unwrap();
             let ty = el.m.new_type_mvar();
             let E::MVar(id) = el.m.st.get(ty) else { unreachable!() };
@@ -360,6 +361,13 @@ mod tests {
                 MessagePart::Text("\nfrom type".into()), MessagePart::Indent(ty),
             ]));
             let Ex::Error(actual) = el.m.infer(proj).unwrap_err() else { panic!("expected projection error") };
+            {
+                let data = actual.structure().expect("structured projection error");
+                let message = data.0.borrow();
+                let Diagnostic::Native(ctx, _) = &*message else { panic!("expected native diagnostic") };
+                assert_eq!(ctx.local, el.m.lctx());
+                assert!(ctx.exprs.iter().any(|(i, _, val, _)| *i == id && val.is_none()));
+            }
             el.m.set_lctx(Ctx(0));
             let prop = el.m.st.prop();
             el.m.assign(id, prop);
@@ -367,7 +375,7 @@ mod tests {
             el.log_at(&Syntax::missing(), Severity::Error, actual).unwrap();
             let errors = el.command_logged_errors();
             assert_eq!(errors.len(), 2);
-            assert!(errors[0].contains("operand"), "{}", errors[0]);
+            assert!(errors[0].contains("invalid projection"), "{}", errors[0]);
             assert_eq!(errors[0], errors[1]);
             assert_eq!(el.m.assignment(id), Some(prop));
             assert_eq!(el.m.lctx(), Ctx(0));
