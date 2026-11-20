@@ -17,11 +17,22 @@ impl<C: Core> Elab<C> {
             Some((rest.arg(4), rest.arg(5)))
         };
         let args = rest.arg(3).arg(0);
-        let mut ctx = self.simp_ctx(rest.arg(2).nargs() != 0, &rest.arg(0), &args, g, false)?;
+        self.enter_goal(g);
+        let mut ctx = self.simp_ctx(rest.arg(2).nargs() != 0, &rest.arg(0), &args, super::simp_args::SimpKind::Simp)?;
         ctx.disch = Self::discharger(&rest.arg(1));
         ctx.cfg.auto_unfold |= stx.arg(2).nargs() != 0;
         ctx.cfg.fail_if_unchanged = false;
-        let _stats = self.simpa_goal(stx, &initial, &mut ctx, g, using.as_ref(), reducible, goals)?;
+        let lctx = self.m.lctx();
+        let result = self.simpa_goal(stx, &initial, &mut ctx, g, using.as_ref(), reducible, goals);
+        self.m.set_lctx(lctx);
+        let stats = result?;
+        if self.m.opts().simp_trace || stx.arg(1).nargs() != 0 {
+            let simp = self.plain_simp(&rest, self.k.tactic_simp, "simp", Syntax::node(self.k.null, vec![]));
+            let only = self.mk_simp_only(&simp.unset_trailing(), &stats.used)?;
+            let replacement = self.simpa_only(stx, &only, using.as_ref().map(|(_, arg)| arg));
+            self.add_tactic_suggestion(&stx.arg(0), stx, &replacement)?;
+        }
+        self.prune(goals);
         goals.extend(tail);
         Ok(())
     }
@@ -36,7 +47,6 @@ impl<C: Core> Elab<C> {
         let initial_goal = g;
         let (target, stats) = self.simp_goal(ctx, g, true, &[], SimpStats::default())?;
         let Some((_, g)) = target else {
-            goals.clear();
             self.log_unnecessary_simpa(initial, initial_goal, stx, None)?;
             return Ok(SimpStats::default());
         };
@@ -59,15 +69,12 @@ impl<C: Core> Elab<C> {
             if let Some(h) = self.m.ctx_find_name(self.m.lctx(), this) {
                 let (result, hyp_stats) = self.simp_goal(ctx, g, false, &[h], stats.clone())?;
                 if let Some((_, next)) = result {
-                    goals[0] = next;
                     self.assumption(next)?;
-                    goals.clear();
                     return Ok(hyp_stats);
                 }
             } else {
                 self.assumption(g)?;
             }
-            goals.clear();
             return Ok(stats);
         };
 
@@ -105,12 +112,14 @@ impl<C: Core> Elab<C> {
             let mut pending = self.m.get_mvars(term);
             pending.retain(|&id| id >= mark);
             self.log_unassigned_and_abort(&pending)?;
+            goals.insert(0, next);
             if !self.m.checked_assign(next, proof)? {
                 let goal = self.render_goals(&[next], "Leap.tacticGoalsMessage").map_err(crate::meta::Ex::error)?;
                 let text = format!("Tactic `simpa` failed: attempting to close the goal using\n  {}\nthis is often due to an occurs-check failure\n\n{goal}", self.show(proof));
                 let msg = Msg::Throw { lean: LeanThrow::SimpaClose, args: vec![proof, self.m.st().mvar(next)] };
                 return Err(Ex::Error(ErrMsg::structured(text, msg, self.m.lctx())));
             }
+            goals.remove(0);
         } else if let E::FVar(h) = self.m.st_ref().get(term) {
             let lctx = self.m.mdecl(g).lctx;
             let name = self.m.local_name(lctx, h);
@@ -119,7 +128,6 @@ impl<C: Core> Elab<C> {
             }
         }
         self.m.assign(g, copy);
-        goals.clear();
         Ok(stats)
     }
 
@@ -162,8 +170,37 @@ impl<C: Core> Elab<C> {
             };
         }
         let (kind, token) = if unfold { (self.m.n("Lean.Parser.Tactic.simpAutoUnfold"), "simp!") } else { (self.k.tactic_simp, "simp") };
+        self.plain_simp(&rest, kind, token, loc)
+    }
+
+    fn plain_simp(&self, rest: &Syntax, kind: Name, token: &str, loc: Syntax) -> Syntax {
         // In simp the optional bracketed list is anonymous. simpa wraps it in a named simpArgs node.
-        let args = Syntax::node(null, rest.arg(3).arg(0).args().to_vec());
+        let args = Syntax::node(self.k.null, rest.arg(3).arg(0).args().to_vec());
         Syntax::node(kind, vec![Syntax::atom(token), rest.arg(0), rest.arg(1), rest.arg(2), args, loc])
+    }
+
+    fn simpa_only(&mut self, stx: &Syntax, simp: &Syntax, using: Option<&Syntax>) -> Syntax {
+        let null = self.k.null;
+        let args = simp.arg(4);
+        let args = (args.nargs() > 0).then(|| Syntax::node(self.m.n("Lean.Parser.Tactic.simpArgs"), args.args().to_vec()));
+        let mut fields = vec![simp.arg(1), simp.arg(2), simp.arg(3), Syntax::node(null, args.into_iter().collect())];
+        let bang = stx.arg(2).nargs() != 0;
+        let none = Syntax::node(null, vec![]);
+        if stx.kind() == self.k.tactic_simpa_using_bang {
+            fields.push(Syntax::atom("using!"));
+            fields.push(using.expect("using! has a term").unset_trailing());
+            let rest = Syntax::node(self.m.n("Lean.Parser.Tactic.simpaUsingBangArgsRest"), fields);
+            let unfold = Syntax::node(null, bang.then(|| Syntax::atom("!")).into_iter().collect());
+            Syntax::node(stx.kind(), vec![Syntax::atom("simpa"), none, unfold, rest])
+        } else {
+            let clause = using.map(|arg| vec![Syntax::atom("using"), arg.unset_trailing()]).unwrap_or_default();
+            fields.push(Syntax::node(null, clause));
+            let rest = Syntax::node(self.m.n("Lean.Parser.Tactic.simpaArgsRest"), fields);
+            if bang {
+                Syntax::node(self.m.n("Lean.Parser.Tactic.tacticSimpa!_"), vec![Syntax::atom("simpa!"), rest])
+            } else {
+                Syntax::node(stx.kind(), vec![Syntax::atom("simpa"), none.clone(), none, rest])
+            }
+        }
     }
 }

@@ -1,0 +1,449 @@
+//! Lean's `elabSimpArgs` (`Elab/Tactic/Simp.lean`): each `simp` argument elaborated into what it adds or erases
+//! (`elabSimpArg`), then all of them applied in order to the call's theorems and simprocs (`SimpTheorems.addSimpEntry`,
+//! `SimpTheorems.erase`), the hypotheses of `*` last. The results per argument are what the unused-argument linter and
+//! `simp?` read.
+use super::Elab;
+use super::simp::{LocalThm, SimpCtx};
+use super::simp_stats::{Origin, OriginId};
+use crate::core::Core;
+use crate::expr::{E, Expr};
+use crate::meta::{R, err};
+use crate::name::Name;
+use crate::syntax::Syntax;
+
+/// Lean's `SimpKind`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SimpKind {
+    Simp,
+    SimpAll,
+    DSimp,
+}
+
+/// Lean's `SimpEntry`, as an argument adds it.
+#[derive(Clone)]
+pub enum SimpEntry {
+    Thm { thm: LocalThm, post: bool },
+    ToUnfold(Name),
+}
+
+/// Lean's `ElabSimpArgResult`: what one argument adds or erases.
+#[derive(Clone)]
+pub enum SimpArgResult {
+    AddEntries(Vec<SimpEntry>),
+    AddSimproc { name: Name, post: bool },
+    AddLetToUnfold(u32),
+    /// A simp set or simproc set by its attribute name (`getSimpExtension?`, `Simp.getSimprocExtension?`).
+    Ext(Name),
+    Erase(Origin),
+    EraseSimproc(Name),
+    Star,
+    /// An argument whose elaboration failed and was logged, or whose term contains a synthetic `sorry`.
+    None,
+}
+
+/// Lean's `MkSimpContextResult`: the call's context and its arguments with what each gives.
+pub struct MkSimpContextResult {
+    pub ctx: SimpCtx,
+    pub args: Vec<(Syntax, SimpArgResult)>,
+}
+
+/// Lean's `ResolveSimpIdResult`.
+enum ResolveSimpId {
+    None,
+    Expr(Expr),
+    Simproc(Name),
+    Ext(Name),
+}
+
+impl<C: Core> Elab<C> {
+    /// Lean's `elabSimpArgs`: the arguments `items` (`simpStar`, `simpErase`, `simpLemma` syntax) elaborated in
+    /// order, a `*` enabling the erasure of hypotheses after it (`eraseLocal` from the start), then applied to `ctx`;
+    /// unless `ignore_star`, a `*` adds the propositional hypotheses not erased (`applyStarArg`). The Lean simp and
+    /// simproc sets the arguments name are pushed on `lean_sets`, their simprocs on `lean_listed`.
+    pub(crate) fn elab_simp_args(&mut self, ctx: &mut SimpCtx, items: &[Syntax], erase_local: bool, kind: SimpKind, ignore_star: bool,
+        lean_sets: &mut Vec<Name>, lean_listed: &mut Vec<(Name, bool)>) -> R<Vec<(Syntax, SimpArgResult)>> {
+        // `toZetaDeltaSet`: without `zetaDelta`, the let-variables given as plain arguments, which the arguments'
+        // theorems are indexed through (`withTrackingZetaDeltaSet`).
+        if !ctx.cfg.zeta_delta {
+            let k_lemma = self.m.n("Lean.Parser.Tactic.simpLemma");
+            for it in items {
+                if it.kind() == k_lemma && it.arg(0).nargs() == 0 && it.arg(1).nargs() == 0
+                    && let Some(n) = it.arg(2).ident_name()
+                    && let Some((x, fs)) = self.resolve_local(n)
+                    && fs.is_empty()
+                {
+                    let id = self.m.fvar_id(x);
+                    if self.m.fdecl(id).val.is_some() {
+                        ctx.index_zeta_set.insert(id);
+                    }
+                }
+            }
+        }
+        let mut star = false;
+        let mut args = Vec::with_capacity(items.len());
+        for it in items {
+            let r = self.elab_simp_arg(ctx, it, erase_local || star, kind)?;
+            star = !ignore_star && (star || matches!(r, SimpArgResult::Star));
+            args.push((it.clone(), r));
+        }
+        for (_, arg) in &args {
+            match arg {
+                SimpArgResult::AddEntries(entries) => {
+                    for e in entries {
+                        self.apply_simp_entry(ctx, e.clone());
+                    }
+                }
+                SimpArgResult::AddLetToUnfold(x) => {
+                    ctx.unfold_fvars.insert(*x);
+                }
+                &SimpArgResult::AddSimproc { name, post } => {
+                    ctx.listed_simprocs.insert(name);
+                    ctx.native_phases.insert((name, post));
+                    lean_listed.push((name, post));
+                }
+                SimpArgResult::Erase(o) => {
+                    // A hypothesis is erased without a check (its theorem is added later, by `*`), and so is
+                    // anything under `autoUnfold`.
+                    if matches!(o, Origin::Fvar(_)) || ctx.cfg.auto_unfold {
+                        self.erase_core(ctx, o);
+                    } else {
+                        self.simp_theorems_erase(ctx, o)?;
+                    }
+                }
+                &SimpArgResult::EraseSimproc(n) => {
+                    ctx.erased_simprocs.insert(n);
+                }
+                &SimpArgResult::Ext(n) => {
+                    if self.m.info().simp_set(n).is_some() {
+                        ctx.sets.push(n);
+                        self.add_set_unfolds(ctx, n);
+                    }
+                    lean_sets.push(n);
+                }
+                SimpArgResult::Star | SimpArgResult::None => {}
+            }
+        }
+        if star {
+            // `applyStarArg`: `getPropHyps`, those erased skipped.
+            for x in self.local_hyps() {
+                let ty = self.m.fdecl(x).ty;
+                if !ctx.erased.contains(&OriginId::Fvar(x)) && self.m.is_prop(ty) {
+                    let h = self.m.st().fvar(x);
+                    self.add_hyp_thm_as(ctx, h, false, false, Origin::Fvar(x), super::simp::DEFAULT_PRIO)?;
+                }
+            }
+        }
+        Ok(args)
+    }
+
+    /// Lean's `elabSimpArg`: what the argument `arg` adds or erases. A local hypothesis is erased as such only with
+    /// `erase_local`.
+    fn elab_simp_arg(&mut self, ctx: &SimpCtx, arg: &Syntax, erase_local: bool, kind: SimpKind) -> R<SimpArgResult> {
+        let k = arg.kind();
+        if k == self.m.n("Lean.Parser.Tactic.simpErase") {
+            let id = arg.arg(1);
+            let n = id.ident_name().unwrap_or(Name::ANON);
+            // `Term.isLocalIdent?`.
+            if erase_local
+                && let Some((x, fs)) = self.resolve_local(n)
+                && fs.is_empty()
+            {
+                return Ok(SimpArgResult::Erase(Origin::Fvar(self.m.fvar_id(x))));
+            }
+            // `realizeGlobalConstNoOverloadWithInfo`.
+            let cs = self.resolve_global(n);
+            if let [(c, fs)] = cs.as_slice()
+                && fs.is_empty()
+            {
+                let c = *c;
+                return Ok(if self.is_simproc_decl(c)? { SimpArgResult::EraseSimproc(c) } else { SimpArgResult::Erase(Origin::decl(c)) });
+            }
+            let name = self.m.st_ref().names.erase_macro_scopes(n);
+            if self.is_simproc_decl(name)? {
+                return Ok(SimpArgResult::EraseSimproc(name));
+            }
+            return err(format!("Unknown constant `{}`", self.m.st_ref().names.display(name)));
+        }
+        if k == self.m.n("Lean.Parser.Tactic.simpLemma") {
+            let post = arg.arg(0).nargs() == 0 || arg.arg(0).arg(0).kind() == self.m.n("Lean.Parser.Tactic.simpPost");
+            let inv = arg.arg(1).nargs() > 0;
+            let term = arg.arg(2);
+            return match self.resolve_simp_id_theorem(&term)? {
+                ResolveSimpId::Expr(e) => {
+                    let id = self.simp_arg_id();
+                    self.elab_decl_to_unfold_or_theorem(ctx, Origin::Stx { id, stx: arg.clone() }, e, post, inv, kind)
+                }
+                ResolveSimpId::Simproc(name) => Ok(SimpArgResult::AddSimproc { name, post }),
+                ResolveSimpId::Ext(n) => Ok(SimpArgResult::Ext(n)),
+                ResolveSimpId::None => {
+                    let id = self.simp_arg_id();
+                    self.elab_simp_theorem(ctx, Origin::Stx { id, stx: arg.clone() }, &term, post, inv)
+                }
+            };
+        }
+        if k == self.m.n("Lean.Parser.Tactic.simpStar") {
+            return Ok(SimpArgResult::Star);
+        }
+        err("unexpected syntax")
+    }
+
+    /// The identifier of a term argument's origin (`mkFreshId`).
+    fn simp_arg_id(&mut self) -> Name {
+        self.macro_scoped("_simp_arg")
+    }
+
+    /// Lean's `resolveSimpIdTheorem?`: an identifier as a local or constant, a simproc, a builtin simproc or a simp
+    /// or simproc set; another term as a function alias `(· op ·)`.
+    fn resolve_simp_id_theorem(&mut self, term: &Syntax) -> R<ResolveSimpId> {
+        let Some(n) = term.ident_name() else {
+            return Ok(match self.cdot_function_alias(term) {
+                Some(c) => {
+                    let c = self.const_fresh(c);
+                    ResolveSimpId::Expr(c)
+                }
+                None => ResolveSimpId::None,
+            });
+        };
+        // `Term.resolveId?`: a local variable, else exactly one constant without fields.
+        if let Some((x, fs)) = self.resolve_local(n)
+            && fs.is_empty()
+        {
+            return Ok(ResolveSimpId::Expr(x));
+        }
+        let plain = self.m.st_ref().names.erase_macro_scopes(n);
+        match self.resolve_name(n, term.pre(), &[]) {
+            Ok(cs) if cs.len() == 1 && cs[0].1.is_empty() => {
+                let e = cs[0].0;
+                if let Some(c) = self.m.st_ref().const_name(e)
+                    && self.is_simproc_decl(c)?
+                {
+                    return Ok(ResolveSimpId::Simproc(c));
+                }
+                return Ok(ResolveSimpId::Expr(e));
+            }
+            Ok(cs) if cs.is_empty() => {
+                if self.is_simproc_decl(plain)? {
+                    return Ok(ResolveSimpId::Simproc(plain));
+                }
+            }
+            _ => {}
+        }
+        // `resolveExt`.
+        if self.m.info().simp_set(plain).is_some() || self.lean_meta_simp_ext_registered(plain)? {
+            return Ok(ResolveSimpId::Ext(plain));
+        }
+        Ok(ResolveSimpId::None)
+    }
+
+    /// Lean's `Simp.isSimproc`: a simproc declaration, native or Lean's, builtin ones included.
+    fn is_simproc_decl(&mut self, c: Name) -> R<bool> {
+        let builtin = super::method_specs::BUILTIN_SIMPROC_DECLS.contains(&self.m.st_ref().names.display(c).as_str());
+        Ok(self.is_simproc(c) || builtin || self.lean_meta_is_simproc(c)?)
+    }
+
+    /// Lean's `elabDeclToUnfoldOrTheorem`.
+    fn elab_decl_to_unfold_or_theorem(&mut self, ctx: &SimpCtx, origin: Origin, e: Expr, post: bool, inv: bool, kind: SimpKind) -> R<SimpArgResult> {
+        match self.m.st_ref().get(e) {
+            E::Const(c, _) => {
+                let ty = self.m.find(c).expect("a resolved constant").ty;
+                if self.m.is_prop(ty) {
+                    let thms = self.mk_simp_theorems_from_const(c, post, inv, super::simp::DEFAULT_PRIO)?;
+                    return Ok(SimpArgResult::AddEntries(thms.into_iter().map(|thm| SimpEntry::Thm { thm, post }).collect()));
+                }
+                if inv {
+                    let n = self.m.st_ref().names.display(c);
+                    return err(format!("Invalid `←` modifier: `{n}` is a declaration name to be unfolded\n\nHint: The simplifier cannot \"refold\" definitions by name. Use `rw` for this instead,\nor use the `←` simp modifier with an equational lemma for `{n}`."));
+                }
+                if kind == SimpKind::DSimp {
+                    return Ok(SimpArgResult::AddEntries(vec![SimpEntry::ToUnfold(c)]));
+                }
+                Ok(SimpArgResult::AddEntries(self.mk_simp_entry_of_decl_to_unfold(c)?))
+            }
+            E::FVar(x) => {
+                let (ty, has_value) = {
+                    let d = self.m.fdecl(x);
+                    (d.ty, d.val.is_some())
+                };
+                if self.m.is_prop(ty) {
+                    let ps = self.m.st().lv.list(&[]);
+                    let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, inv, super::simp::DEFAULT_PRIO)?;
+                    return Ok(SimpArgResult::AddEntries(thms.into_iter().map(|thm| SimpEntry::Thm { thm, post }).collect()));
+                }
+                let shown = self.show(e);
+                if !has_value {
+                    return err(format!("Invalid argument: Variable `{shown}` is not a proposition or let-declaration"));
+                }
+                if inv {
+                    return err(format!("Invalid `←` modifier: `{shown}` is a let-declaration name to be unfolded\n\nNote: The simplifier cannot \"refold\" local declarations by name"));
+                }
+                Ok(SimpArgResult::AddLetToUnfold(x))
+            }
+            _ => {
+                let ps = self.m.st().lv.list(&[]);
+                let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, inv, super::simp::DEFAULT_PRIO)?;
+                Ok(SimpArgResult::AddEntries(thms.into_iter().map(|thm| SimpEntry::Thm { thm, post }).collect()))
+            }
+        }
+    }
+
+    /// Lean's `mkSimpEntryOfDeclToUnfold`: a projection or reducible declaration unfolded; else a definition's
+    /// equation theorems (`getEqnsFor?`), more specific ones first, all below the default priority, the definition
+    /// unfolded too when it has smart unfolding or is not recursive; else the declaration unfolded.
+    fn mk_simp_entry_of_decl_to_unfold(&mut self, c: Name) -> R<Vec<SimpEntry>> {
+        let is_def = matches!(self.m.find(c).map(|ci| &ci.kind), Some(crate::env::Kind::Def { .. }));
+        if !is_def && self.original_kind_is_def(c) {
+            return err(format!("Invalid simp theorem `{}`: Expected a definition with an exposed body", self.m.st_ref().names.display(c)));
+        }
+        // `Simp.ignoreEquations`.
+        if self.m.info().projections.contains_key(&c) || self.m.info().red(c) == crate::info::Red::Reducible {
+            return Ok(vec![SimpEntry::ToUnfold(c)]);
+        }
+        let Some(eqns) = self.eqns_for(c)? else { return Ok(vec![SimpEntry::ToUnfold(c)]) };
+        let mut entries = Vec::new();
+        let n = eqns.len();
+        for (i, &eqn) in eqns.iter().enumerate() {
+            let prio = if n > 100 { if i + 1 == n { 0 } else { 1 } } else { 100 - i as u32 };
+            for thm in self.mk_simp_theorems_from_const(eqn, true, false, prio)? {
+                entries.push(SimpEntry::Thm { thm, post: true });
+            }
+        }
+        // `Simp.unfoldEvenWithEqns`.
+        let sunfold = self.m.st().names.str(c, "_sunfold");
+        if self.m.find(sunfold).is_some() || !self.is_recursive_definition(c) {
+            entries.push(SimpEntry::ToUnfold(c));
+        }
+        Ok(entries)
+    }
+
+    /// Lean's `getOriginalConstKind? env c == some .defn`: a definition, though the environment may show it as an
+    /// axiom (its body not exposed).
+    fn original_kind_is_def(&mut self, c: Name) -> bool {
+        let is_def = |k: &crate::env::Kind| matches!(k, crate::env::Kind::Def { .. });
+        match self.m.find(c).map(|ci| ci.kind.clone()) {
+            Some(crate::env::Kind::Axiom) => self.m.env().get(c).is_some_and(|o| is_def(&o.kind)),
+            Some(k) => is_def(&k),
+            None => false,
+        }
+    }
+
+    /// Lean's `elabSimpTheorem`: the term elaborated (tactic blocks run, stuck instances left), its metavariables
+    /// abstracted; `None` when it contains a synthetic `sorry`.
+    fn elab_simp_theorem(&mut self, ctx: &SimpCtx, origin: Origin, term: &Syntax, post: bool, inv: bool) -> R<SimpArgResult> {
+        let e = self.with_synthesize_stuck_tc(super::Postpone::No, true, |el| el.elab_term(term, None, true, true))?;
+        let e = self.m.instantiate_mvars(e);
+        if self.has_synthetic_sorry(e) {
+            return Ok(SimpArgResult::None);
+        }
+        let e = self.expr_eta(e);
+        let (e, ps) = self.abstract_term_mvars(e)?;
+        let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, inv, super::simp::DEFAULT_PRIO)?;
+        Ok(SimpArgResult::AddEntries(thms.into_iter().map(|thm| SimpEntry::Thm { thm, post }).collect()))
+    }
+
+    /// `uneraseSimpEntry` then `addSimpEntry`: a theorem no longer erased, added (`addSimpTheorem`, the forward
+    /// theorem of a `←` one erased if present: `eraseFwdIfBwd`); a declaration to unfold.
+    pub(crate) fn apply_simp_entry(&mut self, ctx: &mut SimpCtx, e: SimpEntry) {
+        match e {
+            SimpEntry::Thm { thm, post } => {
+                self.note_added_origin(ctx, &thm.origin);
+                let i = ctx.local.len() as u32;
+                if post { ctx.local_post.insert(&thm.keys, i) } else { ctx.local_pre.insert(&thm.keys, i) }
+                ctx.local.push(thm);
+            }
+            SimpEntry::ToUnfold(n) => {
+                ctx.unfold.insert(n);
+            }
+        }
+    }
+
+    /// What adding a theorem of origin `o` does besides indexing it: no longer erased (`uneraseSimpEntry`), the forward
+    /// theorem of a `←` one erased if present (`eraseFwdIfBwd`), a lemma of the set (`lemmaNames`).
+    pub(crate) fn note_added_origin(&mut self, ctx: &mut SimpCtx, o: &Origin) {
+        let id = o.id();
+        ctx.erased.remove(&id);
+        if let Origin::Decl { name, post, inv: true } = *o {
+            let fwd = Origin::Decl { name, post, inv: false };
+            if self.is_lemma(ctx, &fwd) {
+                self.erase_core(ctx, &fwd);
+            }
+        }
+        ctx.lemma_names.insert(id);
+    }
+
+    /// `SimpTheorems.isLemma`: a theorem of the call's first theorem set, its base simp set's or added, not erased.
+    pub(crate) fn is_lemma(&self, ctx: &SimpCtx, o: &Origin) -> bool {
+        let id = o.id();
+        if ctx.erased.contains(&id) {
+            return false;
+        }
+        if ctx.lemma_names.contains(&id) {
+            return true;
+        }
+        match (o, ctx.base_set()) {
+            (&Origin::Decl { name, inv, .. }, Some(set)) => self.m.info().simp_set(set).is_some_and(|s| s.has_lemma(name, inv)),
+            _ => false,
+        }
+    }
+
+    /// `SimpTheorems.eraseCore`: the origin erased (and no longer a lemma); a declaration no longer unfolded, and the
+    /// equation theorems the base set unfolds it by erased too.
+    pub(crate) fn erase_core(&mut self, ctx: &mut SimpCtx, o: &Origin) {
+        let id = o.id();
+        ctx.erased.insert(id);
+        ctx.lemma_names.remove(&id);
+        if let Origin::Decl { name, .. } = *o {
+            ctx.unfold.remove(&name);
+            let eqns = ctx.base_set().and_then(|s| self.m.info().simp_set(s)?.unfold_thms(name).map(|(e, _)| e.to_vec()));
+            for eqn in eqns.unwrap_or_default() {
+                self.erase_core(ctx, &Origin::Decl { name: eqn, post: true, inv: false });
+            }
+        }
+    }
+
+    /// `SimpTheorems.erase`: a lemma, declaration to unfold or definition with equation theorems erased, else its
+    /// converse (`attribute [-simp] foo` undoes `attribute [simp ←] foo`), else nothing, with Lean's warning.
+    pub(crate) fn simp_theorems_erase(&mut self, ctx: &mut SimpCtx, o: &Origin) -> R<()> {
+        let known = self.is_lemma(ctx, o) || match *o {
+            Origin::Decl { name, .. } => ctx.unfold.contains(&name)
+                || ctx.base_set().is_some_and(|s| self.m.info().simp_set(s).is_some_and(|s| s.unfold_thms(name).is_some())),
+            _ => false,
+        };
+        if known {
+            self.erase_core(ctx, o);
+            return Ok(());
+        }
+        if let Some(c) = o.converse()
+            && self.is_lemma(ctx, &c)
+        {
+            self.erase_core(ctx, &c);
+        }
+        Ok(())
+    }
+
+    /// Lean's `Expr.hasSyntheticSorry`: `e` contains `sorryAx _ true`.
+    pub(crate) fn has_synthetic_sorry(&mut self, e: Expr) -> bool {
+        let (sorry, tt) = (self.m.k().sorry_ax, self.m.n("Bool.true"));
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut todo = vec![e];
+        while let Some(e) = todo.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            let st = self.m.st_ref();
+            match st.get(e) {
+                E::App(f, a) => {
+                    let (h, args) = st.app_args(e);
+                    if args.len() == 2 && st.is_const_of(h, sorry) && st.is_const_of(args[1], tt) {
+                        return true;
+                    }
+                    todo.extend([f, a]);
+                }
+                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => todo.extend([d, b]),
+                E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+                E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
+                _ => {}
+            }
+        }
+        false
+    }
+}
