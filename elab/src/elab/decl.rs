@@ -99,6 +99,31 @@ enum Binder {
 }
 
 impl<C: Core> Elab<C> {
+    /// Lean's `mkDeclName` short name after namespaced declaration expansion. A protected
+    /// declaration's recursive local includes the last namespace component.
+    pub(super) fn short_decl_name(&mut self, id: Name, namespaced: bool, protected: bool) -> R<Name> {
+        let (base, scopes) = self.split_macro_scopes(id);
+        let root = self.m.k().root_prefix;
+        let rooted = self.m.st_ref().names.root(base) == root;
+        if base == root { return err("invalid declaration name `_root_`"); }
+        let part = self.m.st_ref().names.part(base);
+        let short = if rooted || namespaced { self.m.st().names.mk(Name::ANON, part) } else { base };
+        let short = if rooted { short } else { self.review(short, scopes) };
+        if !protected { return Ok(short); }
+        let ns = if rooted {
+            let prefix = self.m.st_ref().names.prefix(base);
+            self.m.st().names.strip_prefix(root, prefix).expect("root-qualified declaration")
+        } else { self.scope.ns };
+        if let Some(s) = self.m.st_ref().names.last_str(ns).map(str::to_owned) {
+            let q = self.m.n(&s);
+            Ok(self.m.st().names.append(q, short))
+        } else if self.m.st_ref().names.prefix(short).is_anon() {
+            err("protected declarations must be in a namespace")
+        } else {
+            Ok(short)
+        }
+    }
+
     /// `addDeclCore`'s exported view for an auxiliary added in the current declaration context.
     pub(crate) fn aux_export(&self, name: Name, kind: AuxKind) -> crate::modules::Exported {
         use crate::modules::Exported;
@@ -609,10 +634,11 @@ impl<C: Core> Elab<C> {
         let mut decl_univs: Vec<Name> = Vec::new();
         if !decl_id.is_missing() {
             let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
-            let id = self.m.st().names.erase_macro_scopes(id);
+            let base = self.m.st().names.erase_macro_scopes(id);
             let root = self.m.k().root_prefix;
-            if !self.m.st().names.prefix(id).is_anon() && self.m.st().names.root(id) != root {
-                let pre = self.m.st().names.prefix(id);
+            let namespaced = !self.m.st().names.prefix(base).is_anon() && self.m.st().names.root(base) != root;
+            if namespaced {
+                let pre = self.m.st().names.prefix(base);
                 for p in self.m.st().names.parts(pre) {
                     self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
                     let ns = self.scope.ns;
@@ -621,17 +647,7 @@ impl<C: Core> Elab<C> {
                     self.register_namespace(ns)?;
                 }
             }
-            // Lean's `mkDeclName`: the short name recursive calls use, qualified by the last namespace component
-            // for a `protected` declaration.
-            let last = self.m.st_ref().names.last_str(id).unwrap_or_default().to_string();
-            let short = self.m.n(&last);
-            self.decl_short = match self.m.st_ref().names.last_str(self.scope.ns).map(|s| s.to_string()) {
-                Some(ns) if stx.arg(0).has_atom("protected") => {
-                    let q = self.m.n(&ns);
-                    self.m.st().names.str(q, &last)
-                }
-                _ => short,
-            };
+            self.decl_short = self.short_decl_name(id, namespaced, stx.arg(0).arg(3).has_atom("protected"))?;
             let us = decl_id.arg(1);
             if us.nargs() > 0 {
                 for u in us.arg(1).args() {

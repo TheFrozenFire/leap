@@ -195,6 +195,8 @@ impl Handles {
         crate::shared::clear_set(&mut self.local_durable);
         for o in self.local.drain().map(|(_, o)| o).chain(self.local_lv.drain().map(|(_, o)| o)) {
             if unsafe { external_data(o) & LOCAL != 0 } {
+                // Its slot releases the fields below: native code asks the host, which reports the handle dead.
+                unsafe { retire_external_fields(o) };
                 unsafe { *((o as *mut u8).add(8) as *mut usize) = K_DEAD };
             }
             dec(o);
@@ -506,6 +508,8 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: O, previous: O) -> R<()>
             h.hs.applications = None;
             let slot = h.hs.new_slot(true, id, t as usize);
             inc(o);
+            // The old slot's fields go with it; the new one has none yet.
+            clear_external_fields(o);
             *((o as *mut u8).add(16) as *mut usize) = slot;
             h.hs.cache_lasting(k, id, slot, o);
         }
@@ -614,7 +618,7 @@ fn expr_uncached<C: Core>(h: &mut MetaHost<C>, e: Expr, lasting: bool) -> O {
     if !lasting { h.hs.allocation(); }
     let t = expr_tag(h.elab().m.st_ref().get(e));
     let d = h.hs.new_slot(lasting, e.0, t);
-    let o = unsafe { alloc_external(K_EXPR, d) };
+    let o = unsafe { alloc_external_fields(K_EXPR, d, t) };
     if lasting { h.hs.cache_lasting(K_EXPR, e.0, d, o); } else { h.hs.local.insert(e.0, o); }
     inc(o);
     o
@@ -636,7 +640,7 @@ pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> O {
         n => level_tag(n),
     };
     let d = h.hs.new_slot(lasting, l.0, t);
-    let o = unsafe { alloc_external(K_LEVEL, d) };
+    let o = unsafe { alloc_external_fields(K_LEVEL, d, t) };
     if lasting { h.hs.cache_lasting(K_LEVEL, l.0, d, o); } else { h.hs.local_lv.insert(l.0, o); }
     inc(o);
     o
@@ -795,8 +799,10 @@ fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize, k: usize, d:
     let id = h.hs.slot(d).id;
     let r = proj_go(h, k, id, i)?;
     if i < 4 {
-        // The slot owns its field; projections borrow it, as they do a Lean constructor's field.
+        // The slot owns its field; projections borrow it, as they do a Lean constructor's field. The object carries a
+        // borrowed copy for native code, which the slot outlives or clears (`end_declaration`).
         h.hs.slot(d).fields[i] = r as usize;
+        unsafe { set_external_field(o, i, r) };
     }
     Ok(r)
 }
@@ -1298,15 +1304,41 @@ mod tests {
 
     fn local(h: &mut Handles, kind: usize, id: u32) -> O {
         let i = h.new_slot(false, id, 0);
-        let o = unsafe { alloc_external(kind, i) };
+        let o = unsafe { alloc_external_fields(kind, i, 0) };
         if kind == K_EXPR { h.local.insert(id, o); } else { h.local_lv.insert(id, o); }
         inc(o);
         o
     }
 
+    /// The words an `EXTERNAL_FIELDS` handle carries: its tag plus one and its fields.
+    fn carried(o: O) -> [usize; 5] {
+        use lean_rt::native::{EXTERNAL_FIELDS_OFFSET, EXTERNAL_TAG_OFFSET};
+        let w = |off: usize| unsafe { *((o as *mut u8).add(off) as *const usize) };
+        [w(EXTERNAL_TAG_OFFSET), w(EXTERNAL_FIELDS_OFFSET), w(EXTERNAL_FIELDS_OFFSET + 8), w(EXTERNAL_FIELDS_OFFSET + 16), w(EXTERNAL_FIELDS_OFFSET + 24)]
+    }
+
+    #[test]
+    fn a_local_handles_carried_fields_go_with_its_slot() {
+        let mut h = Handles::default();
+        let parent = local(&mut h, K_EXPR, 1);
+        let child = lasting(&mut h, K_EXPR, 2);
+        inc(child);
+        h.slot(unsafe { external_data(parent) }).fields[1] = child as usize;
+        unsafe { set_external_field(parent, 1, child) };
+        assert_eq!(carried(parent), [1, 0, child as usize, 0, 0]);
+        // The fields of a rebound handle are its old slot's: they go, its tag stays.
+        unsafe { clear_external_fields(child) };
+        assert_eq!(carried(child), [1, 0, 0, 0, 0]);
+        h.end_declaration();
+        assert_eq!(unsafe { external_kind(parent) }, K_DEAD);
+        assert_eq!(carried(parent), [0; 5]);
+        dec(parent);
+        dec(child);
+    }
+
     fn lasting(h: &mut Handles, kind: usize, id: u32) -> O {
         let slot = h.new_slot(true, id, 0);
-        let o = unsafe { alloc_external(kind, slot) };
+        let o = unsafe { alloc_external_fields(kind, slot, 0) };
         h.cache_lasting(kind, id, slot, o);
         inc(o);
         o

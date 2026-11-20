@@ -1,6 +1,5 @@
 //! Type inference (Lean's `InferType.lean`).
 use super::{Ex, Meta, R, err};
-use super::defeq::Cfg;
 use crate::env::{Kind, TCache};
 use crate::expr::{E, Expr, BI};
 use crate::level::{Level, LNode};
@@ -118,7 +117,8 @@ impl Meta {
                 None => err(format!("unknown constant {}", self.st.names.display(c))),
             },
             _ => {
-                let cache = !self.st.has_mvar(e);
+                // A free variable can depend on assignments through its declaration.
+                let cache = !self.st.ex.has_any_mvar(e) && !self.st.ex.has_fvar(e);
                 let slot = (e.0.wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
                 if cache {
                     if let Some(&t) = self.caches.infer.get(&e) {
@@ -130,21 +130,8 @@ impl Meta {
                         return Ok(Expr(t));
                     }
                 }
-                let old = self.transparency;
-                if old < super::Transparency::Default {
-                    self.transparency = super::Transparency::Default;
-                }
-                // Lean's `withInferTypeConfig`: `beta`, `iota`, `zeta`, `zetaHave` and `zetaDelta` on,
-                // `proj := .yesWithDelta`, `etaStruct := .all`.
-                let cfg = self.cfg;
-                self.cfg = Cfg { eta_not_classes: false, ..cfg.full_reduction() };
-                let r = self.with_eta_struct(true, |m| {
-                    if m.zeta_delta { m.infer_core(e) } else { m.with_zeta_delta(true, Default::default(), |m| m.infer_core(e)) }
-                });
-                self.cfg = cfg;
-                self.transparency = old;
-                let t = r?;
-                if cache && !self.st.has_mvar(t) {
+                let t = self.with_infer_type_config(|m| m.infer_core(e))?;
+                if cache && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
                     self.caches.infer.insert(e, t);
                 } else if !cache {
                     self.infer_memo[slot] = (e.0, t.0, self.assign_epoch);
