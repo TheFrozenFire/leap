@@ -55,6 +55,34 @@ impl<C: Core> Elab<C> {
             ctor, "Mark constructor as `private`", edit)
     }
 
+    /// Lean's `checkNotAlreadyDeclared` checks the private environment and records the
+    /// declaration being shadowed at the reference of the new field or constructor.
+    pub(super) fn check_projection_name(&mut self, name: Name) -> R<()> {
+        self.with_exporting(false, |me| {
+            let user = me.private_to_user(name);
+            let private = me.mk_private_name(name);
+            let conflict = if me.m.find(name).is_some() {
+                (name, if user == name { "" } else { "private declaration " })
+            } else if me.declaration_name_reserved(user)? || me.declaration_name_reserved(private)? {
+                return err(format!("`{}` is a reserved name", me.m.st_ref().names.display(user)));
+            } else if me.m.find(private).is_some() {
+                (private, "a private declaration ")
+            } else if user != name && me.m.find(user).is_some() {
+                (user, "a non-private declaration ")
+            } else {
+                return Ok(());
+            };
+            if me.info.enabled {
+                let levels = me.m.find(conflict.0).expect("the conflicting declaration").lparams.clone();
+                let levels: Vec<_> = levels.into_iter().map(|l| me.m.st().lv.param(l)).collect();
+                let term = me.m.st().cnst(conflict.0, &levels);
+                let reference = me.get_ref().clone();
+                me.add_term_info(&reference, term, None, Some(crate::meta::Ctx(0)), crate::elab::info_tree::Elaborator::Anonymous, false);
+            }
+            err(format!("{}`{}` has already been declared", conflict.1, me.m.st_ref().names.display(user)))
+        })
+    }
+
     pub(in crate::elab) fn structure_view(&mut self, cmd: &Syntax, owner: Name) -> R<Rc<StructureView>> {
         let reference = cmd.arg(1);
         let body = reference.arg(4);
@@ -128,6 +156,7 @@ impl<C: Core> Elab<C> {
                     }
                     let decl = me.m.st().names.append_scoped(owner, name);
                     let decl = if private { me.mk_private_name(decl) } else { decl };
+                    me.with_ref(&id, |me| me.check_projection_name(decl))?;
                     fields.push(StructureFieldView {
                         id, name, decl, binders: sig.arg(0), doc: mods.arg(0), bi, private, protected,
                         ty: ty.clone(), default: default.clone(),
@@ -141,7 +170,9 @@ impl<C: Core> Elab<C> {
         let ctor = if explicit.nargs() == 0 {
             let mk = self.m.n("mk");
             let name = self.m.st().names.append_scoped(owner, mk);
-            if force_private { self.mk_private_name(name) } else { name }
+            let name = if force_private { self.mk_private_name(name) } else { name };
+            self.check_projection_name(name)?;
+            name
         } else {
             let syntax = explicit.arg(0);
             self.with_ref(&syntax, |me| {
@@ -158,6 +189,7 @@ impl<C: Core> Elab<C> {
                 }
                 if !private && force_private { return Err(me.require_private_ctor(&syntax)); }
                 let name = me.user_ctor_name(owner, &syntax.arg(1), &mods);
+                me.check_projection_name(name)?;
                 if protected {
                     me.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Protected, name));
                 }
@@ -168,7 +200,7 @@ impl<C: Core> Elab<C> {
             return self.with_ref(&field.id, |me| err(format!("Invalid field name `{}`: This is the name of the structure constructor",
                 me.m.st_ref().names.display(field.name))));
         }
-        Ok(Rc::new(StructureView { reference, ctor, parents, legacy_result, fields }))
+        Ok(Rc::new(StructureView { name: owner, reference, ctor, parents, legacy_result, fields }))
     }
 
     pub(in crate::elab) fn declaration_range_entry(&self, name: Name, range: &Syntax, selection: &Syntax) -> Syntax {

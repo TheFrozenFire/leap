@@ -3059,6 +3059,20 @@ impl<C: Core> Elab<C> {
         out
     }
 
+    /// Query the reserved-name predicates registered in the active environment, including native realizations.
+    pub(super) fn declaration_name_reserved(&mut self, name: crate::name::Name) -> R<bool> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(self.reserved_name(name).is_some()) };
+        let rt = &mut meta.rt;
+        let saved = std::mem::replace(&mut rt.host.elab, self);
+        let result = env::environment(rt, self.module).and_then(|env| {
+            let n = syntax::lean_name(&mut rt.host, name);
+            let f = fun(rt, "Lean.isReservedName");
+            rt.call_borrowing(f, &[env.0 as u64, n as u64])
+        });
+        rt.host.elab = saved;
+        result.map(|v| v != 0).map_err(|Trap(t)| crate::meta::Ex::error(t))
+    }
+
     /// Whether the dependencies' Lean environment registers attribute `n` (Lean's `isAttribute`), and whether it is a
     /// simp set's (`getSimpExtension?`); `None` when it does not, or the meta layer is not loaded.
     pub fn dependency_attribute(&mut self, n: crate::name::Name) -> Option<AttrKind> {

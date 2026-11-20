@@ -39,6 +39,7 @@ pub(super) enum Ctors<'a> {
 }
 
 pub(super) struct StructureView {
+    name: Name,
     pub reference: Syntax,
     pub(super) ctor: Name,
     parents: Vec<StructureParentView>,
@@ -1048,6 +1049,8 @@ impl<C: Core> Elab<C> {
     fn add_structure_parent(&mut self, raw_proj: Name, t: Expr, bi: BI, within: Option<Expr>, members: &mut StructureFields, proj_ref: &Syntax, source: Option<Name>) -> R<Expr> {
         let proj = self.m.st_ref().names.erase_macro_scopes(raw_proj);
         let t = self.m.whnf(t);
+        let ancestors: Vec<_> = members.ancestors.iter().map(|p| p.s).collect();
+        let t = self.reduce_field_projs(t, &ancestors);
         let (head, args) = self.m.st_ref().app_args(t);
         let E::Const(s, us) = self.m.st_ref().get(head) else { return err("expected a structure") };
         let Some(si) = self.m.info().structures.get(&s).cloned() else {
@@ -1057,6 +1060,8 @@ impl<C: Core> Elab<C> {
         if let Some(x) = self.existing_structure_parent(proj, s, t, members)? {
             return Ok(x);
         }
+        let projection = self.m.st().names.append_scoped(members.state.view.name, proj);
+        self.with_ref(proj_ref, |me| me.check_projection_name(projection))?;
         let flat = self.flat_fields(s);
         let elide = flat.is_empty() && !members.stored.is_empty();
         let stored = within.is_none() && !elide && flat.iter().all(|f| !members.names.contains(f));
@@ -1090,6 +1095,13 @@ impl<C: Core> Elab<C> {
                 }
                 x
             } else {
+                let projection = self.m.st().names.append_scoped(members.state.view.name, name);
+                let projection = if receiver.is_none() && self.m.st_ref().names.is_private(f.proj_fn) {
+                    self.mk_private_name(projection)
+                } else {
+                    projection
+                };
+                self.check_projection_name(projection)?;
                 let ancestors: Vec<_> = members.ancestors.iter().map(|p| p.s).collect();
                 let ty = self.reduce_field_projs(ty, &ancestors);
                 let x = self.m.push_local(name, ty, None, f.bi, false);
