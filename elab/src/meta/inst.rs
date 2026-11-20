@@ -22,13 +22,6 @@ pub struct Caches {
     pub matcher: super::termcache::MatcherCache,
     pub is_class: FxHashMap<Expr, Option<Name>>,
     pub sunfold: FxHashMap<Name, Option<Name>>,
-    /// Whether a term is a marked matcher application of the smart unfolding of a function, and
-    /// whether it holds one, by term and function: both are syntactic.
-    pub sunfold_marked: super::boolcache::BoolCache<Name>,
-    pub sunfold_contains: super::boolcache::BoolCache<Name>,
-    /// Whether the recursive argument of a function's call in a term mentions a bound variable
-    /// below a depth, by term, depth and function: syntactic.
-    pub rec_arg_bound: super::boolcache::BoolCache<(u32, Name)>,
     /// Lean's `defEqPerm`: results of problems without metavariables, reset by every top-level `is_def_eq`.
     pub defeq: FxHashMap<super::defeq::DefEqKey, bool>,
     /// Results of problems without free variables or metavariables, which no local context can change: kept across
