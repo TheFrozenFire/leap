@@ -325,8 +325,6 @@ pub struct Elab<C: Core> {
     /// `try`, `any_goals`, termination-proof probes): an unsolved-goals failure under them skips rendering its goals,
     /// as Lean's lazy message data would.
     pub discarding_errors: u32,
-    /// Metavariables named by `?x` or `let_mvar%` in the current elaboration branch.
-    pub named_mvars: crate::shared::Shared<Vec<(Name, Expr)>>,
     /// Terms embedded in syntax by `leap.exprStx` nodes.
     pub expr_stx: Vec<Expr>,
     /// The info trees of the command being elaborated.
@@ -432,6 +430,8 @@ pub struct Elab<C: Core> {
     pub in_pattern: bool,
     /// Lean's `holesAsSyntheticOpaque` (set by `refine'`): `_` outside patterns makes a synthetic opaque metavariable.
     pub holes_as_synthetic_opaque: bool,
+    /// Lean's `ignoreTCFailures` (Lean code's `elabPattern`): a failed instance search leaves its metavariable.
+    pub ignore_tc_failures: bool,
     /// Set by `elab_patterns` when a pattern's type mismatch can be repaired by matching on an index of its
     /// discriminant's type (Lean's `PatternElabException`): the pattern's position and the path to the index.
     pub(in crate::elab) pattern_refinement: Option<(usize, Vec<usize>)>,
@@ -545,7 +545,6 @@ impl<C: Core> Elab<C> {
             trace: std::env::var_os("LEAP_TRACE").is_some(),
             discarding_errors: 0,
             depth: 0,
-            named_mvars: Default::default(),
             expr_stx: Vec::new(),
             info: Default::default(),
             info_readers: 0,
@@ -590,6 +589,7 @@ impl<C: Core> Elab<C> {
             pending_matcher: None,
             in_pattern: false,
             holes_as_synthetic_opaque: false,
+            ignore_tc_failures: false,
             method_specs: Default::default(),
             pattern_refinement: None,
             simp_unify_failed: Default::default(),
@@ -647,7 +647,6 @@ impl<C: Core> Elab<C> {
         self.next_param_idx = 1;
         self.may_postpone = true;
         self.errors.clear();
-        self.named_mvars.clear();
         self.expr_stx.clear();
         self.fixed_elabs.clear();
         self.auto_bound = None;
@@ -743,6 +742,7 @@ impl<C: Core> Elab<C> {
                 Ok(true)
             }
             Err(Ex::Stuck) => Ok(false),
+            Ok(None) if self.ignore_tc_failures => Ok(false),
             Ok(None) => {
                 if self.m.st().ex.has_any_mvar(ty) && self.has_assignable_mvar_in(ty) {
                     // Lean reports failure here; a later assignment cannot help
@@ -1161,8 +1161,16 @@ impl<C: Core> Elab<C> {
             }
             break;
         }
-        if postpone == Postpone::No && !self.m.process_postponed(false) {
-            return err("universe level constraints could not be solved");
+        if postpone == Postpone::No {
+            let stuck = self.m.postponed_levels();
+            if !self.m.process_postponed(false) {
+                // Lean's `mkLevelStuckErrorMessage` for the constraints left.
+                let shown: Vec<String> = stuck.iter().map(|&(l, r)| {
+                    let (l, r) = (self.m.st().sort(l), self.m.st().sort(r));
+                    format!("{} =?= {}", self.show(l), self.show(r))
+                }).collect();
+                return err(format!("stuck at solving universe constraint\n  {}", shown.join("\n  ")));
+            }
         }
         Ok(())
     }
