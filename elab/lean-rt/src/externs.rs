@@ -32,6 +32,11 @@ pub struct Extern<H: Host> {
     pub status: Status,
 }
 
+/// An unverified extern with a typed signature.
+pub fn t<H: Host>(symbol: &'static str, lean: &'static str, model: Model, imp: crate::typed::Typed<H>) -> Extern<H> {
+    Extern { symbol, lean, model, imp: imp.imp, own: Own::Typed(imp.sig), status: Status::Unverified }
+}
+
 /// An unverified extern.
 pub fn e<H: Host>(symbol: &'static str, lean: &'static str, model: Model, imp: Prim<H>, own: Own) -> Extern<H> {
     Extern { symbol, lean, model, imp, own, status: Status::Unverified }
@@ -42,27 +47,27 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
     use Model::*;
     use Own::{Borrow as B, Decl as D};
     vec![
-        e("lean_mk_empty_array_with_capacity", "Array.emptyWithCapacity", Definition, array::a_empty, B),
-        e("lean_array_get", "Array.get!Internal", Definition, array::a_get, B),
-        e("lean_array_get_borrowed", "Array.get!InternalBorrowed", Opaque, array::a_get_borrowed, B),
-        e("lean_array_fget", "Array.getInternal", Definition, array::a_fget, B),
-        e("lean_array_fget_borrowed", "Array.getInternalBorrowed", Opaque, array::a_fget_borrowed, B),
-        e("lean_array_mk", "Array.mk", Constructor, array::a_mk, D),
-        e("lean_mk_empty_array_with_capacity", "Array.mkEmpty", Definition, array::a_empty, B),
-        e("lean_array_pop", "Array.pop", Definition, array::a_pop, D),
-        e("lean_array_propagate_mark", "Array.propagateMark", Definition, array::a_propagate_mark, D),
-        e("lean_array_push", "Array.push", Definition, array::a_push, D),
-        e("lean_mk_array", "Array.replicate", Definition, array::a_replicate, D),
-        e("lean_array_fset", "Array.set", Definition, array::a_set, D),
-        e("lean_array_set", "Array.set!", Definition, array::a_set, D),
-        e("lean_array_get_size", "Array.size", Definition, array::a_size, B),
-        e("lean_array_fswap", "Array.swap", Definition, array::a_swap, D),
-        e("lean_array_swap", "Array.swapIfInBounds", Definition, array::a_swap, D),
-        e("lean_array_to_list", "Array.toList", Definition, array::a_to_list, D),
-        e("lean_array_uget", "Array.uget", Definition, array::a_uget, B),
-        e("lean_array_uget_borrowed", "Array.ugetBorrowed", Opaque, array::a_uget_borrowed, B),
-        e("lean_array_uset", "Array.uset", Definition, array::a_uset, D),
-        e("lean_array_size", "Array.usize", Definition, array::a_usize, B),
+        t("lean_mk_empty_array_with_capacity", "Array.emptyWithCapacity", Definition, array::a_empty()),
+        t("lean_array_get", "Array.get!Internal", Definition, array::a_get()),
+        t("lean_array_get_borrowed", "Array.get!InternalBorrowed", Opaque, array::a_get_borrowed()),
+        t("lean_array_fget", "Array.getInternal", Definition, array::a_fget()),
+        t("lean_array_fget_borrowed", "Array.getInternalBorrowed", Opaque, array::a_fget_borrowed()),
+        t("lean_array_mk", "Array.mk", Constructor, array::a_mk()),
+        t("lean_mk_empty_array_with_capacity", "Array.mkEmpty", Definition, array::a_empty()),
+        t("lean_array_pop", "Array.pop", Definition, array::a_pop()),
+        t("lean_array_propagate_mark", "Array.propagateMark", Definition, array::a_propagate_mark()),
+        t("lean_array_push", "Array.push", Definition, array::a_push()),
+        t("lean_mk_array", "Array.replicate", Definition, array::a_replicate()),
+        t("lean_array_fset", "Array.set", Definition, array::a_set()),
+        t("lean_array_set", "Array.set!", Definition, array::a_set()),
+        t("lean_array_get_size", "Array.size", Definition, array::a_size()),
+        t("lean_array_fswap", "Array.swap", Definition, array::a_swap()),
+        t("lean_array_swap", "Array.swapIfInBounds", Definition, array::a_swap()),
+        t("lean_array_to_list", "Array.toList", Definition, array::a_to_list()),
+        t("lean_array_uget", "Array.uget", Definition, array::a_uget()),
+        t("lean_array_uget_borrowed", "Array.ugetBorrowed", Opaque, array::a_uget_borrowed()),
+        t("lean_array_uset", "Array.uset", Definition, array::a_uset()),
+        t("lean_array_size", "Array.usize", Definition, array::a_usize()),
         e("lean_io_as_task", "BaseIO.asTask", Opaque, sys::io_as_task, D),
         e("lean_io_bind_task", "BaseIO.bindTask", Opaque, sys::io_bind_task, D),
         e("lean_io_map_task", "BaseIO.mapTask", Opaque, sys::io_map_task, D),
