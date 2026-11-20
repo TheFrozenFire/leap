@@ -595,23 +595,20 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         if k == kk.tactic_first {
-            let alts: Vec<Syntax> = stx.arg(1).args().iter().map(|a| a.arg(1)).collect();
-            let mut last = err("first: no alternatives");
-            let n = alts.len();
-            for (i, alt) in alts.into_iter().enumerate() {
-                last = if i + 1 < n {
-                    self.discarding(|me| me.backtracking(goals, |me, gs| me.eval_tactic(&alt, gs)))
-                } else {
-                    self.backtracking(goals, |me, gs| me.eval_tactic(&alt, gs))
-                };
-                if last.is_ok() {
-                    break;
-                }
+            let alts = stx.arg(1);
+            let Some((last, earlier)) = alts.args().split_last() else { return err("first: no alternatives") };
+            for alt in earlier {
+                let result = self.without_tactic_recovery(|me| {
+                    me.discarding(|me| me.backtracking(goals, |me, gs| me.eval_tactic(&alt.arg(1), gs)))
+                });
+                if result.is_ok() { return Ok(()); }
             }
-            return last;
+            return self.eval_tactic(&last.arg(1), goals);
         }
         if k == kk.tactic_try {
-            let _ = self.discarding(|me| me.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs)));
+            let _ = self.without_tactic_recovery(|me| {
+                me.discarding(|me| me.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs)))
+            });
             return Ok(());
         }
         if k == kk.tactic_all_goals {
@@ -672,7 +669,7 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_repeat {
             // `repeat t`: `first | (t; repeat t) | skip`, on the main goal each time.
             for _ in 0..100_000 {
-                if self.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs)).is_err() {
+                if self.without_tactic_recovery(|me| me.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs))).is_err() {
                     break;
                 }
                 if self.main_goal(goals).is_err() {
@@ -800,6 +797,14 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Lean's `withoutRecover` sets the reader context for the entire tactic, including interpreted calls.
+    pub(super) fn without_tactic_recovery<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = std::mem::replace(&mut self.tactic_recover, false);
+        let result = f(self);
+        self.tactic_recover = saved;
+        result
+    }
+
     pub(super) fn backtracking(&mut self, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<()>) -> R<()> {
         let s = self.save_elab();
         let saved_goals = goals.clone();
@@ -849,11 +854,31 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `Tactic.runTermElab` shares the tactic's pending synthetic metavariables.
+    /// A tactic alternative elaborates terms with error recovery disabled.
+    fn run_term_elab<T>(&mut self, postpone: Postpone, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let saved = self.err_to_sorry;
+        self.err_to_sorry &= self.tactic_recover;
+        let result = f(self).and_then(|value| {
+            self.synthesize(postpone)?;
+            Ok(value)
+        });
+        self.err_to_sorry = saved;
+        result
+    }
+
+    /// `Tactic.elabTerm`: the expected type guides elaboration, and synthesis runs at the term's source ref.
+    pub(super) fn elab_tactic_term(&mut self, stx: &Syntax, target: Option<Expr>, postpone: Postpone) -> R<Expr> {
+        self.with_ref(stx, |me| {
+            let value = me.run_term_elab(postpone, |me| me.elab_term(stx, target, true, true))?;
+            Ok(me.m.instantiate_mvars(value))
+        })
+    }
+
     /// Lean's `Tactic.elabTermEnsuringType` (without postponing): the term, and its type unified
     /// with the target, synthetic opaque metavariables assignable.
     fn tac_elab_ensuring(&mut self, stx: &Syntax, target: Option<Expr>) -> R<Expr> {
-        let e = self.with_synthesize(|el| el.elab_term(stx, target, true, true))?;
-        let e = self.m.instantiate_mvars(e);
+        let e = self.elab_tactic_term(stx, target, Postpone::No)?;
         if let Some(t) = target {
             let et = self.m.infer(e)?;
             let old = self.m.cfg_mut().assign_synthetic_opaque;
@@ -1314,7 +1339,7 @@ impl<C: Core> Elab<C> {
         };
         let e = match resolved {
             Some(e) => e,
-            None => self.with_synthesize_as(postpone, |el| el.elab_term(stx, None, true, false))?,
+            None => return self.elab_tactic_term(stx, None, postpone),
         };
         Ok(self.m.instantiate_mvars(e))
     }
@@ -1322,7 +1347,11 @@ impl<C: Core> Elab<C> {
     fn tac_apply(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         self.enter_goal(g);
-        let e = self.elab_term_for_apply(stx, Postpone::Yes)?;
+        let mut e = self.elab_term_for_apply(stx, Postpone::Yes)?;
+        if matches!(self.m.st_ref().get(e), E::MVar(_)) {
+            self.synthesize(Postpone::No)?;
+            e = self.m.instantiate_mvars(e);
+        }
         let new = self.apply_core(g, e)?;
         self.synthesize(Postpone::No)?;
         goals.splice(0..1, new);
@@ -1380,7 +1409,7 @@ impl<C: Core> Elab<C> {
         if let Some(ty) = ty {
             let first_mvar = self.m.num_mvars() as u32;
             let original = self.m.fdecl(x).ty;
-            let annotated = self.with_synthesize(|me| {
+            let annotated = self.run_term_elab(Postpone::No, |me| {
                 me.enter_goal(g);
                 let annotated = me.elab_type(ty);
                 me.enter_goal(ng);
@@ -2185,7 +2214,7 @@ impl<C: Core> Elab<C> {
         // `elabRewrite`: only metavariables made from here on are new goals.
         let mark = self.m.num_mvars() as u32;
         let heq_in = match rule {
-            Rule::Stx(stx) => self.with_synthesize_partial(|el| el.elab_term(stx, None, true, true))?,
+            Rule::Stx(stx) => self.elab_tactic_term(stx, None, Postpone::Yes)?,
             Rule::Term(t) => t,
         };
         let heq_in = self.m.instantiate_mvars(heq_in);
@@ -2421,5 +2450,47 @@ impl Occs {
             Occs::Pos(v) => v.contains(&i),
             Occs::Neg(v) => !v.contains(&i),
         }
+    }
+}
+
+#[cfg(test)]
+mod tactic_term_tests {
+    use super::*;
+    use crate::{env::{Env, Store}, meta::Meta};
+
+    #[test]
+    fn tactic_terms_synthesize_ambient_problems_and_restore_recovery() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let hole = el.m.new_mvar(prop, MKind::Synthetic);
+        let id = el.mvar_id(hole);
+        el.synth.insert(id, super::super::SynthKind::Coe { e: prop, expected: prop });
+        el.pending.push_back(id);
+        el.m.assign(id, prop);
+
+        el.without_tactic_recovery(|el| {
+            el.run_term_elab(Postpone::No, |el| {
+                assert!(!el.err_to_sorry);
+                assert!(el.pending.contains(&id));
+                Ok(())
+            }).unwrap();
+            assert!(el.pending.is_empty());
+            assert!(!el.synth.contains_key(&id));
+            assert!(el.err_to_sorry);
+            let result: R<()> = el.run_term_elab(Postpone::No, |el| {
+                assert!(!el.err_to_sorry);
+                Err(Ex::Abort)
+            });
+            assert!(matches!(result, Err(Ex::Abort)));
+            assert!(el.err_to_sorry);
+        });
+        assert!(el.tactic_recover);
+
+        el.err_to_sorry = false;
+        el.run_term_elab(Postpone::Yes, |el| {
+            assert!(!el.err_to_sorry);
+            Ok(())
+        }).unwrap();
+        assert!(!el.err_to_sorry);
     }
 }
