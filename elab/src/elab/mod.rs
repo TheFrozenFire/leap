@@ -1156,8 +1156,16 @@ impl<C: Core> Elab<C> {
             }
             break;
         }
-        if postpone == Postpone::No && !self.m.process_postponed(false) {
-            return err("universe level constraints could not be solved");
+        if postpone == Postpone::No {
+            let stuck = self.m.postponed_levels();
+            if !self.m.process_postponed(false) {
+                // Lean's `mkLevelStuckErrorMessage` for the constraints left.
+                let shown: Vec<String> = stuck.iter().map(|&(l, r)| {
+                    let (l, r) = (self.m.st().sort(l), self.m.st().sort(r));
+                    format!("{} =?= {}", self.show(l), self.show(r))
+                }).collect();
+                return err(format!("stuck at solving universe constraint\n  {}", shown.join("\n  ")));
+            }
         }
         Ok(())
     }
