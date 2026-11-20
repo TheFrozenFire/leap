@@ -15,7 +15,8 @@ if [[ ${1:-} == stage ]]; then
   shift 2
   bin=$PWD/elab/target/release/leap-elab
   exporter=$PWD/bench/term-elab/export
-  (cd "$exporter" && lake build -q leapexport)
+  cd "$exporter"
+  lake build -q leapexport
   for p in "$@"; do
     dir=$out/$p
     mkdir "$dir"
