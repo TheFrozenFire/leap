@@ -654,46 +654,6 @@ impl<C: Core> Elab<C> {
         self.file_inductives(std::slice::from_ref(c))
     }
 
-    /// `checkNoInductiveNameConflicts` compares the user names of every member and constructor,
-    /// including the constructor a structure introduces implicitly.
-    fn inductive_name_conflict(&mut self, cmds: &[Syntax], names: &[Name], coinductive: bool) -> Option<(Syntax, Syntax, String)> {
-        let mut seen = rustc_hash::FxHashMap::<Name, (bool, Syntax)>::default();
-        let kind = if coinductive { "coinductive predicate" } else { "inductive type" };
-        let mut insert = |me: &mut Self, n: Name, is_type: bool, pos: Syntax| {
-            if let Some((was_type, first)) = seen.insert(n, (is_type, pos.clone())) {
-                let kinds = match (was_type, is_type) {
-                    (true, true) => format!("multiple {kind}s"),
-                    (false, false) => "multiple constructors".to_string(),
-                    _ => format!("an {kind} and a constructor"),
-                };
-                return Some((first, pos, format!("Cannot define {kinds} with the same name `{}`", me.m.st_ref().names.display(n))));
-            }
-            None
-        };
-        for (cmd, &n) in cmds.iter().zip(names) {
-            let n = self.private_to_user(n);
-            let d = cmd.arg(1);
-            let id = d.arg(1);
-            if let Some(conflict) = insert(self, n, true, id.clone()) { return Some(conflict); }
-            if d.kind() == self.k.structure {
-                let ctor = d.arg(4).arg(1).arg(0).arg(1);
-                let (short, pos) = match ctor.ident_name() {
-                    Some(c) => (c, ctor),
-                    None => (self.m.n("mk"), id),
-                };
-                let name = self.m.st().names.append_scoped(n, short);
-                if let Some(conflict) = insert(self, name, false, pos) { return Some(conflict); }
-            } else {
-                for c in d.arg(4).args() {
-                    let id = c.arg(3);
-                    let name = self.m.st().names.append_scoped(n, id.ident_name().unwrap_or(Name::ANON));
-                    if let Some(conflict) = insert(self, name, false, id) { return Some(conflict); }
-                }
-            }
-        }
-        None
-    }
-
     /// Lean's `elabInductives` for the `inductive` and `structure` commands `cmds` of a file (one, or a `mutual`
     /// block's): the block elaborated (`elab_inductives`) and declared through the kernel, which adds the types,
     /// their constructors and recursors; then the block's constructions, each type's attributes and the deriving
@@ -716,24 +676,8 @@ impl<C: Core> Elab<C> {
         let private = self.decl_private(&mods);
         // A block with a `coinductive` command elaborates its types as the flat inductive predicates `p._functor`.
         let coinductive = cmds.iter().any(|c| c.arg(1).kind() == self.k.coinductive);
-        for cmd in cmds {
-            let d = cmd.arg(1);
-            if d.kind() != self.k.structure {
-                for ctor in d.arg(4).args() {
-                    let leading = ctor.arg(0);
-                    if leading.nargs() > 0 && ctor.arg(2).arg(0).nargs() > 0 {
-                        self.log_command_error_at(&leading.arg(0), "Duplicate doc string")?;
-                    }
-                }
-                let keyword = d.arg(3);
-                if keyword.arg(0).atom_val() == Some(":=") {
-                    self.lean_builtin_command("Leap.inductiveDeprecatedSyntax", "inductive syntax", false, &keyword.to_stx())?;
-                }
-            }
-        }
-        if let Some((first, second, msg)) = self.inductive_name_conflict(cmds, &names, coinductive) {
-            self.log_command_error_at(&first, &msg)?;
-            return self.log_command_error_at(&second, &msg);
+        if !self.prepare_inductive_views(cmds, &names, coinductive)? {
+            return Ok(());
         }
         for c in cmds {
             let mods = c.arg(0);

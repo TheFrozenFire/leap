@@ -1729,6 +1729,11 @@ def computedFieldsCommand : Command.CommandElab := fun block => do
     { (default : Command.InductiveView) with declName := type[0].getId, computedFields }
   Command.applyComputedFields views
 
+/-- Native command views supply the two source spans used by the declaration range extension. -/
+def inductiveRanges : Command.CommandElab := fun refs => do
+  for entry in refs.getArgs do
+    addDeclarationRangesFromSyntax entry[0].getId entry[1] entry[2]
+
 def inductiveDeprecatedSyntax : Command.CommandElab := fun keyword =>
   Linter.logLintIf Linter.linter.deprecated keyword
     "`inductive ... :=` has been deprecated in favor of `inductive ... where`"

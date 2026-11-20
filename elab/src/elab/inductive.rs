@@ -6,6 +6,7 @@
 mod headers;
 mod constructors;
 mod universes;
+mod views;
 
 use super::decl::Var;
 use super::{Elab, Postpone};
@@ -453,25 +454,9 @@ impl<C: Core> Elab<C> {
         name: Name,
         result: Expr,
     ) -> R<(Constructor, StructureState)> {
-        let opt = if block.nargs() > 0 { block.arg(1) } else { Syntax::missing() };
-        let fields: Vec<Syntax> = if block.nargs() > 0 { block.arg(2).arg(0).args().to_vec() } else { Vec::new() };
-        let force_private = self.module_file && fields.iter().any(|f| f.arg(0).arg(2).has_atom("private"));
-        let (id, private) = if opt.nargs() > 0 {
-            let ctor = opt.arg(0);
-            let mods = ctor.arg(0);
-            if mods.args().iter().enumerate().any(|(i, m)| i != 0 && i != 2 && m.nargs() > 0) {
-                return err("structure constructor modifiers not supported yet");
-            }
-            let private = mods.arg(2).has_atom("private");
-            if !private && force_private {
-                return err("Constructor must be `private` because one or more of this structure's fields are `private`");
-            }
-            (ctor.arg(1).ident_name().unwrap_or(Name::ANON), private)
-        } else {
-            (self.m.n("mk"), force_private)
-        };
-        let cname = self.m.st().names.append_scoped(name, id);
-        let cname = if private { self.mk_private_name(cname) } else { cname };
+        let opt = block.arg(1);
+        let fields = block.arg(2).arg(0);
+        let cname = self.structure_ctor_name(name, block)?;
         let lctx = self.m.lctx();
         // Field elaboration sees ordinary fields as locals and parents as constructor-valued lets.
         let mut members = StructureFields::default();
@@ -484,7 +469,7 @@ impl<C: Core> Elab<C> {
             }
         }
         members.inherited = members.names.len();
-        for f in fields {
+        for f in fields.args() {
             let k = self.m.st_ref().names.display(f.kind());
             let (bi, ids, sig, default) = match k.as_str() {
                 "Lean.Parser.Command.structExplicitBinder" => (BI::Default, f.arg(2).args().to_vec(), f.arg(3), f.arg(4)),
