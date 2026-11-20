@@ -2137,7 +2137,8 @@ impl<C: Core> Elab<C> {
                 let c = me.mk_const(decl, &[])?;
                 me.add_term_info(&id, c, None, Some(me.m.lctx()), super::info_tree::Elaborator::Anonymous, false);
                 for &eqn in &eqns {
-                    let eq = me.ds_cident(eqn).with_source_info_recursive(id.synth_info());
+                    let mut eq = me.ds_cident(eqn);
+                    eq.1 = id.synth_info();
                     if me.backtracking(gs, |me, gs| one(me, &eq, symm, gs)).is_ok() {
                         return Ok(());
                     }
