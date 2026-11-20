@@ -74,6 +74,13 @@ struct PendingField {
     default: Option<FieldDefault>,
 }
 
+/// The pre-order part of a Lean expression transformation.
+enum StructVisit {
+    Continue,
+    Done(Expr),
+    Visit(Expr),
+}
+
 impl<C: Core> Elab<C> {
     pub fn elab_struct_inst(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         if let Some(e) = self.expand_non_atomic_sources(stx)? {
@@ -237,7 +244,10 @@ impl<C: Core> Elab<C> {
             let e = self.eta_struct_reduce(e, &top.order)?;
             let e = self.m.instantiate_mvars(e);
             let e = if self.in_pattern {
-                self.unfold_struct_lets(e, ids.iter().rev().copied())
+                if ids.is_empty() { e } else {
+                    let lifted: FxHashSet<_> = ids.iter().copied().collect();
+                    self.unfold_struct_lets(e, |_, id| lifted.contains(&id))?
+                }
             } else {
                 self.m.mk_let_fvars(&ids, e, true)?
             };
@@ -291,38 +301,36 @@ impl<C: Core> Elab<C> {
     /// and compact constructors.
     fn normalize_field_type(&mut self, d: Expr, top: &Top) -> R<Expr> {
         let d = self.m.instantiate_mvars(d);
-        let mut lets = Vec::new();
-        if self.m.st_ref().has_fvar(d) {
-            let mut ctx = self.m.lctx();
-            while let Some((prev, x)) = self.m.ctx_tail(ctx) {
-                let decl = self.m.fdecl(x);
-                if decl.impl_detail && decl.val.is_some() { lets.push(x); }
-                ctx = prev;
-            }
-        }
-        let d = if lets.is_empty() { d } else {
+        let d = if self.m.st_ref().has_fvar(d) {
             self.map_struct_expr(d, &mut |me, e| {
-                if !me.m.st_ref().has_fvar(e) { return Ok(Some(e)); }
+                if !me.m.st_ref().has_fvar(e) { return Ok(StructVisit::Done(e)); }
                 if me.m.is_prop(e) {
-                    return Ok(Some(me.unfold_struct_lets(e, lets.iter().copied())));
+                    let value = me.unfold_struct_lets(e, |me, id| me.m.fdecl(id).impl_detail)?;
+                    return Ok(StructVisit::Done(value));
                 }
-                Ok(None)
+                Ok(StructVisit::Continue)
             }, &mut |_, e| Ok(e))?
-        };
+        } else { d };
         let d = self.reduce_field_projs(d, &top.order);
         self.eta_struct_reduce(d, &top.order)
     }
 
-    /// Unfold lifted let variables newest first so references to earlier lets in each value
-    /// are unfolded too. An applied let beta-reduces with its arguments.
-    fn unfold_struct_lets(&mut self, mut e: Expr, newest_first: impl Iterator<Item = u32>) -> Expr {
-        for id in newest_first {
-            if !self.m.st_ref().has_fvar(e) { break; }
-            let val = self.m.fdecl(id).val.expect("a lifted let");
-            let val = self.m.instantiate_mvars(val);
-            e = self.zeta_delta_fvar(e, id, val, &mut FxHashMap::default());
-        }
-        e
+    /// Zeta-reduce selected locals at the head of an application, revisiting the result after
+    /// beta reduction so dependencies between lifted lets are unfolded in the same traversal.
+    fn unfold_struct_lets(&mut self, e: Expr, selected: impl Fn(&Self, u32) -> bool) -> R<Expr> {
+        self.map_struct_expr(e, &mut |me, e| {
+            if !me.m.st_ref().has_fvar(e) { return Ok(StructVisit::Done(e)); }
+            let head = me.m.st_ref().app_fn(e);
+            if let E::FVar(id) = me.m.st_ref().get(head)
+                && selected(me, id)
+                && let Some(value) = me.m.fdecl(id).val
+            {
+                let value = me.m.instantiate_mvars(value);
+                let (_, args) = me.m.st_ref().app_args(e);
+                return Ok(StructVisit::Visit(me.m.st().beta(value, &args)));
+            }
+            Ok(StructVisit::Continue)
+        }, &mut |_, e| Ok(e))
     }
 
     /// Lean's `findParentProjStruct?`: the parent whose projection `name` ends, of `s` or else of its ancestors in
@@ -573,27 +581,26 @@ impl<C: Core> Elab<C> {
     fn reduce_self_projs(&mut self, ty: Expr, x: Expr, top: &Top, fields: &FxHashMap<Name, Expr>) -> R<Expr> {
         let saved = self.m.lctx();
         let r = self.map_struct_expr(ty, &mut |me, e| {
-            if !me.m.st_ref().has_fvar(e) { return Ok(Some(e)); }
-            let Some(parent) = me.self_subobject(e, x, &top.order) else { return Ok(None) };
+            if !me.m.st_ref().has_fvar(e) { return Ok(StructVisit::Done(e)); }
+            let Some(parent) = me.self_subobject(e, x, &top.order) else { return Ok(StructVisit::Continue) };
             let Some(values) = me.flat_fields(parent).iter()
                 .map(|f| fields.get(f).copied()).collect::<Option<Vec<_>>>() else {
-                return Ok(Some(e));
+                return Ok(StructVisit::Done(e));
             };
             let t = me.m.infer(e)?;
             let t = me.m.whnf(t);
             let (h, params) = me.m.st_ref().app_args(t);
-            let E::Const(_, us) = me.m.st_ref().get(h) else { return Ok(Some(e)) };
-            let Some((ctor, np, _)) = me.m.one_ctor_induct(parent) else { return Ok(Some(e)) };
-            if params.len() != np as usize { return Ok(Some(e)); }
+            let E::Const(_, us) = me.m.st_ref().get(h) else { return Ok(StructVisit::Done(e)) };
+            let Some((ctor, np, _)) = me.m.one_ctor_induct(parent) else { return Ok(StructVisit::Done(e)) };
+            if params.len() != np as usize { return Ok(StructVisit::Done(e)); }
             let flat = me.m.st().names.str(ctor, "_flat_ctor");
             let Some(val) = me.m.instantiate_value(flat, us) else { return err("parent has no flat constructor") };
             let mut args = Vec::with_capacity(params.len() + values.len());
             for p in params {
-                let p = me.normalize_field_type(p, top)?;
-                args.push(me.reduce_self_projs(p, x, top, fields)?);
+                args.push(me.normalize_field_type(p, top)?);
             }
             args.extend(values);
-            Ok(Some(me.m.st().beta(val, &args)))
+            Ok(StructVisit::Visit(me.m.st().beta(val, &args)))
         }, &mut |_, e| Ok(e));
         self.m.set_lctx(saved);
         r
@@ -1012,24 +1019,24 @@ impl<C: Core> Elab<C> {
     pub(super) fn eta_struct_reduce(&mut self, e: Expr, structs: &[Name]) -> R<Expr> {
         let e = self.m.instantiate_mvars(e);
         let saved = self.m.lctx();
-        let r = self.map_struct_expr(e, &mut |_, _| Ok(None), &mut |me, v| Ok(me.eta_struct(v, structs)?.unwrap_or(v)));
+        let r = self.map_struct_expr(e, &mut |_, _| Ok(StructVisit::Continue), &mut |me, v| Ok(me.eta_struct(v, structs)?.unwrap_or(v)));
         self.m.set_lctx(saved);
         r
     }
 
     /// Traverse shared subexpressions once, opening binders in their lexical local context.
-    fn map_struct_expr(&mut self, e: Expr, pre: &mut impl FnMut(&mut Self, Expr) -> R<Option<Expr>>,
+    fn map_struct_expr(&mut self, e: Expr, pre: &mut impl FnMut(&mut Self, Expr) -> R<StructVisit>,
         post_app: &mut impl FnMut(&mut Self, Expr) -> R<Expr>) -> R<Expr> {
         self.map_struct_expr_go(e, pre, post_app, &mut FxHashMap::default())
     }
 
-    fn map_struct_expr_go(&mut self, e: Expr, pre: &mut impl FnMut(&mut Self, Expr) -> R<Option<Expr>>,
+    fn map_struct_expr_go(&mut self, e: Expr, pre: &mut impl FnMut(&mut Self, Expr) -> R<StructVisit>,
         post_app: &mut impl FnMut(&mut Self, Expr) -> R<Expr>, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
         if let Some(&result) = cache.get(&e) { return Ok(result); }
-        let result = if let Some(result) = pre(self, e)? {
-            result
-        } else {
-            match self.m.st_ref().get(e) {
+        let result = match pre(self, e)? {
+            StructVisit::Done(result) => result,
+            StructVisit::Visit(replacement) => self.map_struct_expr_go(replacement, pre, post_app, cache)?,
+            StructVisit::Continue => match self.m.st_ref().get(e) {
                 E::App(..) => {
                     let (f, args) = self.m.st_ref().app_args(e);
                     let mut f = self.map_struct_expr_go(f, pre, post_app, cache)?;
@@ -1072,7 +1079,7 @@ impl<C: Core> Elab<C> {
                     self.m.st().mk(E::Proj(s, i, b))
                 }
                 _ => e,
-            }
+            },
         };
         cache.insert(e, result);
         Ok(result)
