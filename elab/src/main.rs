@@ -50,6 +50,12 @@ fn command() {
             tactic_dump::init(&build::layout::source(p(2), &args[7]), p(6), args[8].parse().expect("START"), args[9].parse().expect("END"), traces);
             build::driver::build(p(2), p(3), p(4), p(5), std::path::Path::new(""), p(6), &args[7..8], bootstrap, None);
         }
+        Some("measure-memory") => {
+            assert!(args.len() >= 4, "measure-memory OUT PROGRAM [ARG…]");
+            let out = &args[2];
+            let code = build::memory::measure_command(std::path::Path::new(out), &args[3..]).expect("measure command memory");
+            std::process::exit(code);
+        }
         Some("build") => std::process::exit(build::recovery::supervise(&args[2..])),
         Some("build-worker") => {
             lean_rt::obj::prepare_file_build_allocator();

@@ -72,7 +72,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let startup = crate::instr::count_with_workers();
     let recovery = Recovery::start();
     std::fs::create_dir_all(out).expect("create OUT");
-    let memory = super::memory::Tracker::start(out);
+    let memory = super::memory::Tracker::start(out, recovery.replaying());
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
     let kernel_worker = if crate::tactic_dump::enabled() { None } else { Some(start_kernel(kernel)) };
     let dependency_start = crate::instr::count_with_workers();
@@ -318,9 +318,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
             line["compileRuns"] = json!({"native": stages.compile_meta[0], "irRuntime": stages.compile_meta[1]});
         }
-        let (memory_after, peak_resident) = memory.end_module();
-        let growth = memory_after.total() as i64 - memory_before.total() as i64;
-        line["memory"] = json!({"before": memory_before, "after": memory_after, "peakResident": peak_resident, "growth": growth});
+        let (memory_after, peak_pss) = memory.end_module();
+        let growth = memory_after.total().zip(memory_before.total()).map(|(after, before)| after as i64 - before as i64);
+        line["memory"] = json!({"before": memory_before, "after": memory_after, "peakPss": peak_pss, "growth": growth});
         if profiling {
             line["memory"]["terms"] = json!({"total": cx.e.m.st.ex.len(), "persistent": cx.e.m.st.ex.persisted_len(), "local": cx.e.m.st.ex.local_len(), "constants": cx.e.m.env.len(), "names": cx.e.m.st.names.len()});
             line["memory"]["meta"] = crate::elab::lean_meta::memory_counts::<crate::meta::Meta>();

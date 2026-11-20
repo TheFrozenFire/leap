@@ -891,7 +891,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             Some(t) => (Some(t.0), None),
             None => (None, Some(callback_thms_inputs(rt, unsafe { &*ctx }))),
         };
-        let spec = env::State(super::frame::spec(rt, super::frame::FrameIn { lctx: c, roots: &[root], ref_stx: bx(0) })?);
+        let spec = env::State(super::frame::spec(rt, super::frame::FrameIn { lctx: c, roots: &[root], ref_stx: bx(0), command: false })?);
         let config = simp_config(rt, unsafe { &(*ctx).cfg })?;
         let cached = match cached {
             Some(t) => unsafe {
