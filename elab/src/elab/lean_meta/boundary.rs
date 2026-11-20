@@ -1616,6 +1616,9 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::stx::Stx) -> R<(crate::meta::R<()>, Option<Throw>)> {
     let s_ref = a[2] as O;
     let state = super::env::State::retain(unsafe { *cell_val(s_ref) });
+    // The command elaborates in the caller's environment: what Lean code added that it no longer sees is gone
+    // (`#eval` runs its action after dropping its `_eval`), and the command's later epoch does not bring it back.
+    super::forget_unseen(rt, 0, unsafe { ctor_get(state.0, 0) }).map_err(lean_rt::interp::Trap)?;
     // In the current namespace of Lean's innermost scope (`withWeakNamespace` changes it).
     let ns = unsafe { super::syntax::native_name(&mut rt.host, ctor_get(ctor_get(ctor_get(state.0, 2), 0), 2)) };
     let opts = rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O;
