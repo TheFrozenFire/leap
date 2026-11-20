@@ -2503,13 +2503,18 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
     let pexts = unsafe { *cell_val(r) };
     let mut levels = [Vec::new(), Vec::new()];
     let current = rt.host.elab().m.st_ref().names.display(module).to_string();
-    let records = super::records_of(&current, 0);
+    // Decode each native record once. Records for a given extension keep their insertion order.
+    let mut by_extension: FxHashMap<String, Vec<State>> = FxHashMap::default();
+    for rec in super::records_of(&current, 0) {
+        let entries = State(record_entries(rt, env, &rec)?);
+        for j in 0..unsafe { array_size(entries.0) } {
+            let pair = unsafe { array_get(entries.0, j) };
+            let name = lean_rt::name::name_string(unsafe { ctor_get(pair, 0) });
+            by_extension.entry(name).or_default().push(State::retain(unsafe { ctor_get(pair, 1) }));
+        }
+    }
     for k in 0..unsafe { array_size(pexts) } {
         let p = unsafe { array_get(pexts, k) };
-        // An extension whose module states take the build modules' records exports the module's own records'
-        // entries (its state also holds the entries of the build modules it imports), as its `exportEntriesFn`
-        // exports a state of just them; one whose state the module carries exports what its state exports.
-        let i = ext_idx(unsafe { ctor_get(p, 0) });
         let ext_name = unsafe { ctor_get(p, 1) };
         let name = lean_rt::name::name_string(ext_name);
         let parts = if name == EXPORTED_AXIOMS {
@@ -2517,15 +2522,7 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
             inc(es);
             [es, es]
         } else if decoded(rt, &name)? {
-            let mut entries = Vec::new();
-            for rec in &records {
-                let es = record_entries(rt, env, rec)?;
-                for e in entries_of(es, &name) {
-                    inc(e);
-                    entries.push(e);
-                }
-                dec(es);
-            }
+            let entries = by_extension.remove(&name).unwrap_or_default().into_iter().map(State::into_object).collect::<Vec<_>>();
             let entries = lean_rt::prims::array::mk_array(&entries);
             let g = rt.find_str("Leap.recordsExportUnsafe").expect("Leap.recordsExportUnsafe");
             let out = rt.call_borrowing(g, &[env as u64, p as u64, entries as u64, bx(0) as u64]);
@@ -2535,7 +2532,8 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
             for &es in &parts { inc(es); }
             dec(out);
             parts
-        } else if rt.host.exts.carried.contains(&i) {
+        } else {
+            // A persistent extension can export entries even when the module has not modified it.
             inc(env);
             inc(p);
             let out = helper(rt, f, &[env, p])?;
@@ -2543,8 +2541,6 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
             for &es in &parts { inc(es); }
             dec(out);
             parts
-        } else {
-            continue;
         };
         for (level, es) in levels.iter_mut().zip(parts) {
             if unsafe { array_size(es) } > 0 {

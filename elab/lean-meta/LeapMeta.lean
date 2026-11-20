@@ -1033,7 +1033,10 @@ unsafe def exportEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension
   if ext.name == Compiler.LCNF.postponedCompileDeclsExt.name then
     (#[], (pendingCompilations env).map unsafeCast)
   else
-    let oe := ext.exportEntriesFn env (ext.getState env)
+    let mode := match ext.toEnvExtension.asyncMode with
+      | .async _ => .sync
+      | m => m
+    let oe := ext.exportEntriesFn env (ext.getState (asyncMode := mode) env)
     (oe.exported, oe.private)
 
 /-- The state of Lean's `exportedAxiomsExt` (`Lean.Util.CollectAxioms`, private there): each imported module's entries,
