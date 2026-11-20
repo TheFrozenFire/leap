@@ -175,9 +175,11 @@ fn check_quotient_type(
         }
         _ => unreachable!(),
     };
-    if !ck.defeq(d.ty, expected)? {
+    if !ck.en.t.same_structure(d.ty, expected) {
         return Err("quotient declaration type mismatch".into());
     }
+    // `d.ty` is the canonical signature up to binder names: its sort is the
+    // typing fact the installed declaration carries.
     ck.infer_sort(d.ty, true)?;
     Ok(())
 }
