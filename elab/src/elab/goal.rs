@@ -482,7 +482,7 @@ impl<C: Core> Elab<C> {
         let goal = self.m.st().mvar(g);
         let text = format!("Tactic `subst` failed: invalid equality proof, it is not of the form (x = t) or (t = x)\n  {}", self.show(ty));
         let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::SubstInvalidEq, texts: Vec::new(), args: vec![goal, ty] };
-        crate::meta::Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx()))
+        crate::meta::Ex::Error(self.structured_message(text, msg))
     }
 
     /// Lean's `substEq`: `h : a = b` (after `heqToEq`) with a free variable on either side (the right

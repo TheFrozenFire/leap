@@ -1289,7 +1289,7 @@ impl<C: Core> Elab<C> {
             let texts = vec![if conclusion.is_some() { "conclusion" } else { "" }.into(), if term.is_some() { "term" } else { "" }.into()];
             let args = vec![goal, ety, conclusion.unwrap_or(ety), target, term.unwrap_or(ety)];
             let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::ApplyError, texts, args };
-            return Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())));
+            return Err(Ex::Error(self.structured_message(text, msg)));
         };
         self.synth_app_instances("apply", &ms, &bis, synth_assigned)?;
         let e = self.m.instantiate_mvars(e);
@@ -1494,7 +1494,7 @@ impl<C: Core> Elab<C> {
                 let text = format!("Type mismatch: Hypothesis `{}` has type\n  {}\nbut is expected to have type\n  {}\ndue to the provided type annotation",
                     self.show(fvar), self.show(original), self.show(annotated));
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::IntroAnnotation, texts: Vec::new(), args: vec![fvar, original, annotated] };
-                return Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())));
+                return Err(Ex::Error(self.structured_message(text, msg)));
             }
             let annotated = self.m.instantiate_mvars(annotated);
             let mut holes = self.m.get_mvars(annotated);

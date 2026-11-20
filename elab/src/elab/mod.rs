@@ -789,7 +789,7 @@ impl<C: Core> Elab<C> {
         let (ty, v, old) = (self.m.instantiate_mvars(ty), self.m.instantiate_mvars(v), self.m.instantiate_mvars(old));
         let text = format!("failed to synthesize {}", self.show(ty));
         let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::SynthInstError, texts: vec![kind.into()], args: vec![ty, v, old] };
-        Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())))
+        Err(Ex::Error(self.structured_message(text, msg)))
     }
 
     /// `synthesizeInstMVarCore`: true if solved, false to retry later.
@@ -1039,7 +1039,7 @@ impl<C: Core> Elab<C> {
                 }
                 let ty = self.m.instantiate_mvars(d.ty);
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::StuckTypeclass, texts: Vec::new(), args: vec![ty] };
-                Err(Ex::Error(crate::meta::ErrMsg::structured(format!("typeclass instance problem is stuck {}", self.show(ty)), msg, self.m.lctx())))
+                Err(Ex::Error(self.structured_message(format!("typeclass instance problem is stuck {}", self.show(ty)), msg)))
             }
             Some(SynthKind::Coe { e, expected }) => {
                 let e = self.m.instantiate_mvars(e);
@@ -1633,7 +1633,7 @@ impl<C: Core> Elab<C> {
         let (ex, et, e) = (self.m.instantiate_mvars(expected), self.m.instantiate_mvars(et), self.m.instantiate_mvars(e));
         let text = format!("type mismatch: {} : {} expected {}", self.show(e), self.show(et), self.show(ex));
         let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::TypeMismatch, texts: vec![header.into()], args: vec![ex, et, e] };
-        Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())))
+        Err(Ex::Error(self.structured_message(text, msg)))
     }
 
     fn mk_coe(&mut self, expected: Expr, e: Expr, f: Option<Expr>, header: &str) -> R<Expr> {
@@ -1648,7 +1648,7 @@ impl<C: Core> Elab<C> {
                 let text = format!("type mismatch: {} : {} expected {}", self.show(e), self.show(et), self.show(ex));
                 let args = vec![self.m.instantiate_mvars(f), self.m.instantiate_mvars(e)];
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, texts: Vec::new(), args };
-                Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())))
+                Err(Ex::Error(self.structured_message(text, msg)))
             }
             Err(Ex::Stuck) => {
                 // Delay the coercion until the types are known.

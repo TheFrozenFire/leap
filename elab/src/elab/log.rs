@@ -77,8 +77,13 @@ impl<C: Core> Elab<C> {
         let m = &self.m;
         let mut text = String::new();
         data.render(&mut |e| crate::pp::pp(m, e, 8), &m.st_ref().names, &mut text);
+        self.structured_message(text, crate::meta::Msg::Data { data: Rc::new(data), roots })
+    }
+
+    /// A structured message `msg` (with the engine's text `text`) in the current context, where Lean renders it.
+    pub(crate) fn structured_message(&mut self, text: String, msg: crate::meta::Msg) -> MessageData {
         let ctx = self.m.lctx();
-        MessageData::structured(text, crate::meta::Msg::Data { data: Rc::new(data), roots }, ctx)
+        MessageData::structured(text, msg, ctx)
     }
 
     /// `throwError data`.
