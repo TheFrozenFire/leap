@@ -674,9 +674,12 @@ fn scoped_skeleton(v: &serde_json::Value) -> (String, Vec<String>) {
 /// record of.
 pub fn visibility(m: &crate::meta::Meta, consts: &[&Const]) -> serde_json::Value {
     use crate::modules::Exported;
+    let modules = m.modules.as_ref().expect("file build module table");
+    let current = modules.current.expect("active file build module");
+    if !modules.is_module(current) { return serde_json::json!({"module": false}); }
     let (mut absent, mut axioms, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
     for c in consts {
-        let form = m.modules.as_ref().and_then(|ms| ms.exported_form(ms.current?, m.env.index_of(c.name)?));
+        let form = m.env.index_of(c.name).and_then(|i| modules.exported_form(current, i));
         let n = crate::run::name_json(&m.st.names, c.name);
         match form {
             Some(Exported::Absent) => absent.push(n),
