@@ -17,6 +17,7 @@ comppoly CompPoly.Univariate.Raw.Proofs
 comppoly CompPoly.Fields.Binary.Tower.Support.Preliminaries
 comppoly CompPoly.Univariate.Raw.Ops
 comppoly CompPoly.Univariate.NTTFast.Correctness.Basic
+comppoly CompPoly.Fields.KoalaBear.Basic
 compstark CompStark.Stark.Prog
 compstark CompStark.Poseidon2.Map
 compstark CompStark.Merkle.VCVio
