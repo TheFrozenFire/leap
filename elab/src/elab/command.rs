@@ -213,7 +213,7 @@ impl<C: Core> Elab<C> {
         // `withFreshMacroScope`: the command's quotations take that scope.
         let k = self.fresh_macro_scope();
         let outer = std::mem::replace(&mut self.command_scope, k);
-        let r = self.elab_command_scoped(stx);
+        let r = self.with_inc_rec_depth(|me| me.elab_command_scoped(stx));
         self.command_scope = outer;
         r
     }

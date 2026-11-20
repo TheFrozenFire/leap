@@ -667,7 +667,7 @@ impl<C: Core> Elab<C> {
         {
             return Ok(Step::Continue(Some(SRes::same(x))));
         }
-        if let Some(s) = self.simproc(ctx, e, false)? {
+        if let Some(s) = self.native_simproc(ctx, e, false)? {
             return Ok(s);
         }
         if let Some(s) = self.lean_simproc(ctx, e, false)? {
@@ -833,7 +833,7 @@ impl<C: Core> Elab<C> {
         {
             return Ok(if done { Step::Done(SRes::same(x)) } else { Step::Continue(Some(SRes::same(x))) });
         }
-        if let Some(s) = self.simproc(ctx, e, true)? {
+        if let Some(s) = self.native_simproc(ctx, e, true)? {
             return Ok(s);
         }
         if let Some(s) = self.lean_simproc(ctx, e, true)? {
@@ -3225,9 +3225,28 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn simproc_on(&self, ctx: &SimpCtx, n: &str) -> bool {
         let names = &self.m.st_ref().names;
-        (ctx.simprocs || ctx.listed_simprocs.iter().any(|&x| names.display(x) == n))
+        let on = (ctx.simprocs || ctx.listed_simprocs.iter().any(|&x| names.display(x) == n))
             && ctx.simproc_only.is_none_or(|o| o == n)
-            && !ctx.erased_simprocs.iter().any(|&x| names.display(x) == n)
+            && !ctx.erased_simprocs.iter().any(|&x| names.display(x) == n);
+        if on {
+            *self.simproc_fired.borrow_mut() = Some(n.to_string());
+        }
+        on
+    }
+
+    /// The native simprocs on `e` (`simproc`), the one that applies recorded as used (`recordSimpTheorem (.decl
+    /// declName post)`).
+    fn native_simproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
+        *self.simproc_fired.borrow_mut() = None;
+        let r = self.simproc(ctx, e, post)?;
+        let fired = self.simproc_fired.borrow_mut().take();
+        if r.is_some()
+            && let Some(n) = fired
+        {
+            let name = self.m.n(&n);
+            self.record_simp_theorem(ctx, super::simp_stats::Origin::Decl { name, post, inv: false });
+        }
+        Ok(r)
     }
 
     /// The Lean simprocs of `ctx` whose keys match `e` or a prefix of it, in discrimination tree order, up to the
@@ -3381,8 +3400,12 @@ impl<C: Core> Elab<C> {
     /// Whether the simproc `n`, not a default one, is given as an argument and not erased.
     fn simproc_listed(&self, ctx: &SimpCtx, n: &str) -> bool {
         let names = &self.m.st_ref().names;
-        ctx.listed_simprocs.iter().any(|&x| names.display(x) == n) && ctx.simproc_only.is_none_or(|o| o == n)
-            && !ctx.erased_simprocs.iter().any(|&x| names.display(x) == n)
+        let on = ctx.listed_simprocs.iter().any(|&x| names.display(x) == n) && ctx.simproc_only.is_none_or(|o| o == n)
+            && !ctx.erased_simprocs.iter().any(|&x| names.display(x) == n);
+        if on {
+            *self.simproc_fired.borrow_mut() = Some(n.to_string());
+        }
+        on
     }
 
     /// `reduceCtorIdx`: `T.ctorIdx ps is (T.c …)` is the constructor index of `T.c`.
