@@ -54,6 +54,11 @@ impl Part<'_> {
 impl<C: Core> Elab<C> {
     pub(in crate::elab) fn structure_trace(&mut self, parts: &[Part<'_>]) -> crate::meta::R<()> {
         if !self.m.opts().trace_structure { return Ok(()); }
+        self.capture_trace("Elab.structure", parts)
+    }
+
+    pub(in crate::elab) fn capture_trace(&mut self, class: &str, parts: &[Part<'_>]) -> crate::meta::R<()> {
+        let name = self.m.n(class);
         let reference = self.get_ref().clone();
         let ctx = self.m.lctx();
         let mut roots = Vec::new();
@@ -71,7 +76,8 @@ impl<C: Core> Elab<C> {
             let parts = parts.iter().map(|p| p.object(&mut rt.host)).collect::<Vec<_>>();
             let parts = env::State(lean_rt::prims::array::mk_array(&parts));
             let f = fun(rt, "Leap.structureTrace");
-            rt.call_borrowing(f, &[spec as u64, parts.0 as u64, bx(0) as u64])
+            let name = env::State(syntax::lean_name(&mut rt.host, name));
+            rt.call_borrowing(f, &[spec as u64, name.0 as u64, parts.0 as u64, bx(0) as u64])
         }).and_then(|value| {
             let captured = self.traces.0.get_or_insert_with(Default::default);
             captured.entries.push(env::State(captured.objects.copy(rt, value.0)?));

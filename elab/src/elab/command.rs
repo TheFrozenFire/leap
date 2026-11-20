@@ -1361,13 +1361,18 @@ impl<C: Core> Elab<C> {
             parents.push(crate::record::Parent { proj_fn: proj, struct_name: p.structure, subobject: p.copied.is_none() });
         }
         // `registerStructure` takes effect at once: the `deriving` clause's handlers see the structure.
-        let diagnostic = if !conflicts.is_empty() || self.m.opts().trace_resolution_order {
+        if self.m.opts().trace_resolution_order {
+            use super::lean_meta::traces::Part;
+            self.with_ref(&state.view.reference, |me| me.capture_trace("Elab.structure.resolutionOrder",
+                &[Part::Text("computed resolution order: "), Part::Names(&order)]))?;
+        }
+        let diagnostic = if !conflicts.is_empty() {
             let names = |xs: &[Name]| Syntax::node(self.k.null, xs.iter().copied().map(Syntax::ident).collect());
             let conflicts = conflicts.into_iter().map(|(bad, before)| {
                 Syntax::node(self.k.null, vec![Syntax::ident(bad), names(&before)])
             }).collect();
             Some(Stx::of_syntax(&Syntax::node(self.k.null, vec![
-                state.view.reference.clone(), names(&order), names(&parent_names), Syntax::node(self.k.null, conflicts),
+                state.view.reference.clone(), names(&parent_names), Syntax::node(self.k.null, conflicts),
             ])))
         } else { None };
         let rec = crate::record::Record::Structure { name: s, field_names, fields, parents, resolution_order: order };

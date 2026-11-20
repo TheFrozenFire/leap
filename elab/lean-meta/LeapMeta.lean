@@ -2021,11 +2021,9 @@ def recordUsedSyntaxKinds : Command.CommandElab := fun kinds => do
 
 /-- Report the native C3 merge at the structure declaration. Names in warnings use the active naming context. -/
 def reportResolutionOrder : Command.CommandElab := fun stx => withRef stx[0] do
-  let order := stx[1].getArgs.map Syntax.getId
-  trace[Elab.structure.resolutionOrder] "computed resolution order: {order}"
-  let conflicts := stx[3].getArgs
+  let conflicts := stx[2].getArgs
   unless conflicts.isEmpty do
-    let direct := stx[2].getArgs.map Syntax.getId
+    let direct := stx[1].getArgs.map Syntax.getId
     let parent (n : Name) := m!"{if direct.contains n then "parent" else "indirect parent"} `{MessageData.ofConstName n}`"
     let defects := conflicts.map fun c =>
       let before := c[1].getArgs.map fun id => parent id.getId
@@ -2055,9 +2053,9 @@ private def StructureTracePart.message : StructureTracePart → MessageData
   | .defaults ds => m!"{repr ds}"
 
 /-- Capture the context at the trace site; the enclosing command groups traces by source range. -/
-def structureTrace (s : FrameSpec) (parts : Array StructureTracePart) : IO (Out TraceElem) :=
+def structureTrace (s : FrameSpec) (cls : Name) (parts : Array StructureTracePart) : IO (Out TraceElem) :=
   runFrame s <| withOptions (fun _ => s.opts) do
-    addTrace `Elab.structure (.joinSep (parts.toList.map StructureTracePart.message) .nil)
+    addTrace cls (.joinSep (parts.toList.map StructureTracePart.message) .nil)
     let t := (← getTraces).toArray.back!
     resetTraceState
     return t
