@@ -54,15 +54,75 @@ pub struct ErrMsg(Box<ErrBody>);
 struct ErrBody {
     reference: Option<crate::syntax::Syntax>,
     text: String,
-    structure: Option<(Msg, Ctx)>,
+    structure: Option<Box<StructuredMessage>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct StructuredMessage {
+    pub base: Msg,
+    pub ctx: Ctx,
+    pub hints: Vec<DiagnosticHint>,
+}
+
+#[derive(Clone)]
+pub(crate) struct DiagnosticHint {
+    pub reference: crate::syntax::Syntax,
+    pub text: String,
+    pub suggestions: Vec<HintSuggestion>,
+}
+
+#[derive(Clone)]
+pub enum SuggestionReplacement {
+    Text(String),
+    Syntax(crate::name::Name, crate::syntax::Syntax),
+}
+
+/// A code action and its inline preview. Positions are UTF-8 offsets into the source file.
+#[derive(Clone)]
+pub struct HintSuggestion {
+    pub(crate) replacement: SuggestionReplacement,
+    pub(crate) span: Option<std::ops::Range<u32>>,
+    pub(crate) title: Option<String>,
+    pub(crate) without_diff: bool,
+}
+
+impl HintSuggestion {
+    pub fn text(text: impl Into<String>, span: std::ops::Range<u32>) -> Self {
+        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, without_diff: false }
+    }
+
+    /// Use Lean's category printer for the replacement and the hint's reference for the edit.
+    pub fn syntax(category: crate::name::Name, replacement: crate::syntax::Syntax) -> Self {
+        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, without_diff: false }
+    }
+
+    pub fn with_title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    pub fn without_diff(mut self) -> Self {
+        self.without_diff = true;
+        self
+    }
 }
 
 /// A message's structure, for Lean code to raise the error as Lean does.
 #[derive(Clone)]
 pub enum Msg {
+    Text,
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
+}
+
+impl Msg {
+    pub(crate) fn roots(&self) -> &[crate::expr::Expr] {
+        match self {
+            Msg::Text => &[],
+            Msg::Throw { args, .. } => args,
+        }
+    }
 }
 
 /// The Lean core `MetaM` functions that raise native errors as Lean raises them.
@@ -93,10 +153,19 @@ impl ErrMsg {
     }
     /// A message made of terms in local context `ctx`; `text` is how the engine shows it.
     pub fn structured(text: String, msg: Msg, ctx: Ctx) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text, structure: Some((msg, ctx)) }))
+        ErrMsg(Box::new(ErrBody { reference: None, text, structure: Some(Box::new(StructuredMessage { base: msg, ctx, hints: Vec::new() })) }))
     }
-    pub fn structure(&self) -> Option<&(Msg, Ctx)> {
-        self.0.structure.as_ref()
+    pub(crate) fn in_context(mut self, ctx: Ctx) -> Self {
+        self.0.structure.get_or_insert_with(|| Box::new(StructuredMessage { base: Msg::Text, ctx, hints: Vec::new() }));
+        self
+    }
+    pub fn with_hint(self, ctx: Ctx, reference: crate::syntax::Syntax, hint: impl Into<String>, suggestions: Vec<HintSuggestion>) -> Self {
+        let mut msg = self.in_context(ctx);
+        msg.0.structure.as_mut().unwrap().hints.push(DiagnosticHint { reference, text: hint.into(), suggestions });
+        msg
+    }
+    pub(crate) fn structure(&self) -> Option<&StructuredMessage> {
+        self.0.structure.as_deref()
     }
     pub fn into_text(self) -> String {
         self.0.text
