@@ -247,7 +247,7 @@ impl<C: Core> Elab<C> {
                 let g = self.main_goal(goals)?;
                 let (lhs, _) = self.conv_sides(g)?;
                 let mut ctx = self.unfold_ctx(id)?;
-                let r = self.simp(&mut ctx, lhs)?;
+                let r = self.simp_main(&mut ctx, lhs)?;
                 self.conv_apply_simp(r, goals)?;
             }
             return Ok(());
@@ -257,7 +257,7 @@ impl<C: Core> Elab<C> {
             let only = stx.arg(3).nargs() > 0;
             let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), g, false)?;
             let (lhs, _) = self.conv_sides(g)?;
-            let r = self.simp(&mut ctx, lhs)?;
+            let r = self.simp_main(&mut ctx, lhs)?;
             return self.conv_apply_simp(r, goals);
         }
         if k == kk.conv_whnf {

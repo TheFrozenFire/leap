@@ -49,6 +49,7 @@ pub mod norm_cast;
 pub mod norm_cast_attr;
 pub mod kinds;
 pub mod lean_meta;
+pub(crate) mod log;
 pub mod let_rec;
 pub mod mutual_def;
 pub mod notation;
@@ -61,6 +62,7 @@ pub mod simp;
 pub mod simp_arith;
 pub mod simp_attr;
 pub mod simp_lit;
+pub mod simp_stats;
 pub mod size_of;
 pub mod split;
 pub mod split_match;
@@ -208,6 +210,9 @@ pub struct Elab<C: Core> {
     /// The lifetime of native term and local-context indices, advanced by `reset`.
     reset_generation: u64,
     pub m: C,
+    reference: Syntax,
+    messages: log::MessageLog,
+    module_messages: Vec<String>,
     pub k: Kinds,
     pub scope: Scope,
     /// Command-line options used to import the environment.
@@ -324,8 +329,6 @@ pub struct Elab<C: Core> {
     /// `try`, `any_goals`, termination-proof probes): an unsolved-goals failure under them skips rendering its goals,
     /// as Lean's lazy message data would.
     pub discarding_errors: u32,
-    /// Metavariables named by `?x` or `let_mvar%` in the current elaboration branch.
-    pub named_mvars: crate::shared::Shared<Vec<(Name, Expr)>>,
     /// Terms embedded in syntax by `leap.exprStx` nodes.
     pub expr_stx: Vec<Expr>,
     /// The info trees of the command being elaborated.
@@ -370,6 +373,9 @@ pub struct Elab<C: Core> {
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
     pub module_matchers: Vec<matcher::ModuleMatcher>,
+    /// The equation theorems registered for their definitions by `getEqnsFor?` in the module's environment, each
+    /// with its definition (Lean's `eqnsExt` `mapInv`, not exported).
+    pub(in crate::elab) eqn_thm_owner: im::HashMap<Name, Name>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
     pub(in crate::elab) module_macros: Vec<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// The declaration order of the module's native macros.
@@ -495,6 +501,9 @@ impl<C: Core> Elab<C> {
         Elab {
             reset_generation: 0,
             m,
+            reference: Syntax::missing(),
+            messages: Default::default(),
+            module_messages: Vec::new(),
             k,
             scope: Scope::default(),
             project_options: Vec::new(),
@@ -543,7 +552,6 @@ impl<C: Core> Elab<C> {
             trace: std::env::var_os("LEAP_TRACE").is_some(),
             discarding_errors: 0,
             depth: 0,
-            named_mvars: Default::default(),
             expr_stx: Vec::new(),
             info: Default::default(),
             info_readers: 0,
@@ -562,6 +570,7 @@ impl<C: Core> Elab<C> {
             compiled_at_once: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
+            eqn_thm_owner: Default::default(),
             module_macros: Vec::new(),
             macro_seq: 0,
             module_aux_lemmas: Vec::new(),
@@ -597,6 +606,24 @@ impl<C: Core> Elab<C> {
             simp_const_thms_decl: Default::default(),
             simp_local_blocks: Default::default(),
             realizations_off: Default::default(),
+        }
+    }
+
+    /// The registrations of the auxiliary declarations registered since the `aux_restore` entry `from`, as they are
+    /// now.
+    pub(super) fn aux_registrations(&self, from: usize) -> Vec<decl::AuxRestore> {
+        let info = self.m.info();
+        self.aux_restore[from.min(self.aux_restore.len())..].iter().map(|r| match r {
+            decl::AuxRestore::Matcher(n, _) => decl::AuxRestore::Matcher(*n, info.matchers.get(n).cloned()),
+            decl::AuxRestore::Sparse(n, _) => decl::AuxRestore::Sparse(*n, info.sparse_cases_on.get(n).cloned()),
+            decl::AuxRestore::Red(n, _) => decl::AuxRestore::Red(*n, info.red.get(n).copied()),
+        }).collect()
+    }
+
+    /// Put back registrations `aux_registrations` gave.
+    pub(super) fn restore_aux_registrations(&mut self, made: Vec<decl::AuxRestore>) {
+        for r in made {
+            self.undo_aux(r);
         }
     }
 
@@ -645,7 +672,6 @@ impl<C: Core> Elab<C> {
         self.next_param_idx = 1;
         self.may_postpone = true;
         self.errors.clear();
-        self.named_mvars.clear();
         self.expr_stx.clear();
         self.fixed_elabs.clear();
         self.auto_bound = None;
@@ -1247,6 +1273,10 @@ impl<C: Core> Elab<C> {
 
     /// `elabTerm`, with postponement and implicit lambdas.
     pub fn elab_term(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
+        self.with_ref(stx, |me| me.elab_term_at(stx, expected, catch_postpone, implicit_lambda))
+    }
+
+    fn elab_term_at(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         self.elab_term_scopes(stx);
         // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
         if let Some(x) = self.term_macro_expansion(stx)? {

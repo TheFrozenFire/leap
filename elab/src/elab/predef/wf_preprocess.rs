@@ -143,7 +143,7 @@ impl<C: Core> Elab<C> {
             ctx.simprocs = false;
             ctx.wf_param = true;
             ctx.user_congr = false;
-            let r = self.simp(&mut ctx, body)?;
+            let r = self.simp_main(&mut ctx, body)?;
             let e = self.erase_wf_param(r.expr);
             let e = self.non_prop_have_to_let(e)?;
             let v = self.m.mk_lambda(&xs, e)?;

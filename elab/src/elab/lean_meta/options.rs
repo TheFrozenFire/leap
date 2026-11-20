@@ -200,11 +200,15 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
     // In the environment of the caller's Core state.
     let env = unsafe { ctor_get(*cell_val(state), 0) };
     let exporting = rt.host.elab().replace_exporting(env::exporting(env));
+    let caller = super::messages::Caller::Core(state);
+    let scope = (rt.host.message_scope != Some(caller)).then(|| super::messages::enter(rt, caller));
     let result = super::overlay::with(rt, env, |rt| with_native(rt, opts, |rt| f(rt.host.elab())));
+    let messages = scope.map(|s| super::messages::leave(rt, s)).transpose();
     rt.host.elab().set_exporting(exporting);
     super::boundary::decl_ngen_to_core(&mut rt.host, state);
     super::frame::give_macro_scope(state);
     rt.host.core_state = outer;
+    messages?;
     result
 }
 

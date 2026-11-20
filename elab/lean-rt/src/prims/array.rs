@@ -1,13 +1,6 @@
 //! `Array`: `lean.h`'s array functions. Updates are in place when the array is unshared.
-use crate::interp::{Host, R, Rt};
 use crate::obj::*;
-
-fn o(x: O) -> R<u64> {
-    Ok(x as u64)
-}
-fn idx(p: O) -> usize {
-    if is_scalar(p) { unbx(p) } else { usize::MAX }
-}
+use crate::typed::{Erased, Lent};
 
 /// `Array.binSearchAux` on inclusive bounds, returning the borrowed entry selected by Lean's midpoint order.
 pub unsafe fn bin_search(a: O, mut lo: usize, mut hi: usize, mut compare: impl FnMut(O) -> std::cmp::Ordering) -> Option<O> {
@@ -59,90 +52,117 @@ pub fn mk_array(v: &[O]) -> O {
     }
 }
 
-pub(crate) fn a_empty<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(unsafe { alloc_array(0, idx(a[1] as O).min(1 << 24)) })
-}
-pub(crate) fn a_size<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(bx(unsafe { array_size(a[1] as O) }))
-}
-pub(crate) fn a_usize<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    Ok(unsafe { array_size(a[1] as O) } as u64)
-}
-/// `Array.get (a : @& Array α) (i : @& Nat)`: the element, owned.
-pub(crate) fn a_fget<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let x = unsafe { array_get(a[1] as O, unbx(a[2] as O)) };
-    inc(x);
-    o(x)
-}
-pub(crate) fn a_fget_borrowed<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(unsafe { array_get(a[1] as O, unbx(a[2] as O)) })
-}
-pub(crate) fn a_uget<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let x = unsafe { array_get(a[1] as O, a[2] as usize) };
-    inc(x);
-    o(x)
-}
-pub(crate) fn a_uget_borrowed<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(unsafe { array_get(a[1] as O, a[2] as usize) })
-}
-/// `Array.get!Internal (default : @&) (a : @&) (i : @&)`.
-pub(crate) fn a_get<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let (d, arr, i) = (a[1] as O, a[2] as O, idx(a[3] as O));
-    unsafe {
-        let x = if i < array_size(arr) {
-            array_get(arr, i)
-        } else {
-            eprintln!("PANIC: index out of bounds");
-            d
-        };
-        inc(x);
-        o(x)
+crate::prim! {
+    /// `Array.mkEmpty`/`Array.emptyWithCapacity {α} (c : @& Nat)`.
+    pub(crate) fn a_empty(rt, _t: Erased, c: Ref) -> Obj {
+        Ok(unsafe { Obj::from_raw(alloc_array(0, c.index().min(1 << 24))) })
     }
 }
-pub(crate) fn a_get_borrowed<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let (d, arr, i) = (a[1] as O, a[2] as O, idx(a[3] as O));
-    unsafe { o(if i < array_size(arr) { array_get(arr, i) } else { d }) }
-}
-pub(crate) fn a_push<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    unsafe {
-        let r = exclusive(a[1] as O, 1);
-        let n = array_size(r);
-        *array_data(r).add(n) = a[2] as O;
-        set_array_size(r, n + 1);
-        o(r)
+crate::prim! {
+    pub(crate) fn a_size(rt, _t: Erased, a: Ref) -> Obj {
+        Ok(Obj::scalar(a.array_size()))
     }
 }
-unsafe fn set_core(arr: O, i: usize, v: O) -> O {
-    unsafe {
-        if i >= array_size(arr) {
-            dec(v);
-            return arr;
+crate::prim! {
+    pub(crate) fn a_usize(rt, _t: Erased, a: Ref) -> usize {
+        Ok(a.array_size())
+    }
+}
+crate::prim! {
+    /// `Array.getInternal (a : @& Array α) (i : @& Nat) (h)`: the element, owned.
+    pub(crate) fn a_fget(rt, _t: Erased, a: Ref, i: Ref, _h: Erased) -> Obj {
+        Ok(a.array_get(i.unbox()).to_owned())
+    }
+}
+crate::prim! {
+    pub(crate) fn a_fget_borrowed(rt, _t: Erased, a: Ref, i: Ref, _h: Erased) -> Lent {
+        Ok(Lent::of(a.array_get(i.unbox())))
+    }
+}
+crate::prim! {
+    pub(crate) fn a_uget(rt, _t: Erased, a: Ref, i: usize, _h: Erased) -> Obj {
+        Ok(a.array_get(i).to_owned())
+    }
+}
+crate::prim! {
+    pub(crate) fn a_uget_borrowed(rt, _t: Erased, a: Ref, i: usize, _h: Erased) -> Lent {
+        Ok(Lent::of(a.array_get(i)))
+    }
+}
+/// `Array.get!Internal`'s element `i` of `arr`, or `default` out of bounds.
+fn get_or<'a>(default: Ref<'a>, arr: Ref<'a>, i: Ref<'_>) -> Ref<'a> {
+    let i = i.index();
+    if i < arr.array_size() {
+        arr.array_get(i)
+    } else {
+        eprintln!("PANIC: index out of bounds");
+        default
+    }
+}
+crate::prim! {
+    /// `Array.get!Internal {α} [@& Inhabited α] (a : @& Array α) (i : @& Nat)`.
+    pub(crate) fn a_get(rt, _t: Erased, default: Ref, arr: Ref, i: Ref) -> Obj {
+        Ok(get_or(default, arr, i).to_owned())
+    }
+}
+crate::prim! {
+    pub(crate) fn a_get_borrowed(rt, _t: Erased, default: Ref, arr: Ref, i: Ref) -> Lent {
+        Ok(Lent::of(get_or(default, arr, i)))
+    }
+}
+crate::prim! {
+    pub(crate) fn a_push(rt, _t: Erased, a: Obj, v: Obj) -> Obj {
+        unsafe {
+            let r = exclusive(a.into_raw(), 1);
+            let n = array_size(r);
+            *array_data(r).add(n) = v.into_raw();
+            set_array_size(r, n + 1);
+            Ok(Obj::from_raw(r))
         }
-        let r = exclusive(arr, 0);
+    }
+}
+/// `arr` with element `i` replaced by `v` (all consumed), or as it is when out of bounds.
+fn set_core(arr: Obj, i: usize, v: Obj) -> Obj {
+    if i >= arr.borrow().array_size() {
+        return arr;
+    }
+    unsafe {
+        let r = exclusive(arr.into_raw(), 0);
         let p = array_data(r).add(i);
         dec(*p);
-        *p = v;
-        r
+        *p = v.into_raw();
+        Obj::from_raw(r)
     }
 }
-/// `Array.set (a) (i : @& Nat) (v) (h)` and `Array.set!`.
-pub(crate) fn a_set<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(unsafe { set_core(a[1] as O, idx(a[2] as O), a[3] as O) })
+crate::prim! {
+    /// `Array.set (xs) (i : @& Nat) (v) (h)`.
+    pub(crate) fn a_fset(rt, _t: Erased, arr: Obj, i: Ref, v: Obj, _h: Erased) -> Obj {
+        Ok(set_core(arr, i.index(), v))
+    }
 }
-pub(crate) fn a_uset<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(unsafe { set_core(a[1] as O, a[2] as usize, a[3] as O) })
+crate::prim! {
+    /// `Array.set! (xs) (i : @& Nat) (v)`.
+    pub(crate) fn a_set(rt, _t: Erased, arr: Obj, i: Ref, v: Obj) -> Obj {
+        Ok(set_core(arr, i.index(), v))
+    }
 }
-pub(crate) fn a_pop<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    unsafe {
-        let x = a[1] as O;
-        if array_size(x) == 0 {
-            return o(x);
+crate::prim! {
+    pub(crate) fn a_uset(rt, _t: Erased, arr: Obj, i: usize, v: Obj, _h: Erased) -> Obj {
+        Ok(set_core(arr, i, v))
+    }
+}
+crate::prim! {
+    pub(crate) fn a_pop(rt, _t: Erased, x: Obj) -> Obj {
+        if x.borrow().array_size() == 0 {
+            return Ok(x);
         }
-        let r = exclusive(x, 0);
-        let n = array_size(r) - 1;
-        dec(array_get(r, n));
-        set_array_size(r, n);
-        o(r)
+        unsafe {
+            let r = exclusive(x.into_raw(), 0);
+            let n = array_size(r) - 1;
+            dec(array_get(r, n));
+            set_array_size(r, n);
+            Ok(Obj::from_raw(r))
+        }
     }
 }
 pub fn swap_core(arr: O, i: usize, j: usize) -> O {
@@ -156,59 +176,62 @@ pub fn swap_core(arr: O, i: usize, j: usize) -> O {
         r
     }
 }
-pub(crate) fn a_swap<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    o(swap_core(a[1] as O, idx(a[2] as O), idx(a[3] as O)))
-}
-/// `Array.toList` consumes the array.
-pub(crate) fn a_to_list<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let x = a[1] as O;
-    unsafe {
-        let mut l = bx(0);
-        for i in (0..array_size(x)).rev() {
-            let e = array_get(x, i);
-            inc(e);
-            let c = alloc_ctor(1, 2, 0);
-            ctor_set(c, 0, e);
-            ctor_set(c, 1, l);
-            l = c;
-        }
-        dec(x);
-        o(l)
+crate::prim! {
+    /// `Array.swap (xs) (i j : @& Nat) (hi) (hj)`.
+    pub(crate) fn a_fswap(rt, _t: Erased, arr: Obj, i: Ref, j: Ref, _hi: Erased, _hj: Erased) -> Obj {
+        Ok(unsafe { Obj::from_raw(swap_core(arr.into_raw(), i.index(), j.index())) })
     }
 }
-/// `Array.mk` consumes the list.
-pub(crate) fn a_mk<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let mut l = a[1] as O;
-    let mut v = Vec::new();
-    unsafe {
-        while !is_scalar(l) {
-            let e = ctor_get(l, 0);
-            inc(e);
-            v.push(e);
-            l = ctor_get(l, 1);
-        }
-    }
-    dec(a[1] as O);
-    o(mk_array(&v))
-}
-/// `Array.replicate n v` consumes both.
-pub(crate) fn a_replicate<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let n = idx(a[1] as O);
-    let v = a[2] as O;
-    unsafe {
-        let r = alloc_array(n, n);
-        for i in 0..n {
-            *array_data(r).add(i) = v;
-        }
-        if n == 0 {
-            dec(v);
-        } else {
-            inc_n(v, n as u32 - 1);
-        }
-        dec(a[1] as O);
-        o(r)
+crate::prim! {
+    /// `Array.swapIfInBounds (xs) (i j : @& Nat)`.
+    pub(crate) fn a_swap(rt, _t: Erased, arr: Obj, i: Ref, j: Ref) -> Obj {
+        Ok(unsafe { Obj::from_raw(swap_core(arr.into_raw(), i.index(), j.index())) })
     }
 }
-pub(crate) fn a_propagate_mark<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    Ok(a[3])
+crate::prim! {
+    /// `Array.toList` consumes the array.
+    pub(crate) fn a_to_list(rt, _t: Erased, x: Obj) -> Obj {
+        let x = x.borrow();
+        let mut l = Obj::scalar(0);
+        for i in (0..x.array_size()).rev() {
+            unsafe {
+                let c = alloc_ctor(1, 2, 0);
+                ctor_set(c, 0, x.array_get(i).to_owned().into_raw());
+                ctor_set(c, 1, l.into_raw());
+                l = Obj::from_raw(c);
+            }
+        }
+        Ok(l)
+    }
+}
+crate::prim! {
+    /// `Array.mk` consumes the list.
+    pub(crate) fn a_mk(rt, _t: Erased, l: Obj) -> Obj {
+        let mut v = Vec::new();
+        let mut c = l.borrow();
+        while !c.is_scalar() {
+            v.push(c.field(0).to_owned().into_raw());
+            c = c.field(1);
+        }
+        Ok(unsafe { Obj::from_raw(mk_array(&v)) })
+    }
+}
+crate::prim! {
+    /// `Array.replicate n v` consumes both.
+    pub(crate) fn a_replicate(rt, _t: Erased, n: Obj, v: Obj) -> Obj {
+        let n = n.borrow().index();
+        unsafe {
+            let r = alloc_array(n, n);
+            for i in 0..n {
+                *array_data(r).add(i) = v.clone().into_raw();
+            }
+            Ok(Obj::from_raw(r))
+        }
+    }
+}
+crate::prim! {
+    /// `Array.propagateMark (xs : @& Array α) (ys : Array β)`: `ys`.
+    pub(crate) fn a_propagate_mark(rt, _a: Erased, _b: Erased, _xs: Ref, ys: Obj) -> Obj {
+        Ok(ys)
+    }
 }
