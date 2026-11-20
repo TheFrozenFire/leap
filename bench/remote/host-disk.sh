@@ -2,7 +2,7 @@
 # host-disk.sh: the host's disk guard (watch-main.sh runs it every ten minutes). Below 350 GB free on /home, removes
 # the pool's rebuildable data on the host, least recently used first, until 400 GB are free: entries of the
 # verification environment cache (env-cache) and of the file-build cache (build-cache), the host probes' cargo
-# targets, guards.sh's outputs, and lane and bisection worktrees left in /tmp. An entry changed in the last six hours,
+# targets, guards.sh's outputs, lane and bisection worktrees left in /tmp, and files of leap-elab's cache (~/.cache/leap). An entry changed in the last six hours,
 # held by a process or locked (env-cache's .lock) stays.
 set -euo pipefail
 python3 - <<'PY'
@@ -24,6 +24,7 @@ def newest(p):
 cands = [p for d in ('env-cache', 'build-cache') if (s/d).is_dir() for p in (s/d).iterdir() if p.is_dir()]
 cands += [p for p in (s/'validate-host').glob('target-probe-*')] + [p for p in (s/'guards').glob('*') if p.is_dir()]
 cands += [p for p in Path('/tmp').glob('lane.*')] + [p for p in Path('/tmp').glob('bisect.*')]
+cands += [Path(r)/f for r, _, fs in os.walk(home/'.cache/leap') for f in fs]
 def busy(p):
     lock = Path(str(p) + '.lock')
     if lock.exists() and subprocess.run(['flock', '-n', str(lock), 'true']).returncode != 0:
