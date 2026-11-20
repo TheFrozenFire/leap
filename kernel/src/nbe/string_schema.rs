@@ -56,6 +56,13 @@ fn matches_schema(t: &Terms, bindings: [Option<&Decl>; BINDINGS]) -> bool {
     let Some(_) = succ else {
         return false;
     };
+    // A safe declaration's literal depends on these through its expansion.
+    let safe = [string, of_list, char_, of_nat, list, nil, cons]
+        .into_iter()
+        .all(|d| !d.unsafe_ && !d.partial);
+    if !safe {
+        return false;
+    }
     let syntax = Syntax(t);
     let mono = |d: &Decl| d.params.is_empty();
     let type_one = |d: &Decl| mono(d) && syntax.sort(d.ty, |l| syntax.succ(l, |l| syntax.zero(l)));
@@ -202,6 +209,32 @@ mod tests {
     #[test]
     fn of_list_requires_its_stored_type() {
         declines_signature("String.ofList");
+    }
+
+    #[test]
+    fn declarations_are_safe() {
+        for name in [
+            "String",
+            "Char",
+            "List",
+            "List.nil",
+            "List.cons",
+            "Char.ofNat",
+            "String.ofList",
+        ] {
+            for partial in [false, true] {
+                let mut i = input();
+                let n = i.env.name(name);
+                let mut d = i.env.get(n).unwrap().clone();
+                if partial {
+                    d.partial = true;
+                } else {
+                    d.unsafe_ = true;
+                }
+                crate::env::copy_on_write(&mut i.env.decls).insert(n, Arc::new(d));
+                assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "{name}");
+            }
+        }
     }
 
     #[test]
