@@ -3454,10 +3454,6 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if !rt.host.elab().realizes(n) {
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
-    for &x in &a[2..7] {
-        inc(x as O);
-    }
-    let args: Vec<O> = a[3..8].iter().map(|&x| x as O).collect();
     let for_const = native_name(&mut rt.host, a[0] as O);
     if rt.host.realizations_off.contains(&for_const) {
         let s = format!("trying to realize `Lean.ConstantInfo` value but `enableRealizationsForConst` must be called for '{}' first", rt.host.elab().m.st_ref().names.display(for_const));
@@ -3476,6 +3472,10 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let prefix = super::syntax::lean_name(&mut rt.host, prefix);
     super::boundary::set_core_decl_ngen(a[6] as O, mk(0, &[prefix, bx(1), bx(0)], 0));
     rt.host.realizing.push(older.then_some(for_const));
+    for &x in &a[2..7] {
+        inc(x as O);
+    }
+    let args: Vec<O> = a[3..8].iter().map(|&x| x as O).collect();
     let r = rt.apply(a[2] as O, &args);
     rt.host.realizing.pop();
     super::boundary::set_core_decl_ngen(a[6] as O, caller_gen);

@@ -467,26 +467,20 @@ pub(super) fn check_system<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return lean_throw(rt, "Leap.throwInterrupt", &[], &a[1..3]);
     }
     // `checkMaxHeartbeats`.
-    let max = nat(max)? as u64;
-    if max != 0 && lean_rt::obj::heartbeats().saturating_sub(nat(init)? as u64) > max {
-        let max = lean_rt::prims::num::mk_nat_u64(max);
-        inc(a[0] as O);
+    let limit = nat(max)? as u64;
+    if limit != 0 && lean_rt::obj::heartbeats().saturating_sub(nat(init)? as u64) > limit {
         return lean_throw(rt, "Leap.throwHeartbeats", &[a[0], max as u64], &a[1..3]);
     }
     ok(bx(0))
 }
 
-/// The exception Lean's `thrower` (`CoreM` or `MetaM`) makes, on `args` (owned) and the monad's contexts and state
-/// references `ctx` (borrowed).
+/// The exception Lean's `thrower` (`CoreM` or `MetaM`) makes, on the borrowed arguments, contexts and state references.
 fn lean_throw<C: Core>(rt: &mut Rt<H<C>>, thrower: &str, args: &[u64], ctx: &[u64]) -> R<u64> {
     let f = rt.find_str(thrower).unwrap_or_else(|| panic!("{thrower}"));
-    for &c in ctx {
-        inc(c as O);
-    }
     let mut all = args.to_vec();
     all.extend_from_slice(ctx);
     all.push(bx(0) as u64);
-    rt.call(f, &all)
+    rt.call_borrowing(f, &all)
 }
 
 fn id_decl(map: O, id: O) -> R<Option<O>> {
@@ -513,7 +507,6 @@ fn fvar_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if n < 6 {
         return trap(format!("FVarId.getType of an undeclared variable through a {n}-argument variant"));
     }
-    inc(a[0] as O);
     lean_throw(rt, "Leap.throwUnknownFVarId", &[a[0]], &a[n - 3..n - 1])
 }
 
@@ -543,7 +536,6 @@ fn whnf_easy_cases<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 let lctx = unsafe { ctor_get(meta_ctx, MCTX_LCTX) };
                 let Some(decl) = local_decl(lctx, id)? else {
                     let fv = terms::field(rt, e, 0)?;
-                    inc(fv);
                     return lean_throw(rt, "Leap.throwUnknownFVarId", &[fv as u64], &a[4..6]);
                 };
                 // `LocalDecl.ldecl` with `nondep := false`; its kind after `nondep`.
@@ -635,13 +627,11 @@ fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], no_exception: bool) -> 
         }
         if !no_exception || kind != 0 { return ok(bx(0)); }
         // The NoEx query records the axiom it would unfold (`recordUnfoldAxiom`).
-        inc(a[0] as O);
         let r = lean_throw(rt, "Leap.recordUnfoldAxiomOf", &[a[0]], &a[1..5])? as O;
         if unsafe { tag(r) } != 0 { return Ok(r as u64); }
         dec(r);
         return ok(bx(0));
     } else if no_exception { return ok(bx(0)); }
-    inc(a[0] as O);
     lean_throw(rt, "Leap.throwUnknownConst", &[a[0]], &a[3..5])
 }
 
@@ -702,11 +692,9 @@ fn infer_const_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     // `getConstVal` and `throwIncorrectNumberOfLevels`.
     let unknown = is_scalar(found);
-    inc(a[0] as O);
     if unknown {
         return lean_throw(rt, "Leap.throwUnknownConst", &[a[0]], &a[4..6]);
     }
-    inc(a[1] as O);
     lean_throw(rt, "Leap.throwIncorrectLevels", &[a[0], a[1]], &a[2..6])
 }
 pub(super) fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
