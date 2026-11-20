@@ -208,16 +208,12 @@ pub struct StructuralEqnInfo {
 
 /// Snapshot declarations retain their wire representation until a caller needs their kernel data.
 #[derive(Default)]
-/// The first word of a snapshot's `consts.bin`: the layout of the constant records `write_const` writes, changed
-/// with it. Constant records start with a name id, which stays far below it.
-const CONSTS_FORMAT: u32 = 0xC057_0002;
-
 /// The constant records of the snapshot in `dir`, after its format word.
 fn const_records(dir: &Path) -> &'static [u8] {
     let path = dir.join("consts.bin");
     let bytes = map(&path);
     let format = bytes.get(..4).map(|w| u32::from_le_bytes(w.try_into().unwrap()));
-    assert!(format == Some(CONSTS_FORMAT), "{} has constant records of another layout than this elaborator's; rebuild the snapshot (build-env from a fresh directory)", path.display());
+    assert!(format == Some(crate::info::CONSTS_FORMAT), "{} has constant records of another layout than this elaborator's; rebuild the snapshot (build-env from a fresh directory)", path.display());
     &bytes[4..]
 }
 
@@ -735,7 +731,7 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
     for c in &env.consts {
         write_const(&mut w, c);
     }
-    replace_parts(&dir.join("consts.bin"), &[&CONSTS_FORMAT.to_le_bytes(), env.imported.bytes, &w.0])?;
+    replace_parts(&dir.join("consts.bin"), &[&crate::info::CONSTS_FORMAT.to_le_bytes(), env.imported.bytes, &w.0])?;
     replace(&dir.join("const_index.bin"), bytemuck::cast_slice(env.index.as_slice()))?;
 
     // Expression nodes, infos and their index.
