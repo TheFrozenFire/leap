@@ -863,7 +863,7 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    fn finish_predef_realizations(&mut self, actions: &[super::decl::PreDefRealization]) -> R<()> {
+    pub(super) fn finish_predef_realizations(&mut self, actions: &[super::decl::PreDefRealization]) -> R<()> {
         use super::decl::PreDefRealization::{Enable, SaveOptions};
         if actions.is_empty() { return Ok(()); }
         let mut args = Vec::with_capacity(actions.len());
