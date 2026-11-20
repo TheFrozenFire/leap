@@ -259,11 +259,14 @@ fn declaration_indices_survive_partial_and_nested_projections() {
         let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
         layer.rt.host.elab = &mut elab;
         let rt = &mut layer.rt;
-        let holes = [0, 1].map(|_| {
-            let u = elab.m.new_lmvar();
-            let ty = elab.m.st.sort(u);
-            elab.m.new_mvar(ty, MKind::Natural)
-        });
+        let hole = |m: &mut Native| {
+            let u = m.new_lmvar();
+            let ty = m.st.sort(u);
+            m.new_mvar(ty, MKind::Natural)
+        };
+        let outer_hole = hole(&mut elab.m);
+        elab.m.enter_depth();
+        let holes = [outer_hole, hole(&mut elab.m)];
         let outer = initial(rt, &[holes[1]]).unwrap();
         for index in [1, 0, 1] {
             let caller = rt.host.sync.suspend();
@@ -272,6 +275,9 @@ fn declaration_indices_survive_partial_and_nested_projections() {
             let id = rt.host.hs.lmvar_name[&(index as u32)];
             let level_decl = super::super::phm::id_value(unsafe { ctor_get(ctx, mctx::LDECLS) }, id).unwrap().unwrap();
             unsafe {
+                assert_eq!(depth_of(ctx), 1);
+                assert_eq!(unbx(ctor_get(expr_decl, 3)), index);
+                assert_eq!(unbx(ctor_get(level_decl, 0)), index);
                 assert_eq!(unbx(ctor_get(expr_decl, 6)), index);
                 assert_eq!(unbx(ctor_get(level_decl, 1)), index);
                 assert_eq!(unbx(ctor_get(ctx, mctx::MVAR_COUNTER)), 2);
@@ -281,6 +287,7 @@ fn declaration_indices_survive_partial_and_nested_projections() {
             rt.host.sync.resume(caller);
         }
         dec(outer);
+        elab.m.exit_depth();
         rt.host.elab = std::ptr::null_mut();
     }).unwrap().join().unwrap();
 }
