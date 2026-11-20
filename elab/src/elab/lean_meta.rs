@@ -2636,6 +2636,29 @@ impl<C: Core> Elab<C> {
     }
 
     /// Diagnostic goal rendering through the same Lean printer as unsolved-goal messages.
+    pub(super) fn instance_diagnostic(&mut self, diagnostic: super::instances::InstanceDiagnostic) -> R<String> {
+        use super::instances::InstanceDiagnostic as D;
+        let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::Error("instance diagnostics require the Lean meta layer".into()))?;
+        let outer = std::mem::replace(&mut meta.rt.host.elab, self);
+        let roots = diagnostic.roots();
+        let result = meta.render_string("Leap.instanceDiagnostic", self.m.lctx(), &roots, |host| {
+            fn terms<C: Core>(h: &mut MetaHost<C>, xs: &[crate::expr::Expr]) -> O {
+                let xs: Vec<_> = xs.iter().map(|&x| handles::expr(h, x)).collect();
+                lean_rt::prims::array::mk_array(&xs)
+            }
+            let indices = |xs: &[u32]| lean_rt::prims::array::mk_array(&xs.iter().map(|&x| bx(x as usize)).collect::<Vec<_>>());
+            match diagnostic {
+                D::NonClass(inst, target) => syntax::mk(0, &[syntax::lean_name(host, inst), handles::expr(host, target)]),
+                D::Impossible(pos, args) => syntax::mk(1, &[indices(&pos), terms(host, &args)]),
+                D::Stuck(inst, ty, args) => syntax::mk(2, &[syntax::lean_name(host, inst), handles::expr(host, ty), terms(host, &args)]),
+                D::OutParams(target) => syntax::mk(3, &[handles::expr(host, target)]),
+                D::SynthOrder(inst, order, tys) => syntax::mk(4, &[syntax::lean_name(host, inst), indices(&order), terms(host, &tys)]),
+            }
+        });
+        meta.rt.host.elab = outer;
+        result.map_err(|e| crate::meta::Ex::Error(e.into()))
+    }
+
     pub(crate) fn diagnostic_goals(&mut self, goals: &[u32]) -> Result<String, String> {
         self.render_goals(goals, "Leap.diagnosticGoalsMessage")
     }

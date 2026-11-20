@@ -2,6 +2,7 @@ module
 
 public import Lean
 import all Lean.Elab.MutualInductive
+import Lean.Meta.PPBinder
 public import Lean.Compiler.Options
 public import Lean.Elab.PreDefinition.Structural.Eqns
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
@@ -592,6 +593,35 @@ def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (linter? : Option N
 def nativeTacticSuggestion (s : FrameSpec) (original : Syntax) (replacement : TSyntax `tactic) : IO (Out Unit) :=
   runFrame s do
     Meta.Tactic.TryThis.addSuggestion (← getRef) replacement (origSpan? := original)
+
+/-- Terms from native instance registration, in the telescope where the diagnostic arose. -/
+inductive InstanceDiagnostic where
+  | nonClass (inst : Name) (target : Expr)
+  | impossible (positions : Array Nat) (args : Array Expr)
+  | stuck (inst : Name) (type : Expr) (remaining : Array Expr)
+  | outParams (target : Expr)
+  | synthOrder (inst : Name) (order : Array Nat) (types : Array Expr)
+
+def instanceDiagnostic (s : FrameSpec) (problem : InstanceDiagnostic) : IO (Out String) :=
+  runFrame s do
+    withOptions (fun _ => s.opts) do
+      let msg : MessageData ← match problem with
+        | .nonClass inst target => pure m!"The declaration `{← mkConstWithLevelParams inst}` should not be an instance as its return type `{target}` is not a type class."
+        | .impossible positions args => do
+          let mut lines := #[]
+          for pos in positions, arg in args do
+            if let some binder ← arg.fvarId!.ppAsBinder then
+              lines := lines.push <| indentD m!"argument {pos}: `{binder}`"
+          pure m!"This instance has {lines.size} argument{if lines.size = 1 then "" else "s"} that cannot be inferred using typeclass synthesis. Specifically\n{.joinSep lines.toList .nil}\n\nThese arguments are not instance-implicit and appear neither in another instance-implicit argument nor the return type, so they cannot be inferred using typeclass synthesis."
+        | .stuck inst type remaining =>
+          pure m!"cannot find synthesization order for instance {← mkConstWithLevelParams inst} with type{indentExpr type}\nall remaining arguments have metavariables:{.joinSep (remaining.map (fun t => indentExpr (t.setPPExplicit true))).toList .nil}"
+        | .outParams target => pure m!"instance does not provide concrete values for (semi-)out-params{indentExpr (target.setPPExplicit true)}"
+        | .synthOrder inst order types => do
+          trace[Meta.synthOrder] "synthesizing the arguments of {← mkConstWithLevelParams inst} in the order {order}:{.joinSep (types.map indentExpr).toList .nil}"
+          addTraceAsMessages
+          pure .nil
+      let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls } (← addMessageContext msg)
+      msg.toString
 
 /-- Lean's error for the goals a tactic block leaves (`Term.reportUnsolvedGoals`), as its message's text. -/
 def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=

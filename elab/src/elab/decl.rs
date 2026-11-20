@@ -961,6 +961,7 @@ impl<C: Core> Elab<C> {
         if ty_stx.is_some() {
             self.log_header_errors(header, kind == DeclKind::Theorem, kind == DeclKind::Opaque, &binders)?;
         }
+        self.instance_header_reducibility(kind, decl_name, header, &modifiers.attrs);
         // Lean's `allUserLevelNames`: the universe names once the header is elaborated.
         let user_univs = self.level_names.clone();
         // Section variables of the declaration.

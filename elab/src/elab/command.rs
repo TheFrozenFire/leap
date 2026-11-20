@@ -179,6 +179,7 @@ impl<C: Core> Elab<C> {
         if r.is_err() {
             self.compile_queue.clear();
             self.after_compile.clear();
+            self.class_def_checks.clear();
             self.after_compile_parsers.clear();
             self.inline_marks.clear();
             self.extern_decls.clear();
@@ -223,11 +224,14 @@ impl<C: Core> Elab<C> {
             r?;
             self.publish_pending_entries();
         }
+        for (decl, reference) in std::mem::take(&mut self.class_def_checks) {
+            self.with_ref(&reference, |me| me.check_class_definition(decl))?;
+        }
         Ok(())
     }
 
     /// Publish native metadata for constants the command has committed.
-    fn publish_pending_entries(&mut self) {
+    pub(super) fn publish_pending_entries(&mut self) {
         for rec in std::mem::take(&mut self.new_entries) {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
@@ -373,7 +377,7 @@ impl<C: Core> Elab<C> {
     /// as `mkDeclName` does (the current namespace, `_root_`, `private`), elaborated, and its constants added as
     /// `addDecl` adds them, the auxiliary ones in their order around it.
     pub(super) fn file_declaration(&mut self, c: &Syntax) -> R<()> {
-        let c = &if c.arg(1).kind() == self.k.instance { self.instance_decl(c)? } else { c.clone() };
+        let c = &self.instance_decl(c)?;
         let d = c.arg(1);
         let k = d.kind();
         // The declaration's quotation context (`withInitQuotContext`): `elabMutualDef` hashes the array of its
@@ -497,7 +501,12 @@ impl<C: Core> Elab<C> {
             }
             return err("invalid use of 'nonrec' modifier in 'mutual' block");
         }
-        let ids: Vec<Name> = cmds.iter().map(|d| d.arg(1).arg(1).arg(0).ident_name().unwrap_or(Name::ANON)).collect();
+        let cmds = cmds.iter().map(|c| self.instance_decl(c)).collect::<R<Vec<_>>>()?;
+        let ids: Vec<_> = cmds.iter().map(|c| {
+            let d = c.arg(1);
+            let id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
+            id.arg(0).ident_name().unwrap_or(Name::ANON)
+        }).collect();
         let hint = super::hygiene::names_hash(&self.m.st_ref().names, &ids);
         self.with_decl_quot_context(hint, |me| {
             let mut names = Vec::new();
@@ -521,9 +530,6 @@ impl<C: Core> Elab<C> {
                 me.scope = scope;
                 me.file_declaration_add(&cmds[0], names[0], privates[0], r)?;
                 for (i, d) in cmds.iter().enumerate().skip(1) {
-                    if d.arg(1).kind() == me.k.instance {
-                        me.instance_command(d, names[i])?;
-                    }
                     me.decl_finish(d, names[i], views[i].kind == super::decl::DeclKind::Abbrev)?;
                 }
                 for (i, d) in cmds.iter().enumerate() {
@@ -538,7 +544,6 @@ impl<C: Core> Elab<C> {
     /// attributes applied.
     fn file_declaration_add(&mut self, c: &Syntax, name: Name, private: bool, el: R<super::decl::Elaborated>) -> R<()> {
         let mods = c.arg(0);
-        let k = c.arg(1).kind();
         let el = el?;
         // `addDecl`'s view for importers that do not see the module's private part.
         let module_file = self.module_file;
@@ -590,9 +595,6 @@ impl<C: Core> Elab<C> {
         let applied = el.lifted_attrs.iter().try_for_each(|(name, attrs)| self.apply_decl_attrs(*name, attrs));
         self.decl_attrs = saved;
         applied?;
-        if k == self.k.instance {
-            self.instance_command(c, name)?;
-        }
         self.decl_finish(c, name, el.kind == super::decl::DeclKind::Abbrev)
     }
 
@@ -610,15 +612,18 @@ impl<C: Core> Elab<C> {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
+        if c.arg(1).kind() == self.k.definition && self.m.opts().warn_class_def_reducibility {
+            self.class_def_checks.push((name, c.arg(1)));
+        }
         self.implicit_defeq(c, name)?;
         self.publish_pending_entries();
         // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
-        let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
+        let attrs = mods.arg(1).arg(0).arg(1);
         // `abbrev` adds `@[inline, reducible]` after them (`mkDefViewOfAbbrev`): the reducibility is in force from the
         // end of the type-checking attributes on, before those applied after compilation (`simp` among them).
         self.decl_attrs = true;
         let applied = (|| {
-            self.apply_decl_attrs_at(name, &attrs, false)?;
+            self.apply_decl_attrs_at(name, attrs.args(), false)?;
             if abbrev {
                 let rec = crate::record::Record::Reducibility { name, status: "reducible".into(), scope: None };
                 self.m.add_entry(&rec);
@@ -628,7 +633,7 @@ impl<C: Core> Elab<C> {
                 self.equation_views.enable(name, &self.m.info().red);
             }
             self.add_markdown_doc(name, &mods)?;
-            self.apply_decl_attrs_at(name, &attrs, true)
+            self.apply_decl_attrs_at(name, attrs.args(), true)
         })();
         self.decl_attrs = false;
         applied?;
@@ -1381,6 +1386,7 @@ impl<C: Core> Elab<C> {
                 self.set_instance_reducible(projection);
             }
         }
+        self.publish_pending_entries();
         let class_parents: Vec<_> = direct.iter().filter(|p| self.m.info().classes.contains_key(&p.structure)).collect();
         let ancestors: rustc_hash::FxHashSet<_> = class_parents.iter().flat_map(|p| {
             self.m.info().structures[&p.structure].resolution_order.iter().skip(1).copied()
@@ -1429,8 +1435,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `checkOutParam` and `computeOutLevelParams` for the class `c`: the positions of its type's binders that
     /// are out-parameters (`outParam T`, or an instance argument depending on one), and those of its universe
     /// parameters that appear in no other binder's type.
-    fn out_params(&mut self, c: Name) -> R<(Vec<u32>, Vec<u32>)> {
-        let k = self.m.env().get(c).cloned().expect("a constant");
+    fn out_params(&mut self, k: &crate::env::Const) -> R<(Vec<u32>, Vec<u32>)> {
         let out_param = self.m.n("outParam");
         let mut t = k.ty;
         let (mut outs, mut others) = (Vec::new(), Vec::new());
@@ -1653,7 +1658,20 @@ impl<C: Core> Elab<C> {
                 self.effects.entries.push(rec);
                 return Ok(());
             }
-            "class" => return self.add_class_record(decl),
+            "class" => {
+                let attr = inst.arg(1);
+                let no_args = attr.is_missing() || attr.kind() == self.m.n("Lean.Parser.Attr.class")
+                    || (attr.kind() == self.m.n("Lean.Parser.Attr.simple") && attr.arg(1).nargs() == 0 && attr.arg(2).nargs() == 0);
+                if !no_args {
+                    return self.with_ref(&attr, |_| err("Unexpected attribute argument: This attribute takes no arguments"));
+                }
+                super::instances::AttrKind::of(&inst.arg(0)).require_global("class")?;
+                return self.add_class_record(decl);
+            }
+            "univ_out_params" => {
+                super::instances::AttrKind::of(&inst.arg(0)).require_global("univ_out_params")?;
+                return self.set_class_out_levels(decl, &inst.arg(1).arg(1));
+            }
             "gen_constructor_elims" => {
                 if local {
                     return err("attribute `gen_constructor_elims` must be global");
@@ -1747,12 +1765,45 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `elabExport`: `export ns (x …)` makes `curr.x` an alias of the constant `x` resolves to in `ns`.
-    fn add_class_record(&mut self, s: Name) -> R<()> {
-        let (out_params, out_levels) = self.out_params(s)?;
-        let rec = crate::record::Record::Class { name: s, out_params, out_level_params: out_levels };
-        self.new_entries.push(rec);
+    /// Register an inductive type or axiom as a class before subsequent attributes inspect it.
+    fn add_class_record(&mut self, name: Name) -> R<()> {
+        let display = self.m.st_ref().names.display(name);
+        if self.m.info().classes.contains_key(&name) {
+            return err(format!("class has already been declared '{display}'"));
+        }
+        let Some(decl) = self.m.find(name).cloned() else { return err(format!("unknown declaration '{display}'")); };
+        if !matches!(decl.kind, crate::env::Kind::Induct { .. } | crate::env::Kind::Axiom) {
+            return err(format!("invalid 'class', declaration '{display}' must be inductive datatype, structure, or constant"));
+        }
+        let (out_params, out_levels) = self.out_params(&decl)?;
+        self.record_class(name, out_params, out_levels);
         Ok(())
+    }
+
+    fn set_class_out_levels(&mut self, name: Name, args: &Syntax) -> R<()> {
+        let display = self.m.st_ref().names.display(name);
+        let Some(class) = self.m.info().classes.get(&name) else {
+            return err(format!("invalid `univ_out_params`, `{display}` is not a class"));
+        };
+        let out_params = class.out_params.clone();
+        let Some(decl) = self.m.find(name) else { return err(format!("unknown declaration '{display}'")); };
+        let levels = decl.lparams.clone();
+        let mut selected = vec![false; levels.len()];
+        for arg in args.args() {
+            let param = arg.ident_name().unwrap_or(Name::ANON);
+            let Some(i) = levels.iter().position(|&n| n == param) else {
+                return self.with_ref(arg, |me| err(format!("`{}` is not a universe parameter of `{display}`", me.text(arg))));
+            };
+            selected[i] = true;
+        }
+        let out_levels = selected.iter().enumerate().filter_map(|(i, &keep)| keep.then_some(i as u32)).collect();
+        self.record_class(name, out_params, out_levels);
+        Ok(())
+    }
+
+    fn record_class(&mut self, name: Name, out_params: Vec<u32>, out_level_params: Vec<u32>) {
+        self.new_entries.push(crate::record::Record::Class { name, out_params, out_level_params });
+        self.publish_pending_entries();
     }
 
     /// Lean's `init_quot` command (`environment::add_quot` in `src/kernel/quot.cpp`): declares `Quot`, `Quot.mk`,
