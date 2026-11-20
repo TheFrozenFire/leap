@@ -216,8 +216,8 @@ impl<C: Core> Elab<C> {
     /// one.
     pub(in crate::elab) fn realize_const<T>(&mut self, key: Name, realize: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let fresh = self.realizes(key);
-        // The realization's options are the context's, not the caller's: `tactic.hygienic` at its default.
-        let hygienic = std::mem::replace(&mut self.tactic_hygienic, true);
+        // A realization starts outside the enclosing equation generator's local override.
+        let suppressed = std::mem::take(&mut self.suppress_tactic_hygiene);
         // Its environment is the one the declaration enabled realizations in (`enableRealizationsForConst`), public
         // for a public declaration, whatever scope asks for it.
         let exporting = self.replace_exporting(!self.m.st_ref().names.is_private(key));
@@ -227,7 +227,7 @@ impl<C: Core> Elab<C> {
         let r = self.with_realization_quot_context(|me| me.with_aux_name_base(key, realize));
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
-        self.tactic_hygienic = hygienic;
+        self.suppress_tactic_hygiene = suppressed;
         self.set_exporting(exporting);
         if fresh {
             self.note_realized(key);
@@ -779,7 +779,7 @@ impl<C: Core> Elab<C> {
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
         self.mark_compute_kind(self.decl_name, &modifiers);
         let abbrev = matches!(kind, DeclKind::Abbrev);
-        let r = self.elab_decl_core(kind, &sig, &val, unsafe_, vars, &decl_univs, attr_expose, termination, modifiers);
+        let r = self.elab_decl_core(kind, &d, &sig, &val, unsafe_, vars, &decl_univs, attr_expose, termination, modifiers);
         // `mkDefViewOfAbbrev`'s `@[inline]`, an attribute after the declaration's own.
         if abbrev {
             self.set_inline_attr(self.decl_name, 0);
@@ -894,7 +894,7 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_univs: &[Name], attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
+    fn elab_decl_core(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_univs: &[Name], attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
         let (var_fvars, var_autos) = self.elab_section_vars(vars)?;
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
@@ -937,6 +937,7 @@ impl<C: Core> Elab<C> {
                 Some(t) => me.elab_type(t)?,
                 None => me.m.new_type_mvar(),
             };
+            me.register_def_type_error(ty, decl, ty_stx.as_ref(), kind);
             me.synthesize(Postpone::No)?;
             Ok(((binder_ids, bfvars), ty))
         }))?;
@@ -956,6 +957,9 @@ impl<C: Core> Elab<C> {
         let thm_like = kind == DeclKind::Theorem || is_prop;
         if thm_like {
             header = self.level_mvar_to_param(header, true);
+        }
+        if ty_stx.is_some() {
+            self.log_header_errors(header, kind == DeclKind::Theorem, kind == DeclKind::Opaque, &binders)?;
         }
         // Lean's `allUserLevelNames`: the universe names once the header is elaborated.
         let user_univs = self.level_names.clone();
@@ -1090,6 +1094,7 @@ impl<C: Core> Elab<C> {
         let fty = self.m.instantiate_mvars(fty);
         let fval = self.m.instantiate_mvars(fval);
         if self.m.st().ex.has_any_mvar(fty) || self.m.st().ex.has_any_mvar(fval) {
+            self.log_predef_mvar_errors(fty, fval)?;
             let which = if self.m.st().ex.has_any_mvar(fty) { "type" } else { "value" };
             return err(format!("don't know how to synthesize placeholder in {which}: {}", self.show(if which == "type" { fty } else { fval })));
         }
