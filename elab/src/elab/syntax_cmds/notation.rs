@@ -395,8 +395,7 @@ fn syntax_and_pat<H: Host>(h: &mut H, named: bool, id: &Stx, stx: &Stx) -> R<(St
 /// `mkSyntaxAndPat`'s `mkAntiquotNode`: `$id` of the kind the parser `stx` produces.
 fn arg_antiquot<H: Host>(h: &mut H, stx: &Stx, id: &Stx) -> R<Stx> {
     if kind_is(h, stx, "Lean.Parser.Syntax.cat") {
-        let p = ident(&arg(stx, 0)).ok_or("unsupported syntax")?;
-        let (kind, pseudo) = match super::descr::parser_resolution(h, p)? {
+        let (kind, pseudo) = match super::descr::parser_resolution(h, &arg(stx, 0))? {
             super::descr::Resolution::Category(c) => (c, true),
             super::descr::Resolution::Parser(c) => {
                 let k = match h.st_ref().names.display(c).as_str() {

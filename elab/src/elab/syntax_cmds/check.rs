@@ -241,7 +241,8 @@ fn same(e: &Elab<crate::meta::Meta>, ours: &Const) -> Result<(), String> {
     }
 }
 
-/// Whether two terms are equal up to their binders' names (which carry macro scopes).
+/// Whether two terms are equal up to their binders' names (which carry macro scopes). The let/have flag is not
+/// compared: stock's environment exports have `nondep := false` on every let.
 fn alpha_eq(st: &crate::env::Store, a: crate::expr::Expr, b: crate::expr::Expr, seen: &mut FxHashSet<(u32, u32)>) -> bool {
     if a == b || !seen.insert((a.0, b.0)) {
         return a == b || seen.contains(&(a.0, b.0));
