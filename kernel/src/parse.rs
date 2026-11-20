@@ -176,6 +176,7 @@ pub struct Input {
     threads: NonZeroUsize,
     jobs: Vec<Job>,
     pending: Vec<std::thread::JoinHandle<Outcome>>,
+    large_checking_release: bool,
     /// Value stores kept from batch to batch, one per worker.
     stores: Vec<Store>,
     /// The value store of the term-level checks of one inductive or
@@ -223,6 +224,7 @@ impl Input {
             threads,
             jobs: Vec::new(),
             pending: Vec::new(),
+            large_checking_release: false,
             stores: Vec::new(),
             checks: Store::default(),
             dependencies: Vec::new(),
@@ -746,7 +748,7 @@ impl Input {
         });
         self.env.insert(d)?;
         if self.jobs.len() >= BATCH {
-            self.submit()?;
+            self.submit(STORE_BYTES)?;
         }
         self.count += 1;
         Ok(())
@@ -998,7 +1000,8 @@ impl Input {
         let mut result = crate::verified_driver::Results::default();
         for handle in std::mem::take(&mut self.pending) {
             match handle.join() {
-                Ok((r, store)) => {
+                Ok((r, store, large_release)) => {
+                    self.large_checking_release |= large_release;
                     result.add(r);
                     self.stores.push(store);
                 }
@@ -1009,6 +1012,12 @@ impl Input {
         }
         let result = crate::verified_driver::Results::finish(result);
         result.map_err(|mut error| { error.import(&mut self.t); error })
+    }
+    /// Return and clear the oversized-store release flag from joined checking
+    /// threads, including those that reported an error. Pending threads are
+    /// counted when they join.
+    pub fn take_large_checking_release(&mut self) -> bool {
+        std::mem::take(&mut self.large_checking_release)
     }
     /// Release the pooled workers' value stores after [`Input::flush`], with
     /// no checks queued. Declarations and handles survive in the environment.
@@ -1024,10 +1033,10 @@ impl Input {
     /// checkpoint or discard the input.
     pub fn flush(&mut self) -> Result<()> {
         self.transaction_ready()?;
-        let result = self.submit().and_then(|()| self.finish());
+        let result = self.submit(STORE_BYTES).and_then(|()| self.finish());
         self.transaction_result(result)
     }
-    fn submit(&mut self) -> Result<()> {
+    fn submit(&mut self, store_budget: usize) -> Result<()> {
         self.finish()?;
         if self.jobs.is_empty() {
             return Ok(());
@@ -1054,6 +1063,7 @@ impl Input {
                     let base = terms.checkpoint();
                     // The first job of the run being checked.
                     let mut at = 0;
+                    let mut budget = CheckingBudget { bytes: store_budget, large_release: false };
                     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         loop {
                             // Long runs while much of the batch is left, short
@@ -1073,7 +1083,7 @@ impl Input {
                             let left = jobs.len() - start;
                             let end =
                                 start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN).min(left);
-                            check_run(&mut terms, &env, &mut store, &jobs[start..end], base)?;
+                            check_run(&mut terms, &env, &mut store, &jobs[start..end], base, &mut budget)?;
                         }
                         Ok(())
                     }));
@@ -1084,9 +1094,9 @@ impl Input {
                     // claimed and checked without error, and that error is the
                     // one of the first failing job, as one worker would find.
                     match r {
-                        Ok(r) => (r.map_err(|e| (at, e)), store),
+                        Ok(r) => (r.map_err(|e| (at, e)), store, budget.large_release),
                         // A store left by a panic is not kept.
-                        Err(_) => (Err((at, "worker panic".into())), Store::default()),
+                        Err(_) => (Err((at, "worker panic".into())), Store::default(), budget.large_release),
                     }
                 })
                 .map_err(|e| e.to_string())?;
@@ -1109,8 +1119,13 @@ const MIN_RUN: usize = 16;
 const MAX_RUN: usize = 4096;
 
 /// What a worker yields: its first error, keyed by the first job of the run
-/// it occurred in, and its value store.
-type Outcome = (std::result::Result<(), (usize, crate::error::Error)>, Store);
+/// it occurred in, its value store, and whether it released an oversized store.
+type Outcome = (std::result::Result<(), (usize, crate::error::Error)>, Store, bool);
+
+struct CheckingBudget {
+    bytes: usize,
+    large_release: bool,
+}
 
 struct Job {
     decl: Decl,
@@ -1125,8 +1140,9 @@ fn check_run(
     store: &mut Store,
     jobs: &[Job],
     base: (usize, usize),
+    budget: &mut CheckingBudget,
 ) -> Result<()> {
-    let (checked, kept, r) = check_jobs(std::mem::take(t), env, std::mem::take(store), jobs, base);
+    let (checked, kept, r) = check_jobs(std::mem::take(t), env, std::mem::take(store), jobs, base, budget);
     *t = checked;
     *store = kept;
     r
@@ -1140,6 +1156,7 @@ fn check_jobs(
     mut store: Store,
     jobs: &[Job],
     base: (usize, usize),
+    budget: &mut CheckingBudget,
 ) -> (Terms, Store, Result<()>) {
     for job in jobs {
         if std::env::var_os("KERNEL_PROGRESS").is_some() {
@@ -1148,15 +1165,17 @@ fn check_jobs(
         let (checked, kept, r) = check_job(t, env, store, job);
         t = checked;
         store = kept;
+        let size = store.size();
+        // Each check starts within budget. Above two budgets, this one
+        // declaration grew the store by more than a whole reusable store.
+        let oversized = size > 2 * budget.bytes;
+        budget.large_release |= oversized;
         if let Err(e) = r {
             // The diagnostic owns its syntax. A failed run has no more jobs.
             return (t, Store::default(), Err(e.context(&env.names[job.decl.name as usize])));
         }
-        let size = store.size();
-        if size > STORE_BYTES {
-            // Each check starts within budget. Above two budgets, this one
-            // declaration grew the store by more than a whole reusable store.
-            if size > 2 * STORE_BYTES {
+        if size > budget.bytes {
+            if oversized {
                 store.release_values();
             } else {
                 store.clear();
@@ -1214,6 +1233,31 @@ mod tests {
         }).unwrap();
         input.flush().unwrap();
         assert!(input.env.decls.contains_key(&first) && input.env.decls.contains_key(&second));
+    }
+
+    #[test]
+    fn large_checking_release_is_taken_once_even_on_error() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+
+        for accepted in [true, false] {
+            let mut input = input_with(1);
+            let prop = input.t.node(Node::Sort(0));
+            let bound = input.t.node(Node::Bound(0));
+            let value = input.t.node(Node::Lam(prop, bound));
+            let ty = if accepted { input.t.node(Node::Pi(prop, prop)) } else { prop };
+            let name = input.env.name("f");
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty }, value,
+                hints: Hints::Abbrev, safety: Safety::Safe,
+            }).unwrap();
+            // A budget the size of an empty store exercises a real release with a small declaration.
+            input.submit(Store::default().size()).unwrap();
+            assert!(!input.take_large_checking_release());
+            assert_eq!(input.flush().is_ok(), accepted);
+            assert!(input.take_large_checking_release());
+            assert!(!input.take_large_checking_release());
+        }
     }
 
     #[test]
