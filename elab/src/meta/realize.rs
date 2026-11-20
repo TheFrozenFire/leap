@@ -114,6 +114,9 @@ impl Meta {
         self.active_ns = saved.active.clone();
         self.local_insts = saved.instances.clone();
         self.erased_insts = saved.erased.clone();
+        if let Some(kernel) = self.kernel.as_mut() && self.kernel_pending.len() > saved.pending {
+            kernel.retract(&self.kernel_pending[saved.pending..]);
+        }
         self.kernel_pending.truncate(saved.pending);
         self.environment_limit = saved.limit;
         self.caches.clear();
