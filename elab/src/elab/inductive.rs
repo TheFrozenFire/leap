@@ -127,7 +127,7 @@ pub(super) struct StructureState {
     pub(super) class: bool,
     field_context: crate::meta::Ctx,
     fields: Vec<(Name, Expr)>,
-    constructor_fields: Vec<(Name, Syntax)>,
+    pub(super) constructor_fields: Vec<(Name, Syntax)>,
     parent_types: Vec<Expr>,
     /// The subobject fields of the structure being elaborated (`toP`, `P`), in `extends` order.
     pub(super) subobjects: Vec<(Name, Name)>,
