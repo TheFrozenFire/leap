@@ -2462,11 +2462,10 @@ mod tactic_term_tests {
     fn tactic_terms_synthesize_ambient_problems_and_restore_recovery() {
         let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
         let prop = el.m.st.prop();
+        let p = el.m.push_local(Name::ANON, prop, None, BI::Default, false);
         let hole = el.m.new_mvar(prop, MKind::Synthetic);
         let id = el.mvar_id(hole);
-        el.synth.insert(id, super::super::SynthKind::Coe { e: prop, expected: prop });
-        el.pending.push_back(id);
-        el.m.assign(id, prop);
+        el.register(id, SynthKind::Coe { e: p, expected: prop });
 
         el.without_tactic_recovery(|el| {
             el.run_term_elab(Postpone::No, |el| {
@@ -2476,6 +2475,7 @@ mod tactic_term_tests {
             }).unwrap();
             assert!(el.pending.is_empty());
             assert!(!el.synth.contains_key(&id));
+            assert_eq!(el.m.assignment(id), Some(p));
             assert!(el.err_to_sorry);
             let result: R<()> = el.run_term_elab(Postpone::No, |el| {
                 assert!(!el.err_to_sorry);
