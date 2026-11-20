@@ -137,7 +137,7 @@ impl<C: Core> Elab<C> {
         let replacement = self.simp_replacement(stx, at);
         let valid = self.with_saved_tactic_state(initial, |el| {
             let sorry = std::mem::replace(&mut el.err_to_sorry, false);
-            let result = el.without_tactic_recovery(|el| el.eval_tactic(&replacement, &mut vec![g]));
+            let result = el.without_recover(|el| el.eval_tactic(&replacement, &mut vec![g]));
             el.err_to_sorry = sorry;
             result.is_ok()
         });

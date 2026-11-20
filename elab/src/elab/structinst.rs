@@ -795,7 +795,7 @@ impl<C: Core> Elab<C> {
                             let local = me.lifted_local(top, &mut lifted[*i], &mut bound, values)?;
                             let projected = me.project_parent_field(local, parent, fname, d);
                             match projected {
-                                Err(ex) if me.err_to_sorry => me.exception_to_sorry(ex, &field.ident, Some(d)),
+                                Err(ex) if me.err_to_sorry => me.exception_to_sorry(&ex, Some(d)),
                                 result => result,
                             }
                         })?
@@ -810,7 +810,7 @@ impl<C: Core> Elab<C> {
                 // Lean's `processNoField`: an absent auto-param field is its tactic's block.
                 let code = self.eval_syntax_constant(tac)?;
                 let d = self.normalize_field_type(d, top)?;
-                self.auto_param_hole(code, &top.stx, d, super::TacticMVarKind::FieldAutoParam(fname, top.name))?
+                self.auto_param_hole(code, &top.stx, d, super::tactic::TacticKind::FieldAutoParam(fname, top.name))?
             } else {
                 let ty = self.normalize_field_type(d, top)?;
                 let mv = self.m.new_mvar(ty, MKind::Natural);

@@ -1567,10 +1567,12 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
                 Ok(r as u64)
             }
         }
-        crate::meta::Ex::Stuck | crate::meta::Ex::Postpone | crate::meta::Ex::AbortTactic => {
+        crate::meta::Ex::Stuck | crate::meta::Ex::Postpone | crate::meta::Ex::AbortTactic | crate::meta::Ex::AbortTerm | crate::meta::Ex::Abort => {
             let f = match e {
                 crate::meta::Ex::Stuck => rt.host.fns.mk_stuck_exception,
                 crate::meta::Ex::Postpone => rt.host.fns.mk_postpone_exception,
+                crate::meta::Ex::AbortTerm => rt.host.fns.mk_abort_term_exception,
+                crate::meta::Ex::Abort => rt.host.fns.mk_abort_command_exception,
                 _ => rt.host.fns.mk_abort_tactic_exception,
             };
             let e = rt.call(f, &[bx(0) as u64])? as O;

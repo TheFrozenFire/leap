@@ -61,6 +61,7 @@ pub mod omega;
 pub mod omega_tac;
 pub mod predef;
 pub mod rcases;
+mod recover;
 pub mod resolve;
 pub mod simp;
 mod simpa;
@@ -171,20 +172,13 @@ impl Scope {
 pub type Pending = im::Vector<u32>;
 pub type Synth = im::HashMap<u32, SynthKind, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
 
-#[derive(Clone, Copy, Debug)]
-pub enum TacticMVarKind {
-    Term,
-    AutoParam(Name),
-    FieldAutoParam(Name, Name),
-}
-
 #[derive(Clone, Debug)]
 pub enum SynthKind {
     TypeClass,
     Coe { e: Expr, expected: Expr },
     Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext> },
     /// A tactic's saved term reader and the conditions under which it is ready to run.
-    Tactic { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext>, kind: TacticMVarKind, delay_on_mvars: bool },
+    Tactic { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext>, kind: tactic::TacticKind, delay_on_mvars: bool },
 }
 
 /// The lexical context of a term or tactic resumed by synthetic metavariable synthesis.
@@ -350,11 +344,6 @@ pub struct Elab<C: Core> {
     pub auto_bound: Option<Vec<Expr>>,
     /// Identifiers excluded by enclosing auto-implicit contexts.
     pub auto_bound_forbidden: Vec<Name>,
-    /// Inside `withAutoBoundImplicit`: the errors of the unknown identifiers this pass elaborated as
-    /// `sorry` (Lean's `errToSorry`), which a local bound when the pass restarts may resolve.
-    pub auto_bound_sorries: Vec<String>,
-    /// The error of the last unknown dotted identifier whose first component may be bound implicitly.
-    pub unknown_dotted: Option<String>,
     /// The auxiliary declarations the current declaration's elaboration added, in order.
     pub aux_decls: Vec<decl::AuxDecl>,
     /// The definitions Lean's elaboration compiles, a group per `compileDecl` with whether it is in a `noncomputable
@@ -577,8 +566,6 @@ impl<C: Core> Elab<C> {
             term_reader: Default::default(),
             auto_bound: None,
             auto_bound_forbidden: Vec::new(),
-            auto_bound_sorries: Vec::new(),
-            unknown_dotted: None,
             aux_decls: Vec::new(),
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
@@ -702,8 +689,6 @@ impl<C: Core> Elab<C> {
         self.term_reader = Default::default();
         self.auto_bound = None;
         self.auto_bound_forbidden.clear();
-        self.auto_bound_sorries.clear();
-        self.unknown_dotted = None;
         self.aux_decls.clear();
         self.aux_rec_decls.clear();
         self.simp_unify_failed.clear();
@@ -945,11 +930,13 @@ impl<C: Core> Elab<C> {
                         self.restore_elab(&s);
                         Ok(false)
                     }
-                    Err(Ex::Error(_)) if postpone_on_error => {
+                    Err(e @ (Ex::AutoBound(_) | Ex::Abort | Ex::AbortTerm | Ex::AbortTactic)) => Err(e),
+                    Err(e) if postpone_on_error && !e.is_runtime() => {
                         self.restore_elab(&s);
                         Ok(false)
                     }
-                    Err(e @ Ex::Error(_)) => {
+                    // An error resuming for good is logged; the term counts as done.
+                    Err(e @ Ex::Error(_)) if !e.is_runtime() => {
                         self.log_exception(&e)?;
                         Ok(true)
                     }
@@ -986,7 +973,7 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, lctx: Ctx, context: &SavedTermContext, kind: TacticMVarKind) -> R<()> {
+    fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, lctx: Ctx, context: &SavedTermContext, kind: tactic::TacticKind) -> R<()> {
         self.with_saved_term_context(context, lctx, |me| {
             let auto_bound = me.auto_bound.take();
             let r = me.with_ref(stx, |me| me.with_info_hole(id, |me| me.with_by_info(id, stx, |me| me.run_tactic(id, stx, kind))));
@@ -1253,49 +1240,34 @@ impl<C: Core> Elab<C> {
     pub fn elab(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         self.elab_term(stx, expected, true, true)
     }
-    pub fn elab_ensuring(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let e = self.elab_term(stx, expected, true, true)?;
-        self.with_ref(stx, |me| match me.ensure_has_type(expected, e) {
-            Err(ex @ Ex::Error(_)) if me.err_to_sorry => me.exception_to_sorry(ex, stx, expected),
-            r => r,
-        })
-    }
-
-    fn synthetic_sorry_for(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let ty = expected.unwrap_or_else(|| self.m.new_type_mvar());
-        self.with_ref(stx, |me| me.mk_labeled_sorry(ty, true, false))
-    }
-
-    fn exception_to_sorry(&mut self, ex: Ex, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        self.log_exception(&ex)?;
-        self.synthetic_sorry_for(stx, expected)
-    }
-
     pub fn elab_type(&mut self, stx: &Syntax) -> R<Expr> {
         let u = self.m.new_lmvar();
         let s = self.m.st().sort(u);
         let e = self.elab_term(stx, Some(s), true, true)?;
         self.ensure_type(e)
     }
-    /// `ensureType`: `e` itself if it is a type, else coerced to a sort.
+    /// Lean's `ensureType`: `e` itself if it is a type or its type unifies with a sort, else coerced to a sort; a
+    /// term with a synthetic `sorry` aborts (its error is logged).
     pub fn ensure_type(&mut self, e: Expr) -> R<Expr> {
         let t = self.m.infer(e)?;
-        let t = self.m.whnf(t);
-        match self.m.st().get(t) {
-            E::Sort(_) => Ok(e),
-            E::MVar(_) => {
-                let u = self.m.new_lmvar();
-                let s = self.m.st().sort(u);
-                if self.m.is_def_eq(t, s)? {
-                    return Ok(e);
-                }
-                err("type expected")
-            }
-            _ => match self.coerce_to_sort(e)? {
-                Some(c) => Ok(c),
-                None => err(format!("type expected: {}", self.show(e))),
-            },
+        let tw = self.m.whnf(t);
+        if matches!(self.m.st().get(tw), E::Sort(_)) {
+            return Ok(e);
         }
+        let u = self.m.new_lmvar();
+        let s = self.m.st().sort(u);
+        if self.m.is_def_eq(t, s)? {
+            return Ok(e);
+        }
+        if let Some(c) = self.coerce_to_sort(e)? {
+            return Ok(c);
+        }
+        let e = self.m.instantiate_mvars(e);
+        if self.has_synthetic_sorry(e) {
+            return Err(Ex::AbortTerm);
+        }
+        let t = self.m.instantiate_mvars(t);
+        err(format!("type expected, got\n  ({} : {})", self.show(e), self.show(t)))
     }
 
     /// `elabTerm`, with postponement and implicit lambdas.
@@ -1304,7 +1276,9 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_term_at(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
-        if stx.is_missing() { return self.synthetic_sorry_for(stx, expected); }
+        if stx.is_missing() {
+            return self.mk_synthetic_sorry_for(expected);
+        }
         self.elab_term_scopes(stx);
         // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
         if let Some(x) = self.term_macro_expansion(stx)? {
@@ -1379,13 +1353,7 @@ impl<C: Core> Elab<C> {
                     me.restore_elab(s);
                     me.postpone_elab(stx, expected)
                 }
-                (Err(Ex::Error(msg)), _) if me.err_to_sorry && me.auto_bound.is_some() && me.unknown_dotted.as_ref() == Some(&*msg) => {
-                    me.unknown_dotted = None;
-                    me.auto_bound_sorries.push(msg.into_text());
-                    me.synthetic_sorry_for(stx, expected)
-                }
-                (Err(ex @ (Ex::Error(_) | Ex::Abort)), _) if me.err_to_sorry => me.exception_to_sorry(ex, stx, expected),
-                (r, _) => r,
+                (r, _) => me.recover_elab_fn(r, expected),
             }
         });
         self.depth -= 1;
