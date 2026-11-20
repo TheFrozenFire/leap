@@ -185,7 +185,7 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(saved);
             let (ty, nbinders) = r?;
             let mvar = self.m.new_mvar(ty, MKind::SyntheticOpaque);
-            let val_stx = if decl.kind() == self.k.let_id_decl { decl.arg(4) } else { self.expand_match_alts_into_match(&decl.arg(3), true) };
+            let val_stx = if decl.kind() == self.k.let_id_decl { decl.arg(4) } else { self.expand_match_alts_into_match(&decl, &decl.arg(3), true) };
             let termination = self.termination_suffix(&d.arg(3))?;
             views.push(LetRecDeclView { attrs, short, decl_name, binders: decl.arg(1), nbinders, ty, mvar, val_stx, termination });
         }

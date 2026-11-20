@@ -1216,7 +1216,7 @@ impl<C: Core> Elab<C> {
         let (private, mut val) = if decl.kind() == self.k.struct_inst_field_def {
             (decl.arg(1).nargs() > 0, decl.arg(2))
         } else if decl.kind() == self.k.struct_inst_field_eqns {
-            (decl.arg(0).nargs() > 0, self.expand_match_alts_into_match(&decl.arg(1), false))
+            (decl.arg(0).nargs() > 0, self.expand_match_alts_into_match(field, &decl.arg(1), false))
         } else {
             return None;
         };

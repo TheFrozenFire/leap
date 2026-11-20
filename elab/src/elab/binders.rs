@@ -209,7 +209,7 @@ impl<C: Core> Elab<C> {
     pub fn elab_fun(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let b = stx.arg(1);
         if b.kind() == self.k.match_alts {
-            let e = self.expand_match_alts_into_match(&b, false);
+            let e = self.expand_match_alts_into_match(stx, &b, false);
             return self.elab_term(&e, expected, true, true);
         }
         if b.kind() != self.k.basic_fun {

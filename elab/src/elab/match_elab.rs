@@ -80,60 +80,59 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `expandMatchAltsIntoMatch`: `fun x₁ … xₙ => match x₁, …, xₙ with alts` (`@fun` when `explicit`), one
     /// fresh variable per pattern of the first alternative.
-    pub(super) fn expand_match_alts_into_match(&mut self, alts: &Syntax, explicit: bool) -> Syntax {
+    pub(super) fn expand_match_alts_into_match(&mut self, reference: &Syntax, alts: &Syntax, explicit: bool) -> Syntax {
         let none = Syntax::node(self.k.null, vec![]);
-        self.match_alts_into_match(alts, explicit, &none)
+        self.match_alts_into_match(reference, alts, explicit, &none)
     }
 
     /// Lean's `expandMatchAltsWhereDecls`: as `expand_match_alts_into_match` (with `@fun`), the `where` declarations
     /// of `matchAlts Termination.suffix (whereDecls)?` around the `match`.
     pub(super) fn expand_match_alts_where_decls(&mut self, maw: &Syntax) -> Syntax {
-        self.match_alts_into_match(&maw.arg(0), true, &maw.arg(2))
+        self.match_alts_into_match(maw, &maw.arg(0), true, &maw.arg(2))
     }
 
     /// The `fun`s and `match` of the alternatives `alts`, the optional `where` declarations `where_opt` around the
     /// `match`.
-    fn match_alts_into_match(&mut self, alts: &Syntax, explicit: bool, where_opt: &Syntax) -> Syntax {
-        let n = alts.arg(0).arg(0).arg(1).arg(0).args().iter().filter(|p| p.atom_val() != Some(",")).count();
-        let xs: Vec<Name> = (0..n).map(|_| self.macro_scoped("x")).collect();
-        let mut discrs = Vec::new();
-        for (i, &x) in xs.iter().enumerate() {
-            if i > 0 {
-                discrs.push(Syntax::atom(","));
-            }
-            discrs.push(Syntax::node(self.k.match_discr, vec![Syntax::node(self.k.null, vec![]), Syntax::ident(x)]));
+    fn match_alts_into_match(&mut self, reference: &Syntax, alts: &Syntax, explicit: bool, where_opt: &Syntax) -> Syntax {
+        use super::stx_tmpl::Bind::{Many, One};
+        let n = alts.arg(0).arg(0).arg(1).arg(0).args().iter().step_by(2).count();
+        let info = reference.synth_info();
+        let mut xs = Vec::with_capacity(n);
+        let mut discrs = Vec::with_capacity(n);
+        for _ in 0..n {
+            let x = Syntax::with_info(crate::syntax::Node::Ident(self.macro_scoped("x"), Vec::new()), info);
+            let discr = self.stx_with_info(info, r#"(Lean.Parser.Term.matchDiscr (null) (Lean.Parser.Term.explicit "@" $x))"#,
+                &[("x", One(x.clone()))]);
+            xs.push(x);
+            discrs.push(discr);
         }
-        let null = |me: &Self, v: Vec<Syntax>| Syntax::node(me.k.null, v);
+        let comma = Syntax::with_info(crate::syntax::Node::Atom(",".into()), info);
+        let discrs = Syntax::sep(self.k.null, discrs, comma);
         let alts = self.clear_in_match_alts(alts, &xs);
-        let mut body = Syntax::node(
-            self.k.match_,
-            vec![Syntax::atom("match"), null(self, vec![]), null(self, vec![]), null(self, discrs), Syntax::atom("with"), alts],
-        );
+        let mut body = self.stx_with_info(info, r#"(Lean.Parser.Term.match "match" (null) (null) (null $ds*) "with" $as)"#,
+            &[("ds", Many(discrs.args().to_vec())), ("as", One(alts))]);
         if where_opt.nargs() > 0 {
             body = self.expand_where_decls(&where_opt.arg(0), body);
         }
-        for &x in xs.iter().rev() {
-            let bf = Syntax::node(self.k.basic_fun, vec![null(self, vec![Syntax::ident(x)]), null(self, vec![]), Syntax::atom("=>"), body]);
-            let f = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), bf]);
-            body = if explicit { Syntax::node(self.k.explicit, vec![Syntax::atom("@"), f]) } else { f };
+        for x in xs.into_iter().rev() {
+            body = self.stx_with_info(info, r#"(Lean.Parser.Term.fun "fun" (Lean.Parser.Term.basicFun (null $x) (null) "=>" $body))"#,
+                &[("x", One(x)), ("body", One(body))]);
+            if explicit {
+                body = self.stx_with_info(info, r#"(Lean.Parser.Term.explicit "@" $body)"#, &[("body", One(body))]);
+            }
         }
         body
     }
 
     /// Lean's `clearInMatch`: each alternative's right-hand side as `clear% xₙ; …; clear% x₁; rhs`.
-    fn clear_in_match_alts(&self, alts: &Syntax, xs: &[Name]) -> Syntax {
-        let cleared: Vec<Syntax> = (alts.arg(0).args().iter())
-            .map(|alt| {
-                let mut args = alt.args().to_vec();
-                for &x in xs {
-                    args[3] = Syntax::node(self.k.term_clear, vec![Syntax::atom("clear%"), Syntax::ident(x), Syntax::atom(";"), args[3].clone()]);
-                }
-                Syntax::node(alt.kind(), args)
-            })
-            .collect();
-        let mut args = alts.args().to_vec();
-        args[0] = Syntax::node(self.k.null, cleared);
-        Syntax::node(alts.kind(), args)
+    fn clear_in_match_alts(&self, alts: &Syntax, xs: &[Syntax]) -> Syntax {
+        let cleared = alts.arg(0).args().iter().map(|alt| {
+            let rhs = xs.iter().fold(alt.arg(3), |rhs, x| {
+                Syntax::node(self.k.term_clear, vec![Syntax::atom("clear%"), x.clone(), Syntax::atom(";"), rhs])
+            });
+            alt.set_arg(3, rhs)
+        }).collect();
+        alts.set_arg(0, Syntax::node(self.k.null, cleared))
     }
 
     /// Lean's `elabClear`, `clear% x; e`: `e` without the local `x` when neither the expected type nor another local
