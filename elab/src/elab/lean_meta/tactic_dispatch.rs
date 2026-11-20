@@ -1,0 +1,166 @@
+//! Lean.Elab.Tactic.Basic's ordered macro and tactic handler search.
+use super::*;
+use crate::elab::syntax_cmds::native_macro::NativeMacro;
+use crate::meta::Ex;
+use std::rc::Rc;
+
+enum Handler {
+    Module(Rc<NativeMacro>),
+    Macro(u32, bool),
+    Tactic(u32, bool),
+}
+
+struct TacticFailure<S> {
+    exception: Ex,
+    branch: crate::elab::app::ElabBranch<S>,
+    goals: Goals,
+    lctx: crate::meta::Ctx,
+    trees: Vec<crate::elab::info_tree::Tree>,
+    holes: crate::elab::info_tree::InfoAssignment,
+}
+
+impl<C: Core> Meta<C> {
+    fn no_fallback(&mut self, decl: Name) -> R<bool> {
+        let rt = &mut self.rt;
+        let module = rt.host.elab().module;
+        let env = env::environment(rt, module).map_err(|Trap(t)| Ex::error(t))?;
+        let f = rt.host.fns.no_fallback_attr;
+        let attr = env::State(rt.call(f, &[]).map_err(|Trap(t)| Ex::error(t))? as O);
+        let decl = syntax::lean_name(&mut rt.host, decl);
+        let has_tag = rt.host.fns.has_tag;
+        rt.call_borrowing(has_tag, &[attr.0 as u64, env.0 as u64, decl as u64])
+            .map(|v| v != 0).map_err(|Trap(t)| Ex::error(t))
+    }
+
+    fn tactic_handler(&mut self, kind: &str, f: u32, core: bool, stx: &Stx, goals: &mut Goals) -> Result<Option<R<()>>, String> {
+        let caller = self.rt.host.sync.suspend();
+        let core_state = self.rt.host.core_state;
+        if let Some(s) = core_state { frame::take_macro_scope(s); }
+        let stx = syntax::to_lean(&mut self.rt.host, stx);
+        let el = self.rt.host.elab();
+        let (lctx, transparency) = (el.m.lctx(), el.m.transparency());
+        let result = self.core_run(core, kind, |m| m.run_tactic(f, stx, goals));
+        self.rt.host.sync.resume(caller);
+        let el = self.rt.host.elab();
+        el.m.set_transparency(transparency);
+        el.m.set_lctx(lctx);
+        if let Some(s) = core_state { frame::give_macro_scope(s); }
+        Ok(result?.map(|out| {
+            *goals = out.goals;
+            out.result
+        }))
+    }
+}
+
+impl<C: Core> Elab<C> {
+    pub(super) fn lean_meta_tactic_go(&mut self, meta: &mut Meta<C>, kind: &str, stx: &Stx, goals: &mut Goals) -> Option<R<()>> {
+        let key = NameKey(syntax::lean_name(&mut meta.rt.host, stx.kind()));
+        let locals = self.module_macros_for(stx.kind());
+        let mut entries = Vec::new();
+        let table = std::mem::take(&mut meta.rt.host.macros);
+        for f in meta.applicable(Table::Macros, &table, key) {
+            let name = self.m.n(&meta.rt.name_of(f));
+            let h = match locals.iter().find(|m| m.decl == name) {
+                Some(m) => Handler::Module(m.clone()),
+                None => Handler::Macro(f, meta.is_core(&table, key, f)),
+            };
+            entries.push((name, h));
+        }
+        meta.rt.host.macros = table;
+        // A freshly elaborated macro can run natively before its compiled function enters the runtime.
+        let mut local_entries: Vec<_> = locals.into_iter().filter(|m| !entries.iter().any(|(n, _)| *n == m.decl))
+            .map(|m| (m.decl, Handler::Module(m))).collect();
+        local_entries.append(&mut entries);
+        let table = std::mem::take(&mut meta.rt.host.tactics);
+        for f in meta.applicable(Table::Tactics, &table, key) {
+            let name = self.m.n(&meta.rt.name_of(f));
+            local_entries.push((name, Handler::Tactic(f, meta.is_core(&table, key, f))));
+        }
+        meta.rt.host.tactics = table;
+        if local_entries.is_empty() { return None; }
+        Some(self.eval_handlers(meta, kind, stx, goals, local_entries))
+    }
+
+    fn eval_handlers(&mut self, meta: &mut Meta<C>, kind: &str, stx: &Stx, goals: &mut Goals, entries: Vec<(Name, Handler)>) -> R<()> {
+        let base = self.save_elab();
+        let base_goals = goals.clone();
+        let base_lctx = self.m.lctx();
+        let tree_start = self.info.trees.len();
+        let holes = self.info.assignment.clone();
+        let mut last = None;
+        let mut entries = entries.into_iter().peekable();
+        while let Some((decl, h)) = entries.next() {
+            let result = self.run_entry(meta, kind, decl, h, stx, goals)?;
+            match result {
+                Some(Ok(())) => return Ok(()),
+                Some(Err(ex @ (Ex::Error(_) | Ex::AbortTactic))) => {
+                    if entries.peek().is_none() || meta.no_fallback(decl)? { return Err(ex); }
+                    // Only the most recent real failure can be selected by throwExs.
+                    last = Some(TacticFailure {
+                        exception: ex,
+                        branch: self.elab_branch(&base),
+                        goals: goals.clone(),
+                        lctx: self.m.lctx(),
+                        trees: self.info.trees.split_off(tree_start),
+                        holes: self.info.assignment.clone(),
+                    });
+                }
+                Some(Err(ex)) => return Err(ex),
+                None => {}
+            }
+            self.restore_elab(&base);
+            goals.clone_from(&base_goals);
+            self.m.set_lctx(base_lctx);
+            self.info.trees.truncate(tree_start);
+            self.info.assignment = holes.clone();
+        }
+        if let Some(failed) = last {
+            self.goto_elab(&base, &failed.branch);
+            *goals = failed.goals;
+            self.m.set_lctx(failed.lctx);
+            self.info.trees.extend(failed.trees);
+            self.info.assignment = failed.holes;
+            return Err(failed.exception);
+        }
+        err(format!("Unexpected syntax\n  {kind}"))
+    }
+
+    /// A declined handler leaves no failure for throwExs. Runtime faults in the bridge
+    /// escape the search independently of ordinary errors from Lean handlers.
+    fn run_entry(&mut self, meta: &mut Meta<C>, kind: &str, decl: Name, h: Handler, stx: &Stx, goals: &mut Goals) -> R<Option<R<()>>> {
+        let expansion = match h {
+            Handler::Tactic(f, core) => return meta.tactic_handler(kind, f, core, stx, goals).map_err(Ex::error),
+            Handler::Module(m) => Ok(self.expand_module_macro(&m, stx)),
+            Handler::Macro(f, core) => match self.native_macro(decl) {
+                Some(native) => native(self, stx),
+                None => {
+                    let input = syntax::to_lean(&mut meta.rt.host, stx);
+                    match meta.core_run(core, kind, |m| m.expand_one(f, input)) {
+                        Ok(out) => Ok(out.map(|out| {
+                            let s = syntax::of_lean(&mut meta.rt.host, out);
+                            dec(out);
+                            self.fresh_macro_scope();
+                            s
+                        })),
+                        Err(msg) if msg.starts_with("meta layer:") => return err(msg),
+                        Err(msg) => err(msg),
+                    }
+                }
+            }
+        };
+        Ok(match expansion {
+            Ok(Some(s)) => Some(self.with_macro_expansion_info(stx, &s, |me| me.eval_tactic(&s, goals))),
+            Ok(None) => None,
+            Err(e) => Some(Err(e)),
+        })
+    }
+
+    pub(in crate::elab) fn lean_builtin_tactic(&mut self, decl: &str, goals: &mut Goals) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return err(format!("{decl} needs the meta layer")) };
+        let Some(f) = meta.rt.find_str(decl) else { return err(format!("meta layer: no IR for {decl}")) };
+        let saved = std::mem::replace(&mut meta.rt.host.elab, self);
+        let result = meta.tactic_handler(decl, f, true, &Stx::missing(), goals);
+        meta.rt.host.elab = saved;
+        result.map_err(Ex::error)?.unwrap_or_else(|| err(format!("unsupported syntax {decl}")))
+    }
+}

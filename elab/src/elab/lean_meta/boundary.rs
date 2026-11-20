@@ -1560,7 +1560,7 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
                 Ok(r as u64)
             }
         }
-        e => meta_error(rt, &format!("{e:?}")),
+        crate::meta::Ex::Internal(ex) => Ok(super::syntax::mk(1, &[ex.value.into_object()]) as u64),
     }
 }
 

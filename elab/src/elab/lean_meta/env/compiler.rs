@@ -95,7 +95,7 @@ mod tests {
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
             let env = environment(rt, Name::ANON).unwrap();
-            let attribute = State(rt.call(rt.host.fns.never_extract[0], &[]).unwrap() as O);
+            let attribute = State(rt.call(rt.host.fns.never_extract_attr, &[]).unwrap() as O);
             let ext = unsafe { ctor_get(ctor_get(attribute.0, 1), 0) };
             let s = state(rt, ext, exts_version(env_exts(env.0).unwrap()).unwrap()).unwrap();
             let tagged = State(lean_rt::images::mk_name("NeverExtractFixture.tagged"));
@@ -266,7 +266,7 @@ fn has_never_extract<C: Core>(rt: &mut Rt<H<C>>, env: O, mut name: O) -> R<bool>
             prefix = parent;
         }
     }
-    let [attribute, has_tag] = rt.host.fns.never_extract;
+    let (attribute, has_tag) = (rt.host.fns.never_extract_attr, rt.host.fns.has_tag);
     let attribute = State(rt.call(attribute, &[])? as O);
     loop {
         if rt.call_borrowing(has_tag, &[attribute.0 as u64, env as u64, name as u64])? != 0 { return Ok(true); }

@@ -792,10 +792,10 @@ def simplifyOrSplitMatcherIf : Tactic.Tactic := fun _ => Tactic.liftMetaTactic f
   let some (pos, neg) ← splitIfTarget? g (useNewSemantics := true) | failure
   return [← trySubst pos.mvarId pos.fvarId, neg.mvarId]
 
-/-- Run one tactic elaborator. Both a tactic abort and normal completion carry the goals at exit. -/
+/-- A tactic handler returns the goal list at the point where it succeeded or threw. -/
 inductive TacticResult where
   | done (goals : List MVarId)
-  | aborted (goals : List MVarId)
+  | failed (goals : List MVarId) (exception : Exception)
 
 def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) (recover : Bool) :
     IO (Out TacticResult) :=
@@ -803,9 +803,7 @@ def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : S
     markTermStateRoot
     let run : Tactic.TacticM TacticResult := Tactic.tryCatch
       (do tac stx; return .done (← Tactic.getUnsolvedGoals))
-      fun ex => do
-        if isAbortTacticException ex then return .aborted (← Tactic.getGoals)
-        throw ex
+      fun ex => return .failed (← Tactic.getGoals) ex
     run.run { elaborator, recover } |>.run' { goals }
 
 /-- The term elaborator `elabFn` on `stx` with expected type `expectedType?`: the term, its metavariables

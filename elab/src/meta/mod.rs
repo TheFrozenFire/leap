@@ -357,6 +357,7 @@ pub enum Ex {
     AbortTerm,
     /// Stop the current tactic sequence after logging errors (Lean’s `throwAbortTactic`).
     AbortTactic,
+    Internal(crate::elab::lean_meta::InternalException),
 }
 
 pub type R<T> = Result<T, Ex>;

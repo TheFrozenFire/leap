@@ -313,13 +313,12 @@ impl<C: Core> Elab<C> {
             // Lean's `evalTacticSeqBracketed`: `closeUsingOrAdmit` at the closing brace.
             return self.with_ref(&stx.arg(2), |me| me.close_using_or_admit(goals, |me, gs| me.eval_seq_items(&stx.arg(1), gs)));
         }
-        // `expandEval`: the module's own tactic macros are the latest of their kinds, tried before the elaborators
-        // and Lean's own macros (natively ported ones among them), which run when the expansion fails.
-        let mut macro_err = None;
-        if let Some(x) = self.module_macro_expand(stx) {
-            match self.backtracking(goals, |me, gs| me.with_macro_expansion_info(stx, &x, |me| me.eval_tactic(&x, gs))) {
-                Ok(()) => return Ok(()),
-                Err(e) => macro_err = Some(e),
+        if stx.is_missing() {
+            return Ok(());
+        }
+        if k == self.k.tactic_rfl || !self.module_macros_for(k).is_empty() {
+            if let Some(result) = self.lean_meta_tactic(stx, goals) {
+                return result;
             }
         }
         let kk = &self.k;
@@ -365,8 +364,11 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_intro_match {
             return self.tac_intro_match(stx, goals);
         }
-        if k == kk.tactic_rfl {
-            return self.tac_rfl(goals);
+        if k == kk.tactic_eq_refl {
+            return self.tac_eq_refl(goals);
+        }
+        if k == kk.tactic_apply_rfl {
+            return self.tac_apply_rfl(goals);
         }
         if k == kk.tactic_constructor {
             return self.tac_constructor(goals);
@@ -871,9 +873,6 @@ impl<C: Core> Elab<C> {
         }
         if let Some(r) = self.lean_meta_tactic(stx, goals) {
             return r;
-        }
-        if let Some(e) = macro_err {
-            return Err(e);
         }
         err(format!("tactic not supported: {}", self.m.st_ref().names.display(k)))
     }
@@ -1942,22 +1941,10 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// `rfl` (Lean's `MVarId.applyRfl`): the two sides unify (at the ambient transparency), then
-    /// `Eq.refl`, `Iff.refl` or `HEq.refl`, or else the first `@[refl]` lemma for the relation
-    /// that `apply` closes the goal with.
-    /// `rfl`: its macro alternatives, the latest first (`exact Iff.rfl`, `exact HEq.rfl`, `eq_refl`), then
-    /// `apply_rfl`, whose error is the one reported.
+    /// Run the `rfl` syntax with the macro alternatives registered in the current environment.
     pub(super) fn tac_rfl(&mut self, goals: &mut Goals) -> R<()> {
-        for c in ["Iff.rfl", "HEq.rfl"] {
-            let t = self.quoted_global(c);
-            if self.backtracking(goals, |me, gs| me.tac_exact(&t, gs)).is_ok() {
-                return Ok(());
-            }
-        }
-        if self.backtracking(goals, |me, gs| me.tac_eq_refl(gs)).is_ok() {
-            return Ok(());
-        }
-        self.tac_apply_rfl(goals)
+        let stx = Syntax::node(self.k.tactic_rfl, vec![Syntax::atom("rfl")]);
+        self.eval_tactic(&stx, goals)
     }
 
     /// `eq_refl` (`MVarId.refl` under `withAssignableSyntheticOpaque`, as capable as `exact rfl`): the target in whnf
