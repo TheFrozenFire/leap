@@ -653,6 +653,27 @@ def runTerm (s : FrameSpec) (elabFn : Term.TermElab) (stx : Syntax) (expectedTyp
     markTermStateRoot
     instantiateMVars (← elabFn stx expectedType?)
 
+/-- Control effects returned by a source-defined do element's handler. -/
+structure DoControlResult where
+  numRegularExits : Nat
+  reassigns : Array Name
+  breaks : Bool
+  continues : Bool
+  returnsEarly : Bool
+  noFallthrough : Bool
+
+def runDoControlInfo (s : FrameSpec) : IO (Out DoControlResult) := runFrame s do
+  markTermStateRoot
+  let kind := s.ref.getKind
+  for handler in Do.controlInfoElemAttribute.getEntries (← getEnv) kind do
+    let result ← catchInternalId unsupportedSyntaxExceptionId
+      (some <$> handler.value ⟨s.ref⟩) (fun _ => pure none)
+    if let some info := result then
+      return ⟨info.numRegularExits, info.reassigns.toList.toArray, info.breaks, info.continues,
+        info.returnsEarly, info.noFallthrough⟩
+  throwError "No `ControlInfo` inference handler found for `{kind}` in syntax {indentD s.ref}\n\
+    Register a handler with `@[doElem_control_info {kind}]`."
+
 /-! Simprocs of a native simp run: the sets a `simp` call uses, and what a simproc it calls back runs in. -/
 
 /-- `x` in a Core context with `env` and `opts`, its error as text. -/

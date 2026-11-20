@@ -7,7 +7,7 @@ use crate::syntax::Syntax;
 
 /// Lean's `ControlInfo`.
 #[derive(Clone, Debug)]
-pub(super) struct ControlInfo {
+pub(in crate::elab) struct ControlInfo {
     pub breaks: bool,
     pub continues: bool,
     pub returns_early: bool,
@@ -187,7 +187,7 @@ impl<C: Core> Elab<C> {
             let f = self.control_info_opt_seq(fin)?;
             return Ok(info.sequence(&f));
         }
-        err(format!("No `ControlInfo` inference handler found for `{}`", self.m.st_ref().names.display(k)))
+        self.registered_do_control_info(stx)
     }
 
     /// `ofLetOrReassignArrow`.

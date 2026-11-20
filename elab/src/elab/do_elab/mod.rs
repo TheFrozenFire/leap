@@ -18,7 +18,7 @@ use crate::level::{Level, LevelStore};
 use crate::meta::{Ctx, Ex, MKind, R, err};
 use crate::name::{Name, Part};
 use crate::syntax::{Node, Pre, Syntax};
-use control_info::ControlInfo;
+pub(super) use control_info::ControlInfo;
 use std::rc::Rc;
 
 /// An elaborator an `elabToSyntax%` node stands for (Lean's `FixedTermElab`).

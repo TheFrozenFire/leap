@@ -1,0 +1,80 @@
+//! Run source-defined do element handlers with the enclosing term elaborator's state.
+use super::{Elab, Meta, MetaHost, boundary, frame, register_pending, syntax};
+use crate::core::Core;
+use crate::elab::do_elab::ControlInfo;
+use crate::expr::Expr;
+use crate::meta::{Ex, R};
+use crate::syntax::Syntax;
+use lean_rt::interp::{R as RuntimeResult, Rt, Trap};
+use lean_rt::obj::*;
+
+impl<C: Core> Elab<C> {
+    pub(in crate::elab) fn registered_do_control_info(&mut self, stx: &Syntax) -> R<ControlInfo> {
+        self.run_do_handler(stx, &[], |rt, spec| {
+            let f = rt.find_str("Leap.runDoControlInfo").ok_or_else(|| Trap("missing do control info entry point".into()))?;
+            rt.call_borrowing(f, &[spec as u64, bx(0) as u64])
+        }, |rt, value| unsafe {
+            let reassigns = boundary::objs(ctor_get(value, 1)).iter().map(|&n| syntax::native_name(&mut rt.host, n)).collect();
+            Ok(ControlInfo {
+                num_regular_exits: lean_rt::prims::num::nat_u64(ctor_get(value, 0)) as usize,
+                reassigns,
+                breaks: *ctor_scalar(value, 2, 0) != 0,
+                continues: *ctor_scalar(value, 2, 1) != 0,
+                returns_early: *ctor_scalar(value, 2, 2) != 0,
+                no_fallthrough: *ctor_scalar(value, 2, 3) != 0,
+            })
+        })
+    }
+
+    fn run_do_handler<T>(&mut self, reference: &Syntax, roots: &[Expr],
+        run: impl FnOnce(&mut Rt<MetaHost<C>>, O) -> RuntimeResult<u64>,
+        decode: impl FnOnce(&mut Rt<MetaHost<C>>, O) -> RuntimeResult<T>,
+    ) -> R<T> {
+        let meta = Meta::<C>::get().ok_or_else(|| Ex::error("do element handler requires the Lean runtime"))?;
+        let rt = &mut meta.rt;
+        let outer_elab = std::mem::replace(&mut rt.host.elab, self);
+        let versions = rt.host.sync.suspend();
+        let ctx = self.m.lctx();
+        let transparency = self.m.transparency();
+        let core_state = rt.host.core_state;
+        if let Some(cell) = core_state { frame::take_macro_scope(cell); }
+        let trap = |Trap(s)| Ex::error(s);
+        let result = (|| {
+            let stx = syntax::to_lean(&mut rt.host, reference);
+            let mut terms = roots.to_vec();
+            for id in self.m.ctx_fvars(ctx) {
+                let d = self.m.fdecl(id);
+                terms.extend(std::iter::once(d.ty).chain(d.val).filter(|&e| self.m.st_ref().ex.has_any_mvar(e)));
+            }
+            let spec = frame::Owned(frame::spec(rt, frame::FrameIn { lctx: ctx, roots: &terms, ref_stx: stx, command: false }).map_err(trap)?);
+            let mark = rt.host.term_states.roots();
+            let out = run(rt, spec.0);
+            rt.host.term_states.end_roots(mark);
+            let ran = frame::finish(rt, out.map_err(trap)? as O).map_err(trap)?;
+            let levels = unsafe { ctor_get(ran.out.0, frame::OUT_LEVEL_NAMES) };
+            self.level_names = frame::decode_levels(rt, levels);
+            register_pending(rt, unsafe { ctor_get(ran.out.0, frame::OUT_PENDING) }).map_err(trap)?;
+            let value = ran.result.map_err(|ex| match ex {
+                frame::Thrown::Postpone => Ex::Postpone,
+                frame::Thrown::Stuck => Ex::Stuck,
+                frame::Thrown::Abort => Ex::Abort,
+                frame::Thrown::AbortTactic => Ex::AbortTactic,
+                frame::Thrown::AutoBound(n) => Ex::AutoBound(n),
+                frame::Thrown::Error(text) => {
+                    let orig = unsafe { ctor_get(ctor_get(ctor_get(ran.out.0, 0), 0), 0) };
+                    let mut msg = crate::meta::ErrMsg::from(text);
+                    msg.set_ref(&syntax::of_lean(&mut rt.host, orig));
+                    Ex::Error(msg)
+                }
+                other => Ex::error(super::thrown_message(rt, other)),
+            })?;
+            decode(rt, value).map_err(trap)
+        })();
+        self.m.set_lctx(ctx);
+        self.m.set_transparency(transparency);
+        if let Some(cell) = core_state { frame::give_macro_scope(cell); }
+        rt.host.sync.resume(versions);
+        rt.host.elab = outer_elab;
+        result
+    }
+}
