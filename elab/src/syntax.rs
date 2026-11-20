@@ -60,6 +60,15 @@ impl Syntax {
         self.head_info().and_then(|info| info.pos())
     }
 
+    /// Lean's `getPos? (canonicalOnly := true)`: the position of the leftmost token or positioned node when its
+    /// information is original or canonical.
+    pub fn head_pos_canonical(&self) -> Option<u32> {
+        match self.head_info()? {
+            Info::Orig { pos, .. } | Info::Synth { pos, canonical: true, .. } => Some(pos),
+            _ => None,
+        }
+    }
+
     /// The end of the tree's tail, its root's or else its last child's that has one.
     pub fn tail_end(&self) -> Option<u32> {
         let own = match self.1 {
