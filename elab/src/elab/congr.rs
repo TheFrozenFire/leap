@@ -102,7 +102,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `MVarId.heqOfEq`: a goal `a ≍ b` with `a` and `b` of one type becomes `a = b`.
-    fn heq_of_eq(&mut self, g: u32) -> R<u32> {
+    pub(super) fn heq_of_eq(&mut self, g: u32) -> R<u32> {
         let t = self.goal_type(g);
         let t = self.m.whnf_r(t);
         let (f, args) = self.m.st_ref().app_args(t);
