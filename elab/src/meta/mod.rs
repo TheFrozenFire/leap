@@ -132,12 +132,14 @@ pub enum LeanThrow {
     AppTypeMismatch,
     IntroAnnotation,
     SubstInvalidEq,
+    MutualCodomain,
 }
 
 impl LeanThrow {
     pub fn name(self) -> &'static str {
         match self {
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
+            LeanThrow::MutualCodomain => "Leap.throwMutualCodomain",
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
         }
