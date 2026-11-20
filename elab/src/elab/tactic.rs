@@ -1942,7 +1942,7 @@ impl<C: Core> Elab<C> {
             let mut ctx = me.simp_ctx(false, &none, &none, g, false)?;
             ctx.cfg.arith = true;
             let mut main = vec![g];
-            me.simp_location_pub(&mut ctx, &none, &mut main)?;
+            me.simp_location(&mut ctx, &none, &mut main)?;
             me.prune(&mut main);
             if !main.is_empty() {
                 return err("simp +arith left a goal");
