@@ -1089,6 +1089,24 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with LeapMeta"]
+    fn preparsed_nested_actions_use_the_imported_do_elem_category() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            crate::elab::lean_meta::set_imports(&["Lean".into()]);
+            let mut el = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+            assert!(el.parser_view.is_none());
+            let do_expr = Syntax::node(el.k.do_expr, vec![Syntax::ident(el.m.n("act"))]);
+            let term = Syntax::ident(el.m.n("act"));
+            for argument in [do_expr.clone(), term] {
+                let nested = Syntax::node(el.k.nested_action, vec![Syntax::atom("←"), argument]);
+                let (lifts, _) = el.expand_nested_actions(&nested).unwrap();
+                let [binding] = lifts.as_slice() else { panic!("expected one lifted action") };
+                assert!(binding.arg(3).arg(3).struct_eq(&do_expr));
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
     fn zeta_scope_closure_preserves_assignment_application_boundaries() {
         let mut m = Meta::new(Store::empty(), Env::new(vec![]), Default::default());
         let prop = m.st.prop();
