@@ -2,9 +2,9 @@
 # validate-board.sh OUT: the boards of validate.sh's parts in OUT (term-board.txt, verif-board.txt, file-board.md,
 # standin-causes.txt), and passes.txt (passes.py): the passing term and verification lines and the modules built on
 # own imports and compatible with stock; each part's numbers are against stock's baseline for the processor it ran on
-# (cpus.txt). Compares passes.txt with the previous run's (beside OUT, at the closest
-# ancestor of OUT's revision, named in OUT/previous), writes the items it lost to OUT/newly-failing.txt (an rc-check
-# item followed by its report, indented; a report is new unless the previous run reported on that project too), and
+# (cpus.txt). Compares passes.txt with the previous run's (beside OUT, at the closest ancestor of OUT's revision, named
+# in OUT/previous), writes the items it lost to OUT/newly-failing.txt (an rc-check or interp item followed by its
+# report, indented; an rc-check report is new unless the previous run reported on that project too), and
 # prints the changes and the headline numbers. Removes the bulky outputs; the term and verification gates'
 # gate.jsonl (each line's verdict and reason) and elab.jsonl (its instructions) and each project's file-build
 # status.jsonl stay.
@@ -54,7 +54,8 @@ def of_missing(item):
     kind, rest = item.split(' ', 1)
     project = rest.split(' ', 1)[0]
     return (kind == 'term' and 'term' in missing) or (kind == 'verification' and f'verification-{project}' in missing) or \
-        (kind in ('built', 'compatible') and f'files-{project}' in missing) or (kind == 'rc-check' and 'rc-check' in missing)
+        (kind in ('built', 'compatible') and f'files-{project}' in missing) or (kind == 'rc-check' and 'rc-check' in missing) or \
+        (kind == 'interp' and 'interp' in missing)
 sys.dont_write_bytecode = True
 sys.path.insert(0, f'{repo}/bench')
 from passes import passes
@@ -81,8 +82,8 @@ if runs:
         before |= {f'rc-check {p.stem}' for p in (out / 'rc-check').glob('*.log') if p.stem not in ('build', *reported)}
     def report(item):
         kind, rest = item.split(' ', 1)
-        r = out / 'rc-check' / f'{rest}.report'
-        return ''.join(f'    {l}\n' for l in r.read_text().splitlines()) if kind == 'rc-check' and r.exists() else ''
+        r = out / kind / f'{rest}.report'
+        return ''.join(f'    {l}\n' for l in r.read_text().splitlines()) if kind in ('rc-check', 'interp') and r.exists() else ''
     if missing:
         print(f'INCOMPLETE: parts {" ".join(missing)} did not complete; the comparison leaves their items out')
     (out / 'previous').write_text(f'{prev.name}\n')
@@ -116,4 +117,5 @@ find "$out/term" "$out/verification" -type f ! -name gate.jsonl ! -name elab.jso
 find "$out/term" "$out/verification" -depth -type d -empty -delete 2>/dev/null || true
 find "$out/files" -mindepth 2 -maxdepth 2 ! -name status.jsonl -exec rm -rf {} +
 find "$out/rc-check" -mindepth 2 -maxdepth 2 ! -name status.jsonl -exec rm -rf {} + 2>/dev/null || true
+rm -rf "$out"/interp/*/verification "$out"/interp/*/files
 rm -rf "$b"

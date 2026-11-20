@@ -17,6 +17,9 @@ impl<C: Core> Elab<C> {
     }
     /// A private name in the current module, then the effective `import all` modules (Lean's `resolvePrivateName`).
     fn private_name(&mut self, n: Name) -> Option<Name> {
+        if self.module_file && self.exporting() && !self.m.opts().private_in_public {
+            return None;
+        }
         let p = self.m.k().private_prefix;
         let p = self.m.st().names.append(p, self.module);
         let p = self.m.st().names.num(p, 0);
@@ -24,7 +27,7 @@ impl<C: Core> Elab<C> {
         if self.exists(r) {
             return Some(r);
         }
-        if self.module_file && !self.exporting() {
+        if self.module_file {
             for i in 0..self.m.import_all_modules().len() {
                 let module = self.m.import_all_modules()[i];
                 let p = self.m.k().private_prefix;
@@ -421,6 +424,8 @@ mod tests {
         let ty = e.m.st.sort(Level(0));
         e.m.env.push(Const { name: private, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false });
         assert_eq!(e.resolve_global(id), vec![(private, Vec::new())]);
+        e.set_exporting(true);
+        assert!(e.resolve_global(id).is_empty());
     }
 
     #[test]
