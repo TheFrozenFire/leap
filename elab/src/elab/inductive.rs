@@ -22,6 +22,7 @@ pub(super) struct IndView<'a> {
     pub d: Syntax,
     pub ctors: Ctors<'a>,
     pub name: Name,
+    pub user_name: Name,
     pub short: Name,
     pub unsafe_: bool,
     pub explicitly_private: bool,

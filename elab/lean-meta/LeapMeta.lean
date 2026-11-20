@@ -1729,6 +1729,16 @@ def computedFieldsCommand : Command.CommandElab := fun block => do
     { (default : Command.InductiveView) with declName := type[0].getId, computedFields }
   Command.applyComputedFields views
 
+def inductiveDeprecatedSyntax : Command.CommandElab := fun keyword =>
+  Linter.logLintIf Linter.linter.deprecated keyword
+    "`inductive ... :=` has been deprecated in favor of `inductive ... where`"
+
+/-- Check a mutual block's declaration and constructor documentation in declaration order. -/
+def inductiveDocs : Command.CommandElab := fun block => Command.liftTermElabM do
+  Term.withDeclName block[0].getId do
+    for item in block[1].getArgs do
+      withRef item[1] <| addDocString item[0].getId item[2] ⟨item[3]⟩
+
 /-- Save the Markdown comment of a native declaration in the current module's documentation extension. -/
 def markdownDocCommand : Command.CommandElab := fun stx =>
   addMarkdownDocString stx[0].getId ⟨stx[1]⟩

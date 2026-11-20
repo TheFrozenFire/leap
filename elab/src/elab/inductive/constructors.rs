@@ -10,6 +10,11 @@ use crate::syntax::Syntax;
 use rustc_hash::FxHashMap;
 
 impl<C: Core> Elab<C> {
+    pub(in crate::elab) fn user_ctor_name(&mut self, owner: Name, id: &Syntax, mods: &Syntax) -> Name {
+        let n = self.m.st().names.append_scoped(owner, id.ident_name().unwrap_or(Name::ANON));
+        if mods.arg(2).has_atom("private") { self.mk_private_name(n) } else { n }
+    }
+
     pub(super) fn inductive_ctor_name(&mut self, v: &IndView, ctor: &Syntax, mods: &Syntax) -> R<Name> {
         let private = mods.arg(2).has_atom("private");
         let protected = mods.arg(3).has_atom("protected");
@@ -35,8 +40,12 @@ impl<C: Core> Elab<C> {
         if v.d.kind() == self.k.coinductive && self.m.st_ref().names.has_macro_scopes(id) {
             return err("Coinductive predicates are not allowed inside of macro scopes");
         }
-        let n = self.m.st().names.append_scoped(v.name, id);
-        let name = if private { self.mk_private_name(n) } else { n };
+        let mut name = self.user_ctor_name(v.user_name, &ctor.arg(3), mods);
+        if v.user_name != v.name {
+            let names = &mut self.m.st().names;
+            let prefix = names.str(names.prefix(name), "_functor");
+            name = names.mk(prefix, names.part(name));
+        }
         if self.m.find(name).is_some() {
             return err(format!("'{}' has already been declared", self.m.st_ref().names.display(name)));
         }

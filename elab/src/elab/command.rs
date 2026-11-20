@@ -35,6 +35,7 @@ pub enum HandlerCommand {
     Elaborate(Stx),
     /// Resume the handler after the preceding target's declarations have entered the environment.
     Derive { class: Name, targets: std::vec::IntoIter<Name> },
+    InductiveDocsAndAttrs { docs: Vec<Syntax>, attributes: Vec<(Name, Vec<Syntax>)> },
 }
 
 /// The deriving handler's namespace and the visibility set by `applyDerivingHandlers`.
@@ -93,6 +94,9 @@ impl<C: Core> Elab<C> {
         }
         let result = match cmd {
             HandlerCommand::Elaborate(stx) => self.elab_command(&stx),
+            HandlerCommand::InductiveDocsAndAttrs { docs, attributes } => {
+                self.inductive_docs_and_attrs(&docs, &attributes).and_then(|()| self.finish_command())
+            }
             HandlerCommand::Derive { class, targets } => {
                 self.derive_targets(class, targets).and_then(|()| self.finish_command())
             }
@@ -712,6 +716,21 @@ impl<C: Core> Elab<C> {
         let private = self.decl_private(&mods);
         // A block with a `coinductive` command elaborates its types as the flat inductive predicates `p._functor`.
         let coinductive = cmds.iter().any(|c| c.arg(1).kind() == self.k.coinductive);
+        for cmd in cmds {
+            let d = cmd.arg(1);
+            if d.kind() != self.k.structure {
+                for ctor in d.arg(4).args() {
+                    let leading = ctor.arg(0);
+                    if leading.nargs() > 0 && ctor.arg(2).arg(0).nargs() > 0 {
+                        self.log_command_error_at(&leading.arg(0), "Duplicate doc string")?;
+                    }
+                }
+                let keyword = d.arg(3);
+                if keyword.arg(0).atom_val() == Some(":=") {
+                    self.lean_builtin_command("Leap.inductiveDeprecatedSyntax", "inductive syntax", false, &keyword.to_stx())?;
+                }
+            }
+        }
         if let Some((first, second, msg)) = self.inductive_name_conflict(cmds, &names, coinductive) {
             self.log_command_error_at(&first, &msg)?;
             return self.log_command_error_at(&second, &msg);
@@ -776,7 +795,7 @@ impl<C: Core> Elab<C> {
             };
             let id = d.arg(1).arg(0).ident_name().ok_or_else(|| Ex::Error("inductive name expected".into()))?;
             let short = self.short_decl_name(id, namespaced, cmds[i].arg(0).arg(3).has_atom("protected"))?;
-            Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], short, unsafe_: cmds[i].arg(0).arg(5).nargs() != 0, explicitly_private: cmds[i].arg(0).arg(2).has_atom("private") })
+            Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], user_name: users[i], short, unsafe_: cmds[i].arg(0).arg(5).nargs() != 0, explicitly_private: cmds[i].arg(0).arg(2).has_atom("private") })
         }).collect::<R<_>>()?;
         let declaration_namespace = self.scope.ns;
         let before_aux = self.aux_decls.len();
@@ -888,6 +907,10 @@ impl<C: Core> Elab<C> {
                 self.add_injective_theorems(t)?;
             }
         }
+        if coinductive {
+            self.elab_coinductive(cmds, &users, &types, &attrs, exported)?;
+            return self.postprocess_inductives(cmds, users, attrs, declaration_namespace);
+        }
         if ds.iter().any(|d| d.kind() != self.k.structure && d.arg(5).nargs() > 0) {
             let block = ds.iter().zip(&names).map(|(d, &name)| {
                 let fields = if d.kind() == self.k.structure { Syntax::missing() } else { d.arg(5).arg(0).arg(1) };
@@ -898,9 +921,6 @@ impl<C: Core> Elab<C> {
             let result = self.lean_builtin_command("Leap.computedFieldsCommand", "computed fields", false, &fields);
             self.scope.ns = namespace;
             result?;
-        }
-        if coinductive {
-            return self.elab_coinductive(cmds, &users, &types, &attrs, exported);
         }
         let mut projections = Vec::with_capacity(structures.len());
         for (name, state) in &mut structures {
@@ -928,13 +948,68 @@ impl<C: Core> Elab<C> {
                 self.publish_pending_entries();
             }
         }
-        let namespace = std::mem::replace(&mut self.scope.ns, declaration_namespace);
-        let derived = self.derive_block(cmds, &names);
-        self.scope.ns = namespace;
-        derived?;
-        for (&n, a) in names.iter().zip(&attrs) {
+        self.postprocess_inductives(cmds, users, attrs, declaration_namespace)
+    }
+
+    /// Lean runs deriving through the generated commands, then checks doc comments in
+    /// the extended environment, then runs the after-compilation attributes.
+    fn postprocess_inductives(&mut self, cmds: &[Syntax], names: Vec<Name>, attrs: Vec<Vec<Syntax>>, ns: Name) -> R<()> {
+        let original = std::mem::replace(&mut self.scope.ns, ns);
+        let result = (|| {
+            self.derive_block(cmds, &names)?;
+            let mut docs = Vec::new();
+            for (cmd, &name) in cmds.iter().zip(&names) {
+                let d = cmd.arg(1);
+                let doc = cmd.arg(0).arg(0);
+                if doc.nargs() > 0 {
+                    docs.push(self.inductive_doc(name, d.arg(1), d.arg(2).arg(0), doc.arg(0)));
+                }
+                if d.kind() == self.k.structure {
+                    let ctor = d.arg(4).arg(1).arg(0);
+                    let doc = ctor.arg(0).arg(0);
+                    if doc.nargs() > 0 && let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.find(name).map(|c| &c.kind) {
+                        docs.push(self.inductive_doc(ctors[0], ctor.arg(1), ctor.arg(2), doc.arg(0)));
+                    }
+                } else {
+                    for ctor in d.arg(4).args() {
+                        let leading = ctor.arg(0);
+                        let mods = ctor.arg(2);
+                        let doc = if leading.nargs() > 0 { leading } else { mods.arg(0) };
+                        if doc.nargs() > 0 {
+                            let id = ctor.arg(3);
+                            let n = self.user_ctor_name(name, &id, &mods);
+                            docs.push(self.inductive_doc(n, id, ctor.arg(4).arg(0), doc.arg(0)));
+                        }
+                    }
+                }
+            }
+            let attributes: Vec<_> = names.into_iter().zip(attrs).collect();
+            if docs.is_empty() && attributes.iter().all(|(_, a)| a.is_empty()) {
+                return Ok(());
+            }
+            if self.effects.commands.is_empty() {
+                self.inductive_docs_and_attrs(&docs, &attributes)
+            } else {
+                self.queue_handler_command(HandlerCommand::InductiveDocsAndAttrs { docs, attributes });
+                Ok(())
+            }
+        })();
+        self.scope.ns = original;
+        result
+    }
+
+    fn inductive_doc(&self, name: Name, reference: Syntax, binders: Syntax, doc: Syntax) -> Syntax {
+        Syntax::node(self.k.null, vec![Syntax::ident(name), reference, binders, doc])
+    }
+
+    fn inductive_docs_and_attrs(&mut self, docs: &[Syntax], attrs: &[(Name, Vec<Syntax>)]) -> R<()> {
+        if !docs.is_empty() {
+            let block = Syntax::node(self.k.null, vec![Syntax::ident(attrs[0].0), Syntax::node(self.k.null, docs.to_vec())]);
+            self.lean_builtin_command("Leap.inductiveDocs", "inductive documentation", false, &block.to_stx())?;
+        }
+        for (n, a) in attrs {
             self.decl_attrs = true;
-            let applied = self.apply_decl_attrs_at(n, a, true);
+            let applied = self.apply_decl_attrs_at(*n, a, true);
             self.decl_attrs = false;
             applied?;
         }
