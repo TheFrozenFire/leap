@@ -90,6 +90,9 @@ impl<C: Core> Elab<C> {
             let s = Syntax::node(self.k.do_if, vec![Syntax::atom("if"), cond, Syntax::atom("then"), then, self.null(vec![]), els]);
             return self.elab_do_elem(ctx, &s, dec, true);
         }
+        if k == kk.do_assertion {
+            return self.elab_do_assertion(ctx, stx, dec);
+        }
         if k == kk.do_skip {
             let dec = self.ensure_unit_at(ctx, dec, &stx.arg(0))?;
             return self.continue_with_unit(ctx, dec);

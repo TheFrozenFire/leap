@@ -172,6 +172,7 @@ kinds! {
     do_continue = "Lean.Parser.Term.doContinue",
     do_return = "Lean.Parser.Term.doReturn",
     do_dbg_trace = "Lean.Parser.Term.doDbgTrace",
+    do_assertion = "Lean.Parser.Term.doAssertion",
     do_assert = "Lean.Parser.Term.doAssert",
     term_assert = "Lean.Parser.Term.assert",
     term_panic = "Lean.Parser.Term.panic",

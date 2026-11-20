@@ -1,5 +1,5 @@
 //! The invariant and termination clauses of collection and unbounded loops (BuiltinDo.For).
-use super::{DoCtx, MutVar};
+use super::{DoCont, DoCtx, MutVar};
 use crate::core::Core;
 use crate::elab::Elab;
 use crate::elab::log::Severity;
@@ -18,11 +18,11 @@ pub(super) struct ForInApp<'a> {
 }
 
 impl<C: Core> Elab<C> {
-    pub(super) fn warn_loop_annotation(&mut self, keyword: &Syntax) -> R<()> {
+    pub(super) fn warn_intrinsic_syntax(&mut self, keyword: &Syntax, kind: &str) -> R<()> {
         if self.scope_option("experimental.intrinsic").as_deref() != Some("true") {
             let what = keyword.atom_val().unwrap_or_default();
             self.log_at(keyword, Severity::Warning, format!(
-                "The `{what}` clause is part of the experimental intrinsic verification syntax; `set_option experimental.intrinsic true` acknowledges its experimental status and silences this warning."
+                "The `{what}` {kind} is part of the experimental intrinsic verification syntax; `set_option experimental.intrinsic true` acknowledges its experimental status and silences this warning."
             ).into())?;
         }
         Ok(())
@@ -113,8 +113,34 @@ impl<C: Core> Elab<C> {
         let mut args = vec![self.expr_syntax(g.xs), self.expr_syntax(g.init), self.expr_syntax(g.body)];
         args.extend(annotations);
         let call = self.ds_app(Syntax::ident(gadget), args);
-        let scoped = self.stx(r#"(Lean.Parser.Term.open "open" (Lean.Parser.Command.openScoped "scoped" (null `Std.WP `Lean.Order)) "in" $call)"#, &[("call", One(call))]);
         let ty = self.monad_app(ctx, g.sigma);
+        self.elab_wp_gadget(call, ty)
+    }
+
+    pub(super) fn elab_do_assertion(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
+        let keyword = stx.arg(0);
+        let assertion = stx.arg(1);
+        let predicate = if assertion.kind() == self.k.basic_fun {
+            Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), assertion])
+        } else {
+            assertion
+        };
+        let gadget = self.n("Std.WP.Gadget.assertGadget");
+        if self.m.find(gadget).is_none() {
+            return self.with_ref(&keyword, |_| err("the `assert` element elaborates to a `vcgen` gadget; add `import Std.WP` to use it."));
+        }
+        self.warn_intrinsic_syntax(&keyword, "element")?;
+        let dec = self.ensure_unit_at(ctx, dec, &keyword)?;
+        let head = self.do_global("Std.WP.Gadget.assertGadget");
+        let call = self.ds_app(head, vec![predicate]);
+        let unit = self.punit(ctx);
+        let ty = self.monad_app(ctx, unit);
+        let action = self.elab_wp_gadget(call, ty)?;
+        self.mk_bind_unless_pure(ctx, dec, action)
+    }
+
+    fn elab_wp_gadget(&mut self, call: Syntax, ty: Expr) -> R<Expr> {
+        let scoped = self.stx(r#"(Lean.Parser.Term.open "open" (Lean.Parser.Command.openScoped "scoped" (null `Std.WP `Lean.Order)) "in" $call)"#, &[("call", One(call))]);
         self.elab_ensuring(&scoped, Some(ty))
     }
 

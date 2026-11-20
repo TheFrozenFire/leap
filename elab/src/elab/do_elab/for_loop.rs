@@ -48,7 +48,7 @@ impl<C: Core> Elab<C> {
         let invariant = stx.arg(2).args().first().cloned();
         let decreasing = stx.arg(3).args().first().cloned();
         for clause in invariant.iter().chain(&decreasing) {
-            self.warn_loop_annotation(&clause.arg(0))?;
+            self.warn_intrinsic_syntax(&clause.arg(0), "clause")?;
         }
         let decls: Vec<Syntax> = stx.arg(1).args().iter().filter(|d| d.atom_val().is_none()).cloned().collect();
         let [d] = decls.as_slice() else { return err("`for` over several collections not expanded") };
