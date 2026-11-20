@@ -97,13 +97,15 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let mut m = crate::load(snap.to_str().expect("a path in UTF-8"));
     startup_phase("native environment", &mut phase);
     let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
+    #[derive(serde::Deserialize)]
+    struct VisibilityHeader { module: bool }
     for k in layout.deps..layout.names.len() {
         let name = crate::info::name(&mut m.st.names, &serde_json::Value::Array(
             layout.names[k].split('.').map(|c| serde_json::Value::String(c.into())).collect()));
         let imports: Vec<(u32, bool, bool, bool)> =
             layout.imports[k].iter().map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m'))).collect();
-        // Every project module is a `module` file: the build checks it against the header it parses.
-        modules.add_module(name, &imports, true);
+        let header: VisibilityHeader = serde_json::from_str(&visibility[&layout.stock[k]]).expect("module flag in visibility.jsonl");
+        modules.add_module(name, &imports, header.module);
     }
     m.modules = Some(modules);
     m.info.cache_views(&snap);
