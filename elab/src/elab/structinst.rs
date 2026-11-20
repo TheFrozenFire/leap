@@ -333,9 +333,8 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `mkCtorHeader`: the constructor's universe levels and parameters as fresh metavariables (the
-    /// instance-implicit ones synthetic), the structure type over them unified with the expected type `wt` when
-    /// known, and the instance parameters synthesized. Returns the levels, the parameters and the structure type.
+    /// Lean's `mkCtorHeader`: apply the flat constructor to fresh parameters, unify the structure with its
+    /// expected type, and synthesize the instance parameters before elaborating its fields.
     fn ctor_header(&mut self, sname: Name, wt: Option<Expr>) -> R<CtorHeader> {
         let Some((ctor, nparams, _)) = self.m.is_structure_like(sname) else { return err("structure expected") };
         let flat = self.m.st().names.str(ctor, "_flat_ctor");
@@ -750,9 +749,9 @@ impl<C: Core> Elab<C> {
             let raw = self.m.instantiate_beta_rev(raw, &args);
             let d = self.m.consume_type_annotations(raw);
             let v = if let Some(f) = fields.iter().find(|f| f.name == fname) {
-                let d = self.normalize_field_type(d, top)?;
                 match f.val {
                     FieldVal::Term(ref stx) => {
+                        let d = self.normalize_field_type(d, top)?;
                         let stx = stx.clone();
                         let v = self.elab(&stx, Some(d))?;
                         self.ensure_has_type(Some(d), v)?
