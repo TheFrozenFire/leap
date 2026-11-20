@@ -607,7 +607,9 @@ impl<C: Core> Elab<C> {
         })();
         self.decl_attrs = false;
         applied?;
-        Ok(())
+        // `addPreDefInfo`.
+        let selection = self.declaration_selection_ref(&c.arg(1));
+        self.add_decl_binder_info(&selection, name, true)
     }
 
     /// The Markdown branch of Lean's `addDocString`, which later commands can look up by declaration name.
@@ -870,7 +872,27 @@ impl<C: Core> Elab<C> {
             self.decl_attrs = false;
             applied?;
         }
-        Ok(())
+        // `addTermInfoViews`: each type's name, and each constructor's written in the source, binds its constant.
+        self.with_save_info_context(|me| {
+            for (c, &n) in cmds.iter().zip(&names) {
+                let d = c.arg(1);
+                me.add_decl_binder_info(&d.arg(1), n, false)?;
+                if d.kind() == me.k.structure {
+                    continue;
+                }
+                let ctors = match me.m.find(n).map(|k| &k.kind) {
+                    Some(crate::env::Kind::Induct { ctors, .. }) => ctors.clone(),
+                    _ => Vec::new(),
+                };
+                for (ctor, k) in d.arg(4).args().iter().zip(ctors) {
+                    let id = ctor.arg(3);
+                    if id.head_pos_canonical().is_some() {
+                        me.add_decl_binder_info(&id, k, false)?;
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 
     /// `addDecl`'s `addAsAxiom` for an inductive block the kernel refused, against follow-up errors: the first of the
@@ -1608,12 +1630,19 @@ impl<C: Core> Elab<C> {
         use crate::expr::BI;
         use crate::level::LevelStore;
         let quot = self.m.n("Quot");
-        if self.m.env().get(quot).is_some() {
+        // The kernel's `quotInit`: the module sees the quotient primitives already.
+        if self.m.sees_name(quot) && self.m.env().get(quot).is_some_and(|c| matches!(c.kind, Kind::Quot(_))) {
             return Ok(());
         }
         let quot_mk = self.m.n("Quot.mk");
         let quot_lift = self.m.n("Quot.lift");
         let quot_ind = self.m.n("Quot.ind");
+        // The kernel's `add_quot` declares the four primitives under names no constant the module sees has.
+        for n in [quot, quot_mk, quot_lift, quot_ind] {
+            if self.m.sees_name(n) {
+                return err(format!("(kernel) constant has already been declared '{}'", self.m.st_ref().names.display(n)));
+            }
+        }
         let u_name = self.m.n("u");
         let v_name = self.m.n("v");
         let alpha_n = self.m.n("α");

@@ -116,6 +116,13 @@ def msgString (env : Environment) (opts : Options) (m : MessageData) : IO String
 /-- The heartbeat count the running command's budget starts from (`Core.Context.initHeartbeats`), the engine's. -/
 @[extern "leap_init_heartbeats"] opaque initHeartbeats : BaseIO Nat
 
+/-- Whether the running command's elaboration errors are discarded (`suppressElabErrors`: it has a parse error and
+`showPartialSyntaxErrors` is unset), the engine's. -/
+@[extern "leap_suppress_elab_errors"] opaque suppressElabErrors : BaseIO Bool
+
+/-- `Command.Context.suppressElabErrors`. -/
+def commandSuppressElabErrors (ctx : @& Command.Context) : Bool := ctx.suppressElabErrors
+
 /-- The native elaborator's declaration name generator (`Core.State.auxDeclNGen`), which Lean code run on its behalf
 continues. -/
 @[extern "leap_aux_decl_ngen"] opaque auxDeclNGen : BaseIO DeclNameGenerator
@@ -154,30 +161,37 @@ def setCommandMessages (s : Command.State) (messages : MessageLog) : Command.Sta
 
 def allMessages (log : MessageLog) : Array Message := log.reportedPlusUnreported.toArray
 
-/-- A logged message's severity (0 information, 1 warning, 2 error), line, column and text. -/
-def messageParts (m : Message) : BaseIO (Nat × Nat × Nat × String) := do
+/-- Stock `lean`'s first step (`lean_init_search_path`): the search path of `LEAN_PATH` and the toolchain's library,
+which Lean code that finds or imports modules at runtime reads (`searchPathRef`, `findOLean`, `importModules`). -/
+def initSearchPath : IO Unit := do
+  Lean.initSearchPath (← getBuildDir)
+
+/-- A logged message's severity (0 information, 1 warning, 2 error), line, column, end position, error name
+(`errorNameOfKind?`) and text with its caption, as `SerialMessage.toString` prints them. -/
+def messageParts (m : Message) : BaseIO (Nat × Nat × Nat × Option (Nat × Nat) × Option String × String) := do
   let sev := match m.severity with | .information => 0 | .warning => 1 | .error => 2
   let r : Except IO.Error String ← EIO.toBaseIO (MessageData.toString m.data)
   let text := match r with
     | .ok t => t
     | .error e => toString e
-  return (sev, m.pos.line, m.pos.column, text)
+  let text := if m.caption == "" then text else m.caption ++ ":\n" ++ text
+  return (sev, m.pos.line, m.pos.column, m.endPos.map (fun p => (p.line, p.column)), (errorNameOfKind? m.kind).map toString, text)
 
 /-- Render a diagnostic while its environment still has the scope in which it was logged.
 The structured message itself remains in the command log. -/
 def scopedMessageParts (env : Environment) (opts : Options) (m : Message) :
-    BaseIO (Nat × Nat × Nat × String) :=
+    BaseIO (Nat × Nat × Nat × Option (Nat × Nat) × Option String × String) :=
   messageParts { m with data := .withContext { env, mctx := {}, lctx := {}, opts } m.data }
 
 private def messageSeverity (n : Nat) : MessageSeverity :=
   match n with | 0 => .information | 1 => .warning | _ => .error
 
 /-- A plain native message in the file and options of its caller. -/
-def nativeTextMessage (pos stop : Nat) (sev : Nat) (text : String) (opts : Options) : BaseIO Message := do
+def nativeTextMessage (pos : Nat) (stop : Option Nat) (sev : Nat) (text : String) (opts : Options) : BaseIO Message := do
   let (fileName, map) ← fileRef.get
   let sev := messageSeverity sev
   let severity := if sev == .warning && warningAsError.get opts then .error else sev
-  return { fileName, pos := map.toPosition ⟨pos⟩, endPos := map.toPosition ⟨stop⟩, severity, data := text }
+  return { fileName, pos := map.toPosition ⟨pos⟩, endPos := stop.map (map.toPosition ⟨·⟩), severity, data := text }
 
 /-- Start running a command for Lean code. -/
 def beginForward (_ : Unit) : BaseIO Unit :=
@@ -413,7 +427,8 @@ def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
   let ctx : Core.Context := {
     fileName, fileMap, options := fo.options, currNamespace := s.currNamespace, openDecls := s.openDecls,
     maxRecDepth := fo.maxRecDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
-    initHeartbeats, quotContext := s.mainModule, currMacroScope := s.nextMacroScope }
+    initHeartbeats, quotContext := s.mainModule, currMacroScope := s.nextMacroScope,
+    suppressElabErrors := ← suppressElabErrors }
   return ctx
 
 def FrameSpec.coreState (s : FrameSpec) : BaseIO Core.State := do
@@ -567,6 +582,12 @@ def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String)
       (← addMessageContext msg)
     msg.toString
 
+def throwMutualCodomain (first lhs other rhs : Expr) : MetaM Unit := do
+  withOptions (pp.sanitizeNames.set · false) do
+    throwError m!"invalid mutual definition, result types must be in the same universe level, resulting type " ++
+      m!"for `{first.constName!}` is{indentExpr lhs} : {← inferType lhs}\n" ++
+      m!"and for `{other.constName!}` is{indentExpr rhs} : {← inferType rhs}"
+
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
     (← mkHasTypeButIsExpectedMsg actual annotated (trailing? := "due to the provided type annotation"))
@@ -581,6 +602,13 @@ def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :
     let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
       (← addMessageContext (goalsToMessageData goals))
     msg.toString
+
+/-- `Simp.reportDiag` of a native simp tactic's counters (`withSimpDiagnostics`). -/
+def reportSimpDiag (s : FrameSpec) (usedCounts triedCounts : Array (Meta.Origin × Nat)) (congrCounts : Array (Name × Nat)) :
+    IO (Out Unit) :=
+  runFrame s do
+    let toMap {α} [BEq α] [Hashable α] (ps : Array (α × Nat)) : PHashMap α Nat := ps.foldl (fun m p => m.insert p.1 p.2) {}
+    Simp.reportDiag { usedThmCounter := toMap usedCounts, triedThmCounter := toMap triedCounts, congrThmCounter := toMap congrCounts }
 
 /-- Print and log a native placeholder or implicit-argument diagnostic in its registration context. -/
 def logUnassignedMVar (s : FrameSpec) (lead : String) (goal : MVarId) (app? : Option Expr) (extra : String) :
@@ -669,10 +697,17 @@ def simprocsArray (useDefault : Bool) (sets : Array Name) (listed : Array (Name 
       ss ← ss.add n post
     return ss) env opts
 
-/-- `s` with the theorems a native simp run used recorded after its own, in the order it used them
-(`recordSimpTheorem`'s `UsedSimps.insert`). -/
-def simpStateWithUsed (s : Simp.State) (used : Array Meta.Origin) : Simp.State :=
-  { s with usedTheorems := used.foldl (·.insert ·) s.usedTheorems }
+/-- `s` with what a native simp run recorded: the theorems it used, in the order it used them (`recordSimpTheorem`'s
+`UsedSimps.insert`), and its diagnostic counters (`Simp.Diagnostics`) added to `s`'s. -/
+def simpStateWith (s : Simp.State) (used : Array Meta.Origin) (usedCounts triedCounts : Array (Meta.Origin × Nat))
+    (congrCounts : Array (Name × Nat)) : Simp.State :=
+  let add {α} [BEq α] [Hashable α] (m : PHashMap α Nat) (p : α × Nat) := m.insert p.1 (m.findD p.1 0 + p.2)
+  { s with
+    usedTheorems := used.foldl (·.insert ·) s.usedTheorems
+    diag := { s.diag with
+      usedThmCounter := usedCounts.foldl add s.diag.usedThmCounter
+      triedThmCounter := triedCounts.foldl add s.diag.triedThmCounter
+      congrThmCounter := congrCounts.foldl add s.diag.congrThmCounter } }
 
 /-- Whether `n` is a simproc (`Simp.isSimproc`: its declaration has keys, or it is a builtin one). -/
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
@@ -857,7 +892,7 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
   let (fileName, fileMap) ← fileRef.get
   let ctx : Command.Context := {
     fileName, fileMap, quotContext? := s.mainModule, currMacroScope := s.nextMacroScope, ref := s.ref,
-    snap? := none, cancelTk? := none }
+    snap? := none, cancelTk? := none, suppressElabErrors := ← suppressElabErrors }
   let st : Command.State := { Command.mkState s.env {} opts with
     messages := ← currentMessages
     scopes := mkScope s.scopeHeader opts s.currNamespace s.openDecls s.levelNames s.varDecls s.varUIds s.includedVars s.omittedVars
