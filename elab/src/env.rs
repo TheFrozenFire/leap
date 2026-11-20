@@ -217,6 +217,9 @@ pub struct Env {
     pub structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, StructuralEqnInfo>>,
     revisions: Vec<(usize, usize, Name, u32, u32)>,
     revision: usize,
+    /// Every constant of a name that modules outside each other's import closures both define (Lean allows that),
+    /// in the order they were added; the index has the one the current module sees.
+    repeated: rustc_hash::FxHashMap<Name, Vec<u32>>,
 }
 
 impl Env {
@@ -226,10 +229,15 @@ impl Env {
         for _ in 0..len {
             index.push(u32::MAX);
         }
+        let mut repeated: rustc_hash::FxHashMap<Name, Vec<u32>> = Default::default();
         for (i, c) in consts.iter().enumerate() {
+            let old = index[c.name.0 as usize];
+            if old != u32::MAX {
+                repeated.entry(c.name).or_insert_with(|| vec![old]).push(i as u32);
+            }
             index.set(c.name.0 as usize, i as u32);
         }
-        Env { imported: ImportedConstants::default(), consts, index, wf: Default::default(), structural: Default::default(), revisions: Vec::new(), revision: 0 }
+        Env { imported: ImportedConstants::default(), consts, index, wf: Default::default(), structural: Default::default(), revisions: Vec::new(), revision: 0, repeated }
     }
     /// Add a constant, after the environment's; its terms must outlive the declaration (persisted). Its
     /// position among the constants is returned.
@@ -242,6 +250,27 @@ impl Env {
         self.revise(c.name, i as u32);
         self.consts.push(c);
         i
+    }
+    /// Add a constant whose name a constant the current module does not see already has: both are kept, and the
+    /// index has the new one ([`Env::point`] selects another).
+    pub fn push_repeated(&mut self, c: Const) -> usize {
+        let i = self.len();
+        let old = self.index_of(c.name).expect("a constant of the name") as u32;
+        self.repeated.entry(c.name).or_insert_with(|| vec![old]).push(i as u32);
+        self.revise(c.name, i as u32);
+        self.consts.push(c);
+        i
+    }
+    /// The names more than one constant has, with those constants' positions.
+    pub fn repeated(&self) -> impl Iterator<Item = (Name, &[u32])> {
+        self.repeated.iter().map(|(&n, is)| (n, is.as_slice()))
+    }
+    /// Make the `i`-th constant the one of its name.
+    pub fn point(&mut self, i: usize) {
+        let n = self.name_at(i);
+        if self.index_of(n) != Some(i) {
+            self.revise(n, i as u32);
+        }
     }
     pub fn len(&self) -> usize {
         self.imported.starts.len() + self.consts.len()
@@ -769,7 +798,7 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     ex.base_limits = [env_names, lv.len() as u32, lv.list_len() as u32, ex.bignats.len() as u32, ex.strs.len() as u32];
     let stamp = u64::from_le_bytes(std::fs::read(dir.join("stamp.bin")).expect("stamp.bin").try_into().expect("stamp"));
     let src = map(&dir.join("consts.bin"));
-    let env = Env { imported: ImportedConstants::read(src), consts: Vec::new(), index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin").into(), structural: read_structural(dir).expect("structural.bin").into(), revisions: Vec::new(), revision: 0 };
+    let env = Env { imported: ImportedConstants::read(src), consts: Vec::new(), index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin").into(), structural: read_structural(dir).expect("structural.bin").into(), revisions: Vec::new(), revision: 0, repeated: Default::default() };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
 }
 

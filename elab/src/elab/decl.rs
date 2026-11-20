@@ -269,7 +269,7 @@ impl<C: Core> Elab<C> {
             let user = me.private_to_user_name(x);
             me.m.is_hidden(x) || me.m.is_hidden(user)
         };
-        let taken = |me: &mut Self, x: Name| me.aux_decls.iter().any(|d| d.name == x) || (!hidden(me, x) && me.m.env().get(x).is_some());
+        let taken = |me: &mut Self, x: Name| me.aux_decls.iter().any(|d| d.name == x) || (!hidden(me, x) && me.m.sees_name(x));
         if taken(self, n) {
             return true;
         }

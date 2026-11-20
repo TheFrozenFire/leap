@@ -43,6 +43,8 @@ pub trait Core: 'static {
     fn find(&self, n: Name) -> Option<&Const>;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
     fn is_hidden(&self, n: Name) -> bool;
+    /// Whether a constant named `n` is in the current module's import closure or the module itself.
+    fn sees_name(&self, n: Name) -> bool;
     /// Starts a computation whose result may be shared with later declarations, ended by `shared_end` with
     /// the mark returned (these nest).
     fn shared_begin(&mut self) -> bool;
@@ -404,6 +406,9 @@ impl Core for Meta {
     }
     fn const_kind(&self, n: Name) -> Option<&Kind> {
         Meta::const_kind(self, n)
+    }
+    fn sees_name(&self, n: Name) -> bool {
+        Meta::sees_name(self, n)
     }
     fn is_hidden(&self, n: Name) -> bool {
         Meta::is_hidden(self, n)
