@@ -52,6 +52,15 @@ impl Syntax {
         self.1.pos().or_else(|| self.args().iter().find_map(|a| a.head_pos()))
     }
 
+    /// Lean's `getTailInfo?`, including the trailing whitespace of an original token.
+    pub fn tail_info(&self) -> Option<Info> {
+        match &*self.0 {
+            Node::Missing => None,
+            Node::Node(_, children) if self.1 == Info::None => children.iter().rev().find_map(Syntax::tail_info),
+            _ => Some(self.1),
+        }
+    }
+
     /// The end of the tree's tail, its root's or else its last child's that has one.
     pub fn tail_end(&self) -> Option<u32> {
         let own = match self.1 {

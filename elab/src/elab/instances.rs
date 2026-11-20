@@ -156,16 +156,30 @@ impl<C: Core> Elab<C> {
     /// Lean's `expandWhereStructInst`: the body `where f₁ := v₁; …` of a declaration as the structure instance
     /// `{ f₁ := v₁, … }`, with trailing helper declarations expanded as `let rec`.
     pub(super) fn expand_where_struct_inst(&mut self, val: &Syntax) -> R<Syntax> {
+        use crate::syntax::Info;
+
         let null = self.k.null;
-        let args = vec![
+        let fields = val.arg(1);
+        let source_fields = fields.arg(0);
+        let mut entries = Vec::new();
+        for field in source_fields.args().iter().step_by(2) {
+            if !entries.is_empty() { entries.push(Syntax::atom(",")); }
+            entries.push(field.clone());
+        }
+        let mut body = Syntax::node(self.k.struct_inst, vec![
             Syntax::atom("{"),
             Syntax::node(null, Vec::new()),
-            val.arg(1),
+            Syntax::node(self.k.struct_inst_fields, vec![Syntax::node(null, entries)]),
             Syntax::node(self.k.opt_ellipsis, vec![Syntax::node(null, Vec::new())]),
             Syntax::node(null, Vec::new()),
             Syntax::atom("}"),
-        ];
-        let body = Syntax::node(self.k.struct_inst, args);
+        ]);
+        let keyword = val.arg(0);
+        if let Some(pos) = keyword.head_pos()
+            && let Some(Info::Orig { trail, .. }) = fields.tail_info().or_else(|| keyword.tail_info())
+        {
+            body.1 = Info::Synth { pos, end: trail, canonical: true };
+        }
         Ok(if val.arg(2).nargs() > 0 {
             self.expand_where_decls(&val.arg(2).arg(0), body)
         } else {
