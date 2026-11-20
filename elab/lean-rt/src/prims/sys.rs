@@ -12,6 +12,8 @@ use crate::typed::Erased;
 fn o(x: O) -> R<Obj> {
     Ok(unsafe { Obj::from_raw(x) })
 }
+/// `EST.Out.ok v`, the result of an `IO`, `EIO` or `CoreM` primitive. A `BaseIO` primitive returns `v` itself (`Unit`
+/// as `bx(0)`): Lean would take the wrapper for its value.
 pub fn io_ok(v: O) -> O {
     unsafe {
         let r = alloc_ctor(0, 1, 0);
@@ -415,12 +417,6 @@ crate::prim! {
 crate::prim! {
     pub(crate) fn get_tid(rt, _w: Erased) -> u64 {
         Ok(0)
-    }
-}
-crate::prim! {
-    /// `IO.setStdout (s) (world)` and friends return the previous stream; output is not redirected.
-    pub(crate) fn set_stream(rt, s: Obj, _w: Erased) -> Obj {
-        Ok(s)
     }
 }
 crate::prim! {

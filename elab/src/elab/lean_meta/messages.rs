@@ -113,14 +113,20 @@ pub(super) fn finish_core<C: Core>(rt: &mut Rt<MetaHost<C>>, initial: env::State
 pub(super) fn run_frame<C: Core>(
     rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, lctx: crate::meta::Ctx, roots: &[Expr],
     run: impl FnOnce(&mut Rt<MetaHost<C>>, O) -> RuntimeResult<u64>,
-) -> RuntimeResult<()> {
-    let ref_stx = syntax::to_lean(&mut rt.host, reference);
-    let spec = env::State(frame::spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?);
-    let out = run(rt, spec.0)? as O;
-    if let Err(ex) = frame::finish(rt, out)?.result {
-        return Err(Trap(thrown_message(rt, ex)));
-    }
-    Ok(())
+) -> RuntimeResult<env::State> {
+    let caller = rt.host.sync.suspend();
+    let result = (|| {
+        let ref_stx = syntax::to_lean(&mut rt.host, reference);
+        let spec = env::State(frame::spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?);
+        let out = run(rt, spec.0)? as O;
+        let ran = frame::finish(rt, out)?;
+        match ran.result {
+            Ok(value) => Ok(env::State::retain(value)),
+            Err(ex) => Err(Trap(thrown_message(rt, ex))),
+        }
+    })();
+    rt.host.sync.resume(caller);
+    result
 }
 
 pub(super) fn current_prim<C: Core>(rt: &mut Rt<MetaHost<C>>, _: &[u64]) -> RuntimeResult<u64> {

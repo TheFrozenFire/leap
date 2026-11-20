@@ -18,6 +18,7 @@ pub(super) struct MutualView {
     pub private: bool,
     pub kind: DeclKind,
     short: Name,
+    decl: Syntax,
     sig: Syntax,
     val: Syntax,
     unsafe_: bool,
@@ -84,7 +85,7 @@ impl<C: Core> Elab<C> {
             nonrec: mods.has_atom("nonrec"),
             attrs,
         };
-        Ok(MutualView { name, private, kind, short, sig, val, unsafe_: modifiers.unsafe_, attr_expose, modifiers, termination })
+        Ok(MutualView { name, private, kind, short, decl: d, sig, val, unsafe_: modifiers.unsafe_, attr_expose, modifiers, termination })
     }
 
     /// Lean's `elabMutualDef` on the views of a `mutual` block: the block's definitions, the first returned and the
@@ -143,6 +144,7 @@ impl<C: Core> Elab<C> {
                     Some(t) => me.elab_type(t)?,
                     None => me.m.new_type_mvar(),
                 };
+                me.register_def_type_error(ty, &v.decl, ty_stx.as_ref(), v.kind);
                 me.synthesize(Postpone::No)?;
                 Ok(((ids, bfvars), ty))
             }))?;
@@ -154,6 +156,9 @@ impl<C: Core> Elab<C> {
             let mut header = self.m.instantiate_mvars(header);
             if v.kind == DeclKind::Theorem || self.m.is_prop(header) {
                 header = self.level_mvar_to_param(header, true);
+            }
+            if ty_stx.is_some() {
+                self.log_header_errors(header, views.iter().all(|v| v.kind == DeclKind::Theorem), views.len() == 1 && v.kind == DeclKind::Opaque, &binders)?;
             }
             headers.push((header, bfvars.len()));
             self.m.set_lctx(saved);
@@ -330,6 +335,7 @@ impl<C: Core> Elab<C> {
             }
             p.lparams = lparams.clone();
             if self.m.st().ex.has_any_mvar(p.ty) || self.m.st().ex.has_any_mvar(p.value) {
+                self.log_predef_mvar_errors(p.ty, p.value)?;
                 let which = if self.m.st().ex.has_any_mvar(p.ty) { "type" } else { "value" };
                 return err(format!("don't know how to synthesize placeholder in {which} of {}", self.m.st_ref().names.display(p.name)));
             }
