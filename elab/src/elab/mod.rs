@@ -61,6 +61,7 @@ pub mod simp;
 pub mod simp_arith;
 pub mod simp_attr;
 pub mod simp_lit;
+pub mod simp_stats;
 pub mod size_of;
 pub mod split;
 pub mod split_match;
@@ -370,6 +371,9 @@ pub struct Elab<C: Core> {
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
     pub module_matchers: Vec<matcher::ModuleMatcher>,
+    /// The equation theorems registered for their definitions by `getEqnsFor?` in the module's environment, each
+    /// with its definition (Lean's `eqnsExt` `mapInv`, not exported).
+    pub(in crate::elab) eqn_thm_owner: im::HashMap<Name, Name>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
     pub(in crate::elab) module_macros: Vec<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// The declaration order of the module's native macros.
@@ -560,6 +564,7 @@ impl<C: Core> Elab<C> {
             compiled_at_once: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
+            eqn_thm_owner: Default::default(),
             module_macros: Vec::new(),
             macro_seq: 0,
             module_aux_lemmas: Vec::new(),
