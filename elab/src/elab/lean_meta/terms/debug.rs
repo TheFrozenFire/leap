@@ -6,10 +6,10 @@ use lean_rt::name::NameKey;
 use lean_rt::prims::num::big;
 use std::fmt::Write;
 
-pub(in crate::elab::lean_meta) fn to_string<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(in crate::elab::lean_meta) fn to_string<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_>) -> R<Obj> {
     let mut p = Printer { rt, out: String::new(), bound: Vec::new() };
-    p.expr(a[0] as O)?;
-    Ok(mk_string(&p.out) as u64)
+    p.expr(e.raw())?;
+    Ok(unsafe { Obj::from_raw(mk_string(&p.out)) })
 }
 
 struct Printer<'a, C: Core> {

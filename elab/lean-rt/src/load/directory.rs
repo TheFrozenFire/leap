@@ -2,7 +2,7 @@
 //! image-relative addresses. Only a name collision, a function call or a registered override
 //! needs the underlying Lean objects on a warm load.
 use crate::images::Images;
-use crate::interp::{Fun, Host, Kind, Rt};
+use crate::interp::{Fun, Functions, Host, Kind, Rt};
 use crate::ir::Head;
 use crate::name::{NameKey, name_eq};
 use crate::obj::*;
@@ -20,7 +20,7 @@ pub(crate) struct FunctionIndex {
 }
 
 impl FunctionIndex {
-    pub(crate) fn new<H: Host>(fns: &[Fun<H>]) -> Self {
+    pub(crate) fn new<H: Host>(fns: &Functions<H>) -> Self {
         let len = u32::try_from(fns.len()).expect("IR function count");
         let id_mask = u32::MAX >> len.leading_zeros().min(31);
         let capacity = (fns.len() + fns.len() / 2 + 1).next_power_of_two();
@@ -35,7 +35,7 @@ impl FunctionIndex {
     }
 
     #[inline]
-    pub(crate) fn find<H: Host>(&self, name: O, fns: &[Fun<H>]) -> Option<u32> {
+    pub(crate) fn find<H: Host>(&self, name: O, fns: &Functions<H>) -> Option<u32> {
         if self.slots.is_empty() { return None; }
         let hash = FxBuildHasher.hash_one(NameKey(name));
         let mask = self.slots.len() - 1;
@@ -149,7 +149,7 @@ impl Cache {
             Some((regions.resolve(&row.name)?, source, row.binding))
         };
         let Some(rows) = dir.rows.into_iter().map(resolve).collect::<Option<Vec<_>>>() else { return Ok(false) };
-        rt.fns.reserve_exact(n);
+        rt.fns.reserve_imports(n);
         for (name, source, binding) in rows {
             let (kind, host) = match binding {
                 Binding::Ir => (Kind::Ir, false),
