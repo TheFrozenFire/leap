@@ -124,6 +124,20 @@ mod tests {
     }
 
     #[test]
+    fn a_positionless_head_token_uses_the_enclosing_reference() {
+        use crate::syntax::{Info, Node};
+        let mut el = elab();
+        let positioned = Syntax::with_info(Node::Atom("x".into()), Info::Synth { pos: 7, end: 8, canonical: true });
+        let expanded = Syntax::node(crate::name::Name::ANON, vec![Syntax::atom("generated"), positioned.clone()]);
+        assert_eq!(expanded.head_pos(), None);
+        el.with_ref(&positioned, |el| el.with_ref(&expanded, |el| {
+            assert_eq!(el.get_ref().head_pos(), Some(7));
+            Ok(())
+        })).unwrap();
+        assert_eq!(el.get_ref().head_pos(), None);
+    }
+
+    #[test]
     fn saved_branches_keep_their_own_messages_and_failure_state() {
         let mut el = elab();
         let r = Syntax::missing();
