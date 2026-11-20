@@ -4,6 +4,7 @@
 //! inferred (`inferResultingUniverse`), and the block's constants, the type's and its constructors', for the
 //! kernel to declare. A structure's constructor is its fields'.
 mod headers;
+mod constructors;
 
 use super::decl::Var;
 use super::{Elab, Postpone};
@@ -22,6 +23,7 @@ pub(super) struct IndView<'a> {
     pub name: Name,
     pub short: Name,
     pub unsafe_: bool,
+    pub explicitly_private: bool,
 }
 
 /// Where a block's constructors come from.
@@ -32,6 +34,13 @@ pub(super) enum Ctors<'a> {
     /// A `structure` command's constructor and fields (its optional `where` part), its `extends` clause, and
     /// whether it declares a class.
     Structure { block: &'a Syntax, parents: &'a Syntax, class: bool },
+}
+
+/// The open constructor field telescope and its updates to the shared header parameters.
+struct Constructor {
+    name: Name,
+    ty: Expr,
+    binders: Vec<(usize, BI)>,
 }
 
 /// An inherited structure at its universes and parameters, with its constructor-valued local.
@@ -141,14 +150,12 @@ impl<C: Core> Elab<C> {
         let ind_ids: Vec<u32> = inds.iter().map(|&x| self.m.fvar_id(x)).collect();
         // The constructors (`elabCtors`): binders and type under the parameters, the type `I params` when omitted;
         // each is `∀ params, binders → type`.
-        let mut ctors_of: Vec<Vec<(Name, Expr)>> = Vec::new();
+        let mut ctors_of = Vec::with_capacity(views.len());
         let mut field_overrides = Vec::new();
-        let mut ctor_overrides = Vec::new();
         for (vi, v) in views.iter().enumerate() {
             let (name, ind, nindices) = (v.name, inds[vi], nindices_of[vi]);
-            let ind_id = ind_ids[vi];
             let ind_params = self.m.st().apps(ind, &params);
-            let mut ctors: Vec<(Name, Expr)> = Vec::new();
+            let mut ctors = Vec::new();
             let cs = match v.ctors {
                 Ctors::Inductive(cs) => cs.args().to_vec(),
                 Ctors::Structure { block, parents, class } => {
@@ -156,29 +163,15 @@ impl<C: Core> Elab<C> {
                         return err("mutual: structures are not supported yet");
                     }
                     let (cname, ty, overrides) = self.structure_ctor(&params, block, parents, class, name, ind_params, &mut field_overrides)?;
-                    ctors.push((cname, ty));
-                    ctor_overrides = overrides;
+                    ctors.push(Constructor { name: cname, ty, binders: overrides });
                     Vec::new()
                 }
             };
             for c in cs {
                 let cmods = c.arg(2);
-                if cmods.arg(5).nargs() > 0 {
-                    return err("Invalid modifier: Constructors cannot be marked as `unsafe`");
-                }
-                if cmods.has_atom("private") {
-                    return err("private constructors are not supported yet");
-                }
-                let id = c.arg(3).ident_name().unwrap_or(Name::ANON);
-                let cname = self.m.st().names.append_scoped(name, id);
-                if cmods.has_atom("protected") {
-                    if self.m.st_ref().names.is_private(name) {
-                        return err("Constructor cannot be `protected` because it is already in a `private` inductive datatype");
-                    }
-                    self.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Protected, cname));
-                }
+                let cname = self.inductive_ctor_name(v, &c, &cmods)?;
                 let csig = c.arg(4);
-                let cbinders: Vec<Syntax> = csig.arg(0).args().to_vec();
+                let (cbinders, binders) = self.elab_param_info_updates(&params, csig.arg(0).args(), &[])?;
                 let cspec = csig.arg(1);
                 let cty_stx = if cspec.kind() == self.k.type_spec {
                     Some(cspec.arg(1))
@@ -188,7 +181,9 @@ impl<C: Core> Elab<C> {
                     None
                 };
                 let lctx = self.m.lctx();
-                let ((xs, t), cautos) = self.with_auto_bound(|me| {
+                let exporting = self.exporting();
+                if self.m.st_ref().names.is_private(cname) { self.set_exporting(false); }
+                let result = self.with_auto_bound(|me| {
                     let xs = me.elab_binders(&cbinders)?;
                     let t = match &cty_stx {
                         Some(t) => {
@@ -206,31 +201,28 @@ impl<C: Core> Elab<C> {
                     };
                     let mut t = me.m.instantiate_mvars(t);
                     if cty_stx.is_some() {
-                        for &other in &inds {
-                            t = me.check_param_occs(t, other, &params)?;
-                        }
+                        t = me.check_ctor_param_occs(t, &inds, &params)?;
+                        let ctx = me.m.lctx();
+                        let (_, result) = me.m.forall_telescope_reducing(t);
+                        let result_check = me.check_ctor_result(cname, ind, result);
+                        me.m.set_lctx(ctx);
+                        result_check?;
                     }
                     me.synthesize(Postpone::No)?;
                     Ok((xs, t))
-                })?;
+                });
+                self.set_exporting(exporting);
+                let ((xs, t), cautos) = result?;
                 let mut t = t;
                 let xs = self.add_auto_bound(cautos, xs, std::slice::from_mut(&mut t))?;
                 // `extraCtorParams`: the type's unassigned metavariables become the first fields.
                 let t0 = t;
                 let xs = self.bind_unassigned_before(t0, xs, std::slice::from_mut(&mut t));
                 let t = self.m.instantiate_mvars(t);
-                let mut r = t;
-                while let E::Pi(_, _, _, b) = self.m.st_ref().get(r) {
-                    r = b;
-                }
-                let (head, _) = self.m.st().app_args(r);
-                if !matches!(self.m.st_ref().get(head), E::FVar(f) if f == ind_id) {
-                    return err(format!("unexpected constructor resulting type for '{}'", self.m.st_ref().names.display(cname)));
-                }
                 let cty = self.m.mk_forall(&xs, t)?;
                 let cty = self.reorder_ctor_args(cty, ind)?;
                 self.m.set_lctx(lctx);
-                ctors.push((cname, cty));
+                ctors.push(Constructor { name: cname, ty: cty, binders });
             }
             ctors_of.push(ctors);
         }
@@ -240,13 +232,13 @@ impl<C: Core> Elab<C> {
         }
         for cs in ctors_of.iter_mut() {
             for c in cs.iter_mut() {
-                c.1 = self.m.instantiate_mvars(c.1);
+                c.ty = self.m.instantiate_mvars(c.ty);
             }
         }
         // `fixedIndicesToParams`: the prefix of the indices every constructor keeps fixed become parameters, the
         // same for every type of the block.
         let promoted = self.fixed_indices_to_params(params.len(), &tys, &nindices_of, &inds, &ctors_of)?;
-        let all_ctors: Vec<(Name, Expr)> = ctors_of.iter().flatten().cloned().collect();
+        let all_ctors: Vec<_> = ctors_of.iter().flatten().map(|c| c.ty).collect();
         let mut result_assignments = Vec::new();
         for vi in 0..views.len() {
             let (level, assignment) = self.infer_resulting_universe(tys[vi], headers[vi], ind_ids[vi], &all_ctors, promoted)?;
@@ -286,8 +278,8 @@ impl<C: Core> Elab<C> {
         let mut ctor_tys_of: Vec<Vec<Expr>> = Vec::new();
         for cs in &ctors_of {
             let mut tys = Vec::new();
-            for (_, t) in cs {
-                let t = self.m.instantiate_mvars(*t);
+            for c in cs {
+                let t = self.m.instantiate_mvars(c.ty);
                 tys.push(self.level_mvar_to_param(t, false));
             }
             ctor_tys_of.push(tys);
@@ -341,7 +333,7 @@ impl<C: Core> Elab<C> {
                     nparams,
                     nindices: nindices_of[vi] - promoted as u32,
                     all: all.clone(),
-                    ctors: ctors_of[vi].iter().map(|c| c.0).collect(),
+                    ctors: ctors_of[vi].iter().map(|c| c.name).collect(),
                     is_rec: false,
                     reflexive: false,
                     nnested: 0,
@@ -389,19 +381,20 @@ impl<C: Core> Elab<C> {
         }
         self.struct_inherited_defaults = closed;
         // Used section variables precede the structure header parameters in the closed declarations.
-        for (idx, _) in field_overrides.iter_mut().flat_map(|(_, ovs)| ovs).chain(&mut ctor_overrides) {
+        for (idx, _) in field_overrides.iter_mut().flat_map(|(_, ovs)| ovs) {
             *idx += used.len();
         }
         self.struct_param_overrides = field_overrides;
         for (vi, v) in views.iter().enumerate() {
-            for (cidx, ((cname, _), &t)) in ctors_of[vi].iter().zip(&ctor_tys_of[vi]).enumerate() {
+            for (cidx, (ctor, &t)) in ctors_of[vi].iter().zip(&ctor_tys_of[vi]).enumerate() {
                 let t = replace_inds(self, t);
                 // `withExplicitToImplicit`: the section variables and the parameters are implicit in constructors.
                 let t = self.m.mk_binding(false, &param_ids, t, false)?;
+                let t = self.explicit_to_implicit(t, param_ids.len());
+                let t = self.update_forall_binder_infos(t, 0, &ctor.binders);
                 let t = self.m.mk_binding(false, &used, t, false)?;
-                let t = self.explicit_to_implicit(t, used.len() + param_ids.len());
-                let t = self.update_forall_binder_infos(t, 0, &ctor_overrides);
-                let t = self.closed_type(t, *cname)?;
+                let t = self.explicit_to_implicit(t, used.len());
+                let t = self.closed_type(t, ctor.name)?;
                 let mut nfields = 0;
                 let mut r = t;
                 for _ in 0..nparams {
@@ -413,7 +406,7 @@ impl<C: Core> Elab<C> {
                     r = b;
                 }
                 out.push(Const {
-                    name: *cname,
+                    name: ctor.name,
                     lparams: lparams.clone(),
                     ty: t,
                     kind: Kind::Ctor { induct: v.name, cidx: cidx as u32, nparams, nfields },
@@ -483,7 +476,7 @@ impl<C: Core> Elab<C> {
             }
             for fid in decls {
                 let Some(idx) = struct_params.iter().position(|&p| self.m.fvar_id(p) == fid) else {
-                    return err("Only parameters appearing in the declaration header may have their binders kinds be overridden");
+                    return err("Only parameters appearing in the declaration header may have their binders kinds be overridden\n\nHint: If this is not intended to be an override, use a binder with a type: for example, `(x : _)`");
                 };
                 if let Some(existing) = overrides.iter_mut().find(|(p, _)| *p == idx) {
                     existing.1 = bi;
@@ -1130,7 +1123,7 @@ impl<C: Core> Elab<C> {
     /// `?r := 0` for a proposition candidate (`isPropCandidate`), otherwise the least `?r` meeting the constraints
     /// the constructors' fields give (`collectUniverseConstraints`), and `1 ≤ ?r` when `k = 0`, but those `u`
     /// already meets.
-    fn infer_resulting_universe(&mut self, ty: Expr, header: Expr, ind: u32, ctors: &[(Name, Expr)], promoted: usize) -> R<(Level, Option<(u32, Level)>)> {
+    fn infer_resulting_universe(&mut self, ty: Expr, header: Expr, ind: u32, ctors: &[Expr], promoted: usize) -> R<(Level, Option<(u32, Level)>)> {
         let (_, u) = self.inductive_header_sort(ty)?;
         let u = self.m.instantiate_level(u);
         let un = self.m.normalize_level(u);
@@ -1156,8 +1149,8 @@ impl<C: Core> Elab<C> {
         self.collect_level_mvars(tyi, &mut type_lmvars, &mut rustc_hash::FxHashSet::default());
         let mut acc: Vec<(Level, i64)> = Vec::new();
         let lctx = self.m.lctx();
-        for (_, t) in ctors {
-            let mut t = *t;
+        for &ctor in ctors {
+            let mut t = ctor;
             let mut i = 0;
             while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
                 let d = self.m.instantiate_mvars(d);
@@ -1195,7 +1188,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `propagateUniversesToConstructors`: with the resulting universe simplified to `r + k`
     /// (`simplifyResultingUniverse`), each level metavariable `?v` of a field with the sole constraint `?v ≤ r + k'`
     /// is `r + k'` when that is the unique solution: `k' = 0`, or `k' = 1` for a field that must not be a proof.
-    fn propagate_universes_to_ctors(&mut self, u: Level, ctors: &[(Name, Expr)], promoted: usize) -> R<()> {
+    fn propagate_universes_to_ctors(&mut self, u: Level, ctors: &[Constructor], promoted: usize) -> R<()> {
         if u == LevelStore::ZERO {
             return Ok(());
         }
@@ -1211,8 +1204,8 @@ impl<C: Core> Elab<C> {
         let mut levels: Vec<(u32, i64)> = Vec::new();
         let mut lo: Vec<u32> = Vec::new();
         let lctx = self.m.lctx();
-        for (_, t) in ctors {
-            let mut t = *t;
+        for ctor in ctors {
+            let mut t = ctor.ty;
             let mut i = 0;
             while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
                 let d = self.m.instantiate_mvars(d);
@@ -1384,63 +1377,6 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `checkParamOccs`: in a constructor's resulting type, each occurrence of the type `ind` applied to its
-    /// parameters, each argument in a parameter's place unified with the parameter and replaced by it.
-    fn check_param_occs(&mut self, t: Expr, ind: Expr, params: &[Expr]) -> R<Expr> {
-        let mut cache = rustc_hash::FxHashMap::default();
-        self.check_param_occs_go(t, ind, params, &mut cache)
-    }
-
-    fn check_param_occs_go(&mut self, e: Expr, ind: Expr, params: &[Expr], cache: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Expr> {
-        if let Some(&r) = cache.get(&e) {
-            return Ok(r);
-        }
-        let (f, args) = self.m.st_ref().app_args(e);
-        let r = if f == ind {
-            let mut args = args.to_vec();
-            for (i, &p) in params.iter().enumerate().take(args.len()) {
-                if args[i] != p && (self.m.st_ref().ex.lbr(args[i]) > 0 || !self.m.is_def_eq(p, args[i])?) {
-                    return err(format!("Mismatched inductive type parameter in {}", self.show(e)));
-                }
-                args[i] = p;
-            }
-            if args.len() < params.len() {
-                return err(format!("Missing parameter(s) in occurrence of inductive type: found {}", self.show(e)));
-            }
-            self.m.st().apps(f, &args)
-        } else {
-            match self.m.st_ref().get(e) {
-                E::App(a, b) => {
-                    let a = self.check_param_occs_go(a, ind, params, cache)?;
-                    let b = self.check_param_occs_go(b, ind, params, cache)?;
-                    self.m.st().app(a, b)
-                }
-                E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
-                    let d = self.check_param_occs_go(d, ind, params, cache)?;
-                    let b = self.check_param_occs_go(b, ind, params, cache)?;
-                    if matches!(self.m.st_ref().get(e), E::Lam(..)) { self.m.st().lam(x, bi, d, b) } else { self.m.st().pi(x, bi, d, b) }
-                }
-                E::Let(x, t, v, b, nd) => {
-                    let t = self.check_param_occs_go(t, ind, params, cache)?;
-                    let v = self.check_param_occs_go(v, ind, params, cache)?;
-                    let b = self.check_param_occs_go(b, ind, params, cache)?;
-                    self.m.st().mk(E::Let(x, t, v, b, nd))
-                }
-                E::MData(kv, b) => {
-                    let b = self.check_param_occs_go(b, ind, params, cache)?;
-                    self.m.st().mdata(kv, b)
-                }
-                E::Proj(s, i, b) => {
-                    let b = self.check_param_occs_go(b, ind, params, cache)?;
-                    self.m.st().mk(E::Proj(s, i, b))
-                }
-                _ => e,
-            }
-        };
-        cache.insert(e, r);
-        Ok(r)
-    }
-
     /// Lean's `reorderCtorArgs`: the leading arguments of a constructor's resulting type that are its own implicit,
     /// inaccessible, independent binders move to the front, named after the type former's binders.
     fn reorder_ctor_args(&mut self, cty: Expr, ind: Expr) -> R<Expr> {
@@ -1489,16 +1425,20 @@ impl<C: Core> Elab<C> {
         let ind_ty = self.m.infer(ind)?;
         let mut names = Vec::new();
         let mut it = self.m.instantiate_mvars(ind_ty);
-        while let E::Pi(x, _, _, b) = self.m.st_ref().get(it) {
-            names.push(x);
-            it = b;
+        while names.len() < n {
+            match self.m.st_ref().get(it) {
+                E::Pi(x, _, _, b) => { names.push(x); it = b; }
+                E::MData(_, b) => it = b,
+                _ => break,
+            }
         }
         Ok(self.rename_arrow_binders(r, &names[..n.min(names.len())]))
     }
 
     fn rename_arrow_binders(&mut self, t: Expr, names: &[Name]) -> Expr {
         let Some((&n, rest)) = names.split_first() else { return t };
-        let E::Pi(_, bi, d, b) = self.m.st_ref().get(t) else { return t };
+        let E::Pi(old, bi, d, b) = self.m.st_ref().get(t) else { return t };
+        let n = if self.m.st_ref().names.has_macro_scopes(old) { n } else { old };
         let b = self.rename_arrow_binders(b, rest);
         self.m.st().pi(n, bi, d, b)
     }
@@ -1508,15 +1448,15 @@ impl<C: Core> Elab<C> {
     /// shared parameters. Every recursive occurrence must preserve each promoted index.
     fn fixed_indices_to_params(
         &mut self, nparams: usize, headers: &[Expr], nindices: &[u32], inds: &[Expr],
-        ctors: &[Vec<(Name, Expr)>],
+        ctors: &[Vec<Constructor>],
     ) -> R<usize> {
         let mut prefix = nindices.iter().copied().min().unwrap_or(0) as usize;
         if prefix == 0 || !self.m.opts().inductive_auto_promote_indices {
             return Ok(0);
         }
         let saved = self.m.lctx();
-        for (_, ctor) in ctors.iter().flatten() {
-            let (fields, result) = self.m.forall_telescope_reducing(*ctor);
+        for ctor in ctors.iter().flatten() {
+            let (fields, result) = self.m.forall_telescope_reducing(ctor.ty);
             let (_, args) = self.m.st_ref().app_args(result);
             let indices = &args[nparams..];
             prefix = fields.iter().zip(indices).take(prefix).take_while(|(x, i)| x == i).count();
@@ -1546,7 +1486,7 @@ impl<C: Core> Elab<C> {
         // Test domains of all other headers followed by all constructors in declaration
         // order. Unification here may assign universe metavariables, as in Eq.refl.
         let mut others: Vec<_> = headers[1..].iter().copied()
-            .chain(ctors.iter().flatten().map(|&(_, t)| t))
+            .chain(ctors.iter().flatten().map(|c| c.ty))
             .map(|t| self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(t)))
             .collect();
         let mut first = headers[0];
@@ -1573,12 +1513,12 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `isPropCandidate`: one constructor, with fields, all of them proofs that do not mention the type.
-    fn is_prop_candidate(&mut self, ind: u32, ctors: &[(Name, Expr)], promoted: usize) -> R<bool> {
+    fn is_prop_candidate(&mut self, ind: u32, ctors: &[Expr], promoted: usize) -> R<bool> {
         if ctors.len() != 1 {
             return Ok(false);
         }
         let lctx = self.m.lctx();
-        let mut t = ctors[0].1;
+        let mut t = ctors[0];
         let mut fields = 0;
         let mut all = true;
         let mut i = 0;

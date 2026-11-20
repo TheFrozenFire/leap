@@ -732,7 +732,7 @@ impl<C: Core> Elab<C> {
             };
             let id = d.arg(1).arg(0).ident_name().ok_or_else(|| Ex::Error("inductive name expected".into()))?;
             let short = self.short_decl_name(id, namespaced, cmds[i].arg(0).arg(3).has_atom("protected"))?;
-            Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], short, unsafe_: cmds[i].arg(0).arg(5).nargs() != 0 })
+            Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], short, unsafe_: cmds[i].arg(0).arg(5).nargs() != 0, explicitly_private: cmds[i].arg(0).arg(2).has_atom("private") })
         }).collect::<R<_>>()?;
         let declaration_namespace = self.scope.ns;
         let before_aux = self.aux_decls.len();

@@ -1,0 +1,148 @@
+//! Name resolution and type checking for ordinary constructors (Elab/Inductive).
+use super::IndView;
+use crate::core::Core;
+use crate::elab::Elab;
+use crate::expr::{BI, E, Expr};
+use crate::meta::{R, err};
+use crate::name::Name;
+use crate::record::{Record, Tag};
+use crate::syntax::Syntax;
+use rustc_hash::FxHashMap;
+
+impl<C: Core> Elab<C> {
+    pub(super) fn inductive_ctor_name(&mut self, v: &IndView, ctor: &Syntax, mods: &Syntax) -> R<Name> {
+        let private = mods.arg(2).has_atom("private");
+        let protected = mods.arg(3).has_atom("protected");
+        if v.explicitly_private && private {
+            return err("Constructor cannot be marked `private` because it is already in a `private` inductive datatype\n\nHint: Remove `private` modifier from constructor");
+        }
+        if v.explicitly_private && protected {
+            return err("Constructor cannot be `protected` because it is in a `private` inductive datatype");
+        }
+        if mods.arg(4).has_atom("noncomputable") {
+            return err("Invalid modifier: Constructors cannot be marked as `noncomputable`");
+        }
+        if mods.arg(6).has_atom("partial") {
+            return err("Invalid modifier: Constructors cannot be marked as `partial`");
+        }
+        if mods.arg(5).nargs() != 0 {
+            return err("Invalid modifier: Constructors cannot be marked as `unsafe`");
+        }
+        if mods.arg(1).nargs() != 0 {
+            return err("Invalid attribute: Attributes cannot be added to constructors");
+        }
+        let id = ctor.arg(3).ident_name().unwrap_or(Name::ANON);
+        if v.d.kind() == self.k.coinductive && self.m.st_ref().names.has_macro_scopes(id) {
+            return err("Coinductive predicates are not allowed inside of macro scopes");
+        }
+        let n = self.m.st().names.append_scoped(v.name, id);
+        let name = if private { self.mk_private_name(n) } else { n };
+        if self.m.find(name).is_some() {
+            return err(format!("'{}' has already been declared", self.m.st_ref().names.display(name)));
+        }
+        if protected {
+            self.new_entries.push(Record::Tag(Tag::Protected, name));
+        }
+        Ok(name)
+    }
+
+    pub(super) fn check_ctor_result(&mut self, name: Name, ind: Expr, result: Expr) -> R<()> {
+        if self.m.st_ref().app_fn(result) != ind {
+            let ty = self.m.infer(ind)?;
+            let ty = self.whnf_d(ty);
+            let application = if matches!(self.m.st_ref().get(ty), E::Pi(..)) { " an application of" } else { "" };
+            return err(format!("Unexpected resulting type for constructor `{}`: Expected{}\n  {}\nbut found\n  {}",
+                self.m.st_ref().names.display(name), application, self.show(ind), self.show(result)));
+        }
+        if !self.m.is_type(result) {
+            let ty = self.m.infer(result)?;
+            return err(format!("Unexpected resulting type for constructor `{}`: Expected a type, but found\n  {}\nof type\n  {}",
+                self.m.st_ref().names.display(name), self.show(result), self.show(ty)));
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_ctor_param_occs(&mut self, ty: Expr, inds: &[Expr], params: &[Expr]) -> R<Expr> {
+        if params.is_empty() {
+            return Ok(ty);
+        }
+        self.check_param_occ(ty, ty, inds, params, &mut FxHashMap::default())
+    }
+
+    /// Visit complete applications. Open binder bodies with locals so parameter
+    /// unification can reduce lets and dependent applications in their context.
+    fn check_param_occ(&mut self, e: Expr, parent: Expr, inds: &[Expr], params: &[Expr], cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
+        if !self.m.st_ref().has_fvar(e) {
+            return Ok(e);
+        }
+        if let Some(&result) = cache.get(&e) {
+            return Ok(result);
+        }
+        let head = self.m.st_ref().app_fn(e);
+        let result = if inds.contains(&head) {
+            let (_, mut args) = self.m.st_ref().app_args(e);
+            for (arg, &param) in args.iter_mut().zip(params) {
+                if *arg != param && !self.m.is_def_eq(param, *arg)? {
+                    return err(format!("Mismatched inductive type parameter in\n  {}\nThe provided argument\n  {}\nis not definitionally equal to the expected parameter\n  {}\n\nNote: The value of parameter `{}` must be fixed throughout the inductive declaration. Consider making this parameter an index if it must vary.",
+                        self.show(e), self.show(*arg), self.show(param), self.show(param)));
+                }
+                *arg = param;
+            }
+            if args.len() < params.len() {
+                let expected = self.m.st().apps(head, params);
+                return err(format!("Missing parameter(s) in occurrence of inductive type: In the expression\n  {}\nfound\n  {}\nbut expected all parameters to be specified:\n  {}\n\nNote: All occurrences of an inductive type in the types of its constructors must specify its fixed parameters. Only indices can be omitted in a partial application of the type constructor.",
+                    self.show(parent), self.show(e), self.show(expected)));
+            }
+            self.m.st().apps(head, &args)
+        } else {
+            match self.m.st_ref().get(e) {
+                E::App(..) => {
+                    let (f, mut args) = self.m.st_ref().app_args(e);
+                    let f = self.check_param_occ(f, e, inds, params, cache)?;
+                    for arg in &mut args {
+                        *arg = self.check_param_occ(*arg, e, inds, params, cache)?;
+                    }
+                    self.m.st().apps(f, &args)
+                }
+                E::Pi(n, bi, t, b) | E::Lam(n, bi, t, b) => {
+                    let ty = self.check_param_occ(t, e, inds, params, cache)?;
+                    let ctx = self.m.lctx();
+                    let x = self.m.push_local(n, ty, None, bi, false);
+                    let body = self.m.st().instantiate1(b, x);
+                    let result = self.check_param_occ(body, e, inds, params, cache);
+                    self.m.set_lctx(ctx);
+                    let id = self.m.fvar_id(x);
+                    let b = self.m.st().abstract_fvars(result?, &[id]);
+                    if matches!(self.m.st_ref().get(e), E::Pi(..)) {
+                        self.m.st().pi(n, bi, ty, b)
+                    } else {
+                        self.m.st().lam(n, bi, ty, b)
+                    }
+                }
+                E::Let(n, t, v, b, nd) => {
+                    let ty = self.check_param_occ(t, e, inds, params, cache)?;
+                    let value = self.check_param_occ(v, e, inds, params, cache)?;
+                    let ctx = self.m.lctx();
+                    let x = self.m.push_local(n, ty, Some(value), BI::Default, nd);
+                    let body = self.m.st().instantiate1(b, x);
+                    let result = self.check_param_occ(body, e, inds, params, cache);
+                    self.m.set_lctx(ctx);
+                    let id = self.m.fvar_id(x);
+                    let body = self.m.st().abstract_fvars(result?, &[id]);
+                    self.m.st().mk(E::Let(n, ty, value, body, nd))
+                }
+                E::MData(kv, b) => {
+                    let body = self.check_param_occ(b, e, inds, params, cache)?;
+                    self.m.st().mdata(kv, body)
+                }
+                E::Proj(s, i, b) => {
+                    let body = self.check_param_occ(b, e, inds, params, cache)?;
+                    self.m.st().mk(E::Proj(s, i, body))
+                }
+                _ => e,
+            }
+        };
+        cache.insert(e, result);
+        Ok(result)
+    }
+}
