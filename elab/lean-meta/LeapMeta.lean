@@ -1636,7 +1636,7 @@ def recordExtensions : IO (Array Name) := do
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
-      defaultInstanceExtension.name, aliasExtension.name, Structural.eqnInfoExt.name] ++
+      defaultInstanceExtension.name, aliasExtension.name, Structural.eqnInfoExt.name, declRangeExt.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -1732,6 +1732,14 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       unless old.contains n do
         out := out.push (record [("structuralRec", nameToJson n), ("recArgPos", info.recArgPos)],
           #[recordEntry Structural.eqnInfoExt.name (n, info)])
+  if changed.contains declRangeExt.name then
+    let rangeJson (r : DeclarationRange) : Json :=
+      toJson [r.pos.line, r.pos.column, r.charUtf16, r.endPos.line, r.endPos.column, r.endCharUtf16]
+    let old := declRangeExt.toPersistentEnvExtension.getState (asyncMode := .local) env₀
+    for (n, r) in (declRangeExt.toPersistentEnvExtension.getState (asyncMode := .local) env).toList do
+      unless old.contains n do
+        out := out.push (record [("declRanges", nameToJson n), ("range", rangeJson r.range),
+          ("selection", rangeJson r.selectionRange)], #[recordEntry declRangeExt.name (n, r)])
   if changed.contains aliasExtension.name then
     for entry in ← newModuleEntries env₀ env aliasExtension.name do
       let (a, t) : AliasEntry := unsafeCast entry

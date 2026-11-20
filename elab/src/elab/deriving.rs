@@ -118,8 +118,10 @@ impl<C: Core> Elab<C> {
         self.scope.public = !types.iter().any(|&t| self.m.st_ref().names.is_private(t));
         let expose = self.scope.expose;
         self.scope.expose |= cls.arg(0).nargs() > 0;
+        let outer_ref = std::mem::replace(&mut self.deriving_ref, cls.clone());
         let r = self.resolve_deriving_ident(&cls.arg(1))
             .and_then(|class| self.derive_targets(class, types.to_vec().into_iter()));
+        self.deriving_ref = outer_ref;
         self.scope.expose = expose;
         self.scope.meta = meta;
         self.scope.public = public;
@@ -131,7 +133,8 @@ impl<C: Core> Elab<C> {
             // Lean elaborates each target's generated commands before asking for the next
             // instance name or elaborating the next handler's binders.
             if !self.effects.commands.is_empty() {
-                self.queue_handler_command(super::command::HandlerCommand::Derive { class, targets });
+                let reference = self.deriving_ref.clone();
+                self.queue_handler_command(super::command::HandlerCommand::Derive { class, targets, reference });
                 return Ok(());
             }
             let handler: fn(&mut Self, Name) -> R<()> = match name.as_str() {

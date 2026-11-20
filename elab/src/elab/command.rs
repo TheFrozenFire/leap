@@ -35,8 +35,9 @@ pub struct CommandEffects {
 #[derive(Clone)]
 pub enum HandlerCommand {
     Elaborate(Stx),
-    /// Resume the handler after the preceding target's declarations have entered the environment.
-    Derive { class: Name, targets: std::vec::IntoIter<Name> },
+    /// Resume the handler after the preceding target's declarations have entered the environment, for the deriving
+    /// clause's class `reference`.
+    Derive { class: Name, targets: std::vec::IntoIter<Name>, reference: Syntax },
 }
 
 /// The deriving handler's namespace and the visibility set by `applyDerivingHandlers`.
@@ -95,8 +96,11 @@ impl<C: Core> Elab<C> {
         }
         let result = match cmd {
             HandlerCommand::Elaborate(stx) => self.elab_command(&stx),
-            HandlerCommand::Derive { class, targets } => {
-                self.derive_targets(class, targets).and_then(|()| self.finish_command())
+            HandlerCommand::Derive { class, targets, reference } => {
+                let outer = std::mem::replace(&mut self.deriving_ref, reference);
+                let r = self.derive_targets(class, targets).and_then(|()| self.finish_command());
+                self.deriving_ref = outer;
+                r
             }
         };
         if scope.is_some() {
@@ -124,6 +128,16 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn queue_handler_command(&mut self, cmd: HandlerCommand) {
+        // The handler's quotations: the syntax has its reference's information where it has none of its own.
+        let cmd = match cmd {
+            HandlerCommand::Elaborate(stx) => match self.deriving_ref.synth_info() {
+                crate::syntax::Info::Synth { pos, end, canonical } => {
+                    HandlerCommand::Elaborate(stx.with_ref_info(crate::parse::stx::Info::Synth { pos, end, canonical }))
+                }
+                _ => HandlerCommand::Elaborate(stx),
+            },
+            cmd => cmd,
+        };
         let scope = HandlerScope { namespace: self.scope.ns, meta: self.scope.meta, public: self.scope.public, expose: self.scope.expose, exporting: self.exporting() };
         self.effects.commands.push((cmd, scope));
     }
@@ -623,7 +637,7 @@ impl<C: Core> Elab<C> {
     /// and the end of `stx` in the file.
     fn declaration_range(&self, stx: &Syntax) -> Option<[u32; 6]> {
         let (start, stop) = (stx.head_pos()?, stx.tail_end()?);
-        let src = &self.parser_view.as_ref()?.src;
+        let src = &self.file_text;
         let at = |i: u32| -> Option<[u32; 3]> {
             let prefix = src.get(..i as usize)?;
             let line_start = prefix.rfind('\n').map_or(0, |k| k + 1);
@@ -1502,7 +1516,8 @@ impl<C: Core> Elab<C> {
         // `applyAttributesCore` runs each handler in the visibility of its signature.
         let public = !inst.arg(0).has_atom("local") && !self.m.st_ref().names.is_private(decl);
         let exporting = self.replace_exporting(public);
-        let r = self.apply_attr_core(decl, inst);
+        // At the attribute (`withRef attr.stx`, the instance without its kind).
+        let r = self.with_ref(&inst.arg(1), |me| me.apply_attr_core(decl, inst));
         self.set_exporting(exporting);
         r
     }

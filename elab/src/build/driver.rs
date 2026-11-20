@@ -520,6 +520,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     };
     stages.parse += crate::instr::raw() - i0;
     e.new_file(name, header.to_syntax().has_atom("module"));
+    e.file_text = fe.file.src.clone();
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }

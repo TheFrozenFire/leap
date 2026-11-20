@@ -275,6 +275,10 @@ pub struct Elab<C: Core> {
     /// quotations take.
     pub command_scope: u64,
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
+    /// The source of the file being elaborated (Lean's `FileMap` text), which positions in commands refer to.
+    pub file_text: std::rc::Rc<str>,
+    /// The deriving clause class a deriving handler runs for: the reference of the commands it makes.
+    pub(crate) deriving_ref: Syntax,
     /// The file build's parser frontend for the running command: applies parser effects at once and refreshes
     /// `parser_view` (a command Lean code has the engine elaborate changes the parser state as it returns, as
     /// `elabCommand` does).
@@ -556,6 +560,8 @@ impl<C: Core> Elab<C> {
             effects: command::CommandEffects::default(),
             command_scope: 0,
             parser_view: None,
+            file_text: "".into(),
+            deriving_ref: Syntax::missing(),
             parser_frontend: None,
             section_fvars: Vec::new(),
             let_recs_to_lift: Vec::new(),
