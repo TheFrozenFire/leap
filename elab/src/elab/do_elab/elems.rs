@@ -17,6 +17,14 @@ enum LetKind {
     Reassign,
 }
 
+#[derive(Default)]
+struct LetConfig {
+    nondep: bool,
+    used_only: bool,
+    zeta: bool,
+    eq: Option<Syntax>,
+}
+
 impl<C: Core> Elab<C> {
     /// The elaborator of the `do` element `stx` (Lean's `doElemElabAttribute` entries).
     pub(super) fn elab_do_elem_core(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
@@ -30,18 +38,18 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.do_let {
             let mutable = stx.arg(1).nargs() > 0;
-            self.check_let_config(&stx.arg(2))?;
-            return self.elab_do_let_or_reassign(ctx, LetKind::Let { mutable, erased: false }, &stx.arg(3), &stx.arg(0), dec);
+            let cfg = self.do_let_config(&stx.arg(2), mutable, false)?;
+            return self.elab_do_let_or_reassign(ctx, cfg, LetKind::Let { mutable, erased: false }, &stx.arg(3), &stx.arg(0), dec);
         }
         if k == kk.do_erased {
             let mutable = stx.arg(1).nargs() > 0;
             let id_decl = Syntax::node(self.k.let_id_decl, stx.arg(2).args().to_vec());
             let decl = Syntax::node(self.k.let_decl, vec![id_decl]);
-            return self.elab_do_let_or_reassign(ctx, LetKind::Let { mutable, erased: true }, &decl, &stx.arg(0), dec);
+            return self.elab_do_let_or_reassign(ctx, LetConfig::default(), LetKind::Let { mutable, erased: true }, &decl, &stx.arg(0), dec);
         }
         if k == kk.do_have {
-            self.check_let_config(&stx.arg(1))?;
-            return self.elab_do_let_or_reassign(ctx, LetKind::Have, &stx.arg(2), &stx.arg(0), dec);
+            let cfg = self.do_let_config(&stx.arg(1), false, true)?;
+            return self.elab_do_let_or_reassign(ctx, cfg, LetKind::Have, &stx.arg(2), &stx.arg(0), dec);
         }
         if k == kk.do_reassign {
             let d = stx.arg(0);
@@ -51,10 +59,13 @@ impl<C: Core> Elab<C> {
                 (d.clone(), d)
             };
             let decl = Syntax::node(self.k.let_decl, vec![d]);
-            return self.elab_do_let_or_reassign(ctx, LetKind::Reassign, &decl, &reference, dec);
+            return self.elab_do_let_or_reassign(ctx, LetConfig::default(), LetKind::Reassign, &decl, &reference, dec);
         }
         if k == kk.do_let_arrow {
-            self.check_let_config(&stx.arg(2))?;
+            let cfg = self.do_let_config(&stx.arg(2), stx.arg(1).nargs() > 0, false)?;
+            if cfg.nondep || cfg.used_only || cfg.zeta || cfg.eq.is_some() {
+                return self.with_ref(&stx.arg(2), |_| err("configuration options are not supported with `←`"));
+            }
             return self.elab_do_let_arrow(ctx, stx.arg(1).nargs() > 0, &stx.arg(3), &stx.arg(0), dec);
         }
         if k == kk.do_reassign_arrow {
@@ -151,12 +162,39 @@ impl<C: Core> Elab<C> {
         self.mk_bind_unless_pure(ctx, dec, e)
     }
 
-    /// A `do` block's `let` takes no configuration options here.
-    fn check_let_config(&self, cfg: &Syntax) -> R<()> {
-        if cfg.arg(0).nargs() > 0 {
-            return err("let configuration options in `do` blocks not supported yet");
+    /// `mkLetConfig`, with the restrictions of `getLetConfigAndCheckMut` and `checkLetConfigInDo`.
+    fn do_let_config(&mut self, stx: &Syntax, mutable: bool, nondep: bool) -> R<LetConfig> {
+        let mut cfg = LetConfig { nondep, ..Default::default() };
+        let mut postpone_value = false;
+        let mut generalize = false;
+        let items = stx.arg(0);
+        if mutable && items.nargs() != 0 {
+            return self.with_ref(stx, |_| err("configuration options are not allowed with `let mut`"));
         }
-        Ok(())
+        for item in items.args() {
+            if item.kind() == self.k.let_opt_eq {
+                let binder = item.arg(3);
+                cfg.eq = Some(if binder.is_ident() {
+                    binder
+                } else {
+                    let h = self.m.n("h");
+                    let name = self.fresh_binder_name_for_tactic(h);
+                    Syntax::with_info(Node::Ident(name, vec![]), binder.synth_info())
+                });
+                continue;
+            }
+            let enabled = item.kind() == self.k.let_pos_opt;
+            if !enabled && item.kind() != self.k.let_neg_opt { continue; }
+            let key = item.arg(1).arg(0).kind();
+            if key == self.k.let_opt_nondep { cfg.nondep = enabled; }
+            if key == self.k.let_opt_used_only { cfg.used_only = enabled; }
+            if key == self.k.let_opt_zeta { cfg.zeta = enabled; }
+            if key == self.k.let_opt_postpone_value { postpone_value = enabled; }
+            if key == self.k.let_opt_generalize { generalize = enabled; }
+        }
+        if postpone_value { return err("`+postponeValue` is not supported in `do` blocks"); }
+        if generalize { return err("`+generalize` is not supported in `do` blocks"); }
+        Ok(cfg)
     }
 
     pub(super) fn find_mut_var(ctx: &DoCtx<C>, n: Name) -> Option<&MutVar> {
@@ -248,7 +286,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `elabDoLetOrReassign`.
-    fn elab_do_let_or_reassign(&mut self, ctx: &DoCtx<C>, kind: LetKind, decl: &Syntax, reference: &Syntax, dec: DoCont<C>) -> R<Expr> {
+    fn elab_do_let_or_reassign(&mut self, ctx: &DoCtx<C>, cfg: LetConfig, kind: LetKind, decl: &Syntax, reference: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let vars = self.do_let_decl_vars(decl)?;
         match kind {
             LetKind::Reassign => {
@@ -270,6 +308,15 @@ impl<C: Core> Elab<C> {
         let decl = if Self::is_erased_binding(ctx, kind, &vars) { self.wrap_erased_decl(&decl)? } else { decl };
         let mg = self.monad_app(ctx, ctx.block_ty);
         let d = decl.arg(0);
+        if d.kind() == self.k.let_eqns_decl {
+            let val = self.expand_match_alts_into_match(&d.arg(3), true);
+            let assign = Syntax::with_info(Node::Atom(":=".into()), d.synth_info());
+            let id = Syntax::node(self.k.let_id_decl, vec![d.arg(0), d.arg(1), d.arg(2), assign, val]);
+            let expanded = Syntax::node(self.k.let_decl, vec![id]);
+            return self.with_macro_expansion_info(&decl, &expanded, |me| {
+                me.elab_do_let_or_reassign(ctx, cfg, kind, &expanded, reference, dec)
+            });
+        }
         if d.kind() == self.k.let_pat_decl {
             // `let_mvar% ?m := rhs; wait_if_type_mvar% ?m; match (motive := ∀ _, m γ) ?m with | pattern => body`.
             let rhs = if d.arg(2).nargs() > 0 { self.type_ascription(d.arg(4), d.arg(2).arg(0).arg(1)) } else { d.arg(4) };
@@ -281,23 +328,27 @@ impl<C: Core> Elab<C> {
             let motive = Syntax::node(self.k.motive, vec![Syntax::atom("("), Syntax::atom("motive"), Syntax::atom(":="), motive_ty, Syntax::atom(")")]);
             let pat = d.arg(0);
             let term = self.let_mvar_wait(rhs, |me, m| {
-                let mut s = me.mk_match_one(m, pat, body);
+                let s = me.mk_match_one(m.clone(), pat, body);
                 let mut args = s.args().to_vec();
-                args[2] = me.null(vec![motive]);
-                s = Syntax::node(s.kind(), args);
-                s
+                if let Some(h) = cfg.eq {
+                    let name = me.null(vec![h, Syntax::atom(":")]);
+                    args[3] = me.null(vec![Syntax::node(me.k.match_discr, vec![name, m])]);
+                } else {
+                    args[2] = me.null(vec![motive]);
+                }
+                Syntax::node(s.kind(), args)
             });
             let term = self.expand_term_macros(&term).map_err(crate::meta::Ex::error)?;
             return self.elab_ensuring(&term, Some(mg));
         }
         if d.kind() != self.k.let_id_decl {
-            return err("`let` with equations in `do` blocks not supported yet");
+            return err("unsupported syntax");
         }
         let name = vars.first().and_then(Syntax::ident_name).unwrap_or_else(|| self.macro_scoped("x"));
         let binders: Vec<Syntax> = d.arg(1).args().to_vec();
         let ty_stx = if d.arg(2).nargs() > 0 { d.arg(2).arg(0).arg(1) } else { self.do_hole() };
         let val_stx = d.arg(4);
-        let nondep = kind == LetKind::Have;
+        let nondep = cfg.nondep || kind == LetKind::Have;
         let lctx = self.m.lctx();
         let tv = (|| {
             let xs = self.elab_binders(&binders)?;
@@ -313,9 +364,34 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let x = self.m.push_binder(name, ty, Some(val), BI::Default, nondep);
             if let Some(ident) = vars.first() { self.add_local_var_info(ident, x); }
-            let body = self.continue_with_reassignments(ctx, kind, &vars, dec)?;
             let id = self.m.fvar_id(x);
-            self.m.mk_let_fvars(&[id], body, false)
+            if let Some(h) = &cfg.eq {
+                let eq = self.mk_eq(x, val)?;
+                let refl = self.mk_eq_refl(x)?;
+                let hyp = self.m.push_binder(h.ident_name().unwrap(), eq, Some(refl), BI::Default, true);
+                self.add_local_var_info(h, hyp);
+                let ids = [id, self.m.fvar_id(hyp)];
+                let body = self.continue_with_reassignments(ctx, kind, &vars, dec)?;
+                if cfg.zeta || nondep {
+                    let refl = self.mk_eq_refl(val)?;
+                    if cfg.zeta {
+                        let body = self.m.elim_mvar_deps(&ids, body)?;
+                        let body = self.m.st().abstract_fvars(body, &ids);
+                        return Ok(self.m.st().instantiate_rev(body, &[val, refl]));
+                    }
+                    let f = self.m.mk_lambda(&[x, hyp], body)?;
+                    return Ok(self.m.st().apps(f, &[val, refl]));
+                }
+                self.m.mk_let_fvars(&ids, body, cfg.used_only)
+            } else {
+                let body = self.continue_with_reassignments(ctx, kind, &vars, dec)?;
+                if cfg.zeta {
+                    let body = self.m.elim_mvar_deps(&[id], body)?;
+                    let body = self.m.st().abstract_fvars(body, &[id]);
+                    return Ok(self.m.st().instantiate1(body, val));
+                }
+                self.m.mk_let_fvars(&[id], body, cfg.used_only)
+            }
         })();
         self.m.set_lctx(lctx);
         r
@@ -440,7 +516,7 @@ impl<C: Core> Elab<C> {
 
     /// `elabDoLetElse`: `match rhs with | pattern => body | _ => otherwise`.
     fn elab_do_let_else(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
-        self.check_let_config(&stx.arg(2))?;
+        let cfg = self.do_let_config(&stx.arg(2), stx.arg(1).nargs() > 0, false)?;
         let pat = stx.arg(3);
         let vars = self.do_pattern_vars(std::slice::from_ref(&pat))?;
         self.check_mut_shadowing(ctx, &vars)?;
@@ -469,7 +545,8 @@ impl<C: Core> Elab<C> {
         let hole = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
         let alt = |me: &Self, p: Syntax, rhs: Syntax| Syntax::node(me.k.match_alt, vec![Syntax::atom("|"), me.null(vec![me.null(vec![p])]), Syntax::atom("=>"), rhs]);
         let alts = Syntax::node(self.k.match_alts, vec![self.null(vec![alt(self, pat, body), alt(self, hole, stx.arg(7))])]);
-        let discr = Syntax::node(self.k.match_discr, vec![self.null(vec![]), stx.arg(5)]);
+        let name = self.null(cfg.eq.map(|h| vec![h, Syntax::atom(":")]).unwrap_or_default());
+        let discr = Syntax::node(self.k.match_discr, vec![name, stx.arg(5)]);
         let m = Syntax::node(self.k.do_match, vec![Syntax::atom("match"), self.null(vec![]), self.null(vec![]), self.null(vec![]), self.null(vec![discr]), Syntax::atom("with"), alts]);
         self.elab_do_elem(ctx, &m, dec, true)
     }
