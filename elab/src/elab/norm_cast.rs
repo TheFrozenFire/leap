@@ -21,7 +21,7 @@ impl<C: Core> Elab<C> {
     /// squashed.
     pub(super) fn norm_cast_derive(&mut self, e: Expr) -> R<SRes> {
         let e = self.m.instantiate_mvars(e);
-        let cfg = SimpCfg { neutral: true, ..SimpCfg::default() };
+        let cfg = SimpCfg { zeta_unused: true, ..SimpCfg::neutral() };
         let mut ctx = SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
         ctx.norm_cast = Some(NormCastStep::Numerals);
