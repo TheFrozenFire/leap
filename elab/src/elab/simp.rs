@@ -52,6 +52,7 @@ pub struct SimpCfg {
     pub single_pass: bool,
     pub max_discharge_depth: u32,
     pub dsimp: bool,
+    pub instances: bool,
     pub fail_if_unchanged: bool,
     pub zeta_delta: bool,
     pub zeta_unused: bool,
@@ -83,6 +84,7 @@ impl Default for SimpCfg {
             single_pass: false,
             max_discharge_depth: 2,
             dsimp: true,
+            instances: false,
             fail_if_unchanged: true,
             zeta_delta: false,
             zeta_unused: true,
@@ -1361,7 +1363,7 @@ impl<C: Core> Elab<C> {
             e = self.m.st().app(fe, a);
             let simp_arg = if i < infos.len() {
                 let (inst, fwd) = (infos[i].inst, infos[i].fwd);
-                if inst {
+                if inst && !ctx.cfg.instances {
                     None
                 } else {
                     Some(!fwd || fty_arrow(self, fe)?)
@@ -3024,7 +3026,7 @@ impl<C: Core> Elab<C> {
         let e1 = match self.m.st_ref().get(e) {
             E::App(..) => {
                 let (f, args) = self.m.st_ref().app_args(e);
-                let infos = self.inst_params(f, args.len());
+                let infos = if ctx.cfg.instances { Vec::new() } else { self.inst_params(f, args.len()) };
                 let f2 = self.dsimp_go(ctx, f, depth + 1, cache)?;
                 let mut a2 = Vec::with_capacity(args.len());
                 for (i, &a) in args.iter().enumerate() {
@@ -3434,6 +3436,7 @@ impl<C: Core> Elab<C> {
                 self.set_simp_field(&mut cfg, &name, &val)?;
             }
         }
+        cfg.instances |= self.scope_option("backward.dsimp.instances").as_deref() == Some("true");
         Ok(cfg)
     }
 
@@ -3457,6 +3460,7 @@ impl<C: Core> Elab<C> {
             "singlePass" => cfg.single_pass = b(self)?,
             "contextual" => cfg.contextual = b(self)?,
             "dsimp" => cfg.dsimp = b(self)?,
+            "instances" => cfg.instances = b(self)?,
             "failIfUnchanged" => cfg.fail_if_unchanged = b(self)?,
             "zetaDelta" => cfg.zeta_delta = b(self)?,
             "unfoldPartialApp" => cfg.unfold_partial_app = b(self)?,
@@ -3517,9 +3521,19 @@ impl<C: Core> Elab<C> {
         self.simp_ctx_with(cfg, only, args, goal, dsimp)
     }
 
+    /// `SimpTheorems.eraseCore` removes the definition's registered equations with its unfolding.
+    pub(super) fn erase_simp_decl(&self, ctx: &mut SimpCtx, name: Name, base: Option<Name>) {
+        ctx.erased.insert(name);
+        ctx.unfold.remove(&name);
+        if let Some((eqns, _)) = base.and_then(|s| self.m.info().simp_set(s)?.unfold_thms(name)) {
+            ctx.erased.extend(eqns.iter().copied());
+        }
+    }
+
     /// `simp_ctx` with the configuration `cfg`.
     fn simp_ctx_with(&mut self, cfg: SimpCfg, only: bool, args: &Syntax, goal: u32, dsimp: bool) -> R<SimpCtx> {
-        let mut ctx = SimpCtx::new(if only { Vec::new() } else { vec![self.m.n("simp")] }, cfg);
+        let base = (!only).then(|| self.m.n("simp"));
+        let mut ctx = SimpCtx::new(base.into_iter().collect(), cfg);
         ctx.simprocs = !only && self.m.opts().simprocs;
         for set in ctx.sets.clone() {
             self.add_set_unfolds(&mut ctx, set);
@@ -3530,17 +3544,9 @@ impl<C: Core> Elab<C> {
                 self.add_local_thm(&mut ctx, c, false, false, Some(c), DEFAULT_PRIO)?;
             }
         }
-        // Local `attribute [-simp]` erasures of the scope, of a theorem or of a simproc; a definition's equation lemmas
-        // in the sets go with it (`SimpTheorems.eraseCore`).
-        for &n in &self.scope.erased_simp.clone() {
-            ctx.erased.insert(n);
-            ctx.unfold.remove(&n);
+        for &n in &self.scope.erased_simp {
+            self.erase_simp_decl(&mut ctx, n, base);
             ctx.erased_simprocs.insert(n);
-            for &set in &ctx.sets {
-                if let Some((eqns, _)) = self.m.info().simp_set(set).and_then(|s| s.unfold_thms(n)) {
-                    ctx.erased.extend(eqns.iter().copied());
-                }
-            }
         }
         // The Lean simprocs of the call (`mkSimpContext`, `elabSimpArgs`): the simp sets and simprocs among the
         // arguments.
@@ -3586,8 +3592,7 @@ impl<C: Core> Elab<C> {
                     Ok(cs) if cs.len() == 1 => {
                         if let E::Const(c, _) = self.m.st_ref().get(cs[0].0) {
                             // A theorem, a declaration to unfold or a simproc.
-                            ctx.erased.insert(c);
-                            ctx.unfold.remove(&c);
+                            self.erase_simp_decl(&mut ctx, c, base);
                             ctx.erased_simprocs.insert(c);
                         }
                     }

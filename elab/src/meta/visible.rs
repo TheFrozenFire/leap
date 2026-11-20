@@ -220,6 +220,7 @@ impl Meta {
             self.prepare_instance_indexes();
             self.xcache.clear_answers();
             self.xcands.clear();
+            self.synth.clear_scope_caches();
         }
         if let Some(local) = local {
             self.set_local_instances(&local);

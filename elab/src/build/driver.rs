@@ -68,11 +68,11 @@ impl Stages {
     }
 }
 
-pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>) {
+pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &Path, out: &Path, only: &[String], parser_bootstrap: Option<&Path>, lake_workspace: Option<&Path>) {
     let startup = crate::instr::count_with_workers();
     let recovery = Recovery::start();
     std::fs::create_dir_all(out).expect("create OUT");
-    let memory = super::memory::Tracker::start(out);
+    let memory = super::memory::Tracker::start(out, recovery.replaying());
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
     let kernel_worker = if crate::tactic_dump::enabled() { None } else { Some(start_kernel(kernel)) };
     let dependency_start = crate::instr::count_with_workers();
@@ -80,8 +80,10 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let mut layout = Layout::new(export, project);
     if crate::tactic_dump::enabled() { layout.stock_imports(&only[0]); }
     let selected = layout.closure(only);
+    let targets: Vec<_> = (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
     let deps = out.join("deps");
     let (dexport, dmeta, visibility) = layout.deps_dirs(export, meta, &deps);
+    let mut settings = super::options::resolve(project, lake_workspace, &deps, &targets);
     let roots: Vec<String> = layout.roots().iter().map(|n| n.to_string()).collect();
     std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
@@ -149,12 +151,17 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     startup_phase("parser import plan", &mut phase);
     // The project's modules whose code another one runs at compile time: those a `meta import` reaches. An `import all`
     // makes a module's code available at compile time too (`IRPhases.all`); the importer's `meta` code resumes what it
-    // uses of it when it is compiled.
+    // uses of it when it is compiled. Lean core's modules (Init, Std, Lean) are compiled at once, as stock does: their
+    // IR is the meta layer's runtime.
     let compiled_at_once: rustc_hash::FxHashSet<crate::name::Name> = {
         let modules = m.modules.as_ref().expect("the build's modules");
         let roots = (layout.deps..layout.names.len()).map(|k| k as u32);
+        let core = (layout.deps..layout.names.len())
+            .filter(|&k| matches!(layout.names[k].split('.').next(), Some("Init" | "Std" | "Lean")))
+            .map(|k| modules.name(k as u32));
         modules.compile_time_imports(roots).into_iter()
             .filter(|&name| modules.index(name).is_some_and(|i| i as usize >= layout.deps))
+            .chain(core)
             .collect()
     };
     startup_phase("compile-time import plan", &mut phase);
@@ -183,9 +190,6 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         ps
     });
     startup_phase("parser tables", &mut phase);
-    // `lake build` runs Lean's command line, which sets `Elab.async` where the project leaves it unset.
-    e.m.project_opts.set("Elab.async", "true");
-    crate::tactic_dump::options(&mut e);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
         stock_parse, visibility, renamed: FxHashMap::default(), out: out.to_path_buf() };
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
@@ -241,7 +245,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             recovery.enter(m, Phase::Build);
             // Messages Lean code logged outside a module's commands are not the module's.
             drop(crate::elab::lean_meta::take_module_messages());
-            let s = module(&mut cx, project, m, layout.stock[k], &mut stages);
+            let settings = settings.remove(m);
+            let s = module(&mut cx, project, m, layout.stock[k], settings.as_deref().map(|raw| raw.get()), &mut stages);
+            cx.e.leave_local_simp_scope(0);
             // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
             let msgs = crate::elab::lean_meta::take_module_messages();
             if !msgs.is_empty() {
@@ -318,9 +324,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
             line["compileRuns"] = json!({"native": stages.compile_meta[0], "irRuntime": stages.compile_meta[1]});
         }
-        let (memory_after, peak_resident) = memory.end_module();
-        let growth = memory_after.total() as i64 - memory_before.total() as i64;
-        line["memory"] = json!({"before": memory_before, "after": memory_after, "peakResident": peak_resident, "growth": growth});
+        let (memory_after, peak_pss) = memory.end_module();
+        let growth = memory_after.total().zip(memory_before.total()).map(|(after, before)| after as i64 - before as i64);
+        line["memory"] = json!({"before": memory_before, "after": memory_after, "peakPss": peak_pss, "growth": growth});
         if profiling {
             line["memory"]["terms"] = json!({"total": cx.e.m.st.ex.len(), "persistent": cx.e.m.st.ex.persisted_len(), "local": cx.e.m.st.ex.local_len(), "constants": cx.e.m.env.len(), "names": cx.e.m.st.names.len()});
             line["memory"]["meta"] = crate::elab::lean_meta::memory_counts::<crate::meta::Meta>();
@@ -445,6 +451,10 @@ struct Cx {
 }
 
 fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
+    cx.e.m.project_opts = Default::default();
+    cx.e.m.project_opts.set("Elab.async", "true");
+    cx.e.project_options.clear();
+    cx.e.m.opts = cx.e.m.project_opts;
     let name = cx.e.m.st.names.of(m);
     cx.e.m.enter_module(name);
     // Lean code run for the module sees what a build of it imports, as the engine does.
@@ -457,7 +467,7 @@ fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
 
 /// Build module `m` of the project: its header, then each command parsed with the parser state the commands
 /// before it left, elaborated, and its constants checked; then its output written and compared with stock's.
-fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, stages: &mut Stages) -> Status {
+fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&str>, stages: &mut Stages) -> Status {
     use crate::elab::command::ParserEffect;
     use crate::parse::module::Frontend;
     use crate::parse::parsers::Src;
@@ -495,9 +505,12 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, stages: &mut Stage
     };
     stages.parse += crate::instr::raw() - i0;
     e.new_file(name, header.to_syntax().has_atom("module"));
-    if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text) {
+    if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
+    crate::tactic_dump::options(e);
+    for (key, value) in &e.project_options { e.m.project_opts.set(key, value); }
+    e.m.opts = e.m.project_opts;
     let (mut consts, mut entries, mut parser_entries) = (Vec::new(), Vec::new(), Vec::new());
     let mut keyed_entries: rustc_hash::FxHashSet<String> = Default::default();
     let aliases = std::rc::Rc::new(cx.ps.alias_info.clone());
