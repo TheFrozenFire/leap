@@ -555,6 +555,8 @@ fn core_builtin(mut n: O) -> Option<Bi> {
 
 pub struct Rt<H: Host> {
     pub fns: Vec<Fun<H>>,
+    /// Typed primitives whose signatures disagree with the declarations added since [`Rt::refuse_signature_errors`].
+    signature_errors: Vec<String>,
     by_name: FxHashMap<NameKey, u32>,
     pub(crate) imported_names: crate::load::FunctionIndex,
     name_prefixes: Vec<(O, u64)>,
@@ -601,7 +603,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), fns: Vec::new(), imported_names: Default::default(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), native: None, prepared: None }
+        Rt { name_prefixes: Vec::new(), fns: Vec::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), native: None, prepared: None }
     }
 
     #[inline]
@@ -714,7 +716,7 @@ impl<H: Host> Rt<H> {
         if let Kind::Prim(_, Own::Typed(sig)) = f.kind
             && let Err(e) = sig.check(f.head.as_ref().unwrap())
         {
-            panic!("primitive {}: {e}", name_string(name));
+            self.signature_errors.push(format!("primitive {}: {e}", name_string(name)));
         }
         self.native_for_added(id, d);
     }
@@ -730,6 +732,7 @@ impl<H: Host> Rt<H> {
         self.entry[id as usize] = Entry::Slow;
         self.inline_bodies.remove(&id);
         self.add_decl(d);
+        self.refuse_signature_errors();
         if native { self.link_native(); }
     }
 
@@ -976,6 +979,12 @@ impl<H: Host> Rt<H> {
             Kind::Prim(_, Own::Typed(sig)) => Some(sig),
             _ => None,
         }
+    }
+
+    /// Refuse the primitives whose typed signatures disagree with the declarations they implement, all at once.
+    pub fn refuse_signature_errors(&mut self) {
+        let errors = std::mem::take(&mut self.signature_errors);
+        assert!(errors.is_empty(), "primitives disagree with their declarations:\n{}", errors.join("\n"));
     }
 
     pub fn arity(&self, f: u32) -> Option<usize> {
@@ -2195,7 +2204,8 @@ mod tests {
                 let mut rt = Rt::new(TestHost);
                 rt.trace = trace;
                 let name = if take { "ST.Prim.Ref.take" } else { "ST.Prim.Ref.get" };
-                rt.prim(name, if take { crate::prims::sys::ref_take } else { crate::prims::sys::ref_get }, Own::Decl);
+                let read = if take { crate::prims::sys::ref_take::<TestHost>() } else { crate::prims::sys::ref_get::<TestHost>() };
+                rt.prim(name, read.imp, Own::Typed(read.sig));
                 let g = named(&mut rt, name);
                 rt.fns[g as usize].head = Some(DeclHead {
                     name: rt.fns[g as usize].name,
@@ -2243,7 +2253,8 @@ mod tests {
                 for fail in [false, true] {
                     let mut rt = Rt::new(Retaining { calls: 0, fail });
                     rt.trace = trace;
-                    rt.prim("ST.Prim.Ref.put", crate::prims::sys::ref_put, Own::Decl);
+                    let put = crate::prims::sys::ref_put::<Retaining>();
+                    rt.prim("ST.Prim.Ref.put", put.imp, Own::Typed(put.sig));
                     let put = named(&mut rt, "ST.Prim.Ref.put");
                     rt.fns[put as usize].head = Some(DeclHead {
                         name: rt.fns[put as usize].name,
@@ -2892,7 +2903,8 @@ mod tests {
     #[test]
     fn boolean_branch_fusion_preserves_live_results_defaults_and_large_numbers() {
         let mut rt = Rt::new(TestHost);
-        rt.prim("test_nat_lt", crate::prims::num::nat_lt, Own::Borrow);
+        let lt = crate::prims::num::nat_lt::<TestHost>();
+        rt.prim("test_nat_lt", lt.imp, Own::Typed(lt.sig));
         let cmp = named(&mut rt, "test_nat_lt");
         rt.fns[cmp as usize].head = Some(DeclHead {
             name: rt.fns[cmp as usize].name,
@@ -2992,7 +3004,8 @@ mod tests {
             if a[0] == bx(0) as u64 { Ok(bx(7) as u64) } else { trap("profiled error") }
         }
         let mut rt = Rt::new(TestHost);
-        rt.prim("category", crate::prims::sys::profileit, Own::Decl);
+        let profileit = crate::prims::sys::profileit::<TestHost>();
+        rt.prim("category", profileit.imp, Own::Typed(profileit.sig));
         let profile = named(&mut rt, "category");
         let work_id = named(&mut rt, "work");
         rt.fns[work_id as usize].kind = Kind::Prim(work, Own::Decl);
@@ -3065,7 +3078,8 @@ mod tests {
         for nested in [false, true] {
             let mut rt = Rt::new(TestHost);
             rt.prim("tail_closure_check", check, Own::Decl);
-            rt.prim("Nat.sub", crate::prims::num::nat_sub, Own::Borrow);
+            let sub = crate::prims::num::nat_sub::<TestHost>();
+            rt.prim("Nat.sub", sub.imp, Own::Typed(sub.sig));
             let leaf = named(&mut rt, "tail_closure_check");
             let subtract = named(&mut rt, "Nat.sub");
             let f = named(&mut rt, "tail_closure_loop");
@@ -3198,8 +3212,9 @@ mod tests {
     #[test]
     fn mutual_tail_calls_reuse_frames_and_preserve_the_callers_return() {
         let mut rt = Rt::new(TestHost);
-        rt.prim("UInt64.sub", crate::prims::num::u64_::sub, Own::Borrow);
-        rt.prim("UInt64.mul", crate::prims::num::u64_::mul, Own::Borrow);
+        let (sub, mul) = (crate::prims::num::u64_::sub::<TestHost>(), crate::prims::num::u64_::mul::<TestHost>());
+        rt.prim("UInt64.sub", sub.imp, Own::Typed(sub.sig));
+        rt.prim("UInt64.mul", mul.imp, Own::Typed(mul.sig));
         let subtract = named(&mut rt, "UInt64.sub");
         let multiply = named(&mut rt, "UInt64.mul");
         fn check(rt: &mut Rt<TestHost>, _: &[u64]) -> R<u64> {

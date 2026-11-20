@@ -203,7 +203,6 @@ pub struct AttrCtx {
     pub aux_name_base: Name,
     pub aux_name_idx: usize,
     pub aux_name_parents: Vec<usize>,
-    pub exporting: bool,
 }
 
 pub struct Elab<C: Core> {
@@ -350,9 +349,8 @@ pub struct Elab<C: Core> {
     /// The definitions Lean's elaboration compiles, a group per `compileDecl` with whether it is in a `noncomputable
     /// section`, in order, until the command's constants are added.
     pub compile_queue: Vec<(Vec<Name>, bool)>,
-    /// The attributes Lean applies after the declaration is compiled (`afterCompilation`): applied by Lean's handler
-    /// once the command's definitions are compiled.
-    pub after_compile: Vec<(Name, crate::syntax::Syntax, String, AttrCtx)>,
+    /// The declaration's `afterCompilation` attributes, in source order.
+    pub after_compile: Vec<(Name, crate::syntax::Syntax, AttrCtx)>,
     /// The declarations given an inline attribute (the kind as `InlineAttributeKind` numbers them), set before the
     /// command's definitions are compiled: by an attribute application (`true`) or Lean's `setInlineAttribute`.
     pub inline_marks: Vec<(Name, u8, bool)>,
