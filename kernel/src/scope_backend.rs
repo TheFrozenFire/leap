@@ -5,11 +5,13 @@ use crate::{
     arena::Arena,
     expr_ast::Node,
     scope_store::{Shape, Store, StoreView},
+    storage::Map,
     verified_cache::Cache,
     verified_interner::{HintBucket, Interner},
     verified_metadata::max_free,
     verified_scope,
 };
+use std::sync::Arc;
 
 /// The loose bound variables of every index from 64 on, as a bit set.
 pub const ALL_VARIABLES: u64 = u64::MAX;
@@ -39,13 +41,56 @@ pub struct Meta {
 pub struct Storage {
     pub nodes: Arena<Node>,
     pub meta: Arena<Meta>,
-    pub hints: Interner<u64, HintBucket>,
+    pub hints: TermHints,
     pub free_names: Cache,
     pub subst_cache: Cache,
     pub abstract_cache: Cache,
     pub block_cache: Cache,
     pub values: Vec<u32>,
     pub base_len: usize,
+}
+
+/// Mutable hints store a 32-bit fingerprint and the newest node ID. Only
+/// collisions need a link to an older candidate. Packed hints use the full
+/// on-disk fingerprint and remain shared by every fork.
+#[derive(Default)]
+pub struct TermHints {
+    pub(crate) packed: Option<Arc<Map<u64, HintBucket>>>,
+    pub(crate) heads: Interner<u32>,
+    pub(crate) previous: Interner<u32>,
+}
+
+impl TermHints {
+    pub(crate) fn from_packed(packed: Map<u64, HintBucket>) -> Self {
+        Self { packed: Some(Arc::new(packed)), ..Self::default() }
+    }
+
+    fn insert(&mut self, tag: u32, id: u32) {
+        if let Some(&older) = self.heads.get(&tag) {
+            self.previous.insert(id, older);
+        }
+        self.heads.insert(tag, id);
+    }
+
+    /// Rewind visits removed nodes newest first, including unhinted imports.
+    fn pop(&mut self, tag: u32, id: u32) {
+        if self.heads.get(&tag) == Some(&id) {
+            if let Some(&older) = self.previous.get(&id) {
+                self.heads.insert(tag, older);
+                self.previous.remove(&id);
+            } else {
+                self.heads.remove(&tag);
+            }
+        }
+    }
+
+    fn fork(&self) -> Self {
+        Self {
+            packed: self.packed.clone(),
+            heads: self.heads.fork(),
+            previous: self.previous.fork(),
+        }
+    }
 }
 
 impl StoreView for Storage {}
@@ -144,7 +189,7 @@ impl Default for Storage {
         Self {
             nodes: Arena::default(),
             meta: Arena::default(),
-            hints: Interner::default(),
+            hints: TermHints::default(),
             free_names: Cache::default(),
             subst_cache: Cache::default(),
             abstract_cache: Cache::default(),
@@ -251,43 +296,37 @@ impl Storage {
             Node::Nat(_) | Node::Str(_) => Meta::default(),
         })
     }
-    /// The node equal to `node` among the ones hinted at `hash` in the base
-    /// or the local hints.
-    #[inline]
-    fn find_hinted(&self, hash: u64, base: bool, node: &Node, leaf: bool) -> Option<u32> {
-        if base {
-            match self.hints.get_base(&hash) {
-                Some(bucket) => self.find_bucket(bucket, node, leaf),
-                None => None,
-            }
-        } else {
-            match self.hints.get_local(&hash) {
-                Some(bucket) => self.find_bucket(bucket, node, leaf),
-                None => None,
-            }
-        }
+    fn matches_hint(&self, id: u32, node: &Node, leaf: bool) -> bool {
+        let Some(old) = self.nodes.try_get(id as usize) else {
+            return false;
+        };
+        crate::verified_node_eq::same(old, node) && (!leaf || self.meta[id as usize].polymorphic)
     }
-    #[inline]
-    fn find_bucket(&self, mut found: &crate::verified_interner::HintBucket, node: &Node, leaf: bool) -> Option<u32> {
-        loop {
-            let index = found.id;
-            if let Some(old) = self.nodes.try_get(index as usize) {
-                // A leaf is shared only with one of the same parameter flag.
-                let respects = match node {
-                    Node::Sort(_) | Node::Const(..) => {
-                        !leaf || self.meta[index as usize].polymorphic
-                    }
-                    _ => true,
-                };
-                if crate::verified_node_eq::same(old, node) && respects {
-                    return Some(index);
-                }
+
+    fn find_hinted(&self, hash: u64, include_base: bool, node: &Node, leaf: bool) -> Option<u32> {
+        let tag = hash as u32;
+        let mut next = if include_base {
+            self.hints.heads.get(&tag)
+        } else {
+            self.hints.heads.get_local(&tag)
+        };
+        while let Some(&id) = next {
+            if self.matches_hint(id, node, leaf) {
+                return Some(id);
             }
-            found = match &found.rest {
-                Some(next) => next,
-                None => return None,
-            };
+            next = self.hints.previous.get(&id);
         }
+        if !include_base {
+            return None;
+        }
+        let mut bucket = self.hints.packed.as_ref()?.get(&hash);
+        while let Some(found) = bucket {
+            if self.matches_hint(found.id, node, leaf) {
+                return Some(found.id);
+            }
+            bucket = found.rest.as_deref();
+        }
+        None
     }
     /// The node equal to `node`, appending it if there is none; `hints` is
     /// whether to look for an equal one and record it for later lookups.
@@ -306,20 +345,16 @@ impl Storage {
         if use_hints {
             let include_base = self.base_len == 0
                 || crate::verified_node_eq::children_before(&node, self.base_len);
-            if let Some(index) = self.find_hinted(hash, false, &node, leaf) {
-                return Some(index);
-            }
-            if include_base && let Some(index) = self.find_hinted(hash, true, &node, leaf) {
+            if let Some(index) = self.find_hinted(hash, include_base, &node, leaf) {
                 return Some(index);
             }
         }
         let index = next_index(self.nodes.len())?;
         let meta = self.meta_of(&node, leaf)?;
-        let hint = use_hints.then(|| HintBucket::extend(self.hints.get_for_insert(&hash), index));
         self.nodes.push(node);
         self.meta.push(meta);
-        if let Some(hint) = hint {
-            self.hints.insert(hash, hint);
+        if use_hints {
+            self.hints.insert(hash as u32, index);
         }
         Some(index)
     }
@@ -350,7 +385,10 @@ impl Storage {
         self.node(node, leaf, hints)
     }
     pub fn freeze(&mut self) -> bool {
-        self.nodes.freeze() && self.meta.freeze() && self.hints.freeze()
+        self.nodes.freeze()
+            && self.meta.freeze()
+            && self.hints.heads.freeze()
+            && self.hints.previous.freeze()
     }
     pub fn fork(&self) -> Self {
         Self {
@@ -374,7 +412,8 @@ impl Storage {
             if !self.nodes.truncate(length) || !self.meta.truncate(length) {
                 return false;
             }
-            self.hints.clear_local();
+            self.hints.heads.clear_local();
+            self.hints.previous.clear_local();
             self.free_names.retain_below(length);
             return true;
         }
@@ -387,17 +426,28 @@ impl Storage {
         self.free_names.retain_below(length);
         while let Some(node) = removed.pop() {
             let hash = crate::verified_node_eq::fingerprint(&node);
-            match self
-                .hints
-                .get(&hash)
-                .and_then(|bucket| bucket.below(length, usize::MAX))
-            {
-                Some(bucket) => self.hints.insert(hash, bucket),
-                None => {
-                    self.hints.remove(&hash);
-                }
-            }
+            let id = (length + removed.len()) as u32;
+            self.hints.pop(hash as u32, id);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_node_with_different_parameter_flags_keeps_newest_eligible_id() {
+        let mut store = Storage::default();
+        let first = store.node(Node::Sort(0), false, true).unwrap();
+        let checkpoint = store.nodes.len();
+        let second = store.node(Node::Sort(0), true, true).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(store.node(Node::Sort(0), false, true), Some(second));
+        assert!(store.freeze());
+        assert!(store.rewind(checkpoint));
+        assert_eq!(store.node(Node::Sort(0), false, true), Some(first));
+        assert_eq!(store.node(Node::Sort(0), true, true), Some(second));
     }
 }
