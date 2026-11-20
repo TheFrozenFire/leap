@@ -49,11 +49,11 @@ impl<C: Core> Elab<C> {
         let result = (|| {
             self.apply_decl_attrs_at(name, &attrs, false)?;
             if self.extern_decls.contains(&name) {
-                self.compile_published(name)?;
+                self.compile_published(&[name])?;
             }
             self.add_markdown_doc(name, &mods)?;
             self.apply_decl_attrs_at(name, &attrs, true)?;
-            self.enable_declaration_realizations(std::iter::once(name))
+            self.finish_predef_realizations(&[super::decl::PreDefRealization::Enable(name)])
         })();
         self.decl_attrs = previous;
         result
