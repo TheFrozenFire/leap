@@ -1704,6 +1704,10 @@ def computedFieldsCommand : Command.CommandElab := fun block => do
     { (default : Command.InductiveView) with declName := type[0].getId, computedFields }
   Command.applyComputedFields views
 
+/-- Save the Markdown comment of a native declaration in the current module's documentation extension. -/
+def markdownDocCommand : Command.CommandElab := fun stx =>
+  addMarkdownDocString stx[0].getId ⟨stx[1]⟩
+
 /-- Lean's delta deriving for the definition `declName` (`elabMutualDef`'s `processDeriving`): each class of its
 `deriving` clause (`classes`, `derivingClass` syntax), as a command. -/
 def defDerivingCommand (declName : Name) (classes : Array Syntax) : Command.CommandElab := fun _ =>
