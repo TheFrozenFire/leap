@@ -127,8 +127,7 @@ pub fn run(cmd: &mut Command) -> Result<(), String> {
     Ok(())
 }
 
-/// Compile LLVM IR `ll` to the object file `obj`, through a temporary next to it (this process's: builds that run at
-/// once compile the same modules into one cache).
+/// Compile LLVM IR `ll` to the object file `obj`, through a temporary next to it.
 pub fn compile(bin: &Path, ll: &Path, obj: &Path) -> Result<(), String> {
     let bc = ll.with_extension("bc");
     let tmp = obj.with_extension(format!("o.tmp{}", std::process::id()));
