@@ -39,6 +39,15 @@ struct Top {
     use_defaults: bool,
 }
 
+/// The flat constructor and its telescope after applying the structure parameters.
+struct CtorHeader {
+    ty: Expr,
+    value: Expr,
+    fields_ty: Expr,
+    levels: Vec<Level>,
+    params: Vec<Expr>,
+}
+
 impl<C: Core> Elab<C> {
     pub fn elab_struct_inst(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         if let Some(e) = self.expand_non_atomic_sources(stx)? {
@@ -288,24 +297,24 @@ impl<C: Core> Elab<C> {
     /// `fields` and sources `srcs`, at the type `expected`; `use_inhabited` lets the fields without a value or
     /// default, and the parents, come from `Inhabited`.
     fn elab_struct_inst_view(&mut self, mut fields: Vec<Field>, srcs: &[Expr], sname: Name, sty: Option<Expr>, expected: Option<Expr>, use_inhabited: bool, ellipsis: bool) -> R<Expr> {
-        let (us, params, wt) = self.ctor_header(sname, sty)?;
+        let header = self.ctor_header(sname, sty)?;
         let (fields_expanded, mut lifted) = self.expand_parent_fields(sname, fields)?;
         fields = fields_expanded;
         // Patterns bind omitted fields instead of taking defaults or filling them from instances.
         let use_defaults = !self.in_pattern || use_inhabited;
         let order = self.m.info().structures[&sname].resolution_order.clone();
-        let top = Top { name: sname, ty: wt, order, use_defaults };
+        let top = Top { name: sname, ty: header.ty, order, use_defaults };
         if use_defaults {
             for (n, e) in self.parent_instance_fields(&top, &fields, srcs, use_inhabited)? {
                 fields.push(Field { name: n, val: FieldVal::Inferred(e) });
             }
         }
         let mut values: Vec<(Name, Expr)> = Vec::new();
-        let mut holes: Vec<(Name, Name, Expr)> = Vec::new();
+        let mut holes: Vec<(Name, Expr)> = Vec::new();
         let lctx = self.m.lctx();
         let r = (|| {
-            let e = self.build_struct(&top, sname, &us, &params, &fields, srcs, &mut values, &mut holes, &mut lifted)?;
-            self.resolve_defaults(&top, &us, &params, &values, &holes, use_inhabited, ellipsis)?;
+            let e = self.build_struct(&top, &header, &fields, srcs, &mut values, &mut holes, &mut lifted)?;
+            self.resolve_defaults(&top, &header.levels, &header.params, &values, &holes, use_inhabited, ellipsis)?;
             // `finalize`: the constructors compacted, for the structure and its parents; the lifted parents bound
             // (substituted in a pattern).
             let e = self.eta_struct_reduce(e, &top.order)?;
@@ -327,9 +336,10 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkCtorHeader`: the constructor's universe levels and parameters as fresh metavariables (the
     /// instance-implicit ones synthetic), the structure type over them unified with the expected type `wt` when
     /// known, and the instance parameters synthesized. Returns the levels, the parameters and the structure type.
-    fn ctor_header(&mut self, sname: Name, wt: Option<Expr>) -> R<(Vec<Level>, Vec<Expr>, Expr)> {
+    fn ctor_header(&mut self, sname: Name, wt: Option<Expr>) -> R<CtorHeader> {
         let Some((ctor, nparams, _)) = self.m.is_structure_like(sname) else { return err("structure expected") };
-        let Some((lps, cty)) = self.m.find(ctor).map(|k| (k.lparams.clone(), k.ty)) else { return err("unknown constructor") };
+        let flat = self.m.st().names.str(ctor, "_flat_ctor");
+        let Some((lps, cty)) = self.m.find(flat).map(|k| (k.lparams.clone(), k.ty)) else { return err("unknown flat constructor") };
         let us: Vec<Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
         let mut t = self.m.st().instantiate_lparams(cty, &lps, &us);
         let mut params = Vec::with_capacity(nparams as usize);
@@ -356,10 +366,13 @@ impl<C: Core> Elab<C> {
                 self.register(m, SynthKind::TypeClass);
             }
         }
-        let us = us.into_iter().map(|u| self.m.instantiate_level(u)).collect();
-        let params = params.into_iter().map(|p| self.m.instantiate_mvars(p)).collect();
+        let us: Vec<_> = us.into_iter().map(|u| self.m.instantiate_level(u)).collect();
+        let params: Vec<_> = params.into_iter().map(|p| self.m.instantiate_mvars(p)).collect();
         let sty = self.m.instantiate_mvars(sty);
-        Ok((us, params, sty))
+        let levels = self.m.st().lv.list(&us);
+        let Some(value) = self.m.instantiate_value(flat, levels) else { return err("flat constructor has no body") };
+        let value = self.m.st().beta(value, &params);
+        Ok(CtorHeader { ty: sty, value, fields_ty: t, levels: us, params })
     }
 
     /// Lean's `normalizeExpr`: unfold implementation-detail lets in propositions, reduce field projections,
@@ -509,17 +522,6 @@ impl<C: Core> Elab<C> {
         };
         lifted[i].local = Some(x);
         Ok(x)
-    }
-
-    /// The instance of a class parent subobject of type `d`: synthesized now, or an instance metavariable when the
-    /// type is not known yet (a metavariable for a term in it; universe metavariables don't keep the search from
-    /// answering); `None` when there is none.
-    fn parent_instance(&mut self, d: Expr) -> R<Option<Expr>> {
-        let d = self.m.instantiate_mvars(d);
-        if self.m.st_ref().ex.has_mvar(d) {
-            return Ok(Some(self.mk_inst_mvar(d)?));
-        }
-        self.m.synth_instance(d)
     }
 
     /// Lean's `expandNonAtomicExplicitSources`: a source that is not a local (or is a function) bound first,
@@ -735,25 +737,18 @@ impl<C: Core> Elab<C> {
     fn build_struct(
         &mut self,
         top: &Top,
-        sname: Name,
-        us: &[Level],
-        params: &[Expr],
+        header: &CtorHeader,
         fields: &[Field],
         srcs: &[Expr],
         values: &mut Vec<(Name, Expr)>,
-        holes: &mut Vec<(Name, Name, Expr)>,
+        holes: &mut Vec<(Name, Expr)>,
         lifted: &mut Vec<Lifted>,
     ) -> R<Expr> {
-        let si = self.m.info().structures[&sname].clone();
-        let Some((ctor, nparams, _)) = self.m.is_structure_like(sname) else { return err("structure expected") };
-        let c = self.m.st().cnst(ctor, us);
-        let mut e = self.m.st().apps(c, &params[..nparams as usize]);
-        let mut ct = self.m.infer(e)?;
-        for &fname in &si.field_names {
-            ct = self.m.whnf(ct);
-            let E::Pi(_, _, raw, b) = self.m.st().get(ct) else { return err("structure constructor type") };
+        let mut ct = header.fields_ty;
+        let mut args = Vec::new();
+        while let E::Pi(fname, bi, raw, b) = self.m.st_ref().get(ct) {
+            let raw = self.m.instantiate_beta_rev(raw, &args);
             let d = self.m.consume_type_annotations(raw);
-            let fi = si.field(fname).cloned();
             let v = if let Some(f) = fields.iter().find(|f| f.name == fname) {
                 let d = self.normalize_field_type(d, top)?;
                 match f.val {
@@ -782,60 +777,9 @@ impl<C: Core> Elab<C> {
                         e
                     }
                 }
-            } else if let Some(parent) = fi.as_ref().and_then(|fi| fi.subobject) {
-                let wanted = fields.iter().any(|f| self.struct_has_field(parent, f.name));
-                // The whole parent from a source of its type, when that source is the first to provide each of its
-                // fields (Lean's `addSourceFields` takes every missing field from the first source providing it).
-                let from_src = srcs.iter().copied().find(|&s| self.source_struct(s) == Some(parent));
-                let from_src = match from_src {
-                    Some(s) => {
-                        let firsts: Vec<Option<Expr>> = self.flat_fields(parent).into_iter().map(|f| {
-                            srcs.iter().copied().find(|&t| self.source_struct(t).is_some_and(|tn| self.struct_has_field(tn, f)))
-                        }).collect();
-                        firsts.iter().all(|t| *t == Some(s)).then_some(s)
-                    }
-                    None => None,
-                };
-                let whole = if !wanted && let Some(s) = from_src {
-                    // A source of the same structure may still have different parameters.
-                    // Process its fields individually to apply their expected types in that case.
-                    let ty = self.m.infer(s)?;
-                    (self.m.instantiate_mvars(ty) == self.m.instantiate_mvars(d)).then_some(s)
-                } else if !wanted && let Some(v) = self.field_from_sources(srcs, fname)? {
-                    Some(self.ensure_has_type(Some(d), v)?)
-                } else if !wanted
-                    && top.use_defaults
-                    && fi.as_ref().is_some_and(|f| f.bi == BI::Inst)
-                    && !self.flat_fields(parent).into_iter().any(|f| self.sources_provide(srcs, f))
-                    && let Some(v) = self.parent_instance(d)?
-                {
-                    // A class parent none of whose fields are given, explicitly or by a source, is its instance, when
-                    // there is one; otherwise its fields take their defaults (Lean's flat constructor).
-                    Some(v)
-                } else {
-                    None
-                };
-                if let Some(v) = whole {
-                    // Lean's field map has every flattened field: those of a whole parent are its projections
-                    // (`mkProjection`, normalized), which the default-value functions read.
-                    for pf in self.flat_fields(parent) {
-                        if values.iter().all(|(n, _)| *n != pf) {
-                            let proj = self.mk_projection(v, pf)?;
-                            let proj = self.reduce_field_projs(proj, &top.order);
-                            values.push((pf, proj));
-                        }
-                    }
-                    v
-                } else {
-                    let dt = self.m.whnf(d);
-                    let (ph, pparams) = self.m.st().app_args(dt);
-                    let E::Const(_, pus) = self.m.st().get(ph) else { return err("parent structure expected") };
-                    let pus: Vec<Level> = self.m.st().lv.list_get(pus).to_vec();
-                    self.build_struct(top, parent, &pus, &pparams, fields, srcs, values, holes, lifted)?
-                }
             } else if let Some(v) = self.field_from_sources(srcs, fname)? {
                 self.ensure_has_type(Some(d), v)?
-            } else if top.use_defaults && fi.as_ref().is_some_and(|f| f.bi == BI::Inst) {
+            } else if top.use_defaults && bi == BI::Inst {
                 let d = self.normalize_field_type(d, top)?;
                 self.mk_inst_mvar(d)?
             } else if top.use_defaults && let Some(tac) = self.auto_param_tactic(raw) {
@@ -847,15 +791,14 @@ impl<C: Core> Elab<C> {
             } else {
                 let d = self.normalize_field_type(d, top)?;
                 let mv = self.m.new_mvar(d, MKind::Natural);
-                holes.push((sname, fname, mv));
+                holes.push((fname, mv));
                 mv
             };
             values.push((fname, v));
-            e = self.m.st().app(e, v);
-            // `instantiateBetaRevRange`: the later fields' types with this value, its applications beta-reduced.
-            ct = self.m.instantiate_beta_rev(b, &[v]);
+            args.push(v);
+            ct = b;
         }
-        Ok(e)
+        Ok(self.m.st().beta(header.value, &args))
     }
 
     fn source_struct(&mut self, s: Expr) -> Option<Name> {
@@ -882,12 +825,12 @@ impl<C: Core> Elab<C> {
 
     /// Fill missing fields from their default-value functions, whose explicit
     /// binders name the fields they depend on.
-    fn resolve_defaults(&mut self, top: &Top, us: &[Level], params: &[Expr], values: &[(Name, Expr)], holes: &[(Name, Name, Expr)], use_inhabited: bool, ellipsis: bool) -> R<()> {
-        let mut todo: Vec<(Name, Name, Expr)> = holes.to_vec();
+    fn resolve_defaults(&mut self, top: &Top, us: &[Level], params: &[Expr], values: &[(Name, Expr)], holes: &[(Name, Expr)], use_inhabited: bool, ellipsis: bool) -> R<()> {
+        let mut todo = holes.to_vec();
         loop {
             let mut progress = false;
             let mut rest = Vec::new();
-            for (s, f, mv) in todo {
+            for (f, mv) in todo {
                 let m = self.mvar_id(mv);
                 if self.m.is_assigned(m) {
                     progress = true;
@@ -909,10 +852,10 @@ impl<C: Core> Elab<C> {
                         if self.m.is_def_eq(mv, v)? {
                             progress = true;
                         } else {
-                            rest.push((s, f, mv));
+                            rest.push((f, mv));
                         }
                     }
-                    None => rest.push((s, f, mv)),
+                    None => rest.push((f, mv)),
                 }
             }
             if rest.is_empty() {
@@ -922,7 +865,7 @@ impl<C: Core> Elab<C> {
                 if ellipsis {
                     return Ok(());
                 }
-                let names: Vec<String> = rest.iter().map(|(_, f, _)| self.m.st().names.display(*f)).collect();
+                let names: Vec<String> = rest.iter().map(|(f, _)| self.m.st().names.display(*f)).collect();
                 return err(format!("fields missing: {}", names.join(", ")));
             }
             todo = rest;
@@ -932,9 +875,9 @@ impl<C: Core> Elab<C> {
     /// The value of field `x` in Lean's `fieldMap` once it is known; `None` while it is a hole (the default using it
     /// is not ready). A hole stands as its metavariable, as in Lean's `fieldMap`, so that the applications of it in a
     /// default value are beta-reduced when it is instantiated.
-    fn field_value(&mut self, x: Name, values: &[(Name, Expr)], holes: &[(Name, Name, Expr)]) -> R<Option<Expr>> {
+    fn field_value(&mut self, x: Name, values: &[(Name, Expr)], holes: &[(Name, Expr)]) -> R<Option<Expr>> {
         if let Some(&(_, a)) = values.iter().rev().find(|(n, _)| *n == x) {
-            if let Some(&(_, _, mv)) = holes.iter().find(|(_, f, _)| *f == x) {
+            if let Some(&(_, mv)) = holes.iter().find(|(f, _)| *f == x) {
                 let m = self.mvar_id(mv);
                 if !self.m.is_assigned(m) {
                     return Ok(None);
@@ -950,7 +893,7 @@ impl<C: Core> Elab<C> {
     /// `params`): its effective default function (`getEffectiveDefaultFnForField?`, `top.f._default` or
     /// `top.f._inherited_default`) instantiated with them (`instantiateStructDefaultValueFn?`), then with the fields
     /// its binders name.
-    fn default_value(&mut self, top: Name, us: &[Level], params: &[Expr], f: Name, values: &[(Name, Expr)], holes: &[(Name, Name, Expr)]) -> R<Option<Expr>> {
+    fn default_value(&mut self, top: Name, us: &[Level], params: &[Expr], f: Name, values: &[(Name, Expr)], holes: &[(Name, Expr)]) -> R<Option<Expr>> {
         let tf = self.m.st().names.append(top, f);
         let dflt = self.m.st().names.str(tf, "_default");
         let inherited = self.m.st().names.str(tf, "_inherited_default");
