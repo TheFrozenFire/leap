@@ -776,14 +776,15 @@ impl<C: Core> Elab<C> {
     fn check_structure_defaults(&mut self, state: &StructureState) -> R<()> {
         let outer = self.m.lctx();
         self.m.set_lctx(state.field_context);
-        let mut goals = Vec::new();
+        let mut terms = Vec::new();
         let mut levels = Vec::new();
         let mut seen = Default::default();
         for default in &state.defaults {
             let value = self.m.instantiate_mvars(default.value);
-            goals.extend(self.m.collect_mvars(value));
+            terms.push(value);
             self.collect_level_mvars(value, &mut levels, &mut seen);
         }
+        let goals = self.m.st_ref().expr_mvars(terms);
         let result = self.log_unassigned_using_error_infos(&goals, None).and_then(|logged| {
             if logged { Ok(()) } else { self.log_unassigned_levels(&levels).map(|_| ()) }
         });
