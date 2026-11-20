@@ -674,7 +674,7 @@ impl<C: Core> Elab<C> {
                 if i == 0 {
                     return err("invalid projection: index must be greater than 0");
                 }
-                let Some((_, _, nf)) = self.m.is_structure_like(s) else { return err("invalid projection: not a structure") };
+                let Some((_, _, nf)) = self.m.one_ctor_induct(s) else { return err("invalid projection: not a structure") };
                 if i - 1 >= nf {
                     return err("invalid projection: index out of range");
                 }

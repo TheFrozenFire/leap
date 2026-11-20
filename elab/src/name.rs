@@ -3,7 +3,9 @@
 mod set;
 pub use set::NameSet;
 
+use hashbrown::HashTable;
 use rustc_hash::FxHashMap;
+use std::hash::BuildHasher;
 use std::path::Path;
 
 /// A name: an index into [`Names`]; 0 is the anonymous name.
@@ -31,6 +33,23 @@ struct BNode {
     pre: u32,
     num: u32,
     val: u64,
+}
+
+impl BNode {
+    fn part(self) -> Part {
+        if self.num != 0 { Part::Num(self.val) } else { Part::Str(self.val as u32) }
+    }
+
+    fn matches(self, pre: Name, p: Part) -> bool {
+        self.pre == pre.0 && self.part() == p
+    }
+}
+
+/// Symbol bytes are appended from UTF-8 strings and indexed by their cumulative lengths.
+fn symbol<'a>(bytes: &'a MapVec<u8>, ends: &MapVec<u32>, id: u32) -> &'a str {
+    let start = if id == 0 { 0 } else { ends[id as usize - 1] };
+    let range = start as usize..ends[id as usize] as usize;
+    unsafe { std::str::from_utf8_unchecked(&bytes.as_slice()[range]) }
 }
 
 /// The hash tables of a snapshot's names and symbols, mapped from its files: open addressing over one more than
@@ -136,12 +155,12 @@ pub struct Names {
     /// Number of components of each name.
     depth: MapVec<u32>,
     /// Names after the base.
-    map: FxHashMap<(Name, Part), Name>,
+    map: HashTable<Name>,
     /// Every symbol: symbol `i` is `sym_bytes[sym_end[i - 1]..sym_end[i]]`.
     sym_bytes: MapVec<u8>,
     sym_end: MapVec<u32>,
     /// Symbols after the base.
-    str_map: FxHashMap<Box<str>, u32>,
+    str_map: HashTable<u32>,
     /// The names `of` made, by their dotted strings.
     of_map: FxHashMap<Box<str>, Name>,
     /// Lean computed hashes for the immutable names whose hash has been read.
@@ -227,61 +246,66 @@ impl Names {
         }
     }
     /// The base's name `pre.p`.
-    fn base_find(&self, pre: Name, p: Part) -> Option<Name> {
+    fn base_find(&self, pre: Name, p: Part, hash: u64) -> Option<Name> {
         let t = self.base.name_table;
         if pre.0 as usize >= self.base.names || matches!(p, Part::Str(s) if s as usize >= self.base.symbols) {
             return None;
         }
-        let mut i = slot(part_hash(pre, p), t.len());
+        let mut i = slot(hash, t.len());
         loop {
             if t[i] == 0 {
                 return None;
             }
             let id = Name(t[i] - 1);
-            if self.prefix(id) == pre && self.part(id) == p {
+            if self.nodes[id.0 as usize].matches(pre, p) {
                 return Some(id);
             }
             i = (i + 1) & (t.len() - 1);
         }
     }
     pub fn sym(&mut self, s: &str) -> u32 {
-        if let Some(i) = self.base_sym(s) {
-            return i;
-        }
-        if let Some(&i) = self.str_map.get(s) {
-            return i;
-        }
-        let i = self.sym_end.len() as u32;
-        self.sym_bytes.extend_from_slice(s.as_bytes());
-        self.sym_end.push(self.sym_bytes.len() as u32);
-        self.str_map.insert(s.into(), i);
-        i
+        if let Some(id) = self.base_sym(s) { return id; }
+        let key = |id| symbol(&self.sym_bytes, &self.sym_end, id);
+        let entry = self.str_map.entry(rustc_hash::FxBuildHasher.hash_one(s),
+            |&id| key(id) == s, |&id| rustc_hash::FxBuildHasher.hash_one(key(id)));
+        *entry.or_insert_with(|| {
+            let id = self.sym_end.len() as u32;
+            self.sym_bytes.extend_from_slice(s.as_bytes());
+            self.sym_end.push(self.sym_bytes.len() as u32);
+            id
+        }).get()
     }
     pub fn sym_str(&self, i: u32) -> &str {
-        let start = if i == 0 { 0 } else { self.sym_end[i as usize - 1] as usize };
-        // SAFETY: the bytes of each symbol were copied from a `str`.
-        unsafe { std::str::from_utf8_unchecked(&self.sym_bytes.as_slice()[start..self.sym_end[i as usize] as usize]) }
+        symbol(&self.sym_bytes, &self.sym_end, i)
     }
     pub fn mk(&mut self, pre: Name, p: Part) -> Name {
-        if let Some(n) = self.find(pre, p) {
-            return n;
-        }
-        let n = Name(self.len() as u32);
-        let (num, val) = match p {
-            Part::Str(s) => (0, s as u64),
-            Part::Num(k) => (1, k),
-        };
-        self.nodes.push(BNode { pre: pre.0, num, val });
-        let d = self.num_parts(pre) as u32 + 1;
-        self.depth.push(d);
-        self.map.insert((pre, p), n);
-        n
+        let hash = part_hash(pre, p);
+        if let Some(n) = self.base_find(pre, p, hash) { return n; }
+        let entry = self.map.entry(hash, |id| self.nodes[id.0 as usize].matches(pre, p), |id| {
+            let node = self.nodes[id.0 as usize];
+            part_hash(Name(node.pre), node.part())
+        });
+        *entry.or_insert_with(|| {
+            let name = Name(self.nodes.len() as u32);
+            let (num, val) = match p {
+                Part::Str(s) => (0, s as u64),
+                Part::Num(k) => (1, k),
+            };
+            self.nodes.push(BNode { pre: pre.0, num, val });
+            self.depth.push(self.depth[pre.0 as usize] + 1);
+            name
+        }).get()
     }
     pub fn find(&self, pre: Name, p: Part) -> Option<Name> {
-        self.base_find(pre, p).or_else(|| self.map.get(&(pre, p)).copied())
+        self.find_part(pre, p, part_hash(pre, p))
+    }
+    fn find_part(&self, pre: Name, p: Part, hash: u64) -> Option<Name> {
+        self.base_find(pre, p, hash).or_else(|| self.map.find(hash, |id| self.nodes[id.0 as usize].matches(pre, p)).copied())
     }
     pub fn find_str(&self, pre: Name, s: &str) -> Option<Name> {
-        let symbol = self.base_sym(s).or_else(|| self.str_map.get(s).copied())?;
+        let symbol = self.base_sym(s).or_else(|| {
+            self.str_map.find(rustc_hash::FxBuildHasher.hash_one(s), |&id| self.sym_str(id) == s).copied()
+        })?;
         self.find(pre, Part::Str(symbol))
     }
     pub fn str(&mut self, pre: Name, s: &str) -> Name {
@@ -309,8 +333,7 @@ impl Names {
     }
     #[inline]
     pub fn part(&self, n: Name) -> Part {
-        let b = self.nodes[n.0 as usize];
-        if b.num != 0 { Part::Num(b.val) } else { Part::Str(b.val as u32) }
+        self.nodes[n.0 as usize].part()
     }
     /// The last component as a string, if it is one.
     pub fn last_str(&self, n: Name) -> Option<&str> {

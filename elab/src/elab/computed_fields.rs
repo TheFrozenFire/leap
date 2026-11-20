@@ -498,7 +498,14 @@ impl<C: Core> Elab<C> {
                 let value = self.m.mk_lambda(&piv, body)?;
                 let name = self.suffixed(cfn, &["_override"]);
                 self.add_unsafe_def(cx, name, ty, value)?;
-                if let Some(kind) = self.inline_marks.iter().rev().find(|&&(n, _, attr)| n == cfn && attr).map(|&(_, k, _)| k) {
+                // `getInlineAttribute? env cfn`: this command's mark, else the one an earlier command set (the fields'
+                // definitions are a command of their own).
+                let mark = self.inline_marks.iter().rev().find(|&&(n, _, attr)| n == cfn && attr).map(|&(_, k, _)| k);
+                let inline = match mark {
+                    Some(k) => Some(k),
+                    None => self.lean_inline_attribute(cfn)?,
+                };
+                if let Some(kind) = inline {
                     self.set_inline(name, kind);
                 }
                 self.set_implemented_by(cfn, name);
