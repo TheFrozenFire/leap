@@ -7,7 +7,8 @@ mkdir -p "$3/$2"
 out=$(cd "$3/$2" && pwd)
 if [ -s "$out/memory.json" ] && python3 - "$out/memory.json" <<'PY'
 import json, sys
-sys.exit(json.load(open(sys.argv[1])).get('exitCode') != 0)
+m = json.load(open(sys.argv[1]))
+sys.exit(m.get('exitCode') != 0 or not m.get('peakPss'))
 PY
 then
   exit 0
@@ -20,5 +21,4 @@ ln -s "$project/.lake/packages" "$tmp/.lake/packages"
 cd "$tmp"
 export LEAN_NUM_THREADS=1 LAKE_ARTIFACT_CACHE=false LAKE_RESTORE_ARTIFACTS=false LAKE_NO_CACHE=true
 unset LEAN_PATH
-"$HOME/code/leap-scratch/heavy-run" systemd-run --user --slice=leap.slice --scope -q -p MemoryMax=24G \
-  python3 "$here/memory.py" "$out" "$HOME/.elan/bin/lake" --old --no-cache build > "$out/memory.log" 2>&1
+"$here/../../elab/target/release/leap-elab" measure-memory "$out" "$HOME/.elan/bin/lake" --old --no-cache build > "$out/memory.log" 2>&1
