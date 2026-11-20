@@ -231,6 +231,14 @@ def throwDecideFailed (goal : Expr) : MetaM Unit := do
   let _ ← (Tactic.run goal.mvarId! (Tactic.evalDecideCore `decide {})).run'
   throwError "Tactic `decide` failed"
 
+def throwCalcEndpoint (side : String) (actual expected : Expr) : MetaM Unit := do
+  let (actual, expected) ← addPPExplicitToExposeDiff actual expected
+  let (actualType, expectedType) ← addPPExplicitToExposeDiff (← inferType actual) (← inferType expected)
+  throwError "invalid 'calc' step, {side}-hand side is{indentD m!"{actual} : {actualType}"}\nbut is expected to be{indentD m!"{expected} : {expectedType}"}"
+
+def throwCalcTransInstance (type : Expr) : MetaM Unit :=
+  throwError "invalid 'calc' step, failed to synthesize `Trans` instance{indentExpr type}{useDiagnosticMsg}"
+
 /-- `MVarId.apply`'s `throwApplyError`: the conclusion `conclusionType` only when `hasConclusion` is nonempty, the
 term `term` named only when `hasTerm` is. -/
 def throwApplyError (hasConclusion hasTerm : String) (goal eType conclusionType targetType term : Expr) : MetaM Unit := do

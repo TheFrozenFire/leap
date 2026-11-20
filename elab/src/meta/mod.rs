@@ -138,6 +138,8 @@ pub enum LeanThrow {
     ApplyError,
     /// `synthesizeInstMVarCore`'s errors (text: `failed`, `assign` or `inferred`; terms: type, synthesized, old).
     SynthInstError,
+    CalcEndpoint,
+    CalcTransInstance,
     IntroAnnotation,
     SubstInvalidEq,
     MutualCodomain,
@@ -153,6 +155,8 @@ impl LeanThrow {
             LeanThrow::ApplyError => "Leap.throwApplyError",
             LeanThrow::SynthInstError => "Leap.throwSynthInstError",
             LeanThrow::MutualCodomain => "Leap.throwMutualCodomain",
+            LeanThrow::CalcEndpoint => "Leap.throwCalcEndpoint",
+            LeanThrow::CalcTransInstance => "Leap.throwCalcTransInstance",
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
         }

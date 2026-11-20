@@ -221,9 +221,9 @@ impl<C: Core> Elab<C> {
         self.with_ref(stx, |me| me.with_inc_rec_depth(|me| me.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_tactic_core(stx, gs))))
     }
 
-    fn with_tactic_info(
-        &mut self, stx: &Syntax, kind: Name, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<()>,
-    ) -> R<()> {
+    fn with_tactic_info<T>(
+        &mut self, stx: &Syntax, kind: Name, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<T>,
+    ) -> R<T> {
         if stx.is_missing() || !self.info.enabled {
             return f(self, goals);
         }
@@ -308,10 +308,8 @@ impl<C: Core> Elab<C> {
             return self.tac_if(stx, k == kk.tactic_dep_if, goals);
         }
         if k == kk.tactic_calc {
-            // Lean's `evalCalc`, without extending the relation by a last step: the `calc` term
-            // against the target, its unassigned holes new goals.
-            let term = Syntax::node(self.k.calc, stx.args().to_vec());
-            return self.tac_refine(&term, goals);
+            let steps = stx.arg(1);
+            return self.with_ref(&stx.arg(0), |me| me.eval_calc(&steps, goals));
         }
         if k == kk.tactic_refine || k == kk.tactic_refine_prime {
             return self.refine_core(&stx.arg(1), goals, k == kk.tactic_refine_prime);
@@ -1012,16 +1010,9 @@ impl<C: Core> Elab<C> {
             self.tac_elab_ensuring(stx, Some(target))
         };
         let val = elab?;
-        let mut new = self.mvars_no_delayed(val);
-        new.retain(|&m| m >= mark && !self.is_let_rec_aux_mvar(m));
-        new.sort_unstable();
-        if !allow_natural {
-            let natural: Vec<_> = new.iter().copied().filter(|&m| self.m.mdecl(m).kind == MKind::Natural).collect();
-            self.log_unassigned_and_abort(&natural)?;
-        }
         let parent = self.m.mdecl(g).user_name;
         let suffix = self.m.n(if allow_natural { "refine'" } else { "refine" });
-        self.tag_untagged_goals(parent, suffix, &new);
+        let new = self.collect_goal_holes(val, mark, parent, suffix, allow_natural)?;
         let val = self.m.instantiate_mvars(val);
         if val == self.m.st().mvar(g) {
             goals.splice(1..1, new);
@@ -1034,6 +1025,43 @@ impl<C: Core> Elab<C> {
             goals.splice(0..1, new);
         }
         Ok(())
+    }
+
+    fn collect_goal_holes(&mut self, val: Expr, mark: u32, parent: Name, suffix: Name, allow_natural: bool) -> R<Goals> {
+        let mut new = self.mvars_no_delayed(val);
+        new.retain(|&m| m >= mark && !self.is_let_rec_aux_mvar(m));
+        new.sort_unstable();
+        if !allow_natural {
+            let natural: Vec<_> = new.iter().copied().filter(|&m| self.m.mdecl(m).kind == MKind::Natural).collect();
+            self.log_unassigned_and_abort(&natural)?;
+        }
+        self.tag_untagged_goals(parent, suffix, &new);
+        Ok(new)
+    }
+
+    fn eval_calc(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let g = self.main_goal(goals)?;
+        let mut target = self.enter_goal(g);
+        while let E::MData(_, body) = self.m.st_ref().get(target) { target = body; }
+        let tag = self.m.mdecl(g).user_name;
+        let suffix = self.n("calc");
+        let mark = self.m.num_mvars() as u32;
+        goals.remove(0);
+        let res = self.with_tactic_info(stx, self.k.tactic_calc, goals, |me, goals| {
+            let steps = me.calc_steps(stx)?;
+            let run = |me: &mut Self| me.with_synthesize(|me| me.calc_tactic_value(&steps, target, tag));
+            let val = if me.tactic_recover { run(me) } else { me.without_err_to_sorry(run) }?;
+            let holes = me.collect_goal_holes(val, mark, tag, suffix, false)?;
+            goals.splice(0..0, holes);
+            Ok(val)
+        }).and_then(|val| {
+            if self.m.checked_assign(g, val)? { return Ok(()); }
+            let msg = crate::md!["attempting to close the goal using", MsgData::indent_expr(val),
+                "\nthis is often due to an occurs-check failure"];
+            self.throw_tactic_ex("calc", g, msg)
+        });
+        if res.is_err() { goals.insert(0, g); }
+        res
     }
 
     /// Lean's `tagUntaggedGoals` numbers only the anonymous children of a multi-goal refinement.
