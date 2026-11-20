@@ -107,19 +107,15 @@ impl<C: Core> Elab<C> {
         // And public unless a type is private: the instances of a private type are private.
         let public = self.scope.public;
         self.scope.public = !types.iter().any(|&t| self.m.st_ref().names.is_private(t));
-        let r = self.derive_class_in_scope(cls, types);
+        let expose = self.scope.expose;
+        self.scope.expose |= cls.arg(0).nargs() > 0;
+        let r = self.resolve_deriving_ident(&cls.arg(1))
+            .and_then(|class| self.derive_targets(class, types.to_vec().into_iter()));
+        self.scope.expose = expose;
         self.scope.meta = meta;
         self.scope.public = public;
         r
     }
-    fn derive_class_in_scope(&mut self, cls: &Syntax, types: &[Name]) -> R<()> {
-        if cls.arg(0).nargs() > 0 {
-            return err("deriving @[expose] not supported yet");
-        }
-        let class = self.resolve_deriving_ident(&cls.arg(1))?;
-        self.derive_targets(class, types.to_vec().into_iter())
-    }
-
     pub(super) fn derive_targets(&mut self, class: Name, mut targets: std::vec::IntoIter<Name>) -> R<()> {
         let name = self.m.st_ref().names.display(class);
         while let Some(&t) = targets.as_slice().first() {
@@ -129,39 +125,46 @@ impl<C: Core> Elab<C> {
                 self.queue_handler_command(super::command::HandlerCommand::Derive { class, targets });
                 return Ok(());
             }
-            match name.as_str() {
-                "Inhabited" => self.derive_inhabited(t)?,
-                "BEq" => self.derive_beq(t)?,
-                "DecidableEq" => self.derive_dec_eq(t)?,
-                "Repr" => self.derive_repr(t)?,
-                "Hashable" => self.derive_hashable(t)?,
-                "ReflBEq" => self.derive_lawful_class(t, "ReflBEq")?,
-                "LawfulBEq" => self.derive_lawful_class(t, "LawfulBEq")?,
-                "SizeOf" => {
-                    let exported = if !self.module_file {
-                        crate::modules::Exported::AsIs
-                    } else if self.m.st_ref().names.is_private(t) {
-                        crate::modules::Exported::Absent
-                    } else {
-                        crate::modules::Exported::AsIs
-                    };
-                    let has_private_ctor = matches!(
-                        self.m.find(t).map(|c| &c.kind),
-                        Some(crate::env::Kind::Induct { ctors, .. }) if ctors.iter().any(|&c| self.m.st_ref().names.is_private(c))
-                    );
-                    let functions_export = if self.module_file && has_private_ctor && exported == crate::modules::Exported::AsIs {
-                        crate::modules::Exported::Axiom
-                    } else {
-                        exported
-                    };
-                    self.add_size_of_instances(t, functions_export, exported)?;
-                }
-                // Lean's own handlers of a class without a native port, a project's.
+            let handler: fn(&mut Self, Name) -> R<()> = match name.as_str() {
+                "Inhabited" => Self::derive_inhabited,
+                "BEq" => Self::derive_beq,
+                "DecidableEq" => Self::derive_dec_eq,
+                "Repr" => Self::derive_repr,
+                "Hashable" => Self::derive_hashable,
+                "ReflBEq" => |me, t| me.derive_lawful_class(t, "ReflBEq"),
+                "LawfulBEq" => |me, t| me.derive_lawful_class(t, "LawfulBEq"),
+                "SizeOf" => Self::derive_size_of,
                 _ => return self.lean_meta_derive(class, targets.as_slice()),
+            };
+            // The builtin handlers run each target in `withoutExposeFromCtors`.
+            let expose = self.scope.expose;
+            if expose && self.has_private_deriving_ctor(t) {
+                if !self.m.st_ref().names.is_private(t) {
+                    return err(format!("cannot use `deriving ... @[expose]` with `{}` as it has one or more private constructors", self.m.st_ref().names.display(t)));
+                }
+                self.scope.expose = false;
             }
+            let r = handler(self, t);
+            self.scope.expose = expose;
+            r?;
             targets.next();
         }
         Ok(())
+    }
+
+    fn has_private_deriving_ctor(&self, t: Name) -> bool {
+        let Some(crate::env::Kind::Induct { all, .. }) = self.m.find(t).map(|c| &c.kind) else { return false };
+        all.iter().any(|&ind| {
+            matches!(self.m.find(ind).map(|c| &c.kind), Some(crate::env::Kind::Induct { ctors, .. })
+                if ctors.iter().any(|&c| self.m.st_ref().names.is_private(c)))
+        })
+    }
+
+    fn derive_size_of(&mut self, t: Name) -> R<()> {
+        use crate::modules::Exported;
+        let exported = if self.module_file && self.m.st_ref().names.is_private(t) { Exported::Absent } else { Exported::AsIs };
+        let functions_export = if self.module_file && exported == Exported::AsIs && self.has_private_deriving_ctor(t) { Exported::Axiom } else { exported };
+        self.add_size_of_instances(t, functions_export, exported)
     }
 
     pub(super) fn induct(&self, n: Name) -> R<Induct> {

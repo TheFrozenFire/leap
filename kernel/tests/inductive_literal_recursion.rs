@@ -1,4 +1,5 @@
-//! Actual literal expansion can conceal a negative current-block occurrence.
+//! A literal whose expansion would mention the block being declared, or that
+//! rests on a noncanonical String package, is rejected at declaration entry.
 use leap_kernel::{
     declaration::{Constructor, Declaration, Inductive, InductiveBlock, Signature},
     parse::Input,
@@ -133,75 +134,23 @@ fn literal_block(recursive: bool) -> Result<(), leap_kernel::error::Error> {
             }],
             unsafe_: false,
         }],
-    }))?;
-    input.flush()?;
-    if recursive {
-        let rec_name = input.env.str_name(char_, "rec");
-        let recursor = input.t.constant(rec_name, &[0]);
-        let motive = input.t.node(Node::Lam(family, empty_type));
-        let mk_term = input.t.constant(mk, &[]);
-        let mk_arg = input.t.app(mk_term, bound);
-        let residue = input.t.app(bound, mk_arg);
-        let minor = input.t.node(Node::Lam(negative, residue));
-        let applied = input.t.app(recursor, motive);
-        let applied = input.t.app(applied, minor);
-        let body = input.t.app(applied, bound);
-        let bad_value = input.t.node(Node::Lam(family, body));
-        let bad_type = input.t.node(Node::Pi(family, empty_type));
-        let bad = input.env.str_name(0, "diagonal");
-        definition(&mut input, bad, vec![], bad_type, bad_value);
-        input.flush().unwrap();
-        let bad_term = input.t.constant(bad, &[]);
-        let major = input.t.app(mk_term, bad_term);
-        let contradiction = input.t.app(bad_term, major);
-        let contradiction_name = input.env.str_name(0, "contradiction");
-        definition(
-            &mut input,
-            contradiction_name,
-            vec![],
-            empty_type,
-            contradiction,
-        );
-        input.flush().unwrap();
-        assert_eq!(input.env.get(contradiction_name).unwrap().ty, empty_type);
-        for name in [
-            string,
-            of_list,
-            nil,
-            cons,
-            of_nat,
-            nat,
-            zero,
-            succ,
-            empty,
-            char_,
-            mk,
-            rec_name,
-            bad,
-            contradiction_name,
-        ] {
-            let declaration = input.env.get(name).unwrap();
-            assert!(!declaration.unsafe_ && !declaration.partial);
-            assert!(!matches!(declaration.kind, leap_kernel::env::Kind::Axiom));
-        }
-    }
-    Ok(())
+    }))
 }
 
 #[test]
 fn empty_string_expansion_cannot_hide_negative_recursion() {
     // Expands to Char. With a negative Char constructor, diagonalization
-    // through Char.rec would produce a closed inhabitant of Empty.
+    // through Char.rec would produce a closed inhabitant of Empty. The block
+    // declares Char, so the literal's support is not yet declared.
     let error = literal_block(true).unwrap_err();
-    assert!(
-        error.to_string().contains("inductive occurrence"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("unknown constant Char"), "{error}");
 }
 
 #[test]
-fn unrelated_string_alias_is_accepted_in_a_constructor_field() {
-    literal_block(false).unwrap();
+fn unrelated_string_alias_rejects_a_constructor_field_literal() {
+    // The literal's support names include `List`, which this prefix lacks.
+    let error = literal_block(false).unwrap_err();
+    assert!(error.to_string().contains("unknown constant List"), "{error}");
 }
 
 #[test]
@@ -213,8 +162,5 @@ fn ndjson_rejects_the_same_hidden_negative_block() {
             None,
         )
         .unwrap_err();
-    assert!(
-        error.to_string().contains("inductive occurrence"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("unknown constant Char"), "{error}");
 }

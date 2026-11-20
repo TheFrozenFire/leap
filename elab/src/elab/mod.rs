@@ -398,9 +398,9 @@ pub struct Elab<C: Core> {
     /// `applyAttributesAt` under `withDeclName`): Lean code they run names its auxiliary declarations with the
     /// declaration's name generator.
     pub decl_attrs: bool,
-    /// The declaration's auxiliary constants added on a branch of their own (realizations, an asynchronous theorem
-    /// proof), whose name prefixes do not become namespaces: the branch's namespace registrations are not kept.
-    pub(in crate::elab) branch_aux: rustc_hash::FxHashSet<Name>,
+    /// The constants added on a branch of their own (realizations, an asynchronous theorem and its
+    /// auxiliaries), whose name prefixes do not become namespaces: the branch's namespace registrations are not kept.
+    pub(in crate::elab) branch_decls: rustc_hash::FxHashSet<Name>,
     /// The module's realizations made on an asynchronous proof's branch only: a later declaration's branch lacks them,
     /// and its `realizeConst` realizes them again.
     pub(in crate::elab) async_realized: rustc_hash::FxHashSet<Name>,
@@ -569,7 +569,7 @@ impl<C: Core> Elab<C> {
             aux_name_idx: 1,
             aux_name_parents: Vec::new(),
             decl_attrs: false,
-            branch_aux: Default::default(),
+            branch_decls: Default::default(),
             async_realized: Default::default(),
             equation_views: Default::default(),
             branch_only_realized: Default::default(),
@@ -629,7 +629,7 @@ impl<C: Core> Elab<C> {
             }
         }
         lean_meta::forget_terms::<C>();
-        self.branch_aux.clear();
+        self.branch_decls.clear();
         self.branch_realized.clear();
         self.realized_undo.clear();
         self.pending.clear();

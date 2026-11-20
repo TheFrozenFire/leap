@@ -8,7 +8,7 @@ use crate::{
     env::{Decl, Environment, Hints, Identity, Kind, NameKey, Rule},
     flat::{self, Data, Image, *},
     parse::Input,
-    scope_backend::{Meta, Storage},
+    scope_backend::{Meta, Storage, TermHints},
     storage::{Base, Map, StableHash, table},
     term::{Node, Terms, Univ, Universes, level_record},
     verified_interner::HintBucket,
@@ -152,7 +152,7 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
     terms.scope = Storage {
         nodes,
         meta,
-        hints: Interner::from_base(hints),
+        hints: TermHints::from_packed(hints),
         ..Storage::default()
     };
     for pair in image.u32s(FREE_NAMES).chunks_exact(2) {
@@ -597,17 +597,31 @@ fn encode(input: &Input) -> Image {
     }
     let mut hints = Vec::new();
     let mut hint_hashes = Vec::new();
-    let mut entries = input.t.hints.entries();
-    entries.sort_by_key(|(hash, _)| **hash);
-    for (&hash, bucket) in entries {
-        let offset = narrow(pool.words.len());
-        let mut len = 0;
-        let mut bucket = Some(bucket);
-        while let Some(b) = bucket {
-            pool.words.push(b.id);
-            len += 1;
-            bucket = b.rest.as_deref();
+    // The snapshot uses full fingerprints, newest ID first within each bucket.
+    let mut entries = Vec::new();
+    if let Some(packed) = &input.t.hints.packed {
+        for (&hash, head) in packed.iter() {
+            let mut bucket = Some(head);
+            while let Some(found) = bucket {
+                entries.push((hash, found.id));
+                bucket = found.rest.as_deref();
+            }
         }
+    }
+    for (_, &head) in input.t.hints.heads.entries() {
+        let mut next = Some(head);
+        while let Some(id) = next {
+            let hash = crate::verified_node_eq::fingerprint(&input.t.nodes[id as usize]);
+            entries.push((hash, id));
+            next = input.t.hints.previous.get(&id).copied();
+        }
+    }
+    entries.sort_unstable_by_key(|&(hash, id)| (hash, std::cmp::Reverse(id)));
+    for bucket in entries.chunk_by(|a, b| a.0 == b.0) {
+        let hash = bucket[0].0;
+        let offset = narrow(pool.words.len());
+        let len = narrow(bucket.len());
+        pool.words.extend(bucket.iter().map(|&(_, id)| id));
         hints.extend_from_slice(&[hash as u32, (hash >> 32) as u32, offset, len]);
         hint_hashes.push(hash.stable_hash());
     }
@@ -757,6 +771,42 @@ mod tests {
         assert_eq!(loaded.t.nodes.len(), len);
     }
 
+    #[test]
+    fn colliding_term_hints_survive_fork_rewind_and_snapshot() {
+        use crate::verified_node_eq::fingerprint;
+
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let sort = Node::Sort(0);
+        let bound = Node::Bound((fingerprint(&sort) as u32)
+            .wrapping_sub(fingerprint(&Node::Bound(0)) as u32));
+        assert_ne!(fingerprint(&sort), fingerprint(&bound));
+        assert_eq!(fingerprint(&sort) as u32, fingerprint(&bound) as u32);
+        let first = input.t.node(sort.clone());
+        input.t.freeze();
+        let checkpoint = input.t.checkpoint();
+        let mut fork = input.t.fork();
+        let second = input.t.node(bound.clone());
+        assert_ne!(first, second);
+        assert_eq!(fork.node(bound.clone()), second);
+        assert_eq!(fork.node(sort.clone()), first);
+        drop(fork);
+        input.t.freeze();
+        assert_eq!(input.t.node(sort.clone()), first);
+
+        let mut loaded = from_image(Arc::new(encode(&input)), NonZeroUsize::MIN).unwrap();
+        assert_eq!(loaded.t.node(bound.clone()), second);
+        assert_eq!(loaded.t.node(sort.clone()), first);
+        let third = loaded.t.node(Node::Bound(0));
+        let mut reloaded = from_image(Arc::new(encode(&loaded)), NonZeroUsize::MIN).unwrap();
+        assert_eq!(reloaded.t.node(sort.clone()), first);
+        assert_eq!(reloaded.t.node(bound.clone()), second);
+        assert_eq!(reloaded.t.node(Node::Bound(0)), third);
+
+        input.t.rewind(checkpoint);
+        assert_eq!(input.t.node(Node::Bound(0)), second);
+        assert_eq!(input.t.node(sort), first);
+        assert_ne!(input.t.node(bound), second);
+    }
     #[test]
     fn flat_roundtrip_preserves_handles_safety_and_lazy_forks() {
         let f = Fixture::new();
