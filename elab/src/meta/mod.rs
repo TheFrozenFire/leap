@@ -479,6 +479,8 @@ pub struct Opts {
     pub hygiene: bool,
     /// `tactic.hygienic`
     pub tactic_hygienic: bool,
+    /// `tactic.simp.trace`
+    pub simp_trace: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
     /// `backward.proofsInPublic`
@@ -533,6 +535,7 @@ impl Default for Opts {
             synth_max_heartbeats: 20000,
             hygiene: true,
             tactic_hygienic: true,
+            simp_trace: false,
             cleanup_let_to_have: true,
             proofs_in_public: false,
             check_synth_order: true,
@@ -574,6 +577,7 @@ impl Opts {
             "Elab.async" => self.elab_async = on,
             "hygiene" => self.hygiene = on,
             "tactic.hygienic" => self.tactic_hygienic = on,
+            "tactic.simp.trace" => self.simp_trace = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
             "synthInstance.checkSynthOrder" => self.check_synth_order = on,

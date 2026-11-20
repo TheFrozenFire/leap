@@ -88,6 +88,28 @@ impl Syntax {
         own.or_else(|| self.args().iter().rev().find_map(|a| a.tail_end()))
     }
 
+    /// Lean's `Syntax.unsetTrailing` on a piece of syntax spliced into a suggestion.
+    pub fn unset_trailing(&self) -> Syntax {
+        fn set_tail(s: &Syntax, info: Info) -> Option<Syntax> {
+            match &*s.0 {
+                Node::Missing => None,
+                Node::Atom(_) | Node::Ident(..) => Some(Syntax(s.0.clone(), info)),
+                Node::Node(k, children) => {
+                    let (index, last) = children.iter().enumerate().rev()
+                        .find_map(|(i, c)| Some((i, set_tail(c, info)?)))?;
+                    let mut args = children.clone();
+                    args[index] = last;
+                    Some(Syntax::with_info(Node::Node(*k, args), s.1))
+                }
+            }
+        }
+        match self.tail_info() {
+            Some(Info::Orig { lead, pos, end, .. }) =>
+                set_tail(self, Info::Orig { lead, pos, end, trail: end }).unwrap_or_else(|| self.clone()),
+            _ => self.clone(),
+        }
+    }
+
     /// Lean's `SourceInfo.fromRef`: synthetic, the range of `self`; none when it has no position.
     pub fn synth_info(&self) -> Info {
         match (self.head_pos(), self.tail_end()) {
@@ -282,4 +304,21 @@ fn of_json_core(names: &mut Names, v: &Value) -> Syntax {
     let k = name_of_json(names, &o["k"]);
     let args = o["c"].as_array().expect("children").iter().map(|c| of_json(names, c)).collect();
     Syntax::node(k, args)
+}
+
+#[cfg(test)]
+mod trailing_tests {
+    use super::*;
+
+    #[test]
+    fn trailing_whitespace_and_tail_position_follow_their_own_lean_queries() {
+        let token = Syntax::with_info(Node::Atom("x".into()), Info::Orig { lead: 0, pos: 0, end: 1, trail: 4 });
+        let tree = Syntax::node(Name::ANON, vec![token.clone(), Syntax::missing()]);
+        let trimmed = tree.unset_trailing();
+        assert!(matches!(trimmed.arg(0).1, Info::Orig { end: 1, trail: 1, .. }));
+        let generated = Syntax::node(Name::ANON, vec![token, Syntax::atom("generated")]);
+        let unchanged = generated.unset_trailing();
+        assert!(Rc::ptr_eq(&generated.0, &unchanged.0));
+        assert_eq!(generated.tail_end(), Some(1));
+    }
 }
