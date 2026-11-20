@@ -31,6 +31,8 @@ if [[ ${1:-} == stage ]]; then
     echo "Exporting $p from ${#roots[@]} roots"
     LEAN_PATH="$lp" LEAN_NUM_THREADS=2 "$exporter/.lake/build/bin/leapexport" "--modules=$dir/modules" "${roots[@]}"
     LEAN_PATH="$lp" LEAN_NUM_THREADS=2 "$lean" --run "$exporter/../TermElab.lean" meta "$dir/meta" "${roots[@]}"
+    # Stamped with this checkout's metadata format (export-format.py), as the exporter stamps the module binaries.
+    python3 "$here/export-format.py" meta HEAD > "$dir/meta/export-format"
     cmp "$dir/meta/modules.txt" "$dir/modules/modules.txt"
     cmp "$(modules "$p")/imports.txt" "$dir/modules/imports.txt"
     "$bin" build-env "$dir/modules" "$dir/meta" "$dir/snap"
@@ -57,7 +59,8 @@ schema=$(python3 "$here/snap-schema.py" rev origin/main)
 format=$(python3 "$here/export-format.py" rev HEAD)
 pairs=()
 for p in "${projects[@]}"; do
-  cmp <(printf '%s\n' "$format") "$stage/$p/modules/export-format"
+  cmp <(printf '%s\n' "${format%%/*}") "$stage/$p/modules/export-format"
+  cmp <(printf '%s\n' "${format#*/}") "$stage/$p/meta/export-format"
   cmp "$stage/$p/modules/export-format" "$stage/$p/snap/export-format"
   cmp "$(modules "$p")/modules.txt" "$stage/$p/modules/modules.txt"
   cmp "$(modules "$p")/imports.txt" "$stage/$p/modules/imports.txt"
