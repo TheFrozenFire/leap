@@ -2,6 +2,7 @@ module
 
 public import Lean
 import all Lean.Elab.MutualInductive
+import all Lean.Elab.StructInst
 import Lean.Meta.PPBinder
 public import Lean.Compiler.LCNF.Internalize
 public import Lean.Compiler.Options
@@ -2031,6 +2032,25 @@ def reportResolutionOrder : Command.CommandElab := fun stx => withRef stx[0] do
     logWarning m!"Failed to compute strict resolution order:\n{MessageData.joinSep defects.toList "\n"}"
   addTraceAsMessages
 
+private def traceStructView (stx : Syntax) (locals : Array Expr) : TermElabM Term.StructInst.StructInstView := do
+  let explicit := locals.map fun e => { stx := .missing, fvar := e, structName := .anonymous : Term.StructInst.ExplicitSourceView }
+  let implicit := if stx[3][0].isNone then none else some stx[3]
+  liftMacroM <| Term.StructInst.mkStructView stx { explicit, implicit, useInhabited := false }
+
+inductive TraceField where
+  | term (stx : Syntax)
+  | proj (stx : Syntax) (parent field : Name)
+  | source (e : Expr)
+  | nested (stx : Syntax) (sources : Array Expr)
+
+private def TraceField.value : TraceField → TermElabM Term.StructInst.ExpandedFieldVal
+  | .term stx => return .term ⟨stx⟩
+  | .proj stx parent field => return .proj ⟨.anonymous⟩ ⟨stx⟩ parent field
+  | .source e => return .source e
+  | .nested stx sources => do
+    let view ← traceStructView stx sources
+    return .nested view.fields view.sources.explicit #[]
+
 /-- Operands of trace messages produced by the native structure elaborator. -/
 inductive StructureTracePart where
   | text (s : String)
@@ -2042,20 +2062,68 @@ inductive StructureTracePart where
   | binder (bi : BinderInfo)
   | defaults (ds : Array (Name × Command.Structure.StructFieldDefault))
 
-private def StructureTracePart.message : StructureTracePart → MessageData
-  | .text s => m!"{s}"
-  | .name n => m!"{n}"
-  | .constName n => .ofConstName n
-  | .names ns => m!"{ns.toList}"
-  | .indent e => indentExpr e
-  | .stx s => m!"{s}"
-  | .binder bi => m!"{repr bi}"
-  | .defaults ds => m!"{repr ds}"
+  | expr (e : Expr)
+  | nest (e : Expr)
+  | inlineTrailing (e : Expr)
+  | view (stx : Syntax) (sources : Array Expr)
+  | expanded (fs : Array (Name × TraceField))
+  | values (fs : Array (Name × Expr))
+  | defaultVal (e : Expr) (deps : Array Name)
+  | raised (lctx : LocalContext) (insts : LocalInstances) (act : MetaM Unit)
+  | exception (ex : Exception)
+
+private def StructureTracePart.message : StructureTracePart → TermElabM MessageData
+  | .text s => return m!"{s}"
+  | .name n => return m!"{n}"
+  | .constName n => return .ofConstName n
+  | .names ns => return m!"{ns.toList}"
+  | .indent e => return indentExpr e
+  | .stx s => return m!"{s}"
+  | .binder bi => return m!"{repr bi}"
+  | .defaults ds => return m!"{repr ds}"
+  | .expr e => return m!"{e}"
+  | .nest e => return .nestD e
+  | .inlineTrailing e => return inlineExprTrailing e
+  | .view stx sources => return indentD <| toMessageData (← traceStructView stx sources)
+  | .expanded fs => do
+    let fs : NameMap TraceField := fs.foldl (init := {}) fun m (k, f) => m.insert k f
+    let msgs ← fs.toList.mapM fun (n, f) => do
+      let field : Term.StructInst.ExpandedField := { ref := .missing, name := n, val := ← f.value }
+      return MessageData.group m!"- {MessageData.nest 2 (toMessageData field)}"
+    return .joinSep msgs "\n"
+  | .values fs => do
+    let fs : NameMap Expr := fs.foldl (init := {}) fun m (k, e) => m.insert k e
+    let msgs := fs.toList.map fun (n, e) => MessageData.nestD m!"{n} := {e}"
+    return indentD <| MessageData.joinSep msgs m!",{Format.line}"
+  | .defaultVal e deps => do
+    let deps : NameSet := deps.foldl (init := {}) fun s n => s.insert n
+    return inlineExpr e ++ (if deps.isEmpty then m!"" else m!"(depends on fields {deps.toArray})")
+  | .raised lctx insts act => do
+    try withLCtx lctx insts act catch ex => return ex.toMessageData
+    return .nil
+  | .exception ex => return ex.toMessageData
+
+/-- Result, time counters and children of a native execution of a traced action. -/
+structure NativeTraceNode where
+  failed : Bool
+  value? : Option Expr
+  start : Nat
+  stop : Nat
+  children : Array TraceElem
 
 /-- Capture the context at the trace site; the enclosing command groups traces by source range. -/
-def structureTrace (s : FrameSpec) (cls : Name) (parts : Array StructureTracePart) : IO (Out TraceElem) :=
+def structureTrace (s : FrameSpec) (cls : Name) (parts : Array StructureTracePart) (node? : Option NativeTraceNode) : IO (Out TraceElem) :=
   runFrame s <| withOptions (fun _ => s.opts) do
-    addTrace cls (.joinSep (parts.toList.map StructureTracePart.message) .nil)
+    let msg ← try pure <| MessageData.joinSep (← parts.toList.mapM StructureTracePart.message) .nil
+      catch _ => pure m!"<exception thrown while producing trace node message>"
+    match node? with
+    | none => addTrace cls msg
+    | some n =>
+      let opts ← getOptions
+      let scale := if trace.profiler.useHeartbeats.get opts then 1.0 else 1e9
+      let result := if n.failed then TraceResult.error else if n.value?.any (·.hasSyntheticSorry) then .failure else .success
+      let data : TraceData := { cls, result? := some result, startTime := n.start.toFloat / scale, stopTime := n.stop.toFloat / scale }
+      addRawTrace (.trace data msg (n.children.map (·.msg)))
     let t := (← getTraces).toArray.back!
     resetTraceState
     return t

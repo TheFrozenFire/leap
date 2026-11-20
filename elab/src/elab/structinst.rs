@@ -3,6 +3,7 @@ mod hint;
 
 use crate::core::Core;
 use super::Elab;
+use super::lean_meta::traces::{Field as TraceField, Node as TraceNode, Part};
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
 use crate::meta::{Ex, MKind, MessagePart, R, err};
@@ -91,11 +92,17 @@ impl<C: Core> Elab<C> {
         let sources = self.struct_sources(stx)?;
         let fields = stx.arg(2).arg(0);
         if let Some(field) = self.modify_op_field(&fields)? {
+            self.inst_trace(&[Part::Text("modifyOp: "), Part::Syntax(field)])?;
             return self.elab_modify_op(stx, field, &sources, expected);
         }
         let (sname, sty) = self.struct_inst_name(expected, &sources)?;
         let ellipsis = stx.arg(3).arg(0).nargs() > 0;
-        self.with_synthesize_partial(|me| me.elab_struct_inst_view(stx, &sources, sname, sty, expected, false, ellipsis))
+        self.with_inst_node(TraceNode::Instance(sname, false), |me| {
+            if me.m.opts().trace_struct_inst {
+                me.inst_trace(&[Part::Text("StructInstView:"), Part::View(stx, sources.iter().map(|s| s.local).collect())])?;
+            }
+            me.with_synthesize_partial(|me| me.elab_struct_inst_view(stx, &sources, sname, sty, expected, false, ellipsis))
+        })
     }
 
     fn local_source(&mut self, stx: &Syntax) -> Option<Expr> {
@@ -163,7 +170,11 @@ impl<C: Core> Elab<C> {
             let val_field = field.set_arg(0, Syntax::node(lval.kind(), vec![first, Syntax::node(null, comps[1..].to_vec())]));
             let with = Syntax::node(null, vec![Syntax::node(null, vec![s.clone()]), Syntax::atom("with")]);
             let fields = Syntax::node(stx.arg(2).kind(), vec![Syntax::node(null, vec![val_field])]);
-            stx.set_arg(1, with).set_arg(2, fields)
+            let val = stx.set_arg(1, with).set_arg(2, fields);
+            if self.m.opts().trace_modify_op {
+                self.capture_trace("Elab.structInst.modifyOp", &[Part::Syntax(stx), Part::Text("\nval: "), Part::Syntax(&val)])?;
+            }
+            val
         };
         let modify_op = self.m.n("modifyOp");
         let fn_ = Syntax::node(self.k.proj, vec![srcs[0].stx.clone(), Syntax::atom("."), Syntax::ident(modify_op)]);
@@ -172,6 +183,9 @@ impl<C: Core> Elab<C> {
         let basic = Syntax::node(self.k.basic_fun, vec![Syntax::node(null, vec![s]), Syntax::node(null, vec![]), Syntax::atom("=>"), val]);
         let fun = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), basic]);
         let app = Syntax::node(self.k.app, vec![fn_, Syntax::node(null, vec![named, fun])]);
+        if self.m.opts().trace_modify_op {
+            self.capture_trace("Elab.structInst.modifyOp", &[Part::Syntax(stx), Part::Text("\n===>\n"), Part::Syntax(&app)])?;
+        }
         self.with_macro_expansion_info(stx, &app, |me| me.elab(&app, expected))
     }
 
@@ -216,7 +230,8 @@ impl<C: Core> Elab<C> {
     /// given, each field from its default value or else from `Inhabited`.
     pub(super) fn elab_struct_inst_default(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let (name, ty) = self.struct_inst_name(expected, &[])?;
-        self.with_synthesize_partial(|me| me.elab_struct_inst_view(stx, &[], name, ty, expected, true, false))
+        self.with_inst_node(TraceNode::Instance(name, true), |me|
+            me.with_synthesize_partial(|me| me.elab_struct_inst_view(stx, &[], name, ty, expected, true, false)))
     }
 
     /// Lean's `elabStructInstView` of the instance of structure `sname`, of the structure type `sty` when known, with
@@ -226,6 +241,26 @@ impl<C: Core> Elab<C> {
         let header = self.ctor_header(sname, sty)?;
         let (mut fields, mut lifted) = self.expand_struct_fields(sname, stx)?;
         self.add_source_fields(sname, srcs, &mut fields);
+        if self.m.opts().trace_struct_inst {
+            let mut expanded = Vec::with_capacity(fields.len());
+            for (&name, field) in &fields {
+                let val = match &field.val {
+                    FieldVal::Term(s) => TraceField::Term(s.clone()),
+                    FieldVal::Source(e) => TraceField::Source(*e),
+                    FieldVal::Proj(i) => {
+                        let parent = &lifted[*i];
+                        TraceField::Proj(parent.stx.clone(), parent.parent, parent.ident.ident_name().expect("parent field"))
+                    }
+                    FieldVal::Nested { fields, sources, .. } => {
+                        let stx = self.nested_struct_syntax(&field.ident, fields, &[], &Syntax::node(self.k.null, vec![]));
+                        let locals = sources.iter().map(|s| self.local_source(s).expect("explicit structure source")).collect();
+                        TraceField::Nested(stx, locals)
+                    }
+                };
+                expanded.push((name, val));
+            }
+            self.inst_trace(&[Part::Text("expanded fields:\n"), Part::Expanded(expanded)])?;
+        }
         // Patterns bind omitted fields instead of taking defaults or filling them from instances.
         let use_defaults = !self.in_pattern || use_inhabited;
         let order = self.m.info().structures[&sname].resolution_order.clone();
@@ -238,21 +273,25 @@ impl<C: Core> Elab<C> {
         let mut omitted = Vec::new();
         let lctx = self.m.lctx();
         let r = (|| {
-            let (e, ids) = self.build_struct(&top, &header, &fields, &mut values, &mut omitted, &mut lifted)?;
-            self.resolve_defaults(&top, &header, &values, omitted, use_inhabited, ellipsis)?;
-            // `finalize`: the constructors compacted, for the structure and its parents; the lifted parents bound
-            // (substituted in a pattern).
-            let e = self.eta_struct_reduce(e, &top.order)?;
-            let e = self.m.instantiate_mvars(e);
-            let e = if self.in_pattern {
-                if ids.is_empty() { e } else {
-                    let lifted: FxHashSet<_> = ids.iter().copied().collect();
-                    self.unfold_struct_lets(e, |_, id| lifted.contains(&id))?
+            let (e, ids, instances) = self.build_struct(&top, &header, &fields, &mut values, &mut omitted, &mut lifted)?;
+            let value = self.with_inst_node(TraceNode::Finalize, |me| {
+                me.inst_trace(&[Part::Text("constructor"), Part::Indent(e)])?;
+                me.synth_app_inst_mvars(&instances, e)?;
+                me.inst_trace(&[Part::Text("constructor after synthesizing instMVars"), Part::Indent(e)])?;
+                me.resolve_defaults(&top, &header, &values, omitted, use_inhabited, ellipsis)?;
+                me.inst_trace(&[Part::Text("constructor after synthesizing defaults"), Part::Indent(e)])?;
+                let e = me.eta_struct_reduce(e, &top.order)?;
+                let e = me.m.instantiate_mvars(e);
+                if me.in_pattern {
+                    if ids.is_empty() { Ok(e) } else {
+                        let lifted: FxHashSet<_> = ids.iter().copied().collect();
+                        me.unfold_struct_lets(e, |_, id| lifted.contains(&id))
+                    }
+                } else {
+                    me.m.mk_let_fvars(&ids, e, true)
                 }
-            } else {
-                self.m.mk_let_fvars(&ids, e, true)?
-            };
-            self.ensure_has_type(expected, e)
+            })?;
+            self.ensure_has_type(expected, value)
         })();
         self.m.set_lctx(lctx);
         r
@@ -514,7 +553,7 @@ impl<C: Core> Elab<C> {
 
     fn elab_flat_field(&mut self, top: &Top, name: Name, field: &Field, term: &Syntax, ty: Expr) -> R<Expr> {
         let ty = self.normalize_field_type(ty, top)?;
-        let val = self.elab_ensuring(term, Some(ty))?;
+        let val = self.with_inst_node(TraceNode::Field(name, ty), |me| me.elab_ensuring(term, Some(ty)))?;
         if self.info.enabled && let Some(owner) = self.find_field(top.name, name)
             && let Some(proj) = self.m.info().structures[&owner].field(name).map(|f| f.proj_fn)
         {
@@ -633,7 +672,12 @@ impl<C: Core> Elab<C> {
             let id = me.m.fvar_id(x);
             if !me.m.st().contains_fvar(ty, id) { return Ok(ty); }
             let ty = me.reduce_self_projs(ty, x, top, fields)?;
-            me.normalize_field_type(ty, top)
+            let ty = me.normalize_field_type(ty, top)?;
+            if me.m.opts().trace_struct_inst && me.m.st().contains_fvar(ty, id) {
+                me.inst_trace(&[Part::Text("getParentStructType? `"), Part::Name(parent),
+                    Part::Text("`, failed, computed type depends on "), Part::Expr(x), Part::Indent(ty)])?;
+            }
+            Ok(ty)
         })
     }
 
@@ -697,43 +741,61 @@ impl<C: Core> Elab<C> {
         while let Some((parent, names)) = parents.pop_front() {
             if !names.iter().any(|n| remaining.contains(n)) || !names.iter().all(|n| allowed.contains(n)) { continue; }
             let Some((ty, _)) = self.struct_inst_parent_type(top, parent, &values)? else {
+                self.inst_trace(&[Part::Text("could not calculate type for parent `"), Part::ConstName(parent), Part::Text("`")])?;
                 deferred.push((parent, names));
                 continue;
             };
             let instance = match self.synth_struct_parent(parent, ty, use_inhabited) {
                 Ok(Some(value)) => value,
-                Ok(None) => continue,
+                Ok(None) => {
+                    self.inst_trace(&[Part::Text("failed to synthesize instance for parent "), Part::Expr(ty)])?;
+                    continue;
+                }
                 Err(Ex::Stuck) => {
+                    self.inst_trace(&[Part::Text("instance synthesis stuck for parent "), Part::Expr(ty)])?;
                     deferred.push((parent, names));
                     continue;
                 }
                 Err(e) => return Err(e),
             };
             let saved = self.save_elab();
-            let new_fields: R<Option<Vec<(Name, Expr)>>> = (|| {
+            let new_fields: R<Vec<(Name, Expr)>> = (|| {
                 let mut added = Vec::new();
                 for &name in &names {
                     let proj = self.mk_projection(instance, name)?;
                     let proj = self.normalize_field_type(proj, top)?;
                     if let Some(&existing) = values.get(&name) {
-                        let ty = self.m.infer(proj)?;
+                        let proj_ty = self.m.infer(proj)?;
                         let existing_ty = self.m.infer(existing)?;
-                        if !self.m.is_def_eq(ty, existing_ty)? || !self.m.is_def_eq(proj, existing)? {
-                            return Ok(None);
+                        let mismatch = if !self.m.is_def_eq(proj_ty, existing_ty)? {
+                            Some(vec![MessagePart::TypeMismatch(proj, existing_ty)])
+                        } else if !self.m.is_def_eq(proj, existing)? {
+                            Some(vec![MessagePart::Indent(proj), MessagePart::Text("\nis not definitionally equal to overlapping field".into()), MessagePart::Indent(existing)])
+                        } else { None };
+                        if let Some(mut msg) = mismatch {
+                            let label = format!("parent field `{}`", self.m.st_ref().names.display(name));
+                            msg.insert(0, MessagePart::Text(if matches!(msg.first(), Some(MessagePart::TypeMismatch(..))) { label + " " } else { label }));
+                            return Err(Ex::Error(crate::meta::ErrMsg::from_parts(msg, self.m.lctx(), |e| self.show(e))));
                         }
+                        self.inst_trace(&[Part::Text("field `"), Part::Name(name), Part::Text("` from parent `"), Part::Expr(ty),
+                            Part::Text("` is definitionally equal to existing inferred field")])?;
                     } else {
+                        self.inst_trace(&[Part::Text("added inferred field `"), Part::Name(name), Part::Text("` from parent `"), Part::Expr(ty), Part::Text("`")])?;
                         added.push((name, proj));
                     }
                 }
-                Ok(Some(added))
+                Ok(added)
             })();
             match new_fields {
-                Ok(Some(added)) => {
+                Ok(added) => {
                     values.extend(added);
                     for n in &names { remaining.remove(n); }
                     while let Some(p) = deferred.pop() { parents.push_front(p); }
                 }
-                Ok(None) | Err(_) => self.restore_elab(&saved),
+                Err(ex) => {
+                    self.restore_elab(&saved);
+                    self.inst_trace(&[Part::Text("failed to use instance for "), Part::Expr(ty), Part::Text("\n"), Part::Exception(&ex)])?;
+                }
             }
         }
         Ok(values)
@@ -760,7 +822,7 @@ impl<C: Core> Elab<C> {
         values: &mut FxHashMap<Name, Expr>,
         omitted: &mut Vec<OmittedField>,
         lifted: &mut [Lifted],
-    ) -> R<(Expr, Vec<u32>)> {
+    ) -> R<(Expr, Vec<u32>, Vec<u32>)> {
         let mut bound = Vec::new();
         let mut instance_fields = Vec::new();
         let mut ct = header.fields_ty;
@@ -768,6 +830,16 @@ impl<C: Core> Elab<C> {
         while let E::Pi(fname, bi, raw, b) = self.m.st_ref().get(ct) {
             let raw = self.m.instantiate_beta_rev(raw, &args);
             let d = self.m.consume_type_annotations(raw);
+            if self.m.opts().trace_struct_inst {
+                if let Some(&value) = values.get(&fname) {
+                    self.inst_trace(&[Part::Text("processing inferred field `"), Part::Name(fname), Part::Text("` : "), Part::Expr(raw),
+                        Part::Text("\ninferred value:"), Part::InlineTrailing(value)])?;
+                } else if let Some(field) = fields.get(&fname) {
+                    self.with_ref(&field.ident, |me| me.inst_trace(&[Part::Text("processing provided field `"), Part::Name(fname), Part::Text("` : "), Part::Expr(d)]))?;
+                } else {
+                    self.inst_trace(&[Part::Text("processing absent field `"), Part::Name(fname), Part::Text("` : "), Part::Expr(raw)])?;
+                }
+            }
             let v = if let Some(&value) = values.get(&fname) {
                 let ty = self.m.infer(value)?;
                 if !self.m.is_def_eq(raw, ty)? {
@@ -778,10 +850,10 @@ impl<C: Core> Elab<C> {
                 value
             } else if let Some(field) = fields.get(&fname) {
                 match &field.val {
-                    FieldVal::Term(stx) => self.elab_flat_field(top, fname, field, stx, d)?,
+                    FieldVal::Term(stx) => self.with_ref(stx, |me| me.elab_flat_field(top, fname, field, stx, d))?,
                     FieldVal::Nested { fields, sources, .. } => {
                         let stx = self.nested_struct_syntax(&field.ident, fields, sources, &top.stx.arg(3));
-                        self.elab_flat_field(top, fname, field, &stx, d)?
+                        self.with_ref(&field.ident, |me| me.elab_flat_field(top, fname, field, &stx, d))?
                     }
                     FieldVal::Source(src) => {
                         self.with_ref(&field.ident, |me| {
@@ -817,13 +889,18 @@ impl<C: Core> Elab<C> {
                 omitted.push(OmittedField { name: fname, value: mv, ty: d, required: bi == BI::Default });
                 mv
             };
+            if self.m.opts().trace_struct_inst {
+                let reference = fields.get(&fname).map_or(&top.stx, |f| match &f.val {
+                    FieldVal::Term(stx) => stx, _ => &f.ident,
+                });
+                self.with_ref(reference, |me| me.inst_trace(&[Part::Text("field "), Part::Name(fname), Part::Text(" := "), Part::Nest(v)]))?;
+            }
             values.insert(fname, v);
             args.push(v);
             ct = b;
         }
         let value = self.m.st().beta(header.value, &args);
-        self.synth_app_inst_mvars(&instance_fields, value)?;
-        Ok((value, bound))
+        Ok((value, bound, instance_fields))
     }
 
     fn project_parent_field(&mut self, local: Expr, parent: Name, field: Name, expected: Expr) -> R<Expr> {
@@ -921,7 +998,14 @@ impl<C: Core> Elab<C> {
     /// assignment succeeded or it was already inferred. Failed assignments are retried after progress.
     fn resolve_defaults(&mut self, top: &Top, header: &CtorHeader, values: &FxHashMap<Name, Expr>, omitted: Vec<OmittedField>, use_inhabited: bool, ellipsis: bool) -> R<()> {
         if omitted.is_empty() { return Ok(()); }
+        let traced = self.m.opts().trace_struct_inst || self.m.opts().trace_profiler;
+        let fields = if traced { omitted.iter().map(|f| (f.name, f.required)).collect() } else { Vec::new() };
+        self.with_inst_node(TraceNode::Defaults(fields), |me| me.synth_default_fields(top, header, values, omitted, use_inhabited, ellipsis))
+    }
+
+    fn synth_default_fields(&mut self, top: &Top, header: &CtorHeader, values: &FxHashMap<Name, Expr>, omitted: Vec<OmittedField>, use_inhabited: bool, ellipsis: bool) -> R<()> {
         self.synthesize_with_defaults()?;
+        self.inst_trace(&[Part::Text("field values before default value synth:"), Part::Values(values)])?;
         let mut pending = Vec::new();
         for field in omitted {
             if !field.required && self.field_mvar(field.value).is_none() { continue; }
@@ -942,6 +1026,11 @@ impl<C: Core> Elab<C> {
                     Ok(value) => default = Some(FieldDefault { value, dependencies: Vec::new() }),
                     Err(_) => self.m.restore(saved),
                 }
+            }
+            if let Some(d) = &default {
+                self.inst_trace(&[Part::Text("default value for `"), Part::Name(field.name), Part::Text("`:"), Part::Default(d.value, &d.dependencies)])?;
+            } else {
+                self.inst_trace(&[Part::Text("no default value for `"), Part::Name(field.name), Part::Text("`")])?;
             }
             pending.push(PendingField { field, default });
         }

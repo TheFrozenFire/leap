@@ -1464,8 +1464,8 @@ fn error_roots(r: &Result<Expr, crate::meta::Ex>) -> Vec<Expr> {
 pub(super) struct Throw {
     lean: &'static str,
     pub(super) k: super::env::State,
-    lctx: super::env::State,
-    insts: super::env::State,
+    pub(super) lctx: super::env::State,
+    pub(super) insts: super::env::State,
 }
 
 pub(super) fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R<Option<Throw>> {
