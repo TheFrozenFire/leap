@@ -1968,6 +1968,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `reduceFieldProjs`: applications of projection functions of the structures `ancestors` to their
     /// constructors reduced to the field, bottom-up, each result visited again.
     pub(super) fn reduce_field_projs(&mut self, e: Expr, ancestors: &[Name]) -> Expr {
+        let e = self.m.instantiate_mvars(e);
         let mut cache = rustc_hash::FxHashMap::default();
         self.reduce_field_projs_go(e, ancestors, &mut cache)
     }
@@ -1978,10 +1979,11 @@ impl<C: Core> Elab<C> {
         }
         let r = match self.m.st_ref().get(e) {
             E::App(..) => {
-                let (f, args) = self.m.st_ref().app_args(e);
-                let args = args.to_vec();
+                let (f, mut args) = self.m.st_ref().app_args(e);
                 let f = self.reduce_field_projs_go(f, ancestors, cache);
-                let args: Vec<Expr> = args.iter().map(|&a| self.reduce_field_projs_go(a, ancestors, cache)).collect();
+                for arg in &mut args {
+                    *arg = self.reduce_field_projs_go(*arg, ancestors, cache);
+                }
                 match self.field_proj_step(f, &args, ancestors) {
                     Some(r) => self.reduce_field_projs_go(r, ancestors, cache),
                     None => self.m.st().apps(f, &args),
@@ -2018,9 +2020,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `f args` reduced when `f` is a projection function of one of `ancestors` and its structure argument a full
-    /// application of the constructor: the field applied to the remaining arguments, beta-reduced. Lean's structure
-    /// instances state field types over the flat constructor, whose fields are bound variables that
-    /// `instantiateBetaRevRange` beta-reduces where they are applied; the fields here are locals or those values.
+    /// application of the constructor. Apply any remaining arguments to the selected field as in `mkAppN`.
     fn field_proj_step(&mut self, f: Expr, args: &[Expr], ancestors: &[Name]) -> Option<Expr> {
         let E::Const(c, _) = self.m.st_ref().get(f) else { return None };
         let p = self.m.info().projections.get(&c).copied()?;
@@ -2033,8 +2033,8 @@ impl<C: Core> Elab<C> {
         if !matches!(self.m.st_ref().get(h), E::Const(k, _) if k == p.ctor) || margs.len() != (nparams + nfields) as usize {
             return None;
         }
-        let field = margs[(p.nparams + p.i) as usize];
-        Some(self.m.st().beta(field, &args[p.nparams as usize + 1..]))
+        let field = *margs.get((p.nparams + p.i) as usize)?;
+        Some(self.m.st().apps(field, &args[p.nparams as usize + 1..]))
     }
 }
 
