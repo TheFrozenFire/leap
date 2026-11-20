@@ -187,12 +187,19 @@ impl Store {
     }
     /// `e` with every metadata node replaced by the term it annotates, as lean4export writes terms.
     pub fn strip_mdata(&mut self, e: Expr) -> Expr {
+        self.strip_mdata_if(e, &|_, _| true)
+    }
+    /// Remove matching metadata wrappers while preserving every other annotation.
+    pub fn strip_mdata_if(&mut self, e: Expr, remove: &impl Fn(&Store, KV) -> bool) -> Expr {
+        if self.ex.flags(e) & F_MDATA == 0 {
+            return e;
+        }
         self.replace(e, &mut |st, x, _| {
             if st.ex.flags(x) & F_MDATA == 0 {
                 return Some(x);
             }
             match st.get(x) {
-                E::MData(_, y) => Some(st.strip_mdata(y)),
+                E::MData(kv, y) if remove(st, kv) => Some(st.strip_mdata_if(y, remove)),
                 _ => None,
             }
         })

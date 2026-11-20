@@ -186,8 +186,10 @@ impl<C: Core> Elab<C> {
             });
         }
         let before = self.aux_decls.len();
-        self.partial_fixpoint(&clique, Name::ANON)?;
+        let mut group = super::decl::PreDefGroup { recursive: true, members: clique.iter().map(|p| (p.name, p.modifiers.attrs.clone())).collect(), ..Default::default() };
+        self.partial_fixpoint(&clique, Name::ANON, &mut group)?;
         self.commit_aux_since(before)?;
+        self.begin_predef_group(&group)?;
         for p in &clique {
             self.decl_attrs = true;
             let applied = self.apply_decl_attrs_at(p.name, &p.modifiers.attrs, false);

@@ -570,18 +570,32 @@ impl<C: Core> Elab<C> {
         }
         // The functionals as `_f` helper definitions (abbreviations, reducible, with their body's height).
         let us: Vec<Level> = preds[0].lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
-        for (i, fa) in f_args.iter_mut().enumerate() {
-            let f_name = self.m.st().names.str(preds[i].name, "_f");
+        let rec_app = self.m.n("_recApp");
+        for (pred, fa) in preds.iter().zip(&mut f_args) {
+            let f_name = self.m.st().names.str(pred.name, "_f");
             let f_value = self.m.mk_lambda(xs, *fa)?;
+            let f_value = self.m.st().strip_mdata_if(f_value, &|st, kv| st.kv_get(kv, rec_app).is_some());
             let f_type = self.m.infer(f_value)?;
             let f_type = self.m.instantiate_mvars(f_type);
+            let f_type = self.let_to_have(f_type)?;
             let f_height = self.max_height(f_value);
+            let kind = super::super::decl::AuxKind::Def(crate::env::Hints::Abbrev);
             self.add_aux_decl(
-                super::super::decl::AuxDecl { name: f_name, lparams: preds[0].lparams.clone(), ty: f_type, value: f_value, kind: super::super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(f_name, super::super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_: false, partial: false, all: crate::env::Block::Alone },
+                super::super::decl::AuxDecl {
+                    name: f_name,
+                    lparams: pred.lparams.clone(),
+                    ty: f_type,
+                    value: f_value,
+                    kind,
+                    exported: self.aux_export(f_name, kind),
+                    unsafe_: pred.modifiers.unsafe_,
+                    partial: false,
+                    all: crate::env::Block::Alone,
+                },
                 None,
                 Some(crate::info::Red::Reducible),
             );
-            self.fork_on_add(super::super::decl::AuxKind::Def(crate::env::Hints::Abbrev), false);
+            self.fork_on_add(kind, false);
             self.height_overrides.insert(f_name, f_height);
             let c = self.cnst(f_name, &us);
             *fa = self.m.st().apps(c, xs);

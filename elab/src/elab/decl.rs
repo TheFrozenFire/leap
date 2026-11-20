@@ -55,8 +55,24 @@ pub struct Elaborated {
     pub hints: Option<crate::env::Hints>,
     /// Added by an `addDecl` with no export rule (a mutual declaration of several definitions): exported as it is.
     pub as_is: bool,
-    /// Attributes of lifted `let rec` and `where` declarations, in the order the declarations were added.
-    pub lifted_attrs: Vec<(Name, Vec<Syntax>)>,
+    /// Predefinition cliques in dependency order, including lifted definitions.
+    pub groups: Vec<PreDefGroup>,
+}
+
+#[derive(Default)]
+pub struct PreDefGroup {
+    pub members: Vec<(Name, Vec<Syntax>)>,
+    pub realizations: Vec<PreDefRealization>,
+    /// Structural and fixed-point translations mark their source definitions as recursive.
+    pub recursive: bool,
+    /// The separate packed fixed point, when the source definitions wrap one.
+    pub packed: Option<Name>,
+}
+
+/// Operations on a predefinition's equation options and saved environment, in publication order.
+pub enum PreDefRealization {
+    SaveOptions(Name),
+    Enable(Name),
 }
 
 /// An entry of the elaboration data an auxiliary declaration replaced.
