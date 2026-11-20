@@ -12,7 +12,7 @@ use std::rc::Rc;
 /// Lean's `LetOrReassign`.
 #[derive(Clone, Copy, PartialEq)]
 enum LetKind {
-    Let { mutable: bool },
+    Let { mutable: bool, erased: bool },
     Have,
     Reassign,
 }
@@ -31,7 +31,13 @@ impl<C: Core> Elab<C> {
         if k == kk.do_let {
             let mutable = stx.arg(1).nargs() > 0;
             self.check_let_config(&stx.arg(2))?;
-            return self.elab_do_let_or_reassign(ctx, LetKind::Let { mutable }, &stx.arg(3), &stx.arg(0), dec);
+            return self.elab_do_let_or_reassign(ctx, LetKind::Let { mutable, erased: false }, &stx.arg(3), &stx.arg(0), dec);
+        }
+        if k == kk.do_erased {
+            let mutable = stx.arg(1).nargs() > 0;
+            let id_decl = Syntax::node(self.k.let_id_decl, stx.arg(2).args().to_vec());
+            let decl = Syntax::node(self.k.let_decl, vec![id_decl]);
+            return self.elab_do_let_or_reassign(ctx, LetKind::Let { mutable, erased: true }, &decl, &stx.arg(0), dec);
         }
         if k == kk.do_have {
             self.check_let_config(&stx.arg(1))?;
@@ -153,7 +159,7 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    fn find_mut_var(ctx: &DoCtx<C>, n: Name) -> Option<&MutVar> {
+    pub(super) fn find_mut_var(ctx: &DoCtx<C>, n: Name) -> Option<&MutVar> {
         ctx.muts.iter().rev().find(|v| v.name == n)
     }
 
@@ -184,27 +190,84 @@ impl<C: Core> Elab<C> {
     }
 
     /// `declareMutVars`: the context with `vars` (just bound) as `mut` variables.
-    fn declare_mut_vars(&self, ctx: &DoCtx<C>, vars: &[Syntax]) -> DoCtx<C> {
+    fn declare_mut_vars(&mut self, ctx: &DoCtx<C>, vars: &[Syntax], erased: bool) -> R<DoCtx<C>> {
         let mut muts = (*ctx.muts).clone();
-        muts.extend(vars.iter().filter_map(Syntax::ident_name).map(|name| MutVar { name }));
-        DoCtx { muts: Rc::new(muts), ..ctx.clone() }
+        for ident in vars {
+            let name = ident.ident_name().expect("mutable binder is an identifier");
+            let local = self.do_local(name)?;
+            muts.push(MutVar { name, ident: ident.clone(), base: self.m.fvar_id(local), erased });
+        }
+        Ok(DoCtx { muts: Rc::new(muts), ..ctx.clone() })
     }
 
     /// `elabWithReassignments` then `continueWithUnit`.
     fn continue_with_reassignments(&mut self, ctx: &DoCtx<C>, kind: LetKind, vars: &[Syntax], dec: DoCont<C>) -> R<Expr> {
-        let ctx = if kind == (LetKind::Let { mutable: true }) { self.declare_mut_vars(ctx, vars) } else { ctx.clone() };
-        self.continue_with_unit(&ctx, dec)
+        let ctx = match kind {
+            LetKind::Let { mutable: true, erased } => self.declare_mut_vars(ctx, vars, erased)?,
+            _ => ctx.clone(),
+        };
+        if kind == LetKind::Reassign {
+            for id in vars {
+                self.register_mut_var_alias(&ctx, id.ident_name().unwrap())?;
+            }
+        }
+        if Self::is_erased_binding(&ctx, kind, vars) {
+            self.with_erased_projections(&ctx, vars.iter(), true, |me| me.continue_with_unit(&ctx, dec))
+        } else {
+            self.continue_with_unit(&ctx, dec)
+        }
+    }
+
+    fn is_erased_binding(ctx: &DoCtx<C>, kind: LetKind, vars: &[Syntax]) -> bool {
+        match kind {
+            LetKind::Let { erased, .. } => erased,
+            LetKind::Have => false,
+            LetKind::Reassign => vars.first().and_then(Syntax::ident_name)
+                .and_then(|name| Self::find_mut_var(ctx, name)).is_some_and(|v| v.erased),
+        }
+    }
+
+    /// `wrapErasedDecl`: check the original ascription before applying `Erased.mk`.
+    fn wrap_erased_decl(&mut self, decl: &Syntax) -> R<Syntax> {
+        let id = decl.arg(0);
+        if id.kind() != self.k.let_id_decl || id.arg(1).nargs() != 0 {
+            return err("unsupported syntax");
+        }
+        let mut args = id.args().to_vec();
+        let mut rhs = args[4].clone();
+        if args[2].nargs() != 0 {
+            let ty = args[2].arg(0).arg(1);
+            rhs = self.type_ascription(rhs, ty.clone());
+            let erased = self.do_global("Erased");
+            let wrapped = Syntax::node(self.k.app, vec![erased, self.null(vec![ty])]);
+            args[2] = self.null(vec![Syntax::node(self.k.type_spec, vec![Syntax::atom(":"), wrapped])]);
+        }
+        let mk = self.do_global("Erased.mk");
+        args[4] = Syntax::node(self.k.app, vec![mk, self.null(vec![rhs])]);
+        Ok(Syntax::node(self.k.let_decl, vec![Syntax::node(self.k.let_id_decl, args)]))
     }
 
     /// `elabDoLetOrReassign`.
     fn elab_do_let_or_reassign(&mut self, ctx: &DoCtx<C>, kind: LetKind, decl: &Syntax, reference: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let vars = self.do_let_decl_vars(decl)?;
         match kind {
-            LetKind::Reassign => self.check_mut_declared(ctx, &vars)?,
+            LetKind::Reassign => {
+                self.check_mut_declared(ctx, &vars)?;
+                if vars.len() != 1 {
+                    for var in &vars {
+                        let name = var.ident_name().unwrap();
+                        if Self::find_mut_var(ctx, name).is_some_and(|v| v.erased) {
+                            let n = self.m.st_ref().names.display(name);
+                            return self.with_ref(var, |_| err(format!("an erased variable takes a plain reassignment, as in `{n} := e`")));
+                        }
+                    }
+                }
+            }
             _ => self.check_mut_shadowing(ctx, &vars)?,
         }
         let dec = self.ensure_unit_at(ctx, dec, reference)?;
         let decl = if kind == LetKind::Reassign { self.push_type_into_reassignment(decl)? } else { decl.clone() };
+        let decl = if Self::is_erased_binding(ctx, kind, &vars) { self.wrap_erased_decl(&decl)? } else { decl };
         let mg = self.monad_app(ctx, ctx.block_ty);
         let d = decl.arg(0);
         if d.kind() == self.k.let_pat_decl {
@@ -249,6 +312,7 @@ impl<C: Core> Elab<C> {
         let (ty, val) = tv?;
         let r = (|| {
             let x = self.m.push_binder(name, ty, Some(val), BI::Default, nondep);
+            if let Some(ident) = vars.first() { self.add_local_var_info(ident, x); }
             let body = self.continue_with_reassignments(ctx, kind, &vars, dec)?;
             let id = self.m.fvar_id(x);
             self.m.mk_let_fvars(&[id], body, false)
@@ -282,12 +346,20 @@ impl<C: Core> Elab<C> {
     }
 
     /// `elabDoIdDecl`: `rhs` bound to `x`, then `k` in the local context of the element.
-    pub(super) fn elab_do_id_decl(&mut self, ctx: &DoCtx<C>, x: Name, ty: Option<Syntax>, rhs: &Syntax, k: DoK<C>, dup: bool) -> R<Expr> {
-        let ty_stx = ty.unwrap_or_else(|| self.do_hole());
+    pub(super) fn elab_do_id_decl(&mut self, ctx: &DoCtx<C>, id: Syntax, ty: Option<Syntax>, rhs: &Syntax, k: DoK<C>, dup: bool) -> R<Expr> {
+        let x = id.ident_name().expect("do binder is an identifier");
+        let ty_stx = ty.unwrap_or_else(|| Syntax::with_info(Node::Node(self.k.hole, vec![Syntax::atom("_")]), id.synth_info()));
         let ty = self.elab_type(&ty_stx)?;
         let lctx = self.m.lctx();
         let muts = ctx.muts.clone();
-        let cont: DoK<C> = Rc::new(move |me: &mut Self, cur: &DoCtx<C>| me.with_lctx_keeping_mut_var_defs(cur, lctx, muts.clone(), x, |me, ctx| k(me, ctx)));
+        let reference = self.get_ref().clone();
+        let cont: DoK<C> = Rc::new(move |me, cur| me.with_ref(&reference, |me| {
+            me.with_lctx_keeping_mut_var_defs(cur, lctx, muts.clone(), x, |me, ctx| {
+                let fvar = me.do_local(x)?;
+                me.add_local_var_info(&id, fvar);
+                k(me, ctx)
+            })
+        }));
         self.elab_do_elem(ctx, rhs, DoCont { name: x, ty, k: cont, dup }, true)
     }
 
@@ -296,23 +368,24 @@ impl<C: Core> Elab<C> {
         let ty = |d: &Syntax| (d.arg(1).nargs() > 0).then(|| d.arg(1).arg(0).arg(1));
         if decl.kind() == self.k.do_id_decl {
             let id = decl.arg(0);
-            let x = id.ident_name().unwrap();
             self.check_mut_shadowing(ctx, std::slice::from_ref(&id))?;
             let dec = self.ensure_unit_at(ctx, dec, reference)?;
             let dup = dec.dup;
+            let binding = id.clone();
             let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| {
-                let ctx = if mutable { me.declare_mut_vars(ctx, std::slice::from_ref(&id)) } else { ctx.clone() };
+                let ctx = if mutable { me.declare_mut_vars(ctx, std::slice::from_ref(&binding), false)? } else { ctx.clone() };
                 me.continue_with_unit(&ctx, dec.clone())
             });
-            return self.elab_do_id_decl(ctx, x, ty(decl), &decl.arg(3), k, dup);
+            return self.elab_do_id_decl(ctx, id, ty(decl), &decl.arg(3), k, dup);
         }
         let pat = decl.arg(0);
         let x = self.fresh_user_name("__x");
+        let id = Syntax::with_info(Node::Ident(x, Vec::new()), pat.synth_info());
         if pat.kind() == self.k.hole {
             let dec = self.ensure_unit_at(ctx, dec, reference)?;
             let dup = dec.dup;
             let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| me.continue_with_unit(ctx, dec.clone()));
-            return self.elab_do_id_decl(ctx, x, ty(decl), &decl.arg(3), k, dup);
+            return self.elab_do_id_decl(ctx, id, ty(decl), &decl.arg(3), k, dup);
         }
         // `let mut? pattern := x | otherwise rest?`, or without the alternative `let mut? pattern := x`.
         let alt = decl.arg(4);
@@ -334,7 +407,7 @@ impl<C: Core> Elab<C> {
             Syntax::node(self.k.do_let, vec![Syntax::atom("let"), mut_tk, self.empty_let_config(), Syntax::node(self.k.let_decl, vec![d])])
         };
         let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| me.elab_do_elem(ctx, &el, dec.clone(), true));
-        self.elab_do_id_decl(ctx, x, ty(decl), &decl.arg(3), k, false)
+        self.elab_do_id_decl(ctx, id, ty(decl), &decl.arg(3), k, false)
     }
 
     /// `elabDoReassignArrow`.
@@ -362,7 +435,7 @@ impl<C: Core> Elab<C> {
         };
         let el = Syntax::node(self.k.do_reassign, vec![lhs]);
         let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| me.elab_do_elem(ctx, &el, dec.clone(), true));
-        self.elab_do_id_decl(ctx, y, ty, &decl.arg(3), k, dup)
+        self.elab_do_id_decl(ctx, Syntax::with_info(Node::Ident(y, Vec::new()), decl.arg(0).synth_info()), ty, &decl.arg(3), k, dup)
     }
 
     /// `elabDoLetElse`: `match rhs with | pattern => body | _ => otherwise`.

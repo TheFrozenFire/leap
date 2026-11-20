@@ -106,7 +106,7 @@ impl<C: Core> Elab<C> {
             }
             return Ok(ControlInfo::pure());
         }
-        if k == kk.do_let || k == kk.do_have || k == kk.do_let_rec || k == kk.do_skip || k == kk.do_dbg_trace || k == kk.do_assert || k == kk.do_debug_assert {
+        if k == kk.do_erased || k == kk.do_let || k == kk.do_have || k == kk.do_let_rec || k == kk.do_skip || k == kk.do_dbg_trace || k == kk.do_assert || k == kk.do_debug_assert {
             return Ok(ControlInfo::pure());
         }
         if k == kk.do_nested {

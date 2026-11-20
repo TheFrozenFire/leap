@@ -26,7 +26,7 @@ impl<C: Core> Elab<C> {
             });
         }
         for x in loop_muts {
-            let v = self.do_local(x.name)?;
+            let v = self.mut_state_value(x)?;
             let t = self.m.infer(v)?;
             let u = self.dec_level_of(t)?;
             // Into the universe of the block's result type.
@@ -97,7 +97,7 @@ impl<C: Core> Elab<C> {
             }
             let ls = self.m.push_local(s, sigma, None, BI::Default, false);
             bs.push(ls);
-            let inner = self.bind_mut_vars_from_tuple(&names, ls, |me| {
+            let inner = self.bind_mut_vars_from_tuple(ctx, &names, ls, |me| {
                 // A step of the loop: `ForInStep.yield` or `.done` of the state tuple.
                 let step = |done: bool, loop_muts: Rc<Vec<MutVar>>, ret_ty: Expr| -> DoK<C> {
                     Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| {
@@ -133,7 +133,7 @@ impl<C: Core> Elab<C> {
         let gamma = ctx.block_ty;
         let rest = (|| {
             let post = self.m.push_local(s, sigma, None, BI::Default, false);
-            let k = self.bind_mut_vars_from_tuple(&names, post, |me| {
+            let k = self.bind_mut_vars_from_tuple(ctx, &names, post, |me| {
                 if !re {
                     return me.continue_with_unit(ctx, dec.clone());
                 }

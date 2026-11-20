@@ -51,7 +51,7 @@ impl<C: Core> Elab<C> {
     fn state_type(&mut self, ctx: &DoCtx<C>, muts: &[MutVar]) -> R<Expr> {
         let mut ts = Vec::new();
         for v in muts {
-            ts.push(self.local_type(v.name)?);
+            ts.push(self.mut_state_type(v)?);
         }
         self.mk_prod_n(&ts, ctx.mi.u)
     }
@@ -102,7 +102,7 @@ impl<C: Core> Elab<C> {
             Layer::State(muts) => {
                 let mut vs = Vec::new();
                 for v in muts.iter() {
-                    vs.push(self.do_local(v.name)?);
+                    vs.push(self.mut_state_value(v)?);
                 }
                 let (tuple, _) = self.mk_prod_mk_n(&vs, ctx.mi.u)?;
                 self.m.st().app(e, tuple)
@@ -125,7 +125,7 @@ impl<C: Core> Elab<C> {
                 names.extend(muts.iter().map(|m| m.name));
                 let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| {
                     let p = me.do_local(name)?;
-                    me.bind_mut_vars_from_tuple(&names, p, |me| (dec.k)(me, ctx))
+                    me.bind_mut_vars_from_tuple(ctx, &names, p, |me| (dec.k)(me, ctx))
                 });
                 DoCont { name, ty, k, dup: false }
             }

@@ -37,6 +37,9 @@ struct MonadInfo {
 #[derive(Clone)]
 struct MutVar {
     name: Name,
+    ident: Syntax,
+    base: u32,
+    erased: bool,
 }
 
 /// Lean's `ReturnCont`: the jump of `return e`, given `e`.
@@ -293,7 +296,7 @@ impl<C: Core> Elab<C> {
     /// The latest local named `n` (Lean's `getFVarFromUserName`).
     fn do_local(&mut self, n: Name) -> R<Expr> {
         let lctx = self.m.lctx();
-        match self.m.ctx_fvars(lctx).into_iter().rev().find(|&x| self.m.fdecl(x).name == n) {
+        match self.m.ctx_find_name(lctx, n) {
             Some(x) => Ok(self.m.st().fvar(x)),
             None => err(format!("unknown free variable `{}`", self.m.st_ref().names.display(n))),
         }
@@ -302,6 +305,56 @@ impl<C: Core> Elab<C> {
     fn local_type(&mut self, n: Name) -> R<Expr> {
         let x = self.do_local(n)?;
         Ok(self.m.fdecl(self.m.fvar_id(x)).ty)
+    }
+
+    fn register_mut_var_alias(&mut self, ctx: &DoCtx<C>, name: Name) -> R<()> {
+        if let Some(v) = Self::find_mut_var(ctx, name) {
+            let local = self.do_local(name)?;
+            let id = self.m.fvar_id(local);
+            if v.base != id {
+                self.push_info_leaf(super::info_tree::Info::FVarAlias { user_name: name, id, base: v.base });
+            }
+        }
+        Ok(())
+    }
+
+    fn mut_state_type(&mut self, v: &MutVar) -> R<Expr> {
+        let ty = self.local_type(v.name)?;
+        if !v.erased { return Ok(ty); }
+        let u = self.m.get_level(ty)?;
+        Ok(self.mk_const_app("Erased", &[u], &[ty]))
+    }
+
+    fn mut_state_value(&mut self, v: &MutVar) -> R<Expr> {
+        let val = self.do_local(v.name)?;
+        if !v.erased { return Ok(val); }
+        let ty = self.m.infer(val)?;
+        let u = self.m.get_level(ty)?;
+        Ok(self.mk_const_app("Erased.mk", &[u], &[ty, val]))
+    }
+
+    /// Give source occurrences the underlying type while the surrounding state carries `Erased α`.
+    fn with_erased_projections<'v>(&mut self, ctx: &DoCtx<C>, mut vars: impl Iterator<Item = &'v Syntax>, info: bool, k: impl FnOnce(&mut Self) -> R<Expr>) -> R<Expr> {
+        let Some(ident) = vars.next() else { return k(self); };
+        let name = ident.ident_name().unwrap();
+        let carried = self.do_local(name)?;
+        let carried_id = self.m.fvar_id(carried);
+        let ty = self.m.fdecl(carried_id).ty;
+        let erased = self.m.n("Erased");
+        if !self.m.st_ref().is_app_of(ty, erased, 1) {
+            return err(format!("the carried binding of erased variable `{}` has type\n  {}\ninstead of an `Erased` type", self.m.st_ref().names.display(name), self.show(ty)));
+        }
+        let E::App(head, underlying) = self.m.st_ref().get(ty) else { unreachable!() };
+        let E::Const(_, levels) = self.m.st_ref().get(head) else { unreachable!() };
+        let u = self.m.st_ref().lv.list_get(levels)[0];
+        let value = self.mk_const_app("Erased.out", &[u], &[underlying, carried]);
+        let base = Self::find_mut_var(ctx, name).map_or(carried_id, |v| v.base);
+        self.map_let_decl_zeta(name, underlying, value, |me| {
+            let projection = me.do_local(name)?;
+            if info { me.add_local_var_info(ident, projection); }
+            me.push_info_leaf(super::info_tree::Info::FVarAlias { user_name: name, id: me.m.fvar_id(projection), base });
+            me.with_erased_projections(ctx, vars, info, k)
+        })
     }
 
     /// `observingPostpone`: `None` (the state restored) when `f` postpones.
@@ -496,7 +549,7 @@ impl<C: Core> Elab<C> {
         let jn = self.fresh_user_name("__do_jp");
         let mut tys = Vec::new();
         for v in muts.iter() {
-            tys.push(self.local_type(v.name)?);
+            tys.push(self.mut_state_type(v)?);
         }
         let mut jty = mg;
         for &t in tys.iter().rev() {
@@ -515,7 +568,9 @@ impl<C: Core> Elab<C> {
                 let mut e = me.m.st().app(j, r);
                 for v in muts2.iter() {
                     let x = me.do_local(v.name)?;
-                    e = me.m.st().app(e, x);
+                    me.add_term_info(&v.ident, x, None, None, super::info_tree::Elaborator::Anonymous, false);
+                    let value = me.mut_state_value(v)?;
+                    e = me.m.st().app(e, value);
                 }
                 Ok(e)
             });
@@ -532,9 +587,12 @@ impl<C: Core> Elab<C> {
                 let r = self.m.push_local(nondup.name, nondup.ty, None, BI::Default, false);
                 let mut xs = vec![r];
                 for (v, &t) in muts.iter().zip(&tys) {
-                    xs.push(self.m.push_local(v.name, t, None, BI::Default, false));
+                    let x = self.m.push_local(v.name, t, None, BI::Default, false);
+                    self.add_term_info(&v.ident, x, None, None, super::info_tree::Elaborator::Anonymous, false);
+                    xs.push(x);
                 }
-                let e = self.continue_after_region(ctx, &nondup.k, info.no_fallthrough)?;
+                let erased = muts.iter().filter(|v| v.erased).map(|v| &v.ident);
+                let e = self.with_erased_projections(ctx, erased, true, |me| me.continue_after_region(ctx, &nondup.k, info.no_fallthrough))?;
                 self.m.mk_lambda(&xs, e)
             })();
             self.m.set_lctx(saved);
@@ -560,7 +618,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `bindMutVarsFromTuple`: `k` with the variables `vars` bound to the components of the tuple `tuple`.
-    fn bind_mut_vars_from_tuple(&mut self, vars: &[Name], tuple: Expr, k: impl FnOnce(&mut Self) -> R<Expr>) -> R<Expr> {
+    fn bind_mut_vars_from_tuple(&mut self, ctx: &DoCtx<C>, vars: &[Name], tuple: Expr, k: impl FnOnce(&mut Self) -> R<Expr>) -> R<Expr> {
         let lctx = self.m.lctx();
         let r = (|| {
             let mut lets = Vec::new();
@@ -573,6 +631,7 @@ impl<C: Core> Elab<C> {
                     [] => break,
                     [x] => {
                         let xf = self.m.push_local(*x, tty, Some(t), BI::Default, false);
+                        self.register_mut_var_alias(ctx, *x)?;
                         lets.push(self.m.fvar_id(xf));
                         break;
                     }
@@ -580,12 +639,15 @@ impl<C: Core> Elab<C> {
                         let (fst, fty, snd, sty) = self.prod_fields(t, tty)?;
                         let xf = self.m.push_local(*x, fty, Some(fst), BI::Default, false);
                         let yf = self.m.push_local(*y, sty, Some(snd), BI::Default, false);
+                        self.register_mut_var_alias(ctx, *x)?;
+                        self.register_mut_var_alias(ctx, *y)?;
                         lets.extend([self.m.fvar_id(xf), self.m.fvar_id(yf)]);
                         break;
                     }
                     [x, xs @ ..] => {
                         let (fst, fty, snd, sty) = self.prod_fields(t, tty)?;
                         let xf = self.m.push_local(*x, fty, Some(fst), BI::Default, false);
+                        self.register_mut_var_alias(ctx, *x)?;
                         let tn = self.m.fdecl(tid).name;
                         let r = self.m.push_local(tn, sty, Some(snd), BI::Default, false);
                         lets.extend([self.m.fvar_id(xf), self.m.fvar_id(r)]);
@@ -594,7 +656,8 @@ impl<C: Core> Elab<C> {
                     }
                 }
             }
-            let b = k(self)?;
+            let erased = ctx.muts.iter().filter(|v| v.erased && vars.contains(&v.name)).map(|v| &v.ident);
+            let b = self.with_erased_projections(ctx, erased, false, k)?;
             self.m.mk_binding(false, &lets, b, true)
         })();
         self.m.set_lctx(lctx);
@@ -903,7 +966,7 @@ impl<C: Core> Elab<C> {
         let k = stx.kind();
         let kk = &self.k;
         [
-            kk.do_expr, kk.do_let, kk.do_let_else, kk.do_let_rec, kk.do_let_arrow, kk.do_reassign, kk.do_reassign_arrow, kk.do_have, kk.do_if, kk.do_unless, kk.do_for,
+            kk.do_expr, kk.do_let, kk.do_erased, kk.do_let_else, kk.do_let_rec, kk.do_let_arrow, kk.do_reassign, kk.do_reassign_arrow, kk.do_have, kk.do_if, kk.do_unless, kk.do_for,
             kk.do_match, kk.do_match_expr, kk.do_try, kk.do_break, kk.do_continue, kk.do_return, kk.do_dbg_trace, kk.do_assert, kk.do_debug_assert, kk.do_repeat, kk.do_nested, kk.do_skip,
         ]
         .contains(&k)
