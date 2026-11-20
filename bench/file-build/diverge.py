@@ -434,6 +434,16 @@ def run(args):
             (envdir / 'lean-path.txt').write_text(env['LEAN_PATH'] + '\n')
         env['LEAN_PATH'] = (envdir / 'lean-path.txt').read_text().strip()
         env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(image)
+        settings = {}
+        if args.project not in CORE_PACKAGES:
+            workspace = project if args.project in {'comppoly', 'compstark', 'aeneas'} else PROJECTS['comppoly']
+            target_list = out / 'lake-modules.txt'
+            target_list.write_text(args.module + '\n')
+            resolved = subprocess.check_output([LEAN, f"--plugin={LEAN.parent.parent / 'lib/lean/libLake_shared.so'}",
+                                                '--run', HERE / 'LakeOptions.lean', target_list],
+                                               cwd=workspace, env=env)
+            settings = {entry['name']: entry['value'] for entry in json.loads(resolved).get(args.module, [])}
+        (out / 'lake-options.json').write_text(json.dumps(settings))
         with (out / 'stock.log').open('w') as log:
             subprocess.run([str(LEAN), '--run', str(HERE / 'TacticDump.lean'), args.module,
                             str(source), args.selector, str(out), *args.trace], cwd=project, env=env,
