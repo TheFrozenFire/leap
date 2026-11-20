@@ -390,18 +390,21 @@ mod tests {
                 for (m, v) in &records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); replay.add_record(&mut st.names, &r, *m); }
                 replay.view(&st.names, |m, private| m == ALWAYS || modules.sees_entry(&visible, m, || private));
                 assert_eq!(info.aliases, replay.aliases);
-                assert_eq!(info.inst_index, replay.inst_index);
                 assert_eq!(info.namespaces, replay.namespaces);
                 let red = st.names.of("red");
                 assert_eq!(info.red.get(&red), replay.red.get(&red));
                 assert!(info.red.get(&red).is_some());
-                for &i in info.inst_index.values() {
-                    assert_eq!(info.instance_priority(i), replay.instances[i as usize].prio);
+                for entry in info.instances.iter() {
+                    let slot = info.inst_index.get(&entry.name);
+                    assert_eq!(slot, replay.inst_index.get(&entry.name));
+                    if let Some(i) = slot {
+                        assert_eq!(info.instance_priority(i), replay.instances[i as usize].prio);
+                    }
                 }
                 let first_public = info.instances.iter().position(|e| e.name == public).unwrap();
                 assert_eq!(info.instance_priority(first_public as u32), replay.instances[first_public].prio);
-                assert_eq!(info.inst_index.contains_key(&private), m != b);
-                assert!(info.inst_index.contains_key(&public));
+                assert_eq!(info.inst_index.get(&private).is_some(), m != b);
+                assert!(info.inst_index.get(&public).is_some());
             }
         }
         // Project sources arrive as the build proceeds; retiring cached prefixes must preserve their replay.
@@ -428,7 +431,9 @@ mod tests {
             for (source, v) in &built_records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); replay.add_record(&mut st.names, &r, *source); }
             replay.view(&st.names, |source, private| source == ALWAYS || modules.sees_entry(&visible, source, || private));
             assert_eq!(project.aliases, replay.aliases);
-            assert_eq!(project.inst_index, replay.inst_index);
+            for entry in project.instances.iter() {
+                assert_eq!(project.inst_index.get(&entry.name), replay.inst_index.get(&entry.name));
+            }
             let first_public = project.instances.iter().position(|e| e.name == public).unwrap();
             assert_eq!(project.instance_priority(first_public as u32), replay.instances[first_public].prio);
         }
@@ -747,8 +752,28 @@ struct SavedModules {
 impl Modules {
     /// Dependency visibility cached inside the build's binary- and input-keyed snapshot lease.
     pub(crate) fn load_cached(dir: &Path, names: &mut Names, env: &Env) -> Modules {
-        let path = dir.join("module-visibility.bin");
-        match std::fs::read(&path) {
+        Self::cached(&dir.join("module-visibility.bin"), dir, names, env)
+    }
+    /// The modules of the snapshot in `dir` (`modules.txt`, `imports.txt` and `visibility.jsonl` from the export,
+    /// `modules.bin` from build-env), whose environment is `env`: read once per snapshot and binary on a machine and
+    /// kept in its cache (`startup/`, by the identities of the snapshot's files and the binary).
+    pub fn load(dir: &Path, names: &mut Names, env: &Env) -> Modules {
+        let mut files: Vec<_> = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .filter_map(|e| e.ok()).filter(|e| e.file_type().is_ok_and(|t| t.is_file())).collect();
+        files.sort_by_key(|e| e.file_name());
+        let mut h = blake3::Hasher::new();
+        h.update(env!("LEAP_BUILD_ID").as_bytes());
+        for f in files {
+            let m = f.metadata().unwrap_or_else(|e| panic!("{}: {e}", f.path().display()));
+            h.update(f.file_name().as_encoded_bytes());
+            h.update(&lean_rt::region::file_identity(&m));
+        }
+        let cache = crate::elab::lean_meta::cache_dir().join("startup").join(lean_rt::native::hex(&h.finalize().as_bytes()[..16]));
+        std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
+        Self::cached(&cache.join("module-visibility.bin"), dir, names, env)
+    }
+    fn cached(path: &Path, dir: &Path, names: &mut Names, env: &Env) -> Modules {
+        match std::fs::read(path) {
             Ok(bytes) => {
                 let saved: SavedModules = bincode::deserialize(&bytes).expect("dependency module visibility");
                 saved.added_names.restore(names);
@@ -760,25 +785,19 @@ impl Modules {
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let first = names.len();
-                let modules = Self::read::<true>(dir, names, env);
+                let modules = Self::read(dir, names, env);
                 let saved = SavedModules { added_names: NameDelta::capture(names, first), names: modules.names, imports: modules.imports,
                     is_module: modules.is_module, of_const: modules.of_const, form: modules.form,
                     axioms: modules.axioms.keys().collect(), adopted: modules.adopted };
-                crate::env::replace(&path, &bincode::serialize(&saved).expect("serialize dependency visibility")).expect("save dependency visibility");
+                crate::env::replace(path, &bincode::serialize(&saved).expect("serialize dependency visibility")).expect("save dependency visibility");
                 Modules { names: saved.names, imports: saved.imports, is_module: saved.is_module, of_const: saved.of_const,
                     form: saved.form, adopted: saved.adopted, ..modules }
             }
             Err(e) => panic!("{}: {e}", path.display()),
         }
     }
-    /// The modules of the snapshot in `dir` (`modules.txt`, `imports.txt` and `visibility.jsonl` from the export,
-    /// `modules.bin` from build-env), whose environment is `env`.
-    pub fn load(dir: &Path, names: &mut Names, env: &Env) -> Modules {
-        Self::read::<false>(dir, names, env)
-    }
-    /// A declaration replay imports its entire snapshot; a file build materializes dependency axiom
-    /// views only as the selected modules read them.
-    fn read<const LAZY_AXIOMS: bool>(dir: &Path, names: &mut Names, env: &Env) -> Modules {
+    /// Dependency axiom views are made only as the modules read them.
+    fn read(dir: &Path, names: &mut Names, env: &Env) -> Modules {
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
         let module_names: Vec<Name> = read("modules.txt").lines().map(|m| names.of(m)).collect();
         let by_name = module_names.iter().enumerate().map(|(i, &m)| (m, i as u32)).collect();
@@ -807,7 +826,6 @@ impl Modules {
         }
         let mut is_module = Vec::new();
         let mut form = vec![Exported::AsIs; of_const.len()];
-        let mut axioms = FxHashMap::default();
         let mut deferred_axioms = rustc_hash::FxHashSet::default();
         // The constants several modules have: each later module's, exported as its visibility says.
         let mut adopted: FxHashMap<u32, Vec<(u32, Exported)>> = FxHashMap::default();
@@ -829,15 +847,14 @@ impl Modules {
                         continue;
                     }
                     if f == Exported::Axiom {
-                        if LAZY_AXIOMS { deferred_axioms.insert(i as u32); }
-                        else { axioms.entry(i as u32).or_insert_with(|| Const { kind: Kind::Axiom, ..env.at(i).clone() }); }
+                        deferred_axioms.insert(i as u32);
                     }
                 }
             }
         }
         assert_eq!(is_module.len(), imports.len(), "visibility.jsonl and imports.txt of different exports");
         let by_module = Self::index_constants(of_const.iter().copied());
-        Modules { current: None, closures: Default::default(), names: module_names.into(), by_name, imports: imports.into(), is_module: is_module.into(), of_const: of_const.into(), by_module, form: form.into(), axioms: if LAZY_AXIOMS { Axioms::from_indices(deferred_axioms) } else { axioms.into() }, adopted: adopted.into() }
+        Modules { current: None, closures: Default::default(), names: module_names.into(), by_name, imports: imports.into(), is_module: is_module.into(), of_const: of_const.into(), by_module, form: form.into(), axioms: Axioms::from_indices(deferred_axioms), adopted: adopted.into() }
     }
     fn index_constants(owners: impl Iterator<Item = u32>) -> im::HashMap<u32, crate::shared::AppendVec<u32>, rustc_hash::FxBuildHasher> {
         let mut by_module = FxHashMap::<u32, Vec<u32>>::default();

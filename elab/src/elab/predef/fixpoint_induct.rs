@@ -342,30 +342,6 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `PProdN.proj`: component `i` of `e : t` packing `n` components, by primitive projections.
-    fn pprod_proj(&mut self, n: usize, i: usize, t: Expr, e: Expr) -> Expr {
-        let (pprod, and) = (self.m.n("PProd"), self.m.n("And"));
-        let (mut t, mut v) = (t, e);
-        let s_of = |me: &Self, t: Expr| {
-            let (h, args) = me.m.st_ref().app_args(t);
-            match me.m.st_ref().const_name(h) {
-                Some(c) if (c == pprod || c == and) && args.len() == 2 => (c, args[1]),
-                _ => panic!("PProdN.proj: not a PProd or And type"),
-            }
-        };
-        for _ in 0..i {
-            let (s, snd) = s_of(self, t);
-            v = self.m.st().mk(E::Proj(s, 1, v));
-            t = snd;
-        }
-        if i + 1 < n {
-            let (s, _) = s_of(self, t);
-            self.m.st().mk(E::Proj(s, 0, v))
-        } else {
-            v
-        }
-    }
-
     /// Lean's `unfoldPredRelMutual`: `PartialOrder.rel α _ lhs rhs` between tuples of predicates as one quantified
     /// implication per predicate, `lhs`'s component reduced to weak head normal form when `reduce`.
     fn unfold_pred_rel_mutual(&mut self, info: &EqnInfo, body: Expr, reduce: bool) -> R<Vec<Expr>> {
@@ -379,9 +355,9 @@ impl<C: Core> Elab<C> {
         let pred_types = self.pprod_unpack(alpha, n);
         let mut out = Vec::with_capacity(n);
         for i in 0..n {
-            let l = self.pf_proj(n, i, lhs)?;
+            let l = self.pprod_proj_m(n, i, lhs)?;
             let l = self.reduce_pprod_projs(l);
-            let r = self.pf_proj(n, i, rhs)?;
+            let r = self.pprod_proj_m(n, i, rhs)?;
             out.push(self.unfold_pred_rel(pred_types[i], l, r, info.types[i], reduce)?);
         }
         Ok(out)

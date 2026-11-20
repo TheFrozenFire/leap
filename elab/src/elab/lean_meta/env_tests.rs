@@ -219,7 +219,7 @@ fn check_attribute_declarations() {
     assert!(matches!(elab.m.find(theorem).unwrap().kind, Kind::Thm { value: proof } if proof == value));
     assert_eq!(elab.effects.consts.len(), 1);
     assert_eq!(elab.effects.consts[0].name, theorem);
-    assert_eq!(rt.host.exts.added_at.get(&theorem.0), Some(&1));
+    assert_eq!(rt.host.exts.added_at.get(&theorem.0).map(|b| b.epoch), Some(1));
     let current = unsafe { ctor_get(*cell_val(state), 0) };
     let name = lean_name(&mut rt.host, theorem);
     assert_eq!(environment_contains(rt, current, name, false).unwrap(), 1);
@@ -384,4 +384,24 @@ fn ordered_entries_release_each_project_field_when_the_last_reader_leaves() {
         }
         assert_eq!(unsafe { (*project.0).rc }, 1);
     }
+}
+
+#[test]
+fn forwarding_an_installation_keeps_the_inner_snapshot_and_reuse_gets_a_new_binding() {
+    let mut exts = Exts::default();
+    let name = Name(42);
+    let root = State(constants_object(&exts, 0, &exts.added_at));
+    let inner_epoch = exts.enter_constants_epoch(Name(2), 0, &[name]);
+    let inner = State(constants_object(&exts, inner_epoch, &exts.added_at));
+    let inner_binding = exts.added_at[&name.0].clone();
+    let outer_epoch = exts.enter_constants_epoch(Name(2), 0, &[name]);
+    let outer = State(constants_object(&exts, outer_epoch, &exts.added_at));
+    let outer_binding = exts.added_at.remove(&name.0).unwrap();
+    assert!(std::rc::Rc::ptr_eq(&inner_binding.retired, &outer_binding.retired));
+    let reused = exts.enter_constants_epoch(Name(2), 0, &[name]);
+    assert!(exts.hidden_at(root.0, name));
+    assert!(!exts.hidden_at(inner.0, name));
+    assert!(!exts.hidden_at(outer.0, name));
+    assert!(!exts.sees_epoch(reused, outer_epoch));
+    assert!(!std::rc::Rc::ptr_eq(&inner_binding.retired, &exts.added_at[&name.0].retired));
 }

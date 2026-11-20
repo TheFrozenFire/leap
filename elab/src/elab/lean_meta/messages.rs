@@ -156,17 +156,23 @@ fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O, context: Option<(O, O)>
         None => rt.call_borrowing(rt.host.fns.messages.parts, &[message as u64, world]),
     }?;
     let result = env::State(parts as O);
-    let (severity, line, column, text) = unsafe {
-        let pos = ctor_get(result.0, 1);
-        let body = ctor_get(pos, 1);
+    // `(severity, line, column, end position?, error name?, text)`.
+    let (severity, line, column, end, name, text) = unsafe {
         let nat = |o: O| lean_rt::prims::num::nat_u64(o) as usize;
-        (nat(ctor_get(result.0, 0)), nat(ctor_get(pos, 0)), nat(ctor_get(body, 0)), str_ref(ctor_get(body, 1)).to_owned())
+        let rest = ctor_get(result.0, 1);
+        let (line, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
+        let (column, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
+        let (end, rest) = (ctor_get(rest, 0), ctor_get(rest, 1));
+        let (name, text) = (ctor_get(rest, 0), ctor_get(rest, 1));
+        let end = (!is_scalar(end)).then(|| { let p = ctor_get(end, 0); (nat(ctor_get(p, 0)), nat(ctor_get(p, 1))) });
+        let name = (!is_scalar(name)).then(|| str_ref(ctor_get(name, 0)).to_owned());
+        (nat(ctor_get(result.0, 0)), nat(line), nat(column), end, name, str_ref(text).to_owned())
     };
     let severity = match severity {
         0 => Severity::Information, 1 => Severity::Warning, 2 => Severity::Error,
         _ => return Err(Trap("invalid MessageSeverity".into())),
     };
-    Ok(Rc::new(Message { severity, line, column, text, lean: Some(LeanMessage(env::State::retain(message))) }))
+    Ok(Rc::new(Message { severity, line, column, end, name, text, lean: Some(LeanMessage(env::State::retain(message))) }))
 }
 
 fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O, context: Option<(O, O)>) -> RuntimeResult<()> {
@@ -270,7 +276,7 @@ mod tests {
             install(rt, after.0, None).unwrap();
             rt.host.elab = previous;
             assert_eq!(el.command_logged_errors(), ["warning", "term failed"]);
-            assert_eq!(el.take_module_messages(), ["2:2: error: warning", "2:2: error: term failed"]);
+            assert_eq!(el.take_module_messages(), ["2:2-2:3: error: warning", "2:2-2:3: error: term failed"]);
         }).unwrap().join().unwrap();
     }
 }

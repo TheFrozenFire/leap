@@ -111,6 +111,30 @@ impl<C: Core> Elab<C> {
         self.pprod_gen_mk(xs, true)
     }
 
+    /// Lean's `PProdN.proj`: component `i` of `e : t` packing `n` components, by primitive projections.
+    pub(super) fn pprod_proj(&mut self, n: usize, i: usize, t: Expr, e: Expr) -> Expr {
+        let (pprod, and) = (self.m.n("PProd"), self.m.n("And"));
+        let (mut t, mut v) = (t, e);
+        let s_of = |me: &Self, t: Expr| {
+            let (h, args) = me.m.st_ref().app_args(t);
+            match me.m.st_ref().const_name(h) {
+                Some(c) if (c == pprod || c == and) && args.len() == 2 => (c, args[1]),
+                _ => panic!("PProdN.proj: not a PProd or And type"),
+            }
+        };
+        for _ in 0..i {
+            let (s, snd) = s_of(self, t);
+            v = self.m.st().mk(E::Proj(s, 1, v));
+            t = snd;
+        }
+        if i + 1 < n {
+            let (s, _) = s_of(self, t);
+            self.m.st().mk(E::Proj(s, 0, v))
+        } else {
+            v
+        }
+    }
+
     /// Lean's `PProdN.projM`: component `i` of a value packing `n` components.
     pub(super) fn pprod_proj_m(&mut self, n: usize, i: usize, e: Expr) -> R<Expr> {
         let mut v = e;

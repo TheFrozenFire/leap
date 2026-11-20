@@ -104,31 +104,33 @@ impl<C: Core> Elab<C> {
         }
         let stx = stx.clone();
         let caller = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>, dec: DoCont<C>| {
-            let mut new_alts = Vec::new();
-            for a in &alts {
-                let mut names = Vec::new();
-                for g in a.arg(1).args() {
-                    for p in g.args().iter().filter(|p| p.atom_val().is_none()) {
-                        names.extend(me.pattern_var_names(p)?);
+            me.with_fixed_scope(|me| {
+                let mut new_alts = Vec::new();
+                for a in &alts {
+                    let mut names = Vec::new();
+                    for g in a.arg(1).args() {
+                        for p in g.args().iter().filter(|p| p.atom_val().is_none()) {
+                            names.extend(me.pattern_var_names(p)?);
+                        }
                     }
+                    me.check_mut_shadowing(ctx, &names)?;
+                    let (seq, d) = (a.arg(3), dec.clone());
+                    let rhs = me.do_elab_to_syntax(ctx, move |me, ctx, ty| {
+                        let seq = me.command_syntax(&seq.to_stx())?;
+                        match ty {
+                            Some(ty) if dependent => me.elab_do_seq_refined(ctx, ty, &seq, d.clone()),
+                            _ => me.elab_do_seq(ctx, &seq, d.clone(), true),
+                        }
+                    });
+                    new_alts.push(Syntax::node(a.kind(), vec![a.arg(0), a.arg(1), a.arg(2), rhs]));
                 }
-                me.check_mut_shadowing(ctx, &names)?;
-                let (seq, d) = (a.arg(3), dec.clone());
-                let rhs = me.do_elab_to_syntax(ctx, move |me, ctx, ty| {
-                    let seq = me.command_syntax(&seq.to_stx())?;
-                    match ty {
-                        Some(ty) if dependent => me.elab_do_seq_refined(ctx, ty, &seq, d.clone()),
-                        _ => me.elab_do_seq(ctx, &seq, d.clone(), true),
-                    }
-                });
-                new_alts.push(Syntax::node(a.kind(), vec![a.arg(0), a.arg(1), a.arg(2), rhs]));
-            }
-            let alts = Syntax::node(stx.arg(6).kind(), vec![me.null(new_alts)]);
-            let term = Syntax::node(me.k.match_, vec![Syntax::atom("match"), stx.arg(2), stx.arg(3), stx.arg(4), Syntax::atom("with"), alts]);
-            // A syntax match compiles its quotation patterns; a dependent match is a plain term match.
-            let term = if dependent { term } else { me.expand_syntax_match(&term)? };
-            let mg = me.monad_app(ctx, ctx.block_ty);
-            me.elab(&term, Some(mg))
+                let alts = Syntax::node(stx.arg(6).kind(), vec![me.null(new_alts)]);
+                let term = Syntax::node(me.k.match_, vec![Syntax::atom("match"), stx.arg(2), stx.arg(3), stx.arg(4), Syntax::atom("with"), alts]);
+                // A syntax match compiles its quotation patterns; a dependent match is a plain term match.
+                let term = if dependent { term } else { me.expand_syntax_match(&term)? };
+                let mg = me.monad_app(ctx, ctx.block_ty);
+                me.elab(&term, Some(mg))
+            })
         });
         self.with_duplicable_cont(ctx, dec, &info, caller)
     }
@@ -179,25 +181,27 @@ impl<C: Core> Elab<C> {
 
     fn do_match_expr_no_meta(&mut self, ctx: &DoCtx<C>, info: &super::control_info::ControlInfo, discr: Syntax, alts: Syntax, dec: DoCont<C>) -> R<Expr> {
         let caller = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>, dec: DoCont<C>| {
-            let mut new_alts = Vec::new();
-            for a in alts.arg(0).args() {
-                let p = a.arg(1);
-                let mut vars: Vec<_> = p.arg(0).args().iter().filter_map(|v| v.ident_name()).collect();
-                vars.extend(p.arg(2).args().iter().filter_map(|v| v.ident_name()));
-                me.check_mut_shadowing(ctx, &vars)?;
-                let (seq, d) = (a.arg(3), dec.clone());
+            me.with_fixed_scope(|me| {
+                let mut new_alts = Vec::new();
+                for a in alts.arg(0).args() {
+                    let p = a.arg(1);
+                    let mut vars: Vec<_> = p.arg(0).args().iter().filter_map(|v| v.ident_name()).collect();
+                    vars.extend(p.arg(2).args().iter().filter_map(|v| v.ident_name()));
+                    me.check_mut_shadowing(ctx, &vars)?;
+                    let (seq, d) = (a.arg(3), dec.clone());
+                    let rhs = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &seq, d.clone(), true));
+                    new_alts.push(Syntax::node(a.kind(), vec![a.arg(0), p, a.arg(2), rhs]));
+                }
+                let e = alts.arg(1);
+                let (seq, d) = (e.arg(3), dec.clone());
                 let rhs = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &seq, d.clone(), true));
-                new_alts.push(Syntax::node(a.kind(), vec![a.arg(0), p, a.arg(2), rhs]));
-            }
-            let e = alts.arg(1);
-            let (seq, d) = (e.arg(3), dec.clone());
-            let rhs = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &seq, d.clone(), true));
-            let els = Syntax::node(e.kind(), vec![e.arg(0), e.arg(1), e.arg(2), rhs]);
-            let alts = Syntax::node(alts.kind(), vec![me.null(new_alts), els]);
-            let term = Syntax::node(me.k.match_expr, vec![Syntax::atom("match_expr"), discr.clone(), Syntax::atom("with"), alts]);
-            let term = me.expand_term_macros(&term).map_err(crate::meta::Ex::error)?;
-            let mg = me.monad_app(ctx, ctx.block_ty);
-            me.elab(&term, Some(mg))
+                let els = Syntax::node(e.kind(), vec![e.arg(0), e.arg(1), e.arg(2), rhs]);
+                let alts = Syntax::node(alts.kind(), vec![me.null(new_alts), els]);
+                let term = Syntax::node(me.k.match_expr, vec![Syntax::atom("match_expr"), discr.clone(), Syntax::atom("with"), alts]);
+                let term = me.expand_term_macros(&term).map_err(crate::meta::Ex::error)?;
+                let mg = me.monad_app(ctx, ctx.block_ty);
+                me.elab(&term, Some(mg))
+            })
         });
         self.with_duplicable_cont(ctx, dec, info, caller)
     }

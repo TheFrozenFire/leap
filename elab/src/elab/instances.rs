@@ -239,13 +239,12 @@ impl<C: Core> Elab<C> {
             self.section_fvars.extend(vars.iter().map(|v| v.uid).zip(declared.iter().copied()));
             let (name, _) = self.with_auto_bound(|me| {
                 let xs = me.elab_binders(binders)?;
-                let recover = std::mem::replace(&mut me.err_to_sorry, false);
-                let t = me.elab_type(ty);
-                me.err_to_sorry = recover;
-                let t = t?;
-                let t = me.m.instantiate_mvars(t);
-                let t = me.m.mk_forall(&xs, t)?;
-                me.base_name_with_suffix("inst", t)
+                me.without_err_to_sorry(|me| {
+                    let t = me.elab_type(ty)?;
+                    let t = me.m.instantiate_mvars(t);
+                    let t = me.m.mk_forall(&xs, t)?;
+                    me.base_name_with_suffix("inst", t)
+                })
             })?;
             Ok(name)
         })();
