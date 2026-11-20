@@ -720,7 +720,7 @@ fn units<'a>(cs: &[&'a Const]) -> Vec<Vec<&'a Const>> {
 /// its structured exception (read before the rollback invalidates its terms).
 fn attempt(kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<Result<(), (String, Option<super::report::Report>)>, String> {
     let checkpoint = ModuleCheckpoint::new(kernel)?;
-    let result = kernel.check(st, cs).and_then(|()| kernel.input.flush().map_err(|e| e.to_string()));
+    let result = kernel.check_finished(st, cs);
     match result {
         Ok(()) => {
             kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string())?;

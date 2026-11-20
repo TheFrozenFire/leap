@@ -846,6 +846,20 @@ impl Kernel {
         r
     }
 
+    /// `check` with the checks it started finished: a refusal found while finishing them (a typing failure) has its
+    /// structured exception for `take_report` too, made while the translation still knows the declarations.
+    pub fn check_finished(&mut self, st: &Store, cs: &[&Const]) -> Result<(), String> {
+        let r = self.to.constants(st, &mut self.input, cs).and_then(|()| match self.input.flush() {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                self.to.report = Some(self.to.report_of(st, &self.input, &e));
+                Err(e.to_string())
+            }
+        });
+        self.to.reset();
+        r
+    }
+
     /// The structured exception of the last declaration the kernel refused, once.
     pub fn take_report(&mut self) -> Option<report::Report> {
         self.to.take_report()
