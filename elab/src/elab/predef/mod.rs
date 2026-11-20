@@ -421,8 +421,9 @@ impl<C: Core> Elab<C> {
         self.contains_expr(e, |node| matches!(node, E::Const(c, _) if names.contains(&c)))
     }
 
-    pub(in crate::elab) fn has_synthetic_sorry(&mut self, e: Expr) -> bool {
-        let sorry = self.m.n("sorryAx");
+    /// Whether any subexpression is `sorryAx _ true`.
+    pub(crate) fn has_synthetic_sorry(&self, e: Expr) -> bool {
+        let sorry = self.m.k().sorry_ax;
         let true_ = self.m.k().bool_true;
         let st = self.m.st_ref();
         self.contains_expr(e, |node| matches!(node, E::App(f, a) if st.is_const_of(a, true_)
