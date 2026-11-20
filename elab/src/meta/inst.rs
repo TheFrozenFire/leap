@@ -90,7 +90,7 @@ impl Default for Caches {
 
 impl Meta {
     pub fn instantiate_mvars(&mut self, e: Expr) -> Expr {
-        self.instantiate_mvars_in(self.lctx(), e)
+        self.instantiate_mvars_in(self.lctx, e)
     }
 
     /// An assignment is stored in its goal's context. Substituting it into a term
