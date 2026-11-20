@@ -231,6 +231,11 @@ pub struct Exts {
     /// The constants epoch: how many times Lean code has added constants. An environment object carries the epoch it
     /// was made at, and does not see the constants Lean code added later (Lean's environments are values).
     pub epoch: usize,
+    /// The epoch of the environment returned to the native caller.
+    current_epoch: usize,
+    /// A constants epoch normally extends its immediate predecessor. A fork records the
+    /// earlier environment that the caller restored before adding the next declaration.
+    forks: im::OrdMap<usize, usize>,
     /// The epoch at which Lean code, or a command it elaborated natively, added each constant.
     pub added_at: im::HashMap<u32, usize, rustc_hash::FxBuildHasher>,
     /// The highest constants epoch the environments of the Lean frames that finished during the running native call
@@ -498,7 +503,7 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
         rt.host.exts.envs.insert(module.0, env.clone());
         return Ok(env);
     }
-    let consts = constants_object(rt, rt.host.exts.epoch);
+    let consts = constants_object(rt, rt.host.exts.current_epoch);
     let exts = rt.host.exts.version_object(0);
     let empty_phm = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64])? as O;
     let diag = mk(0, &[empty_phm], 1);
@@ -986,9 +991,35 @@ fn env_epoch(env: O) -> usize {
     }
 }
 
+impl Exts {
+    fn sees_epoch(&self, mut seen: usize, added: usize) -> bool {
+        while added < seen {
+            let Some((&fork, &parent)) = self.forks.get_prev(&seen) else { return true };
+            if added >= fork { return true; }
+            seen = parent;
+        }
+        added == seen
+    }
+
+    fn hidden_at(&self, seen: usize, n: Name) -> bool {
+        self.added_at.get(&n.0).is_some_and(|&e| !self.sees_epoch(seen, e))
+    }
+
+    fn enter_constants_epoch(&mut self, parent: usize, names: &[Name]) -> usize {
+        self.epoch += 1;
+        if parent != self.epoch - 1 { self.forks.insert(self.epoch, parent); }
+        for n in names {
+            self.added_at.insert(n.0, self.epoch);
+        }
+        self.current_epoch = self.epoch;
+        self.envs.clear();
+        self.epoch
+    }
+}
+
 /// Whether environment `env` does not see constant `n`: Lean code added it after `env` was made.
 pub(super) fn hidden<C: Core>(rt: &mut Rt<H<C>>, env: O, n: Name) -> bool {
-    rt.host.exts.added_at.get(&n.0).is_some_and(|&e| e > env_epoch(env))
+    rt.host.exts.hidden_at(env_epoch(env), n)
 }
 
 /// `env` at constants epoch `epoch`: a copy whose kernel environment carries it.
@@ -1022,12 +1053,8 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O)
     if names.is_empty() {
         return;
     }
-    rt.host.exts.epoch += 1;
-    let epoch = rt.host.exts.epoch;
-    for n in names {
-        rt.host.exts.added_at.insert(n.0, epoch);
-    }
-    rt.host.exts.envs.clear();
+    let parent = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
+    let epoch = rt.host.exts.enter_constants_epoch(parent, names);
     set_state_epoch(rt, state_ref, epoch);
 }
 
@@ -1061,7 +1088,7 @@ pub(super) fn frame_ended<C: Core>(rt: &mut Rt<H<C>>, env: O) {
 pub(super) fn adopt_frames_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O) {
     let epoch = rt.host.exts.frames_epoch;
     let seen = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
-    if epoch > seen {
+    if epoch > seen && rt.host.exts.sees_epoch(epoch, seen) {
         set_state_epoch(rt, state_ref, epoch);
     }
 }
@@ -1070,11 +1097,15 @@ pub(super) fn adopt_frames_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O) {
 /// ends with, does not see: the command dropped them with the environment it added them to (`withoutModifyingEnv`,
 /// as `#eval` does with its `_eval`). They leave the meta layer's caches.
 pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> Vec<Name> {
+    let seen = env_epoch(env);
+    if rt.host.exts.current_epoch != seen {
+        rt.host.exts.current_epoch = seen;
+        rt.host.exts.envs.clear();
+    }
     if rt.host.exts.epoch == epoch0 {
         return Vec::new();
     }
-    let seen = env_epoch(env);
-    let dropped: Vec<u32> = rt.host.exts.added_at.iter().filter(|&(_, &e)| e > epoch0 && e > seen).map(|(&n, _)| n).collect();
+    let dropped: Vec<u32> = rt.host.exts.added_at.iter().filter(|&(_, &e)| e > epoch0 && !rt.host.exts.sees_epoch(seen, e)).map(|(&n, _)| n).collect();
     for &n in &dropped {
         rt.host.exts.added_at.remove(&n);
         if let Some(o) = rt.host.exts.consts.remove(&n) {
@@ -1097,12 +1128,8 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> V
 /// environment sees them, what Lean code added under the command and the extension states it left; an earlier
 /// environment sees none of it ([`end_forwarded`]).
 pub fn forwarded_constants<C: Core>(rt: &mut Rt<H<C>>, before: ForwardedStart, names: &[Name], state_ref: O) {
-    rt.host.exts.epoch += 1;
-    let epoch = rt.host.exts.epoch;
-    for n in names {
-        rt.host.exts.added_at.insert(n.0, epoch);
-    }
-    rt.host.exts.envs.clear();
+    let parent = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
+    let epoch = rt.host.exts.enter_constants_epoch(parent, names);
     set_state_epoch(rt, state_ref, epoch);
     rt.host.exts.forwarded.push(Forwarded { epoch, base: before.0, carried: before.1 });
 }
@@ -1133,7 +1160,7 @@ pub fn end_forwarded<C: Core>(rt: &mut Rt<H<C>>, mark: usize, env: O) {
     let seen = env_epoch(env);
     let exts = &mut rt.host.exts;
     let ended: Vec<Forwarded> = exts.forwarded.drain(mark..).collect();
-    if let Some(f) = ended.into_iter().find(|f| f.epoch > seen) {
+    if let Some(f) = ended.into_iter().find(|f| !exts.sees_epoch(seen, f.epoch)) {
         exts.base = f.base;
         exts.carried = f.carried;
         exts.envs.clear();
@@ -1203,7 +1230,7 @@ pub(super) fn module_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: O) -> R<O>
     let insert = find(rt, "Lean.PersistentHashMap.insert._redArg");
     let mut map = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64, bx(0) as u64, beq as u64, hashable as u64])? as O;
     for n in names {
-        if rt.host.exts.added_at.get(&n.0).is_some_and(|&e| e > epoch) {
+        if rt.host.exts.hidden_at(realize::epoch(epoch), n) {
             continue;
         }
         let Some(ci) = constant_info(&mut rt.host, n) else { continue };
@@ -1451,7 +1478,7 @@ fn constants_find<C: Core>(rt: &mut Rt<H<C>>, consts: O, key: O) -> R<Option<Con
 
 fn constants_find_active<C: Core>(rt: &mut Rt<H<C>>, consts: O, key: O) -> Option<O> {
     let n = native_name(&mut rt.host, key);
-    if rt.host.exts.added_at.get(&n.0).is_some_and(|&e| e > realize::epoch(constants_data(consts))) {
+    if rt.host.exts.hidden_at(realize::epoch(constants_data(consts)), n) {
         return None;
     }
     constant_info(&mut rt.host, n)
