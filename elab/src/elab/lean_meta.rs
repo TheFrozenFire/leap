@@ -249,6 +249,11 @@ pub struct MetaHost<C: Core> {
     built_native: Vec<(String, usize, [u8; 32], std::thread::JoinHandle<Result<std::path::PathBuf, String>>)>,
     /// The environment's native library, when Lean code runs from native code (`native_mode`).
     native_lib: Option<std::path::PathBuf>,
+    /// The modules the environment's library has code for but of another image (`LEAP_NATIVE_REPORT`).
+    native_stale: Vec<String>,
+    /// The build's modules' regions (name, begin, size) and those whose library is loaded (`LEAP_NATIVE_REPORT`).
+    built_regions: Vec<(String, usize, usize)>,
+    built_libraries: rustc_hash::FxHashSet<String>,
     /// The modules whose built library loaded, the functions installed at load, and the instructions of loading them
     /// (`LEAP_NATIVE_REPORT`).
     built_loaded: (usize, usize, u64),
@@ -734,6 +739,9 @@ impl<C: Core> Meta<C> {
             options_memo: FxHashMap::default(),
             built_native: Vec::new(),
             native_lib: None,
+            native_stale: Vec::new(),
+            built_regions: Vec::new(),
+            built_libraries: Default::default(),
             built_loaded: (0, 0, 0),
             frame_options: Vec::new(),
             keyed_configs: FxHashMap::default(),
@@ -790,6 +798,7 @@ impl<C: Core> Meta<C> {
                     lean_rt::native::resident().saturating_sub(before) >> 20, loaded.resident_open >> 20, loaded.stale.len(), loaded.stale.join(" "));
             }
             rt.host.native_lib = Some(lib);
+            rt.host.native_stale = loaded.stale;
         }
         let images = im.modules.iter().zip(&hashed).map(|(m, h)| lean_rt::prepared::PreparedImage {
             name: name_string(m.name), begin: m.ir.begin, size: m.ir.size, hash: *h,
@@ -1645,6 +1654,39 @@ pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item
     env::lifetimes::plan(&mut meta.rt, e, targets);
 }
 
+/// With native code and `LEAP_NATIVE_REPORT`, the functions that ran from their IR (`Rt::ran_from_ir`), by why they had
+/// no native code: where their declaration is (an image the environment's library compiled, one it compiled from
+/// another image, a module the build made, or no image) or that they ran before their library loaded, with up to 40
+/// names each.
+fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Place { Env, Built }
+    let mut regions: Vec<(usize, usize, &str, Place)> = rt.host.im.modules.iter()
+        .map(|m| (m.ir.begin, m.ir.begin + m.ir.size, "", Place::Env)).collect();
+    let names: Vec<String> = rt.host.im.modules.iter().map(|m| name_string(m.name)).collect();
+    for (r, n) in regions.iter_mut().zip(&names) { r.2 = n.as_str(); }
+    regions.extend(rt.host.built_regions.iter().map(|(n, b, sz)| (*b, b + sz, n.as_str(), Place::Built)));
+    regions.sort_unstable_by_key(|r| r.0);
+    let stale: rustc_hash::FxHashSet<&str> = rt.host.native_stale.iter().map(String::as_str).collect();
+    let mut by: std::collections::BTreeMap<&str, Vec<String>> = Default::default();
+    for (name, addr, native) in rt.ran_from_ir() {
+        let at = regions.partition_point(|r| r.0 <= addr).checked_sub(1).map(|k| regions[k]).filter(|r| addr < r.1);
+        let why = match at {
+            _ if native => "ran before its native code was loaded",
+            None => "declared in memory (no image)",
+            Some((_, _, m, Place::Env)) if stale.contains(m) => "the library compiled another image of its module",
+            Some((_, _, _, Place::Env)) => "its module is compiled, it has no native code",
+            Some((_, _, m, Place::Built)) if rt.host.built_libraries.contains(m) => "its built module's library has no native code for it",
+            Some((_, _, _, Place::Built)) => "its built module's library is not loaded",
+        };
+        by.entry(why).or_default().push(name);
+    }
+    for (why, mut ns) in by {
+        ns.sort();
+        eprintln!("[native] ran from IR: {} functions: {why}: {}", ns.len(), ns.iter().take(40).cloned().collect::<Vec<_>>().join(" "));
+    }
+}
+
 /// The end of a run: write the interpreter's code prepared in it to the prepared-code store (`cache_dir`), and with
 /// `LEAP_NATIVE_REPORT` say how much of the native library is resident.
 pub fn finish_run<C: Core>() {
@@ -1669,6 +1711,7 @@ pub fn finish_run<C: Core>() {
         let (modules, functions, load) = meta.rt.host.built_loaded;
         let late = meta.rt.native_installed_late();
         eprintln!("[native] the build's modules: {modules} libraries loaded, {functions} functions at load, {late} when added; loading {:.3} G instructions", load as f64 / 1e9);
+        interpreted_report(&meta.rt);
     }
     if let Some((hits, recorded)) = meta.rt.prepared_counts() {
         eprintln!("[prepared] {hits} functions from the store, {recorded} prepared");
@@ -1789,6 +1832,7 @@ pub fn module_ir_difference<C: Core>(module: &str) -> Option<Result<env::IrDiffe
 /// processes of their own, and the first module built after it that imports it loads the library (`load_built_native`).
 fn compile_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &std::path::Path, region: &lean_rt::region::Region) {
     if rt.host.native_lib.is_none() { return; }
+    rt.host.built_regions.push((module.to_string(), region.begin, region.size));
     let Some(decls) = env::module_ir_decls(rt, module) else { return };
     let decls: Vec<O> = (0..unsafe { array_size(decls) }).map(|k| unsafe { array_get(decls, k) }).collect();
     if decls.is_empty() { return; }
@@ -1819,6 +1863,7 @@ fn load_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: crate::name::Nam
         let lib = job.join().expect("a native compile thread").unwrap_or_else(|e| panic!("native code for {module}: {e}"));
         let mut image = |n: O| (name_string(n) == module).then_some(lean_rt::native::Image { hash, begin });
         let l = rt.load_native(&lib, &mut image).unwrap_or_else(|e| panic!("native code for {module}: {e}"));
+        rt.host.built_libraries.insert(module.clone());
         rt.host.built_loaded.0 += l.modules;
         rt.host.built_loaded.1 += l.functions;
         rt.host.built_loaded.2 += crate::instr::raw() - start;
