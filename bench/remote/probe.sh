@@ -3,7 +3,8 @@
 # for bisect.py: SHA's elaborator (a plain release build for the one target, -Ctarget-cpu=x86-64-v3 as elab/build.sh,
 # without its profile-guided passes, which change instruction counts but not results) and meta-layer image, then each
 # validate-part.sh PART (a file build restricted to the MODULEs given). OUT gets the parts' results in validate.sh's
-# layout (passes.py reads them) and build.log; exits 3 when SHA does not build. The term part runs on a snapshot built
+# layout (passes.py reads them) and build.log; exits 3 when SHA does not build, 4 when the pinned generation of the
+# shared data has another export format than SHA's exporter writes (lib.sh's shared_format_check; nothing runs). The term part runs on a snapshot built
 # by SHA's elaborator (build-meta) when the shared one has other data types.
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
@@ -13,7 +14,9 @@ mkdir -p "$2"
 out=$(cd "$2" && pwd)
 shift 2
 shared_pin
-lease_up validate probe > "$out/vm.log" 2>&1
+trap shared_unpin EXIT
+shared_format_check "$sha" 2> "$out/vm.log" || exit 4
+lease_up validate probe >> "$out/vm.log" 2>&1
 id=$LEASED
 trap 'vm_release "$id"; shared_unpin' EXIT
 tree=/home/agent/validate/probe vout=/home/agent/validate/probe-out snaps=/home/agent/validate/probe-snap
