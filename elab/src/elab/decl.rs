@@ -1254,7 +1254,13 @@ impl<C: Core> Elab<C> {
             return Ok((k(self)?, Vec::new()));
         }
         let outer = self.auto_bound.replace(Vec::new());
+        // Lean's `loop` recurses under `withIncRecDepth`: each pass one level deeper.
+        let mut depth = 0;
         let r = loop {
+            if let Err(e) = self.m.inc_rec_depth() {
+                break Err(e);
+            }
+            depth += 1;
             let s = self.save_elab();
             let lctx = self.m.lctx();
             match k(self) {
@@ -1268,6 +1274,9 @@ impl<C: Core> Elab<C> {
                 r => break r,
             }
         };
+        for _ in 0..depth {
+            self.m.dec_rec_depth();
+        }
         let autos = std::mem::replace(&mut self.auto_bound, outer).unwrap();
         Ok((r?, autos))
     }

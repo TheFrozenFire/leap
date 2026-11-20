@@ -233,7 +233,9 @@ pub struct MetaHost<C: Core> {
     /// For each running engine call from Lean code: the engine's `lean_fresh` at its start, the caller's Core state
     /// reference (borrowed), whose name generator the call advances and whose log takes the messages its runs logged,
     /// and the native message scope to resume when it returns.
-    fresh_marks: Vec<(u64, O, messages::SavedScope)>,
+    /// Per engine call from Lean code: the name generator mark, Core state, message scope and the engine's own
+    /// recursion depth, restored on exit.
+    fresh_marks: Vec<(u64, O, messages::SavedScope, u32)>,
     message_scope: Option<messages::Caller>,
     /// How many commands Lean code has the native elaborator running (`elabCommand`): their runs' messages are their
     /// Lean callers', whose errors do not fail the native command.

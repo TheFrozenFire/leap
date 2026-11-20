@@ -325,6 +325,8 @@ structure FrameSpec where
   omittedVars : List Name
   outerScopes : List Command.Scope
   fixedTermElabs : Array Term.FixedTermElabRef
+  /-- The caller's recursion depth (`Core.Context.currRecDepth`). -/
+  recDepth : Nat
 
 /-- A command scope from the native elaborator's parts. -/
 def mkScope (header : String) (opts : Options) (currNamespace : Name) (openDecls : List OpenDecl)
@@ -365,10 +367,10 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varDecls : Array Syntax) (varUIds : Array Name) (scopeHeader : String) (includedVars omittedVars : List Name)
-    (outerScopes : List Command.Scope) (fixedTermElabs : Array Term.FixedTermElabRef) (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
+    (outerScopes : List Command.Scope) (fixedTermElabs : Array Term.FixedTermElabRef) (recDepth : Nat) (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, scopeHeader, includedVars, omittedVars, outerScopes, fixedTermElabs }
+    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, scopeHeader, includedVars, omittedVars, outerScopes, fixedTermElabs, recDepth }
 
 /-- A run's options with the limits `Core.Context` reads from them. -/
 structure FrameOptions where
@@ -397,7 +399,7 @@ def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
   let initHeartbeats ← initHeartbeats
   let ctx : Core.Context := {
     fileName, fileMap, options := fo.options, currNamespace := s.currNamespace, openDecls := s.openDecls,
-    maxRecDepth := fo.maxRecDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
+    maxRecDepth := fo.maxRecDepth, currRecDepth := s.recDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
     initHeartbeats, quotContext := s.mainModule, currMacroScope := s.nextMacroScope,
     suppressElabErrors := ← suppressElabErrors }
   return ctx
@@ -500,39 +502,29 @@ def exceptionInfo (e : Exception) : IO (Nat × String) := do
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
 
-/-- The immutable reader and state in which a native exception arose, together with the operation
-that constructs its message. An unobserved exception never evaluates the operation. -/
-structure PendingDiagnostic where
-  core : Core.Context
-  metaCtx : Meta.Context
-  env : Environment
-  mctx : MetavarContext
-  action : MetaM Unit
+/-- The file pair belongs to the diagnostic even after another module installs its file map. -/
+def diagnosticFile : BaseIO (String × FileMap) := fileRef.get
 
-def mkPendingDiagnostic (env : Environment) (opts : Options) (traces : List Name) (ns : Name)
-    (opens : List OpenDecl) (ref : Syntax) (lctx : LocalContext) (insts : LocalInstances)
+/-- Construct the diagnostic readers when an exception is observed. Their inputs belong to the
+throwing context, including its file, environment, options and metavariable declarations. -/
+def forceDiagnostic (file : String × FileMap) (env : Environment) (opts : Options) (traces : List Name)
+    (ns : Name) (opens : List OpenDecl) (ref : Syntax) (lctx : LocalContext) (insts : LocalInstances)
     (mctx : MetavarContext) (configKey : UInt64) (exporting : Bool) (action : MetaM Unit) :
-    BaseIO PendingDiagnostic := do
+    IO (MessageData × Array InfoTree) := do
   let fo := keptFrameOptions opts traces
-  let (fileName, fileMap) ← fileRef.get
-  return {
-    core := { fileName, fileMap, ref, currNamespace := ns, openDecls := opens, options := fo.options,
-              maxRecDepth := fo.maxRecDepth, maxHeartbeats := fo.maxHeartbeats }
-    metaCtx := { lctx, localInstances := insts, keyedConfig := keptKeyedConfig configKey }
-    env := env.setExporting exporting, mctx, action }
-
-/-- Materialize an observed exception. Pretty printing of terms and goals remains lazy. -/
-def forceDiagnostic (d : PendingDiagnostic) : IO (MessageData × Array InfoTree) := do
+  let core : Core.Context := { fileName := file.1, fileMap := file.2, ref, currNamespace := ns,
+    openDecls := opens, options := fo.options, maxRecDepth := fo.maxRecDepth,
+    maxHeartbeats := fo.maxHeartbeats, initHeartbeats := ← initHeartbeats }
+  let metaCtx : Meta.Context := { lctx, localInstances := insts, keyedConfig := keptKeyedConfig configKey }
   let make : MetaM MessageData := do
-    try d.action catch
+    try action catch
       | .error _ msg =>
         let nc := { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
         return .withNamingContext nc (← addMessageContext msg)
       | ex => throw ex
     throwError "native diagnostic operation returned without throwing"
-  let ctx := { d.core with initHeartbeats := ← initHeartbeats }
-  let (msg, st) ← (make.run' d.metaCtx { mctx := d.mctx }).toIO ctx
-    { env := d.env, ngen := { namePrefix := `_pp_uniq } }
+  let (msg, st) ← (make.run' metaCtx { mctx }).toIO core
+    { env := env.setExporting exporting, ngen := { namePrefix := `_pp_uniq } }
   return (msg, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment))
 
 /-- Emit the already contextualized message at its reporting location. -/
