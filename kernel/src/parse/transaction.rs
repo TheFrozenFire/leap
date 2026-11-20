@@ -478,6 +478,8 @@ impl Input {
         self.dependencies.truncate(checkpoint.dependencies);
         self.count = checkpoint.count;
         self.string_package = checkpoint.string_package;
+        // A checkpoint is only taken outside a mutual definition block.
+        self.clique = None;
         self.transaction = checkpoint.parent;
         self.transaction_failed = false;
         Ok(())

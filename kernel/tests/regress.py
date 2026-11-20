@@ -8,6 +8,7 @@
 - `catalog/`: langbench-eval's soundness-bug witnesses. Safe False proofs must be rejected; `catalog-acceptances.tsv` identifies accepted inputs whose False claims are unsafe or partial.
 - `official-findings/`: inputs the official kernel wrongly accepts, which must be rejected.
 - `unsafe-inductive/`: reduced unsafe inductive blocks exported from Lean.
+- `mutual-definitions/`: reduced partial and unsafe mutual definition blocks exported from Lean.
 - `malformed-input/`: syntactically valid exports with invalid records.
 - `reserved/`: declarations of the names with builtin meanings: `prelude.ndjson`, Init's canonical
   ones, must be accepted; the others declare a reserved name with the wrong kind or as unsafe or
@@ -119,6 +120,11 @@ def unsafe_inductive_cases():
         yield ACCEPT, f"unsafe-inductive/{path.name}", path, TIMEOUT
 
 
+def mutual_definition_cases():
+    for path in fixtures((ROOT / "tests/mutual-definitions").glob("*.ndjson"), ROOT / "tests/mutual-definitions"):
+        yield ACCEPT, f"mutual-definitions/{path.name}", path, TIMEOUT
+
+
 def malformed_cases():
     for path in fixtures((ROOT / "tests/malformed-input").glob("*.ndjson"), ROOT / "tests/malformed-input"):
         yield REJECT, f"malformed-input/{path.name}", path, TIMEOUT
@@ -150,7 +156,7 @@ def check(path, timeout, threads):
 def cases():
     return [
         *arena_cases(), *conleche_cases(), *rejected_cases(),
-        *slice_cases(), *unsafe_inductive_cases(), *malformed_cases(), *reserved_cases(),
+        *slice_cases(), *unsafe_inductive_cases(), *mutual_definition_cases(), *malformed_cases(), *reserved_cases(),
     ]
 
 
