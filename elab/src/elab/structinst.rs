@@ -761,7 +761,7 @@ impl<C: Core> Elab<C> {
                 // Lean's `processNoField`: an absent auto-param field is its tactic's block.
                 let code = self.eval_syntax_constant(tac)?;
                 let d = self.normalize_field_type(d, top)?;
-                self.auto_param_hole(code, &top.stx, d, super::TacticMVarKind::FieldAutoParam(fname, top.name))
+                self.auto_param_hole(code, &top.stx, d, super::TacticMVarKind::FieldAutoParam(fname, top.name))?
             } else {
                 let ty = self.normalize_field_type(d, top)?;
                 let mv = self.m.new_mvar(ty, MKind::Natural);

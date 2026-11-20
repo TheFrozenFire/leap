@@ -22,6 +22,7 @@ mod instances;
 mod kernel_exception;
 mod meters;
 mod messages;
+pub(super) use options::SavedOptions;
 pub(super) use messages::{LeanMessage, LeanMessageLog, has_errors};
 mod options;
 mod overlay;
@@ -1507,7 +1508,10 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                     else { syntax::native_name(&mut rt.host, unsafe { ctor_get(decl, 0) }) };
                 let err_to_sorry = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
                 let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 1) } != 0;
-                crate::elab::SynthKind::Tactic { stx: code, lctx, decl_name, err_to_sorry, kind, delay_on_mvars }
+                let mut context = rt.host.elab().save_term_context();
+                context.decl_name = decl_name;
+                context.err_to_sorry = err_to_sorry;
+                crate::elab::SynthKind::Tactic { stx: code, lctx, context: std::rc::Rc::new(context), kind, delay_on_mvars }
             }
             _ => {
                 let stx = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });

@@ -24,27 +24,30 @@ impl<C: Core> Elab<C> {
         // A proof leaving the exporting context waits for a goal without metavariables, which could otherwise carry
         // private data back into it.
         let delay_on_mvars = self.module_file && self.exporting() && !self.m.opts().proofs_in_public;
-        Ok(self.mk_tactic_mvar(stx, et, super::TacticMVarKind::Term, delay_on_mvars))
+        self.mk_tactic_mvar(stx, et, super::TacticMVarKind::Term, delay_on_mvars)
     }
 
     /// Lean's `mkTacticMVar`: a metavariable of type `ty` solved by the `by` block `stx` later.
-    pub(super) fn mk_tactic_mvar(&mut self, stx: &Syntax, ty: Expr, kind: super::TacticMVarKind, delay_on_mvars: bool) -> Expr {
+    pub(super) fn mk_tactic_mvar(&mut self, stx: &Syntax, ty: Expr, kind: super::TacticMVarKind, delay_on_mvars: bool) -> R<Expr> {
+        if self.scope_option("debug.byAsSorry").as_deref() == Some("true") && self.m.is_prop(ty) {
+            return self.mk_labeled_sorry(stx, ty, false, true);
+        }
         let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
-        self.register(id, SynthKind::Tactic { stx: stx.clone(), lctx: self.m.lctx(), decl_name: self.decl_name, err_to_sorry: self.err_to_sorry, kind, delay_on_mvars });
-        mv
+        self.register(id, SynthKind::Tactic { stx: stx.clone(), lctx: self.m.lctx(), context: std::rc::Rc::new(self.save_term_context()), kind, delay_on_mvars });
+        Ok(mv)
     }
 
-    pub(super) fn auto_param_hole(&mut self, code: Syntax, reference: &Syntax, ty: Expr, kind: super::TacticMVarKind) -> Expr {
+    pub(super) fn auto_param_hole(&mut self, code: Syntax, reference: &Syntax, ty: Expr, kind: super::TacticMVarKind) -> R<Expr> {
         use crate::syntax::Info;
         let info = match reference.head_info() {
             Some(Info::Orig { pos, end, .. } | Info::Synth { pos, end, .. }) => Info::Synth { pos, end, canonical: false },
             _ => Info::None,
         };
         let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]).with_source_info_recursive(info);
-        let value = self.mk_tactic_mvar(&by, ty, kind, false);
+        let value = self.mk_tactic_mvar(&by, ty, kind, false)?;
         self.add_term_info(&by, value, None, None, super::info_tree::Elaborator::Anonymous, false);
-        value
+        Ok(value)
     }
 
     fn log_auto_param_error(&mut self, stx: &Syntax, kind: super::TacticMVarKind) -> R<()> {

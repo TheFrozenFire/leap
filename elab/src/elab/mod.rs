@@ -175,18 +175,18 @@ pub enum TacticMVarKind {
 pub enum SynthKind {
     TypeClass,
     Coe { e: Expr, expected: Expr },
-    Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<PostponedContext> },
-    /// A `by` block (Lean's `tacticCode`), the local context it was written in and the declaration it belongs to
-    /// (Lean's `SavedContext`, whose `declName?` `decl_name%` reads); `delay_on_mvars`: it runs only once its goal has
-    /// no unassigned metavariables.
-    Tactic { stx: Syntax, lctx: Ctx, decl_name: Name, err_to_sorry: bool, kind: TacticMVarKind, delay_on_mvars: bool },
+    Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext> },
+    /// A tactic's saved term reader and the conditions under which it is ready to run.
+    Tactic { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext>, kind: TacticMVarKind, delay_on_mvars: bool },
 }
 
-/// The lexical context of a term resumed by synthetic metavariable synthesis.
+/// The lexical context of a term or tactic resumed by synthetic metavariable synthesis.
 #[derive(Debug)]
-pub struct PostponedContext {
+pub struct SavedTermContext {
     err_to_sorry: bool,
-    scope: Scope,
+    opens: Vec<OpenDecl>,
+    scope_options: Vec<(String, String)>,
+    inherited_options: lean_meta::SavedOptions,
     options: crate::meta::Opts,
     decl_name: Name,
     level_names: Vec<Name>,
@@ -877,7 +877,7 @@ impl<C: Core> Elab<C> {
                     r => r,
                 }
             }
-            SynthKind::Tactic { stx, lctx, decl_name, err_to_sorry, kind, delay_on_mvars } => {
+            SynthKind::Tactic { stx, lctx, context, kind, delay_on_mvars } => {
                 if !self.run_tactics {
                     return Ok(false);
                 }
@@ -888,57 +888,41 @@ impl<C: Core> Elab<C> {
                         return Ok(false);
                     }
                 }
-                self.run_saved_tactic(id, &stx, lctx, decl_name, err_to_sorry, kind)?;
+                self.run_saved_tactic(id, &stx, lctx, &context, kind)?;
                 Ok(true)
             }
             SynthKind::Postponed { stx, lctx, context } => {
-                let saved_lctx = self.m.lctx();
                 let s = self.save_elab();
-                let scope = std::mem::replace(&mut self.scope, context.scope.clone());
-                let scope_changed = self.scope.active != scope.active
-                    || self.scope.local_instances != scope.local_instances
-                    || self.scope.erased_instances != scope.erased_instances;
-                if scope_changed {
-                    self.m.set_scope(&self.scope.active, &self.scope.local_instances, &self.scope.erased_instances);
-                }
-                let recover = std::mem::replace(&mut self.err_to_sorry, context.err_to_sorry);
-                let opts = std::mem::replace(self.m.opts_mut(), context.options);
-                let decl_name = std::mem::replace(&mut self.decl_name, context.decl_name);
-                let levels = std::mem::replace(&mut self.level_names, context.level_names.clone());
-                self.m.set_lctx(lctx);
-                let expected = self.m.mdecl(id).ty;
-                let expected = self.m.instantiate_mvars(expected);
-                // `resumePostponed`: the term's info is the hole's.
-                let r = self.with_info_hole(id, |me| {
-                    let v = me.elab_term(&stx, Some(expected), false, true)?;
-                    let v = me.ensure_has_type(Some(expected), v)?;
-                    let v = me.m.instantiate_mvars(v);
-                    Ok(me.assign_checked(id, v))
-                });
-                self.m.set_lctx(saved_lctx);
-                self.level_names = levels;
-                self.err_to_sorry = recover;
-                self.decl_name = decl_name;
-                *self.m.opts_mut() = opts;
-                self.scope = scope;
-                if scope_changed {
-                    self.m.set_scope(&self.scope.active, &self.scope.local_instances, &self.scope.erased_instances);
-                }
+                let r = self.with_saved_term_context(&context, lctx, |me| me.with_ref(&stx, |me| {
+                    let expected = me.m.mdecl(id).ty;
+                    let expected = me.m.instantiate_mvars(expected);
+                    me.with_info_hole(id, |me| {
+                        let value = me.with_term_info_context(info_tree::Elaborator::Anonymous, &stx, Some(expected), |me| {
+                            let recover = me.err_to_sorry;
+                            me.err_to_sorry &= !postpone_on_error;
+                            let value = me.elab_term(&stx, Some(expected), false, true);
+                            me.err_to_sorry = recover;
+                            me.ensure_has_type(Some(expected), value?)
+                        })?;
+                        let value = me.m.instantiate_mvars(value);
+                        Ok(me.assign_checked(id, value))
+                    })
+                }));
                 match r {
                     Ok(b) => Ok(b),
                     Err(Ex::Postpone) => {
                         self.restore_elab(&s);
                         Ok(false)
                     }
-                    Err(e @ (Ex::AutoBound(_) | Ex::Abort | Ex::AbortTactic)) => Err(e),
-                    Err(e) => {
-                        if postpone_on_error {
-                            self.restore_elab(&s);
-                            Ok(false)
-                        } else {
-                            Err(e)
-                        }
+                    Err(Ex::Error(_)) if postpone_on_error => {
+                        self.restore_elab(&s);
+                        Ok(false)
                     }
+                    Err(e @ Ex::Error(_)) => {
+                        self.log_exception(&e)?;
+                        Ok(true)
+                    }
+                    Err(e) => Err(e),
                 }
             }
         }
@@ -971,26 +955,22 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, lctx: Ctx, decl_name: Name, err_to_sorry: bool, kind: TacticMVarKind) -> R<()> {
-        let saved = self.m.lctx();
-        self.m.set_lctx(lctx);
-        let saved_name = std::mem::replace(&mut self.decl_name, decl_name);
-        let outer = std::mem::replace(&mut self.err_to_sorry, err_to_sorry);
-        let auto_bound = self.auto_bound.take();
-        let r = self.with_ref(stx, |me| me.with_info_hole(id, |me| me.with_by_info(id, stx, |me| me.run_tactic(id, stx, kind))));
-        self.auto_bound = auto_bound;
-        self.err_to_sorry = outer;
-        self.decl_name = saved_name;
-        self.m.set_lctx(saved);
-        r
+    fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, lctx: Ctx, context: &SavedTermContext, kind: TacticMVarKind) -> R<()> {
+        self.with_saved_term_context(context, lctx, |me| {
+            let auto_bound = me.auto_bound.take();
+            let r = me.with_ref(stx, |me| me.with_info_hole(id, |me| me.with_by_info(id, stx, |me| me.run_tactic(id, stx, kind))));
+            me.auto_bound = auto_bound;
+            r
+        })
     }
 
     /// Lean's `runPendingTacticsAt`: execute just the tactic holes required by the expression.
     fn run_pending_tactics_at(&mut self, e: Expr) -> R<()> {
-        for id in self.m.collect_mvars(e) {
-            if let Some(SynthKind::Tactic { stx, lctx, decl_name, err_to_sorry, kind, .. }) = self.synth.get(&id).cloned() {
+        for mut id in self.m.collect_mvars(e) {
+            while let Some(delayed) = self.m.delayed(id) { id = delayed.pending; }
+            if let Some(SynthKind::Tactic { stx, lctx, context, kind, .. }) = self.synth.get(&id).cloned() {
                 if !self.m.is_assigned(id) {
-                    self.run_saved_tactic(id, &stx, lctx, decl_name, err_to_sorry, kind)?;
+                    self.run_saved_tactic(id, &stx, lctx, &context, kind)?;
                 }
                 self.synth.remove(&id);
             }
@@ -1401,14 +1381,39 @@ impl<C: Core> Elab<C> {
     }
 
     fn postponed_term(&self, stx: Syntax, lctx: Ctx) -> SynthKind {
-        let context = std::rc::Rc::new(PostponedContext {
+        SynthKind::Postponed { stx, lctx, context: std::rc::Rc::new(self.save_term_context()) }
+    }
+
+    fn save_term_context(&self) -> SavedTermContext {
+        SavedTermContext {
             err_to_sorry: self.err_to_sorry,
-            scope: self.scope.clone(),
+            opens: self.scope.opens.clone(),
+            scope_options: self.scope.options.clone(),
+            inherited_options: lean_meta::SavedOptions::capture(),
             options: *self.m.opts(),
             decl_name: self.decl_name,
             level_names: self.level_names.clone(),
-        });
-        SynthKind::Postponed { stx, lctx, context }
+        }
+    }
+
+    fn with_saved_term_context<T>(&mut self, context: &SavedTermContext, lctx: Ctx, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let outer = self.m.lctx();
+        self.m.set_lctx(lctx);
+        let opens = std::mem::replace(&mut self.scope.opens, context.opens.clone());
+        let scope_options = std::mem::replace(&mut self.scope.options, context.scope_options.clone());
+        let options = std::mem::replace(self.m.opts_mut(), context.options);
+        let levels = std::mem::replace(&mut self.level_names, context.level_names.clone());
+        let decl = std::mem::replace(&mut self.decl_name, context.decl_name);
+        let recover = std::mem::replace(&mut self.err_to_sorry, context.err_to_sorry);
+        let r = context.inherited_options.with(|| f(self));
+        self.err_to_sorry = recover;
+        self.decl_name = decl;
+        self.level_names = levels;
+        *self.m.opts_mut() = options;
+        self.scope.options = scope_options;
+        self.scope.opens = opens;
+        self.m.set_lctx(outer);
+        r
     }
 
     /// Lean's `annotation?`: the term that `e` annotates with `kind` alone.
