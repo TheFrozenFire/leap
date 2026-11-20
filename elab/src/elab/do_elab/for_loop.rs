@@ -51,7 +51,7 @@ impl<C: Core> Elab<C> {
         let h = (d.arg(0).nargs() > 0).then(|| d.arg(0).arg(0).ident_name().unwrap());
         let body = stx.arg(5);
         let dec = self.ensure_unit(ctx, dec)?;
-        self.check_mut_shadowing(ctx, &[x])?;
+        self.check_mut_shadowing(ctx, &[d.arg(1)])?;
         let mi = ctx.mi;
         let (ua, ur) = (self.m.new_lmvar(), self.m.new_lmvar());
         let (sua, sur) = (self.m.st().lv.succ(ua), self.m.st().lv.succ(ur));

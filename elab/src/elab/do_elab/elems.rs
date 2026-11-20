@@ -145,66 +145,52 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// The variables a `letDecl` declares (`getLetDeclVars`).
-    fn let_decl_vars(&mut self, decl: &Syntax) -> R<Vec<Name>> {
-        let d = decl.arg(0);
-        if d.kind() == self.k.let_pat_decl {
-            return self.pattern_var_names(&d.arg(0));
-        }
-        // `letId`: an identifier, `_`, or a hygiene placeholder (`this`).
-        let id = d.arg(0).arg(0);
-        if id.is_ident() {
-            return Ok(id.ident_name().into_iter().collect());
-        }
-        if id.kind() == self.k.hole {
-            return Ok(Vec::new());
-        }
-        Ok(vec![self.m.n("this")])
-    }
-
     fn find_mut_var(ctx: &DoCtx<C>, n: Name) -> Option<&MutVar> {
         ctx.muts.iter().rev().find(|v| v.name == n)
     }
 
     /// `checkMutVarsForShadowing`.
-    pub(super) fn check_mut_shadowing(&mut self, ctx: &DoCtx<C>, vars: &[Name]) -> R<()> {
-        for &x in vars {
+    pub(super) fn check_mut_shadowing(&mut self, ctx: &DoCtx<C>, vars: &[Syntax]) -> R<()> {
+        for id in vars {
+            let x = id.ident_name().expect("pattern variable is an identifier");
             if Self::find_mut_var(ctx, x).is_some() {
-                return err(format!("mutable variable `{}` cannot be shadowed", self.m.st_ref().names.display(x)));
+                let name = self.m.st_ref().names.erase_macro_scopes(x);
+                return self.with_ref(id, |me| err(format!("mutable variable `{}` cannot be shadowed", me.m.st_ref().names.display(name))));
             }
         }
         Ok(())
     }
 
     /// `throwUnlessMutVarsDeclared`.
-    fn check_mut_declared(&mut self, ctx: &DoCtx<C>, vars: &[Name]) -> R<()> {
-        for &x in vars {
+    fn check_mut_declared(&mut self, ctx: &DoCtx<C>, vars: &[Syntax]) -> R<()> {
+        for id in vars {
+            let x = id.ident_name().expect("pattern variable is an identifier");
             if Self::find_mut_var(ctx, x).is_none() {
-                let s = self.m.st_ref().names.display(x);
-                return err(format!(
+                let s = self.m.st_ref().names.display(self.m.st_ref().names.erase_macro_scopes(x));
+                return self.with_ref(id, |_| err(format!(
                     "Variable `{s}` cannot be mutated. Only variables declared using `let mut` can be mutated.\nIf you did not intend to mutate but define `{s}`, consider using `let {s}` instead"
-                ));
+                )));
             }
         }
         Ok(())
     }
 
     /// `declareMutVars`: the context with `vars` (just bound) as `mut` variables.
-    fn declare_mut_vars(&self, ctx: &DoCtx<C>, vars: &[Name]) -> DoCtx<C> {
+    fn declare_mut_vars(&self, ctx: &DoCtx<C>, vars: &[Syntax]) -> DoCtx<C> {
         let mut muts = (*ctx.muts).clone();
-        muts.extend(vars.iter().map(|&name| MutVar { name }));
+        muts.extend(vars.iter().filter_map(Syntax::ident_name).map(|name| MutVar { name }));
         DoCtx { muts: Rc::new(muts), ..ctx.clone() }
     }
 
     /// `elabWithReassignments` then `continueWithUnit`.
-    fn continue_with_reassignments(&mut self, ctx: &DoCtx<C>, kind: LetKind, vars: &[Name], dec: DoCont<C>) -> R<Expr> {
+    fn continue_with_reassignments(&mut self, ctx: &DoCtx<C>, kind: LetKind, vars: &[Syntax], dec: DoCont<C>) -> R<Expr> {
         let ctx = if kind == (LetKind::Let { mutable: true }) { self.declare_mut_vars(ctx, vars) } else { ctx.clone() };
         self.continue_with_unit(&ctx, dec)
     }
 
     /// `elabDoLetOrReassign`.
     fn elab_do_let_or_reassign(&mut self, ctx: &DoCtx<C>, kind: LetKind, decl: &Syntax, dec: DoCont<C>) -> R<Expr> {
-        let vars = self.let_decl_vars(decl)?;
+        let vars = self.do_let_decl_vars(decl)?;
         match kind {
             LetKind::Reassign => self.check_mut_declared(ctx, &vars)?,
             _ => self.check_mut_shadowing(ctx, &vars)?,
@@ -236,12 +222,7 @@ impl<C: Core> Elab<C> {
         if d.kind() != self.k.let_id_decl {
             return err("`let` with equations in `do` blocks not supported yet");
         }
-        let id = d.arg(0).arg(0);
-        let name = match id.ident_name() {
-            Some(name) => name,
-            None if id.kind() == self.k.hole => self.macro_scoped("x"),
-            None => self.m.n("this"),
-        };
+        let name = vars.first().and_then(Syntax::ident_name).unwrap_or_else(|| self.macro_scoped("x"));
         let binders: Vec<Syntax> = d.arg(1).args().to_vec();
         let ty_stx = if d.arg(2).nargs() > 0 { d.arg(2).arg(0).arg(1) } else { self.do_hole() };
         let val_stx = d.arg(4);
@@ -306,12 +287,13 @@ impl<C: Core> Elab<C> {
     fn elab_do_let_arrow(&mut self, ctx: &DoCtx<C>, mutable: bool, decl: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let ty = |d: &Syntax| (d.arg(1).nargs() > 0).then(|| d.arg(1).arg(0).arg(1));
         if decl.kind() == self.k.do_id_decl {
-            let x = decl.arg(0).ident_name().unwrap();
-            self.check_mut_shadowing(ctx, &[x])?;
+            let id = decl.arg(0);
+            let x = id.ident_name().unwrap();
+            self.check_mut_shadowing(ctx, std::slice::from_ref(&id))?;
             let dec = self.ensure_unit(ctx, dec)?;
             let dup = dec.dup;
             let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| {
-                let ctx = if mutable { me.declare_mut_vars(ctx, &[x]) } else { ctx.clone() };
+                let ctx = if mutable { me.declare_mut_vars(ctx, std::slice::from_ref(&id)) } else { ctx.clone() };
                 me.continue_with_unit(&ctx, dec.clone())
             });
             return self.elab_do_id_decl(ctx, x, ty(decl), &decl.arg(3), k, dup);
@@ -354,7 +336,7 @@ impl<C: Core> Elab<C> {
         let ty = (decl.arg(1).nargs() > 0).then(|| decl.arg(1).arg(0).arg(1));
         let (lhs, ty) = if decl.kind() == self.k.do_id_decl {
             let x = decl.arg(0);
-            self.check_mut_declared(ctx, &[x.ident_name().unwrap()])?;
+            self.check_mut_declared(ctx, std::slice::from_ref(&x))?;
             let ty = match ty {
                 Some(t) => t,
                 None => {
@@ -379,7 +361,7 @@ impl<C: Core> Elab<C> {
     fn elab_do_let_else(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
         self.check_let_config(&stx.arg(2))?;
         let pat = stx.arg(3);
-        let vars = self.pattern_var_names(&pat)?;
+        let vars = self.do_pattern_vars(std::slice::from_ref(&pat))?;
         self.check_mut_shadowing(ctx, &vars)?;
         let mut body = if stx.arg(8).nargs() > 0 {
             stx.arg(8).arg(0)
@@ -396,8 +378,8 @@ impl<C: Core> Elab<C> {
         if stx.arg(1).nargs() > 0 {
             for v in &vars {
                 // `let mut v := v; do body`.
-                let id = Syntax::node(self.k.let_id, vec![Syntax::ident(*v)]);
-                let d = Syntax::node(self.k.let_id_decl, vec![id, self.null(vec![]), self.null(vec![]), Syntax::atom(":="), Syntax::ident(*v)]);
+                let id = Syntax::node(self.k.let_id, vec![v.clone()]);
+                let d = Syntax::node(self.k.let_id_decl, vec![id, self.null(vec![]), self.null(vec![]), Syntax::atom(":="), v.clone()]);
                 let l = Syntax::node(self.k.do_let, vec![Syntax::atom("let"), self.null(vec![Syntax::atom("mut")]), self.empty_let_config(), Syntax::node(self.k.let_decl, vec![d])]);
                 let nested = Syntax::node(self.k.do_nested, vec![Syntax::atom("do"), body]);
                 body = self.do_seq(vec![l, nested]);
@@ -414,6 +396,7 @@ impl<C: Core> Elab<C> {
     /// `elabDoLetRec`: `let rec decls; body`.
     fn elab_do_let_rec(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let dec = self.ensure_unit(ctx, dec)?;
+        self.do_let_rec_vars(&stx.arg(1))?;
         let mg = self.monad_app(ctx, ctx.block_ty);
         let body = self.do_elab_to_syntax(ctx, move |me, ctx, _| me.continue_with_unit(ctx, dec.clone()));
         let t = Syntax::node(self.k.letrec, vec![stx.arg(0), stx.arg(1), Syntax::atom(";"), body]);

@@ -62,18 +62,16 @@ impl<C: Core> Elab<C> {
         if stx.arg(2).nargs() > 0 {
             return err("The `do` elaborator does not support dependent matches and generalization by default. Try `(dependent := true)`.");
         }
+        for alt in &alts {
+            let vars = self.do_pattern_vars(&alt.patterns)?;
+            self.check_mut_shadowing(ctx, &vars)?;
+        }
         let mut alts = alts;
-        for a in alts.iter_mut() {
-            for p in a.patterns.iter_mut() {
+        for alt in &mut alts {
+            for p in &mut alt.patterns {
                 *p = self.expand_term_macros(p).map_err(crate::meta::Ex::error)?;
             }
         }
-        let mut vars = Vec::new();
-        for a in &alts {
-            let (_, vs) = self.collect_pattern_vars(&a.patterns)?;
-            vars.extend(vs.iter().filter_map(|v| v.ident_name()));
-        }
-        self.check_mut_shadowing(ctx, &vars)?;
         let mut info = super::control_info::ControlInfo::empty();
         for a in &alts {
             let i = self.control_info_seq(&a.rhs)?;
@@ -106,13 +104,11 @@ impl<C: Core> Elab<C> {
         let caller = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>, dec: DoCont<C>| {
             let mut new_alts = Vec::new();
             for a in &alts {
-                let mut names = Vec::new();
-                for g in a.arg(1).args() {
-                    for p in g.args().iter().filter(|p| p.atom_val().is_none()) {
-                        names.extend(me.pattern_var_names(p)?);
-                    }
+                for group in a.arg(1).args().iter().step_by(2) {
+                    let patterns = group.args().iter().step_by(2).cloned().collect::<Vec<_>>();
+                    let vars = me.do_pattern_vars(&patterns)?;
+                    me.check_mut_shadowing(ctx, &vars)?;
                 }
-                me.check_mut_shadowing(ctx, &names)?;
                 let (seq, d) = (a.arg(3), dec.clone());
                 let rhs = me.do_elab_to_syntax(ctx, move |me, ctx, ty| {
                     let seq = me.command_syntax(&seq.to_stx())?;
@@ -182,8 +178,7 @@ impl<C: Core> Elab<C> {
             let mut new_alts = Vec::new();
             for a in alts.arg(0).args() {
                 let p = a.arg(1);
-                let mut vars: Vec<_> = p.arg(0).args().iter().filter_map(|v| v.ident_name()).collect();
-                vars.extend(p.arg(2).args().iter().filter_map(|v| v.ident_name()));
+                let vars = me.do_expr_pattern_vars(&p)?;
                 me.check_mut_shadowing(ctx, &vars)?;
                 let (seq, d) = (a.arg(3), dec.clone());
                 let rhs = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &seq, d.clone(), true));

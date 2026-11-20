@@ -427,7 +427,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn elab_do_try(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let catches: Vec<Syntax> = stx.arg(2).args().to_vec();
         let fin = (stx.arg(3).nargs() > 0).then(|| stx.arg(3).arg(0).arg(1));
-        let names: Vec<_> = catches.iter().filter(|c| c.kind() == self.k.do_catch).filter_map(|c| c.arg(1).ident_name()).collect();
+        let names: Vec<_> = catches.iter().filter(|c| c.kind() == self.k.do_catch).map(|c| c.arg(1)).filter(Syntax::is_ident).collect();
         self.check_mut_shadowing(ctx, &names)?;
         if catches.is_empty() && fin.is_none() {
             return err("Invalid `try`. There must be a `catch` or `finally`.");

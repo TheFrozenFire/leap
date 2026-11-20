@@ -8,6 +8,7 @@ mod control_info;
 mod do_match;
 mod elems;
 mod for_loop;
+mod pattern_vars;
 
 use super::Elab;
 use crate::core::Core;

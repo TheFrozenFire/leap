@@ -121,7 +121,11 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.do_reassign {
             let d = stx.arg(0);
-            let vars = if d.kind() == self.k.let_id_decl_no_binders { d.arg(0).arg(0).ident_name().into_iter().collect() } else { self.pattern_var_names(&d.arg(0))? };
+            let vars = if d.kind() == self.k.let_id_decl_no_binders {
+                self.do_let_id_vars(&d.arg(0))?
+            } else {
+                self.do_pattern_vars(&[d.arg(0)])?
+            };
             return self.control_info_let(vars, None, None, None);
         }
         if k == kk.do_reassign_arrow {
@@ -189,50 +193,27 @@ impl<C: Core> Elab<C> {
     /// `ofLetOrReassignArrow`.
     fn control_info_arrow(&mut self, reassign: bool, decl: &Syntax) -> R<ControlInfo> {
         if decl.kind() == self.k.do_id_decl {
-            let vars = if reassign { decl.arg(0).ident_name().into_iter().collect() } else { Vec::new() };
+            let vars = if reassign { vec![decl.arg(0)] } else { Vec::new() };
             return self.control_info_let(vars, Some(decl.arg(3)), None, None);
         }
-        let vars = if reassign { self.pattern_var_names(&decl.arg(0))? } else { Vec::new() };
+        let vars = if reassign { self.do_pattern_vars(&[decl.arg(0)])? } else { Vec::new() };
         let alt = decl.arg(4);
         let (otherwise, body) = if alt.nargs() > 0 { (Some(alt.arg(1)), (alt.arg(2).nargs() > 0).then(|| alt.arg(2).arg(0))) } else { (None, None) };
         self.control_info_let(vars, Some(decl.arg(3)), otherwise, body)
     }
 
     /// `ofLetOrReassign`.
-    fn control_info_let(&mut self, reassigned: Vec<Name>, rhs: Option<Syntax>, otherwise: Option<Syntax>, body: Option<Syntax>) -> R<ControlInfo> {
+    fn control_info_let(&mut self, reassigned: Vec<Syntax>, rhs: Option<Syntax>, otherwise: Option<Syntax>, body: Option<Syntax>) -> R<ControlInfo> {
         let rhs = match rhs {
             Some(r) => self.control_info_elem(&r)?,
             None => ControlInfo::pure(),
         };
         let otherwise = self.control_info_opt_seq(otherwise)?;
         let body = self.control_info_opt_seq(body)?;
-        let info = rhs.sequence(&body.alternative(&otherwise));
-        Ok(ControlInfo { reassigns: ControlInfo::union(info.reassigns.clone(), &reassigned), ..info })
-    }
-
-    /// The names of the variables of the pattern `p` (`getPatternVarsEx`): a quotation's antiquoted identifiers, else
-    /// those of the pattern with its macros expanded.
-    pub(super) fn pattern_var_names(&mut self, p: &Syntax) -> R<Vec<Name>> {
-        if self.is_quot(p) {
-            let mut out = Vec::new();
-            self.quot_pattern_vars(p, &mut out);
-            return Ok(out);
+        let mut info = rhs.sequence(&body.alternative(&otherwise));
+        for id in reassigned.iter().filter_map(Syntax::ident_name) {
+            if !info.reassigns.contains(&id) { info.reassigns.push(id); }
         }
-        let p = self.expand_term_macros(p).map_err(Ex::error)?;
-        let (_, vars) = self.collect_pattern_vars(std::slice::from_ref(&p))?;
-        Ok(vars.iter().filter_map(|v| v.ident_name()).collect())
-    }
-
-    /// The identifiers antiquoted in the quotation pattern `p` (`Quotation.getPatternVars`).
-    fn quot_pattern_vars(&self, p: &Syntax, out: &mut Vec<Name>) {
-        if self.is_antiquot(p) && p.arg(1).nargs() == 0 {
-            if let Some(n) = p.arg(2).ident_name() {
-                out.push(n);
-            }
-            return;
-        }
-        for a in p.args() {
-            self.quot_pattern_vars(a, out);
-        }
+        Ok(info)
     }
 }

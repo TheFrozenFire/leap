@@ -30,7 +30,7 @@ impl<C: Core> Elab<C> {
         Ok((out, vars))
     }
 
-    fn collect_pattern(&mut self, stx: &Syntax, vars: &mut Vec<Syntax>) -> R<Syntax> {
+    pub(super) fn collect_pattern(&mut self, stx: &Syntax, vars: &mut Vec<Syntax>) -> R<Syntax> {
         let k = stx.kind();
         let kk = &self.k;
         if stx.is_ident() {
