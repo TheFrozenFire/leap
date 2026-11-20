@@ -2212,6 +2212,15 @@ impl<C: Core> Elab<C> {
         if !st.has_fvar(e) && !st.ex.has_any_mvar(e) && !st.ex.has_lparam(e) {
             return Ok(e);
         }
+        // Lean visits free variables by FVarId and reads their declaration from the
+        // closure's telescope. The type and proof may come from different goal versions.
+        let e = match st.get(e) {
+            E::FVar(x) if !st.fvar_alias.is_empty() => {
+                let local = self.m.local_fvar(self.m.lctx(), x).unwrap_or(x);
+                self.m.st().fvar(local)
+            }
+            _ => e,
+        };
         if let Some(&r) = cl.visited.get(&e) {
             return Ok(r);
         }
