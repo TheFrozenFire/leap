@@ -24,6 +24,7 @@ mod meters;
 mod messages;
 pub(super) use messages::{LeanMessage, LeanMessageLog, has_errors};
 mod options;
+pub use options::ScopeOptions;
 mod overlay;
 pub mod parser;
 mod phm;
@@ -2135,9 +2136,9 @@ impl<C: Core> Elab<C> {
         self.compile_batch(&groups, &inlines, &impls)
     }
 
-    /// Compile a published declaration at its creation site while its enclosing command is still elaborating.
-    pub(super) fn compile_published(&mut self, name: Name) -> R<()> {
-        self.compile_batch(&[(vec![name], self.scope.noncomputable)], &[], &[])
+    /// Compile a published declaration group before elaborating its dependents.
+    pub(super) fn compile_published(&mut self, names: &[Name]) -> R<()> {
+        self.compile_batch(&[(names.to_vec(), self.scope.noncomputable)], &[], &[])
     }
 
     fn compile_batch(&mut self, groups: &[(Vec<Name>, bool)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)]) -> R<()> {

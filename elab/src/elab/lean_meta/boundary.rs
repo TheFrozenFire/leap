@@ -1639,10 +1639,11 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     super::forget_unseen(rt, 0, unsafe { ctor_get(state.0, 0) }).map_err(lean_rt::interp::Trap)?;
     // In the caller's scopes (`Command.State.scopes`), which Lean code may have changed (`withWeakNamespace`,
     // `withScope`, `modifyScope`, the commands it ran).
+    let outer_options = super::env::State(super::options::caller(rt)? as O);
     if let Err(e) = super::scopes::set_native(rt, unsafe { ctor_get(state.0, 2) })? {
         return Ok(Err(e));
     }
-    let opts = rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O;
+    let opts = super::env::State(rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O);
     let consts0 = rt.host.elab().effects.consts.len();
     let before = super::env::forwarded_start(rt);
     let parser0 = rt.host.elab().effects.parser.len();
@@ -1652,7 +1653,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     let trees0 = rt.host.elab().info.trees.len();
     rt.host.elab().info_readers += 1;
     let r = super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| {
-        super::options::with_native(rt, opts, |rt| {
+        super::options::with_native_from(rt, outer_options, opts, |rt| {
             let el = rt.host.elab();
             if let Err(ex) = el.elab_nested_command(stx) {
                 if let crate::meta::Ex::Error(_) = ex && let Some(report) = el.m.take_kernel_report() {
