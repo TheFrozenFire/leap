@@ -38,15 +38,26 @@ if [[ ${1:-} == stage ]]; then
   exit 0
 fi
 
-[[ $# == 0 && ${REMOTE_SHARED_WRITER:-} == 1 ]] || { echo "run under bench/remote/shared-write" >&2; exit 1; }
-stage=$(mktemp -d "$s/export-snapshots.XXXXXXXX")
-trap 'rm -rf -- "$stage"' EXIT
-# The VM stages new directories. The old directories remain complete throughout copy-back.
-REMOTE_TYPE=xlarge "$here/remote-run" bash -euc 'mkdir -p "$2"; exec bash "$1" stage "$2" "${@:3}"' _ "$here/export-snapshots.sh" "$stage" "${projects[@]}"
+[[ ${REMOTE_SHARED_WRITER:-} == 1 ]] || { echo "run under bench/remote/shared-write" >&2; exit 1; }
+case $# in
+  0)
+    stage=$(mktemp -d "$s/export-snapshots.XXXXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    REMOTE_TYPE=xlarge "$here/remote-run" bash -euc 'mkdir -p "$2"; exec bash "$1" stage "$2" "${@:3}"' _ "$here/export-snapshots.sh" "$stage" "${projects[@]}"
+    ;;
+  2)
+    # Exchange leaves the displaced generation in the staging directory for rollback.
+    [[ $1 == exchange ]] || exit 2
+    stage=$2
+    ;;
+  *) exit 2 ;;
+esac
 git fetch -q origin
 schema=$(python3 "$here/snap-schema.py" rev origin/main)
 pairs=()
 for p in "${projects[@]}"; do
+  cmp "$(modules "$p")/modules.txt" "$stage/$p/modules/modules.txt"
+  cmp "$(modules "$p")/imports.txt" "$stage/$p/modules/imports.txt"
   cmp "$stage/$p/modules/modules.txt" "$stage/$p/snap/modules.txt"
   cmp "$stage/$p/modules/imports.txt" "$stage/$p/snap/imports.txt"
   pairs+=("$stage/$p/modules" "$(modules "$p")" "$stage/$p/snap" "$s/snap/$p")
