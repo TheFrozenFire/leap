@@ -398,12 +398,48 @@ impl<C: Core> Elab<C> {
         if let Some((x, fs)) = pres.iter().find_map(|(d, fs)| self.section_fvars.iter().find(|(u, _)| u == d).map(|&(_, x)| (x, fs.clone()))) {
             return Ok(vec![(x, fs)]);
         }
-        let cands = if pres.is_empty() { self.resolve_global(n) } else { pres };
-        let cands: Vec<(Name, Vec<Name>)> = cands.into_iter().filter(|(c, _)| self.exists(*c)).collect();
+        let cands = if pres.is_empty() {
+            self.realize_global_name(n)?
+        } else {
+            let pres: Vec<(Name, Vec<Name>)> = pres.into_iter().filter(|(c, _)| self.exists(*c)).collect();
+            for (c, _) in &pres {
+                self.realize_reserved(*c)?;
+            }
+            pres
+        };
         let mut out = Vec::new();
         for (c, fs) in cands {
-            self.realize_reserved(c)?;
             out.push((self.mk_const(c, explicit)?, fs));
+        }
+        Ok(out)
+    }
+
+    /// Lean's `realizeGlobalName`: the global candidates of `n`, a reserved name kept only when its action defines it
+    /// (an equation index past the last is reserved but never defined); an action's error is logged and drops it.
+    fn realize_global_name(&mut self, n: Name) -> R<Vec<(Name, Vec<Name>)>> {
+        let mut out = Vec::new();
+        for (c, fs) in self.resolve_global(n) {
+            if !self.exists(c) {
+                continue;
+            }
+            if self.m.find(c).is_some() {
+                out.push((c, fs));
+                continue;
+            }
+            match self.realize_reserved(c) {
+                Ok(()) => {
+                    if self.m.find(c).is_some() {
+                        out.push((c, fs));
+                    }
+                }
+                Err(ex @ crate::meta::Ex::Error(_)) if !ex.is_runtime() => {
+                    let crate::meta::Ex::Error(m) = &ex else { unreachable!() };
+                    let text = format!("Failed to realize constant {}:\n  {}", self.m.st_ref().names.display(n), m.replace('\n', "\n  "));
+                    let r = self.get_ref().clone();
+                    self.log_at(&r, super::log::Severity::Error, text.into())?;
+                }
+                Err(ex) => return Err(ex),
+            }
         }
         Ok(out)
     }
