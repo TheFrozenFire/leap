@@ -280,7 +280,7 @@ fn uninterpreted_entries_validate_syntax_universes_and_dependency_scope_on_both_
         i.declare(d)
             .unwrap_err()
             .to_string()
-            .contains("free locals")
+            .contains("declaration has free variables 'D'")
     );
 }
 
@@ -531,7 +531,7 @@ fn quotient_type_fixture() -> (Input, Signature) {
     panic!("missing Quot type fixture")
 }
 
-fn reject_quotient_type(input: &mut Input, signature: Signature) {
+fn reject_quotient_type(input: &mut Input, signature: Signature, message: &str) {
     let name = signature.name;
     let error = input
         .declare(Declaration::Quotient {
@@ -539,7 +539,7 @@ fn reject_quotient_type(input: &mut Input, signature: Signature) {
             kind: QuotientKind::Type,
         })
         .unwrap_err();
-    assert_eq!(error.to_string(), "quotient declaration type mismatch");
+    assert_eq!(error.to_string(), message);
     assert!(input.env.get(name).is_err());
 }
 
@@ -562,7 +562,7 @@ fn quotient_type_rejects_an_unused_numeral_without_nat_constructors() {
     let nat_type = input.t.constant(nat, &[]);
     let numeral = input.t.node(Node::Nat(std::sync::Arc::new(0u32.into())));
     signature.ty = input.t.node(Node::Let(nat_type, numeral, signature.ty));
-    reject_quotient_type(&mut input, signature);
+    reject_quotient_type(&mut input, signature, "quotient declaration type mismatch");
 }
 
 #[test]
@@ -572,7 +572,9 @@ fn quotient_type_rejects_an_unused_free_local() {
     let sort = input.t.node(Node::Sort(universe));
     let local = input.t.node(Node::Free(0));
     signature.ty = input.t.node(Node::Let(sort, local, signature.ty));
-    reject_quotient_type(&mut input, signature);
+    // The closedness check at declaration entry rejects it before the quotient check.
+    let message = format!("declaration has free variables '{}'", input.env.names[signature.name as usize]);
+    reject_quotient_type(&mut input, signature, &message);
 }
 
 fn sig(name: Name, params: &[Name], ty: Expr) -> Signature {
