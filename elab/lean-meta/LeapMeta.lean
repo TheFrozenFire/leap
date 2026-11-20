@@ -134,15 +134,6 @@ initialize fileRef : IO.Ref (String × FileMap) ← IO.mkRef ("<leap>", default)
 def setFile (fileName input : String) : IO Unit :=
   fileRef.set (fileName, FileMap.ofString input)
 
-/-- How many commands Lean code (`elabCommand`) has the native elaborator running: their messages go to their Lean
-caller's log, which `#guard_msgs` reads. -/
-initialize forwardDepth : IO.Ref Nat ← IO.mkRef 0
-
-/-- A run's options: terms in messages printed raw (`pp.raw`), as only the build reports them, unless the messages
-go to a Lean caller's command log. -/
-def runOptions (opts : Options) : BaseIO Options := do
-  return if (← forwardDepth.get) > 0 then opts else opts.setBool `pp.raw true
-
 /-- The command log shared with the native elaborator, including reported diagnostics and logged kinds. -/
 @[extern "leap_current_messages"] opaque currentMessages : BaseIO MessageLog
 
@@ -181,13 +172,6 @@ def nativeTextMessage (pos : Nat) (stop : Option Nat) (sev : Nat) (text : String
   let sev := messageSeverity sev
   let severity := if sev == .warning && warningAsError.get opts then .error else sev
   return { fileName, pos := map.toPosition ⟨pos⟩, endPos := stop.map (map.toPosition ⟨·⟩), severity, data := text }
-
-/-- Start running a command for Lean code. -/
-def beginForward (_ : Unit) : BaseIO Unit :=
-  forwardDepth.modify (· + 1)
-
-/-- End the nested command's option scope. -/
-def endForward (_ : Unit) : BaseIO Unit := forwardDepth.modify (· - 1)
 
 /-- Raise an exception whose data already carries the context of its construction. -/
 def raiseDiagnostic (data : MessageData) : MetaM Unit := do
@@ -392,18 +376,16 @@ structure FrameOptions where
   maxHeartbeats : Nat
   deriving Inhabited
 
-/-- The run's options from the scope's `opts`: terms printed raw unless messages go to a Lean caller (`forwarded`,
-as `runOptions`), the trace classes `traces` enabled. -/
-def frameOptionsOf (opts : Options) (traces : List Name) (forwarded : Bool) : FrameOptions :=
-  let o := traces.foldl (fun o c => o.setBool (`trace ++ c) true) (if forwarded then opts else opts.setBool `pp.raw true)
+/-- The scope's options with the requested trace classes and core resource limits. -/
+def frameOptionsOf (opts : Options) (traces : List Name) : FrameOptions :=
+  let o := traces.foldl (fun o c => o.setBool (`trace ++ c) true) opts
   { options := o, maxRecDepth := maxRecDepth.get o, maxHeartbeats := Core.getMaxHeartbeats o }
 
-/-- `frameOptionsOf`, which the host keeps for each scope's options object. -/
-@[extern "leap_frame_options"] opaque keptFrameOptions (opts : @& Options) (traces : @& List Name) (forwarded : Bool) :
-  FrameOptions
+/-- `frameOptionsOf`, cached by the host for each scope's options object. -/
+@[extern "leap_frame_options"] opaque keptFrameOptions (opts : @& Options) (traces : @& List Name) : FrameOptions
 
-def FrameSpec.frameOptions (s : FrameSpec) : BaseIO FrameOptions := do
-  return keptFrameOptions s.opts s.traces ((← forwardDepth.get) > 0)
+def FrameSpec.frameOptions (s : FrameSpec) : BaseIO FrameOptions :=
+  pure (keptFrameOptions s.opts s.traces)
 
 def FrameSpec.options (s : FrameSpec) : BaseIO Options := do
   return (← s.frameOptions).options
@@ -528,9 +510,9 @@ structure PendingDiagnostic where
 
 def mkPendingDiagnostic (env : Environment) (opts : Options) (traces : List Name) (ns : Name)
     (opens : List OpenDecl) (ref : Syntax) (lctx : LocalContext) (insts : LocalInstances)
-    (mctx : MetavarContext) (configKey : UInt64) (exporting forwarded : Bool) (action : MetaM Unit) :
+    (mctx : MetavarContext) (configKey : UInt64) (exporting : Bool) (action : MetaM Unit) :
     BaseIO PendingDiagnostic := do
-  let fo := keptFrameOptions opts traces forwarded
+  let fo := keptFrameOptions opts traces
   let (fileName, fileMap) ← fileRef.get
   return {
     core := { fileName, fileMap, ref, currNamespace := ns, openDecls := opens, options := fo.options,
@@ -1928,6 +1910,26 @@ def computedFieldsCommand : Command.CommandElab := fun block => do
         matchAlts := ⟨cf[4]⟩ : Command.ComputedFieldView }
     { (default : Command.InductiveView) with declName := type[0].getId, computedFields }
   Command.applyComputedFields views
+
+/-- Effective equation options in the declaration's environment, including defaults. -/
+def equationOptions (env : Environment) (decl : Name) : Array (String × String) := Id.run do
+  let mut opts : Options := {}
+  for (key, value) in (Meta.eqnOptionsExt.find? env decl).getD #[] do
+    opts := opts.insert key value
+  return Meta.eqnAffectingOptions.map fun o => (o.name.toString, toString (o.get opts))
+
+/-- Mark the source definitions and their packed fixed point in the recursion extension. -/
+def markRecursivePreDefs : Command.CommandElab := fun names => Command.liftCoreM do
+  for id in names.getArgs do
+    Meta.markAsRecursive id.getId
+
+/-- Save equation-affecting options and enable the clique's realizations in elaboration order. -/
+def finishPreDefRealizations : Command.CommandElab := fun actions => Command.liftTermElabM do
+  for action in actions.getArgs do
+    if action.isIdent then
+      enableRealizationsForConst action.getId
+    else
+      Meta.saveEqnAffectingOptions action[0].getId
 
 /-- Report the native C3 merge at the structure declaration. Names in warnings use the active naming context. -/
 def reportResolutionOrder : Command.CommandElab := fun stx => withRef stx[0] do

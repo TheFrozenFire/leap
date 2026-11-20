@@ -69,7 +69,7 @@ impl StructuredMessage {
         let f = fun(rt, "Leap.mkPendingDiagnostic");
         let pending = env::State(rt.call_borrowing(f, &[environment.0 as u64, options.0 as u64,
             traces.0 as u64, ns.0 as u64, opens.0 as u64, ref_stx.0 as u64, lctx as u64,
-            insts as u64, mctx.0 as u64, config, exporting as u64, (rt.host.forward_depth > 0) as u64,
+            insts as u64, mctx.0 as u64, config, exporting as u64,
             action.0 as u64, bx(0) as u64])? as O);
         let pending = env::State(env::retain_value(rt, pending.0)?);
         Ok(Self(Rc::new(std::cell::RefCell::new(Diagnostic::Pending(pending)))))
