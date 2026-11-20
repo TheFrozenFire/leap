@@ -1,5 +1,6 @@
 //! Goal manipulation (Lean's `Meta/Tactic`): reverting and introducing variables, clearing,
 //! asserting, and substituting equations, on goals given by their metavariable.
+use crate::meta::kabstract::Occurrences;
 use super::Elab;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
@@ -668,7 +669,7 @@ impl<C: Core> Elab<C> {
             let e = self.m.instantiate_mvars(e);
             let ety = self.m.infer(e)?;
             let ety = self.m.instantiate_mvars(ety);
-            let abst = self.m.with_transparency(crate::meta::Transparency::Instances, |m| m.kabstract(t, e))?;
+            let abst = self.m.with_transparency(crate::meta::Transparency::Instances, |m| m.kabstract(t, e, &Occurrences::All))?;
             t = self.m.st().pi(x, BI::Default, ety, abst);
         }
         if !self.m.is_type_correct(t) {

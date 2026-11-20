@@ -4,6 +4,7 @@
 //! has nothing else left to do, as in Lean's `synthesizeSyntheticMVars`. Running it is Lean's
 //! `Tactic.run`: the goal list starts as that metavariable, the tactics assign goals and replace
 //! them with new ones, and goals left unsolved are an error.
+use crate::meta::kabstract::Occurrences;
 use super::{Elab, Postpone, SynthKind};
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
@@ -394,7 +395,7 @@ impl<C: Core> Elab<C> {
             }
             let r = self.rw_config(&stx.arg(1)).and_then(|_| self.tac_rewrite(&stx.arg(2), &stx.arg(3), goals));
             self.rw_transparency = T::Reducible;
-            self.rw_occs = Occs::All;
+            self.rw_occs = Occurrences::All;
             r?;
             if k != self.k.tactic_rewrite {
                 // `rw` is `rewrite` followed by `try (with_reducible rfl)`.
@@ -434,9 +435,9 @@ impl<C: Core> Elab<C> {
                 let Some(v) = n.arg(0).atom_val().and_then(|a| a.parse().ok()) else { return err("nth_rw: occurrence expected") };
                 occs.push(v);
             }
-            self.rw_occs = Occs::Pos(occs);
+            self.rw_occs = Occurrences::Pos(occs);
             let r = self.tac_rewrite(&stx.arg(4), &stx.arg(5), goals);
-            self.rw_occs = Occs::All;
+            self.rw_occs = Occurrences::All;
             r?;
             let s = self.save_elab();
             let mut gs = goals.clone();
@@ -1753,11 +1754,11 @@ impl<C: Core> Elab<C> {
         (self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c).to_string()), args)
     }
 
-    fn occs_value(&mut self, v: Expr) -> R<Occs> {
+    fn occs_value(&mut self, v: Expr) -> R<Occurrences> {
         Ok(match self.value_ctor(v) {
-            (Some(c), args) if c == "Lean.Meta.Occurrences.all" && args.is_empty() => Occs::All,
-            (Some(c), args) if c == "Lean.Meta.Occurrences.pos" && args.len() == 1 => Occs::Pos(self.nat_list(args[0])?),
-            (Some(c), args) if c == "Lean.Meta.Occurrences.neg" && args.len() == 1 => Occs::Neg(self.nat_list(args[0])?),
+            (Some(c), args) if c == "Lean.Meta.Occurrences.all" && args.is_empty() => Occurrences::All,
+            (Some(c), args) if c == "Lean.Meta.Occurrences.pos" && args.len() == 1 => Occurrences::Pos(self.nat_list(args[0])?),
+            (Some(c), args) if c == "Lean.Meta.Occurrences.neg" && args.len() == 1 => Occurrences::Neg(self.nat_list(args[0])?),
             _ => return err(format!("rw: occurrences expected, not {}", self.show(v))),
         })
     }
@@ -1791,7 +1792,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The natural numbers of a `List Nat` value, up to `whnf`.
-    fn nat_list(&mut self, mut e: Expr) -> R<Vec<u32>> {
+    fn nat_list(&mut self, mut e: Expr) -> R<Vec<u64>> {
         let mut out = Vec::new();
         loop {
             let w = self.m.whnf(e);
@@ -1802,63 +1803,16 @@ impl<C: Core> Elab<C> {
                 (Some("List.nil"), 1) => return Ok(out),
                 (Some("List.cons"), 3) => {
                     let n = self.m.whnf(args[1]);
-                    let E::Nat(n) = self.m.st_ref().get(n) else { return err("rw: occurrence expected") };
-                    out.push(n as u32);
+                    match self.m.st_ref().get(n) {
+                        E::Nat(index) => out.push(index),
+                        E::BigNat(_) => {} // Beyond every addressable occurrence.
+                        _ => return err("rw: occurrence expected"),
+                    }
                     e = args[2];
                 }
                 _ => return err("rw: a list of occurrences expected"),
             }
         }
-    }
-
-    /// Lean's `kabstract` with `occs`: the instances of `p` in `e`, counted from 1 in its traversal order,
-    /// abstracted where `occs` contains their position.
-    fn kabstract_occs(&mut self, e: Expr, p: Expr, occs: &Occs, off: u32, i: &mut u32) -> R<Expr> {
-        if self.m.st_ref().ex.lbr(e) == 0 && self.m.head_index_args(e) == self.m.head_index_args(p) {
-            let s = self.m.save();
-            if self.m.is_def_eq(e, p)? {
-                let n = *i;
-                *i += 1;
-                if occs.contains(n) {
-                    return Ok(self.m.st().bvar(off));
-                }
-                self.m.restore(s);
-            } else {
-                self.m.restore(s);
-            }
-        }
-        Ok(match self.m.st_ref().get(e) {
-            E::App(f, a) => {
-                let f2 = self.kabstract_occs(f, p, occs, off, i)?;
-                let a2 = self.kabstract_occs(a, p, occs, off, i)?;
-                self.m.st().app(f2, a2)
-            }
-            E::Proj(n, j, b) => {
-                let b2 = self.kabstract_occs(b, p, occs, off, i)?;
-                self.m.st().mk(E::Proj(n, j, b2))
-            }
-            E::MData(kv, b) => {
-                let b2 = self.kabstract_occs(b, p, occs, off, i)?;
-                self.m.st().mdata(kv, b2)
-            }
-            E::Let(n, t, v, b, nd) => {
-                let t2 = self.kabstract_occs(t, p, occs, off, i)?;
-                let v2 = self.kabstract_occs(v, p, occs, off, i)?;
-                let b2 = self.kabstract_occs(b, p, occs, off + 1, i)?;
-                self.m.st().mk(E::Let(n, t2, v2, b2, nd))
-            }
-            E::Lam(n, bi, d, b) => {
-                let d2 = self.kabstract_occs(d, p, occs, off, i)?;
-                let b2 = self.kabstract_occs(b, p, occs, off + 1, i)?;
-                self.m.st().lam(n, bi, d2, b2)
-            }
-            E::Pi(n, bi, d, b) => {
-                let d2 = self.kabstract_occs(d, p, occs, off, i)?;
-                let b2 = self.kabstract_occs(b, p, occs, off + 1, i)?;
-                self.m.st().pi(n, bi, d2, b2)
-            }
-            _ => e,
-        })
     }
 
     /// Lean's `getDoHaveVars` for a `have` declaration: its name (`this` without one), or the
@@ -2399,17 +2353,8 @@ impl<C: Core> Elab<C> {
         }
         let e = self.m.instantiate_mvars(e);
         let rt = self.rw_transparency;
-        let abst = match self.rw_occs.clone() {
-            Occs::All => self.m.with_transparency(rt, |m| m.kabstract(e, lhs))?,
-            occs => {
-                let old = self.m.transparency();
-                self.m.set_transparency(rt);
-                let mut i = 1;
-                let r = self.kabstract_occs(e, lhs, &occs, 0, &mut i);
-                self.m.set_transparency(old);
-                r?
-            }
-        };
+        let occs = &self.rw_occs;
+        let abst = self.m.with_transparency(rt, |m| m.kabstract(e, lhs, occs))?;
         if self.m.st_ref().ex.lbr(abst) == 0 {
             return err(format!("rewrite: did not find an occurrence of {} in {}", self.show(lhs), self.show(e)));
         }
@@ -2574,24 +2519,6 @@ impl<C: Core> Elab<C> {
 pub(super) enum Rule<'a> {
     Stx(&'a Syntax),
     Term(Expr),
-}
-
-/// Lean's `Occurrences`: which instances of a pattern, counted from 1, a rewrite abstracts.
-#[derive(Clone, Debug)]
-pub(super) enum Occs {
-    All,
-    Pos(Vec<u32>),
-    Neg(Vec<u32>),
-}
-
-impl Occs {
-    fn contains(&self, i: u32) -> bool {
-        match self {
-            Occs::All => true,
-            Occs::Pos(v) => v.contains(&i),
-            Occs::Neg(v) => !v.contains(&i),
-        }
-    }
 }
 
 #[cfg(test)]
