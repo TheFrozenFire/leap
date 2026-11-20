@@ -285,13 +285,19 @@ impl<'a> Checker<'a> {
         })?;
         Ok(en.export_level(l))
     }
-    pub fn sort(&mut self, e: Expr) -> Result<Level> {
-        let en = &mut self.en;
-        let v = en.eval_term(e)?;
-        let l = en.level_of_sort(v).map_err(|error| {
-            en.type_expected(error, e, format!("sort expected at expression {e}"))
-        })?;
-        Ok(en.export_level(l))
+    /// The level of the sort that the type `e` reduces to: its certified weak
+    /// head normal form must be a literal `Sort`, as in Lean's `ensure_sort`.
+    pub fn ensure_sort(&mut self, e: Expr) -> Result<Level> {
+        let w = self.whnf(e)?;
+        if let Node::Sort(l) = self.en.t.nodes[w as usize] {
+            Ok(l)
+        } else {
+            let lctx = self.local_context();
+            Err(Error::structured(
+                KernelException::TypeExpected { lctx, expr: e },
+                format!("type expected at expression {e}"),
+            ))
+        }
     }
     /// The source node, domain and body (with loose bound variable 0) of a function type.
     pub fn pi(&mut self, e: Expr) -> Result<(Expr, Expr, Expr)> {
