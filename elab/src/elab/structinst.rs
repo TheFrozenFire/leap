@@ -237,9 +237,7 @@ impl<C: Core> Elab<C> {
             let e = self.eta_struct_reduce(e, &top.order)?;
             let e = self.m.instantiate_mvars(e);
             let e = if self.in_pattern {
-                let vals: Vec<Expr> = ids.iter().map(|&id| self.m.fdecl(id).val.expect("a lifted parent's value")).collect();
-                let ab = self.m.st().abstract_fvars(e, &ids);
-                self.m.st().instantiate_rev(ab, &vals)
+                self.unfold_struct_lets(e, ids.iter().rev().copied())
             } else {
                 self.m.mk_let_fvars(&ids, e, true)?
             };
@@ -293,74 +291,38 @@ impl<C: Core> Elab<C> {
     /// and compact constructors.
     fn normalize_field_type(&mut self, d: Expr, top: &Top) -> R<Expr> {
         let d = self.m.instantiate_mvars(d);
-        let lctx = self.m.lctx();
-        let d = if self.m.st_ref().has_fvar(d) {
-            let mut ids = Vec::new();
-            let mut ctx = lctx;
+        let mut lets = Vec::new();
+        if self.m.st_ref().has_fvar(d) {
+            let mut ctx = self.m.lctx();
             while let Some((prev, x)) = self.m.ctx_tail(ctx) {
                 let decl = self.m.fdecl(x);
-                if decl.impl_detail && decl.val.is_some() { ids.push(x); }
+                if decl.impl_detail && decl.val.is_some() { lets.push(x); }
                 ctx = prev;
             }
-            let result = self.zeta_impl_details_in_props(d, &ids);
-            self.m.set_lctx(lctx);
-            result?
-        } else { d };
+        }
+        let d = if lets.is_empty() { d } else {
+            self.map_struct_expr(d, &mut |me, e| {
+                if !me.m.st_ref().has_fvar(e) { return Ok(Some(e)); }
+                if me.m.is_prop(e) {
+                    return Ok(Some(me.unfold_struct_lets(e, lets.iter().copied())));
+                }
+                Ok(None)
+            }, &mut |_, e| Ok(e))?
+        };
         let d = self.reduce_field_projs(d, &top.order);
         self.eta_struct_reduce(d, &top.order)
     }
 
-    /// `zetaDeltaImplDetailsInProps`. Visit the let declarations newest first so unfolding a value also
-    /// unfolds any earlier implementation-detail locals it uses.
-    fn zeta_impl_details_in_props(&mut self, e: Expr, ids: &[u32]) -> R<Expr> {
-        if !ids.iter().any(|&id| self.m.st().contains_fvar(e, id)) {
-            return Ok(e);
+    /// Unfold lifted let variables newest first so references to earlier lets in each value
+    /// are unfolded too. An applied let beta-reduces with its arguments.
+    fn unfold_struct_lets(&mut self, mut e: Expr, newest_first: impl Iterator<Item = u32>) -> Expr {
+        for id in newest_first {
+            if !self.m.st_ref().has_fvar(e) { break; }
+            let val = self.m.fdecl(id).val.expect("a lifted let");
+            let val = self.m.instantiate_mvars(val);
+            e = self.zeta_delta_fvar(e, id, val, &mut FxHashMap::default());
         }
-        if self.m.is_prop(e) {
-            let mut e = e;
-            for &id in ids {
-                let val = self.m.fdecl(id).val.expect("implementation-detail let");
-                let val = self.m.instantiate_mvars(val);
-                e = self.zeta_delta_fvar(e, id, val, &mut Default::default());
-            }
-            return Ok(e);
-        }
-        Ok(match self.m.st().get(e) {
-            E::App(f, a) => {
-                let f = self.zeta_impl_details_in_props(f, ids)?;
-                let a = self.zeta_impl_details_in_props(a, ids)?;
-                self.m.st().app(f, a)
-            }
-            E::Lam(x, bi, t, b) | E::Pi(x, bi, t, b) => {
-                let pi = matches!(self.m.st().get(e), E::Pi(..));
-                let t = self.zeta_impl_details_in_props(t, ids)?;
-                let y = self.m.push_local(x, t, None, bi, false);
-                let b = self.m.st().instantiate1(b, y);
-                let b = self.zeta_impl_details_in_props(b, ids)?;
-                let yid = self.m.fvar_id(y);
-                let b = self.m.st().abstract_fvars(b, &[yid]);
-                if pi { self.m.st().pi(x, bi, t, b) } else { self.m.st().lam(x, bi, t, b) }
-            }
-            E::Let(n, t, v, b, nd) => {
-                let t = self.zeta_impl_details_in_props(t, ids)?;
-                let v = self.zeta_impl_details_in_props(v, ids)?;
-                let x = self.m.push_local(n, t, Some(v), BI::Default, nd);
-                let b = self.m.st().instantiate1(b, x);
-                let b = self.zeta_impl_details_in_props(b, ids)?;
-                let id = self.m.fvar_id(x);
-                let b = self.m.st().abstract_fvars(b, &[id]);
-                self.m.st().mk(E::Let(n, t, v, b, nd))
-            }
-            E::MData(kv, x) => {
-                let x = self.zeta_impl_details_in_props(x, ids)?;
-                self.m.st().mk(E::MData(kv, x))
-            }
-            E::Proj(sn, i, x) => {
-                let x = self.zeta_impl_details_in_props(x, ids)?;
-                self.m.st().mk(E::Proj(sn, i, x))
-            }
-            _ => e,
-        })
+        e
     }
 
     /// Lean's `findParentProjStruct?`: the parent whose projection `name` ends, of `s` or else of its ancestors in
@@ -518,7 +480,7 @@ impl<C: Core> Elab<C> {
         }
         let parent = parent_field.parent;
         let (pt, proj) = match self.struct_inst_parent_type(top, parent, values)? {
-            Some(pt) => (pt, self.path_to_base_pub(parent, top.name).and_then(|p| p.last().copied())),
+            Some(result) => result,
             None => {
                 let c = self.const_fresh(parent);
                 let ty = self.m.infer(c)?;
@@ -600,9 +562,11 @@ impl<C: Core> Elab<C> {
 
     /// `getParentStructType?` reduces parent projections of `self` using the fields already inferred by the
     /// structure instance. A parent can depend on a preceding subobject, as `OrderTop` depends on `LE`.
-    fn struct_inst_parent_type(&mut self, top: &Top, parent: Name, fields: &FxHashMap<Name, Expr>) -> R<Option<Expr>> {
+    fn struct_inst_parent_type(&mut self, top: &Top, parent: Name, fields: &FxHashMap<Name, Expr>) -> R<Option<(Expr, Option<Name>)>> {
         self.parent_struct_type(top.name, parent, top.ty, |me, x, ty| {
             let ty = me.normalize_field_type(ty, top)?;
+            let id = me.m.fvar_id(x);
+            if !me.m.st().contains_fvar(ty, id) { return Ok(ty); }
             let ty = me.reduce_self_projs(ty, x, top, fields)?;
             me.normalize_field_type(ty, top)
         })
@@ -668,7 +632,7 @@ impl<C: Core> Elab<C> {
         let mut deferred = Vec::new();
         while let Some((parent, names)) = parents.pop_front() {
             if !names.iter().any(|n| remaining.contains(n)) || !names.iter().all(|n| allowed.contains(n)) { continue; }
-            let Some(ty) = self.struct_inst_parent_type(top, parent, &values)? else {
+            let Some((ty, _)) = self.struct_inst_parent_type(top, parent, &values)? else {
                 deferred.push((parent, names));
                 continue;
             };
@@ -1063,49 +1027,65 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Traverse shared subexpressions once, opening binders in their lexical local context.
     fn map_struct_expr(&mut self, e: Expr, pre: &mut impl FnMut(&mut Self, Expr) -> R<Option<Expr>>,
         post_app: &mut impl FnMut(&mut Self, Expr) -> R<Expr>) -> R<Expr> {
-        if let Some(v) = pre(self, e)? { return Ok(v); }
-        match self.m.st_ref().get(e) {
-            E::App(..) => {
-                let (f, args) = self.m.st_ref().app_args(e);
-                let args = args.to_vec();
-                let f2 = self.map_struct_expr(f, pre, post_app)?;
-                let mut args2 = Vec::with_capacity(args.len());
-                for &a in &args {
-                    args2.push(self.map_struct_expr(a, pre, post_app)?);
+        self.map_struct_expr_go(e, pre, post_app, &mut FxHashMap::default())
+    }
+
+    fn map_struct_expr_go(&mut self, e: Expr, pre: &mut impl FnMut(&mut Self, Expr) -> R<Option<Expr>>,
+        post_app: &mut impl FnMut(&mut Self, Expr) -> R<Expr>, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
+        if let Some(&result) = cache.get(&e) { return Ok(result); }
+        let result = if let Some(result) = pre(self, e)? {
+            result
+        } else {
+            match self.m.st_ref().get(e) {
+                E::App(..) => {
+                    let (f, args) = self.m.st_ref().app_args(e);
+                    let mut f = self.map_struct_expr_go(f, pre, post_app, cache)?;
+                    for a in args {
+                        let a = self.map_struct_expr_go(a, pre, post_app, cache)?;
+                        f = self.m.st().app(f, a);
+                    }
+                    post_app(self, f)?
                 }
-                let e2 = if f2 == f && args2 == args { e } else { self.m.st().apps(f2, &args2) };
-                post_app(self, e2)
+                E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
+                    let pi = matches!(self.m.st_ref().get(e), E::Pi(..));
+                    let d = self.map_struct_expr_go(d, pre, post_app, cache)?;
+                    let saved = self.m.lctx();
+                    let xv = self.m.push_local(x, d, None, bi, false);
+                    let b = self.m.st().instantiate1(b, xv);
+                    let result = self.map_struct_expr_go(b, pre, post_app, cache).and_then(|b| {
+                        if pi { self.m.mk_forall(&[xv], b) } else { self.m.mk_lambda(&[xv], b) }
+                    });
+                    self.m.set_lctx(saved);
+                    result?
+                }
+                E::Let(x, t, v, b, nd) => {
+                    let t = self.map_struct_expr_go(t, pre, post_app, cache)?;
+                    let v = self.map_struct_expr_go(v, pre, post_app, cache)?;
+                    let saved = self.m.lctx();
+                    let xv = self.m.push_local(x, t, Some(v), BI::Default, nd);
+                    let b = self.m.st().instantiate1(b, xv);
+                    let body = self.map_struct_expr_go(b, pre, post_app, cache);
+                    self.m.set_lctx(saved);
+                    let id = self.m.fvar_id(xv);
+                    let b = self.m.st().abstract_fvars(body?, &[id]);
+                    self.m.st().mk(E::Let(x, t, v, b, nd))
+                }
+                E::MData(kv, b) => {
+                    let b = self.map_struct_expr_go(b, pre, post_app, cache)?;
+                    self.m.st().mdata(kv, b)
+                }
+                E::Proj(s, i, b) => {
+                    let b = self.map_struct_expr_go(b, pre, post_app, cache)?;
+                    self.m.st().mk(E::Proj(s, i, b))
+                }
+                _ => e,
             }
-            E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
-                let pi = matches!(self.m.st_ref().get(e), E::Pi(..));
-                let d = self.map_struct_expr(d, pre, post_app)?;
-                let xv = self.m.push_local(x, d, None, bi, false);
-                let b = self.m.st().instantiate1(b, xv);
-                let b = self.map_struct_expr(b, pre, post_app)?;
-                if pi { self.m.mk_forall(&[xv], b) } else { self.m.mk_lambda(&[xv], b) }
-            }
-            E::Let(x, t, v, b, nd) => {
-                let t = self.map_struct_expr(t, pre, post_app)?;
-                let v = self.map_struct_expr(v, pre, post_app)?;
-                let xv = self.m.push_local(x, t, Some(v), BI::Default, nd);
-                let b = self.m.st().instantiate1(b, xv);
-                let b = self.map_struct_expr(b, pre, post_app)?;
-                let id = self.m.fvar_id(xv);
-                let b = self.m.st().abstract_fvars(b, &[id]);
-                Ok(self.m.st().mk(E::Let(x, t, v, b, nd)))
-            }
-            E::MData(kv, b) => {
-                let b = self.map_struct_expr(b, pre, post_app)?;
-                Ok(self.m.st().mdata(kv, b))
-            }
-            E::Proj(s, i, b) => {
-                let b = self.map_struct_expr(b, pre, post_app)?;
-                Ok(self.m.st().mk(E::Proj(s, i, b)))
-            }
-            _ => Ok(e),
-        }
+        };
+        cache.insert(e, result);
+        Ok(result)
     }
 
     /// Lean's `etaStruct?`: `x` for `S.mk params x.1 … x.n`, `n > 0` and `S` among `structs`, each `x.i` a native
@@ -1162,6 +1142,6 @@ impl<C: Core> Elab<C> {
 
     /// `etaStruct?`'s `sameParams`: pairwise definitionally equal, at a new metavariable context depth.
     fn same_params(&mut self, a: &[Expr], b: &[Expr]) -> bool {
-        a.len() == b.len() && a.iter().zip(b).all(|(&p, &q)| self.m.new_depth(|m| m.is_def_eq(p, q).unwrap_or(false)))
+        a.len() == b.len() && self.m.new_depth(|m| a.iter().zip(b).all(|(&p, &q)| m.is_def_eq(p, q).unwrap_or(false)))
     }
 }

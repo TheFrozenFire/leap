@@ -121,7 +121,7 @@ impl<C: Core> Elab<C> {
             if reuse {
                 let (base_class, field) = self.field_origin(class, names[i])?;
                 if base_class != class
-                    && let Some(base_ty) = self.parent_struct_type(class, base_class, expected, |_, _, ty| Ok(ty))?
+                    && let Some((base_ty, _)) = self.parent_struct_type(class, base_class, expected, |_, _, ty| Ok(ty))?
                 {
                     let saved = self.m.save();
                     let reused = match self.m.synth_instance(base_ty) {
@@ -327,7 +327,7 @@ impl<C: Core> Elab<C> {
     /// through the projections of `getPathToBaseStructure?`. A structure instance can resolve a dependency on
     /// `self` using its inferred fields. Return `None` if the parent type still depends on the instance.
     pub(super) fn parent_struct_type(&mut self, s: Name, parent: Name, ty: Expr,
-        reduce_self: impl FnOnce(&mut Self, Expr, Expr) -> R<Expr>) -> R<Option<Expr>> {
+        normalize: impl FnOnce(&mut Self, Expr, Expr) -> R<Expr>) -> R<Option<(Expr, Option<Name>)>> {
         let Some(path) = self.path_to_base_pub(parent, s) else { return Ok(None) };
         let lctx = self.m.lctx();
         let self_n = self.m.n("self");
@@ -335,7 +335,7 @@ impl<C: Core> Elab<C> {
         let xid = self.m.fvar_id(x);
         let r = (|| {
             let mut e = x;
-            for proj in path {
+            for &proj in &path {
                 let t = self.m.infer(e)?;
                 let t = self.m.whnf(t);
                 let (h, params) = self.m.st().app_args(t);
@@ -346,12 +346,8 @@ impl<C: Core> Elab<C> {
             }
             let pt = self.m.infer(e)?;
             let pt = self.m.whnf(pt);
-            let instantiated = self.m.instantiate_mvars(pt);
-            if !self.m.st().contains_fvar(instantiated, xid) {
-                return Ok(Some(pt));
-            }
-            let pt = reduce_self(self, x, instantiated)?;
-            Ok((!self.m.st().contains_fvar(pt, xid)).then_some(pt))
+            let pt = normalize(self, x, pt)?;
+            Ok((!self.m.st().contains_fvar(pt, xid)).then(|| (pt, path.last().copied())))
         })();
         self.m.set_lctx(lctx);
         r
