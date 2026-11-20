@@ -20,6 +20,8 @@ pub(super) struct Discr {
 /// Lean's `MatchAltView`: the patterns and right-hand side of one alternative.
 #[derive(Clone)]
 pub(super) struct AltView {
+    pub(super) reference: Syntax,
+    pub(super) lhs: Syntax,
     pub(super) patterns: Vec<Syntax>,
     pub(super) rhs: Syntax,
 }
@@ -35,7 +37,7 @@ struct DepElim {
 impl<C: Core> Elab<C> {
     /// `match` (Lean's `elabMatch`).
     pub(super) fn elab_match(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let alts = self.match_alt_views(stx);
+        let alts = self.match_alt_views(&stx.arg(5));
         // `elabMatchSyntax`: a match with quotation patterns is a syntax match (`match_syntax.expand`).
         if alts.iter().any(|a| a.patterns.iter().any(|p| self.is_quot(p) || p.kind() == self.k.named_pattern && self.is_quot(&p.arg(3)))) {
             let term = self.expand_syntax_match(stx)?;
@@ -160,16 +162,16 @@ impl<C: Core> Elab<C> {
 
     /// The alternatives of a `match`, `| p₁ | p₂ => rhs` as one alternative per pattern sequence (Lean's
     /// `expandMatchAlts?`).
-    pub(super) fn match_alt_views(&self, stx: &Syntax) -> Vec<AltView> {
+    pub(super) fn match_alt_views(&self, alts: &Syntax) -> Vec<AltView> {
         let mut out = Vec::new();
-        for alt in stx.arg(5).arg(0).args() {
+        for alt in alts.arg(0).args() {
             let rhs = alt.arg(3);
             for group in alt.arg(1).args() {
                 if group.atom_val() == Some("|") {
                     continue;
                 }
                 let patterns: Vec<Syntax> = group.args().iter().filter(|p| p.atom_val() != Some(",")).cloned().collect();
-                out.push(AltView { patterns, rhs: rhs.clone() });
+                out.push(AltView { reference: alt.clone(), lhs: group.clone(), patterns, rhs: rhs.clone() });
             }
         }
         out
@@ -628,7 +630,7 @@ impl<C: Core> Elab<C> {
                 .map(|a| {
                     let mut patterns = wildcards.clone();
                     patterns.extend(a.patterns);
-                    AltView { patterns, rhs: a.rhs }
+                    AltView { patterns, ..a }
                 })
                 .collect();
             let mut new_discrs = Vec::new();
@@ -882,7 +884,7 @@ impl<C: Core> Elab<C> {
             names.reverse();
             let mut pats = a.patterns.clone();
             pats.extend(names.into_iter().map(Syntax::ident));
-            new_alts.push(AltView { patterns: pats, rhs: a.rhs });
+            new_alts.push(AltView { patterns: pats, ..a });
         }
         Ok((discrs, ys, mt2, new_alts, true))
     }
@@ -1029,7 +1031,7 @@ impl<C: Core> Elab<C> {
             explicit.push(id);
         }
         // `elabPatterns`.
-        let (ps, mt) = self.with_synthesize(|me| me.elab_patterns(&patterns, discrs.len(), match_type))?;
+        let (ps, mt) = self.with_ref(&alt.lhs, |me| me.with_synthesize(|me| me.elab_patterns(&patterns, discrs.len(), match_type)))?;
         let (decls, pats, mt) = self.to_dep_elim_patterns(&explicit, &ps, mt)?;
         let eqs = self.alt_eqs(discrs, &pats)?;
         let mt = self.m.instantiate_mvars(mt);
@@ -1084,15 +1086,40 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
+    /// Lean's `checkNumPatterns`: a missing pattern becomes a hole after the diagnostic.
+    pub(super) fn check_num_patterns(&mut self, pats: &[Syntax], expected: usize) -> R<Vec<Syntax>> {
+        let actual = pats.len();
+        if actual == expected {
+            return Ok(pats.to_vec());
+        }
+        let kind = if actual < expected { "Not enough" } else { "Too many" };
+        let shown = pats.iter().map(|p| p.text(&self.m.st_ref().names)).collect::<Vec<_>>().join(", ");
+        let text = format!("{kind} patterns in match alternative: Expected {expected}, but found {actual}:\n  {shown}");
+        let base = crate::meta::Msg::PatternCount { expected, patterns: pats.to_vec() };
+        let mut message = crate::meta::ErrMsg::structured(text, base, self.m.lctx());
+        let reference = self.get_ref().clone();
+        message.set_ref(&reference);
+        if actual > expected {
+            return Err(crate::meta::Ex::Error(message));
+        }
+        self.log_at(&reference, super::log::Severity::Error, message)?;
+        let mut pats = pats.to_vec();
+        pats.resize(expected, self.hole());
+        Ok(pats)
+    }
+
+    pub(super) fn with_pattern_elab_config<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let pattern = std::mem::replace(&mut self.in_pattern, true);
+        let recover = std::mem::replace(&mut self.err_to_sorry, false);
+        let result = f(self);
+        self.err_to_sorry = recover;
+        self.in_pattern = pattern;
+        result
+    }
+
     /// Lean's `elabPatterns`: each pattern elaborated in pattern mode against the match type's next domain.
     pub(super) fn elab_patterns(&mut self, stxs: &[Syntax], num_discrs: usize, match_type: Expr) -> R<(Vec<Expr>, Expr)> {
-        let mut stxs = stxs.to_vec();
-        if stxs.len() < num_discrs {
-            return err(format!("Not enough patterns in match alternative: expected {num_discrs}, found {}", stxs.len()));
-        }
-        if stxs.len() > num_discrs {
-            return err(format!("Too many patterns in match alternative: expected {num_discrs}, found {}", stxs.len()));
-        }
+        let mut stxs = self.check_num_patterns(stxs, num_discrs)?;
         let mut mt = match_type;
         let mut out = Vec::new();
         for (idx, p) in stxs.drain(..).enumerate() {

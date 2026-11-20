@@ -33,7 +33,7 @@ impl<C: Core> Elab<C> {
         if discrs.iter().any(|d| d.is_missing() || d.arg(1).is_missing()) {
             return Err(Ex::Abort);
         }
-        let alts = self.do_match_alt_views(&stx.arg(6));
+        let alts = self.match_alt_views(&stx.arg(6));
         // Non-atomic discriminants elaborated first, as independent problems (`expandNonAtomicDiscrs?`).
         if !discrs.iter().all(|d| self.is_atomic_do_discr(&d.arg(1))) {
             let mut sep = Vec::new();
@@ -225,13 +225,6 @@ impl<C: Core> Elab<C> {
         self.with_duplicable_cont(ctx, dec, info, caller)
     }
 
-    fn do_match_alt_views(&self, alts: &Syntax) -> Vec<AltView> {
-        alts.arg(0).args().iter().map(|alt| {
-            let patterns = alt.arg(1).arg(0).args().iter().step_by(2).cloned().collect();
-            AltView { patterns, rhs: alt.arg(3) }
-        }).collect()
-    }
-
     /// `isAtomicDiscr`, a term `exprToSyntax` made included.
     fn is_atomic_do_discr(&self, d: &Syntax) -> bool {
         d.is_ident() || d.kind() == self.k.explicit && d.arg(1).is_ident() || d.kind() == self.k.synthetic_hole || d.kind() == self.k.expr_stx
@@ -261,7 +254,7 @@ impl<C: Core> Elab<C> {
             let mut lhss = Vec::new();
             let mut rhss = Vec::new();
             for a in &alts {
-                let (l, r) = self.do_match_alt(ctx, &discrs, mt, a, dec.clone())?;
+                let (l, r) = self.with_ref(&a.reference, |me| me.do_match_alt(ctx, &discrs, mt, a, dec.clone()))?;
                 lhss.push(l);
                 rhss.push(r);
             }
@@ -357,6 +350,25 @@ impl<C: Core> Elab<C> {
         Ok(mt)
     }
 
+    /// Do match alternatives elaborate directly against successive discriminant types.
+    fn elab_do_patterns(&mut self, stxs: &[Syntax], num_discrs: usize, mut mt: Expr) -> R<Vec<Expr>> {
+        let stxs = self.check_num_patterns(stxs, num_discrs)?;
+        let mut result = Vec::with_capacity(stxs.len());
+        for stx in stxs {
+            mt = self.m.whnf(mt);
+            let E::Pi(_, _, dom, body) = self.m.st_ref().get(mt) else {
+                return err(format!("unexpected match type {}", self.show(mt)));
+            };
+            let pattern = self.with_synthesize(|me| me.with_pattern_elab_config(|me| {
+                let term = me.elab_term(&stx, Some(dom), true, false)?;
+                me.ensure_has_type(Some(dom), term)
+            }))?;
+            result.push(pattern);
+            mt = self.m.st().instantiate1(body, pattern);
+        }
+        Ok(result)
+    }
+
     /// `elabMatchAlt`: the alternative's left-hand side and its sequence continued by `dec`, abstracted over the
     /// pattern variables and the equations (a `Unit` thunk without them).
     fn do_match_alt(&mut self, ctx: &DoCtx<C>, discrs: &[Discr], mt: Expr, alt: &AltView, dec: DoCont<C>) -> R<(AltLhs, Expr)> {
@@ -370,8 +382,8 @@ impl<C: Core> Elab<C> {
                 let x = self.m.push_binder(n, t, None, BI::Default, false);
                 explicit.push(self.m.fvar_id(x));
             }
-            let (ps, mt2) = self.with_synthesize(|me| me.elab_patterns(&patterns, discrs.len(), mt))?;
-            let (decls, pats, _) = self.to_dep_elim_patterns(&explicit, &ps, mt2)?;
+            let ps = self.with_ref(&alt.lhs, |me| me.with_synthesize(|me| me.elab_do_patterns(&patterns, discrs.len(), mt)))?;
+            let (decls, pats, _) = self.to_dep_elim_patterns(&explicit, &ps, mt)?;
             let eqs = self.alt_eqs(discrs, &pats)?;
             let rhs = self.elab_do_seq(ctx, &alt.rhs, dec, true)?;
             let mut xs: Vec<Expr> = decls.iter().map(|&x| self.m.st().fvar(x)).collect();

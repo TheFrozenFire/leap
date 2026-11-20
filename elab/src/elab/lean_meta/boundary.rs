@@ -1460,10 +1460,15 @@ pub(super) fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R
     let Some(s) = m.structure() else { return Ok(None) };
     let lean = match &s.base {
         Msg::Text => "Leap.throwText",
+        Msg::PatternCount { .. } => "Leap.throwMatchPatternCount",
         Msg::Throw { lean, .. } => lean.name(),
     };
     let mut args: Vec<State> = match &s.base {
         Msg::Text => vec![State(mk_string(m))],
+        Msg::PatternCount { expected, patterns } => {
+            let pats = patterns.iter().map(|p| super::syntax::to_lean(&mut rt.host, p)).collect::<Vec<_>>();
+            vec![State(bx(*expected)), State(lean_rt::prims::array::mk_array(&pats))]
+        }
         Msg::Throw { args, .. } => args.iter().map(|&x| State(expr(&mut rt.host, x))).collect(),
     };
     let mut k = meta_action(rt, lean, &mut args)?;

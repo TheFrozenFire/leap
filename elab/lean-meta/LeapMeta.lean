@@ -507,6 +507,10 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
 def throwDoResultTypeMismatch (contType elementType : Expr) : MetaM Unit :=
   throwError (Lean.Elab.Do.mkMonadicResultTypeMismatchError contType elementType)
 
+def throwMatchPatternCount (expected : Nat) (patterns : Array Syntax) : MetaM Unit := do
+  Meta.Match.throwIncorrectNumberOfPatternsAt (← getRef)
+    (if patterns.size < expected then "Not enough" else "Too many") expected patterns.size patterns.toList
+
 def throwDoDependentMatch (block result : Expr) : MetaM Unit := do
   throwError "Dependent match is not supported when the result type of the `do` block \
     {indentExpr block}\n is different to the result type of the `match` \

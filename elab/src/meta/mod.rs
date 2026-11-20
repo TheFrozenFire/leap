@@ -111,6 +111,7 @@ impl HintSuggestion {
 #[derive(Clone)]
 pub enum Msg {
     Text,
+    PatternCount { expected: usize, patterns: Vec<crate::syntax::Syntax> },
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
@@ -119,7 +120,7 @@ pub enum Msg {
 impl Msg {
     pub(crate) fn roots(&self) -> &[crate::expr::Expr] {
         match self {
-            Msg::Text => &[],
+            Msg::Text | Msg::PatternCount { .. } => &[],
             Msg::Throw { args, .. } => args,
         }
     }
