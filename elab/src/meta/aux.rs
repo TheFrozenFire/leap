@@ -113,7 +113,7 @@ mod tests {
         let ty = store.sort(level);
         for i in 0..193 {
             let name = store.names.of(&format!("aux{i}"));
-            aux.push(Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: crate::env::Hints::Opaque,, all: Block::Alone, partial: false }, unsafe_: false });
+            aux.push(Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: crate::env::Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: false });
         }
         let first = aux.snapshot(&mut store);
         let name = first.declarations[0].name;

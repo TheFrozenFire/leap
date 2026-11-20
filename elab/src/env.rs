@@ -206,8 +206,6 @@ pub struct StructuralEqnInfo {
     pub module: u32,
 }
 
-/// Snapshot declarations retain their wire representation until a caller needs their kernel data.
-#[derive(Default)]
 /// The constant records of the snapshot in `dir`, after its format word.
 fn const_records(dir: &Path) -> &'static [u8] {
     let path = dir.join("consts.bin");
@@ -217,6 +215,8 @@ fn const_records(dir: &Path) -> &'static [u8] {
     &bytes[4..]
 }
 
+/// Snapshot declarations retain their wire representation until a caller needs their kernel data.
+#[derive(Default)]
 struct ImportedConstants {
     bytes: &'static [u8],
     starts: Vec<usize>,
