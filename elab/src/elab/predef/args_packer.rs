@@ -282,11 +282,11 @@ impl<C: Core> Elab<C> {
         let motive = self.m.mk_lambda(&[x], sort)?;
         let saved = self.m.lctx();
         let r = (|| {
-            let n1 = self.m.fresh_name("_x");
+            let n1 = self.macro_scoped("_x");
             let y1 = self.m.push_local(n1, ab[0], None, BI::Default, false);
             let b1 = body_of(self, types[i], y1)?;
             let minor1 = self.m.mk_lambda(&[y1], b1)?;
-            let n2 = self.m.fresh_name("_x");
+            let n2 = self.macro_scoped("_x");
             let y2 = self.m.push_local(n2, ab[1], None, BI::Default, false);
             let b2 = self.mutual_codomain_go(types, y2, i + 1, u)?;
             let minor2 = self.m.mk_lambda(&[y2], b2)?;
@@ -314,7 +314,7 @@ impl<C: Core> Elab<C> {
         let domain = self.mutual_pack_type(&ds)?;
         let saved = self.m.lctx();
         let r = (|| {
-            let n = self.m.fresh_name("x");
+            let n = self.macro_scoped("x");
             let x = self.m.push_local(n, domain, None, BI::Default, false);
             let codomain = self.mutual_mk_codomain(&ts, x)?;
             self.m.mk_forall(&[x], codomain)
@@ -338,7 +338,7 @@ impl<C: Core> Elab<C> {
                 } else {
                     let saved = self.m.lctx();
                     let r = (|| {
-                        let n = self.m.fresh_name("_x");
+                        let n = self.macro_scoped("_x");
                         let y = self.m.push_local(n, ab[1], None, BI::Default, false);
                         let inr = self.const_app("PSum.inr", &us, &[ab[0], ab[1], y]);
                         let codomain2 = self.m.st().beta(motive, &[inr]);

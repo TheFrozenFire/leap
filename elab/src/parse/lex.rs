@@ -29,6 +29,8 @@ pub struct Tok {
 pub struct LexError {
     pub pos: usize,
     pub msg: &'static str,
+    /// Whether `msg` is what was expected (`mkErrorAt`) rather than what was unexpected (`mkUnexpectedErrorAt`).
+    pub expected: bool,
 }
 
 type R<T> = Result<T, LexError>;
@@ -54,7 +56,7 @@ impl<'a> Lexer<'a> {
         i + self.get(i).map_or(1, |c| c.len_utf8())
     }
     fn err<T>(pos: usize, msg: &'static str) -> R<T> {
-        Err(LexError { pos, msg })
+        Err(LexError { pos, msg, expected: false })
     }
 
     /// Whitespace and comments from `i` (Lean's `whitespace`): `/--` and `/-!` are tokens, not comments.
@@ -155,7 +157,8 @@ impl<'a> Lexer<'a> {
             } else {
                 match tk {
                     Some(n) => self.mk(Kind::Atom, i, i + n),
-                    None => Self::err(i, "unexpected token"),
+                    // `mkTokenAndFixPos` without a token.
+                    None => Err(LexError { pos: i, msg: "token", expected: true }),
                 }
             }
         }

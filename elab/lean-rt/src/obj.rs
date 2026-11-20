@@ -98,6 +98,40 @@ pub fn check_live(o: O, what: &str) {
 pub unsafe fn other(o: O) -> u8 {
     unsafe { (*o).other }
 }
+/// The top bit of `m_other` on an array, scalar array or string: the linearity mark `markLinear` sets. Every copy of
+/// a marked value is marked; copying a shared marked value is an error under `LEAN_ABORT_ON_NONLINEAR`.
+pub const LINEAR_MARK: u8 = 0x80;
+#[inline(always)]
+pub unsafe fn is_marked_linear(o: O) -> bool {
+    unsafe { (*o).other & LINEAR_MARK != 0 }
+}
+/// Mark `o`, which must be exclusive, linear.
+#[inline(always)]
+pub unsafe fn set_linear_mark(o: O) {
+    unsafe { (*o).other |= LINEAR_MARK }
+}
+/// Give `copy`, a fresh copy of `src`, `src`'s linearity mark.
+#[inline(always)]
+pub unsafe fn carry_linear_mark(src: O, copy: O) {
+    unsafe {
+        if is_marked_linear(src) {
+            set_linear_mark(copy);
+        }
+    }
+}
+/// Check that `src`, about to be copied because it is shared, is not marked linear (`what` names its kind), when
+/// `LEAN_ABORT_ON_NONLINEAR` asks for the check.
+pub unsafe fn check_linear(src: O, what: &str) {
+    if unsafe { is_marked_linear(src) } && std::env::var_os("LEAN_ABORT_ON_NONLINEAR").is_some() {
+        eprintln!("INTERNAL PANIC: {what} was used non-linearly");
+        std::process::exit(1);
+    }
+}
+/// The element size of a scalar array.
+#[inline(always)]
+pub unsafe fn sarray_elem(o: O) -> usize {
+    unsafe { ((*o).other & !LINEAR_MARK) as usize }
+}
 /// `lean_obj_tag`: the constructor index of a boxed scalar or an object.
 #[inline(always)]
 pub fn obj_tag(o: O) -> usize {
@@ -996,7 +1030,7 @@ unsafe fn byte_size(o: O) -> usize {
         }
         match t {
             ARRAY => 24 + 8 * array_cap(o),
-            SCALAR_ARRAY => 24 + (*o).other as usize * array_cap(o),
+            SCALAR_ARRAY => 24 + sarray_elem(o) * array_cap(o),
             STRING => 32 + str_cap(o),
             CLOSURE => 24 + 8 * closure_fixed(o),
             PROMISE | REF | THUNK | TASK => if (*o).other == CELL_CONTEXT { 32 } else { 24 },
@@ -1132,6 +1166,7 @@ pub unsafe fn copy_array(o: O, cap: usize) -> O {
     unsafe {
         let n = array_size(o);
         let r = alloc_array(n, cap.max(n));
+        carry_linear_mark(o, r);
         for i in 0..n {
             let x = array_get(o, i);
             inc(x);

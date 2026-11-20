@@ -224,7 +224,7 @@ fn encode_state<C: Core>(rt: &mut Rt<H<C>>, inp: O, st: &St) -> R<O> {
     let recovered: Vec<O> = st
         .recovered
         .iter()
-        .map(|(p, e)| {
+        .map(|(p, _, e)| {
             let empty = syntax_stack(&mut rt.host, inp, &[], 0);
             let e = error(&mut rt.host, inp, e);
             pair(bx(*p as usize), pair(empty, e))
@@ -252,8 +252,13 @@ fn decode_state<C: Core>(rt: &mut Rt<H<C>>, s: O, st: &mut St) -> R<()> {
         st.recovered = (0..array_size(recovered))
             .map(|i| {
                 let r = array_get(recovered, i);
-                let e = ctor_get(ctor_get(r, 1), 1);
-                Ok((nat(ctor_get(r, 0))? as u32, decode_error(&mut rt.host, e)?))
+                let (stack, e) = (ctor_get(ctor_get(r, 1), 0), ctor_get(ctor_get(r, 1), 1));
+                // The stack's `lastTrailing`, which is all `mkErrorMessage` reads of it.
+                let mut at = St::new(0, 0);
+                let raw = ctor_get(stack, 0);
+                at.stack = (0..array_size(raw)).map(|i| decode_stx(&mut rt.host, array_get(raw, i))).collect::<R<_>>()?;
+                at.drop = nat(ctor_get(stack, 1))?;
+                Ok((nat(ctor_get(r, 0))? as u32, at.last_trailing(), decode_error(&mut rt.host, e)?))
             })
             .collect::<R<_>>()?;
     }

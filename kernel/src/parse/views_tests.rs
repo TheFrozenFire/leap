@@ -253,6 +253,36 @@ fn base_declarations_belong_to_the_base_module_given() {
 }
 
 #[test]
+fn giving_a_base_owner_again_does_nothing() {
+    let mut b = base();
+    let n = b.input.env.name("hp");
+    b.input.base_modules(&[vec![], vec![]]).unwrap();
+    b.input.base_owner(n, 1).unwrap();
+    b.input.base_owner(n, 1).unwrap();
+    assert!(b.input.base_owner(n, 0).is_err());
+    assert_eq!(resolved(&mut b.input, 2, &[1], n), n);
+}
+
+#[test]
+fn an_identical_redeclaration_keeps_a_base_declaration_unowned() {
+    let mut b = base();
+    let n = b.input.env.name("hp");
+    let p = b.p;
+    module(&mut b.input, 0, &[], |input| {
+        assert_eq!(input.declaration_name(n), n);
+        input.declare(Declaration::Axiom { signature: Signature { name: n, params: vec![], ty: p }, unsafe_: false })?;
+        input.flush()
+    })
+    .unwrap();
+    // Another module, not importing the first, still sees the base declaration.
+    module(&mut b.input, 1, &[], |input| {
+        assert!(input.declared(n));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn only_declaration_name_makes_copy_names() {
     let mut b = base();
     let copy = b.input.env.name("x._leap_copy");
