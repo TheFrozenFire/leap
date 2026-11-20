@@ -13,7 +13,7 @@
 //! record of a namespace only auxiliary constants are in, left out.
 //! A module is compatible when what importers read is: the exported constants in their export forms, the
 //! elaboration-data records and the parser entries.
-use crate::env::{Const, Block, Kind, Store};
+use crate::env::{Const, Kind, Store};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level, Levels};
 use crate::name::Name;
@@ -1171,7 +1171,7 @@ mod diagnostic_tests {
         let y=st.app(f,b);
         let x=st.lam(Name::ANON,crate::expr::BI::Default,prop,x);
         let y=st.lam(Name::ANON,crate::expr::BI::Default,prop,y);
-        let constant=|value| Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def { value,hints:crate::env::Hints::Abbrev, all: Block::Alone, partial: false },unsafe_:false};
+        let constant=|value| Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def { value,hints:crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },unsafe_:false};
         let stock=crate::build::write::Writer::module(&st,&[&constant(x)],&FxHashMap::default());
         let ours=crate::build::write::Writer::module(&st,&[&constant(y)],&FxHashMap::default());
         let d=term_difference(&stock,&ours,"definition",None);
@@ -1190,7 +1190,7 @@ mod diagnostic_tests {
         let b=st.names.of("y");
         let x=st.lam(a,crate::expr::BI::Default,prop,body);
         let y=st.lam(b,crate::expr::BI::Implicit,prop,body);
-        let constant=|value| Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def { value,hints:crate::env::Hints::Abbrev, all: Block::Alone, partial: false },unsafe_:false};
+        let constant=|value| Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def { value,hints:crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },unsafe_:false};
         let stock=crate::build::write::Writer::module(&st,&[&constant(x)],&FxHashMap::default());
         let ours=crate::build::write::Writer::module(&st,&[&constant(y)],&FxHashMap::default());
         assert_eq!(term_difference(&stock,&ours,"definition",None)["path"],serde_json::json!(["value"]));
@@ -1206,8 +1206,8 @@ mod diagnostic_tests {
         let one=st.lv.of_nat(1);
         let sort=st.sort(one);
         let value=st.cnst(proof,&[]);
-        let root=Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def { value,hints:crate::env::Hints::Abbrev, all: Block::Alone, partial: false },unsafe_:false};
-        let theorem=|ty| Const {name:proof,lparams:vec![],ty,kind:Kind::Thm { value:prop, all: Block::Alone },unsafe_:false};
+        let root=Const {name:n,lparams:vec![],ty:prop,kind:Kind::Def { value,hints:crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },unsafe_:false};
+        let theorem=|ty| Const {name:proof,lparams:vec![],ty,kind:Kind::Thm { value:prop, all: crate::env::Block::Alone },unsafe_:false};
         let stock=crate::build::write::Writer::module(&st,&[&root,&theorem(prop)],&FxHashMap::default());
         let ours=crate::build::write::Writer::module(&st,&[&root,&theorem(sort)],&FxHashMap::default());
         let d=term_difference_in(Store::empty(),&crate::env::Env::new(vec![]),&stock,&ours,"definition",true);

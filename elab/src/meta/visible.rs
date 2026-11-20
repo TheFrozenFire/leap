@@ -2,7 +2,7 @@
 //! what a build of M sees.
 use super::Meta;
 use crate::info::ALWAYS;
-use crate::env::{Const, Block, Kind, RecRule};
+use crate::env::{Const, Kind, RecRule};
 use crate::expr::Expr;
 use crate::modules::Exported;
 use crate::name::Name;
@@ -346,7 +346,7 @@ mod tests {
         let prototype = Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
         m.aux.push(prototype.clone());
         let before = m.environment_checkpoint();
-        m.add_const(Const { kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, ..prototype }, Exported::AsIs);
+        m.add_const(Const { kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, ..prototype }, Exported::AsIs);
         assert!(matches!(m.find(name).unwrap().kind, Kind::Def { .. }));
         assert!(matches!(m.env.get(name).unwrap().kind, Kind::Def { .. }));
         assert!(m.restore_environment(&before));

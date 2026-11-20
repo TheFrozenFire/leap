@@ -1,6 +1,6 @@
 //! Auxiliary constants in declaration order, indexed by name. A later declaration of the same name shadows
 //! its earlier entry, as when a recursive definition replaces its provisional axiom.
-use crate::{env::{Block, Const, Kind, Store}, name::Name};
+use crate::{env::{Const, Kind, Store}, name::Name};
 use rustc_hash::FxHashMap;
 
 #[derive(Clone, Default)]
@@ -113,7 +113,7 @@ mod tests {
         let ty = store.sort(level);
         for i in 0..193 {
             let name = store.names.of(&format!("aux{i}"));
-            aux.push(Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: crate::env::Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: false });
+            aux.push(Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: crate::env::Hints::Opaque, all: crate::env::Block::Alone, partial: false }, unsafe_: false });
         }
         let first = aux.snapshot(&mut store);
         let name = first.declarations[0].name;

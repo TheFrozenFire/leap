@@ -1,6 +1,6 @@
 //! Definitional equality with metavariable assignment (Lean's `ExprDefEq.lean`).
 use super::{Ex, MKind, Meta, R, Transparency as T};
-use crate::env::{Hints, Block, Kind, TCache};
+use crate::env::{Hints, Kind, TCache};
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
 use crate::name::Name;
@@ -2522,12 +2522,12 @@ mod tests {
         let ty = m.st.pi(Name::ANON, BI::Default, nat, nat);
         let zero = m.st.nat_lit(0);
         let value = m.st.lam(Name::ANON, BI::Default, nat, zero);
-        m.env.push(Const { name: f, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: Hints::Regular(1), all: Block::Alone, partial: false }, unsafe_: false });
+        m.env.push(Const { name: f, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: Hints::Regular(1), all: crate::env::Block::Alone, partial: false }, unsafe_: false });
         let f = m.st.cnst(f, &[]);
         let arg = m.st.bvar(0);
         let body = m.st.app(f, arg);
         let value = m.st.lam(Name::ANON, BI::Default, nat, body);
-        m.env.push(Const { name: g, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: Hints::Regular(2), all: Block::Alone, partial: false }, unsafe_: false });
+        m.env.push(Const { name: g, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: Hints::Regular(2), all: crate::env::Block::Alone, partial: false }, unsafe_: false });
         let g = m.st.cnst(g, &[]);
         let arg = m.push_local(Name::ANON, nat, None, BI::Default, false);
         let fa = m.st.app(f, arg);

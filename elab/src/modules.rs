@@ -4,7 +4,7 @@
 //! A build of M imports `import all M` at Lean's exported level (`importModulesCore`): a module's data is loaded when
 //! it is reached along imports that are each public or under `import all`, and its private part (the bodies of the
 //! definitions it does not expose, its private declarations) when every import on the way is `import all`.
-use crate::env::{Const, Env, Block, Kind};
+use crate::env::{Const, Env, Kind};
 use crate::name::{Name, Names, NameDelta};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
@@ -131,7 +131,7 @@ mod tests {
     #[test]
     fn unread_dependency_axiom_views_are_shared_by_saved_branches() {
         let original = Const { name: Name(7), lparams: vec![Name(8)], ty: crate::expr::Expr(9),
-            kind: Kind::Thm { value: crate::expr::Expr(10), all: Block::Alone }, unsafe_: true };
+            kind: Kind::Thm { value: crate::expr::Expr(10), all: crate::env::Block::Alone }, unsafe_: true };
         let mut current = Axioms::from_indices([0]);
         let saved = current.clone();
         assert!(current.contains_key(&0));
@@ -154,7 +154,7 @@ mod tests {
         let mut st = Store::empty();
         let mut env = Env::new(vec![]);
         env.push(Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
-            kind: Kind::Thm { value: st.prop(), all: Block::Alone }, unsafe_: false });
+            kind: Kind::Thm { value: st.prop(), all: crate::env::Block::Alone }, unsafe_: false });
         std::fs::write(dir.join("modules.txt"), "Origin\nRealizing\nPublic\nAll\n").unwrap();
         std::fs::write(dir.join("imports.txt"), "\n0p\n1p\n0pa\n").unwrap();
         let recs = [1, 1, 1, 1].map(|n| crate::env::ModuleRec { hash: 0, bounds: [0, 0, 0, 0, 0, 0, 0, n] });
@@ -454,7 +454,7 @@ mod tests {
         let only_origin = st.names.of("OnlyOrigin");
         let all_origin = st.names.of("AllOrigin");
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
-            kind: Kind::Thm { value: st.prop(), all: Block::Alone }, unsafe_: false };
+            kind: Kind::Thm { value: st.prop(), all: crate::env::Block::Alone }, unsafe_: false };
         let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let a = modules.add_module(origin, &[], true);
@@ -483,7 +483,7 @@ mod tests {
     fn realization_replay_replaces_only_its_owners_public_view() {
         let mut st = Store::empty();
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
-            kind: Kind::Thm { value: st.prop(), all: Block::Alone }, unsafe_: false };
+            kind: Kind::Thm { value: st.prop(), all: crate::env::Block::Alone }, unsafe_: false };
         let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let origin = modules.add_module(st.names.of("Origin"), &[], true);
@@ -510,7 +510,7 @@ mod tests {
         let nat = st.names.of("Nat");
         let ty = st.cnst(nat, &[]);
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty,
-            kind: Kind::Def { value: st.nat_lit(0), hints: crate::env::Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false };
+            kind: Kind::Def { value: st.nat_lit(0), hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false };
         let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let origin = modules.add_module(st.names.of("Origin"), &[], true);

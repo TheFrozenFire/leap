@@ -6,7 +6,7 @@ use super::MetaHost;
 use super::handles::expr;
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
-use crate::env::{Hints, Block, Kind};
+use crate::env::{Hints, Kind};
 use crate::name::Name;
 use lean_rt::images::Images;
 use lean_rt::interp::{Own, Prim, R, Rt, trap};
@@ -4283,7 +4283,7 @@ mod import_tests {
             let var = e.m.st.bvar(0);
             let ty = e.m.st.pi(Name::ANON, crate::expr::BI::Default, prop, prop);
             let value = e.m.st.lam(Name::ANON, crate::expr::BI::Default, prop, var);
-            e.m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false }, crate::modules::Exported::AsIs);
+            e.m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false }, crate::modules::Exported::AsIs);
             let original = e.m.env.get(name).unwrap().clone();
             layer.rt.host.elab = &mut e;
             let rt = &mut layer.rt;

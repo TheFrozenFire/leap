@@ -3,7 +3,7 @@
 //! names, levels and terms its constants mention, numbered from the file's start, each before its first use, then
 //! the constants. A definition's, theorem's or opaque's mutual block (`all`) is not kept in the environment and is
 //! written empty, and a partial definition is written unsafe; metadata is dropped, as the export drops it.
-use crate::env::{Const, Hints, Block, Kind, Store};
+use crate::env::{Const, Hints, Kind, Store};
 use crate::expr::{E, Expr, BI};
 use crate::level::{LNode, Level, LevelStore};
 use crate::name::{Name, Part};
@@ -40,7 +40,7 @@ mod tests {
         let annotated = st.mdata(kv, term);
         assert_eq!(crate::env::strip_unexported_mdata(&mut st, annotated), term);
         let c = Const { name: st.names.of("f._sunfold"), lparams: vec![], ty: prop,
-            kind: Kind::Def { value: annotated, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false };
+            kind: Kind::Def { value: annotated, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false };
         let packet = Writer::module(&st, &[&c], &FxHashMap::default());
         let (_, cs) = crate::ingest::read_module(st, &packet);
         assert_eq!(cs[0].value(), Some(term));
