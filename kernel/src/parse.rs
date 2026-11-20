@@ -1508,9 +1508,13 @@ mod tests {
 
     #[test]
     fn excluded_axioms_are_still_accepted() {
-        let source = include_str!("../verification/counterexamples/sorry-axiom.ndjson");
-        for threads in [1, 2, 16] {
-            input_with(threads).read(source.as_bytes(), None).unwrap();
+        for source in [
+            include_str!("../verification/counterexamples/sorry-axiom.ndjson"),
+            include_str!("../verification/counterexamples/excluded-axiom-use.ndjson"),
+        ] {
+            for threads in [1, 2, 16] {
+                input_with(threads).read(source.as_bytes(), None).unwrap();
+            }
         }
     }
 
