@@ -627,7 +627,8 @@ fn empty_context<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
 
 /// The engine's metavariable state as a Lean `MetavarContext`, made the first version.
 pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
-    let m = empty_context(rt)?;
+    // Each saved base has an identity of its own, even at depth zero with both counters zero.
+    let m = unsafe { exclusive(empty_context(rt)?) };
     let depth = depth_of(m);
     rt.host.sync.depth = depth;
     let n = rt.host.elab().m.num_mvars();
