@@ -241,6 +241,17 @@ impl LeanThrow {
 }
 
 impl ErrMsg {
+    pub fn from_parts(parts: Vec<MessagePart>, ctx: Ctx, show: impl Fn(Expr) -> String) -> Self {
+        let mut text = String::new();
+        for part in &parts {
+            match part {
+                MessagePart::Text(s) => text.push_str(s),
+                MessagePart::Indent(e) => text.push_str(&format!("\n  {}", show(*e))),
+                MessagePart::TypeMismatch(a, b) => text.push_str(&format!("has type\n  {}\nbut is expected to have type\n  {}", show(*a), show(*b))),
+            }
+        }
+        Self::structured(text, Msg::Parts(parts), ctx)
+    }
     pub(crate) fn reference(&self) -> Option<&crate::syntax::Syntax> { self.0.reference.as_ref() }
     pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
         if self.0.reference.is_none() && reference.head_pos().is_some() {

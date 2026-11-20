@@ -1000,15 +1000,7 @@ impl<C: Core> Elab<C> {
         let names: Vec<_> = missing.iter().map(|(name, _)| format!("`{name}`")).collect();
         let header = format!("Fields missing: {}", names.join(", "));
         reasons.insert(0, MessagePart::Text(header));
-        let mut text = String::new();
-        for part in &reasons {
-            match part {
-                MessagePart::Text(s) => text.push_str(s),
-                MessagePart::Indent(e) => text.push_str(&format!("\n  {}", self.show(*e))),
-                MessagePart::TypeMismatch(a, b) => text.push_str(&format!("has type\n  {}\nbut is expected to have type\n  {}", self.show(*a), self.show(*b))),
-            }
-        }
-        let message = crate::meta::ErrMsg::structured(text, crate::meta::Msg::Parts(reasons), self.m.lctx());
+        let message = crate::meta::ErrMsg::from_parts(reasons, self.m.lctx(), |e| self.show(e));
         let message = self.missing_fields_hint(message, stx, &missing)?;
         if !self.err_to_sorry { return Err(Ex::Error(message)); }
         for p in pending {

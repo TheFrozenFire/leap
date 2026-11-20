@@ -512,17 +512,16 @@ impl Meta {
     /// no indices, not recursive (Lean's `isStructureLike`).
     pub fn is_structure_like(&self, n: Name) -> Option<(Name, u32, u32)> {
         let c = self.find(n)?;
-        if !matches!(c.kind, Kind::Induct { is_rec: false, .. }) {
+        if !matches!(c.kind, Kind::Induct { is_rec: false, nindices: 0, .. }) {
             return None;
         }
         self.one_ctor_induct(n)
     }
 
-    /// The constructor, parameter and field counts of an inductive type with one constructor and no indices, recursive
-    /// or not, which `Expr.proj` projects from (Lean's `matchConstStructure`).
+    /// Lean's `matchConstStructure`: primitive projections apply to any one-constructor inductive family.
     pub fn one_ctor_induct(&self, n: Name) -> Option<(Name, u32, u32)> {
         let c = self.find(n)?;
-        let Kind::Induct { nindices: 0, ref ctors, nparams, .. } = c.kind else { return None };
+        let Kind::Induct { ref ctors, nparams, .. } = c.kind else { return None };
         if ctors.len() != 1 {
             return None;
         }

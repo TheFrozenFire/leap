@@ -241,11 +241,18 @@ impl Meta {
         let t = self.infer(x)?;
         let t = self.whnf(t);
         let (tf, targs) = self.st.app_args(t);
-        let E::Const(c, us) = self.st.get(tf) else { return err("invalid projection") };
-        if c != s {
-            return err("invalid projection: structure mismatch");
+        let invalid = |me: &mut Self| {
+            use super::MessagePart::{Indent, Text};
+            let projection = me.st.mk(E::Proj(s, i, x));
+            let parts = vec![Text("invalid projection".into()), Indent(projection), Text("\nfrom type".into()), Indent(t)];
+            Ex::Error(super::ErrMsg::from_parts(parts, me.lctx(), |e| crate::pp::pp(me, e, 8)))
+        };
+        let E::Const(c, us) = self.st.get(tf) else { return Err(invalid(self)) };
+        let Some(Kind::Induct { nparams, nindices, .. }) = self.const_kind(c) else { return Err(invalid(self)) };
+        if s != c || targs.len() != *nparams as usize + *nindices as usize {
+            return Err(invalid(self));
         }
-        let Some((ctor, nparams, _)) = self.one_ctor_induct(c) else { return err("invalid projection: not a structure") };
+        let Some((ctor, nparams, _)) = self.one_ctor_induct(c) else { return Err(invalid(self)) };
         // The constructor's type starts with a binder for each parameter, so this is substitution alone.
         let mut ct = match self.caches.ctor_type.get(&t) {
             Some(&ct) => ct,
@@ -258,7 +265,7 @@ impl Meta {
         };
         for k in 0..i {
             ct = self.whnf(ct);
-            let E::Pi(_, _, _, b) = self.st.get(ct) else { return err("invalid projection") };
+            let E::Pi(_, _, _, b) = self.st.get(ct) else { return Err(invalid(self)) };
             ct = if self.st.ex.closed(b) {
                 b
             } else {
@@ -267,7 +274,7 @@ impl Meta {
             };
         }
         ct = self.whnf(ct);
-        let E::Pi(_, _, d, _) = self.st.get(ct) else { return err("invalid projection") };
+        let E::Pi(_, _, d, _) = self.st.get(ct) else { return Err(invalid(self)) };
         Ok(self.consume_type_annotations(d))
     }
 
