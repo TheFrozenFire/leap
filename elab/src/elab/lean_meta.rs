@@ -1771,6 +1771,16 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path, co
     r
 }
 
+/// Where the IR a file build exported for `module` differs from stock's `.ir` (`env::ir_difference`): `None` when
+/// they agree, also without the meta layer.
+pub fn module_ir_difference<C: Core>(module: &str) -> Result<Option<String>, String> {
+    let Some(meta) = Meta::<C>::get() else { return Ok(None) };
+    if !file_build() {
+        return Ok(None);
+    }
+    env::ir_difference(&mut meta.rt, module)
+}
+
 /// With native code (`LEAP_NATIVE`), compile the IR of the module the build just made, whose exports were written to
 /// `path` and mapped as `region`, for its importers: on a thread of its own, cached by the region's content next to
 /// the library (`built/`). Lean code runs from its IR until the library is loaded (`load_built_native`).

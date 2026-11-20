@@ -2625,6 +2625,93 @@ pub fn module_ir_decls<C: Core>(rt: &Rt<H<C>>, module: &str) -> Option<O> {
     rt.host.exts.module_ir_entries.get(module)?.get("Lean.IR.declMapExt").copied()
 }
 
+/// Where build module `module`'s IR (its exported `.ir` entries, `exportIREntries`) differs from stock's `.ir` of the
+/// module: the first extension, in name order, whose entries differ, and for `declMapExt` the first declaration by
+/// position. `None` when they are the same Lean objects up to sharing.
+pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<Option<String>, String> {
+    let ours = rt.host.exts.module_ir_entries.get(module).ok_or_else(|| format!("no IR entries of {module}"))?.clone();
+    let stock_root = match rt.host.im.find_ir(module).map_err(|e| format!("{e}"))? {
+        Some(ir) => ir.root,
+        None => rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
+            .ok_or_else(|| format!("stock's .olean of {module} is not on the search path"))?[2].root,
+    };
+    let stock = Images::index_entries(unsafe { ctor_get(stock_root, lean_rt::region::module_data::ENTRIES) });
+    let mut exts: Vec<&String> = ours.keys().chain(stock.keys()).collect();
+    exts.sort();
+    exts.dedup();
+    let empty = |m: &FxHashMap<String, O>, k: &str| m.get(k).is_none_or(|&a| unsafe { array_size(a) } == 0);
+    for ext in exts {
+        if empty(&ours, ext) && empty(&stock, ext) {
+            continue;
+        }
+        let (Some(&a), Some(&b)) = (ours.get(ext), stock.get(ext)) else {
+            return Ok(Some(format!("{ext}: entries on one side only")));
+        };
+        let (na, nb) = unsafe { (array_size(a), array_size(b)) };
+        let mut seen = FxHashSet::default();
+        for i in 0..na.min(nb) {
+            let (x, y) = unsafe { (array_get(a, i), array_get(b, i)) };
+            if !same_object(x, y, &mut seen) {
+                let what = if ext == "Lean.IR.declMapExt" {
+                    let name = |d: O| lean_rt::name::name_string(unsafe { ctor_get(d, 0) });
+                    let (p, q) = (name(x), name(y));
+                    if p == q { format!("declaration {p}") } else { format!("declaration {p} where stock has {q}") }
+                } else {
+                    format!("entry {i}")
+                };
+                return Ok(Some(format!("{ext}: {what} differs")));
+            }
+        }
+        if na != nb {
+            return Ok(Some(format!("{ext}: {na} entries, stock {nb}")));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether Lean objects `a` and `b` (borrowed) are the same value: the same constructor, scalars and fields, arrays,
+/// strings and numbers, whatever their sharing (`seen` holds the pairs already found the same).
+fn same_object(a: O, b: O, seen: &mut FxHashSet<(usize, usize)>) -> bool {
+    if a == b {
+        return true;
+    }
+    if is_scalar(a) || is_scalar(b) {
+        return false;
+    }
+    if !seen.insert((a as usize, b as usize)) {
+        return true;
+    }
+    unsafe {
+        let t = tag(a);
+        if t != tag(b) {
+            return false;
+        }
+        if t <= MAX_CTOR_TAG {
+            let n = ctor_num_objs(a);
+            if n != ctor_num_objs(b) {
+                return false;
+            }
+            // The scalar area, without the allocators' padding.
+            let scalars = ((*a).cs_sz as usize).min((*b).cs_sz as usize) - 8 - 8 * n;
+            let (sa, sb) = (ctor_scalar(a, n, 0) as *const u8, ctor_scalar(b, n, 0) as *const u8);
+            if std::slice::from_raw_parts(sa, scalars) != std::slice::from_raw_parts(sb, scalars) {
+                return false;
+            }
+            return (0..n).all(|i| same_object(ctor_get(a, i), ctor_get(b, i), seen));
+        }
+        match t {
+            ARRAY => array_size(a) == array_size(b) && (0..array_size(a)).all(|i| same_object(array_get(a, i), array_get(b, i), seen)),
+            STRING => str_bytes(a) == str_bytes(b),
+            SCALAR_ARRAY => {
+                let bytes = |o: O| std::slice::from_raw_parts(sarray_data(o) as *const u8, array_size(o) * (*o).other as usize);
+                (*a).other == (*b).other && bytes(a) == bytes(b)
+            }
+            MPZ => mpz_value(a) == mpz_value(b),
+            _ => false,
+        }
+    }
+}
+
 /// The extension of Lean's postponed compilations.
 const POSTPONED: &str = "Lean.Compiler.LCNF.postponedCompileDeclsExt";
 

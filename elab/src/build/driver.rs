@@ -26,7 +26,7 @@ use std::path::Path;
 /// How far a module got.
 enum Status {
     Probed,
-    Built { compatible: bool, first_difference: Option<String> },
+    Built { compatible: bool, first_difference: Option<String>, ir_difference: Option<String> },
     Failed { stage: &'static str, command: Option<usize>, line: Option<usize>, kind: Option<String>, reason: String },
     Blocked { by: String },
 }
@@ -291,8 +291,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         }
         let line = match s {
             Status::Probed => json!({"module": m, "status": "probed"}),
-            Status::Built { compatible, first_difference } => {
-                json!({"module": m, "status": "built", "compatible": compatible, "firstDifference": first_difference})
+            Status::Built { compatible, first_difference, ir_difference } => {
+                json!({"module": m, "status": "built", "compatible": compatible, "firstDifference": first_difference, "irDifference": ir_difference})
             }
             Status::Failed { stage, command, line, kind, reason } => {
                 json!({"module": m, "status": "failed", "stage": stage, "command": command, "line": line, "kind": kind, "reason": reason})
@@ -917,8 +917,10 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
         "renamed": r.renamed.iter().map(|(a, b)| [st.names.display(*a), st.names.display(*b)]).collect::<Vec<_>>(),
         "stockVisibility": stock_visibility, "visibility": our_visibility, "stockParser": stock_parser, "parser": our_parser});
     std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{diff}\n")).expect("write the module's differences");
+    // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.
+    let ir_difference = crate::elab::lean_meta::module_ir_difference::<crate::meta::Meta>(m).unwrap_or_else(|e| Some(e));
     stages.compare += crate::instr::raw() - i0;
-    Status::Built { compatible: incompatibility.is_none(), first_difference: incompatibility }
+    Status::Built { compatible: incompatibility.is_none(), first_difference: incompatibility, ir_difference }
 }
 
 /// The constants the constants `cs` mention, in their types and values.
