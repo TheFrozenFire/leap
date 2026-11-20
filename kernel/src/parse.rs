@@ -695,7 +695,7 @@ impl Input {
         self.declaration(d, value, c == Constant::Theorem)
     }
     /// Install a plain declaration. Safe entries are queued for typing;
-    /// unsafe and partial entries receive structural checks and remain
+    /// unsafe and partial entries, which reserved names reject, receive structural checks and remain
     /// uninterpreted, with their flags retained for the evaluator's use guard.
     pub(crate) fn declaration(
         &mut self,
@@ -741,6 +741,7 @@ impl Input {
             }));
         }
         if uninterpreted {
+            crate::builtins::validate(&mut self.t, &self.env, &d)?;
             self.env.insert(d)?;
             self.count += 1;
             return Ok(());
@@ -777,6 +778,7 @@ impl Input {
             self.check_closed(d.name, *value)?;
             self.check_uninterpreted_expr(d.ty, &d.params, &[]).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
             self.check_uninterpreted_expr(*value, &d.params, &scope).map_err(|error| self.declaration_scope_error(error, d.name, *value))?;
+            crate::builtins::validate(&mut self.t, &self.env, d)?;
         }
         for (d, _) in decls {
             self.env.insert(d)?;
@@ -1581,8 +1583,8 @@ mod tests {
     #[test]
     fn excluded_axioms_are_still_accepted() {
         for source in [
-            include_str!("../verification/counterexamples/axiom-false.ndjson"),
             include_str!("../verification/counterexamples/sorry-axiom.ndjson"),
+            include_str!("../verification/counterexamples/excluded-axiom-use.ndjson"),
         ] {
             for threads in [1, 2, 16] {
                 input_with(threads).read(source.as_bytes(), None).unwrap();

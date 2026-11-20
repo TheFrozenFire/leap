@@ -87,6 +87,7 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     let r = check_quotient_type(&mut ck, &d, kind, quot, mk, eq, u, v);
     (input.t, input.checks) = ck.into_parts();
     r?;
+    crate::builtins::validate(&mut input.t, &input.env, &d)?;
     input.env.insert(d)
 }
 /// Check that `Eq`, at universe `eu`, and its constructor have their
