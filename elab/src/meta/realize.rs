@@ -107,7 +107,13 @@ impl Meta {
     /// Restore lookup tables, open overlays, and the pending kernel queue to this checkpoint.
     pub fn restore_environment(&mut self, saved: &Checkpoint) -> bool {
         self.aux.truncate(saved.aux);
-        self.kernel_pending = saved.pending.clone();
+        if !crate::shared::Shared::ptr_eq(&self.kernel_pending, &saved.pending) {
+            if let Some(kernel) = self.kernel.as_mut() {
+                let common = self.kernel_pending.iter().zip(saved.pending.iter()).take_while(|(a, b)| a == b).count();
+                kernel.retract(&self.kernel_pending[common..]);
+            }
+            self.kernel_pending = saved.pending.clone();
+        }
         // The records the native run added after the checkpoint are gone with it, also for the overlays they were in.
         for (added, &n) in self.overlay_entries.iter_mut().zip(&saved.overlay) {
             added.truncate(n);

@@ -724,6 +724,9 @@ pub struct Meta {
     /// The tables of the last environment checkpoint, with what they depend on.
     checkpoint_tables: std::cell::RefCell<Option<(realize::TablesKey, std::rc::Rc<realize::Tables>)>>,
     pub info: Info,
+    /// The version of the reducibility statuses (`Reducibility::version`) the reduction and instance caches hold
+    /// results for.
+    caches_red: u64,
     pub fvars: Vec<FVarDecl>,
     pub ctx_nodes: Vec<CtxNode>,
     ctx_membership: ctx::Membership,
@@ -923,6 +926,7 @@ impl Meta {
             membership_pool: Vec::new(),
             env,
             info,
+            caches_red: 0,
             fvars: vec![FVarDecl {
                 name: Name::ANON,
                 ty: Expr(0),
@@ -1864,6 +1868,26 @@ impl Meta {
             }
             SnapEntry::Redeclare(m, d) => self.redeclare_mvar(*m, d.ty, d.lctx, d.kind, d.depth, d.user_name),
             SnapEntry::LRedeclare(m, depth) => self.redeclare_lmvar(*m, *depth),
+        }
+    }
+    /// Drop what the reduction, defeq and instance caches hold when the reducibility statuses changed since they
+    /// were filled: by an attribute, a restored environment or a Lean caller's entries. Lean keeps no `whnf` result
+    /// below default transparency and starts its defeq caches per call; ours outlive both, so each lookup checks.
+    #[inline]
+    pub(crate) fn sync_reducibility(&mut self) {
+        let v = self.info.red.version();
+        if v != self.caches_red {
+            self.caches_red = v;
+            self.caches.whnf.clear();
+            self.caches.unfold.clear();
+            self.caches.matcher.clear();
+            self.caches.defeq.clear();
+            self.caches.binding.clear();
+            self.whnf_memo = empty_whnf_memo();
+            self.dq.transient.clear();
+            self.xcache.clear_answers();
+            self.xcands.clear();
+            self.synth.clear_scope_caches();
         }
     }
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {
