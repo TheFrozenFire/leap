@@ -544,6 +544,17 @@ impl Store {
         self.init();
     }
 
+    /// After a successful declaration check, only the store holds NbE IDs.
+    /// Release their arenas and dependent caches together before IDs are reused.
+    /// Signatures and native authorizations refer only to declaration names.
+    pub(crate) fn release_values(&mut self) {
+        *self = Self {
+            native: std::mem::take(&mut self.native),
+            signatures: std::mem::take(&mut self.signatures),
+            ..Self::default()
+        };
+    }
+
     /// The entries every store starts with: the unused value, the empty
     /// spine, the root environment and the empty level list.
     fn init(&mut self) {
@@ -628,6 +639,12 @@ impl Store {
 }
 
 mod string_schema;
+
+/// Whether `env` declares the string literal support names with the
+/// signatures string literal expansion requires.
+pub(crate) fn canonical_string_package(t: &Terms, env: &Environment) -> bool {
+    string_schema::supported(t, env, Known::new(env))
+}
 
 /// Names the engine treats specially, resolved once per engine.
 #[derive(Clone, Copy)]
@@ -4827,6 +4844,19 @@ mod tests {
         assert_eq!(engine.t.nodes[read as usize], Node::App(prop, prop));
         let absent = engine.t.node(Node::Bound(0));
         assert!(diagnostic::diagnostic_expr(&mut engine, env, absent).is_err(), "a mentioned unused cell is an actual failure");
+    }
+
+    #[test]
+    fn releasing_values_drops_arenas_and_preserves_name_caches() {
+        let mut store = Store::default();
+        let name = Environment::new().name("f");
+        store.native.insert(name, true);
+        store.signatures.entry(name).or_default().argument_props = 3;
+        store.envs.reserve(1024);
+        store.release_values();
+        assert_eq!(store.envs.capacity(), Store::default().envs.capacity());
+        assert_eq!(store.native.get(&name), Some(&true));
+        assert_eq!(store.signatures[&name].argument_props, 3);
     }
 
     #[test]

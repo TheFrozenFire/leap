@@ -477,11 +477,16 @@ fn stock_eq_and_all_quotient_primitives_check_through_typed_ingress() {
     let source = include_str!("../../tests/api/quotient.ndjson");
     let mut reference = input();
     reference.read(source.as_bytes(), None).unwrap();
+    let empty = crate::nbe::Store::default().size();
+    assert_eq!(reference.checks.size(), empty);
     let mut typed = input();
     let mut doc = Document::default();
     for line in source.lines().skip(1) {
         match crate::ingest::decode(&mut doc, line).unwrap() {
-            Record::Other(v) => typed_record(&mut typed, v).unwrap(),
+            Record::Other(v) => {
+                typed_record(&mut typed, v).unwrap();
+                assert_eq!(typed.checks.size(), empty);
+            }
             term => typed.commit(term).unwrap(),
         }
     }
@@ -547,16 +552,8 @@ fn reject_quotient_type(input: &mut Input, signature: Signature, message: &str) 
 fn quotient_type_rejects_an_unused_numeral_without_nat_constructors() {
     let (mut input, mut signature) = quotient_type_fixture();
     let nat = input.env.name("Nat");
-    let one = input.t.succ(0);
-    let type_one = input.t.node(Node::Sort(one));
-    input
-        .declare(Declaration::Axiom {
-            signature: sig(nat, &[], type_one),
-            unsafe_: false,
-        })
-        .unwrap();
-    input.flush().unwrap();
     let zero = input.env.str_name(nat, "zero");
+    assert!(input.env.get(nat).is_err());
     assert!(input.env.get(zero).is_err());
 
     let nat_type = input.t.constant(nat, &[]);

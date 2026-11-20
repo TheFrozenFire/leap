@@ -5,7 +5,8 @@ use super::*;
 
 impl Input {
     /// Like `read`, but definitions, theorems, axioms and opaque constants
-    /// are added without checking. Safe inductive types and quotients use
+    /// are added without typing; only reserved names get their builtin
+    /// check. Safe inductive types and quotients use
     /// their validators. Unsafe inductive packages retain their exported
     /// signatures as unsafe axioms, with no structural reduction rules.
     pub fn read_trusted(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
@@ -62,6 +63,7 @@ impl Input {
                 crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
             );
         }
+        crate::builtins::validate(&mut self.t, &self.env, &d)?;
         self.env.insert(d)?;
         Ok(())
     }

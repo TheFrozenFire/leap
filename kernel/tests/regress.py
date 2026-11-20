@@ -9,6 +9,9 @@
 - `official-findings/`: inputs the official kernel wrongly accepts, which must be rejected.
 - `unsafe-inductive/`: reduced unsafe inductive blocks exported from Lean.
 - `malformed-input/`: syntactically valid exports with invalid records.
+- `reserved/`: declarations of the names with builtin meanings: `prelude.ndjson`, Init's canonical
+  ones, must be accepted; the others declare a reserved name with the wrong kind or as unsafe or
+  partial, and must be rejected.
 - `slices/`: valid proofs by computation from verification projects (`tests/slices/`, made by
   `tests/slice.py`), which must be accepted within the timeout.
 
@@ -121,6 +124,11 @@ def malformed_cases():
         yield REJECT, f"malformed-input/{path.name}", path, TIMEOUT
 
 
+def reserved_cases():
+    for path in sorted((ROOT / "tests/reserved").glob("*.ndjson")):
+        yield ACCEPT if path.name == "prelude.ndjson" else REJECT, f"reserved/{path.name}", path, TIMEOUT
+
+
 def check(path, timeout, threads):
     """Check the input at `path` with `threads` checking threads: the outcome (an exit code,
     "timeout" or "out-of-memory") and what the checker wrote to standard error."""
@@ -142,7 +150,7 @@ def check(path, timeout, threads):
 def cases():
     return [
         *arena_cases(), *conleche_cases(), *rejected_cases(),
-        *slice_cases(), *unsafe_inductive_cases(), *malformed_cases(),
+        *slice_cases(), *unsafe_inductive_cases(), *malformed_cases(), *reserved_cases(),
     ]
 
 
