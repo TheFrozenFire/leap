@@ -150,7 +150,9 @@ pub(super) struct View {
     base: Shared<Retained<O>>,
     envs: FxHashMap<u32, State>,
     epoch: usize,
-    added_at: im::HashMap<u32, usize, rustc_hash::FxBuildHasher>,
+    current_epoch: usize,
+    forks: im::OrdMap<usize, usize>,
+    added_at: Bindings,
     consts: FxHashMap<u32, O>,
     dependency_layer: usize,
     layers_ready: bool,
@@ -176,7 +178,7 @@ pub(super) struct View {
 impl Clone for View {
     fn clone(&self) -> Self {
         let out = Self {
-            base: self.base.clone(), envs: self.envs.clone(), epoch: self.epoch, added_at: self.added_at.clone(),
+            base: self.base.clone(), envs: self.envs.clone(), epoch: self.epoch, current_epoch: self.current_epoch, forks: self.forks.clone(), added_at: self.added_at.clone(),
             consts: self.consts.clone(), dependency_layer: self.dependency_layer, layers_ready: self.layers_ready,
             main_module: self.main_module, order: self.order.clone(), scoped_dependency_layer: self.scoped_dependency_layer,
             scoped_entries_layer: self.scoped_entries_layer, scope_log: self.scope_log.clone(), scope_seen: self.scope_seen.clone(),
@@ -204,7 +206,7 @@ impl View {
     }
     pub(super) fn swap(&mut self, exts: &mut Exts) {
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut exts.$f);)* } }
-        fields!(base, envs, epoch, added_at, consts, dependency_layer, layers_ready,
+        fields!(base, envs, epoch, current_epoch, forks, added_at, consts, dependency_layer, layers_ready,
             main_module, order, scoped_dependency_layer, scoped_entries_layer, scope_log, scope_seen, initial,
             replay_local, record_module, visible, module_error, project, carried,
             entries_layer, applied, found, checked_env);
@@ -213,7 +215,7 @@ impl View {
     /// restored view, and the caller keeps its warmed caches.
     pub(super) fn capture(exts: &Exts) -> Self {
         Self {
-            base: exts.base.clone(), envs: Default::default(), epoch: exts.epoch, added_at: exts.added_at.clone(),
+            base: exts.base.clone(), envs: Default::default(), epoch: exts.epoch, current_epoch: exts.current_epoch, forks: exts.forks.clone(), added_at: exts.added_at.clone(),
             consts: Default::default(), dependency_layer: exts.dependency_layer, layers_ready: exts.layers_ready,
             main_module: exts.main_module, order: exts.order.clone(), scoped_dependency_layer: exts.scoped_dependency_layer,
             scoped_entries_layer: exts.scoped_entries_layer, scope_log: exts.scope_log.clone(), scope_seen: exts.scope_seen.clone(),
@@ -229,7 +231,7 @@ impl View {
             (Some(a), Some(b)) => Shared::ptr_eq(a, b),
             (a, b) => a.is_none() && b.is_none(),
         };
-        Shared::ptr_eq(&self.base, &exts.base) && self.epoch == exts.epoch && self.added_at.ptr_eq(&exts.added_at)
+        Shared::ptr_eq(&self.base, &exts.base) && self.epoch == exts.epoch && self.current_epoch == exts.current_epoch && self.added_at.ptr_eq(&exts.added_at)
             && self.dependency_layer == exts.dependency_layer && self.layers_ready == exts.layers_ready
             && self.main_module == exts.main_module && Shared::ptr_eq(&self.order, &exts.order) && self.scoped_dependency_layer == exts.scoped_dependency_layer
             && self.scoped_entries_layer == exts.scoped_entries_layer && Shared::ptr_eq(&self.scope_log, &exts.scope_log)
@@ -470,7 +472,7 @@ fn frozen_environment<C: Core>(rt: &mut Rt<H<C>>, id: usize, env: O, epoch: usiz
         let kenv = ctor_get(ctor_get(env, 0), 0);
         let kcopy = copy_ctor(kenv);
         dec(ctor_get(kcopy, 0));
-        ctor_set(kcopy, 0, constants_object(rt, id << SCOPE_BITS | epoch));
+        ctor_set(kcopy, 0, constants_object(&rt.host.exts, id << SCOPE_BITS | epoch, &rt.host.exts.realizations.context(id).view.added_at));
         dec(ctor_get(kcopy, 2));
         ctor_set(kcopy, 2, rt.host.exts.realizations.modules(id));
         dec(ctor_get(kcopy, 3));
@@ -748,7 +750,7 @@ mod tests {
     fn captured_views_share_history_and_leave_derived_caches_with_the_caller() {
         let mut exts = Exts::default();
         exts.epoch = 7;
-        exts.added_at.insert(10, 3);
+        exts.added_at.insert(10, Binding::new(Name(2), 3));
         exts.envs.insert(1, State(bx(11)));
         exts.consts.insert(2, bx(12));
         let found = lean_rt::name::mk_name_str(bx(0), "found");
@@ -759,7 +761,7 @@ mod tests {
         exts.order = vec![(dependency, true)].into();
         let captured = View::capture(&mut exts);
         assert_eq!(captured.epoch, 7);
-        assert_eq!(captured.added_at.get(&10), Some(&3));
+        assert_eq!(captured.added_at.get(&10).map(|b| b.epoch), Some(3));
         assert!(captured.envs.is_empty());
         assert!(captured.consts.is_empty());
         assert!(captured.found.is_empty());
@@ -780,9 +782,9 @@ mod tests {
         exts.base.insert(4, bx(14));
         assert!(again.base.is_empty());
         assert!(!again.is_current(&exts));
-        exts.added_at.insert(10, 8);
-        exts.added_at.insert(20, 9);
-        assert_eq!(captured.added_at.get(&10), Some(&3));
+        exts.added_at.insert(10, Binding::new(Name(2), 8));
+        exts.added_at.insert(20, Binding::new(Name(2), 9));
+        assert_eq!(captured.added_at.get(&10).map(|b| b.epoch), Some(3));
         assert!(!captured.added_at.contains_key(&20));
         exts.forget_terms();
         assert!(exts.checked_env.is_none());

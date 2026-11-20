@@ -221,13 +221,26 @@ pub enum Ex {
     Stuck,
     /// An unbound identifier to bind as an implicit argument (Lean's `autoBoundImplicitLocal`).
     AutoBound(crate::name::Name),
-    /// Lean code stopped after logging its errors (Lean's abort exceptions), which fail the command at its end.
+    /// The command stopped after logging its errors (Lean's `throwAbortCommand`), which fail it at its end.
     Abort,
+    /// A term's elaboration stopped after logging its errors (Lean's `throwAbortTerm`): `sorry` under `errToSorry`.
+    AbortTerm,
     /// Stop the current tactic sequence after logging errors (Lean’s `throwAbortTactic`).
     AbortTactic,
 }
 
 pub type R<T> = Result<T, Ex>;
+
+impl Ex {
+    /// Lean's `Exception.isRuntime`: a heartbeat or recursion-depth error (the native stack guard's too), which
+    /// `try … catch` lets through.
+    pub fn is_runtime(&self) -> bool {
+        match self {
+            Ex::Error(m) => m.starts_with("(deterministic) timeout") || m.contains("maximum recursion depth") || crate::stack::exceeded(),
+            _ => false,
+        }
+    }
+}
 
 /// Lean's `maxRecDepthErrorMessage`.
 pub const MAX_REC_DEPTH_MESSAGE: &str = "maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit\nuse `set_option diagnostics true` to get diagnostic information";
@@ -378,12 +391,18 @@ pub struct Opts {
     pub cleanup_let_to_have: bool,
     /// `backward.proofsInPublic`
     pub proofs_in_public: bool,
+    pub check_synth_order: bool,
+    pub trace_synth_order: bool,
+    pub warn_class_def_reducibility: bool,
     /// `backward.privateInPublic`
     pub private_in_public: bool,
     /// `backward.defeqAttrib.useBackward`: `dsimp` also uses `@[backward_defeq]` theorems.
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
+    pub strict_resolution_order: bool,
+    pub trace_resolution_order: bool,
+    pub trace_instance_name: bool,
     /// `genCtorIdx`
     pub gen_ctor_idx: bool,
     /// `genSizeOf`
@@ -420,9 +439,15 @@ impl Default for Opts {
             tactic_hygienic: true,
             cleanup_let_to_have: true,
             proofs_in_public: false,
+            check_synth_order: true,
+            trace_synth_order: false,
+            warn_class_def_reducibility: true,
             private_in_public: false,
             defeq_use_backward: false,
             max_rec_depth: 512,
+            strict_resolution_order: false,
+            trace_resolution_order: false,
+            trace_instance_name: false,
             gen_ctor_idx: true,
             gen_size_of: true,
             gen_injectivity: true,
@@ -453,11 +478,17 @@ impl Opts {
             "tactic.hygienic" => self.tactic_hygienic = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
+            "synthInstance.checkSynthOrder" => self.check_synth_order = on,
+            "trace.Meta.synthOrder" => self.trace_synth_order = on,
+            "warn.classDefReducibility" => self.warn_class_def_reducibility = on,
             "backward.privateInPublic" => self.private_in_public = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
+            "structure.strictResolutionOrder" => self.strict_resolution_order = on,
+            "trace.Elab.instance.mkInstanceName" => self.trace_instance_name = on,
+            "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
             "genInjectivity" => self.gen_injectivity = on,
@@ -1096,6 +1127,10 @@ impl Meta {
         let names = &self.st.names;
         let detail = names.last_str(names.root(name)).is_some_and(|s| s.starts_with("__"));
         self.push_local_kind(name, ty, val, bi, nondep, detail)
+    }
+    /// Add an implementation-detail local (`LocalDeclKind.implDetail`) to the current context.
+    pub fn push_impl_detail(&mut self, name: Name, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
+        self.push_local_kind(name, ty, val, BI::Default, nondep, true)
     }
     fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, impl_detail: bool) -> Expr {
         let inst = !impl_detail && self.is_class(ty).is_some();

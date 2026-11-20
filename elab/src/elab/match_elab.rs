@@ -1076,8 +1076,9 @@ impl<C: Core> Elab<C> {
             mt = self.m.whnf(mt);
             let E::Pi(_, _, d, b) = self.m.st_ref().get(mt) else { return err("Failed to elaborate match expression: more discriminants were found") };
             let s = self.save_elab();
+            // `withPatternElabConfig`: in a pattern, without `errToSorry`.
             let saved_pattern = std::mem::replace(&mut self.in_pattern, true);
-            let r = self.with_synthesize(|me| me.elab_ensuring(&p, Some(d)));
+            let r = self.without_err_to_sorry(|me| me.with_synthesize(|me| me.elab_ensuring(&p, Some(d))));
             self.in_pattern = saved_pattern;
             let e = match r {
                 Ok(e) => e,
@@ -1088,7 +1089,7 @@ impl<C: Core> Elab<C> {
                     let saved_pattern = std::mem::replace(&mut self.in_pattern, true);
                     let r = (|| {
                         let d2 = self.erase_indices(d)?;
-                        let e = self.with_synthesize(|me| me.elab_ensuring(&p, Some(d2)))?;
+                        let e = self.without_err_to_sorry(|me| me.with_synthesize(|me| me.elab_ensuring(&p, Some(d2))))?;
                         self.find_discr_refinement_path(e, d)
                     })();
                     self.in_pattern = saved_pattern;

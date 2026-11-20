@@ -348,11 +348,13 @@ impl<C: Core> Elab<C> {
             }
             let fw = forwarder.clone();
             let body = arg.body;
-            let lifted = self.do_elab_to_syntax(ctx, move |me, ctx, _| {
-                me.forwarder_lift(ctx, &fw, |me, ctx, pc| me.elab_do_seq(ctx, &body, pc, true))
-            });
-            let fun = Syntax::node(fun.kind(), vec![fun.arg(0), fun.arg(1), fun.arg(2), lifted]);
-            self.elab_fun(&Syntax::node(lambda.kind(), vec![lambda.arg(0), fun]), Some(slot_ty))?
+            self.with_fixed_scope(|me| {
+                let lifted = me.do_elab_to_syntax(ctx, move |me, ctx, _| {
+                    me.forwarder_lift(ctx, &fw, |me, ctx, pc| me.elab_do_seq(ctx, &body, pc, true))
+                });
+                let fun = Syntax::node(fun.kind(), vec![fun.arg(0), fun.arg(1), fun.arg(2), lifted]);
+                me.elab_fun(&Syntax::node(lambda.kind(), vec![lambda.arg(0), fun]), Some(slot_ty))
+            })?
         } else {
             self.forwarder_lift(ctx, &forwarder, |me, ctx, pc| me.elab_do_seq(ctx, &arg.body, pc, true))?
         };
