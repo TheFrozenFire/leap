@@ -759,7 +759,7 @@ impl Meta {
         if !self.st.has_mvar(v) {
             return false;
         }
-        let ms = self.collect_mvars_shallow(v);
+        let ms = self.st.expr_mvars([v]);
         for n in ms {
             let t = self.mvars[n as usize].ty;
             if self.occurs_mvar(m, t) {
@@ -768,36 +768,6 @@ impl Meta {
         }
         false
     }
-    fn collect_mvars_shallow(&self, e: Expr) -> Vec<u32> {
-        let mut out = Vec::new();
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut todo = vec![e];
-        while let Some(e) = todo.pop() {
-            if !self.st.has_mvar(e) || !seen.insert(e) {
-                continue;
-            }
-            match self.st.get(e) {
-                E::MVar(n) => out.push(n),
-                E::App(f, a) => {
-                    todo.push(f);
-                    todo.push(a)
-                }
-                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
-                    todo.push(t);
-                    todo.push(b)
-                }
-                E::Let(_, t, v, b, _) => {
-                    todo.push(t);
-                    todo.push(v);
-                    todo.push(b)
-                }
-                E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
-                _ => {}
-            }
-        }
-        out
-    }
-
     /// `CheckAssignmentQuick`: whether `ca_check` would return `e` itself without assigning, by checks alone.
     /// A let-bound free variable outside the context, a metavariable with a delayed assignment and
     /// one whose context needs restricting are left to `ca_check`.
