@@ -1813,13 +1813,17 @@ impl<C: Core> Elab<C> {
                 self.scope_effect(ParserEffect::Activate(self.scope.active[i]));
             }
         } else if k == self.k.variable {
-            let first_new = self.scope.vars.len();
+            // Lean's `elabVariable`: the binders after `replaceBinderAnnotation`, which updates the scope's binders.
+            let mut binders = Vec::new();
             for b in c.arg(1).args() {
-                let mut vars = std::mem::take(&mut self.scope.vars);
-                let r = self.add_variable(&mut vars, b);
-                self.scope.vars = vars;
-                r?;
+                binders.extend(self.replace_binder_annotation(b)?);
             }
+            let mut decls = self.scope.var_decls.clone();
+            decls.extend(binders);
+            let uids = self.scope.var_uids.clone();
+            let first_new = uids.len();
+            self.scope.vars = self.vars_of_decls(&decls, &uids)?;
+            self.scope.var_decls = decls;
             // `elabVariable`'s `runTermElabM` elaborates every section variable as a sanity check, in a fresh state that
             // is then dropped but for the tactic defaults' syntax it declares anew and the macro scopes it took.
             let vars = self.scope.vars.clone();
@@ -1842,6 +1846,7 @@ impl<C: Core> Elab<C> {
             }
             let mut vars = std::mem::take(&mut self.scope.vars);
             self.variable_uids(&mut vars[first_new..]);
+            self.scope.var_uids.extend(vars[first_new..].iter().map(|v| v.uid));
             self.scope.vars = vars;
         } else if k == self.k.universe {
             for u in c.arg(1).args() {
