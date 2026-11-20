@@ -24,6 +24,7 @@ mod meters;
 mod messages;
 pub(super) use messages::{LeanMessage, LeanMessageLog, has_errors};
 mod options;
+pub use options::ScopeOptions;
 mod overlay;
 pub mod parser;
 mod phm;
