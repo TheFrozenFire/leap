@@ -182,6 +182,13 @@ def endForward (s : Command.State) (msgs : Array Message) : BaseIO Command.State
 def logCommandError (ref : Syntax) (msg : String) : Command.CommandElabM Unit :=
   logErrorAt ref msg
 
+/-- A native command's plain error, located using the active source file. -/
+def commandErrorAt (ref : Syntax) (text : String) : BaseIO Message := do
+  let (name, file) ← fileRef.get
+  let pos := ref.getPos?.getD 0
+  return { fileName := name, pos := file.toPosition pos, endPos := file.toPosition (ref.getTailPos?.getD pos),
+    severity := .error, data := text }
+
 /-- Report the inductive universe inference warning with the command's pretty-printing options. -/
 def inductiveUniverseWarning (levels : Array Level) : Command.CommandElab := fun ref => withRef ref do
   let #[u, r, result, ideal] := levels.extract 0 4 | unreachable!
