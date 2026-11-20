@@ -245,7 +245,7 @@ impl Meta {
             use super::MessagePart::{Indent, Text};
             let projection = me.st.mk(E::Proj(s, i, x));
             let parts = vec![Text("invalid projection".into()), Indent(projection), Text("\nfrom type".into()), Indent(t)];
-            Ex::Error(super::ErrMsg::from_parts(parts, me.lctx(), |e| crate::pp::pp(me, e, 8)))
+            Ex::Error(super::ErrMsg::from_parts(parts, me.lctx, |e| crate::pp::pp(me, e, 8)))
         };
         let E::Const(c, us) = self.st.get(tf) else { return Err(invalid(self)) };
         let Some(Kind::Induct { nparams, nindices, .. }) = self.const_kind(c) else { return Err(invalid(self)) };
