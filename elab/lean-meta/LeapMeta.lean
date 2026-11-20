@@ -224,6 +224,9 @@ def throwFieldLevel (n : Name) (e : Expr) : MetaM Unit :=
 def throwFieldDefaultLevel (n : Name) (e : Expr) : MetaM Unit :=
   throwUnassignedLevels m!"Failed to infer universe levels in default value for field `{.ofConstName n}`" e
 
+def throwDeclarationValueLevel (name : Name) (e value : Expr) : MetaM Unit := do
+  throwError "declaration `{name}` contains universe level metavariables at the expression{indentExpr (← Term.exposeLevelMVars e)}\nin the declaration body{indentExpr (← Term.exposeLevelMVars value)}"
+
 def throwInductiveTypeLevel (name : Name) (e type : Expr) : MetaM Unit := do
   throwError "Inductive type declaration `{name}` contains universe level metavariables at the expression{indentExpr (← Term.exposeLevelMVars e)}\nin the type{indentExpr (← Term.exposeLevelMVars type)}"
 
@@ -240,7 +243,8 @@ def throwAt (lctx : LocalContext) (insts : LocalInstances) (k : MetaM Unit) : Me
 
 /-- Construct a native edit using Lean's source ranges and pretty printer. -/
 def nativeHintSuggestion (replacement : Lean.Meta.Tactic.TryThis.SuggestionText) (span? : Option (Nat × Nat))
-    (title? : Option String) (noDiff : Bool) : Hint.Suggestion := {
+    (previewSpan? : Option Syntax) (title? : Option String) (noDiff : Bool) : Hint.Suggestion := {
+  previewSpan?
   suggestion := replacement
   span? := span?.map fun (start, stop) => Syntax.ofRange ⟨⟨start⟩, ⟨stop⟩⟩
   toCodeActionTitle? := title?.map fun title _ => title

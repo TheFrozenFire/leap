@@ -83,21 +83,27 @@ pub struct HintSuggestion {
     pub(crate) replacement: SuggestionReplacement,
     pub(crate) span: Option<std::ops::Range<u32>>,
     pub(crate) title: Option<String>,
+    pub(crate) preview: Option<crate::syntax::Syntax>,
     pub(crate) without_diff: bool,
 }
 
 impl HintSuggestion {
     pub fn text(text: impl Into<String>, span: std::ops::Range<u32>) -> Self {
-        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, preview: None, without_diff: false }
     }
 
     /// Use Lean's category printer for the replacement and the hint's reference for the edit.
     pub fn syntax(category: crate::name::Name, replacement: crate::syntax::Syntax) -> Self {
-        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, preview: None, without_diff: false }
     }
 
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    pub fn with_preview(mut self, preview: crate::syntax::Syntax) -> Self {
+        self.preview = Some(preview);
         self
     }
 
@@ -139,6 +145,7 @@ pub enum LeanThrow {
     UnassignedLevels(LevelErrorSite),
     InductiveParamMismatch,
     InductiveParamMissing,
+    DeclarationValueLevel(Name),
     InductiveTypeLevel(Name),
     InductiveFieldLevel(Name),
     InductiveCtorLevel(Name),
@@ -170,7 +177,7 @@ impl LevelErrorSite {
 impl LeanThrow {
     pub fn owner(self) -> Option<Name> {
         match self {
-            Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) => Some(n),
+            Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) => Some(n),
             Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => Some(n),
             _ => None,
         }
@@ -188,6 +195,7 @@ impl LeanThrow {
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
             LeanThrow::InductiveParamMismatch => "Leap.throwInductiveParamMismatch",
             LeanThrow::InductiveParamMissing => "Leap.throwInductiveParamMissing",
+            LeanThrow::DeclarationValueLevel(_) => "Leap.throwDeclarationValueLevel",
             LeanThrow::InductiveTypeLevel(_) => "Leap.throwInductiveTypeLevel",
             LeanThrow::InductiveFieldLevel(_) => "Leap.throwInductiveFieldLevel",
             LeanThrow::InductiveCtorLevel(_) => "Leap.throwInductiveCtorLevel",

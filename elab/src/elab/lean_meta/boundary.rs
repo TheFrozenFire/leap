@@ -1479,7 +1479,7 @@ pub(super) fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R
     let mut args: Vec<State> = match &s.base {
         Msg::Text => vec![State(mk_string(m))],
         Msg::Throw { lean, args } => {
-            let mut fixed: Vec<_> = lean.owner().map(|n| State(super::syntax::lean_name(&mut rt.host, n))).into_iter().collect();
+            let mut fixed: Vec<_> = lean.owner().into_iter().map(|n| State(super::syntax::lean_name(&mut rt.host, n))).collect();
             fixed.extend(args.iter().map(|&x| State(expr(&mut rt.host, x))));
             fixed
         }
@@ -1498,8 +1498,9 @@ pub(super) fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R
             let span = State(suggestion.span.as_ref().map_or(bx(0), |r| {
                 super::env::some(super::syntax::mk(0, &[bx(r.start as usize), bx(r.end as usize)]))
             }));
+            let preview = State(suggestion.preview.as_ref().map_or(bx(0), |s| super::env::some(super::syntax::to_lean(&mut rt.host, s))));
             let title = State(suggestion.title.as_ref().map_or(bx(0), |t| super::env::some(mk_string(t))));
-            suggestions.push(State(rt.call_borrowing(f, &[replacement.0 as u64, span.0 as u64, title.0 as u64,
+            suggestions.push(State(rt.call_borrowing(f, &[replacement.0 as u64, span.0 as u64, preview.0 as u64, title.0 as u64,
                 u64::from(suggestion.without_diff)])? as O));
         }
         let edits = suggestions.into_iter().map(State::into_object).collect::<Vec<_>>();

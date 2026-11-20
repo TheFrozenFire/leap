@@ -2,9 +2,9 @@
 use super::{Constructor, IndView, StructureState};
 use crate::core::Core;
 use crate::elab::Elab;
-use crate::expr::{BI, E, Expr};
+use crate::expr::Expr;
 use crate::level::{LNode, Level, LevelStore};
-use crate::meta::{ErrMsg, Ex, LeanThrow, Msg, R, err};
+use crate::meta::{Ex, LeanThrow, R, err};
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
@@ -62,15 +62,15 @@ impl<C: Core> Elab<C> {
             return Err(Ex::Abort);
         }
         for ((view, h), cs) in views.iter().zip(headers).zip(ctors.iter_mut()) {
-            self.check_inductive_level_mvars(*h, LeanThrow::InductiveTypeLevel(view.name), None)?;
+            self.check_level_mvars(*h, LeanThrow::InductiveTypeLevel(view.name), None)?;
             for c in cs {
                 if self.m.st_ref().ex.has_lmvar(c.ty) {
                     let ctx = self.m.lctx();
                     let (fields, result) = self.m.forall_telescope(c.ty);
                     let check = fields.into_iter().try_for_each(|field| {
                         let ty = self.m.fdecl(self.m.fvar_id(field)).ty;
-                        self.check_inductive_level_mvars(ty, LeanThrow::InductiveFieldLevel(c.name), Some(field))
-                    }).and_then(|()| self.check_inductive_level_mvars(result, LeanThrow::InductiveCtorLevel(c.name), None));
+                        self.check_level_mvars(ty, LeanThrow::InductiveFieldLevel(c.name), Some(field))
+                    }).and_then(|()| self.check_level_mvars(result, LeanThrow::InductiveCtorLevel(c.name), None));
                     self.m.set_lctx(ctx);
                     check?;
                 }
@@ -108,63 +108,6 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(())
-    }
-
-    /// Lean's `forEachExprWithExposedLevelMVars` stops at the first offending expression
-    /// here. Expression flags select that path without traversing the successful subtrees.
-    fn check_inductive_level_mvars(&mut self, ty: Expr, diagnostic: LeanThrow, field: Option<Expr>) -> R<()> {
-        if !self.m.st_ref().ex.has_lmvar(ty) { return Ok(()); }
-        let outer = self.m.lctx();
-        let mut e = ty;
-        let mut parent = ty;
-        let mut head = false;
-        let offending = loop {
-            let st = self.m.st_ref();
-            match st.get(e) {
-                E::Sort(_) => break parent,
-                E::Const(..) => break if head { parent } else { e },
-                E::App(..) => {
-                    let (f, args) = st.app_args(e);
-                    parent = e;
-                    head = st.ex.has_lmvar(f);
-                    e = if head { f } else { args.into_iter().find(|&x| st.ex.has_lmvar(x)).expect("universe in application") };
-                }
-                E::Lam(n, bi, t, b) | E::Pi(n, bi, t, b) => {
-                    parent = e;
-                    head = false;
-                    if st.ex.has_lmvar(t) {
-                        e = t;
-                    } else {
-                        let x = self.m.push_local(n, t, None, bi, false);
-                        e = self.m.st().instantiate1(b, x);
-                    }
-                }
-                E::Let(n, t, v, b, nd) => {
-                    parent = e;
-                    head = false;
-                    if st.ex.has_lmvar(t) { e = t; }
-                    else if st.ex.has_lmvar(v) { e = v; }
-                    else {
-                        let x = self.m.push_local(n, t, Some(v), BI::Default, nd);
-                        e = self.m.st().instantiate1(b, x);
-                    }
-                }
-                E::MData(_, b) | E::Proj(_, _, b) => { parent = e; e = b; head = false; }
-                _ => unreachable!("an expression with a universe metavariable"),
-            }
-        };
-        let name = self.m.st_ref().names.display(diagnostic.owner().expect("inductive declaration"));
-        let subject = match field {
-            Some(x) => format!("Constructor field `{}` of `{name}`", self.show(x)),
-            None if matches!(diagnostic, LeanThrow::InductiveTypeLevel(_)) => format!("Inductive type declaration `{name}`"),
-            None => format!("Constructor `{name}`"),
-        };
-        let location = if field.is_some() { "in its type" } else { "in the type" };
-        let text = format!("{subject} contains universe level metavariables at the expression\n  {}\n{location}\n  {}", self.show(offending), self.show(ty));
-        let args = field.into_iter().chain([offending, ty]).collect();
-        let msg = ErrMsg::structured(text, Msg::Throw { lean: diagnostic, args }, self.m.lctx());
-        self.m.set_lctx(outer);
-        Err(Ex::Error(msg))
     }
 
     fn with_ctor_fields<T>(&mut self, ty: Expr, promoted: usize, f: impl FnOnce(&mut Self, &[Expr]) -> R<T>) -> R<T> {

@@ -47,6 +47,15 @@ impl Syntax {
     pub fn with_info(node: Node, info: Info) -> Syntax {
         Syntax(Rc::new(node), info)
     }
+    pub(crate) fn range_with_trailing(&self) -> Option<std::ops::Range<u32>> {
+        let start = self.head_pos()?;
+        match self.tail_info()? {
+            Info::Orig { trail, .. } => Some(start..trail),
+            Info::Synth { end, .. } => Some(start..end),
+            Info::None => None,
+        }
+    }
+
     /// Lean's `getPos?`: the position of the leftmost token or positioned node.
     pub fn head_pos(&self) -> Option<u32> {
         self.head_info().and_then(|info| info.pos())
