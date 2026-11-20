@@ -410,10 +410,17 @@ impl Meta {
             }
         };
         let pre = (nparams + nmotives + nminors) as usize;
-        let mut rhs = self.st.apps(rhs, &args[..pre]);
         let np = margs.len() - nfields as usize;
-        rhs = self.st.apps(rhs, &margs[np..]);
-        Some(self.st.apps(rhs, &args[major_idx + 1..]))
+        let mut rule_args = crate::term::Args::from_slice(&args[..pre]);
+        rule_args.extend_from_slice(&margs[np..]);
+        rule_args.extend_from_slice(&args[major_idx + 1..]);
+        // whnfCore's next step consumes a literal lambda's original binder prefix.
+        // Pass it the arguments directly so the temporary application spine never enters the store.
+        Some(if !self.cfg.no_beta && matches!(self.st.get(rhs), E::Lam(..)) {
+            self.st.beta(rhs, &rule_args)
+        } else {
+            self.st.apps(rhs, &rule_args)
+        })
     }
 
     pub(crate) fn rec_major_induct(&self, rec: Name, all: &[Name]) -> Option<Name> {
@@ -1369,6 +1376,37 @@ mod tests {
         let name = m.n(key);
         let kv = m.st.kv(&[(name, crate::expr::KVal::Bool(true))]);
         m.st.mdata(kv, e)
+    }
+
+    #[test]
+    fn recursor_rule_applies_fields_and_excess_arguments_with_the_current_beta_setting() {
+        let (mut m, x) = nat_variable();
+        let induct = m.n("Wrap");
+        let ctor = m.n("Wrap.mk");
+        let rec = m.n("Wrap.rec");
+        let ty = m.st.prop();
+        let minor = m.st.bvar(1);
+        let field = m.st.bvar(0);
+        let mut rhs = m.st.app(minor, field);
+        for _ in 0..3 { rhs = m.st.lam(Name::ANON, BI::Default, ty, rhs); }
+        m.env.push(crate::env::Const {
+            name: rec, lparams: vec![], ty, unsafe_: false,
+            kind: Kind::Rec { all: vec![induct], nparams: 0, nindices: 0, nmotives: 1, nminors: 1,
+                rules: vec![crate::env::RecRule { ctor, nfields: 1, rhs }], k: false },
+        });
+        let mk = m.st.cnst(ctor, &[]);
+        let major = m.st.app(mk, x);
+        let branch_name = m.n("branch");
+        let branch = m.st.cnst(branch_name, &[]);
+        let extra = m.st.nat_lit(7);
+        let rec = m.st.cnst(rec, &[]);
+        let call = m.st.apps(rec, &[ty, branch, major, extra]);
+        let expected = m.st.apps(branch, &[x, extra]);
+        assert_eq!(m.whnf_core(call), expected);
+
+        m.cfg.no_beta = true;
+        let unreduced = m.st.apps(rhs, &[ty, branch, x, extra]);
+        assert_eq!(m.whnf_core(call), unreduced);
     }
 
     #[test]

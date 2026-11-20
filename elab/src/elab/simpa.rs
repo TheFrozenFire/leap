@@ -17,7 +17,7 @@ impl<C: Core> Elab<C> {
             Some((rest.arg(4), rest.arg(5)))
         };
         let args = rest.arg(3).arg(0);
-        let mut ctx = self.simp_ctx(rest.arg(2).nargs() != 0, &rest.arg(0), &args, g, false)?;
+        let mut ctx = self.simp_ctx(rest.arg(2).nargs() != 0, &rest.arg(0), &args, super::simp_args::SimpKind::Simp)?;
         ctx.disch = Self::discharger(&rest.arg(1));
         ctx.cfg.auto_unfold |= stx.arg(2).nargs() != 0;
         ctx.cfg.fail_if_unchanged = false;
