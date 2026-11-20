@@ -878,7 +878,7 @@ impl<C: Core> Elab<C> {
         if !self.has_nested_actions(stx) {
             return Ok((Vec::new(), stx.clone()));
         }
-        let base = self.fresh_user_name("__do_lift");
+        let base = self.macro_scoped("__do_lift");
         let mut lifts = Vec::new();
         let s = self.expand_nested_actions_aux(base, false, false, stx, &mut lifts)?;
         Ok((lifts, s))
@@ -887,7 +887,7 @@ impl<C: Core> Elab<C> {
     /// `liftNestedActionDelimiter`.
     fn nested_action_delimiter(&self, k: Name) -> bool {
         let kk = &self.k;
-        [kk.term_do, kk.do_forward, kk.do_seq_indent, kk.do_seq_bracketed, kk.term_return, kk.term_unless, kk.term_try, kk.term_for].contains(&k)
+        [kk.term_do, kk.do_seq_indent, kk.do_seq_bracketed, kk.term_return, kk.term_unless, kk.term_try, kk.term_for].contains(&k)
     }
 
     /// `hasNestedActionsToLift`.
@@ -914,18 +914,11 @@ impl<C: Core> Elab<C> {
         matches!(&*stx.0, Node::Node(..)) && matches!(self.m.st_ref().names.part(stx.kind()), Part::Str(s) if self.m.st_ref().names.sym_str(s) == "antiquot")
     }
 
-    /// `nestedActionForbiddenBinder`. Quotations reach the elaborator expanded (`syntax_cmds::quot`), where Lean lifts
-    /// their antiquotations' nested actions first: the expansion's own `fun`s, whose binders are hygienic, are no
-    /// binders of the source.
+    /// `nestedActionForbiddenBinder`.
     fn nested_action_forbidden_binder(&self, stx: &Syntax) -> bool {
         let k = stx.kind();
         let kk = &self.k;
-        if k == kk.fun_ {
-            let bs = stx.arg(1).arg(0);
-            let names = &self.m.st_ref().names;
-            return !(stx.arg(1).kind() == kk.basic_fun && bs.nargs() > 0 && bs.args().iter().all(|b| b.ident_name().is_some_and(|n| names.has_macro_scopes(n))));
-        }
-        if k == kk.match_alts || k == kk.do_let_rec || k == kk.letrec {
+        if [kk.fun_, kk.match_alts, kk.do_let_rec, kk.letrec].contains(&k) {
             return true;
         }
         if k == kk.let_decl {
@@ -947,12 +940,16 @@ impl<C: Core> Elab<C> {
                 alts.push(self.expand_nested_actions_aux(base, in_quot, in_binder, a, &mut ls)?);
                 match &first {
                     None => first = Some(ls),
-                    Some(f) if f.len() != ls.len() => return err("Cannot lift nested action over inconsistent syntax variants.\nConsider lifting out the binding manually."),
+                    Some(f) if f.len() != ls.len() || !f.iter().zip(&ls).all(|(a, b)| a.struct_eq(b)) => {
+                        return self.with_ref(stx, |me| err(format!(
+                            "Cannot lift nested action `{}` over inconsistent syntax variants.\nConsider lifting out the binding manually.", me.text(stx)
+                        )));
+                    }
                     _ => {}
                 }
             }
             lifts.extend(first.unwrap_or_default());
-            return Ok(Syntax::node(k, alts));
+            return Ok(Syntax::with_info(Node::Node(k, alts), stx.1));
         }
         if self.nested_action_delimiter(k) {
             return Ok(stx.clone());
@@ -963,36 +960,33 @@ impl<C: Core> Elab<C> {
             let a1 = self.expand_nested_actions_aux(base, in_quot && !in_antiquot || quot, in_binder, &args[1], lifts)?;
             let mut args = args.clone();
             args[1] = a1;
-            return Ok(Syntax::node(k, args));
+            return Ok(Syntax::with_info(Node::Node(k, args), stx.1));
         }
         if k == self.k.nested_action && !in_quot {
+            self.fresh_macro_scope();
             if in_binder {
-                return err(format!(
+                return self.with_ref(stx, |me| err(format!(
                     "Cannot lift nested action `{}` over a binder.\nThis error usually happens when you are trying to lift a method nested in a `fun`, `let`, or `match`-alternative, and it can often be fixed by adding a missing `do`.",
-                    self.text(stx)
-                ));
+                    me.text(stx)
+                )));
             }
-            let arg = self.expand_nested_actions_aux(base, in_quot, in_binder, &args[1], lifts)?;
+            let arg = self.expand_nested_actions_aux(base, in_quot, in_binder, &stx.arg(1), lifts)?;
             let act = if self.is_do_elem(&arg) { arg } else { Syntax::node(self.k.do_expr, vec![arg]) };
             let id = self.m.st().names.num(base, lifts.len() as u64);
-            lifts.push(self.do_let_arrow(Syntax::ident(id), act));
-            return Ok(Syntax::ident(id));
+            let id = Syntax::with_info(Node::Ident(id, vec![]), self.get_ref().synth_info());
+            lifts.push(self.do_let_arrow(id.clone(), act));
+            return Ok(id);
         }
         let in_binder = in_binder || !in_quot && self.nested_action_forbidden_binder(stx);
         let in_quot = in_quot && !in_antiquot || quot;
         let args = args.iter().map(|a| self.expand_nested_actions_aux(base, in_quot, in_binder, a, lifts)).collect::<R<Vec<_>>>()?;
-        Ok(Syntax::node(k, args))
+        Ok(Syntax::with_info(Node::Node(k, args), stx.1))
     }
 
     /// Whether `stx` is a `do` element.
     fn is_do_elem(&self, stx: &Syntax) -> bool {
-        let k = stx.kind();
-        let kk = &self.k;
-        [
-            kk.do_expr, kk.do_let, kk.do_erased, kk.do_let_else, kk.do_let_rec, kk.do_let_arrow, kk.do_reassign, kk.do_reassign_arrow, kk.do_have, kk.do_if, kk.do_unless, kk.do_for,
-            kk.do_match, kk.do_match_expr, kk.do_try, kk.do_break, kk.do_continue, kk.do_return, kk.do_dbg_trace, kk.do_assert, kk.do_debug_assert, kk.do_repeat, kk.do_nested, kk.do_skip,
-        ]
-        .contains(&k)
+        self.parser_view.as_ref().and_then(|v| v.scope.cats.get(&self.k.do_elem_category))
+            .is_some_and(|cat| cat.decls.contains_key(&stx.kind()))
     }
 
     // Syntax.
@@ -1046,6 +1040,23 @@ impl<C: Core> Elab<C> {
 mod tests {
     use super::*;
     use crate::{env::{Env, Store}, meta::Meta};
+
+    #[test]
+    fn nested_action_choices_compare_the_lifted_actions() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+        let nested = |v: &str| Syntax::node(el.k.nested_action, vec![Syntax::atom("←"), Syntax::atom(v)]);
+        let a = nested("a");
+        let b = nested("b");
+        let span = crate::syntax::Info::Orig { lead: 0, pos: 1, end: 8, trail: 9 };
+        let agree = Syntax::with_info(Node::Node(el.k.choice, vec![a.clone(), a.clone()]), span);
+        let (lifts, result) = el.expand_nested_actions(&agree).unwrap();
+        assert_eq!(lifts.len(), 1);
+        assert_eq!(result.1, span);
+        assert!(result.arg(0).struct_eq(&result.arg(1)));
+        let disagree = Syntax::with_info(Node::Node(el.k.choice, vec![a, b]), span);
+        let ex = el.expand_nested_actions(&disagree).unwrap_err();
+        assert!(matches!(ex, Ex::Error(msg) if msg.contains("inconsistent syntax variants")));
+    }
 
     #[test]
     fn zeta_scope_closure_preserves_assignment_application_boundaries() {

@@ -131,6 +131,7 @@ kinds! {
     coinductive = "Lean.Parser.Command.coinductive",
     opaque = "Lean.Parser.Command.opaque",
     term_do = "Lean.Parser.Term.do",
+    do_elem_category = "doElem",
     do_forward = "Lean.Parser.Term.doForward",
     do_seq_indent = "Lean.Parser.Term.doSeqIndent",
     do_seq_bracketed = "Lean.Parser.Term.doSeqBracketed",

@@ -108,6 +108,17 @@ impl Syntax {
     pub fn nargs(&self) -> usize {
         self.args().len()
     }
+    /// Compare the represented syntax modulo source positions, as Lean does for macro alternatives.
+    pub fn struct_eq(&self, other: &Self) -> bool {
+        if Rc::ptr_eq(&self.0, &other.0) { return true; }
+        match (&*self.0, &*other.0) {
+            (Node::Missing, Node::Missing) => true,
+            (Node::Ident(a, p), Node::Ident(b, q)) => a == b && p == q,
+            (Node::Atom(a), Node::Atom(b)) => a == b,
+            (Node::Node(k, xs), Node::Node(l, ys)) => k == l && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| x.struct_eq(y)),
+            _ => false,
+        }
+    }
     pub fn is_missing(&self) -> bool {
         matches!(&*self.0, Node::Missing)
     }
