@@ -506,16 +506,49 @@ impl Fun<'_> {
 
     /// A call of slot `k` on argument words `vs`, through the table.
     fn call_slot(&mut self, k: u32, vs: &[String], tail: bool) -> String {
+        // A primitive callee (`lean_rt::native::PRIM_BIT`, set when its stub first ran) is called through the
+        // runtime here, without its stub.
+        let wp = self.table(SLOT_WORDS * k as usize + 1);
+        let w = self.t();
+        self.line(&format!("{w} = load i64, ptr {wp}"));
+        let bit = self.t();
+        self.line(&format!("{bit} = icmp slt i64 {w}, 0"));
+        let (prim, code) = (self.l(), self.l());
+        self.line(&format!("br i1 {bit}, label %{prim}, label %{code}"));
+        self.begin(&prim);
+        let fid = self.t();
+        self.line(&format!("{fid} = and i64 {w}, {}", !lean_rt::native::PRIM_BIT as i64));
+        let fid1 = self.t();
+        self.line(&format!("{fid1} = sub i64 {fid}, 1"));
+        self.fill_buf(vs);
+        let cf = self.rt_fn(CALL);
+        let rp = self.t();
+        self.line(&format!("{rp} = call i64 {cf}(ptr %ctx, i64 {fid1}, ptr %buf, i64 {})", vs.len()));
+        let prim_end = if tail {
+            self.line(&format!("ret i64 {rp}"));
+            None
+        } else {
+            self.check();
+            let e = self.cur();
+            Some(e)
+        };
+        let join = self.l();
+        if prim_end.is_some() {
+            self.line(&format!("br label %{join}"));
+        }
+        self.begin(&code);
         let p = self.table(SLOT_WORDS * k as usize);
         let f = self.t();
         self.line(&format!("{f} = load ptr, ptr {p}"));
         let r = self.t();
         let args: Vec<String> = std::iter::once("ptr %ctx".to_string()).chain(vs.iter().map(|v| format!("i64 {v}"))).collect();
         self.line(&format!("{r} = {}call tailcc i64 {f}({})", if tail { "tail " } else { "" }, args.join(", ")));
-        if !tail {
-            self.check();
-        }
-        r
+        let Some(prim_end) = prim_end else { return r };
+        self.check();
+        let code_end = self.cur();
+        self.line(&format!("br label %{join}"));
+        self.begin(&join);
+        self.phi((&rp, &prim_end), (&r, &code_end))
     }
 
     /// The value of the nullary function of slot `k`.
@@ -1475,7 +1508,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
         for i in 0..n {
             let _ = writeln!(out, "  %p{i} = getelementptr i64, ptr %buf, i64 {i}\n  store i64 %a{i}, ptr %p{i}");
         }
-        let _ = writeln!(out, "  %tab = call ptr @lean_table(ptr %ctx)\n  %slot = getelementptr i64, ptr %tab, i64 {}\n  %ran.p = getelementptr i64, ptr %slot, i64 3\n  %ran = load i64, ptr %ran.p\n  %first = icmp eq i64 %ran, 0\n  br i1 %first, label %mark, label %known\nmark:\n  store i64 1, ptr %ran.p\n  %rp = getelementptr i8, ptr %ctx, i64 {FIRST}\n  %rf = load ptr, ptr %rp\n  %fid0 = call i64 %rf(ptr %ctx, ptr %slot, ptr @slot.name.{k})\n  br label %call\nknown:\n  %fid.p = getelementptr i64, ptr %slot, i64 1\n  %fid.w = load i64, ptr %fid.p\n  %fid1 = sub i64 %fid.w, 1\n  br label %call\ncall:\n  %fid = phi i64 [ %fid0, %mark ], [ %fid1, %known ]\n  %fp = getelementptr i8, ptr %ctx, i64 {CALL}\n  %f = load ptr, ptr %fp\n  %r = call i64 %f(ptr %ctx, i64 %fid, ptr %buf, i64 {n})\n  ret i64 %r\n}}\n", SLOT_WORDS * k);
+        let _ = writeln!(out, "  %tab = call ptr @lean_table(ptr %ctx)\n  %slot = getelementptr i64, ptr %tab, i64 {}\n  %ran.p = getelementptr i64, ptr %slot, i64 3\n  %ran = load i64, ptr %ran.p\n  %first = icmp eq i64 %ran, 0\n  br i1 %first, label %mark, label %known\nmark:\n  store i64 1, ptr %ran.p\n  %rp = getelementptr i8, ptr %ctx, i64 {FIRST}\n  %rf = load ptr, ptr %rp\n  %fid0 = call i64 %rf(ptr %ctx, ptr %slot, ptr @slot.name.{k})\n  br label %call\nknown:\n  %fid.p = getelementptr i64, ptr %slot, i64 1\n  %fid.w = load i64, ptr %fid.p\n  %fid.m = and i64 %fid.w, {}\n  %fid1 = sub i64 %fid.m, 1\n  br label %call\ncall:\n  %fid = phi i64 [ %fid0, %mark ], [ %fid1, %known ]\n  %fp = getelementptr i8, ptr %ctx, i64 {CALL}\n  %f = load ptr, ptr %fp\n  %r = call i64 %f(ptr %ctx, i64 %fid, ptr %buf, i64 {n})\n  ret i64 %r\n}}\n", SLOT_WORDS * k, !lean_rt::native::PRIM_BIT as i64);
     }
     // The descriptor.
     // The descriptor's data is grouped by when the runtime reads it, so that each group fills its own pages across
