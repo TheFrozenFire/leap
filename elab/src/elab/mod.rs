@@ -292,6 +292,9 @@ pub struct Elab<C: Core> {
     /// The simp theorems a constant gives (by constant and direction), with their keys, shared across
     /// declarations under the record of what the declaration that made them looked up (see `Core::shared_end`).
     pub simp_const_thms: rustc_hash::FxHashMap<(Name, bool), (std::rc::Rc<Vec<simp::ConstThm>>, crate::meta::Found)>,
+    /// The simp theorems of constants this declaration made that cannot be shared with later ones (they read the
+    /// hidden target or an auxiliary declaration of its own).
+    pub simp_const_thms_decl: rustc_hash::FxHashMap<(Name, bool), std::rc::Rc<Vec<simp::ConstThm>>>,
     /// Local theorem indexes made of lists of declarations (`add_local_thms`).
     pub simp_local_blocks: rustc_hash::FxHashMap<Vec<(Name, bool, bool, u32)>, simp::LocalBlock>,
     /// The constants Lean has not enabled realizations for (`enableRealizationsForConst`) when it applies an
@@ -398,9 +401,9 @@ pub struct Elab<C: Core> {
     /// `applyAttributesAt` under `withDeclName`): Lean code they run names its auxiliary declarations with the
     /// declaration's name generator.
     pub decl_attrs: bool,
-    /// The declaration's auxiliary constants added on a branch of their own (realizations, an asynchronous theorem
-    /// proof), whose name prefixes do not become namespaces: the branch's namespace registrations are not kept.
-    pub(in crate::elab) branch_aux: rustc_hash::FxHashSet<Name>,
+    /// The constants added on a branch of their own (realizations, an asynchronous theorem and its
+    /// auxiliaries), whose name prefixes do not become namespaces: the branch's namespace registrations are not kept.
+    pub(in crate::elab) branch_decls: rustc_hash::FxHashSet<Name>,
     /// The module's realizations made on an asynchronous proof's branch only: a later declaration's branch lacks them,
     /// and its `realizeConst` realizes them again.
     pub(in crate::elab) async_realized: rustc_hash::FxHashSet<Name>,
@@ -570,7 +573,7 @@ impl<C: Core> Elab<C> {
             aux_name_idx: 1,
             aux_name_parents: Vec::new(),
             decl_attrs: false,
-            branch_aux: Default::default(),
+            branch_decls: Default::default(),
             async_realized: Default::default(),
             equation_views: Default::default(),
             branch_only_realized: Default::default(),
@@ -589,6 +592,7 @@ impl<C: Core> Elab<C> {
             simp_param_deps: Default::default(),
             simp_last_unify_failed: false,
             simp_const_thms: Default::default(),
+            simp_const_thms_decl: Default::default(),
             simp_local_blocks: Default::default(),
             realizations_off: Default::default(),
         }
@@ -629,7 +633,7 @@ impl<C: Core> Elab<C> {
             }
         }
         lean_meta::forget_terms::<C>();
-        self.branch_aux.clear();
+        self.branch_decls.clear();
         self.branch_realized.clear();
         self.realized_undo.clear();
         self.pending.clear();
@@ -648,6 +652,7 @@ impl<C: Core> Elab<C> {
         self.aux_decls.clear();
         self.aux_rec_decls.clear();
         self.simp_unify_failed.clear();
+        self.simp_const_thms_decl.clear();
         self.omega_heads.clear();
         self.simp_param_deps.clear();
         let released_objects = self.in_file && lean_rt::obj::release_unused_small_objects() != 0;

@@ -382,12 +382,60 @@ impl<C: Core> Elab<C> {
         Ok(Syntax::node(self.k.type_ascription, vec![lparen, r, Syntax::atom(":"), Syntax::node(self.k.null, vec![ty]), Syntax::atom(")")]))
     }
 
-    /// `xs[i]`: `getElem xs i (by get_elem_tactic)`.
+    /// `xs[i]`: `getElem xs i (by get_elem_tactic)`; `xs[r]` for a range `r` is Init's slice notation
+    /// (`Std.Rco.Sliceable.mkSlice xs (a...<b)` for `xs[a...b]`, and so on).
     fn get_elem_macro(&mut self, stx: &Syntax, sc: u64) -> Syntax {
+        if let Some(s) = self.slice_macro(stx, sc) {
+            return s;
+        }
         let f = self.core_macro_global(sc, "GetElem.getElem");
         let tac = Syntax::node(self.k.tactic_get_elem, vec![Syntax::atom("get_elem_tactic")]);
         let by = self.ds_by(vec![tac]);
         self.core_macro_app(f, vec![stx.arg(0), stx.arg(2), by])
+    }
+
+    /// Init's slice notation (`Std`'s `macro_rules` on `c[r]`, tried before `getElem`'s): `c[r]` for a range `r` is
+    /// `Rxx.Sliceable.mkSlice c (r')`, `r'` the range with an open upper bound written `...<`.
+    fn slice_macro(&mut self, stx: &Syntax, sc: u64) -> Option<Syntax> {
+        let r = stx.arg(2);
+        let std = self.m.st().names.of("Std");
+        let kind = r.kind();
+        let names = &self.m.st_ref().names;
+        if names.prefix(kind) != std {
+            return None;
+        }
+        let k = names.last_str(kind)?.to_string();
+        // The class, the range kind of the expansion, and its atom.
+        let (class, out, atom) = match k.as_str() {
+            "term*...*" => ("Rii", "term*...*", "*...*"),
+            "term_...*" => ("Rci", "term_...*", "...*"),
+            "term_<...*" => ("Roi", "term_<...*", "<...*"),
+            "term*...<_" | "term*..._" => ("Rio", "term*...<_", "*...<"),
+            "term_...<_" | "term_..._" => ("Rco", "term_...<_", "...<"),
+            "term_<...<_" | "term_<..._" => ("Roo", "term_<...<_", "<...<"),
+            "term*...=_" => ("Ric", "term*...=_", "*...="),
+            "term_...=_" => ("Rcc", "term_...=_", "...="),
+            "term_<...=_" => ("Roc", "term_<...=_", "<...="),
+            _ => return None,
+        };
+        let operands: Vec<Syntax> = r.args().iter().filter(|a| a.atom_val().is_none()).cloned().collect();
+        let mut args = Vec::new();
+        if !out.starts_with("term*") {
+            args.push(operands[0].clone());
+        }
+        args.push(Syntax::atom(atom));
+        if out.ends_with('_') {
+            args.push(operands.last().expect("a range's upper bound").clone());
+        }
+        let out = self.m.st().names.str(std, out);
+        let range = Syntax::node(out, args);
+        let range = self.core_macro_paren(sc, range);
+        // The quotation's identifier `Rxx.Sliceable.mkSlice`, resolved in namespace `Std`.
+        let written = format!("{class}.Sliceable.mkSlice");
+        let full = self.m.st().names.of(&format!("Std.{written}"));
+        let written = self.m.st().names.of(&written);
+        let f = Syntax::of_node(Node::Ident(self.add_scope(written, sc), vec![Pre::Decl(full, Vec::new())]));
+        Some(self.core_macro_app(f, vec![stx.arg(0), range]))
     }
 
     /// `let_mvar% ?m := c; wait_if_type_mvar% ?m; body ?m`.

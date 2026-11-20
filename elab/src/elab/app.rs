@@ -130,7 +130,7 @@ impl<C: Core> Elab<C> {
     }
     pub(super) fn restore_env(&mut self, s: &EnvSaved) {
         for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
-            self.branch_aux.remove(&d.name);
+            self.branch_decls.remove(&d.name);
         }
         self.aux_decls.truncate(s.aux_decls);
         self.module_aux_lemmas.truncate(s.aux_lemmas);
@@ -156,6 +156,7 @@ impl<C: Core> Elab<C> {
         let native_restored = self.m.restore_environment(&s.environment);
         if native_restored {
             self.simp_const_thms.clear();
+            self.simp_const_thms_decl.clear();
             self.simp_param_deps.clear();
             self.simp_unify_failed.clear();
         }

@@ -125,6 +125,27 @@ pub(super) fn with_inherited<C: Core, T>(rt: &mut Rt<MetaHost<C>>, opts: O, f: i
     with_snapshot(opts, from, || f(rt))
 }
 
+/// Apply the caller's option changes to the native frame, preserving its other settings.
+pub(super) fn with_native<C: Core, T>(rt: &mut Rt<MetaHost<C>>, opts: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> R<T> {
+    let opts = env::State(opts);
+    let base = env::State(caller(rt)? as O);
+    let outer = *rt.host.elab().m.opts();
+    if base.0 != opts.0 {
+        let result = rt.call_borrowing(rt.host.fns.changed_native_options, &[base.0 as u64, opts.0 as u64, bx(0) as u64])? as O;
+        let changes = env::State(env::est_value(rt, result, "native option changes")?);
+        let native = rt.host.elab().m.opts_mut();
+        unsafe {
+            for i in 0..array_size(changes.0) {
+                let pair = array_get(changes.0, i);
+                native.set(str_ref(ctor_get(pair, 0)), str_ref(ctor_get(pair, 1)));
+            }
+        }
+    }
+    let result = with_inherited(rt, opts.into_object(), f);
+    *rt.host.elab().m.opts_mut() = outer;
+    Ok(result)
+}
+
 fn with_snapshot<T>(opts: O, from: usize, f: impl FnOnce() -> T) -> T {
     let outer = INHERITED.replace(Some((opts, from)));
     let result = f();
@@ -143,7 +164,7 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
     // In the environment of the caller's Core state.
     let env = unsafe { ctor_get(*cell_val(state), 0) };
     let exporting = rt.host.elab().replace_exporting(env::exporting(env));
-    let result = super::overlay::with(rt, env, |rt| Ok(with_inherited(rt, opts, |rt| f(rt.host.elab()))));
+    let result = super::overlay::with(rt, env, |rt| with_native(rt, opts, |rt| f(rt.host.elab())));
     rt.host.elab().set_exporting(exporting);
     super::boundary::decl_ngen_to_core(&mut rt.host, state);
     super::frame::give_macro_scope(state);
@@ -248,6 +269,36 @@ mod tests {
                     }
                 }
             }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn native_reentry_applies_lean_option_changes_and_restores_nested_errors() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let rt = &mut layer.rt;
+            rt.host.elab = &mut elab;
+            rt.host.elab().m.opts_mut().elab_async = true;
+            let base = env::State(caller(rt).unwrap() as O);
+            let changes = [("backward.isDefEq.respectTransparency".into(), "false".into())];
+            let changed = extend(rt, base.clone().into_object(), &changes).unwrap();
+            with_native(rt, changed, |rt| {
+                assert!(!rt.host.elab().m.opts().respect_transparency);
+                let inner = with_native(rt, base.clone().into_object(), |rt| {
+                    assert!(rt.host.elab().m.opts().respect_transparency);
+                    assert!(rt.host.elab().m.opts().elab_async);
+                    Err::<(), _>("native elaboration failed")
+                }).unwrap();
+                assert!(inner.is_err());
+                assert!(!rt.host.elab().m.opts().respect_transparency);
+            }).unwrap();
+            assert!(rt.host.elab().m.opts().respect_transparency);
+            assert!(rt.host.elab().m.opts().elab_async);
+            rt.host.elab = std::ptr::null_mut();
         }).unwrap().join().unwrap();
     }
 
