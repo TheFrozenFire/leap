@@ -2541,7 +2541,7 @@ impl<C: Core> Elab<C> {
             let k = action(rt, &msg)?;
             let capture = fun(rt, "Leap.captureDiagnostic");
             rt.call_borrowing(capture, &[spec as u64, k.0 as u64, bx(0) as u64])
-        });
+        }).and_then(|data| env::retain_value(rt, data.0).map(env::State));
         self.m.restore(saved);
         self.m.set_lctx(lctx);
         self.pending = pending;

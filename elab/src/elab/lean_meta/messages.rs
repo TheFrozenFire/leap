@@ -164,7 +164,9 @@ fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeResult<Rc<Mes
 }
 
 fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O) -> RuntimeResult<()> {
-    let objs = env::State(rt.call_borrowing(rt.host.fns.messages.all, &[log as u64])? as O);
+    // Lazy printers can close over declaration-local handles, including through a saved metavariable context.
+    let log = env::State(env::retain_value(rt, log)?);
+    let objs = env::State(rt.call_borrowing(rt.host.fns.messages.all, &[log.0 as u64])? as O);
     let known: FxHashMap<_, _> = rt.host.elab().messages.iter().filter_map(|m| {
         m.lean.as_ref().map(|l| (l.0.0, m.clone()))
     }).collect();
@@ -176,7 +178,7 @@ fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O) -> RuntimeResult<()> {
         };
         updated.push_shared(item);
     }
-    updated.lean = Some(LeanMessageLog(env::State::retain(log)));
+    updated.lean = Some(LeanMessageLog(log));
     rt.host.elab().messages = updated;
     Ok(())
 }
@@ -240,11 +242,13 @@ mod tests {
             let assigned_both = record(&mut el, late.clone());
             assert_ne!(unassigned, assigned_level);
             assert_ne!(assigned_level, assigned_both);
-            assert_eq!(record(&mut el, early), unassigned);
+            assert_eq!(record(&mut el, early.clone()), unassigned);
             assert_eq!(record(&mut el, with_level), assigned_level);
             assert_eq!(record(&mut el, late), assigned_both);
             assert_eq!(el.m.assignment(id), Some(prop));
             assert_eq!(el.m.lassignment(uid), Some(one));
+            el.reset();
+            assert_eq!(record(&mut el, early), unassigned);
         }).unwrap().join().unwrap();
     }
 
