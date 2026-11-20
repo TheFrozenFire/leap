@@ -8,10 +8,12 @@
 #   files-P         the file build of project P (bench/file-build/board.sh's build): OUT/files/P, files/P.log; with
 #                   MODULEs, of those modules and the project modules they import.
 #   rc-check        the elaborator built with lean-rt's `rc-check` feature (elab/target/rc), file-building for each
-#                   project the modules of rc_modules below and the project modules they import: OUT/rc-check/P,
-#                   rc-check/P.log, and rc-check/P.report when the run reported a reference-counting violation or a
-#                   segmentation fault in the meta layer (either ends the build), with its stack; a failed build of
-#                   that elaborator is every project's report.
+#                   project the modules of rc_modules below and the project modules they import, with native code
+#                   (compiled checked, as rc-check's runtime is): OUT/rc-check/P, rc-check/P.log, and
+#                   rc-check/P.report when the run reported a reference-counting violation or a segmentation fault in
+#                   the meta layer (either ends the build), with its stack; a failed build of that elaborator is every
+#                   project's report.
+#   rc-check-interp the same with LEAP_NATIVE=off (the interpreter): OUT/rc-check-interp/...
 #   interp          the interpreter as the reference tier: Aeneas's verification lines and the file build of Aeneas's
 #                   CoInd and its imports, with native code (the default) and with LEAP_NATIVE=off on the same VM:
 #                   OUT/interp/{native,off}/{verification,files}, and OUT/interp/ITEM.report (ITEM verification or
@@ -65,17 +67,19 @@ case $part in
     mkdir -p "$out/files"
     file_build "$bin" "$p" "$out/files/$p" "$@"
     ;;
-  rc-check)
-    mkdir -p "$out/rc-check"
-    if (cd "$tree/elab" && cargo build --release -q --features lean-rt/rc-check --target-dir target/rc) > "$out/rc-check/build.log" 2>&1; then
+  rc-check|rc-check-interp)
+    d=$out/$part
+    mkdir -p "$d"
+    if [ "$part" = rc-check-interp ]; then export LEAP_NATIVE=off; fi
+    if (cd "$tree/elab" && cargo build --release -q --features lean-rt/rc-check --target-dir target/rc) > "$d/build.log" 2>&1; then
       for p in aeneas comppoly compstark; do
         # shellcheck disable=SC2086
-        file_build "$tree/elab/target/rc/release/leap-elab" "$p" "$out/rc-check/$p" ${rc_modules[$p]}
-        sed -nE '/^(rc-check: |segmentation fault in the meta layer)/,$p' "$out/rc-check/$p.log" | head -80 > "$out/rc-check/$p.report"
-        [ -s "$out/rc-check/$p.report" ] || rm "$out/rc-check/$p.report"
+        file_build "$tree/elab/target/rc/release/leap-elab" "$p" "$d/$p" ${rc_modules[$p]}
+        sed -nE '/^(rc-check: |segmentation fault in the meta layer)/,$p' "$d/$p.log" | head -80 > "$d/$p.report"
+        [ -s "$d/$p.report" ] || rm "$d/$p.report"
       done
     else
-      for p in aeneas comppoly compstark; do { echo "the rc-check build failed:"; tail -40 "$out/rc-check/build.log"; } > "$out/rc-check/$p.report"; done
+      for p in aeneas comppoly compstark; do { echo "the rc-check build failed:"; tail -40 "$d/build.log"; } > "$d/$p.report"; done
     fi
     ;;
   interp)

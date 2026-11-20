@@ -773,7 +773,7 @@ impl<C: Core> Meta<C> {
         let hashed: Vec<[u8; 32]> = im.modules.iter().map(|m| hashes.hash(&m.path).unwrap_or_else(|e| panic!("{}: {e}", m.path.display()))).collect();
         hashes.save();
         let mode = native_mode();
-        if mode != NativeMode::Off && lean_rt::native::SUPPORTED {
+        if mode != NativeMode::Off {
             let key = lean_native::env_key(im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), *h)), mode == NativeMode::Profile);
             let lib = env_library(&names, &key, mode == NativeMode::Profile);
             let images: FxHashMap<String, (usize, [u8; 32])> = im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), (m.ir.begin, *h))).collect();
@@ -1849,10 +1849,17 @@ fn env_library(roots: &[String], key: &str, profile: bool) -> std::path::PathBuf
     if !lib.exists() {
         let list = dir.join(format!("{key}.modules"));
         std::fs::write(&list, roots.join("\n")).unwrap_or_else(|e| panic!("{}: {e}", list.display()));
-        let exe = std::env::current_exe().expect("this executable");
-        let status = std::process::Command::new(exe).arg("native-env").arg(&lib).arg(&list).arg(if profile { "profile" } else { "native" })
-            .status().expect("running leap-elab native-env");
-        assert!(status.success(), "building the environment's native library failed ({status}); LEAP_NATIVE=off runs without native code");
+        let args = [lib.display().to_string(), list.display().to_string(), if profile { "profile" } else { "native" }.to_string()];
+        // Unit tests run in the test harness's executable, which has no leap-elab commands: they build in process.
+        #[cfg(test)]
+        native_env(&args);
+        #[cfg(not(test))]
+        {
+            let exe = std::env::current_exe().expect("this executable");
+            let status = std::process::Command::new(exe).arg("native-env").args(&args).status().expect("running leap-elab native-env");
+            assert!(status.success(), "building the environment's native library failed ({status}); LEAP_NATIVE=off runs without native code");
+        }
+        assert!(lib.exists(), "building the environment's native library made no {}", lib.display());
         let _ = std::fs::remove_file(&list);
     }
     lib

@@ -1467,10 +1467,11 @@ impl Meta {
         Some(self.st.apps(p, &args[d.fvars.len()..]))
     }
 
-    fn inaccessible_pattern(&self, e: Expr) -> Option<Expr> {
+    fn pattern_annotation(&self, e: Expr) -> Option<Expr> {
         let E::MData(kv, body) = self.st.get(e) else { return None };
         match self.st.kv_entries(kv) {
             [(k, crate::expr::KVal::Bool(true))] if *k == self.k.inaccessible => Some(body),
+            _ if matches!(self.st.kv_get(kv, self.k.pattern_ref), Some(crate::expr::KVal::Syntax(_))) => Some(body),
             _ => None,
         }
     }
@@ -1478,10 +1479,10 @@ impl Meta {
     fn quick_other(&mut self, t: Expr, s: Expr) -> R<LB> {
         // Pattern annotations belong to their occurrence. An assignment must not
         // mark an independent occurrence of the same pattern as inaccessible.
-        if let Some(body) = self.inaccessible_pattern(t) {
+        if let Some(body) = self.pattern_annotation(t) {
             return self.quick(body, s);
         }
-        if let Some(body) = self.inaccessible_pattern(s) {
+        if let Some(body) = self.pattern_annotation(s) {
             return self.quick(t, body);
         }
         if t == s {

@@ -144,7 +144,7 @@ pub fn enter_command<C: Core>(e: &mut Elab<C>, stx: &Syntax) {
         if !stx.head_pos().is_some_and(|pos| pos >= r.start && pos < r.end) { return }
         e.command_aux_name_idx = r.state["commandIndex"].as_u64().expect("command name index") as usize;
         e.module_matchers = r.state["matchers"].as_array().expect("prefix matchers").iter()
-            .map(|n| crate::info::name(&mut e.m.st().names, n)).collect();
+            .map(|n| crate::info::name(&mut e.m.st().names, n).into()).collect();
         e.module_aux_lemmas = r.state["auxLemmas"].as_array().expect("prefix auxiliary lemmas").iter().map(|a| crate::elab::AuxLemma {
             name: crate::info::name(&mut e.m.st().names, &a["name"]),
             private: a["private"].as_bool().expect("private flag"), defeq: a["defeq"].as_bool().expect("defeq flag"),
