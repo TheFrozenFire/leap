@@ -45,6 +45,8 @@ pub trait Core: 'static {
     fn find(&self, n: Name) -> Option<&Const>;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
     fn is_hidden(&self, n: Name) -> bool;
+    /// Whether a constant named `n` is in the current module's import closure or the module itself.
+    fn sees_name(&self, n: Name) -> bool;
     /// Starts a computation whose result may be shared with later declarations, ended by `shared_end` with
     /// the mark returned (these nest).
     fn shared_begin(&mut self) -> bool;
@@ -145,6 +147,8 @@ pub trait Core: 'static {
     fn draw_lean_fresh(&mut self, n: u64);
     fn fvar_id(&self, e: Expr) -> u32;
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
+    /// Extend the current context with a replacement declaration of `x` from `original`.
+    fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr;
     /// Introduce a source binder with Lean’s `LocalDeclKind.ofBinderName`.
     fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr;
@@ -206,11 +210,14 @@ pub trait Core: 'static {
     fn delayed(&self, m: u32) -> Option<&Delayed>;
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32);
     fn assign(&mut self, m: u32, v: Expr);
+    /// Assign after checking the candidate against the metavariable's local context and occurs check.
+    fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool>;
     /// Lean's low-level assignment update, including replacement, restored by saved states and snapshots.
     fn set_assignment(&mut self, m: u32, v: Expr);
     fn lassignment(&self, m: u32) -> Option<Level>;
     fn is_lassignable(&self, m: u32) -> bool;
     fn lassign_set(&mut self, m: u32, l: Level);
+    fn get_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
     fn mctx_depth(&self) -> u32;
@@ -419,6 +426,9 @@ impl Core for Meta {
     fn const_kind(&self, n: Name) -> Option<&Kind> {
         Meta::const_kind(self, n)
     }
+    fn sees_name(&self, n: Name) -> bool {
+        Meta::sees_name(self, n)
+    }
     fn is_hidden(&self, n: Name) -> bool {
         Meta::is_hidden(self, n)
     }
@@ -479,7 +489,7 @@ impl Core for Meta {
         if self.env.get(n).is_none() {
             return Ok(());
         }
-        if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, n)) {
+        if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, &self.env, n)) {
             return Err(format!("{} was dropped with its environment after the kernel declared it", self.st.names.display(n)));
         }
         self.kernel_pending.retain(|&x| x != n);
@@ -506,7 +516,7 @@ impl Core for Meta {
         let pending = self.kernel_pending.iter().map(|&n| {
             self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
         }).collect::<R<Vec<_>>>()?;
-        kernel.validate(&self.st, &pending, cs).map_err(crate::meta::Ex::error)
+        kernel.validate(&self.st, &self.env, &pending, cs).map_err(crate::meta::Ex::error)
     }
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())
@@ -612,6 +622,9 @@ impl Core for Meta {
     }
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         Meta::push_local(self, name, ty, val, bi, nondep)
+    }
+    fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr {
+        Meta::push_local_alias(self, original, x, ty, val)
     }
     fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         Meta::push_binder(self, name, ty, val, bi, nondep)
@@ -726,6 +739,11 @@ impl Core for Meta {
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
         Meta::assign_delayed(self, m, fvars, pending)
     }
+    fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool> {
+        let Some(value) = self.check_assignment(m, &[], value)? else { return Ok(false) };
+        self.assign(m, value);
+        Ok(true)
+    }
     fn assign(&mut self, m: u32, v: Expr) {
         Meta::assign(self, m, v)
     }
@@ -740,6 +758,9 @@ impl Core for Meta {
     }
     fn lassign_set(&mut self, m: u32, l: Level) {
         Meta::lassign_set(self, m, l)
+    }
+    fn get_mvars(&mut self, e: Expr) -> Vec<u32> {
+        Meta::get_mvars(self, e)
     }
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32> {
         Meta::collect_mvars(self, e)

@@ -554,6 +554,39 @@ def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String)
       (← addMessageContext msg)
     msg.toString
 
+/-- Print a term suggested in a source edit. Unsolved metavariables delaborate to holes. -/
+def hintTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
+  runFrame s do
+    let stx ← withOptions (pp.mvars.set · false) <| PrettyPrinter.delab value
+    pure (← PrettyPrinter.ppCategory `term stx).pretty
+
+def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
+  throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
+    (← mkHasTypeButIsExpectedMsg actual annotated (trailing? := "due to the provided type annotation"))
+
+def throwSubstInvalidEq (goal type : Expr) : MetaM Unit :=
+  throwTacticEx `subst goal.mvarId!
+    m!"invalid equality proof, it is not of the form (x = t) or (t = x){indentExpr type}"
+
+/-- The goals at the end of a tactic exception, in the active printing and naming context. -/
+def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
+  runFrame s do
+    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
+      (← addMessageContext (goalsToMessageData goals))
+    msg.toString
+
+/-- Print and log a native placeholder or implicit-argument diagnostic in its registration context. -/
+def logUnassignedMVar (s : FrameSpec) (lead : String) (goal : MVarId) (app? : Option Expr) (extra : String) :
+    IO (Out Unit) :=
+  runFrame s do
+    let mut msg : MessageData := lead
+    if let some app := app? then
+      msg := msg ++ indentExpr app.setAppPPExplicitForExposingMVars
+    msg := msg ++ Format.line ++ "context:" ++ Format.line ++ MessageData.ofGoal goal
+    if !extra.isEmpty then msg := msg.composePreservingKind extra
+    if app?.isNone then msg := .tagged `Elab.synthPlaceholder msg
+    logErrorAt s.ref msg
+
 /-- Goal diagnostics use Lean's delaborator and formatter, independently of the imported environment's printer. -/
 def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) := do
   let fns : PPFns := {
@@ -1802,6 +1835,13 @@ def inductiveRanges : Command.CommandElab := fun refs => do
   for entry in refs.getArgs do
     addDeclarationRangesFromSyntax entry[0].getId entry[1] entry[2]
 
+/-- Copied fields inherit their original projection's documentation at the parent declaration site. -/
+def copiedStructureFields : Command.CommandElab := fun fields => do
+  for field in fields.getArgs do
+    addInheritedDocString field[0].getId field[1].getId
+    let entry := field[2]
+    addDeclarationRangesFromSyntax entry[0].getId entry[1] entry[2]
+
 def inductiveDeprecatedSyntax : Command.CommandElab := fun keyword =>
   Linter.logLintIf Linter.linter.deprecated keyword
     "`inductive ... :=` has been deprecated in favor of `inductive ... where`"
@@ -1815,7 +1855,30 @@ def enableInductiveRealizations : Command.CommandElab := fun names => Command.li
 def inductiveDocs : Command.CommandElab := fun block => Command.liftTermElabM do
   Term.withDeclName block[0].getId do
     for item in block[1].getArgs do
-      withRef item[1] <| addDocString item[0].getId item[2] ⟨item[3]⟩
+      withoutExporting (when := isPrivateName item[0].getId) <| withRef item[1] <| addDocString item[0].getId item[2] ⟨item[3]⟩
+
+/-- Report the native C3 merge at the structure declaration. Names in warnings use the active naming context. -/
+def reportResolutionOrder : Command.CommandElab := fun stx => withRef stx[0] do
+  let order := stx[1].getArgs.map Syntax.getId
+  trace[Elab.structure.resolutionOrder] "computed resolution order: {order}"
+  let conflicts := stx[3].getArgs
+  unless conflicts.isEmpty do
+    let direct := stx[2].getArgs.map Syntax.getId
+    let parent (n : Name) := m!"{if direct.contains n then "parent" else "indirect parent"} `{MessageData.ofConstName n}`"
+    let defects := conflicts.map fun c =>
+      let before := c[1].getArgs.map fun id => parent id.getId
+      m!"- {parent c[0].getId} must come after {MessageData.andList before.toList}"
+    logWarning m!"Failed to compute strict resolution order:\n{MessageData.joinSep defects.toList "\n"}"
+  addTraceAsMessages
+
+/-- Trace the descriptive name computed for an anonymous or explicitly named instance. -/
+def traceInstanceName : Command.CommandElab := fun stx => withRef stx[0] do
+  let name := stx[1].getId
+  if let some declId := stx[2].getOptional? then
+    trace[Elab.instance.mkInstanceName] "generated {name} for {declId}"
+  else
+    trace[Elab.instance.mkInstanceName] "generated {name}"
+  addTraceAsMessages
 
 /-- Save the Markdown comment of a native declaration in the current module's documentation extension. -/
 def markdownDocCommand : Command.CommandElab := fun stx =>
@@ -1941,7 +2004,8 @@ def realizationNativeOptions (opts : Options) : Array String := #[
   toString (maxSynthPendingDepth.get opts), toString (autoImplicit.get opts),
   toString (relaxedAutoImplicit.get opts), toString (Elab.Term.«match».ignoreUnusedAlts.get opts),
   toString (Elab.async.get opts), toString (maxHeartbeats.get opts),
-  toString (synthInstance.maxHeartbeats.get opts), toString (backward.inferInstanceAs.wrap.reuseSubInstances.get opts)]
+  toString (synthInstance.maxHeartbeats.get opts), toString (backward.inferInstanceAs.wrap.reuseSubInstances.get opts),
+  toString (Lean.Meta.tactic.hygienic.get opts)]
 
 /-- Run a realization callback with the native state belonging to its saved environment. -/
 @[extern "leap_realize_value_isolated"]
@@ -1975,6 +2039,9 @@ def macroExpansionInfo (lctx : LocalContext) (stx output : Syntax) : Elab.Info :
 
 def fieldInfo (projName fieldName : Name) (lctx : LocalContext) (val : Expr) (stx : Syntax) : Elab.Info :=
   .ofFieldInfo { projName, fieldName, lctx, val, stx }
+
+def fieldCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (structName : Name) : Elab.Info :=
+  .ofCompletionInfo (.fieldId stx (some name) lctx structName)
 
 def fvarAliasInfo (userName : Name) (id baseId : FVarId) : Elab.Info := .ofFVarAliasInfo { userName, id, baseId }
 

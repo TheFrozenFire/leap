@@ -1372,18 +1372,15 @@ impl<C: Core> Meta<C> {
         Ok(TermOut::Term(e))
     }
 
-    /// Run the tactic elaborator `f` on `stx` (consumed) for `goals`: `Ok(Some(goals left))`, or `Ok(None)` when
-    /// it throws `unsupportedSyntax`.
-    /// Lean's message for the goals `goals` a tactic block leaves (`Term.reportUnsolvedGoals`).
-    fn goals_message(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
+    /// Render a string in a Lean frame with the supplied locals and metavariables.
+    fn render_string(&mut self, entry: &str, lctx: crate::meta::Ctx, roots: &[crate::expr::Expr],
+        argument: impl FnOnce(&mut MetaHost<C>) -> O) -> Result<String, String> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
-        let roots: Vec<crate::expr::Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
-        let c = rt.host.elab().m.mdecl(goals[0]).lctx;
-        let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false }).map_err(tr)?;
-        let gl = lean_goals(&mut rt.host, goals);
-        let f = rt.find_str(entry).unwrap_or_else(|| panic!("missing goal renderer {entry}"));
-        let r = rt.call(f, &[spec as u64, gl as u64, bx(0) as u64]).map_err(tr)? as O;
+        let f = rt.find_str(entry).ok_or_else(|| format!("missing renderer {entry}"))?;
+        let spec = frame::spec(rt, frame::FrameIn { lctx, roots, ref_stx: bx(0), command: false }).map_err(tr)?;
+        let arg = argument(&mut rt.host);
+        let r = rt.call(f, &[spec as u64, arg as u64, bx(0) as u64]).map_err(tr)? as O;
         let ran = frame::finish(rt, r).map_err(tr)?;
         match ran.result {
             Ok(s) => Ok(unsafe { str_ref(s) }.to_string()),
@@ -1391,6 +1388,13 @@ impl<C: Core> Meta<C> {
         }
     }
 
+    fn goals_message(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
+        let roots: Vec<_> = goals.iter().map(|&g| self.rt.host.elab().m.st().mvar(g)).collect();
+        let lctx = self.rt.host.elab().m.mdecl(goals[0]).lctx;
+        self.render_string(entry, lctx, &roots, |host| lean_goals(host, goals))
+    }
+
+    /// Run the tactic elaborator for the supplied goals.
     fn run_tactic(&mut self, f: u32, stx: O, goals: &Goals) -> Result<Option<Goals>, String> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
@@ -1662,6 +1666,13 @@ pub fn unverified_externs_reached<C: Core>() -> serde_json::Value {
     rows.sort();
     rows.dedup();
     serde_json::Value::Array(rows.into_iter().map(|(symbol, lean)| serde_json::json!({ "symbol": symbol, "lean": lean })).collect())
+}
+
+/// Read the input file associated with the active elaboration frame.
+pub(super) fn with_file_source<C: Core, T>(f: impl FnOnce(&str) -> T) -> T {
+    let ptr = META.get() as *const Meta<C>;
+    let text = if ptr.is_null() { "" } else { unsafe { str_ref((*ptr).rt.host.source) } };
+    f(text)
 }
 
 /// The source backing the positioned syntax of a corpus diagnostic.
@@ -2468,6 +2479,16 @@ impl<C: Core> Elab<C> {
         id
     }
 
+    /// Print a term for insertion into source, with metavariables delaborated as holes.
+    pub(super) fn pretty_hint_term(&mut self, value: crate::expr::Expr) -> R<String> {
+        let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::error("term rendering requires the Lean meta layer"))?;
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let r = meta.render_string("Leap.hintTerm", self.m.lctx(), &[value], |host| handles::expr(host, value));
+        meta.rt.host.elab = saved;
+        r.map_err(crate::meta::Ex::error)
+    }
+
     /// Emit plain text directly. Structured errors go through the throwing Lean function
     /// with the captured local context so the printer and synthetic-sorry filter see the terms.
     pub(super) fn emit_message(
@@ -2539,12 +2560,41 @@ impl<C: Core> Elab<C> {
 
     /// Diagnostic goal rendering through the same Lean printer as unsolved-goal messages.
     pub(crate) fn diagnostic_goals(&mut self, goals: &[u32]) -> Result<String, String> {
+        self.render_goals(goals, "Leap.diagnosticGoalsMessage")
+    }
+
+    pub(super) fn render_goals(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
         let meta = Meta::<C>::get().ok_or("goal rendering requires the Lean meta layer")?;
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let r = meta.goals_message(goals, "Leap.diagnosticGoalsMessage");
+        let r = meta.goals_message(goals, entry);
         meta.rt.host.elab = saved;
         r
+    }
+
+    /// Render the original goal even when assignment has moved its unsolved holes into another goal.
+    pub(super) fn log_unassigned_mvar(&mut self, reference: &Stx, lead: &str, goal: u32, ctx: crate::meta::Ctx, app: Option<crate::expr::Expr>, extra: &str) -> R<()> {
+        let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::error("metavariable diagnostics require the Lean pretty printer"))?;
+        let rt = &mut meta.rt;
+        let saved = rt.host.elab;
+        rt.host.elab = self;
+        let result = (|| {
+            let f = rt.find_str("Leap.logUnassignedMVar").expect("Leap.logUnassignedMVar");
+            let roots: Vec<_> = std::iter::once(self.m.st().mvar(goal)).chain(app).collect();
+            let ref_stx = syntax::to_lean(&mut rt.host, reference);
+            let spec = frame::spec(rt, frame::FrameIn { lctx: ctx, roots: &roots, ref_stx, command: false })?;
+            let app = app.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e)));
+            let goal = handles::mvar_name(&mut rt.host, goal);
+            inc(goal);
+            let out = rt.call(f, &[spec as u64, mk_string(lead) as u64, goal as u64, app as u64, mk_string(extra) as u64, bx(0) as u64])? as O;
+            let ran = frame::finish(rt, out)?;
+            match ran.result {
+                Ok(_) => Ok(()),
+                Err(t) => Err(Trap(thrown_message(rt, t))),
+            }
+        })();
+        rt.host.elab = saved;
+        result.map_err(|Trap(msg)| crate::meta::Ex::error(msg))
     }
 
     /// The error for the goals `goals` a tactic block leaves: Lean's message (`Term.reportUnsolvedGoals`), which the
@@ -2723,8 +2773,8 @@ impl<C: Core> Elab<C> {
 
     fn publish_lean_const(&mut self, c: crate::env::Const, export: crate::modules::Exported) -> R<()> {
         let name = c.name;
-        // The kernel's `alreadyDeclared`.
-        if self.m.env().get(name).is_some() {
+        // The kernel's `alreadyDeclared`: a constant of the name this module sees.
+        if self.m.sees_name(name) {
             return err(format!("(kernel) constant has already been declared '{}'", self.m.st_ref().names.display(name)));
         }
         self.m.add_const(c, export);

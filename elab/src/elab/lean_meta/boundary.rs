@@ -1410,7 +1410,8 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut goals = super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) })?;
     let outer = enter_term_state(rt, a[4] as O);
     let trees0 = rt.host.elab().info.trees.len();
-    let r = super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals));
+    let r = with_error_recovery(rt, a[3] as O, |rt|
+        super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals)));
     leave_term_state(rt, a[4] as O, outer);
     let r = r?;
     if rt.trace_frames
@@ -1717,6 +1718,15 @@ const TERM_CTX_HOLES_AS_SYNTHETIC_OPAQUE: usize = 9;
 /// The offset of `Term.Context.ignoreTCFailures` among the same `Bool`s.
 const TERM_CTX_IGNORE_TC_FAILURES: usize = 6;
 
+/// Use the Lean caller's recovery policy for the entire native term operation, including postponed work.
+fn with_error_recovery<C: Core, T>(rt: &mut Rt<H<C>>, ctx: O, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
+    let recover = unsafe { *ctor_scalar(ctx, ctor_num_objs(ctx), 1) != 0 };
+    let outer = std::mem::replace(&mut rt.host.elab().err_to_sorry, recover);
+    let result = f(rt);
+    rt.host.elab().err_to_sorry = outer;
+    result
+}
+
 /// The caller's `Term.Context.ignoreTCFailures` (`term_ctx` borrowed) in force natively; the native one, to restore.
 fn enter_ignore_tc_failures<C: Core>(rt: &mut Rt<H<C>>, term_ctx: O) -> bool {
     let on = unsafe { *ctor_scalar(term_ctx, ctor_num_objs(term_ctx), TERM_CTX_IGNORE_TC_FAILURES) != 0 };
@@ -1800,8 +1810,8 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let pending = enter_term_state(rt, a[5] as O);
     let trees0 = rt.host.elab().info.trees.len();
     let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
-    let r = with_term_levels(rt, a[5] as O, |rt|
-        super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0)));
+    let r = with_error_recovery(rt, a[4] as O, |rt| with_term_levels(rt, a[5] as O, |rt|
+        super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0))));
     rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[5] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[9] as O).map(|c| r.and_then(|x| c.map(|()| x))));
@@ -1840,8 +1850,8 @@ fn elab_do<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let pending = enter_term_state(rt, a[3] as O);
     let trees0 = rt.host.elab().info.trees.len();
     let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
-    let r = with_term_levels(rt, a[3] as O, |rt|
-        super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.elab_do(&stx, expected)));
+    let r = with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
+        super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.elab_do(&stx, expected))));
     rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[3] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
@@ -1885,7 +1895,8 @@ fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::P
     let r = super::register_pending(rt, unsafe { ctor_get(out, 0) });
     dec(out);
     let trees0 = rt.host.elab().info.trees.len();
-    let r = r.and_then(|()| super::options::with_core(rt, c[4] as O, c[5] as O, |e| e.synthesize_stuck_tc(postpone, ignore_stuck_tc)));
+    let r = r.and_then(|()| with_error_recovery(rt, c[0] as O, |rt|
+        super::options::with_core(rt, c[4] as O, c[5] as O, |e| e.synthesize_stuck_tc(postpone, ignore_stuck_tc))));
     rt.host.elab().ignore_tc_failures = outer_ignore;
     leave_term_state(rt, c[1] as O, outer);
     let r = r?;

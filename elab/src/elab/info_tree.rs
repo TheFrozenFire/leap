@@ -40,6 +40,8 @@ pub enum Info {
     Tactic { elaborator: Elaborator, stx: Syntax, goals_before: Vec<u32>, goals_after: Vec<u32> },
     /// `MacroExpansionInfo`.
     MacroExpansion { lctx: Ctx, stx: Syntax, output: Syntax },
+    /// `CompletionInfo.fieldId` for a structure literal field.
+    FieldCompletion { stx: Syntax, name: Name, lctx: Ctx, structure: Name },
     /// `FieldInfo`.
     Field { proj: Name, field: Name, lctx: Ctx, val: Expr, stx: Syntax },
     /// `FVarAliasInfo`: free variable `id` stands for `base`.

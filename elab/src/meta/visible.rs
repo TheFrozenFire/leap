@@ -80,7 +80,7 @@ impl Meta {
     pub fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String> {
         let kernel = self.kernel.as_mut().ok_or("no kernel")?;
         let before: Vec<Const> = self.kernel_pending.iter().filter_map(|&n| self.env.get(n).cloned()).collect();
-        kernel.check(&self.st, &before.iter().collect::<Vec<_>>())?;
+        kernel.check(&self.st, &self.env, &before.iter().collect::<Vec<_>>())?;
         let env = &self.env;
         let container = |n: Name| env.get(n).cloned();
         // Raw inductive blocks take addDecl’s synchronous path and retain their kernel form in the export.
@@ -114,7 +114,19 @@ impl Meta {
         if self.kernel.is_some() {
             self.kernel_pending.push(c.name);
         }
-        let i = self.env.push(c.clone());
+        // A name a module outside this one's import closure also defines (Lean allows that): both constants kept.
+        let i = match self.env.index_of(c.name) {
+            Some(j) if !self.sees_const(j) => {
+                // A dependency's constant belongs to its module for the kernel before another module's of its name.
+                if j < self.env.imported_len() && !self.env.is_repeated(c.name)
+                    && let (Some(k), Some(ms)) = (self.kernel.as_mut(), self.modules.as_ref())
+                {
+                    k.base_owner(&self.st, c.name, ms.of_const(j)).expect("the kernel takes a base constant's module");
+                }
+                self.env.push_repeated(c.clone())
+            }
+            _ => self.env.push(c.clone()),
+        };
         if self.environment_limit != usize::MAX { self.environment_limit = self.env.len(); }
         if let Some(modules) = &mut self.modules {
             let m = modules.current.expect("add_const outside a module");
@@ -225,6 +237,18 @@ impl Meta {
             self.set_local_instances(&local);
         }
     }
+    /// Whether a constant named `n` is in the current module's import closure or the module itself.
+    pub fn sees_name(&self, n: Name) -> bool {
+        self.env.index_of(n).is_some_and(|i| self.sees_const(i))
+    }
+    /// Whether the current module sees the `i`-th constant's module (every constant without modules).
+    fn sees_const(&self, i: usize) -> bool {
+        match (&self.modules, &self.visible) {
+            (Some(ms), Some(v)) => v.contains(ms.of_const(i)),
+            _ => true,
+        }
+    }
+
     /// Elaborate the following declarations as declarations of `module`: see only its import closure and itself.
     /// Cross-declaration results that depend on what is visible (instance answers and candidates) are dropped.
     pub fn enter_module(&mut self, module: Name) {
@@ -240,6 +264,13 @@ impl Meta {
             self.import_rank = rank.into();
             self.xcache.clear_answers();
             self.xcands.clear();
+        }
+        // Each name more than one module defines: the constant of a module this one sees.
+        let repeated: Vec<usize> = self.env.repeated()
+            .filter_map(|(_, is)| is.iter().rev().map(|&i| i as usize).find(|&i| visible.contains(modules.of_const(i))))
+            .collect();
+        for i in repeated {
+            self.env.point(i);
         }
         if self.visible.as_ref() == Some(&visible) {
             return;

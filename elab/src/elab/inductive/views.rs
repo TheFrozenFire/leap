@@ -1,5 +1,7 @@
 //! Source references the mutual inductive driver publishes before elaborating any of its members.
+use super::{StructureView, StructureFieldView, StructureFields};
 use crate::core::Core;
+use crate::expr::BI;
 use crate::elab::Elab;
 use crate::meta::{R, err};
 use crate::name::Name;
@@ -37,11 +39,92 @@ impl<C: Core> Elab<C> {
         Ok(if private { self.mk_private_name(name) } else { name })
     }
 
+    pub(in crate::elab) fn structure_view(&mut self, cmd: &Syntax, owner: Name) -> R<Rc<StructureView>> {
+        let reference = cmd.arg(1);
+        let body = reference.arg(4);
+        let mut fields = Vec::new();
+        let private_owner = cmd.arg(0).arg(2).has_atom("private");
+        for field in body.arg(2).arg(0).args() {
+            self.with_ref(field, |me| {
+                let kind = me.m.st_ref().names.display(field.kind());
+                let (bi, ids, sig, val) = match kind.as_str() {
+                    "Lean.Parser.Command.structSimpleBinder" => (BI::Default, vec![field.arg(1)], field.arg(2), field.arg(3)),
+                    "Lean.Parser.Command.structExplicitBinder" => (BI::Default, field.arg(2).args().to_vec(), field.arg(3), field.arg(4)),
+                    "Lean.Parser.Command.structImplicitBinder" => (BI::Implicit, field.arg(2).args().to_vec(), field.arg(3), Syntax::missing()),
+                    "Lean.Parser.Command.structInstBinder" => (BI::Inst, field.arg(2).args().to_vec(), field.arg(3), Syntax::missing()),
+                    _ => return err(format!("Found an unexpected binder type for field\n  {}", me.text(field))),
+                };
+                let mods = field.arg(0);
+                for (i, modifier) in [(4, "noncomputable"), (6, "partial"), (5, "unsafe")] {
+                    if mods.arg(i).has_atom(modifier) {
+                        return err(format!("Invalid modifier: Fields cannot be marked as `{modifier}`"));
+                    }
+                }
+                if mods.arg(1).nargs() > 0 { return err("Invalid attribute: Attributes cannot be added to fields"); }
+                let private = mods.arg(2).has_atom("private");
+                let protected = mods.arg(3).has_atom("protected");
+                if private && private_owner { return err("Field cannot be marked `private` because it is already in a `private` structure"); }
+                if protected && private_owner { return err("Field cannot be marked `protected` because this structure is `private`"); }
+                let spec = sig.arg(1);
+                let ty = if spec.kind() == me.k.type_spec { Some(spec.arg(1)) }
+                    else if spec.nargs() > 0 { Some(spec.arg(0).arg(1)) } else { None };
+                let (default, tactic) = if val.nargs() == 0 { (None, None) }
+                    else if val.arg(0).kind() == me.k.binder_tactic { (None, Some(val.arg(0).arg(2))) }
+                    else { (Some(val.arg(0).arg(1)), None) };
+                for id in ids {
+                    let raw = id.ident_name().unwrap_or(Name::ANON);
+                    let name = me.m.st().names.erase_macro_scopes(raw);
+                    if !me.m.st_ref().names.prefix(name).is_anon() {
+                        return me.with_ref(&id, |me| err(format!("Invalid field name `{}`: Field names must be atomic", me.m.st_ref().names.display(name))));
+                    }
+                    let decl = me.m.st().names.append(owner, name);
+                    let decl = if private { me.mk_private_name(decl) } else { decl };
+                    fields.push(StructureFieldView {
+                        id, name, decl, binders: sig.arg(0), doc: mods.arg(0), bi, private, protected,
+                        ty: ty.clone(), default: default.clone(), tactic: tactic.clone(),
+                    });
+                }
+                Ok(())
+            })?;
+        }
+        let ctor = self.structure_ctor_name(owner, &body)?;
+        if let Some(field) = fields.iter().find(|f| f.decl == ctor) {
+            return self.with_ref(&field.id, |me| err(format!("Invalid field name `{}`: This is the name of the structure constructor",
+                me.m.st_ref().names.display(field.name))));
+        }
+        Ok(Rc::new(StructureView { reference, ctor, fields }))
+    }
+
+    pub(in crate::elab) fn declaration_range_entry(&self, name: Name, range: &Syntax, selection: &Syntax) -> Syntax {
+        let span = |s: &Syntax| Syntax::with_info(Node::Atom(Rc::from("")), s.synth_info());
+        Syntax::node(self.k.null, vec![Syntax::ident(name), span(range), span(selection)])
+    }
+
+    pub(in crate::elab) fn add_inductive_ranges(&mut self, entries: Vec<Syntax>) -> R<()> {
+        if entries.is_empty() || !crate::elab::lean_meta::in_file_build() { return Ok(()); }
+        let ranges = Syntax::node(self.k.null, entries);
+        self.lean_builtin_command("Leap.inductiveRanges", "inductive declaration ranges", false, &ranges.to_stx())
+    }
+
+    pub(super) fn record_copied_fields(&mut self, owner: Name, members: &StructureFields) -> R<()> {
+        if members.copied_fields.is_empty() || !crate::elab::lean_meta::in_file_build() { return Ok(()); }
+        let mut entries = Vec::new();
+        for (name, source, reference) in &members.copied_fields {
+            let name = self.m.st().names.append(owner, *name);
+            let name = if self.m.st_ref().names.is_private(*source) { self.mk_private_name(name) } else { name };
+            entries.push(Syntax::node(self.k.null, vec![Syntax::ident(name), Syntax::ident(*source),
+                self.declaration_range_entry(name, reference, reference)]));
+        }
+        self.lean_builtin_command("Leap.copiedStructureFields", "inherited field documentation and ranges", false,
+            &Syntax::node(self.k.null, entries).to_stx())
+    }
+
     /// `inductiveSyntaxToView` and `checkNoInductiveNameConflicts`. The range extension
     /// uses resolved names; conflict checking compares the underlying user names.
-    pub(in crate::elab) fn prepare_inductive_views(&mut self, cmds: &[Syntax], names: &[Name], coinductive: bool) -> R<bool> {
+    pub(in crate::elab) fn prepare_inductive_views(&mut self, cmds: &[Syntax], names: &[Name], structures: &[Option<Rc<StructureView>>], coinductive: bool) -> R<bool> {
         let mut refs = Vec::new();
-        for (cmd, &owner) in cmds.iter().zip(names) {
+        let mut field_ranges = Vec::new();
+        for ((cmd, &owner), structure) in cmds.iter().zip(names).zip(structures) {
             let d = cmd.arg(1);
             let id = d.arg(1);
             let first = refs.len();
@@ -49,9 +132,10 @@ impl<C: Core> Elab<C> {
                 name: owner, is_type: true, range: Syntax::node(self.k.null, vec![cmd.arg(0), d.clone()]),
                 selection: id.arg(0), id: id.clone(),
             });
-            if d.kind() == self.k.structure {
+            if let Some(view) = structure {
                 let block = d.arg(4);
-                let name = self.structure_ctor_name(owner, &block)?;
+                let name = view.ctor;
+                field_ranges.extend(view.fields.iter().map(|f| self.declaration_range_entry(f.decl, &f.id, &f.id)));
                 let ctor = block.arg(1).arg(0).arg(1);
                 let id = if ctor.is_ident() { ctor } else { id };
                 refs.push(DeclRef { name, is_type: false, range: id.clone(), selection: id.clone(), id });
@@ -80,14 +164,11 @@ impl<C: Core> Elab<C> {
             }
         }
         // A range needs only its two byte offsets. Avoid transferring the whole constructor/type twice.
-        let span = |s: &Syntax| Syntax::with_info(Node::Atom(Rc::from("")), s.synth_info());
-        let entries: Vec<_> = refs.iter().filter(|d| d.range.head_pos().is_some()).map(|d| {
-            Syntax::node(self.k.null, vec![Syntax::ident(d.name), span(&d.range), span(&d.selection)])
+        let mut entries: Vec<_> = refs.iter().filter(|d| d.range.head_pos().is_some()).map(|d| {
+            self.declaration_range_entry(d.name, &d.range, &d.selection)
         }).collect();
-        if !entries.is_empty() && crate::elab::lean_meta::in_file_build() {
-            let ranges = Syntax::node(self.k.null, entries);
-            self.lean_builtin_command("Leap.inductiveRanges", "inductive declaration ranges", false, &ranges.to_stx())?;
-        }
+        entries.append(&mut field_ranges);
+        self.add_inductive_ranges(entries)?;
         let kind = if coinductive { "coinductive predicate" } else { "inductive type" };
         let mut seen = FxHashMap::default();
         for d in &refs {
