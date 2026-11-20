@@ -57,16 +57,7 @@ impl<C: Core> Elab<C> {
             decl_id.arg(0).ident_name().unwrap_or(Name::ANON)
         };
         let id = self.m.st().names.erase_macro_scopes(id);
-        // The local function's name (`expandDeclId`'s short name): the identifier as written, a protected one's
-        // last component under the namespace's last.
-        let last = self.m.st_ref().names.last_str(id).unwrap_or_default().to_string();
-        let short = match self.m.st_ref().names.last_str(self.scope.ns).map(|s| s.to_string()) {
-            Some(ns) if mods.has_atom("protected") => {
-                let q = self.m.n(&ns);
-                self.m.st().names.str(q, &last)
-            }
-            _ => id,
-        };
+        let short = self.short_decl_name(id, false, mods.arg(3).has_atom("protected"))?;
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
         let has_attr = |me: &Self, n: &str| attrs.iter().any(|a| me.attr_named(a, n));
         let attr_expose = if has_attr(self, "no_expose") {
