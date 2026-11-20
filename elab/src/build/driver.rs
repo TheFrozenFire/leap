@@ -147,7 +147,19 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         }
     }
     startup_phase("parser import plan", &mut phase);
+    // The project's modules whose code another one runs at compile time: those a `meta import` reaches. An `import all`
+    // makes a module's code available at compile time too (`IRPhases.all`); the importer's `meta` code resumes what it
+    // uses of it when it is compiled.
+    let compiled_at_once: rustc_hash::FxHashSet<crate::name::Name> = {
+        let modules = m.modules.as_ref().expect("the build's modules");
+        let roots = (layout.deps..layout.names.len()).map(|k| k as u32);
+        modules.compile_time_imports(roots).into_iter()
+            .filter(|&name| modules.index(name).is_some_and(|i| i as usize >= layout.deps))
+            .collect()
+    };
+    startup_phase("compile-time import plan", &mut phase);
     let mut e = crate::elab::Elab::new(m);
+    e.compiled_at_once = compiled_at_once;
     let parser_boot = parser_bootstrap.map(|dir| load_parser_bootstrap(dir, &mut e.m.st.names));
     let boot_key = parser_bootstrap.map(|dir| super::cache::dependencies(&[dir]));
     let first_parser_name = e.m.st.names.len();
