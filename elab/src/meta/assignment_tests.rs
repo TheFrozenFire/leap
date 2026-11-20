@@ -165,3 +165,28 @@ fn named_hole_reuses_tactic_metavariable_and_restores_shadowed_names() {
     m.restore(empty);
     assert_eq!(m.find_user_mvar(name), None);
 }
+
+#[test]
+fn named_hole_in_a_smaller_context_reuses_only_well_formed_assignments() {
+    let (mut m, _, _, [outer, _, _]) = setup();
+    let prop = m.st.prop();
+    let parent = m.lctx;
+    let inner = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+    let child = m.lctx;
+    let name = m.n("h");
+    let hole = m.synthetic_hole(name, Some(prop)).unwrap();
+    let E::MVar(id) = m.st.get(hole) else { unreachable!() };
+    let open = m.save();
+    m.assign(id, outer);
+    m.lctx = parent;
+    assert_eq!(m.synthetic_hole(name, None).unwrap(), outer);
+    m.restore(open.clone());
+    m.assign(id, inner);
+    assert!(m.synthetic_hole(name, None).is_err());
+    m.restore(open);
+    let replacement = m.synthetic_hole(name, Some(prop)).unwrap();
+    assert_ne!(hole, replacement);
+    assert_eq!(m.assignment(id), Some(replacement));
+    m.lctx = child;
+    assert_eq!(m.synthetic_hole(name, None).unwrap(), replacement);
+}

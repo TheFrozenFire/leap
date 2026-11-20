@@ -327,17 +327,34 @@ impl<C: Core> Elab<C> {
             let mv = self.m.new_mvar_named(t, MKind::SyntheticOpaque, id);
             let mid = self.mvar_id(mv);
             self.m.assign(mid, v);
-            return self.elab_term(&stx.arg(6), expected, true, true);
+            let body = self.elab_term(&stx.arg(6), expected, true, true)?;
+            if matches!(self.m.st_ref().get(body), E::MVar(_)) {
+                let save_info = self.m.n("save_info");
+                return Ok(self.mk_annotation(save_info, body));
+            }
+            return Ok(body);
         }
-        if k == kk.wait_if_type_mvar {
+        if k == kk.wait_if_type_mvar || k == kk.wait_if_type_contains_mvar || k == kk.wait_if_contains_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
             let Some(m) = self.m.find_user_mvar(id) else {
                 return err(format!("unknown metavariable `?{}`", self.m.st_ref().names.display(id)));
             };
             let mv = self.m.st().mvar(m);
             let mv = self.m.instantiate_mvars(mv);
-            let t = self.m.infer(mv)?;
-            self.try_postpone_if_mvar(t)?;
+            if k == self.k.wait_if_type_mvar {
+                let ty = self.m.infer(mv)?;
+                self.try_postpone_if_mvar(ty)?;
+            } else {
+                let watched = if k == self.k.wait_if_type_contains_mvar {
+                    let ty = self.m.infer(mv)?;
+                    self.m.instantiate_mvars(ty)
+                } else {
+                    mv
+                };
+                if self.m.st_ref().has_mvar(watched) {
+                    self.try_postpone()?;
+                }
+            }
             return self.elab_term(&stx.arg(4), expected, true, true);
         }
         if k == kk.coe_notation {
