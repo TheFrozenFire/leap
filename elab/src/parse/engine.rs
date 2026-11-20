@@ -629,6 +629,52 @@ impl Error {
     fn expected(m: &Rc<str>) -> Error {
         Error::new("".into(), vec![m.clone()])
     }
+
+    /// `mkErrorMessage` (`Lean/Parser/Module.lean`) of the error at `pos`, with `trailing` the trailing whitespace of
+    /// the syntax stack's last original syntax (`lastTrailing`): where it is reported, where its range ends, and its
+    /// text (`Error.toString`).
+    pub fn report(&self, pos: u32, trailing: Option<(u32, u32)>) -> (u32, Option<u32>, String) {
+        let (mut pos, mut end) = (pos, None);
+        let mut unexpected = self.unexpected.to_string();
+        if !matches!(self.unexpected_tk, Stx::Missing) {
+            if let Some(start) = self.unexpected_tk.head_info().and_then(Info::pos)
+                && let Some(stop) = self.unexpected_tk.tail_info().and_then(Info::end)
+            {
+                (pos, end) = (start, Some(stop));
+            }
+            unexpected = match &self.unexpected_tk {
+                Stx::Ident(..) => "unexpected identifier".into(),
+                Stx::Atom(_, v) => format!("unexpected token '{v}'"),
+                _ => "unexpected token".into(),
+            };
+            if let Some((start, stop)) = trailing
+                && stop == pos
+            {
+                pos = start;
+            }
+        }
+        let mut parts = Vec::new();
+        if !unexpected.is_empty() {
+            parts.push(unexpected);
+        }
+        if !self.expected.is_empty() {
+            let mut expected: Vec<&str> = self.expected.iter().map(|e| &**e).collect();
+            expected.sort();
+            expected.dedup();
+            let n = expected.len();
+            let mut text = String::from("expected ");
+            for (i, e) in expected.iter().enumerate() {
+                text.push_str(e);
+                if i + 2 == n {
+                    text.push_str(" or ");
+                } else if i + 1 < n {
+                    text.push_str(", ");
+                }
+            }
+            parts.push(text);
+        }
+        (pos, end, parts.join("; "))
+    }
 }
 
 /// Lean's `CacheableParserContext` and the token table and categories in force.
@@ -678,7 +724,9 @@ pub struct St {
     pub err: Option<Error>,
     tk_cache: TokenCache,
     cache: FxHashMap<(u32, Name), Vec<CacheEntry>>,
-    pub recovered: Vec<(u32, Error)>,
+    /// The errors recovered from (`recoveredErrors`): where each is, with the stack's [`St::last_trailing`] after the
+    /// recovery.
+    pub recovered: Vec<(u32, Option<(u32, u32)>, Error)>,
 }
 
 impl St {
@@ -690,6 +738,14 @@ impl St {
     }
     pub fn has_error(&self) -> bool {
         self.err.is_some()
+    }
+    /// `lastTrailing`: the trailing whitespace (start and stop) of the last syntax on the stack whose tail has
+    /// original source information.
+    pub fn last_trailing(&self) -> Option<(u32, u32)> {
+        self.stack[self.drop..].iter().rev().find_map(|x| match x.tail_info() {
+            Some(Info::Orig { end, trail, .. }) => Some((end, trail)),
+            _ => None,
+        })
     }
     fn shrink(&mut self, n: usize) {
         self.stack.truncate(self.drop + n);
@@ -897,7 +953,8 @@ impl<'a> Engine<'a> {
                         s.stack = stack;
                         s.err = Some(msg);
                     } else {
-                        s.recovered.push((s.pos, msg));
+                        let trailing = s.last_trailing();
+                        s.recovered.push((s.pos, trailing, msg));
                     }
                 }
             }
@@ -1916,8 +1973,12 @@ impl<'a> Engine<'a> {
     }
 
     fn lex_error(&self, e: LexError, s: &mut St) {
-        s.pos = e.pos as u32;
-        s.mk_unexpected(e.msg, true);
+        if e.expected {
+            s.mk_error_at(e.msg, e.pos as u32, None);
+        } else {
+            s.pos = e.pos as u32;
+            s.mk_unexpected(e.msg, true);
+        }
     }
 
     fn lit(&self, k: Name, t: Tok) -> Stx {

@@ -318,6 +318,16 @@ crate::prim! {
     }
 }
 crate::prim! {
+    /// `IO.FS.realPath (fname)`: the canonical absolute path (`realpath`).
+    pub(crate) fn real_path(rt, fname: Obj, _w: Erased) -> Obj {
+        let path = fname.borrow().str().to_string();
+        match std::fs::canonicalize(&path) {
+            Ok(p) => ok(mk_string(&p.to_string_lossy())),
+            Err(e) => err(format!("{path}: {e}")),
+        }
+    }
+}
+crate::prim! {
     pub(crate) fn remove_file(rt, path: Ref, _w: Erased) -> Obj {
         match std::fs::remove_file(path.str()) {
             Ok(()) => ok(bx(0)),
