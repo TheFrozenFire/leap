@@ -365,7 +365,7 @@ fn enter_aux_decls<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O) -> R<usize> {
         };
         let n = super::syntax::native_name(&mut rt.host, n);
         let e = rt.host.elab();
-        if !e.aux_rec_decls.iter().any(|&(y, _)| y == x) {
+        if e.aux_rec_name(x).is_none() {
             e.aux_rec_decls.push((x, n));
         }
     }

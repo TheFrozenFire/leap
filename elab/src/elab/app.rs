@@ -820,7 +820,7 @@ impl<C: Core> Elab<C> {
                 let user = self.private_to_user(s);
                 let full = self.m.st().names.append(user, *fname);
                 for x in self.m.ctx_fvars(self.m.lctx()) {
-                    let Some(&(_, decl)) = self.aux_rec_decls.iter().find(|&&(y, _)| y == x) else { continue };
+                    let Some(decl) = self.aux_rec_name(x) else { continue };
                     if self.private_to_user(decl) == full {
                         if !levels.is_empty() {
                             return err("invalid use of explicit universe parameters for a local");

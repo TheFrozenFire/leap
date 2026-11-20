@@ -75,7 +75,7 @@ impl<C: Core> Elab<C> {
             let t = self.elab_term(&stx.arg(1), None, true, true)?;
             self.synthesize(super::Postpone::Yes)?;
             for &x in fvars.iter().rev() {
-                if self.aux_rec_decls.iter().any(|&(y, _)| y == x) {
+                if self.aux_rec_name(x).is_some() {
                     continue;
                 }
                 let xt = self.m.fdecl(x).ty;
@@ -935,7 +935,7 @@ impl<C: Core> Elab<C> {
             let mut g = self.mvar_cleanup(g);
             let mut locals = Vec::new();
             for x in self.m.ctx_fvars(self.m.mdecl(g).lctx) {
-                if self.aux_rec_decls.iter().any(|&(id, _)| id == x) {
+                if self.aux_rec_name(x).is_some() {
                     g = self.clear(g, x)?;
                 } else {
                     locals.push(x);

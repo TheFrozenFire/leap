@@ -40,11 +40,15 @@ impl<C: Core> Elab<C> {
     /// exporting context, so that the exported term mentions no private declaration.
     pub(super) fn run_tactic(&mut self, mvar: u32, code: &Syntax) -> R<()> {
         let d = self.m.mdecl(mvar).clone();
-        let was_exporting = self.module_file && self.exporting();
-        if !was_exporting || self.m.opts().proofs_in_public || !self.m.is_prop(d.ty) {
+        let saved_lctx = self.m.lctx();
+        self.m.set_lctx(d.lctx);
+        let private_proof = self.module_file && self.exporting() && !self.m.opts().proofs_in_public && self.m.is_prop(d.ty);
+        self.m.set_lctx(saved_lctx);
+        self.m.instantiate_mvar_decl_mvars(mvar);
+        if !private_proof {
             return self.run_tactic_core(mvar, code);
         }
-        let saved_lctx = self.m.lctx();
+        let d = self.m.mdecl(mvar).clone();
         self.m.set_lctx(d.lctx);
         let fresh = self.m.new_mvar(d.ty, d.kind);
         self.m.set_lctx(saved_lctx);

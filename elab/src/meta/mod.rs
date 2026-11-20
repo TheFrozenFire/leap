@@ -1201,6 +1201,11 @@ impl Meta {
             locals.entry(self.st.fvar_root(node.fvar)).or_insert(node.fvar);
             c = node.prev;
         }
+        self.replace_local_versions(&locals, e)
+    }
+
+    fn replace_local_versions(&mut self, locals: &FxHashMap<u32, u32>, e: Expr) -> Expr {
+        if locals.is_empty() || !self.st.has_fvar(e) { return e; }
         self.st.replace(e, &mut |st, t, _| {
             if !st.has_fvar(t) { return Some(t); }
             if let E::FVar(x) = st.get(t) {
@@ -1208,6 +1213,55 @@ impl Meta {
             }
             None
         })
+    }
+
+    /// Lean's `instantiateLCtxMVars`. Share the original prefix and retain each Lean FVarId,
+    /// including its membership in the metavariable's local instances.
+    fn instantiate_lctx_mvars(&mut self, ctx: Ctx) -> (Ctx, FxHashMap<u32, u32>) {
+        let mut nodes = Vec::with_capacity(self.ctx_len(ctx) as usize);
+        let mut prefix = ctx;
+        while prefix.0 != 0 {
+            nodes.push(prefix);
+            prefix = self.ctx_nodes[prefix.0 as usize].prev;
+        }
+        let mut changed = FxHashMap::default();
+        for original in nodes.into_iter().rev() {
+            let node = self.ctx_nodes[original.0 as usize];
+            let decl = self.fvars[node.fvar as usize].clone();
+            let ty = self.instantiate_mvars(decl.ty);
+            let ty = self.replace_local_versions(&changed, ty);
+            let val = decl.val.map(|v| {
+                let v = self.instantiate_mvars(v);
+                self.replace_local_versions(&changed, v)
+            });
+            if prefix == node.prev && ty == decl.ty && val == decl.val {
+                prefix = original;
+                continue;
+            }
+            let bi = self.local_bi(original, node.fvar);
+            if ty == decl.ty && val == decl.val {
+                prefix = self.push_named_bi(prefix, node.fvar, node.name, bi);
+            } else {
+                let local = self.fvars.len() as u32;
+                self.fvars.push(FVarDecl { name: node.name, ty, val, bi, ..decl });
+                prefix = self.push_node(prefix, local);
+                self.fvars[local as usize].home = prefix;
+                let root = self.st.fvar_root(node.fvar);
+                self.st.fvar_alias.insert(local, root);
+                changed.insert(root, local);
+            }
+        }
+        (prefix, changed)
+    }
+
+    pub fn instantiate_mvar_decl_mvars(&mut self, m: u32) {
+        let d = self.mdecl(m).clone();
+        let (ctx, changes) = self.instantiate_lctx_mvars(d.lctx);
+        let ty = self.instantiate_mvars(d.ty);
+        let ty = self.replace_local_versions(&changes, ty);
+        if ctx != d.lctx || ty != d.ty {
+            self.redeclare_mvar(m, ty, ctx, d.kind, d.depth, d.user_name);
+        }
     }
 
     /// The newest declaration named `name`, indexed over persistent context prefixes.

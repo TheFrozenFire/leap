@@ -295,7 +295,7 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<O> {
             crate::expr::BI::Inst => 3,
         };
         // A recursive declaration's own local (`withAuxDecl`): `LocalDeclKind.auxDecl`, with its full name.
-        let aux = rt.host.elab().aux_rec_decls.iter().find(|&&(y, _)| y == x).map(|&(_, n)| n);
+        let aux = rt.host.elab().aux_rec_name(x);
         l = match (d.val, aux) {
             (None, Some(full)) => {
                 let full = lean_name(&mut rt.host, full);
