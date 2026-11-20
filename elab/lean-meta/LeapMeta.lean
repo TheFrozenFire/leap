@@ -317,6 +317,13 @@ are the native caller's. The meta host implements it (the body reads `r` so that
 /-- `termStateRoot` on the term state running. -/
 def markTermStateRoot : TermElabM Unit := fun _ r => (termStateRoot r : MetaM Unit)
 
+/-- Invoke a native fixed term elaborator in the current term and meta contexts. -/
+@[extern "leap_run_fixed_term"]
+opaque runFixedTerm (id : Nat) : Term.FixedTermElab
+
+@[noinline] def nativeFixedTerm (id : Nat) : Term.FixedTermElabRef :=
+  (runFixedTerm id).toFixedTermElabRef
+
 /-- A synthetic metavariable the term elaborator left pending (`Term.State.syntheticMVars`), for the caller to take
 up as its own: the metavariable as an expression, and what its kind needs. -/
 inductive PendingOut where
