@@ -1736,7 +1736,8 @@ fn with_term_levels<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut
     let saved = std::mem::replace(&mut rt.host.elab().level_names, names.clone());
     let result = f(rt);
     if rt.host.elab().level_names != names {
-        let levels = super::frame::encode_levels(rt);
+        let current = rt.host.elab().level_names.clone();
+        let levels = super::frame::encode_levels(rt, &current);
         unsafe {
             let mut st = *cell_val(state);
             if !is_exclusive(st) {
