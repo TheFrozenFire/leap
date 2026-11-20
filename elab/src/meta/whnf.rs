@@ -635,6 +635,7 @@ impl Meta {
         }
         let key = (head, self.transparency);
         let plain = !self.st.ex.has_any_mvar(head);
+        self.sync_reducibility();
         if plain && let Some(r) = self.caches.matcher.get(&key) {
             return match r {
                 Some((j, rargs)) => {
@@ -777,6 +778,7 @@ impl Meta {
             return self.unfold_definition_core(e, false);
         }
         let key = (e, self.transparency);
+        self.sync_reducibility();
         if let Some(&r) = self.caches.unfold.get(&key) {
             return r;
         }
@@ -1170,6 +1172,7 @@ impl Meta {
         // simp indexes terms) are neither looked up nor kept.
         let variant = self.cfg.whnf_variant() || self.can_unfold_custom.is_some();
         let use_cache = !self.st.has_mvar(e) && !variant;
+        self.sync_reducibility();
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
         if use_cache {
             if let Some(&r) = self.caches.whnf.get(&(e, self.transparency)) {
@@ -1433,6 +1436,29 @@ mod tests {
         let f = m.st.cnst(m.k.nat_add, &[]);
         let k = m.st.nat_lit(offset);
         m.st.apps(f, &[base, k])
+    }
+
+    #[test]
+    fn reduction_caches_follow_reducibility_changes_and_restores() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let name = m.n("redTarget");
+        let ty = m.st.cnst(m.k.nat, &[]);
+        let seven = m.st.nat_lit(7);
+        m.add_const(crate::env::Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value: seven, hints: Hints::Regular(1) }, unsafe_: false },
+            crate::modules::Exported::AsIs);
+        let target = m.st.cnst(name, &[]);
+        let saved = m.info.red.clone();
+        let at_reducible = |m: &mut Meta| {
+            let t = std::mem::replace(&mut m.transparency, T::Reducible);
+            let r = (m.whnf(target), m.is_def_eq(target, seven).unwrap());
+            m.transparency = t;
+            r
+        };
+        assert_eq!(at_reducible(&mut m), (target, false));
+        m.info.red.insert(name, crate::info::Red::Reducible);
+        assert_eq!(at_reducible(&mut m), (seven, true));
+        m.info.red = saved;
+        assert_eq!(at_reducible(&mut m), (target, false));
     }
 
     #[test]

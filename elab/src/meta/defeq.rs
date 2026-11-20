@@ -539,6 +539,7 @@ impl Meta {
 
     fn defeq_binding(&mut self, a: Expr, b: Expr) -> R<bool> {
         let key = (a, b, self.lctx, self.transparency, self.cfg.bits() | (self.allow_level_assign as u32) << 31, self.depth, self.at_matcher);
+        self.sync_reducibility();
         if let Some(&(epoch, r, let_mvar)) = self.caches.binding.get(&key)
             && epoch == self.assign_epoch
         {
@@ -1622,6 +1623,7 @@ impl Meta {
         let s = self.instantiate_mvars(s);
         let perm = !self.st.ex.has_any_mvar(t) && !self.st.ex.has_any_mvar(s);
         let key = (t, s, self.transparency);
+        self.sync_reducibility();
         if perm {
             if let Some(&r) = self.caches.defeq.get(&key) {
                 return Ok(r);

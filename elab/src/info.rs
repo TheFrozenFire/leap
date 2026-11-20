@@ -27,6 +27,15 @@ pub struct Reducibility {
     sources: crate::shared::Shared<Vec<u64>>,
     #[serde(skip, default = "red_memo")]
     memo: [std::cell::Cell<Option<(Name, Red)>>; 64],
+    /// Equal versions are the same statuses: every change, and every copy read back, takes a version never used
+    /// before, and a clone keeps it. What was computed from the statuses holds while the version is unchanged.
+    #[serde(skip, default = "red_version")]
+    version: u64,
+}
+
+fn red_version() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 fn red_memo() -> [std::cell::Cell<Option<(Name, Red)>>; 64] {
@@ -34,11 +43,11 @@ fn red_memo() -> [std::cell::Cell<Option<(Name, Red)>>; 64] {
 }
 
 impl Default for Reducibility {
-    fn default() -> Self { Self { entries: SharedMap::default(), imported: RedIndex::default(), sources: Default::default(), memo: red_memo() } }
+    fn default() -> Self { Self { entries: SharedMap::default(), imported: RedIndex::default(), sources: Default::default(), memo: red_memo(), version: red_version() } }
 }
 
 impl Clone for Reducibility {
-    fn clone(&self) -> Self { Self { entries: self.entries.clone(), imported: self.imported.clone(), sources: self.sources.clone(), memo: red_memo() } }
+    fn clone(&self) -> Self { Self { entries: self.entries.clone(), imported: self.imported.clone(), sources: self.sources.clone(), memo: red_memo(), version: self.version } }
 }
 
 impl Reducibility {
@@ -46,6 +55,9 @@ impl Reducibility {
         self.entries.ptr_eq(&other.entries) && self.imported.ptr_eq(&other.imported)
             && crate::shared::Shared::ptr_eq(&self.sources, &other.sources)
     }
+    /// The version of these statuses (see the field).
+    pub fn version(&self) -> u64 { self.version }
+    fn changed(&mut self) { self.version = red_version(); }
     fn slot(n: Name) -> usize { (n.0.wrapping_mul(0x9e37_79b9) >> 26) as usize }
     fn lookup(&self, n: Name) -> Red {
         let memo = &self.memo[Self::slot(n)];
@@ -64,6 +76,7 @@ impl Reducibility {
         self.memo[Self::slot(n)].set(None);
         let old = self.get(&n).copied();
         self.entries.insert(n, Some(value));
+        if old != Some(value) { self.changed(); }
         old
     }
     pub fn remove(&mut self, n: &Name) -> Option<Red> {
@@ -71,6 +84,7 @@ impl Reducibility {
         let old = self.get(n).copied();
         if self.imported.contains_key(n) { self.entries.insert(*n, None); }
         else { self.entries.remove(n); }
+        if old.is_some() { self.changed(); }
         old
     }
     pub fn clear(&mut self) {
@@ -78,6 +92,7 @@ impl Reducibility {
         self.imported.clear();
         self.sources = Default::default();
         for slot in &self.memo { slot.set(None); }
+        self.changed();
     }
     fn import_source(&mut self, index: &RedIndex, source: u32) {
         self.imported = index.clone();
@@ -85,6 +100,12 @@ impl Reducibility {
         if self.sources.len() <= word { self.sources.resize(word + 1, 0); }
         self.sources[word] |= 1 << (source % 64);
         for slot in &self.memo { slot.set(None); }
+        self.changed();
+    }
+    fn set_imported(&mut self, index: RedIndex) {
+        self.imported = index;
+        for slot in &self.memo { slot.set(None); }
+        self.changed();
     }
 }
 
@@ -993,7 +1014,7 @@ impl Info {
             let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             let mut view: View = bincode::deserialize(&bytes).expect("dependency view");
             // Dependency entries are immutable; every resident view can share their source index.
-            view.red.imported = views.red.clone();
+            view.red.set_imported(views.red.clone());
             layer = views.layers.len();
             views.layers.push(Some(Box::new(view)));
             views.bases.insert(key, layer);
@@ -1017,7 +1038,7 @@ impl Info {
             if count.is_power_of_two() && !views.disk_keys.contains(&key) {
                 if let Some(disk) = &views.disk {
                     let mut saved = views.layers[layer].as_ref().expect("live import view").clone();
-                    saved.red.imported.clear();
+                    saved.red.set_imported(RedIndex::default());
                     let bytes = bincode::serialize(&saved).expect("serialize dependency view");
                     crate::env::replace(&disk.join(format!("{key:016x}.bin")), &bytes).expect("save dependency view");
                     views.disk_keys.insert(key);
