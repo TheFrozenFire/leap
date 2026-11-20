@@ -66,6 +66,27 @@ fn check_goal_tags() {
     assert_eq!(elab.m.mdecl(first).ty, ty);
     let first_version = rt.host.sync.versions.len() - 1;
 
+    // Changing only the local context leaves both the target object and the goal ID intact.
+    let local_name = elab.n("p");
+    let _local = elab.m.push_local_raw(local_name, ty, None, crate::expr::BI::Default);
+    let extended = elab.m.lctx();
+    let lean_extended = lean_lctx(rt, extended).unwrap();
+    let context_only = unsafe {
+        let changed = copy_ctor(fresh);
+        let decl = copy_ctor(declaration(fresh));
+        dec(ctor_get(decl, 1));
+        inc(lean_extended);
+        ctor_set(decl, 1, lean_extended);
+        inc(name);
+        insert_field(changed, mctx::DECLS, IdKeys, name, decl);
+        changed
+    };
+    sync(rt, context_only).unwrap();
+    assert_eq!(elab.m.mdecl(first).lctx, extended);
+    sync(rt, fresh).unwrap();
+    assert_eq!(elab.m.mdecl(first).lctx, Ctx(0));
+    dec(context_only);
+
     // Replace the type at the same Lean name and declaration index, as a restored context may do.
     let changed = unsafe { copy_ctor(fresh) };
     let decl = unsafe { copy_ctor(declaration(fresh)) };

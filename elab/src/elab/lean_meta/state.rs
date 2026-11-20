@@ -1078,14 +1078,19 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 && !redeclared(old, d, 6)
                 && !retyped(rt, j, old, d, &moved)?
             {
-                // The same metavariable: Lean code may have changed its user name (`setTag`) or kind.
+                let md = rt.host.elab().m.mdecl(j).clone();
+                let same_ctx = old.is_some_and(|prev| unsafe { ctor_get(prev, 1) == ctor_get(d, 1) });
+                let ctx = if same_ctx { md.lctx } else { to_ctx(rt, unsafe { ctor_get(d, 1) })? };
+                let ty = if ctx == md.lctx && old.is_some_and(|prev| unsafe { ctor_get(prev, 2) == ctor_get(d, 2) }) {
+                    md.ty
+                } else {
+                    to_expr_moved(rt, ctx, unsafe { ctor_get(d, 2) }, &moved)?
+                };
                 let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
                 let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
-                let m = &mut rt.host.elab().m;
-                let md = m.mdecl(j);
-                if (md.user_name, md.kind) != (user_name, kind) {
-                    let (ty, lctx, depth) = (md.ty, md.lctx, md.depth);
-                    m.redeclare_mvar(j, ty, lctx, kind, depth, user_name);
+                let depth = unbx(unsafe { ctor_get(d, 3) }) as u32;
+                if (ctx, ty, user_name, kind, depth) != (md.lctx, md.ty, md.user_name, md.kind, md.depth) {
+                    rt.host.elab().m.redeclare_mvar(j, ty, ctx, kind, depth, user_name);
                 }
                 continue;
             }
