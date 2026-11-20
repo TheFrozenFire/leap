@@ -358,6 +358,8 @@ pub struct Elab<C: Core> {
     pub compile_queue: Vec<(Vec<Name>, bool)>,
     /// The declaration's `afterCompilation` attributes, in source order.
     pub after_compile: Vec<(Name, crate::syntax::Syntax, AttrCtx)>,
+    /// Declarations whose class reducibility is checked after compilation-time attributes.
+    class_def_checks: Vec<(Name, Syntax)>,
     /// The declarations given an inline attribute (the kind as `InlineAttributeKind` numbers them), set before the
     /// command's definitions are compiled: by an attribute application (`true`) or Lean's `setInlineAttribute`.
     pub inline_marks: Vec<(Name, u8, bool)>,
@@ -569,6 +571,7 @@ impl<C: Core> Elab<C> {
             aux_decls: Vec::new(),
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
+            class_def_checks: Vec::new(),
             inline_marks: Vec::new(),
             extern_decls: Default::default(),
             implemented_by: Vec::new(),
