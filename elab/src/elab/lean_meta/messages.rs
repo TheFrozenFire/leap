@@ -207,8 +207,11 @@ pub(super) fn run_frame<C: Core>(
     result
 }
 
-pub(super) fn current_prim<C: Core>(rt: &mut Rt<MetaHost<C>>, _: &[u64]) -> RuntimeResult<u64> {
-    Ok(current(rt)?.into_object() as u64)
+lean_rt::prim! {
+    /// `Leap.currentMessages : BaseIO MessageLog`.
+    pub(super) fn current_prim[C: Core](rt: MetaHost<C>, _w: lean_rt::typed::Erased) -> Obj {
+        Ok(unsafe { Obj::from_raw(current(rt)?.into_object()) })
+    }
 }
 
 pub(in crate::elab) fn has_errors<C: Core>(el: &Elab<C>) -> R<bool> {
@@ -267,11 +270,16 @@ fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O) -> RuntimeResult<()> {
     Ok(())
 }
 
-pub(super) fn commit_prim<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> RuntimeResult<u64> {
-    // Governs only the cost of importing a new immutable value. Equal contents at two addresses
-    // take the same path as a changed log and produce the same messages.
-    if a[0] != a[1] { install(rt, a[1] as O)?; }
-    Ok(bx(0) as u64)
+lean_rt::prim! {
+    /// `Leap.commitMessages (initial final) : BaseIO Unit`.
+    pub(super) fn commit_prim[C: Core](rt: MetaHost<C>, initial: Obj, last: Obj, _w: lean_rt::typed::Erased) -> Obj {
+        // Governs only the cost of importing a new immutable value. Equal contents at two addresses
+        // take the same path as a changed log and produce the same messages.
+        if !initial.borrow().same(last.borrow()) {
+            install(rt, last.borrow().raw())?;
+        }
+        Ok(Obj::scalar(0))
+    }
 }
 
 pub(super) fn append<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeResult<()> {
@@ -301,6 +309,8 @@ mod tests {
             type Native = crate::meta::Meta;
             set_imports(&["Lean".into()]);
             let mut el = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            // The fixture has an empty environment; raw printing needs only the captured expressions.
+            el.scope.options.push(("pp.raw".into(), "true".into()));
             diagnostic_file(&mut el, "Capture.lean", "test").unwrap();
             let prop = el.m.st.prop();
             let u = el.m.new_lmvar();

@@ -46,7 +46,7 @@ fn main() {
         eprintln!("loaded {} functions in {:?}", rt.fns.len(), t.elapsed());
         rt.trace = std::env::var("LEAN_RT_TRACE").is_ok();
         if rest[split + 1] == "--missing" {
-            for f in &rt.fns {
+            for f in rt.fns.iter() {
                 if let (lean_rt::interp::Kind::Missing, Some(h)) = (&f.kind, &f.head) {
                     println!("{} {:?}", head_string(h), h.ext);
                 }

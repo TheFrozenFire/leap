@@ -1978,6 +1978,11 @@ fn file_build() -> bool {
     IMPORTS.with(|i| i.borrow().is_some())
 }
 
+/// A raw result word the caller owns, as an owned value.
+fn owned(r: lean_rt::interp::R<u64>) -> lean_rt::interp::R<Obj> {
+    r.map(|o| unsafe { Obj::from_raw(o as O) })
+}
+
 /// Content identities of the resolved runtime images, including their region dependencies.
 pub fn cache_inputs<C: Core>() -> Vec<[u8; 32]> {
     let Some(m) = Meta::<C>::get() else { return Vec::new() };
