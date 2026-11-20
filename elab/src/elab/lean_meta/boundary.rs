@@ -3072,7 +3072,7 @@ mod expression_tests {
                 rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
                 rt.fns[f as usize].host = false;
                 let expected = rt.call_borrowing(f, &a).unwrap() as O;
-                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(projection_info, Own::Borrow);
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(projection_info_in, Own::Borrow);
                 rt.fns[f as usize].host = true;
                 let actual = rt.call_borrowing(f, &a).unwrap() as O;
                 assert_eq!(is_scalar(expected), is_scalar(actual));

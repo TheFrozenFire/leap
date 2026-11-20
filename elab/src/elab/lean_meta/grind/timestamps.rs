@@ -7,57 +7,57 @@ const EMATCH: usize = 12;
 const NODE_TIME: usize = 9;
 
 lean_rt::prim! {
+    /// `updateMT (root)` in `GoalM`: the goal reference, the grind contexts and state references, `MetaM`'s.
     /// Parent lists stay immutable for the entire walk. A node receives the current time before
     /// descending to its parents, so cycles and shared ancestors need no separate visited set.
-    /// `updateMT (root)` in `GoalM`: the goal reference, the grind contexts and state references, `MetaM`'s.
     fn update[C: Core](rt: H<C>, root: Ref, goal_ref: Ref, x2: Ref, x3: Ref, x4: Ref, x5: Ref, x6: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-    unsafe {
-        let goal_ref = goal_ref.raw();
-        let mut state = ctor_get(*cell_val(goal_ref), 0);
-        let parent_map = ctor_get(state, PARENTS);
-        let time = ctor_get(ctor_get(state, EMATCH), 1);
-        let parents = |expr| nodes::entry(parent_map, expr).unwrap_or(bx(0));
-        let mut list = parents(root.raw());
-        let mut pending = Vec::new();
-        let mut writable = false;
-        loop {
-            if is_scalar(list) {
-                let Some(next) = pending.pop() else { break; };
-                list = next;
-                continue;
+        unsafe {
+            let goal_ref = goal_ref.raw();
+            let mut state = ctor_get(*cell_val(goal_ref), 0);
+            let parent_map = ctor_get(state, PARENTS);
+            let time = ctor_get(ctor_get(state, EMATCH), 1);
+            let parents = |expr| nodes::entry(parent_map, expr).unwrap_or(bx(0));
+            let mut list = parents(root.raw());
+            let mut pending = Vec::new();
+            let mut writable = false;
+            loop {
+                if is_scalar(list) {
+                    let Some(next) = pending.pop() else { break; };
+                    list = next;
+                    continue;
+                }
+                let parent = ctor_get(list, 0);
+                list = ctor_get(list, 1);
+                let Some(node) = nodes::entry(ctor_get(state, E_NODE_MAP), parent) else {
+                    // Keep the updates preceding this parent, then use Goal.getENode's MetaM diagnostic.
+                    let get_node = super::super::fun(rt, "Lean.Meta.Grind.Goal.getENode");
+                    let meta = [ctx, sref, cctx, csref].map(|x| x.raw() as u64);
+                    return rt.call_borrowing(get_node, &[*cell_val(goal_ref) as u64, parent as u64, meta[0], meta[1], meta[2], meta[3], bx(0) as u64])
+                        .map(|o| Obj::from_raw(o as O));
+                };
+                if !terms::nat_lt(ctor_get(node, NODE_TIME), time) { continue; }
+                if !writable {
+                    let goal = unique(*cell_val(goal_ref));
+                    *cell_val(goal_ref) = goal;
+                    state = unique(ctor_get(goal, 0));
+                    ctor_set(goal, 0, state);
+                    writable = true;
+                }
+                let node = copy_ctor(node);
+                inc(time);
+                dec(ctor_get(node, NODE_TIME));
+                ctor_set(node, NODE_TIME, time);
+                inc(parent);
+                let map = nodes::insert_entry(ctor_get(state, E_NODE_MAP), parent, node)?;
+                ctor_set(state, E_NODE_MAP, map);
+                let ancestors = parents(parent);
+                if !is_scalar(ancestors) {
+                    if !is_scalar(list) { pending.push(list); }
+                    list = ancestors;
+                }
             }
-            let parent = ctor_get(list, 0);
-            list = ctor_get(list, 1);
-            let Some(node) = nodes::entry(ctor_get(state, E_NODE_MAP), parent) else {
-                // Keep the updates preceding this parent, then use Goal.getENode's MetaM diagnostic.
-                let get_node = super::super::fun(rt, "Lean.Meta.Grind.Goal.getENode");
-                let meta = [ctx, sref, cctx, csref].map(|x| x.raw() as u64);
-                return rt.call_borrowing(get_node, &[*cell_val(goal_ref) as u64, parent as u64, meta[0], meta[1], meta[2], meta[3], bx(0) as u64])
-                    .map(|o| Obj::from_raw(o as O));
-            };
-            if !terms::nat_lt(ctor_get(node, NODE_TIME), time) { continue; }
-            if !writable {
-                let goal = unique(*cell_val(goal_ref));
-                *cell_val(goal_ref) = goal;
-                state = unique(ctor_get(goal, 0));
-                ctor_set(goal, 0, state);
-                writable = true;
-            }
-            let node = copy_ctor(node);
-            inc(time);
-            dec(ctor_get(node, NODE_TIME));
-            ctor_set(node, NODE_TIME, time);
-            inc(parent);
-            let map = nodes::insert_entry(ctor_get(state, E_NODE_MAP), parent, node)?;
-            ctor_set(state, E_NODE_MAP, map);
-            let ancestors = parents(parent);
-            if !is_scalar(ancestors) {
-                if !is_scalar(list) { pending.push(list); }
-                list = ancestors;
-            }
+            Ok(Obj::from_raw(lean_rt::prims::sys::io_ok(bx(0))))
         }
-        Ok(Obj::from_raw(lean_rt::prims::sys::io_ok(bx(0))))
-    }
     }
 }
 
