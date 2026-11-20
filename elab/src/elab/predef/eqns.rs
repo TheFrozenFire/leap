@@ -424,10 +424,13 @@ impl<C: Core> Elab<C> {
         let eq1 = self.eq_like_name(c, "eq_1");
         let realizes = self.realizes(eq1);
         let r = self.in_empty_lctx(|me| me.without_tactic_hygiene(|me| me.eqns_for_core(c)))?;
-        if realizes && let Some(eqs) = &r {
-            for &n in eqs {
-                self.realized_on_branch(n);
+        if let Some(eqs) = &r {
+            if realizes {
+                for &n in eqs {
+                    self.realized_on_branch(n);
+                }
             }
+            self.register_eqn_thms(c, eqs);
         }
         Ok(r)
     }
