@@ -227,9 +227,10 @@ pub struct Elab<C: Core> {
     /// The default values of the structure being elaborated, by field (`addDefaults`): over the fields' locals
     /// while its constructor is elaborated, then closed over its parameters.
     pub struct_defaults: Vec<(Name, Expr)>,
-    /// The defaults the structure being elaborated inherits, by field: from each ancestor that has one for the field
-    /// (`getFieldDefault?`), as `struct_defaults`; the first in the resolution order is the field's.
-    pub struct_inherited_defaults: Vec<(Name, Name, Expr)>,
+    /// Inherited default values selected by the structure's resolution order, abstracted as `struct_defaults`.
+    pub struct_inherited_defaults: Vec<(Name, Expr)>,
+    /// Tactic defaults for all constructor fields after resolving overrides and inheritance.
+    struct_resolved_tactics: rustc_hash::FxHashMap<Name, Name>,
     /// The auto-param tactics of the structure being elaborated, by field: their `S.x._autoParam` constants.
     pub struct_auto_params: Vec<(Name, Name)>,
     /// The fields of the structure being elaborated declared `protected`.
@@ -506,6 +507,7 @@ impl<C: Core> Elab<C> {
             struct_parents: Vec::new(),
             struct_defaults: Vec::new(),
             struct_inherited_defaults: Vec::new(),
+            struct_resolved_tactics: Default::default(),
             struct_auto_params: Vec::new(),
             struct_protected: Vec::new(),
             struct_param_overrides: Vec::new(),
