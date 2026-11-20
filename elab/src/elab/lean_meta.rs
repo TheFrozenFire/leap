@@ -252,6 +252,8 @@ pub struct MetaHost<C: Core> {
     /// The build's modules' regions (name, begin, size) and those whose library is loaded (`LEAP_NATIVE_REPORT`).
     built_regions: Vec<(String, usize, usize)>,
     built_libraries: rustc_hash::FxHashSet<String>,
+    /// Whether the run compiled a library of a module the build made (the native cache is pruned at the end).
+    built_compiled: bool,
     /// The modules whose built library loaded, the functions installed at load, and the instructions of loading them
     /// (`LEAP_NATIVE_REPORT`).
     built_loaded: (usize, usize, u64),
@@ -749,6 +751,7 @@ impl<C: Core> Meta<C> {
             native_stale: Vec::new(),
             built_regions: Vec::new(),
             built_libraries: Default::default(),
+            built_compiled: false,
             built_loaded: (0, 0, 0),
             frame_options: Vec::new(),
             keyed_configs: FxHashMap::default(),
@@ -1654,6 +1657,9 @@ pub fn finish_run<C: Core>() {
     for (module, _, _, job) in std::mem::take(&mut meta.rt.host.built_native) {
         job.join().expect("a native compile thread").unwrap_or_else(|e| panic!("native code for {module}: {e}"));
     }
+    if meta.rt.host.built_compiled {
+        crate::instr::uncharged(|| lean_native::prune(&cache_dir().join("native")));
+    }
     // Kept for later runs, which skip preparing the code: uncharged, as compiling native code is.
     crate::instr::uncharged(|| meta.rt.save_prepared());
     // A profiling run's report: the functions that ran, added to those of earlier runs (`lean_native::HOT`).
@@ -1805,6 +1811,7 @@ fn compile_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &
         r.map(|lib| (hash, lib))
     });
     let (hash, lib) = made.unwrap_or_else(|e| panic!("native code for {module}: {e}"));
+    rt.host.built_compiled |= matches!(lib, lean_native::ModuleLibrary::Pending { .. });
     let job = std::thread::spawn(move || lib.finish());
     rt.host.built_native.push((module.to_string(), region.begin, hash, job));
 }
@@ -1850,7 +1857,7 @@ fn native_mode() -> NativeMode {
 
 /// This machine's cache of what leap prepares from content: native libraries (`native/`), the interpreter's
 /// prepared code (`prepared/`) and image hashes.
-fn cache_dir() -> std::path::PathBuf {
+pub(crate) fn cache_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("HOME").expect("HOME")).join(".cache/leap")
 }
 
@@ -1860,7 +1867,7 @@ fn cache_dir() -> std::path::PathBuf {
 fn env_library(roots: &[String], indirect: &[String], key: &str, profile: bool) -> std::path::PathBuf {
     let dir = cache_dir().join("native").join("env");
     let lib = dir.join(format!("{key}.so"));
-    if lib.exists() { return lib; }
+    if lean_native::used(&lib) { return lib; }
     std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     let lock = std::fs::File::create(dir.join(format!("{key}.lock"))).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     if unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) } != 0 {
