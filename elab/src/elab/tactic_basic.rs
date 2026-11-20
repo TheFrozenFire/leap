@@ -487,7 +487,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `deltaTarget`: the main target delta-expanded (`replaceTargetDefEq`), or an error if unchanged.
-    fn delta_target(&mut self, cs: &[Name], names: &str, goals: &mut Goals) -> R<()> {
+    pub(super) fn delta_target(&mut self, cs: &[Name], names: &str, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let target = self.goal_type(g);
         let new = self.delta_expand(target, cs, &mut Default::default());
@@ -1093,6 +1093,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `MVarId.contradictionCore` with the default configuration: whether `g` was closed.
     pub(super) fn contradiction_core(&mut self, g: u32) -> R<bool> {
+        self.contradiction_with_gen_diseq(g, false)
+    }
+
+    pub(super) fn contradiction_with_gen_diseq(&mut self, g: u32, gen_diseq: bool) -> R<bool> {
         let target = self.goal_type(g);
         let u = self.m.get_level(target)?;
         if let Some(p) = self.nested_false_elim(target) {
@@ -1180,6 +1184,13 @@ impl<C: Core> Elab<C> {
                 }
                 self.m.restore(s);
             }
+            if gen_diseq && self.is_eqn_thm_hypothesis(t)
+                && let Some(proof) = self.with_new_mctx_depth(|me| me.process_gen_diseq(h, t))?
+            {
+                let v = self.mk_const_app("False.elim", &[u], &[target, proof]);
+                self.m.assign(g, v);
+                return Ok(true);
+            }
             // `(h : T)` for an inductive `T` without constructors or with indices.
             if !is_eq && !is_heq && self.elim_empty_candidate(t) {
                 let s = self.save_elab();
@@ -1193,6 +1204,31 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(false)
+    }
+
+    /// Instantiate a generalized disequality, using reflexivity only for equalities without forward dependencies.
+    fn process_gen_diseq(&mut self, h: Expr, ty: Expr) -> R<Option<Expr>> {
+        let (args, _) = self.forall_meta_telescope(ty);
+        let mut ty = ty;
+        for &arg in &args {
+            let E::Pi(_, _, _, body) = self.m.st_ref().get(ty) else { unreachable!() };
+            if !self.m.st_ref().has_loose_bvar(body, 0) {
+                let domain = self.m.infer(arg)?;
+                let refl = if let Some((_, lhs, _)) = self.match_eq(domain) {
+                    self.mk_eq_refl(lhs)?
+                } else if let Some((_, lhs, _, _)) = self.match_heq(domain) {
+                    self.mk_heq_refl(lhs)?
+                } else {
+                    ty = body;
+                    continue;
+                };
+                if !self.m.is_def_eq(arg, refl)? { return Ok(None); }
+            }
+            ty = body;
+        }
+        let proof = self.m.st().apps(h, &args);
+        let proof = self.m.instantiate_mvars(proof);
+        Ok((!self.has_assignable_mvar_in(proof)).then_some(proof))
     }
 
     /// Lean's `ElimEmptyInductive.elim`: `cases` on `x` leaves only goals with a field that is itself eliminated.

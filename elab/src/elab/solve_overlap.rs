@@ -40,7 +40,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `MVarId.intros`: every leading binder of the target introduced, with inaccessible names.
-    fn intros(&mut self, g: u32) -> R<u32> {
+    pub(super) fn intros(&mut self, g: u32) -> R<u32> {
         let t = self.goal_type(g);
         let mut t = self.m.instantiate_mvars(t);
         let mut n = 0;

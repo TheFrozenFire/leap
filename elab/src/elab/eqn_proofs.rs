@@ -159,23 +159,14 @@ impl<C: Core> Elab<C> {
     }
 
     /// A matcher's equation `name : ty` (`∀ xs, hs → m … = alt …`): in a file build a constant of the module proved as
-    /// `proveCondEqThm` proves it (`prove_by_cases`), otherwise realized as its statement.
+    /// `proveCondEqThm` proves it, otherwise realized as its statement.
     pub(in crate::elab) fn add_match_eqn(&mut self, for_const: Name, name: Name, lparams: Vec<Name>, ty: Expr) -> R<()> {
         if !self.in_file {
             self.add_realized(Const { name, lparams, ty, kind: Kind::Axiom, unsafe_: false });
             return Ok(());
         }
-        let saved = self.m.lctx();
-        self.m.set_lctx(crate::meta::Ctx::default());
-        let r = self.prove_by_cases(ty, 0);
-        self.m.set_lctx(saved);
-        match r? {
-            Some(value) => self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false }),
-            None => {
-                self.add_realized(Const { name, lparams, ty, kind: Kind::Axiom, unsafe_: false });
-                Ok(())
-            }
-        }
+        let value = self.prove_cond_eq_thm(for_const, ty, 0, 0)?;
+        self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })
     }
 
     /// `mkArrow`: its binder named by `mkFreshUserName`.

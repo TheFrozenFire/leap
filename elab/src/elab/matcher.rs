@@ -1119,7 +1119,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `introSubstEq`: the goal `x = v → C x` (or `v = x` unless `subst_lhs`) as `C v`, by `Eq.ndrec`.
-    fn intro_subst_eq(&mut self, g: u32, subst_lhs: bool) -> R<(FVarSubst, u32)> {
+    pub(super) fn intro_subst_eq(&mut self, g: u32, subst_lhs: bool) -> R<(FVarSubst, u32)> {
         let s = self.save_elab();
         match self.intro_subst_eq_core(g, subst_lhs) {
             Ok(r) => Ok(r),
@@ -1620,7 +1620,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `HEq.refl a`.
-    fn mk_heq_refl(&mut self, a: Expr) -> R<Expr> {
+    pub(super) fn mk_heq_refl(&mut self, a: Expr) -> R<Expr> {
         let t = self.m.infer(a)?;
         let u = self.m.get_level(t)?;
         Ok(self.mk_const_app("HEq.refl", &[u], &[t, a]))
