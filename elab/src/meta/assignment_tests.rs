@@ -190,3 +190,25 @@ fn named_hole_in_a_smaller_context_reuses_only_well_formed_assignments() {
     m.lctx = child;
     assert_eq!(m.synthetic_hole(name, None).unwrap(), replacement);
 }
+
+#[test]
+fn named_hole_lookup_follows_case_tags_across_backtracking() {
+    let (mut m, first, _, _) = setup();
+    let tag = m.n("branch");
+    let prop = m.st.prop();
+    m.set_mvar_user_name(first, tag);
+    let second = m.new_mvar_in(prop, m.lctx, MKind::SyntheticOpaque, tag);
+    let E::MVar(second) = m.st.get(second) else { unreachable!() };
+    let saved = m.save();
+    m.set_mvar_user_name(first, tag);
+    assert_eq!(m.find_user_mvar(tag), Some(first));
+    m.set_mvar_user_name(first, Name::ANON);
+    let closed = m.snapshot(&saved);
+    assert_eq!(m.find_user_mvar(tag), None);
+    m.restore(saved.clone());
+    assert_eq!(m.mdecl(first).user_name, tag);
+    assert_eq!(m.find_user_mvar(tag), Some(second));
+    m.goto(&saved, &closed);
+    assert_eq!(m.mdecl(first).user_name, Name::ANON);
+    assert_eq!(m.find_user_mvar(tag), None);
+}

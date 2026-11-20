@@ -1214,13 +1214,9 @@ impl<C: Core> Elab<C> {
     /// not an instance has its own tag appended to the goal's, unless that is anonymous.
     fn append_parent_tag(&mut self, g: u32, ms: &[Expr], bis: &[BI]) {
         let parent = self.m.mdecl(g).user_name;
-        let set_tag = |me: &mut Self, m: u32, tag: Name| {
-            let d = me.m.mdecl(m).clone();
-            me.m.redeclare_mvar(m, d.ty, d.lctx, d.kind, d.depth, tag);
-        };
         if ms.len() == 1 {
             let m = self.mvar_id(ms[0]);
-            set_tag(self, m, parent);
+            self.m.set_mvar_user_name(m, parent);
             return;
         }
         if parent == Name::ANON {
@@ -1233,7 +1229,7 @@ impl<C: Core> Elab<C> {
             }
             let cur = self.m.mdecl(m).user_name;
             let tag = super::hygiene::append_tag(&mut self.m.st().names, parent, cur);
-            set_tag(self, m, tag);
+            self.m.set_mvar_user_name(m, tag);
         }
     }
 

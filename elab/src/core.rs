@@ -175,6 +175,7 @@ pub trait Core: 'static {
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
     /// A metavariable with the user name (a goal's tag) `name`.
     fn new_mvar_named(&mut self, ty: Expr, kind: MKind, name: Name) -> Expr;
+    fn set_mvar_user_name(&mut self, m: u32, name: Name);
     fn find_user_mvar(&self, name: Name) -> Option<u32>;
     fn synthetic_hole(&mut self, name: Name, expected: Option<Expr>) -> R<Expr>;
     fn new_type_mvar(&mut self) -> Expr;
@@ -653,6 +654,9 @@ impl Core for Meta {
     fn new_mvar_named(&mut self, ty: Expr, kind: MKind, name: Name) -> Expr {
         let lctx = self.lctx;
         Meta::new_mvar_in(self, ty, lctx, kind, name)
+    }
+    fn set_mvar_user_name(&mut self, m: u32, name: Name) {
+        Meta::set_mvar_user_name(self, m, name)
     }
     fn find_user_mvar(&self, name: Name) -> Option<u32> {
         Meta::find_user_mvar(self, name)

@@ -412,6 +412,7 @@ enum Undo {
     LAssign(u32),
     Delayed(u32),
     Kind(u32, MKind),
+    UserName(u32, Name),
     Reassign(u32, Expr),
     LReassign(u32, Level),
     Redeclare(u32, Box<MVarDecl>),
@@ -447,6 +448,7 @@ enum SnapEntry {
     LAssign(u32, Level),
     Delayed(u32, Delayed),
     Kind(u32, MKind),
+    UserName(u32, Name),
     Reassign(u32, Expr),
     LReassign(u32, Level),
     Redeclare(u32, Box<MVarDecl>),
@@ -1222,7 +1224,8 @@ impl Meta {
             if let Some(value) = self.assignment(m) {
                 let value = self.instantiate_mvars(value);
                 if self.well_formed_in(value, self.lctx) { return Ok(value); }
-                return err("synthetic hole has already been defined and assigned to value incompatible with the current context");
+                let value = crate::pp::pp(self, value, 8);
+                return err(format!("synthetic hole has already been defined and assigned to value incompatible with the current context\n  {value}"));
             }
             if self.dassign.contains_key(&m) {
                 return err("synthetic hole has already been defined and delayed-assigned with an incompatible local context");
@@ -1341,8 +1344,21 @@ impl Meta {
         self.trail.push(Undo::Kind(m, old));
         self.mark_m(m);
     }
-    /// Declare metavariable `m` anew, as Lean code that declares its name again does: its type, context, kind, depth
-    /// and user name are the new declaration's.
+    /// Lean's `setMVarUserName` binds the tag even if another goal shadowed this goal under the same name.
+    pub fn set_mvar_user_name(&mut self, m: u32, name: Name) {
+        let old = self.mvars[m as usize].user_name;
+        if old != name {
+            self.mvars[m as usize].user_name = name;
+            self.trail.push(Undo::UserName(m, old));
+            self.mark_m(m);
+            if !old.is_anon() {
+                self.user_names.remove(&old);
+            }
+        }
+        if !name.is_anon() {
+            self.user_names.insert(name, m);
+        }
+    }
     /// Declare universe metavariable `m` anew at `depth` (where it is assignable).
     pub fn redeclare_lmvar(&mut self, m: u32, depth: u32) {
         let old = std::mem::replace(&mut self.lmvars[m as usize].depth, depth);
@@ -1351,6 +1367,8 @@ impl Meta {
         self.undo_epoch += 1;
         self.mark_l(m);
     }
+    /// Declare metavariable `m` anew, as Lean code that declares its name again does: its type, context, kind, depth
+    /// and user name are the new declaration's.
     pub fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name) {
         let d = MVarDecl { ty, lctx, kind, depth, user_name, ..self.mvars[m as usize].clone() };
         let old = std::mem::replace(&mut self.mvars[m as usize], d);
@@ -1433,6 +1451,10 @@ impl Meta {
                     self.dassign.remove(&m);
                     self.mark_m(m);
                 }
+                Undo::UserName(m, name) => {
+                    self.mvars[m as usize].user_name = name;
+                    self.mark_m(m);
+                }
                 Undo::Kind(m, k) => {
                     self.mvars[m as usize].kind = k;
                     self.mark_m(m);
@@ -1466,6 +1488,7 @@ impl Meta {
                 Undo::SetAssignment(m, _) => SnapEntry::SetAssignment(m, self.massign[m as usize].unwrap()),
                 Undo::LAssign(m) => SnapEntry::LAssign(m, self.lassign[m as usize].unwrap()),
                 Undo::Delayed(m) => SnapEntry::Delayed(m, self.dassign[&m].clone()),
+                Undo::UserName(m, _) => SnapEntry::UserName(m, self.mvars[m as usize].user_name),
                 Undo::Kind(m, _) => SnapEntry::Kind(m, self.mvars[m as usize].kind),
                 Undo::Reassign(m, _) => SnapEntry::Reassign(m, self.massign[m as usize].unwrap()),
                 Undo::LReassign(m, _) => SnapEntry::LReassign(m, self.lassign[m as usize].unwrap()),
@@ -1540,6 +1563,7 @@ impl Meta {
                 }
             }
             SnapEntry::Delayed(m, d) => self.assign_delayed(*m, d.fvars.clone(), d.pending),
+            SnapEntry::UserName(m, name) => self.set_mvar_user_name(*m, *name),
             SnapEntry::Kind(m, k) => self.set_kind(*m, *k),
             SnapEntry::Reassign(m, v) => self.reassign_pub(*m, *v),
             SnapEntry::LReassign(m, l) => {

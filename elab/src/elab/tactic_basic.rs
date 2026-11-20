@@ -221,6 +221,10 @@ impl<C: Core> Elab<C> {
             let g = goals.remove(i);
             let hs = self.ident_list(&arg.arg(1));
             let g = self.rename_inaccessibles(g, hs)?;
+            let original_tag = self.m.mdecl(g).user_name;
+            if closed {
+                self.m.set_mvar_user_name(g, Name::ANON);
+            }
             let mut gs = vec![g];
             self.eval_tactic(&tac, &mut gs)?;
             self.prune(&mut gs);
@@ -231,6 +235,9 @@ impl<C: Core> Elab<C> {
                     return err(format!("unsolved goals: {}", self.show(ty)));
                 }
             } else {
+                if let [remaining] = gs.as_slice() {
+                    self.m.set_mvar_user_name(*remaining, original_tag);
+                }
                 acc.extend(gs);
             }
         }
@@ -238,7 +245,6 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `findTag?`: the goal whose tag is `tag`, else one it is a suffix of, else one it is a prefix of.
     /// Lean's `evalMatch`: the term `match` of `mkAuxiliaryMatchTerm` (one alternative per pattern group; a `_`
     /// right side a hole tagged `parent.match_i` when there are several alternatives, the parent tag otherwise; a
     /// tactic block a fresh `?rhs`) through `refine no_implicit_lambda% …`, then `case rhs => tac` for each tactic
@@ -511,23 +517,24 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    pub(super) fn find_tag(&mut self, goals: &[u32], tag: Name) -> Option<usize> {
+    /// Lean's `findTag?`: the goal whose tag is `tag`, else one it is a suffix of, else one it is a prefix of.
+    pub(super) fn find_tag(&self, goals: &[u32], tag: Name) -> Option<usize> {
         let names = &self.m.st_ref().names;
-        let tags: Vec<Name> = goals.iter().map(|&g| names.erase_macro_scopes(self.m.mdecl(g).user_name)).collect();
-        let tp = self.m.st().names.parts(tag);
-        let is_suffix = |me: &mut Self, t: Name| {
-            let p = me.m.st().names.parts(t);
-            p.len() >= tp.len() && p[p.len() - tp.len()..] == tp[..]
-        };
-        if let Some(i) = tags.iter().position(|&t| t == tag) {
-            return Some(i);
-        }
-        for (i, &t) in tags.iter().enumerate() {
-            if is_suffix(self, t) {
+        let mut suffix = None;
+        let mut prefix = None;
+        for (i, &goal) in goals.iter().enumerate() {
+            let name = names.erase_macro_scopes(self.m.mdecl(goal).user_name);
+            if name == tag {
                 return Some(i);
             }
+            if suffix.is_none() && self.name_is_suffix_of(tag, name) {
+                suffix = Some(i);
+            }
+            if prefix.is_none() && names.is_prefix_of(tag, name) {
+                prefix = Some(i);
+            }
         }
-        tags.iter().position(|&t| self.m.st_ref().names.is_prefix_of(tag, t))
+        suffix.or(prefix)
     }
 
     /// Lean's `fail msg?`: an error with the message and the goals.
