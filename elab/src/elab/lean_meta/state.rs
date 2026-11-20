@@ -1007,19 +1007,19 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             eprintln!("[sync] base {i} of {top}: {} decls, {} assignments, {} universe decls, {} universe assignments, depth {depth}", decls.len(), assigns.len(), ldecls.len(), lassigns.len());
         }
         for (k, d, _) in ldecls {
-            // `LevelMetavarDecl`'s only field is its depth, at which Lean declared it and where it is assignable.
             let lean_depth = unbx(unsafe { ctor_get(d, 0) });
             if let Some(&j) = rt.host.hs.lmvar_of.get(&NameKey(k)) {
-                let m = &mut rt.host.elab().m;
-                // A name declared again (a restarted name generator, in a context without the earlier declaration)
-                // keeps its unassigned metavariable, declared anew: the engine's terms made through it mean it.
-                if m.lmvar_depth(j) == lean_depth as u32 {
-                    continue;
-                }
-                if m.lassignment(j).is_none() {
-                    m.redeclare_lmvar(j, lean_depth as u32);
+                let engine = &mut rt.host.elab().m;
+                if engine.lmvar_depth(j) == lean_depth as u32 || engine.lassignment(j).is_none() {
+                    if engine.lmvar_depth(j) != lean_depth as u32 {
+                        engine.redeclare_lmvar(j, lean_depth as u32);
+                    }
+                    // The native caller may have assigned this universe since Lean captured the declaration.
+                    let binding = super::phm::id_value(unsafe { ctor_get(m, mctx::LASSIGNMENT) }, k)?;
+                    let value = binding.map(|v| super::handles::to_level(&mut rt.host, v)).transpose()?;
+                    rt.host.elab().m.set_level_assignment(j, value);
                     lmvars.insert(j);
-                    lopen.insert(j);
+                    if value.is_some() { lopen.remove(&j); } else { lopen.insert(j); }
                     continue;
                 }
             }
