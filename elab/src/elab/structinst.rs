@@ -760,18 +760,8 @@ impl<C: Core> Elab<C> {
             } else if top.use_defaults && let Some(tac) = self.auto_param_tactic(raw) {
                 // Lean's `processNoField`: an absent auto-param field is its tactic's block.
                 let code = self.eval_syntax_constant(tac)?;
-                let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]);
                 let d = self.normalize_field_type(d, top)?;
-                let info = match top.stx.head_info() {
-                    Some(crate::syntax::Info::Orig { pos, end, .. } | crate::syntax::Info::Synth { pos, end, .. }) => {
-                        crate::syntax::Info::Synth { pos, end, canonical: false }
-                    }
-                    _ => crate::syntax::Info::None,
-                };
-                let by = by.with_source_info_recursive(info);
-                let value = self.mk_tactic_mvar(&by, d, false);
-                self.add_term_info(&by, value, None, None, super::info_tree::Elaborator::Anonymous, false);
-                value
+                self.auto_param_hole(code, &top.stx, d, super::TacticMVarKind::FieldAutoParam(fname, top.name))
             } else {
                 let ty = self.normalize_field_type(d, top)?;
                 let mv = self.m.new_mvar(ty, MKind::Natural);

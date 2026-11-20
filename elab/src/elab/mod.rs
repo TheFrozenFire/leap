@@ -164,6 +164,13 @@ impl Scope {
 pub type Pending = im::Vector<u32>;
 pub type Synth = im::HashMap<u32, SynthKind, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
 
+#[derive(Clone, Copy, Debug)]
+pub enum TacticMVarKind {
+    Term,
+    AutoParam(Name),
+    FieldAutoParam(Name, Name),
+}
+
 #[derive(Clone, Debug)]
 pub enum SynthKind {
     TypeClass,
@@ -172,7 +179,7 @@ pub enum SynthKind {
     /// A `by` block (Lean's `tacticCode`), the local context it was written in and the declaration it belongs to
     /// (Lean's `SavedContext`, whose `declName?` `decl_name%` reads); `delay_on_mvars`: it runs only once its goal has
     /// no unassigned metavariables.
-    Tactic { stx: Syntax, lctx: Ctx, decl_name: Name, delay_on_mvars: bool },
+    Tactic { stx: Syntax, lctx: Ctx, decl_name: Name, err_to_sorry: bool, kind: TacticMVarKind, delay_on_mvars: bool },
 }
 
 /// The lexical context of a term resumed by synthetic metavariable synthesis.
@@ -870,7 +877,7 @@ impl<C: Core> Elab<C> {
                     r => r,
                 }
             }
-            SynthKind::Tactic { stx, lctx, decl_name, delay_on_mvars } => {
+            SynthKind::Tactic { stx, lctx, decl_name, err_to_sorry, kind, delay_on_mvars } => {
                 if !self.run_tactics {
                     return Ok(false);
                 }
@@ -881,7 +888,7 @@ impl<C: Core> Elab<C> {
                         return Ok(false);
                     }
                 }
-                self.run_saved_tactic(id, &stx, lctx, decl_name)?;
+                self.run_saved_tactic(id, &stx, lctx, decl_name, err_to_sorry, kind)?;
                 Ok(true)
             }
             SynthKind::Postponed { stx, lctx, context } => {
@@ -964,11 +971,15 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, lctx: Ctx, decl_name: Name) -> R<()> {
+    fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, lctx: Ctx, decl_name: Name, err_to_sorry: bool, kind: TacticMVarKind) -> R<()> {
         let saved = self.m.lctx();
         self.m.set_lctx(lctx);
         let saved_name = std::mem::replace(&mut self.decl_name, decl_name);
-        let r = self.with_info_hole(id, |me| me.with_by_info(id, stx, |me| me.run_tactic(id, &stx.arg(1))));
+        let outer = std::mem::replace(&mut self.err_to_sorry, err_to_sorry);
+        let auto_bound = self.auto_bound.take();
+        let r = self.with_ref(stx, |me| me.with_info_hole(id, |me| me.with_by_info(id, stx, |me| me.run_tactic(id, stx, kind))));
+        self.auto_bound = auto_bound;
+        self.err_to_sorry = outer;
         self.decl_name = saved_name;
         self.m.set_lctx(saved);
         r
@@ -977,9 +988,9 @@ impl<C: Core> Elab<C> {
     /// Lean's `runPendingTacticsAt`: execute just the tactic holes required by the expression.
     fn run_pending_tactics_at(&mut self, e: Expr) -> R<()> {
         for id in self.m.collect_mvars(e) {
-            if let Some(SynthKind::Tactic { stx, lctx, decl_name, .. }) = self.synth.get(&id).cloned() {
+            if let Some(SynthKind::Tactic { stx, lctx, decl_name, err_to_sorry, kind, .. }) = self.synth.get(&id).cloned() {
                 if !self.m.is_assigned(id) {
-                    self.run_saved_tactic(id, &stx, lctx, decl_name)?;
+                    self.run_saved_tactic(id, &stx, lctx, decl_name, err_to_sorry, kind)?;
                 }
                 self.synth.remove(&id);
             }
@@ -1233,8 +1244,22 @@ impl<C: Core> Elab<C> {
     }
     pub fn elab_ensuring(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let e = self.elab_term(stx, expected, true, true)?;
-        self.ensure_has_type(expected, e)
+        self.with_ref(stx, |me| match me.ensure_has_type(expected, e) {
+            Err(ex @ Ex::Error(_)) if me.err_to_sorry => me.exception_to_sorry(ex, stx, expected),
+            r => r,
+        })
     }
+
+    fn synthetic_sorry_for(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let ty = expected.unwrap_or_else(|| self.m.new_type_mvar());
+        self.mk_labeled_sorry(stx, ty, true, false)
+    }
+
+    fn exception_to_sorry(&mut self, ex: Ex, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        self.log_exception(&ex)?;
+        self.synthetic_sorry_for(stx, expected)
+    }
+
     pub fn elab_type(&mut self, stx: &Syntax) -> R<Expr> {
         let u = self.m.new_lmvar();
         let s = self.m.st().sort(u);
@@ -1268,6 +1293,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_term_at(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
+        if stx.is_missing() { return self.synthetic_sorry_for(stx, expected); }
         self.elab_term_scopes(stx);
         // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
         if let Some(x) = self.term_macro_expansion(stx)? {
@@ -1341,6 +1367,12 @@ impl<C: Core> Elab<C> {
                     me.restore_elab(s);
                     me.postpone_elab(stx, expected)
                 }
+                (Err(Ex::Error(msg)), _) if me.err_to_sorry && me.auto_bound.is_some() && me.unknown_dotted.as_ref() == Some(&*msg) => {
+                    me.unknown_dotted = None;
+                    me.auto_bound_sorries.push(msg.into_text());
+                    me.synthetic_sorry_for(stx, expected)
+                }
+                (Err(ex @ (Ex::Error(_) | Ex::Abort)), _) if me.err_to_sorry => me.exception_to_sorry(ex, stx, expected),
                 (r, _) => r,
             }
         });
@@ -1354,23 +1386,7 @@ impl<C: Core> Elab<C> {
                 Err(x) => eprintln!("{:w$}!! {:?}", "", x, w = self.depth * 2),
             }
         }
-        match r {
-            // `exceptionToSorry` on an unknown dotted identifier while binding names implicitly: the pass
-            // goes on, as a later name may be bound and the pass restarted.
-            Err(Ex::Error(msg)) if self.err_to_sorry && self.auto_bound.is_some() && self.unknown_dotted.as_ref() == Some(&*msg) => {
-                self.unknown_dotted = None;
-                self.auto_bound_sorries.push(msg.into_text());
-                let ty = match expected {
-                    Some(t) => t,
-                    None => self.m.new_type_mvar(),
-                };
-                let u = self.m.get_level(ty)?;
-                let bt = self.m.k().bool_true;
-                let tt = self.m.st().cnst(bt, &[]);
-                Ok(self.mk_const_app("sorryAx", &[u], &[ty, tt]))
-            }
-            r => r,
-        }
+        r
     }
 
     fn postpone_elab(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {

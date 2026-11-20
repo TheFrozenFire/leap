@@ -1425,12 +1425,12 @@ impl<C: Core> Elab<C> {
                 // Lean's `by $(evalSyntaxConstant tacticDecl)`, a tactic metavariable of the annotation-free type.
                 let tac = self.m.st_ref().app_args(pt).1[1];
                 let Some(c) = self.m.st_ref().const_name(tac) else {
-                    return err("autoParam's tactic is not a constant");
+                    return err(format!("Internal error when elaborating function application: autoParam `{}` is not a constant", self.m.st_ref().names.display(x)));
                 };
                 let code = self.eval_syntax_constant(c)?;
-                let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]);
                 let et = self.m.consume_type_annotations(pt);
-                let mv = self.mk_tactic_mvar(&by, et, false);
+                let reference = self.get_ref().clone();
+                let mv = self.auto_param_hole(code, &reference, et, super::TacticMVarKind::AutoParam(x));
                 self.add_new_arg(s, mv);
                 return Ok(true);
             }

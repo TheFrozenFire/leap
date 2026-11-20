@@ -1727,7 +1727,7 @@ const TERM_CTX_IGNORE_TC_FAILURES: usize = 6;
 
 /// Use the Lean caller's recovery policy for the entire native term operation, including postponed work.
 fn with_error_recovery<C: Core, T>(rt: &mut Rt<H<C>>, ctx: O, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
-    let recover = unsafe { *ctor_scalar(ctx, ctor_num_objs(ctx), 1) != 0 };
+    let recover = term_err_to_sorry(ctx);
     let outer = std::mem::replace(&mut rt.host.elab().err_to_sorry, recover);
     let result = f(rt);
     rt.host.elab().err_to_sorry = outer;
@@ -1811,7 +1811,6 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
     let outer_holes = std::mem::replace(&mut rt.host.elab().holes_as_synthetic_opaque, holes_opaque);
-    let outer_sorry = std::mem::replace(&mut rt.host.elab().err_to_sorry, term_err_to_sorry(a[4] as O));
     let outer_ignore = enter_ignore_tc_failures(rt, a[4] as O);
     let outer_auto = enter_auto_bound(rt, a[4] as O)?;
     let aux0 = enter_aux_decls(rt, meta_ctx)?;
@@ -1826,7 +1825,6 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.exts.frames_epoch = frames0;
     rt.host.elab().may_postpone = outer;
     rt.host.elab().holes_as_synthetic_opaque = outer_holes;
-    rt.host.elab().err_to_sorry = outer_sorry;
     rt.host.elab().ignore_tc_failures = outer_ignore;
     rt.host.elab().auto_bound = outer_auto;
     let r = r?;

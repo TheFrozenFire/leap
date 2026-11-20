@@ -1484,9 +1484,20 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
             2 => {
                 // The `by` block (`tacticCode`).
                 let code = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });
-                let decl_name = rt.host.elab().decl_name;
-                let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
-                crate::elab::SynthKind::Tactic { stx: code, lctx, decl_name, delay_on_mvars }
+                let kind = unsafe { ctor_get(p, 2) };
+                let kind = if is_scalar(kind) {
+                    super::TacticMVarKind::Term
+                } else {
+                    let name = syntax::native_name(&mut rt.host, unsafe { ctor_get(kind, 0) });
+                    if unsafe { tag(kind) } == 1 { super::TacticMVarKind::AutoParam(name) }
+                    else { super::TacticMVarKind::FieldAutoParam(name, syntax::native_name(&mut rt.host, unsafe { ctor_get(kind, 1) })) }
+                };
+                let decl = unsafe { ctor_get(p, 3) };
+                let decl_name = if is_scalar(decl) { crate::name::Name::ANON }
+                    else { syntax::native_name(&mut rt.host, unsafe { ctor_get(decl, 0) }) };
+                let err_to_sorry = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
+                let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 1) } != 0;
+                crate::elab::SynthKind::Tactic { stx: code, lctx, decl_name, err_to_sorry, kind, delay_on_mvars }
             }
             _ => {
                 let stx = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });
