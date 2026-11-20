@@ -55,6 +55,9 @@ fn string_alias_prefix(extra_constructor_universe: bool) -> StringAliasPrefix {
     let successor = input.t.succ(level);
     let universe = input.t.node(Node::Sort(successor));
     let list = input.env.str_name(0, "List");
+    let list_type = input.t.node(Node::Pi(universe, type_));
+    let list_value = input.t.node(Node::Lam(universe, unit_type));
+    define(&mut input, list, vec![u], list_type, list_value);
     let nil = input.env.str_name(list, "nil");
     let nil_type = input.t.node(Node::Pi(universe, unit_type));
     let nil_value = input.t.node(Node::Lam(universe, star_value));
