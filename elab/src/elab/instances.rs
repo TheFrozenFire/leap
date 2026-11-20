@@ -5,7 +5,6 @@
 use super::Elab;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use super::Postpone;
 use crate::meta::{R, err};
 use crate::name::{Name, Part};
 use crate::syntax::Syntax;
@@ -188,19 +187,21 @@ impl<C: Core> Elab<C> {
         let vars = self.scope.vars.clone();
         // `runTermElabM`'s `sectionFVars`: the variables' unique names stand for these locals.
         let section_fvars = std::mem::take(&mut self.section_fvars);
-        let header = self.with_auto_bound(|me| {
-            for v in &vars {
-                let t = me.elab_type(&v.ty)?;
-                me.synthesize(Postpone::Yes)?;
-                let x = me.m.push_local(v.name, t, None, v.bi, false);
-                me.section_fvars.push((v.uid, x));
-            }
-            let xs = me.elab_binders(binders)?;
-            let t = me.elab_type(ty)?;
-            let t = me.m.instantiate_mvars(t);
-            me.m.mk_forall(&xs, t)
-        });
-        let name = header.and_then(|(t, _)| self.base_name_with_suffix("inst", t));
+        let name: R<Name> = (|| {
+            // Auto-implicit binder types may depend on the section variables in scope at the restart.
+            let (locals, autos) = self.elab_section_vars(&vars)?;
+            let locals = self.add_auto_bound(autos, locals, &mut [])?;
+            let declared = &locals[locals.len() - vars.len()..];
+            self.section_fvars.extend(vars.iter().map(|v| v.uid).zip(declared.iter().copied()));
+            let (name, _) = self.with_auto_bound(|me| {
+                let xs = me.elab_binders(binders)?;
+                let t = me.elab_type(ty)?;
+                let t = me.m.instantiate_mvars(t);
+                let t = me.m.mk_forall(&xs, t)?;
+                me.base_name_with_suffix("inst", t)
+            })?;
+            Ok(name)
+        })();
         self.m.set_lctx(lctx);
         self.level_names = univs;
         self.section_fvars = section_fvars;
