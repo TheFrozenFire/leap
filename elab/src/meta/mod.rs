@@ -14,6 +14,7 @@ pub mod kabstract;
 pub mod levels;
 pub mod mpool;
 pub mod synth;
+pub mod synth_order;
 pub mod whnf;
 pub mod xcache;
 pub mod xcands;
@@ -294,6 +295,8 @@ pub struct Opts {
     pub synth_max_heartbeats: u64,
     /// `synthInstance.maxSize`: the largest answer instance search keeps, in instances.
     pub synth_max_size: u32,
+    /// `synthInstance.checkSynthOrder`.
+    pub check_synth_order: bool,
     /// `hygiene`
     pub hygiene: bool,
     /// `cleanup.letToHave`
@@ -334,6 +337,7 @@ impl Default for Opts {
             max_heartbeats: 200000,
             synth_max_heartbeats: 20000,
             synth_max_size: 128,
+            check_synth_order: true,
             hygiene: true,
             cleanup_let_to_have: true,
             proofs_in_public: false,
@@ -371,6 +375,7 @@ impl Opts {
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "synthInstance.maxSize" => self.synth_max_size = value.parse().expect("synthInstance.maxSize: number expected"),
+            "synthInstance.checkSynthOrder" => self.check_synth_order = on,
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
@@ -426,6 +431,8 @@ enum Undo {
     LReassign(u32, Level),
     Redeclare(u32, Box<MVarDecl>),
     LRedeclare(u32, u32),
+    /// The let variable newly recorded by zeta-delta tracking.
+    Zeta(u32),
 }
 
 /// Assignments made since a saved state, to re-establish it later
@@ -459,6 +466,7 @@ enum SnapEntry {
     LReassign(u32, Level),
     Redeclare(u32, Box<MVarDecl>),
     LRedeclare(u32, u32),
+    Zeta(u32),
 }
 
 #[derive(Clone, Debug)]
@@ -1363,8 +1371,14 @@ impl Meta {
             while self.undo_floors.last().is_some_and(|&(_, t)| t >= s.trail) { self.undo_floors.pop(); }
             self.undo_floors.push((self.undo_epoch, s.trail));
         }
+        let mut zeta_undone = false;
         while self.trail.len() > s.trail {
             match self.trail.pop().unwrap() {
+                // Lean's `SavedState.restore` restores `zetaDeltaFVarIds`.
+                Undo::Zeta(x) => {
+                    if let Some(t) = &mut self.zeta_tracked { t.remove(&x); }
+                    zeta_undone = true;
+                }
                 Undo::Assign(m) => {
                     self.massign[m as usize] = None;
                     self.mark_m(m);
@@ -1400,6 +1414,14 @@ impl Meta {
             }
         }
         self.postponed = s.postponed;
+        // Lean's whnf caches no terms with free variables: a reduction that unfolded a let variable no longer
+        // recorded is computed again, and records it again.
+        if zeta_undone {
+            self.caches.whnf.clear();
+            self.caches.unfold.clear();
+            self.caches.matcher.clear();
+            self.whnf_memo = empty_whnf_memo();
+        }
     }
     fn snap_entries(&self, from: usize) -> Vec<SnapEntry> {
         let mut entries = Vec::with_capacity(self.trail.len() - from);
@@ -1414,6 +1436,7 @@ impl Meta {
                 Undo::LReassign(m, _) => SnapEntry::LReassign(m, self.lassign[m as usize].unwrap()),
                 Undo::Redeclare(m, _) => SnapEntry::Redeclare(m, Box::new(self.mvars[m as usize].clone())),
                 Undo::LRedeclare(m, _) => SnapEntry::LRedeclare(m, self.lmvars[m as usize].depth),
+                Undo::Zeta(x) => SnapEntry::Zeta(x),
             });
         }
         entries
@@ -1491,6 +1514,7 @@ impl Meta {
             }
             SnapEntry::Redeclare(m, d) => self.redeclare_mvar(*m, d.ty, d.lctx, d.kind, d.depth, d.user_name),
             SnapEntry::LRedeclare(m, depth) => self.redeclare_lmvar(*m, *depth),
+            SnapEntry::Zeta(x) => self.note_zeta(*x),
         }
     }
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {
@@ -1677,27 +1701,38 @@ impl Meta {
         let r = f(self);
         (r, self.exit_zeta_tracking(saved))
     }
+    /// Fresh reduction caches (whnf, inference, defeq), returning the ones in force.
+    fn reset_reduction_caches(&mut self) -> (inst::Caches, Box<[(u32, u32, u64, Transparency)]>, Box<[(u32, u32, u64)]>) {
+        let ticks = self.caches.ticks;
+        let caches = std::mem::take(&mut self.caches);
+        self.caches.ticks = ticks;
+        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
+        let infer_memo = std::mem::replace(&mut self.infer_memo, vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        (caches, memo, infer_memo)
+    }
+    /// Record that `whnf` unfolded the let variable `x`, when tracked (`trackZetaDelta`), undone by `restore`.
+    pub(crate) fn note_zeta(&mut self, x: u32) {
+        if let Some(t) = &mut self.zeta_tracked
+            && t.insert(x)
+        {
+            self.trail.push(Undo::Zeta(x));
+        }
+    }
     /// Whether the running zeta-delta tracking has seen `whnf` unfold the let variable `x`.
     pub fn zeta_tracked_contains(&self, x: u32) -> bool {
         self.zeta_tracked.as_ref().is_some_and(|t| t.contains(&x))
     }
     /// Track the let variables `whnf` unfolds until `exit_zeta_tracking`, on fresh caches.
     pub fn enter_zeta_tracking(&mut self) -> ZetaTrackSaved {
-        let ticks = self.caches.ticks;
-        let caches = std::mem::take(&mut self.caches);
-        self.caches.ticks = ticks;
-        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
-        let infer_memo = std::mem::replace(&mut self.infer_memo, vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        let (caches, memo, infer_memo) = self.reset_reduction_caches();
         let outer = self.zeta_tracked.replace(FxHashSet::default());
         let transient = std::mem::take(&mut self.dq.transient);
         ZetaTrackSaved { outer, caches, transient, memo, infer_memo }
     }
-    /// The let variables `whnf` unfolded since `enter_zeta_tracking` (added to an enclosing tracking's too).
+    /// The let variables `whnf` unfolded since `enter_zeta_tracking`. An enclosing tracking's set is as it was
+    /// (`withResetZetaDeltaFVarIds`).
     pub fn exit_zeta_tracking(&mut self, saved: ZetaTrackSaved) -> FxHashSet<u32> {
         let set = std::mem::replace(&mut self.zeta_tracked, saved.outer).unwrap_or_default();
-        if let Some(o) = &mut self.zeta_tracked {
-            o.extend(set.iter().copied());
-        }
         let ticks = self.caches.ticks;
         self.caches = saved.caches;
         self.caches.ticks = ticks;

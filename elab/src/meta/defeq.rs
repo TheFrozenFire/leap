@@ -584,7 +584,7 @@ impl Meta {
         let np = self.postponed.len();
         let outer = std::mem::replace(&mut self.whnf_let_mvar, false);
         let saved = self.lctx;
-        let r = self.defeq_binding_go(a, b, &mut Vec::new(), &mut Vec::new());
+        let r = self.defeq_binding_go(a, b, saved, &mut Vec::new(), &mut Vec::new());
         self.lctx = saved;
         let let_mvar = self.whnf_let_mvar;
         self.whnf_let_mvar |= outer;
@@ -595,7 +595,8 @@ impl Meta {
         }
         r
     }
-    fn defeq_binding_go(&mut self, a: Expr, b: Expr, fvars: &mut Vec<Expr>, ds2: &mut Vec<Expr>) -> R<bool> {
+    /// Lean's `isDefEqBindingAux`: the binders as locals of `base`, then `isDefEqBindingDomain`.
+    fn defeq_binding_go(&mut self, a: Expr, b: Expr, base: super::Ctx, fvars: &mut Vec<Expr>, ds2: &mut Vec<Expr>) -> R<bool> {
         match (self.st.get(a), self.st.get(b)) {
             (E::Pi(n, _, d1, b1), E::Pi(_, _, d2, b2)) | (E::Lam(n, _, d1, b1), E::Lam(_, _, d2, b2)) => {
                 let d1 = self.st.instantiate_rev(d1, fvars);
@@ -604,13 +605,24 @@ impl Meta {
                 let x = self.push_local_raw(n, d1, None, BI::Default);
                 fvars.push(x);
                 ds2.push(d2);
-                self.defeq_binding_go(b1, b2, fvars, ds2)
+                self.defeq_binding_go(b1, b2, base, fvars, ds2)
             }
             _ => {
+                // `isDefEqBindingDomain`: a binder whose domains agree and whose type is a class is a local instance
+                // for the remaining domains and the bodies (`withNewLocalInstance`).
                 for (i, &x) in fvars.iter().enumerate() {
-                    let xt = self.fvars[self.fvar_id(x) as usize].ty;
+                    let id = self.fvar_id(x);
+                    let xt = self.fvars[id as usize].ty;
                     if !self.defeq(xt, ds2[i])? {
                         return Ok(false);
+                    }
+                    if self.is_class(xt).is_some() {
+                        self.fvars[id as usize].inst = true;
+                        let mut c = base;
+                        for &y in fvars.iter() {
+                            c = self.push_node_pub(c, self.fvar_id(y));
+                        }
+                        self.lctx = c;
                     }
                 }
                 let a2 = self.st.instantiate_rev(a, fvars);

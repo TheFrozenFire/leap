@@ -89,6 +89,8 @@ pub trait Core: 'static {
     /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
     /// `Meta::declare_inductive`).
     fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String>;
+    /// Lean's `computeSynthOrder` of the instance `decl` (see `Meta::compute_synth_order`).
+    fn compute_synth_order(&mut self, decl: Name) -> R<crate::meta::synth_order::SynthOrder>;
     /// Check candidate declarations before publishing them in a synchronous command with a kernel attached.
     fn validate_declarations(&mut self, cs: &[&Const]) -> R<()>;
     /// The structured exception of the last declaration the kernel refused, once.
@@ -481,6 +483,9 @@ impl Core for Meta {
     fn adopt_stand_in_realization(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
         Meta::adopt_stand_in_realization(self, c, export)
     }
+    fn compute_synth_order(&mut self, decl: Name) -> R<crate::meta::synth_order::SynthOrder> {
+        Meta::compute_synth_order(self, decl)
+    }
     fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String> {
         Meta::declare_inductive(self, block)
     }
@@ -859,6 +864,11 @@ impl Core for Meta {
     }
     fn exit_meta_config(&mut self, saved: MetaConfigSaved) -> rustc_hash::FxHashSet<u32> {
         let tracked = saved.track.map(|t| self.exit_zeta_tracking(t)).unwrap_or_default();
+        // The frame continues its Lean caller's tracking rather than opening a scope of its own: what it recorded
+        // stays recorded in an enclosing native tracking too.
+        for &x in &tracked {
+            self.note_zeta(x);
+        }
         if let Some(c) = saved.can_unfold {
             self.exit_can_unfold(c);
         }
