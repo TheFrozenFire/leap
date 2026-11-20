@@ -29,7 +29,7 @@ pub trait Core: 'static {
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint;
     /// Declarations and overlay records appended since a checkpoint, to resume the suspended branch.
     fn branch_entries(&self, base: &crate::meta::realize::Checkpoint) -> crate::meta::realize::BranchEntries;
-    fn resume_branch_entries(&mut self, entries: crate::meta::realize::BranchEntries);
+    fn resume_branch_entries(&mut self, entries: &crate::meta::realize::BranchEntries);
     /// Restore the environment; whether its constants, metadata or module views changed.
     fn restore_environment(&mut self, saved: &crate::meta::realize::Checkpoint) -> bool;
 
@@ -71,6 +71,7 @@ pub trait Core: 'static {
     fn add_aux(&mut self, c: Const);
     /// The auxiliary declarations' count, and their prefix of that count again.
     fn aux_len(&self) -> usize;
+    /// The auxiliary declarations from the `n`-th on.
     fn truncate_aux(&mut self, len: usize);
     /// Add a constant a command's elaboration made (Lean's `addDecl`), for the rest of the run: `find` sees it at
     /// once, and importers that do not see the module's private part see it as `export` says.
@@ -388,7 +389,7 @@ impl Core for Meta {
     fn restore_realization(&mut self, inner: Self) { Meta::restore_realization(self, inner) }
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint { Meta::environment_checkpoint(self) }
     fn branch_entries(&self, base: &crate::meta::realize::Checkpoint) -> crate::meta::realize::BranchEntries { Meta::branch_entries(self, base) }
-    fn resume_branch_entries(&mut self, entries: crate::meta::realize::BranchEntries) { Meta::resume_branch_entries(self, entries); }
+    fn resume_branch_entries(&mut self, entries: &crate::meta::realize::BranchEntries) { Meta::resume_branch_entries(self, entries); }
     fn restore_environment(&mut self, saved: &crate::meta::realize::Checkpoint) -> bool { Meta::restore_environment(self, saved) }
 
     fn st(&mut self) -> &mut Store {

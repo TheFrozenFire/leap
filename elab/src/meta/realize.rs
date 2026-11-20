@@ -104,6 +104,7 @@ impl Meta {
         self.entries_version += 1;
     }
 
+    /// Restore lookup tables, open overlays, and the pending kernel queue to this checkpoint.
     pub fn restore_environment(&mut self, saved: &Checkpoint) -> bool {
         self.aux.truncate(saved.aux);
         self.kernel_pending = saved.pending.clone();
@@ -145,9 +146,9 @@ impl Meta {
         }
     }
 
-    pub fn resume_branch_entries(&mut self, entries: BranchEntries) {
-        for decl in entries.aux { self.aux.push(decl); }
-        for (overlay, delta) in self.overlay_entries.iter_mut().zip(entries.overlays) { overlay.extend(delta); }
+    pub fn resume_branch_entries(&mut self, entries: &BranchEntries) {
+        for decl in &entries.aux { self.aux.push(decl.clone()); }
+        for (overlay, delta) in self.overlay_entries.iter_mut().zip(&entries.overlays) { overlay.extend(delta.iter().cloned()); }
     }
 
     pub fn realization_environment(&mut self, imported: bool) -> Environment {
