@@ -5,7 +5,7 @@ use crate::core::Core;
 use super::Elab;
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
-use crate::meta::{Ex, MKind, R, err};
+use crate::meta::{Ex, MKind, MessagePart, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -928,11 +928,15 @@ impl<C: Core> Elab<C> {
                 if let Some(id) = self.field_mvar(field.value) {
                     let ty = self.m.infer(default.value)?;
                     if !self.m.is_def_eq(field.ty, ty)? {
-                        errors.push(format!("default value for field `{}` has type\n  {}\nbut is expected to have type\n  {}", self.m.st_ref().names.display(field.name), self.show(ty), self.show(field.ty)));
+                        errors.push(MessagePart::Text(format!("\n\ndefault value for field `{}` ", self.m.st_ref().names.display(field.name))));
+                        errors.push(MessagePart::TypeMismatch(ty, field.ty));
                         continue;
                     }
                     if !self.m.checked_assign(id, default.value)? {
-                        errors.push(format!("Occurs check failed: Field `{}` of type\n  {}\ncannot be assigned the default value\n  {}", self.m.st_ref().names.display(field.name), self.show(field.ty), self.show(default.value)));
+                        errors.push(MessagePart::Text(format!("\n\nOccurs check failed: Field `{}` of type", self.m.st_ref().names.display(field.name))));
+                        errors.push(MessagePart::Indent(field.ty));
+                        errors.push(MessagePart::Text("\ncannot be assigned the default value".into()));
+                        errors.push(MessagePart::Indent(default.value));
                         continue;
                     }
                 } else if field.required {
@@ -960,7 +964,7 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    fn missing_struct_fields(&mut self, stx: &Syntax, pending: &[PendingField], mut reasons: Vec<String>) -> R<()> {
+    fn missing_struct_fields(&mut self, stx: &Syntax, pending: &[PendingField], mut reasons: Vec<MessagePart>) -> R<()> {
         let all_have_defaults = pending.iter().all(|p| p.default.is_some());
         let mut missing = Vec::new();
         for p in pending {
@@ -969,19 +973,26 @@ impl<C: Core> Elab<C> {
             let value = self.m.instantiate_mvars(field.value);
             let inferred = !matches!(self.m.st_ref().get(value), E::MVar(_));
             if inferred {
-                reasons.push(format!("Field `{name}` must be explicitly provided; its synthesized value is\n  {}", self.show(value)));
+                reasons.push(MessagePart::Text(format!("\n\nField `{name}` must be explicitly provided; its synthesized value is")));
+                reasons.push(MessagePart::Indent(value));
             }
             if p.default.is_none() || all_have_defaults {
                 missing.push((name, inferred.then_some(value)));
             }
         }
         let names: Vec<_> = missing.iter().map(|(name, _)| format!("`{name}`")).collect();
-        let mut message = format!("Fields missing: {}", names.join(", "));
-        for reason in reasons {
-            message.push_str("\n\n");
-            message.push_str(&reason);
+        let header = format!("Fields missing: {}", names.join(", "));
+        reasons.insert(0, MessagePart::Text(header));
+        let mut text = String::new();
+        for part in &reasons {
+            match part {
+                MessagePart::Text(s) => text.push_str(s),
+                MessagePart::Indent(e) => text.push_str(&format!("\n  {}", self.show(*e))),
+                MessagePart::TypeMismatch(a, b) => text.push_str(&format!("has type\n  {}\nbut is expected to have type\n  {}", self.show(*a), self.show(*b))),
+            }
         }
-        let message = self.missing_fields_hint(message.into(), stx, &missing)?;
+        let message = crate::meta::ErrMsg::structured(text, crate::meta::Msg::Parts(reasons), self.m.lctx());
+        let message = self.missing_fields_hint(message, stx, &missing)?;
         if !self.err_to_sorry { return Err(Ex::Error(message)); }
         for p in pending {
             if let Some(id) = self.field_mvar(p.field.value) {

@@ -1426,7 +1426,7 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if let Err(crate::meta::Ex::Error(m)) = &r
         && let Some(s) = m.structure()
     {
-        roots.extend_from_slice(s.base.roots());
+        roots.extend_from_slice(&s.base.roots());
     }
     leave(rt, ms_ref, old, &roots)?;
     hand_info_trees(rt, trees0, a[8] as O, ms_ref)?;
@@ -1474,10 +1474,20 @@ pub(super) fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R
     let Some(s) = m.structure() else { return Ok(None) };
     let lean = match &s.base {
         Msg::Text => "Leap.throwText",
+        Msg::Parts(_) => "Leap.throwMessageParts",
         Msg::Throw { lean, .. } => lean.name(),
     };
     let mut args: Vec<State> = match &s.base {
         Msg::Text => vec![State(mk_string(m))],
+        Msg::Parts(parts) => {
+            use crate::meta::MessagePart;
+            let parts: Vec<_> = parts.iter().map(|p| match p {
+                MessagePart::Text(s) => super::syntax::mk(0, &[mk_string(s)]),
+                MessagePart::Indent(e) => super::syntax::mk(1, &[expr(&mut rt.host, *e)]),
+                MessagePart::TypeMismatch(a, b) => super::syntax::mk(2, &[expr(&mut rt.host, *a), expr(&mut rt.host, *b)]),
+            }).collect();
+            vec![State(lean_rt::prims::array::mk_array(&parts))]
+        }
         Msg::Throw { lean, args } => {
             let mut fixed: Vec<_> = lean.name_args().into_iter().map(|n| State(super::syntax::lean_name(&mut rt.host, n))).collect();
             fixed.extend(args.iter().map(|&x| State(expr(&mut rt.host, x))));

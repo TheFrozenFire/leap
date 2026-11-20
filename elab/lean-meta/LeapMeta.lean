@@ -253,6 +253,20 @@ def nativeHintSuggestion (replacement : Lean.Meta.Tactic.TryThis.SuggestionText)
   diffGranularity := if noDiff then .none else .auto
 }
 
+inductive NativeMessagePart where
+  | text (s : String)
+  | indent (e : Expr)
+  | typeMismatch (actual expected : Expr)
+
+def throwMessageParts (parts : Array NativeMessagePart) : MetaM Unit := do
+  let mut msg : MessageData := .nil
+  for part in parts do
+    match part with
+    | .text s => msg := msg ++ s
+    | .indent e => msg := msg ++ indentExpr e
+    | .typeMismatch actual expected => msg := msg ++ (← mkHasTypeButIsExpectedMsg actual expected)
+  throwError msg
+
 def throwText (text : String) : MetaM Unit := throwError text
 
 /-- Add a hint to the original diagnostic while recording its edits in the caller's info state. -/

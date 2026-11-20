@@ -117,16 +117,36 @@ impl HintSuggestion {
 #[derive(Clone)]
 pub enum Msg {
     Text,
+    Parts(Vec<MessagePart>),
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
 }
 
+/// Pieces of a diagnostic whose expressions need the user's pretty-printing context.
+#[derive(Clone)]
+pub enum MessagePart {
+    Text(String),
+    Indent(Expr),
+    TypeMismatch(Expr, Expr),
+}
+
 impl Msg {
-    pub(crate) fn roots(&self) -> &[crate::expr::Expr] {
+    pub(crate) fn roots(&self) -> std::borrow::Cow<'_, [Expr]> {
         match self {
-            Msg::Text => &[],
-            Msg::Throw { args, .. } => args,
+            Msg::Text => std::borrow::Cow::Borrowed(&[]),
+            Msg::Throw { args, .. } => std::borrow::Cow::Borrowed(args),
+            Msg::Parts(parts) => {
+                let mut roots = Vec::new();
+                for part in parts {
+                    match *part {
+                        MessagePart::Text(_) => (),
+                        MessagePart::Indent(e) => roots.push(e),
+                        MessagePart::TypeMismatch(a, b) => roots.extend([a, b]),
+                    }
+                }
+                std::borrow::Cow::Owned(roots)
+            }
         }
     }
 }

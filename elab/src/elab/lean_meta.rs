@@ -2570,7 +2570,7 @@ impl<C: Core> Elab<C> {
         let result = (|| {
             let sev = bx(severity as usize) as u64;
             if let Some(s) = msg.structure() {
-                messages::run_frame(rt, reference, s.ctx, s.base.roots(), |rt, spec| {
+                messages::run_frame(rt, reference, s.ctx, &s.base.roots(), |rt, spec| {
                     let throw = boundary::throw_of(rt, &msg)?.expect("structured exception");
                     let f = fun(rt, "Leap.nativeStructuredMessage");
                     let opt = env::State(linter.map_or(bx(0), |n| env::some(syntax::lean_name(&mut rt.host, n))));
