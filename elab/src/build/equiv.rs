@@ -34,6 +34,8 @@ pub struct Report {
     pub extra_records: Vec<String>,
     /// The renaming's pairs of an auxiliary name of stock's and a different name of ours.
     pub renamed: Vec<(Name, Name)>,
+    /// Renamings of two actual, structurally matched declarations in this module.
+    pub matched_renames: Vec<(Name, Name)>,
     /// The auxiliary constants of stock's and of ours the renaming pairs with none of the other side's.
     pub one_sided: [Vec<Name>; 2],
     /// The auxiliary theorems stock's and our definition bodies use (with those their statements use): free proofs.
@@ -417,6 +419,17 @@ fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free:
         r.free = aux_thms.clone();
         r.renamed = rn.map.iter().filter(|(a, b)| a != b).map(|(&a, &b)| (a, b)).collect();
         r.renamed.sort_by_key(|&(a, _)| st.names.display(a).to_string());
+        // A pair established by a reference can name a different or absent declaration.
+        // Check its full declaration under the same renaming (also for many-to-one copies).
+        for &(a, b) in &r.renamed {
+            let (Some(x), Some(y)) = (stock_by_name.get(&a), by_name.get(&b)) else { continue };
+            if rn.aux_thms[0].contains(&a) || !paired.contains(&b) { continue; }
+            let cp = rn.trail.len();
+            if rn.difference(x, y).is_none() && !rn.trail[cp..].iter().any(|u| matches!(u, Undo::Map(n) if rn.map[n] != *n)) {
+                r.matched_renames.push((a, b));
+            }
+            rn.rollback(cp);
+        }
     }
     r
 }
