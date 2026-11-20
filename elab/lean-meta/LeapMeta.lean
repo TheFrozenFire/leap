@@ -1805,6 +1805,10 @@ def irUses (env : Environment) (n : Name) : Array Name :=
 
 def emptyRealizationContexts (_ : Unit) : NameMap NonScalar := {}
 
+/-- The `Meta.Context` a realization runs in (`realizeConst`'s `act.run'`): the default configuration and an empty
+local context. -/
+def freshMetaContext (_ : Unit) : Meta.Context := {}
+
 def realizationContext? (m : NameMap α) (n : Name) : Option α := m.find? n
 
 def insertRealizationContext (m : NameMap α) (n : Name) (ctx : α) : NameMap α := m.insert n ctx

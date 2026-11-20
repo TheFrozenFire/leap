@@ -3576,9 +3576,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 // `Meta.realizeConst (forConst) (constName) (realize)` and the Meta and Core contexts and states: `realize` runs
-// in the caller's context when the branch lacks the constant (missing, or made on an earlier declaration's
-// asynchronous branch, whose records the module already has). Stock runs it in a fresh Core and Meta state, which a
-// single engine context cannot stand beside; what it adds (through `addDecl`) is the same. As stock's, it names
+// when the branch lacks the constant (missing, or made on an earlier declaration's asynchronous branch, whose records
+// the module already has), in a fresh `Meta.Context` as stock's (the default configuration, whatever the caller's
+// transparency, and an empty local context). Stock also gives it a fresh Core and Meta state, which a single engine
+// context cannot stand beside; what it adds (through `addDecl`) is the same. As stock's, it names
 // auxiliary declarations under the constant's name (`withDeclNameForAuxNaming`, the private name under this module
 // for a private constant), and the caller's generator moves past a child (`wrapAsyncAsSnapshot`).
 fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -3589,7 +3590,10 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     for &x in &a[2..7] {
         inc(x as O);
     }
-    let args: Vec<O> = a[3..8].iter().map(|&x| x as O).collect();
+    let mut args: Vec<O> = a[3..8].iter().map(|&x| x as O).collect();
+    let fresh = rt.find_str("Leap.freshMetaContext").expect("Leap.freshMetaContext");
+    dec(args[0]);
+    args[0] = rt.call(fresh, &[bx(0) as u64])? as O;
     let for_const = native_name(&mut rt.host, a[0] as O);
     if rt.host.realizations_off.contains(&for_const) {
         let s = format!("trying to realize `Lean.ConstantInfo` value but `enableRealizationsForConst` must be called for '{}' first", rt.host.elab().m.st_ref().names.display(for_const));
