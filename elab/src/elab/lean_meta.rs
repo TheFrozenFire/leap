@@ -773,7 +773,7 @@ impl<C: Core> Meta<C> {
         let hashed: Vec<[u8; 32]> = im.modules.iter().map(|m| hashes.hash(&m.path).unwrap_or_else(|e| panic!("{}: {e}", m.path.display()))).collect();
         hashes.save();
         let mode = native_mode();
-        if mode != NativeMode::Off && lean_rt::native::SUPPORTED {
+        if mode != NativeMode::Off {
             let key = lean_native::env_key(im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), *h)), mode == NativeMode::Profile);
             let lib = env_library(&names, &key, mode == NativeMode::Profile);
             let images: FxHashMap<String, (usize, [u8; 32])> = im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), (m.ir.begin, *h))).collect();
