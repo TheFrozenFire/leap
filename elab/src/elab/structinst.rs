@@ -1,4 +1,6 @@
 //! Structure instances `{ x := v, .. }` and `{ s with x := v }` (after Lean's `StructInst.lean`).
+mod hint;
+
 use crate::core::Core;
 use super::{Elab, SynthKind};
 use crate::expr::{E, Expr, BI};
@@ -914,8 +916,18 @@ impl<C: Core> Elab<C> {
                 solved.push(field.name);
             }
             if solved.is_empty() {
-                if ellipsis { return Ok(()); }
-                return self.missing_struct_fields(&pending, errors);
+                if ellipsis {
+                    for p in &pending {
+                        if let Some(id) = self.field_mvar(p.field.value) {
+                            let mv = self.m.st().mvar(id);
+                            self.register_custom_error_if_mvar(mv, &top.stx, |el| {
+                                format!("Cannot synthesize placeholder for field `{}`", el.m.st_ref().names.display(p.field.name)).into()
+                            });
+                        }
+                    }
+                    return Ok(());
+                }
+                return self.missing_struct_fields(&top.stx, &pending, errors);
             }
             for n in solved { unresolved.remove(&n); }
             pending.retain(|p| p.default.is_none() || unresolved.contains(&p.field.name));
@@ -923,24 +935,37 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    fn missing_struct_fields(&mut self, pending: &[PendingField], mut reasons: Vec<String>) -> R<()> {
+    fn missing_struct_fields(&mut self, stx: &Syntax, pending: &[PendingField], mut reasons: Vec<String>) -> R<()> {
         let all_have_defaults = pending.iter().all(|p| p.default.is_some());
-        let mut names = Vec::new();
+        let mut missing = Vec::new();
         for p in pending {
             let field = &p.field;
             let name = self.m.st_ref().names.display(field.name);
-            if p.default.is_none() || all_have_defaults { names.push(format!("`{name}`")); }
             let value = self.m.instantiate_mvars(field.value);
-            if !matches!(self.m.st_ref().get(value), E::MVar(_)) {
+            let inferred = !matches!(self.m.st_ref().get(value), E::MVar(_));
+            if inferred {
                 reasons.push(format!("Field `{name}` must be explicitly provided; its synthesized value is\n  {}", self.show(value)));
             }
+            if p.default.is_none() || all_have_defaults {
+                missing.push((name, inferred.then_some(value)));
+            }
         }
+        let names: Vec<_> = missing.iter().map(|(name, _)| format!("`{name}`")).collect();
         let mut message = format!("Fields missing: {}", names.join(", "));
         for reason in reasons {
             message.push_str("\n\n");
             message.push_str(&reason);
         }
-        err(message)
+        let message = self.missing_fields_hint(message.into(), stx, &missing)?;
+        if !self.err_to_sorry { return Err(Ex::Error(message)); }
+        for p in pending {
+            if let Some(id) = self.field_mvar(p.field.value) {
+                let ty = self.m.mdecl(id).ty;
+                let sorry = self.mk_labeled_sorry(stx, ty, true, true)?;
+                self.m.assign(id, sorry);
+            }
+        }
+        self.log_at(stx, super::log::Severity::Error, message)
     }
 }
 

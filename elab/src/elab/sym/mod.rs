@@ -821,13 +821,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             self.m.set_lctx(ctx);
-            let nv = self.m.push_local(name, ty, val, bi, fd.nondep);
-            let nx = self.m.fvar_id(nv);
-            if fd.impl_detail {
-                self.m.set_impl_detail(nx);
-            }
-            let root = self.m.st_ref().fvar_root(x);
-            self.m.st().fvar_alias.insert(nx, root);
+            let nv = self.m.push_local_alias(prefixes[i + 1], x, ty, val);
             ctx = self.m.lctx();
             subst.push((x, nv));
         }

@@ -180,66 +180,100 @@ impl<C: Core> Elab<C> {
         Ok(r)
     }
 
+    /// `MVarId.intros`: every leading binder of the target introduced, with inaccessible names.
+    pub(super) fn intros(&mut self, g: u32) -> R<u32> {
+        let mut t = self.m.instantiate_mvars(self.m.mdecl(g).ty);
+        let mut n = 0;
+        loop {
+            match self.m.st_ref().get(t) {
+                E::Pi(_, _, _, b) | E::Let(_, _, _, b, _) => {
+                    n += 1;
+                    t = b;
+                }
+                E::MData(_, x) => t = x,
+                _ => break,
+            }
+        }
+        Ok(self.intro_n(g, n, &[], false, false)?.1)
+    }
+
     /// Lean's `introNCore`: introduce `n` binders of the goal, named by `names` in order (for the
     /// explicit binders only when `explicit_only`; `_` and missing names make inaccessible names, or
     /// keep the binder names when `preserve`).
     pub(super) fn intro_n(&mut self, g: u32, n: usize, names: &[Name], explicit_only: bool, preserve: bool) -> R<(Vec<u32>, u32)> {
-        let mut t = self.goal_type(g);
-        let lctx = self.m.lctx();
-        let mut names: std::collections::VecDeque<Name> = names.iter().copied().collect();
-        let mut xs = Vec::new();
-        let underscore = self.m.n("_");
-        for _ in 0..n {
-            if !matches!(self.m.st_ref().get(t), E::Pi(..) | E::Let(..)) {
-                t = self.m.whnf(t);
-            }
-            let (bn, explicit) = match self.m.st_ref().get(t) {
-                E::Pi(bn, bi, ..) => (bn, bi == BI::Default),
-                E::Let(bn, ..) => (bn, true),
-                _ => {
-                    self.m.set_lctx(lctx);
-                    return err("intro: insufficient number of binders");
-                }
-            };
-            let given = if explicit_only && !explicit { None } else { names.pop_front() };
-            let name = match given {
-                Some(m) if m != underscore => m,
-                _ if preserve => bn,
-                _ => self.fresh_binder_name_for_tactic(bn),
-            };
-            // `introN`: the local's type head-beta reduced.
-            let x = match self.m.st_ref().get(t) {
-                E::Pi(_, bi, d, b) => {
-                    let d = self.m.st().head_beta(d);
-                    let x = self.m.push_local(name, d, None, bi, false);
-                    t = self.m.st().instantiate1(b, x);
-                    x
-                }
-                E::Let(_, ty, v, b, _) => {
-                    // `introN` makes `have` binders transparent local definitions too.
-                    let ty = self.m.st().head_beta(ty);
-                    let x = self.m.push_local(name, ty, Some(v), BI::Default, false);
-                    t = self.m.st().instantiate1(b, x);
-                    x
-                }
-                _ => unreachable!(),
-            };
-            xs.push(x);
+        if n == 0 {
+            return Ok((Vec::new(), g));
         }
-        let t = self.m.st().head_beta(t);
-        let ng = self.new_goal_of(g, t);
-        let v = self.m.mk_lambda(&xs, ng)?;
-        self.m.set_lctx(lctx);
-        self.m.assign(g, v);
-        let ids = xs.iter().map(|&x| self.m.fvar_id(x)).collect();
-        Ok((ids, self.mvar_id(ng)))
+        let saved = self.m.lctx();
+        let decl = self.m.mdecl(g);
+        let mut ty = decl.ty;
+        self.m.set_lctx(decl.lctx);
+        let result = (|| {
+            if self.m.is_assigned(g) {
+                return self.intro_error(g, "The metavariable below has already been assigned\n\nNote: This likely indicates an internal error in this tactic or a prior one");
+            }
+            let mut xs = Vec::new();
+            let mut names = names.iter().copied();
+            let mut start = 0;
+            let underscore = self.m.n("_");
+            while xs.len() < n {
+                let (binder, bi, domain, value, body) = match self.m.st_ref().get(ty) {
+                    E::Pi(name, bi, domain, body) => (name, bi, domain, None, body),
+                    E::Let(name, domain, value, body, _) => (name, BI::Default, domain, Some(value), body),
+                    _ => {
+                        ty = self.m.st().instantiate_rev(ty, &xs[start..]);
+                        start = xs.len();
+                        ty = self.m.instantiate_mvars(ty);
+                        ty = self.cleanup_annotations(ty);
+                        if !matches!(self.m.st_ref().get(ty), E::Pi(..) | E::Let(..)) {
+                            ty = self.m.whnf(ty);
+                            if !matches!(self.m.st_ref().get(ty), E::Pi(..)) {
+                                return self.intro_error(g, "There are no additional binders or `let` bindings in the goal to introduce");
+                            }
+                        }
+                        continue;
+                    }
+                };
+                let domain = self.m.st().instantiate_rev(domain, &xs[start..]);
+                let domain = self.m.st().head_beta(domain);
+                let value = value.map(|v| self.m.st().instantiate_rev(v, &xs[start..]));
+                let given = if explicit_only && bi != BI::Default { None } else { names.next() };
+                let name = match given {
+                    Some(name) if name != underscore => name,
+                    _ => {
+                        let binder = if binder.is_anon() { self.macro_scoped("a") } else { binder };
+                        if preserve { binder } else { self.fresh_binder_name_for_tactic(binder) }
+                    }
+                };
+                xs.push(self.m.push_local(name, domain, value, bi, false));
+                ty = body;
+            }
+            let ty = self.m.st().instantiate_rev(ty, &xs[start..]);
+            let ty = self.m.st().head_beta(ty);
+            let goal = self.new_goal_of(g, ty);
+            let proof = self.m.mk_lambda(&xs, goal)?;
+            self.m.assign(g, proof);
+            Ok((xs.iter().map(|&x| self.m.fvar_id(x)).collect(), self.mvar_id(goal)))
+        })();
+        self.m.set_lctx(saved);
+        result
+    }
+
+    fn intro_error<A>(&mut self, g: u32, message: &str) -> R<A> {
+        let header = format!("Tactic `introN` failed: {message}");
+        if self.discarding_errors > 0 {
+            return err(header);
+        }
+        let goal = self.render_goals(&[g], "Leap.tacticGoalsMessage").unwrap_or_else(|_| self.show(self.m.mdecl(g).ty));
+        err(format!("{header}\n\n{goal}"))
     }
 
     /// Lean's `mkFreshBinderNameForTactic`: under `tactic.hygienic` an inaccessible name based on `n`, otherwise
     /// `n` without macro scopes made unused in the local context (`getUnusedName`).
     pub(super) fn fresh_binder_name_for_tactic(&mut self, n: Name) -> Name {
-        if self.tactic_hygienic || n.is_anon() {
-            return self.inaccessible(n);
+        if self.m.opts().tactic_hygienic && !self.suppress_tactic_hygiene {
+            let scope = self.fresh_macro_scope();
+            return self.add_scope(n, scope);
         }
         let used: Vec<Name> = self.m.ctx_named(self.m.lctx()).into_iter().map(|(_, n)| n).collect();
         self.unused_name(n, &used)
@@ -264,9 +298,9 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `withOptions (tactic.hygienic.set · false)`.
     pub(super) fn without_tactic_hygiene<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let saved = std::mem::replace(&mut self.tactic_hygienic, false);
+        let saved = std::mem::replace(&mut self.suppress_tactic_hygiene, true);
         let r = f(self);
-        self.tactic_hygienic = saved;
+        self.suppress_tactic_hygiene = saved;
         r
     }
 
@@ -449,6 +483,13 @@ impl<C: Core> Elab<C> {
         Ok((ys[0], g))
     }
 
+    fn invalid_subst_eq(&mut self, g: u32, ty: Expr) -> crate::meta::Ex {
+        let goal = self.m.st().mvar(g);
+        let text = format!("Tactic `subst` failed: invalid equality proof, it is not of the form (x = t) or (t = x)\n  {}", self.show(ty));
+        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::SubstInvalidEq, args: vec![goal, ty] };
+        crate::meta::Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx()))
+    }
+
     /// Lean's `substEq`: `h : a = b` (after `heqToEq`) with a free variable on either side (the right
     /// side first, up to `whnf`).
     pub(super) fn subst_eq(&mut self, g: u32, h: u32, fsub: FVarSubst) -> R<(FVarSubst, u32)> {
@@ -458,14 +499,14 @@ impl<C: Core> Elab<C> {
             let d = self.m.fdecl(h);
             (d.name, d.ty)
         };
-        let Some((_, lhs, rhs)) = self.match_eq(hty) else { return err("subst: invalid equality proof, it is not of the form (x = t) or (t = x)") };
+        let Some((_, lhs, rhs)) = self.match_eq(hty) else { return Err(self.invalid_subst_eq(g, hty)) };
         let rhs2 = self.m.whnf(rhs);
         let (symm, new_ty) = if matches!(self.m.st_ref().get(rhs2), E::FVar(_)) {
             (true, if rhs2 != rhs { Some(self.mk_eq(lhs, rhs2)?) } else { None })
         } else {
             let lhs2 = self.m.whnf(lhs);
             if !matches!(self.m.st_ref().get(lhs2), E::FVar(_)) {
-                return err("subst: invalid equality proof, it is not of the form (x = t) or (t = x)");
+                return Err(self.invalid_subst_eq(g, hty));
             }
             (false, if lhs2 != lhs { Some(self.mk_eq(lhs2, rhs)?) } else { None })
         };
@@ -839,5 +880,118 @@ mod dependency_tests {
             let free = e.fvars_of(term);
             for &x in &xs { assert_eq!(e.depends_on(term, x), free.contains(&x)); }
         }
+    }
+}
+
+#[cfg(test)]
+mod intro_tests {
+    use super::*;
+    use crate::{env::{Env, Store}, meta::Meta};
+
+    #[test]
+    fn intro_typed_local_preserves_let_and_dependent_context_on_both_branches() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let one = el.m.st.lv.one();
+        let sort = el.m.st.sort(one);
+        let key = el.m.st.kv(&[]);
+        let wrapped = el.m.st.mdata(key, sort);
+        let a = el.m.n("A");
+        let z = el.m.n("z");
+        let v = el.m.n("v");
+        let tag = el.m.n("branch");
+        let x = el.m.push_local(a, sort, Some(prop), BI::Default, false);
+        let y = el.m.push_local(z, x, None, BI::Implicit, false);
+        let other = el.m.push_local(v, sort, None, BI::Default, false);
+        let original = el.m.lctx();
+        let goal = el.m.new_mvar_named(x, MKind::SyntheticOpaque, tag);
+        let g = el.mvar_id(goal);
+        let before = el.m.save();
+        let (s, next) = el.replace_local_defeq(g, el.m.fvar_id(x), wrapped).unwrap();
+        let alias = s[&el.m.fvar_id(x)];
+        let alias_id = el.m.fvar_id(alias);
+        let dependent = el.m.fvar_id(s[&el.m.fvar_id(y)]);
+        let ctx = el.m.mdecl(next).lctx;
+        assert_eq!(el.m.ctx_fvars(ctx), [alias_id, dependent, el.m.fvar_id(other)]);
+        assert_eq!(el.m.fdecl(alias_id).val, Some(prop));
+        assert_eq!(el.m.fdecl(alias_id).ty, wrapped);
+        assert_eq!(el.m.fdecl(dependent).ty, alias);
+        assert_eq!(el.m.fdecl(dependent).bi, BI::Implicit);
+        assert_eq!(el.m.mdecl(next).ty, alias);
+        assert_eq!(el.m.mdecl(next).user_name, tag);
+        assert_eq!(el.m.st.fvar_root(alias_id), el.m.fvar_id(x));
+        let (empty, unchanged) = el.replace_local_defeq(next, alias_id, wrapped).unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(unchanged, next);
+        el.m.assign(next, s[&el.m.fvar_id(y)]);
+        let proof = el.m.instantiate_mvars(goal);
+        assert_eq!(proof, y);
+        let original_y = el.m.fvar_id(y);
+        assert_eq!(el.m.st.abstract_fvars(proof, &[original_y]), el.m.st.bvar(0));
+        el.m.restore(before);
+        el.enter_goal(g);
+        assert_eq!(el.m.lctx(), original);
+        assert_eq!(el.m.fdecl(el.m.fvar_id(x)).ty, sort);
+        assert_eq!(el.m.fdecl(el.m.fvar_id(y)).ty, x);
+        assert!(!el.m.is_assigned(g));
+    }
+
+    #[test]
+    fn binding_an_open_goal_reverts_the_declaration_in_its_own_context() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let x = el.m.push_local(Name::ANON, prop, None, BI::Default, false);
+        let original = el.m.lctx();
+        let root = el.m.fvar_id(x);
+        el.m.set_lctx(crate::meta::Ctx(0));
+        let kv = el.m.st.kv(&[]);
+        let annotated = el.m.st.mdata(kv, prop);
+        let alias = el.m.push_local_alias(original, root, annotated, None);
+        let hole = el.m.new_mvar(prop, MKind::SyntheticOpaque);
+        el.m.set_lctx(original);
+        let body = el.m.mk_lambda(&[x], hole).unwrap();
+        el.m.assign(el.mvar_id(hole), alias);
+        let body = el.m.instantiate_mvars(body);
+        let zero = el.m.st.bvar(0);
+        assert_eq!(body, el.m.st.lam(Name::ANON, BI::Default, prop, zero));
+    }
+
+    #[test]
+    fn intro_telescope_substitutes_through_annotations_and_keeps_let_locals() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let level = el.m.st.lv.one();
+        let sort = el.m.st.sort(level);
+        let zero = el.m.st.bvar(0);
+        let one = el.m.st.bvar(1);
+        let a = el.m.n("A");
+        let z = el.m.n("z");
+        let p = el.m.n("p");
+        let tag = el.m.n("branch");
+        let inner = el.m.st.pi(p, BI::Default, zero, one);
+        let value = el.m.st.mk(E::Let(z, sort, zero, inner, true));
+        let kv = el.m.st.kv(&[]);
+        let target = el.m.st.mdata(kv, value);
+        let target = el.m.st.pi(a, BI::Implicit, sort, target);
+        let goal = el.m.new_mvar_named(target, MKind::SyntheticOpaque, tag);
+        let g = el.mvar_id(goal);
+        el.m.push_local_raw(Name::ANON, prop, None, BI::Default);
+        let caller = el.m.lctx();
+        let name = el.m.n("local");
+        let (locals, next) = el.intro_n(g, 3, &[name], true, true).unwrap();
+        assert_eq!(el.m.lctx(), caller);
+        let [alpha, zeta, proof] = locals[..] else { panic!("expected three locals") };
+        let alpha_expr = el.m.st.fvar(alpha);
+        let zeta_expr = el.m.st.fvar(zeta);
+        assert_eq!(el.m.fdecl(alpha).name, a);
+        assert_eq!(el.m.fdecl(zeta).name, name);
+        assert_eq!(el.m.fdecl(zeta).val, Some(alpha_expr));
+        assert!(!el.m.fdecl(zeta).nondep);
+        assert_eq!(el.m.fdecl(proof).ty, zeta_expr);
+        assert_eq!(el.m.mdecl(next).ty, zeta_expr);
+        assert_eq!(el.m.mdecl(next).user_name, tag);
+        assert_eq!(el.intro_n(g, 0, &[], false, false).unwrap(), (vec![], g));
+        assert!(el.intro_n(g, 1, &[], false, false).is_err());
+        assert_eq!(el.m.lctx(), caller);
     }
 }

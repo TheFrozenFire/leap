@@ -29,6 +29,8 @@ pub trait Core: 'static {
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint;
     /// Restore the environment; whether its constants, metadata or module views changed.
     fn restore_environment(&mut self, saved: &crate::meta::realize::Checkpoint) -> bool;
+    fn kernel_pending_since(&self, saved: &crate::meta::realize::Checkpoint) -> Vec<Name>;
+    fn requeue_kernel_pending(&mut self, names: &[Name]);
 
     // Shared data.
     fn st(&mut self) -> &mut Store;
@@ -68,6 +70,8 @@ pub trait Core: 'static {
     fn add_aux(&mut self, c: Const);
     /// The auxiliary declarations' count, and their prefix of that count again.
     fn aux_len(&self) -> usize;
+    /// The auxiliary declarations from the `n`-th on.
+    fn aux_since(&self, n: usize) -> Vec<Const>;
     fn truncate_aux(&mut self, len: usize);
     /// Add a constant a command's elaboration made (Lean's `addDecl`), for the rest of the run: `find` sees it at
     /// once, and importers that do not see the module's private part see it as `export` says.
@@ -141,6 +145,8 @@ pub trait Core: 'static {
     fn draw_lean_fresh(&mut self, n: u64);
     fn fvar_id(&self, e: Expr) -> u32;
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
+    /// Extend the current context with a replacement declaration of `x` from `original`.
+    fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr;
     /// Introduce a source binder with Lean’s `LocalDeclKind.ofBinderName`.
     fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr;
@@ -209,6 +215,7 @@ pub trait Core: 'static {
     fn lassignment(&self, m: u32) -> Option<Level>;
     fn is_lassignable(&self, m: u32) -> bool;
     fn lassign_set(&mut self, m: u32, l: Level);
+    fn get_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
     fn mctx_depth(&self) -> u32;
@@ -383,6 +390,8 @@ impl Core for Meta {
     fn restore_realization(&mut self, inner: Self) { Meta::restore_realization(self, inner) }
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint { Meta::environment_checkpoint(self) }
     fn restore_environment(&mut self, saved: &crate::meta::realize::Checkpoint) -> bool { Meta::restore_environment(self, saved) }
+    fn kernel_pending_since(&self, saved: &crate::meta::realize::Checkpoint) -> Vec<Name> { Meta::kernel_pending_since(self, saved) }
+    fn requeue_kernel_pending(&mut self, names: &[Name]) { Meta::requeue_kernel_pending(self, names) }
 
     fn st(&mut self) -> &mut Store {
         &mut self.st
@@ -448,6 +457,9 @@ impl Core for Meta {
     }
     fn add_aux(&mut self, c: Const) {
         self.aux.push(c);
+    }
+    fn aux_since(&self, n: usize) -> Vec<Const> {
+        self.aux.iter().skip(n).cloned().collect()
     }
     fn aux_len(&self) -> usize {
         self.aux.len()
@@ -606,6 +618,9 @@ impl Core for Meta {
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         Meta::push_local(self, name, ty, val, bi, nondep)
     }
+    fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr {
+        Meta::push_local_alias(self, original, x, ty, val)
+    }
     fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         Meta::push_binder(self, name, ty, val, bi, nondep)
     }
@@ -738,6 +753,9 @@ impl Core for Meta {
     }
     fn lassign_set(&mut self, m: u32, l: Level) {
         Meta::lassign_set(self, m, l)
+    }
+    fn get_mvars(&mut self, e: Expr) -> Vec<u32> {
+        Meta::get_mvars(self, e)
     }
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32> {
         Meta::collect_mvars(self, e)

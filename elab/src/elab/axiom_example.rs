@@ -100,7 +100,9 @@ impl<C: Core> Elab<C> {
         let (null, decl_id, def) = (self.k.null, self.m.n("Lean.Parser.Command.declId"), self.k.definition);
         let ex = self.m.n("_example");
         let id = Syntax::node(decl_id, vec![Syntax::ident(ex), Syntax::node(null, Vec::new())]);
-        let as_def = Syntax::node(def, vec![Syntax::atom("def"), id, d.arg(1), d.arg(2), Syntax::node(null, Vec::new())]);
+        let mut keyword = Syntax::atom("def");
+        keyword.1 = d.arg(0).1;
+        let as_def = Syntax::node(def, vec![keyword, id, d.arg(1), d.arg(2), Syntax::node(null, Vec::new())]);
         let mut args = c.args().to_vec();
         args[1] = as_def;
         let c = Syntax::node(c.kind(), args);

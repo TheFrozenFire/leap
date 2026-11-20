@@ -47,9 +47,9 @@ impl Syntax {
     pub fn with_info(node: Node, info: Info) -> Syntax {
         Syntax(Rc::new(node), info)
     }
-    /// Lean's `getPos?`: the position of the tree's head, its root's or else its first child's that has one.
+    /// Lean's `getPos?`: the position of the leftmost token or positioned node.
     pub fn head_pos(&self) -> Option<u32> {
-        self.1.pos().or_else(|| self.args().iter().find_map(|a| a.head_pos()))
+        self.head_info().and_then(|info| info.pos())
     }
 
     /// Lean's `Syntax.getHeadInfo?`. A leaf with no source info still supplies the head.
