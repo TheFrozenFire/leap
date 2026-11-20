@@ -41,6 +41,7 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
             }
         }
     }
+    rt.refuse_signature_errors();
     rt.link_reduced();
     let mut exports: FxHashMap<String, O> = FxHashMap::default();
     for (decl, sym) in parametric(&mut im, "Lean.exportAttr")? {
