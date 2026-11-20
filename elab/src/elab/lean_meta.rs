@@ -2671,6 +2671,50 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Lean's `withSimpDiagnostics`: `Simp.reportDiag` of a simp tactic's counters `diag`, at the current reference.
+    pub(super) fn report_simp_diag(&mut self, diag: &super::simp_stats::SimpDiag) -> R<()> {
+        if diag.used.is_empty() && diag.tried.is_empty() && diag.congr.is_empty() {
+            return Ok(());
+        }
+        let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::error("simp diagnostics require the Lean meta layer"))?;
+        let rt = &mut meta.rt;
+        let saved = rt.host.elab;
+        rt.host.elab = self;
+        let reference = self.get_ref().clone();
+        let ctx = self.m.lctx();
+        let result = messages::run_frame(rt, &reference, ctx, &[], |rt, spec| {
+            let counts = |rt: &mut Rt<MetaHost<C>>, c: &im::HashMap<super::simp_stats::OriginId, (super::simp_stats::Origin, u32)>| {
+                let v: Vec<O> = c.values().map(|(o, n)| {
+                    let o = native_origin(rt, o);
+                    unsafe {
+                        let p = alloc_ctor(0, 2, 0);
+                        ctor_set(p, 0, o);
+                        ctor_set(p, 1, bx(*n as usize));
+                        p
+                    }
+                }).collect();
+                env::State(lean_rt::prims::array::mk_array(&v))
+            };
+            let used = counts(rt, &diag.used);
+            let tried = counts(rt, &diag.tried);
+            let congr: Vec<O> = diag.congr.iter().map(|(&n, &k)| {
+                let ln = syntax::lean_name(&mut rt.host, n);
+                inc(ln);
+                unsafe {
+                    let p = alloc_ctor(0, 2, 0);
+                    ctor_set(p, 0, ln);
+                    ctor_set(p, 1, bx(k as usize));
+                    p
+                }
+            }).collect();
+            let congr = env::State(lean_rt::prims::array::mk_array(&congr));
+            let f = rt.find_str("Leap.reportSimpDiag").expect("Leap.reportSimpDiag");
+            rt.call_borrowing(f, &[spec as u64, used.0 as u64, tried.0 as u64, congr.0 as u64, bx(0) as u64])
+        });
+        rt.host.elab = saved;
+        result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))
+    }
+
     /// Render the original goal even when assignment has moved its unsolved holes into another goal.
     pub(super) fn log_unassigned_mvar(&mut self, reference: &Stx, lead: &str, goal: u32, ctx: crate::meta::Ctx, app: Option<crate::expr::Expr>, extra: &str) -> R<()> {
         let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::error("metavariable diagnostics require the Lean pretty printer"))?;
@@ -3510,4 +3554,43 @@ fn expand_go<C: Core>(e: &mut Elab<C>, unexpanded: &[crate::name::Name], s: &Stx
     }
     let args = args.iter().map(|a| expand_go(e, unexpanded, a)).collect::<Result<Vec<_>, _>>()?;
     Ok(Syntax::node(*k, args))
+}
+
+/// A native simp origin as Lean's `Simp.Origin` (owned).
+fn native_origin<C: Core>(rt: &mut Rt<MetaHost<C>>, o: &super::simp_stats::Origin) -> O {
+    use super::simp_stats::Origin;
+    let name = |rt: &mut Rt<MetaHost<C>>, n: Name| {
+        let o = syntax::lean_name(&mut rt.host, n);
+        inc(o);
+        o
+    };
+    unsafe {
+        match o {
+            Origin::Decl { name: n, post, inv } => {
+                let c = alloc_ctor(0, 1, 2);
+                ctor_set(c, 0, name(rt, *n));
+                *ctor_scalar(c, 1, 0) = *post as u8;
+                *ctor_scalar(c, 1, 1) = *inv as u8;
+                c
+            }
+            Origin::Fvar(x) => {
+                let n = handles::fvar_name(&mut rt.host, *x);
+                inc(n);
+                let c = alloc_ctor(1, 1, 0);
+                ctor_set(c, 0, n);
+                c
+            }
+            Origin::Stx { id, stx } => {
+                let c = alloc_ctor(2, 2, 0);
+                ctor_set(c, 0, name(rt, *id));
+                ctor_set(c, 1, syntax::to_lean(&mut rt.host, stx));
+                c
+            }
+            Origin::Other(n) => {
+                let c = alloc_ctor(3, 1, 0);
+                ctor_set(c, 0, name(rt, *n));
+                c
+            }
+        }
+    }
 }

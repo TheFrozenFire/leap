@@ -607,7 +607,9 @@ impl<C: Core> Elab<C> {
         })();
         self.decl_attrs = false;
         applied?;
-        Ok(())
+        // `addPreDefInfo`.
+        let selection = self.declaration_selection_ref(&c.arg(1));
+        self.add_decl_binder_info(&selection, name, true)
     }
 
     /// The Markdown branch of Lean's `addDocString`, which later commands can look up by declaration name.
@@ -870,7 +872,27 @@ impl<C: Core> Elab<C> {
             self.decl_attrs = false;
             applied?;
         }
-        Ok(())
+        // `addTermInfoViews`: each type's name, and each constructor's written in the source, binds its constant.
+        self.with_save_info_context(|me| {
+            for (c, &n) in cmds.iter().zip(&names) {
+                let d = c.arg(1);
+                me.add_decl_binder_info(&d.arg(1), n, false)?;
+                if d.kind() == me.k.structure {
+                    continue;
+                }
+                let ctors = match me.m.find(n).map(|k| &k.kind) {
+                    Some(crate::env::Kind::Induct { ctors, .. }) => ctors.clone(),
+                    _ => Vec::new(),
+                };
+                for (ctor, k) in d.arg(4).args().iter().zip(ctors) {
+                    let id = ctor.arg(3);
+                    if id.head_pos_canonical().is_some() {
+                        me.add_decl_binder_info(&id, k, false)?;
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 
     /// `addDecl`'s `addAsAxiom` for an inductive block the kernel refused, against follow-up errors: the first of the
