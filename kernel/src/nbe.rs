@@ -726,6 +726,22 @@ fn nat_op(name: &str) -> Option<NatOp> {
     })
 }
 
+/// Lean's default bound, in bytes, on the numerals its kernel computes by
+/// `Nat.pow` and `Nat.shiftLeft` (`LEAN_NAT_MAX_SIZE`).
+const NUMERAL_MAX_BYTES: u64 = 128 * 1024 * 1024;
+
+fn numeral_bytes(n: &BigUint) -> u64 {
+    n.bits().div_ceil(8)
+}
+
+/// The exponent or shift amount of `op`, which Lean's kernel requires to fit
+/// in 32 bits.
+fn native_count(n: &BigUint, op: &str) -> Result<u32> {
+    n.to_u32().ok_or_else(|| {
+        Error::Unsupported(format!("`{op}` count does not fit in 32 bits").as_str().into()).into()
+    })
+}
+
 type Elims = SmallVec<[Elim; 8]>;
 
 /// One step of conversion: a verdict, or an equivalent pair to compare next.
@@ -1144,6 +1160,17 @@ impl<'v, 'a> View<'v, 'a> {
             return false;
         };
         matches!(*self.node(head), Node::Const(n, _) if Some(n) == self.known.eager_reduce)
+    }
+
+    /// Whether `v` is a nonzero literal or `Nat.succ` applied to one argument.
+    fn has_nat_predecessor(self, v: V) -> bool {
+        match self.val(v) {
+            Val::Nat(i) => !self.s.nats[i as usize].is_zero(),
+            Val::Neutral(Head::Const(c, _, Class::Constructor), sp) => {
+                Some(c) == self.known.nat_succ && self.spine_len(sp) == 1 && !self.has_projections(sp)
+            }
+            _ => false,
+        }
     }
 
     fn nat_zero(self, v: V) -> bool {
@@ -2444,16 +2471,7 @@ impl<'a> Engine<'a> {
             STUCK => return Ok(None),
             r => return Ok(Some(V(r))),
         }
-        // A probe's reductions count against its budget. One that runs out
-        // is abandoned through an error, so that no reduction it cut short
-        // is recorded.
-        if let Some(left) = self.probe {
-            if left == 0 {
-                self.aborted = true;
-                return Err(Error::Unsupported("argument probe exhausted".into()).into());
-            }
-            self.probe = Some(left - 1);
-        }
+        self.charge_probe()?;
         let r = self.guarded(|en| match head {
             Head::Local(id) => match en.s.locals[id as usize].value {
                 Some(value) => {
@@ -2470,6 +2488,50 @@ impl<'a> Engine<'a> {
         })?;
         self.s.vals[v.0 as usize].red = r.map_or(STUCK, |r| r.0);
         Ok(r)
+    }
+
+    /// A probe's reductions count against its budget. One that runs out is
+    /// abandoned through an error, so that no reduction it cut short is
+    /// recorded.
+    fn charge_probe(&mut self) -> Result<()> {
+        if let Some(left) = self.probe {
+            if left == 0 {
+                self.aborted = true;
+                return Err(Error::Unsupported("argument probe exhausted".into()).into());
+            }
+            self.probe = Some(left - 1);
+        }
+        Ok(())
+    }
+
+    /// One lazy delta step of a definition application `v` in conversion.
+    /// As in Lean's lazy delta reduction, Nat literal arithmetic applies here
+    /// only to arguments without variables, or under `eagerReduce`: on open
+    /// arguments it could normalize a long open chain down a large literal.
+    /// Such an operation unfolds to its definition instead, and the result is
+    /// not recorded as `v`'s reduct, so that weak head normalization, which
+    /// computes the arithmetic regardless, still does.
+    fn delta_step(&mut self, v: V) -> Result<Option<V>> {
+        if let Val::Neutral(Head::Const(n, levels, Class::Definition), sp) = self.view().val(v)
+            && self.s.vals[v.0 as usize].red == NONE
+            && !self.eager
+            && self.view().spine_len(sp) == 2
+            && !self.view().has_projections(sp)
+            && nat_op(self.view().name(n)).is_some()
+        {
+            let args = self.view().args(sp);
+            if !(self.closed(args[0]) && self.closed(args[1])) {
+                self.charge_probe()?;
+                return self.guarded(|en| {
+                    let Some(h) = en.definition(n, levels)? else {
+                        return Ok(None);
+                    };
+                    let elims = en.view().elims(sp);
+                    en.apply_elims(h, &elims).map(Some)
+                });
+            }
+        }
+        self.step(v)
     }
 
     /// The value of definition `n` at `levels`, evaluated once per store.
@@ -2549,7 +2611,10 @@ impl<'a> Engine<'a> {
     }
 
     /// Binary Nat operations on numerals, computed with big integers when the
-    /// operation's whole defining package is the pinned reference.
+    /// operation's whole defining package is the pinned reference, whenever
+    /// both arguments reduce to numerals (as in Lean's weak head
+    /// normalization; conversion's lazy delta step restricts it, see
+    /// `delta_step`).
     fn native_arithmetic(&mut self, n: Name, sp: u32) -> Result<Option<V>> {
         if self.view().spine_len(sp) != 2 || self.view().has_projections(sp) {
             return Ok(None);
@@ -2569,13 +2634,14 @@ impl<'a> Engine<'a> {
             return Ok(None);
         }
         let args = self.view().args(sp);
-        if !self.eager && !(self.closed(args[0]) && self.closed(args[1])) {
-            return Ok(None);
-        }
-        let Some(a) = self.as_nat(args[0])? else {
+        // The second argument first: it is the recursion argument of the
+        // structurally defined operations, whose unfolding needs its normal
+        // form anyway, and a stuck one fails fast without normalizing the
+        // first, which may be a long chain of the same operation.
+        let Some(b) = self.as_nat(args[1])? else {
             return Ok(None);
         };
-        let Some(b) = self.as_nat(args[1])? else {
+        let Some(a) = self.as_nat(args[0])? else {
             return Ok(None);
         };
         let result = match op {
@@ -2616,18 +2682,27 @@ impl<'a> Engine<'a> {
             NatOp::Lor => a | b,
             NatOp::Xor => a ^ b,
             NatOp::Pow => {
-                let Some(e) = b.to_u32().filter(|&e| e <= 1 << 24) else {
-                    return Ok(None);
-                };
+                let e = native_count(&b, "Nat.pow")?;
+                // `a^e` has at most `bytes(a) * e` bytes; `a <= 1` gives 0 or 1.
+                if a > BigUint::one() && e != 0 && numeral_bytes(&a) > NUMERAL_MAX_BYTES / u64::from(e) {
+                    return Err(Error::Unsupported(
+                        "`Nat.pow` result exceeds the maximum numeral size".into(),
+                    )
+                    .into());
+                }
                 a.pow(e)
             }
             NatOp::ShiftLeft => {
                 if a.is_zero() {
                     a
                 } else {
-                    let Some(e) = b.to_u32().filter(|&e| e <= 1 << 26) else {
-                        return Ok(None);
-                    };
+                    let e = native_count(&b, "Nat.shiftLeft")?;
+                    if numeral_bytes(&a) + u64::from(e) / 8 + 1 > NUMERAL_MAX_BYTES {
+                        return Err(Error::Unsupported(
+                            "`Nat.shiftLeft` result exceeds the maximum numeral size".into(),
+                        )
+                        .into());
+                    }
                     a << e
                 }
             }
@@ -3741,7 +3816,10 @@ impl<'a> Engine<'a> {
         if self.view().is_pi(x) && self.view().is_pi(y) {
             return self.conv_pis(x, y).map(Step::Done);
         }
-        if let (Some(px), Some(py)) = (self.nat_predecessor(x), self.nat_predecessor(y)) {
+        // `succ a =?= n+1` compares `a =?= n` once; a literal is never
+        // unfolded further here.
+        if self.view().has_nat_predecessor(x) && self.view().has_nat_predecessor(y) {
+            let (px, py) = (self.nat_predecessor(x), self.nat_predecessor(y));
             return Ok(Step::Next(px, py));
         }
         if self.view().nat_zero(x) && self.view().nat_zero(y) {
@@ -3758,20 +3836,15 @@ impl<'a> Engine<'a> {
         self.conv_cold(x, y)
     }
 
-    fn nat_predecessor(&mut self, v: V) -> Option<V> {
+    /// The predecessor of a value `has_nat_predecessor` holds of.
+    fn nat_predecessor(&mut self, v: V) -> V {
         match self.view().val(v) {
-            Val::Nat(i) if !self.s.nats[i as usize].is_zero() => {
+            Val::Nat(i) => {
                 let n = &*self.s.nats[i as usize] - BigUint::one();
-                Some(self.nat(n))
+                self.nat(n)
             }
-            Val::Neutral(Head::Const(c, _, Class::Constructor), sp)
-                if Some(c) == self.known.nat_succ
-                    && self.view().spine_len(sp) == 1
-                    && !self.view().has_projections(sp) =>
-            {
-                Some(self.view().args(sp)[0])
-            }
-            _ => None,
+            Val::Neutral(_, sp) => self.view().args(sp)[0],
+            _ => unreachable!("predecessor of a value without one"),
         }
     }
 
@@ -4053,16 +4126,16 @@ impl<'a> Engine<'a> {
             (true, true) => {
                 let (rx, ry) = (self.view().delta_rank(x), self.view().delta_rank(y));
                 let (sx, sy) = if self.same_head(x, y) || rx == ry {
-                    (self.step(x)?, self.step(y)?)
+                    (self.delta_step(x)?, self.delta_step(y)?)
                 } else if rx > ry {
-                    (self.step(x)?, None)
+                    (self.delta_step(x)?, None)
                 } else {
-                    (None, self.step(y)?)
+                    (None, self.delta_step(y)?)
                 };
                 match (sx, sy) {
                     (None, None) => {
                         // The preferred side did not unfold; try the other.
-                        let (sx, sy) = (self.step(x)?, self.step(y)?);
+                        let (sx, sy) = (self.delta_step(x)?, self.delta_step(y)?);
                         if sx.is_some() || sy.is_some() {
                             return Ok(Step::Next(sx.unwrap_or(x), sy.unwrap_or(y)));
                         }
@@ -4071,12 +4144,12 @@ impl<'a> Engine<'a> {
                 }
             }
             (true, false) => {
-                if let Some(r) = self.step(x)? {
+                if let Some(r) = self.delta_step(x)? {
                     return Ok(Step::Next(r, y));
                 }
             }
             (false, true) => {
-                if let Some(r) = self.step(y)? {
+                if let Some(r) = self.delta_step(y)? {
                     return Ok(Step::Next(x, r));
                 }
             }
