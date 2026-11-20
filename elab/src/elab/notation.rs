@@ -64,6 +64,50 @@ impl<C: Core> Elab<C> {
         e
     }
 
+    /// Construct Lean's labeled sorry. Unique sorries are indexed by the fresh label itself;
+    /// nonunique ones erase the label to Unit under reduction.
+    pub(super) fn mk_labeled_sorry(&mut self, reference: &Syntax, ty: Expr, synthetic: bool, unique: bool) -> R<Expr> {
+        let name = self.m.n("Lean.Name");
+        let sorry = self.m.n("sorryAx");
+        if self.m.find(name).is_none() || self.m.find(sorry).is_none() {
+            return Err(Ex::Abort);
+        }
+        let range = super::lean_meta::with_file_source::<C, _>(|source| {
+            let position = |pos: u32| {
+                let prefix = source.get(..pos as usize)?;
+                let line = prefix.rsplit_once('\n').map_or(prefix, |(_, tail)| tail);
+                Some((1 + prefix.bytes().filter(|&c| c == b'\n').count(), line.chars().count(), line.encode_utf16().count()))
+            };
+            let (l, c, u) = position(reference.head_pos()?)?;
+            let (end_l, end_c, end_u) = position(reference.tail_end()?)?;
+            Some([l, c, end_l, end_c, u, end_u])
+        });
+        let mut label = Name::ANON;
+        if let Some(range) = range {
+            label = self.module;
+            for index in range { label = self.m.st().names.num(label, index as u64); }
+        }
+        let label = self.m.st().names.str(label, "_sorry");
+        let scope = self.fresh_macro_scope();
+        let label = self.add_scope(label, scope);
+        let label = self.name_to_expr(label);
+        let name_ty = self.m.st().cnst(name, &[]);
+        let (tag_ty, tag) = if unique {
+            (name_ty, label)
+        } else {
+            let unit = self.mk_const_app("Unit", &[], &[]);
+            let unit_value = self.mk_const_app("Unit.unit", &[], &[]);
+            let one = self.m.st().lv.succ(crate::level::LevelStore::ZERO);
+            (unit, self.mk_const_app("Function.const", &[one, one], &[unit, name_ty, unit_value, label]))
+        };
+        let binder = self.m.n("tag");
+        let indexed_ty = self.m.st().pi(binder, crate::expr::BI::Default, tag_ty, ty);
+        let level = self.m.get_level(indexed_ty)?;
+        let flag = if synthetic { self.m.k().bool_true } else { self.m.k().bool_false };
+        let flag = self.m.st().cnst(flag, &[]);
+        Ok(self.mk_const_app("sorryAx", &[level], &[indexed_ty, flag, tag]))
+    }
+
     fn str_lit(&mut self, s: String) -> Expr {
         let i = self.m.st().ex.strs.intern(s.into());
         self.m.st().mk(E::Str(i))
@@ -116,6 +160,10 @@ impl<C: Core> Elab<C> {
             };
             let kind = if self.in_pattern || !self.holes_as_synthetic_opaque { MKind::Natural } else { MKind::SyntheticOpaque };
             return Ok(self.m.new_mvar(ty, kind));
+        }
+        if k == kk.sorry {
+            let ty = expected.unwrap_or_else(|| self.m.new_type_mvar());
+            return self.mk_labeled_sorry(stx, ty, false, true);
         }
         if k == kk.synthetic_hole {
             let name = stx.arg(1).ident_name().unwrap_or(Name::ANON);

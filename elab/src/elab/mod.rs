@@ -175,6 +175,7 @@ pub enum SynthKind {
 /// The lexical context of a term resumed by synthetic metavariable synthesis.
 #[derive(Debug)]
 pub struct PostponedContext {
+    err_to_sorry: bool,
     scope: Scope,
     options: crate::meta::Opts,
     decl_name: Name,
@@ -285,6 +286,7 @@ pub struct Elab<C: Core> {
     pub extra_level_names: Vec<Name>,
     pub next_param_idx: u32,
     pub may_postpone: bool,
+    pub err_to_sorry: bool,
     /// Elaborate recursor applications using the expected motive (Lean's `heedElabAsElim`).
     pub heed_elab_as_elim: bool,
     /// Global simp lemmas, with the arguments left out, whose left side did not unify with a metavariable-free
@@ -539,6 +541,7 @@ impl<C: Core> Elab<C> {
             extra_level_names: Vec::new(),
             next_param_idx: 1,
             may_postpone: true,
+            err_to_sorry: true,
             heed_elab_as_elim: true,
             run_tactics: false,
             realizing_async: false,
@@ -905,6 +908,7 @@ impl<C: Core> Elab<C> {
                 if scope_changed {
                     self.m.set_scope(&self.scope.active, &self.scope.local_instances, &self.scope.erased_instances);
                 }
+                let recover = std::mem::replace(&mut self.err_to_sorry, context.err_to_sorry);
                 let opts = std::mem::replace(self.m.opts_mut(), context.options);
                 let decl_name = std::mem::replace(&mut self.decl_name, context.decl_name);
                 let levels = std::mem::replace(&mut self.level_names, context.level_names.clone());
@@ -920,6 +924,7 @@ impl<C: Core> Elab<C> {
                 });
                 self.m.set_lctx(saved_lctx);
                 self.level_names = levels;
+                self.err_to_sorry = recover;
                 self.decl_name = decl_name;
                 *self.m.opts_mut() = opts;
                 self.scope = scope;
@@ -1395,6 +1400,7 @@ impl<C: Core> Elab<C> {
 
     fn postponed_term(&self, stx: Syntax, lctx: Ctx) -> SynthKind {
         let context = std::rc::Rc::new(PostponedContext {
+            err_to_sorry: self.err_to_sorry,
             scope: self.scope.clone(),
             options: *self.m.opts(),
             decl_name: self.decl_name,

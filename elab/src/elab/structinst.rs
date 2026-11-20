@@ -946,7 +946,16 @@ impl<C: Core> Elab<C> {
             message.push_str("\n\n");
             message.push_str(&reason);
         }
-        Err(Ex::Error(self.missing_fields_hint(message.into(), stx, &missing)?))
+        let message = self.missing_fields_hint(message.into(), stx, &missing)?;
+        if !self.err_to_sorry { return Err(Ex::Error(message)); }
+        for p in pending {
+            if let Some(id) = self.field_mvar(p.field.value) {
+                let ty = self.m.mdecl(id).ty;
+                let sorry = self.mk_labeled_sorry(stx, ty, true, true)?;
+                self.m.assign(id, sorry);
+            }
+        }
+        self.log_at(stx, super::log::Severity::Error, message)
     }
 }
 

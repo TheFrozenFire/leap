@@ -319,7 +319,9 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         self.restore_elab(base);
+        let recover = std::mem::replace(&mut self.err_to_sorry, false);
         let r = f(self);
+        self.err_to_sorry = recover;
         // `observing` does not catch postponement: an alternative that postpones postpones the whole application,
         // the alternatives after it untried.
         if matches!(r, Err(Ex::Postpone)) {

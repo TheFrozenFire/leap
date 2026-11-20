@@ -28,6 +28,7 @@ kinds! {
     pipe_proj = "Lean.Parser.Term.pipeProj",
     dot_ident = "Lean.Parser.Term.dotIdent",
     hole = "Lean.Parser.Term.hole",
+    sorry = "Lean.Parser.Term.sorry",
     synthetic_hole = "Lean.Parser.Term.syntheticHole",
     paren = "Lean.Parser.Term.paren",
     quoted_name = "Lean.Parser.Term.quotedName",
