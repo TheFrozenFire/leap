@@ -1435,7 +1435,8 @@ impl<C: Core> Meta<C> {
             p.reset();
         }
         let roots = rt.host.term_states.roots();
-        let r = rt.call(rt.host.fns.run_tactic, &[spec as u64, tac as u64, elaborator as u64, stx as u64, gl as u64, bx(0) as u64]);
+        let recover = rt.host.elab().tactic_recover as u64;
+        let r = rt.call(rt.host.fns.run_tactic, &[spec as u64, tac as u64, elaborator as u64, stx as u64, gl as u64, recover, bx(0) as u64]);
         rt.host.term_states.end_roots(roots);
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()))? as O;
         let ran = frame::finish(rt, r).map_err(tr)?;

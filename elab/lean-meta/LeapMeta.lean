@@ -563,7 +563,7 @@ inductive TacticResult where
   | done (goals : List MVarId)
   | aborted (goals : List MVarId)
 
-def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) :
+def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) (recover : Bool) :
     IO (Out TacticResult) :=
   runFrame s do
     markTermStateRoot
@@ -572,7 +572,7 @@ def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : S
       fun ex => do
         if isAbortTacticException ex then return .aborted (← Tactic.getGoals)
         throw ex
-    run.run { elaborator } |>.run' { goals }
+    run.run { elaborator, recover } |>.run' { goals }
 
 /-- The term elaborator `elabFn` on `stx` with expected type `expectedType?`: the term, its metavariables
 instantiated; the synthetic metavariables it leaves pending go back to the native caller (`Out.pending`). -/

@@ -81,10 +81,9 @@ impl<C: Core> Elab<C> {
             self.synthesize(Postpone::No)
         })();
         self.run_tactics = saved_run;
-        let new = std::mem::replace(&mut self.pending, saved_pending);
-        self.pending.extend(new);
+        self.pending = saved_pending;
         self.m.set_lctx(saved_lctx);
-        r?;
+        if let Err(ex) = r && !matches!(ex, Ex::AbortTactic) { return Err(ex); }
         self.prune(&mut goals);
         if !goals.is_empty() {
             return Err(self.unsolved_goals_error(&goals));
