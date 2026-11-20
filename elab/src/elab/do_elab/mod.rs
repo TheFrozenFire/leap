@@ -496,6 +496,25 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Extend the current context with a version of a local from `original`. Later
+    /// declarations read the version visible in this context when they refer to it.
+    fn push_do_local_decl(&mut self, original: Ctx, x: u32, ty: Expr, nondep: bool, replacements: &mut super::goal::FVarSubst) -> Expr {
+        let d = self.m.fdecl(x).clone();
+        let ty = self.fsub_apply(replacements, ty);
+        let val = d.val.map(|e| self.fsub_apply(replacements, e));
+        if (ty, val, nondep) == (d.ty, d.val, d.nondep) {
+            let name = self.m.local_name(original, x);
+            let bi = self.m.local_bi(original, x);
+            let next = self.m.ctx_push_bi(self.m.lctx(), x, name, bi);
+            self.m.set_lctx(next);
+            self.m.st().fvar(x)
+        } else {
+            let local = self.m.push_local_alias(original, x, ty, val, nondep);
+            replacements.insert(x, local);
+            local
+        }
+    }
+
     /// `withLCtxKeepingMutVarDefs`: `k` in the local context `old`, to which the latest definitions of the `mut`
     /// variables `muts` and of `result` (and what their types mention) are added, with `muts` as the `mut` variables.
     fn with_lctx_keeping_mut_var_defs(&mut self, cur: &DoCtx<C>, old: Ctx, muts: Rc<Vec<MutVar>>, result: Name, k: impl FnOnce(&mut Self, &DoCtx<C>) -> R<Expr>) -> R<Expr> {
@@ -533,19 +552,8 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(old);
         let mut replacements = super::goal::FVarSubst::default();
         for x in locals {
-            let d = self.m.fdecl(x).clone();
-            let ty = self.fsub_apply(&replacements, d.ty);
-            let val = d.val.map(|e| self.fsub_apply(&replacements, e));
-            let nondep = val.is_some();
-            if (ty, val, nondep) == (d.ty, d.val, d.nondep) {
-                let name = self.m.local_name(child, x);
-                let bi = self.m.local_bi(child, x);
-                let prefix = self.m.ctx_push_bi(self.m.lctx(), x, name, bi);
-                self.m.set_lctx(prefix);
-            } else {
-                let local = self.m.push_local_alias(child, x, ty, val, nondep);
-                replacements.insert(x, local);
-            }
+            let d = self.m.fdecl(x);
+            self.push_do_local_decl(child, x, d.ty, d.val.is_some(), &mut replacements);
         }
         let ctx = DoCtx { muts, ..cur.clone() };
         let r = k(self, &ctx);

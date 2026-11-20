@@ -354,8 +354,26 @@ impl<C: Core> Elab<C> {
             let xs = self.elab_binders(&binders)?;
             let ty = self.with_synthesize_as(super::super::Postpone::Partial, |me| me.elab_type(&ty_stx))?;
             self.register_let_type_error(ty, &ty_stx, nondep);
-            let val = self.elab_ensuring(&val_stx, Some(ty))?;
-            let val = self.m.mk_lambda(&xs, val)?;
+            let original = self.m.lctx();
+            let mut replacements = super::super::goal::FVarSubst::default();
+            let mut clean_xs = Vec::with_capacity(xs.len());
+            self.m.set_lctx(lctx);
+            for &x in &xs {
+                let id = self.m.fvar_id(x);
+                let d = self.m.fdecl(id);
+                let (domain, nondep) = (d.ty, d.nondep);
+                let domain = self.cleanup_annotations(domain);
+                let local = self.push_do_local_decl(original, id, domain, nondep, &mut replacements);
+                clean_xs.push(crate::meta::binding::Bound::FVar(self.m.fvar_id(local)));
+            }
+            let expected = self.fsub_apply(&replacements, ty);
+            let val = self.elab_ensuring(&val_stx, Some(expected))?;
+            let opts = crate::meta::binding::BindingOpts {
+                lambda: true, used_only: false, used_let_only: false,
+                eta_reduce: false, generalize_nondep: true, mvar_bi: BI::Implicit,
+            };
+            let val = self.m.mk_binding_vars(&clean_xs, val, opts, &[])?;
+            self.m.set_lctx(original);
             let ty = self.m.mk_forall(&xs, ty)?;
             Ok((ty, val))
         })();
@@ -413,8 +431,10 @@ impl<C: Core> Elab<C> {
             return Ok(Syntax::node(self.k.let_decl, vec![Syntax::node(d.kind(), args)]));
         }
         let pat = if d.arg(2).nargs() > 0 { self.type_ascription(d.arg(0), d.arg(2).arg(0).arg(1)) } else { d.arg(0) };
-        let e = self.elab(&pat, None)?;
-        let t = self.m.infer(e)?;
+        let recover = std::mem::replace(&mut self.err_to_sorry, false);
+        let value = self.elab(&pat, None);
+        self.err_to_sorry = recover;
+        let t = self.m.infer(value?)?;
         let ts = self.expr_syntax(t);
         let rhs = self.type_ascription(d.arg(4), ts);
         let args = vec![pat, self.null(vec![]), self.null(vec![]), Syntax::atom(":="), rhs];
