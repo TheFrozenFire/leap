@@ -2,8 +2,9 @@
 
 passes(out) returns the passing items, one string each: `term NAME` (a term-elab line the gate accepts),
 `verification PROJECT NAME` (a verification line that elaborates and that the gate accepts), `built PROJECT MODULE` (a
-module built on own imports), `compatible PROJECT MODULE` (one of those, compatible with stock's) and `rc-check PROJECT`
-(the rc-check part's build of the project ended without a report), and the headline numbers of the parts present. `passes.py OUT` prints the items."""
+module built on own imports), `compatible PROJECT MODULE` (one of those, compatible with stock's), `rc-check PROJECT`
+(the rc-check part's build of the project ended without a report) and `interp ITEM` (the interp part's native and
+interpreted outputs of ITEM, verification or files, are the same), and the headline numbers of the parts present. `passes.py OUT` prints the items."""
 import json, os, sys
 from pathlib import Path
 
@@ -45,6 +46,11 @@ def passes(out):
                  and any(l.startswith('file build: ') for l in (out / 'rc-check' / f'{p}.log').read_text().splitlines())]
         items |= {f'rc-check {p}' for p in clean}
         heads.append(f'rc-check: {len(clean)}/{len(rc)} clean' + ''.join(f', {p} reported' for p in rc if p not in clean))
+    if (out / 'interp').is_dir():
+        same = [x for x in ('verification', 'files') if not (out / 'interp' / f'{x}.report').exists()]
+        items |= {f'interp {x}' for x in same}
+        heads.append(f'interp: native and interpreted outputs the same in {len(same)}/2'
+                     + ''.join(f', {x} differ' for x in ('verification', 'files') if x not in same))
     return items, heads
 
 
