@@ -6,7 +6,7 @@ use crate::core::Core;
 use crate::expr::{BI, Expr};
 use crate::meta::{R, err};
 use crate::name::Name;
-use crate::syntax::Syntax;
+use crate::syntax::{Node, Syntax};
 use std::rc::Rc;
 
 /// Lean's `LetOrReassign`.
@@ -31,21 +31,25 @@ impl<C: Core> Elab<C> {
         if k == kk.do_let {
             let mutable = stx.arg(1).nargs() > 0;
             self.check_let_config(&stx.arg(2))?;
-            return self.elab_do_let_or_reassign(ctx, LetKind::Let { mutable }, &stx.arg(3), dec);
+            return self.elab_do_let_or_reassign(ctx, LetKind::Let { mutable }, &stx.arg(3), &stx.arg(0), dec);
         }
         if k == kk.do_have {
             self.check_let_config(&stx.arg(1))?;
-            return self.elab_do_let_or_reassign(ctx, LetKind::Have, &stx.arg(2), dec);
+            return self.elab_do_let_or_reassign(ctx, LetKind::Have, &stx.arg(2), &stx.arg(0), dec);
         }
         if k == kk.do_reassign {
             let d = stx.arg(0);
-            let d = if d.kind() == self.k.let_id_decl_no_binders { Syntax::node(self.k.let_id_decl, d.args().to_vec()) } else { d };
+            let (d, reference) = if d.kind() == self.k.let_id_decl_no_binders {
+                (Syntax::node(self.k.let_id_decl, d.args().to_vec()), d.arg(3))
+            } else {
+                (d.clone(), d)
+            };
             let decl = Syntax::node(self.k.let_decl, vec![d]);
-            return self.elab_do_let_or_reassign(ctx, LetKind::Reassign, &decl, dec);
+            return self.elab_do_let_or_reassign(ctx, LetKind::Reassign, &decl, &reference, dec);
         }
         if k == kk.do_let_arrow {
             self.check_let_config(&stx.arg(2))?;
-            return self.elab_do_let_arrow(ctx, stx.arg(1).nargs() > 0, &stx.arg(3), dec);
+            return self.elab_do_let_arrow(ctx, stx.arg(1).nargs() > 0, &stx.arg(3), &stx.arg(0), dec);
         }
         if k == kk.do_reassign_arrow {
             return self.elab_do_reassign_arrow(ctx, &stx.arg(0), dec);
@@ -62,14 +66,15 @@ impl<C: Core> Elab<C> {
         if k == kk.do_unless {
             // `if cond then skip else body`.
             let cond = Syntax::node(self.k.do_if_prop, vec![self.null(vec![]), stx.arg(1)]);
-            let skip = Syntax::node(self.k.do_skip, vec![Syntax::atom("skip")]);
+            let token = Syntax::with_info(Node::Atom("skip".into()), stx.arg(0).1);
+            let skip = Syntax::node(self.k.do_skip, vec![token]);
             let then = self.do_seq(vec![skip]);
             let els = self.null(vec![Syntax::atom("else"), stx.arg(3)]);
             let s = Syntax::node(self.k.do_if, vec![Syntax::atom("if"), cond, Syntax::atom("then"), then, self.null(vec![]), els]);
             return self.elab_do_elem(ctx, &s, dec, true);
         }
         if k == kk.do_skip {
-            let dec = self.ensure_unit(ctx, dec)?;
+            let dec = self.ensure_unit_at(ctx, dec, &stx.arg(0))?;
             return self.continue_with_unit(ctx, dec);
         }
         if k == kk.do_return {
@@ -121,10 +126,10 @@ impl<C: Core> Elab<C> {
         };
         if let Some((tk, kw)) = term_kind {
             let mg = self.monad_app(ctx, ctx.block_ty);
-            let dec = self.ensure_unit(ctx, dec)?;
+            let dec = self.ensure_unit_at(ctx, dec, &stx.arg(0))?;
             let body = self.do_elab_to_syntax(ctx, move |me, ctx, _| me.continue_with_unit(ctx, dec.clone()));
             let term = Syntax::with_info(crate::syntax::Node::Node(tk, vec![Syntax::atom(kw), stx.arg(1), Syntax::atom(";"), body]), stx.synth_info());
-            return self.elab_ensuring(&term, Some(mg));
+            return self.elab(&term, Some(mg));
         }
         err(format!("elaboration function for `{}` has not been implemented", self.m.st_ref().names.display(k)))
     }
@@ -192,13 +197,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// `elabDoLetOrReassign`.
-    fn elab_do_let_or_reassign(&mut self, ctx: &DoCtx<C>, kind: LetKind, decl: &Syntax, dec: DoCont<C>) -> R<Expr> {
+    fn elab_do_let_or_reassign(&mut self, ctx: &DoCtx<C>, kind: LetKind, decl: &Syntax, reference: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let vars = self.do_let_decl_vars(decl)?;
         match kind {
             LetKind::Reassign => self.check_mut_declared(ctx, &vars)?,
             _ => self.check_mut_shadowing(ctx, &vars)?,
         }
-        let dec = self.ensure_unit(ctx, dec)?;
+        let dec = self.ensure_unit_at(ctx, dec, reference)?;
         let decl = if kind == LetKind::Reassign { self.push_type_into_reassignment(decl)? } else { decl.clone() };
         let mg = self.monad_app(ctx, ctx.block_ty);
         let d = decl.arg(0);
@@ -287,13 +292,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// `elabDoLetArrow`.
-    fn elab_do_let_arrow(&mut self, ctx: &DoCtx<C>, mutable: bool, decl: &Syntax, dec: DoCont<C>) -> R<Expr> {
+    fn elab_do_let_arrow(&mut self, ctx: &DoCtx<C>, mutable: bool, decl: &Syntax, reference: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let ty = |d: &Syntax| (d.arg(1).nargs() > 0).then(|| d.arg(1).arg(0).arg(1));
         if decl.kind() == self.k.do_id_decl {
             let id = decl.arg(0);
             let x = id.ident_name().unwrap();
             self.check_mut_shadowing(ctx, std::slice::from_ref(&id))?;
-            let dec = self.ensure_unit(ctx, dec)?;
+            let dec = self.ensure_unit_at(ctx, dec, reference)?;
             let dup = dec.dup;
             let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| {
                 let ctx = if mutable { me.declare_mut_vars(ctx, std::slice::from_ref(&id)) } else { ctx.clone() };
@@ -304,7 +309,7 @@ impl<C: Core> Elab<C> {
         let pat = decl.arg(0);
         let x = self.fresh_user_name("__x");
         if pat.kind() == self.k.hole {
-            let dec = self.ensure_unit(ctx, dec)?;
+            let dec = self.ensure_unit_at(ctx, dec, reference)?;
             let dup = dec.dup;
             let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| me.continue_with_unit(ctx, dec.clone()));
             return self.elab_do_id_decl(ctx, x, ty(decl), &decl.arg(3), k, dup);
@@ -398,7 +403,7 @@ impl<C: Core> Elab<C> {
 
     /// `elabDoLetRec`: `let rec decls; body`.
     fn elab_do_let_rec(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
-        let dec = self.ensure_unit(ctx, dec)?;
+        let dec = self.ensure_unit_at(ctx, dec, &stx.arg(0).arg(0))?;
         self.do_let_rec_vars(&stx.arg(1))?;
         let mg = self.monad_app(ctx, ctx.block_ty);
         let body = self.do_elab_to_syntax(ctx, move |me, ctx, _| me.continue_with_unit(ctx, dec.clone()));

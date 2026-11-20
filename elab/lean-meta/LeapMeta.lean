@@ -492,6 +492,9 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
 
+def throwDoResultTypeMismatch (contType elementType : Expr) : MetaM Unit :=
+  throwError (Lean.Elab.Do.mkMonadicResultTypeMismatchError contType elementType)
+
 /-- Log the structured message of a native operation using its captured context. -/
 def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (linter? : Option Name) (k : MetaM Unit) : IO (Out Unit) :=
   runFrame s do

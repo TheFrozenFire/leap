@@ -50,7 +50,7 @@ impl<C: Core> Elab<C> {
         let Some(x) = d.arg(1).ident_name() else { return err("`for` with a pattern not expanded") };
         let h = (d.arg(0).nargs() > 0).then(|| d.arg(0).arg(0).ident_name().unwrap());
         let body = stx.arg(5);
-        let dec = self.ensure_unit(ctx, dec)?;
+        let dec = self.ensure_unit_at(ctx, dec, &stx.arg(0))?;
         self.check_mut_shadowing(ctx, &[d.arg(1)])?;
         let mi = ctx.mi;
         let (ua, ur) = (self.m.new_lmvar(), self.m.new_lmvar());

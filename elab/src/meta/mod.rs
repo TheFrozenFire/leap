@@ -130,6 +130,7 @@ impl Msg {
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
+    DoResultTypeMismatch,
     IntroAnnotation,
     SubstInvalidEq,
 }
@@ -138,6 +139,7 @@ impl LeanThrow {
     pub fn name(self) -> &'static str {
         match self {
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
+            LeanThrow::DoResultTypeMismatch => "Leap.throwDoResultTypeMismatch",
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
         }
@@ -1081,7 +1083,7 @@ impl Meta {
         let detail = names.last_str(names.root(name)).is_some_and(|s| s.starts_with("__"));
         self.push_local_kind(name, ty, val, bi, nondep, detail)
     }
-    fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, impl_detail: bool) -> Expr {
+    pub(crate) fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, impl_detail: bool) -> Expr {
         let inst = !impl_detail && self.is_class(ty).is_some();
         let id = self.fvars.len() as u32;
         self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, impl_detail });

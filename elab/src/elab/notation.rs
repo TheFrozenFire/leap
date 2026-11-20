@@ -64,6 +64,16 @@ impl<C: Core> Elab<C> {
         e
     }
 
+    /// Lean's `Meta.mkSorry`. Bootstrapping can reach recovery before `sorryAx` exists.
+    pub(super) fn mk_sorry(&mut self, ty: Expr, synthetic: bool) -> R<Expr> {
+        let sorry = self.m.n("sorryAx");
+        if self.m.find(sorry).is_none() { return Err(Ex::Abort); }
+        let level = self.m.get_level(ty)?;
+        let flag = if synthetic { self.m.k().bool_true } else { self.m.k().bool_false };
+        let flag = self.m.st().cnst(flag, &[]);
+        Ok(self.mk_const_app("sorryAx", &[level], &[ty, flag]))
+    }
+
     fn str_lit(&mut self, s: String) -> Expr {
         let i = self.m.st().ex.strs.intern(s.into());
         self.m.st().mk(E::Str(i))

@@ -346,28 +346,40 @@ impl<C: Core> Elab<C> {
         DoCont { name: r, ty, k, dup: true }
     }
 
-    /// `DoElemCont.ensureHasTypeAt`.
-    fn ensure_cont_type(&mut self, dec: DoCont<C>, ty: Expr) -> R<DoCont<C>> {
-        if self.do_def_eq_guarded(dec.ty, ty) {
+    /// Adapt a continuation to a unit-valued element. On recovery the old continuation
+    /// receives a synthetic sorry of its own type when it runs.
+    fn ensure_unit_at(&mut self, ctx: &DoCtx<C>, dec: DoCont<C>, reference: &Syntax) -> R<DoCont<C>> {
+        let unit = self.punit(ctx);
+        if self.do_def_eq_guarded(dec.ty, unit) {
             return Ok(dec);
         }
-        let (a, b) = (self.m.instantiate_mvars(ty), self.m.instantiate_mvars(dec.ty));
-        err(format!(
-            "Type mismatch. The `do` element has monadic result type {}\nbut the rest of the `do` block has monadic result type {}",
-            self.show(a),
-            self.show(b)
-        ))
-    }
-
-    /// `DoElemCont.ensureUnit`.
-    fn ensure_unit(&mut self, ctx: &DoCtx<C>, dec: DoCont<C>) -> R<DoCont<C>> {
-        let t = self.punit(ctx);
-        self.ensure_cont_type(dec, t)
+        let text = format!(
+            "Type mismatch. The `do` element has monadic result type\n  {}\nbut the rest of the `do` block has monadic result type\n  {}",
+            self.show(unit), self.show(dec.ty)
+        );
+        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::DoResultTypeMismatch, args: vec![dec.ty, unit] };
+        let mut msg = crate::meta::ErrMsg::structured(text, msg, self.m.lctx());
+        msg.set_ref(reference);
+        if !self.err_to_sorry {
+            return Err(Ex::Error(msg));
+        }
+        self.log_at(reference, super::log::Severity::Error, msg)?;
+        let dup = dec.dup;
+        let k = Rc::new(move |el: &mut Self, ctx: &DoCtx<C>| {
+            let sorry = el.mk_sorry(dec.ty, true)?;
+            let saved = el.m.lctx();
+            let local = el.m.push_impl_detail(dec.name, dec.ty, Some(sorry), true);
+            let id = el.m.fvar_id(local);
+            let result = (dec.k)(el, ctx).and_then(|body| el.m.mk_let_fvars(&[id], body, true));
+            el.m.set_lctx(saved);
+            result
+        });
+        Ok(DoCont { name: self.fresh_user_name("__r"), ty: unit, k, dup })
     }
 
     /// `DoElemCont.continueWithUnit`.
     fn continue_with_unit(&mut self, ctx: &DoCtx<C>, dec: DoCont<C>) -> R<Expr> {
-        let dec = self.ensure_unit(ctx, dec)?;
+        let dec = self.ensure_unit_at(ctx, dec, &self.get_ref().clone())?;
         let (t, v) = (self.punit(ctx), self.punit_unit(ctx));
         self.map_let_decl_zeta(dec.name, t, v, |me| (dec.k)(me, ctx))
     }
@@ -378,9 +390,7 @@ impl<C: Core> Elab<C> {
         self.with_new_mctx_depth(|me| {
             let outer = me.m.lctx();
             let ty = me.fresh_result_type(ctx);
-            let result = me.m.push_local(dec.name, ty, None, BI::Default, false);
-            let id = me.m.fvar_id(result);
-            me.m.set_impl_detail(id);
+            me.m.push_impl_detail(dec.name, ty, None, false);
             let ctx = DoCtx { liveness: CodeLiveness::DeadSyntactically, ..ctx.clone() };
             let saved = me.save_elab();
             let outcome = me.isolate_messages().map(|()| {
@@ -497,7 +507,7 @@ impl<C: Core> Elab<C> {
         let rhs_id = self.mvar_id(rhs_mv);
         let lctx = self.m.lctx();
         let r = (|| {
-            let jp = self.m.push_local(jn, jty, Some(rhs_mv), BI::Default, true);
+            let jp = self.m.push_impl_detail(jn, jty, Some(rhs_mv), true);
             let (result, muts2) = (nondup.name, muts.clone());
             let jump: DoK<C> = Rc::new(move |me: &mut Self, _: &DoCtx<C>| {
                 let j = me.do_local(jn)?;
