@@ -77,8 +77,8 @@ enum FieldDefaultSyntax {
 struct DefaultSite<'a> {
     field: &'a StructureFieldView,
     local: Expr,
-    /// New fields reuse their elaborated binders. Overrides elaborate the binders on their own syntax.
-    new_field_binders: Option<usize>,
+    /// Fields stored in the constructor use their declaration telescope; embedded fields elaborate the override syntax.
+    constructor_binders: Option<usize>,
 }
 
 /// The open constructor field telescope and its updates to the shared header parameters.
@@ -606,7 +606,8 @@ impl<C: Core> Elab<C> {
                             }
                         }
                     }
-                    defaults.push(DefaultSite { field, local: inherited, new_field_binders: None });
+                    let constructor_binders = members.stored.contains(&inherited).then_some(0);
+                    defaults.push(DefaultSite { field, local: inherited, constructor_binders });
                     return Ok(());
                 }
                 let (binders, overrides) = me.elab_param_info_updates(struct_params, raw_binders, &field_ids)?;
@@ -657,7 +658,7 @@ impl<C: Core> Elab<C> {
                 members.state.constructor_fields.push((n, id.clone()));
                 me.add_local_var_info(id, x);
                 if field.default.is_some() {
-                    defaults.push(DefaultSite { field, local: x, new_field_binders: Some(nbinders) });
+                    defaults.push(DefaultSite { field, local: x, constructor_binders: Some(nbinders) });
                 }
                 members.stored.push(x);
                 Ok(())
@@ -825,7 +826,7 @@ impl<C: Core> Elab<C> {
     fn elab_field_value(&mut self, site: &DefaultSite<'_>, stx: &Syntax) -> R<Expr> {
         let x = self.m.fvar_id(site.local);
         let ty = self.m.fdecl(x).ty;
-        if let Some(nbinders) = site.new_field_binders {
+        if let Some(nbinders) = site.constructor_binders {
             let (ys, ty) = self.forall_bounded(ty, nbinders);
             let value = self.elab_ensuring(stx, Some(ty))?;
             self.m.mk_lambda(&ys, value)
