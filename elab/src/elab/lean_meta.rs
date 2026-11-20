@@ -1376,6 +1376,7 @@ impl<C: Core> Meta<C> {
             }
         }
         inc(stx);
+        let epoch0 = rt.host.exts.epoch;
         let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx, command: false }).map_err(tr)?;
         let expected = match expected {
             None => bx(0),
@@ -1390,7 +1391,7 @@ impl<C: Core> Meta<C> {
         let r = rt.call(rt.host.fns.run_term, &[spec as u64, elab_fn as u64, stx as u64, expected as u64, bx(0) as u64]);
         rt.host.term_states.end_roots(roots);
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()))? as O;
-        let ran = frame::finish(rt, r).map_err(tr)?;
+        let ran = frame::finish(rt, r, epoch0).map_err(tr)?;
         let term = match ran.result {
             Ok(term) => term,
             Err(frame::Thrown::AutoBound(n)) => return Ok(TermOut::AutoBound(n)),
@@ -1441,6 +1442,7 @@ impl<C: Core> Meta<C> {
             None => rt.host.elab().m.lctx(),
         };
         inc(stx);
+        let epoch0 = rt.host.exts.epoch;
         let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx, command: false }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
         let tac = closure(rt, f).map_err(tr)?;
@@ -1454,7 +1456,7 @@ impl<C: Core> Meta<C> {
         let r = rt.call(rt.host.fns.run_tactic, &[spec as u64, tac as u64, elaborator as u64, stx as u64, gl as u64, recover, bx(0) as u64]);
         rt.host.term_states.end_roots(roots);
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()))? as O;
-        let ran = frame::finish(rt, r).map_err(tr)?;
+        let ran = frame::finish(rt, r, epoch0).map_err(tr)?;
         let gs = match ran.result {
             Ok(gs) => gs,
             Err(frame::Thrown::Unsupported) => return Ok(None),

@@ -239,9 +239,10 @@ pub(super) fn give_macro_scope(state: O) {
     }
 }
 
-/// Take up the `EST.Out.ok (Out α)` a runner returns (`r`, owned): the next macro scope, the metavariable context, the
-/// info trees, and the value (borrowed from `Ran.out`) or the exception classified.
-pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
+/// Take up the `EST.Out.ok (Out α)` a runner returns (`r`, owned) for a frame begun at constants epoch `epoch0`: the
+/// next macro scope, the constants the frame dropped, the metavariable context, the info trees, and the value
+/// (borrowed from `Ran.out`) or the exception classified.
+pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O, epoch0: usize) -> R<Ran> {
     let out = unsafe { ctor_get(r, 0) };
     inc(out);
     dec(r);
@@ -249,6 +250,11 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
     unsafe {
         crate::elab::hygiene::advance_next_scope(unbx(ctor_get(out, 3)) as u64);
         super::env::frame_ended(rt, ctor_get(out, OUT_ENV));
+        // What the frame added and dropped with its environment (`withoutModifyingEnv`, as `nativeEqTrue` does with
+        // its auxiliary definition) leaves now, before a later kernel request makes it part of the module.
+        if rt.host.exts.epoch != epoch0 {
+            super::forget_unseen(rt, epoch0, ctor_get(out, OUT_ENV)).map_err(lean_rt::interp::Trap)?;
+        }
         state::sync(rt, ctor_get(out, 2))?;
         // The info trees the run recorded, the native elaborator's where it ran the code.
         let trees = super::info::lean_trees(ctor_get(out, OUT_INFO_TREES));
