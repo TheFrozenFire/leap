@@ -24,7 +24,7 @@ rm -f "$R/rk-lake-files.$$"
 vm_ssh "$id" ". /home/agent/.remote-env && rustup toolchain install --profile minimal nightly-2026-09-17 --component rustc-dev,llvm-tools,rust-src,miri && mkdir -p /home/agent/code/aeneas-pp/charon /home/agent/bench/arena/_build/tests"
 vm_rsync "$id" -a "$HOME/code/aeneas-pp/bin" "$id:/home/agent/code/aeneas-pp/"
 vm_rsync "$id" -a "$HOME/code/aeneas-pp/charon/bin" "$id:/home/agent/code/aeneas-pp/charon/"
-# kgate.sh's regression run reads con-leche from pf-SEM3's Lake packages.
+# The kernel gate's (kernel/tests/gate.sh) regression run reads con-leche from pf-SEM3's Lake packages.
 c=/home/agent/kp-wt/pf-SEM3/kernel/verification/aeneas/lean/.lake/packages/con-leche
 vm_ssh "$id" "mkdir -p $(dirname $c)"
 vm_rsync "$id" -aH "$c/" "$id:$c/"

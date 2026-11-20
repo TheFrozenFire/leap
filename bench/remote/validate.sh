@@ -115,6 +115,8 @@ lane() {
     touch "$products/building"
     # The build's target shapes the binary's instructions; its processor does not.
     echo "target $(grep -o 'target-cpu=[a-z0-9-]*' "$repo/elab/build.sh" | head -1)" >> "$out/cpus.txt"
+    # Lean code runs from native code (leap-elab's default), which shapes the instructions too.
+    echo "native on" >> "$out/cpus.txt"
     if is_host "$id"; then
       timeout 2400 bash -c "source '$REMOTE_DIR/lib.sh'; host_run $id bash -c 'cd $tree/elab && ./build.sh && cd lean-meta && lake build -q'" > "$out/build.log" 2>&1 &&
         cp "$tree/elab/target/release/leap-elab" "$products/" && cp -a "$tree/elab/lean-meta/.lake" "$products/" && touch "$products/built" ||
