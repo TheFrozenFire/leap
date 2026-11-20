@@ -341,11 +341,13 @@ the values that differ from `base`'s. -/
 def scopeParts (base : Options) (s : Command.Scope) :
     String × Array (String × String) × Name × List OpenDecl × List Name × Array Syntax × Array Name × List Name ×
       List Name × Bool × Bool × Bool × Bool :=
-  let opts := s.opts.entries.foldl (init := #[]) fun acc (k, v) =>
-    if base.find k == some v then acc else
-      match optionLiteral? v with
-      | some l => acc.push (k.toString, l)
-      | none => acc
+  let opts := Id.run do
+    let mut acc := #[]
+    for (k, v) in s.opts do
+      if base.find k != some v then
+        if let some l := optionLiteral? v then
+          acc := acc.push (k.toString, l)
+    return acc
   (s.header, opts, s.currNamespace, s.openDecls, s.levelNames, s.varDecls.map (·.raw), s.varUIds, s.includedVars,
     s.omittedVars, s.isNoncomputable, s.isPublic, s.isMeta,
     s.attrs.any fun a => a matches `(Parser.Term.attrInstance| expose))
