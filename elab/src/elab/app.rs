@@ -41,7 +41,6 @@ pub struct ElabSaved<C: Core> {
     env: EnvSaved,
     pending: super::Pending,
     synth: super::Synth,
-    named_mvars: crate::shared::Shared<Vec<(Name, Expr)>>,
     level_names: usize,
     next_param_idx: u32,
     auto_bound_sorries: Vec<String>,
@@ -65,6 +64,7 @@ pub(super) struct EnvSaved {
     implemented_by: usize,
     effects: (usize, usize, usize, usize),
     realized: usize,
+    eqn_thm_owner: im::HashMap<crate::name::Name, crate::name::Name>,
 }
 
 struct AppState {
@@ -91,7 +91,6 @@ impl<C: Core> Elab<C> {
             env: self.save_env(),
             pending: self.pending.clone(),
             synth: self.synth.clone(),
-            named_mvars: self.named_mvars.clone(),
             level_names: self.level_names.len(),
             next_param_idx: self.next_param_idx,
             auto_bound_sorries: self.auto_bound_sorries.clone(),
@@ -103,7 +102,6 @@ impl<C: Core> Elab<C> {
         self.m.restore(s.meta.clone());
         self.pending = s.pending.clone();
         self.synth = s.synth.clone();
-        self.named_mvars = s.named_mvars.clone();
         self.level_names.truncate(s.level_names);
         self.next_param_idx = s.next_param_idx;
         self.auto_bound_sorries = s.auto_bound_sorries.clone();
@@ -126,6 +124,7 @@ impl<C: Core> Elab<C> {
             implemented_by: self.implemented_by.len(),
             effects: (self.effects.consts.len(), self.effects.entries.len(), self.effects.parser.len(), self.effects.commands.len()),
             realized: self.realized_undo.len(),
+            eqn_thm_owner: self.eqn_thm_owner.clone(),
         }
     }
     pub(super) fn restore_env(&mut self, s: &EnvSaved) {
@@ -139,6 +138,7 @@ impl<C: Core> Elab<C> {
             self.undo_aux(r);
         }
         self.module_matchers.truncate(s.matchers);
+        self.eqn_thm_owner = s.eqn_thm_owner.clone();
         self.new_entries.truncate(s.entries);
         self.compile_queue.truncate(s.compiled_groups);
         self.inline_marks.truncate(s.inline_marks);

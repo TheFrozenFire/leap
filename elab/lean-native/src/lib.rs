@@ -92,7 +92,7 @@ pub fn build_env(images: &Images, profile: bool, indirect: rustc_hash::FxHashSet
         for _ in 0..workers {
             s.spawn(|| loop {
                 let Some((name, ll, obj)) = jobs.lock().unwrap().pop() else { break };
-                if let Err(e) = compile(&bin, &ll, &obj) {
+                if let Err(e) = compile(&bin, &ll, &obj, layout.profile) {
                     failed.lock().unwrap().push(format!("{name}: {e}"));
                 }
             });
@@ -138,12 +138,13 @@ pub fn run(cmd: &mut Command) -> Result<(), String> {
     Ok(())
 }
 
-/// Compile LLVM IR `ll` to the object file `obj`, through a temporary next to it.
-pub fn compile(bin: &Path, ll: &Path, obj: &Path) -> Result<(), String> {
+/// Compile LLVM IR `ll` to the object file `obj`, through a temporary next to it, keeping frame pointers with
+/// `frame_pointers` (a profiling library's, for perf's call graphs through native code).
+pub fn compile(bin: &Path, ll: &Path, obj: &Path, frame_pointers: bool) -> Result<(), String> {
     let bc = ll.with_extension("bc");
     let tmp = obj.with_extension(format!("o.tmp{}", std::process::id()));
     run(Command::new(bin.join("opt")).args(OPT).arg(ll).arg("-o").arg(&bc))?;
-    run(Command::new(bin.join("llc")).args(LLC).arg(&bc).arg("-o").arg(&tmp))?;
+    run(Command::new(bin.join("llc")).args(LLC).args(frame_pointers.then_some("-frame-pointer=all")).arg(&bc).arg("-o").arg(&tmp))?;
     std::fs::rename(&tmp, obj).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&bc);
     let _ = std::fs::remove_file(ll);
@@ -163,7 +164,7 @@ pub fn link(bin: &Path, work: &Path, symbols: &[String], objects: &[PathBuf], li
     let ll = work.join(format!("index-{}-{n}.ll", std::process::id()));
     std::fs::write(&ll, emit::emit_index(symbols)).map_err(|e| e.to_string())?;
     let index = ll.with_extension("o");
-    compile(bin, &ll, &index)?;
+    compile(bin, &ll, &index, false)?;
     let tmp = lib.with_extension(format!("so.tmp{}-{n}", std::process::id()));
     run(Command::new(bin.join("rust-lld")).args(["-flavor", "gnu", "-shared", "--gc-sections", "-o"]).arg(&tmp).arg(&index).args(objects))?;
     std::fs::rename(&tmp, lib).map_err(|e| e.to_string())?;
@@ -177,15 +178,17 @@ pub enum ModuleLibrary {
     Cached(PathBuf),
     /// The module's LLVM IR, written: compiling and linking it, which [`ModuleLibrary::finish`] does, need no Lean
     /// object and may run on another thread.
-    Pending { bin: PathBuf, ll: PathBuf, obj: PathBuf, symbol: String, lib: PathBuf, work: PathBuf },
+    Pending { bin: PathBuf, ll: PathBuf, obj: PathBuf, symbol: String, lib: PathBuf, work: PathBuf, frame_pointers: bool },
 }
 
 /// The library of a module the build made, whose IR `decls` are objects of the region at `image` (where they and
 /// their literals are), `image_hash` its content, `indirect` those of its functions the runtime does not run from their
-/// IR (`emit::Layout::indirect`): in `dir`, by the hash of the content, of `indirect` and of this compiler.
-pub fn module_library(dir: &Path, name: O, image_hash: &[u8; 32], image: (usize, usize), decls: &[O], indirect: rustc_hash::FxHashSet<String>) -> Result<ModuleLibrary, String> {
+/// IR (`emit::Layout::indirect`), keeping frame pointers with `frame_pointers` (as a profiling environment library
+/// does): in `dir`, by the hash of the content, of `indirect`, of `frame_pointers` and of this compiler.
+pub fn module_library(dir: &Path, name: O, image_hash: &[u8; 32], image: (usize, usize), decls: &[O], indirect: rustc_hash::FxHashSet<String>, frame_pointers: bool) -> Result<ModuleLibrary, String> {
     let mut h = blake3::Hasher::new();
     h.update(&compiler_id());
+    h.update(&[frame_pointers as u8]);
     h.update(image_hash);
     h.update(lean_rt::name::name_string(name).as_bytes());
     let mut of: Vec<&String> = indirect.iter().collect();
@@ -205,7 +208,7 @@ pub fn module_library(dir: &Path, name: O, image_hash: &[u8; 32], image: (usize,
     let layout = emit::Layout { profile: false, hot: Default::default(), indirect };
     let ll = work.join(format!("{key}-{}.ll", std::process::id()));
     std::fs::write(&ll, emit::emit_module(name, image_hash, image, decls, &symbol, &layout)).map_err(|e| e.to_string())?;
-    Ok(ModuleLibrary::Pending { bin: tools(), obj: work.join(format!("{key}-{}.o", std::process::id())), ll, symbol, lib, work })
+    Ok(ModuleLibrary::Pending { bin: tools(), obj: work.join(format!("{key}-{}.o", std::process::id())), ll, symbol, lib, work, frame_pointers })
 }
 
 impl ModuleLibrary {
@@ -213,8 +216,8 @@ impl ModuleLibrary {
     pub fn finish(self) -> Result<PathBuf, String> {
         match self {
             ModuleLibrary::Cached(lib) => Ok(lib),
-            ModuleLibrary::Pending { bin, ll, obj, symbol, lib, work } => {
-                compile(&bin, &ll, &obj)?;
+            ModuleLibrary::Pending { bin, ll, obj, symbol, lib, work, frame_pointers } => {
+                compile(&bin, &ll, &obj, frame_pointers)?;
                 link(&bin, &work, &[symbol], std::slice::from_ref(&obj), &lib)?;
                 let _ = std::fs::remove_file(&obj);
                 Ok(lib)

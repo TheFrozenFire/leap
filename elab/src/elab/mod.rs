@@ -61,6 +61,7 @@ pub mod simp;
 pub mod simp_arith;
 pub mod simp_attr;
 pub mod simp_lit;
+pub mod simp_stats;
 pub mod size_of;
 pub mod split;
 pub mod split_match;
@@ -323,8 +324,6 @@ pub struct Elab<C: Core> {
     /// `try`, `any_goals`, termination-proof probes): an unsolved-goals failure under them skips rendering its goals,
     /// as Lean's lazy message data would.
     pub discarding_errors: u32,
-    /// Metavariables named by `?x` or `let_mvar%` in the current elaboration branch.
-    pub named_mvars: crate::shared::Shared<Vec<(Name, Expr)>>,
     /// Terms embedded in syntax by `leap.exprStx` nodes.
     pub expr_stx: Vec<Expr>,
     /// The info trees of the command being elaborated.
@@ -368,6 +367,9 @@ pub struct Elab<C: Core> {
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
     pub module_matchers: Vec<matcher::ModuleMatcher>,
+    /// The equation theorems registered for their definitions by `getEqnsFor?` in the module's environment, each
+    /// with its definition (Lean's `eqnsExt` `mapInv`, not exported).
+    pub(in crate::elab) eqn_thm_owner: im::HashMap<Name, Name>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
     pub(in crate::elab) module_macros: Vec<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// The declaration order of the module's native macros.
@@ -426,6 +428,8 @@ pub struct Elab<C: Core> {
     pub in_pattern: bool,
     /// Lean's `holesAsSyntheticOpaque` (set by `refine'`): `_` outside patterns makes a synthetic opaque metavariable.
     pub holes_as_synthetic_opaque: bool,
+    /// Lean's `ignoreTCFailures` (Lean code's `elabPattern`): a failed instance search leaves its metavariable.
+    pub ignore_tc_failures: bool,
     /// Set by `elab_patterns` when a pattern's type mismatch can be repaired by matching on an index of its
     /// discriminant's type (Lean's `PatternElabException`): the pattern's position and the path to the index.
     pub(in crate::elab) pattern_refinement: Option<(usize, Vec<usize>)>,
@@ -539,7 +543,6 @@ impl<C: Core> Elab<C> {
             trace: std::env::var_os("LEAP_TRACE").is_some(),
             discarding_errors: 0,
             depth: 0,
-            named_mvars: Default::default(),
             expr_stx: Vec::new(),
             info: Default::default(),
             info_readers: 0,
@@ -558,6 +561,7 @@ impl<C: Core> Elab<C> {
             compiled_at_once: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
+            eqn_thm_owner: Default::default(),
             module_macros: Vec::new(),
             macro_seq: 0,
             module_aux_lemmas: Vec::new(),
@@ -583,6 +587,7 @@ impl<C: Core> Elab<C> {
             pending_matcher: None,
             in_pattern: false,
             holes_as_synthetic_opaque: false,
+            ignore_tc_failures: false,
             method_specs: Default::default(),
             pattern_refinement: None,
             simp_unify_failed: Default::default(),
@@ -592,6 +597,24 @@ impl<C: Core> Elab<C> {
             simp_const_thms_decl: Default::default(),
             simp_local_blocks: Default::default(),
             realizations_off: Default::default(),
+        }
+    }
+
+    /// The registrations of the auxiliary declarations registered since the `aux_restore` entry `from`, as they are
+    /// now.
+    pub(super) fn aux_registrations(&self, from: usize) -> Vec<decl::AuxRestore> {
+        let info = self.m.info();
+        self.aux_restore[from.min(self.aux_restore.len())..].iter().map(|r| match r {
+            decl::AuxRestore::Matcher(n, _) => decl::AuxRestore::Matcher(*n, info.matchers.get(n).cloned()),
+            decl::AuxRestore::Sparse(n, _) => decl::AuxRestore::Sparse(*n, info.sparse_cases_on.get(n).cloned()),
+            decl::AuxRestore::Red(n, _) => decl::AuxRestore::Red(*n, info.red.get(n).copied()),
+        }).collect()
+    }
+
+    /// Put back registrations `aux_registrations` gave.
+    pub(super) fn restore_aux_registrations(&mut self, made: Vec<decl::AuxRestore>) {
+        for r in made {
+            self.undo_aux(r);
         }
     }
 
@@ -640,7 +663,6 @@ impl<C: Core> Elab<C> {
         self.next_param_idx = 1;
         self.may_postpone = true;
         self.errors.clear();
-        self.named_mvars.clear();
         self.expr_stx.clear();
         self.fixed_elabs.clear();
         self.auto_bound = None;
@@ -736,6 +758,7 @@ impl<C: Core> Elab<C> {
                 Ok(true)
             }
             Err(Ex::Stuck) => Ok(false),
+            Ok(None) if self.ignore_tc_failures => Ok(false),
             Ok(None) => {
                 if self.m.st().ex.has_any_mvar(ty) && self.has_assignable_mvar_in(ty) {
                     // Lean reports failure here; a later assignment cannot help
@@ -1154,8 +1177,16 @@ impl<C: Core> Elab<C> {
             }
             break;
         }
-        if postpone == Postpone::No && !self.m.process_postponed(false) {
-            return err("universe level constraints could not be solved");
+        if postpone == Postpone::No {
+            let stuck = self.m.postponed_levels();
+            if !self.m.process_postponed(false) {
+                // Lean's `mkLevelStuckErrorMessage` for the constraints left.
+                let shown: Vec<String> = stuck.iter().map(|&(l, r)| {
+                    let (l, r) = (self.m.st().sort(l), self.m.st().sort(r));
+                    format!("{} =?= {}", self.show(l), self.show(r))
+                }).collect();
+                return err(format!("stuck at solving universe constraint\n  {}", shown.join("\n  ")));
+            }
         }
         Ok(())
     }
