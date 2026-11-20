@@ -112,7 +112,6 @@ impl<C: Core> Elab<C> {
                     }
                     let (seq, d) = (a.arg(3), dec.clone());
                     let rhs = me.do_elab_to_syntax(ctx, move |me, ctx, ty| {
-                        let seq = me.command_syntax(&seq.to_stx())?;
                         match ty {
                             Some(ty) if dependent => me.elab_do_seq_refined(ctx, ty, &seq, d.clone()),
                             _ => me.elab_do_seq(ctx, &seq, d.clone(), true),

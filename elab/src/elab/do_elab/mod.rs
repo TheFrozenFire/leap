@@ -874,14 +874,13 @@ impl<C: Core> Elab<C> {
     fn elab_live_do_elem(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>, catch_postpone: bool) -> R<Expr> {
         if let Some(r) = self.lean_meta_expand_macro(stx) {
             let s = r.map_err(Ex::error)?;
-            return self.elab_do_elem(ctx, &s, dec, catch_postpone);
+            return self.with_macro_expansion_info(stx, &s, |me| me.elab_do_elem(ctx, &s, dec, true));
         }
         let (mut lifted, stx) = self.expand_nested_actions(stx)?;
         if !lifted.is_empty() {
             lifted.push(stx);
-            return self.elab_do_elems(ctx, Rc::new(lifted), dec, catch_postpone);
+            return self.elab_do_elems(ctx, Rc::new(lifted), dec, true);
         }
-        let stx = self.expand_elem_terms(&stx)?;
         let s = self.save_elab();
         let result = self.elab_do_elem_core(ctx, &stx, dec.clone());
         if crate::tactic_dump::enabled() && let Ok(value) = result {
@@ -895,42 +894,6 @@ impl<C: Core> Elab<C> {
             }
             r => r,
         }
-    }
-
-    /// The element `stx` with the macros of its terms expanded, its sequences left to their turn and its patterns to
-    /// the elaborators that take them (which treat quotations as syntax patterns).
-    fn expand_elem_terms(&mut self, stx: &Syntax) -> R<Syntax> {
-        let Node::Node(k, args) = &*stx.0 else { return Ok(stx.clone()) };
-        let kk = &self.k;
-        if [kk.do_seq_indent, kk.do_seq_bracketed, kk.term_do, kk.do_forward, kk.expr_stx, kk.elab_to_syntax].contains(k) {
-            return Ok(stx.clone());
-        }
-        // Pattern positions (a `do` `match`'s alternatives, whose right-hand sides are sequences).
-        let pat_at = if *k == kk.do_let_else {
-            Some(3)
-        } else if *k == kk.do_pat_decl || *k == kk.let_pat_decl {
-            Some(0)
-        } else if *k == kk.do_match || *k == kk.do_catch_match {
-            Some(stx.nargs() - 1)
-        } else {
-            None
-        };
-        let compound = self.is_do_elem(stx) || [kk.do_id_decl, kk.do_pat_decl, kk.let_decl, kk.let_pat_decl, kk.let_id_decl, kk.let_id_decl_no_binders, kk.do_if_prop, kk.do_for_decl, kk.do_catch, kk.do_catch_match, kk.null].contains(k)
-            || self.contains_seq(stx);
-        if !compound {
-            return self.expand_term_macros(stx).map_err(Ex::error);
-        }
-        let mut out = Vec::with_capacity(args.len());
-        for (i, a) in args.iter().enumerate() {
-            out.push(if pat_at == Some(i) { a.clone() } else { self.expand_elem_terms(a)? });
-        }
-        Ok(Syntax::node(*k, out))
-    }
-
-    /// Whether `stx` has a sequence of the element in it (not one of a `do` term's).
-    fn contains_seq(&self, stx: &Syntax) -> bool {
-        let Node::Node(k, args) = &*stx.0 else { return false };
-        *k == self.k.do_seq_indent || *k == self.k.do_seq_bracketed || *k != self.k.term_do && args.iter().any(|a| self.contains_seq(a))
     }
 
     // Nested actions.

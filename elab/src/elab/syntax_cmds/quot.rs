@@ -216,8 +216,8 @@ impl<'a, H: Host> Q<'a, H> {
             Stx::Ident(i, _, n, pre) => Ok(Syntax::with_info(Node::Ident(*n, pre.clone()), *i)),
             Stx::Node(i, k, args) => {
                 let kind = self.kind(stx);
-                // Eager prechecking reads the original quotation syntax before expanding it.
-                if kind == "Lean.Parser.Term.precheckedQuot" {
+                // Quotation prechecking and nested-action lifting inspect the original syntax.
+                if matches!(kind.as_str(), "Lean.Parser.Term.precheckedQuot" | "Lean.Parser.Term.doSeqIndent" | "Lean.Parser.Term.doSeqBracketed") {
                     return Ok(stx.to_syntax());
                 }
                 if self.is_quot(stx) || kind == "Lean.Parser.Tactic.quotSeq" {
