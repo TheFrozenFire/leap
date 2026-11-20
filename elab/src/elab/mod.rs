@@ -120,7 +120,11 @@ pub struct Scope {
     pub noncomputable: bool,
     /// An enclosing `public section` (Lean's `Scope.isPublic`): in a `module` file, its declarations are public.
     pub public: bool,
-    /// The `variable`s in scope.
+    /// The `variable` binders as Lean keeps them (`Scope.varDecls`, after `replaceBinderAnnotation`).
+    pub var_decls: Vec<Syntax>,
+    /// One unique name per identifier of `var_decls` (`Scope.varUIds`).
+    pub var_uids: Vec<Name>,
+    /// The `variable`s in scope, from `var_decls` and `var_uids`.
     pub vars: Vec<decl::Var>,
     /// The `set_option`s in force, in order, over the project's options (Lean's `Scope.opts`).
     pub options: Vec<(String, String)>,
@@ -256,6 +260,8 @@ pub struct Elab<C: Core> {
     pub command_aux_name_idx: usize,
     /// The enclosing scopes, outermost first.
     pub scopes: Vec<command::OuterScope>,
+    /// Changes whenever `scopes` does (a scope pushed or popped, Lean's scopes taken up).
+    pub scope_generation: u64,
     /// The effects of the commands since `take_effects`.
     pub effects: command::CommandEffects,
     /// The parser state the current command was parsed in, for the syntax commands and quotations.
@@ -506,6 +512,7 @@ impl<C: Core> Elab<C> {
             scope: Scope::default(),
             project_options: Vec::new(),
             scopes: Vec::new(),
+            scope_generation: 0,
             file_namespaces: rustc_hash::FxHashSet::default(),
             new_namespaces: Vec::new(),
             new_entries: Vec::new(),
