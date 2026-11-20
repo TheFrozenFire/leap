@@ -120,6 +120,16 @@ impl Meta {
         self.st.pool.give(cache);
         r
     }
+    /// Expand an assignment in its declaration's local context. A nested goal may have
+    /// replaced a hypothesis with a definitionally equal declaration of the same FVarId.
+    fn instantiate_assignment(&mut self, m: u32, v: Expr, cache: &mut TCache) -> Expr {
+        let value = self.imv(v, cache);
+        if value == v { return v; }
+        let value = self.fvars_in_context(self.mdecl(m).lctx, value);
+        self.reassign_pub(m, value);
+        value
+    }
+
     pub fn instantiate_levels(&mut self, us: Levels) -> Levels {
         if self.st.lv.list_flags(us) & crate::level::HAS_MVAR == 0 {
             return us;
@@ -172,13 +182,7 @@ impl Meta {
                 if us2 == us { e } else { self.st.cnst_l(c, us2) }
             }
             E::MVar(m) => match self.assignment(m) {
-                Some(v) => {
-                    let v2 = self.imv(v, cache);
-                    if v2 != v {
-                        self.reassign_pub(m, v2);
-                    }
-                    v2
-                }
+                Some(v) => self.instantiate_assignment(m, v, cache),
                 None => e,
             },
             // These heads cannot become lambdas. Walking the shared prefixes keeps the same left-to-right
@@ -200,10 +204,7 @@ impl Meta {
                         }
                         let rebuild = |st: &mut crate::env::Store| if changed { st.apps(f, &args) } else { e };
                         if let Some(v) = self.assignment(m) {
-                            let v2 = self.imv(v, cache);
-                            if v2 != v {
-                                self.reassign_pub(m, v2);
-                            }
+                            let v2 = self.instantiate_assignment(m, v, cache);
                             // `betaRev (useZeta := true)`.
                             let r = self.st.beta_zeta(v2, &args);
                             // Beta may expose new assigned heads.
@@ -427,7 +428,7 @@ impl Meta {
 
     fn elim_mvar(&mut self, xs: &[u32], m: u32, args: &[Expr], cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
         let decl = self.mvars[m as usize].clone();
-        let to_revert: Vec<u32> = xs.iter().copied().filter(|&x| self.ctx_contains(decl.lctx, x)).collect();
+        let to_revert: Vec<u32> = xs.iter().filter_map(|&x| self.local_fvar(decl.lctx, x)).collect();
         let args2: Vec<Expr> = args.iter().map(|&a| self.elim(xs, a, cache)).collect::<R<_>>()?;
         let mv = self.st.mvar(m);
         if to_revert.is_empty() {
@@ -537,13 +538,13 @@ impl Meta {
             }
             match self.st.get(e) {
                 E::FVar(x) => {
-                    if xs.contains(&x) {
+                    if self.st.fvar_pos(xs, x).is_some() {
                         return true;
                     }
                 }
                 E::MVar(m) => {
                     let c = self.mvars[m as usize].lctx;
-                    if xs.iter().any(|&x| self.ctx_contains(c, x)) {
+                    if xs.iter().any(|&x| self.local_fvar(c, x).is_some()) {
                         return true;
                     }
                 }

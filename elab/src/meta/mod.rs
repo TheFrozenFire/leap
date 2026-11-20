@@ -1088,6 +1088,43 @@ impl Meta {
         }
         false
     }
+    /// The immutable declaration representing this Lean FVarId in `ctx`.
+    pub fn local_fvar(&self, ctx: Ctx, x: u32) -> Option<u32> {
+        if ctx == UNDECLARED { return None; }
+        if self.ctx_contains(ctx, x) { return Some(x); }
+        if self.st.fvar_alias.is_empty() { return None; }
+        let root = self.st.fvar_root(x);
+        let mut c = ctx;
+        while c.0 != 0 {
+            let node = self.ctx_nodes[c.0 as usize];
+            if self.st.fvar_root(node.fvar) == root { return Some(node.fvar); }
+            c = node.prev;
+        }
+        None
+    }
+
+    /// Read an open term produced in another local context using this context's
+    /// declarations for the same Lean free variables. Unrelated variables stay free.
+    fn fvars_in_context(&mut self, ctx: Ctx, e: Expr) -> Expr {
+        if self.st.fvar_alias.is_empty() || !self.st.has_fvar(e) || ctx == UNDECLARED || ctx.0 == 0 {
+            return e;
+        }
+        let mut locals = FxHashMap::default();
+        let mut c = ctx;
+        while c.0 != 0 {
+            let node = self.ctx_nodes[c.0 as usize];
+            locals.entry(self.st.fvar_root(node.fvar)).or_insert(node.fvar);
+            c = node.prev;
+        }
+        self.st.replace(e, &mut |st, t, _| {
+            if !st.has_fvar(t) { return Some(t); }
+            if let E::FVar(x) = st.get(t) {
+                return Some(locals.get(&st.fvar_root(x)).map_or(t, |&local| st.fvar(local)));
+            }
+            None
+        })
+    }
+
     /// The newest declaration named `name`, indexed over persistent context prefixes.
     pub fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32> {
         if c.0 == 0 { return None; }
