@@ -55,8 +55,21 @@ pub(super) struct StructureFieldView {
     private: bool,
     protected: bool,
     ty: Option<Syntax>,
-    default: Option<Syntax>,
-    tactic: Option<Syntax>,
+    default: Option<FieldDefaultSyntax>,
+}
+
+#[derive(Clone)]
+enum FieldDefaultSyntax {
+    Value(Syntax),
+    Tactic(Syntax),
+}
+
+/// A default is elaborated after the full field telescope has been opened.
+struct DefaultSite<'a> {
+    field: &'a StructureFieldView,
+    local: Expr,
+    /// New fields reuse their elaborated binders. Overrides elaborate the binders on their own syntax.
+    new_field_binders: Option<usize>,
 }
 
 /// The open constructor field telescope and its updates to the shared header parameters.
@@ -140,6 +153,8 @@ pub(super) struct ResolutionOrder {
 struct StructureFields {
     state: StructureState,
     copied_fields: Vec<(Name, Name, Syntax)>,
+    /// The projection identifying each inherited data field at its source.
+    inherited_projections: rustc_hash::FxHashMap<Name, Name>,
     stored: Vec<Expr>,
     /// Non-constructor locals and their expressions in the constructor telescope.
     replacements: Vec<(u32, Expr)>,
@@ -508,10 +523,10 @@ impl<C: Core> Elab<C> {
         };
         let mut members = StructureFields {
             state, stored: vec![], replacements: vec![], names: vec![], ancestors: vec![],
-            parent_lets: vec![], inherited: 0, copied_fields: vec![],
+            parent_lets: vec![], inherited: 0, copied_fields: vec![], inherited_projections: Default::default(),
         };
         let mut parents_with_locals = Vec::new();
-        let mut defaults: Vec<(u32, Name, usize, Syntax)> = Vec::new();
+        let mut defaults = Vec::new();
         if parents.nargs() > 0 {
             for p in parents.arg(0).arg(1).args().iter().filter(|p| p.atom_val().is_none()) {
                 let parent = self.with_ref(p, |me| me.structure_parent(p, class, &mut members, result, mutual, &parents_with_locals))?;
@@ -522,50 +537,63 @@ impl<C: Core> Elab<C> {
         members.inherited = members.names.len();
         for field in &view.fields {
             let (id, n, bi) = (&field.id, field.name, field.bi);
-            let (ty_stx, default, tactic) = (&field.ty, &field.default, &field.tactic);
+            let ty_stx = &field.ty;
             let raw_binders = field.binders.args();
             let exporting = self.exporting();
             if self.m.st_ref().names.is_private(field.decl) { self.set_exporting(false); }
             let field_result = self.with_ref(id, |me| {
-                if let Some(inherited) = me.structure_field_local(&members, n) {
-                    let id = me.m.fvar_id(inherited);
-                    let is_parent = members.parent_lets.contains(&id) || members.state.subobjects.iter().any(|&(p, _)| p == n);
-                    let was_inherited = members.names[..members.inherited].contains(&n);
-                    if !was_inherited || is_parent {
-                        return err(format!("field '{}' has already been declared in a parent structure", me.m.st_ref().names.display(n)));
-                    }
-                    if let Some(value) = default.as_ref() {
-                        if defaults.iter().any(|&(x, _, _, _)| x == id) {
-                            return err(format!("field '{}' already has a default value", me.m.st_ref().names.display(n)));
-                        }
-                        let mut val = value.clone();
-                        if let Some(ty) = ty_stx {
-                            let null = Syntax::node(me.k.null, vec![ty.clone()]);
-                            val = Syntax::node(me.k.type_ascription, vec![Syntax::atom("("), val, Syntax::atom(":"), null, Syntax::atom(")")]);
-                        }
-                        if !raw_binders.is_empty() {
-                            let bs = Syntax::node(me.k.null, raw_binders.to_vec());
-                            let ret = Syntax::node(me.k.null, vec![]);
-                            let basic = Syntax::node(me.k.basic_fun, vec![bs, ret, Syntax::atom("=>"), val]);
-                            val = Syntax::node(me.k.fun_, vec![Syntax::atom("fun"), basic]);
-                        }
-                        defaults.push((id, n, 0, val));
-                        return Ok(());
-                    }
-                    if let Some(tac) = tactic
-                        && raw_binders.is_empty()
-                        && ty_stx.is_none()
-                    {
-                        let proj = field.decl;
-                        let c = me.m.st().names.str(proj, "_autoParam");
-                        me.declare_tactic_syntax(tac, c, crate::modules::Exported::AsIs)?;
-                        members.state.auto_params.push((n, c));
-                        return Ok(());
-                    }
-                    return err(format!("field '{}' has already been declared in a parent structure", me.m.st_ref().names.display(n)));
-                }
                 let mut field_ids: Vec<u32> = members.stored.iter().map(|&x| me.m.fvar_id(x)).collect();
                 field_ids.extend(members.replacements.iter().map(|&(id, _)| id));
+                if let Some(inherited) = me.structure_field_local(&members, n) {
+                    let names = &me.m.st_ref().names;
+                    let field_name = names.display(n);
+                    if let Some(p) = parents_with_locals.iter().find(|p| p.field == n) {
+                        return err(format!("Field `{field_name}` has already been declared as a projection for parent `{}`", names.display(p.structure)));
+                    }
+                    if let Some(p) = members.ancestors.iter().find(|p| p.local == Some(inherited)) {
+                        let parents: Vec<_> = parents_with_locals.iter().map(|p| format!("`{}`", names.display(p.structure))).collect();
+                        let source = match parents.as_slice() {
+                            [one] => format!("this structure's immediate parent {one}"),
+                            [a, b] => format!("one of this structure's immediate parents {a} or {b}"),
+                            [first @ .., last] => format!("one of this structure's immediate parents {}, or {last}", first.join(", ")),
+                            [] => unreachable!("an inherited parent has a direct parent"),
+                        };
+                        return err(format!("Field `{field_name}` has already been declared as a projection for an indirect parent structure `{}`\n\nNote: This projection was inherited from {source}", names.display(p.s)));
+                    }
+                    if !members.names[..members.inherited].contains(&n) {
+                        return err(format!("Field `{field_name}` has already been declared"));
+                    }
+                    let Some(default) = &field.default else {
+                        return err(format!("Field `{field_name}` has already been declared in a parent structure"));
+                    };
+                    if me.info.enabled {
+                        let proj = members.inherited_projections[&n];
+                        let params = me.m.env().get(proj).expect("an inherited field projection").lparams.clone();
+                        let levels: Vec<_> = params.into_iter().map(|p| me.m.st().lv.param(p)).collect();
+                        let c = me.m.st().cnst(proj, &levels);
+                        me.add_term_info(id, c, None, None, super::info_tree::Elaborator::Anonymous, false);
+                        me.push_info_leaf(super::info_tree::Info::FieldRedecl { stx: id.clone() });
+                    }
+                    match default {
+                        FieldDefaultSyntax::Value(_) => {
+                            let (_, overrides) = me.elab_param_info_updates(struct_params, raw_binders, &field_ids)?;
+                            if !overrides.is_empty() {
+                                let params = overrides.iter().map(|&(i, _)| me.show(struct_params[i])).collect::<Vec<_>>().join(", ");
+                                return err(format!("Cannot override structure parameter binder kinds when overriding the default value: {params}"));
+                            }
+                        }
+                        FieldDefaultSyntax::Tactic(_) => {
+                            if let Some(ty) = ty_stx {
+                                return me.with_ref(ty, |_| err(format!("Invalid field: Unexpected type for field `{field_name}` when setting auto-param tactic for inherited field")));
+                            }
+                            if !raw_binders.is_empty() {
+                                return me.with_ref(&field.binders, |_| err(format!("Invalid field: Unexpected binders for field `{field_name}` when setting auto-param tactic for inherited field")));
+                            }
+                        }
+                    }
+                    defaults.push(DefaultSite { field, local: inherited, new_field_binders: None });
+                    return Ok(());
+                }
                 let (binders, overrides) = me.elab_param_info_updates(struct_params, raw_binders, &field_ids)?;
                 if !overrides.is_empty() {
                     members.state.param_overrides.push((n, overrides));
@@ -608,16 +636,8 @@ impl<C: Core> Elab<C> {
                 }
                 let x = me.m.push_local(n, t, None, bi, false);
                 me.add_local_var_info(id, x);
-                if let Some(v) = default {
-                    defaults.push((me.m.fvar_id(x), n, nbinders, v.clone()));
-                }
-                // `elabStructFieldDefaults`' auto-param: the tactic's syntax declared as `S.x._autoParam`, the
-                // constructor's field `autoParam T S.x._autoParam` (`mkCtor`).
-                if let Some(tac) = tactic {
-                    let proj = field.decl;
-                    let c = me.m.st().names.str(proj, "_autoParam");
-                    me.declare_tactic_syntax(tac, c, crate::modules::Exported::AsIs)?;
-                    members.state.auto_params.push((n, c));
+                if field.default.is_some() {
+                    defaults.push(DefaultSite { field, local: x, new_field_binders: Some(nbinders) });
                 }
                 members.stored.push(x);
                 Ok(())
@@ -625,7 +645,7 @@ impl<C: Core> Elab<C> {
             self.set_exporting(exporting);
             field_result?;
         }
-        let mut selected = self.elab_field_defaults(&defaults, &members.ancestors)?;
+        let mut selected = self.elab_field_defaults(&defaults, &mut members)?;
         self.synthesize(Postpone::No)?;
         let direct: Vec<_> = parents_with_locals.iter().map(|p| p.structure).collect();
         let order = self.structure_resolution_order(name, &direct, false).names;
@@ -738,39 +758,72 @@ impl<C: Core> Elab<C> {
     /// Elaborate each default under its field binders, excluding itself and its forward dependencies.
     fn elab_field_defaults(
         &mut self,
-        defaults: &[(u32, Name, usize, Syntax)],
-        ancestors: &[Ancestor],
+        defaults: &[DefaultSite<'_>],
+        members: &mut StructureFields,
     ) -> R<rustc_hash::FxHashMap<Name, FieldDefault>> {
         let mut values = rustc_hash::FxHashMap::default();
-        for (x, n, nbinders, stx) in defaults {
-            let saved = self.m.lctx();
-            let deps = self.collect_forward_deps(&[*x], false);
-            let c = self.m.ctx_erase(saved, &deps);
-            self.m.set_lctx(c);
-            let r = (|| {
-                let mut ty = self.m.fdecl(*x).ty;
-                let mut ys = Vec::new();
-                for _ in 0..*nbinders {
-                    let E::Pi(y, bi, d, b) = self.m.st_ref().get(ty) else { unreachable!("a field's type binds its binders") };
-                    let d = self.m.st().instantiate_rev(d, &ys);
-                    ys.push(self.m.push_local(y, d, None, bi, false));
-                    ty = b;
+        let mut seen = rustc_hash::FxHashSet::default();
+        for site in defaults {
+            let field = site.field;
+            let name = field.name;
+            let exporting = self.exporting();
+            if self.m.st_ref().names.is_private(field.decl) { self.set_exporting(false); }
+            let result = self.with_ref(&field.id, |me| {
+                if !seen.insert(name) {
+                    return err(format!("A default value for field `{}` has already been set for this structure", me.m.st_ref().names.display(name)));
                 }
-                let ty = self.m.st().instantiate_rev(ty, &ys);
-                let v = self.elab_ensuring(stx, Some(ty))?;
-                self.m.mk_lambda(&ys, v)
-            })();
-            self.m.set_lctx(saved);
-            let value = r?;
-            self.solve_parent_mvars(value, ancestors)?;
-            let inst = self.m.instantiate_mvars(value);
-            self.register_custom_error_if_mvar(inst, stx, |el| {
-                format!("Failed to infer default value for field `{}`", el.m.st_ref().names.display(*n)).into()
+                match field.default.as_ref().expect("default site") {
+                    FieldDefaultSyntax::Tactic(tactic) => {
+                        let c = me.m.st().names.str(field.decl, "_autoParam");
+                        me.declare_tactic_syntax(tactic, c, crate::modules::Exported::AsIs)?;
+                        members.state.auto_params.push((name, c));
+                    }
+                    FieldDefaultSyntax::Value(stx) => {
+                        let x = me.m.fvar_id(site.local);
+                        let saved = me.m.lctx();
+                        let deps = me.collect_forward_deps(&[x], false);
+                        let ctx = me.m.ctx_erase(saved, &deps);
+                        me.m.set_lctx(ctx);
+                        let value = me.elab_field_value(site, stx);
+                        me.m.set_lctx(saved);
+                        let value = value?;
+                        me.solve_parent_mvars(value, &members.ancestors)?;
+                        let inst = me.m.instantiate_mvars(value);
+                        me.register_custom_error_if_mvar(inst, stx, |el| {
+                            format!("Failed to infer default value for field `{}`", el.m.st_ref().names.display(name)).into()
+                        });
+                        me.register_level_error(value, stx, crate::meta::LevelErrorSite::FieldDefault(name));
+                        values.insert(name, FieldDefault { field: name, value, inherited: false });
+                    }
+                }
+                Ok(())
             });
-            self.register_level_error(value, stx, crate::meta::LevelErrorSite::FieldDefault(*n));
-            values.insert(*n, FieldDefault { field: *n, value, inherited: false });
+            self.set_exporting(exporting);
+            result?;
         }
         Ok(values)
+    }
+
+    fn elab_field_value(&mut self, site: &DefaultSite<'_>, stx: &Syntax) -> R<Expr> {
+        let x = self.m.fvar_id(site.local);
+        let ty = self.m.fdecl(x).ty;
+        if let Some(nbinders) = site.new_field_binders {
+            let (ys, ty) = self.forall_bounded(ty, nbinders);
+            let value = self.elab_ensuring(stx, Some(ty))?;
+            self.m.mk_lambda(&ys, value)
+        } else {
+            let mut value = stx.clone();
+            if let Some(ty) = &site.field.ty {
+                let spec = Syntax::node(self.k.null, vec![ty.clone()]);
+                value = Syntax::node(self.k.type_ascription, vec![Syntax::atom("("), value, Syntax::atom(":"), spec, Syntax::atom(")")]);
+            }
+            if site.field.binders.nargs() > 0 {
+                let ret = Syntax::node(self.k.null, vec![]);
+                let body = Syntax::node(self.k.basic_fun, vec![site.field.binders.clone(), ret, Syntax::atom("=>"), value]);
+                value = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), body]);
+            }
+            self.elab_ensuring(&value, Some(ty))
+        }
     }
 
     fn check_structure_defaults(&mut self, state: &StructureState) -> R<()> {
@@ -1025,6 +1078,7 @@ impl<C: Core> Elab<C> {
             } else {
                 let x = self.m.push_local(name, ty, None, f.bi, false);
                 members.names.push(name);
+                members.inherited_projections.insert(name, f.proj_fn);
                 if let Some(p) = projection {
                     members.replacements.push((self.m.fvar_id(x), p));
                 } else {

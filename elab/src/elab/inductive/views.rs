@@ -1,5 +1,5 @@
 //! Source references the mutual inductive driver publishes before elaborating any of its members.
-use super::{StructureView, StructureFieldView, StructureFields};
+use super::{FieldDefaultSyntax, StructureView, StructureFieldView, StructureFields};
 use crate::core::Core;
 use crate::expr::BI;
 use crate::elab::Elab;
@@ -68,9 +68,9 @@ impl<C: Core> Elab<C> {
                 let spec = sig.arg(1);
                 let ty = if spec.kind() == me.k.type_spec { Some(spec.arg(1)) }
                     else if spec.nargs() > 0 { Some(spec.arg(0).arg(1)) } else { None };
-                let (default, tactic) = if val.nargs() == 0 { (None, None) }
-                    else if val.arg(0).kind() == me.k.binder_tactic { (None, Some(val.arg(0).arg(2))) }
-                    else { (Some(val.arg(0).arg(1)), None) };
+                let default = if val.nargs() == 0 { None }
+                    else if val.arg(0).kind() == me.k.binder_tactic { Some(FieldDefaultSyntax::Tactic(val.arg(0).arg(2))) }
+                    else { Some(FieldDefaultSyntax::Value(val.arg(0).arg(1))) };
                 for id in ids {
                     let raw = id.ident_name().unwrap_or(Name::ANON);
                     let name = me.m.st().names.erase_macro_scopes(raw);
@@ -81,7 +81,7 @@ impl<C: Core> Elab<C> {
                     let decl = if private { me.mk_private_name(decl) } else { decl };
                     fields.push(StructureFieldView {
                         id, name, decl, binders: sig.arg(0), doc: mods.arg(0), bi, private, protected,
-                        ty: ty.clone(), default: default.clone(), tactic: tactic.clone(),
+                        ty: ty.clone(), default: default.clone(),
                     });
                 }
                 Ok(())
