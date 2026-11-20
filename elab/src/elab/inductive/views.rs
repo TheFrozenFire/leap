@@ -18,18 +18,18 @@ struct DeclRef {
 }
 
 impl<C: Core> Elab<C> {
-    fn structure_visibility_error(&self, message: &str, whole: &Syntax, hint: &str,
+    fn structure_visibility_error(&mut self, message: &str, whole: &Syntax, hint: &str,
         edit: Option<HintSuggestion>) -> Ex {
         let mut msg = ErrMsg::from(message);
         if let Some(edit) = edit {
             let mods = whole.arg(0).set_arg(0, Syntax::node(self.k.null, Vec::new()));
             let edit = edit.with_preview(whole.set_arg(0, mods));
-            msg = self.with_message_hint(msg, whole.clone(), hint, vec![edit]);
+            msg = self.with_message_hint(msg, whole.clone(), hint.to_owned(), vec![edit]);
         }
         Ex::Error(msg)
     }
 
-    fn redundant_private(&self, whole: &Syntax, description: &str, hint: &str) -> Ex {
+    fn redundant_private(&mut self, whole: &Syntax, description: &str, hint: &str) -> Ex {
         let mods = whole.arg(0);
         let edit = matches!(mods.head_info(), Some(crate::syntax::Info::Orig { .. }))
             .then(|| mods.arg(2).range_with_trailing()).flatten()
@@ -37,7 +37,7 @@ impl<C: Core> Elab<C> {
         self.structure_visibility_error(description, whole, hint, edit)
     }
 
-    fn require_private_ctor(&self, ctor: &Syntax) -> Ex {
+    fn require_private_ctor(&mut self, ctor: &Syntax) -> Ex {
         let edit = (|| {
             if !matches!(ctor.head_info(), Some(crate::syntax::Info::Orig { .. })) { return None; }
             let mods = ctor.arg(0);

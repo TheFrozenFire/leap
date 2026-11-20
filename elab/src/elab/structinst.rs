@@ -199,7 +199,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `getStructName`: postponed while the expected type is unknown, then the structure of the expected type
     /// (`Some` of it in whnf), else that of the first source (`useSource`).
     fn struct_inst_name(&mut self, expected: Option<Expr>, srcs: &[ExplicitSource]) -> R<(Name, Option<Expr>)> {
-        let type_error = |me: &Self, message: &str, ty: Expr| {
+        let type_error = |me: &mut Self, message: &str, ty: Expr| {
             let parts = vec![MessagePart::Text(message.into()), MessagePart::Indent(ty)];
             Ex::Error(me.message_from_parts(parts))
         };
@@ -311,10 +311,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// Look up a generated flat constructor in the declaration environment at this use site.
-    fn flat_constructor(&mut self, ctor: Name) -> R<&crate::env::Const> {
+    fn flat_constructor<T>(&mut self, ctor: Name, read: impl FnOnce(&crate::env::Const) -> T) -> R<T> {
         let flat = self.m.st().names.str_scoped(ctor, "_flat_ctor");
         if let Some(c) = self.structure_aux_info(flat) {
-            return Ok(c);
+            return Ok(read(c));
         }
         let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(flat));
         let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownConstant(flat), args: Vec::new() };
@@ -342,8 +342,7 @@ impl<C: Core> Elab<C> {
             let name = self.private_to_user(sname);
             return err(format!("invalid {{...}} notation, constructor for `{}` is marked as private", self.m.st_ref().names.display(name)));
         }
-        let info = self.flat_constructor(ctor)?;
-        let (flat, cty, lps) = (info.name, info.ty, info.lparams.clone());
+        let (flat, cty, lps) = self.flat_constructor(ctor, |c| (c.name, c.ty, c.lparams.clone()))?;
         let us: Vec<Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
         let mut t = self.m.st().instantiate_lparams(cty, &lps, &us);
         let mut params = Vec::with_capacity(nparams as usize);
@@ -708,7 +707,7 @@ impl<C: Core> Elab<C> {
             let E::Const(_, us) = me.m.st_ref().get(h) else { return Ok(StructVisit::Done(e)) };
             let Some((ctor, np, _)) = me.m.one_ctor_induct(parent) else { return Ok(StructVisit::Done(e)) };
             if params.len() != np as usize { return Ok(StructVisit::Done(e)); }
-            let flat = me.flat_constructor(ctor)?.name;
+            let flat = me.flat_constructor(ctor, |c| c.name)?;
             let val = me.structure_aux_value(flat, us)?;
             let mut args = Vec::with_capacity(params.len() + values.len());
             for p in params {

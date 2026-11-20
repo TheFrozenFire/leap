@@ -362,7 +362,7 @@ impl<C: Core> Elab<C> {
             E::Const(sn, us) => self.m.info().structures.get(&sn).map(|info| (info, us)),
             _ => None,
         };
-        let projection_error = |el: &Self, reason: String| {
+        let projection_error = |el: &mut Self, reason: String| {
             use crate::meta::MessagePart;
             let parts = vec![
                 MessagePart::Text(format!("AppBuilder for `mkProjection`, {reason}")),
@@ -394,6 +394,7 @@ impl<C: Core> Elab<C> {
                 Err(_) => self.m.restore(saved),
             }
         }
-        Err(projection_error(self, format!("invalid field name '{}' for", self.m.st_ref().names.display(field))))
+        let reason = format!("invalid field name '{}' for", self.m.st_ref().names.display(field));
+        Err(projection_error(self, reason))
     }
 }
