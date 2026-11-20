@@ -23,6 +23,8 @@ A module that fails is stood in for by stock's export of it, so that its importe
 
 `OUT/inputs` holds the filtered stock module and metadata exports, parser input, source links, module owners and expected module list. Its kernel input exports only the external bootstrap imports: declarations of packages being built never enter the kernel base. `OUT/build` holds the combined build and module artifacts; `OUT/packages/P` holds each package's status rows and links to its artifacts. `OUT/summary.json` reports completeness and the headline: compatible modules built on own imports out of all selected modules, dependencies included. Dependency validation runs separately from the fast per-head regression lane, with the project import union before the complete Mathlib library.
 
+File builds load the Lake workspace once and use each module’s resolved build-type, package and library `leanOptions`. Weak options apply when the frontend or a header import has registered them. For a source tree assembled from several packages, `leap-elab build … OUT --lake-workspace DIR [MODULE...]` selects the workspace that owns the targets. The dependency harness supplies it for mixed builds.
+
 ## The numbers
 
 | number | what |
