@@ -793,6 +793,30 @@ impl Store {
         self.beta(f, &args)
     }
     /// Whether `e` mentions an expression metavariable (and so might change).
+    /// Lean's `Expr.collectMVars`. A shared subtree contributes its expression
+    /// metavariables once, in source traversal order.
+    pub fn expr_mvars(&self, roots: impl IntoIterator<Item = Expr>) -> Vec<u32> {
+        let mut ids = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut stack = Vec::new();
+        for root in roots {
+            if !self.has_mvar(root) { continue; }
+            stack.push(root);
+            while let Some(e) = stack.pop() {
+                if !self.has_mvar(e) || !seen.insert(e) { continue; }
+                match self.get(e) {
+                    E::MVar(id) => ids.push(id),
+                    E::App(f, a) => stack.extend([a, f]),
+                    E::Pi(_, _, t, b) | E::Lam(_, _, t, b) => stack.extend([b, t]),
+                    E::Let(_, t, v, b, _) => stack.extend([b, v, t]),
+                    E::MData(_, e) | E::Proj(_, _, e) => stack.push(e),
+                    _ => {}
+                }
+            }
+        }
+        ids
+    }
+
     pub fn has_mvar(&self, e: Expr) -> bool {
         self.ex.flags(e) & F_MVAR != 0
     }

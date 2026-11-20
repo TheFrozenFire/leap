@@ -318,6 +318,15 @@ impl<C: Core> Elab<C> {
             *header = self.m.mk_binding(false, &used, *header, false)?;
             *header = self.m.instantiate_mvars(*header);
         }
+        // Parameter unification may have assigned holes in the constructor types.
+        for ctor in ctors_of.iter_mut().flatten() {
+            ctor.ty = self.m.instantiate_mvars(ctor.ty);
+        }
+        let types = headers.iter().zip(&ctors_of).flat_map(|(&ty, ctors)| {
+            std::iter::once(ty).chain(ctors.iter().map(|ctor| ctor.ty))
+        });
+        let pending = self.m.st_ref().expr_mvars(types);
+        self.log_unassigned_and_abort(&pending)?;
         let exporting = self.exporting();
         self.set_exporting(false);
         let checked = self.infer_inductive_universes(&mut headers, &mut ctors_of, &structures, &inds, promoted, views);
