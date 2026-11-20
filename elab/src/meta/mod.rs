@@ -310,6 +310,8 @@ pub struct Opts {
     pub backward_linear_no_confusion_type: bool,
     /// `simprocs`
     pub simprocs: bool,
+    /// `diagnostics`
+    pub diagnostics: bool,
 }
 
 impl Default for Opts {
@@ -337,6 +339,7 @@ impl Default for Opts {
             bootstrap_gen_matcher_code: true,
             backward_linear_no_confusion_type: true,
             simprocs: true,
+            diagnostics: false,
         }
     }
 }
@@ -368,6 +371,7 @@ impl Opts {
             "bootstrap.genMatcherCode" => self.bootstrap_gen_matcher_code = on,
             "backward.linearNoConfusionType" => self.backward_linear_no_confusion_type = on,
             "simprocs" => self.simprocs = on,
+            "diagnostics" => self.diagnostics = on,
             _ => {}
         }
     }
