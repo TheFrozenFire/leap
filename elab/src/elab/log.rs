@@ -109,12 +109,35 @@ impl<C: Core> Elab<C> {
         let errors = self.messages.errors_since(0);
         let messages = std::mem::take(&mut self.messages);
         // `line:column[-line:column]: severity[(name)]: text`, `SerialMessage.toString`'s parts.
-        self.module_messages.extend(messages.iter().map(|m| {
+        for m in messages.iter() {
             let end = m.end.map_or(String::new(), |(l, c)| format!("-{l}:{c}"));
             let name = m.name.as_ref().map_or(String::new(), |n| format!("({n})"));
-            format!("{}:{}{end}: {}{name}: {}", m.line, m.column, m.severity.label(), m.text)
-        }));
+            self.module_line(format!("{}:{}{end}: {}{name}: {}", m.line, m.column, m.severity.label(), m.text));
+        }
         errors
+    }
+
+    /// What Lean code writes to the process's standard output or error while the module elaborates: `lean` prints it
+    /// where it is written, after the earlier commands' messages and before the current command's own, which it prints
+    /// when the command ends. The module's message lines take it verbatim.
+    pub(crate) fn print_console(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let (body, open) = match text.strip_suffix('\n') { Some(body) => (body, false), None => (text, true) };
+        for line in body.split('\n') {
+            self.module_line(line.to_string());
+        }
+        self.console_open = open;
+    }
+
+    /// Add `line` to the module's message lines, continuing a line the module printed without ending it.
+    fn module_line(&mut self, line: String) {
+        match self.module_messages.last_mut() {
+            Some(last) if self.console_open => last.push_str(&line),
+            _ => self.module_messages.push(line),
+        }
+        self.console_open = false;
     }
 
     pub(crate) fn logged_errors_message(&mut self) -> String {
@@ -124,6 +147,7 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn take_module_messages(&mut self) -> Vec<String> {
         self.command_logged_errors();
+        self.console_open = false;
         std::mem::take(&mut self.module_messages)
     }
 }
@@ -170,6 +194,19 @@ mod tests {
         el.log_exception(&Ex::Abort).unwrap();
         el.log_exception(&Ex::AbortTactic).unwrap();
         assert_eq!(el.take_module_messages(), ["1:0: info: first", "1:0: warning: keep"]);
+    }
+
+    #[test]
+    fn printed_output_precedes_the_command_messages_verbatim() {
+        let mut el = elab();
+        let r = Syntax::missing();
+        el.log_at(&r, Severity::Information, "first".into()).unwrap();
+        el.command_logged_errors();
+        el.log_at(&r, Severity::Warning, "own".into()).unwrap();
+        el.print_console("a\n\nb");
+        el.print_console("c\n");
+        el.print_console("d");
+        assert_eq!(el.take_module_messages(), ["1:0: info: first", "a", "", "bc", "d1:0: warning: own"]);
     }
 
 }

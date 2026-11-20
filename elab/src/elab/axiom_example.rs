@@ -137,7 +137,13 @@ impl<C: Core> Elab<C> {
         let parent = std::mem::replace(&mut self.m, inner);
         // Outside the header and body, on the command's name generator, whose forks outlast the environment.
         let outer = std::mem::replace(&mut self.in_example, true);
-        let r = self.with_command_aux_names(|me| me.elab_declaration(&c, &vars));
+        // Added, given its attributes and compiled in the branch, as Lean adds an example in the environment it
+        // discards (`withoutModifyingEnv`): its messages (compiler traces) stay, its constants and code go with the branch.
+        let r = self.with_command_aux_names(|me| {
+            let r = me.elab_declaration(&c, &vars);
+            me.file_declaration_add(std::slice::from_ref(&c), &[name], false, r)
+        });
+        let r = r.and_then(|()| self.lean_meta_compile());
         self.freeze_info_trees();
         let inner = std::mem::replace(&mut self.m, parent);
         self.m.restore_realization(inner);
