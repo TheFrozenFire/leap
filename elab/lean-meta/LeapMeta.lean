@@ -1123,19 +1123,17 @@ def pendingCompilations (env : Environment) : Array Compiler.LCNF.PostponedCompi
       out := out.push e
   return out
 
-/-- The entries extension `ext` exports from `env`'s state at the exported and at the private level (its
-`exportEntriesFn`: what `.olean` and `.olean.private` store). The postponed compilations a module exports are the
+/-- The entries extension `ext` exports at each olean level. The postponed compilations a module exports are the
 ones still pending, which its importers resume when they need them. -/
 unsafe def exportEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
-    Array EnvExtensionEntry × Array EnvExtensionEntry :=
+    OLeanEntries (Array EnvExtensionEntry) :=
   if ext.name == Compiler.LCNF.postponedCompileDeclsExt.name then
-    (#[], (pendingCompilations env).map unsafeCast)
+    ⟨#[], #[], (pendingCompilations env).map unsafeCast⟩
   else
     let mode := match ext.toEnvExtension.asyncMode with
       | .async _ => .sync
       | m => m
-    let oe := ext.exportEntriesFn env (ext.getState (asyncMode := mode) env)
-    (oe.exported, oe.private)
+    ext.exportEntriesFn env (ext.getState (asyncMode := mode) env)
 
 /-- The state of Lean's `exportedAxiomsExt` (`Lean.Util.CollectAxioms`, private there): each imported module's entries,
 sorted by `Name.quickLt`. -/
@@ -1685,10 +1683,9 @@ the private level, as `.olean` stores them: the extension's `exportEntriesFn` on
 entries added, in `env`. -/
 unsafe def recordsExportUnsafe (env : Environment)
     (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) (entries : Array EnvExtensionEntry) :
-    IO (Array EnvExtensionEntry × Array EnvExtensionEntry) := do
+    IO (OLeanEntries (Array EnvExtensionEntry)) := do
   let s ← ext.addImportedFn #[] { env, opts := {} }
-  let oe := ext.exportEntriesFn env (entries.foldl ext.addEntryFn s)
-  return (oe.exported, oe.private)
+  return ext.exportEntriesFn env (entries.foldl ext.addEntryFn s)
 
 
 

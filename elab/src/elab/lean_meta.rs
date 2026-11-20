@@ -1772,8 +1772,8 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
 }
 
 /// Write what the current module of a file build exports to the persistent extensions without records (the entries
-/// `.olean` stores, `env::module_export`) to `path`, as a compacted region of Lean objects whose root is the pair of
-/// the exported and the private level's `ModuleData.entries`; the engine's terms in them become Lean's own `Expr`s.
+/// `.olean` stores, `env::module_export`) to `path`, as a compacted region of Lean objects with one
+/// `ModuleData.entries` array per olean level and one for IR; the engine's terms in them become Lean's own `Expr`s.
 /// The region, mapped back, gives the module's importers the entries (`addImportedFn`'s input).
 pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path, consts: &[crate::name::Name]) -> Result<(), String> {
     if Meta::<C>::get().is_none() || !file_build() {

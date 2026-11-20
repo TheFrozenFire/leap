@@ -147,6 +147,12 @@ pub(super) fn prepare_import<C: Core>(rt: &mut Rt<MetaHost<C>>, settings: Option
     Ok(())
 }
 
+pub(super) fn in_server<C: Core>(rt: &Rt<MetaHost<C>>) -> bool {
+    let Some((_, setup)) = &rt.host.file_setup else { return false };
+    let key = env::State(lean_rt::images::mk_name("Elab.inServer"));
+    bool_value(unsafe { ctor_get(setup.0, 1) }, key.0, 0) != 0
+}
+
 pub(super) fn header<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     if let Some((_, setup)) = &rt.host.file_setup {
         return Ok(env::State::retain(unsafe { ctor_get(setup.0, 1) }).into_object());
