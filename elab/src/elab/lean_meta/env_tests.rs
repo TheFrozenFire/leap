@@ -218,7 +218,7 @@ fn check_attribute_declarations() {
     assert!(matches!(elab.m.find(theorem).unwrap().kind, Kind::Thm { value: proof } if proof == value));
     assert_eq!(elab.effects.consts.len(), 1);
     assert_eq!(elab.effects.consts[0].name, theorem);
-    assert_eq!(rt.host.exts.added_at.get(&theorem.0), Some(&1));
+    assert_eq!(rt.host.exts.added_at.get(&theorem.0).map(|b| b.epoch), Some(1));
     let current = unsafe { ctor_get(*cell_val(state), 0) };
     let name = lean_name(&mut rt.host, theorem);
     assert_eq!(contains(rt, &[current as u64, name as u64, 0]).unwrap(), 1);

@@ -152,7 +152,7 @@ pub(super) struct View {
     epoch: usize,
     current_epoch: usize,
     forks: im::OrdMap<usize, usize>,
-    added_at: im::HashMap<u32, usize, rustc_hash::FxBuildHasher>,
+    added_at: Bindings,
     consts: FxHashMap<u32, O>,
     dependency_layer: usize,
     layers_ready: bool,
@@ -749,7 +749,7 @@ mod tests {
     fn captured_views_share_history_and_leave_derived_caches_with_the_caller() {
         let mut exts = Exts::default();
         exts.epoch = 7;
-        exts.added_at.insert(10, 3);
+        exts.added_at.insert(10, Binding::new(3));
         exts.envs.insert(1, State(bx(11)));
         exts.consts.insert(2, bx(12));
         let found = lean_rt::name::mk_name_str(bx(0), "found");
@@ -760,7 +760,7 @@ mod tests {
         exts.order = vec![(dependency, true)].into();
         let captured = View::capture(&mut exts);
         assert_eq!(captured.epoch, 7);
-        assert_eq!(captured.added_at.get(&10), Some(&3));
+        assert_eq!(captured.added_at.get(&10).map(|b| b.epoch), Some(3));
         assert!(captured.envs.is_empty());
         assert!(captured.consts.is_empty());
         assert!(captured.found.is_empty());
@@ -781,9 +781,9 @@ mod tests {
         exts.base.insert(4, bx(14));
         assert!(again.base.is_empty());
         assert!(!again.is_current(&exts));
-        exts.added_at.insert(10, 8);
-        exts.added_at.insert(20, 9);
-        assert_eq!(captured.added_at.get(&10), Some(&3));
+        exts.added_at.insert(10, Binding::new(8));
+        exts.added_at.insert(20, Binding::new(9));
+        assert_eq!(captured.added_at.get(&10).map(|b| b.epoch), Some(3));
         assert!(!captured.added_at.contains_key(&20));
         exts.forget_terms();
         assert!(exts.checked_env.is_none());
