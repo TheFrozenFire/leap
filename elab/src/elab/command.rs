@@ -938,7 +938,7 @@ impl<C: Core> Elab<C> {
         for ((name, state), projs) in structures.iter().zip(projections) {
             self.enable_inductive_realizations(projs.into_iter())?;
             if state.class {
-                self.add_parent_instances(*name, &state.parents, &state.subobjects)?;
+                self.add_parent_instances(*name, state)?;
                 self.publish_pending_entries();
             }
             let mut docs = Vec::new();
@@ -1273,47 +1273,32 @@ impl<C: Core> Elab<C> {
     /// Lean's structure finalization: the projections (`mkProjections`) with their projection records, the
     /// structure's record (`registerStructure`, `setStructureParents`), and a class's (`addClass`).
     fn prefinalize_structure(&mut self, s: Name, state: &mut super::inductive::StructureState) -> R<Vec<Name>> {
-        let Some(crate::env::Kind::Induct { nparams, ctors, .. }) = self.m.env().get(s).map(|c| c.kind.clone()) else {
+        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.env().get(s).map(|c| c.kind.clone()) else {
             return err("not an inductive type");
         };
         let projs = self.mk_projections(s, state)?;
         let ctor = ctors[0];
         let mut ranges = Vec::new();
-        for (field, selection) in &state.subobject_refs {
-            let decl = self.m.st().names.append_scoped(s, *field);
-            ranges.push(self.declaration_range_entry(decl, &state.view.reference, selection));
+        for field in state.constructor_fields.iter().filter(|f| f.subobject.is_some()) {
+            ranges.push(self.declaration_range_entry(field.projection, &state.view.reference, &field.reference));
         }
         self.add_inductive_ranges(ranges)?;
         // `prefinalize` runs outside `withDeclName`: each projection's `addDecl` forks the command's generator.
         self.fork_command_aux_names(projs.len());
         let mut fields = Vec::new();
         let mut field_names = Vec::new();
-        // The field binder kinds, from the constructor's binders after the parameters.
-        let mut bis = Vec::new();
-        {
-            let mut t = self.m.env().get(ctor).map(|c| c.ty).expect("a constructor");
-            let mut k = 0;
-            while let crate::expr::E::Pi(_, bi, _, b) = self.m.st_ref().get(t) {
-                if k >= nparams {
-                    bis.push(bi);
-                }
-                k += 1;
-                t = b;
-            }
-        }
-        for (i, &(fname, _)) in state.constructor_fields.iter().enumerate() {
-            let pname = projs[i];
-            let sub = state.subobjects.iter().find(|(p, _)| *p == fname).map(|(_, q)| *q);
-            let bi = match bis.get(i) {
-                Some(crate::expr::BI::Implicit) => "implicit",
-                Some(crate::expr::BI::StrictImplicit) => "strictImplicit",
-                Some(crate::expr::BI::Inst) => "instImplicit",
-                _ => "default",
+        for field in &state.constructor_fields {
+            let bi = match field.binder_info {
+                crate::expr::BI::Implicit => "implicit",
+                crate::expr::BI::StrictImplicit => "strictImplicit",
+                crate::expr::BI::Inst => "instImplicit",
+                crate::expr::BI::Default => "default",
             };
             fields.push(crate::record::Field {
-                auto_param: None, binder_info: bi.into(), default: None, inherited_default: None, name: fname, proj_fn: pname, subobject: sub,
+                auto_param: None, binder_info: bi.into(), default: None, inherited_default: None,
+                name: field.name, proj_fn: field.projection, subobject: field.subobject,
             });
-            field_names.push(fname);
+            field_names.push(field.name);
         }
         // registerStructure installs the constructor fields before flat constructors, defaults
         // and copied-parent projections are compiled. setStructureParents updates the same entry.
@@ -1335,8 +1320,8 @@ impl<C: Core> Elab<C> {
             let lparams = me.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
             for default in std::mem::take(&mut state.defaults) {
                 let (field, value) = (default.field, default.value);
-                let proj = me.m.st().names.append_scoped(s, field);
-                let proj = if state.private_fields.contains(&field) { me.mk_private_name(proj) } else { proj };
+                let entry = fields.iter_mut().find(|f| f.name == field);
+                let proj = entry.as_ref().map(|f| f.proj_fn).unwrap_or_else(|| me.m.st().names.append_scoped(s, field));
                 let name = me.m.st().names.str_scoped(proj, if default.inherited { "_inherited_default" } else { "_default" });
                 let ty = me.m.infer(value)?;
                 let ty = me.m.instantiate_mvars(ty);
@@ -1344,7 +1329,7 @@ impl<C: Core> Elab<C> {
                 let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_ };
                 me.add_structure_derived(c, &[])?;
                 me.fork_command_aux_names(1);
-                if let Some(f) = fields.iter_mut().find(|f| f.name == field) {
+                if let Some(f) = entry {
                     if default.inherited { f.inherited_default = Some(name); } else { f.default = Some(name); }
                 }
             }
@@ -1388,15 +1373,14 @@ impl<C: Core> Elab<C> {
     /// The class `s`'s parents that are classes (Lean's `addParentInstances`, after its subobject projections to
     /// classes are made instance-reducible): those not an ancestor of another such parent, their projections global
     /// instances of default priority.
-    fn add_parent_instances(&mut self, s: Name, direct: &[super::inductive::StructureParent], subobjects: &[(Name, Name)]) -> R<()> {
-        for &(field, parent) in subobjects {
-            if self.m.info().classes.contains_key(&parent) {
-                let projection = self.m.st().names.append_scoped(s, field);
-                self.set_instance_reducible(projection);
+    fn add_parent_instances(&mut self, s: Name, state: &super::inductive::StructureState) -> R<()> {
+        for field in &state.constructor_fields {
+            if field.subobject.is_some_and(|p| self.m.info().classes.contains_key(&p)) {
+                self.set_instance_reducible(field.projection);
             }
         }
         self.publish_pending_entries();
-        let class_parents: Vec<_> = direct.iter().filter(|p| self.m.info().classes.contains_key(&p.structure)).collect();
+        let class_parents: Vec<_> = state.parents.iter().filter(|p| self.m.info().classes.contains_key(&p.structure)).collect();
         let ancestors: rustc_hash::FxHashSet<_> = class_parents.iter().flat_map(|p| {
             self.m.info().structures[&p.structure].resolution_order.iter().skip(1).copied()
         }).collect();

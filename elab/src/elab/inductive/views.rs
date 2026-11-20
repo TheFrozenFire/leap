@@ -214,13 +214,11 @@ impl<C: Core> Elab<C> {
         self.lean_builtin_command("Leap.inductiveRanges", "inductive declaration ranges", false, &ranges.to_stx())
     }
 
-    pub(super) fn record_copied_fields(&mut self, owner: Name, members: &StructureFields) -> R<()> {
+    pub(super) fn record_copied_fields(&mut self, members: &StructureFields) -> R<()> {
         if members.copied_fields.is_empty() || !crate::elab::lean_meta::in_file_build() { return Ok(()); }
         let mut entries = Vec::new();
-        for (name, source, reference) in &members.copied_fields {
-            let name = self.m.st().names.append_scoped(owner, *name);
-            let name = if self.m.st_ref().names.is_private(*source) { self.mk_private_name(name) } else { name };
-            entries.push(Syntax::node(self.k.null, vec![Syntax::ident(name), Syntax::ident(*source),
+        for &(name, source, ref reference) in &members.copied_fields {
+            entries.push(Syntax::node(self.k.null, vec![Syntax::ident(name), Syntax::ident(source),
                 self.declaration_range_entry(name, reference, reference)]));
         }
         self.lean_builtin_command("Leap.copiedStructureFields", "inherited field documentation and ranges", false,

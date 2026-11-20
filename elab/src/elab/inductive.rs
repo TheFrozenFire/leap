@@ -127,17 +127,25 @@ struct StructureField {
     reference: Syntax,
 }
 
+/// A stored field supplies both its constructor projection and the structure extension entry.
+pub(super) struct ConstructorField {
+    pub name: Name,
+    pub projection: Name,
+    pub reference: Syntax,
+    pub binder_info: BI,
+    pub subobject: Option<Name>,
+    protected: bool,
+    param_overrides: Vec<(usize, BI)>,
+}
+
 /// A structure member's state through constructor elaboration, prefinalization and finalization.
 pub(super) struct StructureState {
     pub view: std::rc::Rc<StructureView>,
-    pub subobject_refs: Vec<(Name, Syntax)>,
     pub(super) class: bool,
     field_context: crate::meta::Ctx,
     fields: Vec<StructureField>,
-    pub(super) constructor_fields: Vec<(Name, Syntax)>,
+    pub(super) constructor_fields: Vec<ConstructorField>,
     parent_types: Vec<Expr>,
-    /// The subobject fields of the structure being elaborated (`toP`, `P`), in `extends` order.
-    pub(super) subobjects: Vec<(Name, Name)>,
     pub(super) parents: Vec<StructureParent>,
     ordinary_fields: Vec<Expr>,
     ancestors: Vec<Ancestor>,
@@ -146,13 +154,6 @@ pub(super) struct StructureState {
     resolved_tactics: rustc_hash::FxHashMap<Name, Name>,
     /// The auto-param tactics of the structure being elaborated, by field: their `S.x._autoParam` constants.
     pub(super) auto_params: Vec<(Name, Name)>,
-    /// The fields of the structure being elaborated declared `protected`.
-    pub(super) protected_fields: Vec<Name>,
-    /// Parameter binder info overrides on projections of the structure being elaborated (`elabParamInfoUpdatesForField`),
-    /// keyed by field name, each entry `(param_index, new_bi)`.
-    pub(super) param_overrides: Vec<(Name, Vec<(usize, BI)>)>,
-    /// The fields of the structure being elaborated declared `private`.
-    pub(super) private_fields: Vec<Name>,
 }
 
 pub(super) struct InductiveBlock {
@@ -178,7 +179,7 @@ struct StructureFields {
     replacements: Vec<(u32, Expr)>,
     locals: rustc_hash::FxHashMap<Name, Expr>,
     ancestors: Vec<Ancestor>,
-    parent_lets: Vec<u32>,
+    parent_locals: rustc_hash::FxHashSet<u32>,
     inherited: usize,
 }
 
@@ -434,7 +435,7 @@ impl<C: Core> Elab<C> {
             })();
             self.m.set_lctx(outer);
             closed?;
-            for (idx, _) in state.param_overrides.iter_mut().flat_map(|(_, ovs)| ovs) {
+            for (idx, _) in state.constructor_fields.iter_mut().flat_map(|f| &mut f.param_overrides) {
                 *idx += used.len();
             }
         }
@@ -533,14 +534,13 @@ impl<C: Core> Elab<C> {
         let cname = view.ctor;
         let lctx = self.m.lctx();
         let state = StructureState {
-            view: view.clone(), class, field_context: lctx, subobjects: vec![], parents: vec![],
+            view: view.clone(), class, field_context: lctx, parents: vec![],
             ordinary_fields: vec![], ancestors: vec![], fields: vec![], constructor_fields: vec![], parent_types: vec![],
             defaults: vec![], resolved_tactics: Default::default(), auto_params: vec![],
-            protected_fields: vec![], param_overrides: vec![], private_fields: vec![], subobject_refs: vec![],
         };
         let mut members = StructureFields {
             state, sources: Default::default(), stored: vec![], replacements: vec![], locals: Default::default(), ancestors: vec![],
-            parent_lets: vec![], inherited: 0, copied_fields: vec![], inherited_projections: Default::default(),
+            parent_locals: Default::default(), inherited: 0, copied_fields: vec![], inherited_projections: Default::default(),
         };
         let mut parents_with_locals = Vec::new();
         let mut defaults = Vec::new();
@@ -548,7 +548,7 @@ impl<C: Core> Elab<C> {
             let entry = self.with_ref(&parent.reference, |me| me.structure_parent(parent, class, &mut members, result, mutual, &parents_with_locals))?;
             if let Some(entry) = entry { parents_with_locals.push(entry); }
         }
-        self.record_copied_fields(name, &members)?;
+        self.record_copied_fields(&members)?;
         members.inherited = members.state.fields.len();
         for field in &view.fields {
             let (id, n, bi) = (&field.id, field.name, field.bi);
@@ -611,9 +611,6 @@ impl<C: Core> Elab<C> {
                     return Ok(());
                 }
                 let (binders, overrides) = me.elab_param_info_updates(struct_params, raw_binders, &field_ids)?;
-                if !overrides.is_empty() {
-                    members.state.param_overrides.push((n, overrides));
-                }
                 // Lean's `elabFieldType`: the field's binders around its type.
                 let flctx = me.m.lctx();
                 me.auto_bound_forbidden.push(n);
@@ -647,15 +644,12 @@ impl<C: Core> Elab<C> {
                 let t = me.m.mk_forall(&autos, t)?;
                 me.m.set_lctx(flctx);
                 members.state.fields.push(StructureField { name: n, ty: t, reference: id.clone() });
-                if field.private {
-                    members.state.private_fields.push(n);
-                }
-                if field.protected {
-                    members.state.protected_fields.push(n);
-                }
                 let x = me.m.push_local(id.ident_name().expect("a field identifier"), t, None, bi, false);
                 members.locals.insert(n, x);
-                members.state.constructor_fields.push((n, id.clone()));
+                members.state.constructor_fields.push(ConstructorField {
+                    name: n, projection: field.decl, reference: id.clone(), binder_info: bi,
+                    subobject: None, protected: field.protected, param_overrides: overrides,
+                });
                 me.add_local_var_info(id, x);
                 if field.default.is_some() {
                     defaults.push(DefaultSite { field, local: x, constructor_binders: Some(nbinders) });
@@ -679,7 +673,7 @@ impl<C: Core> Elab<C> {
         let mut auto_params = Vec::new();
         for (index, &field) in members.stored.iter().enumerate() {
             let decl = self.m.fdecl(self.m.fvar_id(field));
-            let name = members.state.constructor_fields[index].0;
+            let name = members.state.constructor_fields[index].name;
             if let Some(&tactic) = members.state.resolved_tactics.get(&name) {
                 let level = self.m.get_level(decl.ty)?;
                 auto_params.push((index, tactic, level));
@@ -723,7 +717,7 @@ impl<C: Core> Elab<C> {
         members.state.field_context = self.m.lctx();
         for field in &members.state.fields {
             let id = self.m.fvar_id(members.locals[&field.name]);
-            if members.parent_lets.contains(&id) || members.state.subobjects.iter().any(|&(f, _)| f == field.name) {
+            if members.parent_locals.contains(&id) {
                 members.state.parent_types.push(field.ty);
             }
         }
@@ -874,7 +868,7 @@ impl<C: Core> Elab<C> {
             let name = field.name;
             let x = self.structure_field_local(members, name).expect("a structure field local");
             locals.push((name, x));
-            if members.parent_lets.contains(&self.m.fvar_id(x)) || members.state.subobjects.iter().any(|&(f, _)| f == name) {
+            if members.parent_locals.contains(&self.m.fvar_id(x)) {
                 continue;
             }
             fields.push(x);
@@ -1100,12 +1094,12 @@ impl<C: Core> Elab<C> {
                 x
             } else {
                 let projection = self.m.st().names.append_scoped(members.state.view.name, name);
-                let projection = if receiver.is_none() && self.m.st_ref().names.is_private(f.proj_fn) {
+                let decl_name = if receiver.is_none() && self.m.st_ref().names.is_private(f.proj_fn) {
                     self.mk_private_name(projection)
                 } else {
                     projection
                 };
-                self.check_projection_name(projection)?;
+                self.check_projection_name(decl_name)?;
                 let ancestors: Vec<_> = members.ancestors.iter().map(|p| p.s).collect();
                 let ty = self.reduce_field_projs(ty, &ancestors);
                 let x = self.m.push_local(name, ty, None, f.bi, false);
@@ -1117,10 +1111,11 @@ impl<C: Core> Elab<C> {
                 if let Some(p) = projection {
                     members.replacements.push((self.m.fvar_id(x), p));
                 } else {
-                    if self.m.info().protected.contains(&f.proj_fn) { members.state.protected_fields.push(name); }
-                    members.copied_fields.push((name, f.proj_fn, self.get_ref().clone()));
-                    if self.m.st_ref().names.is_private(f.proj_fn) { members.state.private_fields.push(name); }
-                    members.state.constructor_fields.push((name, self.get_ref().clone()));
+                    members.copied_fields.push((decl_name, f.proj_fn, self.get_ref().clone()));
+                    members.state.constructor_fields.push(ConstructorField {
+                        name, projection: decl_name, reference: self.get_ref().clone(), binder_info: f.bi,
+                        subobject: None, protected: self.m.info().protected.contains(&f.proj_fn), param_overrides: Vec::new(),
+                    });
                     members.stored.push(x);
                 }
                 x
@@ -1148,14 +1143,15 @@ impl<C: Core> Elab<C> {
         if stored {
             let slot = self.mvar_id(receiver.expect("the stored parent"));
             self.m.assign(slot, local);
-            members.state.constructor_fields.push((proj, proj_ref.clone()));
+            members.state.constructor_fields.push(ConstructorField {
+                name: proj, projection, reference: proj_ref.clone(), binder_info: bi,
+                subobject: Some(s), protected: false, param_overrides: Vec::new(),
+            });
             members.stored.push(local);
-            members.state.subobjects.push((proj, s));
-            members.state.subobject_refs.push((proj, proj_ref.clone()));
         } else {
             members.replacements.push((id, value));
-            members.parent_lets.push(id);
         }
+        members.parent_locals.insert(id);
         members.state.fields.push(StructureField { name: proj, ty: t, reference: self.get_ref().clone() });
         members.ancestors[pos].local = Some(local);
         Ok(local)
@@ -1179,7 +1175,7 @@ impl<C: Core> Elab<C> {
         let hint = "Hint: The `toParent : P` syntax can be used to adjust the name for the parent projection";
         if let Some(&x) = members.locals.get(&proj) {
             let id = self.m.fvar_id(x);
-            let parent = members.parent_lets.contains(&id) || members.state.subobjects.iter().any(|&(f, _)| f == proj);
+            let parent = members.parent_locals.contains(&id);
             if !parent {
                 return err(format!("{} has a name conflict with parent projection for `{}`\n\n{hint}", describe(proj), names.display(s)));
             }
@@ -1447,17 +1443,16 @@ impl<C: Core> Elab<C> {
         let mut args = params;
         args.push(me);
         let mut out = Vec::with_capacity(state.constructor_fields.len());
-        for (i, (field, reference)) in state.constructor_fields.iter().enumerate() {
-            let name = self.m.st().names.append_scoped(s, *field);
-            let name = if state.private_fields.contains(field) { self.mk_private_name(name) } else { name };
+        for (i, field) in state.constructor_fields.iter().enumerate() {
+            let name = field.projection;
             let exporting = self.exporting();
             if self.m.st_ref().names.is_private(name) { self.set_exporting(false); }
-            let result = self.with_ref(reference, |el| {
+            let result = self.with_ref(&field.reference, |el| {
                 let failure = |el: &Self, why: &str| {
                     format!("failed to generate projection `{}` for `{}`, {why}", el.m.st_ref().names.display(name), el.m.st_ref().names.display(s))
                 };
                 let E::Pi(_, _, d, b) = el.m.st_ref().get(t) else { return err(failure(el, "not enough constructor fields")); };
-                let overrides = state.param_overrides.iter().find(|(f, _)| f == field).map(|(_, ovs)| ovs.as_slice()).unwrap_or(&[]);
+                let overrides = &field.param_overrides;
                 if overrides.iter().any(|&(p, _)| p >= np) { return err(failure(el, "too many structure parameter overrides")); }
                 let d = el.m.consume_type_annotations(d);
                 let is_prop = el.m.is_prop(d);
@@ -1480,7 +1475,7 @@ impl<C: Core> Elab<C> {
                     (false, _) => Kind::Def { value, hints: crate::env::Hints::Abbrev },
                 };
                 let c = Const { name, lparams: info.lparams.clone(), ty, kind, unsafe_ };
-                let tags: &[&str] = match (!is_prop && !class, state.protected_fields.contains(field)) {
+                let tags: &[&str] = match (!is_prop && !class, field.protected) {
                     (true, true) => &["reducible", "protected"],
                     (true, false) => &["reducible"],
                     (false, true) => &["protected"],
@@ -1618,10 +1613,11 @@ impl<C: Core> Elab<C> {
         }
         let mut fields = Vec::new();
         let mut args = xs.clone();
-        while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
-            let x = self.m.st().names.erase_macro_scopes(x);
-            let v = match state.subobjects.iter().find(|&&(proj, _)| proj == x) {
-                Some(&(_, p)) => self.flat_parent_fields(p, d, &mut fields, &state.resolved_tactics)?,
+        for field in &state.constructor_fields {
+            let E::Pi(_, bi, d, b) = self.m.st_ref().get(t) else { return err("invalid structure constructor telescope") };
+            let x = field.name;
+            let v = match field.subobject {
+                Some(p) => self.flat_parent_fields(p, d, &mut fields, &state.resolved_tactics)?,
                 None => {
                     let h = self.m.push_local(x, d, None, bi, false);
                     fields.push(h);
