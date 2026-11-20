@@ -5,7 +5,7 @@
 //! variables and metavariables get names of the conversion's own, distinct from every other conversion's.
 use super::{MetaHost, env, handles, parser, syntax};
 use crate::core::Core;
-use crate::elab::info_tree::{Context, Elaborator, Info, LeanTree, Tree};
+use crate::elab::info_tree::{Context, Elaborator, Info, InfoAssignment, LeanTree, Tree};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
 use crate::meta::Ctx;
@@ -854,14 +854,14 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
 
 /// The trees `ts` of the current declaration as Lean's, their holes, also those of the trees Lean code recorded,
 /// filled in by the trees `holes` assigns.
-pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, Tree>) -> R<Vec<LeanTree>> {
+pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) -> R<Vec<LeanTree>> {
     let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
     let mctx = unsafe { copy_ctor(empty) };
     dec(empty);
     convert_with(rt, ts, holes, mctx, false)
 }
 
-fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, Tree>, mctx: O, live: bool) -> R<Vec<LeanTree>> {
+fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment, mctx: O, live: bool) -> R<Vec<LeanTree>> {
     rt.host.info_epoch += 1;
     let epoch = rt.host.info_epoch;
     let prefix = |s: &str| lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), s), epoch);
@@ -892,7 +892,7 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, 
     r
 }
 
-fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, Tree>) -> R<Vec<LeanTree>> {
+fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) -> R<Vec<LeanTree>> {
     let mut out = Vec::with_capacity(ts.len());
     for t in ts {
         out.push(tree(rt, t)?);
@@ -919,7 +919,7 @@ fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &FxHashMap<u32, T
 
 /// Hand the trees the native elaborator recorded for a command Lean code had it elaborate to the command state
 /// `s_ref` (`Command.State` in a reference) of that Lean code.
-pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, ts: &[Tree], holes: &FxHashMap<u32, Tree>) -> R<()> {
+pub(super) fn push_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, ts: &[Tree], holes: &InfoAssignment) -> R<()> {
     let ts = convert(rt, ts, holes)?;
     let objs: Vec<O> = ts.iter().map(|t| {
         inc(t.0);
@@ -1010,7 +1010,7 @@ pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, mctx: O, ts:
         return Ok(());
     }
     inc(mctx);
-    let ts = convert_with(rt, ts, &FxHashMap::default(), mctx, true)?;
+    let ts = convert_with(rt, ts, &InfoAssignment::default(), mctx, true)?;
     let objs: Vec<O> = ts.iter().map(|t| {
         inc(t.0);
         t.0
@@ -1040,7 +1040,7 @@ pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O) -> R<()
     if ts.is_empty() {
         return Ok(());
     }
-    let frozen = convert(rt, &ts, &FxHashMap::default())?;
+    let frozen = convert(rt, &ts, &InfoAssignment::default())?;
     let objs: Vec<O> = frozen.iter().map(|t| {
         inc(t.0);
         t.0
