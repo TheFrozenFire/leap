@@ -2543,11 +2543,14 @@ mod expression_tests {
                         inc(module);
                         let expected = rt.call_ir(f, &args).unwrap() as O;
                         lean_rt::obj::set_heartbeats(now);
+                        let references = (*ctx).rc;
                         let actual = check_system(rt, &args).unwrap() as O;
                         assert_eq!(tag(expected), tag(actual), "cancel {cancel}, init {init}, max {max}, now {now}");
                         if tag(expected) == 0 { assert_eq!(ctor_get(expected, 0), ctor_get(actual, 0)); }
                         else { assert_eq!(obj_tag(ctor_get(expected, 0)), obj_tag(ctor_get(actual, 0))); }
-                        dec(expected); dec(actual);
+                        dec(actual);
+                        assert_eq!((*ctx).rc, references, "checkSystem retained its caller's context");
+                        dec(expected);
                     }
                     ctor_set(cold, 10, bx(0)); dec(value); dec(tk);
                 }
