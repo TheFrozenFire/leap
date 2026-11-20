@@ -117,17 +117,21 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn a_push(rt, _t: Erased, a: Obj, v: Obj) -> Obj {
-        unsafe {
-            let r = exclusive(a.into_raw(), 1);
-            let n = array_size(r);
-            *array_data(r).add(n) = v.into_raw();
-            set_array_size(r, n + 1);
-            Ok(Obj::from_raw(r))
-        }
+        Ok(push(a, v))
+    }
+}
+/// `a` with `v` appended (both consumed).
+pub fn push(a: Obj, v: Obj) -> Obj {
+    unsafe {
+        let r = exclusive(a.into_raw(), 1);
+        let n = array_size(r);
+        *array_data(r).add(n) = v.into_raw();
+        set_array_size(r, n + 1);
+        Obj::from_raw(r)
     }
 }
 /// `arr` with element `i` replaced by `v` (all consumed), or as it is when out of bounds.
-fn set_core(arr: Obj, i: usize, v: Obj) -> Obj {
+pub fn set_core(arr: Obj, i: usize, v: Obj) -> Obj {
     if i >= arr.borrow().array_size() {
         return arr;
     }
