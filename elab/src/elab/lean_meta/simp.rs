@@ -832,7 +832,7 @@ fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta:
     rt.host.elab().add_local_thms(&mut m.ctx, &m.decls)?;
     for &(p, post, key, prio) in &m.terms {
         let h = to_expr(&mut rt.host, p).map_err(tr)?;
-        rt.host.elab().add_hyp_thm_as(&mut m.ctx, h, false, !post, Some(key), prio)?;
+        rt.host.elab().add_hyp_thm_as(&mut m.ctx, h, false, !post, crate::elab::simp_stats::Origin::Other(key), prio)?;
     }
     let e = to_expr(&mut rt.host, e).map_err(tr)?;
     rt.host.elab().simp(&mut m.ctx, e)

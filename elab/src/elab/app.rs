@@ -64,6 +64,7 @@ pub(super) struct EnvSaved {
     implemented_by: usize,
     effects: (usize, usize, usize, usize),
     realized: usize,
+    eqn_thm_owner: im::HashMap<crate::name::Name, crate::name::Name>,
 }
 
 struct AppState {
@@ -123,6 +124,7 @@ impl<C: Core> Elab<C> {
             implemented_by: self.implemented_by.len(),
             effects: (self.effects.consts.len(), self.effects.entries.len(), self.effects.parser.len(), self.effects.commands.len()),
             realized: self.realized_undo.len(),
+            eqn_thm_owner: self.eqn_thm_owner.clone(),
         }
     }
     pub(super) fn restore_env(&mut self, s: &EnvSaved) {
@@ -136,6 +138,7 @@ impl<C: Core> Elab<C> {
             self.undo_aux(r);
         }
         self.module_matchers.truncate(s.matchers);
+        self.eqn_thm_owner = s.eqn_thm_owner.clone();
         self.new_entries.truncate(s.entries);
         self.compile_queue.truncate(s.compiled_groups);
         self.inline_marks.truncate(s.inline_marks);
