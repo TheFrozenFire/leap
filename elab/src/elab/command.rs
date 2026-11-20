@@ -315,6 +315,7 @@ impl<C: Core> Elab<C> {
         self.module_file = module_file;
         self.scope = Scope::default();
         self.scopes.clear();
+        self.scope_generation += 1;
         self.equation_views.new_file(&self.m.info().red);
         self.async_realized.clear();
         self.branch_only_realized.clear();
@@ -1904,6 +1905,7 @@ impl<C: Core> Elab<C> {
         self.register_namespace(ns)?;
         let saved = self.scope.clone();
         self.scopes.push(OuterScope { header, saved });
+        self.scope_generation += 1;
         self.scope.simp_depth = self.scopes.len();
         self.scope.ns = ns;
         self.scope_effect(ParserEffect::PushScope);
@@ -1957,6 +1959,7 @@ impl<C: Core> Elab<C> {
         }
         for h in headers.iter().rev() {
             let Some(outer) = self.scopes.pop() else { unreachable!() };
+            self.scope_generation += 1;
             if outer.header != *h {
                 return err(match id {
                     None => "invalid 'end', name is missing".to_string(),
@@ -1977,6 +1980,7 @@ impl<C: Core> Elab<C> {
         self.in_file = false;
         self.scope = Scope::default();
         self.scopes.clear();
+        self.scope_generation += 1;
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();

@@ -261,6 +261,8 @@ pub struct Elab<C: Core> {
     pub command_aux_name_idx: usize,
     /// The enclosing scopes, outermost first.
     pub scopes: Vec<command::OuterScope>,
+    /// Changes whenever `scopes` does (a scope pushed or popped, Lean's scopes taken up).
+    pub scope_generation: u64,
     /// The effects of the commands since `take_effects`.
     pub effects: command::CommandEffects,
     /// The parser state the current command was parsed in, for the syntax commands and quotations.
@@ -512,6 +514,7 @@ impl<C: Core> Elab<C> {
             scope: Scope::default(),
             project_options: Vec::new(),
             scopes: Vec::new(),
+            scope_generation: 0,
             file_namespaces: rustc_hash::FxHashSet::default(),
             new_namespaces: Vec::new(),
             new_entries: Vec::new(),
