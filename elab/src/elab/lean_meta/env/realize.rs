@@ -887,7 +887,11 @@ mod tests {
             let auxiliary = lean_name(&mut rt.host, auxiliary);
             let constant = lookup_constant(rt, frozen, auxiliary).unwrap().unwrap();
             assert_eq!(unsafe { tag(constant.0) }, 0);
-            assert_eq!(unsafe { (*constant.0).rc }, 1);
+            // Ours and the frozen context's kept answer, which a second lookup returns.
+            assert_eq!(unsafe { (*constant.0).rc }, 2);
+            let again = lookup_constant(rt, frozen, auxiliary).unwrap().unwrap();
+            assert_eq!(again.0, constant.0);
+            drop(again);
             let map = unsafe { ctor_get(ctor_get(ctor_get(frozen, 0), 0), 0) };
             let from_map = constants_find(rt, map, auxiliary).unwrap().unwrap();
             assert_eq!(unsafe { tag(from_map.0) }, 0);

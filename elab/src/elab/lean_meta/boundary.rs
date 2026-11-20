@@ -1644,7 +1644,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     super::info::freeze_command_trees(rt, s_ref)?;
     let trees0 = rt.host.elab().info.trees.len();
     rt.host.elab().info_readers += 1;
-    let r = super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| Ok(super::options::with_inherited(rt, opts, |rt| rt.host.elab().elab_nested_command(stx))));
+    let r = super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| super::options::with_native(rt, opts, |rt| rt.host.elab().elab_nested_command(stx)));
     rt.host.elab().info_readers -= 1;
     let r = r?;
     let thrown = match &r {

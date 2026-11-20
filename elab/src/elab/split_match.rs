@@ -304,7 +304,7 @@ impl<C: Core> Elab<C> {
     /// equation `eqn` at reducible transparency, nothing else simplified; an overlapping alternative's equation has its
     /// conditions discharged by the goal's hypotheses (`SplitIf.mkDischarge?`).
     fn simp_match_target_core(&mut self, g: u32, matcher: Name, eqn: Name, arity: usize) -> R<u32> {
-        let cfg = SimpCfg { neutral: true, dsimp: false, fail_if_unchanged: false, ..SimpCfg::default() };
+        let cfg = SimpCfg { dsimp: false, fail_if_unchanged: false, ..SimpCfg::neutral() };
         let mut ctx = SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
         ctx.unfold_pre = Some(UnfoldPre::Match { matcher, eqn, arity });
