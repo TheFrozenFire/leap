@@ -19,6 +19,15 @@ pub(super) enum AttrKind {
 }
 
 impl AttrKind {
+    pub(super) fn require_global(self, attr: &str) -> R<()> {
+        let scope = match self {
+            Self::Global => return Ok(()),
+            Self::Local => "local",
+            Self::Scoped => "scoped",
+        };
+        err(format!("Invalid attribute scope: Attribute `[{attr}]` must be global, not `{scope}`"))
+    }
+
     /// The kind `Term.attrKind` syntax gives.
     pub(super) fn of(stx: &Syntax) -> AttrKind {
         if stx.has_atom("local") {
