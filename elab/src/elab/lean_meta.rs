@@ -1797,7 +1797,7 @@ fn compile_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &
         let hash = *blake3::hash(&std::fs::read(path).map_err(|e| e.to_string())?).as_bytes();
         let indirect = decls.iter().filter(|&&d| !rt.runs_from_ir(unsafe { ctor_get(d, 0) })).map(|&d| name_string(unsafe { ctor_get(d, 0) })).collect();
         let n = mk_name(module);
-        let r = lean_native::module_library(&dir, n, &hash, (region.begin, region.size), &decls, indirect);
+        let r = lean_native::module_library(&dir, n, &hash, (region.begin, region.size), &decls, indirect, native_mode() == NativeMode::Profile);
         dec(n);
         r.map(|lib| (hash, lib))
     });
