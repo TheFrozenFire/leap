@@ -9,6 +9,7 @@ mod synth_tests;
 
 mod auto_param;
 pub mod binders;
+pub mod builtin_term;
 mod coinductive;
 pub mod command;
 pub mod constructions;
