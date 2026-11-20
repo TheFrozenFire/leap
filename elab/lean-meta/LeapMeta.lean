@@ -1195,6 +1195,14 @@ unsafe def simpUnfoldEntries (set decl : Name) (withThms : Bool) (thms : Array N
   let e : SimpEntry := if withThms then .toUnfoldThms decl thms else .toUnfold decl
   return #[recordEntry (← simpSetExt set).ext.name (scopedEntry scope e)]
 
+/-- Install a prepared simp entry in the current local scope. -/
+unsafe def addLocalSimpEntry (env : Environment) (set : Name) (entries : Array RecordEntry) : IO (Environment × Nat) := do
+  let ext ← simpSetExt set
+  let #[r] := entries | throw <| IO.userError "expected one simp entry"
+  let .global e := (unsafeCast r.entry : ScopedEnvExtension.Entry SimpEntry)
+    | throw <| IO.userError "unexpected namespace on a local simp entry"
+  return (ext.addLocalEntry env e, ext.ext.toEnvExtension.idx)
+
 /-- A `grind` attribute `attr`'s entry: `cases decl eager` (0), `ext decl` (1), `funCC decl` (2), or the injectivity
 theorem `decl` (3) proved by `proof` about the functions `symbols`. -/
 unsafe def grindEntries (env : Environment) (attr : Name) (kind : Nat) (decl : Name) (eager : Bool) (proof : Name)

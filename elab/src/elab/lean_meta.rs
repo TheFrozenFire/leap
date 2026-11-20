@@ -1225,20 +1225,7 @@ impl<C: Core> Meta<C> {
         // drops what it restored away (`withoutModifyingEnv`).
         let drop = |rt: &mut Rt<MetaHost<C>>, env: O| -> Result<(), String> {
             env::end_forwarded(rt, forwarded0, env);
-            for n in env::dropped_constants(rt, epoch0, env) {
-                let e = rt.host.elab();
-                e.m.forget_const(n)?;
-                e.effects.consts.retain(|c| c.name != n);
-                e.aux_decls.retain(|a| a.name != n);
-                e.module_aux_lemmas.retain(|a| a.name != n);
-                e.module_matchers.retain(|a| a.name != n);
-                e.unregister_name_prefixes(n);
-                // Its records go with it (an `_eval`'s matcher's `Match.Extension` entry), as with the environment
-                // that had them.
-                let names = &e.m.st_ref().names;
-                e.effects.entries.retain(|r| !r.mentions(names, n));
-            }
-            Ok(())
+            forget_unseen(rt, epoch0, env)
         };
         let r = match r {
             Ok(r) => r as O,
@@ -1643,6 +1630,25 @@ pub fn prepare_environment<C: Core>(e: &mut Elab<C>) {
 pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item = u32>) {
     let Some(meta) = Meta::<crate::meta::Meta>::get() else { return };
     env::lifetimes::plan(&mut meta.rt, e, targets);
+}
+
+/// Forget the constants Lean code added after constants epoch `epoch0` that environment `env` (borrowed) does not see:
+/// Lean code went back to an environment before them (`withoutModifyingEnv`, as `#eval` does with its `_eval`), so
+/// they leave the module with their auxiliary declarations and records (an `_eval`'s matcher's `Match.Extension`
+/// entry), as with the environment that had them.
+pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
+    for n in env::dropped_constants(rt, epoch0, env) {
+        let e = rt.host.elab();
+        e.m.forget_const(n)?;
+        e.effects.consts.retain(|c| c.name != n);
+        e.aux_decls.retain(|a| a.name != n);
+        e.module_aux_lemmas.retain(|a| a.name != n);
+        e.module_matchers.retain(|a| a.name != n);
+        e.unregister_name_prefixes(n);
+        let names = &e.m.st_ref().names;
+        e.effects.entries.retain(|r| !r.mentions(names, n));
+    }
+    Ok(())
 }
 
 /// The end of a run: write the interpreter's code prepared in it to the prepared-code store (`cache_dir`), and with
@@ -2604,6 +2610,15 @@ impl<C: Core> Elab<C> {
         if let Some(state) = rt.host.core_state {
             env::added_constants(rt, &[n], state);
         }
+    }
+
+    pub(super) fn lean_meta_local_simp(&mut self, set: crate::name::Name, record: &crate::record::Record) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(()) };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let result = records::local_simp(&mut meta.rt, set, record);
+        meta.rt.host.elab = saved;
+        result.or_else(|Trap(t)| err(format!("local simp entry: {t}")))
     }
 
     /// A scope change mirrored on the scoped extensions of the current module's Lean environment.
