@@ -1340,7 +1340,6 @@ impl<C: Core> Elab<C> {
             }
             Ok(())
         })?;
-        self.structure_field_auxiliaries(&mut fields);
         let mut parents = Vec::new();
         for p in &state.parents {
             let proj = self.m.st().names.append_scoped(s, p.field);

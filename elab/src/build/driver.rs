@@ -715,7 +715,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
 
 /// Serialize extension entries in registration order. Environment queries used by the stock exporter
 /// (including field defaults) see all declarations in the completed module.
-fn module_records(elab: &mut crate::elab::Elab<crate::meta::Meta>, records: Vec<crate::record::Record>) -> Vec<serde_json::Value> {
+fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crate::record::Record>) -> Vec<serde_json::Value> {
     use crate::record::{Record, Tag};
     let mut last_reducibility = rustc_hash::FxHashMap::default();
     for (i, rec) in records.iter().enumerate() {
@@ -728,7 +728,18 @@ fn module_records(elab: &mut crate::elab::Elab<crate::meta::Meta>, records: Vec<
     for (i, mut rec) in records.into_iter().enumerate() {
         match &mut rec {
             Record::Reducibility { name, status, scope: None } if last_reducibility[name] != i || status == "semireducible" => continue,
-            Record::Structure { fields, .. } => elab.structure_field_auxiliaries(fields),
+            Record::Structure { fields, .. } => {
+                // TermElab.emitConstant queries the completed module, including private constants.
+                let auxiliary = |projection, suffix| {
+                    let name = elab.m.st.names.find_str_scoped(projection, suffix)?;
+                    elab.m.find(name).map(|c| c.name)
+                };
+                for f in fields {
+                    f.default = auxiliary(f.proj_fn, "_default");
+                    f.inherited_default = if f.default.is_none() { auxiliary(f.proj_fn, "_inherited_default") } else { None };
+                    f.auto_param = auxiliary(f.proj_fn, "_autoParam");
+                }
+            }
             _ => {}
         }
         // Map and tag extensions export one registration when separate branches realize the same declaration.
