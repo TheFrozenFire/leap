@@ -4,7 +4,7 @@ Large jobs run on a pool of Boat VMs instead of the host's leap.slice: on `large
 
 A VM resumed within 10 minutes of its stop gets its machine back at once. Later, Boat starts a new machine that downloads the disk in the background (5 to 10 minutes for a VM with the shared data) and swaps it into place under running processes; jobs start once it is done.
 
-The host is part of the pool too: its slots (`host-1` and `host-2` for compile checks, role `check`, in leap.slice at 14 GB each, `host-k1` and `host-k2` for the kernel session's jobs in kp.slice at 10 GB each) come first in every lease of their roles, since they cost nothing and need no resume. A job on a host slot runs in place, in the caller's checkout, at the slices' normal CPU weight; inside it `heavy-run` and `systemd-run` run their command directly, as on a VM. Jobs that read the shared data run on VMs only: in place they would read the host's working copy of it, which a regeneration changes under them, not the generation they pinned.
+The host is part of the pool too: its slots (`host-1` and `host-2` for compile checks, role `check`, in leap.slice at 14 GB each, `host-k1` and `host-k2` for the kernel session's jobs in kp.slice at 10 GB each, with 6 Lean threads and cargo jobs to match kp.slice's CPU quota) come first in every lease of their roles, since they cost nothing and need no resume. A job on a host slot runs in place, in the caller's checkout, at the slices' normal CPU weight; inside it `heavy-run` and `systemd-run` run their command directly, as on a VM. Jobs that read the shared data run on VMs only: in place they would read the host's working copy of it, which a regeneration changes under them, not the generation they pinned.
 
 ## remote-run
 

@@ -644,6 +644,7 @@ impl Meta {
         }
         let key = (head, self.transparency);
         let plain = !self.st.ex.has_any_mvar(head);
+        self.sync_reducibility();
         if plain && let Some(r) = self.caches.matcher.get(&key) {
             return match r {
                 Ok((j, rargs)) => {
@@ -789,6 +790,7 @@ impl Meta {
             return self.unfold_definition_core(e, false);
         }
         let key = (e, self.transparency);
+        self.sync_reducibility();
         if let Some(&r) = self.caches.unfold.get(&key) {
             return r;
         }
@@ -1136,6 +1138,7 @@ impl Meta {
         // simp indexes terms) are neither looked up nor kept.
         let variant = self.cfg.whnf_variant() || self.can_unfold_custom.is_some();
         let use_cache = !self.st.has_mvar(e) && !variant;
+        self.sync_reducibility();
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
         if use_cache {
             if let Some(&r) = self.caches.whnf.get(&(e, self.transparency)) {
@@ -1503,6 +1506,42 @@ mod tests {
         let term = m.st.mk(E::Let(name, ty, x, lam, false));
         assert_eq!(m.smart_unfolding_reduce(term), None);
         assert_eq!(m.lctx, saved);
+    }
+
+    #[test]
+    fn reduction_caches_follow_reducibility_changes_and_restores() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let name = m.n("redTarget");
+        let ty = m.st.cnst(m.k.nat, &[]);
+        let seven = m.st.nat_lit(7);
+        m.add_const(crate::env::Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value: seven, hints: Hints::Regular(1) }, unsafe_: false },
+            crate::modules::Exported::AsIs);
+        let target = m.st.cnst(name, &[]);
+        // The environment's copy of the value: `add_const` persists it.
+        let seven = m.find(name).and_then(|c| c.value()).expect("the definition's value");
+        let saved = m.info.red.clone();
+        let at_reducible = |m: &mut Meta| {
+            let t = std::mem::replace(&mut m.transparency, T::Reducible);
+            let r = (m.whnf(target), m.is_def_eq(target, seven).unwrap());
+            m.transparency = t;
+            r
+        };
+        let (w, d) = at_reducible(&mut m);
+        assert!(w == target && !d, "semireducible: whnf unfolded {}, defeq {d}", w != target);
+        m.info.red.insert(name, crate::info::Red::Reducible);
+        let (w, d) = at_reducible(&mut m);
+        let found = m.find(name).is_some();
+        let red = m.info.red(name);
+        let t = std::mem::replace(&mut m.transparency, T::Reducible);
+        let can = m.can_unfold_name(name);
+        let unfoldable = m.unfoldable_value(name).is_some();
+        m.transparency = T::Default;
+        let at_default = m.whnf(target) == seven;
+        m.transparency = t;
+        assert!(w == seven && d, "reducible: whnf unfolded {}, defeq {d}; found {found}, status {red:?}, can unfold {can}, unfoldable {unfoldable}, unfolds at default {at_default}", w == seven);
+        m.info.red = saved;
+        let (w, d) = at_reducible(&mut m);
+        assert!(w == target && !d, "restored: whnf unfolded {}, defeq {d}", w != target);
     }
 
     #[test]

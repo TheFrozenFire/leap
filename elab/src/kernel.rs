@@ -1710,9 +1710,9 @@ mod kernel_query_tests {
         let mut candidate = identity(&mut m, "candidate");
         m.add_const(dependency.clone(), crate::modules::Exported::AsIs);
         candidate.kind = Kind::Thm { value: m.st.prop() };
-        assert!(m.validate_declarations(&[&candidate]).is_err());
+        assert!(m.check_declarations(&[&candidate]).is_err());
         candidate.kind = Kind::Thm { value: m.st.cnst(dependency.name, &[]) };
-        m.validate_declarations(&[&candidate]).unwrap();
+        m.check_declarations(&[&candidate]).unwrap();
         let kernel = m.kernel.as_mut().unwrap();
         assert!(!kernel.declared(&m.st, &m.env, candidate.name));
         assert!(!kernel.declared(&m.st, &m.env, dependency.name));
