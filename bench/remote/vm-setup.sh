@@ -4,7 +4,8 @@
 # /home/agent/.elan, Rust 1.99.1 with llvm-tools in /home/agent/.cargo and .rustup, perf counters readable
 # (perf_event_paranoid 1), and the job environment /home/agent/.remote-env, which puts no-op stand-ins for
 # systemd-run and heavy-run first on PATH: a job has the whole VM, so leap.slice and the heavy slot do not apply.
-# SHARED_ROOTS names the shared data's top-level entries under ~/code/leap-scratch (lib.sh's vm_setup).
+# SHARED_ROOTS names the shared data's top-level entries under ~/code/leap-scratch, CACHED_PACKAGES the Lake packages
+# whose builds it leaves out (lib.sh's vm_setup).
 set -euo pipefail
 H=/home/agent
 sudo sysctl -q kernel.perf_event_paranoid=1
@@ -74,11 +75,35 @@ SH
   find $s -name '*.kernelbase-*' -type f -printf '%T@ %p\n' 2>/dev/null | sort -rn |
     awk -v old=$(( $(date +%s) - 86400 )) '{p = $2; sub(/\.kernelbase-[^\/]*$/, "", p); if (seen[p]++ && $1 < old) print $2}' | xargs -r rm -f
   find $s/build-cache -mindepth 2 -maxdepth 2 -type d -mtime +2 -exec rm -rf {} + 2>/dev/null || true
-  # A Mathlib build that went missing (a disk restore can lose hard-linked files) comes back from Mathlib's cache.
-  for d in ml-check projects/CompPoly projects/CompStark aeneas-lib/backends/lean; do
-    m=$s/$d/.lake/build/lib/lean/Mathlib.olean
-    [ "$d" = ml-check ] || m=$s/$d/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean
-    [ ! -d "$s/$d" ] || [ -e "$m" ] || (export PATH=$H/.elan/bin:$PATH; cd "$s/$d" && lake exe cache get > /dev/null 2>&1)
+  # The builds of Mathlib and its dependencies, which shared.filter leaves out (CACHED_PACKAGES): fetched with Mathlib's cache into
+  # ml-check (Mathlib's checkout) when missing (a disk restore can lose hard-linked files), and linked from the three
+  # projects' packages at the same revisions, so that the disk holds one copy (a symbolic link survives a restore); a
+  # project package at another revision keeps a build of its own, fetched the same way.
+  export PATH=$H/.elan/bin:$PATH
+  [ -e $s/ml-check/.lake/build/lib/lean/Mathlib.olean ] || (cd $s/ml-check && lake exe cache get > /dev/null 2>&1)
+  for d in projects/CompPoly projects/CompStark aeneas-lib/backends/lean; do
+    [ -d "$s/$d" ] || continue
+    CACHED_PACKAGES=${CACHED_PACKAGES:-} python3 - "$s/ml-check" "$s/$d" "$(git -C $s/ml-check rev-parse HEAD)" <<'PY'
+import json, os, shutil, sys
+ml, project, ml_rev = sys.argv[1:]
+cached = set(os.environ['CACHED_PACKAGES'].split())
+revs = {p['name']: p['rev'] for p in json.load(open(f'{ml}/lake-manifest.json'))['packages']}
+revs['mathlib'] = ml_rev
+for p in json.load(open(f'{project}/lake-manifest.json'))['packages']:
+    name = p['name']
+    own = f'{project}/.lake/packages/{name}/.lake/build'
+    common = f'{ml}/.lake/build' if name == 'mathlib' else f'{ml}/.lake/packages/{name}/.lake/build'
+    if name not in cached or revs.get(name) != p['rev'] or not os.path.isdir(common) or not os.path.isdir(os.path.dirname(own)):
+        continue
+    if os.path.islink(own) and os.readlink(own) == common:
+        continue
+    if os.path.islink(own) or os.path.isfile(own):
+        os.remove(own)
+    elif os.path.isdir(own):
+        shutil.rmtree(own)
+    os.symlink(common, own)
+PY
+    [ -e "$s/$d/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib.olean" ] || (cd "$s/$d" && lake exe cache get > /dev/null 2>&1)
   done
 ) || true
 # Disk: a job needs room (lib.sh's FREE_MIN_GB). Below 35 GB free (about what a large VM's shared data, toolchains and
