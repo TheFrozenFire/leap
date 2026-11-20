@@ -1170,23 +1170,21 @@ impl<C: Core> Elab<C> {
     /// classes are made instance-reducible): those not an ancestor of another such parent, their projections global
     /// instances of default priority.
     fn add_parent_instances(&mut self, s: Name, direct: &[super::inductive::StructureParent], subobjects: &[(Name, Name)]) -> R<()> {
-        let copied = direct.iter().filter(|p| p.copied.is_some()).map(|p| (p.field, p.structure));
-        for (field, p) in subobjects.iter().copied().chain(copied) {
-            if self.m.info().classes.contains_key(&p) {
-                let proj = self.m.st().names.append(s, field);
-                let rec = crate::record::Record::Reducibility { name: proj, status: "instanceReducible".into(), scope: None };
-                self.new_entries.push(rec);
+        for &(field, parent) in subobjects {
+            if self.m.info().classes.contains_key(&parent) {
+                let projection = self.m.st().names.append(s, field);
+                self.set_instance_reducible(projection);
             }
         }
         let class_parents: Vec<_> = direct.iter().filter(|p| self.m.info().classes.contains_key(&p.structure)).collect();
-        let inst_parents: Vec<_> = class_parents.into_iter().map(|p| (self.m.st().names.append(s, p.field), p.structure)).collect();
-        let orders: Vec<Vec<Name>> = inst_parents.iter().map(|&(_, p)| self.m.info().structures.get(&p).map(|si| si.resolution_order.clone()).unwrap_or_default()).collect();
-        for &(proj, p) in &inst_parents {
-            if orders.iter().any(|o| o.iter().skip(1).any(|&a| a == p)) {
-                continue;
+        let ancestors: rustc_hash::FxHashSet<_> = class_parents.iter().flat_map(|p| {
+            self.m.info().structures[&p.structure].resolution_order.iter().skip(1).copied()
+        }).collect();
+        for parent in class_parents {
+            if !ancestors.contains(&parent.structure) {
+                let projection = self.m.st().names.append(s, parent.field);
+                self.register_instance(projection, super::instances::AttrKind::Global, 1000)?;
             }
-            let rec = self.instance_record(proj, 1000)?;
-            self.new_entries.push(rec);
         }
         Ok(())
     }

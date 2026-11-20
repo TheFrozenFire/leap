@@ -471,6 +471,20 @@ impl<C: Core> Elab<C> {
         self.add_instance(name, AttrKind::of(&d.arg(0)), prio)
     }
 
+    pub(super) fn set_instance_reducible(&mut self, name: Name) {
+        if self.m.info().red(name) != crate::info::Red::InstanceReducible {
+            let rec = crate::record::Record::Reducibility { name, status: "instanceReducible".into(), scope: None };
+            self.m.add_entry(&rec);
+            self.effects.entries.push(rec);
+        }
+    }
+
+    /// Lean.Meta.registerInstance sets the transparency before validating and registering the instance.
+    pub(super) fn register_instance(&mut self, name: Name, kind: AttrKind, priority: u32) -> R<()> {
+        self.set_instance_reducible(name);
+        self.add_instance(name, kind, priority)
+    }
+
     /// The `instance` attribute `inst` (an `attrInstance`) on the constant `decl` (hook in `apply_attr`).
     pub(super) fn instance_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         let attr = inst.arg(1);
