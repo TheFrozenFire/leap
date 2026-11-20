@@ -5,7 +5,7 @@
 # (cpus.txt). Compares passes.txt with the previous run's (beside OUT, at the closest ancestor of OUT's revision, named
 # in OUT/previous), writes the items it lost to OUT/newly-failing.txt (an rc-check or interp item followed by its
 # report, indented; an rc-check or rc-check-interp report is new unless the previous run reported on that project
-# too), and
+# too) and, when the previous run read another generation of the shared data, OUT/generation-changed.txt, and
 # prints the changes and the headline numbers. Removes the bulky outputs; the term and verification gates'
 # gate.jsonl (each line's verdict and reason) and elab.jsonl (its instructions) and each project's file-build
 # status.jsonl, memory.json and per-process memory-samples.jsonl stay.
@@ -47,7 +47,7 @@ done
 python3 "$repo/bench/file-build/standin_causes.py" "$out/files" > "$out/standin-causes.txt" 2>&1 || true
 
 python3 - "$out" "$repo" "$missing" <<'EOF'
-import subprocess, sys
+import re, subprocess, sys
 from pathlib import Path
 out, repo, missing = Path(sys.argv[1]), sys.argv[2], sys.argv[3].split()
 # The items of parts that did not complete are on neither side of the comparison.
@@ -91,6 +91,15 @@ if runs:
     (out / 'previous').write_text(f'{prev.name}\n')
     (out / 'newly-failing.txt').write_text(''.join(f'{p}\n{report(p)}' for p in sorted(before - items)))
     print(f'against {prev.name} ({(prev / "revision").read_text().strip()[:12]}):')
+    # A newly failing item can be the shared data's when the two runs read different generations of it
+    # (OUT/generation-changed.txt; the bisection checks it at both revisions).
+    def generation(p):
+        m = re.search(r'^shared data generation (\S+)', (p / 'timing.txt').read_text(), re.M) if (p / 'timing.txt').exists() else None
+        return m.group(1) if m else None
+    if generation(prev) != generation(out):
+        note = f'shared data generation {generation(prev)} at {prev.name}, {generation(out)} here: newly failing items can be the data\'s'
+        (out / 'generation-changed.txt').write_text(note + '\n')
+        print(f'  {note}')
     # Instruction counts depend on the build's target, on whether Lean code ran from native code, and on each part's
     # processor (cpus.txt).
     def cpus(p):

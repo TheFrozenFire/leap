@@ -562,6 +562,13 @@ def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out Strin
         (← addMessageContext m!"unsolved goals\n{goalsToMessageData goals}")
       msg.toString
 
+/-- The conditional-equation prover's two SplitIf operations, using the goal's decidable instance. -/
+def simplifyOrSplitMatcherIf : Tactic.Tactic := fun _ => Tactic.liftMetaTactic fun g => do
+  let newGoal ← simpIfTarget g (useDecide := true) (useNewSemantics := true)
+  if newGoal != g then return [newGoal]
+  let some (pos, neg) ← splitIfTarget? g (useNewSemantics := true) | failure
+  return [← trySubst pos.mvarId pos.fvarId, neg.mvarId]
+
 /-- Run one tactic elaborator. Both a tactic abort and normal completion carry the goals at exit. -/
 inductive TacticResult where
   | done (goals : List MVarId)
