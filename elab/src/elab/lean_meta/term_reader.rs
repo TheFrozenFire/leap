@@ -11,13 +11,9 @@ use std::rc::Rc;
 /// Interpreted fixed elaborators carry Lean closures. Native expansions extend the caller's macro stack.
 #[derive(Clone, Default)]
 pub(in crate::elab) struct TermReader {
-    inherited: Option<Rc<InheritedReader>>,
+    macros: Option<Rc<State>>,
+    pub(in crate::elab) fixed: crate::elab::do_elab::FixedScope,
     pub(in crate::elab) expansions: im::Vector<(Syntax, Syntax)>,
-}
-
-struct InheritedReader {
-    macros: State,
-    fixed: State,
 }
 
 impl std::fmt::Debug for TermReader {
@@ -28,9 +24,9 @@ impl std::fmt::Debug for TermReader {
 
 impl TermReader {
     fn from_lean(macros: O, fixed: O) -> Self {
-        let inherited = (!is_scalar(macros) || unsafe { array_size(fixed) } != 0)
-            .then(|| Rc::new(InheritedReader { macros: State::retain(macros), fixed: State::retain(fixed) }));
-        Self { inherited, expansions: Default::default() }
+        let macros = (!is_scalar(macros)).then(|| Rc::new(State::retain(macros)));
+        let fixed = crate::elab::do_elab::FixedScope::from_lean(unsafe { Ref::from_raw(fixed) });
+        Self { macros, fixed, expansions: Default::default() }
     }
 }
 
@@ -100,20 +96,13 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: O, core: O
     Ok(result)
 }
 
-/// The macro stack and fixed elaborators of a new interpreted frame, each owned by the caller.
-pub(super) fn frame<C: Core>(rt: &mut Rt<MetaHost<C>>) -> [O; 2] {
+/// The macro stack of a new interpreted frame, owned by the caller.
+pub(super) fn macro_stack<C: Core>(rt: &mut Rt<MetaHost<C>>) -> O {
     let reader = rt.host.elab().term_reader.clone();
-    let (mut stack, fixed) = match &reader.inherited {
-        Some(base) => {
-            inc(base.macros.0);
-            inc(base.fixed.0);
-            (base.macros.0, base.fixed.0)
-        }
-        None => (bx(0), lean_rt::prims::array::mk_array(&[])),
-    };
+    let mut stack = reader.macros.as_ref().map_or(bx(0), |base| { inc(base.0); base.0 });
     for (before, after) in reader.expansions.iter() {
         let entry = syntax::mk(0, &[syntax::to_lean(&mut rt.host, before), syntax::to_lean(&mut rt.host, after)]);
         stack = syntax::mk(1, &[entry, stack]);
     }
-    [stack, fixed]
+    stack
 }

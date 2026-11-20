@@ -1412,8 +1412,8 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let trees0 = rt.host.elab().info.trees.len();
     let recover = unsafe { *ctor_scalar(a[1] as O, 1, 0) != 0 };
     let outer_recover = std::mem::replace(&mut rt.host.elab().tactic_recover, recover);
-    let r = with_error_recovery(rt, a[3] as O, |rt|
-        super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals)));
+    let r = super::term_reader::with_caller(rt, a[3] as O, a[7] as O, |rt| with_error_recovery(rt, a[3] as O, |rt|
+        super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals)))).and_then(|r| r);
     rt.host.elab().tactic_recover = outer_recover;
     leave_term_state(rt, a[4] as O, outer);
     let r = r?;
@@ -1867,9 +1867,20 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// Lean's builtin `do` elaborator (`Term.elabDo`, as Lean code calls it when its own `do` elaborator declines or
 /// delegates): the native one, which stands in for it, under the caller's `Term.Context.mayPostpone`.
 fn elab_do<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
+    run_term_callback(rt, a, |e, expected| e.elab_do(&stx, expected))
+}
+
+fn run_fixed_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let id = unbx(a[0] as O);
+    run_term_callback(rt, a, |e, expected| e.run_native_fixed(id, expected))
+}
+
+fn run_term_callback<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
+    call: impl FnOnce(&mut crate::elab::Elab<C>, Option<Expr>) -> crate::meta::R<Expr>,
+) -> R<u64> {
     let (meta_ctx, ms_ref) = (a[4] as O, a[5] as O);
     let old = enter(rt, meta_ctx, ms_ref, a[6] as O, a[7] as O)?;
-    let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
     let expected = if is_scalar(a[1] as O) { None } else { Some(to_expr(&mut rt.host, unsafe { ctor_get(a[1] as O, 0) })?) };
     let may_postpone = unsafe { *ctor_scalar(a[2] as O, ctor_num_objs(a[2] as O), 0) != 0 };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
@@ -1878,8 +1889,8 @@ fn elab_do<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let pending = enter_term_state(rt, a[3] as O);
     let trees0 = rt.host.elab().info.trees.len();
     let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
-    let r = with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
-        super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.elab_do(&stx, expected))));
+    let r = super::term_reader::with_caller(rt, a[2] as O, a[6] as O, |rt| with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
+        super::options::with_core(rt, a[6] as O, a[7] as O, |e| call(e, expected))))).and_then(|r| r);
     rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[3] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
@@ -1923,8 +1934,8 @@ fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::P
     let r = super::register_pending(rt, unsafe { ctor_get(out, 0) });
     dec(out);
     let trees0 = rt.host.elab().info.trees.len();
-    let r = r.and_then(|()| with_error_recovery(rt, c[0] as O, |rt|
-        super::options::with_core(rt, c[4] as O, c[5] as O, |e| e.synthesize_stuck_tc(postpone, ignore_stuck_tc))));
+    let r = r.and_then(|()| super::term_reader::with_caller(rt, c[0] as O, c[4] as O, |rt| with_error_recovery(rt, c[0] as O, |rt|
+        super::options::with_core(rt, c[4] as O, c[5] as O, |e| e.synthesize_stuck_tc(postpone, ignore_stuck_tc))))).and_then(|r| r);
     rt.host.elab().ignore_tc_failures = outer_ignore;
     leave_term_state(rt, c[1] as O, outer);
     let r = r?;
@@ -2284,6 +2295,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Elab.Tactic.evalTactic", eval_tactic),
         ("Lean.Elab.Term.elabTerm", elab_term),
         ("Lean.Elab.Term.elabDo", elab_do),
+        ("Leap.runFixedTerm", run_fixed_term),
         ("Lean.Elab.Command.elabCommand", elab_command),
         ("Lean.Elab.Term.synthesizeSyntheticMVars", synthesize),
         ("Lean.Elab.Term.synthesizeSyntheticMVarsNoPostponing", synthesize_no_postponing),

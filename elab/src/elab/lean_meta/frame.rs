@@ -91,7 +91,9 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
         opens as u64, bx(scope) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
         config_key, decl_name as u64, levels as u64, autos as u64, section as u64];
     args.extend(var_arrays);
-    args.extend(super::term_reader::frame(rt).map(|o| o as u64));
+    args.push(super::term_reader::macro_stack(rt) as u64);
+    let fixed = rt.host.elab().term_reader.fixed.clone();
+    args.push(fixed_array(rt, &fixed)? as u64);
     // `Scope.header`, `includedVars`, `omittedVars`, and for a command the scopes around this one.
     let header = super::scopes::current_header_string(rt);
     let (includes, omits) = { let s = &rt.host.elab().scope; (s.includes.clone(), s.omits.clone()) };
@@ -107,6 +109,26 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     args.extend([mk_string(&header) as u64, includes as u64, omits as u64, outer as u64]);
     args.extend(flags.iter().map(|&b| b as u64));
     Ok(rt.call(f, &args)? as O)
+}
+
+/// Export the lexical callback array to the term reader without copying an interpreted prefix
+/// when the native elaborator has not extended it.
+fn fixed_array<C: Core>(rt: &mut Rt<H<C>>, scope: &crate::elab::do_elab::FixedScope) -> R<O> {
+    if scope.native_ids().is_empty() && let Some(prefix) = &scope.interpreted {
+        return Ok(prefix.clone().into_raw());
+    }
+    let mut entries = Vec::new();
+    if let Some(prefix) = &scope.interpreted {
+        entries.extend(super::boundary::objs(prefix.borrow().raw()).iter().map(|&f| {
+            inc(f);
+            f
+        }));
+    }
+    for &id in scope.native_ids() {
+        let f = rt.host.fns.native_fixed_term;
+        entries.push(rt.call(f, &[bx(id) as u64])? as O);
+    }
+    Ok(lean_rt::prims::array::mk_array(&entries))
 }
 
 /// Universe names, oldest first, as Lean lists them (`Term.State.levelNames`, `Command.Scope.levelNames`): newest first.
