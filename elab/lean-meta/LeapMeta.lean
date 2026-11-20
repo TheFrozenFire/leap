@@ -250,14 +250,21 @@ are the native caller's. The meta host implements it (the body reads `r` so that
 /-- `termStateRoot` on the term state running. -/
 def markTermStateRoot : TermElabM Unit := fun _ r => (termStateRoot r : MetaM Unit)
 
+/-- Invoke a native fixed term elaborator in the current term and meta contexts. -/
+@[extern "leap_run_fixed_term"]
+opaque runFixedTerm (id : Nat) : Term.FixedTermElab
+
+@[noinline] def nativeFixedTerm (id : Nat) : Term.FixedTermElabRef :=
+  (runFixedTerm id).toFixedTermElabRef
+
 /-- A synthetic metavariable the term elaborator left pending (`Term.State.syntheticMVars`), for the caller to take
 up as its own: the metavariable as an expression, and what its kind needs. -/
 inductive PendingOut where
   | typeClass (mvar : Expr)
   | coe (mvar : Expr) (expectedType e : Expr)
   /-- `kind`: `TacticMVarKind`'s constructor index, with its names (`.anonymous` where it has fewer). -/
-  | tactic (mvar : Expr) (code : Syntax) (kind : Nat) (name₁ name₂ : Name) (delayOnMVars : Bool)
-  | postponed (mvar : Expr) (stx : Syntax)
+  | tactic (mvar : Expr) (code : Syntax) (fixed : Array Term.FixedTermElabRef) (kind : Nat) (name₁ name₂ : Name) (delayOnMVars : Bool)
+  | postponed (mvar : Expr) (stx : Syntax) (fixed : Array Term.FixedTermElabRef)
 
 /-- The synthetic metavariables pending in `ts` (`Term.State.pendingMVars`), in registration order. -/
 def pendingOuts (ts : Term.State) : Array PendingOut :=
@@ -265,12 +272,12 @@ def pendingOuts (ts : Term.State) : Array PendingOut :=
     match d.kind with
     | .typeClass .. => .typeClass (.mvar m)
     | .coe _ expectedType e .. => .coe (.mvar m) expectedType e
-    | .tactic code _ kind delayOnMVars =>
+    | .tactic code ctx kind delayOnMVars =>
       match kind with
-      | .term => .tactic (.mvar m) code 0 .anonymous .anonymous delayOnMVars
-      | .autoParam argName => .tactic (.mvar m) code 1 argName .anonymous delayOnMVars
-      | .fieldAutoParam fieldName structName => .tactic (.mvar m) code 2 fieldName structName delayOnMVars
-    | .postponed .. => .postponed (.mvar m) d.stx
+      | .term => .tactic (.mvar m) code ctx.fixedTermElabs 0 .anonymous .anonymous delayOnMVars
+      | .autoParam argName => .tactic (.mvar m) code ctx.fixedTermElabs 1 argName .anonymous delayOnMVars
+      | .fieldAutoParam fieldName structName => .tactic (.mvar m) code ctx.fixedTermElabs 2 fieldName structName delayOnMVars
+    | .postponed ctx => .postponed (.mvar m) d.stx ctx.fixedTermElabs
 
 /-- The synthetic metavariables pending in the term state, taken out of it for the native synthesis loop, which
 synthesizes them with its own. -/
@@ -330,6 +337,7 @@ structure FrameSpec where
   includedVars : List Name
   omittedVars : List Name
   outerScopes : List Command.Scope
+  fixedTermElabs : Array Term.FixedTermElabRef
 
 /-- A command scope from the native elaborator's parts. -/
 def mkScope (header : String) (opts : Options) (currNamespace : Name) (openDecls : List OpenDecl)
@@ -370,10 +378,10 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varDecls : Array Syntax) (varUIds : Array Name) (scopeHeader : String) (includedVars omittedVars : List Name)
-    (outerScopes : List Command.Scope) (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
+    (outerScopes : List Command.Scope) (fixedTermElabs : Array Term.FixedTermElabRef) (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, scopeHeader, includedVars, omittedVars, outerScopes }
+    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, scopeHeader, includedVars, omittedVars, outerScopes, fixedTermElabs }
 
 /-- A run's options with the limits `Core.Context` reads from them. -/
 structure FrameOptions where
@@ -434,7 +442,7 @@ def FrameSpec.termContext (s : FrameSpec) : Term.Context :=
   let sectionFVars := s.sectionFVars.foldl (init := {}) fun m (n, e) => m.insert n e
   { declName? := s.declName?, mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
     heedElabAsElim := s.heedElabAsElim, inPattern := s.inPattern, implicitLambda := !s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
-    isMetaSection := s.isMetaSection, sectionVars, sectionFVars
+    isMetaSection := s.isMetaSection, fixedTermElabs := s.fixedTermElabs, sectionVars, sectionFVars
     autoBoundImplicitContext := s.autoBoundVars?.map fun xs =>
       { autoImplicitEnabled := autoImplicit.get s.opts, boundVariables := xs.toPArray' } }
 

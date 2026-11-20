@@ -178,12 +178,13 @@ pub enum SynthKind {
     /// A `by` block (Lean's `tacticCode`), the local context it was written in and the declaration it belongs to
     /// (Lean's `SavedContext`, whose `declName?` `decl_name%` reads); `delay_on_mvars`: it runs only once its goal has
     /// no unassigned metavariables; `kind`, what the block is for.
-    Tactic { stx: Syntax, lctx: Ctx, decl_name: Name, delay_on_mvars: bool, kind: tactic::TacticKind },
+    Tactic { stx: Syntax, lctx: Ctx, decl_name: Name, fixed_scope: do_elab::FixedScope, delay_on_mvars: bool, kind: tactic::TacticKind },
 }
 
 /// The lexical context of a term resumed by synthetic metavariable synthesis.
 #[derive(Debug)]
 pub struct PostponedContext {
+    fixed_scope: do_elab::FixedScope,
     scope: Scope,
     options: crate::meta::Opts,
     decl_name: Name,
@@ -352,7 +353,9 @@ pub struct Elab<C: Core> {
     /// trees: without one, no code reads a declaration's trees once it ends.
     pub info_readers: u32,
     /// The elaborators `elabToSyntax%` nodes stand for (Lean's `fixedTermElabs`).
-    pub fixed_elabs: Vec<do_elab::FixedElab<C>>,
+    fixed_elabs: Vec<do_elab::FixedElab<C>>,
+    fixed_elab_base: usize,
+    fixed_scope: do_elab::FixedScope,
     /// Inside `withAutoBoundImplicit` with `autoImplicit` on: the implicit locals bound so far.
     pub auto_bound: Option<Vec<Expr>>,
     /// The auxiliary declarations the current declaration's elaboration added, in order.
@@ -581,6 +584,8 @@ impl<C: Core> Elab<C> {
             info: Default::default(),
             info_readers: 0,
             fixed_elabs: Vec::new(),
+            fixed_elab_base: 0,
+            fixed_scope: Default::default(),
             auto_bound: None,
             aux_decls: Vec::new(),
             compile_queue: Vec::new(),
@@ -699,7 +704,9 @@ impl<C: Core> Elab<C> {
         self.may_postpone = true;
         self.errors.clear();
         self.expr_stx.clear();
+        self.fixed_elab_base += self.fixed_elabs.len();
         self.fixed_elabs.clear();
+        self.fixed_scope = Default::default();
         self.auto_bound = None;
         self.aux_decls.clear();
         self.aux_rec_decls.clear();
@@ -905,7 +912,7 @@ impl<C: Core> Elab<C> {
                     r => r,
                 }
             }
-            SynthKind::Tactic { stx, lctx, decl_name, delay_on_mvars, kind } => {
+            SynthKind::Tactic { stx, lctx, decl_name, fixed_scope, delay_on_mvars, kind } => {
                 if !self.run_tactics {
                     return Ok(false);
                 }
@@ -916,7 +923,7 @@ impl<C: Core> Elab<C> {
                         return Ok(false);
                     }
                 }
-                self.run_saved_tactic(id, &stx, lctx, decl_name, kind)?;
+                self.run_saved_tactic(id, &stx, lctx, decl_name, fixed_scope, kind)?;
                 Ok(true)
             }
             SynthKind::Postponed { stx, lctx, context } => {
@@ -938,6 +945,7 @@ impl<C: Core> Elab<C> {
                 // `resumePostponed`: the term's info is the hole's; `errToSorry` the saved context's, off while errors
                 // postpone (`resumeElabTerm`).
                 let err_to_sorry = std::mem::replace(&mut self.err_to_sorry, context.err_to_sorry && !postpone_on_error);
+                let fixed = std::mem::replace(&mut self.fixed_scope, context.fixed_scope.clone());
                 let r = self.with_info_hole(id, |me| {
                     let v = me.elab_term(&stx, Some(expected), false, true)?;
                     let v = me.with_ref(&stx, |me| me.ensure_has_type(Some(expected), v))?;
@@ -945,6 +953,7 @@ impl<C: Core> Elab<C> {
                     Ok(me.assign_checked(id, v))
                 });
                 self.err_to_sorry = err_to_sorry;
+                self.fixed_scope = fixed;
                 self.m.set_lctx(saved_lctx);
                 self.level_names = levels;
                 self.decl_name = decl_name;
@@ -1002,11 +1011,13 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, lctx: Ctx, decl_name: Name, kind: tactic::TacticKind) -> R<()> {
+    fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, lctx: Ctx, decl_name: Name, fixed_scope: do_elab::FixedScope, kind: tactic::TacticKind) -> R<()> {
+        let outer_fixed = std::mem::replace(&mut self.fixed_scope, fixed_scope);
         let saved = self.m.lctx();
         self.m.set_lctx(lctx);
         let saved_name = std::mem::replace(&mut self.decl_name, decl_name);
         let r = self.with_info_hole(id, |me| me.with_by_info(id, stx, |me| me.run_tactic(id, stx, kind)));
+        self.fixed_scope = outer_fixed;
         self.decl_name = saved_name;
         self.m.set_lctx(saved);
         r
@@ -1015,9 +1026,9 @@ impl<C: Core> Elab<C> {
     /// Lean's `runPendingTacticsAt`: execute just the tactic holes required by the expression.
     fn run_pending_tactics_at(&mut self, e: Expr) -> R<()> {
         for id in self.m.collect_mvars(e) {
-            if let Some(SynthKind::Tactic { stx, lctx, decl_name, kind, .. }) = self.synth.get(&id).cloned() {
+            if let Some(SynthKind::Tactic { stx, lctx, decl_name, fixed_scope, kind, .. }) = self.synth.get(&id).cloned() {
                 if !self.m.is_assigned(id) {
-                    self.run_saved_tactic(id, &stx, lctx, decl_name, kind)?;
+                    self.run_saved_tactic(id, &stx, lctx, decl_name, fixed_scope, kind)?;
                 }
                 self.synth.remove(&id);
             }
@@ -1409,7 +1420,12 @@ impl<C: Core> Elab<C> {
     }
 
     fn postponed_term(&self, stx: Syntax, lctx: Ctx) -> SynthKind {
+        self.postponed_with_fixed(stx, lctx, self.fixed_scope.clone())
+    }
+
+    fn postponed_with_fixed(&self, stx: Syntax, lctx: Ctx, fixed_scope: do_elab::FixedScope) -> SynthKind {
         let context = std::rc::Rc::new(PostponedContext {
+            fixed_scope,
             scope: self.scope.clone(),
             options: *self.m.opts(),
             decl_name: self.decl_name,
