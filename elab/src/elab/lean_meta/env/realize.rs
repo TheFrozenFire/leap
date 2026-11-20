@@ -472,7 +472,7 @@ fn frozen_environment<C: Core>(rt: &mut Rt<H<C>>, id: usize, env: O, epoch: usiz
         let kenv = ctor_get(ctor_get(env, 0), 0);
         let kcopy = copy_ctor(kenv);
         dec(ctor_get(kcopy, 0));
-        ctor_set(kcopy, 0, constants_object(rt, id << SCOPE_BITS | epoch));
+        ctor_set(kcopy, 0, constants_object(&rt.host.exts, id << SCOPE_BITS | epoch, &rt.host.exts.realizations.context(id).view.added_at));
         dec(ctor_get(kcopy, 2));
         ctor_set(kcopy, 2, rt.host.exts.realizations.modules(id));
         dec(ctor_get(kcopy, 3));

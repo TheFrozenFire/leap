@@ -197,10 +197,10 @@ unsafe fn drop_constants(data: usize) {
     if !map.is_null() { constants.retired.borrow_mut().push(map); }
 }
 
-fn constants_object<C: Core>(rt: &Rt<H<C>>, epoch_scope: usize) -> O {
+fn constants_object(exts: &Exts, epoch_scope: usize, bindings: &Bindings) -> O {
     let scope = epoch_scope >> 32;
-    let constants = Constants { bindings: rt.host.exts.added_at.clone(), epoch_scope, materialized: std::cell::Cell::new(std::ptr::null_mut()), retired: rt.host.exts.retired_objects.clone(),
-        _scope: (scope != 0).then(|| rt.host.exts.realizations.root(scope)) };
+    let constants = Constants { bindings: bindings.clone(), epoch_scope, materialized: std::cell::Cell::new(std::ptr::null_mut()), retired: exts.retired_objects.clone(),
+        _scope: (scope != 0).then(|| exts.realizations.root(scope)) };
     unsafe { alloc_external_owned(K_CONSTS, Box::into_raw(Box::new(constants)) as usize, drop_constants) }
 }
 
@@ -520,7 +520,7 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
         rt.host.exts.envs.insert(module.0, env.clone());
         return Ok(env);
     }
-    let consts = constants_object(rt, rt.host.exts.current_epoch);
+    let consts = constants_object(&rt.host.exts, rt.host.exts.current_epoch, &rt.host.exts.added_at);
     let exts = rt.host.exts.version_object(0);
     let empty_phm = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64])? as O;
     let diag = mk(0, &[empty_phm], 1);
@@ -1055,7 +1055,7 @@ pub(super) fn hidden<C: Core>(rt: &mut Rt<H<C>>, env: O, n: Name) -> bool {
 /// `env` at constants epoch `epoch`: a copy whose kernel environment carries it.
 fn with_epoch<C: Core>(rt: &Rt<H<C>>, env: O, epoch: usize) -> O {
     unsafe {
-        let consts = constants_object(rt, realize::with_epoch_data(env, epoch));
+        let consts = constants_object(&rt.host.exts, realize::with_epoch_data(env, epoch), &rt.host.exts.added_at);
         let replaced = |o: O, i: usize, v: O| {
             let c = copy_ctor(o);
             dec(ctor_get(c, i));
