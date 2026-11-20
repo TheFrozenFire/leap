@@ -67,13 +67,7 @@ impl Meta {
                 }
             },
             LNode::Succ(a) => Some(a),
-            // Lean's `decAux?`: a `max` decrements both sides as the caller may, an `imax` without assigning.
-            LNode::Max(a, b) => {
-                let a = self.dec_aux(a, can_assign)?;
-                let b = self.dec_aux(b, can_assign)?;
-                Some(self.st.lv.max(a, b))
-            }
-            LNode::IMax(a, b) => {
+            LNode::Max(a, b) | LNode::IMax(a, b) => {
                 let a = self.dec_aux(a, false)?;
                 let b = self.dec_aux(b, false)?;
                 Some(self.st.lv.max(a, b))
