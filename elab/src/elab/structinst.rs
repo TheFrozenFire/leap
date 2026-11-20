@@ -178,6 +178,10 @@ impl<C: Core> Elab<C> {
     /// Lean's `getStructName`: postponed while the expected type is unknown, then the structure of the expected type
     /// (`Some` of it in whnf), else that of the first source (`useSource`).
     fn struct_inst_name(&mut self, expected: Option<Expr>, srcs: &[ExplicitSource]) -> R<(Name, Option<Expr>)> {
+        let type_error = |me: &Self, message: &str, ty: Expr| {
+            let parts = vec![MessagePart::Text(message.into()), MessagePart::Indent(ty)];
+            Ex::Error(crate::meta::ErrMsg::from_parts(parts, me.m.lctx(), |e| me.show(e)))
+        };
         let expected = expected.map(|t| self.m.instantiate_mvars(t));
         match expected {
             None => self.try_postpone()?,
@@ -192,7 +196,7 @@ impl<C: Core> Elab<C> {
             let w = self.m.whnf(t);
             if let E::Const(c, _) = self.m.st_ref().get(self.m.st_ref().app_fn(w)) {
                 if !self.m.info().structures.contains_key(&c) {
-                    return err(format!("invalid {{...}} notation, structure type expected\n  {}", self.show(w)));
+                    return Err(type_error(self, "invalid {...} notation, structure type expected", w));
                 }
                 return Ok((c, Some(w)));
             }
@@ -202,7 +206,7 @@ impl<C: Core> Elab<C> {
         }
         match expected {
             Some(t) if !matches!(self.m.st_ref().get(self.m.st_ref().app_fn(t)), E::MVar(_)) => {
-                err(format!("invalid {{...}} notation, expected type is not of the form (C ...)\n  {}", self.show(t)))
+                Err(type_error(self, "invalid {...} notation, expected type is not of the form (C ...)", t))
             }
             _ => err("invalid {...} notation, expected type is not known"),
         }

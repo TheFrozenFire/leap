@@ -1590,10 +1590,15 @@ impl<C: Core> Elab<C> {
                 let et = self.m.infer(e)?;
                 let et = self.m.instantiate_mvars(et);
                 let ex = self.m.instantiate_mvars(expected);
+                let e = self.m.instantiate_mvars(e);
+                let Some(f) = f else {
+                    use crate::meta::MessagePart::{Indent, Text, TypeMismatch};
+                    let parts = vec![Text("Type mismatch".into()), Indent(e), Text("\n".into()), TypeMismatch(et, ex)];
+                    let msg = crate::meta::ErrMsg::from_parts(parts, self.m.lctx(), |v| self.show(v));
+                    return Err(Ex::Error(msg));
+                };
                 let text = format!("type mismatch: {} : {} expected {}", self.show(e), self.show(et), self.show(ex));
-                // `throwTypeMismatchError` with `f?`.
-                let Some(f) = f else { return err(text) };
-                let args = vec![self.m.instantiate_mvars(f), self.m.instantiate_mvars(e)];
+                let args = vec![self.m.instantiate_mvars(f), e];
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
                 Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())))
             }
