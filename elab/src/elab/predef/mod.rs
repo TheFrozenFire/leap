@@ -121,6 +121,9 @@ impl<C: Core> Elab<C> {
         let mut out = None;
         for clique in self.partition_pre_defs(&preds) {
             let clique: Vec<PreDef> = clique.into_iter().map(|i| preds[i].clone()).collect();
+            if clique.len() > 1 && !clique.iter().any(|p| p.modifiers.unsafe_ || p.modifiers.partial) {
+                self.check_codomains_level(&clique)?;
+            }
             if clique.len() == 1 && !self.mentions_any(clique[0].value, &[clique[0].name]) {
                 let p = clique.into_iter().next().unwrap();
                 if !p.termination.is_none() {
@@ -181,6 +184,45 @@ impl<C: Core> Elab<C> {
             Some(e) => Ok(e),
             None => err(format!("the command does not define {}", self.m.st_ref().names.display(target))),
         }
+    }
+
+    /// Lean's `checkCodomainsLevel` compares the result at each value's lambda arity.
+    /// A function-valued result is part of the codomain even when its type has more binders.
+    fn check_codomains_level(&mut self, clique: &[PreDef]) -> R<()> {
+        let base = self.m.lctx();
+        let result = (|| {
+            let arity = |me: &Self, mut value| {
+                let mut count = 0;
+                while let E::Lam(_, _, _, body) = me.m.st_ref().get(value) {
+                    count += 1;
+                    value = body;
+                }
+                count
+            };
+            let first = &clique[0];
+            let (_, lhs) = self.forall_bounded(first.ty, arity(self, first.value));
+            let u = self.m.get_level(lhs)?;
+            let sort = self.m.st().sort(u);
+            let outer = self.m.lctx();
+            for p in &clique[1..] {
+                let (_, rhs) = self.forall_bounded(p.ty, arity(self, p.value));
+                let v = self.m.get_level(rhs)?;
+                let other = self.m.st().sort(v);
+                if !self.m.is_def_eq(sort, other)? {
+                    let text = format!("invalid mutual definition, result types must be in the same universe level, resulting type for `{}` is\n  {} : {}\nand for `{}` is\n  {} : {}",
+                        self.m.st_ref().names.display(first.name), self.show(lhs), self.show(sort),
+                        self.m.st_ref().names.display(p.name), self.show(rhs), self.show(other));
+                    let f = self.cnst(first.name, &[]);
+                    let g = self.cnst(p.name, &[]);
+                    let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::MutualCodomain, args: vec![f, lhs, g, rhs] };
+                    return Err(crate::meta::Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())));
+                }
+                self.m.set_lctx(outer);
+            }
+            Ok(())
+        })();
+        self.m.set_lctx(base);
+        result
     }
 
     /// Lean's `structuralRecursion` without termination hints; returns the target if the clique defines it.
