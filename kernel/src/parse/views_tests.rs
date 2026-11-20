@@ -212,6 +212,27 @@ fn generated_names_of_a_copied_type_resolve_per_view() {
 }
 
 #[test]
+fn subsumption_compares_statements_by_structure() {
+    let mut b = base();
+    let n = b.input.env.name("not_or._simp_2");
+    let p = b.p;
+    let implication = b.input.t.node(Node::Pi(p, p));
+    let identity = b.input.t.node(Node::Bound(0));
+    let proof = b.input.t.node(Node::Lam(p, identity));
+    // An imported statement is stored apart from the equal one built here, as a base declaration's is.
+    let imported = b.input.t.import_compound(Node::Pi(p, p));
+    assert_ne!(imported, implication);
+    module(&mut b.input, 0, &[], |input| theorem(input, n, implication, proof)).unwrap();
+    let mut copy = 0;
+    module(&mut b.input, 1, &[], |input| {
+        copy = input.declaration_name(n);
+        theorem(input, copy, imported, proof)
+    })
+    .unwrap();
+    assert_eq!(resolved(&mut b.input, 2, &[0, 1], n), copy);
+}
+
+#[test]
 fn base_declarations_belong_to_the_base_module_given() {
     let mut b = base();
     let n = b.input.env.name("hp");

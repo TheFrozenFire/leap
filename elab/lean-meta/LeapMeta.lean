@@ -141,24 +141,19 @@ go to a Lean caller's command log. -/
 def runOptions (opts : Options) : BaseIO Options := do
   return if (← forwardDepth.get) > 0 then opts else opts.setBool `pp.raw true
 
-/-- Hand messages a run logged to the native elaborator, which logs them where Lean would: in the log of the Lean code
-that called it (its `Core.State` or, for `elabCommand`, its `Command.State`), else in the module's messages. -/
-@[extern "leap_pass_messages"] opaque passMessages : Array Message → BaseIO Unit
+/-- The command log shared with the native elaborator, including reported diagnostics and logged kinds. -/
+@[extern "leap_current_messages"] opaque currentMessages : BaseIO MessageLog
 
-/-- Log the messages `log` of a run in environment `env` with options `opts`, formatted now, in the environment they
-were logged in (Lean's environments are values, while the module environment Lean code sees changes with the native
-scope: `end` deactivates scoped delaborators). -/
-def logMessages (log : MessageLog) (env : Environment) (opts : Options) : IO Unit := do
-  let msgs ← log.toList.mapM fun m => do
-    let text := MessageData.ofFormat (← (MessageData.withContext { env, mctx := {}, lctx := {}, opts } m.data).format)
-    -- A trace message keeps a root as `addTraceAsMessages` makes it, which makes it one (`MessageData.isTrace`).
-    let data := if m.data.isTrace then .tagged `trace (.trace { cls := .anonymous } .nil #[text]) else text
-    return { m with data }
-  passMessages msgs.toArray
+/-- Return the log of an interpreted frame to its native caller. -/
+@[extern "leap_commit_messages"] opaque commitMessages (initial final : MessageLog)
+    (env : Environment) (opts : Options) : BaseIO Unit
 
-/-- `s` with the messages `msgs` logged after its own. -/
-def addCoreMessages (s : Core.State) (msgs : Array Message) : Core.State :=
-  { s with messages := msgs.foldl (·.add ·) s.messages }
+def coreStateMessages (s : Core.State) : MessageLog := s.messages
+def commandStateMessages (s : Command.State) : MessageLog := s.messages
+def setCoreMessages (s : Core.State) (messages : MessageLog) : Core.State := { s with messages }
+def setCommandMessages (s : Command.State) (messages : MessageLog) : Command.State := { s with messages }
+
+def allMessages (log : MessageLog) : Array Message := log.reportedPlusUnreported.toArray
 
 /-- A logged message's severity (0 information, 1 warning, 2 error), line, column and text. -/
 def messageParts (m : Message) : BaseIO (Nat × Nat × Nat × String) := do
@@ -169,18 +164,28 @@ def messageParts (m : Message) : BaseIO (Nat × Nat × Nat × String) := do
     | .error e => toString e
   return (sev, m.pos.line, m.pos.column, text)
 
+/-- Render a diagnostic while its environment still has the scope in which it was logged.
+The structured message itself remains in the command log. -/
+def scopedMessageParts (env : Environment) (opts : Options) (m : Message) :
+    BaseIO (Nat × Nat × Nat × String) :=
+  messageParts { m with data := .withContext { env, mctx := {}, lctx := {}, opts } m.data }
+
+private def messageSeverity (n : Nat) : MessageSeverity :=
+  match n with | 0 => .information | 1 => .warning | _ => .error
+
+/-- A plain native message in the file and options of its caller. -/
+def nativeTextMessage (pos stop : Nat) (sev : Nat) (text : String) (opts : Options) : BaseIO Message := do
+  let (fileName, map) ← fileRef.get
+  let sev := messageSeverity sev
+  let severity := if sev == .warning && warningAsError.get opts then .error else sev
+  return { fileName, pos := map.toPosition ⟨pos⟩, endPos := map.toPosition ⟨stop⟩, severity, data := text }
+
 /-- Start running a command for Lean code. -/
 def beginForward (_ : Unit) : BaseIO Unit :=
   forwardDepth.modify (· + 1)
 
-/-- End running a command for Lean code: the messages its runs logged, `msgs`, logged in `s`. -/
-def endForward (s : Command.State) (msgs : Array Message) : BaseIO Command.State := do
-  forwardDepth.modify (· - 1)
-  return { s with messages := msgs.foldl (·.add ·) s.messages }
-
-/-- Log `msg` as an error at `ref`, as `elabCommand`'s `withLogging` logs the error of a command it elaborates. -/
-def logCommandError (ref : Syntax) (msg : String) : Command.CommandElabM Unit :=
-  logErrorAt ref msg
+/-- End the nested command's option scope. -/
+def endForward (_ : Unit) : BaseIO Unit := forwardDepth.modify (· - 1)
 
 /-- A native command's plain error, located using the active source file. -/
 def commandErrorAt (ref : Syntax) (text : String) : BaseIO Message := do
@@ -225,13 +230,6 @@ def throwInductiveCtorLevel (name : Name) (e type : Expr) : MetaM Unit := do
 function that raises it, at the error's local context. -/
 def throwAt (lctx : LocalContext) (insts : LocalInstances) (k : MetaM Unit) : MetaM Unit :=
   withLCtx lctx insts k
-
-/-- Log at `ref` the exception `k` raises in local context `lctx` with local instances `insts` (`throwAt`): a native
-command's structured error, logged as `elabCommand`'s `withLogging` logs Lean's. -/
-def logCommandThrow (ref : Syntax) (lctx : LocalContext) (insts : LocalInstances) (k : MetaM Unit) :
-    Command.CommandElabM Unit :=
-  withRef ref <| Command.liftTermElabM do
-    try throwAt lctx insts k catch ex => logException ex
 
 /-- Log at `ref` the error `addDecl` raises for a kernel exception (`throwKernelException`): the constructor of
 `Kernel.Exception` numbered `kind`, its name, terms (over the local context `lctx`) and message. A declaration type
@@ -411,7 +409,7 @@ def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
 def FrameSpec.coreState (s : FrameSpec) : BaseIO Core.State := do
   let auxDeclNGen ← auxDeclNGen
   let st : Core.State := {
-    env := s.env, nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen }
+    env := s.env, messages := ← currentMessages, nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix }, auxDeclNGen }
   return st
 
 /-- `Meta.ConfigWithKey` of a configuration's key. -/
@@ -461,7 +459,7 @@ structure Out (α : Type) where
   infoTrees : Array Elab.InfoTree
 
 /-- Run `x` in the frame `s`: every exception it throws caught with the states it leaves, its traces messages as
-Lean's command makes them (`addTraceAsMessages`), its messages logged (`logMessages`), its declaration name
+Lean's command makes them (`addTraceAsMessages`), its message log returned to the caller, its declaration name
 generator the native elaborator's again. -/
 def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
   let coreCtx ← s.coreContext
@@ -474,12 +472,14 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
       | ex => pure (.error ex)
     addTraceAsMessages
     return r
+  let st ← s.coreState
+  let initial := st.messages
   let r ← ((x.run s.termContext { levelNames := s.levelNames }).run s.metaContext { mctx := s.mctx }).toIO coreCtx
-    (← s.coreState) |>.toBaseIO
+    st |>.toBaseIO
   match r with
   | .ok (((result, ts), ms), cs) =>
     setAuxDeclNGen cs.auxDeclNGen
-    logMessages cs.messages cs.env coreCtx.options
+    commitMessages initial cs.messages cs.env coreCtx.options
     return {
       result, env := cs.env, mctx := ms.mctx, nextMacroScope := cs.nextMacroScope, levelNames := ts.levelNames,
       pending := pendingOuts ts,
@@ -500,6 +500,13 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     if id == unsupportedSyntaxExceptionId then return (3, "")
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
+
+/-- Log the structured message of a native operation using its captured context. -/
+def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (k : MetaM Unit) : IO (Out Unit) :=
+  runFrame s do
+    try k catch
+      | .error ref msg => logAt ref msg (messageSeverity severity)
+      | ex => logException ex
 
 /-- Lean's error for the goals a tactic block leaves (`Term.reportUnsolvedGoals`), as its message's text. -/
 def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
@@ -743,6 +750,7 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     fileName, fileMap, quotContext? := s.mainModule, currMacroScope := s.nextMacroScope, ref := s.ref,
     snap? := none, cancelTk? := none }
   let st : Command.State := { Command.mkState s.env {} opts with
+    messages := ← currentMessages
     scopes := [{
       header := "", opts, currNamespace := s.currNamespace, openDecls := s.openDecls,
       levelNames := s.levelNames, isPublic := s.isPublic, isMeta := s.isMetaSection,
@@ -755,10 +763,11 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
 /-- Run the command elaborator `cmd` on `stx` in the frame `s`: the environment it leaves, the next macro scope and the
 info trees it recorded (holes filled in), or `none` when it rejects the syntax (`unsupportedSyntax`, whose state `elabCommandUsing` discards). A command that
 throws leaves the state it threw in, its exception logged, as Lean's command loop runs it (`withLogging`); its
-messages are logged (`logMessages`). -/
+message log is returned to the caller. -/
 def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
     IO (Option (Environment × Nat × Array Elab.InfoTree)) := do
   let (ctx, st) ← s.command
+  let initial := st.messages
   let run : Command.CommandElabM Bool := try cmd stx; pure true catch ex =>
     if let .internal id _ := ex then
       if id == unsupportedSyntaxExceptionId then return false
@@ -767,11 +776,11 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
   match ← (run.run ctx |>.run st).toBaseIO with
   | .ok (false, _) => return none
   | .ok (true, st) =>
-    logMessages st.messages st.env st.scopes.head!.opts
+    commitMessages initial st.messages st.env st.scopes.head!.opts
     return some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment))
   | .error e =>
     let msg : Message := { fileName := ctx.fileName, pos := ⟨1, 0⟩, severity := .error, data := e.toMessageData }
-    logMessages (MessageLog.empty.add msg) s.env st.scopes.head!.opts
+    commitMessages initial (initial.add msg) s.env st.scopes.head!.opts
     return some (s.env, s.nextMacroScope, #[])
 
 /-! Records of what a command adds to extensions, in the format of the term-elab exporter's `meta` records
@@ -1226,6 +1235,14 @@ unsafe def simpUnfoldEntries (set decl : Name) (withThms : Bool) (thms : Array N
     IO (Array RecordEntry) := do
   let e : SimpEntry := if withThms then .toUnfoldThms decl thms else .toUnfold decl
   return #[recordEntry (← simpSetExt set).ext.name (scopedEntry scope e)]
+
+/-- Install a prepared simp entry in the current local scope. -/
+unsafe def addLocalSimpEntry (env : Environment) (set : Name) (entries : Array RecordEntry) : IO (Environment × Nat) := do
+  let ext ← simpSetExt set
+  let #[r] := entries | throw <| IO.userError "expected one simp entry"
+  let .global e := (unsafeCast r.entry : ScopedEnvExtension.Entry SimpEntry)
+    | throw <| IO.userError "unexpected namespace on a local simp entry"
+  return (ext.addLocalEntry env e, ext.ext.toEnvExtension.idx)
 
 /-- A `grind` attribute `attr`'s entry: `cases decl eager` (0), `ext decl` (1), `funCC decl` (2), or the injectivity
 theorem `decl` (3) proved by `proof` about the functions `symbols`. -/

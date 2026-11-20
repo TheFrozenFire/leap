@@ -29,6 +29,8 @@ pub trait Core: 'static {
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint;
     /// Restore the environment; whether its constants, metadata or module views changed.
     fn restore_environment(&mut self, saved: &crate::meta::realize::Checkpoint) -> bool;
+    fn kernel_pending_since(&self, saved: &crate::meta::realize::Checkpoint) -> Vec<Name>;
+    fn requeue_kernel_pending(&mut self, names: &[Name]);
 
     // Shared data.
     fn st(&mut self) -> &mut Store;
@@ -68,6 +70,8 @@ pub trait Core: 'static {
     fn add_aux(&mut self, c: Const);
     /// The auxiliary declarations' count, and their prefix of that count again.
     fn aux_len(&self) -> usize;
+    /// The auxiliary declarations from the `n`-th on.
+    fn aux_since(&self, n: usize) -> Vec<Const>;
     fn truncate_aux(&mut self, len: usize);
     /// Add a constant a command's elaboration made (Lean's `addDecl`), for the rest of the run: `find` sees it at
     /// once, and importers that do not see the module's private part see it as `export` says.
@@ -109,6 +113,7 @@ pub trait Core: 'static {
     /// `records` (Lean's extension states hold their entries), the scoped entries of the namespaces `active`, and the
     /// instances `instances` (with their priorities), until `exit_entries` brings the engine's back.
     fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved;
+    /// Bring the engine's entries back, with the records the native run added since `enter_entries`.
     fn exit_entries(&mut self, saved: EntriesSaved);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
@@ -175,6 +180,9 @@ pub trait Core: 'static {
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
     /// A metavariable with the user name (a goal's tag) `name`.
     fn new_mvar_named(&mut self, ty: Expr, kind: MKind, name: Name) -> Expr;
+    fn set_mvar_user_name(&mut self, m: u32, name: Name);
+    fn find_user_mvar(&self, name: Name) -> Option<u32>;
+    fn synthetic_hole(&mut self, name: Name, expected: Option<Expr>) -> R<Expr>;
     fn new_type_mvar(&mut self) -> Expr;
     fn new_lmvar(&mut self) -> Level;
     fn mdecl(&self, m: u32) -> &MVarDecl;
@@ -216,6 +224,8 @@ pub trait Core: 'static {
     fn snapshot(&self, base: &Self::Saved) -> Self::Snap;
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
     fn process_postponed(&mut self, may_postpone: bool) -> bool;
+    /// The postponed level constraints, `lhs =?= rhs`.
+    fn postponed_levels(&self) -> Vec<(crate::level::Level, crate::level::Level)>;
 
     // Queries.
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T;
@@ -375,6 +385,8 @@ impl Core for Meta {
     fn restore_realization(&mut self, inner: Self) { Meta::restore_realization(self, inner) }
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint { Meta::environment_checkpoint(self) }
     fn restore_environment(&mut self, saved: &crate::meta::realize::Checkpoint) -> bool { Meta::restore_environment(self, saved) }
+    fn kernel_pending_since(&self, saved: &crate::meta::realize::Checkpoint) -> Vec<Name> { Meta::kernel_pending_since(self, saved) }
+    fn requeue_kernel_pending(&mut self, names: &[Name]) { Meta::requeue_kernel_pending(self, names) }
 
     fn st(&mut self) -> &mut Store {
         &mut self.st
@@ -441,6 +453,9 @@ impl Core for Meta {
     fn add_aux(&mut self, c: Const) {
         self.aux.push(c);
     }
+    fn aux_since(&self, n: usize) -> Vec<Const> {
+        self.aux.iter().skip(n).cloned().collect()
+    }
     fn aux_len(&self) -> usize {
         self.aux.len()
     }
@@ -502,7 +517,6 @@ impl Core for Meta {
     fn add_local_simp_entry(&mut self, r: &crate::record::Record, depth: usize) {
         let modules = self.modules.as_ref().expect("local simp outside a module");
         let module = modules.current.expect("local simp outside a module");
-        crate::elab::lean_meta::log_record(|| self.st.names.display(modules.name(module)).to_string(), r);
         self.environment_generation += 1;
         self.info.apply_record(&mut self.st.names, r, module, Some(depth));
     }
@@ -518,6 +532,7 @@ impl Core for Meta {
     fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved {
         let scope = Core::instance_scope(self);
         let saved = EntriesSaved { entries: self.save_entries(), scope: scope.clone() };
+        self.overlay_entries.push(Vec::new());
         for r in records {
             Meta::add_held_entry(self, r);
         }
@@ -528,9 +543,17 @@ impl Core for Meta {
         saved
     }
     fn exit_entries(&mut self, saved: EntriesSaved) {
+        let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
         self.restore_entries(saved.entries);
         let (active, local, erased) = saved.scope;
         Meta::set_scope(self, &active, &local, &erased);
+        // The caller's entries go; what the native run added stays, also for an enclosing overlay.
+        for r in &added {
+            Meta::add_held_entry(self, r);
+        }
+        if let Some(outer) = self.overlay_entries.last_mut() {
+            outer.extend(added);
+        }
     }
     fn opts(&self) -> &Opts {
         &self.opts
@@ -652,6 +675,15 @@ impl Core for Meta {
         let lctx = self.lctx;
         Meta::new_mvar_in(self, ty, lctx, kind, name)
     }
+    fn set_mvar_user_name(&mut self, m: u32, name: Name) {
+        Meta::set_mvar_user_name(self, m, name)
+    }
+    fn find_user_mvar(&self, name: Name) -> Option<u32> {
+        Meta::find_user_mvar(self, name)
+    }
+    fn synthetic_hole(&mut self, name: Name, expected: Option<Expr>) -> R<Expr> {
+        Meta::synthetic_hole(self, name, expected)
+    }
     fn new_type_mvar(&mut self) -> Expr {
         Meta::new_type_mvar(self)
     }
@@ -744,6 +776,9 @@ impl Core for Meta {
     }
     fn process_postponed(&mut self, may_postpone: bool) -> bool {
         self.process_postponed_cfg(may_postpone)
+    }
+    fn postponed_levels(&self) -> Vec<(crate::level::Level, crate::level::Level)> {
+        self.postponed.iter().map(|p| (p.lhs, p.rhs)).collect()
     }
 
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T {

@@ -21,6 +21,8 @@ mod info;
 mod instances;
 mod kernel_exception;
 mod meters;
+mod messages;
+pub(super) use messages::{LeanMessage, LeanMessageLog, has_errors};
 mod options;
 mod overlay;
 pub mod parser;
@@ -92,8 +94,7 @@ pub struct HostFns {
     mk_frame_spec: u32,
     zeta_delta_fvars: u32,
     exception_info: u32,
-    add_core_messages: u32,
-    message_parts: u32,
+    messages: messages::Functions,
     scope_ops: u32,
     scoped_exts_ref: u32,
     parser_entries_command: u32,
@@ -113,7 +114,6 @@ pub struct HostFns {
     config_set_transparency: u32,
     /// `Leap.beginForward` and `Leap.endForward`: messages of runs for a Lean caller's command into its log.
     begin_forward: u32,
-    log_command_error: u32,
     log_kernel_exception: u32,
     take_pending: u32,
     end_forward: u32,
@@ -227,19 +227,15 @@ pub struct MetaHost<C: Core> {
     unfold_failure: Option<String>,
     /// For each running engine call from Lean code: the engine's `lean_fresh` at its start, the caller's Core state
     /// reference (borrowed), whose name generator the call advances and whose log takes the messages its runs logged,
-    /// and how many messages were pending at its start.
-    fresh_marks: Vec<(u64, O, usize)>,
-    /// The messages runs of Lean code logged (`Leap.passMessages`, formatted `Message`s, owned), until the Lean code
-    /// that called the native elaborator takes them into its log, or the module's messages do.
-    messages: Vec<O>,
+    /// and the native message scope to resume when it returns.
+    fresh_marks: Vec<(u64, O, messages::SavedScope)>,
+    message_scope: Option<messages::Caller>,
     /// How many commands Lean code has the native elaborator running (`elabCommand`): their runs' messages are their
     /// Lean callers', whose errors do not fail the native command.
     forward_depth: usize,
     /// The parser entries the commands Lean code has the engine elaborate registered (`ParserExtension` entries with
     /// their scopes, owned), which Lean code's command state takes up when the command returns.
     forwarded_parser_entries: Vec<O>,
-    /// The module's messages so far, as `line:column: severity: text`.
-    module_messages: Vec<String>,
     /// Lake's module settings and raw import options, keyed by the resolved configuration.
     file_setup: Option<(String, env::State)>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
@@ -249,6 +245,11 @@ pub struct MetaHost<C: Core> {
     built_native: Vec<(String, usize, [u8; 32], std::thread::JoinHandle<Result<std::path::PathBuf, String>>)>,
     /// The environment's native library, when Lean code runs from native code (`native_mode`).
     native_lib: Option<std::path::PathBuf>,
+    /// The modules the environment's library has code for but of another image (`LEAP_NATIVE_REPORT`).
+    native_stale: Vec<String>,
+    /// The build's modules' regions (name, begin, size) and those whose library is loaded (`LEAP_NATIVE_REPORT`).
+    built_regions: Vec<(String, usize, usize)>,
+    built_libraries: rustc_hash::FxHashSet<String>,
     /// The modules whose built library loaded, the functions installed at load, and the instructions of loading them
     /// (`LEAP_NATIVE_REPORT`).
     built_loaded: (usize, usize, u64),
@@ -726,14 +727,16 @@ impl<C: Core> Meta<C> {
             term_states: Default::default(),
             unfold_failure: None,
             fresh_marks: Vec::new(),
-            messages: Vec::new(),
+            message_scope: None,
             forward_depth: 0,
             forwarded_parser_entries: Vec::new(),
-            module_messages: Vec::new(),
             file_setup: None,
             options_memo: FxHashMap::default(),
             built_native: Vec::new(),
             native_lib: None,
+            native_stale: Vec::new(),
+            built_regions: Vec::new(),
+            built_libraries: Default::default(),
             built_loaded: (0, 0, 0),
             frame_options: Vec::new(),
             keyed_configs: FxHashMap::default(),
@@ -790,6 +793,7 @@ impl<C: Core> Meta<C> {
                     lean_rt::native::resident().saturating_sub(before) >> 20, loaded.resident_open >> 20, loaded.stale.len(), loaded.stale.join(" "));
             }
             rt.host.native_lib = Some(lib);
+            rt.host.native_stale = loaded.stale;
         }
         let images = im.modules.iter().zip(&hashed).map(|(m, h)| lean_rt::prepared::PreparedImage {
             name: name_string(m.name), begin: m.ir.begin, size: m.ir.size, hash: *h,
@@ -840,7 +844,7 @@ impl<C: Core> Meta<C> {
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
         rt.host.info_fns = info::Fns::resolve(&mut rt);
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), resume_inits_command: fun(&mut rt, "Leap.resumeInitsCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_config: fun(&mut rt, "Leap.simpConfig"), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instance_helpers: ["Lean.Meta.instanceExtension", "Lean.PersistentEnvExtension.getState._redArg"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), assignment_helpers: ["Lean.MetavarContext.getExprAssignmentCore?", "Lean.MetavarContext.getDelayedMVarAssignmentCore?"].map(|n| fun(&mut rt, n)), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), mk_postpone_exception: fun(&mut rt, "Leap.mkPostponeException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), cbv_data: fun(&mut rt, "Leap.cbvData"), mk_frame_spec: fun(&mut rt, "Leap.mkFrameSpec"), zeta_delta_fvars: fun(&mut rt, "Leap.zetaDeltaFVarIds"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), add_core_messages: fun(&mut rt, "Leap.addCoreMessages"), message_parts: fun(&mut rt, "Leap.messageParts"), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), attribute_application_time: fun(&mut rt, "Leap.attributeApplicationTime"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), begin_forward: fun(&mut rt, "Leap.beginForward"), log_command_error: fun(&mut rt, "Leap.logCommandError"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), end_forward: fun(&mut rt, "Leap.endForward"), take_pending: fun(&mut rt, "Leap.takePending"),
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), resume_inits_command: fun(&mut rt, "Leap.resumeInitsCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_config: fun(&mut rt, "Leap.simpConfig"), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instance_helpers: ["Lean.Meta.instanceExtension", "Lean.PersistentEnvExtension.getState._redArg"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), assignment_helpers: ["Lean.MetavarContext.getExprAssignmentCore?", "Lean.MetavarContext.getDelayedMVarAssignmentCore?"].map(|n| fun(&mut rt, n)), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), mk_postpone_exception: fun(&mut rt, "Leap.mkPostponeException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), cbv_data: fun(&mut rt, "Leap.cbvData"), mk_frame_spec: fun(&mut rt, "Leap.mkFrameSpec"), zeta_delta_fvars: fun(&mut rt, "Leap.zetaDeltaFVarIds"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), attribute_application_time: fun(&mut rt, "Leap.attributeApplicationTime"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), begin_forward: fun(&mut rt, "Leap.beginForward"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), end_forward: fun(&mut rt, "Leap.endForward"), take_pending: fun(&mut rt, "Leap.takePending"),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             classify: ["inferConstType", "inferFVarType", "inferMVarType", "isArrowProposition", "isArrowProp"].map(|n| fun(&mut rt, &format!("_private.Lean.Meta.InferType.0.Lean.Meta.{n}"))),
             option_registry: ["Lean.getOptionDecls", "Lean.Name.toString"].map(|n| fun(&mut rt, n)),
@@ -1204,7 +1208,7 @@ impl<C: Core> Meta<C> {
         args.push(bx(0) as u64);
         rt.host.command = true;
         let queued = rt.host.elab().aux_decls.len();
-        let messages0 = rt.host.messages.len();
+        let messages0 = rt.host.elab().messages.len();
         let aux = std::mem::replace(&mut rt.host.command_aux, queued);
         let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
         let r = rt.call(run, &args);
@@ -1225,20 +1229,7 @@ impl<C: Core> Meta<C> {
         // drops what it restored away (`withoutModifyingEnv`).
         let drop = |rt: &mut Rt<MetaHost<C>>, env: O| -> Result<(), String> {
             env::end_forwarded(rt, forwarded0, env);
-            for n in env::dropped_constants(rt, epoch0, env) {
-                let e = rt.host.elab();
-                e.m.forget_const(n)?;
-                e.effects.consts.retain(|c| c.name != n);
-                e.aux_decls.retain(|a| a.name != n);
-                e.module_aux_lemmas.retain(|a| a.name != n);
-                e.module_matchers.retain(|a| a.name != n);
-                e.unregister_name_prefixes(n);
-                // Its records go with it (an `_eval`'s matcher's `Match.Extension` entry), as with the environment
-                // that had them.
-                let names = &e.m.st_ref().names;
-                e.effects.entries.retain(|r| !r.mentions(names, n));
-            }
-            Ok(())
+            forget_unseen(rt, epoch0, env)
         };
         let r = match r {
             Ok(r) => r as O,
@@ -1261,7 +1252,7 @@ impl<C: Core> Meta<C> {
             // The info trees the command recorded, the native elaborator's where it ran the code.
             let trees = info::lean_trees(ctor_get(tail, 1));
             rt.host.elab().push_lean_info_trees(trees);
-            let errors = pending_errors(rt, messages0).map_err(tr)?;
+            let errors = pending_errors(rt, messages0);
             drop(rt, env1)?;
             let completed = env::completed_environment(rt, env0, env1).map_err(tr)?;
             let env1 = completed.0;
@@ -1454,7 +1445,7 @@ fn thrown_message<C: Core>(rt: &mut Rt<MetaHost<C>>, t: frame::Thrown) -> String
         frame::Thrown::Stuck => "stuck".into(),
         frame::Thrown::Unsupported => "unsupported syntax".into(),
         frame::Thrown::Abort => {
-            let errs = pending_errors(rt, 0).unwrap_or_default();
+            let errs = pending_errors(rt, 0);
             if errs.is_empty() { "elaboration aborted".into() } else { errs.join("\n") }
         }
     }
@@ -1462,78 +1453,9 @@ fn thrown_message<C: Core>(rt: &mut Rt<MetaHost<C>>, t: frame::Thrown) -> String
 
 /// The texts of the errors among the messages pending from `from` on, unless they go to a Lean caller's command log:
 /// they fail the native command running (left pending, to be logged).
-fn pending_errors<C: Core>(rt: &mut Rt<MetaHost<C>>, from: usize) -> lean_rt::interp::R<Vec<String>> {
-    if rt.host.forward_depth > 0 {
-        return Ok(Vec::new());
-    }
-    let msgs: Vec<O> = rt.host.messages.get(from..).unwrap_or_default().to_vec();
-    let mut errs = Vec::new();
-    for m in msgs {
-        let (sev, _, _, text) = message_parts(rt, m)?;
-        if sev == 2 {
-            errs.push(text);
-        }
-    }
-    Ok(errs)
-}
-
-/// A pending message's severity (0 information, 1 warning, 2 error), line, column and text (`Leap.messageParts`).
-fn message_parts<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> lean_rt::interp::R<(usize, usize, usize, String)> {
-    let r = rt.call_borrowing(rt.host.fns.message_parts, &[m as u64, bx(0) as u64])? as O;
-    let parts = unsafe {
-        let t1 = ctor_get(r, 1);
-        let t2 = ctor_get(t1, 1);
-        let num = |o: O| lean_rt::prims::num::nat_u64(o) as usize;
-        (num(ctor_get(r, 0)), num(ctor_get(t1, 0)), num(ctor_get(t2, 0)), str_ref(ctor_get(t2, 1)).to_string())
-    };
-    dec(r);
-    Ok(parts)
-}
-
-/// Log the pending messages in the module's messages: the texts of their errors, which fail the native command.
-fn take_module_messages_errors<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::R<Vec<String>> {
-    let msgs = std::mem::take(&mut rt.host.messages);
-    let mut errs = Vec::new();
-    for (i, &m) in msgs.iter().enumerate() {
-        match message_parts(rt, m) {
-            Ok((sev, line, col, text)) => {
-                let severity = ["info", "warning", "error"][sev.min(2)];
-                rt.host.module_messages.push(format!("{line}:{col}: {severity}: {text}"));
-                if sev == 2 {
-                    errs.push(text);
-                }
-            }
-            Err(e) => {
-                for &m in &msgs[i..] {
-                    dec(m);
-                }
-                return Err(e);
-            }
-        }
-        dec(m);
-    }
-    Ok(errs)
-}
-
-/// The errors Lean code logged that fail the running native command (an abort's), as one message.
-pub fn logged_errors_message() -> String {
-    let Some(meta) = Meta::<crate::meta::Meta>::get() else { return "elaboration aborted".into() };
-    let errs = take_module_messages_errors(&mut meta.rt).unwrap_or_default();
-    if errs.is_empty() { "elaboration aborted".into() } else { errs.join("\n") }
-}
-
-/// The messages Lean code logged while the native elaborator ran the current top-level command, now the module's:
-/// the texts of their errors, which fail it.
-pub fn command_logged_errors() -> Vec<String> {
-    let Some(meta) = Meta::<crate::meta::Meta>::get() else { return Vec::new() };
-    take_module_messages_errors(&mut meta.rt).unwrap_or_default()
-}
-
-/// The module's messages (`line:column: severity: text`), those still pending included; the log starts empty again.
-pub fn take_module_messages() -> Vec<String> {
-    let Some(meta) = Meta::<crate::meta::Meta>::get() else { return Vec::new() };
-    let _ = take_module_messages_errors(&mut meta.rt);
-    std::mem::take(&mut meta.rt.host.module_messages)
+fn pending_errors<C: Core>(rt: &mut Rt<MetaHost<C>>, from: usize) -> Vec<String> {
+    if rt.host.forward_depth > 0 { return Vec::new(); }
+    rt.host.elab().messages.errors_since(from)
 }
 
 /// Register the synthetic metavariables `pending` (an `Array PendingOut`, borrowed) as the engine's, those still
@@ -1645,6 +1567,58 @@ pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item
     env::lifetimes::plan(&mut meta.rt, e, targets);
 }
 
+/// With native code and `LEAP_NATIVE_REPORT`, the functions that ran from their IR (`Rt::ran_from_ir`), by why they had
+/// no native code: where their declaration is (an image the environment's library compiled, one it compiled from
+/// another image, a module the build made, or no image) or that they ran before their library loaded, with up to 40
+/// names each.
+fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Place { Env, Built }
+    let mut regions: Vec<(usize, usize, &str, Place)> = rt.host.im.modules.iter()
+        .map(|m| (m.ir.begin, m.ir.begin + m.ir.size, "", Place::Env)).collect();
+    let names: Vec<String> = rt.host.im.modules.iter().map(|m| name_string(m.name)).collect();
+    for (r, n) in regions.iter_mut().zip(&names) { r.2 = n.as_str(); }
+    regions.extend(rt.host.built_regions.iter().map(|(n, b, sz)| (*b, b + sz, n.as_str(), Place::Built)));
+    regions.sort_unstable_by_key(|r| r.0);
+    let stale: rustc_hash::FxHashSet<&str> = rt.host.native_stale.iter().map(String::as_str).collect();
+    let mut by: std::collections::BTreeMap<&str, Vec<String>> = Default::default();
+    for (name, addr, native) in rt.ran_from_ir() {
+        let at = regions.partition_point(|r| r.0 <= addr).checked_sub(1).map(|k| regions[k]).filter(|r| addr < r.1);
+        let why = match at {
+            _ if native => "ran before its native code was loaded",
+            None => "declared in memory (no image)",
+            Some((_, _, m, Place::Env)) if stale.contains(m) => "the library compiled another image of its module",
+            Some((_, _, _, Place::Env)) => "its module is compiled, it has no native code",
+            Some((_, _, m, Place::Built)) if rt.host.built_libraries.contains(m) => "its built module's library has no native code for it",
+            Some((_, _, _, Place::Built)) => "its built module's library is not loaded",
+        };
+        by.entry(why).or_default().push(name);
+    }
+    for (why, mut ns) in by {
+        ns.sort();
+        eprintln!("[native] ran from IR: {} functions: {why}: {}", ns.len(), ns.iter().take(40).cloned().collect::<Vec<_>>().join(" "));
+    }
+}
+
+/// Forget the constants Lean code added after constants epoch `epoch0` that environment `env` (borrowed) does not see:
+/// Lean code went back to an environment before them (`withoutModifyingEnv`, as `#eval` does with its `_eval`), so
+/// they leave the module with their auxiliary declarations and records (an `_eval`'s matcher's `Match.Extension`
+/// entry), as with the environment that had them.
+pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
+    for n in env::dropped_constants(rt, epoch0, env) {
+        let e = rt.host.elab();
+        e.m.forget_const(n)?;
+        e.effects.consts.retain(|c| c.name != n);
+        e.aux_decls.retain(|a| a.name != n);
+        e.module_aux_lemmas.retain(|a| a.name != n);
+        e.module_matchers.retain(|a| a.name != n);
+        e.unregister_name_prefixes(n);
+        let names = &e.m.st_ref().names;
+        e.effects.entries.retain(|r| !r.mentions(names, n));
+    }
+    Ok(())
+}
+
 /// The end of a run: write the interpreter's code prepared in it to the prepared-code store (`cache_dir`), and with
 /// `LEAP_NATIVE_REPORT` say how much of the native library is resident.
 pub fn finish_run<C: Core>() {
@@ -1669,6 +1643,7 @@ pub fn finish_run<C: Core>() {
         let (modules, functions, load) = meta.rt.host.built_loaded;
         let late = meta.rt.native_installed_late();
         eprintln!("[native] the build's modules: {modules} libraries loaded, {functions} functions at load, {late} when added; loading {:.3} G instructions", load as f64 / 1e9);
+        interpreted_report(&meta.rt);
     }
     if let Some((hits, recorded)) = meta.rt.prepared_counts() {
         eprintln!("[prepared] {hits} functions from the store, {recorded} prepared");
@@ -1789,6 +1764,7 @@ pub fn module_ir_difference<C: Core>(module: &str) -> Option<Result<env::IrDiffe
 /// processes of their own, and the first module built after it that imports it loads the library (`load_built_native`).
 fn compile_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &std::path::Path, region: &lean_rt::region::Region) {
     if rt.host.native_lib.is_none() { return; }
+    rt.host.built_regions.push((module.to_string(), region.begin, region.size));
     let Some(decls) = env::module_ir_decls(rt, module) else { return };
     let decls: Vec<O> = (0..unsafe { array_size(decls) }).map(|k| unsafe { array_get(decls, k) }).collect();
     if decls.is_empty() { return; }
@@ -1819,6 +1795,7 @@ fn load_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: crate::name::Nam
         let lib = job.join().expect("a native compile thread").unwrap_or_else(|e| panic!("native code for {module}: {e}"));
         let mut image = |n: O| (name_string(n) == module).then_some(lean_rt::native::Image { hash, begin });
         let l = rt.load_native(&lib, &mut image).unwrap_or_else(|e| panic!("native code for {module}: {e}"));
+        rt.host.built_libraries.insert(module.clone());
         rt.host.built_loaded.0 += l.modules;
         rt.host.built_loaded.1 += l.functions;
         rt.host.built_loaded.2 += crate::instr::raw() - start;
@@ -2507,6 +2484,49 @@ impl<C: Core> Elab<C> {
         id
     }
 
+    /// Emit plain text directly. Structured errors go through the throwing Lean function
+    /// with the captured local context so the printer and synthetic-sorry filter see the terms.
+    pub(super) fn emit_message(&mut self, reference: &crate::syntax::Syntax, severity: super::log::Severity, msg: crate::meta::ErrMsg) -> R<()> {
+        use super::log::{Message, Severity};
+        let start = reference.head_pos().unwrap_or(0);
+        let stop = reference.tail_end().unwrap_or(start);
+        let Some(meta) = Meta::<C>::get() else {
+            let src = self.parser_view.as_ref().map_or("", |v| &v.src);
+            let pos = start as usize;
+            let prefix = &src[..src.floor_char_boundary(pos.min(src.len()))];
+            let line = 1 + prefix.bytes().filter(|&b| b == b'\n').count();
+            let column = if pos > src.len() { pos - src.len() } else { prefix.rsplit('\n').next().unwrap_or("").chars().count() };
+            let severity = if severity == Severity::Warning && self.scope_option("warningAsError").as_deref() == Some("true") {
+                Severity::Error
+            } else { severity };
+            self.messages.push(Message { line, column, severity, text: msg.into_text(), lean: None });
+            return Ok(());
+        };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = (|| {
+            let sev = bx(severity as usize) as u64;
+            if let Some((crate::meta::Msg::Throw { args, .. }, ctx)) = msg.structure() {
+                let stx = syntax::to_lean(&mut rt.host, reference);
+                let spec = frame::spec(rt, frame::FrameIn { lctx: *ctx, roots: args, ref_stx: stx, command: false })?;
+                let throw = boundary::throw_of(rt, &msg)?.expect("structured exception");
+                let f = rt.find_str("Leap.nativeStructuredMessage").expect("Leap.nativeStructuredMessage");
+                let out = rt.call(f, &[spec as u64, sev, throw.k.into_object() as u64, bx(0) as u64])? as O;
+                let ran = frame::finish(rt, out)?;
+                if let Err(ex) = ran.result { return Err(Trap(thrown_message(rt, ex))); }
+            } else {
+                let opts = options::caller(rt)?;
+                let text = mk_string(&msg);
+                let f = rt.find_str("Leap.nativeTextMessage").expect("Leap.nativeTextMessage");
+                let m = env::State(rt.call(f, &[bx(start as usize) as u64, bx(stop as usize) as u64, sev, text as u64, opts, bx(0) as u64])? as O);
+                messages::append(rt, m.0)?;
+            }
+            Ok(())
+        })();
+        rt.host.elab = caller;
+        result.map_err(|Trap(text)| crate::meta::Ex::error(text))
+    }
+
     /// Diagnostic goal rendering through the same Lean printer as unsolved-goal messages.
     pub(crate) fn diagnostic_goals(&mut self, goals: &[u32]) -> Result<String, String> {
         let meta = Meta::<C>::get().ok_or("goal rendering requires the Lean meta layer")?;
@@ -2641,6 +2661,15 @@ impl<C: Core> Elab<C> {
         if let Some(state) = rt.host.core_state {
             env::added_constants(rt, &[n], state);
         }
+    }
+
+    pub(super) fn lean_meta_local_simp(&mut self, set: crate::name::Name, record: &crate::record::Record) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(()) };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let result = records::local_simp(&mut meta.rt, set, record);
+        meta.rt.host.elab = saved;
+        result.or_else(|Trap(t)| err(format!("local simp entry: {t}")))
     }
 
     /// A scope change mirrored on the scoped extensions of the current module's Lean environment.

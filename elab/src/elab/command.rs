@@ -9,6 +9,7 @@ use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
 
 /// A change to the parser's state a command made, applied by the driver before the next command is parsed.
+#[derive(Clone)]
 pub enum ParserEffect {
     Register(crate::parse::state::Entry, crate::parse::module::Kind),
     PushScope,
@@ -31,6 +32,7 @@ pub struct CommandEffects {
     pub commands: Vec<(HandlerCommand, HandlerScope)>,
 }
 
+#[derive(Clone)]
 pub enum HandlerCommand {
     Elaborate(Stx),
     /// Resume the handler after the preceding target's declarations have entered the environment.
@@ -148,8 +150,9 @@ impl<C: Core> Elab<C> {
         // `elabCommandUsing`'s `withInfoTreeContext`: the command's trees under its node, in its context.
         let s = stx.to_syntax();
         let el = super::info_tree::Elaborator::CommandKind(s.kind());
+        let reference = s.clone();
         let r = self.with_info_tree_context(
-            |me| me.elab_command_core(stx).and_then(|()| me.finish_command()),
+            |me| me.with_ref(&reference, |me| me.elab_command_core(stx).and_then(|()| me.finish_command())),
             |_, cs| super::info_tree::Tree::Context(super::info_tree::Context::Command, Box::new(super::info_tree::Tree::Node(super::info_tree::Info::Command { elaborator: el, stx: s }, cs))),
         );
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
@@ -330,6 +333,7 @@ impl<C: Core> Elab<C> {
         self.new_entries.clear();
         self.marked_meta.clear();
         self.module_matchers.clear();
+        self.eqn_thm_owner.clear();
         self.module_macros.clear();
         self.command_aux_name_idx = 1;
         self.module_aux_lemmas.clear();
