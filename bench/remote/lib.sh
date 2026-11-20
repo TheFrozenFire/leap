@@ -600,6 +600,8 @@ shared_gc() {
     [ -d "$d" ] && [[ ${d##*/} =~ ^[0-9]+$ ]] && [[ $keep != *" ${d##*/} "* ]] && mv "$d" "$trash/" || true
   done
   exec {fd}>&-
+  # Copies of read-only sources (a Lean toolchain's) are removed too.
+  chmod -R u+w "$trash"
   rm -rf "$trash"
 }
 
@@ -612,9 +614,10 @@ shared_publish() {
   rm -rf "$GENERATIONS/$new.tmp"
   (cd "$HOME/code/leap-scratch" && rsync -aH --filter="merge $REMOTE_DIR/shared.filter" \
     $([ ! -d "$GENERATIONS/$cur" ] || echo --link-dest="$GENERATIONS/$cur/") ./ "$GENERATIONS/$new.tmp/")
-  mv "$GENERATIONS/$new.tmp" "$GENERATIONS/$new"
+  # Under the lock, as `shared_gc` removes whatever is neither current nor pinned.
   exec {fd}>> "$R/generations.lock"
   flock "$fd"
+  mv "$GENERATIONS/$new.tmp" "$GENERATIONS/$new"
   echo "$new" > "$R/shared-generation.tmp" && mv "$R/shared-generation.tmp" "$R/shared-generation"
   exec {fd}>&-
   shared_gc

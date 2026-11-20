@@ -12,6 +12,10 @@ public import Lean.Meta.Tactic.Cbv.CbvEvalExt
 Entry points of leap-elab's meta layer (`elab/META.md`), compiled by stock Lean to IR and run by its
 interpreter. The environment, metavariable context and local context they receive are the engine's handles;
 these functions only set up Lean's monad stack around a tactic elaborator.
+
+An extern that reads changing engine state is `BaseIO`: Lean's compiler turns a call `f ()` of a pure `Unit → T`
+extern into a closed term evaluated once per process. An `opaque` the meta host overrides reads each of its
+parameters: otherwise its compiled `_redArg` variant drops them and the interpreter traps.
 -/
 
 public section

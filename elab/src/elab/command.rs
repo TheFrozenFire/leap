@@ -1977,7 +1977,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// The commands of the corpus's preamble, the scope commands before its declaration, as `elab_command` runs
-    /// them; the variables in scope after them.
+    /// them; the variables in scope after them. The preamble's local syntax commands (`macro_rules`, `notation`,
+    /// `syntax`) are skipped: `syntax_command` needs a parser view, which only file builds set up.
     pub fn process_preamble(&mut self, cmds: &[Syntax]) -> R<Vec<Var>> {
         self.in_file = false;
         self.scope = Scope::default();
