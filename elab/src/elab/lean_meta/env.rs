@@ -2153,7 +2153,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let module = rt.host.elab().module;
     let env_root = environment(rt, module)?;
     let env = env_root.0;
-    let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
+    let opts = super::options::header(rt)?;
     inc(env);
     let ctx = mk(0, &[env, opts], 0);
     // The current module's records of the extension are added as it makes them (`catch_up`).
@@ -2353,6 +2353,13 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
 }
 
 /// Forget the extension states and constant forms computed for the current module.
+/// A persistent extension's import fold may read the Lake setup options through its ImportM context.
+pub(super) fn forget_import_option_states<C: Core>(rt: &mut Rt<H<C>>) {
+    for (_, value) in rt.host.exts.dependency_states.drain() { dec(value); }
+    rt.host.exts.imported_states.clear();
+    forget_states(rt);
+}
+
 fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.found.clear();
     rt.host.exts.carried.clear();
@@ -3288,7 +3295,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
         return Ok(());
     }
     let f = rt.host.fns.run_module_inits;
-    let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
+    let opts = super::options::header(rt)?;
     let modules = unsafe { ctor_get(header, 3) };
     let registered = registered_extensions(rt)?;
     rt.initializing += 1;
