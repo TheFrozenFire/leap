@@ -330,6 +330,14 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Restore registrations shadowed by local simp attributes in the scopes being left.
+    pub(crate) fn leave_local_simp_scope(&mut self, kept: usize) {
+        while self.scope.local_simp.len() > kept {
+            let mark = self.scope.local_simp.pop().unwrap();
+            self.m.info_mut().undo_local_simp(&mark);
+        }
+    }
+
     /// Lean's `elabDeclaration` for a non-recursive `def`, `theorem` or `abbrev` of a file: the declaration named
     /// as `mkDeclName` does (the current namespace, `_root_`, `private`), elaborated, and its constants added as
     /// `addDecl` adds them, the auxiliary ones in their order around it.
@@ -1937,10 +1945,7 @@ impl<C: Core> Elab<C> {
                 });
             }
             // The scope's local simp theorems leave their sets.
-            let kept = outer.saved.local_simp.len();
-            for m in self.scope.local_simp[kept.min(self.scope.local_simp.len())..].iter().rev() {
-                self.m.info_mut().undo_local_simp(m);
-            }
+            self.leave_local_simp_scope(outer.saved.local_simp.len());
             self.scope = outer.saved;
             self.scope_effect(ParserEffect::PopScope);
         }
