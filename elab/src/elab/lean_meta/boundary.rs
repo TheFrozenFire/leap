@@ -701,7 +701,15 @@ pub(super) fn is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter(rt, a[2] as O, a[3] as O, a[4] as O, a[5] as O)?;
     let x = to_expr_here(rt, a[0] as O)?;
     let y = to_expr_here(rt, a[1] as O)?;
-    let r = rt.host.elab().m.is_def_eq(x, y);
+    // In the caller's environment: what its Lean code added (reducibility, instances, …) is in force.
+    let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
+    let r = match super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.is_def_eq(x, y))) {
+        Ok(r) => r,
+        Err(t) => {
+            leave(rt, a[3] as O, old, &[])?;
+            return Err(t);
+        }
+    };
     let r = match engine_err(rt, r) {
         Ok(r) => r,
         Err(e) => {
@@ -718,8 +726,10 @@ pub(super) fn is_level_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let y = to_level(&mut rt.host, a[1] as O)?;
     let sx = rt.host.elab().m.st().sort(x);
     let sy = rt.host.elab().m.st().sort(y);
-    let r = rt.host.elab().m.is_def_eq(sx, sy).unwrap_or(false);
+    let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
+    let r = super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.is_def_eq(sx, sy).unwrap_or(false)));
     leave(rt, a[3] as O, old, &[])?;
+    let r = r?;
     ok(bx(r as usize))
 }
 /// `synthPending (mvarId)` and the Meta and Core contexts and state references (borrowed): Lean's `synthPendingImp`,
@@ -1615,7 +1625,8 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     rt.host.elab().scope.public = rt.call_borrowing(f, &[state.0 as u64])? != 0;
     let f = rt.find_str("Leap.commandScopeExpose").expect("Leap.commandScopeExpose");
     rt.host.elab().scope.expose = rt.call_borrowing(f, &[state.0 as u64])? != 0;
-    let epoch0 = rt.host.exts.epoch;
+    let consts0 = rt.host.elab().effects.consts.len();
+    let before = super::env::forwarded_start(rt);
     let parser0 = rt.host.elab().effects.parser.len();
     // A refusal of the kernel's before this command is not its.
     drop(rt.host.elab().m.take_kernel_report());
@@ -1646,9 +1657,11 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     let trees = rt.host.elab().info.trees.split_off(trees0);
     let holes = std::mem::take(&mut rt.host.elab().info.assignment);
     super::info::push_command_trees(rt, s_ref, &trees, &holes)?;
-    // What the command added stays, whatever environment the Lean code around it ends with; Lean code's parser
-    // extension takes up the syntax it declared (`elabCommand` changes the command's environment).
-    super::env::keep_constants_since(rt, epoch0);
+    // What the command added is in the Lean caller's environment (`elabCommand` changes `Command.State.env`): Lean code
+    // that goes back to an earlier environment drops it, as it drops what Lean code adds (`withoutModifyingEnv`, a
+    // docstring's examples). Lean code's parser extension takes up the syntax it declared.
+    let added: Vec<crate::name::Name> = rt.host.elab().effects.consts[consts0..].iter().map(|c| c.name).collect();
+    super::env::forwarded_constants(rt, before, &added, s_ref);
     if !rt.host.forwarded_parser_entries.is_empty() {
         let entries = rt.host.forwarded_parser_entries.clone();
         for &e in &entries {
