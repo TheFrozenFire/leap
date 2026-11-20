@@ -16,21 +16,28 @@ pub enum Matcher {
 }
 
 impl Meta {
-    /// Whether a constant may be unfolded at the current transparency.
+    /// Lean's `canUnfold`: whether a constant may be unfolded at the current transparency. Match reduction
+    /// (`withCanUnfoldAtMatcherPred`) uses `canUnfoldAtMatcher` in place of any custom predicate.
     pub fn can_unfold_name(&self, n: Name) -> bool {
+        if self.at_matcher {
+            return self.can_unfold_default(n) || self.can_unfold_at_matcher(n);
+        }
         if let Some(p) = &self.can_unfold_custom {
             return p(n);
         }
+        self.can_unfold_default(n)
+    }
+    /// Lean's `canUnfoldDefault`.
+    fn can_unfold_default(&self, n: Name) -> bool {
         let r = self.info.red(n);
-        let ok = match self.transparency {
+        match self.transparency {
             T::None => false,
             T::All => true,
             T::Default => r != Red::Irreducible,
             T::Instances => matches!(r, Red::Reducible | Red::InstanceReducible),
             T::Implicit => matches!(r, Red::Reducible | Red::InstanceReducible | Red::ImplicitReducible),
             T::Reducible => r == Red::Reducible,
-        };
-        ok || self.at_matcher && self.can_unfold_at_matcher(n)
+        }
     }
     /// Lean's `canUnfoldAtMatcher` beyond the transparency: `@[match_pattern]` definitions and the
     /// definitions that expose constructors of literals and decidable equality in discriminants.
@@ -45,18 +52,12 @@ impl Meta {
             NAMES.contains(&s.as_str())
         }
     }
-    /// The value of an unfoldable definition (or theorem at `All`).
+    /// Lean's `getUnfoldableConst?`: the value of a definition that unfolds at the current settings. Theorems never
+    /// do, whatever the transparency.
     pub fn unfoldable_value(&self, n: Name) -> Option<(Expr, &[Name])> {
         let c = self.find(n)?;
         match c.kind {
-            Kind::Def { value, .. } => {
-                if self.can_unfold_name(n) {
-                    Some((value, &c.lparams))
-                } else {
-                    None
-                }
-            }
-            Kind::Thm { value } if self.transparency == T::All => Some((value, &c.lparams)),
+            Kind::Def { value, .. } if self.can_unfold_name(n) => Some((value, &c.lparams)),
             _ => None,
         }
     }
@@ -422,11 +423,12 @@ impl Meta {
         if all.contains(&p) { Some(p) } else { all.first().copied() }
     }
 
+    /// Lean's `cleanupNatOffsetMajor`: `n + k` becomes `Nat.succ (n + (k-1))`, and `n + 0` its base `n`.
     fn cleanup_nat_offset(&mut self, e: Expr) -> Expr {
-        // `n + k` with literal `k > 0` becomes `Nat.succ (n + (k-1))`.
-        if let Some((a, k)) = self.is_nat_offset(e)
-            && k > 0
-        {
+        if let Some((a, k)) = self.is_nat_offset(e) {
+            if k == 0 {
+                return a;
+            }
             let s = self.k.nat_succ;
             let s = self.st.cnst(s, &[]);
             let inner = if k == 1 {
@@ -442,10 +444,11 @@ impl Meta {
         e
     }
 
-    /// `e` as `a + k` for a literal `k` (`Nat.succ`, `Nat.add`, `HAdd.hAdd` on `Nat`).
+    /// Lean's `isOffset?`: `e` as `a + k` for a ground `k` (`Nat.succ`, `Nat.add`, and `Add.add` and `HAdd.hAdd` with
+    /// `Nat`'s instances).
     pub fn is_nat_offset(&mut self, e: Expr) -> Option<(Expr, u64)> {
         let c = self.st.head_const(e)?;
-        if c != self.k.nat_succ && c != self.k.nat_add && c != self.k.hadd {
+        if c != self.k.nat_succ && c != self.k.nat_add && c != self.k.hadd && c != self.k.add_add {
             return None;
         }
         let (_, args) = self.st.app_args(e);
@@ -455,8 +458,18 @@ impl Meta {
         }
         let (a, b) = if c == self.k.nat_add && args.len() == 2 {
             (args[0], args[1])
+        } else if c == self.k.add_add && args.len() == 4 {
+            let inst = self.st.cnst(self.k.inst_add_nat, &[]);
+            if !self.matches_instance(args[1], inst) {
+                return None;
+            }
+            (args[2], args[3])
         } else if c == self.k.hadd && args.len() == 6 {
-            if !self.st.is_const_of(args[0], self.k.nat) {
+            let nat = self.st.cnst(self.k.nat, &[]);
+            let add = self.st.cnst(self.k.inst_add_nat, &[]);
+            let f = self.st.cnst(self.k.inst_hadd, &[crate::level::LevelStore::ZERO]);
+            let inst = self.st.apps(f, &[nat, add]);
+            if !self.matches_instance(args[3], inst) {
                 return None;
             }
             (args[4], args[5])
@@ -467,6 +480,10 @@ impl Meta {
         let k = u64::try_from(self.eval_nat(b)?).ok()?;
         let (a2, k2) = self.is_nat_offset(a).unwrap_or((a, 0));
         Some((a2, k2.checked_add(k)?))
+    }
+    /// Lean's `matchesInstance`: `e` defeq to `inst` at instances transparency, assigning no metavariable.
+    fn matches_instance(&mut self, e: Expr, inst: Expr) -> bool {
+        e == inst || self.new_depth(|m| m.with_transparency(T::Instances, |m| m.is_def_eq(e, inst))).unwrap_or(false)
     }
     /// A raw literal or `OfNat.ofNat Nat k _`.
     pub fn nat_lit_value(&self, e: Expr) -> Option<u64> {
@@ -792,7 +809,8 @@ impl Meta {
     }
 
     fn unfold_definition_core(&mut self, e: Expr, ignore_transparency: bool) -> Option<Expr> {
-        let unfoldable = |me: &Self, c: Name| if ignore_transparency { matches!(me.find(c).map(|k| &k.kind), Some(Kind::Def { .. })) } else { me.unfoldable_value(c).is_some() };
+        // With `ignoreTransparency`, any definition or theorem (Lean's `env.find?` and `hasValue`).
+        let unfoldable = |me: &Self, c: Name| if ignore_transparency { matches!(me.find(c).map(|k| &k.kind), Some(Kind::Def { .. } | Kind::Thm { .. })) } else { me.unfoldable_value(c).is_some() };
         match self.st.get(e) {
             E::App(..) => {
                 let f = self.st.app_fn(e);

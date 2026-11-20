@@ -743,7 +743,8 @@ impl Core for Meta {
         Meta::goto(self, base, snap)
     }
     fn process_postponed(&mut self, may_postpone: bool) -> bool {
-        self.process_postponed_cfg(may_postpone)
+        // Outside instance synthesis level constraints cannot be stuck (`isDefEqStuckEx` is off).
+        self.process_postponed_cfg(may_postpone).unwrap_or(false)
     }
 
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T {

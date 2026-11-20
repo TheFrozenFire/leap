@@ -176,11 +176,13 @@ fn level_tokens(lv: &crate::level::LevelStore, l: Level, out: &mut Vec<u32>) {
     }
 }
 
+/// Lean's `DeltaStepResult`.
 enum Step {
     Eq,
     Unknown,
     Cont(Expr, Expr),
-    Diff,
+    /// Different after the step: the terms it reached.
+    Diff(Expr, Expr),
 }
 
 impl Meta {
@@ -225,18 +227,23 @@ impl Meta {
         let postponed = self.take_postponed();
         let r = f(self);
         match r {
-            Ok(true) => {
-                if self.process_postponed_cfg(may_postpone) {
+            Ok(true) => match self.process_postponed_cfg(may_postpone) {
+                Ok(true) => {
                     let mut newp = std::mem::take(&mut self.postponed);
                     let mut all = postponed;
                     all.append(&mut newp);
                     self.postponed = all;
                     Ok(true)
-                } else {
+                }
+                Ok(false) => {
                     self.restore(saved);
                     Ok(false)
                 }
-            }
+                Err(e) => {
+                    self.restore(saved);
+                    Err(e)
+                }
+            },
             Ok(false) => {
                 self.restore(saved);
                 Ok(false)
@@ -247,18 +254,18 @@ impl Meta {
             }
         }
     }
-    pub(crate) fn process_postponed_cfg(&mut self, may_postpone: bool) -> bool {
+    pub(crate) fn process_postponed_cfg(&mut self, may_postpone: bool) -> R<bool> {
         if self.postponed.is_empty() {
-            return true;
+            return Ok(true);
         }
-        if !self.process_postponed(true) {
-            return false;
+        if !self.process_postponed(true)? {
+            return Ok(false);
         }
         if may_postpone || self.postponed.is_empty() {
-            return true;
+            return Ok(true);
         }
         if self.cfg.in_tc || self.cfg.univ_approx {
-            return false;
+            return Ok(false);
         }
         self.cfg.univ_approx = true;
         let r = self.process_postponed(false);
@@ -590,10 +597,11 @@ impl Meta {
     }
     fn defeq_binding_go(&mut self, a: Expr, b: Expr, fvars: &mut Vec<Expr>, ds2: &mut Vec<Expr>) -> R<bool> {
         match (self.st.get(a), self.st.get(b)) {
-            (E::Pi(n, bi, d1, b1), E::Pi(_, _, d2, b2)) | (E::Lam(n, bi, d1, b1), E::Lam(_, _, d2, b2)) => {
+            (E::Pi(n, _, d1, b1), E::Pi(_, _, d2, b2)) | (E::Lam(n, _, d1, b1), E::Lam(_, _, d2, b2)) => {
                 let d1 = self.st.instantiate_rev(d1, fvars);
                 let d2 = self.st.instantiate_rev(d2, fvars);
-                let x = self.push_local_raw(n, d1, None, bi);
+                // Lean's `mkLocalDecl`: the default binder info, whatever the binder's.
+                let x = self.push_local_raw(n, d1, None, BI::Default);
                 fvars.push(x);
                 ds2.push(d2);
                 self.defeq_binding_go(b1, b2, fvars, ds2)
@@ -690,8 +698,9 @@ impl Meta {
         if let Some(d) = self.dassign.get(&m) {
             return self.mvar_admissible(d.pending);
         }
+        // `isInstanceTyped <||> isReadOnlyOrSyntheticOpaque`.
         let d = &self.mvars[m as usize];
-        d.instance_typed || d.depth != self.depth || d.kind == MKind::SyntheticOpaque
+        d.instance_typed || d.depth != self.depth || d.kind == MKind::SyntheticOpaque && !self.cfg.assign_synthetic_opaque
     }
     /// Lean's `spineMVarsAdmissible`.
     pub(crate) fn spine_mvars_admissible(&self, e: Expr) -> bool {
@@ -704,6 +713,7 @@ impl Meta {
             E::Lam(_, _, _, b) => self.spine_mvars_admissible(b),
             E::Let(_, _, v, b, _) => self.spine_mvars_admissible(v) && self.spine_mvars_admissible(b),
             E::Proj(_, _, x) => self.spine_mvars_admissible(x),
+            E::MData(_, x) => self.spine_mvars_admissible(x),
             _ => true,
         }
     }
@@ -1101,6 +1111,7 @@ impl Meta {
 
     fn fo_approx_aux(&mut self, mvar: Expr, args: &[Expr], v: Expr) -> R<bool> {
         match self.st.get(v) {
+            E::MData(_, x) => self.fo_approx_aux(mvar, args, x),
             E::App(f, a) => {
                 if args.is_empty() {
                     return Ok(false);
@@ -1139,7 +1150,7 @@ impl Meta {
             if xs.len() != nargs {
                 return Ok(false);
             }
-            let lam = self.mk_lambda(&xs, v)?;
+            let Ok(lam) = self.mk_lambda_with_let_deps(&xs, v) else { return Ok(false) };
             match self.check_assignment(m, &[], lam)? {
                 None => Ok(false),
                 Some(lam) => self.check_types_and_assign(mvar, lam),
@@ -1167,11 +1178,16 @@ impl Meta {
             if ys.len() != suffix {
                 return self.assign_const(mvar, args.len(), v);
             }
-            let mut v = self.mk_lambda(&ys, v)?;
+            // Lean builds every candidate with `mkLambdaFVarsWithLetDeps` (eta-reduced, with let dependencies); where
+            // that fails it falls back to the constant function.
+            // `defaultCase` assigns the constant function of the original value.
+            let v0 = v;
+            let Ok(mut v) = self.mk_lambda_with_let_deps(&ys, v) else { return self.assign_const(mvar, args.len(), v0) };
             let mut pre: Vec<Expr> = args[..prefix].to_vec();
             loop {
-                if let Some(vn) = self.check_assignment(m, &pre, v)? {
-                    let vn2 = self.mk_lambda(&pre, vn)?;
+                if let Some(vn) = self.check_assignment(m, &pre, v)?
+                    && let Ok(vn2) = self.mk_lambda_with_let_deps(&pre, vn)
+                {
                     let lctx = self.mvars[m as usize].lctx;
                     let has_ctx = pre.iter().any(|&a| self.ctx_contains(lctx, self.fvar_id(a)));
                     let ok = if has_ctx { self.is_type_correct(vn2) && self.check_types_and_assign(mvar, vn2)? } else { self.check_types_and_assign(mvar, vn2)? };
@@ -1180,8 +1196,11 @@ impl Meta {
                     }
                 }
                 match pre.pop() {
-                    None => return self.assign_const(mvar, args.len(), v),
-                    Some(x) => v = self.mk_lambda(&[x], v)?,
+                    None => return self.assign_const(mvar, args.len(), v0),
+                    Some(x) => match self.mk_lambda_with_let_deps(&[x], v) {
+                        Ok(v2) => v = v2,
+                        Err(_) => return self.assign_const(mvar, args.len(), v0),
+                    },
                 }
             }
         })();
@@ -1198,13 +1217,17 @@ impl Meta {
         }
         Ok(t)
     }
+    /// Lean's `isTypeCorrect`.
     pub fn is_type_correct(&mut self, e: Expr) -> bool {
         self.check(e).is_ok()
     }
-    /// Type-check `e` (Lean's `Meta.check`).
+    /// Lean's `Meta.check` at its default `.all` transparency: applications, `let` values, binder types (sorts),
+    /// constants' universe arity and projections out of propositions.
     pub fn check(&mut self, e: Expr) -> R<()> {
-        let mut seen = rustc_hash::FxHashSet::default();
-        self.check_go(e, &mut seen)
+        self.with_transparency(T::All, |m| {
+            let mut seen = rustc_hash::FxHashSet::default();
+            m.check_go(e, &mut seen)
+        })
     }
     fn check_go(&mut self, e: Expr, seen: &mut rustc_hash::FxHashSet<Expr>) -> R<()> {
         if !seen.insert(e) {
@@ -1217,31 +1240,44 @@ impl Meta {
                 for &a in &args {
                     self.check_go(a, seen)?;
                 }
+                // `checkApp` on each partial application, through the full `isDefEq`.
                 let mut ft = self.infer(f)?;
                 for &a in &args {
                     ft = self.whnf(ft);
                     let E::Pi(_, _, d, b) = self.st.get(ft) else { return Err(Ex::Error("function expected".into())) };
                     let at = self.infer(a)?;
-                    if !self.defeq(at, d)? {
+                    if !self.is_def_eq(d, at)? {
                         return Err(Ex::Error("application type mismatch".into()));
                     }
                     ft = self.st.instantiate1(b, a);
                 }
                 Ok(())
             }
-            E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
-                self.check_go(d, seen)?;
-                let saved = self.lctx;
-                let h = self.push_local_raw(x, d, None, bi);
-                let r = self.check_binder_body(b, smallvec::smallvec![h]);
-                self.lctx = saved;
-                r
+            E::Const(c, us) => {
+                // `checkConstant`.
+                let n = self.st.lv.list_get(us).len();
+                match self.find(c) {
+                    Some(k) if k.lparams.len() == n => Ok(()),
+                    Some(_) => Err(Ex::Error("incorrect number of universe levels".into())),
+                    None => Err(Ex::Error("unknown constant".into())),
+                }
             }
-            E::Let(x, t, v, b, nd) => {
-                self.check_let_value(t, v, seen)?;
+            E::Proj(_, _, x) => {
+                self.check_go(x, seen)?;
+                // `checkProj`: no data out of a proof.
+                let xt = self.infer(x)?;
+                let xt = self.whnf(xt);
+                if self.is_prop(xt) {
+                    let pt = self.infer(e)?;
+                    if !self.is_prop(pt) {
+                        return Err(Ex::Error("invalid projection".into()));
+                    }
+                }
+                Ok(())
+            }
+            E::Lam(..) | E::Pi(..) | E::Let(..) => {
                 let saved = self.lctx;
-                let h = self.push_local(x, t, Some(v), BI::Default, nd);
-                let r = self.check_binder_body(b, smallvec::smallvec![h]);
+                let r = self.check_binder_body(e);
                 self.lctx = saved;
                 r
             }
@@ -1250,42 +1286,54 @@ impl Meta {
         }
     }
 
-    /// Open a binder telescope without rebuilding its remaining body after every local declaration.
-    /// Domains and let values are instantiated in preceding locals and checked before introducing their binder.
-    fn check_binder_body(&mut self, mut body: Expr, mut locals: crate::term::Args) -> R<()> {
+    /// Lean's `checkLambdaLet` and `checkForall`: the telescope's types (sorts, checked), `let` values against their
+    /// types, then the body, which for a forall must be a type too. A telescope mixes binders as Lean's do not, so
+    /// each binder is opened in the telescope of its own kind.
+    fn check_binder_body(&mut self, e: Expr) -> R<()> {
+        let forall = matches!(self.st.get(e), E::Pi(..));
+        let mut body = e;
+        let mut locals: crate::term::Args = smallvec::smallvec![];
         let mut seen = rustc_hash::FxHashSet::default();
         loop {
             match self.st.get(body) {
-                E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
+                E::Pi(x, bi, d, b) if forall => {
                     let d = self.st.instantiate_rev(d, &locals);
+                    self.get_level(d)?;
                     self.check_go(d, &mut seen)?;
                     locals.push(self.push_local_raw(x, d, None, bi));
                     body = b;
                 }
-                E::Let(x, t, v, b, nd) => {
+                E::Lam(x, bi, d, b) if !forall => {
+                    let d = self.st.instantiate_rev(d, &locals);
+                    self.get_level(d)?;
+                    self.check_go(d, &mut seen)?;
+                    locals.push(self.push_local_raw(x, d, None, bi));
+                    body = b;
+                }
+                E::Let(x, t, v, b, nd) if !forall => {
                     let t = self.st.instantiate_rev(t, &locals);
                     let v = self.st.instantiate_rev(v, &locals);
-                    self.check_let_value(t, v, &mut seen)?;
+                    self.get_level(t)?;
+                    self.check_go(t, &mut seen)?;
+                    let vt = self.infer(v)?;
+                    if !self.is_def_eq(t, vt)? {
+                        return Err(Ex::Error("let declaration type mismatch".into()));
+                    }
+                    self.check_go(v, &mut seen)?;
                     locals.push(self.push_local(x, t, Some(v), BI::Default, nd));
                     body = b;
                 }
                 _ => {
                     let body = self.st.instantiate_rev(body, &locals);
+                    if forall {
+                        self.get_level(body)?;
+                    }
                     return self.check_go(body, &mut seen);
                 }
             }
             // Each opened binder gives its body a distinct local context.
             seen.clear();
         }
-    }
-
-    fn check_let_value(&mut self, ty: Expr, value: Expr, seen: &mut rustc_hash::FxHashSet<Expr>) -> R<()> {
-        self.check_go(ty, seen)?;
-        let value_ty = self.infer(value)?;
-        if !self.defeq(ty, value_ty)? {
-            return Err(Ex::Error("let declaration type mismatch".into()));
-        }
-        self.check_go(value, seen)
     }
 
     fn process_assignment(&mut self, mvar_app: Expr, v: Expr) -> R<bool> {
@@ -1305,9 +1353,14 @@ impl Meta {
             if self.st.has_mvar(self.st.app_fn(a)) {
                 a = self.instantiate_mvars(a);
             }
-            while let E::FVar(x) = self.st.get(a) {
-                match self.fvars[x as usize].val {
-                    Some(val) if !self.fvars[x as usize].nondep => a = val,
+            // `simpAssignmentArgAux`: metadata removed and let variables zeta-expanded.
+            loop {
+                match self.st.get(a) {
+                    E::MData(_, x) => a = x,
+                    E::FVar(x) => match self.fvars[x as usize].val {
+                        Some(val) if !self.fvars[x as usize].nondep => a = val,
+                        _ => break,
+                    },
                     _ => break,
                 }
             }
@@ -1451,7 +1504,7 @@ impl Meta {
         let s = self.consume_let(s);
         match (self.st.get(t), self.st.get(s)) {
             (E::Nat(_) | E::BigNat(_) | E::Str(_), E::Nat(_) | E::BigNat(_) | E::Str(_)) => Ok(lb(t == s)),
-            (E::Sort(u), E::Sort(v)) => Ok(lb(self.is_level_defeq(u, v))),
+            (E::Sort(u), E::Sort(v)) => Ok(lb(self.is_level_defeq(u, v)?)),
             (E::Lam(..), E::Lam(..)) | (E::Pi(..), E::Pi(..)) => {
                 if t == s {
                     Ok(LB::True)
@@ -1737,7 +1790,7 @@ impl Meta {
                 if c == d {
                     let us = self.st.lv.list_get(us).to_vec();
                     let vs = self.st.lv.list_get(vs).to_vec();
-                    Ok(self.is_levels_defeq(&us, &vs))
+                    self.is_levels_defeq(&us, &vs)
                 } else {
                     Ok(false)
                 }
@@ -1790,6 +1843,7 @@ impl Meta {
     /// exponent 256 (`exponentiation.threshold`).
     pub(crate) fn eval_nat(&mut self, e: Expr) -> Option<BigUint> {
         match self.st.get(e) {
+            E::MData(_, x) => return self.eval_nat(x),
             E::Nat(k) => return Some(BigUint::from(k)),
             E::BigNat(_) => return self.nat_value(e),
             E::Const(c, _) => return (c == self.k.nat_zero).then(BigUint::default),
@@ -1893,14 +1947,16 @@ impl Meta {
         if self.cfg.no_offset {
             return Ok(LB::Undef);
         }
-        let is_nat = |me: &mut Self, e: Expr| -> R<bool> {
-            let ty = me.infer(e)?;
+        // Lean's `ifNatExpr`: whether the left side has type `Nat`, assigning no metavariable.
+        let left = s;
+        let is_nat = move |me: &mut Self, _: Expr| -> R<bool> {
+            let ty = me.infer(left)?;
             let nat = me.k.nat;
             let nat = me.st.cnst(nat, &[]);
             Ok(me.new_depth(|me| me.defeq(ty, nat)).unwrap_or(false))
         };
-        let so = self.is_nat_offset(s).filter(|&(_, k)| k > 0);
-        let to = self.is_nat_offset(t).filter(|&(_, k)| k > 0);
+        let so = self.is_nat_offset(s);
+        let to = self.is_nat_offset(t);
         match (so, to) {
             (Some((s1, k1)), Some((t1, k2))) => {
                 let (a, b) = if k1 == k2 {
@@ -1965,7 +2021,6 @@ impl Meta {
         self.unfoldable_value(c)?;
         match self.find(c)?.kind {
             Kind::Def { hints, .. } => Some((c, hints)),
-            Kind::Thm { .. } => Some((c, Hints::Opaque)),
             _ => None,
         }
     }
@@ -1989,8 +2044,9 @@ impl Meta {
                 if d > 2 {
                     return true;
                 }
+                // `consumeDefnPreamble`.
                 let mut v = value;
-                while let E::Lam(_, _, _, b) = self.st.get(v) {
+                while let E::Lam(_, _, _, b) | E::MData(_, b) = self.st.get(v) {
                     v = b;
                 }
                 !self.is_simple(v, true)
@@ -2007,8 +2063,9 @@ impl Meta {
     fn is_simple(&self, e: Expr, allow_app: bool) -> bool {
         match self.st.get(e) {
             E::BVar(_) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::FVar(_) | E::MVar(_) => true,
-            E::App(f, a) => self.is_simple(a, false) && self.is_simple(f, allow_app) && allow_app,
+            E::App(f, a) => self.is_simple(a, false) && self.is_simple(f, allow_app),
             E::Proj(_, _, b) => self.is_simple(b, false),
+            E::MData(_, b) => self.is_simple(b, allow_app),
             _ => false,
         }
     }
@@ -2028,7 +2085,7 @@ impl Meta {
         let a2 = self.st.app_args(s).1;
         let us = self.st.lv.list_get(us).to_vec();
         let vs = self.st.lv.list_get(vs).to_vec();
-        self.checkpoint_defeq(true, |me| Ok(me.defeq_args(tf, &a1, &a2)? && me.is_levels_defeq(&us, &vs)))
+        self.checkpoint_defeq(true, |me| Ok(me.defeq_args(tf, &a1, &a2)? && me.is_levels_defeq(&us, &vs)?))
     }
 
     fn unfold_both(&mut self, t: Expr, s: Expr) -> R<LB> {
@@ -2036,11 +2093,10 @@ impl Meta {
             (E::Const(_, us), E::Const(_, vs)) => {
                 let us = self.st.lv.list_get(us).to_vec();
                 let vs = self.st.lv.list_get(vs).to_vec();
-                let save = self.save();
-                if self.is_levels_defeq(&us, &vs) {
+                // Lean's `unfoldBothDefEq`: a failed level comparison is not rolled back.
+                if self.is_levels_defeq(&us, &vs)? {
                     return Ok(LB::True);
                 }
-                self.restore(save);
                 let (Some(t2), Some(s2)) = (self.unfold_definition(t), self.unfold_definition(s)) else { return Ok(LB::Undef) };
                 Ok(lb(self.defeq(t2, s2)?))
             }
@@ -2203,7 +2259,7 @@ impl Meta {
             let s = me.whnf_core(s);
             Ok(match me.quick(t, s)? {
                 LB::True => Step::Eq,
-                LB::False => Step::Diff,
+                LB::False => Step::Diff(t, s),
                 LB::Undef => Step::Cont(t, s),
             })
         };
@@ -2262,21 +2318,17 @@ impl Meta {
                     s = b;
                 }
                 Step::Eq => return Ok(true),
-                Step::Unknown | Step::Diff => {
-                    let (a, b) = match self.delta_step_last(t, s) {
-                        Some(x) => x,
-                        None => (t, s),
-                    };
-                    match (self.project_core(a, i), self.project_core(b, i)) {
-                        (Some(x), Some(y)) => return self.defeq(x, y),
-                        _ => return self.defeq(a, b),
-                    }
-                }
+                // `tryReduceProjs`, on the terms the last step reached.
+                Step::Unknown => return self.try_reduce_projs(t, s, i),
+                Step::Diff(a, b) => return self.try_reduce_projs(a, b, i),
             }
         }
     }
-    fn delta_step_last(&mut self, _t: Expr, _s: Expr) -> Option<(Expr, Expr)> {
-        None
+    fn try_reduce_projs(&mut self, t: Expr, s: Expr, i: u32) -> R<bool> {
+        match (self.project_core(t, i), self.project_core(s, i)) {
+            (Some(x), Some(y)) => self.defeq(x, y),
+            _ => self.defeq(t, s),
+        }
     }
 
     fn defeq_proj(&mut self, t: Expr, s: Expr) -> R<bool> {
@@ -2345,9 +2397,10 @@ impl Meta {
         if self.is_structure_like(induct).is_none() {
             return Ok(false);
         }
+        // As Lean's `isDefEqEtaStruct`, through the full `isDefEq`: a failed comparison leaves no assignment.
         let at = self.infer(a)?;
         let bt = self.infer(b)?;
-        if !self.defeq(at, bt)? {
+        if !self.is_def_eq(at, bt)? {
             return Ok(false);
         }
         self.checkpoint_defeq(true, |me| {
@@ -2357,7 +2410,7 @@ impl Meta {
                 if me.is_proof(proj) && !me.is_abstracted_unassigned_mvar(bargs[i]) {
                     continue;
                 }
-                if !me.defeq(proj, bargs[i])? {
+                if !me.is_def_eq(proj, bargs[i])? {
                     return Ok(false);
                 }
             }
@@ -2373,7 +2426,7 @@ impl Meta {
         {
             let us = self.st.lv.list_get(us).to_vec();
             let vs = self.st.lv.list_get(vs).to_vec();
-            return self.checkpoint_defeq(true, |me| Ok(me.defeq_args(tf, &a1, &a2)? && me.is_levels_defeq(&us, &vs)));
+            return self.checkpoint_defeq(true, |me| Ok(me.defeq_args(tf, &a1, &a2)? && me.is_levels_defeq(&us, &vs)?));
         }
         self.checkpoint_defeq(true, |me| Ok(me.defeq(tf, sf)? && me.defeq_args(tf, &a1, &a2)?))
     }
@@ -2384,11 +2437,26 @@ impl Meta {
         let f = self.st.app_fn(tt);
         let E::Const(c, _) = self.st.get(f) else { return Ok(false) };
         let Some((_, _, nf)) = self.is_structure_like(c) else { return Ok(false) };
-        if nf != 0 {
+        if nf != 0 || !self.use_eta_struct(c) {
             return Ok(false);
         }
         let st = self.infer(s)?;
         self.defeq(tt, st)
+    }
+
+    /// Lean's `isDefEqStringLit`: `"…" =?= String.ofList cs` through the literal's constructor form.
+    fn defeq_string_lit(&mut self, t: Expr, s: Expr) -> R<LB> {
+        let of_list = self.k.string_of_list;
+        let is_str = |me: &Self, e: Expr| matches!(me.st.get(e), E::Str(_));
+        if is_str(self, t) && self.st.head_const(s) == Some(of_list) {
+            let t2 = self.to_ctor_if_lit(t);
+            return Ok(lb(self.defeq(t2, s)?));
+        }
+        if self.st.head_const(t) == Some(of_list) && is_str(self, s) {
+            let s2 = self.to_ctor_if_lit(s);
+            return Ok(lb(self.defeq(t, s2)?));
+        }
+        Ok(LB::Undef)
     }
 
     fn late_special(&mut self, t: Expr, s: Expr) -> R<LB> {
@@ -2398,6 +2466,10 @@ impl Meta {
             if t2.is_some() || s2.is_some() {
                 return Ok(lb(self.defeq(t2.unwrap_or(t), s2.unwrap_or(s))?));
             }
+        }
+        match self.defeq_string_lit(t, s)? {
+            LB::Undef => {}
+            r => return Ok(r),
         }
         Ok(if self.unit_like(t, s)? { LB::True } else { LB::Undef })
     }
@@ -2566,11 +2638,11 @@ mod tests {
         assert!(m.defeq(a, b).unwrap());
         m.restore(saved.clone());
         let one = m.st.lv.succ(Level(0));
-        assert!(m.is_level_defeq(u, one));
+        assert!(m.is_level_defeq(u, one).unwrap());
         assert!(!m.defeq(a, b).unwrap());
         assert!(!m.defeq(a, b).unwrap());
         m.restore(saved);
-        assert!(m.is_level_defeq(u, Level(0)));
+        assert!(m.is_level_defeq(u, Level(0)).unwrap());
         assert!(m.defeq(a, b).unwrap());
     }
     #[test]

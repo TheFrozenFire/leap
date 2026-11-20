@@ -70,6 +70,7 @@ known! {
     function = "Function",
     fun_info_param = "_funInfo",
     add_add = "Add.add",
+    string_of_list = "String.ofList",
     sub_sub = "Sub.sub",
     hsub = "HSub.hSub",
     mul_mul = "Mul.mul",
