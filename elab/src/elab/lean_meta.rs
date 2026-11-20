@@ -322,6 +322,7 @@ impl<C: Core> Host for MetaHost<C> {
         };
         mark_persistent(decl);
         rt.add_decl(decl);
+        rt.refuse_signature_errors();
         Ok(true)
     }
     fn ext_tag(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<usize> {
@@ -781,7 +782,8 @@ impl<C: Core> Meta<C> {
         let cache = cache_dir();
         std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
         let mut hashes = lean_rt::native::HashCache::open(cache.join("image-hashes"));
-        let hashed: Vec<[u8; 32]> = im.modules.iter().map(|m| hashes.hash(&m.path).unwrap_or_else(|e| panic!("{}: {e}", m.path.display()))).collect();
+        // Hashing an image is once per file on a machine (`image-hashes`), uncharged as compiling native code is.
+        let hashed: Vec<[u8; 32]> = crate::instr::uncharged(|| im.modules.iter().map(|m| hashes.hash(&m.path).unwrap_or_else(|e| panic!("{}: {e}", m.path.display()))).collect());
         hashes.save();
         let mode = native_mode();
         if mode != NativeMode::Off {
@@ -1902,10 +1904,9 @@ pub fn stand_in_entries<C: Core>(module: &str) -> Result<(), String> {
 /// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
 /// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules are then outside the meta layer's
 /// imports: entering a module whose view has them leaves their entries to the engine.
-pub fn set_build_imports(names: &[String], build_modules: &[String], snapshot: &std::path::Path) {
+pub fn set_build_imports(names: &[String], build_modules: &[String]) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
     BUILD_MODULES.with(|b| *b.borrow_mut() = build_modules.iter().cloned().collect());
-    image_index::set_snapshot(snapshot);
 }
 
 pub(self) fn is_build_module(name: &str) -> bool {
