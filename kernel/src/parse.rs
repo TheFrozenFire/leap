@@ -185,6 +185,10 @@ pub struct Input {
     transaction: Option<std::sync::Arc<()>>,
     dependency_undo: Vec<usize>,
     transaction_failed: bool,
+    /// Whether the environment holds the canonical String package. Accepted
+    /// declarations are never replaced, so the verdict is kept once it holds,
+    /// until a rollback to a prefix before it.
+    string_package: bool,
 }
 /// A count from the input. Counts are at most `u32::MAX`, so sums of a few
 /// of them cannot overflow.
@@ -229,6 +233,7 @@ impl Input {
             transaction: None,
             dependency_undo: Vec::new(),
             transaction_failed: false,
+            string_package: false,
         }
     }
     pub fn name(&self, v: Value<'_>) -> Result<Name> {
@@ -778,7 +783,7 @@ impl Input {
     /// A safe declaration's type or definition body uses only the
     /// declaration's own universe parameters. The structural scanner, run only
     /// on rejection, supplies the error.
-    fn check_universe_scope(&self, root: Expr, params: &[Name], name: Name) -> Result<()> {
+    fn check_universe_scope(&mut self, root: Expr, params: &[Name], name: Name) -> Result<()> {
         if !self.t.meta[root as usize].polymorphic || crate::inductive::params_within(&self.t, root, params) {
             return Ok(());
         }
@@ -812,7 +817,7 @@ impl Input {
     /// recursive definition's own name or its mutual block's, are in scope only
     /// in bodies, each at its declared universe arity.
     fn check_uninterpreted_expr(
-        &self,
+        &mut self,
         root: Expr,
         params: &[Name],
         scope: &[(Name, usize)],
@@ -870,7 +875,7 @@ impl Input {
                     todo.push(*argument);
                 }
                 Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
-                Node::Str(_) => self.literal_dependencies(&STRING_LITERAL_NAMES)?,
+                Node::Str(_) => self.string_literal_support()?,
                 Node::Bound(_) | Node::Free(_) => {}
             }
         }
@@ -984,7 +989,7 @@ impl Input {
                     self.env.get(n)?;
                 }
                 Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
-                Node::Str(_) => self.literal_dependencies(&STRING_LITERAL_NAMES)?,
+                Node::Str(_) => self.string_literal_support()?,
                 _ => {}
             }
         }
@@ -1003,6 +1008,48 @@ impl Input {
                 .get(*name)
                 .ok_or_else(|| format!("missing literal support: {name}"))?;
             self.env.get(*n)?;
+        }
+        Ok(())
+    }
+    /// A string literal requires the canonical String package: its support
+    /// names are declared with Lean's signatures, as in every elaborated
+    /// environment.
+    pub(crate) fn string_literal_support(&mut self) -> Result<()> {
+        if self.string_package {
+            return Ok(());
+        }
+        self.literal_dependencies(&STRING_LITERAL_NAMES)?;
+        if !crate::nbe::canonical_string_package(&self.t, &self.env) {
+            return Err("string literal requires the canonical String package".into());
+        }
+        self.string_package = true;
+        Ok(())
+    }
+    /// Check the string literals of `root` against [`Self::string_literal_support`].
+    pub(crate) fn check_string_literals(&mut self, root: Expr) -> Result<()> {
+        if self.string_package {
+            return Ok(());
+        }
+        let mut seen = FxHashSet::default();
+        let mut todo = vec![root];
+        while let Some(e) = todo.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            match self.t.nodes[e as usize] {
+                Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
+                    todo.push(a);
+                    todo.push(b);
+                }
+                Node::Let(a, b, c) => {
+                    todo.push(a);
+                    todo.push(b);
+                    todo.push(c);
+                }
+                Node::Proj(_, _, a) => todo.push(a),
+                Node::Str(_) => return self.string_literal_support(),
+                _ => {}
+            }
         }
         Ok(())
     }
@@ -1550,32 +1597,45 @@ mod tests {
         }
     }
     #[test]
-    fn proposition_valued_string_literals_typecheck_but_do_not_expand() {
+    fn proposition_valued_string_package_rejects_literals_and_does_not_expand() {
         let source = include_str!("../verification/counterexamples/string-ordinary.ndjson");
-        let mut generated = String::new();
+        let mut package = String::new();
+        let mut literals = String::new();
         let mut doc = crate::json::Document::default();
         for line in source.lines() {
             let record = doc.parse(line).unwrap();
             if let Some(def) = record.get("def") {
                 let name = def.field("name").unwrap().as_u64().unwrap();
                 if name == 1_000_000_000_004 {
-                    generated.push_str(r#"{"ie":1000000000100,"sort":0}
+                    package.push_str(r#"{"ie":1000000000100,"sort":0}
 {"axiom":{"name":1000000000004,"levelParams":[],"type":1000000000100,"isUnsafe":false}}
 "#);
                     continue;
                 }
                 if name == 1_000_000_000_017 {
-                    generated.push_str(r#"{"axiom":{"name":1000000000017,"levelParams":[],"type":1000000000014,"isUnsafe":false}}
+                    package.push_str(r#"{"axiom":{"name":1000000000017,"levelParams":[],"type":1000000000014,"isUnsafe":false}}
 "#);
                     continue;
                 }
+                if [1_000_000_000_019, 1_000_000_000_021, 1_000_000_000_023].contains(&name) {
+                    literals.push_str(line);
+                    literals.push('\n');
+                    continue;
+                }
             }
-            generated.push_str(line);
-            generated.push('\n');
+            package.push_str(line);
+            package.push('\n');
         }
         for threads in [1, 2, 4] {
+            let error = input_with(threads)
+                .read(format!("{package}{literals}").as_bytes(), None)
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("string literal requires the canonical String package"),
+                "{error}"
+            );
             let mut input = input_with(threads);
-            input.read(generated.as_bytes(), None).unwrap();
+            input.read(package.as_bytes(), None).unwrap();
             let char_ = input.t.constant(input.env.name("Char"), &[]);
             let nil = input.t.constant(input.env.name("List.nil"), &[0]);
             let list = input.t.app(nil, char_);
