@@ -151,12 +151,17 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     startup_phase("parser import plan", &mut phase);
     // The project's modules whose code another one runs at compile time: those a `meta import` reaches. An `import all`
     // makes a module's code available at compile time too (`IRPhases.all`); the importer's `meta` code resumes what it
-    // uses of it when it is compiled.
+    // uses of it when it is compiled. Lean core's modules (Init, Std, Lean) are compiled at once, as stock does: their
+    // IR is the meta layer's runtime.
     let compiled_at_once: rustc_hash::FxHashSet<crate::name::Name> = {
         let modules = m.modules.as_ref().expect("the build's modules");
         let roots = (layout.deps..layout.names.len()).map(|k| k as u32);
+        let core = (layout.deps..layout.names.len())
+            .filter(|&k| matches!(layout.names[k].split('.').next(), Some("Init" | "Std" | "Lean")))
+            .map(|k| modules.name(k as u32));
         modules.compile_time_imports(roots).into_iter()
             .filter(|&name| modules.index(name).is_some_and(|i| i as usize >= layout.deps))
+            .chain(core)
             .collect()
     };
     startup_phase("compile-time import plan", &mut phase);
