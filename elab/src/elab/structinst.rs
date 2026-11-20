@@ -89,9 +89,8 @@ impl<C: Core> Elab<C> {
             return self.with_macro_expansion_info(stx, &e, |me| me.elab(&e, expected));
         }
         let sources = self.struct_sources(stx)?;
-        let fields_stx = stx.arg(2).arg(0);
-        let field_stxs: Vec<_> = fields_stx.args().iter().filter(|f| f.kind() == self.k.struct_inst_field).collect();
-        if let Some(field) = self.modify_op_field(&field_stxs)? {
+        let fields = stx.arg(2).arg(0);
+        if let Some(field) = self.modify_op_field(&fields)? {
             return self.elab_modify_op(stx, field, &sources, expected);
         }
         let (sname, sty) = self.struct_inst_name(expected, &sources)?;
@@ -122,17 +121,18 @@ impl<C: Core> Elab<C> {
         Ok(sources)
     }
 
-    fn modify_op_field<'a>(&self, fields: &[&'a Syntax]) -> R<Option<&'a Syntax>> {
+    fn modify_op_field<'a>(&mut self, fields: &'a Syntax) -> R<Option<&'a Syntax>> {
         let mut first: Option<&Syntax> = None;
-        let array_update = |f: &Syntax| f.arg(0).arg(0).kind() == self.k.struct_inst_array_ref;
-        for &field in fields {
+        let index_kind = self.k.struct_inst_array_ref;
+        let array_update = |f: &Syntax| f.arg(0).arg(0).kind() == index_kind;
+        for field in fields.args().iter().step_by(2) {
             if field.arg(1).arg(2).kind() != self.k.struct_inst_field_def { continue; }
             if let Some(prior) = first {
                 if array_update(field) && array_update(prior) {
-                    return err("invalid {...} notation, can have at most one `[..]` at a given level");
+                    return self.with_ref(field, |_| err("invalid {...} notation, can have at most one `[..]` at a given level"));
                 }
                 if array_update(field) || array_update(prior) {
-                    return err("invalid {...} notation, can't mix field and `[..]` at a given level");
+                    return self.with_ref(field, |_| err("invalid {...} notation, can't mix field and `[..]` at a given level"));
                 }
             } else {
                 first = Some(field);
@@ -148,7 +148,7 @@ impl<C: Core> Elab<C> {
             return err("invalid {...} notation, exactly one explicit source is required when using '[<index>] := <value>' update notation");
         }
         if stx.arg(3).arg(0).nargs() > 0 {
-            return err("invalid {...} notation, '[<index>] := <value>' update notation does not support ellipsis");
+            return self.with_ref(&stx.arg(3), |_| err("invalid {...} notation, '[<index>] := <value>' update notation does not support ellipsis"));
         }
         let null = self.k.null;
         let lval = field.arg(0);
@@ -156,19 +156,14 @@ impl<C: Core> Elab<C> {
         let rest = lval.arg(1);
         let s = Syntax::ident(self.macro_scoped("s"));
         let val = if rest.nargs() == 0 {
-            self.expand_struct_inst_field(&field.arg(1))?
+            field.arg(1).arg(2).arg(2)
         } else {
-            let comps = rest.args().to_vec();
+            let comps = rest.args();
             let first = if comps[0].kind() == self.k.struct_inst_array_ref { comps[0].clone() } else { comps[0].arg(1) };
-            let mut args = field.args().to_vec();
-            args[0] = Syntax::node(lval.kind(), vec![first, Syntax::node(null, comps[1..].to_vec())]);
-            let val_field = Syntax::node(field.kind(), args);
+            let val_field = field.set_arg(0, Syntax::node(lval.kind(), vec![first, Syntax::node(null, comps[1..].to_vec())]));
             let with = Syntax::node(null, vec![Syntax::node(null, vec![s.clone()]), Syntax::atom("with")]);
             let fields = Syntax::node(stx.arg(2).kind(), vec![Syntax::node(null, vec![val_field])]);
-            let mut inst = stx.args().to_vec();
-            inst[1] = with;
-            inst[2] = fields;
-            Syntax::node(stx.kind(), inst)
+            stx.set_arg(1, with).set_arg(2, fields)
         };
         let modify_op = self.m.n("modifyOp");
         let fn_ = Syntax::node(self.k.proj, vec![srcs[0].stx.clone(), Syntax::atom("."), Syntax::ident(modify_op)]);
