@@ -1,0 +1,173 @@
+//! Primitives with typed signatures. A primitive declared with [`prim!`](crate::prim) takes each parameter as a
+//! borrowed value ([`Ref`]), an owned one ([`Obj`]) or a scalar, and gives its result likewise; its signature is
+//! derived from those types, and registration checks it against the IR declaration the primitive implements, so a
+//! primitive cannot release a borrowed argument, or keep an owned one without releasing it.
+use crate::interp::{Host, Prim};
+use crate::ir::DeclHead;
+use crate::obj::*;
+
+/// How a primitive takes a parameter or gives its result.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pass {
+    Borrowed,
+    Owned,
+    Scalar,
+}
+
+/// How a primitive takes each parameter and gives its result.
+#[derive(PartialEq, Eq, Debug)]
+pub struct Sig {
+    pub params: &'static [Pass],
+    pub result: Pass,
+}
+
+impl Sig {
+    /// Whether declaration `d` passes its parameters and result as the primitive takes and gives them: an object
+    /// parameter borrowed (`@&`) or owned, every other one a scalar. An object result is owned, or borrowed for the
+    /// runtime's `_borrowed` accessors.
+    pub fn check(&self, d: &DeclHead) -> Result<(), String> {
+        let ir: Vec<Pass> = d.params.iter().map(|p| match (p.ty.is_obj(), p.borrow) {
+            (true, true) => Pass::Borrowed,
+            (true, false) => Pass::Owned,
+            (false, _) => Pass::Scalar,
+        }).collect();
+        let result = (self.result == Pass::Scalar) != d.ret.is_obj();
+        if ir == self.params && result {
+            return Ok(());
+        }
+        Err(format!("the primitive takes {:?} and gives {:?}, the declaration passes {ir:?} and returns {:?}", self.params, self.result, d.ret))
+    }
+}
+
+/// A primitive's raw entry and its signature.
+pub struct Typed<H: Host> {
+    pub imp: Prim<H>,
+    pub sig: &'static Sig,
+}
+
+/// A primitive's parameter type.
+pub trait Param: Sized {
+    const PASS: Pass;
+    /// The argument word `x`, as the IR passes it.
+    unsafe fn take(x: u64) -> Self;
+}
+
+impl Param for Ref<'_> {
+    const PASS: Pass = Pass::Borrowed;
+    #[inline(always)]
+    unsafe fn take(x: u64) -> Self {
+        unsafe { Ref::from_raw(x as O) }
+    }
+}
+
+impl Param for Obj {
+    const PASS: Pass = Pass::Owned;
+    #[inline(always)]
+    unsafe fn take(x: u64) -> Self {
+        unsafe { Obj::from_raw(x as O) }
+    }
+}
+
+/// An erased parameter (a type or a proof), which the IR passes as a boxed zero.
+pub struct Erased;
+
+impl Param for Erased {
+    const PASS: Pass = Pass::Scalar;
+    #[inline(always)]
+    unsafe fn take(_: u64) -> Self {
+        Erased
+    }
+}
+
+macro_rules! scalar {
+    ($($t:ty),*) => {$(
+        impl Param for $t {
+            const PASS: Pass = Pass::Scalar;
+            #[inline(always)]
+            unsafe fn take(x: u64) -> Self {
+                x as $t
+            }
+        }
+        impl Give for $t {
+            const PASS: Pass = Pass::Scalar;
+            #[inline(always)]
+            fn give(self) -> u64 {
+                self as u64
+            }
+        }
+    )*};
+}
+scalar!(u8, u16, u32, u64, usize);
+
+impl Param for f64 {
+    const PASS: Pass = Pass::Scalar;
+    #[inline(always)]
+    unsafe fn take(x: u64) -> Self {
+        f64::from_bits(x)
+    }
+}
+
+/// A primitive's result type.
+pub trait Give {
+    const PASS: Pass;
+    /// The result word, as the IR takes it.
+    fn give(self) -> u64;
+}
+
+impl Give for Obj {
+    const PASS: Pass = Pass::Owned;
+    #[inline(always)]
+    fn give(self) -> u64 {
+        self.into_raw() as u64
+    }
+}
+
+/// A borrowed result (the runtime's `_borrowed` accessors): a value its caller borrows from an argument it lends.
+pub struct Lent(O);
+
+impl Lent {
+    #[inline(always)]
+    pub fn of(r: Ref<'_>) -> Lent {
+        Lent(r.raw())
+    }
+}
+
+impl Give for Lent {
+    const PASS: Pass = Pass::Borrowed;
+    #[inline(always)]
+    fn give(self) -> u64 {
+        self.0 as u64
+    }
+}
+
+impl Give for f64 {
+    const PASS: Pass = Pass::Scalar;
+    #[inline(always)]
+    fn give(self) -> u64 {
+        self.to_bits()
+    }
+}
+
+/// Declare a primitive with typed parameters: `prim! { fn name(rt, x: Ref, y: Obj, n: usize) -> Obj { … } }` defines
+/// `name::<H>()`, the primitive's raw entry with its signature ([`Typed`]). The body runs with `rt: &mut Rt<H>`.
+#[macro_export]
+macro_rules! prim {
+    ($(#[$m:meta])* $vis:vis fn $name:ident($rt:ident $(, $p:ident: $t:ty)* $(,)?) -> $ret:ty $body:block) => {
+        $(#[$m])*
+        $vis fn $name<H: $crate::interp::Host>() -> $crate::typed::Typed<H> {
+            #[allow(unused_variables)]
+            #[inline(always)]
+            fn typed<H: $crate::interp::Host>($rt: &mut $crate::interp::Rt<H> $(, $p: $t)*) -> $crate::interp::R<$ret> $body
+            fn raw<H: $crate::interp::Host>(__rt: &mut $crate::interp::Rt<H>, __args: &[u64]) -> $crate::interp::R<u64> {
+                let mut __i = 0usize;
+                $(let $p: $t = unsafe { <$t as $crate::typed::Param>::take(__args[{ __i += 1; __i - 1 }]) };)*
+                typed(__rt $(, $p)*).map($crate::typed::Give::give)
+            }
+            const SIG: $crate::typed::Sig = $crate::typed::Sig {
+                params: &[$(<$t as $crate::typed::Param>::PASS),*],
+                result: <$ret as $crate::typed::Give>::PASS,
+            };
+            $crate::typed::Typed { imp: raw::<H>, sig: &SIG }
+        }
+    };
+}
