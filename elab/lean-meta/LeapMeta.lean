@@ -488,7 +488,7 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
       nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], infoTrees := #[] }
 
 /-- What exception `e` is, for the native caller: an error (0) with its message, a postponement (1), a stuck
-unification (2), a rejected syntax (3), an abort after logged errors (4), or another internal exception (5), named. -/
+unification (2), a rejected syntax (3), an abort after logged errors (4), another internal exception (5), named, or a tactic abort (6). -/
 def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat × String) := do
   match e with
   | .error .. => return (0, ← msgString env opts e.toMessageData)
@@ -496,6 +496,7 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     if id == postponeExceptionId then return (1, "")
     if id == isDefEqStuckExceptionId then return (2, "")
     if id == unsupportedSyntaxExceptionId then return (3, "")
+    if id == abortTacticExceptionId then return (6, "")
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
 
@@ -523,6 +524,33 @@ def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String)
       (← addMessageContext msg)
     msg.toString
 
+def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
+  throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
+    (← mkHasTypeButIsExpectedMsg actual annotated (trailing? := "due to the provided type annotation"))
+
+def throwSubstInvalidEq (goal type : Expr) : MetaM Unit :=
+  throwTacticEx `subst goal.mvarId!
+    m!"invalid equality proof, it is not of the form (x = t) or (t = x){indentExpr type}"
+
+/-- The goals at the end of a tactic exception, in the active printing and naming context. -/
+def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
+  runFrame s do
+    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
+      (← addMessageContext (goalsToMessageData goals))
+    msg.toString
+
+/-- Print and log a native placeholder or implicit-argument diagnostic in its registration context. -/
+def logUnassignedMVar (s : FrameSpec) (lead : String) (goal : MVarId) (app? : Option Expr) (extra : String) :
+    IO (Out Unit) :=
+  runFrame s do
+    let mut msg : MessageData := lead
+    if let some app := app? then
+      msg := msg ++ indentExpr app.setAppPPExplicitForExposingMVars
+    msg := msg ++ Format.line ++ "context:" ++ Format.line ++ MessageData.ofGoal goal
+    if !extra.isEmpty then msg := msg.composePreservingKind extra
+    if app?.isNone then msg := .tagged `Elab.synthPlaceholder msg
+    logErrorAt s.ref msg
+
 /-- Goal diagnostics use Lean's delaborator and formatter, independently of the imported environment's printer. -/
 def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) := do
   let fns : PPFns := {
@@ -538,16 +566,21 @@ def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out Strin
         (← addMessageContext m!"unsolved goals\n{goalsToMessageData goals}")
       msg.toString
 
-/-- The tactic elaborator `tac` (the declaration `elaborator`) on `stx` for `goals`, as `Tactic.run` runs a tactic: the
-goals it leaves, also after an abort. -/
-def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) :
-    IO (Out (List MVarId)) :=
+/-- Run one tactic elaborator. Both a tactic abort and normal completion carry the goals at exit. -/
+inductive TacticResult where
+  | done (goals : List MVarId)
+  | aborted (goals : List MVarId)
+
+def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) (recover : Bool) :
+    IO (Out TacticResult) :=
   runFrame s do
     markTermStateRoot
-    let run : Tactic.TacticM (List MVarId) :=
-      try tac stx; Tactic.getUnsolvedGoals
-      catch ex => if isAbortTacticException ex then Tactic.getUnsolvedGoals else throw ex
-    run.run { elaborator } |>.run' { goals }
+    let run : Tactic.TacticM TacticResult := Tactic.tryCatch
+      (do tac stx; return .done (← Tactic.getUnsolvedGoals))
+      fun ex => do
+        if isAbortTacticException ex then return .aborted (← Tactic.getGoals)
+        throw ex
+    run.run { elaborator, recover } |>.run' { goals }
 
 /-- The term elaborator `elabFn` on `stx` with expected type `expectedType?`: the term, its metavariables
 instantiated; the synthetic metavariables it leaves pending go back to the native caller (`Out.pending`). -/
@@ -677,6 +710,10 @@ def mkStuckException (_ : Unit) : Exception :=
 /-- The internal exception an elaborator throws to postpone (`tryPostpone`). -/
 def mkPostponeException (_ : Unit) : Exception :=
   .internal postponeExceptionId
+
+/-- The internal exception that stops tactic execution after diagnostics have been logged. -/
+def mkAbortTacticException (_ : Unit) : Exception :=
+  .internal abortTacticExceptionId
 
 /-- The restart requested by an auto-bound identifier in a native term callback. -/
 def mkAutoBoundException (n : Name) : Exception :=
@@ -1895,7 +1932,8 @@ def realizationNativeOptions (opts : Options) : Array String := #[
   toString (maxSynthPendingDepth.get opts), toString (autoImplicit.get opts),
   toString (relaxedAutoImplicit.get opts), toString (Elab.Term.«match».ignoreUnusedAlts.get opts),
   toString (Elab.async.get opts), toString (maxHeartbeats.get opts),
-  toString (synthInstance.maxHeartbeats.get opts), toString (backward.inferInstanceAs.wrap.reuseSubInstances.get opts)]
+  toString (synthInstance.maxHeartbeats.get opts), toString (backward.inferInstanceAs.wrap.reuseSubInstances.get opts),
+  toString (Lean.Meta.tactic.hygienic.get opts)]
 
 /-- Run a realization callback with the native state belonging to its saved environment. -/
 @[extern "leap_realize_value_isolated"]
