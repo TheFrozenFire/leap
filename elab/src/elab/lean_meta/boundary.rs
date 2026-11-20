@@ -1426,7 +1426,7 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     match r {
         Ok(()) => ok(bx(0)),
-        Err(e) => raise(rt, e, meta_ctx, ms_ref, a[7] as O, a[8] as O),
+        Err(e) => ex_error(rt, e),
     }
 }
 
@@ -1499,20 +1499,16 @@ fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Vec<super::en
     }
 }
 
-/// Error `e` for Lean code in the caller's Meta and Core contexts: a structured error raised as Lean raises it
-/// (`Msg::Throw`: Lean's function on its terms, at the error's local context), so that Lean's pretty printer renders
-/// it as stock's; any other as [`ex_error`] raises it.
-fn raise<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O) -> R<u64> {
-    let crate::meta::Ex::Error(m) = &e else { return ex_error(rt, e) };
-    let Some(data) = m.structure() else { return ex_error(rt, e) };
-    let f = super::fun(rt, "Leap.raiseDiagnostic");
-    let out = rt.call_borrowing(f, &[data.0.0 as u64, meta_ctx as u64, ms_ref as u64, core_ctx as u64, cs_ref as u64, bx(0) as u64])? as O;
-    Ok(out as u64)
-}
-
+/// An exception crosses the boundary with the message data and source reference it acquired when raised.
 pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
     match e {
-        crate::meta::Ex::Error(s) => meta_error(rt, &s),
+        crate::meta::Ex::Error(msg) => {
+            let Some(data) = msg.structure() else { return meta_error(rt, &msg) };
+            let reference = msg.reference().cloned().unwrap_or_else(|| rt.host.elab().get_ref().clone());
+            let reference = super::syntax::to_lean(&mut rt.host, &reference);
+            let ex = super::syntax::mk(0, &[reference, data.0.clone().into_object()]);
+            Ok(super::syntax::mk(1, &[ex]) as u64)
+        }
         crate::meta::Ex::AutoBound(n) => {
             let f = rt.find_str("Leap.mkAutoBoundException").expect("auto-bound exception constructor");
             let n = super::syntax::lean_name(&mut rt.host, n);
@@ -1819,7 +1815,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     hand_info_trees(rt, trees0, a[9] as O, ms_ref)?;
     match r {
         Ok(e) => ok(expr(&mut rt.host, e)),
-        Err(e) => raise(rt, e, meta_ctx, ms_ref, a[8] as O, a[9] as O),
+        Err(e) => ex_error(rt, e),
     }
 }
 /// Lean's builtin `do` elaborator (`Term.elabDo`, as Lean code calls it when its own `do` elaborator declines or

@@ -2519,7 +2519,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn capture_message(
-        &mut self, msg: crate::meta::ErrMsg, roots: &[crate::expr::Expr],
+        &mut self, mut msg: crate::meta::ErrMsg, roots: &[crate::expr::Expr],
         action: impl FnOnce(&mut Rt<MetaHost<C>>, &crate::meta::ErrMsg) -> lean_rt::interp::R<env::State>,
     ) -> crate::meta::ErrMsg {
         let Some(meta) = Meta::<C>::get() else { return msg };
@@ -2534,6 +2534,7 @@ impl<C: Core> Elab<C> {
             roots.extend(decl.val);
         }
         let reference = self.get_ref().clone();
+        msg.set_ref(&reference);
         let saved = self.m.save();
         let pending = self.pending.clone();
         let data = messages::run_frame(rt, &reference, lctx, &roots, |rt, spec| {
