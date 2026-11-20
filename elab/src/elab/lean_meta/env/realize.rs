@@ -708,7 +708,8 @@ fn native_options<C: Core>(rt: &mut Rt<H<C>>, opts: O) -> R<crate::meta::Opts> {
     let mut value = crate::meta::Opts::default();
     for (i, key) in ["backward.isDefEq.respectTransparency", "backward.isDefEq.respectTransparency.types",
         "maxSynthPendingDepth", "autoImplicit", "relaxedAutoImplicit", "match.ignoreUnusedAlts", "Elab.async",
-        "maxHeartbeats", "synthInstance.maxHeartbeats", "backward.inferInstanceAs.wrap.reuseSubInstances"].iter().enumerate() {
+        "maxHeartbeats", "synthInstance.maxHeartbeats", "backward.inferInstanceAs.wrap.reuseSubInstances",
+        "tactic.hygienic"].iter().enumerate() {
         value.set(key, unsafe { str_ref(array_get(values, i)) });
     }
     dec(values);

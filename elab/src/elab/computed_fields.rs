@@ -8,7 +8,7 @@ use crate::core::Core;
 use crate::env::{Const, Hints, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
-use crate::meta::{MKind, R, err};
+use crate::meta::{R, err};
 use crate::name::Name;
 
 /// `ComputedFields.Context`: the type, its universe levels as parameters, its parameters and indices and a value `val`
@@ -212,51 +212,6 @@ impl<C: Core> Elab<C> {
             self.effects.consts.push(added);
         }
         Ok(name)
-    }
-
-    /// Lean's `mkAppOptM c args`: `c` at new universe metavariables applied to `args`, a new metavariable for each
-    /// missing one, under a new metavariable context depth; every metavariable assigned.
-    fn mk_app_opt_m(&mut self, c: Name, args: &[Option<Expr>]) -> R<Expr> {
-        let Some((lparams, ty)) = self.m.find(c).map(|k| (k.lparams.clone(), k.ty)) else {
-            return err(format!("unknown constant '{}'", self.m.st_ref().names.display(c)));
-        };
-        self.m.enter_depth();
-        let r = (|| {
-            let us: Vec<Level> = lparams.iter().map(|_| self.m.new_lmvar()).collect();
-            let f = self.m.st().cnst(c, &us);
-            let mut t = self.m.st().instantiate_lparams(ty, &lparams, &us);
-            let mut xs = Vec::new();
-            for a in args {
-                let t2 = self.m.whnf(t);
-                let E::Pi(_, bi, d, b) = self.m.st_ref().get(t2) else {
-                    return err(format!("mkAppOptM: too many arguments for '{}'", self.m.st_ref().names.display(c)));
-                };
-                let x = match *a {
-                    Some(x) => {
-                        let xt = self.m.infer(x)?;
-                        if !self.m.is_def_eq(d, xt)? {
-                            return err(format!("mkAppOptM: argument type mismatch for '{}'", self.m.st_ref().names.display(c)));
-                        }
-                        x
-                    }
-                    None if bi == BI::Inst => match self.m.synth_instance(d)? {
-                        Some(inst) => inst,
-                        None => return err(format!("mkAppOptM: failed to synthesize instance for '{}'", self.m.st_ref().names.display(c))),
-                    },
-                    None => self.m.new_mvar(d, MKind::Natural),
-                };
-                xs.push(x);
-                t = self.m.st().instantiate1(b, x);
-            }
-            let e = self.m.st().apps(f, &xs);
-            let e = self.m.instantiate_mvars(e);
-            if self.m.st_ref().has_mvar(e) {
-                return err(format!("mkAppOptM: unassigned metavariables applying '{}'", self.m.st_ref().names.display(c)));
-            }
-            Ok(e)
-        })();
-        self.m.exit_depth();
-        r
     }
 
     /// Lean's `mkUnsafeCastTo expected e`.

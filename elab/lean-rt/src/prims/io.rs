@@ -15,6 +15,8 @@ use std::io::{BufRead, Read, Write};
 pub const K_HANDLE: usize = 200;
 
 pub enum Handle {
+    /// The process's own standard input, output or error (file descriptor 0, 1 or 2).
+    Std(i32),
     File(std::io::BufReader<std::fs::File>),
     Out(std::process::ChildStdout),
     Err(std::process::ChildStderr),
@@ -25,6 +27,9 @@ pub enum Handle {
 #[derive(Default)]
 pub struct Io {
     pub handles: Vec<Handle>,
+    /// The current standard input, output and error streams (`IO.FS.Stream`s), once Lean code has asked for or
+    /// replaced one (`IO.getStdout`, `IO.setStdout`, …).
+    streams: [Option<Obj>; 3],
     pub children: Vec<(u32, std::process::Child, Counter)>,
     /// The path `IO.appPath` reports: the `lean` executable of the toolchain, next to its `cadical`.
     pub app_path: String,
@@ -151,6 +156,8 @@ crate::prim! {
 }
 fn write_bytes<H: Host>(rt: &mut Rt<H>, h: Ref, b: &[u8]) -> R<Obj> {
     let r = match handle(rt, h.raw()) {
+        Handle::Std(1) => std::io::stdout().write_all(b),
+        Handle::Std(2) => std::io::stderr().write_all(b),
         Handle::File(f) => f.get_mut().write_all(b),
         Handle::In(f) => f.write_all(b),
         _ => return err("handle not open for writing"),
@@ -175,6 +182,8 @@ crate::prim! {
 crate::prim! {
     pub(crate) fn flush(rt, h: Ref, _w: Erased) -> Obj {
         let r = match handle(rt, h.raw()) {
+            Handle::Std(1) => std::io::stdout().flush(),
+            Handle::Std(2) => std::io::stderr().flush(),
             Handle::File(f) => f.get_mut().flush(),
             Handle::In(f) => f.flush(),
             _ => Ok(()),
@@ -190,6 +199,7 @@ crate::prim! {
     pub(crate) fn read(rt, h: Ref, n: usize, _w: Erased) -> Obj {
         let mut buf = vec![0u8; n];
         let r = match handle(rt, h.raw()) {
+            Handle::Std(0) => std::io::stdin().read(&mut buf),
             Handle::File(f) => f.read(&mut buf),
             Handle::Out(f) => f.read(&mut buf),
             Handle::Err(f) => f.read(&mut buf),
@@ -205,6 +215,7 @@ crate::prim! {
     pub(crate) fn get_line(rt, h: Ref, _w: Erased) -> Obj {
         let mut s = Vec::new();
         let r = match handle(rt, h.raw()) {
+            Handle::Std(0) => std::io::stdin().lock().read_until(b'\n', &mut s),
             Handle::File(f) => f.read_until(b'\n', &mut s),
             Handle::Out(f) => std::io::BufReader::new(f).read_until(b'\n', &mut s),
             _ => Ok(0),
@@ -216,8 +227,62 @@ crate::prim! {
     }
 }
 crate::prim! {
-    pub(crate) fn is_tty(rt, _h: Ref, _w: Erased) -> bool {
-        Ok(false)
+    pub(crate) fn is_tty(rt, h: Ref, _w: Erased) -> bool {
+        Ok(match handle(rt, h.raw()) {
+            Handle::Std(fd) => unsafe { libc::isatty(*fd) == 1 },
+            _ => false,
+        })
+    }
+}
+
+/// The current standard stream `fd` (0 input, 1 output, 2 error): at first Lean's `IO.FS.Stream.ofHandle` of the
+/// process's own, as the runtime's initial streams are.
+fn std_stream<H: Host>(rt: &mut Rt<H>, fd: i32) -> R<Obj> {
+    if let Some(s) = &rt.io.streams[fd as usize] {
+        return Ok(s.clone());
+    }
+    let h = handle_obj(rt, Handle::Std(fd));
+    let of_handle = rt.find_str("IO.FS.Stream.ofHandle").ok_or_else(|| crate::interp::Trap("IO.FS.Stream.ofHandle is not loaded".into()))?;
+    let s = unsafe { Obj::from_raw(rt.call(of_handle, &[h as u64])? as O) };
+    rt.io.streams[fd as usize] = Some(s.clone());
+    Ok(s)
+}
+
+/// Make `s` the standard stream `fd`; the one it replaces.
+fn set_std_stream<H: Host>(rt: &mut Rt<H>, fd: i32, s: Obj) -> R<Obj> {
+    let previous = std_stream(rt, fd)?;
+    rt.io.streams[fd as usize] = Some(s);
+    Ok(previous)
+}
+
+crate::prim! {
+    pub(crate) fn get_stdin(rt, _w: Erased) -> Obj {
+        std_stream(rt, 0)
+    }
+}
+crate::prim! {
+    pub(crate) fn get_stdout(rt, _w: Erased) -> Obj {
+        std_stream(rt, 1)
+    }
+}
+crate::prim! {
+    pub(crate) fn get_stderr(rt, _w: Erased) -> Obj {
+        std_stream(rt, 2)
+    }
+}
+crate::prim! {
+    pub(crate) fn set_stdin(rt, s: Obj, _w: Erased) -> Obj {
+        set_std_stream(rt, 0, s)
+    }
+}
+crate::prim! {
+    pub(crate) fn set_stdout(rt, s: Obj, _w: Erased) -> Obj {
+        set_std_stream(rt, 1, s)
+    }
+}
+crate::prim! {
+    pub(crate) fn set_stderr(rt, s: Obj, _w: Erased) -> Obj {
+        set_std_stream(rt, 2, s)
     }
 }
 crate::prim! {

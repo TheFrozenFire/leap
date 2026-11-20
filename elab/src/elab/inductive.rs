@@ -360,6 +360,10 @@ impl<C: Core> Elab<C> {
             }
             ctor_tys_of.push(tys);
         }
+        let pending: Vec<_> = headers.iter().zip(&ctor_tys_of)
+            .flat_map(|(header, ctors)| std::iter::once(header).chain(ctors))
+            .flat_map(|&e| self.m.get_mvars(e)).collect();
+        self.ensure_no_unassigned_mvars(&pending)?;
         for (vi, v) in views.iter().enumerate() {
             for &e in std::iter::once(&headers[vi]).chain(&ctor_tys_of[vi]) {
                 if self.m.st_ref().ex.has_any_mvar(e) {
@@ -694,6 +698,10 @@ impl<C: Core> Elab<C> {
                         Some(t) => me.elab_type(t)?,
                         None => me.m.new_type_mvar(),
                     };
+                    let inst = me.m.instantiate_mvars(t);
+                    me.register_custom_error_if_mvar(inst, ty_stx.as_ref().unwrap_or(&id), |el| {
+                        format!("Failed to infer type of field `{}`", el.m.st_ref().names.display(n)).into()
+                    });
                     // `synthesizeSyntheticMVarsNoPostponing`, default instances included, before the auto-bound
                     // implicits are added.
                     me.synthesize(Postpone::No)?;
@@ -820,7 +828,11 @@ impl<C: Core> Elab<C> {
                 let v = self.elab_ensuring(stx, Some(ty))?;
                 self.synthesize(Postpone::No)?;
                 let v = self.m.mk_lambda(&ys, v)?;
-                Ok(self.m.instantiate_mvars(v))
+                let v = self.m.instantiate_mvars(v);
+                self.register_custom_error_if_mvar(v, stx, |el| {
+                    format!("Failed to infer default value for field `{}`", el.m.st_ref().names.display(*n)).into()
+                });
+                Ok(v)
             })();
             self.m.set_lctx(saved);
             values.push((*n, r?));

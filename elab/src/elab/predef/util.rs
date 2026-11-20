@@ -206,7 +206,7 @@ impl<C: Core> Elab<C> {
 
     /// `isDefEq` that leaves the metavariable context as it was when it fails (Lean's `isDefEqGuarded` minus
     /// exceptions).
-    pub(super) fn is_def_eq_guarded(&mut self, a: Expr, b: Expr) -> bool {
+    pub(in crate::elab) fn is_def_eq_guarded(&mut self, a: Expr, b: Expr) -> bool {
         let s = self.m.save();
         match self.m.is_def_eq(a, b) {
             Ok(true) => true,
