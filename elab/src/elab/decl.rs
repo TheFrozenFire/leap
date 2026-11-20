@@ -1268,6 +1268,9 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `checkValidAutoBoundImplicitName` with `autoImplicit` on.
     pub fn auto_bound_name_ok(&self, n: Name) -> bool {
+        if self.auto_bound_forbidden.contains(&n) {
+            return false;
+        }
         let names = &self.m.st_ref().names;
         if !names.prefix(n).is_anon() {
             return false;

@@ -337,6 +337,8 @@ pub struct Elab<C: Core> {
     pub fixed_elabs: Vec<do_elab::FixedElab<C>>,
     /// Inside `withAutoBoundImplicit` with `autoImplicit` on: the implicit locals bound so far.
     pub auto_bound: Option<Vec<Expr>>,
+    /// Identifiers excluded by enclosing auto-implicit contexts.
+    pub auto_bound_forbidden: Vec<Name>,
     /// Inside `withAutoBoundImplicit`: the errors of the unknown identifiers this pass elaborated as
     /// `sorry` (Lean's `errToSorry`), which a local bound when the pass restarts may resolve.
     pub auto_bound_sorries: Vec<String>,
@@ -547,6 +549,7 @@ impl<C: Core> Elab<C> {
             info_readers: 0,
             fixed_elabs: Vec::new(),
             auto_bound: None,
+            auto_bound_forbidden: Vec::new(),
             auto_bound_sorries: Vec::new(),
             unknown_dotted: None,
             aux_decls: Vec::new(),
@@ -646,6 +649,7 @@ impl<C: Core> Elab<C> {
         self.expr_stx.clear();
         self.fixed_elabs.clear();
         self.auto_bound = None;
+        self.auto_bound_forbidden.clear();
         self.auto_bound_sorries.clear();
         self.unknown_dotted = None;
         self.aux_decls.clear();

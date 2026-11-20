@@ -3,6 +3,8 @@
 //! section variables, the parameters and the type as a local (`withInductiveLocalDecls`), the resulting universe
 //! inferred (`inferResultingUniverse`), and the block's constants, the type's and its constructors', for the
 //! kernel to declare. A structure's constructor is its fields'.
+mod headers;
+
 use super::decl::Var;
 use super::{Elab, Postpone};
 use crate::core::Core;
@@ -19,6 +21,7 @@ pub(super) struct IndView<'a> {
     pub ctors: Ctors<'a>,
     pub name: Name,
     pub short: Name,
+    pub unsafe_: bool,
 }
 
 /// Where a block's constructors come from.
@@ -83,9 +86,6 @@ impl<C: Core> Elab<C> {
             if us.nargs() > 0 { us.arg(1).args().iter().filter_map(|u| u.ident_name()).collect() } else { Vec::new() }
         };
         let own = decl_univs(&views[0].d);
-        if views.iter().any(|v| decl_univs(&v.d) != own) {
-            return err("invalid mutual inductive declaration, all types must have the same universe parameters");
-        }
         self.level_names = self.scope.univs.clone();
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
         let (var_fvars, var_autos) = self.with_auto_bound(|me| {
@@ -100,100 +100,41 @@ impl<C: Core> Elab<C> {
             Ok(xs)
         })?;
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
+        for v in &views[1..] {
+            let levels = decl_univs(&v.d);
+            if levels != own {
+                let mut first = self.level_names.clone();
+                first.extend(&own);
+                let mut current = self.level_names.clone();
+                current.extend(levels);
+                return self.inductive_level_name_mismatch(v.short, &current, views[0].short, &first);
+            }
+        }
         self.add_decl_univs(&own)?;
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
-        // The headers (`elabHeadersAux`): the binders are the parameters, with the auto-bound implicits they
-        // introduce; those the type introduces are indices. The type is `Sort _` when omitted. The first header's
-        // parameters stay in the context; another header's must agree with them (`checkParamsAndResultType`).
-        let mut params: Vec<Expr> = Vec::new();
-        let mut tys: Vec<Expr> = Vec::new();
-        for (i, v) in views.iter().enumerate() {
-            let sig = v.d.arg(2);
-            let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
-            let ty_spec = sig.arg(1);
-            let ty_stx = if ty_spec.kind() == self.k.type_spec {
-                Some(ty_spec.arg(1))
-            } else if ty_spec.nargs() > 0 {
-                Some(ty_spec.arg(0).arg(1))
-            } else {
-                None
-            };
-            let lctx = self.m.lctx();
-            let ((ps, ty), autos) = self.with_auto_bound(|me| {
-                let ps = me.elab_binders(&binders)?;
-                let ty = match &ty_stx {
-                    Some(t) => {
-                        let lctx = me.m.lctx();
-                        let (t, indices) = me.with_auto_bound(|me| {
-                            let t = me.elab_type(t)?;
-                            me.synthesize(Postpone::No)?;
-                            Ok(t)
-                        })?;
-                        let mut t = t;
-                        let indices = me.add_auto_bound(indices, Vec::new(), std::slice::from_mut(&mut t))?;
-                        let t = me.m.instantiate_mvars(t);
-                        let t = me.m.mk_forall(&indices, t)?;
-                        me.m.set_lctx(lctx);
-                        t
-                    }
-                    None => {
-                        let u = me.m.new_lmvar();
-                        me.m.st().sort(u)
-                    }
-                };
-                Ok((ps, ty))
-            })?;
-            let mut ty = ty;
-            let ps = self.add_auto_bound(autos, ps, std::slice::from_mut(&mut ty))?;
-            let ty = self.m.instantiate_mvars(ty);
-            if i == 0 {
-                params = ps;
-                tys.push(ty);
-                continue;
-            }
-            // `checkHeaders`: the same number of parameters, of the first header's types; the type over the first
-            // header's parameters.
-            if ps.len() != params.len() {
-                return err("invalid inductive type, number of parameters mismatch in mutually inductive datatypes");
-            }
-            let mut t = self.m.mk_forall(&ps, ty)?;
-            self.m.set_lctx(lctx);
-            for &p in &params {
-                let E::Pi(_, _, dom, b) = self.m.st_ref().get(t) else { unreachable!("a header binds its parameters") };
-                let pt = self.m.fdecl(self.m.fvar_id(p)).ty;
-                if !self.m.is_def_eq(dom, pt)? {
-                    return err("invalid mutually inductive types, parameter types mismatch");
-                }
-                t = self.m.st().instantiate1(b, p);
-            }
-            tys.push(t);
-        }
-        // Lean's `allUserLevelNames`: the universe names once the headers are elaborated, their auto-bound ones
-        // included.
+        let forbidden = self.auto_bound_forbidden.len();
+        self.auto_bound_forbidden.extend(views.iter().map(|v| v.short));
+        let result = self.inductive_headers(views);
+        self.auto_bound_forbidden.truncate(forbidden);
+        let checked = result?;
         let user_univs = self.level_names.clone();
-        let mut nindices_of = Vec::new();
-        let mut headers = Vec::new();
-        for &ty in &tys {
-            let (n, result) = {
-                let (mut n, mut t) = (0u32, ty);
-                while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-                    n += 1;
-                    t = b;
-                }
-                (n, t)
-            };
-            let E::Sort(_) = self.m.st_ref().get(result) else {
-                return err("invalid inductive type, resultant type is not a sort");
-            };
-            nindices_of.push(n);
-            headers.push(self.m.mk_forall(&params, ty)?);
-        }
-        // The types as auxiliary declarations under their short names (`withInductiveLocalDecls`), their types over
-        // the parameters.
-        let mut inds = Vec::new();
-        for (v, &header) in views.iter().zip(&headers) {
-            let ind = self.m.push_local(v.short, header, None, BI::Default, false);
+        let (params, _) = self.forall_bounded(checked[0].ty, checked[0].params.len());
+        let mut inds = Vec::with_capacity(views.len());
+        let mut headers = Vec::with_capacity(views.len());
+        let mut tys = Vec::with_capacity(views.len());
+        let mut nindices_of = Vec::with_capacity(views.len());
+        for (v, h) in views.iter().zip(checked) {
+            for (&param, orig) in params.iter().zip(h.params) {
+                let id = self.m.fvar_id(param);
+                self.push_info_leaf(super::info_tree::Info::FVarAlias {
+                    id, base: self.m.fvar_id(orig), user_name: self.m.fdecl(id).name,
+                });
+            }
+            tys.push(self.instantiate_forall(h.ty, &params)?);
+            headers.push(h.ty);
+            nindices_of.push(h.nindices);
+            let ind = self.m.push_local(v.short, h.ty, None, BI::Default, false);
             self.aux_rec_decls.push((self.m.fvar_id(ind), v.name));
             inds.push(ind);
         }
@@ -1190,11 +1131,7 @@ impl<C: Core> Elab<C> {
     /// the constructors' fields give (`collectUniverseConstraints`), and `1 ≤ ?r` when `k = 0`, but those `u`
     /// already meets.
     fn infer_resulting_universe(&mut self, ty: Expr, header: Expr, ind: u32, ctors: &[(Name, Expr)], promoted: usize) -> R<(Level, Option<(u32, Level)>)> {
-        let mut r = ty;
-        while let E::Pi(_, _, _, b) = self.m.st_ref().get(r) {
-            r = b;
-        }
-        let E::Sort(u) = self.m.st_ref().get(r) else { unreachable!("the header ends in a sort") };
+        let (_, u) = self.inductive_header_sort(ty)?;
         let u = self.m.instantiate_level(u);
         let un = self.m.normalize_level(u);
         if let LNode::MVar(m) = self.m.st_ref().lv.get(un)
@@ -1566,8 +1503,6 @@ impl<C: Core> Elab<C> {
         self.m.st().pi(n, bi, d, b)
     }
 
-    /// Lean's `fixedIndicesToParams` for one type: how many of the leading indices of `ty` (the type former's type
-    /// after its parameters) every constructor keeps fixed, as its leading fields of the same types
     /// The common prefix of indices that can become parameters of this mutual block
     /// (`fixedIndicesToParams`). Header and constructor types are already applied to the
     /// shared parameters. Every recursive occurrence must preserve each promoted index.

@@ -659,6 +659,9 @@ impl<C: Core> Elab<C> {
         let mut names = Vec::new();
         let mut attrs: Vec<Vec<Syntax>> = Vec::new();
         let mods = cmds[0].arg(0);
+        if cmds.iter().any(|c| c.arg(0).has_atom("meta") != mods.has_atom("meta")) {
+            return err("A mix of `meta` and non-`meta` declarations in the same `mutual` block is not supported");
+        }
         let unsafe_ = mods.arg(5).nargs() > 0;
         for c in cmds {
             let mods = c.arg(0);
@@ -674,14 +677,6 @@ impl<C: Core> Elab<C> {
                 return err(format!("'{}' has already been declared", self.m.st_ref().names.display(name)));
             }
             names.push(name);
-        }
-        if let Some((_, &name)) = cmds.iter().zip(&names).find(|(c, _)| (c.arg(0).arg(5).nargs() > 0) != unsafe_) {
-            let names_store = &self.m.st_ref().names;
-            let (first, other) = if unsafe_ { ("unsafe", "safe") } else { ("safe", "unsafe") };
-            return err(format!(
-                "Invalid mutually inductive types: `{}` is {other}, but `{}` is {first}\n\nNote: Safe and unsafe inductive declarations cannot both occur in the same `mutual` block",
-                names_store.display(name), names_store.display(names[0]),
-            ));
         }
         let private = self.decl_private(&mods);
         // A block with a `coinductive` command elaborates its types as the flat inductive predicates `p._functor`.
@@ -737,7 +732,7 @@ impl<C: Core> Elab<C> {
             };
             let id = d.arg(1).arg(0).ident_name().ok_or_else(|| Ex::Error("inductive name expected".into()))?;
             let short = self.short_decl_name(id, namespaced, cmds[i].arg(0).arg(3).has_atom("protected"))?;
-            Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], short })
+            Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], short, unsafe_: cmds[i].arg(0).arg(5).nargs() != 0 })
         }).collect::<R<_>>()?;
         let declaration_namespace = self.scope.ns;
         let before_aux = self.aux_decls.len();
