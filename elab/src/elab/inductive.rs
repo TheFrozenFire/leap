@@ -47,6 +47,12 @@ pub(super) struct StructureParent {
     pub copied: Option<[Expr; 2]>,
 }
 
+pub(super) struct ResolutionOrder {
+    pub names: Vec<Name>,
+    /// Each relaxed choice and the heads whose constraints it broke, in Lean name order.
+    pub conflicts: Vec<(Name, Vec<Name>)>,
+}
+
 #[derive(Default)]
 struct StructureFields {
     stored: Vec<Expr>,
@@ -723,7 +729,7 @@ impl<C: Core> Elab<C> {
         }
         self.struct_defaults = self.elab_field_defaults(&defaults, &members)?;
         let direct: Vec<_> = parents_with_locals.iter().map(|&(_, parent, _)| parent).collect();
-        let order = self.structure_resolution_order(name, &direct);
+        let order = self.structure_resolution_order(name, &direct, false).names;
         self.resolve_field_defaults(&members, &order[1..])?;
         let mut auto_params = Vec::new();
         for (index, &field) in members.stored.iter().enumerate() {
@@ -899,25 +905,42 @@ impl<C: Core> Elab<C> {
         self.reduce_field_projs(e, &names)
     }
 
-    /// Lean's relaxed structure resolution order. Direct parents constrain the merge before inherited orders.
-    pub(super) fn structure_resolution_order(&self, s: Name, direct: &[Name]) -> Vec<Name> {
-        let mut lists = vec![direct.to_vec()];
+    /// Merge the direct parent order first, followed by each parent's cached linearization.
+    /// When constraints conflict, drop trailing rows from consideration until a head is admissible.
+    pub(super) fn structure_resolution_order(&self, s: Name, direct: &[Name], strict: bool) -> ResolutionOrder {
+        let mut rows = Vec::with_capacity(direct.len() + 1);
+        if !direct.is_empty() { rows.push(direct.to_vec()); }
         for &parent in direct {
-            let order = self.m.info().structures.get(&parent).map(|si| si.resolution_order.clone()).unwrap_or_default();
-            lists.push(if order.is_empty() { vec![parent] } else { order });
+            let inherited = self.m.info().structures.get(&parent).map(|si| si.resolution_order.as_slice());
+            rows.push(match inherited {
+                Some(order) if !order.is_empty() => order.to_vec(),
+                _ => vec![parent],
+            });
         }
-        let mut order = vec![s];
-        lists.retain(|l| !l.is_empty());
-        while !lists.is_empty() {
-            let head = (1..=lists.len()).rev().find_map(|n| {
-                let prefix = &lists[..n];
-                prefix.iter().map(|l| l[0]).find(|&h| !prefix.iter().any(|l| l[1..].contains(&h)))
-            }).expect("one list always has a consistent head");
-            order.push(head);
-            for l in &mut lists { l.retain(|&p| p != head); }
-            lists.retain(|l| !l.is_empty());
+        let mut names = vec![s];
+        let mut conflicts = Vec::new();
+        while !rows.is_empty() {
+            let (head, used) = (1..=rows.len()).rev().find_map(|count| {
+                let prefix = &rows[..count];
+                prefix.iter().enumerate().find_map(|(i, row)| {
+                    let head = row[0];
+                    prefix.iter().enumerate().all(|(j, r)| i == j || !r[1..].contains(&head))
+                        .then_some((head, count))
+                })
+            }).expect("a single row always admits its own head");
+            if strict && used != rows.len() {
+                let mut before: Vec<_> = rows.iter().filter(|r| r[1..].contains(&head)).map(|r| r[0]).collect();
+                before.sort_unstable_by(|&a, &b| crate::level::name_cmp(&self.m.st_ref().names, a, b));
+                before.dedup();
+                conflicts.push((head, before));
+            }
+            names.push(head);
+            rows.retain_mut(|row| {
+                row.retain(|&parent| parent != head);
+                !row.is_empty()
+            });
         }
-        order
+        ResolutionOrder { names, conflicts }
     }
 
     /// Resolve value and tactic defaults together, before making either constructor. An explicit default
