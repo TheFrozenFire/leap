@@ -31,10 +31,9 @@ pub(super) enum Ctors<'a> {
     Structure { block: &'a Syntax, parents: &'a Syntax, class: bool },
 }
 
-/// An inherited structure at its universes and parameters, with its constructor-valued local.
+/// An inherited structure at its parameters, with its constructor-valued local.
 struct Ancestor {
     s: Name,
-    us: Vec<Level>,
     args: Vec<Expr>,
     local: Option<Expr>,
 }
@@ -937,9 +936,9 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 if let Some(dfn) = self.field_default_fn(s, f, "_default")
-                    && let Some(value) = self.instantiate_default_fn(dfn, &parent.us, &parent.args, &locals)?
+                    && let Some(default) = self.instantiate_default_fn(dfn, None, &parent.args, |n| locals.iter().find(|(k, _)| *k == n).map(|&(_, v)| v))?
                 {
-                    let value = self.parents_as_ctors(value, ancestors);
+                    let value = self.parents_as_ctors(default.value, ancestors);
                     let typed: Vec<_> = fields.iter().map(|&x| {
                         let ty = self.m.fdecl(self.m.fvar_id(x)).ty;
                         (x, self.parents_as_ctors(ty, ancestors))
@@ -955,47 +954,6 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(())
-    }
-
-    /// Lean's `getFnForFieldUsing?` for an ancestor's value or tactic default.
-    fn field_default_fn(&mut self, s: Name, f: Name, suffix: &str) -> Option<Name> {
-        let proj = self.m.info().structures.get(&s).and_then(|si| si.field(f)).map(|fi| fi.proj_fn);
-        let base = match proj {
-            Some(p) => p,
-            None => self.m.st().names.append(s, f),
-        };
-        let dfn = self.m.st().names.str(base, suffix);
-        self.m.find(dfn).is_some().then_some(dfn)
-    }
-
-    /// `instantiateStructDefaultValueFn?` at the levels `us` and parameters `params`, each field binder taking the
-    /// local of its name: the value without its `id` marker; `None` when it does not fit.
-    fn instantiate_default_fn(&mut self, dfn: Name, us: &[Level], params: &[Expr], locals: &[(Name, Expr)]) -> R<Option<Expr>> {
-        let lv = self.m.st().lv.list(us);
-        let Some(mut v) = self.m.instantiate_value(dfn, lv) else { return Ok(None) };
-        for &p in params {
-            let E::Lam(_, _, _, b) = self.m.st_ref().get(v) else { return Ok(None) };
-            v = self.m.st().instantiate1(b, p);
-        }
-        loop {
-            match self.m.st_ref().get(v) {
-                E::Lam(n, _, d, b) => {
-                    let Some(&(_, x)) = locals.iter().find(|(m, _)| *m == n) else { return Ok(None) };
-                    let xt = self.m.infer(x)?;
-                    if !self.m.is_def_eq(xt, d)? {
-                        return Ok(None);
-                    }
-                    v = self.m.st().instantiate1(b, x);
-                }
-                _ => {
-                    let (f, args) = self.m.st_ref().app_args(v);
-                    if args.len() == 2 && self.m.st_ref().const_name(f) == Some(self.m.k().id) {
-                        return Ok(Some(args[1]));
-                    }
-                    return Ok(Some(v));
-                }
-            }
-        }
     }
 
     /// Lean's `withParent` for a direct `extends` entry.
@@ -1051,7 +1009,7 @@ impl<C: Core> Elab<C> {
         let mut remaining = self.m.infer(ctor)?;
         let mut fields = Vec::new();
         let pos = members.ancestors.len();
-        members.ancestors.push(Ancestor { s, us: us.clone(), args: args.to_vec(), local: None });
+        members.ancestors.push(Ancestor { s, args: args.to_vec(), local: None });
         for &name in &si.field_names {
             let f = si.field(name).expect("field of a structure");
             let E::Pi(_, _, ty, rest) = self.m.st_ref().get(remaining) else { return err("expected a constructor field") };

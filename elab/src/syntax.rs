@@ -69,6 +69,15 @@ impl Syntax {
         }
     }
 
+    /// Replace source information throughout a syntax tree, preserving identifiers and their pre-resolutions.
+    pub fn with_source_info_recursive(&self, info: Info) -> Syntax {
+        if let Node::Node(k, args) = &*self.0 {
+            let args = args.iter().map(|a| a.with_source_info_recursive(info)).collect();
+            Syntax::with_info(Node::Node(*k, args), info)
+        } else {
+            Syntax(self.0.clone(), info)
+        }
+    }
     pub fn missing() -> Syntax {
         Syntax::of_node(Node::Missing)
     }

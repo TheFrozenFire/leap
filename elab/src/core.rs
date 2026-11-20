@@ -198,6 +198,8 @@ pub trait Core: 'static {
     fn delayed(&self, m: u32) -> Option<&Delayed>;
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32);
     fn assign(&mut self, m: u32, v: Expr);
+    /// Assign after checking the candidate against the metavariable's local context and occurs check.
+    fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool>;
     /// Lean's low-level assignment update, including replacement, restored by saved states and snapshots.
     fn set_assignment(&mut self, m: u32, v: Expr);
     fn lassignment(&self, m: u32) -> Option<Level>;
@@ -693,6 +695,11 @@ impl Core for Meta {
     }
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
         Meta::assign_delayed(self, m, fvars, pending)
+    }
+    fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool> {
+        let Some(value) = self.check_assignment(m, &[], value)? else { return Ok(false) };
+        self.assign(m, value);
+        Ok(true)
     }
     fn assign(&mut self, m: u32, v: Expr) {
         Meta::assign(self, m, v)
