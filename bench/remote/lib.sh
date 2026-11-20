@@ -575,8 +575,13 @@ shared_read_lock() {
 # the regeneration's own jobs and those that hold the shared data already.
 shared_writer_pending() {
   [ -z "${REMOTE_SHARED_WRITER:-}" ] && [ -z "${REMOTE_SHARED_HELD:-}" ] || return 1
-  local pid
-  pid=$(cat "$R/shared.pending" 2> /dev/null) && kill -0 "$pid" 2> /dev/null && echo "$pid"
+  local f pid
+  for f in "$R"/shared.pending.d/* "$R/shared.pending"; do
+    # shared.pending: the mark of writers started before shared.pending.d (it goes once none of them is left).
+    case $f in */shared.pending) pid=$(cat "$f" 2> /dev/null) ;; *) pid=${f##*/} ;; esac
+    [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null && { echo "$pid"; return 0; }
+  done
+  return 1
 }
 
 # shared_wait_writer: wait while a regeneration of the shared data is pending or running.
