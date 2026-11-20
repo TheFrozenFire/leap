@@ -2164,22 +2164,6 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Append a diagnostic at its syntax to the current command's log, including a forwarded command.
-    pub(super) fn log_command_error_at(&mut self, src: &Stx, text: &str) -> R<()> {
-        let Some(meta) = Meta::<C>::get() else { return err(text.to_owned()) };
-        let saved = meta.rt.host.elab;
-        meta.rt.host.elab = self as *mut Elab<C>;
-        let rt = &mut meta.rt;
-        let f = fun(rt, "Leap.commandErrorAt");
-        let src = env::State(syntax::to_lean(&mut rt.host, src));
-        let msg = env::State(mk_string(text));
-        let result = rt.call_borrowing(f, &[src.0 as u64, msg.0 as u64, bx(0) as u64]);
-        rt.host.elab = saved;
-        let msg = result.map_err(|Trap(t)| crate::meta::Ex::error(t))? as O;
-        rt.host.messages.push(msg);
-        Ok(())
-    }
-
     /// The universe inference warning uses Lean's message formatter in the source command's scope.
     pub(super) fn log_inductive_universe_warning(&mut self, levels: &[crate::level::Level], src: &Stx) -> R<()> {
         let Some(meta) = Meta::<C>::get() else { return err("inductive universe warning needs the meta layer") };

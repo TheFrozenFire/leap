@@ -60,7 +60,7 @@ impl<C: Core> Elab<C> {
                     let leading = ctor.arg(0);
                     let mods = ctor.arg(2);
                     if leading.nargs() > 0 && mods.arg(0).nargs() > 0 {
-                        self.log_command_error_at(&leading.arg(0), "Duplicate doc string")?;
+                        self.log_at(&leading.arg(0), crate::elab::log::Severity::Error, "Duplicate doc string".into())?;
                     }
                     let id = ctor.arg(3);
                     let name = self.user_ctor_name(owner, &id, &mods);
@@ -97,8 +97,8 @@ impl<C: Core> Elab<C> {
                     _ => format!("an {kind} and a constructor"),
                 };
                 let msg = format!("Cannot define {kinds} with the same name `{}`", self.m.st_ref().names.display(name));
-                self.log_command_error_at(&first.id, &msg)?;
-                self.log_command_error_at(&d.id, &msg)?;
+                self.log_at(&first.id, crate::elab::log::Severity::Error, msg.clone().into())?;
+                self.log_at(&d.id, crate::elab::log::Severity::Error, msg.into())?;
                 return Ok(false);
             }
         }

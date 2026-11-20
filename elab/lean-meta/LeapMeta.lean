@@ -187,18 +187,6 @@ def beginForward (_ : Unit) : BaseIO Unit :=
 /-- End the nested command's option scope. -/
 def endForward (_ : Unit) : BaseIO Unit := forwardDepth.modify (· - 1)
 
-/-- A native command's plain error, located using the active source file. -/
-def commandErrorAt (ref : Syntax) (text : String) : BaseIO Message := do
-  let (name, file) ← fileRef.get
-  let pos := ref.getPos?.getD 0
-  return {
-    fileName := name
-    pos := file.toPosition pos
-    endPos := file.toPosition (ref.getTailPos?.getD pos)
-    severity := .error
-    data := text
-  }
-
 /-- Report the inductive universe inference warning with the command's pretty-printing options. -/
 def inductiveUniverseWarning (levels : Array Level) : Command.CommandElab := fun ref => withRef ref do
   let #[u, r, result, ideal] := levels.extract 0 4 | unreachable!
