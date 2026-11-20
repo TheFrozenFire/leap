@@ -654,9 +654,9 @@ def addedInstances (env₀ env : Environment) : Array (Name × Nat) :=
   | _, _ => #[]
 
 /-- A native simp tactic's theorems as Lean code it calls back reads them (`Simp.Context.simpTheorems`): its simp
-sets' own theorems (`sets`), on the first its declarations to unfold and its erasures in every direction
-(`erased`) and in one (`erasedDir`, with `erasedDirInv`). The theorems it adds stay the native run's. -/
-def callbackSimpTheorems (sets unfold erased erasedDir : Array Name) (erasedDirInv : Array Bool) :
+sets' own theorems (`sets`), on the first its declarations to unfold and its erased declarations in their direction
+(`erasedDecls`, with `erasedInv`). The theorems it adds stay the native run's. -/
+def callbackSimpTheorems (sets unfold erasedDecls : Array Name) (erasedInv : Array Bool) :
     MetaM SimpTheoremsArray := do
   let mut arr : SimpTheoremsArray := #[]
   for n in sets do
@@ -665,11 +665,8 @@ def callbackSimpTheorems (sets unfold erased erasedDir : Array Name) (erasedDirI
   let mut t := arr[0]?.getD {}
   for n in unfold do
     t := t.addDeclToUnfoldCore n
-  for n in erased do
-    for (post, inv) in [(true, false), (true, true), (false, false), (false, true)] do
-      t := t.eraseCore (.decl n post inv)
-  for i in [0:erasedDir.size] do
-    t := t.eraseCore (.decl erasedDir[i]! (inv := erasedDirInv[i]!))
+  for i in [0:erasedDecls.size] do
+    t := t.eraseCore (.decl erasedDecls[i]! (inv := erasedInv[i]!))
   return if arr.isEmpty then #[t] else arr.set! 0 t
 
 /-- What a simproc a native simp run calls back runs in (`SimpM` and below): the native run's methods, a
@@ -1962,6 +1959,9 @@ def fieldInfo (projName fieldName : Name) (lctx : LocalContext) (val : Expr) (st
 def fvarAliasInfo (userName : Name) (id baseId : FVarId) : Elab.Info := .ofFVarAliasInfo { userName, id, baseId }
 
 def bodyInfo (stx : Syntax) (value? : Option Expr) : Elab.Info := Term.mkBodyInfo stx value?
+
+def unusedSimpArgsInfo (stx : Syntax) (mask : Array Bool) : Elab.Info :=
+  .ofCustomInfo { stx, value := .mk ({ mask } : Tactic.UnusedSimpArgsInfo) }
 
 /-- The command context of a native elaboration's trees, in the build's file. -/
 def commandCtx (env : Environment) (mctx : MetavarContext) (options : Options) (currNamespace : Name)
