@@ -973,7 +973,7 @@ mod intro_tests {
         el.m.set_lctx(crate::meta::Ctx(0));
         let kv = el.m.st.kv(&[]);
         let annotated = el.m.st.mdata(kv, prop);
-        let alias = el.m.push_local_alias(original, root, annotated, None);
+        let alias = el.m.push_local_alias(original, root, annotated, None, false);
         let hole = el.m.new_mvar(prop, MKind::SyntheticOpaque);
         el.m.set_lctx(original);
         let body = el.m.mk_lambda(&[x], hole).unwrap();

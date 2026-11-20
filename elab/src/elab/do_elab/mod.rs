@@ -499,39 +499,54 @@ impl<C: Core> Elab<C> {
     /// `withLCtxKeepingMutVarDefs`: `k` in the local context `old`, to which the latest definitions of the `mut`
     /// variables `muts` and of `result` (and what their types mention) are added, with `muts` as the `mut` variables.
     fn with_lctx_keeping_mut_var_defs(&mut self, cur: &DoCtx<C>, old: Ctx, muts: Rc<Vec<MutVar>>, result: Name, k: impl FnOnce(&mut Self, &DoCtx<C>) -> R<Expr>) -> R<Expr> {
-        let mut names: Vec<Name> = muts.iter().map(|v| v.name).collect();
-        names.push(result);
+        let mut names: rustc_hash::FxHashSet<_> = muts.iter().map(|v| v.name).collect();
+        names.insert(result);
         let child = self.m.lctx();
-        let start = self.m.ctx_fvars(old).len();
-        let ids = self.m.ctx_fvars(child);
+        let first = self.m.ctx_len(old);
         let mut tunnel = Vec::new();
-        for (i, &x) in ids.iter().enumerate().rev() {
-            if names.is_empty() || i < start {
-                break;
-            }
-            if let Some(p) = names.iter().position(|&n| n == self.m.local_name(child, x)) {
-                names.remove(p);
-                tunnel.push(x);
-            }
+        let mut prefix = child;
+        while !names.is_empty() && self.m.ctx_len(prefix) > first {
+            let (prev, x) = self.m.ctx_tail(prefix).expect("nonempty child context");
+            if names.remove(&self.m.local_name(prefix, x)) { tunnel.push(x); }
+            prefix = prev;
         }
         tunnel.reverse();
-        let mut deps = Vec::new();
+
+        // Collect the new locals mentioned in the reaching definitions' types and
+        // introduce them in declaration order before the definitions that use them.
+        let mut deps = rustc_hash::FxHashSet::default();
         for &x in &tunnel {
-            let t = self.m.fdecl(x).ty;
-            for y in self.fvars_of(t) {
-                if !deps.contains(&y) && ids.iter().position(|&z| z == y).is_some_and(|i| i >= start) {
-                    deps.push(y);
-                }
+            let ty = self.m.fdecl(x).ty;
+            deps.extend(self.fvars_of(ty));
+        }
+        let mut locals = Vec::new();
+        if !deps.is_empty() {
+            let mut prefix = child;
+            while self.m.ctx_len(prefix) > first {
+                let (prev, x) = self.m.ctx_tail(prefix).expect("nonempty child context");
+                if deps.contains(&x) { locals.push(x); }
+                prefix = prev;
+            }
+            locals.reverse();
+        }
+        locals.extend(tunnel.into_iter().filter(|x| !deps.contains(x)));
+        self.m.set_lctx(old);
+        let mut replacements = super::goal::FVarSubst::default();
+        for x in locals {
+            let d = self.m.fdecl(x).clone();
+            let ty = self.fsub_apply(&replacements, d.ty);
+            let val = d.val.map(|e| self.fsub_apply(&replacements, e));
+            let nondep = val.is_some();
+            if (ty, val, nondep) == (d.ty, d.val, d.nondep) {
+                let name = self.m.local_name(child, x);
+                let bi = self.m.local_bi(child, x);
+                let prefix = self.m.ctx_push_bi(self.m.lctx(), x, name, bi);
+                self.m.set_lctx(prefix);
+            } else {
+                let local = self.m.push_local_alias(child, x, ty, val, nondep);
+                replacements.insert(x, local);
             }
         }
-        deps.sort_by_key(|y| ids.iter().position(|z| z == y));
-        tunnel.retain(|x| !deps.contains(x));
-        let mut c = old;
-        for x in deps.into_iter().chain(tunnel) {
-            let n = self.m.local_name(child, x);
-            c = self.m.ctx_push(c, x, n);
-        }
-        self.m.set_lctx(c);
         let ctx = DoCtx { muts, ..cur.clone() };
         let r = k(self, &ctx);
         self.m.set_lctx(child);
