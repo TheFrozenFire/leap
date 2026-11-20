@@ -37,11 +37,11 @@ impl Functions {
 
 /// An exception owns its suspended computation and, once observed, the message it produced.
 #[derive(Clone)]
-pub(crate) struct StructuredMessage(Rc<Diagnostic>);
+pub(crate) struct StructuredMessage(Rc<std::cell::RefCell<Diagnostic>>);
 
-struct Diagnostic {
-    pending: env::State,
-    data: std::cell::OnceCell<env::State>,
+enum Diagnostic {
+    Pending(env::State),
+    Ready(env::State),
 }
 
 impl StructuredMessage {
@@ -72,20 +72,23 @@ impl StructuredMessage {
             insts as u64, mctx.0 as u64, config, exporting as u64, (rt.host.forward_depth > 0) as u64,
             action.0 as u64, bx(0) as u64])? as O);
         let pending = env::State(env::retain_value(rt, pending.0)?);
-        Ok(Self(Rc::new(Diagnostic { pending, data: Default::default() })))
+        Ok(Self(Rc::new(std::cell::RefCell::new(Diagnostic::Pending(pending)))))
     }
 
     pub(super) fn data<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
-        if let Some(data) = self.0.data.get() { return Ok(data.clone()); }
+        let pending = match &*self.0.borrow() {
+            Diagnostic::Ready(data) => return Ok(data.clone()),
+            Diagnostic::Pending(pending) => pending.clone(),
+        };
         let out = isolated(rt, |rt| {
             let f = fun(rt, "Leap.forceDiagnostic");
-            let r = rt.call_borrowing(f, &[self.0.pending.0 as u64, bx(0) as u64])?;
+            let r = rt.call_borrowing(f, &[pending.0 as u64, bx(0) as u64])?;
             let out = env::State(env::est_value(rt, r as O, "a diagnostic")?);
             env::retain_value(rt, out.0).map(env::State)
         })?;
         let (data, trees) = unsafe { (env::State::retain(ctor_get(out.0, 0)), info::lean_trees(ctor_get(out.0, 1))) };
         rt.host.elab().push_lean_info_trees(trees);
-        let _ = self.0.data.set(data.clone());
+        *self.0.borrow_mut() = Diagnostic::Ready(data.clone());
         Ok(data)
     }
 }
