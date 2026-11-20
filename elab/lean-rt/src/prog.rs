@@ -755,7 +755,7 @@ impl Fl<'_> {
             Expr::Fap(g, ys) => {
                 let a = self.args(ys);
                 match (self.bi)(*g) {
-                    Some(Bi::Get { owned, usize }) if ys.len() == 3 => Op::ArrayGet {
+                    Some(Bi::Get { owned, usize }) if ys.len() == 4 => Op::ArrayGet {
                         x, erased: self.p.args[a as usize], array: self.p.args[a as usize + 1],
                         index: self.p.args[a as usize + 2], owned, usize, f: *g,
                     },
