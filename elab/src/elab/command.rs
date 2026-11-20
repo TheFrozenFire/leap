@@ -815,7 +815,7 @@ impl<C: Core> Elab<C> {
         })();
         self.scope = scope;
         self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
-        let super::inductive::InductiveBlock { constants: block, mut structures } = r?;
+        let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters } = r?;
         self.commit_aux_since(before_aux)?;
         let block = if coinductive { self.flat_inductive(block)? } else { block };
         // `addDecl`: the kernel declares the block and adds its types, constructors and recursors.
@@ -920,7 +920,7 @@ impl<C: Core> Elab<C> {
         }
         let mut projections = Vec::with_capacity(structures.len());
         for (name, state) in &mut structures {
-            projections.push(self.prefinalize_structure(*name, state)?);
+            projections.push(self.prefinalize_structure(*name, state, &structure_parameters)?);
         }
         // `elabInductiveViewsFinalize` and `elabInductiveViewsPostprocessing`: each type's attributes applied after
         // type checking, the deriving handlers, then the attributes applied after compilation.
@@ -1272,7 +1272,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's structure finalization: the projections (`mkProjections`) with their projection records, the
     /// structure's record (`registerStructure`, `setStructureParents`), and a class's (`addClass`).
-    fn prefinalize_structure(&mut self, s: Name, state: &mut super::inductive::StructureState) -> R<Vec<Name>> {
+    fn prefinalize_structure(&mut self, s: Name, state: &mut super::inductive::StructureState, parameters: &super::inductive::StructureParameters) -> R<Vec<Name>> {
         let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.env().get(s).map(|c| c.kind.clone()) else {
             return err("not an inductive type");
         };
@@ -1312,7 +1312,7 @@ impl<C: Core> Elab<C> {
         let super::inductive::ResolutionOrder { names: order, conflicts } =
             self.structure_resolution_order(s, &parent_names, self.m.opts().strict_resolution_order);
         self.with_exporting(!self.m.st_ref().names.is_private(ctor), |me| {
-            let c = me.mk_flat_ctor(s, state, &order[1..])?;
+            let c = me.mk_flat_ctor(s, state, parameters)?;
             me.add_structure_derived(c, &[])?;
             me.fork_command_aux_names(1);
             // Lean's `addDefaults`: `S.x._default`, the default value as an abbreviation over the parameters and the

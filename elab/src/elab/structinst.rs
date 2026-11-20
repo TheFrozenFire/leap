@@ -348,7 +348,7 @@ impl<C: Core> Elab<C> {
 
     /// Zeta-reduce selected locals at the head of an application, revisiting the result after
     /// beta reduction so dependencies between lifted lets are unfolded in the same traversal.
-    fn unfold_struct_lets(&mut self, e: Expr, selected: impl Fn(&Self, u32) -> bool) -> R<Expr> {
+    pub(super) fn unfold_struct_lets(&mut self, e: Expr, selected: impl Fn(&Self, u32) -> bool) -> R<Expr> {
         self.map_struct_expr(e, &mut |me, e| {
             if !me.m.st_ref().has_fvar(e) { return Ok(StructVisit::Done(e)); }
             let head = me.m.st_ref().app_fn(e);

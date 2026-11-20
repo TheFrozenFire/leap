@@ -94,6 +94,12 @@ struct Ancestor {
     local: Option<Expr>,
 }
 
+#[derive(Clone, Copy)]
+enum ProjectionParents<'a> {
+    Constructors(&'a [Name]),
+    FieldTelescope(&'a [Ancestor]),
+}
+
 struct OpenParent {
     field: Name,
     structure: Name,
@@ -128,6 +134,7 @@ struct StructureField {
 
 /// A stored field supplies both its constructor projection and the structure extension entry.
 pub(super) struct ConstructorField {
+    local: Expr,
     pub name: Name,
     pub projection: Name,
     pub reference: Syntax,
@@ -147,6 +154,7 @@ pub(super) struct StructureState {
     parent_types: Vec<Expr>,
     pub(super) parents: Vec<StructureParent>,
     ordinary_fields: Vec<Expr>,
+    parent_locals: rustc_hash::FxHashSet<u32>,
     ancestors: Vec<Ancestor>,
     pub(super) defaults: Vec<FieldDefault>,
     /// Tactic defaults for all constructor fields after resolving overrides and inheritance.
@@ -155,7 +163,15 @@ pub(super) struct StructureState {
     pub(super) auto_params: Vec<(Name, Name)>,
 }
 
+/// Shared telescope and inductive-local substitution used to close structure auxiliaries.
+pub(super) struct StructureParameters {
+    parameters: Vec<u32>,
+    inductives: Vec<u32>,
+    constants: Vec<Expr>,
+}
+
 pub(super) struct InductiveBlock {
+    pub structure_parameters: StructureParameters,
     pub constants: Vec<Const>,
     pub structures: Vec<(Name, StructureState)>,
 }
@@ -424,7 +440,7 @@ impl<C: Core> Elab<C> {
                     if self.m.st_ref().ex.has_any_mvar(value) || self.has_synthetic_sorry(value) {
                         continue;
                     }
-                    let v = self.default_fn_body(value, &state.ordinary_fields, &state.ancestors)?;
+                    let v = self.default_fn_body(value, &state.ordinary_fields, &state.parent_locals)?;
                     let v = self.m.mk_binding(true, &param_ids, v, false)?;
                     let v = self.m.mk_binding(true, &used, v, false)?;
                     let v = self.lambda_implicit(v, used.len() + param_ids.len());
@@ -472,7 +488,10 @@ impl<C: Core> Elab<C> {
                 });
             }
         }
-        Ok(InductiveBlock { constants: out, structures })
+        let mut parameters = used;
+        parameters.extend(param_ids);
+        let structure_parameters = StructureParameters { parameters, inductives: ind_ids, constants: ks };
+        Ok(InductiveBlock { constants: out, structures, structure_parameters })
     }
 
     /// Lean's `typelessBinder?` + `elabParamInfoUpdates` (`MutualInductive.lean:430-468`):
@@ -539,7 +558,7 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let state = StructureState {
             view: view.clone(), class, field_context: lctx, parents: vec![],
-            ordinary_fields: vec![], ancestors: vec![], fields: vec![], constructor_fields: vec![], parent_types: vec![],
+            ordinary_fields: vec![], parent_locals: Default::default(), ancestors: vec![], fields: vec![], constructor_fields: vec![], parent_types: vec![],
             defaults: vec![], resolved_tactics: Default::default(), auto_params: vec![],
         };
         let mut members = StructureFields {
@@ -652,7 +671,7 @@ impl<C: Core> Elab<C> {
                 let x = me.m.push_local(id.ident_name().expect("a field identifier"), t, None, bi, false);
                 members.locals.insert(n, x);
                 members.state.constructor_fields.push(ConstructorField {
-                    name: n, projection: field.decl, reference: id.clone(), binder_info: bi,
+                    local: x, name: n, projection: field.decl, reference: id.clone(), binder_info: bi,
                     subobject: None, protected: field.protected, param_overrides: overrides,
                 });
                 me.add_local_var_info(id, x);
@@ -738,6 +757,7 @@ impl<C: Core> Elab<C> {
         }
         members.state.ordinary_fields = members.state.fields.iter().map(|f| members.locals[&f.name])
             .filter(|&x| !members.parent_locals.contains(&self.m.fvar_id(x))).collect();
+        members.state.parent_locals = members.parent_locals;
         members.state.ancestors = members.ancestors;
         self.m.set_lctx(lctx);
         Ok((Constructor { name: cname, ty: t, binders: overrides }, members.state))
@@ -876,46 +896,30 @@ impl<C: Core> Elab<C> {
 
     /// `addDefault`'s value: `id v` (the marker) under a binder for each of the `fields` it mentions, in order, of
     /// the field's given type.
-    fn default_fn_body(&mut self, v: Expr, fields: &[Expr], ancestors: &[Ancestor]) -> R<Expr> {
+    fn default_fn_body(&mut self, v: Expr, fields: &[Expr], parents: &rustc_hash::FxHashSet<u32>) -> R<Expr> {
         let t = self.m.infer(v)?;
         let u = self.m.get_level(t)?;
         let id = self.cnst_named("id", &[u]);
         let mut v = self.m.st().apps(id, &[t, v]);
-        v = self.parents_as_ctors(v, ancestors);
+        v = self.expand_structure_parents(v, parents)?;
         for &f in fields.iter().rev() {
             let fid = self.m.fvar_id(f);
             let body = self.m.st().abstract_fvars(v, &[fid]);
             if self.m.st_ref().has_loose_bvar(body, 0) {
                 let d = self.m.fdecl(fid);
                 let (n, ty) = (d.name, d.ty);
-                let ty = self.parents_as_ctors(ty, ancestors);
+                let ty = self.expand_structure_parents(ty, parents)?;
                 v = self.m.st().lam(n, BI::Default, ty, body);
             }
         }
         Ok(v)
     }
 
-    /// `zetaDeltaFVars` of the parents and `fieldNormalizeExpr`: each subobject local the constructor of its
-    /// fields' locals, then the ancestors' projections of constructors reduced.
-    fn parents_as_ctors(&mut self, e: Expr, ancestors: &[Ancestor]) -> Expr {
-        let mut e = self.m.instantiate_mvars(e);
-        let mut constructors = rustc_hash::FxHashMap::default();
-        for ancestor in ancestors {
-            let Some(local) = ancestor.local else { continue };
-            let id = self.m.fvar_id(local);
-            constructors.insert(id, self.m.fdecl(id).val.expect("constructor-valued parent"));
-        }
-        // A copied parent's constructor can refer to the locals of parents that came before it.
-        // One pass replaces one edge of a parent dependency chain.
-        for _ in 0..constructors.len() {
-            let next = self.subst_structure_fields(e, &constructors);
-            if next == e {
-                break;
-            }
-            e = next;
-        }
-        let names: Vec<Name> = ancestors.iter().map(|a| a.s).collect();
-        self.reduce_field_projs(e, &names)
+    /// Instantiate the expression, then unfold just the constructor-valued parent lets.
+    fn expand_structure_parents(&mut self, e: Expr, parents: &rustc_hash::FxHashSet<u32>) -> R<Expr> {
+        let e = self.m.instantiate_mvars(e);
+        if parents.is_empty() { return Ok(e); }
+        self.unfold_struct_lets(e, |_, id| parents.contains(&id))
     }
 
     /// Merge the direct parent order first, followed by each parent's cached linearization.
@@ -1028,8 +1032,7 @@ impl<C: Core> Elab<C> {
     fn add_structure_parent(&mut self, raw_proj: Name, t: Expr, bi: BI, within: Option<Expr>, members: &mut StructureFields, proj_ref: &Syntax, source: Option<Name>) -> R<Expr> {
         let proj = self.m.st_ref().names.erase_macro_scopes(raw_proj);
         let t = self.m.whnf(t);
-        let ancestors: Vec<_> = members.ancestors.iter().map(|p| p.s).collect();
-        let t = self.reduce_field_projs(t, &ancestors);
+        let t = self.reduce_parent_projs(t, ProjectionParents::FieldTelescope(&members.ancestors));
         let (head, args) = self.m.st_ref().app_args(t);
         let E::Const(s, us) = self.m.st_ref().get(head) else { return err("expected a structure") };
         let Some(si) = self.m.info().structures.get(&s).cloned() else {
@@ -1082,8 +1085,7 @@ impl<C: Core> Elab<C> {
                     projection
                 };
                 self.check_projection_name(decl_name)?;
-                let ancestors: Vec<_> = members.ancestors.iter().map(|p| p.s).collect();
-                let ty = self.reduce_field_projs(ty, &ancestors);
+                let ty = self.reduce_parent_projs(ty, ProjectionParents::FieldTelescope(&members.ancestors));
                 let x = self.m.push_local(name, ty, None, f.bi, false);
                 let projection = receiver.map(|r| self.mk_projection(r, name)).transpose()?;
                 members.sources.insert(name, s);
@@ -1095,7 +1097,7 @@ impl<C: Core> Elab<C> {
                 } else {
                     members.copied_fields.push((decl_name, f.proj_fn, self.get_ref().clone()));
                     members.state.constructor_fields.push(ConstructorField {
-                        name, projection: decl_name, reference: self.get_ref().clone(), binder_info: f.bi,
+                        local: x, name, projection: decl_name, reference: self.get_ref().clone(), binder_info: f.bi,
                         subobject: None, protected: self.m.info().protected.contains(&f.proj_fn), param_overrides: Vec::new(),
                     });
                     members.stored.push(x);
@@ -1132,7 +1134,7 @@ impl<C: Core> Elab<C> {
             let slot = self.mvar_id(receiver.expect("the stored parent"));
             self.m.assign(slot, local);
             members.state.constructor_fields.push(ConstructorField {
-                name: proj, projection, reference: self.get_ref().clone(), binder_info: bi,
+                local, name: proj, projection, reference: self.get_ref().clone(), binder_info: bi,
                 subobject: Some(s), protected: false, param_overrides: Vec::new(),
             });
             members.stored.push(local);
@@ -1576,103 +1578,66 @@ impl<C: Core> Elab<C> {
 }
 
 impl<C: Core> Elab<C> {
-    /// Lean's `mkFlatCtor`: `s.mk._flat_ctor := fun params fields => s.mk params fields`, the parameters with the
-    /// header's binder kinds and the fields with theirs, its type's parameters implicit where inferable. A subobject
-    /// field `toP` (of `subobjects`) contributes the fields of `P`'s flat constructor in its place and its value
-    /// `P.mk …` as the constructor's argument; the result is in Lean's field normal form over `ancestors`.
-    pub(super) fn mk_flat_ctor(&mut self, s: Name, state: &StructureState, ancestors: &[Name]) -> R<Const> {
-        let Some(info) = self.m.env().get(s).cloned() else { return err("not an inductive type") };
-        let Kind::Induct { nparams, ctors, .. } = info.kind.clone() else { return err("not an inductive type") };
-        let Some(ctor) = self.m.env().get(ctors[0]).cloned() else { return err("no constructor") };
-        let np = nparams as usize;
-        let lvls: Vec<Level> = info.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
-        let lctx = self.m.lctx();
-        // The parameters with the header's binder kinds.
-        let mut header_bis = Vec::new();
-        let mut t = info.ty;
-        for _ in 0..np {
-            let E::Pi(_, bi, _, b) = self.m.st_ref().get(t) else { unreachable!("the type's parameters") };
-            header_bis.push(bi);
-            t = b;
-        }
-        let mut xs = Vec::new();
-        let mut t = ctor.ty;
-        for &bi in header_bis.iter() {
-            let E::Pi(x, _, d, b) = self.m.st_ref().get(t) else { unreachable!("the constructor's parameters") };
-            let h = self.m.push_local(x, d, None, bi, false);
-            xs.push(h);
-            t = self.m.st().instantiate1(b, h);
-        }
-        let mut fields = Vec::new();
-        let mut args = xs.clone();
-        for field in &state.constructor_fields {
-            let E::Pi(_, bi, d, b) = self.m.st_ref().get(t) else { return err("invalid structure constructor telescope") };
-            let x = field.name;
-            let v = match field.subobject {
-                Some(p) => self.flat_parent_fields(p, d, &mut fields, &state.resolved_tactics)?,
-                None => {
-                    let h = self.m.push_local(x, d, None, bi, false);
-                    fields.push(h);
-                    h
-                }
-            };
-            args.push(v);
-            t = self.m.st().instantiate1(b, v);
-        }
-        let k = self.m.st().cnst(ctor.name, &lvls);
-        let app = self.m.st().apps(k, &args);
-        let mut bs = xs;
-        bs.extend(&fields);
-        let value = self.m.mk_lambda(&bs, app)?;
-        let value = self.reduce_field_projs(value, ancestors);
-        let ty = self.m.infer(value)?;
-        let ty = self.infer_implicit(ty, np);
-        self.m.set_lctx(lctx);
-        let name = self.m.st().names.str_scoped(ctor.name, "_flat_ctor");
-        Ok(Const { name, lparams: info.lparams.clone(), ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: info.unsafe_ })
-    }
-
-    /// The fields of the parent `p` at the subobject type `ty` (`p` applied to its parameters), as locals pushed onto
-    /// `fields` with the binders of `p`'s flat constructor, and the parent's value in them.
-    fn flat_parent_fields(&mut self, p: Name, ty: Expr, fields: &mut Vec<Expr>, tactics: &rustc_hash::FxHashMap<Name, Name>) -> R<Expr> {
-        let (head, params) = self.m.st().app_args(ty);
-        let E::Const(_, us) = self.m.st_ref().get(head) else { return err("a subobject field's type is not a structure") };
-        let ctor = match self.m.find(p).map(|k| k.kind.clone()) {
-            Some(Kind::Induct { ctors, .. }) => ctors.first().copied(),
-            _ => None,
-        };
-        let flat = ctor.map(|c| self.m.st().names.str_scoped(c, "_flat_ctor"));
-        let Some(c) = flat.and_then(|f| self.m.find(f).cloned()) else {
-            return err(format!("parent `{}` has no flat constructor", self.m.st_ref().names.display(p)));
-        };
-        let Some(v) = c.value() else { return err("a flat constructor is not a definition") };
-        let us = self.m.st_ref().lv.list_get(us).to_vec();
-        let v = self.m.st().instantiate_lparams(v, &c.lparams, &us);
-        let mut v = self.m.st().beta(v, &params);
-        while let E::Lam(x, bi, d, b) = self.m.st_ref().get(v) {
-            let d = self.m.consume_type_annotations(d);
-            let d = if let Some(&tactic) = tactics.get(&x) {
-                let u = self.m.get_level(d)?;
-                let ap = self.cnst_named("autoParam", &[u]);
-                let tac = self.m.st().cnst(tactic, &[]);
-                self.m.st().apps(ap, &[d, tac])
-            } else { d };
-            let h = self.m.push_local(x, d, None, bi, false);
-            fields.push(h);
-            v = self.m.st().instantiate1(b, h);
-        }
-        Ok(v)
+    /// Elaborate the flat constructor in the original field telescope. The structure constructor takes
+    /// its stored fields, while the flat constructor binds every non-parent field in declaration order.
+    pub(super) fn mk_flat_ctor(&mut self, s: Name, state: &StructureState, context: &StructureParameters) -> R<Const> {
+        let ctor = state.view.ctor;
+        let lparams = self.m.env().get(s).expect("published structure").lparams.clone();
+        let levels: Vec<_> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let saved = self.m.lctx();
+        self.m.set_lctx(state.field_context);
+        let result = (|| {
+            let mut value = self.m.st().cnst(ctor, &levels);
+            for &id in &context.parameters {
+                let parameter = self.m.st().fvar(id);
+                value = self.m.st().app(value, parameter);
+            }
+            for field in &state.constructor_fields {
+                value = self.m.st().app(value, field.local);
+            }
+            value = self.expand_structure_parents(value, &state.parent_locals)?;
+            for &field in state.ordinary_fields.iter().rev() {
+                let id = self.m.fvar_id(field);
+                let decl = self.m.fdecl(id);
+                let (name, bi, ty) = (self.m.st_ref().names.erase_macro_scopes(decl.name), decl.bi, decl.ty);
+                let ty = if let Some(&tactic) = state.resolved_tactics.get(&name) {
+                    let u = self.m.get_level(ty)?;
+                    let tac = self.m.st().cnst(tactic, &[]);
+                    self.mk_const_app("autoParam", &[u], &[ty, tac])
+                } else { ty };
+                let ty = self.expand_structure_parents(ty, &state.parent_locals)?;
+                let body = self.m.st().abstract_fvars(value, &[id]);
+                value = self.m.st().lam(name, bi, ty, body);
+            }
+            let body = self.m.st().abstract_fvars(value, &context.inductives);
+            let body = self.m.st().instantiate_rev(body, &context.constants);
+            let value = self.m.mk_binding(true, &context.parameters, body, false)?;
+            let ancestors: Vec<_> = state.ancestors.iter().map(|a| a.s).collect();
+            let value = self.reduce_field_projs(value, &ancestors);
+            let value = self.eta_struct_reduce(value, &ancestors)?;
+            let ty = self.m.infer(value)?;
+            let ty = self.m.instantiate_mvars(ty);
+            let ty = self.infer_implicit(ty, context.parameters.len());
+            let name = self.m.st().names.str_scoped(ctor, "_flat_ctor");
+            let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
+            Ok(Const { name, lparams, ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_ })
+        })();
+        self.m.set_lctx(saved);
+        result
     }
 
     /// Lean's `reduceFieldProjs`: applications of projection functions of the structures `ancestors` to their
     /// constructors reduced to the field, bottom-up, each result visited again.
     pub(super) fn reduce_field_projs(&mut self, e: Expr, ancestors: &[Name]) -> Expr {
-        let e = self.m.instantiate_mvars(e);
-        let mut cache = rustc_hash::FxHashMap::default();
-        self.reduce_field_projs_go(e, ancestors, &mut cache)
+        self.reduce_parent_projs(e, ProjectionParents::Constructors(ancestors))
     }
 
-    fn reduce_field_projs_go(&mut self, e: Expr, ancestors: &[Name], cache: &mut rustc_hash::FxHashMap<Expr, Expr>) -> Expr {
+    fn reduce_parent_projs(&mut self, e: Expr, parents: ProjectionParents<'_>) -> Expr {
+        let e = self.m.instantiate_mvars(e);
+        self.reduce_field_projs_go(e, parents, &mut rustc_hash::FxHashMap::default())
+    }
+
+    fn reduce_field_projs_go(&mut self, e: Expr, ancestors: ProjectionParents<'_>, cache: &mut rustc_hash::FxHashMap<Expr, Expr>) -> Expr {
         if let Some(&r) = cache.get(&e) {
             return r;
         }
@@ -1720,14 +1685,22 @@ impl<C: Core> Elab<C> {
 
     /// `f args` reduced when `f` is a projection function of one of `ancestors` and its structure argument a full
     /// application of the constructor. Apply any remaining arguments to the selected field as in `mkAppN`.
-    fn field_proj_step(&mut self, f: Expr, args: &[Expr], ancestors: &[Name]) -> Option<Expr> {
+    fn field_proj_step(&mut self, f: Expr, args: &[Expr], parents: ProjectionParents<'_>) -> Option<Expr> {
         let E::Const(c, _) = self.m.st_ref().get(f) else { return None };
         let p = self.m.info().projections.get(&c).copied()?;
         let Some(Kind::Ctor { induct, nparams, nfields, .. }) = self.m.find(p.ctor).map(|k| k.kind.clone()) else { return None };
-        if !ancestors.contains(&induct) {
-            return None;
+        let mut major = *args.get(p.nparams as usize)?;
+        match parents {
+            ProjectionParents::Constructors(names) => {
+                if !names.contains(&induct) { return None; }
+            }
+            ProjectionParents::FieldTelescope(fields) => {
+                let parent = fields.iter().find(|field| field.s == induct)?.local?;
+                if major == parent {
+                    major = self.m.fdecl(self.m.fvar_id(parent)).val.unwrap_or(major);
+                }
+            }
         }
-        let &major = args.get(p.nparams as usize)?;
         let (h, margs) = self.m.st_ref().app_args(major);
         if !matches!(self.m.st_ref().get(h), E::Const(k, _) if k == p.ctor) || margs.len() != (nparams + nfields) as usize {
             return None;
