@@ -2345,15 +2345,7 @@ impl<'a> Engine<'a> {
     /// A string literal's constructor form `String.ofList [c₁, …]`, when
     /// the resolved constants have the signatures required for expansion.
     fn string_constructor(&mut self, s: V) -> Result<Option<V>> {
-        let supported = match self.string_expansion_supported {
-            Some(supported) => supported,
-            None => {
-                let supported = string_schema::supported(&self.t, self.env, self.known);
-                self.string_expansion_supported = Some(supported);
-                supported
-            }
-        };
-        if !supported {
+        if !self.string_expansion_supported() {
             return Ok(None);
         }
         let list = self.string_list(s, false)?;
@@ -2362,12 +2354,30 @@ impl<'a> Engine<'a> {
         self.apply(of_list, list).map(Some)
     }
 
+    /// Whether the resolved literal constants have the signatures
+    /// `string_schema` requires, decided once per engine.
+    fn string_expansion_supported(&mut self) -> bool {
+        match self.string_expansion_supported {
+            Some(supported) => supported,
+            None => {
+                let supported = string_schema::supported(&self.t, self.env, self.known);
+                self.string_expansion_supported = Some(supported);
+                supported
+            }
+        }
+    }
+
     /// The type of a string literal: `String`, after checking (in checking
-    /// mode) that its constructor form has type `String`.
+    /// mode) that its constructor form has type `String`. Under the
+    /// supported schema every constructor form has that type: the schema
+    /// fixes the closed, safe signatures of `String.ofList`, `List.cons`,
+    /// `List.nil` at level 0, `Char.ofNat` and `Char`, and each character
+    /// is `Char.ofNat` of a Nat literal. Other environments check the
+    /// literal's own constructor form.
     fn string_type(&mut self, s: V, check: bool) -> Result<V> {
         let string = self.view().known(self.known.string, "String")?;
         let string = self.named(string, &[]);
-        if !check {
+        if !check || self.string_expansion_supported() {
             return Ok(string);
         }
         let Val::Str(e) = self.view().val(s) else {

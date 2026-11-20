@@ -185,6 +185,9 @@ impl Meta {
     pub fn add_entry(&mut self, r: &crate::record::Record) {
         let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
         crate::elab::lean_meta::log_record(|| self.st.names.display(self.modules.as_ref().expect("modules").name(module)).to_string(), r);
+        if let Some(added) = self.overlay_entries.last_mut() {
+            added.push(r.clone());
+        }
         self.add_held_entry(r);
     }
     /// `add_entry` of a record whose entry Lean's extension state already holds (Lean code made it): in force

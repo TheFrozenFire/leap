@@ -76,6 +76,8 @@ kinds! {
     nomatch = "Lean.Parser.Term.nomatch",
     nofun = "Lean.Parser.Term.nofun",
     wait_if_type_mvar = "Lean.Parser.Term.waitIfTypeMVar",
+    wait_if_type_contains_mvar = "Lean.Parser.Term.waitIfTypeContainsMVar",
+    wait_if_contains_mvar = "Lean.Parser.Term.waitIfContainsMVar",
     show = "Lean.Parser.Term.show",
     from_term = "Lean.Parser.Term.fromTerm",
     by_tactic = "Lean.Parser.Term.byTactic",

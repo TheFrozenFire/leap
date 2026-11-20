@@ -27,8 +27,8 @@ pub(super) struct Cache {
     entries: Vec<(State, Rc<Additions>)>,
 }
 
-/// The native elaborator's state an `enter` replaced, for `leave`.
-pub(super) struct Entered(Option<EntriesSaved>);
+/// The native elaborator's state an `enter` replaced, and how many auxiliary registrations it had, for `leave`.
+pub(super) struct Entered(Option<(EntriesSaved, usize)>);
 
 /// Bring what `env` (borrowed) has beyond the module environment into force for a native run.
 pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Entered> {
@@ -42,14 +42,21 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Entered> {
     if additions.records.is_empty() && additions.namespaces.is_empty() && additions.instances.is_empty() {
         return Ok(Entered(None));
     }
-    Ok(Entered(Some(rt.host.elab().m.enter_entries(&additions.records, &additions.namespaces, &additions.instances))))
+    let e = rt.host.elab();
+    let aux = e.aux_restore.len();
+    Ok(Entered(Some((e.m.enter_entries(&additions.records, &additions.namespaces, &additions.instances), aux))))
 }
 
 /// Bring back the native elaborator's state `enter` replaced.
 pub(super) fn leave<C: Core>(rt: &mut Rt<H<C>>, entered: Entered) {
     let _meter = super::meters::enter(super::meters::Kind::Overlay);
-    if let Some(saved) = entered.0 {
-        rt.host.elab().m.exit_entries(saved);
+    if let Some((saved, aux)) = entered.0 {
+        // The auxiliary declarations' registrations the native run made (a matcher's, sparse cases', reducibility)
+        // stay with them.
+        let e = rt.host.elab();
+        let made = e.aux_registrations(aux);
+        e.m.exit_entries(saved);
+        e.restore_aux_registrations(made);
     }
 }
 
