@@ -1314,6 +1314,14 @@ impl<C: Core> Elab<C> {
             });
             field_names.push(fname);
         }
+        // registerStructure installs the constructor fields before flat constructors, defaults
+        // and copied-parent projections are compiled. setStructureParents updates the same entry.
+        let descriptor = crate::record::Record::Structure {
+            name: s, field_names: field_names.clone(), fields: fields.clone(), parents: Vec::new(), resolution_order: vec![s],
+        };
+        let record_index = self.effects.entries.len();
+        self.m.add_entry(&descriptor);
+        self.effects.entries.push(descriptor);
         let parent_names: Vec<_> = state.parents.iter().map(|p| p.structure).collect();
         let super::inductive::ResolutionOrder { names: order, conflicts } =
             self.structure_resolution_order(s, &parent_names, self.m.opts().strict_resolution_order);
@@ -1369,7 +1377,7 @@ impl<C: Core> Elab<C> {
         } else { None };
         let rec = crate::record::Record::Structure { name: s, field_names, fields, parents, resolution_order: order };
         self.m.add_entry(&rec);
-        self.effects.entries.push(rec);
+        self.effects.entries[record_index] = rec;
         if let Some(stx) = diagnostic {
             self.lean_builtin_command("Leap.reportResolutionOrder", "structure resolution order", false, &stx)?;
         }

@@ -1582,10 +1582,9 @@ unsafe def funIndInfoEntries (env : Environment) (n funName : Name) (levelMask :
   let info : FunIndInfo := ⟨funName, n, levelMask, ← IO.ofExcept (params.mapM funIndParamOfString)⟩
   return #[recordEntry funIndInfoExt.name (n, info)]
 
-/-- The structure `n`'s `StructureInfo`: its fields (in declaration order, `subobjects` and `autoParams` anonymous when
-none; an auto-parameter as its tactic's syntax, the value of its `_autoParam` declaration in `env`) and its parents. -/
-unsafe def structureEntries (env : Environment) (n : Name) (fieldNames names projFns subobjects : Array Name)
-    (binderInfos : Array String) (autoParams parentNames : Array Name) (parentSubobjects : Array Bool)
+/-- The registered fields and direct parents of a structure, in constructor and extends order. -/
+unsafe def structureEntries (n : Name) (fieldNames names projFns subobjects : Array Name)
+    (binderInfos : Array String) (parentNames : Array Name) (parentSubobjects : Array Bool)
     (parentProjFns : Array Name) : IO (Array RecordEntry) := do
   let opt (a : Name) : Option Name := if a.isAnonymous then none else some a
   let mut fields := #[]
@@ -1595,8 +1594,7 @@ unsafe def structureEntries (env : Environment) (n : Name) (fieldNames names pro
       fieldName := names[i]!
       projFn := projFns[i]!
       subobject? := opt subobjects[i]!
-      binderInfo
-      autoParam? := (opt autoParams[i]!).bind fun a => (env.find? a).bind (·.value?) } : StructureFieldInfo)
+      binderInfo } : StructureFieldInfo)
   let parents := (List.range parentNames.size).toArray.map fun i => ({
     structName := parentNames[i]!
     subobject := parentSubobjects[i]!

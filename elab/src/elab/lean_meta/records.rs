@@ -242,11 +242,11 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
             };
             let args = vec![nm(rt, *name), names(rt, field_names),
                 field_objs(rt, &|f| Some(f.name)), field_objs(rt, &|f| Some(f.proj_fn)), field_objs(rt, &|f| f.subobject),
-                objs(fields.iter().map(|f| mk_string(&f.binder_info)).collect()), field_objs(rt, &|f| f.auto_param),
+                objs(fields.iter().map(|f| mk_string(&f.binder_info)).collect()),
                 names(rt, &parents.iter().map(|p| p.struct_name).collect::<Vec<_>>()),
                 objs(parents.iter().map(|p| bx(p.subobject as usize)).collect()),
                 names(rt, &parents.iter().map(|p| p.proj_fn).collect::<Vec<_>>())];
-            call(rt, "Leap.structureEntries", Some(env), args, true)?
+            call(rt, "Leap.structureEntries", None, args, true)?
         }
         Record::Matcher { name, num_params, num_discrs, alt_infos, u_elim_pos, discr_infos, overlaps, .. } => {
             let mi = crate::info::MatcherInfo {
