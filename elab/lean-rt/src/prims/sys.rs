@@ -540,3 +540,21 @@ crate::prim! {
         o(result?)
     }
 }
+crate::prim! {
+    /// `sorryAx`, which no run reaches.
+    pub(crate) fn sorry(rt, _t: Erased, _synthetic: u8) -> Obj {
+        crate::interp::trap("executed 'sorry'")
+    }
+}
+crate::prim! {
+    /// `isExclusiveUnsafe (a : @& α)`: whether `a` is an object with a single reference.
+    pub(crate) fn is_exclusive_obj(rt, _t: Erased, a: Ref) -> bool {
+        Ok(!a.is_scalar() && unsafe { is_exclusive(a.raw()) })
+    }
+}
+crate::prim! {
+    /// `isScalarObj (a : α)`: whether `a` is a boxed scalar.
+    pub(crate) fn is_scalar_obj(rt, _t: Erased, a: Obj) -> bool {
+        Ok(a.borrow().is_scalar())
+    }
+}

@@ -20,6 +20,13 @@ impl Info {
             Info::Orig { pos, .. } | Info::Synth { pos, .. } => Some(pos),
         }
     }
+    /// Lean's `SourceInfo.getTailPos?`.
+    pub fn end(self) -> Option<u32> {
+        match self {
+            Info::None => None,
+            Info::Orig { end, .. } | Info::Synth { end, .. } => Some(end),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -86,6 +93,14 @@ impl Stx {
         match self {
             Stx::Missing => true,
             Stx::Node(_, k, a) => *k == null && a.is_empty(),
+            _ => false,
+        }
+    }
+    /// Lean's `hasMissing`.
+    pub fn has_missing(&self) -> bool {
+        match self {
+            Stx::Missing => true,
+            Stx::Node(_, _, a) => a.iter().any(Stx::has_missing),
             _ => false,
         }
     }

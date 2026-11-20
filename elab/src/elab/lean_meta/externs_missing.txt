@@ -32,7 +32,6 @@ IO.FS.Handle.truncate
 IO.FS.createDir
 IO.FS.createTempDir
 IO.FS.hardLink
-IO.FS.realPath
 IO.FS.removeDir
 IO.FS.rename
 IO.Prim.setAccessRights

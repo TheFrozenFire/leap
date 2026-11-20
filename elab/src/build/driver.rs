@@ -487,7 +487,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     // supplies the base directory for `include_str` and other source-relative reads.
     let file = super::layout::source(project, m);
     let file = file.canonicalize().unwrap_or(file);
-    let text = std::fs::read_to_string(&file);
+    // `lean` reads its file as bytes and decodes them lossily (`decodeLossyUTF8`).
+    let text = std::fs::read(&file).map(|b| decode_lossy_utf8(&b));
     let name = enter_module(cx, m);
     stages.load += crate::instr::raw() - i0;
     let text = match text {
@@ -528,6 +529,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     let (mut consts, mut entries, mut parser_entries) = (Vec::new(), Vec::new(), Vec::new());
     let aliases = std::rc::Rc::new(cx.ps.alias_info.clone());
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
+    // Lean's frontend logs a command's parse and elaboration errors and goes on with the next command; a module whose
+    // messages have errors fails, at its first.
+    let mut first_error: Option<Status> = None;
     for k in 0.. {
         let i0 = crate::instr::raw();
         let start = fe.file.pos as usize;
@@ -542,11 +546,17 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             if let Some((_, cause)) = cx.ps.failures.iter().rev().find(|(decl, _)| decl == d) {
                 reason.push_str(&format!(": {cause}"));
             }
-            return Status::Failed { stage: "parse", command: Some(k), line: None, kind: None, reason };
+            return first_error.unwrap_or(Status::Failed { stage: "parse", command: Some(k), line: None, kind: None, reason });
         }
-        if fe.file.recovering {
-            let line = text[..fe.file.pos as usize].matches('\n').count() + 1;
-            return Status::Failed { stage: "parse", command: Some(k), line: None, kind: None, reason: format!("parse error before line {line}") };
+        for (pos, end, msg) in std::mem::take(&mut fe.file.errors) {
+            if let Err(x) = e.log_parse_error(pos, end, msg) {
+                return first_error.unwrap_or(Status::Failed { stage: "parse", command: Some(k), line: None, kind: None, reason: message(e, x) });
+            }
+        }
+        let errors = e.command_logged_errors();
+        if first_error.is_none() && !errors.is_empty() {
+            let line = text[..start].matches('\n').count() + 1;
+            first_error = Some(Status::Failed { stage: "parse", command: Some(k), line: Some(line), kind: None, reason: errors.join("\n") });
         }
         if Frontend::is_eoi(&cx.ps, &stx) {
             break;
@@ -559,8 +569,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             pre.matches('\n').count() + 1 + lead
         };
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
-        crate::tactic_dump::enter_command(e, &stx.to_syntax());
+        let top_ref = stx.to_syntax();
+        crate::tactic_dump::enter_command(e, &top_ref);
         e.enter_top_level_command(&stx, &fe.file.src);
+        e.suppress_elab_errors = stx.has_missing() && e.scope_option("showPartialSyntaxErrors").as_deref() != Some("true");
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
         let cmd = crate::elab::command::HandlerCommand::Elaborate(stx.clone());
         let mut todo = std::collections::VecDeque::from([(cmd, fe.file.src.clone(), None::<crate::elab::command::HandlerScope>)]);
@@ -588,37 +600,39 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             // A deriving handler's command runs in the namespace and visibility that generated it.
             let r = e.run_handler_command(cmd, hscope);
             e.parser_frontend = None;
-            // Errors Lean code logged while the command ran fail it, as a command whose log has errors fails; they are
-            // the command's whether or not it failed otherwise (an abort's message is made of them).
-            let r = match r {
-                Err(crate::meta::Ex::Abort | crate::meta::Ex::AbortTerm | crate::meta::Ex::AbortTactic) => r,
-                r => match (r, e.command_logged_errors()) {
-                    (Ok(()), errs) if !errs.is_empty() => Err(crate::meta::Ex::Error(errs.join("\n").into())),
-                    (r, _) => r,
-                },
-            };
-            let r = if r.is_err() || (todo.is_empty() && e.effects.commands.is_empty()) {
+            let r = if todo.is_empty() && e.effects.commands.is_empty() {
                 let uses = e.record_used_syntax_kinds(&stx, &cx.ps.builtin.kinds);
                 r.and(uses)
             } else { r };
             stages.elaborated(i0, meta0, kernel0);
             if profiling { profile_command(m, cmd_line, false); }
+            // `withLogging`: the command's exception is logged, and the next command elaborates.
             if let Err(x) = r {
-                let mut reason = message(e, x);
+                if crate::stack::take_exceeded() {
+                    return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: "declined: recursion depth".into() });
+                }
+                let x = lean_exception(e, x);
+                if let Err(x) = e.with_ref(&top_ref, |e| e.log_exception(&x)) {
+                    return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: message(e, x) });
+                }
+            }
+            let errors = e.command_logged_errors();
+            if first_error.is_none() && !errors.is_empty() {
+                let mut reason = errors.join("\n");
                 if !std::rc::Rc::ptr_eq(&text, &fe.file.src) {
                     reason = format!("{reason} (in a deriving handler's command)");
                 }
-                return Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason };
+                first_error = Some(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind: kind.clone(), reason });
             }
             if let Err(x) = e.add_no_index_records() {
                 let reason = message(e, x);
-                return Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason };
+                return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
             }
             let effects = e.take_effects();
             {
                 let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
                 if let Err(x) = apply_parser_effects(&mut fe, &mut cx.ps, &mut src, &mut parser_entries, effects.parser) {
-                    return Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x };
+                    return first_error.unwrap_or(Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x });
                 }
             }
             consts.extend(effects.consts);
@@ -628,6 +642,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
                 todo.insert(at, (c, handler.clone(), Some(scope)));
             }
         }
+        e.suppress_elab_errors = false;
         e.leave_top_level_command(e.m.project_opts);
         if crate::tactic_dump::enabled() {
             if crate::tactic_dump::done(fe.file.pos) {
@@ -639,7 +654,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             continue;
         }
         if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
-            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+            return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
         }
     }
     let meta0 = meta_instructions();
@@ -648,7 +663,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     let end = e.end_file();
     stages.elaborated(i0, meta0, kernel0);
     if let Err(x) = end {
-        return Status::Failed { stage: "elaborate", command: None, line: None, kind: None, reason: message(e, x) };
+        return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: None, line: None, kind: None, reason: message(e, x) });
+    }
+    if let Some(failed) = first_error {
+        return failed;
     }
     let entries = module_records(e, entries);
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
@@ -899,16 +917,64 @@ fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: &mut crate:
     Ok(())
 }
 
+/// Lean's `decodeLossyUTF8` (`lean_mk_string_from_bytes`): the bytes as UTF-8, each byte that does not start a valid
+/// encoding (`validate_utf8_one`) with the continuation bytes after it replaced by U+FFFD.
+fn decode_lossy_utf8(b: &[u8]) -> String {
+    // The length of the valid encoding at `i`, if there is one.
+    let one = |i: usize| -> Option<usize> {
+        let c = b[i] as u32;
+        let cont = |k: usize| b.get(i + k).map(|&x| x as u32).filter(|x| x & 0xc0 == 0x80);
+        if c & 0x80 == 0 {
+            Some(1)
+        } else if c & 0xe0 == 0xc0 {
+            let r = ((c & 0x1f) << 6) | (cont(1)? & 0x3f);
+            (r >= 0x80).then_some(2)
+        } else if c & 0xf0 == 0xe0 {
+            let r = ((c & 0x0f) << 12) | ((cont(1)? & 0x3f) << 6) | (cont(2)? & 0x3f);
+            (r >= 0x800 && !(0xd800..=0xdfff).contains(&r)).then_some(3)
+        } else if c & 0xf8 == 0xf0 {
+            let r = ((c & 0x07) << 18) | ((cont(1)? & 0x3f) << 12) | ((cont(2)? & 0x3f) << 6) | (cont(3)? & 0x3f);
+            (0x10000..=0x10ffff).contains(&r).then_some(4)
+        } else {
+            None
+        }
+    };
+    let mut out = String::with_capacity(b.len());
+    let (mut start, mut i) = (0, 0);
+    while i < b.len() {
+        match one(i) {
+            Some(n) => i += n,
+            None => {
+                out.push_str(std::str::from_utf8(&b[start..i]).expect("validated"));
+                out.push('\u{fffd}');
+                i += 1;
+                while i < b.len() && b[i] & 0xc0 == 0x80 {
+                    i += 1;
+                }
+                start = i;
+            }
+        }
+    }
+    out.push_str(std::str::from_utf8(&b[start..]).expect("validated"));
+    out
+}
+
+/// The exception `x` a command ends with as Lean has it: a spent heartbeat budget, which a step that cannot fail
+/// (`whnf`) met first, is Lean's `checkSystem "whnf"`.
+fn lean_exception(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> crate::meta::Ex {
+    match x {
+        crate::meta::Ex::Error(s) if e.m.hb.timeout.is_some() && !s.starts_with("(deterministic) timeout") => e.m.limit_error("whnf"),
+        x => x,
+    }
+}
+
 /// An elaboration error as the board shows it.
 fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> String {
     use crate::meta::Ex;
-    match x {
-        _ if crate::stack::take_exceeded() => "declined: recursion depth".to_string(),
-        // A spent heartbeat budget, which a step that cannot fail (`whnf`) met first, as Lean's `checkSystem "whnf"`.
-        Ex::Error(s) if e.m.hb.timeout.is_some() && !s.starts_with("(deterministic) timeout") => match e.m.limit_error("whnf") {
-            Ex::Error(t) => t.into_text(),
-            _ => unreachable!(),
-        },
+    if crate::stack::take_exceeded() {
+        return "declined: recursion depth".to_string();
+    }
+    match lean_exception(e, x) {
         Ex::Error(s) => s.into_text(),
         Ex::Postpone => "postponed".to_string(),
         Ex::Stuck => "stuck".to_string(),
