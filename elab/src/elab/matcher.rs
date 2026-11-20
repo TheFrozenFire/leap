@@ -2202,7 +2202,7 @@ impl<C: Core> Elab<C> {
         // Lean's `preprocess`: type checked (`check`, at transparency `all`), which finds the dependent `let`
         // variables.
         if !cl.zeta_delta {
-            self.m.with_transparency(crate::meta::Transparency::All, |m| m.check(e))?;
+            self.m.check(e)?;
         }
         self.closure_visit(cl, e)
     }
