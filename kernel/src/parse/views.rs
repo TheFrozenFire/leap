@@ -191,7 +191,7 @@ impl ModuleViews {
 /// theorem and `b` a theorem or a safe axiom, or both are axioms of the same safety with propositional types.
 fn subsumes(t: &Terms, env: &Environment, a: Name, b: Name) -> bool {
     let (Ok(a), Ok(b)) = (env.get(a), env.get(b)) else { return false };
-    if a.ty != b.ty || a.params != b.params {
+    if a.params != b.params || !t.same_structure(a.ty, b.ty) {
         return false;
     }
     let theorem = |d: &crate::env::Decl| {
