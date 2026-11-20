@@ -3462,12 +3462,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             }
             // `DefinitionVal`: objects toConstantVal, value, hints, all; scalar safety (unsafe, safe, partial).
             1 => {
-                // `DefinitionSafety`: unsafe, safe, partial.
+                // `DefinitionSafety`: unsafe, safe, partial; a partial definition is unsafe, as our constants have it
+                // (`unsafe_partial.rs`).
                 let safety = unsafe { *ctor_scalar(v, 4, 0) };
-                if safety == 2 {
-                    return super::boundary::meta_error(rt, "addDecl from Lean code: a partial definition");
-                }
-                unsafe_ = safety == 0;
+                unsafe_ = safety != 1;
                 let h = unsafe { ctor_get(v, 2) };
                 let hints = if is_scalar(h) {
                     if unbx(h) == 0 { Hints::Opaque } else { Hints::Abbrev }
