@@ -1556,5 +1556,3 @@ impl<C: Core> Elab<C> {
         Some(self.m.st().beta(field, &args[p.nparams as usize + 1..]))
     }
 }
-
-/// A constraint recorded at its lowest offset (Lean's `AccLevelState.push`).

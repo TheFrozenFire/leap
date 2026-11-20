@@ -422,6 +422,7 @@ impl<C: Core> Elab<C> {
 
 }
 
+/// A constraint recorded at its lowest offset (Lean's `AccLevelState.push`).
 fn push_min(acc: &mut Vec<(Level, i64)>, l: Level, off: i64) {
     match acc.iter_mut().find(|(m, _)| *m == l) {
         Some(e) => e.1 = e.1.min(off),
