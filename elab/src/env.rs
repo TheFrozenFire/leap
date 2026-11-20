@@ -261,6 +261,14 @@ impl Env {
         self.consts.push(c);
         i
     }
+    /// How many constants the snapshot has (the dependencies', the kernel's base).
+    pub fn imported_len(&self) -> usize {
+        self.imported.starts.len()
+    }
+    /// Whether more than one constant has name `n`.
+    pub fn is_repeated(&self, n: Name) -> bool {
+        self.repeated.contains_key(&n)
+    }
     /// The names more than one constant has, with those constants' positions.
     pub fn repeated(&self) -> impl Iterator<Item = (Name, &[u32])> {
         self.repeated.iter().map(|(&n, is)| (n, is.as_slice()))

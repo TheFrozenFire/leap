@@ -3,7 +3,7 @@
 //! readback obtains container signatures from the caller, preserving its environment and binder names.
 use super::Kernel;
 use crate::build::write::Writer;
-use crate::env::{Const, Hints, Kind, Store};
+use crate::env::{Const, Env, Hints, Kind, Store};
 use crate::expr::Expr;
 use crate::name::{Name, Part};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -43,7 +43,12 @@ fn lookup(st: &Store, n: WireName) -> Option<Name> {
 
 #[derive(Serialize, Deserialize)]
 enum Request {
-    BeginModule,
+    /// The dependencies' modules, module `i` importing `imports[i]`: once, before any module.
+    BaseModules(Vec<Vec<u32>>),
+    /// A dependency's constant belongs to that base module: only its importers see it.
+    BaseOwner(WireName, u32),
+    /// Enter module `module` (the elaborator's index), whose direct imports are `imports`.
+    BeginModule { module: u32, imports: Vec<u32> },
     CommitModule,
     RollbackModule,
     Check(Vec<u8>),
@@ -93,16 +98,16 @@ impl BuildKernel {
         let mut worker = Worker {
             output: BufReader::new(child.stdout.take().expect("piped stdout")),
             input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None, deferred_failure: None,
-            confirmed: FxHashSet::default(), report: None, module: None,
+            confirmed: FxHashSet::default(), unresolved: Vec::new(), report: None, module: None,
         };
         worker.read_done()??;
         Ok(Self::Background(worker))
     }
 
-    pub fn check(&mut self, st: &Store, cs: &[&Const]) -> Result<(), String> {
+    pub fn check(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
         match self {
             Self::Background(w) => {
-                w.submit(st, cs)?;
+                w.submit(st, env, cs)?;
                 w.finish()
             }
             #[cfg(test)]
@@ -112,11 +117,12 @@ impl BuildKernel {
 
     /// Check a tentative declaration batch without installing it. The enclosing command may restore
     /// its environment and retry with different declarations of the same names.
-    pub fn validate(&mut self, st: &Store, pending: &[&Const], candidates: &[&Const]) -> Result<(), String> {
+    pub fn validate(&mut self, st: &Store, env: &Env, pending: &[&Const], candidates: &[&Const]) -> Result<(), String> {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                let mut batch = unchecked(pending, &w.confirmed);
+                w.resolve(env);
+                let mut batch = unchecked(pending, env, &w.confirmed);
                 batch.extend_from_slice(candidates);
                 w.request(&Request::Validate(Writer::transport(st, &batch)));
                 w.done().map(|_| ())
@@ -131,10 +137,10 @@ impl BuildKernel {
     }
 
     /// Queue completed declarations while elaboration continues. `finish` is required before accepting the module.
-    pub fn submit(&mut self, st: &Store, cs: &[&Const]) -> Result<(), String> {
+    pub fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
         match self {
             Self::Background(w) => {
-                w.submit(st, cs)
+                w.submit(st, env, cs)
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
@@ -158,12 +164,38 @@ impl BuildKernel {
         }
     }
 
-    pub fn begin_module(&mut self) -> Result<(), String> {
+    /// The dependencies' import graph, before the first module: module `i` imports `imports[i]`.
+    pub fn base_modules(&mut self, imports: Vec<Vec<u32>>) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                w.request(&Request::BaseModules(imports));
+                w.done().map(|_| ())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    /// The dependency constant `n` belongs to base module `module`, before a module declares its own `n`.
+    pub fn base_owner(&mut self, st: &Store, n: Name, module: u32) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                w.request(&Request::BaseOwner(name(st, n), module));
+                w.done().map(|_| ())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    pub fn begin_module(&mut self, module: u32, imports: Vec<u32>) -> Result<(), String> {
         match self {
             Self::Background(w) => {
                 w.finish()?;
                 assert!(w.module.is_none());
-                w.request(&Request::BeginModule);
+                w.request(&Request::BeginModule { module, imports });
                 w.done()?;
                 w.module = Some(Vec::new());
                 Ok(())
@@ -197,6 +229,7 @@ impl BuildKernel {
                 w.request(&Request::RollbackModule);
                 w.done()?;
                 for n in w.module.take().expect("active module") { w.confirmed.remove(&n); }
+                w.unresolved.clear();
                 Ok(())
             }
             #[cfg(test)]
@@ -204,7 +237,7 @@ impl BuildKernel {
         }
     }
 
-    pub fn declared(&mut self, st: &Store, n: Name) -> bool {
+    pub fn declared(&mut self, st: &Store, env: &Env, n: Name) -> bool {
         match self {
             Self::Background(w) => {
                 let response = (|| {
@@ -212,7 +245,7 @@ impl BuildKernel {
                     w.request(&Request::Declared(name(st, n)));
                     w.done()
                 })().expect("kernel process availability");
-                if response == [1] { w.confirm(n); true } else { false }
+                if response == [1] { w.confirm(key(env, n)); true } else { false }
             }
             #[cfg(test)]
             Self::Local(k) => k.declared(st, n),
@@ -268,7 +301,8 @@ impl BuildKernel {
                         if matches!(kind, Kind::Induct { .. }) { c.kind = kind; }
                     }
                 }
-                for c in &out { w.confirm(c.name); }
+                // Confirmed by position once the caller has added them.
+                w.unresolved.extend(out.iter().map(|c| c.name));
                 Ok(out)
             }
             #[cfg(test)]
@@ -297,23 +331,48 @@ pub struct Worker {
     child: Child,
     input: BufWriter<ChildStdin>,
     output: BufReader<ChildStdout>,
-    pending: Option<Vec<Name>>,
+    pending: Option<Vec<Confirmed>>,
     deferred_failure: Option<String>,
-    confirmed: FxHashSet<Name>,
+    confirmed: FxHashSet<Confirmed>,
+    /// Constants the kernel made (an inductive block) that the elaborator's environment does not have yet.
+    unresolved: Vec<Name>,
     /// The structured exception of the last refusal.
     report: Option<super::report::Report>,
-    /// Names confirmed since the module started, which a module rollback discards.
-    module: Option<Vec<Name>>,
+    /// What was confirmed since the module started, which a module rollback discards.
+    module: Option<Vec<Confirmed>>,
+}
+
+/// A constant the kernel has: by its position in the elaborator's environment (modules that do not see each other
+/// may each declare a constant of one name), by name while it is not there (a realization's).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Confirmed {
+    At(usize),
+    Named(Name),
+}
+
+fn key(env: &Env, n: Name) -> Confirmed {
+    env.index_of(n).map_or(Confirmed::Named(n), Confirmed::At)
 }
 
 impl Worker {
-    fn submit(&mut self, st: &Store, cs: &[&Const]) -> Result<(), String> {
+    fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
         self.finish()?;
-        let cs = unchecked(cs, &self.confirmed);
+        self.resolve(env);
+        let cs = unchecked(cs, env, &self.confirmed);
         if cs.is_empty() { return Ok(()) }
         self.request(&Request::Check(Writer::transport(st, &cs)));
-        self.pending = Some(cs.iter().map(|c| c.name).collect());
+        self.pending = Some(cs.iter().map(|c| key(env, c.name)).collect());
         Ok(())
+    }
+    /// Confirm by position what the kernel made that the environment has now.
+    fn resolve(&mut self, env: &Env) {
+        let names = std::mem::take(&mut self.unresolved);
+        for n in names {
+            match env.index_of(n) {
+                Some(i) => self.confirm(Confirmed::At(i)),
+                None => self.unresolved.push(n),
+            }
+        }
     }
     // A transport failure loses the kernel environment. Panic in the active module or stand-in
     // so the build supervisor replays the checked prefix with a fresh kernel worker.
@@ -347,7 +406,7 @@ impl Worker {
         for n in names { self.confirm(n); }
         Ok(())
     }
-    fn confirm(&mut self, n: Name) {
+    fn confirm(&mut self, n: Confirmed) {
         if self.confirmed.insert(n) {
             if let Some(module) = &mut self.module { module.push(n); }
         }
@@ -356,8 +415,8 @@ impl Worker {
 
 /// Keep unconfirmed declarations, retaining a whole inductive block when any of its members is needed by the
 /// packet's binary encoding. A block already checked at its inductive command needs no second packet.
-fn unchecked<'a>(cs: &[&'a Const], confirmed: &FxHashSet<Name>) -> Vec<&'a Const> {
-    let pending: Vec<_> = cs.iter().copied().filter(|c| !confirmed.contains(&c.name)).collect();
+fn unchecked<'a>(cs: &[&'a Const], env: &Env, confirmed: &FxHashSet<Confirmed>) -> Vec<&'a Const> {
+    let pending: Vec<_> = cs.iter().copied().filter(|c| !confirmed.contains(&key(env, c.name))).collect();
     if pending.iter().all(|c| !matches!(c.kind, Kind::Induct { .. } | Kind::Ctor { .. } | Kind::Rec { .. })) {
         return pending;
     }
@@ -371,7 +430,7 @@ fn unchecked<'a>(cs: &[&'a Const], confirmed: &FxHashSet<Name>) -> Vec<&'a Const
         _ => None,
     };
     let needed: FxHashSet<_> = pending.iter().filter_map(|c| block(c)).collect();
-    cs.iter().copied().filter(|c| !confirmed.contains(&c.name) || block(c).is_some_and(|b| needed.contains(&b))).collect()
+    cs.iter().copied().filter(|c| !confirmed.contains(&key(env, c.name)) || block(c).is_some_and(|b| needed.contains(&b))).collect()
 }
 
 impl Drop for Worker {
@@ -415,7 +474,16 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
         let request = receive(input)?;
         if matches!(request, Request::Quit) { return Ok(()) }
         let result = match request {
-            Request::BeginModule => module.begin(kernel).map(|()| Vec::new()),
+            Request::BaseModules(imports) => kernel.input.base_modules(&imports).map(|()| Vec::new()).map_err(|e| e.to_string()),
+            Request::BaseOwner(n, m) => {
+                let st = store.as_mut().unwrap();
+                let n = intern(st, n);
+                let h = kernel.to.name(st, &mut kernel.input, n);
+                kernel.input.base_owner(h, m).map(|()| Vec::new()).map_err(|e| e.to_string())
+            }
+            Request::BeginModule { module: m, imports } => module.begin(kernel)
+                .and_then(|()| kernel.input.enter_module(m, &imports).map_err(|e| e.to_string()))
+                .map(|()| Vec::new()),
             Request::CommitModule => module.commit(kernel).map(|()| Vec::new()),
             Request::RollbackModule => module.rollback(kernel).map(|()| Vec::new()),
             Request::Check(bytes) => {
@@ -561,10 +629,10 @@ mod tests {
         let bad = Const { name: st.names.of("bad"), kind: Kind::Thm { value: prop }, ..kept.clone() };
         let mut input = Vec::new();
         let packet = |c: &Const| Writer::transport(&st, &[c]);
-        for request in [Request::Check(packet(&kept)), Request::BeginModule, Request::Check(packet(&pending)),
+        for request in [Request::Check(packet(&kept)), Request::BeginModule { module: 1, imports: Vec::new() }, Request::Check(packet(&pending)),
             Request::Check(packet(&bad)), Request::RollbackModule,
             Request::Declared(name(&st, kept.name)), Request::Declared(name(&st, pending.name)), Request::Declared(name(&st, bad.name)),
-            Request::BeginModule, Request::Check(packet(&standin)), Request::CommitModule,
+            Request::BeginModule { module: 2, imports: Vec::new() }, Request::Check(packet(&standin)), Request::CommitModule,
             Request::Declared(name(&st, pending.name)), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
@@ -599,7 +667,7 @@ mod tests {
         let aux = Const { name: st.names.of("aux"), ..prefix.clone() };
         let value = st.cnst(aux.name, &[]);
         let mut input = Vec::new();
-        for request in [Request::BeginModule, Request::Check(Writer::transport(&st, &[&prefix])),
+        for request in [Request::BeginModule { module: 3, imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&prefix])),
             Request::Query(Writer::transport(&st, &[&aux, &Const { name: Name::ANON, kind: Kind::Def { value, hints: Hints::Opaque }, ..prefix.clone() }])),
             Request::Query(Writer::transport(&st, &[&aux, &Const { name: Name::ANON, kind: Kind::Def { value: prop, hints: Hints::Opaque }, ..prefix.clone() }])),
             Request::Check(Writer::transport(&st, &[&suffix])), Request::RollbackModule,
@@ -630,7 +698,7 @@ mod tests {
         let good = Const { name: st.names.of("good"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         let bad = Const { name: st.names.of("bad"), kind: Kind::Thm { value: prop }, ..good.clone() };
         let mut input = Vec::new();
-        for request in [Request::BeginModule, Request::Check(Writer::transport(&st, &[&bad])),
+        for request in [Request::BeginModule { module: 4, imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&bad])),
             Request::Check(Writer::transport(&st, &[&good])), Request::CommitModule,
             Request::Declared(name(&st, good.name)), Request::Declared(name(&st, bad.name)), Request::Quit] {
             send(&mut input, &request).unwrap();
@@ -666,7 +734,7 @@ mod tests {
         let constructor = Const { name: ctor, ty: unit,
             kind: Kind::Ctor { induct: root, cidx: 0, nparams: 0, nfields: 0 }, ..prefix.clone() };
         let mut input = Vec::new();
-        for request in [Request::BeginModule, Request::Check(Writer::transport(&st, &[&prefix])),
+        for request in [Request::BeginModule { module: 5, imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&prefix])),
             Request::Inductive(Writer::transport(&st, &[&block, &constructor])),
             Request::Check(Writer::transport(&st, &[&suffix])), Request::RollbackModule,
             Request::Declared(name(&st, prefix.name)), Request::Declared(name(&st, root)),
@@ -727,13 +795,14 @@ mod tests {
             kind: Kind::Ctor { induct: root, cidx: 0, nparams: 0, nfields: 0 }, ..block.clone() };
         let value = Const { name: instance, ty, kind: Kind::Axiom, ..block.clone() };
         let cs = [&block, &constructor, &value];
-        let confirmed = [root, ctor].into_iter().collect();
-        let pending = unchecked(&cs, &confirmed);
+        let env = Env::new(cs.iter().map(|c| (*c).clone()).collect());
+        let confirmed = [key(&env, root), key(&env, ctor)].into_iter().collect();
+        let pending = unchecked(&cs, &env, &confirmed);
         assert_eq!(pending.iter().map(|c| c.name).collect::<Vec<_>>(), [instance]);
-        assert!(unchecked(&cs[..2], &confirmed).is_empty());
+        assert!(unchecked(&cs[..2], &env, &confirmed).is_empty());
 
         // An incomplete confirmation still has to transmit a decodable, whole inductive block.
-        let partial = unchecked(&cs, &[root].into_iter().collect());
+        let partial = unchecked(&cs, &env, &[key(&env, root)].into_iter().collect());
         let (_, decoded) = crate::ingest::read_module(Store::empty(), &Writer::transport(&st, &partial));
         assert_eq!(decoded.len(), 3);
         let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };

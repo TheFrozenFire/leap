@@ -80,7 +80,7 @@ impl Meta {
     pub fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String> {
         let kernel = self.kernel.as_mut().ok_or("no kernel")?;
         let before: Vec<Const> = self.kernel_pending.iter().filter_map(|&n| self.env.get(n).cloned()).collect();
-        kernel.check(&self.st, &before.iter().collect::<Vec<_>>())?;
+        kernel.check(&self.st, &self.env, &before.iter().collect::<Vec<_>>())?;
         let env = &self.env;
         let container = |n: Name| env.get(n).cloned();
         // Raw inductive blocks take addDecl’s synchronous path and retain their kernel form in the export.
@@ -116,7 +116,15 @@ impl Meta {
         }
         // A name a module outside this one's import closure also defines (Lean allows that): both constants kept.
         let i = match self.env.index_of(c.name) {
-            Some(j) if !self.sees_const(j) => self.env.push_repeated(c.clone()),
+            Some(j) if !self.sees_const(j) => {
+                // A dependency's constant belongs to its module for the kernel before another module's of its name.
+                if j < self.env.imported_len() && !self.env.is_repeated(c.name)
+                    && let (Some(k), Some(ms)) = (self.kernel.as_mut(), self.modules.as_ref())
+                {
+                    k.base_owner(&self.st, c.name, ms.of_const(j)).expect("the kernel takes a base constant's module");
+                }
+                self.env.push_repeated(c.clone())
+            }
             _ => self.env.push(c.clone()),
         };
         if self.environment_limit != usize::MAX { self.environment_limit = self.env.len(); }
