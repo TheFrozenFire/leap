@@ -857,25 +857,25 @@ pub(super) fn instantiate_lmvars<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64
 /// The scopes' option objects kept by `frame_options` at most.
 const FRAME_OPTIONS_KEPT: usize = 64;
 
-/// `Leap.keptFrameOptions (opts) (traces) (forwarded)` (`opts`, `traces` borrowed): `Leap.frameOptionsOf`, kept for
+/// `Leap.keptFrameOptions (opts) (traces)` (`opts`, `traces` borrowed): `Leap.frameOptionsOf`, kept for
 /// each options object while no trace class is enabled (the scopes' options objects are the host's, memoized).
 fn frame_options<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (opts, traces, forwarded) = (a[0] as O, a[1] as O, a[2] != 0);
+    let (opts, traces) = (a[0] as O, a[1] as O);
     let keep = is_scalar(traces);
-    if keep && let Some(&(_, _, v)) = rt.host.frame_options.iter().find(|&&(o, f, _)| o == opts && f == forwarded) {
+    if keep && let Some(&(_, v)) = rt.host.frame_options.iter().find(|&&(o, _)| o == opts) {
         inc(v);
         return Ok(v as u64);
     }
     let f = rt.find_str("Leap.frameOptionsOf").expect("Leap.frameOptionsOf");
-    let args = [super::env::borrowed_argument(rt, f, 0, opts), super::env::borrowed_argument(rt, f, 1, traces), forwarded as u64];
+    let args = [super::env::borrowed_argument(rt, f, 0, opts), super::env::borrowed_argument(rt, f, 1, traces)];
     let v = rt.call(f, &args)? as O;
     if keep {
         if rt.host.frame_options.len() == FRAME_OPTIONS_KEPT {
-            for (o, _, v) in rt.host.frame_options.drain(..) { dec(o); dec(v); }
+            for (o, v) in rt.host.frame_options.drain(..) { dec(o); dec(v); }
         }
         inc(opts);
         inc(v);
-        rt.host.frame_options.push((opts, forwarded, v));
+        rt.host.frame_options.push((opts, v));
     }
     Ok(v as u64)
 }
@@ -1592,11 +1592,9 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let outer_suppress = std::mem::replace(&mut rt.host.elab().suppress_elab_errors, suppress);
     let outer_parser_entries = std::mem::take(&mut rt.host.forwarded_parser_entries);
     let forward_depth = rt.host.forward_depth;
-    let f = rt.host.fns.begin_forward;
-    let begun = rt.call(f, &[bx(0) as u64, bx(0) as u64]).map(|_| ());
     rt.host.forward_depth += 1;
     let scope = super::messages::enter(rt, super::messages::Caller::Command(s_ref));
-    let r = begun.and_then(|()| forwarded_command(rt, a, &stx));
+    let r = forwarded_command(rt, a, &stx);
     let messages = super::messages::leave(rt, scope);
     rt.host.forward_depth = forward_depth;
     rt.host.command = command;
@@ -1633,8 +1631,6 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         *cell_val(s_ref) = st;
     }
     scopes?;
-    let f = rt.host.fns.end_forward;
-    rt.call(f, &[bx(0) as u64, bx(0) as u64])?;
     messages?;
     match r? {
         Ok(Some(report)) => super::kernel_exception::log(rt, a, &report),
