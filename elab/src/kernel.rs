@@ -1008,13 +1008,14 @@ impl crate::meta::Meta {
 
     /// mk_rec_infos and mk_rec_rules reduce a recursive field in the context of the
     /// earlier constructor arguments before introducing that field's induction-hypothesis binders.
-    fn recursor_minor(&mut self, ctor: Name, ty: Expr, nparams: usize, nfields: usize, family: Name, minor_ty: Expr) -> Result<Minor, String> {
+    fn recursor_minor(&mut self, ctor: Name, ty: Expr, nparams: usize, nfields: usize, family: Name, minor_ty: Expr, outer: Option<(Expr, usize)>) -> Result<Minor, String> {
         let mut minor = Minor::of(&mut self.st, ctor, ty, nparams, nfields, family);
         let recursive = minor.recursive_fields(&self.st, minor_ty);
         let Some(&last) = recursive.last() else { return Ok(minor) };
         let saved = self.lctx;
-        let mut locals = Vec::new();
-        let mut ids = Vec::new();
+        // A specialized nested constructor still refers to the enclosing block's parameters.
+        let mut locals = outer.map_or_else(Vec::new, |(header, count)| self.forall_bounded(header, count));
+        let mut ids: Vec<_> = locals.iter().map(|&x| self.fvar_id(x)).collect();
         let mut body = ty;
         let mut fields = recursive.into_iter().peekable();
         let result = (|| {
@@ -1065,7 +1066,7 @@ impl crate::meta::Meta {
             for c in ctors {
                 let ctor = by_name[c];
                 let Kind::Ctor { nfields, .. } = ctor.kind else { unreachable!() };
-                minors.push(self.recursor_minor(ctor.name, ctor.ty, nparams, nfields as usize, t.name, minor_doms[minors.len()])?);
+                minors.push(self.recursor_minor(ctor.name, ctor.ty, nparams, nfields as usize, t.name, minor_doms[minors.len()], None)?);
                 ctor_types.push((ctor.ty, nparams as u32));
             }
             minor_ranges.push(start..minors.len());
@@ -1086,7 +1087,7 @@ impl crate::meta::Meta {
                 let ty = self.st.instantiate_lparams(ty, &lparams, &occurrence.levels);
                 let ty = instantiate_params(&mut self.st, ty, &occurrence.params);
                 ctor_types.push((ty, 0));
-                minors.push(self.recursor_minor(k, ty, 0, nfields as usize, occurrence.container, minor_doms[minors.len()])?);
+                minors.push(self.recursor_minor(k, ty, 0, nfields as usize, occurrence.container, minor_doms[minors.len()], Some((headers[0], nparams)))?);
             }
             minor_ranges.push(start..minors.len());
         }
