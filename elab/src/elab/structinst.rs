@@ -949,10 +949,24 @@ impl<C: Core> Elab<C> {
             Some(p) => p,
             None => self.m.st().names.append_scoped(s, f),
         };
-        let dfn = self.m.st().names.str_scoped(base, suffix);
-        self.structure_aux_info(dfn).map(|c| c.name)
+        self.projection_auxiliary(base, suffix)
     }
 
+    fn projection_auxiliary(&mut self, proj: Name, suffix: &str) -> Option<Name> {
+        let name = self.m.st().names.str_scoped(proj, suffix);
+        self.structure_aux_info(name).map(|c| c.name)
+    }
+
+    /// The stock metadata export queries the declaration environment for each projection's auxiliary names.
+    pub(crate) fn structure_field_auxiliaries(&mut self, fields: &mut [crate::record::Field]) {
+        for f in fields {
+            f.default = self.projection_auxiliary(f.proj_fn, "_default");
+            f.inherited_default = if f.default.is_none() {
+                self.projection_auxiliary(f.proj_fn, "_inherited_default")
+            } else { None };
+            f.auto_param = self.projection_auxiliary(f.proj_fn, "_autoParam");
+        }
+    }
 
     /// Instantiate the structure parameters, then bind fields by name until the default's body.
     /// Structure declarations infer the universe arguments. An instance already has its constructor's levels.

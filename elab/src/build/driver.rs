@@ -526,7 +526,6 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     for (key, value) in &e.project_options { e.m.project_opts.set(key, value); }
     e.m.opts = e.m.project_opts;
     let (mut consts, mut entries, mut parser_entries) = (Vec::new(), Vec::new(), Vec::new());
-    let mut keyed_entries: rustc_hash::FxHashSet<String> = Default::default();
     let aliases = std::rc::Rc::new(cx.ps.alias_info.clone());
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     for k in 0.. {
@@ -623,27 +622,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
                 }
             }
             consts.extend(effects.consts);
-            // A declaration's entry of a map or tag extension (`MapDeclarationExtension`, `TagAttribute`) is one per
-            // declaration: a realization repeated on another branch adds none.
-            for rec in effects.entries {
-                use crate::record::{Record, Tag};
-                if let Record::Reducibility { name, status, scope: None } = &rec {
-                    let key = crate::run::name_json(&e.m.st.names, *name);
-                    entries.retain(|e: &serde_json::Value| {
-                        !(e.get("reducibility") == Some(&key) && e.get("scope") == Some(&serde_json::Value::Null))
-                    });
-                    if status != "semireducible" {
-                        entries.push(rec.to_json(&e.m.st.names));
-                    }
-                    continue;
-                }
-                let keyed = matches!(rec, Record::CongrKinds { .. } | Record::FunIndInfo { .. } | Record::Eqns { .. }
-                    | Record::Tag(Tag::Defeq | Tag::BackwardDefeq | Tag::MatchPattern, _));
-                let rec = rec.to_json(&e.m.st.names);
-                if !keyed || keyed_entries.insert(rec.to_string()) {
-                    entries.push(rec);
-                }
-            }
+            entries.extend(effects.entries);
             let handler: std::rc::Rc<str> = "".into();
             for (at, (c, scope)) in effects.commands.into_iter().enumerate() {
                 todo.insert(at, (c, handler.clone(), Some(scope)));
@@ -671,6 +650,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     if let Err(x) = end {
         return Status::Failed { stage: "elaborate", command: None, line: None, kind: None, reason: message(e, x) };
     }
+    let entries = module_records(e, entries);
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
     if !refs.is_empty() {
         // The kernel checks while the caller writes the module's persistent-extension entries.
@@ -713,6 +693,35 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     let s = finish(cx, m, stock, &refs, &entries, &parser, stages);
     cx.export.add(m.to_string(), parser);
     s
+}
+
+/// Serialize extension entries in registration order. Environment queries used by the stock exporter
+/// (including field defaults) see all declarations in the completed module.
+fn module_records(elab: &mut crate::elab::Elab<crate::meta::Meta>, records: Vec<crate::record::Record>) -> Vec<serde_json::Value> {
+    use crate::record::{Record, Tag};
+    let mut last_reducibility = rustc_hash::FxHashMap::default();
+    for (i, rec) in records.iter().enumerate() {
+        if let Record::Reducibility { name, scope: None, .. } = rec {
+            last_reducibility.insert(*name, i);
+        }
+    }
+    let mut keyed_entries = rustc_hash::FxHashSet::default();
+    let mut entries = Vec::with_capacity(records.len());
+    for (i, mut rec) in records.into_iter().enumerate() {
+        match &mut rec {
+            Record::Reducibility { name, status, scope: None } if last_reducibility[name] != i || status == "semireducible" => continue,
+            Record::Structure { fields, .. } => elab.structure_field_auxiliaries(fields),
+            _ => {}
+        }
+        // Map and tag extensions export one registration when separate branches realize the same declaration.
+        let keyed = matches!(rec, Record::CongrKinds { .. } | Record::FunIndInfo { .. } | Record::Eqns { .. }
+            | Record::Tag(Tag::Defeq | Tag::BackwardDefeq | Tag::MatchPattern, _));
+        let json = rec.to_json(&elab.m.st.names);
+        if !keyed || keyed_entries.insert(json.to_string()) {
+            entries.push(json);
+        }
+    }
+    entries
 }
 
 /// Send the completed command's declarations while the next command elaborates. The module transaction

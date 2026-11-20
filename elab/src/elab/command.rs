@@ -1327,8 +1327,7 @@ impl<C: Core> Elab<C> {
             let lparams = me.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
             for default in std::mem::take(&mut state.defaults) {
                 let (field, value) = (default.field, default.value);
-                let entry = fields.iter_mut().find(|f| f.name == field);
-                let proj = entry.as_ref().map(|f| f.proj_fn).unwrap_or_else(|| me.m.st().names.append_scoped(s, field));
+                let proj = fields.iter().find(|f| f.name == field).map(|f| f.proj_fn).unwrap_or_else(|| me.m.st().names.append_scoped(s, field));
                 let name = me.m.st().names.str_scoped(proj, if default.inherited { "_inherited_default" } else { "_default" });
                 use super::lean_meta::traces::Part;
                 me.structure_trace(&[Part::Text("default value after abstraction:"), Part::Indent(value)])?;
@@ -1338,17 +1337,10 @@ impl<C: Core> Elab<C> {
                 let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_ };
                 me.add_structure_derived(c, &[])?;
                 me.fork_command_aux_names(1);
-                if let Some(f) = entry {
-                    if default.inherited { f.inherited_default = Some(name); } else { f.default = Some(name); }
-                }
             }
             Ok(())
         })?;
-        for (field, c) in std::mem::take(&mut state.auto_params) {
-            if let Some(f) = fields.iter_mut().find(|f| f.name == field) {
-                f.auto_param = Some(c);
-            }
-        }
+        self.structure_field_auxiliaries(&mut fields);
         let mut parents = Vec::new();
         for p in &state.parents {
             let proj = self.m.st().names.append_scoped(s, p.field);
