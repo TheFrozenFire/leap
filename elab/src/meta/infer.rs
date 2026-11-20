@@ -14,7 +14,7 @@ impl Meta {
         if args.is_empty() || self.st.ex.closed(e) {
             return e;
         }
-        if !args.iter().any(|&a| matches!(self.st.get(a), E::Lam(..))) {
+        if !args.iter().any(|&a| self.st.is_beta_fn(a)) {
             return self.st.instantiate_rev(e, args);
         }
         let mut cache = self.st.pool.take();
@@ -583,6 +583,21 @@ mod tests {
     use super::*;
     use crate::env::{Const, Env, Store};
     use crate::info::ClassInfo;
+
+    #[test]
+    fn inferred_motive_beta_reduces_an_annotated_lambda_in_function_position() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let ty = m.st.prop();
+        let var = m.st.bvar(0);
+        let id = m.st.lam(Name::ANON, BI::Default, ty, var);
+        let annotation = m.st.kv(&[]);
+        let motive = m.st.mdata(annotation, id);
+        let x = m.st.fvar(0);
+        let body = m.st.apps(var, &[id, x]);
+        let expected = m.st.app(id, x);
+        assert_eq!(m.instantiate_beta_rev(body, &[motive]), expected);
+        assert_eq!(m.instantiate_beta_rev(var, &[motive]), motive);
+    }
 
     #[test]
     fn local_instance_type_can_reduce_to_a_class_under_a_binder() {

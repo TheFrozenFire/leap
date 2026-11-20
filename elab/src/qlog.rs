@@ -1609,6 +1609,11 @@ fn run_query(c: &mut Meta, q: &Query, logged: Res, changes: Vec<Change>, lens: &
             list.push(line);
         }
     }
+    // A stuck matcher WHNF can mention the fresh locals standing for its alternatives.
+    // Replay reuses the discarded IDs for the next logged query.
+    if m.fvars.len() > lens.0 {
+        m.caches.matcher.clear();
+    }
     m.fvars.truncate(lens.0);
     m.ctx_nodes.truncate(lens.1);
     m.clear_ctx_membership();

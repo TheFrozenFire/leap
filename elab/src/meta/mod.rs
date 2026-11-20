@@ -3,7 +3,6 @@
 //! synthesis) on the store's terms.
 pub mod aux;
 pub mod binding;
-pub mod boolcache;
 pub mod realize;
 pub mod defeq;
 pub mod discr;
@@ -22,6 +21,7 @@ pub mod localinst;
 mod ctx;
 mod termcache;
 mod visible;
+pub(crate) use visible::alpha_eq;
 #[cfg(test)]
 mod assignment_tests;
 

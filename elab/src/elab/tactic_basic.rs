@@ -1396,8 +1396,7 @@ impl<C: Core> Elab<C> {
 /// Lean's `Core.betaReduce`: every subterm that is a head beta redex reduced, the result again.
 fn beta_reduce_all(st: &mut crate::env::Store, e: Expr) -> Expr {
     st.replace(e, &mut |st, sub, _| {
-        let f = st.app_fn(sub);
-        if st.app_nargs(sub) > 0 && matches!(st.get(f), E::Lam(..)) {
+        if st.is_head_beta_target(sub) {
             let h = st.head_beta(sub);
             Some(beta_reduce_all(st, h))
         } else {

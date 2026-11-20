@@ -1571,7 +1571,6 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let outer_depth = std::mem::replace(&mut rt.host.sync.depth, 0);
     rt.host.sync.scanned_revision = None;
     let command = std::mem::replace(&mut rt.host.command, false);
-    let (outer_ns, outer_public, outer_expose) = (rt.host.elab().scope.ns, rt.host.elab().scope.public, rt.host.elab().scope.expose);
     let outer_parser_entries = std::mem::take(&mut rt.host.forwarded_parser_entries);
     let forward_depth = rt.host.forward_depth;
     let f = rt.host.fns.begin_forward;
@@ -1581,9 +1580,6 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let r = begun.and_then(|()| forwarded_command(rt, a, &stx));
     let messages = super::messages::leave(rt, scope);
     rt.host.forward_depth = forward_depth;
-    rt.host.elab().scope.ns = outer_ns;
-    rt.host.elab().scope.public = outer_public;
-    rt.host.elab().scope.expose = outer_expose;
     rt.host.command = command;
     for v in rt.host.sync.versions.drain(..) {
         dec(v.obj);
@@ -1600,6 +1596,8 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             dec(e);
         }
     }
+    // The scopes the command leaves are the caller's (`elabCommand` runs it on `Command.State.scopes`).
+    let scopes = super::scopes::all(rt);
     unsafe {
         let mut st = *cell_val(s_ref);
         if !is_exclusive(st) {
@@ -1608,8 +1606,13 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             st = c;
         }
         ctor_set(st, 4, bx(crate::elab::hygiene::next_scope() as usize));
+        if let Ok(l) = scopes {
+            dec(ctor_get(st, 2));
+            ctor_set(st, 2, l);
+        }
         *cell_val(s_ref) = st;
     }
+    scopes?;
     let f = rt.host.fns.end_forward;
     rt.call(f, &[bx(0) as u64, bx(0) as u64])?;
     messages?;
@@ -1629,15 +1632,12 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     // The command elaborates in the caller's environment: what Lean code added that it no longer sees is gone
     // (`#eval` runs its action after dropping its `_eval`), and the command's later epoch does not bring it back.
     super::forget_unseen(rt, 0, unsafe { ctor_get(state.0, 0) }).map_err(lean_rt::interp::Trap)?;
-    // In the current namespace of Lean's innermost scope (`withWeakNamespace` changes it).
-    let ns = unsafe { super::syntax::native_name(&mut rt.host, ctor_get(ctor_get(ctor_get(state.0, 2), 0), 2)) };
+    // In the caller's scopes (`Command.State.scopes`), which Lean code may have changed (`withWeakNamespace`,
+    // `withScope`, `modifyScope`, the commands it ran).
+    if let Err(e) = super::scopes::set_native(rt, unsafe { ctor_get(state.0, 2) })? {
+        return Ok(Err(e));
+    }
     let opts = rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O;
-    rt.host.elab().scope.ns = ns;
-    // And with the scope's visibility (`isPublic`), which names its declarations private or public.
-    let f = rt.find_str("Leap.commandScopePublic").expect("Leap.commandScopePublic");
-    rt.host.elab().scope.public = rt.call_borrowing(f, &[state.0 as u64])? != 0;
-    let f = rt.find_str("Leap.commandScopeExpose").expect("Leap.commandScopeExpose");
-    rt.host.elab().scope.expose = rt.call_borrowing(f, &[state.0 as u64])? != 0;
     let consts0 = rt.host.elab().effects.consts.len();
     let before = super::env::forwarded_start(rt);
     let parser0 = rt.host.elab().effects.parser.len();

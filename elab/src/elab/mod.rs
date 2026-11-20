@@ -122,7 +122,11 @@ pub struct Scope {
     pub noncomputable: bool,
     /// An enclosing `public section` (Lean's `Scope.isPublic`): in a `module` file, its declarations are public.
     pub public: bool,
-    /// The `variable`s in scope.
+    /// The `variable` binders as Lean keeps them (`Scope.varDecls`, after `replaceBinderAnnotation`).
+    pub var_decls: Vec<Syntax>,
+    /// One unique name per identifier of `var_decls` (`Scope.varUIds`).
+    pub var_uids: Vec<Name>,
+    /// The `variable`s in scope, from `var_decls` and `var_uids`.
     pub vars: Vec<decl::Var>,
     /// The `set_option`s in force, in order, over the project's options (Lean's `Scope.opts`).
     pub options: Vec<(String, String)>,
@@ -205,7 +209,6 @@ pub struct AttrCtx {
     pub aux_name_base: Name,
     pub aux_name_idx: usize,
     pub aux_name_parents: Vec<usize>,
-    pub exporting: bool,
 }
 
 pub struct Elab<C: Core> {
@@ -258,6 +261,8 @@ pub struct Elab<C: Core> {
     pub command_aux_name_idx: usize,
     /// The enclosing scopes, outermost first.
     pub scopes: Vec<command::OuterScope>,
+    /// Changes whenever `scopes` does (a scope pushed or popped, Lean's scopes taken up).
+    pub scope_generation: u64,
     /// The effects of the commands since `take_effects`.
     pub effects: command::CommandEffects,
     /// The parser state the current command was parsed in, for the syntax commands and quotations.
@@ -354,9 +359,8 @@ pub struct Elab<C: Core> {
     /// The definitions Lean's elaboration compiles, a group per `compileDecl` with whether it is in a `noncomputable
     /// section`, in order, until the command's constants are added.
     pub compile_queue: Vec<(Vec<Name>, bool)>,
-    /// The attributes Lean applies after the declaration is compiled (`afterCompilation`): applied by Lean's handler
-    /// once the command's definitions are compiled.
-    pub after_compile: Vec<(Name, crate::syntax::Syntax, String, AttrCtx)>,
+    /// The declaration's `afterCompilation` attributes, in source order.
+    pub after_compile: Vec<(Name, crate::syntax::Syntax, AttrCtx)>,
     /// The declarations given an inline attribute (the kind as `InlineAttributeKind` numbers them), set before the
     /// command's definitions are compiled: by an attribute application (`true`) or Lean's `setInlineAttribute`.
     pub inline_marks: Vec<(Name, u8, bool)>,
@@ -495,6 +499,16 @@ impl<C: Core> Elab<C> {
         old
     }
 
+    fn with_exporting<T>(&mut self, exporting: bool, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if !self.module_file || self.exporting() == exporting {
+            return f(self);
+        }
+        let saved = self.replace_exporting(exporting);
+        let result = f(self);
+        self.set_exporting(saved);
+        result
+    }
+
     pub fn new(mut m: C) -> Self {
         let k = Kinds::new(&mut m.st().names);
         Self::with_kinds(m, k)
@@ -512,6 +526,7 @@ impl<C: Core> Elab<C> {
             scope: Scope::default(),
             project_options: Vec::new(),
             scopes: Vec::new(),
+            scope_generation: 0,
             file_namespaces: rustc_hash::FxHashSet::default(),
             new_namespaces: Vec::new(),
             new_entries: Vec::new(),
