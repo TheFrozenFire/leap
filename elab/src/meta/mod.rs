@@ -54,15 +54,75 @@ pub struct ErrMsg(Box<ErrBody>);
 struct ErrBody {
     reference: Option<crate::syntax::Syntax>,
     text: String,
-    structure: Option<(Msg, Ctx)>,
+    structure: Option<Box<StructuredMessage>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct StructuredMessage {
+    pub base: Msg,
+    pub ctx: Ctx,
+    pub hints: Vec<DiagnosticHint>,
+}
+
+#[derive(Clone)]
+pub(crate) struct DiagnosticHint {
+    pub reference: crate::syntax::Syntax,
+    pub text: String,
+    pub suggestions: Vec<HintSuggestion>,
+}
+
+#[derive(Clone)]
+pub enum SuggestionReplacement {
+    Text(String),
+    Syntax(crate::name::Name, crate::syntax::Syntax),
+}
+
+/// A code action and its inline preview. Positions are UTF-8 offsets into the source file.
+#[derive(Clone)]
+pub struct HintSuggestion {
+    pub(crate) replacement: SuggestionReplacement,
+    pub(crate) span: Option<std::ops::Range<u32>>,
+    pub(crate) title: Option<String>,
+    pub(crate) without_diff: bool,
+}
+
+impl HintSuggestion {
+    pub fn text(text: impl Into<String>, span: std::ops::Range<u32>) -> Self {
+        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, without_diff: false }
+    }
+
+    /// Use Lean's category printer for the replacement and the hint's reference for the edit.
+    pub fn syntax(category: crate::name::Name, replacement: crate::syntax::Syntax) -> Self {
+        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, without_diff: false }
+    }
+
+    pub fn with_title(mut self, title: impl Into<String>) -> Self {
+        self.title = Some(title.into());
+        self
+    }
+
+    pub fn without_diff(mut self) -> Self {
+        self.without_diff = true;
+        self
+    }
 }
 
 /// A message's structure, for Lean code to raise the error as Lean does.
 #[derive(Clone)]
 pub enum Msg {
+    Text,
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
+}
+
+impl Msg {
+    pub(crate) fn roots(&self) -> &[crate::expr::Expr] {
+        match self {
+            Msg::Text => &[],
+            Msg::Throw { args, .. } => args,
+        }
+    }
 }
 
 /// The Lean core `MetaM` functions that raise native errors as Lean raises them.
@@ -70,6 +130,8 @@ pub enum Msg {
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
+    IntroAnnotation,
+    SubstInvalidEq,
     UnassignedLevels(LevelErrorSite),
     InductiveParamMismatch,
     InductiveParamMissing,
@@ -125,6 +187,8 @@ impl LeanThrow {
             LeanThrow::InductiveTypeLevel(_) => "Leap.throwInductiveTypeLevel",
             LeanThrow::InductiveFieldLevel(_) => "Leap.throwInductiveFieldLevel",
             LeanThrow::InductiveCtorLevel(_) => "Leap.throwInductiveCtorLevel",
+            LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
+            LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
         }
     }
 }
@@ -138,10 +202,19 @@ impl ErrMsg {
     }
     /// A message made of terms in local context `ctx`; `text` is how the engine shows it.
     pub fn structured(text: String, msg: Msg, ctx: Ctx) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text, structure: Some((msg, ctx)) }))
+        ErrMsg(Box::new(ErrBody { reference: None, text, structure: Some(Box::new(StructuredMessage { base: msg, ctx, hints: Vec::new() })) }))
     }
-    pub fn structure(&self) -> Option<&(Msg, Ctx)> {
-        self.0.structure.as_ref()
+    pub(crate) fn in_context(mut self, ctx: Ctx) -> Self {
+        self.0.structure.get_or_insert_with(|| Box::new(StructuredMessage { base: Msg::Text, ctx, hints: Vec::new() }));
+        self
+    }
+    pub fn with_hint(self, ctx: Ctx, reference: crate::syntax::Syntax, hint: impl Into<String>, suggestions: Vec<HintSuggestion>) -> Self {
+        let mut msg = self.in_context(ctx);
+        msg.0.structure.as_mut().unwrap().hints.push(DiagnosticHint { reference, text: hint.into(), suggestions });
+        msg
+    }
+    pub(crate) fn structure(&self) -> Option<&StructuredMessage> {
+        self.0.structure.as_deref()
     }
     pub fn into_text(self) -> String {
         self.0.text
@@ -344,6 +417,8 @@ pub struct Opts {
     pub synth_max_heartbeats: u64,
     /// `hygiene`
     pub hygiene: bool,
+    /// `tactic.hygienic`
+    pub tactic_hygienic: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
     /// `backward.proofsInPublic`
@@ -358,6 +433,9 @@ pub struct Opts {
     pub inductive_auto_promote_indices: bool,
     /// `bootstrap.inductiveCheckResultingUniverse`
     pub inductive_check_resulting_universe: bool,
+    pub strict_resolution_order: bool,
+    pub trace_resolution_order: bool,
+    pub trace_instance_name: bool,
     /// `genCtorIdx`
     pub gen_ctor_idx: bool,
     /// `genSizeOf`
@@ -388,6 +466,7 @@ impl Default for Opts {
             max_heartbeats: 200000,
             synth_max_heartbeats: 20000,
             hygiene: true,
+            tactic_hygienic: true,
             cleanup_let_to_have: true,
             proofs_in_public: false,
             private_in_public: false,
@@ -395,6 +474,9 @@ impl Default for Opts {
             max_rec_depth: 512,
             inductive_auto_promote_indices: true,
             inductive_check_resulting_universe: true,
+            strict_resolution_order: false,
+            trace_resolution_order: false,
+            trace_instance_name: false,
             gen_ctor_idx: true,
             gen_size_of: true,
             gen_injectivity: true,
@@ -420,6 +502,7 @@ impl Opts {
             "backward.inferInstanceAs.wrap.reuseSubInstances" => self.wrap_reuse_sub_instances = on,
             "Elab.async" => self.elab_async = on,
             "hygiene" => self.hygiene = on,
+            "tactic.hygienic" => self.tactic_hygienic = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
             "backward.privateInPublic" => self.private_in_public = on,
@@ -429,6 +512,9 @@ impl Opts {
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
             "bootstrap.inductiveCheckResultingUniverse" => self.inductive_check_resulting_universe = on,
             "inductive.autoPromoteIndices" => self.inductive_auto_promote_indices = on,
+            "structure.strictResolutionOrder" => self.strict_resolution_order = on,
+            "trace.Elab.instance.mkInstanceName" => self.trace_instance_name = on,
+            "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
             "genInjectivity" => self.gen_injectivity = on,
@@ -1041,6 +1127,18 @@ impl Meta {
     pub fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         self.push_local_kind(name, ty, val, bi, nondep, false)
     }
+    /// Add a declaration for the same Lean free variable to the current context.
+    /// The two engine declarations have independent types, values and instance indexes.
+    pub fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr {
+        let name = self.local_name(original, x);
+        let bi = self.local_bi(original, x);
+        let d = self.fdecl(x);
+        let alias = self.push_local_kind(name, ty, val, bi, d.nondep, d.impl_detail);
+        let root = self.st.fvar_root(x);
+        let id = self.fvar_id(alias);
+        self.st.fvar_alias.insert(id, root);
+        alias
+    }
     /// A term binder's local kind comes from the first name component, including for macro-scoped names.
     pub fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         let names = &self.st.names;
@@ -1140,6 +1238,43 @@ impl Meta {
         }
         false
     }
+    /// The immutable declaration representing this Lean FVarId in `ctx`.
+    pub fn local_fvar(&self, ctx: Ctx, x: u32) -> Option<u32> {
+        if ctx == UNDECLARED { return None; }
+        if self.ctx_contains(ctx, x) { return Some(x); }
+        if self.st.fvar_alias.is_empty() { return None; }
+        let root = self.st.fvar_root(x);
+        let mut c = ctx;
+        while c.0 != 0 {
+            let node = self.ctx_nodes[c.0 as usize];
+            if self.st.fvar_root(node.fvar) == root { return Some(node.fvar); }
+            c = node.prev;
+        }
+        None
+    }
+
+    /// Read an open term produced in another local context using this context's
+    /// declarations for the same Lean free variables. Unrelated variables stay free.
+    fn fvars_in_context(&mut self, ctx: Ctx, e: Expr) -> Expr {
+        if self.st.fvar_alias.is_empty() || !self.st.has_fvar(e) || ctx == UNDECLARED || ctx.0 == 0 {
+            return e;
+        }
+        let mut locals = FxHashMap::default();
+        let mut c = ctx;
+        while c.0 != 0 {
+            let node = self.ctx_nodes[c.0 as usize];
+            locals.entry(self.st.fvar_root(node.fvar)).or_insert(node.fvar);
+            c = node.prev;
+        }
+        self.st.replace(e, &mut |st, t, _| {
+            if !st.has_fvar(t) { return Some(t); }
+            if let E::FVar(x) = st.get(t) {
+                return Some(locals.get(&st.fvar_root(x)).map_or(t, |&local| st.fvar(local)));
+            }
+            None
+        })
+    }
+
     /// The newest declaration named `name`, indexed over persistent context prefixes.
     pub fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32> {
         if c.0 == 0 { return None; }

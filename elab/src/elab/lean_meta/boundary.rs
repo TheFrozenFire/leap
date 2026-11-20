@@ -1410,7 +1410,8 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut goals = super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) })?;
     let outer = enter_term_state(rt, a[4] as O);
     let trees0 = rt.host.elab().info.trees.len();
-    let r = super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals));
+    let r = with_error_recovery(rt, a[3] as O, |rt|
+        super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals)));
     leave_term_state(rt, a[4] as O, outer);
     let r = r?;
     if rt.trace_frames
@@ -1448,10 +1449,7 @@ fn hand_info_trees<C: Core>(rt: &mut Rt<H<C>>, trees0: usize, core_ref: O, ms_re
 fn error_roots(r: &Result<Expr, crate::meta::Ex>) -> Vec<Expr> {
     match r {
         Ok(e) => vec![*e],
-        Err(crate::meta::Ex::Error(m)) => match m.structure() {
-            Some((crate::meta::Msg::Throw { args, .. }, _)) => args.clone(),
-            None => Vec::new(),
-        },
+        Err(crate::meta::Ex::Error(m)) => m.structure().map_or_else(Vec::new, |s| s.base.roots().to_vec()),
         Err(_) => Vec::new(),
     }
 }
@@ -1466,24 +1464,63 @@ pub(super) struct Throw {
 }
 
 pub(super) fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R<Option<Throw>> {
-    let Some((crate::meta::Msg::Throw { lean, args }, ctx)) = m.structure() else { return Ok(None) };
-    let throw = rt.find_str(lean.name()).expect("a Lean function raising a native error");
-    // Its explicit terms after the erased type arguments, before the Meta and Core contexts, references and world.
-    let arity = rt.arity(throw).expect("IR of a Lean function raising a native error");
-    let owner = lean.owner();
-    let mut fixed: Vec<O> = vec![bx(0); arity - 5 - args.len() - usize::from(owner.is_some())];
-    if let Some(n) = owner { fixed.push(super::syntax::lean_name(&mut rt.host, n)); }
-    fixed.extend(args.iter().map(|&x| expr(&mut rt.host, x)));
-    let k = unsafe {
-        let c = alloc_closure(throw as usize, arity as u16, fixed.len() as u16);
-        for (i, &o) in fixed.iter().enumerate() {
+    use super::env::State;
+    use crate::meta::{Msg, SuggestionReplacement};
+    let Some(s) = m.structure() else { return Ok(None) };
+    let lean = match &s.base {
+        Msg::Text => "Leap.throwText",
+        Msg::Throw { lean, .. } => lean.name(),
+    };
+    let mut args: Vec<State> = match &s.base {
+        Msg::Text => vec![State(mk_string(m))],
+        Msg::Throw { lean, args } => {
+            let mut fixed: Vec<_> = lean.owner().map(|n| State(super::syntax::lean_name(&mut rt.host, n))).into_iter().collect();
+            fixed.extend(args.iter().map(|&x| State(expr(&mut rt.host, x))));
+            fixed
+        }
+    };
+    let mut k = meta_action(rt, lean, &mut args)?;
+    for hint in &s.hints {
+        let f = super::fun(rt, "Leap.nativeHintSuggestion");
+        let mut suggestions = Vec::with_capacity(hint.suggestions.len());
+        for suggestion in &hint.suggestions {
+            let replacement = State(match &suggestion.replacement {
+                SuggestionReplacement::Text(text) => super::syntax::mk(1, &[mk_string(text)]),
+                SuggestionReplacement::Syntax(cat, stx) => super::syntax::mk(0, &[
+                    super::syntax::lean_name(&mut rt.host, *cat), super::syntax::to_lean(&mut rt.host, stx),
+                ]),
+            });
+            let span = State(suggestion.span.as_ref().map_or(bx(0), |r| {
+                super::env::some(super::syntax::mk(0, &[bx(r.start as usize), bx(r.end as usize)]))
+            }));
+            let title = State(suggestion.title.as_ref().map_or(bx(0), |t| super::env::some(mk_string(t))));
+            suggestions.push(State(rt.call_borrowing(f, &[replacement.0 as u64, span.0 as u64, title.0 as u64,
+                u64::from(suggestion.without_diff)])? as O));
+        }
+        let edits = suggestions.into_iter().map(State::into_object).collect::<Vec<_>>();
+        let mut args = vec![k, State(super::syntax::to_lean(&mut rt.host, &hint.reference)),
+            State(mk_string(&hint.text)), State(lean_rt::prims::array::mk_array(&edits))];
+        k = meta_action(rt, "Leap.throwWithHint", &mut args)?;
+    }
+    let lctx = State::retain(super::state::lean_lctx(rt, s.ctx)?);
+    let insts = State::retain(super::state::lean_insts(rt, s.ctx)?);
+    Ok(Some(Throw { lean, k, lctx, insts }))
+}
+
+/// A partially applied MetaM function, including any erased type arguments before its fixed arguments.
+fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Vec<super::env::State>) -> R<super::env::State> {
+    let f = super::fun(rt, name);
+    let f = super::boxed_function(rt, f)?;
+    let arity = rt.arity(f).expect("MetaM function arity");
+    let nargs = arity - 5;
+    let erased = nargs.checked_sub(fixed.len()).expect("MetaM function arguments");
+    unsafe {
+        let c = alloc_closure(f as usize, arity as u16, nargs as u16);
+        for (i, o) in std::iter::repeat_n(bx(0), erased).chain(fixed.drain(..).map(super::env::State::into_object)).enumerate() {
             *closure_args(c).add(i) = o;
         }
-        super::env::State(c)
-    };
-    let lctx = super::env::State::retain(super::state::lean_lctx(rt, *ctx)?);
-    let insts = super::env::State::retain(super::state::lean_insts(rt, *ctx)?);
-    Ok(Some(Throw { lean: lean.name(), k, lctx, insts }))
+        Ok(super::env::State(c))
+    }
 }
 
 /// Error `e` for Lean code in the caller's Meta and Core contexts: a structured error raised as Lean raises it
@@ -1680,6 +1717,15 @@ const TERM_CTX_HOLES_AS_SYNTHETIC_OPAQUE: usize = 9;
 /// The offset of `Term.Context.ignoreTCFailures` among the same `Bool`s.
 const TERM_CTX_IGNORE_TC_FAILURES: usize = 6;
 
+/// Use the Lean caller's recovery policy for the entire native term operation, including postponed work.
+fn with_error_recovery<C: Core, T>(rt: &mut Rt<H<C>>, ctx: O, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
+    let recover = unsafe { *ctor_scalar(ctx, ctor_num_objs(ctx), 1) != 0 };
+    let outer = std::mem::replace(&mut rt.host.elab().err_to_sorry, recover);
+    let result = f(rt);
+    rt.host.elab().err_to_sorry = outer;
+    result
+}
+
 /// The caller's `Term.Context.ignoreTCFailures` (`term_ctx` borrowed) in force natively; the native one, to restore.
 fn enter_ignore_tc_failures<C: Core>(rt: &mut Rt<H<C>>, term_ctx: O) -> bool {
     let on = unsafe { *ctor_scalar(term_ctx, ctor_num_objs(term_ctx), TERM_CTX_IGNORE_TC_FAILURES) != 0 };
@@ -1763,8 +1809,8 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let pending = enter_term_state(rt, a[5] as O);
     let trees0 = rt.host.elab().info.trees.len();
     let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
-    let r = with_term_levels(rt, a[5] as O, |rt|
-        super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0)));
+    let r = with_error_recovery(rt, a[4] as O, |rt| with_term_levels(rt, a[5] as O, |rt|
+        super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0))));
     rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[5] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[9] as O).map(|c| r.and_then(|x| c.map(|()| x))));
@@ -1803,8 +1849,8 @@ fn elab_do<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let pending = enter_term_state(rt, a[3] as O);
     let trees0 = rt.host.elab().info.trees.len();
     let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
-    let r = with_term_levels(rt, a[3] as O, |rt|
-        super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.elab_do(&stx, expected)));
+    let r = with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
+        super::options::with_core(rt, a[6] as O, a[7] as O, |e| e.elab_do(&stx, expected))));
     rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[3] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
@@ -1848,7 +1894,8 @@ fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::P
     let r = super::register_pending(rt, unsafe { ctor_get(out, 0) });
     dec(out);
     let trees0 = rt.host.elab().info.trees.len();
-    let r = r.and_then(|()| super::options::with_core(rt, c[4] as O, c[5] as O, |e| e.synthesize_stuck_tc(postpone, ignore_stuck_tc)));
+    let r = r.and_then(|()| with_error_recovery(rt, c[0] as O, |rt|
+        super::options::with_core(rt, c[4] as O, c[5] as O, |e| e.synthesize_stuck_tc(postpone, ignore_stuck_tc))));
     rt.host.elab().ignore_tc_failures = outer_ignore;
     leave_term_state(rt, c[1] as O, outer);
     let r = r?;

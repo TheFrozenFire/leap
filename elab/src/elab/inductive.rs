@@ -49,7 +49,6 @@ struct Constructor {
 /// An inherited structure at its universes and parameters, with its constructor-valued local.
 struct Ancestor {
     s: Name,
-    us: Vec<Level>,
     args: Vec<Expr>,
     local: Option<Expr>,
 }
@@ -93,6 +92,12 @@ pub(super) struct StructureState {
 pub(super) struct InductiveBlock {
     pub constants: Vec<Const>,
     pub structures: Vec<(Name, StructureState)>,
+}
+
+pub(super) struct ResolutionOrder {
+    pub names: Vec<Name>,
+    /// Each relaxed choice and the heads whose constraints it broke, in Lean name order.
+    pub conflicts: Vec<(Name, Vec<Name>)>,
 }
 
 #[derive(Default)]
@@ -532,6 +537,10 @@ impl<C: Core> Elab<C> {
                         Some(t) => me.elab_type(t)?,
                         None => me.m.new_type_mvar(),
                     };
+                    let inst = me.m.instantiate_mvars(t);
+                    me.register_custom_error_if_mvar(inst, ty_stx.as_ref().unwrap_or(&id), |el| {
+                        format!("Failed to infer type of field `{}`", el.m.st_ref().names.display(n)).into()
+                    });
                     // `synthesizeSyntheticMVarsNoPostponing`, default instances included, before the auto-bound
                     // implicits are added.
                     me.synthesize(Postpone::No)?;
@@ -567,7 +576,7 @@ impl<C: Core> Elab<C> {
         }
         members.state.defaults = self.elab_field_defaults(&defaults, &members)?;
         let direct: Vec<_> = parents_with_locals.iter().map(|&(_, parent, _)| parent).collect();
-        let order = self.structure_resolution_order(name, &direct);
+        let order = self.structure_resolution_order(name, &direct, false).names;
         self.resolve_field_defaults(&mut members, &order[1..])?;
         let mut auto_params = Vec::new();
         for (index, &field) in members.stored.iter().enumerate() {
@@ -668,7 +677,11 @@ impl<C: Core> Elab<C> {
                 let v = self.elab_ensuring(stx, Some(ty))?;
                 self.synthesize(Postpone::No)?;
                 let v = self.m.mk_lambda(&ys, v)?;
-                Ok(self.m.instantiate_mvars(v))
+                let v = self.m.instantiate_mvars(v);
+                self.register_custom_error_if_mvar(v, stx, |el| {
+                    format!("Failed to infer default value for field `{}`", el.m.st_ref().names.display(*n)).into()
+                });
+                Ok(v)
             })();
             self.m.set_lctx(saved);
             values.push((*n, r?));
@@ -753,25 +766,42 @@ impl<C: Core> Elab<C> {
         self.reduce_field_projs(e, &names)
     }
 
-    /// Lean's relaxed structure resolution order. Direct parents constrain the merge before inherited orders.
-    pub(super) fn structure_resolution_order(&self, s: Name, direct: &[Name]) -> Vec<Name> {
-        let mut lists = vec![direct.to_vec()];
+    /// Merge the direct parent order first, followed by each parent's cached linearization.
+    /// When constraints conflict, drop trailing rows from consideration until a head is admissible.
+    pub(super) fn structure_resolution_order(&self, s: Name, direct: &[Name], strict: bool) -> ResolutionOrder {
+        let mut rows = Vec::with_capacity(direct.len() + 1);
+        if !direct.is_empty() { rows.push(direct.to_vec()); }
         for &parent in direct {
-            let order = self.m.info().structures.get(&parent).map(|si| si.resolution_order.clone()).unwrap_or_default();
-            lists.push(if order.is_empty() { vec![parent] } else { order });
+            let inherited = self.m.info().structures.get(&parent).map(|si| si.resolution_order.as_slice());
+            rows.push(match inherited {
+                Some(order) if !order.is_empty() => order.to_vec(),
+                _ => vec![parent],
+            });
         }
-        let mut order = vec![s];
-        lists.retain(|l| !l.is_empty());
-        while !lists.is_empty() {
-            let head = (1..=lists.len()).rev().find_map(|n| {
-                let prefix = &lists[..n];
-                prefix.iter().map(|l| l[0]).find(|&h| !prefix.iter().any(|l| l[1..].contains(&h)))
-            }).expect("one list always has a consistent head");
-            order.push(head);
-            for l in &mut lists { l.retain(|&p| p != head); }
-            lists.retain(|l| !l.is_empty());
+        let mut names = vec![s];
+        let mut conflicts = Vec::new();
+        while !rows.is_empty() {
+            let (head, used) = (1..=rows.len()).rev().find_map(|count| {
+                let prefix = &rows[..count];
+                prefix.iter().enumerate().find_map(|(i, row)| {
+                    let head = row[0];
+                    prefix.iter().enumerate().all(|(j, r)| i == j || !r[1..].contains(&head))
+                        .then_some((head, count))
+                })
+            }).expect("a single row always admits its own head");
+            if strict && used != rows.len() {
+                let mut before: Vec<_> = rows.iter().filter(|r| r[1..].contains(&head)).map(|r| r[0]).collect();
+                before.sort_unstable_by(|&a, &b| crate::level::name_cmp(&self.m.st_ref().names, a, b));
+                before.dedup();
+                conflicts.push((head, before));
+            }
+            names.push(head);
+            rows.retain_mut(|row| {
+                row.retain(|&parent| parent != head);
+                !row.is_empty()
+            });
         }
-        order
+        ResolutionOrder { names, conflicts }
     }
 
     /// Resolve value and tactic defaults together, before making either constructor. An explicit default
@@ -791,9 +821,9 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 if let Some(dfn) = self.field_default_fn(s, f, "_default")
-                    && let Some(value) = self.instantiate_default_fn(dfn, &parent.us, &parent.args, &locals)?
+                    && let Some(default) = self.instantiate_default_fn(dfn, None, &parent.args, |n| locals.iter().find(|(k, _)| *k == n).map(|&(_, v)| v))?
                 {
-                    let value = self.parents_as_ctors(value, ancestors);
+                    let value = self.parents_as_ctors(default.value, ancestors);
                     let typed: Vec<_> = fields.iter().map(|&x| {
                         let ty = self.m.fdecl(self.m.fvar_id(x)).ty;
                         (x, self.parents_as_ctors(ty, ancestors))
@@ -809,47 +839,6 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(())
-    }
-
-    /// Lean's `getFnForFieldUsing?` for an ancestor's value or tactic default.
-    fn field_default_fn(&mut self, s: Name, f: Name, suffix: &str) -> Option<Name> {
-        let proj = self.m.info().structures.get(&s).and_then(|si| si.field(f)).map(|fi| fi.proj_fn);
-        let base = match proj {
-            Some(p) => p,
-            None => self.m.st().names.append(s, f),
-        };
-        let dfn = self.m.st().names.str(base, suffix);
-        self.m.find(dfn).is_some().then_some(dfn)
-    }
-
-    /// `instantiateStructDefaultValueFn?` at the levels `us` and parameters `params`, each field binder taking the
-    /// local of its name: the value without its `id` marker; `None` when it does not fit.
-    fn instantiate_default_fn(&mut self, dfn: Name, us: &[Level], params: &[Expr], locals: &[(Name, Expr)]) -> R<Option<Expr>> {
-        let lv = self.m.st().lv.list(us);
-        let Some(mut v) = self.m.instantiate_value(dfn, lv) else { return Ok(None) };
-        for &p in params {
-            let E::Lam(_, _, _, b) = self.m.st_ref().get(v) else { return Ok(None) };
-            v = self.m.st().instantiate1(b, p);
-        }
-        loop {
-            match self.m.st_ref().get(v) {
-                E::Lam(n, _, d, b) => {
-                    let Some(&(_, x)) = locals.iter().find(|(m, _)| *m == n) else { return Ok(None) };
-                    let xt = self.m.infer(x)?;
-                    if !self.m.is_def_eq(xt, d)? {
-                        return Ok(None);
-                    }
-                    v = self.m.st().instantiate1(b, x);
-                }
-                _ => {
-                    let (f, args) = self.m.st_ref().app_args(v);
-                    if args.len() == 2 && self.m.st_ref().const_name(f) == Some(self.m.k().id) {
-                        return Ok(Some(args[1]));
-                    }
-                    return Ok(Some(v));
-                }
-            }
-        }
     }
 
     /// Lean's `withParent` for a direct `extends` entry.
@@ -905,7 +894,7 @@ impl<C: Core> Elab<C> {
         let mut remaining = self.m.infer(ctor)?;
         let mut fields = Vec::new();
         let pos = members.ancestors.len();
-        members.ancestors.push(Ancestor { s, us: us.clone(), args: args.to_vec(), local: None });
+        members.ancestors.push(Ancestor { s, args: args.to_vec(), local: None });
         for &name in &si.field_names {
             let f = si.field(name).expect("field of a structure");
             let E::Pi(_, _, ty, rest) = self.m.st_ref().get(remaining) else { return err("expected a constructor field") };
@@ -1448,6 +1437,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `reduceFieldProjs`: applications of projection functions of the structures `ancestors` to their
     /// constructors reduced to the field, bottom-up, each result visited again.
     pub(super) fn reduce_field_projs(&mut self, e: Expr, ancestors: &[Name]) -> Expr {
+        let e = self.m.instantiate_mvars(e);
         let mut cache = rustc_hash::FxHashMap::default();
         self.reduce_field_projs_go(e, ancestors, &mut cache)
     }
@@ -1458,10 +1448,11 @@ impl<C: Core> Elab<C> {
         }
         let r = match self.m.st_ref().get(e) {
             E::App(..) => {
-                let (f, args) = self.m.st_ref().app_args(e);
-                let args = args.to_vec();
+                let (f, mut args) = self.m.st_ref().app_args(e);
                 let f = self.reduce_field_projs_go(f, ancestors, cache);
-                let args: Vec<Expr> = args.iter().map(|&a| self.reduce_field_projs_go(a, ancestors, cache)).collect();
+                for arg in &mut args {
+                    *arg = self.reduce_field_projs_go(*arg, ancestors, cache);
+                }
                 match self.field_proj_step(f, &args, ancestors) {
                     Some(r) => self.reduce_field_projs_go(r, ancestors, cache),
                     None => self.m.st().apps(f, &args),
@@ -1498,9 +1489,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `f args` reduced when `f` is a projection function of one of `ancestors` and its structure argument a full
-    /// application of the constructor: the field applied to the remaining arguments, beta-reduced. Lean's structure
-    /// instances state field types over the flat constructor, whose fields are bound variables that
-    /// `instantiateBetaRevRange` beta-reduces where they are applied; the fields here are locals or those values.
+    /// application of the constructor. Apply any remaining arguments to the selected field as in `mkAppN`.
     fn field_proj_step(&mut self, f: Expr, args: &[Expr], ancestors: &[Name]) -> Option<Expr> {
         let E::Const(c, _) = self.m.st_ref().get(f) else { return None };
         let p = self.m.info().projections.get(&c).copied()?;
@@ -1513,7 +1502,7 @@ impl<C: Core> Elab<C> {
         if !matches!(self.m.st_ref().get(h), E::Const(k, _) if k == p.ctor) || margs.len() != (nparams + nfields) as usize {
             return None;
         }
-        let field = margs[(p.nparams + p.i) as usize];
-        Some(self.m.st().beta(field, &args[p.nparams as usize + 1..]))
+        let field = *margs.get((p.nparams + p.i) as usize)?;
+        Some(self.m.st().apps(field, &args[p.nparams as usize + 1..]))
     }
 }
