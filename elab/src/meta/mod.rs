@@ -614,7 +614,8 @@ pub struct Meta {
     /// Lean's `zetaDeltaFVarIds` under `trackZetaDelta`: the let variables `whnf` unfolded.
     zeta_tracked: Option<FxHashSet<u32>>,
     /// Whether the running `whnf` or `isDefEq` unfolded a let variable whose value has metavariables: its result
-    /// then holds only while no assignment changes.
+    /// then holds only while no assignment changes. Every cache keyed on metavariable-free terms must respect it, as
+    /// a let variable reaches a later assignment through its value.
     whnf_let_mvar: bool,
     /// Inside match reduction below default transparency (Lean's `canUnfoldAtMatcher`).
     pub at_matcher: bool,
@@ -622,7 +623,9 @@ pub struct Meta {
     /// transparency's answer.
     pub can_unfold_custom: Option<CanUnfold>,
     /// The fresh names Lean's implementation of the engine's work so far would have drawn from Core's name generator
-    /// (Lean code calling the engine advances its generator by those of the call).
+    /// (Lean code calling the engine advances its generator by those of the call). A native port of a Lean function
+    /// reproduces the Lean state it touches besides its result (these names, caches, `zetaDeltaFVarIds`): equal
+    /// results with a shifted name generator still change later Lean output.
     pub lean_fresh: u64,
     /// The metavariables the running `mk_binding_vars` binds, which `elimMVarDeps` leaves alone.
     mvars_to_abstract: Vec<u32>,
