@@ -2538,7 +2538,6 @@ mod apply_tests {
         let sort = m.st.prop();
         let ty = m.new_type_mvar();
         let local = m.push_local_raw(Name::ANON, ty, None, BI::Default);
-        let original_ctx = m.lctx();
         let outer = m.new_mvar(sort, MKind::SyntheticOpaque);
         let inner = m.new_mvar(sort, MKind::SyntheticOpaque);
         let (E::MVar(ty_id), E::MVar(outer), E::MVar(inner)) = (m.st.get(ty), m.st.get(outer), m.st.get(inner)) else { unreachable!() };
@@ -2548,8 +2547,10 @@ mod apply_tests {
         let id = m.ctx_fvars(inner_ctx)[0];
         let version = m.st.fvar(id);
         assert_ne!(local, version);
-        assert!(m.is_sub_prefix(original_ctx, inner_ctx, &[]));
-        assert!(m.is_sub_prefix(inner_ctx, original_ctx, &[]));
+        let pending_outer = m.st.mvar(outer);
+        let pending_inner = m.st.mvar(inner);
+        assert_eq!(m.check_assignment(inner, &[], pending_outer).unwrap(), Some(pending_outer));
+        assert_eq!(m.check_assignment(outer, &[], pending_inner).unwrap(), Some(pending_inner));
         assert!(m.is_def_eq(local, version).unwrap());
         assert!(m.st.contains_fvar(local, id));
         let original = m.fvar_id(local);
