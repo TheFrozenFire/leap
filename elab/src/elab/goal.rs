@@ -882,6 +882,53 @@ mod intro_tests {
     use crate::{env::{Env, Store}, meta::Meta};
 
     #[test]
+    fn intro_typed_local_preserves_let_and_dependent_context_on_both_branches() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let one = el.m.st.lv.one();
+        let sort = el.m.st.sort(one);
+        let key = el.m.st.kv(&[]);
+        let wrapped = el.m.st.mdata(key, sort);
+        let a = el.m.n("A");
+        let z = el.m.n("z");
+        let v = el.m.n("v");
+        let tag = el.m.n("branch");
+        let x = el.m.push_local(a, sort, Some(prop), BI::Default, false);
+        let y = el.m.push_local(z, x, None, BI::Implicit, false);
+        let other = el.m.push_local(v, sort, None, BI::Default, false);
+        let original = el.m.lctx();
+        let goal = el.m.new_mvar_named(x, MKind::SyntheticOpaque, tag);
+        let g = el.mvar_id(goal);
+        let before = el.m.save();
+        let (s, next) = el.replace_local_defeq(g, el.m.fvar_id(x), wrapped).unwrap();
+        let alias = s[&el.m.fvar_id(x)];
+        let alias_id = el.m.fvar_id(alias);
+        let dependent = el.m.fvar_id(s[&el.m.fvar_id(y)]);
+        let ctx = el.m.mdecl(next).lctx;
+        assert_eq!(el.m.ctx_fvars(ctx), [alias_id, dependent, el.m.fvar_id(other)]);
+        assert_eq!(el.m.fdecl(alias_id).val, Some(prop));
+        assert_eq!(el.m.fdecl(alias_id).ty, wrapped);
+        assert_eq!(el.m.fdecl(dependent).ty, alias);
+        assert_eq!(el.m.fdecl(dependent).bi, BI::Implicit);
+        assert_eq!(el.m.mdecl(next).ty, alias);
+        assert_eq!(el.m.mdecl(next).user_name, tag);
+        assert_eq!(el.m.st.fvar_root(alias_id), el.m.fvar_id(x));
+        let (empty, unchanged) = el.replace_local_defeq(next, alias_id, wrapped).unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(unchanged, next);
+        el.m.assign(next, s[&el.m.fvar_id(y)]);
+        let proof = el.m.instantiate_mvars(goal);
+        let original_y = el.m.fvar_id(y);
+        assert_eq!(el.m.st.abstract_fvars(proof, &[original_y]), el.m.st.bvar(0));
+        el.m.restore(before);
+        el.enter_goal(g);
+        assert_eq!(el.m.lctx(), original);
+        assert_eq!(el.m.fdecl(el.m.fvar_id(x)).ty, sort);
+        assert_eq!(el.m.fdecl(el.m.fvar_id(y)).ty, x);
+        assert!(!el.m.is_assigned(g));
+    }
+
+    #[test]
     fn intro_telescope_substitutes_through_annotations_and_keeps_let_locals() {
         let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
         let prop = el.m.st.prop();

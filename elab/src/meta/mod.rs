@@ -960,6 +960,18 @@ impl Meta {
     pub fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         self.push_local_kind(name, ty, val, bi, nondep, false)
     }
+    /// Add a declaration for the same Lean free variable to the current context.
+    /// The two engine declarations have independent types, values and instance indexes.
+    pub fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr {
+        let name = self.local_name(original, x);
+        let bi = self.local_bi(original, x);
+        let d = self.fdecl(x);
+        let alias = self.push_local_kind(name, ty, val, bi, d.nondep, d.impl_detail);
+        let root = self.st.fvar_root(x);
+        let id = self.fvar_id(alias);
+        self.st.fvar_alias.insert(id, root);
+        alias
+    }
     /// A term binder's local kind comes from the first name component, including for macro-scoped names.
     pub fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         let names = &self.st.names;

@@ -1382,13 +1382,13 @@ impl<C: Core> Elab<C> {
             if self.m.collect_mvars(annotated).iter().any(|&m| m as usize >= first_mvar) {
                 return err("intro: the type annotation has unassigned metavariables");
             }
-            if self.m.instantiate_mvars(original) != annotated {
-                let (mapping, replaced) = self.replace_local_defeq(ng, x, annotated)?;
-                x = self.m.fvar_id(mapping[&x]);
-                ng = replaced;
-                goals[0] = ng;
-                self.enter_goal(ng);
+            let (mapping, replaced) = self.replace_local_defeq(ng, x, annotated)?;
+            if let Some(&var) = mapping.get(&x) {
+                x = self.m.fvar_id(var);
             }
+            ng = replaced;
+            goals[0] = ng;
+            self.enter_goal(ng);
         }
         let fvar = self.m.st().fvar(x);
         if subst {
