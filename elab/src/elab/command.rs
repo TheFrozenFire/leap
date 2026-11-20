@@ -640,7 +640,9 @@ impl<C: Core> Elab<C> {
         })();
         self.decl_attrs = false;
         applied?;
-        Ok(())
+        // `addPreDefInfo`.
+        let selection = self.declaration_selection_ref(&c.arg(1));
+        self.add_decl_binder_info(&selection, name, true)
     }
 
     /// The Markdown branch of Lean's `addDocString`, which later commands can look up by declaration name.
@@ -965,7 +967,7 @@ impl<C: Core> Elab<C> {
                 self.with_save_info_context(|me| {
                     for (decl, id) in binders {
                         let exporting = me.exporting() && !me.m.st_ref().names.is_private(decl);
-                        me.with_exporting(exporting, |me| me.inductive_binder_info(decl, id))?;
+                        me.with_exporting(exporting, |me| me.add_decl_binder_info(id, decl, false))?;
                     }
                     Ok(())
                 })?;
@@ -1027,8 +1029,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn collect_ctor_binder(binders: &mut Vec<InductiveBinder>, name: Name, id: Syntax) {
-        use crate::syntax::Info;
-        if matches!(id.1, Info::Orig { .. } | Info::Synth { canonical: true, .. }) {
+        if id.head_pos_canonical().is_some() {
             binders.push(InductiveBinder { name, id, constructor: true });
         }
     }
@@ -1052,7 +1053,7 @@ impl<C: Core> Elab<C> {
             let mut constructors = Vec::new();
             for binder in binders {
                 if me.info.enabled {
-                    me.inductive_binder_info(binder.name, &binder.id)?;
+                    me.add_decl_binder_info(&binder.id, binder.name, false)?;
                 }
                 if binder.constructor {
                     constructors.push(binder.name);
@@ -1060,14 +1061,6 @@ impl<C: Core> Elab<C> {
             }
             me.enable_inductive_realizations(constructors.into_iter())
         })
-    }
-
-    fn inductive_binder_info(&mut self, name: Name, id: &Syntax) -> R<()> {
-        let lparams = self.m.env().get(name).ok_or_else(|| Ex::Error(format!("unknown declaration '{}'", self.m.st_ref().names.display(name)).into()))?.lparams.clone();
-        let levels: Vec<_> = lparams.into_iter().map(|p| self.m.st().lv.param(p)).collect();
-        let c = self.m.st().cnst(name, &levels);
-        self.add_term_info(id, c, None, None, super::info_tree::Elaborator::Anonymous, true);
-        Ok(())
     }
 
     fn enable_inductive_realizations(&mut self, names: impl Iterator<Item = Name>) -> R<()> {
