@@ -122,10 +122,10 @@ impl<C: Core> Elab<C> {
         self.err_to_sorry = recover;
         self.tactic_recover = tactic_recover;
         self.run_tactics = saved_run;
-        let new = std::mem::replace(&mut self.pending, saved_pending);
-        self.pending.extend(new);
+        self.pending = saved_pending;
         self.m.set_lctx(saved_lctx);
-        if let Err(ex) = r {
+        // A tactic abort preserves its diagnostics, assignments, and current goals.
+        if let Err(ex) = r && !matches!(ex, Ex::AbortTactic) {
             self.log_auto_param_error(stx, kind)?;
             if !recover || !matches!(ex, Ex::Error(_) | Ex::Abort) { return Err(ex); }
             let root = self.m.st().mvar(mvar);
