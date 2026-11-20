@@ -939,7 +939,7 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     }
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
     // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.
-    let ir = crate::elab::lean_meta::module_ir_difference::<crate::meta::Meta>(m);
+    let ir = crate::elab::lean_meta::module_ir_difference(&mut cx.e, m);
     let ir_difference = match &ir {
         None => None,
         Some(Ok(d)) => d.summary(),

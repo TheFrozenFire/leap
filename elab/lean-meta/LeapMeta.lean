@@ -3,6 +3,7 @@ module
 public import Lean
 import all Lean.Elab.MutualInductive
 import Lean.Meta.PPBinder
+public import Lean.Compiler.LCNF.Internalize
 public import Lean.Compiler.Options
 public import Lean.Elab.PreDefinition.Structural.Eqns
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
@@ -1078,6 +1079,28 @@ unsafe def moduleEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension
 @[implemented_by moduleEntriesUnsafe]
 opaque moduleEntries (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
   Array EnvExtensionEntry
+
+/-- Compare the complete typed declarations after allocating their bound variables in a fresh
+local context. Each declaration starts with the same name generator. -/
+def sameLCNFDecl (lhs rhs : Compiler.LCNF.Decl pu) : CoreM Bool := do
+  return (← Compiler.LCNF.normalizeFVarIds lhs) == (← Compiler.LCNF.normalizeFVarIds rhs)
+
+/-- The persisted LCNF phase extensions store either pure declarations or impure signatures.
+A signature is the header of a declaration, so the same normalization covers its parameters. -/
+unsafe def sameLCNFEntries (env : Environment) (ext : Name)
+    (lhs rhs : Array EnvExtensionEntry) : IO Bool := do
+  let asDecl (entry : EnvExtensionEntry) : Compiler.LCNF.Decl .impure :=
+    { toSignature := unsafeCast entry, value := .extern { entries := [] }, inlineAttr? := none }
+  let compare : CoreM Bool := do
+    if lhs.size != rhs.size then return false
+    for l in lhs, r in rhs do
+      let same ← if ext == Compiler.LCNF.impureSigExt.name then
+          sameLCNFDecl (asDecl l) (asDecl r)
+        else
+          sameLCNFDecl (pu := .pure) (unsafeCast l) (unsafeCast r)
+      unless same do return false
+    return true
+  return (← compare.toIO { fileName := "", fileMap := default } { env }).1
 
 /-- The compilations `env`'s module postponed and has not resumed, each group once (not those of the modules it
 imports, which its importers take from those modules). -/

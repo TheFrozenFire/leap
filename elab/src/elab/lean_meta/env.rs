@@ -2767,6 +2767,23 @@ pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDiffe
             }
             out.missing = b.iter().map(|&d| name(d)).filter(|n| !ours_names.contains(n)).collect();
         } else if a.len() != b.len() || a.iter().zip(&b).any(|(&x, &y)| !cx.same(x, y)) {
+            // PhaseExt exports sorted arrays of typed LCNF declarations or signatures. Their
+            // bound variable IDs come from a file-wide generator private to the producer.
+            if matches!(ext.as_str(), "Lean.Compiler.LCNF.baseExt" | "Lean.Compiler.LCNF.monoExt" | "Lean.Compiler.LCNF.impureSigExt")
+                && a.len() == b.len()
+            {
+                let module = rt.host.elab().module;
+                let env = environment(rt, module).map_err(|lean_rt::interp::Trap(t)| t)?;
+                let f = rt.find_str("Leap.sameLCNFEntries").expect("Leap.sameLCNFEntries");
+                let name = rt.host.elab().n(ext);
+                let n = lean_name(&mut rt.host, name);
+                inc(n);
+                let left = State::retain(ours[ext]).into_object();
+                let right = State::retain(stock[ext]).into_object();
+                let value = helper(rt, f, &[env.into_object(), n, left, right, bx(0)]).map_err(|lean_rt::interp::Trap(t)| t)?;
+                let same = est_value(rt, value, "LCNF comparison").map_err(|lean_rt::interp::Trap(t)| t)?;
+                if unbx(same) != 0 { continue; }
+            }
             out.extensions.push(ext.clone());
         }
     }

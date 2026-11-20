@@ -1808,12 +1808,15 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path, co
 
 /// How the IR a file build exported for `module` differs from stock's `.ir` (`env::ir_difference`); `None` without the
 /// meta layer.
-pub fn module_ir_difference<C: Core>(module: &str) -> Option<Result<env::IrDifference, String>> {
+pub fn module_ir_difference<C: Core>(e: &mut Elab<C>, module: &str) -> Option<Result<env::IrDifference, String>> {
     let meta = Meta::<C>::get()?;
     if !file_build() {
         return None;
     }
-    Some(env::ir_difference(&mut meta.rt, module))
+    let saved = std::mem::replace(&mut meta.rt.host.elab, e);
+    let result = env::ir_difference(&mut meta.rt, module);
+    meta.rt.host.elab = saved;
+    Some(result)
 }
 
 /// With native code, compile the IR of the module the build just made, whose exports were written to `path` and mapped
