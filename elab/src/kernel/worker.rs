@@ -508,7 +508,8 @@ impl Kept {
 
 /// Whether the worker makes its open tentative layers part of the module before `request`.
 fn settles(request: &Request) -> bool {
-    !matches!(request, Request::Tentative(_) | Request::Retract(_) | Request::Declared(_))
+    // Queries roll back what they declare: they leave the layers open.
+    !matches!(request, Request::Tentative(_) | Request::Retract(_) | Request::Declared(_) | Request::Query(_) | Request::KernelQuery(..))
 }
 
 /// Keep unconfirmed declarations, retaining a whole inductive block when any of its members is needed by the
@@ -786,8 +787,7 @@ struct Tentative(Vec<ModuleCheckpoint>);
 impl Tentative {
     fn check(&mut self, kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<(), String> {
         let checkpoint = ModuleCheckpoint::new(kernel)?;
-        let result = kernel.to.declare(st, &mut kernel.input, cs)
-            .and_then(|()| kernel.input.flush().map_err(|e| e.to_string()));
+        let result = kernel.check_finished(st, cs);
         match result {
             Ok(()) => { self.0.push(checkpoint); Ok(()) }
             Err(e) => {

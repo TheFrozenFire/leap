@@ -262,7 +262,11 @@ impl ToKernel {
     pub fn constants(&mut self, st: &Store, k: &mut Input, cs: &[&Const]) -> Result<(), String> {
         let cp = k.checkpoint().map_err(|e| e.to_string())?;
         let memo = self.checkpoint();
-        let r = self.declare(st, k, cs).and_then(|()| k.commit_checkpoint(&cp).map_err(|e| e.to_string()));
+        // Committing finishes the checks: a typing failure found then has its structured exception too.
+        let r = self.declare(st, k, cs).and_then(|()| k.commit_checkpoint(&cp).map_err(|e| {
+            self.report = Some(self.report_of(st, k, &e));
+            e.to_string()
+        }));
         if r.is_err() {
             k.rollback(cp).expect("rollback to the checkpoint");
             self.rollback(memo);
@@ -1537,9 +1541,10 @@ impl crate::meta::Meta {
     /// context: the terms closed over the locals they reach, let values kept, and a reduct opened over them again.
     pub fn kernel_query(&mut self, terms: &[Expr], op: Op) -> crate::meta::R<Answer> {
         use crate::meta::{Ex, err};
-        let (xs, params, aux, _) = self.kernel_inputs(terms, None)?;
+        let terms: Vec<Expr> = terms.iter().map(|&t| self.instantiate_mvars(t)).collect();
+        let (xs, params, aux, _) = self.kernel_inputs(&terms, None)?;
         let mut closed = Vec::with_capacity(terms.len());
-        for &t in terms {
+        for &t in &terms {
             let c = self.mk_binding_ext(true, &xs, t, false, true, false)?;
             let c = self.st.strip_mdata(c);
             if self.st.ex.has_fvar(c) || self.st.ex.has_any_mvar(c) {
