@@ -922,26 +922,29 @@ impl<C: Core> Elab<C> {
     }
 
     fn path_to_base(&self, base: Name, s: Name) -> Option<Vec<Name>> {
-        self.path_to_base_go(base, s, &mut FxHashSet::default())
+        let mut path = Vec::new();
+        self.path_to_base_go(base, s, &mut FxHashSet::default(), &mut path).then_some(path)
     }
 
-    fn path_to_base_go(&self, base: Name, s: Name, seen: &mut FxHashSet<Name>) -> Option<Vec<Name>> {
-        if base == s {
-            return Some(Vec::new());
+    fn path_to_base_go(&self, base: Name, s: Name, seen: &mut FxHashSet<Name>, path: &mut Vec<Name>) -> bool {
+        if s == base { return true; }
+        if !seen.insert(s) { return false; }
+        let Some(si) = self.m.info().structures.get(&s) else { return false };
+        // StructureInfo.fieldInfo is ordered by Name.quickLt. Field names are atomic,
+        // so its hash tiebreaker is the ordering on one name component.
+        let names = &self.m.st_ref().names;
+        let mut embedded: smallvec::SmallVec<[_; 4]> = si.fields.iter()
+            .filter_map(|f| Some((f.name, f.proj_fn, f.subobject?))).collect();
+        embedded.sort_unstable_by(|a, b| names.lean_hash(a.0).cmp(&names.lean_hash(b.0))
+            .then_with(|| crate::level::name_cmp(names, a.0, b.0)));
+        let parents = embedded.into_iter().map(|(_, proj, parent)| (proj, parent))
+            .chain(si.parents.iter().map(|p| (p.proj_fn, p.struct_name)));
+        for (proj, parent) in parents {
+            path.push(proj);
+            if self.path_to_base_go(base, parent, seen, path) { return true; }
+            path.pop();
         }
-        if !seen.insert(s) {
-            return None;
-        }
-        let si = self.m.info().structures.get(&s)?;
-        for subobject in [true, false] {
-            for p in si.parents.iter().filter(|p| p.subobject == subobject) {
-                if let Some(mut rest) = self.path_to_base_go(base, p.struct_name, seen) {
-                    rest.insert(0, p.proj_fn);
-                    return Some(rest);
-                }
-            }
-        }
-        None
+        false
     }
 
     fn mk_base_projections(&mut self, base: Name, s: Name, mut e: Expr) -> R<Expr> {
