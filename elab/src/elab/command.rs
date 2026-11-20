@@ -455,6 +455,13 @@ impl<C: Core> Elab<C> {
             let ended = self.end_scopes(None);
             return r.and(ended);
         }
+        if let Some((namespace, block)) = self.expand_mutual_namespace(c)? {
+            let open = Syntax::node(self.k.namespace, vec![Syntax::atom("namespace"), Syntax::ident(namespace)]);
+            self.scope_command(&open)?;
+            let result = self.elab_nested_command(&Stx::of_syntax(&block));
+            let ended = self.end_scopes(Some(namespace));
+            return result.and(ended);
+        }
         // Lean's `isDefLike`.
         let defs = [self.k.definition, self.k.theorem, self.k.abbrev, self.k.opaque, self.k.instance, self.k.example];
         let inductives = [self.k.inductive, self.k.class_inductive, self.k.coinductive, self.k.structure];
