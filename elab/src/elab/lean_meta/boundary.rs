@@ -1408,20 +1408,22 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     {
         eprintln!("[meta] evalTactic `{}` failed: {e:?}", rt.host.elab().text(&stx).chars().take(200).collect::<String>());
     }
-    let roots: Vec<Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
+    let mut roots: Vec<Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
+    if let Err(crate::meta::Ex::Error(m)) = &r
+        && let Some(s) = m.structure()
+    {
+        roots.extend_from_slice(s.base.roots());
+    }
     leave(rt, ms_ref, old, &roots)?;
     hand_info_trees(rt, trees0, a[8] as O, ms_ref)?;
+    let gl = super::lean_goals(&mut rt.host, &goals);
+    unsafe {
+        dec(*cell_val(ts_ref));
+        *cell_val(ts_ref) = gl;
+    }
     match r {
-        Ok(()) => {
-            let gl = super::lean_goals(&mut rt.host, &goals);
-            unsafe {
-                dec(*cell_val(ts_ref));
-                *cell_val(ts_ref) = gl;
-            }
-            ok(bx(0))
-        }
-        Err(crate::meta::Ex::Error(s)) => meta_error(rt, &s),
-        Err(e) => meta_error(rt, &format!("{e:?}")),
+        Ok(()) => ok(bx(0)),
+        Err(e) => raise(rt, e, meta_ctx, ms_ref, a[7] as O, a[8] as O),
     }
 }
 
@@ -1536,8 +1538,12 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
                 Ok(r as u64)
             }
         }
-        crate::meta::Ex::Stuck | crate::meta::Ex::Postpone => {
-            let f = if matches!(e, crate::meta::Ex::Stuck) { rt.host.fns.mk_stuck_exception } else { rt.host.fns.mk_postpone_exception };
+        crate::meta::Ex::Stuck | crate::meta::Ex::Postpone | crate::meta::Ex::AbortTactic => {
+            let f = match e {
+                crate::meta::Ex::Stuck => rt.host.fns.mk_stuck_exception,
+                crate::meta::Ex::Postpone => rt.host.fns.mk_postpone_exception,
+                _ => rt.host.fns.mk_abort_tactic_exception,
+            };
             let e = rt.call(f, &[bx(0) as u64])? as O;
             unsafe {
                 let r = alloc_ctor(1, 1, 0);

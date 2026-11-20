@@ -357,7 +357,7 @@ impl<C: Core> Elab<C> {
         let pending: Vec<_> = headers.iter().zip(&ctor_tys_of)
             .flat_map(|(header, ctors)| std::iter::once(header).chain(ctors))
             .flat_map(|&e| self.m.get_mvars(e)).collect();
-        self.log_unassigned_and_abort(&pending)?;
+        self.ensure_no_unassigned_mvars(&pending)?;
         for (vi, v) in views.iter().enumerate() {
             for &e in std::iter::once(&headers[vi]).chain(&ctor_tys_of[vi]) {
                 if self.m.st_ref().ex.has_any_mvar(e) {
