@@ -6,16 +6,18 @@ const PARENTS: usize = 3;
 const EMATCH: usize = 12;
 const NODE_TIME: usize = 9;
 
-/// Parent lists stay immutable for the entire walk. A node receives the current time before
-/// descending to its parents, so cycles and shared ancestors need no separate visited set.
-fn update<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+lean_rt::prim! {
+    /// Parent lists stay immutable for the entire walk. A node receives the current time before
+    /// descending to its parents, so cycles and shared ancestors need no separate visited set.
+    /// `updateMT (root)` in `GoalM`: the goal reference, the grind contexts and state references, `MetaM`'s.
+    fn update[C: Core](rt: H<C>, root: Ref, goal_ref: Ref, x2: Ref, x3: Ref, x4: Ref, x5: Ref, x6: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
     unsafe {
-        let goal_ref = a[1] as O;
+        let goal_ref = goal_ref.raw();
         let mut state = ctor_get(*cell_val(goal_ref), 0);
         let parent_map = ctor_get(state, PARENTS);
         let time = ctor_get(ctor_get(state, EMATCH), 1);
         let parents = |expr| nodes::entry(parent_map, expr).unwrap_or(bx(0));
-        let mut list = parents(a[0] as O);
+        let mut list = parents(root.raw());
         let mut pending = Vec::new();
         let mut writable = false;
         loop {
@@ -29,7 +31,9 @@ fn update<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let Some(node) = nodes::entry(ctor_get(state, E_NODE_MAP), parent) else {
                 // Keep the updates preceding this parent, then use Goal.getENode's MetaM diagnostic.
                 let get_node = super::super::fun(rt, "Lean.Meta.Grind.Goal.getENode");
-                return rt.call_borrowing(get_node, &[*cell_val(goal_ref) as u64, parent as u64, a[7], a[8], a[9], a[10], a[11]]);
+                let meta = [ctx, sref, cctx, csref].map(|x| x.raw() as u64);
+                return rt.call_borrowing(get_node, &[*cell_val(goal_ref) as u64, parent as u64, meta[0], meta[1], meta[2], meta[3], bx(0) as u64])
+                    .map(|o| Obj::from_raw(o as O));
             };
             if !terms::nat_lt(ctor_get(node, NODE_TIME), time) { continue; }
             if !writable {
@@ -52,12 +56,13 @@ fn update<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 list = ancestors;
             }
         }
-        Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
+        Ok(Obj::from_raw(lean_rt::prims::sys::io_ok(bx(0))))
+    }
     }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("_private.Lean.Meta.Tactic.Grind.Core.0.Lean.Meta.Grind.updateMT", update, Own::Borrow);
+    rt.over_typed("_private.Lean.Meta.Tactic.Grind.Core.0.Lean.Meta.Grind.updateMT", update::<C>());
 }
 
 #[cfg(test)]
@@ -150,7 +155,7 @@ mod tests {
                     args[11] = 0;
                     let reference = rt.call_borrowing(visit, &args).unwrap() as O;
                     args[1] = actual as u64;
-                    let result = update(rt, &args).unwrap() as O;
+                    let result = (update::<Native>().imp)(rt, &args).unwrap() as O;
                     assert_eq!(tag(result), tag(reference));
                     assert_eq!(ctor_get(result, 0), ctor_get(reference, 0));
                     failures += usize::from(tag(result) != 0);

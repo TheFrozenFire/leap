@@ -6,13 +6,14 @@
 use super::handles::{expr, to_expr};
 use super::syntax::native_name;
 use super::phm::{phm_all, phm_diff, phm_empty, phm_extension};
-use super::{MetaHost, boundary, env, state};
+use super::{MetaHost, boundary, env, owned, state};
 use crate::core::Core;
 use crate::elab::Elab;
 use crate::elab::simp::{SRes, SimpCfg, SimpCtx, Step};
 use crate::meta::discr::Key;
 use crate::name::Name;
-use lean_rt::interp::{Own, R, Rt, trap};
+use lean_rt::interp::{R, Rt, trap};
+use lean_rt::typed::Erased;
 use lean_rt::name::{NameKey, name_eq};
 use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
@@ -733,8 +734,16 @@ fn main_ir<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], why: String) -> R<u64> {
     r
 }
 
-// `mainCore (e) (ctx) (s) (methods)` in `MetaM` (all borrowed: the interpreter releases the owned ones).
-fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+lean_rt::prim! {
+    /// `mainCore (e) (ctx) (s) (methods)` in `MetaM`.
+    fn main_core[C: Core](rt: H<C>, e: Obj, ctx: Obj, s: Obj, methods: Obj, mctx: Ref, msref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        let a = [e.borrow().raw(), ctx.borrow().raw(), s.borrow().raw(), methods.borrow().raw(), mctx.raw(), msref.raw(), cctx.raw(), csref.raw(), bx(0)].map(|x| x as u64);
+        owned(main_core_in(rt, &a))
+    }
+}
+
+// `mainCore`'s arguments, which it borrows.
+fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // Configuration checks need no native state. Unsupported runs enter their original IR directly.
     let context = a[1] as O;
     if unsafe { *ctor_scalar(context, 10, 8) } != 0 {
@@ -1323,51 +1332,62 @@ fn step_roots(s: &Step) -> Vec<Expr> {
     }
 }
 
-// `Simp.simp e` (`simpImpl`) in `SimpM` (all borrowed): the native run's simp when the methods are a native run's,
-// else Lean's.
-fn simp_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let Some(ctx) = active_run(rt, a[1] as O) else {
-        return rt.fallback(a);
-    };
-    let r = continue_run(rt, a, ctx, res_roots, |m, ctx, e| m.simp(ctx, e))?;
-    step_out(rt, r, lean_result)
+lean_rt::prim! {
+    /// `Simp.simp e` (`simpImpl`) in `SimpM`: the native run's simp when the methods are a native run's, else Lean's.
+    fn simp_impl[C: Core](rt: H<C>, e: Obj, methods: Obj, ctx: Obj, sref: Obj, mctx: Obj, msref: Obj, cctx: Obj, csref: Obj, _w: Erased) -> Obj {
+        let a = [e.borrow().raw(), methods.borrow().raw(), ctx.borrow().raw(), sref.borrow().raw(), mctx.borrow().raw(), msref.borrow().raw(), cctx.borrow().raw(), csref.borrow().raw(), bx(0)].map(|x| x as u64);
+        let Some(run) = active_run(rt, methods.borrow().raw()) else {
+            return owned(rt.fallback(&a));
+        };
+        let r = continue_run(rt, &a, run, res_roots, |m, ctx, e| m.simp(ctx, e))?;
+        owned(step_out(rt, r, lean_result))
+    }
 }
 
-// `Simp.dsimp e` (`dsimpImpl`), as `simp_impl`.
-fn dsimp_impl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let Some(ctx) = active_run(rt, a[1] as O) else {
-        return rt.fallback(a);
-    };
-    let r = continue_run(rt, a, ctx, |&e| vec![e], |m, ctx, e| m.dsimp(ctx, e))?;
-    step_out(rt, r, |rt, e| expr(&mut rt.host, e))
+lean_rt::prim! {
+    /// `Simp.dsimp e` (`dsimpImpl`), as `simp_impl`.
+    fn dsimp_impl[C: Core](rt: H<C>, e: Obj, methods: Obj, ctx: Obj, sref: Obj, mctx: Obj, msref: Obj, cctx: Obj, csref: Obj, _w: Erased) -> Obj {
+        let a = [e.borrow().raw(), methods.borrow().raw(), ctx.borrow().raw(), sref.borrow().raw(), mctx.borrow().raw(), msref.borrow().raw(), cctx.borrow().raw(), csref.borrow().raw(), bx(0)].map(|x| x as u64);
+        let Some(run) = active_run(rt, methods.borrow().raw()) else {
+            return owned(rt.fallback(&a));
+        };
+        let r = continue_run(rt, &a, run, |&e| vec![e], |m, ctx, e| m.dsimp(ctx, e))?;
+        owned(step_out(rt, r, |rt, e| expr(&mut rt.host, e)))
+    }
 }
 
-// `Leap.nativeSimpStep kind e`: the native run's `pre` (`kind` 0) or `post` step.
-fn native_simp_step<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let Some(ctx) = active_run(rt, a[2] as O) else {
-        return rt.fallback(a);
-    };
-    let post = unbx(a[0] as O) != 0;
-    let r = continue_run(rt, &a[1..], ctx, step_roots, |m, ctx, e| if post { m.simp_post(ctx, e) } else { m.simp_pre(ctx, e) })?;
-    step_out(rt, r, lean_step)
+lean_rt::prim! {
+    /// `Leap.nativeSimpStep kind e`: the native run's `pre` (`kind` 0) or `post` step.
+    fn native_simp_step[C: Core](rt: H<C>, kind: Ref, e: Obj, methods: Ref, ctx: Ref, sref: Ref, mctx: Ref, msref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        let a = [kind.raw(), e.borrow().raw(), methods.raw(), ctx.raw(), sref.raw(), mctx.raw(), msref.raw(), cctx.raw(), csref.raw(), bx(0)].map(|x| x as u64);
+        let Some(run) = active_run(rt, methods.raw()) else {
+            return owned(rt.fallback(&a));
+        };
+        let post = kind.unbox() != 0;
+        let r = continue_run(rt, &a[1..], run, step_roots, |m, ctx, e| if post { m.simp_post(ctx, e) } else { m.simp_pre(ctx, e) })?;
+        owned(step_out(rt, r, lean_step))
+    }
 }
 
-// `Leap.nativeDischarge e`: the native run's discharger.
-fn native_discharge<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let Some(ctx) = active_run(rt, a[1] as O) else {
-        return rt.fallback(a);
-    };
-    let r = continue_run(rt, a, ctx, |p: &Option<Expr>| p.iter().copied().collect(), |m, ctx, e| m.discharge_proof(ctx, e))?;
-    step_out(rt, r, |rt, p| opt(p.map(|p| expr(&mut rt.host, p))))
+lean_rt::prim! {
+    /// `Leap.nativeDischarge e`: the native run's discharger.
+    fn native_discharge[C: Core](rt: H<C>, e: Obj, methods: Ref, ctx: Ref, sref: Ref, mctx: Ref, msref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        let a = [e.borrow().raw(), methods.raw(), ctx.raw(), sref.raw(), mctx.raw(), msref.raw(), cctx.raw(), csref.raw(), bx(0)].map(|x| x as u64);
+        let Some(run) = active_run(rt, methods.raw()) else {
+            return owned(rt.fallback(&a));
+        };
+        let r = continue_run(rt, &a, run, |p: &Option<Expr>| p.iter().copied().collect(), |m, ctx, e| m.discharge_proof(ctx, e))?;
+        owned(step_out(rt, r, |rt, p| opt(p.map(|p| expr(&mut rt.host, p)))))
+    }
 }
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     trie::register(rt);
-    rt.over("Lean.Meta.Simp.mainCore", main_core, Own::Borrow);
-    rt.over("Lean.Meta.Simp.simpImpl", simp_impl, Own::Borrow);
-    rt.over("_private.Lean.Meta.Tactic.Simp.Main.0.Lean.Meta.Simp.dsimpImpl", dsimp_impl, Own::Borrow);
-    rt.over("Leap.nativeSimpStep", native_simp_step, Own::Borrow);
-    rt.over("Leap.nativeDischarge", native_discharge, Own::Borrow);
+    rt.over_typed("Lean.Meta.Simp.mainCore", main_core::<C>());
+    rt.over_typed("Lean.Meta.Simp.simpImpl", simp_impl::<C>());
+    rt.over_typed("_private.Lean.Meta.Tactic.Simp.Main.0.Lean.Meta.Simp.dsimpImpl", dsimp_impl::<C>());
+    rt.over_typed("Leap.nativeSimpStep", native_simp_step::<C>());
+    rt.over_typed("Leap.nativeDischarge", native_discharge::<C>());
 }
 
 #[cfg(test)]

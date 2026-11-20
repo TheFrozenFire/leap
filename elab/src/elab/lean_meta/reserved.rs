@@ -4,8 +4,9 @@ use super::MetaHost;
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
 use crate::name::Name;
-use lean_rt::interp::{Own, R, Rt};
+use lean_rt::interp::{R, Rt};
 use lean_rt::obj::*;
+use lean_rt::typed::Erased;
 use lean_rt::prims::sys::io_ok;
 
 /// `f` in the caller's Core context and state, the constants it adds published to Lean's environment.
@@ -54,7 +55,7 @@ fn some_name<C: Core>(rt: &mut Rt<MetaHost<C>>, n: Option<Name>) -> O {
 
 // `executeReservedNameAction (name)` and the Core context, state reference and world: the native realization of a
 // name the native elaborator reserves, Lean's registered actions for any other.
-fn execute_reserved_name_action<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+fn execute_reserved_name_action_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     let name = native_name(&mut rt.host, a[0] as O);
     let core_env = unsafe { ctor_get(*cell_val(a[2] as O), 0) };
     let native = {
@@ -73,7 +74,7 @@ fn execute_reserved_name_action<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) ->
 
 // `getUnfoldEqnFor? (declName) (nonRec)` and the Meta and Core contexts, state references and world: the native
 // unfolding equation of a definition of the native environment.
-fn get_unfold_eqn_for<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+fn get_unfold_eqn_for_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     let name = native_name(&mut rt.host, a[0] as O);
     let core_env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
     if rt.host.elab().m.find(name).is_none() || super::env::hidden(rt, core_env, name) {
@@ -87,7 +88,7 @@ fn get_unfold_eqn_for<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
 }
 
 // `isReservedName (env) (name)`: a name the native elaborator reserves, or one Lean's registered predicates reserve.
-fn is_reserved_name<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+fn is_reserved_name_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     let name = native_name(&mut rt.host, a[1] as O);
     let parent = rt.host.elab().m.st_ref().names.prefix(name);
     if rt.host.elab().reserved_name(name).is_some() && !super::env::hidden(rt, a[0] as O, parent) {
@@ -96,8 +97,29 @@ fn is_reserved_name<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     rt.fallback(a)
 }
 
+lean_rt::prim! {
+    /// `isReservedName (env) (name)`.
+    fn is_reserved_name[C: Core](rt: MetaHost<C>, env: Obj, name: Obj) -> u8 {
+        is_reserved_name_in(rt, &[env.borrow().raw() as u64, name.borrow().raw() as u64]).map(|r| r as u8)
+    }
+}
+
+lean_rt::prim! {
+    /// `executeReservedNameAction (name)` in `CoreM`.
+    fn execute_reserved_name_action[C: Core](rt: MetaHost<C>, name: Obj, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        super::owned(execute_reserved_name_action_in(rt, &[name.borrow().raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+    }
+}
+
+lean_rt::prim! {
+    /// `getUnfoldEqnFor? (declName) (nonRec)` in `MetaM`.
+    fn get_unfold_eqn_for[C: Core](rt: MetaHost<C>, name: Obj, non_rec: u8, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        super::owned(get_unfold_eqn_for_in(rt, &[name.borrow().raw() as u64, non_rec as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
-    rt.over("Lean.isReservedName", is_reserved_name::<C>, Own::Borrow);
-    rt.over("Lean.executeReservedNameAction", execute_reserved_name_action::<C>, Own::Borrow);
-    rt.over("Lean.Meta.getUnfoldEqnFor?", get_unfold_eqn_for::<C>, Own::Borrow);
+    rt.over_typed("Lean.isReservedName", is_reserved_name::<C>());
+    rt.over_typed("Lean.executeReservedNameAction", execute_reserved_name_action::<C>());
+    rt.over_typed("Lean.Meta.getUnfoldEqnFor?", get_unfold_eqn_for::<C>());
 }
