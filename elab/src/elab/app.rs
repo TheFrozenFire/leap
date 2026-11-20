@@ -145,7 +145,7 @@ impl<C: Core> Elab<C> {
             (n, self.branch_realized.contains(&n), self.async_realized.contains(&n))
         }).collect();
         let aux = self.aux_decls.split_off(env.aux_decls);
-        for d in &aux { self.branch_decls.remove(&d.name); }
+        let branch_decls: Vec<_> = aux.iter().filter_map(|d| self.branch_decls.remove(&d.name).then_some(d.name)).collect();
         let levels = self.level_names.split_off(base.level_names);
         let recs = self.let_recs_to_lift.split_off(base.let_recs);
         let lemmas = self.module_aux_lemmas.split_off(env.aux_lemmas);
@@ -173,7 +173,7 @@ impl<C: Core> Elab<C> {
             if asynchronous { self.async_realized.insert(n); } else { self.async_realized.remove(&n); }
         }
         self.realized_undo.extend(realized);
-        self.branch_decls.extend(aux.iter().map(|d| d.name));
+        self.branch_decls.extend(branch_decls);
         self.aux_decls.extend(aux);
         self.level_names.extend(levels);
         self.let_recs_to_lift.extend(recs);
@@ -1480,6 +1480,57 @@ impl<C: Core> Elab<C> {
             } else {
                 return self.finalize(s);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+    use crate::{
+        elab::{decl::{AuxDecl, AuxKind}, log::Severity}, env::{Env, Store}, info::Red,
+        meta::{MKind, Meta}, modules::Exported,
+    };
+
+    #[test]
+    fn validating_a_tactic_restores_proofs_auxiliaries_and_messages_on_both_exits() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let hole = el.m.new_mvar(prop, MKind::SyntheticOpaque);
+        let goal = el.mvar_id(hole);
+        let kept = el.m.n("kept");
+        let discarded = el.m.n("discarded");
+        let add = |el: &mut Elab<Meta>, name| {
+            el.add_aux_decl(AuxDecl { name, lparams: vec![], ty: prop, value: prop, kind: AuxKind::Axiom,
+                exported: Exported::AsIs, unsafe_: false }, None, Some(Red::Reducible));
+        };
+        let stx = Syntax::missing();
+        let initial = el.save_elab();
+        add(&mut el, kept);
+        let proof = el.m.st.cnst(kept, &[]);
+        el.m.assign(goal, proof);
+        el.log_at(&stx, Severity::Information, "current".into()).unwrap();
+        for success in [false, true] {
+            let result = el.with_saved_tactic_state(&initial, |el| {
+                assert!(el.m.aux.get(kept).is_none());
+                assert!(!el.m.is_assigned(goal));
+                assert_eq!(el.messages.len(), 0);
+                add(el, discarded);
+                let temporary = el.m.st.cnst(discarded, &[]);
+                el.m.assign(goal, temporary);
+                el.log_at(&stx, Severity::Error, "replay".into())?;
+                if success { Ok(()) } else { err("replay failed") }
+            });
+            assert_eq!(result.is_ok(), success);
+            assert_eq!(el.m.instantiate_mvars(hole), proof);
+            assert!(el.m.aux.get(kept).is_some());
+            assert!(el.m.aux.get(discarded).is_none());
+            assert_eq!(el.aux_decls.len(), 1);
+            assert_eq!(el.aux_decls[0].name, kept);
+            assert!(!el.branch_decls.contains(&kept));
+            assert_eq!(el.m.info().red.get(&kept), Some(&Red::Reducible));
+            assert!(!el.m.info().red.contains_key(&discarded));
+            assert_eq!(el.messages.iter().map(|m| &*m.text).collect::<Vec<_>>(), ["current"]);
         }
     }
 }

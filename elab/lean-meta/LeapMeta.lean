@@ -554,14 +554,14 @@ def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out Strin
 
 /-- The tactic elaborator `tac` (the declaration `elaborator`) on `stx` for `goals`, as `Tactic.run` runs a tactic: the
 goals it leaves, also after an abort. -/
-def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) :
+def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) (recover : Bool) :
     IO (Out (List MVarId)) :=
   runFrame s do
     markTermStateRoot
     let run : Tactic.TacticM (List MVarId) :=
       try tac stx; Tactic.getUnsolvedGoals
-      catch ex => if isAbortTacticException ex then Tactic.getUnsolvedGoals else throw ex
-    run.run { elaborator } |>.run' { goals }
+      catch ex => if recover && isAbortTacticException ex then Tactic.getUnsolvedGoals else throw ex
+    run.run { elaborator, recover } |>.run' { goals }
 
 /-- The term elaborator `elabFn` on `stx` with expected type `expectedType?`: the term, its metavariables
 instantiated; the synthetic metavariables it leaves pending go back to the native caller (`Out.pending`). -/

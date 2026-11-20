@@ -1,11 +1,12 @@
 //! Lean.Elab.Tactic.Simpa
-use super::{Elab, Postpone, info_tree::{Elaborator, Info, Tree}, simp::SimpCtx, simp_stats::SimpStats, tactic::Goals};
-use crate::{core::Core, meta::{ErrMsg, Ex, LeanThrow, Msg, R, Transparency}, syntax::Syntax};
+use super::{Elab, Postpone, app::ElabSaved, info_tree::{Elaborator, Info, Tree}, simp::SimpCtx, simp_stats::SimpStats, tactic::Goals};
+use crate::{core::Core, expr::E, name::Name, meta::{ErrMsg, Ex, HintSuggestion, LeanThrow, Msg, R, Transparency}, syntax::Syntax};
 
 impl<C: Core> Elab<C> {
     pub(super) fn tac_simpa(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let tail = goals.split_off(1);
+        let initial = self.save_elab();
         let rest = stx.arg(3);
         let reducible = stx.kind() == self.k.tactic_simpa;
         let using = if reducible {
@@ -19,21 +20,23 @@ impl<C: Core> Elab<C> {
         ctx.disch = Self::discharger(&rest.arg(1));
         ctx.cfg.auto_unfold |= stx.arg(2).nargs() != 0;
         ctx.cfg.fail_if_unchanged = false;
-        let _stats = self.simpa_goal(stx, &mut ctx, g, using.as_ref(), reducible, goals)?;
+        let _stats = self.simpa_goal(stx, &initial, &mut ctx, g, using.as_ref(), reducible, goals)?;
         goals.extend(tail);
         Ok(())
     }
 
-    fn simpa_goal(&mut self, stx: &Syntax, ctx: &mut SimpCtx, g: u32, using: Option<&(Syntax, Syntax)>, reducible: bool, goals: &mut Goals) -> R<SimpStats> {
+    fn simpa_goal(&mut self, stx: &Syntax, initial: &ElabSaved<C>, ctx: &mut SimpCtx, g: u32, using: Option<&(Syntax, Syntax)>, reducible: bool, goals: &mut Goals) -> R<SimpStats> {
         // The nested tactic spans the keyword through `using`, and displays just the target simplification.
         let info = using.filter(|_| self.info.enabled).map(|(using_tk, _)| {
             let span = Syntax::node(self.k.null, vec![stx.arg(0), using_tk.clone()]);
             let before = crate::tactic_dump::selected(&span).then(|| crate::tactic_dump::goals(self, &[g]));
             (span, g, before)
         });
+        let initial_goal = g;
         let (target, stats) = self.simp_goal(ctx, g, true, &[], SimpStats::default())?;
         let Some((_, g)) = target else {
             goals.clear();
+            self.log_unnecessary_simpa(initial, initial_goal, stx, None)?;
             return Ok(SimpStats::default());
         };
         goals[0] = g;
@@ -106,9 +109,61 @@ impl<C: Core> Elab<C> {
                 let msg = Msg::Throw { lean: LeanThrow::SimpaClose, args: vec![proof, self.m.st().mvar(next)] };
                 return Err(Ex::Error(ErrMsg::structured(text, msg, self.m.lctx())));
             }
+        } else if let E::FVar(h) = self.m.st_ref().get(term) {
+            let lctx = self.m.mdecl(g).lctx;
+            let name = self.m.local_name(lctx, h);
+            if self.m.ctx_find_name(lctx, name) == Some(h) {
+                self.log_unnecessary_simpa(initial, initial_goal, stx, Some(name))?;
+            }
         }
         self.m.assign(g, copy);
         goals.clear();
         Ok(stats)
+    }
+
+    fn log_unnecessary_simpa(&mut self, initial: &ElabSaved<C>, g: u32, stx: &Syntax, at: Option<Name>) -> R<()> {
+        // With a true default, enabled linter sets cannot change the value of this option.
+        if !self.unnecessary_simpa_enabled()? { return Ok(()); }
+        let replacement = self.simp_replacement(stx, at);
+        let valid = self.with_saved_tactic_state(initial, |el| {
+            let recover = std::mem::replace(&mut el.tactic_recover, false);
+            let sorry = std::mem::replace(&mut el.err_to_sorry, false);
+            let result = el.eval_tactic(&replacement, &mut vec![g]);
+            el.err_to_sorry = sorry;
+            el.tactic_recover = recover;
+            result.is_ok()
+        });
+        let mut msg = ErrMsg::from("`simp` already closes the goal");
+        if valid {
+            let suggestion = HintSuggestion::syntax(self.m.n("tactic"), replacement).without_diff();
+            msg = msg.with_hint(self.m.lctx(), stx.clone(), "Use `simp` instead of `simpa`:", vec![suggestion]);
+        }
+        let option = self.m.n("linter.unnecessarySimpa");
+        self.log_lint(option, stx, msg)
+    }
+
+    fn simp_replacement(&mut self, stx: &Syntax, at: Option<Name>) -> Syntax {
+        let rest = stx.arg(3);
+        let null = self.k.null;
+        let location = at.map(|n| {
+            let names = Syntax::node(null, vec![Syntax::ident(n)]);
+            let hyp = Syntax::node(self.m.n("Lean.Parser.Tactic.locationHyp"), vec![names]);
+            Syntax::node(self.m.n("Lean.Parser.Tactic.location"), vec![Syntax::atom("at"), hyp])
+        });
+        let loc = Syntax::node(null, location.into_iter().collect());
+        let unfold = stx.arg(2).nargs() != 0;
+        if stx.arg(1).nargs() != 0 {
+            let args = Syntax::node(self.m.n("Lean.Parser.Tactic.simpTraceArgsRest"),
+                vec![rest.arg(0), rest.arg(1), rest.arg(2), rest.arg(3), loc]);
+            return if unfold {
+                Syntax::node(self.m.n("Lean.Parser.Tactic.tacticSimp?!_"), vec![Syntax::atom("simp?!"), args])
+            } else {
+                Syntax::node(self.m.n("Lean.Parser.Tactic.simpTrace"), vec![Syntax::atom("simp?"), Syntax::node(null, vec![]), args])
+            };
+        }
+        let (kind, token) = if unfold { (self.m.n("Lean.Parser.Tactic.simpAutoUnfold"), "simp!") } else { (self.k.tactic_simp, "simp") };
+        // In simp the optional bracketed list is anonymous. simpa wraps it in a named simpArgs node.
+        let args = Syntax::node(null, rest.arg(3).arg(0).args().to_vec());
+        Syntax::node(kind, vec![Syntax::atom(token), rest.arg(0), rest.arg(1), rest.arg(2), args, loc])
     }
 }

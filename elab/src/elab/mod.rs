@@ -287,6 +287,8 @@ pub struct Elab<C: Core> {
     pub next_param_idx: u32,
     mvar_errors: mvar_errors::MVarErrors,
     pub may_postpone: bool,
+    pub(super) err_to_sorry: bool,
+    pub(super) tactic_recover: bool,
     /// Elaborate recursor applications using the expected motive (Lean's `heedElabAsElim`).
     pub heed_elab_as_elim: bool,
     /// Global simp lemmas, with the arguments left out, whose left side did not unify with a metavariable-free
@@ -542,6 +544,8 @@ impl<C: Core> Elab<C> {
             next_param_idx: 1,
             mvar_errors: Default::default(),
             may_postpone: true,
+            err_to_sorry: true,
+            tactic_recover: true,
             heed_elab_as_elim: true,
             run_tactics: false,
             realizing_async: false,
@@ -1370,7 +1374,7 @@ impl<C: Core> Elab<C> {
         match r {
             // `exceptionToSorry` on an unknown dotted identifier while binding names implicitly: the pass
             // goes on, as a later name may be bound and the pass restarted.
-            Err(Ex::Error(msg)) if self.auto_bound.is_some() && self.unknown_dotted.as_ref() == Some(&*msg) => {
+            Err(Ex::Error(msg)) if self.err_to_sorry && self.auto_bound.is_some() && self.unknown_dotted.as_ref() == Some(&*msg) => {
                 self.unknown_dotted = None;
                 self.auto_bound_sorries.push(msg.into_text());
                 let ty = match expected {
