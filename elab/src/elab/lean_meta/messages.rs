@@ -92,7 +92,7 @@ impl StructuredMessage {
             roots.extend(decl.val);
         }
         let mctx = env::State(state::capture(rt, &roots)?);
-        let environment = env::environment(rt, module)?;
+        let environment = env::diagnostic_environment(rt, module)?;
         let options = env::State(options::caller(rt)? as O);
         let ns = env::State(syntax::lean_name(&mut rt.host, ns));
         let opens = env::State(open_decls(&mut rt.host));
@@ -101,7 +101,7 @@ impl StructuredMessage {
         let lctx = state::lean_lctx(rt, lctx)?;
         let pending = Captured {
             file: env::State(rt.call(rt.host.fns.messages.file, &[bx(0) as u64])? as O),
-            environment: env::State(env::retain_value(rt, environment.0)?),
+            environment,
             options,
             traces: env::State(trace_classes()),
             namespace: ns,

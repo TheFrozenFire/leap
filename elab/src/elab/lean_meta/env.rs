@@ -247,6 +247,8 @@ pub struct Exts {
     checked_extensions: rustc_hash::FxHashSet<usize>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, State>,
+    /// The most recently captured environment and its declaration-independent representation.
+    diagnostic_env: Option<(State, State)>,
     /// The current module's scope changes in order (`section`, `namespace`, `end`, `open`, `in`), and how many of
     /// them each scoped extension's state has had applied: a state takes them when it is read.
     scope_log: Shared<Vec<ScopeOp>>,
@@ -464,6 +466,7 @@ impl Exts {
     }
 
     pub fn forget_terms(&mut self) {
+        self.diagnostic_env = None;
         self.checked_env = None;
         for (_, o) in self.consts.drain() { dec(o); }
         loop {
@@ -544,6 +547,21 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     let env = State(env);
     rt.host.exts.envs.insert(module.0, env.clone());
     Ok(env)
+}
+
+/// A diagnostic owns the environment that produced it. The environment is a persistent value,
+/// and writes to its escaped cells retain their contents. Further messages can share its owned
+/// representation while the environment has the same identity.
+pub(super) fn diagnostic_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
+    let current = environment(rt, module)?;
+    if let Some((key, owned)) = &rt.host.exts.diagnostic_env
+        && *key == current
+    {
+        return Ok(owned.clone());
+    }
+    let owned = State(retain_value(rt, current.0)?);
+    rt.host.exts.diagnostic_env = Some((current, owned.clone()));
+    Ok(owned)
 }
 
 /// Lean's `Import`.
