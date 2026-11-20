@@ -6,7 +6,7 @@ use super::decl::{DeclKind, Elaborated, Var};
 use super::predef::{Modifiers, PreDef, TerminationHints};
 use super::{Elab, Postpone};
 use crate::core::Core;
-use crate::expr::{BI, E, Expr};
+use crate::expr::{E, Expr};
 use crate::level::Level;
 use crate::meta::{R, err};
 use crate::name::Name;
@@ -178,11 +178,7 @@ impl<C: Core> Elab<C> {
         let mut fun_locals = Vec::new();
         for (v, &(header, _)) in views.iter().zip(&headers) {
             let t = self.m.instantiate_mvars(header);
-            // An auxiliary declaration, no local instance (`withAuxDecl`).
-            let f = self.m.push_local_raw(v.short, t, None, BI::Default);
-            let id = self.m.fvar_id(f);
-            self.aux_rec_decls.push((id, v.name));
-            fun_locals.push(id);
+            fun_locals.push(self.push_fun_local(v.short, v.name, t));
         }
         let funs_lctx = self.m.lctx();
         // The bodies (`elabFunValues`), each against its header with the parameters introduced again from it.
