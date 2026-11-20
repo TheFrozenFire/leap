@@ -113,6 +113,7 @@ pub trait Core: 'static {
     /// `records` (Lean's extension states hold their entries), the scoped entries of the namespaces `active`, and the
     /// instances `instances` (with their priorities), until `exit_entries` brings the engine's back.
     fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved;
+    /// Bring the engine's entries back, with the records the native run added since `enter_entries`.
     fn exit_entries(&mut self, saved: EntriesSaved);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
@@ -179,6 +180,9 @@ pub trait Core: 'static {
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
     /// A metavariable with the user name (a goal's tag) `name`.
     fn new_mvar_named(&mut self, ty: Expr, kind: MKind, name: Name) -> Expr;
+    fn set_mvar_user_name(&mut self, m: u32, name: Name);
+    fn find_user_mvar(&self, name: Name) -> Option<u32>;
+    fn synthetic_hole(&mut self, name: Name, expected: Option<Expr>) -> R<Expr>;
     fn new_type_mvar(&mut self) -> Expr;
     fn new_lmvar(&mut self) -> Level;
     fn mdecl(&self, m: u32) -> &MVarDecl;
@@ -528,6 +532,7 @@ impl Core for Meta {
     fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved {
         let scope = Core::instance_scope(self);
         let saved = EntriesSaved { entries: self.save_entries(), scope: scope.clone() };
+        self.overlay_entries.push(Vec::new());
         for r in records {
             Meta::add_held_entry(self, r);
         }
@@ -538,9 +543,17 @@ impl Core for Meta {
         saved
     }
     fn exit_entries(&mut self, saved: EntriesSaved) {
+        let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
         self.restore_entries(saved.entries);
         let (active, local, erased) = saved.scope;
         Meta::set_scope(self, &active, &local, &erased);
+        // The caller's entries go; what the native run added stays, also for an enclosing overlay.
+        for r in &added {
+            Meta::add_held_entry(self, r);
+        }
+        if let Some(outer) = self.overlay_entries.last_mut() {
+            outer.extend(added);
+        }
     }
     fn opts(&self) -> &Opts {
         &self.opts
@@ -661,6 +674,15 @@ impl Core for Meta {
     fn new_mvar_named(&mut self, ty: Expr, kind: MKind, name: Name) -> Expr {
         let lctx = self.lctx;
         Meta::new_mvar_in(self, ty, lctx, kind, name)
+    }
+    fn set_mvar_user_name(&mut self, m: u32, name: Name) {
+        Meta::set_mvar_user_name(self, m, name)
+    }
+    fn find_user_mvar(&self, name: Name) -> Option<u32> {
+        Meta::find_user_mvar(self, name)
+    }
+    fn synthetic_hole(&mut self, name: Name, expected: Option<Expr>) -> R<Expr> {
+        Meta::synthetic_hole(self, name, expected)
     }
     fn new_type_mvar(&mut self) -> Expr {
         Meta::new_type_mvar(self)

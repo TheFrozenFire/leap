@@ -267,10 +267,16 @@ impl<C: Core> Elab<C> {
     }
 
     /// `Name.isSuffixOf`: whether `a`'s components end `b`'s.
-    pub(super) fn name_is_suffix_of(&self, a: Name, b: Name) -> bool {
+    pub(super) fn name_is_suffix_of(&self, mut suffix: Name, mut name: Name) -> bool {
         let names = &self.m.st_ref().names;
-        let (pa, pb) = (names.parts(a), names.parts(b));
-        pa.len() <= pb.len() && pb[pb.len() - pa.len()..] == pa[..]
+        while !suffix.is_anon() {
+            if name.is_anon() || names.part(suffix) != names.part(name) {
+                return false;
+            }
+            suffix = names.prefix(suffix);
+            name = names.prefix(name);
+        }
+        true
     }
 
     /// A constant with the given explicit universe levels (the rest fresh).

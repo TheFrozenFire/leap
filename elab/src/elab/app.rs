@@ -41,7 +41,6 @@ pub struct ElabSaved<C: Core> {
     env: EnvSaved,
     pending: super::Pending,
     synth: super::Synth,
-    named_mvars: crate::shared::Shared<Vec<(Name, Expr)>>,
     level_names: usize,
     next_param_idx: u32,
     auto_bound_sorries: Vec<String>,
@@ -66,6 +65,7 @@ pub(super) struct EnvSaved {
     effects: (usize, usize, usize, usize),
     realized: usize,
     meta_aux: usize,
+    eqn_thm_owner: im::HashMap<crate::name::Name, crate::name::Name>,
 }
 
 /// An overloaded alternative's state (Lean's `observing`): its metavariable assignments, pending problems, level
@@ -116,7 +116,6 @@ impl<C: Core> Elab<C> {
             env: self.save_env(),
             pending: self.pending.clone(),
             synth: self.synth.clone(),
-            named_mvars: self.named_mvars.clone(),
             level_names: self.level_names.len(),
             next_param_idx: self.next_param_idx,
             auto_bound_sorries: self.auto_bound_sorries.clone(),
@@ -128,7 +127,6 @@ impl<C: Core> Elab<C> {
         self.m.restore(s.meta.clone());
         self.pending = s.pending.clone();
         self.synth = s.synth.clone();
-        self.named_mvars = s.named_mvars.clone();
         self.level_names.truncate(s.level_names);
         self.next_param_idx = s.next_param_idx;
         self.auto_bound_sorries = s.auto_bound_sorries.clone();
@@ -152,6 +150,7 @@ impl<C: Core> Elab<C> {
             effects: (self.effects.consts.len(), self.effects.entries.len(), self.effects.parser.len(), self.effects.commands.len()),
             realized: self.realized_undo.len(),
             meta_aux: self.m.aux_len(),
+            eqn_thm_owner: self.eqn_thm_owner.clone(),
         }
     }
     /// What was added to the environment since `base`, to replay with [`Self::replay_env`].
@@ -206,6 +205,7 @@ impl<C: Core> Elab<C> {
             if asynchronous { self.async_realized.insert(n); } else { self.async_realized.remove(&n); }
         }
         self.branch_decls.extend(f.branch_decls.iter().copied());
+        self.eqn_thm_owner = f.after.eqn_thm_owner.clone();
         let aux = self.m.aux_len();
         if self.m.restore_environment(&f.after.environment) {
             self.simp_const_thms.clear();
@@ -229,6 +229,7 @@ impl<C: Core> Elab<C> {
             self.undo_aux(r);
         }
         self.module_matchers.truncate(s.matchers);
+        self.eqn_thm_owner = s.eqn_thm_owner.clone();
         self.new_entries.truncate(s.entries);
         self.compile_queue.truncate(s.compiled_groups);
         self.inline_marks.truncate(s.inline_marks);
