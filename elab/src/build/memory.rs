@@ -90,7 +90,7 @@ fn capture(root: u32) -> (Memory, Vec<Process>) {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Peaks {
-    peak_pss: u64,
+    peak_pss: Option<u64>,
     parent_peak_pss: u64,
     workers_peak_pss: u64,
     peak_module: Option<String>,
@@ -103,8 +103,8 @@ impl Peaks {
         let previous = (self.peak_pss, self.parent_peak_pss, self.workers_peak_pss);
         self.parent_peak_pss = self.parent_peak_pss.max(parent);
         self.workers_peak_pss = self.workers_peak_pss.max(workers);
-        if parent + workers > self.peak_pss {
-            self.peak_pss = parent + workers;
+        if self.peak_pss.is_none_or(|peak| parent + workers > peak) {
+            self.peak_pss = Some(parent + workers);
             self.peak_module.clone_from(module);
             self.peak_pid = pid;
             self.peak_sample = sample;
@@ -244,7 +244,7 @@ mod tests {
         assert!(peaks.observe(100, 20, &Some("first".into()), 101, 7));
         assert!(peaks.observe(50, 60, &Some("second".into()), 101, 8));
         assert!(!peaks.observe(50, 60, &None, 102, 1));
-        assert_eq!((peaks.peak_pss, peaks.parent_peak_pss, peaks.workers_peak_pss), (120, 100, 60));
+        assert_eq!((peaks.peak_pss, peaks.parent_peak_pss, peaks.workers_peak_pss), (Some(120), 100, 60));
         assert_eq!((peaks.peak_module.as_deref(), peaks.peak_pid, peaks.peak_sample), (Some("first"), 101, 7));
     }
 

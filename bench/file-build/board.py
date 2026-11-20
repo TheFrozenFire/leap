@@ -100,7 +100,7 @@ for p in projects:
     leap_memory = json.load(open(memory_path)) if os.path.exists(memory_path) else {}
     for metric, key in [('PSS', 'peakPss'), ('RSS', 'peakResident')]:
         for name, memory in [('leap', leap_memory), ('stock lake build', stock_memory.get(p, {}))]:
-            if key in memory:
+            if memory.get(key) is not None:
                 count(('memory (GiB)', f'{name} peak {metric}'), p, memory[key])
         parent, children = ('pss', 'workersPss') if metric == 'PSS' else ('resident', 'workersResident')
         measured = [s['memory'] for s in statuses if s.get('memory', {}).get('growth') is not None
