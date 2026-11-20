@@ -12,6 +12,10 @@
 #                   rc-check/P.log, and rc-check/P.report when the run reported a reference-counting violation or a
 #                   segmentation fault in the meta layer (either ends the build), with its stack; a failed build of
 #                   that elaborator is every project's report.
+#   interp          the interpreter as the reference tier: Aeneas's verification lines and the file build of Aeneas's
+#                   CoInd and its imports, with native code (the default) and with LEAP_NATIVE=off on the same VM:
+#                   OUT/interp/{native,off}/{verification,files}, and OUT/interp/ITEM.report (ITEM verification or
+#                   files) listing the outputs that differ between the two, measurements aside.
 set -euo pipefail
 tree=$(cd "$1" && pwd)
 mkdir -p "$2"
@@ -73,6 +77,50 @@ case $part in
     else
       for p in aeneas comppoly compstark; do { echo "the rc-check build failed:"; tail -40 "$out/rc-check/build.log"; } > "$out/rc-check/$p.report"; done
     fi
+    ;;
+  interp)
+    view=$(mktemp -d)
+    python3 -c 'import json, sys; sys.stdout.writelines(l for l in open(sys.argv[1]) if json.loads(l)["project"] == "aeneas")' \
+      "$s/verif-elab/corpus.jsonl" > "$view/corpus.jsonl"
+    ln -s "$s/verif-elab/aeneas-env" "$s/verif-elab/aeneas" "$s/verif-elab/baseline.jsonl" "$view/"
+    for side in native off; do
+      d=$out/interp/$side
+      mkdir -p "$d"
+      (
+        if [ "$side" = off ]; then export LEAP_NATIVE=off; fi
+        "$tree/elab/verif-run.sh" "$view" "$d/verification" > "$d/verification.log" 2>&1 || true
+        file_build "$bin" aeneas "$d/files" Aeneas.Data.Coinductive.CoInd
+      )
+    done
+    rm -rf "$view"
+    for item in verification files; do
+      python3 - "$out/interp/native/$item" "$out/interp/off/$item" > "$out/interp/$item.report" <<'EOF'
+# Every output file of the native run A and the interpreted run B byte for byte, but the measurements: instructions and
+# processor time in the line results, measurement fields in the build status, a build's run reports, logs, and the
+# build's dependency cache (deps/).
+import json, os, sys
+a, b = sys.argv[1:]
+lines = lambda p, drop: [json.dumps({k: v for k, v in json.loads(l).items() if k not in drop}, sort_keys=True) for l in open(p)]
+measured = {
+    'elab.jsonl': ('instructions', 'cpu', 'coreTactics'), 'gate.jsonl': ('instructions', 'cpu'),
+    'status.jsonl': ('instructions', 'coreTactics', 'metaRuns', 'compileRuns', 'elaborationRuns', 'memory'),
+}
+files = lambda d: {os.path.relpath(os.path.join(r, f), d) for r, _, fs in os.walk(d) if not os.path.relpath(r, d).startswith('deps')
+                   for f in fs if f not in ('memory.json', 'externs.json') and not f.endswith('.log')}
+fa, fb = files(a), files(b)
+for f in sorted(fa ^ fb):
+    print(f'{f}: only in the {"native" if f in fa else "interpreted"} run')
+for f in sorted(fa & fb):
+    pa, pb = os.path.join(a, f), os.path.join(b, f)
+    name = os.path.basename(f)
+    same = lines(pa, measured[name]) == lines(pb, measured[name]) if name in measured else open(pa, 'rb').read() == open(pb, 'rb').read()
+    if not same:
+        print(f'{f}: differs')
+if not fa:
+    print('no outputs')
+EOF
+      [ -s "$out/interp/$item.report" ] || rm "$out/interp/$item.report"
+    done
     ;;
   *) echo "validate-part.sh: unknown part $part" >&2; exit 2 ;;
 esac

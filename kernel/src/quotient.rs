@@ -15,7 +15,6 @@ pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
 }
 pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     input.check_closed(d.name, d.ty)?;
-    input.checks = crate::nbe::Store::default();
     let expected = match kind {
         "type" => "Quot",
         "ctor" => "Quot.mk",
@@ -88,6 +87,7 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     let r = check_quotient_type(&mut ck, &d, kind, quot, mk, eq, u, v);
     (input.t, input.checks) = ck.into_parts();
     r?;
+    crate::builtins::validate(&mut input.t, &input.env, &d)?;
     input.env.insert(d)
 }
 /// Check that `Eq`, at universe `eu`, and its constructor have their
