@@ -517,18 +517,41 @@ impl<C: Core> Elab<C> {
     }
 
     /// `transform (usedLetOnly := true)`: `let`s whose variable is unused dropped.
-    fn drop_unused_lets(&mut self, e: Expr) -> Expr {
-        match self.m.st_ref().get(e) {
-            E::Let(n, t, v, b, nd) => {
-                let b2 = self.drop_unused_lets(b);
-                if !self.m.st_ref().has_loose_bvar(b2, 0) {
-                    self.m.st().lower_loose(b2, 1, 1)
-                } else {
-                    self.m.st().mk(E::Let(n, t, v, b2, nd))
-                }
+    pub(super) fn drop_unused_lets(&mut self, e: Expr) -> Expr {
+        use crate::env::{Store, TCache};
+
+        fn visit(st: &mut Store, e: Expr, cache: &mut TCache) -> Expr {
+            if let Some(result) = cache.get(e, 0) {
+                return result;
             }
-            _ => e,
+            let node = st.get(e);
+            let updated = match node {
+                E::App(f, a) => E::App(visit(st, f, cache), visit(st, a, cache)),
+                E::Lam(n, bi, t, b) => E::Lam(n, bi, visit(st, t, cache), visit(st, b, cache)),
+                E::Pi(n, bi, t, b) => E::Pi(n, bi, visit(st, t, cache), visit(st, b, cache)),
+                E::Proj(n, i, x) => E::Proj(n, i, visit(st, x, cache)),
+                E::MData(kv, x) => E::MData(kv, visit(st, x, cache)),
+                E::Let(n, t, v, b, nd) => {
+                    let body = visit(st, b, cache);
+                    if !st.has_loose_bvar(body, 0) {
+                        let result = st.lower_loose(body, 1, 1);
+                        cache.put(e, 0, result);
+                        return result;
+                    }
+                    E::Let(n, visit(st, t, cache), visit(st, v, cache), body, nd)
+                }
+                _ => return e,
+            };
+            let result = if updated == node { e } else { st.mk(updated) };
+            cache.put(e, 0, result);
+            result
         }
+
+        let st = self.m.st();
+        let mut cache = st.pool.take();
+        let result = visit(st, e, &mut cache);
+        st.pool.give(cache);
+        result
     }
 
     /// Lean's `elabMatchAltViews`: each alternative elaborated against the match type, after generalizing the

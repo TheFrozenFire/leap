@@ -307,13 +307,17 @@ impl<C: Core> Elab<C> {
 
     /// `mkDepMatchMotive`: `∀ x₁ … xₙ, body`, each discriminant's type over the earlier discriminants.
     fn dep_match_motive(&mut self, discrs: &[Discr], body: Expr) -> R<Expr> {
+        let earlier: Vec<u32> = discrs.iter().map(|d| match self.m.st_ref().get(d.expr) {
+            E::FVar(id) => id,
+            _ => u32::MAX, // A non-fvar occupies its binder position but cannot match a free variable.
+        }).collect();
         let mut mt = body;
         for idx in (0..discrs.len()).rev() {
             let e = discrs[idx].expr;
             let t = self.m.infer(e)?;
             let t = self.m.instantiate_mvars(t);
-            let earlier: Vec<u32> = discrs[..idx].iter().rev().map(|d| match self.m.st_ref().get(d.expr) { E::FVar(x) => x, _ => u32::MAX }).collect();
-            let t = self.m.st().abstract_fvars(t, &earlier);
+            let t = self.drop_unused_lets(t);
+            let t = self.m.st().abstract_fvars(t, &earlier[..idx]);
             let name = match self.m.st_ref().get(e) {
                 E::FVar(x) => {
                     let n = self.m.fdecl(x).name;
@@ -357,5 +361,36 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         r
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{env::{Env, Store}, meta::Meta, name::Name};
+
+    #[test]
+    fn motive_abstracts_prior_discriminants_at_their_binder_positions() {
+        let mut m = Meta::new(Store::empty(), Env::new(vec![]), Default::default());
+        let prop = m.st.prop();
+        let x = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+        let y = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+        let pred_ty = m.st.pi(Name::ANON, BI::Default, prop, prop);
+        let pred_ty = m.st.pi(Name::ANON, BI::Default, prop, pred_ty);
+        let pred = m.push_local_raw(Name::ANON, pred_ty, None, BI::Default);
+        let unused = m.st.mk(E::Let(Name::ANON, prop, x, y, false));
+        let ty = m.st.apps(pred, &[x, unused]);
+        let z = m.push_local_raw(Name::ANON, ty, None, BI::Default);
+        let mut el = Elab::new(m);
+        let discrs = [x, prop, y, z].map(|expr| Discr { expr, h: None });
+        let mut mt = el.dep_match_motive(&discrs, prop).unwrap();
+        for _ in 0..3 {
+            let E::Pi(_, _, _, body) = el.m.st.get(mt) else { panic!("expected discriminant binder") };
+            mt = body;
+        }
+        let E::Pi(_, _, dom, _) = el.m.st.get(mt) else { panic!("expected final discriminant") };
+        let x = el.m.st.bvar(2);
+        let y = el.m.st.bvar(0);
+        assert_eq!(dom, el.m.st.apps(pred, &[x, y]));
     }
 }
