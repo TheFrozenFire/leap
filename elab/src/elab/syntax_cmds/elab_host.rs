@@ -321,7 +321,7 @@ impl<C: Core> Elab<C> {
         for (k, decl, kind) in out.macros {
             // Lean's `[macro k]` entry, which Lean code and the importers' macro expansion read, once `decl` is compiled.
             let inst = self.attr_instance("macro", k, kind);
-            self.defer_attribute(decl, &inst, "macro");
+            self.defer_attribute(decl, &inst);
             let scope = match kind {
                 Kind::Global => None,
                 Kind::Scoped(ns) => Some(ns),
@@ -334,10 +334,17 @@ impl<C: Core> Elab<C> {
         // `@[app_unexpander c] decl`, Lean's entry the pretty printer reads, once `decl` is compiled.
         for (c, decl, kind) in out.unexpanders {
             let inst = self.attr_instance("app_unexpander", c, kind);
-            self.defer_attribute(decl, &inst, "app_unexpander");
+            self.defer_attribute(decl, &inst);
         }
         for (decl, inst) in after_attrs {
-            self.with_aux_name_base(decl, |me| me.apply_attr(decl, &inst))?;
+            self.with_aux_name_base(decl, |me| {
+                if me.attr_after_compilation(&inst) {
+                    me.defer_attribute(decl, &inst);
+                    Ok(())
+                } else {
+                    me.apply_attr(decl, &inst)
+                }
+            })?;
         }
         // What the command made stays, as after the errors Lean logs.
         if !out.errors.is_empty() {
