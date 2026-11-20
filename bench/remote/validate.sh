@@ -180,8 +180,8 @@ lane() {
   done
   # The parts' results that validate-board.sh reads and keeps, and their logs (a host lane wrote them in OUT).
   is_host "$id" || vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
-    --include='/files/*/status.jsonl' --include='/files/*/memory.json' --include='/rc-check/*/status.jsonl' --include='/rc-check/*.report' \
-    --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$out/" "$out/"
+    --include='/files/*/status.jsonl' --include='/files/*/memory-samples.jsonl' --include='/files/*/memory.json' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' \
+    --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$out/" "$out/"
   is_host "$id" || vm_ssh "$id" "rm -rf $out"
   native_objects_put "$id" /home/agent/validate/.native-marker
   # Incomplete parts, each again on a VM of its own.

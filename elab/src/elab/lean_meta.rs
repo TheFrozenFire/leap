@@ -240,6 +240,8 @@ pub struct MetaHost<C: Core> {
     forwarded_parser_entries: Vec<O>,
     /// The module's messages so far, as `line:column: severity: text`.
     module_messages: Vec<String>,
+    /// Lake's module settings and raw import options, keyed by the resolved configuration.
+    file_setup: Option<(String, env::State)>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
     options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), O>,
     /// The native libraries of modules the build made, compiling in the background: each module's name, where its
@@ -727,6 +729,7 @@ impl<C: Core> Meta<C> {
             forward_depth: 0,
             forwarded_parser_entries: Vec::new(),
             module_messages: Vec::new(),
+            file_setup: None,
             options_memo: FxHashMap::default(),
             built_native: Vec::new(),
             native_lib: None,
@@ -1188,11 +1191,12 @@ impl<C: Core> Meta<C> {
         let env0_root = env::environment(rt, module_n).map_err(tr)?;
         let env0 = env0_root.0;
         let epoch0 = rt.host.exts.epoch;
+        let forwarded0 = env::forwarded_mark(rt);
         // A command starts in an empty local context. If it does not run a native declaration that
         // resets the arena, restore the caller's context and metavariable baseline afterward.
         let lctx = rt.host.elab().m.lctx();
         let generation = rt.host.elab().reset_generation;
-        let spec = frame::spec(rt, frame::FrameIn { lctx: crate::meta::Ctx(0), roots: &[], ref_stx }).map_err(tr)?;
+        let spec = frame::spec(rt, frame::FrameIn { lctx: crate::meta::Ctx(0), roots: &[], ref_stx, command: true }).map_err(tr)?;
         let mut args = vec![spec as u64];
         args.extend_from_slice(lead);
         args.push(bx(0) as u64);
@@ -1213,10 +1217,12 @@ impl<C: Core> Meta<C> {
         for v in rt.host.sync.versions.drain(..) {
             dec(v.obj);
         }
-        // The constants Lean code added that the command's environment does not keep: the environment of a command
-        // that declines or traps is discarded (the one it started from is kept), and the one a command leaves, with
-        // or without errors, drops what it restored away (`withoutModifyingEnv`).
+        // The constants Lean code added that the command's environment does not keep, and the extension states of
+        // the commands it elaborated natively that it does not keep: the environment of a command that declines or
+        // traps is discarded (the one it started from is kept), and the one a command leaves, with or without errors,
+        // drops what it restored away (`withoutModifyingEnv`).
         let drop = |rt: &mut Rt<MetaHost<C>>, env: O| -> Result<(), String> {
+            env::end_forwarded(rt, forwarded0, env);
             for n in env::dropped_constants(rt, epoch0, env) {
                 let e = rt.host.elab();
                 e.m.forget_const(n)?;
@@ -1339,7 +1345,7 @@ impl<C: Core> Meta<C> {
             }
         }
         inc(stx);
-        let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx }).map_err(tr)?;
+        let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx, command: false }).map_err(tr)?;
         let expected = match expected {
             None => bx(0),
             Some(t) => unsafe {
@@ -1380,7 +1386,7 @@ impl<C: Core> Meta<C> {
         let tr = |Trap(t)| format!("meta layer: {t}");
         let roots: Vec<crate::expr::Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
         let c = rt.host.elab().m.mdecl(goals[0]).lctx;
-        let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0) }).map_err(tr)?;
+        let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
         let f = rt.find_str(entry).unwrap_or_else(|| panic!("missing goal renderer {entry}"));
         let r = rt.call(f, &[spec as u64, gl as u64, bx(0) as u64]).map_err(tr)? as O;
@@ -1401,7 +1407,7 @@ impl<C: Core> Meta<C> {
             None => rt.host.elab().m.lctx(),
         };
         inc(stx);
-        let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx }).map_err(tr)?;
+        let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: stx, command: false }).map_err(tr)?;
         let gl = lean_goals(&mut rt.host, goals);
         let tac = closure(rt, f).map_err(tr)?;
         let elaborator = rt.name_of(f);
@@ -1698,8 +1704,10 @@ pub fn diagnostic_file<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Resu
 /// The start of the current module of a file build, the file `file` with text `text`: Lean code runs in that file
 /// (its source information spans `text`), after the initializers of the build's modules it imports, as Lean's
 /// import runs them (`env::run_initializers`).
-pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<(), String> {
-    let Some(meta) = Meta::<C>::get() else { return Ok(()) };
+pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: Option<&str>) -> Result<(), String> {
+    let Some(meta) = Meta::<C>::get() else {
+        return if settings.is_none() { Ok(()) } else { Err("Lake options require the module option registry".into()) };
+    };
     if !file_build() {
         return Ok(());
     }
@@ -1712,10 +1720,14 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<
     let r = load_built_native(rt, e.module)
         .and_then(|()| rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64]))
         .and_then(|out| env::est_value(rt, out as O, "the module's file").map(dec))
+        .and_then(|()| options::prepare_import(rt, settings))
         .and_then(|()| env::run_initializers(rt, e.module))
         .and_then(|()| env::environment(rt, e.module))
         // The linters of the module's imports (`Leap.scopeLinters`).
-        .and_then(|env| rt.call(rt.host.info_fns.scope_linters, &[env.into_object() as u64, bx(0) as u64]))
+        .and_then(|env| {
+            if settings.is_some() { options::apply_module(rt, &env)?; }
+            rt.call(rt.host.info_fns.scope_linters, &[env.into_object() as u64, bx(0) as u64])
+        })
         .and_then(|out| env::est_value(rt, out as O, "the module's linters").map(dec))
         .map_err(|Trap(t)| format!("meta layer: {t}"));
     meta.rt.host.elab = saved;

@@ -73,8 +73,44 @@ pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over("Lean.Option.get._at_.Lean.Core.getMaxHeartbeats.spec_0", nat_option, Own::Borrow);
 }
 
+/// Keep the raw setup snapshot for import initializers, extension states and imported realizations.
+/// Commands receive the reparsed snapshot after import.
+pub(super) fn prepare_import<C: Core>(rt: &mut Rt<MetaHost<C>>, settings: Option<&str>) -> R<()> {
+    if rt.host.file_setup.as_ref().map(|(json, _)| json.as_str()) == settings { return Ok(()); }
+    env::forget_import_option_states(rt);
+    rt.host.file_setup = if let Some(json) = settings {
+        let f = super::fun(rt, "Leap.importOptions");
+        let input = env::State(mk_string(json));
+        let out = rt.call_borrowing(f, &[input.0 as u64, bx(0) as u64])?;
+        Some((json.to_owned(), env::State(env::est_value(rt, out as O, "Lake setup options")?)))
+    } else { None };
+    Ok(())
+}
+
+pub(super) fn header<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
+    if let Some((_, setup)) = &rt.host.file_setup {
+        return Ok(env::State::retain(unsafe { ctor_get(setup.0, 1) }).into_object());
+    }
+    Ok(rt.call(rt.host.fns.options_empty, &[])? as O)
+}
+
+/// Configure the module only after its imported initializers have registered their options.
+pub(super) fn apply_module<C: Core>(rt: &mut Rt<MetaHost<C>>, environment: &env::State) -> R<()> {
+    let f = super::fun(rt, "Leap.moduleOptions");
+    let setup = rt.host.file_setup.as_ref().expect("prepared file options").1.0;
+    let out = rt.call_borrowing(f, &[environment.0 as u64, setup as u64, bx(0) as u64])?;
+    let entries = env::State(env::est_value(rt, out as O, "module options")?);
+    let e = rt.host.elab();
+    e.project_options = unsafe { (0..array_size(entries.0)).map(|i| {
+        let pair = array_get(entries.0, i);
+        (str_ref(ctor_get(pair, 0)).to_owned(), str_ref(ctor_get(pair, 1)).to_owned())
+    }).collect() };
+    Ok(())
+}
+
 /// Options used when importing the module, before any source command changes them.
 pub(super) fn imported<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
+    if rt.host.file_setup.is_some() { return header(rt); }
     memoized(rt, Vec::new())
 }
 

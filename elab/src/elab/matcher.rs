@@ -2046,6 +2046,9 @@ impl<C: Core> Elab<C> {
             let prev = self.m.info_mut().red.insert(d.name, r);
             self.aux_restore.push(super::decl::AuxRestore::Red(d.name, prev));
         }
+        if self.m.opts().bootstrap_gen_matcher_code {
+            self.compile_later(&[d.name]);
+        }
         Ok(())
     }
 
