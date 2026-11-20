@@ -329,7 +329,7 @@ impl<C: Core> Elab<C> {
     /// instance-implicit ones synthetic), the structure type over them unified with the expected type `wt` when
     /// known, and the instance parameters synthesized. Returns the levels, the parameters and the structure type.
     fn ctor_header(&mut self, sname: Name, wt: Option<Expr>) -> R<(Vec<Level>, Vec<Expr>, Expr)> {
-        let Some((ctor, nparams, _)) = self.m.is_structure_like(sname) else { return err("structure expected") };
+        let Some((ctor, nparams, _)) = self.m.one_ctor_induct(sname) else { return err("structure expected") };
         let Some((lps, cty)) = self.m.find(ctor).map(|k| (k.lparams.clone(), k.ty)) else { return err("unknown constructor") };
         let us: Vec<Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
         let mut t = self.m.st().instantiate_lparams(cty, &lps, &us);
@@ -669,7 +669,7 @@ impl<C: Core> Elab<C> {
         lifted: &mut Vec<Lifted>,
     ) -> R<Expr> {
         let si = self.m.info().structures[&sname].clone();
-        let Some((ctor, nparams, _)) = self.m.is_structure_like(sname) else { return err("structure expected") };
+        let Some((ctor, nparams, _)) = self.m.one_ctor_induct(sname) else { return err("structure expected") };
         let c = self.m.st().cnst(ctor, us);
         let mut e = self.m.st().apps(c, &params[..nparams as usize]);
         let mut ct = self.m.infer(e)?;

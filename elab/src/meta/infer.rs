@@ -245,7 +245,7 @@ impl Meta {
         if c != s {
             return err("invalid projection: structure mismatch");
         }
-        let Some((ctor, nparams, _)) = self.is_structure_like(c) else { return err("invalid projection: not a structure") };
+        let Some((ctor, nparams, _)) = self.one_ctor_induct(c) else { return err("invalid projection: not a structure") };
         // The constructor's type starts with a binder for each parameter, so this is substitution alone.
         let mut ct = match self.caches.ctor_type.get(&t) {
             Some(&ct) => ct,
