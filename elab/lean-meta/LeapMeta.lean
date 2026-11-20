@@ -1831,6 +1831,13 @@ def inductiveRanges : Command.CommandElab := fun refs => do
   for entry in refs.getArgs do
     addDeclarationRangesFromSyntax entry[0].getId entry[1] entry[2]
 
+/-- Copied fields inherit their original projection's documentation at the parent declaration site. -/
+def copiedStructureFields : Command.CommandElab := fun fields => do
+  for field in fields.getArgs do
+    addInheritedDocString field[0].getId field[1].getId
+    let entry := field[2]
+    addDeclarationRangesFromSyntax entry[0].getId entry[1] entry[2]
+
 def inductiveDeprecatedSyntax : Command.CommandElab := fun keyword =>
   Linter.logLintIf Linter.linter.deprecated keyword
     "`inductive ... :=` has been deprecated in favor of `inductive ... where`"
@@ -1844,7 +1851,7 @@ def enableInductiveRealizations : Command.CommandElab := fun names => Command.li
 def inductiveDocs : Command.CommandElab := fun block => Command.liftTermElabM do
   Term.withDeclName block[0].getId do
     for item in block[1].getArgs do
-      withRef item[1] <| addDocString item[0].getId item[2] ⟨item[3]⟩
+      withoutExporting (when := isPrivateName item[0].getId) <| withRef item[1] <| addDocString item[0].getId item[2] ⟨item[3]⟩
 
 /-- Report the native C3 merge at the structure declaration. Names in warnings use the active naming context. -/
 def reportResolutionOrder : Command.CommandElab := fun stx => withRef stx[0] do

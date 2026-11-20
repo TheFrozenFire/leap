@@ -36,7 +36,27 @@ pub(super) enum Ctors<'a> {
     Inductive(&'a Syntax),
     /// A `structure` command's constructor and fields (its optional `where` part), its `extends` clause, and
     /// whether it declares a class.
-    Structure { block: &'a Syntax, parents: &'a Syntax, class: bool },
+    Structure { view: &'a std::rc::Rc<StructureView>, class: bool },
+}
+
+pub(super) struct StructureView {
+    pub reference: Syntax,
+    pub(super) ctor: Name,
+    pub(super) fields: Vec<StructureFieldView>,
+}
+
+pub(super) struct StructureFieldView {
+    pub id: Syntax,
+    pub name: Name,
+    pub decl: Name,
+    pub binders: Syntax,
+    pub doc: Syntax,
+    bi: BI,
+    private: bool,
+    protected: bool,
+    ty: Option<Syntax>,
+    default: Option<Syntax>,
+    tactic: Option<Syntax>,
 }
 
 /// The open constructor field telescope and its updates to the shared header parameters.
@@ -53,12 +73,22 @@ struct Ancestor {
     local: Option<Expr>,
 }
 
+struct OpenParent {
+    field: Name,
+    structure: Name,
+    local: Expr,
+    reference: Syntax,
+    named: bool,
+}
+
 /// A direct parent and, when its fields share storage, its type and value abstracted over the constructor fields.
 #[derive(Clone)]
 pub(super) struct StructureParent {
     pub field: Name,
     pub structure: Name,
     pub copied: Option<[Expr; 2]>,
+    pub reference: Syntax,
+    pub named: bool,
 }
 
 /// A selected value default in declaration field order. Its value remains open until
@@ -70,8 +100,9 @@ pub(super) struct FieldDefault {
 }
 
 /// A structure member's state through constructor elaboration, prefinalization and finalization.
-#[derive(Default)]
 pub(super) struct StructureState {
+    pub view: std::rc::Rc<StructureView>,
+    pub subobject_refs: Vec<(Name, Syntax)>,
     pub(super) class: bool,
     field_context: crate::meta::Ctx,
     fields: Vec<(Name, Expr)>,
@@ -106,9 +137,9 @@ pub(super) struct ResolutionOrder {
     pub conflicts: Vec<(Name, Vec<Name>)>,
 }
 
-#[derive(Default)]
 struct StructureFields {
     state: StructureState,
+    copied_fields: Vec<(Name, Name, Syntax)>,
     stored: Vec<Expr>,
     /// Non-constructor locals and their expressions in the constructor telescope.
     replacements: Vec<(u32, Expr)>,
@@ -197,8 +228,8 @@ impl<C: Core> Elab<C> {
             let mut ctors = Vec::new();
             let cs = match v.ctors {
                 Ctors::Inductive(cs) => cs.args().to_vec(),
-                Ctors::Structure { block, parents, class } => {
-                    let (ctor, state) = self.structure_ctor(&params, block, parents, class, name, ind_params)?;
+                Ctors::Structure { view, class } => {
+                    let (ctor, state) = self.structure_ctor(&params, view, class, name, ind_params, &inds)?;
                     ctors.push(ctor);
                     structures.push((name, state));
                     Vec::new()
@@ -450,111 +481,91 @@ impl<C: Core> Elab<C> {
     fn structure_ctor(
         &mut self,
         struct_params: &[Expr],
-        block: &Syntax,
-        parents: &Syntax,
+        view: &std::rc::Rc<StructureView>,
         class: bool,
         name: Name,
         result: Expr,
+        mutual: &[Expr],
     ) -> R<(Constructor, StructureState)> {
-        let opt = block.arg(1);
-        let fields = block.arg(2).arg(0);
-        let cname = self.structure_ctor_name(name, block)?;
+        let opt = view.reference.arg(4).arg(1);
+        let parents = view.reference.arg(3);
+        let cname = view.ctor;
         let lctx = self.m.lctx();
-        // Field elaboration sees ordinary fields as locals and parents as constructor-valued lets.
-        let mut members = StructureFields::default();
-        members.state.class = class;
+        let state = StructureState {
+            view: view.clone(), class, field_context: lctx, subobjects: vec![], parents: vec![],
+            ordinary_fields: vec![], ancestors: vec![], fields: vec![], parent_types: vec![],
+            defaults: vec![], resolved_tactics: Default::default(), auto_params: vec![],
+            protected_fields: vec![], param_overrides: vec![], private_fields: vec![], subobject_refs: vec![],
+        };
+        let mut members = StructureFields {
+            state, stored: vec![], replacements: vec![], names: vec![], ancestors: vec![],
+            parent_lets: vec![], inherited: 0, copied_fields: vec![],
+        };
         let mut parents_with_locals = Vec::new();
         let mut defaults: Vec<(u32, Name, usize, Syntax)> = Vec::new();
         if parents.nargs() > 0 {
             for p in parents.arg(0).arg(1).args().iter().filter(|p| p.atom_val().is_none()) {
-                parents_with_locals.push(self.structure_parent(p, class, &mut members)?);
+                let parent = self.with_ref(p, |me| me.structure_parent(p, class, &mut members, result, mutual, &parents_with_locals))?;
+                if let Some(parent) = parent { parents_with_locals.push(parent); }
             }
         }
+        self.record_copied_fields(name, &members)?;
         members.inherited = members.names.len();
-        for f in fields.args() {
-            let k = self.m.st_ref().names.display(f.kind());
-            let (bi, ids, sig, default) = match k.as_str() {
-                "Lean.Parser.Command.structExplicitBinder" => (BI::Default, f.arg(2).args().to_vec(), f.arg(3), f.arg(4)),
-                "Lean.Parser.Command.structImplicitBinder" => (BI::Implicit, f.arg(2).args().to_vec(), f.arg(3), Syntax::missing()),
-                "Lean.Parser.Command.structInstBinder" => (BI::Inst, f.arg(2).args().to_vec(), f.arg(3), Syntax::missing()),
-                "Lean.Parser.Command.structSimpleBinder" => (BI::Default, vec![f.arg(1)], f.arg(2), f.arg(3)),
-                _ => return err(format!("structure field not supported: {k}")),
-            };
-            let mods = f.arg(0);
-            if mods.args().iter().enumerate().any(|(i, m)| !matches!(i, 0 | 2 | 3) && m.nargs() > 0) {
-                return err("structure field modifiers not supported yet");
-            }
-            let protected = mods.arg(3).has_atom("protected");
-            let private = mods.arg(2).has_atom("private");
-            // `binderDefault` (` := v`) or `binderTactic` (` := by tac`).
-            let (default, tactic) = if default.nargs() == 0 {
-                (None, None)
-            } else if default.arg(0).kind() == self.k.binder_tactic {
-                (None, Some(default.arg(0).arg(2)))
-            } else {
-                (Some(default.arg(0).arg(1)), None)
-            };
-            let raw_binders: Vec<Syntax> = sig.arg(0).args().to_vec();
-            let ty_spec = sig.arg(1);
-            // No type: a fresh type metavariable, which the default value's elaboration assigns.
-            let ty_stx = if ty_spec.kind() == self.k.type_spec {
-                Some(ty_spec.arg(1))
-            } else if ty_spec.nargs() > 0 {
-                Some(ty_spec.arg(0).arg(1))
-            } else {
-                None
-            };
-            for id in ids {
-                let n = id.ident_name().unwrap_or(Name::ANON);
-                let n = self.m.st().names.erase_macro_scopes(n);
-                if let Some(inherited) = self.structure_field_local(&members, n) {
-                    let id = self.m.fvar_id(inherited);
+        for field in &view.fields {
+            let (id, n, bi) = (&field.id, field.name, field.bi);
+            let (ty_stx, default, tactic) = (&field.ty, &field.default, &field.tactic);
+            let raw_binders = field.binders.args();
+            let exporting = self.exporting();
+            if self.m.st_ref().names.is_private(field.decl) { self.set_exporting(false); }
+            let field_result = self.with_ref(id, |me| {
+                if let Some(inherited) = me.structure_field_local(&members, n) {
+                    let id = me.m.fvar_id(inherited);
                     let is_parent = members.parent_lets.contains(&id) || members.state.subobjects.iter().any(|&(p, _)| p == n);
                     let was_inherited = members.names[..members.inherited].contains(&n);
                     if !was_inherited || is_parent {
-                        return err(format!("field '{}' has already been declared in a parent structure", self.m.st_ref().names.display(n)));
+                        return err(format!("field '{}' has already been declared in a parent structure", me.m.st_ref().names.display(n)));
                     }
                     if let Some(value) = default.as_ref() {
                         if defaults.iter().any(|&(x, _, _, _)| x == id) {
-                            return err(format!("field '{}' already has a default value", self.m.st_ref().names.display(n)));
+                            return err(format!("field '{}' already has a default value", me.m.st_ref().names.display(n)));
                         }
                         let mut val = value.clone();
-                        if let Some(ty) = &ty_stx {
-                            let null = Syntax::node(self.k.null, vec![ty.clone()]);
-                            val = Syntax::node(self.k.type_ascription, vec![Syntax::atom("("), val, Syntax::atom(":"), null, Syntax::atom(")")]);
+                        if let Some(ty) = ty_stx {
+                            let null = Syntax::node(me.k.null, vec![ty.clone()]);
+                            val = Syntax::node(me.k.type_ascription, vec![Syntax::atom("("), val, Syntax::atom(":"), null, Syntax::atom(")")]);
                         }
                         if !raw_binders.is_empty() {
-                            let bs = Syntax::node(self.k.null, raw_binders.clone());
-                            let ret = Syntax::node(self.k.null, vec![]);
-                            let basic = Syntax::node(self.k.basic_fun, vec![bs, ret, Syntax::atom("=>"), val]);
-                            val = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), basic]);
+                            let bs = Syntax::node(me.k.null, raw_binders.to_vec());
+                            let ret = Syntax::node(me.k.null, vec![]);
+                            let basic = Syntax::node(me.k.basic_fun, vec![bs, ret, Syntax::atom("=>"), val]);
+                            val = Syntax::node(me.k.fun_, vec![Syntax::atom("fun"), basic]);
                         }
                         defaults.push((id, n, 0, val));
-                        continue;
+                        return Ok(());
                     }
-                    if let Some(tac) = &tactic
+                    if let Some(tac) = tactic
                         && raw_binders.is_empty()
                         && ty_stx.is_none()
                     {
-                        let proj = self.m.st().names.append(name, n);
-                        let c = self.m.st().names.str(proj, "_autoParam");
-                        self.declare_tactic_syntax(tac, c, crate::modules::Exported::AsIs)?;
+                        let proj = field.decl;
+                        let c = me.m.st().names.str(proj, "_autoParam");
+                        me.declare_tactic_syntax(tac, c, crate::modules::Exported::AsIs)?;
                         members.state.auto_params.push((n, c));
-                        continue;
+                        return Ok(());
                     }
-                    return err(format!("field '{}' has already been declared in a parent structure", self.m.st_ref().names.display(n)));
+                    return err(format!("field '{}' has already been declared in a parent structure", me.m.st_ref().names.display(n)));
                 }
-                let mut field_ids: Vec<u32> = members.stored.iter().map(|&x| self.m.fvar_id(x)).collect();
+                let mut field_ids: Vec<u32> = members.stored.iter().map(|&x| me.m.fvar_id(x)).collect();
                 field_ids.extend(members.replacements.iter().map(|&(id, _)| id));
-                let (binders, overrides) = self.elab_param_info_updates(struct_params, &raw_binders, &field_ids)?;
+                let (binders, overrides) = me.elab_param_info_updates(struct_params, raw_binders, &field_ids)?;
                 if !overrides.is_empty() {
                     members.state.param_overrides.push((n, overrides));
                 }
                 // Lean's `elabFieldType`: the field's binders around its type.
-                let flctx = self.m.lctx();
-                let ((t, nys), autos) = self.with_auto_bound(|me| {
+                let flctx = me.m.lctx();
+                let ((t, nys), autos) = me.with_auto_bound(|me| {
                     let ys = me.elab_binders(&binders)?;
-                    let t = match &ty_stx {
+                    let t = match ty_stx {
                         Some(t) => {
                             let ty = me.elab_type(t)?;
                             me.solve_parent_mvars(ty, &members.ancestors)?;
@@ -563,7 +574,7 @@ impl<C: Core> Elab<C> {
                         None => me.m.new_type_mvar(),
                     };
                     let inst = me.m.instantiate_mvars(t);
-                    let reference = ty_stx.as_ref().unwrap_or(&id);
+                    let reference = ty_stx.as_ref().unwrap_or(id);
                     me.register_level_error(t, reference, crate::meta::LevelErrorSite::Field(n));
                     me.register_custom_error_if_mvar(inst, reference, |el| {
                         format!("Failed to infer type of field `{}`", el.m.st_ref().names.display(n)).into()
@@ -575,35 +586,39 @@ impl<C: Core> Elab<C> {
                     Ok((me.m.mk_forall(&ys, t)?, ys.len()))
                 })?;
                 let mut t = t;
-                let autos = self.add_auto_bound(autos, Vec::new(), std::slice::from_mut(&mut t))?;
+                let autos = me.add_auto_bound(autos, Vec::new(), std::slice::from_mut(&mut t))?;
                 let nbinders = autos.len() + nys;
-                let t = self.m.mk_forall(&autos, t)?;
-                self.m.set_lctx(flctx);
+                let t = me.m.mk_forall(&autos, t)?;
+                me.m.set_lctx(flctx);
                 members.names.push(n);
-                if private {
+                if field.private {
                     members.state.private_fields.push(n);
                 }
-                if protected {
+                if field.protected {
                     members.state.protected_fields.push(n);
                 }
-                let x = self.m.push_local(n, t, None, bi, false);
-                if let Some(v) = &default {
-                    defaults.push((self.m.fvar_id(x), n, nbinders, v.clone()));
+                let x = me.m.push_local(n, t, None, bi, false);
+                me.add_local_var_info(id, x);
+                if let Some(v) = default {
+                    defaults.push((me.m.fvar_id(x), n, nbinders, v.clone()));
                 }
                 // `elabStructFieldDefaults`' auto-param: the tactic's syntax declared as `S.x._autoParam`, the
                 // constructor's field `autoParam T S.x._autoParam` (`mkCtor`).
-                if let Some(tac) = &tactic {
-                    let proj = self.m.st().names.append(name, n);
-                    let c = self.m.st().names.str(proj, "_autoParam");
-                    self.declare_tactic_syntax(tac, c, crate::modules::Exported::AsIs)?;
+                if let Some(tac) = tactic {
+                    let proj = field.decl;
+                    let c = me.m.st().names.str(proj, "_autoParam");
+                    me.declare_tactic_syntax(tac, c, crate::modules::Exported::AsIs)?;
                     members.state.auto_params.push((n, c));
                 }
                 members.stored.push(x);
-            }
+                Ok(())
+            });
+            self.set_exporting(exporting);
+            field_result?;
         }
         let mut selected = self.elab_field_defaults(&defaults, &members.ancestors)?;
         self.synthesize(Postpone::No)?;
-        let direct: Vec<_> = parents_with_locals.iter().map(|&(_, parent, _)| parent).collect();
+        let direct: Vec<_> = parents_with_locals.iter().map(|p| p.structure).collect();
         let order = self.structure_resolution_order(name, &direct, false).names;
         self.resolve_field_defaults(&mut members, &order[1..], &mut selected)?;
         for name in &members.names {
@@ -626,7 +641,8 @@ impl<C: Core> Elab<C> {
             let value = self.subst_structure_fields(expr, &subst);
             subst.insert(id, value);
         }
-        for (field, structure, local) in parents_with_locals {
+        for parent in parents_with_locals {
+            let OpenParent { field, structure, local, reference, named } = parent;
             let copied = if members.stored.contains(&local) {
                 None
             } else {
@@ -634,7 +650,7 @@ impl<C: Core> Elab<C> {
                 Some([self.bind_ctor_fields(true, decl.ty, &members.stored, &subst),
                       self.bind_ctor_fields(true, local, &members.stored, &subst)])
             };
-            members.state.parents.push(StructureParent { field, structure, copied });
+            members.state.parents.push(StructureParent { field, structure, copied, reference, named });
         }
         let t = if members.ancestors.is_empty() {
             self.m.mk_forall(&members.stored, result)?
@@ -906,12 +922,19 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `withParent` for a direct `extends` entry.
-    fn structure_parent(&mut self, p: &Syntax, class: bool, members: &mut StructureFields) -> R<(Name, Name, Expr)> {
+    fn structure_parent(&mut self, p: &Syntax, class: bool, members: &mut StructureFields, result: Expr, mutual: &[Expr], direct: &[OpenParent]) -> R<Option<OpenParent>> {
         let t = self.elab_type(&p.arg(1))?;
         self.synthesize(Postpone::No)?;
         let t = self.m.instantiate_mvars(t);
         let t = self.m.whnf(t);
-        let (head, _) = self.m.st().app_args(t);
+        let head = self.m.st_ref().app_fn(t);
+        if head == self.m.st_ref().app_fn(result) {
+            self.log_at(p, super::log::Severity::Warning, "Structure extends itself; skipping".into())?;
+            return Ok(None);
+        }
+        if mutual.contains(&head) {
+            return err("Structure cannot extend types defined in the same mutual block");
+        }
         let E::Const(pn, _) = self.m.st_ref().get(head) else { return err("expected a structure") };
         let proj = match p.arg(0).nargs() {
             0 => {
@@ -930,13 +953,24 @@ impl<C: Core> Elab<C> {
             }
         };
         let bi = if class && self.m.info().classes.contains_key(&pn) { BI::Inst } else { BI::Default };
-        let local = self.add_structure_parent(proj, t, bi, None, members)?;
-        Ok((proj, pn, local))
+        let named = p.arg(0).nargs() > 0;
+        let reference = if named { p.arg(0).arg(0) } else { p.clone() };
+        if direct.iter().any(|x| x.structure == pn) {
+            let parent = self.m.st_ref().names.display(pn);
+            self.log_at(p, super::log::Severity::Warning, format!("Duplicate parent structure `{parent}`; skipping").into())?;
+            return Ok(None);
+        }
+        if direct.iter().any(|x| x.field == proj) {
+            let field = self.m.st_ref().names.display(proj);
+            return err(format!("Field `{field}` has already been declared\n\nHint: The `toParent : P` syntax can be used to adjust the name for the parent projection"));
+        }
+        let local = self.with_ref(&reference, |me| me.add_structure_parent(proj, t, bi, None, members, &reference))?;
+        Ok(Some(OpenParent { field: proj, structure: pn, local, reference, named }))
     }
 
     /// Lean's `withStruct`: embed disjoint parents as subobjects. Construct a parent whose fields
     /// overlap existing ones by sharing those fields and copying only the remaining ones.
-    fn add_structure_parent(&mut self, proj: Name, t: Expr, bi: BI, within: Option<Expr>, members: &mut StructureFields) -> R<Expr> {
+    fn add_structure_parent(&mut self, proj: Name, t: Expr, bi: BI, within: Option<Expr>, members: &mut StructureFields, proj_ref: &Syntax) -> R<Expr> {
         let t = self.m.whnf(t);
         let (head, args) = self.m.st_ref().app_args(t);
         let E::Const(s, us) = self.m.st_ref().get(head) else { return err("expected a structure") };
@@ -971,7 +1005,7 @@ impl<C: Core> Elab<C> {
                 self.m.st().app(pf, parent)
             });
             let x = if f.subobject.is_some() {
-                self.add_structure_parent(name, ty, f.bi, projection, members)?
+                self.add_structure_parent(name, ty, f.bi, projection, members, &Syntax::missing())?
             } else if let Some(x) = self.structure_field_local(members, name) {
                 let prior = self.m.fdecl(self.m.fvar_id(x)).ty;
                 if !self.m.is_def_eq(ty, prior)? {
@@ -985,6 +1019,8 @@ impl<C: Core> Elab<C> {
                     members.replacements.push((self.m.fvar_id(x), p));
                 } else {
                     if self.m.info().protected.contains(&f.proj_fn) { members.state.protected_fields.push(name); }
+                    members.copied_fields.push((name, f.proj_fn, self.get_ref().clone()));
+                    if self.m.st_ref().names.is_private(f.proj_fn) { members.state.private_fields.push(name); }
                     members.stored.push(x);
                 }
                 x
@@ -1001,7 +1037,7 @@ impl<C: Core> Elab<C> {
             let v = self.m.st().app(pf, value);
             let ty = self.m.infer(v)?;
             let projection = receiver.map(|r| self.m.st().app(pf, r));
-            self.add_structure_parent(f, ty, BI::Default, projection, members)?;
+            self.add_structure_parent(f, ty, BI::Default, projection, members, &Syntax::missing())?;
         }
         let local = self.m.push_local(proj, t, Some(value), bi, false);
         let id = self.m.fvar_id(local);
@@ -1010,6 +1046,7 @@ impl<C: Core> Elab<C> {
             self.m.assign(slot, local);
             members.stored.push(local);
             members.state.subobjects.push((proj, s));
+            members.state.subobject_refs.push((proj, proj_ref.clone()));
         } else {
             members.replacements.push((id, value));
             members.parent_lets.push(id);
