@@ -77,7 +77,7 @@ pub fn build_env(images: &Images, profile: bool, indirect: rustc_hash::FxHashSet
         let key = hex(&h.finalize().as_bytes()[..16]);
         let symbol = format!("leap_desc_{key}");
         let obj = objects_dir.join(format!("{key}.o"));
-        if !obj.exists() {
+        if !used(&obj) {
             let ll = work.join(format!("{key}-{}.ll", std::process::id()));
             std::fs::write(&ll, emit::emit_module(m.name, &image, (m.ir.begin, m.ir.size), &decls, &symbol, &layout)).map_err(|e| e.to_string())?;
             jobs.push((name.clone(), ll, obj.clone()));
@@ -104,11 +104,51 @@ pub fn build_env(images: &Images, profile: bool, indirect: rustc_hash::FxHashSet
         return Err(failed.join("\n"));
     }
     link(&bin, &work, &symbols, &objects, lib)?;
+    prune(dir);
     eprintln!("[native] {}: {} modules, {compiled} compiled, in {:.0?}", lib.display(), objects.len(), t.elapsed());
     Ok(())
 }
 
 /// What the compiled code depends on besides a module's IR: this compiler and the runtime's native interface.
+/// What the native cache (`dir` of [`build_env`]: the environment libraries, the build's module libraries, the
+/// object files and the compiler's work files) may hold, in bytes.
+const CACHE_BYTES: u64 = 12 << 30;
+
+/// How long after its last use an entry is kept whatever the cache's size: a process that found a library or an object
+/// uses it within that time (maps it or links it); a mapped library stays usable after its file is removed.
+const KEEP_USED: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Whether the cache entry `path` exists, marking it used now (its modification time) if so.
+pub fn used(path: &Path) -> bool {
+    std::fs::File::open(path).is_ok_and(|f| {
+        let _ = f.set_modified(std::time::SystemTime::now());
+        true
+    })
+}
+
+/// Bound the native cache in `dir` to [`CACHE_BYTES`]: remove the entries used least recently, but none used within
+/// [`KEEP_USED`]. Several processes may prune at once; a file another one removed first is skipped.
+pub fn prune(dir: &Path) {
+    let mut entries = Vec::new();
+    for sub in ["env", "built", "objects", "work"] {
+        let Ok(rd) = std::fs::read_dir(dir.join(sub)) else { continue };
+        for e in rd.flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            if m.is_file() && let Ok(t) = m.modified() {
+                entries.push((t, m.len(), e.path()));
+            }
+        }
+    }
+    let mut total: u64 = entries.iter().map(|e| e.1).sum();
+    if total <= CACHE_BYTES { return; }
+    entries.sort_unstable_by_key(|e| e.0);
+    let now = std::time::SystemTime::now();
+    for (t, size, path) in entries {
+        if total <= CACHE_BYTES || now.duration_since(t).is_ok_and(|age| age < KEEP_USED) { break; }
+        if std::fs::remove_file(&path).is_ok() { total -= size; }
+    }
+}
+
 pub fn compiler_id() -> [u8; 32] {
     let mut h = blake3::Hasher::new();
     h.update(include_bytes!("emit.rs"));
@@ -196,7 +236,7 @@ pub fn module_library(dir: &Path, name: O, image_hash: &[u8; 32], image: (usize,
     }
     let key = hex(&h.finalize().as_bytes()[..16]);
     let lib = dir.join(format!("{key}.so"));
-    if lib.exists() {
+    if used(&lib) {
         return Ok(ModuleLibrary::Cached(lib));
     }
     let work = dir.join("work");
