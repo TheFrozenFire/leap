@@ -1350,7 +1350,7 @@ impl<C: Core> Elab<C> {
         }
         for (index, arg) in args.args().iter().enumerate() {
             let span = if index == 0 { Syntax::node(self.k.null, vec![stx.arg(0), arg.clone()]) } else { arg.clone() };
-            self.with_tactic_info(&span, self.k.tactic_intro, goals, |me, gs| me.intro_arg(arg, gs))?;
+            self.with_tactic_info(&span, self.k.tactic_intro, goals, |me, gs| me.with_ref(arg, |me| me.intro_arg(arg, gs)))?;
         }
         Ok(())
     }
@@ -1391,12 +1391,15 @@ impl<C: Core> Elab<C> {
             })?;
             if !self.is_def_eq_guarded(annotated, original) {
                 let fvar = self.m.st().fvar(x);
-                return err(format!("Type mismatch: Hypothesis `{}` has type\n  {}\nbut is expected to have type\n  {}\ndue to the provided type annotation",
-                    self.show(fvar), self.show(original), self.show(annotated)));
+                let text = format!("Type mismatch: Hypothesis `{}` has type\n  {}\nbut is expected to have type\n  {}\ndue to the provided type annotation",
+                    self.show(fvar), self.show(original), self.show(annotated));
+                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::IntroAnnotation, args: vec![fvar, original, annotated] };
+                return Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())));
             }
             let annotated = self.m.instantiate_mvars(annotated);
-            let pending = self.fresh_term_mvars(annotated, first_mvar);
-            self.log_unassigned_and_abort(&pending)?;
+            let mut holes = self.m.get_mvars(annotated);
+            holes.retain(|&m| m as usize >= first_mvar);
+            self.log_unassigned_and_abort(&holes)?;
             let (mapping, replaced) = self.replace_local_defeq(ng, x, annotated)?;
             if let Some(&var) = mapping.get(&x) {
                 x = self.m.fvar_id(var);

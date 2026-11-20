@@ -251,9 +251,8 @@ pub struct Elab<C: Core> {
     pub decl_short: Name,
     /// Lean's `auxDeclToFullName`: the locals standing for definitions being defined, with their full names.
     pub aux_rec_decls: Vec<(u32, Name)>,
-    /// The option `tactic.hygienic`: whether introduced binders without a given name get fresh macro scopes, or
-    /// else an accessible name unused in the local context. Equation lemmas are made with it off.
-    pub tactic_hygienic: bool,
+    /// Equation generation locally disables tactic hygiene for its binder names.
+    suppress_tactic_hygiene: bool,
     /// The index of the command's declaration name generator (`auxDeclNGen` outside declarations, prefix
     /// `_private.M.0`), which carries over from command to command.
     pub command_aux_name_idx: usize,
@@ -526,7 +525,7 @@ impl<C: Core> Elab<C> {
             struct_private: Vec::new(),
             decl_short: Name::ANON,
             aux_rec_decls: Vec::new(),
-            tactic_hygienic: true,
+            suppress_tactic_hygiene: false,
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
             command_scope: 0,
