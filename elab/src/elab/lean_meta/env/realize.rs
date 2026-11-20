@@ -222,7 +222,10 @@ pub(in crate::elab::lean_meta) fn owned<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<O
 }
 
 fn owned_state<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<(O, bool)> {
-    updated_state(rt, o, bx(0))
+    let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
+    let r = objects.copy_immutable(rt, o);
+    rt.host.exts.realizations.objects = objects;
+    r
 }
 
 pub(super) fn updated_state<C: Core>(rt: &mut Rt<H<C>>, o: O, previous: O) -> R<(O, bool)> {
