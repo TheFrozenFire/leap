@@ -334,7 +334,9 @@ mod tests {
             assert_eq!(record(&mut el, with_level), assigned_level);
             assert_eq!(record(&mut el, late), assigned_both);
             assert_eq!(el.m.assignment(id), Some(prop));
-            assert_eq!(el.m.lassignment(uid), Some(one));
+            let assigned = el.m.lassignment(uid).unwrap();
+            let crate::level::LNode::Succ(zero) = el.m.st.lv.get(assigned) else { panic!("expected universe one") };
+            assert_eq!(el.m.st.lv.get(zero), crate::level::LNode::Zero);
             el.reset();
             assert_eq!(record(&mut el, across_reset), unassigned);
             assert_eq!(record(&mut el, early), unassigned);

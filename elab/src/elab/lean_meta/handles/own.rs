@@ -351,7 +351,8 @@ mod tests {
                 let record = alloc_ctor(0, 7, 0);
                 ctor_set(record, 0, alloc_cell(REF, bx(0), bx(0)));
                 for i in 1..7 { ctor_set(record, i, bx(0)); }
-                let app = rt.host.elab().m.st().app(term, ty);
+                let argument = rt.host.elab().m.st().persist(ty).unwrap();
+                let app = rt.host.elab().m.st().app(term, argument);
                 let roots = alloc_ctor(0, 2, 0);
                 ctor_set(roots, 0, alloc_cell(REF, record, bx(0)));
                 ctor_set(roots, 1, expr(&mut rt.host, app));
