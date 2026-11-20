@@ -327,28 +327,44 @@ impl<C: Core> Elab<C> {
     fn parent_proj_arg(&mut self, e: Expr) -> Option<Expr> {
         let (f, args) = self.m.st_ref().app_args(e);
         let E::Const(c, _) = self.m.st_ref().get(f) else { return None };
-        let field = match self.m.st_ref().names.part(c) {
-            Part::Str(s) => self.m.st_ref().names.sym_str(s).to_string(),
-            Part::Num(_) => return None,
-        };
+        let part @ Part::Str(_) = self.m.st_ref().names.part(c) else { return None };
         let info = *self.m.info().projections.get(&c)?;
         if args.len() != info.nparams as usize + 1 {
             return None;
         }
         let crate::env::Kind::Ctor { induct, .. } = self.m.find(info.ctor)?.kind else { return None };
-        let field = self.m.n(&field);
+        let field = self.m.st().names.mk(Name::ANON, part);
         self.m.info().structures.get(&induct)?.field(field)?.subobject?;
         args.last().copied()
     }
 
     /// `isTypeFormer`: whether `e`'s type is a sort after its binders.
     fn is_type_former(&mut self, e: Expr) -> R<bool> {
-        let t = self.m.infer(e)?;
-        let lctx = self.m.lctx();
-        let (_, b) = self.m.forall_telescope_reducing(t);
-        let b = self.m.whnf(b);
-        self.m.set_lctx(lctx);
-        Ok(matches!(self.m.st_ref().get(b), E::Sort(_)))
+        let mut ty = self.m.infer(e)?;
+        let mut result = ty;
+        while let E::Pi(_, _, _, body) = self.m.st_ref().get(result) {
+            result = body;
+        }
+        if matches!(self.m.st_ref().get(result), E::Sort(_)) { return Ok(true); }
+
+        // Only open the telescope when reducing a dependent result actually needs its locals.
+        let saved = self.m.lctx();
+        let mut locals = Vec::new();
+        let is_former = loop {
+            while let E::Pi(name, bi, domain, body) = self.m.st_ref().get(ty) {
+                let domain = self.m.st().instantiate_rev(domain, &locals);
+                locals.push(self.m.push_local_raw(name, domain, None, bi));
+                ty = body;
+            }
+            ty = self.m.st().instantiate_rev(ty, &locals);
+            locals.clear();
+            ty = self.whnf_d(ty);
+            if !matches!(self.m.st_ref().get(ty), E::Pi(..)) {
+                break matches!(self.m.st_ref().get(ty), E::Sort(_));
+            }
+        };
+        self.m.set_lctx(saved);
+        Ok(is_former)
     }
 
     /// `winnowExpr`: the parts of `e` that name it, proofs and implicit arguments other than types left out.
