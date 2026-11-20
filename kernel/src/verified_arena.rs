@@ -11,6 +11,17 @@ type Base<T> = Vec<T>;
 use vstd::prelude::*;
 
 #[cfg(not(verus))]
+impl<T> crate::storage::PageCache for Arena<T> {
+    type Record = T;
+    fn pages(&self) -> Option<&crate::storage::packed::Pages<Self::Record>> {
+        self.base.pages()
+    }
+    fn pages_mut(&mut self) -> Option<&mut crate::storage::packed::Pages<Self::Record>> {
+        self.base.pages_mut()
+    }
+}
+
+#[cfg(not(verus))]
 impl<T> Arena<T> {
     pub(crate) fn from_base(base: Base<T>) -> Self {
         Self { base: Arc::new(base), tail: Vec::new(), private: false }

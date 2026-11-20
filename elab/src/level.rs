@@ -332,6 +332,25 @@ impl LevelStore {
         self.list_map.insert(ls.into(), id);
         id
     }
+    /// Structural equality across local and persistent level nodes.
+    pub fn same_level(&self, a: Level, b: Level) -> bool {
+        if a == b {
+            return true;
+        }
+        match (self.get(a), self.get(b)) {
+            (LNode::Succ(x), LNode::Succ(y)) => self.same_level(x, y),
+            (LNode::Max(x, y), LNode::Max(u, v)) | (LNode::IMax(x, y), LNode::IMax(u, v)) => self.same_level(x, u) && self.same_level(y, v),
+            (x, y) => x == y,
+        }
+    }
+    pub fn same_levels(&self, a: Levels, b: Levels) -> bool {
+        if a == b {
+            return true;
+        }
+        let (a, b) = (self.list_get(a), self.list_get(b));
+        a.len() == b.len() && a.iter().zip(b).all(|(&u, &v)| self.same_level(u, v))
+    }
+
     #[inline]
     pub fn list_get(&self, l: Levels) -> &[Level] {
         if l.0 >= PERSIST_BASE {
