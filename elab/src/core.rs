@@ -55,6 +55,7 @@ pub trait Core: 'static {
     /// used in this declaration: no hidden constant is among the constants that declaration looked up.
     fn shared_readable_without_aux(&self, found: &crate::meta::Found) -> bool;
     fn is_structure_like(&self, n: Name) -> Option<(Name, u32, u32)>;
+    fn one_ctor_induct(&self, n: Name) -> Option<(Name, u32, u32)>;
 
     // The declaration being elaborated.
     fn reset(&mut self);
@@ -421,6 +422,9 @@ impl Core for Meta {
     }
     fn is_structure_like(&self, n: Name) -> Option<(Name, u32, u32)> {
         Meta::is_structure_like(self, n)
+    }
+    fn one_ctor_induct(&self, n: Name) -> Option<(Name, u32, u32)> {
+        Meta::one_ctor_induct(self, n)
     }
 
     fn reset(&mut self) {

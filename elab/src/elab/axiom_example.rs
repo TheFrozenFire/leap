@@ -47,6 +47,10 @@ impl<C: Core> Elab<C> {
         let applied = self.apply_decl_attrs(name, &attrs);
         self.decl_attrs = false;
         applied?;
+        // `elabAxiom`: an `@[extern]` axiom is compiled (its IR is the extern's).
+        if self.extern_decls.contains(&name) {
+            self.compile_later(&[name]);
+        }
         Ok(())
     }
 

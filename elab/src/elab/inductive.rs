@@ -1014,7 +1014,7 @@ impl<C: Core> Elab<C> {
         let stored = within.is_none() && !elide && flat.iter().all(|f| !members.names.contains(f));
         // The field projections refer to the subobject before its local declaration exists.
         let receiver = if stored { Some(self.m.new_mvar(t, MKind::Natural)) } else { within };
-        let Some((ctor, _, _)) = self.m.is_structure_like(s) else { return err("expected a structure constructor") };
+        let Some((ctor, _, _)) = self.m.one_ctor_induct(s) else { return err("expected a structure constructor") };
         let ctor = self.m.st().cnst(ctor, &us);
         let ctor = self.m.st().apps(ctor, &args);
         let mut remaining = self.m.infer(ctor)?;

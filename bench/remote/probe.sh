@@ -76,4 +76,4 @@ fi
 EOF
 done
 is_host "$id" || vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
-  --include='/files/*/status.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*.report' --include='/interp/*.report' --exclude='*' "$id:$vout/" "$out/"
+  --include='/files/*/status.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*.report' --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$vout/" "$out/"
