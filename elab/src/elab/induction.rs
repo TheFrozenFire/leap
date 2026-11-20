@@ -662,35 +662,52 @@ impl<C: Core> Elab<C> {
         let pre_tactic = alts_stx.map_or_else(Syntax::missing, |stx| stx.arg(1).arg(0));
         let mut pending: Vec<Alt> = alts;
         let mut out: Goals = Vec::new();
+        // Goals of omitted alternatives, admitted at the end.
+        let mut to_admit: Goals = Vec::new();
+        let tac_ref = self.get_ref().clone();
         if let Some(stx) = alts_stx {
+            // Lean's `expandAlt?`: each LHS an alternative of its own, with the same RHS or a hole at that LHS.
+            let mut lhss: Vec<(Syntax, Syntax)> = Vec::new();
             for alt in stx.arg(2).args() {
                 let rhs = alt.arg(1).arg(1);
-                // Lean's expandAlt? gives each LHS the same RHS, or a hole at that LHS.
                 for lhs in alt.arg(0).args() {
                     let rhs = if rhs.is_missing() { Syntax(self.hole().0, lhs.synth_info()) } else { rhs.clone() };
-                    let head = lhs.arg(1);
-                    let explicit = head.arg(0).nargs() > 0;
-                    let id = head.arg(1);
-                    let vars: Vec<Name> = lhs.arg(2).args().iter().map(|v| v.ident_name().unwrap_or_else(|| self.m.n("_"))).collect();
-                    let chosen: Vec<Alt> = if let Some(n) = id.ident_name() {
-                        let n = self.m.st_ref().names.erase_macro_scopes(n);
-                        let Some(i) = pending.iter().position(|alt| alt.name == n) else {
-                            let have: Vec<String> = pending.iter().map(|a| self.m.st_ref().names.display(a.name)).collect();
-                            return err(format!("invalid alternative name {}, expected one of {}", self.m.st_ref().names.display(n), have.join(", ")));
-                        };
-                        vec![pending.remove(i)]
-                    } else {
-                        std::mem::take(&mut pending)
+                    lhss.push((lhs.clone(), rhs));
+                }
+            }
+            self.check_alt_names(&pending, &lhss)?;
+            for (lhs, rhs) in &lhss {
+                let head = lhs.arg(1);
+                let explicit = head.arg(0).nargs() > 0;
+                let id = head.arg(1);
+                let vars: Vec<Name> = lhs.arg(2).args().iter().map(|v| v.ident_name().unwrap_or_else(|| self.m.n("_"))).collect();
+                let chosen: Vec<Alt> = if let Some(n) = id.ident_name() {
+                    let n = self.m.st_ref().names.erase_macro_scopes(n);
+                    // An invalid or duplicate name was reported by `checkAltNames`.
+                    let Some(i) = pending.iter().position(|alt| alt.name == n) else { continue };
+                    vec![pending.remove(i)]
+                } else {
+                    if pending.is_empty() {
+                        self.throw_or_log_error_at(lhs, "Wildcard alternative is not needed".into())?;
+                    }
+                    std::mem::take(&mut pending)
+                };
+                for alt in chosen {
+                    // `unusedAlt` of an unreachable alternative.
+                    let Some(g) = self.alt_goal(&alt, &vars, explicit, num_eqs, generalized, to_clear)? else {
+                        if id.is_ident() {
+                            let msg = format!("Alternative `{}` is not needed", self.m.st_ref().names.display(alt.name));
+                            self.throw_or_log_error_at(lhs, msg)?;
+                        }
+                        continue;
                     };
-                    for alt in chosen {
-                        let Some(g) = self.alt_goal(&alt, &vars, explicit, num_eqs, generalized, to_clear)? else { continue };
-                        let remaining = self.run_alt_pre_tactic(g, &pre_tactic)?;
-                        if remaining.is_empty() && id.is_ident() {
-                            return err(format!("Alternative `{}` is not needed", self.m.st_ref().names.display(alt.name)));
-                        }
-                        for g in remaining {
-                            self.eval_alt_rhs(g, &rhs, &mut out)?;
-                        }
+                    let Some(remaining) = self.run_alt_pre_tactic(g, &pre_tactic)? else { continue };
+                    if remaining.is_empty() && id.is_ident() {
+                        let msg = format!("Alternative `{}` is not needed", self.m.st_ref().names.display(alt.name));
+                        self.throw_or_log_error_at(lhs, msg)?;
+                    }
+                    for g in remaining {
+                        self.eval_alt_rhs(g, rhs, &mut out)?;
                     }
                 }
             }
@@ -698,25 +715,99 @@ impl<C: Core> Elab<C> {
         // Unreachable branches are dropped. With alternatives, the pre-tactic must close each omitted branch.
         for alt in pending {
             if let Some(g) = self.alt_goal(&alt, &[], false, num_eqs, generalized, to_clear)? {
-                let remaining = self.run_alt_pre_tactic(g, &pre_tactic)?;
+                let Some(remaining) = self.run_alt_pre_tactic(g, &pre_tactic)? else { continue };
+                out.extend(remaining.iter().copied());
                 if !remaining.is_empty() && alts_stx.is_some() {
-                    return err(format!("Alternative `{}` has not been provided", self.m.st_ref().names.display(alt.name)));
+                    let msg = format!("Alternative `{}` has not been provided", self.m.st_ref().names.display(alt.name));
+                    self.throw_or_log_error_at(&tac_ref, msg)?;
+                    to_admit.splice(0..0, remaining);
                 }
-                out.extend(remaining);
             }
         }
         goals.splice(0..0, out);
+        for g in to_admit {
+            self.admit_goal(g, true)?;
+        }
+        self.prune(goals);
         Ok(())
     }
 
-    /// Lean's `applyPreTac`: run the tactic following `with` on one branch.
-    fn run_alt_pre_tactic(&mut self, g: u32, tactic: &Syntax) -> R<Goals> {
+    /// Lean's `checkAltNames`: a wildcard only last; duplicate, unknown and missing alternative names reported
+    /// (`throwOrLogErrorAt`).
+    fn check_alt_names(&mut self, alts: &[Alt], lhss: &[(Syntax, Syntax)]) -> R<()> {
+        let mut seen: Vec<Name> = Vec::new();
+        let mut invalid: Vec<(Syntax, Option<Name>)> = Vec::new();
+        for (i, (lhs, _)) in lhss.iter().enumerate() {
+            let id = lhs.arg(1).arg(1);
+            let wildcard = id.kind() == self.k.hole;
+            if wildcard && i != lhss.len() - 1 {
+                return self.with_ref(lhs, |_| err("Invalid occurrence of the wildcard alternative `| _ => ...`: It must be the last alternative"));
+            }
+            if wildcard {
+                continue;
+            }
+            match id.ident_name() {
+                Some(n) => {
+                    let n = self.m.st_ref().names.erase_macro_scopes(n);
+                    if seen.contains(&n) {
+                        let msg = format!("Duplicate alternative name `{}`", self.m.st_ref().names.display(n));
+                        self.throw_or_log_error_at(lhs, msg)?;
+                    } else {
+                        seen.push(n);
+                        if !alts.iter().any(|a| a.name == n) {
+                            invalid.push((lhs.clone(), Some(n)));
+                        }
+                    }
+                }
+                None => invalid.push((lhs.clone(), None)),
+            }
+        }
+        if invalid.is_empty() {
+            return Ok(());
+        }
+        let unhandled: Vec<String> =
+            alts.iter().filter(|a| !seen.contains(&a.name)).map(|a| format!("`{}`", self.m.st_ref().names.display(a.name))).collect();
+        let msg = if unhandled.is_empty() { "There are no unhandled alternatives".to_string() } else { format!("Expected {}", or_list(&unhandled)) };
+        for (lhs, n) in invalid {
+            let text = match n {
+                None => format!("Missing alternative name: {msg}"),
+                Some(n) => format!("Invalid alternative name `{}`: {msg}", self.m.st_ref().names.display(n)),
+            };
+            self.throw_or_log_error_at(&lhs, text)?;
+        }
+        Ok(())
+    }
+
+    /// Lean's `applyPreTac`: run the tactic following `with` on one branch; under `recover` its failure is logged,
+    /// the state restored (the messages kept) and the branch admitted (`None`).
+    fn run_alt_pre_tactic(&mut self, g: u32, tactic: &Syntax) -> R<Option<Goals>> {
         let mut goals = vec![g];
-        if !tactic.is_missing() {
+        if tactic.is_missing() {
+            return Ok(Some(goals));
+        }
+        if !self.tactic_recover {
             self.eval_tactic(tactic, &mut goals)?;
             goals.retain(|&goal| !self.m.is_assigned(goal));
+            return Ok(Some(goals));
         }
-        Ok(goals)
+        let saved = self.save_elab();
+        let lctx = self.m.lctx();
+        match self.eval_tactic(tactic, &mut goals) {
+            Ok(()) => {
+                goals.retain(|&goal| !self.m.is_assigned(goal));
+                Ok(Some(goals))
+            }
+            Err(ex) if !ex.is_runtime() => {
+                self.log_exception(&ex)?;
+                let messages = self.messages.clone();
+                self.restore_elab(&saved);
+                self.messages = messages;
+                self.m.set_lctx(lctx);
+                self.admit_goal(g, true)?;
+                Ok(None)
+            }
+            Err(ex) => Err(ex),
+        }
     }
 
     /// Elaborate an explicit alternative's RHS on one goal left by the pre-tactic.
@@ -738,14 +829,8 @@ impl<C: Core> Elab<C> {
             out.extend(gs);
             return Ok(());
         }
-        self.eval_tactic(rhs, &mut gs)?;
-        gs.retain(|&g| !self.m.is_assigned(g));
-        if let Some(&g) = gs.first() {
-            let ty = self.m.mdecl(g).ty;
-            let ty = self.m.instantiate_mvars(ty);
-            return err(format!("unsolved goals: {}", self.show(ty)));
-        }
-        Ok(())
+        // `closeUsingOrAdmit (evalTactic rhs)`.
+        self.close_using_or_admit(&mut gs, |me, gs| me.eval_tactic(rhs, gs))
     }
 
     /// An alternative's goal with its fields introduced, the equations unified, the generalized
@@ -1054,5 +1139,15 @@ impl<C: Core> Elab<C> {
         let mut out = vec![g1];
         out.extend(rest);
         Ok(out)
+    }
+}
+
+/// Lean's `MessageData.orList`: `a`, `a or b`, `a, b, or c`.
+fn or_list(xs: &[String]) -> String {
+    match xs {
+        [] => "– none –".into(),
+        [a] => a.clone(),
+        [a, b] => format!("{a} or {b}"),
+        [init @ .., last] => format!("{}, or {last}", init.join(", ")),
     }
 }

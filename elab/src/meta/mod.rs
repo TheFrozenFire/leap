@@ -1104,6 +1104,10 @@ impl Meta {
         let detail = names.last_str(names.root(name)).is_some_and(|s| s.starts_with("__"));
         self.push_local_kind(name, ty, val, bi, nondep, detail)
     }
+    /// Add an implementation-detail local (`LocalDeclKind.implDetail`) to the current context.
+    pub fn push_impl_detail(&mut self, name: Name, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
+        self.push_local_kind(name, ty, val, BI::Default, nondep, true)
+    }
     fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, impl_detail: bool) -> Expr {
         let inst = !impl_detail && self.is_class(ty).is_some();
         let id = self.fvars.len() as u32;

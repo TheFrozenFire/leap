@@ -128,4 +128,13 @@ impl<C: Core> Elab<C> {
         self.tactic_recover = outer;
         r
     }
+
+    /// Lean's `throwOrLogErrorAt`: under `recover` the error is logged at `r`, otherwise thrown there.
+    pub(crate) fn throw_or_log_error_at(&mut self, r: &Syntax, msg: String) -> R<()> {
+        if self.tactic_recover {
+            self.log_at(r, super::log::Severity::Error, msg.into())
+        } else {
+            self.with_ref(r, |_| err(msg))
+        }
+    }
 }

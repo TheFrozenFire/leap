@@ -333,17 +333,37 @@ impl<C: Core> Elab<C> {
         DoCont { name: r, ty, k, dup: true }
     }
 
-    /// `DoElemCont.ensureHasTypeAt`.
+    /// `DoElemCont.ensureHasTypeAt`: under `errToSorry`, a mismatch is logged and the continuation gets its result
+    /// as an implementation-detail `have` of a synthetic `sorry`.
     fn ensure_cont_type(&mut self, dec: DoCont<C>, ty: Expr) -> R<DoCont<C>> {
         if self.do_def_eq_guarded(dec.ty, ty) {
             return Ok(dec);
         }
         let (a, b) = (self.m.instantiate_mvars(ty), self.m.instantiate_mvars(dec.ty));
-        err(format!(
+        let msg = format!(
             "Type mismatch. The `do` element has monadic result type {}\nbut the rest of the `do` block has monadic result type {}",
             self.show(a),
             self.show(b)
-        ))
+        );
+        if !self.err_to_sorry {
+            return err(msg);
+        }
+        let r = self.get_ref().clone();
+        self.log_at(&r, super::log::Severity::Error, msg.into())?;
+        let name = self.fresh_user_name("__r");
+        let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| {
+            let v = me.mk_sorry(dec.ty, true)?;
+            let lctx = me.m.lctx();
+            let r = (|| {
+                let x = me.m.push_impl_detail(dec.name, dec.ty, Some(v), true);
+                let body = (dec.k)(me, ctx)?;
+                let id = me.m.fvar_id(x);
+                me.m.mk_let_fvars(&[id], body, true)
+            })();
+            me.m.set_lctx(lctx);
+            r
+        });
+        Ok(DoCont { name, ty, k, dup: dec.dup })
     }
 
     /// `DoElemCont.ensureUnit`.
