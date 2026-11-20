@@ -19,7 +19,7 @@ impl<C: Core> Elab<C> {
         let ctx = self.m.lctx();
         let mut headers = Vec::with_capacity(views.len());
         for view in views {
-            let header = self.inductive_header(view);
+            let header = self.with_ref(&view.d, |me| me.inductive_header(view));
             self.m.set_lctx(ctx);
             headers.push(header?);
         }
@@ -27,23 +27,21 @@ impl<C: Core> Elab<C> {
         if headers.len() > 1 {
             let head = &views[0];
             if let Some(view) = views.iter().find(|v| v.unsafe_ != head.unsafe_) {
-                let names = &self.m.st_ref().names;
                 let safety = |unsafe_| if unsafe_ { "unsafe" } else { "safe" };
-                return err(format!("Invalid mutually inductive types: `{}` is {}, but `{}` is {}\n\nNote: Safe and unsafe inductive declarations cannot both occur in the same `mutual` block",
-                    names.display(view.name), safety(view.unsafe_), names.display(head.name), safety(head.unsafe_)));
+                return self.with_ref(&view.d, |me| err(format!("Invalid mutually inductive types: `{}` is {}, but `{}` is {}\n\nNote: Safe and unsafe inductive declarations cannot both occur in the same `mutual` block",
+                    me.m.st_ref().names.display(view.name), safety(view.unsafe_), me.m.st_ref().names.display(head.name), safety(head.unsafe_))));
             }
-            if views.iter().any(|v| v.d.kind() == self.k.class_inductive || matches!(v.ctors, Ctors::Structure { class: true, .. })) {
-                return err("Invalid mutually inductive type: Mutually inductive classes are not supported");
+            if let Some(view) = views.iter().find(|v| v.d.kind() == self.k.class_inductive || matches!(v.ctors, Ctors::Structure { class: true, .. })) {
+                return self.with_ref(&view.d, |_| err("Invalid mutually inductive type: Mutually inductive classes are not supported"));
             }
             for (view, h) in views.iter().zip(&headers) {
                 if h.params.len() != first.params.len() {
-                    let names = &self.m.st_ref().names;
-                    return err(format!("Invalid mutually inductive types: `{}` has {} parameter(s), but the preceding type `{}` has {}\n\nNote: All inductive types declared in the same `mutual` block must have the same parameters",
-                        names.display(view.short), h.params.len(), names.display(views[0].short), first.params.len()));
+                    return self.with_ref(&view.d, |me| err(format!("Invalid mutually inductive types: `{}` has {} parameter(s), but the preceding type `{}` has {}\n\nNote: All inductive types declared in the same `mutual` block must have the same parameters",
+                        me.m.st_ref().names.display(view.short), h.params.len(), me.m.st_ref().names.display(views[0].short), first.params.len())));
                 }
             }
-            for h in &headers[1..] {
-                let result = self.check_inductive_header(h.ty, first.ty, first.params.len());
+            for (view, h) in views.iter().zip(&headers).skip(1) {
+                let result = self.with_ref(&view.d, |me| me.check_inductive_header(h.ty, first.ty, first.params.len()));
                 self.m.set_lctx(ctx);
                 result?;
             }
@@ -96,16 +94,17 @@ impl<C: Core> Elab<C> {
             Ok((ps, ty))
         })?;
         let params = self.add_auto_bound(autos, ps, std::slice::from_mut(&mut ty))?;
-        let (nindices, _) = match view.ctors {
-            Ctors::Inductive(_) => self.inductive_header_sort(ty)?,
+        let reference = type_stx.as_ref().unwrap_or(&view.d);
+        let (nindices, _) = self.with_ref(reference, |me| match view.ctors {
+            Ctors::Inductive(_) => me.inductive_header_sort(ty),
             Ctors::Structure { .. } => {
-                let body = self.whnf_d(ty);
-                let E::Sort(u) = self.m.st_ref().get(body) else {
+                let body = me.whnf_d(ty);
+                let E::Sort(u) = me.m.st_ref().get(body) else {
                     return err("Invalid resulting type: Expected a sort\n\nHint: Examples of valid sorts include `Type _`, `Sort _`, and `Prop`");
                 };
-                (0, u)
+                Ok((0, u))
             }
-        };
+        })?;
         let ty = self.m.mk_forall(&params, ty)?;
         Ok(Header { ty, params, nindices, level_names: self.level_names.clone() })
     }
