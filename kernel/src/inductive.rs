@@ -858,7 +858,7 @@ fn generate_inner(
     );
     ck.en.initialize_locals(saved_locals);
     ck.en.local_binders = saved_binders;
-    let checked = check_ctors(&mut ck, ctors, inds, &params, &levels, result, &names);
+    let checked = check_ctors(&mut ck, ctors, inds, &params, &levels, result, &names, Fields::Positive);
     let saved_locals = ck.en.locals().to_vec();
     let saved_binders = ck.en.local_binders.clone();
     (input.t, input.checks) = ck.into_parts();
@@ -1051,8 +1051,17 @@ fn ctors_of(ctors: &[Ctor], induct: Name) -> Vec<Name> {
 /// Each field's shape when it is recursive: its reduced type closed over
 /// the parameters and earlier fields, and the number of its own arguments.
 type FieldShapes = Vec<Option<(Expr, usize)>>;
+/// Whether a constructor check reads its fields' positivity. The restored
+/// constructors of a nested block are checked without it: they hold nested
+/// occurrences, and the expanded block's check established positivity.
+#[derive(Clone, Copy)]
+enum Fields {
+    Positive,
+    Restored,
+}
 /// Check the constructors' types. Returns whether one is reflexive, and each
 /// constructor's field shapes.
+#[allow(clippy::too_many_arguments)]
 fn check_ctors(
     ck: &mut Checker<'_>,
     ctors: &[Ctor],
@@ -1061,11 +1070,12 @@ fn check_ctors(
     levels: &[Level],
     result: Level,
     names: &[Name],
+    fields: Fields,
 ) -> Result<(bool, Vec<FieldShapes>)> {
     let mut reflexive = false;
     let mut shapes = Vec::new();
     for c in ctors {
-        let (r, s) = match check_ctor(ck, c, inds, params, levels, result, names) {
+        let (r, s) = match check_ctor(ck, c, inds, params, levels, result, names, fields) {
             Ok(checked) => checked,
             Err(mut error) => {
                 constructor_field_origins(&ck.en.t, c, &mut error);
@@ -1080,7 +1090,9 @@ fn check_ctors(
     Ok((reflexive, shapes))
 }
 /// Check a constructor's type. Returns whether it is reflexive: whether a
-/// field is a function into one of the block's types; and its field shapes.
+/// field is a function into one of the block's types; and its field shapes,
+/// none when `fields` is `Restored`.
+#[allow(clippy::too_many_arguments)]
 fn check_ctor(
     ck: &mut Checker<'_>,
     c: &Ctor,
@@ -1089,6 +1101,7 @@ fn check_ctor(
     levels: &[Level],
     result: Level,
     names: &[Name],
+    fields: Fields,
 ) -> Result<(bool, FieldShapes)> {
     let np = inds[0].params;
     ck.infer_sort(c.d.ty, true)?;
@@ -1112,10 +1125,12 @@ fn check_ctor(
             return Err(format!("universe level of type_of(arg #{}) of '{}' is too big for the corresponding inductive datatype",
                 count + 1, ck.en.env.names[c.d.name as usize]).into());
         }
-        let shape = if c.d.unsafe_ {
-            recursive_argument(ck, a, inds, params, levels)?
-        } else {
-            positive(ck, a, inds, params, levels, &recursive_fields, Vec::new(), (c.d.name, count))?
+        let shape = match fields {
+            Fields::Restored => None,
+            Fields::Positive if c.d.unsafe_ => recursive_argument(ck, a, inds, params, levels)?,
+            Fields::Positive => {
+                positive(ck, a, inds, params, levels, &recursive_fields, Vec::new(), (c.d.name, count))?
+            }
         };
         if matches!(ck.en.t.nodes[a as usize], Node::Pi(..)) && has_occ(&ck.en.t, ck.en.env, a, names) {
             reflexive = true;
@@ -2033,6 +2048,23 @@ impl Nested {
         (input.t, input.checks) = ck.into_parts();
         result
     }
+    /// Check the original constructors `ctors` of the block `inds`, at the
+    /// saved parameters, with every check of `check_ctor` but positivity.
+    fn check_original_ctors(&self, input: &mut Input, inds: &[Ind], ctors: &[Ctor], result: Level) -> Result<()> {
+        let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
+        let mut ck = Checker::with_safety(
+            std::mem::take(&mut input.t),
+            &input.env,
+            std::mem::take(&mut input.checks),
+            self.ps.clone(),
+            self.unsafe_,
+        );
+        ck.en.initialize_locals(self.locals.clone());
+        ck.en.local_binders = self.local_binders.clone();
+        let checked = check_ctors(&mut ck, ctors, inds, &self.params, &self.levels, result, &names, Fields::Restored);
+        (input.t, input.checks) = ck.into_parts();
+        checked.map(|_| ())
+    }
     fn bind(&self, input: &mut Input, e: Expr, lambda: bool) -> Expr {
         let mut ck = Checker::new(
             std::mem::take(&mut input.t),
@@ -2544,13 +2576,13 @@ fn generate_nested(
     let restored = nested.restore_recursors(input, generated, &recmap)
         .map_err(|error| generation_error(input, &nested.inds, &nested.ctors, &auxrecnames, error))?;
     input.env.decls = original;
-    // Check the original constructor types, including their nested parameters,
+    // Check the original constructors, including their nested parameters,
     // with only the group's formers declared, so they cannot mention the
     // group's constructors or recursors.
     input.checks = Store::default();
     declare_inductives(input, inds, recursive, result, &index_levels)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
-    check_ctor_types(input, &inds[0].d, ctors)
+    nested.check_original_ctors(input, inds, ctors, result)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
     nested.check_occurrences(input)
         .map_err(|error| package_error(input, inds, ctors, &restored, error))?;
@@ -2646,27 +2678,6 @@ fn declare_constructors(input: &mut Input, ctors: &[Ctor], np: usize) -> Result<
 fn declare(input: &mut Input, decls: &[Decl]) -> Result<()> {
     for d in decls {
         input.env.insert(d.clone())?;
-    }
-    Ok(())
-}
-fn check_ctor_types(input: &mut Input, former: &Decl, ctors: &[Ctor]) -> Result<()> {
-    let mut ck = Checker::with_safety(
-        std::mem::take(&mut input.t),
-        &input.env,
-        std::mem::take(&mut input.checks),
-        former.params.clone(),
-        former.unsafe_,
-    );
-    let r = ctor_types(&mut ck, ctors);
-    (input.t, input.checks) = ck.into_parts();
-    r
-}
-fn ctor_types(ck: &mut Checker<'_>, ctors: &[Ctor]) -> Result<()> {
-    for c in ctors {
-        if let Err(mut error) = ck.infer_sort(c.d.ty, true) {
-            constructor_field_origins(&ck.en.t, c, &mut error);
-            return Err(error);
-        }
     }
     Ok(())
 }
@@ -3243,6 +3254,88 @@ mod tests {
                 assert!(input.t.level_eq(index, 0));
             }
         }
+    }
+
+    #[test]
+    fn nested_original_constructors_get_a_positivity_free_constructor_check() {
+        use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Signature};
+
+        // L (α : Type) : Type with nil : L α and cons : α → L α → L α.
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let one = input.t.succ(0);
+        let ty = input.t.node(Node::Sort(one));
+        let l = input.env.name("L");
+        let lc = input.t.constant(l, &[]);
+        let former = input.t.node(Node::Pi(ty, ty));
+        let var = |t: &mut Terms, i| t.node(Node::Bound(i));
+        let (a0, a1, a2) = (var(&mut input.t, 0), var(&mut input.t, 1), var(&mut input.t, 2));
+        let (l_a0, l_a1, l_a2) = (input.t.app(lc, a0), input.t.app(lc, a1), input.t.app(lc, a2));
+        let nil = input.t.node(Node::Pi(ty, l_a0));
+        let cons_tail = input.t.node(Node::Pi(l_a1, l_a2));
+        let cons_fields = input.t.node(Node::Pi(a0, cons_tail));
+        let cons = input.t.node(Node::Pi(ty, cons_fields));
+        let ctor = |input: &mut Input, name: &str, ty, fields| Constructor {
+            signature: Signature { name: input.env.name(name), params: vec![], ty },
+            fields,
+            unsafe_: false,
+        };
+        let constructors = vec![ctor(&mut input, "L.nil", nil, 0), ctor(&mut input, "L.cons", cons, 2)];
+        input.declare(Declaration::Inductive(InductiveBlock {
+            params: 1,
+            types: vec![Inductive {
+                signature: Signature { name: l, params: vec![], ty: former },
+                indices: 0,
+                constructors,
+                unsafe_: false,
+            }],
+        })).unwrap();
+        // Tree : Type with node : L Tree → Tree is accepted.
+        let tree = input.env.name("Tree");
+        let tc = input.t.constant(tree, &[]);
+        let l_tree = input.t.app(lc, tc);
+        let node = input.t.node(Node::Pi(l_tree, tc));
+        let constructors = vec![ctor(&mut input, "Tree.node", node, 1)];
+        input.declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature { name: tree, params: vec![], ty },
+                indices: 0,
+                constructors,
+                unsafe_: false,
+            }],
+        })).unwrap();
+        assert!(input.env.name_map.contains_key("Tree.rec_1"));
+        // The restored check accepts the nested field that positivity rejects,
+        // and still bounds the field levels: a field of type `Type` is too big.
+        let node_name = input.env.name("Tree.node");
+        let ind = Ind {
+            d: input.env.get(tree).unwrap().clone(),
+            params: 0,
+            indices: 0,
+            ctors: vec![node_name],
+            nested: 0,
+            recursive: false,
+            reflexive: false,
+            all: vec![tree],
+        };
+        let big = input.t.node(Node::Pi(ty, tc));
+        let original = |ty| Ctor {
+            d: Decl { name: node_name, params: vec![], ty, kind: Kind::Axiom, unsafe_: false, partial: false, identity: None },
+            induct: tree,
+            index: 0,
+            params: 0,
+            fields: 1,
+        };
+        let mut ck = Checker::new(std::mem::take(&mut input.t), &input.env, Store::default(), vec![]);
+        let inds = [ind];
+        let check = |ck: &mut Checker<'_>, ty, fields| {
+            check_ctors(ck, &[original(ty)], &inds, &[], &[], one, &[tree], fields).map(|_| ())
+        };
+        let error = check(&mut ck, node, Fields::Positive).unwrap_err().to_string();
+        assert!(error.contains("non valid occurrence of the datatypes being declared"), "{error}");
+        check(&mut ck, node, Fields::Restored).unwrap();
+        let error = check(&mut ck, big, Fields::Restored).unwrap_err().to_string();
+        assert!(error.contains("is too big for the corresponding inductive datatype"), "{error}");
     }
 
 }
