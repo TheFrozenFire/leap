@@ -257,17 +257,19 @@ impl Input {
         Ok(())
     }
     /// The base declaration `n` belongs to base module `module`: only modules importing it see `n`. Give it before
-    /// declaring a copy of `n`.
+    /// declaring a copy of `n`; giving it again does nothing.
     pub fn base_owner(&mut self, n: Name, module: u32) -> Result<()> {
-        if !self.env.decls.contains_key(&n) || self.views.owner.contains_key(&n) {
-            return Err(format!("'{}' is not an unowned base declaration", self.env.names[n as usize]).into());
-        }
-        match self.views.modules.get(&module) {
-            Some(&o) if (o as usize) < self.views.base => {
+        let o = match self.views.modules.get(&module) {
+            Some(&o) if (o as usize) < self.views.base => o,
+            _ => return Err(format!("module {module} is not a base module").into()),
+        };
+        match self.views.owner.get(&n) {
+            Some(&owner) if owner == o => Ok(()),
+            None if self.env.decls.contains_key(&n) => {
                 self.views.owner.insert(n, o);
                 Ok(())
             }
-            _ => Err(format!("module {module} is not a base module").into()),
+            _ => Err(format!("'{}' is not an unowned base declaration", self.env.names[n as usize]).into()),
         }
     }
     /// Enter module `module` (the caller's index, entered once), whose direct imports `imports` are base modules or
@@ -419,10 +421,6 @@ impl Input {
         while i < installed.len() {
             let n = installed[i];
             i += 1;
-            // An identical redeclaration installs nothing.
-            if self.views.owner.contains_key(&n) {
-                continue;
-            }
             let display = self.display_name(n);
             self.views.register(n, display, &self.env);
         }
