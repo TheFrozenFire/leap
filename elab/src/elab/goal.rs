@@ -836,6 +836,33 @@ mod dependency_tests {
     use super::*;
 
     #[test]
+    fn nondependent_prop_hypotheses_follow_assignments_and_visible_let_values() {
+        use crate::{env::{Env, Store}, meta::Meta};
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let p = el.m.push_local_raw(Name::ANON, prop, None, BI::Default);
+        let family_ty = el.m.st.pi(Name::ANON, BI::Default, p, prop);
+        let family = el.m.push_local_raw(Name::ANON, family_ty, None, BI::Default);
+        let [from_assignment, independent, from_let, from_target] =
+            std::array::from_fn(|_| el.m.push_local_raw(Name::ANON, p, None, BI::Default));
+        let hidden = el.m.new_mvar(p, MKind::Natural);
+        let hidden_id = el.mvar_id(hidden);
+        el.m.assign(hidden_id, from_assignment);
+        let dependent_ty = el.m.st.app(family, hidden);
+        let dependent = el.m.push_local_raw(Name::ANON, dependent_ty, None, BI::Default);
+        el.m.push_local(Name::ANON, p, Some(from_let), BI::Default, false);
+        let have = el.m.push_local(Name::ANON, p, Some(independent), BI::Default, true);
+        let ignored_ty = el.m.st.app(family, independent);
+        let ignored = el.m.push_local_raw(Name::ANON, ignored_ty, None, BI::Default);
+        let ignored_id = el.m.fvar_id(ignored);
+        el.m.set_impl_detail(ignored_id);
+        let target = el.m.st.app(family, from_target);
+        let goal = el.m.new_mvar(target, MKind::SyntheticOpaque);
+        let id = el.mvar_id(goal);
+        assert_eq!(el.nondep_prop_hyps(id), [independent, dependent, have].map(|e| el.m.fvar_id(e)));
+    }
+
+    #[test]
     fn dependency_queries_match_collecting_instantiated_free_variables() {
         use crate::{env::{Store, Env}, meta::Meta};
         let mut e = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
