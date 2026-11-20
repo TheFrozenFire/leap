@@ -506,6 +506,8 @@ pub struct Opts {
     /// `backward.privateInPublic`
     pub private_in_public: bool,
     /// `backward.defeqAttrib.useBackward`: `dsimp` also uses `@[backward_defeq]` theorems.
+    pub nonrecursive_eqns: bool,
+    pub deep_recursive_split: bool,
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
@@ -563,6 +565,8 @@ impl Default for Opts {
             trace_synth_order: false,
             warn_class_def_reducibility: true,
             private_in_public: false,
+            nonrecursive_eqns: true,
+            deep_recursive_split: true,
             defeq_use_backward: false,
             max_rec_depth: 512,
             inductive_auto_promote_indices: true,
@@ -611,6 +615,8 @@ impl Opts {
             "trace.Meta.synthOrder" => self.trace_synth_order = on,
             "warn.classDefReducibility" => self.warn_class_def_reducibility = on,
             "backward.privateInPublic" => self.private_in_public = on,
+            "backward.eqns.nonrecursive" => self.nonrecursive_eqns = on,
+            "backward.eqns.deepRecursiveSplit" => self.deep_recursive_split = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),

@@ -29,6 +29,54 @@ pub(super) struct MutualView {
 }
 
 impl<C: Core> Elab<C> {
+    /// Lean's `expandMutualNamespace`: move a common declaration-name prefix to an enclosing
+    /// namespace. Each member keeps the rest of its name and its own macro scopes.
+    pub(super) fn expand_mutual_namespace(&mut self, block: &Syntax) -> R<Option<(Name, Syntax)>> {
+        let named = [self.k.abbrev, self.k.definition, self.k.theorem, self.k.opaque, self.k.axiom, self.k.inductive, self.k.class_inductive, self.k.structure];
+        let mut members = Vec::new();
+        let mut common = None;
+        for cmd in block.arg(1).args() {
+            let decl = cmd.arg(1);
+            let instance = decl.kind() == self.k.instance;
+            if cmd.kind() != self.k.declaration || !(instance || named.contains(&decl.kind())) {
+                return Ok(None);
+            }
+            let id = if instance { decl.arg(3).arg(0) } else { decl.arg(1) };
+            let ident = if id.ident_name().is_some() { id.clone() } else { id.arg(0) };
+            let Some(name) = ident.ident_name() else { return Ok(None) };
+            let root = self.m.k().root_prefix;
+            let (base, scopes) = self.split_macro_scopes(name);
+            let names = &mut self.m.st().names;
+            if let Some(rest) = names.strip_prefix(root, name) {
+                for part in names.parts(rest).into_iter().rev() {
+                    match part {
+                        crate::name::Part::Str(s) if names.sym_str(s) == "_root_" => return err(format!("invalid namespace `{}`, `_root_` is a reserved namespace", names.display(rest))),
+                        crate::name::Part::Num(_) => return err(format!("invalid namespace `{}`, it must not contain numeric parts", names.display(rest))),
+                        _ => {}
+                    }
+                }
+                return Ok(None);
+            }
+            let prefix = names.prefix(base);
+            if prefix.is_anon() || names.last_str(base).is_none() { return Ok(None); }
+            let mut shared = common.unwrap_or(prefix);
+            while !names.is_prefix_of(shared, prefix) { shared = names.prefix(shared); }
+            common = Some(shared);
+            members.push((cmd.clone(), decl, instance, id, ident, base, scopes));
+        }
+        let Some(prefix) = common.filter(|n| !n.is_anon()) else { return Ok(None) };
+        let mut commands = Vec::with_capacity(members.len());
+        for (cmd, decl, instance, id, ident, base, scopes) in members {
+            let short = self.m.st().names.strip_prefix(prefix, base).expect("common namespace prefix");
+            let mut new_ident = Syntax::ident(self.review(short, scopes));
+            new_ident.1 = ident.1;
+            let id = if id.ident_name().is_some() { new_ident } else { id.set_arg(0, new_ident) };
+            let decl = if instance { decl.set_arg(3, decl.arg(3).set_arg(0, id)) } else { decl.set_arg(1, id) };
+            commands.push(cmd.set_arg(1, decl));
+        }
+        Ok(Some((prefix, block.set_arg(1, Syntax::node(self.k.null, commands)))))
+    }
+
     /// The view of the declaration command `c` of a `mutual` block, named `name`.
     pub(super) fn mutual_view(&mut self, c: &Syntax, name: Name, private: bool) -> R<MutualView> {
         let mods = c.arg(0);

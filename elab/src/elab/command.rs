@@ -450,7 +450,7 @@ impl<C: Core> Elab<C> {
                 if me.scope.ns == scope.as_ref().unwrap().ns {
                     me.scope = scope.take().unwrap();
                 }
-                me.file_declaration_add(c, name, private, r)
+                me.file_declaration_add(std::slice::from_ref(c), &[name], private, r)
             });
             let r = r.and_then(|()| me.def_deriving(c, name));
             if let Some(scope) = scope {
@@ -487,6 +487,13 @@ impl<C: Core> Elab<C> {
             let r = cmds[..n].iter().chain(std::iter::once(&rest)).try_for_each(|p| self.elab_command_core(&Stx::of_syntax(p)));
             let ended = self.end_scopes(None);
             return r.and(ended);
+        }
+        if let Some((namespace, block)) = self.expand_mutual_namespace(c)? {
+            let open = Syntax::node(self.k.namespace, vec![Syntax::atom("namespace"), Syntax::ident(namespace)]);
+            self.scope_command(&open)?;
+            let result = self.elab_nested_command(&Stx::of_syntax(&block));
+            let ended = self.end_scopes(Some(namespace));
+            return result.and(ended);
         }
         // Lean's `isDefLike`.
         let defs = [self.k.definition, self.k.theorem, self.k.abbrev, self.k.opaque, self.k.instance, self.k.example];
@@ -531,10 +538,7 @@ impl<C: Core> Elab<C> {
             me.with_command_aux_names(|me| {
                 let r = me.elab_mutual_defs(&views, &vars);
                 me.scope = scope;
-                me.file_declaration_add(&cmds[0], names[0], privates[0], r)?;
-                for (i, d) in cmds.iter().enumerate().skip(1) {
-                    me.decl_finish(d, names[i], views[i].kind == super::decl::DeclKind::Abbrev)?;
-                }
+                me.file_declaration_add(&cmds, &names, privates[0], r)?;
                 for (i, d) in cmds.iter().enumerate() {
                     me.def_deriving(d, names[i])?;
                 }
@@ -545,8 +549,9 @@ impl<C: Core> Elab<C> {
 
     /// The declaration `name` that `elab_declaration` gave `el` added, with its auxiliary constants, then its
     /// attributes applied.
-    fn file_declaration_add(&mut self, c: &Syntax, name: Name, private: bool, el: R<super::decl::Elaborated>) -> R<()> {
-        let mods = c.arg(0);
+    fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], private: bool, el: R<super::decl::Elaborated>) -> R<()> {
+        let mods = commands[0].arg(0);
+        let name = names[0];
         let el = el?;
         // `addDecl`'s view for importers that do not see the module's private part.
         let module_file = self.module_file;
@@ -593,16 +598,41 @@ impl<C: Core> Elab<C> {
         self.branch_realized.retain(|n| !self.async_realized.contains(n));
         // The declaration is the module's now: the commands after it see it.
         self.m.set_hidden(&[]);
-        // A lifted definition can register metadata or generate declarations used by its caller's attributes.
-        let saved = std::mem::replace(&mut self.decl_attrs, true);
-        let applied = el.lifted_attrs.iter().try_for_each(|(name, attrs)| self.apply_decl_attrs(*name, attrs));
-        self.decl_attrs = saved;
-        applied?;
-        self.decl_finish(c, name, el.kind == super::decl::DeclKind::Abbrev)
+        let source = |name: Name| names.iter().position(|&n| n == name).map(|i| &commands[i]);
+        let previous = std::mem::replace(&mut self.decl_attrs, true);
+        let result = (|| {
+            for group in el.groups {
+                self.begin_predef_group(&group)?;
+                for (name, attrs) in &group.members {
+                    if let Some(cmd) = source(*name) {
+                        self.decl_modifiers(cmd, *name)?;
+                    }
+                    self.apply_decl_attrs_at(*name, attrs, false)?;
+                    if source(*name).is_some_and(|cmd| cmd.arg(1).kind() == self.k.abbrev) {
+                        let rec = crate::record::Record::Reducibility { name: *name, status: "reducible".into(), scope: None };
+                        self.m.add_entry(&rec);
+                        self.effects.entries.push(rec);
+                    }
+                }
+                self.finish_predef_realizations(&group.realizations)?;
+                for (name, attrs) in &group.members {
+                    if let Some(cmd) = source(*name) {
+                        self.add_markdown_doc(*name, &cmd.arg(0))?;
+                    }
+                    self.apply_decl_attrs_at(*name, attrs, true)?;
+                    if let Some(cmd) = source(*name) {
+                        let selection = self.declaration_selection_ref(&cmd.arg(1));
+                        self.add_decl_binder_info(&selection, *name, true)?;
+                    }
+                }
+            }
+            Ok(())
+        })();
+        self.decl_attrs = previous;
+        result
     }
 
-    /// A declaration's `protected` and attributes, applied after `addDecl` (Lean's `applyAttributes`).
-    fn decl_finish(&mut self, c: &Syntax, name: Name, abbrev: bool) -> R<()> {
+    fn decl_modifiers(&mut self, c: &Syntax, name: Name) -> R<()> {
         let mods = c.arg(0);
         // Lean.isAuxRecursor includes these equality eliminators independently of the tag extension.
         let names = &self.m.st_ref().names;
@@ -620,33 +650,11 @@ impl<C: Core> Elab<C> {
         }
         self.implicit_defeq(c, name)?;
         self.publish_pending_entries();
-        // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
-        let attrs = mods.arg(1).arg(0).arg(1);
-        // `abbrev` adds `@[inline, reducible]` after them (`mkDefViewOfAbbrev`): the reducibility is in force from the
-        // end of the type-checking attributes on, before those applied after compilation (`simp` among them).
-        self.decl_attrs = true;
-        let applied = (|| {
-            self.apply_decl_attrs_at(name, attrs.args(), false)?;
-            if abbrev {
-                let rec = crate::record::Record::Reducibility { name, status: "reducible".into(), scope: None };
-                self.m.add_entry(&rec);
-                self.effects.entries.push(rec);
-            }
-            if matches!(self.m.find(name).map(|c| &c.kind), Some(crate::env::Kind::Def { .. })) {
-                self.equation_views.enable(name, &self.m.info().red);
-            }
-            self.add_markdown_doc(name, &mods)?;
-            self.apply_decl_attrs_at(name, attrs.args(), true)
-        })();
-        self.decl_attrs = false;
-        applied?;
-        // `addPreDefInfo`.
-        let selection = self.declaration_selection_ref(&c.arg(1));
-        self.add_decl_binder_info(&selection, name, true)
+        Ok(())
     }
 
     /// The Markdown branch of Lean's `addDocString`, which later commands can look up by declaration name.
-    fn add_markdown_doc(&mut self, name: Name, mods: &Syntax) -> R<()> {
+    pub(super) fn add_markdown_doc(&mut self, name: Name, mods: &Syntax) -> R<()> {
         let doc = mods.arg(0).arg(0);
         if doc.arg(1).atom_val().is_none() || !super::lean_meta::in_file_build() {
             return Ok(());
@@ -1073,6 +1081,40 @@ impl<C: Core> Elab<C> {
         if !ids.is_empty() && super::lean_meta::in_file_build() {
             let names = Syntax::node(self.k.null, ids);
             self.lean_builtin_command("Leap.enableInductiveRealizations", "inductive realizations", false, &names.to_stx())?;
+        }
+        Ok(())
+    }
+
+    /// Publish `recExt` before a declaration's attributes or realization environment can observe it.
+    pub(super) fn begin_predef_group(&mut self, group: &super::decl::PreDefGroup) -> R<()> {
+        if !group.recursive { return Ok(()); }
+        if super::lean_meta::in_file_build() {
+            let names = group.packed.into_iter().chain(group.members.iter().map(|(n, _)| *n));
+            let args = Syntax::node(self.k.null, names.map(Syntax::ident).collect());
+            self.lean_builtin_command("Leap.markRecursivePreDefs", "mark recursive declarations", false, &args.to_stx())?;
+        }
+        if let Some(packed) = group.packed {
+            let attrs: Vec<_> = group.members[0].1.iter().filter(|a| self.attr_inst_name(a) != "implemented_by").cloned().collect();
+            self.apply_decl_attrs_at(packed, &attrs, false)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_predef_realizations(&mut self, actions: &[super::decl::PreDefRealization]) -> R<()> {
+        use super::decl::PreDefRealization::{Enable, SaveOptions};
+        if actions.is_empty() { return Ok(()); }
+        let mut args = Vec::with_capacity(actions.len());
+        for action in actions {
+            args.push(match *action {
+                SaveOptions(n) => Syntax::node(self.k.null, vec![Syntax::ident(n)]),
+                Enable(n) => {
+                    self.equation_views.enable(n, &self.m.info().red);
+                    Syntax::ident(n)
+                }
+            });
+        }
+        if super::lean_meta::in_file_build() {
+            self.lean_builtin_command("Leap.finishPreDefRealizations", "predefinition realizations", false, &Syntax::node(self.k.null, args).to_stx())?;
         }
         Ok(())
     }
