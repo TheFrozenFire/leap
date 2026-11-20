@@ -811,13 +811,15 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let t = crate::instr::count();
     // What the native simp adds for Lean code (`mkAuxLemma`) goes to the caller's environment.
     let outer_core = rt.host.core_state.replace(a[7] as O);
-    let r = native_simp(rt, &mut m, a[0] as O);
+    // In the caller's options (`diagnostics` decides what the run counts).
+    let opts = rt.call_borrowing(rt.host.fns.core_options, &[a[6]])? as O;
+    let r = super::options::with_native(rt, opts, |rt| native_simp(rt, &mut m, a[0] as O))?;
     rt.host.core_state = outer_core;
     let t_simp = crate::instr::count();
     for &(p, _, _, _) in &m.terms {
         dec(p);
     }
-    let used = if r.is_ok() { used_origins(rt, &m) } else { lean_rt::prims::array::mk_array(&[]) };
+    let rec = if r.is_ok() { Some(recorded(rt, &m)) } else { None };
     drop(m);
     // Lean's metavariable context from the version synchronized at entry and what the engine added since.
     let n = senv.versions;
@@ -841,68 +843,87 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     match r {
         Ok(res) => unsafe {
             let ro = lean_result(rt, res);
-            // The state with the theorems the run used (`recordSimpTheorem`).
+            // The state with what the run recorded (`recordSimpTheorem` and the diagnostic counters).
             inc(a[2] as O);
-            let f = rt.find_str("Leap.simpStateWithUsed").expect("Leap.simpStateWithUsed");
-            let state = rt.call(f, &[a[2], used as u64])? as O;
+            let [u, uc, tc, cc] = rec.expect("a successful run's records");
+            let f = rt.find_str("Leap.simpStateWith").expect("Leap.simpStateWith");
+            let state = rt.call(f, &[a[2], u as u64, uc as u64, tc as u64, cc as u64])? as O;
             let pair = alloc_ctor(0, 2, 0);
             ctor_set(pair, 0, ro);
             ctor_set(pair, 1, state);
             Ok(io_ok(pair) as u64)
         },
-        Err(crate::meta::Ex::Error(s)) => {
-            dec(used);
-            boundary::meta_error(rt, &s)
-        }
-        Err(e) => {
-            dec(used);
-            boundary::meta_error(rt, &format!("{e:?}"))
+        Err(crate::meta::Ex::Error(s)) => boundary::meta_error(rt, &s),
+        Err(e) => boundary::meta_error(rt, &format!("{e:?}")),
+    }
+}
+
+/// A native origin as Lean's `Simp.Origin` (owned): a theorem term's origin as Lean gave it.
+fn lean_origin<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped, o: &crate::elab::simp_stats::Origin) -> O {
+    use crate::elab::simp_stats::Origin;
+    unsafe {
+        match *o {
+            Origin::Decl { name, post, inv } => {
+                let n = super::syntax::lean_name(&mut rt.host, name);
+                inc(n);
+                let c = alloc_ctor(0, 1, 2);
+                ctor_set(c, 0, n);
+                *ctor_scalar(c, 1, 0) = post as u8;
+                *ctor_scalar(c, 1, 1) = inv as u8;
+                c
+            }
+            Origin::Fvar(x) => {
+                let n = super::handles::fvar_name(&mut rt.host, x);
+                inc(n);
+                let c = alloc_ctor(1, 1, 0);
+                ctor_set(c, 0, n);
+                c
+            }
+            Origin::Other(k) | Origin::Stx { id: k, .. } => match m.term_origins.0.iter().find(|&&(t, _)| t == k) {
+                Some(&(_, lo)) => {
+                    inc(lo);
+                    lo
+                }
+                None => {
+                    let n = super::syntax::lean_name(&mut rt.host, k);
+                    inc(n);
+                    let c = alloc_ctor(3, 1, 0);
+                    ctor_set(c, 0, n);
+                    c
+                }
+            },
         }
     }
 }
 
-/// The theorems the native run `m` used, in order, as Lean `Simp.Origin`s (an owned array): a theorem term's origin
-/// as Lean gave it.
-fn used_origins<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> O {
-    use crate::elab::simp_stats::Origin;
-    let mut os = Vec::new();
-    for o in m.ctx.stats.used.to_array() {
-        let lo = unsafe {
-            match o {
-                Origin::Decl { name, post, inv } => {
-                    let n = super::syntax::lean_name(&mut rt.host, name);
-                    inc(n);
-                    let c = alloc_ctor(0, 1, 2);
-                    ctor_set(c, 0, n);
-                    *ctor_scalar(c, 1, 0) = post as u8;
-                    *ctor_scalar(c, 1, 1) = inv as u8;
-                    c
-                }
-                Origin::Fvar(x) => {
-                    let n = super::handles::fvar_name(&mut rt.host, x);
-                    inc(n);
-                    let c = alloc_ctor(1, 1, 0);
-                    ctor_set(c, 0, n);
-                    c
-                }
-                Origin::Other(k) | Origin::Stx { id: k, .. } => match m.term_origins.0.iter().find(|&&(t, _)| t == k) {
-                    Some(&(_, lo)) => {
-                        inc(lo);
-                        lo
-                    }
-                    None => {
-                        let n = super::syntax::lean_name(&mut rt.host, k);
-                        inc(n);
-                        let c = alloc_ctor(3, 1, 0);
-                        ctor_set(c, 0, n);
-                        c
-                    }
-                },
-            }
-        };
-        os.push(lo);
+/// `(a, n)` (owned) of `a` (owned).
+fn pair_nat(a: O, n: u32) -> O {
+    unsafe {
+        let p = alloc_ctor(0, 2, 0);
+        ctor_set(p, 0, a);
+        ctor_set(p, 1, bx(n as usize));
+        p
     }
-    lean_rt::prims::array::mk_array(&os)
+}
+
+/// What the native run `m` recorded, as `Leap.simpStateWith`'s arguments after the state (owned): the theorems it
+/// used in order, and its used, tried and congruence counters.
+fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 4] {
+    use lean_rt::prims::array::mk_array;
+    let st = &m.ctx.stats;
+    let used: Vec<O> = st.used.to_array().iter().map(|o| lean_origin(rt, m, o)).collect();
+    let counts = |rt: &mut Rt<H<C>>, c: &im::HashMap<crate::elab::simp_stats::OriginId, (crate::elab::simp_stats::Origin, u32)>| {
+        let v: Vec<O> = c.values().map(|(o, n)| pair_nat(lean_origin(rt, m, o), *n)).collect();
+        mk_array(&v)
+    };
+    let used_counts = counts(rt, &st.diag.used);
+    let tried_counts = counts(rt, &st.diag.tried);
+    let congr: Vec<O> = st.diag.congr.iter().map(|(&n, &k)| {
+        let ln = super::syntax::lean_name(&mut rt.host, n);
+        inc(ln);
+        pair_nat(ln, k)
+    }).collect();
+    [mk_array(&used), used_counts, tried_counts, mk_array(&congr)]
 }
 
 /// The native simp of `e` (borrowed) with the theorems `m` adds.
