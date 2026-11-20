@@ -1320,7 +1320,7 @@ impl<C: Core> Elab<C> {
     /// local auxiliaries has the same import and namespace behavior as one published immediately.
     fn publish_decl(&mut self, c: crate::env::Const, exported: crate::modules::Exported) -> R<()> {
         let name = c.name;
-        let branch = self.branch_aux.remove(&name);
+        let branch = self.branch_decls.remove(&name);
         if self.branch_realized.contains(&name) {
             self.publish_realized_const(c, exported)?;
         } else {
