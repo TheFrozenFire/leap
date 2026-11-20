@@ -184,6 +184,8 @@ struct Fun<'a> {
     code: &'a Code,
     /// This function's position in the module, which names its globals.
     fi: usize,
+    /// The slots of the module's functions called directly, with the callee's symbol and arity.
+    direct: &'a FxHashMap<u32, (String, usize)>,
     /// This function's slot, for calls of itself.
     me: u32,
     name: String,
@@ -506,6 +508,18 @@ impl Fun<'_> {
 
     /// A call of slot `k` on argument words `vs`, through the table.
     fn call_slot(&mut self, k: u32, vs: &[String], tail: bool) -> String {
+        if let Some((name, nparams)) = self.direct.get(&k)
+            && *nparams == vs.len()
+        {
+            let sym = symbol_of(name, "");
+            let r = self.t();
+            let args: Vec<String> = std::iter::once("ptr %ctx".to_string()).chain(vs.iter().map(|v| format!("i64 {v}"))).collect();
+            self.line(&format!("{r} = {}call tailcc i64 {sym}({})", if tail { "tail " } else { "" }, args.join(", ")));
+            if !tail {
+                self.check();
+            }
+            return r;
+        }
         // A primitive callee (`lean_rt::native::PRIM_BIT`, set when its stub first ran) is called through the
         // runtime here, without its stub.
         let wp = self.table(SLOT_WORDS * k as usize + 1);
@@ -1401,6 +1415,9 @@ done:
 pub struct Layout {
     pub profile: bool,
     pub hot: rustc_hash::FxHashSet<String>,
+    /// The functions the runtime does not run from their IR (primitives, host replacements, expansions): calls of
+    /// them go through the module's table even when the module declares them.
+    pub indirect: rustc_hash::FxHashSet<String>,
 }
 
 pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls: &[O], symbol: &str, layout: &Layout) -> String {
@@ -1439,6 +1456,23 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
         }
     }
     let nslots = slots.slots.len();
+    // Calls of the module's own functions that the runtime runs from their IR are direct, so that LLVM can inline
+    // them: a function gets native code only from its module's image, so a caller's code is installed only with its
+    // callee's. A name the module declares twice stays a call through the table.
+    let in_image = |d: O| (d as usize).checked_sub(image.0).is_some_and(|o| o < image.1);
+    let mut declared: FxHashMap<String, usize> = FxHashMap::default();
+    for (head, _, _, decl) in &codes {
+        if in_image(decls[*decl]) {
+            *declared.entry(name_string(head.name)).or_default() += 1;
+        }
+    }
+    let direct: FxHashMap<u32, (String, usize)> = codes.iter()
+        .filter(|(_, _, _, decl)| in_image(decls[*decl]))
+        .filter_map(|(head, _, me, _)| {
+            let n = name_string(head.name);
+            (declared[&n] == 1 && !layout.indirect.contains(&n)).then(|| (*me, (n, head.params.len())))
+        })
+        .collect();
     let mut lits = Lits { items: Vec::new(), by_text: FxHashMap::default() };
     let mut prims = Vec::new();
     let mut out = String::new();
@@ -1453,7 +1487,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], image: (usize, usize), decls:
         let fi = funs.len();
         let fname = name_string(head.name);
         let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else { "" };
-        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image };
+        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, direct: &direct, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image };
         f.block(&code.body);
         for (j, jp) in code.jps.iter().enumerate() {
             f.begin(&format!("jp{j}"));
