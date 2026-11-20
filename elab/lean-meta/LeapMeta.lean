@@ -2,6 +2,7 @@ module
 
 public import Lean
 import all Lean.Elab.MutualInductive
+import Lean.Meta.PPBinder
 public import Lean.Compiler.Options
 public import Lean.Elab.PreDefinition.Structural.Eqns
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
