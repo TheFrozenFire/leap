@@ -334,7 +334,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkCtorHeader`: apply the flat constructor to fresh parameters, unify the structure with its
     /// expected type, and synthesize the instance parameters before elaborating its fields.
     fn ctor_header(&mut self, sname: Name, wt: Option<Expr>) -> R<CtorHeader> {
-        let Some((ctor, nparams, _)) = self.m.is_structure_like(sname) else { return err("structure expected") };
+        let Some((ctor, nparams, _)) = self.m.one_ctor_induct(sname) else { return err("structure expected") };
         let flat = self.m.st().names.str(ctor, "_flat_ctor");
         let Some((lps, cty)) = self.m.find(flat).map(|k| (k.lparams.clone(), k.ty)) else { return err("unknown flat constructor") };
         let us: Vec<Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
