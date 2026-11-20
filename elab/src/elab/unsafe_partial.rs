@@ -14,17 +14,18 @@ impl<C: Core> Elab<C> {
     /// `addAndCompileUnsafe`: each pre-definition a definition with opaque hints, unsafe; the one named `target` is
     /// the declaration's own.
     pub(super) fn add_and_compile_unsafe(&mut self, clique: &[PreDef], target: Name) -> R<Option<Elaborated>> {
+        let names: Vec<_> = clique.iter().map(|p| p.name).collect();
+        let all = crate::env::Block::of(names[0], names.clone());
         let mut out = None;
         for p in clique {
             if p.name == target {
-                out = Some(Elaborated { lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints: Some(Hints::Opaque), as_is: clique.len() > 1, lifted_attrs: Vec::new() });
+                out = Some(Elaborated { all: all.clone(), lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints: Some(Hints::Opaque), as_is: clique.len() > 1, lifted_attrs: Vec::new() });
             } else {
-                self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: AuxKind::Def(Hints::Opaque), exported: self.clique_export(p.name, AuxKind::Def(Hints::Opaque), clique.len()), unsafe_: true, partial: false, all: crate::env::Block::Alone }, None, None);
+                self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: AuxKind::Def(Hints::Opaque), exported: self.clique_export(p.name, AuxKind::Def(Hints::Opaque), clique.len()), unsafe_: true, partial: false, all: all.clone() }, None, None);
             }
         }
         // One mutual declaration: one `addDecl`, one `compileDecl`.
         self.fork_on_add(AuxKind::Def(Hints::Opaque), true);
-        let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
         self.compile_later(&names);
         Ok(out)
     }

@@ -527,10 +527,10 @@ impl<C: Core> Elab<C> {
         let value = crate::env::strip_unexported_mdata(self.m.st(), el.value);
         let theorem = el.kind == super::decl::DeclKind::Theorem || (el.kind == super::decl::DeclKind::Instance && self.m.is_prop(ty));
         let kind = match el.kind {
-            _ if theorem => crate::env::Kind::Thm { value, all: crate::env::Block::Alone },
-            super::decl::DeclKind::Abbrev => crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },
-            super::decl::DeclKind::Opaque => crate::env::Kind::Opaque { value, all: crate::env::Block::Alone },
-            _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)), all: crate::env::Block::Alone, partial: false },
+            _ if theorem => crate::env::Kind::Thm { value, all: el.all },
+            super::decl::DeclKind::Abbrev => crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev, all: el.all, partial: false },
+            super::decl::DeclKind::Opaque => crate::env::Kind::Opaque { value, all: el.all },
+            _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)), all: el.all, partial: false },
         };
         let export = if el.as_is { crate::modules::Exported::AsIs } else { exported(theorem, self.exporting()) };
         let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.arg(5).nargs() > 0 }, export);

@@ -43,6 +43,7 @@ pub enum DeclKind {
 }
 
 pub struct Elaborated {
+    pub all: crate::env::Block,
     pub lparams: Vec<Name>,
     pub ty: Expr,
     pub value: Expr,

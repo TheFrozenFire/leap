@@ -3,7 +3,7 @@
 use super::decl::{AuxDecl, AuxKind, DeclKind, Elaborated};
 use super::Elab;
 use crate::core::Core;
-use crate::env::Hints;
+use crate::env::{Block, Hints};
 use crate::expr::{E, Expr};
 use crate::meta::{R, err};
 use crate::name::Name;
@@ -124,7 +124,7 @@ impl<C: Core> Elab<C> {
             if clique.len() == 1 && !self.mentions_any(clique[0].value, &[clique[0].name]) {
                 let p = clique.into_iter().next().unwrap();
                 let hints = p.termination.clone();
-                if let Some(e) = self.add_non_rec(p, target, true, true, true)? {
+                if let Some(e) = self.add_non_rec(p, target, Block::Alone, true, true, true)? {
                     out = Some(e);
                 }
                 self.warn_unused_termination_hints(&hints, "not recursive")?;
@@ -214,7 +214,7 @@ impl<C: Core> Elab<C> {
                 let value = self.mk_sorry(p.ty, true)?;
                 let kind = if p.kind == DeclKind::Theorem { DeclKind::Theorem } else { DeclKind::Abbrev };
                 let q = PreDef { value, kind, ..p.clone() };
-                if let Some(elab) = self.add_decl_non_rec(q, target, false)? { out = Some(elab); }
+                if let Some(elab) = self.add_decl_non_rec(q, target, Block::Alone, false)? { out = Some(elab); }
             }
             Ok(out)
         })();
@@ -276,8 +276,9 @@ impl<C: Core> Elab<C> {
         for &n in &names {
             self.rec_eqn_infos.insert(n, info.clone());
         }
+        let all = Block::of(names[0], names.clone());
         for p in nr.preds {
-            if let Some(e) = self.add_non_rec(p, target, true, false, false)? {
+            if let Some(e) = self.add_non_rec(p, target, all.clone(), true, false, false)? {
                 out = Some(e);
             }
         }
@@ -297,7 +298,7 @@ impl<C: Core> Elab<C> {
             });
             self.new_entries.push(crate::record::Record::StructuralRec { name: p.name, rec_arg_pos: pos as u32 });
             let su = self.smart_unfolding_pre_def(&p, pos)?;
-            self.add_non_rec(su, target, true, false, false)?;
+            self.add_non_rec(su, target, Block::Alone, true, false, false)?;
         }
         Ok(out)
     }
@@ -324,7 +325,7 @@ impl<C: Core> Elab<C> {
         }
         let (unary_name, unary_value) = (nr.unary.name, nr.unary.value);
         let values: Vec<Expr> = nr.preds.iter().map(|p| p.value).collect();
-        if let Some(e) = self.add_decl_non_rec(nr.unary, target, false)? {
+        if let Some(e) = self.add_decl_non_rec(nr.unary, target, Block::Alone, false)? {
             out = Some(e);
         }
         if !single {
@@ -332,8 +333,9 @@ impl<C: Core> Elab<C> {
             // applied after type checking.
             let attrs: Vec<Syntax> = clique[0].modifiers.attrs.iter().filter(|a| self.attr_inst_name(a) != "implemented_by").cloned().collect();
             self.apply_decl_attrs_at(unary_name, &attrs, false)?;
+            let all = Block::of(names[0], names.clone());
             for p in nr.preds {
-                if let Some(e) = self.add_decl_non_rec(p, target, false)? {
+                if let Some(e) = self.add_decl_non_rec(p, target, all.clone(), false)? {
                     out = Some(e);
                 }
             }
@@ -389,18 +391,18 @@ impl<C: Core> Elab<C> {
     /// `noncomputable`): the target is returned, any other definition becomes an auxiliary declaration. With
     /// `cleanup_value`, under `cleanup.letToHave`, a definition's value has its non-dependent `let`s as `have`s
     /// unless it is unsafe, a theorem, an opaque constant or a proof (`letToHaveValue`).
-    fn add_non_rec(&mut self, p: PreDef, target: Name, cache_proofs: bool, compile: bool, cleanup_value: bool) -> R<Option<Elaborated>> {
+    fn add_non_rec(&mut self, p: PreDef, target: Name, all: Block, cache_proofs: bool, compile: bool, cleanup_value: bool) -> R<Option<Elaborated>> {
         let mut p = p;
         p.value = self.abstract_nested_proofs_pre_def(&p, cache_proofs)?;
         if cleanup_value && self.m.opts().cleanup_let_to_have && !p.modifiers.unsafe_ && !matches!(p.kind, DeclKind::Theorem | DeclKind::Opaque) && !self.m.is_prop(p.ty) {
             p.value = self.let_to_have(p.value)?;
         }
-        self.add_decl_non_rec(p, target, compile)
+        self.add_decl_non_rec(p, target, all, compile)
     }
 
     /// `addNonRec` after `abstractNestedProofs`: under `cleanup.letToHave`, the type's non-dependent `let`s as
     /// `have`s (`letToHaveType`).
-    fn add_decl_non_rec(&mut self, p: PreDef, target: Name, compile: bool) -> R<Option<Elaborated>> {
+    fn add_decl_non_rec(&mut self, p: PreDef, target: Name, all: Block, compile: bool) -> R<Option<Elaborated>> {
         let mut p = p;
         if self.m.opts().cleanup_let_to_have {
             p.ty = self.let_to_have(p.ty)?;
@@ -428,10 +430,10 @@ impl<C: Core> Elab<C> {
                 }
                 _ => None,
             };
-            return Ok(Some(Elaborated { lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints, as_is: false, lifted_attrs: Vec::new() }));
+            return Ok(Some(Elaborated { all, lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints, as_is: false, lifted_attrs: Vec::new() }));
         }
         let (name, modifiers) = (p.name, p.modifiers.clone());
-        self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_, partial: false, all: crate::env::Block::Alone }, None, None);
+        self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_, partial: false, all }, None, None);
         // `addNonRec`'s compute kind: a `meta` or `noncomputable` clique's auxiliary functions (`_unary`) are too.
         self.mark_compute_kind(name, &modifiers);
         self.fork_on_add(kind, compiled);
@@ -461,6 +463,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn publish_partial_clique(&mut self, clique: &[PreDef], target: Name, use_sorry: bool) -> R<Option<Elaborated>> {
+        let all = Block::of(clique[0].name, clique.iter().map(|p| p.name).collect());
         let mut out = None;
         for p in clique {
             let saved = self.m.lctx();
@@ -475,7 +478,7 @@ impl<C: Core> Elab<C> {
             })();
             self.m.set_lctx(saved);
             let q = PreDef { kind: DeclKind::Opaque, value: value?, ..p.clone() };
-            if let Some(e) = self.add_non_rec(q, target, true, false, false)? {
+            if let Some(e) = self.add_non_rec(q, target, all.clone(), true, false, false)? {
                 out = Some(e);
             }
         }
