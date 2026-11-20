@@ -910,6 +910,9 @@ impl<C: Core> Meta<C> {
                 eprintln!("[init] failed: {f}");
             }
         }
+        let f = fun(&mut rt, "Leap.initSearchPath");
+        let out = rt.call(f, &[bx(0) as u64]).unwrap_or_else(|t| panic!("meta layer: Leap.initSearchPath: {}", t.0)) as O;
+        dec(env::est_value(&mut rt, out, "the search path").unwrap_or_else(|t| panic!("meta layer: {}", t.0)));
         if file_build() {
             let f = fun(&mut rt, "Lean.Elab.macroAttribute");
             let attr = env::State(rt.call(f, &[]).expect("the macro attribute") as O);
@@ -2495,9 +2498,27 @@ impl<C: Core> Elab<C> {
         msg: crate::meta::ErrMsg,
         linter: Option<crate::name::Name>,
     ) -> R<()> {
-        use super::log::{Message, Severity};
+        // `logAt`: the reference's position, and its tail position or else the position as the end.
         let start = reference.head_pos().unwrap_or(0);
         let stop = reference.tail_end().unwrap_or(start);
+        self.emit_range(reference, start, Some(stop), severity, msg, linter)
+    }
+
+    /// A message at `start`, ending at `stop` when it has an end position, about `reference`.
+    pub(super) fn emit_range(
+        &mut self,
+        reference: &crate::syntax::Syntax,
+        start: u32,
+        stop: Option<u32>,
+        severity: super::log::Severity,
+        msg: crate::meta::ErrMsg,
+        linter: Option<crate::name::Name>,
+    ) -> R<()> {
+        use super::log::{Message, Severity};
+        // Native messages carry no tag that `logMessage` keeps under `suppressElabErrors`.
+        if self.suppress_elab_errors {
+            return Ok(());
+        }
         let Some(meta) = Meta::<C>::get() else {
             let src = self.parser_view.as_ref().map_or("", |v| &v.src);
             let pos = start as usize;
@@ -2507,7 +2528,7 @@ impl<C: Core> Elab<C> {
             let severity = if severity == Severity::Warning && self.scope_option("warningAsError").as_deref() == Some("true") {
                 Severity::Error
             } else { severity };
-            self.messages.push(Message { line, column, severity, text: msg.into_text(), lean: None });
+            self.messages.push(Message { line, column, end: None, name: None, severity, text: msg.into_text(), lean: None });
             return Ok(());
         };
         let rt = &mut meta.rt;
@@ -2525,7 +2546,8 @@ impl<C: Core> Elab<C> {
                 let opts = options::caller(rt)?;
                 let text = mk_string(&msg);
                 let f = rt.find_str("Leap.nativeTextMessage").expect("Leap.nativeTextMessage");
-                let m = env::State(rt.call(f, &[bx(start as usize) as u64, bx(stop as usize) as u64, sev, text as u64, opts, bx(0) as u64])? as O);
+                let stop = stop.map_or(bx(0), |p| env::some(bx(p as usize)));
+                let m = env::State(rt.call(f, &[bx(start as usize) as u64, stop as u64, sev, text as u64, opts, bx(0) as u64])? as O);
                 messages::append(rt, m.0)?;
             }
             Ok(())

@@ -1167,6 +1167,24 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// `MVarId.applyN`: `e` applied to exactly `n` new metavariables, its type then unified with the goal `g`'s target
+    /// (`isDefEqApply` with the approximations); the new metavariables, whether unification solved them or not.
+    pub(in crate::elab) fn apply_n(&mut self, g: u32, e: Expr, n: usize) -> R<Vec<u32>> {
+        let target = self.enter_goal(g);
+        let ety = self.m.infer(e)?;
+        let (ms, _, t) = self.meta_telescope(ety, n);
+        if ms.len() != n {
+            return err(format!("Applied type takes fewer than {n} arguments:\n  {}", self.show(t)));
+        }
+        if !self.approx_def_eq(t, target).unwrap_or(false) {
+            return err(format!("Type mismatch: target is\n  {}\nbut applied expression has type\n  {}\nafter applying {n} arguments.",
+                self.show(target), self.show(t)));
+        }
+        let v = self.m.st().beta(e, &ms);
+        self.m.assign(g, v);
+        Ok(ms.iter().map(|&m| self.mvar_id(m)).collect())
+    }
+
     pub(in crate::elab) fn apply_core_cfg(&mut self, g: u32, e: Expr, synth_assigned: bool) -> R<Goals> {
         let target = self.enter_goal(g);
         let ety = self.m.infer(e)?;
