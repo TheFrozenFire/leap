@@ -1135,11 +1135,21 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R
     if rt.host.exts.epoch == epoch0 {
         return Ok(Vec::new());
     }
-    let dropped: Vec<u32> = rt.host.exts.added_at.iter()
+    let restored = unsafe { &*(external_data(env_constants(env)) as *const Constants) };
+    let changed: Vec<u32> = rt.host.exts.added_at.iter()
         .filter(|(_, binding)| binding.epoch > epoch0 && !rt.host.exts.sees_epoch(seen, binding.epoch))
         .map(|(&n, _)| n).collect();
-    for &n in &dropped {
-        let binding = rt.host.exts.added_at.remove(&n).expect("a dropped binding");
+    let mut dropped = Vec::new();
+    for n in changed {
+        let binding = rt.host.exts.added_at.remove(&n).expect("a changed binding");
+        if let Some(kept) = restored.bindings.get(&n)
+            && std::rc::Rc::ptr_eq(&kept.retired, &binding.retired)
+            && rt.host.exts.sees_epoch(seen, kept.epoch)
+        {
+            rt.host.exts.added_at.insert(n, kept.clone());
+            continue;
+        }
+        dropped.push(n);
         if std::rc::Rc::strong_count(&binding.retired) > 1 && binding.retired.get().is_none() {
             let private = constant_info(&mut rt.host, Name(n)).map(State::retain);
             let public = public_constant(&mut rt.host, Name(n)).map(State::retain);
