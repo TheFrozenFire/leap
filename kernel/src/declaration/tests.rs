@@ -552,16 +552,8 @@ fn reject_quotient_type(input: &mut Input, signature: Signature, message: &str) 
 fn quotient_type_rejects_an_unused_numeral_without_nat_constructors() {
     let (mut input, mut signature) = quotient_type_fixture();
     let nat = input.env.name("Nat");
-    let one = input.t.succ(0);
-    let type_one = input.t.node(Node::Sort(one));
-    input
-        .declare(Declaration::Axiom {
-            signature: sig(nat, &[], type_one),
-            unsafe_: false,
-        })
-        .unwrap();
-    input.flush().unwrap();
     let zero = input.env.str_name(nat, "zero");
+    assert!(input.env.get(nat).is_err());
     assert!(input.env.get(zero).is_err());
 
     let nat_type = input.t.constant(nat, &[]);
