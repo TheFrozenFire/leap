@@ -6,12 +6,7 @@ use crate::expr::{E, Expr};
 use crate::meta::{MKind, R, Transparency, err};
 use crate::name::Name;
 
-/// A goal as a statement: its locals, oldest first, and its target.
-#[derive(Clone)]
-struct Goal {
-    ctx: Vec<Expr>,
-    target: Expr,
-}
+use rustc_hash::{FxHashMap, FxHashSet};
 
 impl<C: Core> Elab<C> {
     pub(super) fn mk_eqn_types(&mut self, decl_names: &[Name], target: Expr) -> R<Vec<Expr>> {
@@ -49,10 +44,7 @@ impl<C: Core> Elab<C> {
                 pending.extend(gs.into_iter().rev());
                 continue;
             }
-            let target = self.goal_type(g);
-            let locals = self.m.ctx_fvars(self.m.lctx());
-            let ctx = locals.into_iter().map(|x| self.m.st().fvar(x)).collect();
-            out.push(self.save_eqn(&Goal { ctx, target })?);
+            out.push(self.save_eqn(g)?);
         }
         Ok(out)
     }
@@ -189,69 +181,49 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `saveEqn`: the goal closed over the locals its target mentions, their dependencies, and the
     /// propositions about them that are not just equations eliminating a local, then `simpEqnType`.
-    fn save_eqn(&mut self, g: &Goal) -> R<Expr> {
-        let target = self.m.instantiate_mvars(g.target);
-        let mut set: Vec<Expr> = Vec::new();
-        let mut add = |me: &mut Self, set: &mut Vec<Expr>, e: Expr| {
-            for &z in &g.ctx {
-                if !set.contains(&z) && me.has_local(e, z) {
-                    set.push(z);
-                }
-            }
-        };
-        add(self, &mut set, target);
-        for &z in g.ctx.iter().rev() {
-            if set.contains(&z) {
-                let t = self.m.fdecl(self.m.fvar_id(z)).ty;
-                add(self, &mut set, t);
+    fn save_eqn(&mut self, goal: u32) -> R<Expr> {
+        let target = self.goal_type(goal);
+        let locals = self.m.ctx_fvars(self.m.lctx());
+        let mut used: FxHashSet<u32> = self.fvars_of(target).into_iter().collect();
+        for &id in locals.iter().rev() {
+            if used.contains(&id) {
+                used.extend(self.fvars_of(self.m.fdecl(id).ty));
             }
         }
-        // `saveEqn` sorts the target's dependencies once. Additional relevant propositions and their
-        // dependencies are appended, so they do not take names before the target's own binders during `intros`.
-        let mut set: Vec<Expr> = g.ctx.iter().copied().filter(|z| set.contains(z)).collect();
+        let mut order: Vec<_> = locals.iter().copied().filter(|id| used.contains(id)).collect();
+        // The target's dependencies come first. Append each relevant hypothesis with its
+        // dependencies in context order, as in `saveEqn.pushDecl`.
+        let positions: FxHashMap<_, _> = locals.iter().enumerate().map(|(i, &id)| (id, i)).collect();
         loop {
-            let mut modified = false;
-            for &z in &g.ctx {
-                if set.contains(&z) {
+            let start = order.len();
+            for &id in &locals {
+                if used.contains(&id) { continue; }
+                let ty = self.m.instantiate_mvars(self.m.fdecl(id).ty);
+                if !self.m.is_prop(ty) || !self.fvars_of(ty).iter().any(|x| used.contains(x)) {
                     continue;
                 }
-                let t = self.m.fdecl(self.m.fvar_id(z)).ty;
-                if !self.m.is_prop(t) || self.is_irrelevant(&set, t) {
+                if let Some((_, lhs, rhs)) = self.match_eq(ty)
+                    && [lhs, rhs].iter().any(|&e| matches!(self.m.st_ref().get(e), E::FVar(x) if !used.contains(&x)))
+                {
                     continue;
                 }
-                modified = true;
-                self.push_decl(g, &mut set, z);
+                self.push_eqn_local(id, &positions, &mut used, &mut order);
             }
-            if !modified {
-                break;
-            }
+            if start == order.len() { break; }
         }
-        let ty = self.m.mk_forall(&set, target)?;
+        let ctx: Vec<_> = order.into_iter().map(|id| self.m.st().fvar(id)).collect();
+        let ty = self.m.mk_forall(&ctx, target)?;
         self.simp_eqn_type(ty)
     }
 
-    fn push_decl(&mut self, g: &Goal, set: &mut Vec<Expr>, z: Expr) {
-        let t = self.m.fdecl(self.m.fvar_id(z)).ty;
-        for &w in &g.ctx {
-            if !set.contains(&w) && self.has_local(t, w) {
-                self.push_decl(g, set, w);
-            }
+    fn push_eqn_local(&mut self, id: u32, positions: &FxHashMap<u32, usize>, used: &mut FxHashSet<u32>, order: &mut Vec<u32>) {
+        if !used.insert(id) { return; }
+        let mut deps = self.fvars_of(self.m.fdecl(id).ty);
+        deps.sort_unstable_by_key(|x| positions[x]);
+        for x in deps {
+            self.push_eqn_local(x, positions, used, order);
         }
-        if !set.contains(&z) {
-            set.push(z);
-        }
-    }
-
-    /// `saveEqn`'s `isIrrelevant`.
-    fn is_irrelevant(&mut self, set: &[Expr], t: Expr) -> bool {
-        if !set.iter().any(|&z| self.has_local(t, z)) {
-            return true;
-        }
-        if let Some((_, l, r)) = self.match_eq(t) {
-            let free = |me: &Self, x: Expr| matches!(me.m.st_ref().get(x), E::FVar(_)) && !set.contains(&x);
-            return free(self, l) || free(self, r);
-        }
-        false
+        order.push(id);
     }
 
     /// Lean's `simpEqnType`: named patterns and trivial hypotheses eliminated.
@@ -312,8 +284,10 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let (f, args) = st.app_args(x);
-            if st.const_name(f) == Some(np) && args.len() == 4 && matches!(st.get(args[3]), E::FVar(_)) && !out.contains(&args[3]) {
-                out.push(args[3]);
+            if st.const_name(f) == Some(np) && args.len() == 4 {
+                let mut proof = args[3];
+                while let E::MData(_, inner) = st.get(proof) { proof = inner; }
+                if matches!(st.get(proof), E::FVar(_)) && !out.contains(&proof) { out.push(proof); }
             }
             match st.get(x) {
                 E::App(a, b) => stack.extend([a, b]),
