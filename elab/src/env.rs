@@ -954,15 +954,7 @@ fn read_const<const DECODE: bool>(r: &mut R) -> Const {
 
 /// Retain the metadata carried by module exports throughout the expression.
 pub fn strip_unexported_mdata(st: &mut Store, e: Expr) -> Expr {
-    st.replace(e, &mut |st, x, _| {
-        if st.ex.flags(x) & expr::F_MDATA == 0 {
-            return Some(x);
-        }
-        match st.get(x) {
-            expr::E::MData(kv, y) if !st.is_exported_mdata(kv) => Some(strip_unexported_mdata(st, y)),
-            _ => None,
-        }
-    })
+    st.strip_mdata_if(e, &|st, kv| !st.is_exported_mdata(kv))
 }
 
 #[cfg(test)]

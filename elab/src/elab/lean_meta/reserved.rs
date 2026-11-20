@@ -71,19 +71,33 @@ fn execute_reserved_name_action<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) ->
     }
 }
 
-// `getUnfoldEqnFor? (declName) (nonRec)` and the Meta and Core contexts, state references and world: the native
-// unfolding equation of a definition of the native environment.
-fn get_unfold_eqn_for<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+/// Dispatch a native unfolding query in the calling environment, including the
+/// declarations that the pointwise and constant equations realize on this branch.
+fn unfold_query<C: Core>(
+    rt: &mut Rt<MetaHost<C>>,
+    a: &[u64],
+    core_arg: usize,
+    query: impl FnOnce(&mut crate::elab::Elab<C>, Name) -> crate::meta::R<Option<Name>>,
+) -> R<u64> {
     let name = native_name(&mut rt.host, a[0] as O);
-    let core_env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
+    let state = a[core_arg + 1] as O;
+    let core_env = unsafe { ctor_get(*cell_val(state), 0) };
     if rt.host.elab().m.find(name).is_none() || super::env::hidden(rt, core_env, name) {
         return rt.fallback(a);
     }
-    let non_rec = a[1] & 1 != 0;
-    match realize(rt, a[4] as O, a[5] as O, |e| e.unfold_eqn_for(name, non_rec))? {
+    match realize(rt, a[core_arg] as O, state, |e| query(e, name))? {
         Ok(r) => Ok(io_ok(some_name(rt, r)) as u64),
         Err(x) => super::boundary::ex_error(rt, x),
     }
+}
+
+fn get_unfold_eqn_for<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+    let non_rec = a[1] & 1 != 0;
+    unfold_query(rt, a, 4, |e, n| e.unfold_eqn_for(n, non_rec))
+}
+
+fn get_const_unfold_eqn_for<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+    unfold_query(rt, a, 3, |e, n| e.const_unfold_eqn_for(n))
 }
 
 // `isReservedName (env) (name)`: a name the native elaborator reserves, or one Lean's registered predicates reserve.
@@ -99,5 +113,6 @@ fn is_reserved_name<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over("Lean.isReservedName", is_reserved_name::<C>, Own::Borrow);
     rt.over("Lean.executeReservedNameAction", execute_reserved_name_action::<C>, Own::Borrow);
+    rt.over("Lean.Meta.getConstUnfoldEqnFor?", get_const_unfold_eqn_for::<C>, Own::Borrow);
     rt.over("Lean.Meta.getUnfoldEqnFor?", get_unfold_eqn_for::<C>, Own::Borrow);
 }
