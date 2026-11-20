@@ -552,7 +552,10 @@ impl<C: Core> Elab<C> {
         let d = c.arg(1);
         let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
         for (c, e) in consts {
-            self.with_ref(&decl_id, |me| me.warn_if_uses_sorry(&c))?;
+            self.with_ref(&decl_id, |me| {
+                me.note_added(c.name);
+                me.warn_if_uses_sorry(&c)
+            })?;
             self.publish_decl(c, e)?;
         }
         // Attributes run on the main branch, without the realizations known only on the proof branch.
@@ -1349,6 +1352,7 @@ impl<C: Core> Elab<C> {
             };
             let name = a.name;
             let c = crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ };
+            self.note_added(c.name);
             self.warn_if_uses_sorry(&c)?;
             self.publish_decl(c, a.exported)?;
         }

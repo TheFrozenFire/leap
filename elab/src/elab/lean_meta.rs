@@ -20,6 +20,7 @@ mod handles;
 mod info;
 mod instances;
 mod kernel_exception;
+pub(in crate::elab) use kernel_exception::log_refusal as log_kernel_refusal;
 mod meters;
 mod messages;
 pub(super) use messages::{LeanMessage, LeanMessageLog, has_errors};
@@ -2763,8 +2764,9 @@ impl<C: Core> Elab<C> {
         Ok((c, export))
     }
 
-    fn publish_lean_const(&mut self, c: crate::env::Const, export: crate::modules::Exported) -> R<()> {
+    pub(super) fn publish_lean_const(&mut self, c: crate::env::Const, export: crate::modules::Exported) -> R<()> {
         let name = c.name;
+        self.note_added(name);
         self.warn_if_uses_sorry(&c)?;
         // The kernel's `alreadyDeclared`: a constant of the name this module sees.
         if self.m.sees_name(name) {

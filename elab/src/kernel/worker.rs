@@ -12,7 +12,7 @@ use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq)]
 enum Component { Str(String), Num(u64) }
 type WireName = Vec<Component>;
 
@@ -89,7 +89,7 @@ impl BuildKernel {
         let mut worker = Worker {
             output: BufReader::new(child.stdout.take().expect("piped stdout")),
             input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None, deferred_failure: None,
-            kept: Kept::default(), report: None,
+            kept: Kept::default(), report: None, refused: Vec::new(),
         };
         worker.read_done()??;
         Ok(Self::Background(worker))
@@ -163,6 +163,15 @@ impl BuildKernel {
             Self::Background(w) => w.finish(),
             #[cfg(test)]
             Self::Local(_) => Ok(()),
+        }
+    }
+
+    /// The declarations the kernel refused in the batches checked so far, with their replacements, once.
+    pub fn take_refusals(&mut self) -> Vec<Refusal> {
+        match self {
+            Self::Background(w) => std::mem::take(&mut w.refused),
+            #[cfg(test)]
+            Self::Local(_) => Vec::new(),
         }
     }
 
@@ -308,9 +317,12 @@ pub struct Worker {
     child: Child,
     input: BufWriter<ChildStdin>,
     output: BufReader<ChildStdout>,
-    pending: Option<Vec<Confirmed>>,
+    /// The submitted batch awaiting its reply: each declaration's key and name.
+    pending: Option<Vec<(Confirmed, WireName)>>,
     deferred_failure: Option<String>,
     kept: Kept,
+    /// The declarations the kernel refused in submitted batches, with their replacements, for the elaborator.
+    refused: Vec<Refusal>,
     /// The structured exception of the last refusal.
     report: Option<super::report::Report>,
 }
@@ -334,7 +346,7 @@ impl Worker {
         let cs = self.kept.unchecked(cs, env);
         if cs.is_empty() { return Ok(()) }
         self.request(&Request::Check(Writer::transport(st, &cs)));
-        self.pending = Some(cs.iter().map(|c| key(env, c.name)).collect());
+        self.pending = Some(cs.iter().map(|c| (key(env, c.name), name(st, c.name))).collect());
         Ok(())
     }
     // A transport failure loses the kernel environment. Panic in the active module or stand-in
@@ -359,12 +371,22 @@ impl Worker {
     fn finish(&mut self) -> Result<(), String> {
         if let Some(error) = &self.deferred_failure { return Err(error.clone()); }
         let Some(names) = self.pending.take() else { return Ok(()) };
-        if let Err(error) = self.done() {
-            // Queries can catch this error, but the module that submitted the batch must still fail.
-            if self.kept.in_module() { self.deferred_failure = Some(error.clone()); }
-            return Err(error);
+        let bytes = match self.done() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                // Queries can catch this error, but the module that submitted the batch must still fail.
+                if self.kept.in_module() { self.deferred_failure = Some(error.clone()); }
+                return Err(error);
+            }
+        };
+        let refused: Vec<Refusal> = if bytes.is_empty() { Vec::new() } else { bincode::deserialize(&bytes).map_err(|e| format!("kernel refusals: {e}"))? };
+        // A refused declaration without a replacement leaves the kernel nothing of its name.
+        for (k, n) in names {
+            if !refused.iter().any(|r| r.fallback == Fallback::None && r.name == n) {
+                self.kept.confirm(k);
+            }
         }
-        for n in names { self.kept.confirm(n); }
+        self.refused.extend(refused);
         Ok(())
     }
 }
@@ -545,7 +567,8 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             Request::Check(bytes) => {
                 let cs = decode(&mut store, &bytes);
                 drop(bytes);
-                kernel.check(store.as_ref().unwrap(), &cs.iter().collect::<Vec<_>>()).map(|()| Vec::new())
+                check_recovering(kernel, store.as_mut().unwrap(), &cs.iter().collect::<Vec<_>>())
+                    .map(|refused| if refused.is_empty() { Vec::new() } else { bincode::serialize(&refused).expect("serialize refusals") })
             }
             Request::Tentative(bytes) => {
                 let cs = decode(&mut store, &bytes);
@@ -602,6 +625,114 @@ fn validate(kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<(), String
     let rollback = kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string());
     kernel.to.rollback(checkpoint.memo);
     rollback.and(result)
+}
+
+/// A declaration the kernel refused in a `Check`, and what Lean's `addAsAxiom` put in its place.
+#[derive(Serialize, Deserialize)]
+pub struct Refusal {
+    name: WireName,
+    /// The kernel's error.
+    pub message: String,
+    /// Its structured exception, read before the refused declaration was rolled back.
+    pub report: Option<super::report::Report>,
+    pub fallback: Fallback,
+}
+
+impl Refusal {
+    pub fn name(&self, st: &mut Store) -> Name {
+        self.name.iter().fold(Name::ANON, |p, c| match c {
+            Component::Str(s) => st.names.str(p, s),
+            Component::Num(n) => st.names.num(p, *n),
+        })
+    }
+}
+
+/// `addAsAxiom`'s replacement for a refused declaration, in the order it tries them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Fallback {
+    /// A safe axiom at the declaration's type (definitions and theorems).
+    AtType,
+    /// `axiom n : sorryAx.{1} Prop true`, without universe parameters.
+    Sorry,
+    /// Neither was accepted: the kernel has nothing of the name.
+    None,
+}
+
+/// Lean's `addDeclCore` checking a batch of asynchronously added declarations: the batch at once, and when the kernel
+/// refuses it, one declaration (or inductive block) at a time, a refused single declaration replaced as `addAsAxiom`
+/// does while the rest of the batch is checked against the environment with the replacement. A refused inductive
+/// block refuses the request.
+fn check_recovering(kernel: &mut Kernel, st: &mut Store, cs: &[&Const]) -> Result<Vec<Refusal>, String> {
+    if attempt(kernel, st, cs)?.is_ok() {
+        return Ok(Vec::new());
+    }
+    let mut refused = Vec::new();
+    for unit in units(cs) {
+        let Err((message, report)) = attempt(kernel, st, &unit)? else { continue };
+        let [c] = unit[..] else { return Err(message) };
+        if matches!(c.kind, Kind::Induct { .. } | Kind::Ctor { .. } | Kind::Rec { .. } | Kind::Quot(..)) {
+            return Err(message);
+        }
+        let at_type = matches!(c.kind, Kind::Def { .. } | Kind::Thm { .. })
+            .then(|| Const { name: c.name, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Axiom, unsafe_: false });
+        let fallback = if let Some(a) = at_type && attempt(kernel, st, &[&a])?.is_ok() {
+            Fallback::AtType
+        } else {
+            let sorry = st.names.of("sorryAx");
+            let one = st.lv.succ(crate::level::LevelStore::ZERO);
+            let f = st.cnst(sorry, &[one]);
+            let prop = st.prop();
+            let tt = st.names.of("Bool.true");
+            let tt = st.cnst(tt, &[]);
+            let ty = st.apps(f, &[prop, tt]);
+            let a = Const { name: c.name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false };
+            if attempt(kernel, st, &[&a])?.is_ok() { Fallback::Sorry } else { Fallback::None }
+        };
+        refused.push(Refusal { name: name(st, c.name), message, report, fallback });
+    }
+    Ok(refused)
+}
+
+/// The declarations of `cs` in order, an inductive block's together.
+fn units<'a>(cs: &[&'a Const]) -> Vec<Vec<&'a Const>> {
+    let block = |c: &Const| match &c.kind {
+        Kind::Induct { all, .. } | Kind::Rec { all, .. } => all.first().copied(),
+        Kind::Ctor { induct, .. } => cs.iter().find(|d| d.name == *induct).and_then(|d| match &d.kind {
+            Kind::Induct { all, .. } => all.first().copied(),
+            _ => None,
+        }).or(Some(*induct)),
+        _ => None,
+    };
+    let mut out: Vec<Vec<&Const>> = Vec::new();
+    let mut last = None;
+    for &c in cs {
+        let b = block(c);
+        match out.last_mut() {
+            Some(unit) if b.is_some() && b == last => unit.push(c),
+            _ => out.push(vec![c]),
+        }
+        last = b;
+    }
+    out
+}
+
+/// Check `cs` in a checkpoint of its own: kept when accepted; rolled back when refused, with the kernel's error and
+/// its structured exception (read before the rollback invalidates its terms).
+fn attempt(kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<Result<(), (String, Option<super::report::Report>)>, String> {
+    let checkpoint = ModuleCheckpoint::new(kernel)?;
+    let result = kernel.check(st, cs).and_then(|()| kernel.input.flush().map_err(|e| e.to_string()));
+    match result {
+        Ok(()) => {
+            kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string())?;
+            Ok(Ok(()))
+        }
+        Err(message) => {
+            let report = kernel.take_report();
+            kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string())?;
+            kernel.to.rollback(checkpoint.memo);
+            Ok(Err((message, report)))
+        }
+    }
 }
 
 /// The tentative layers of the worker: checked batches the elaborator has yet to publish, each in a checkpoint of
@@ -703,7 +834,10 @@ mod tests {
         let kept = Const { name: st.names.of("kept"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         let pending = Const { name: st.names.of("pending"), ..kept.clone() };
         let standin = Const { ty: sort, ..pending.clone() };
-        let bad = Const { name: st.names.of("bad"), kind: Kind::Thm { value: prop }, ..kept.clone() };
+        // Refused, and no replacement is accepted either: its type names no constant.
+        let nope = st.names.of("Nope");
+        let nope = st.cnst(nope, &[]);
+        let bad = Const { name: st.names.of("bad"), ty: nope, kind: Kind::Def { value: nope, hints: Hints::Opaque }, ..kept.clone() };
         let mut input = Vec::new();
         let packet = |c: &Const| Writer::transport(&st, &[c]);
         for request in [Request::Check(packet(&kept)), Request::BeginModule { module: 1, imports: Vec::new() }, Request::Check(packet(&pending)),
@@ -717,7 +851,7 @@ mod tests {
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
-        for success in [true, true, true, false, true] {
+        for success in [true, true, true, true, true] {
             let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.is_ok(), success, "{result:?}");
         }
@@ -833,11 +967,49 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_check_leaves_the_module_transaction_usable() {
+    fn a_refused_declaration_is_replaced_as_add_as_axiom_does_and_the_batch_goes_on() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let first = Const { name: st.names.of("first"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        // Its value is not a proof of its type, which is a proposition: an axiom at the type replaces it.
+        let bad_thm = Const { name: st.names.of("badThm"), kind: Kind::Thm { value: prop }, ..first.clone() };
+        // Its type names no constant: no replacement is accepted either.
+        let nope = st.names.of("Nope");
+        let nope = st.cnst(nope, &[]);
+        let bad_def = Const { name: st.names.of("badDef"), ty: nope, kind: Kind::Def { value: nope, hints: Hints::Opaque }, ..first.clone() };
+        let after = Const { name: st.names.of("after"), ..first.clone() };
+        let declared = |c: &Const| Request::Declared(name(&st, c.name));
+        let mut input = Vec::new();
+        for request in [Request::BeginModule { module: 1, imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&first, &bad_thm, &bad_def, &after])),
+            Request::CommitModule, declared(&first), declared(&bad_thm), declared(&bad_def), declared(&after), Request::Quit] {
+            send(&mut input, &request).unwrap();
+        }
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut output = Vec::new();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        let Response { result, .. } = receive(&mut output).unwrap();
+        result.unwrap();
+        let Response { result, .. } = receive(&mut output).unwrap();
+        let refused: Vec<Refusal> = bincode::deserialize(&result.unwrap()).unwrap();
+        let got: Vec<(Name, Fallback)> = refused.iter().map(|r| (r.name(&mut st), r.fallback)).collect();
+        assert_eq!(got, [(bad_thm.name, Fallback::AtType), (bad_def.name, Fallback::None)]);
+        let Response { result, .. } = receive(&mut output).unwrap();
+        result.unwrap();
+        for expected in [vec![1], vec![1], vec![0], vec![1]] {
+            let Response { result, .. } = receive(&mut output).unwrap();
+            assert_eq!(result.unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn a_declaration_refused_without_replacement_leaves_the_module_transaction_usable() {
         let mut st = Store::empty();
         let prop = st.prop();
         let good = Const { name: st.names.of("good"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
-        let bad = Const { name: st.names.of("bad"), kind: Kind::Thm { value: prop }, ..good.clone() };
+        let nope = st.names.of("Nope");
+        let nope = st.cnst(nope, &[]);
+        let bad = Const { name: st.names.of("bad"), ty: nope, kind: Kind::Def { value: nope, hints: Hints::Opaque }, ..good.clone() };
         let mut input = Vec::new();
         for request in [Request::BeginModule { module: 4, imports: Vec::new() }, Request::Check(Writer::transport(&st, &[&bad])),
             Request::Check(Writer::transport(&st, &[&good])), Request::CommitModule,
@@ -848,7 +1020,7 @@ mod tests {
         let mut output = Vec::new();
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
-        for success in [true, false, true, true] {
+        for success in [true, true, true, true] {
             let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.is_ok(), success, "{result:?}");
         }

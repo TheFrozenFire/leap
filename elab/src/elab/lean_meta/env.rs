@@ -3622,7 +3622,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, exporting, force)).collect::<crate::meta::R<Vec<_>>>()?;
             if !async_check {
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
-                elab.m.check_declarations(&batch)?;
+                if let Err(e) = elab.m.check_declarations(&batch) {
+                    elab.add_as_axiom(decls)?;
+                    return Err(e);
+                }
             }
             for (c, export) in decls {
                 if let Err(e) = elab.publish_lean_const(c, export) {

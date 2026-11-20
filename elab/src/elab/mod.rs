@@ -220,6 +220,11 @@ pub struct Elab<C: Core> {
     reference: Syntax,
     messages: log::MessageLog,
     module_messages: Vec<String>,
+    /// Where each declaration the module added was added (`addDecl`'s reference), for the kernel's later refusal.
+    decl_refs: rustc_hash::FxHashMap<Name, Syntax>,
+    /// The length of `module_messages` when the last batch of declarations went to the kernel: its refusals'
+    /// messages go there, after the messages of the command that added them.
+    kernel_mark: usize,
     pub k: Kinds,
     pub scope: Scope,
     /// Command-line options used to import the environment.
@@ -526,6 +531,8 @@ impl<C: Core> Elab<C> {
             reference: Syntax::missing(),
             messages: Default::default(),
             module_messages: Vec::new(),
+            decl_refs: Default::default(),
+            kernel_mark: 0,
             k,
             scope: Scope::default(),
             project_options: Vec::new(),
