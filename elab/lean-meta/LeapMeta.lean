@@ -490,6 +490,11 @@ def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (linter? : Option N
         | none => logAt ref msg (messageSeverity severity)
       | ex => logException ex
 
+/-- Report a stand-alone tactic suggestion at the keyword while replacing its whole original tactic. -/
+def nativeTacticSuggestion (s : FrameSpec) (original : Syntax) (replacement : TSyntax `tactic) : IO (Out Unit) :=
+  runFrame s do
+    Meta.Tactic.TryThis.addSuggestion (← getRef) replacement (origSpan? := original)
+
 /-- Lean's error for the goals a tactic block leaves (`Term.reportUnsolvedGoals`), as its message's text. -/
 def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
   runFrame s do
