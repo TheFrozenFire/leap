@@ -42,6 +42,9 @@ pub fn enabled() -> bool { RECORDER.with(|r| r.borrow().is_some()) }
 pub fn options<C: Core>(e: &mut Elab<C>) {
     RECORDER.with(|r| {
         if let Some(r) = r.borrow().as_ref() {
+            if let Some(entries) = r.state.get("moduleOptions") {
+                e.project_options.extend(serde_json::from_value::<Vec<(String, String)>>(entries.clone()).expect("probe module options"));
+            }
             for trace in &r.traces { e.project_options.push((format!("trace.{trace}"), "true".into())); }
         }
     });

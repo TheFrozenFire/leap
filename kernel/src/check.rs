@@ -122,6 +122,8 @@ fn check_typed(en: &mut Engine<'_>, d: &Decl, value: Option<Expr>, theorem: bool
 /// locals.
 pub struct Checker<'a> {
     pub en: Engine<'a>,
+    /// The environment's canonical type annotation gadgets, found on first use.
+    pub(crate) gadgets: Option<crate::inductive::Gadgets>,
     #[cfg(test)]
     pub(crate) reductions: usize,
     #[cfg(test)]
@@ -145,6 +147,7 @@ impl<'a> Checker<'a> {
         store.new_local_context();
         Self {
             en: Engine::new(t, None, None, env, store, params, unsafe_, false),
+            gadgets: None,
             #[cfg(test)]
             reductions: 0,
             #[cfg(test)]

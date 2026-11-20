@@ -427,6 +427,9 @@ impl<C: Core> Elab<C> {
         if k == kk.default_or_of_nonempty {
             return self.elab_default_or_of_nonempty(expected);
         }
+        if k == kk.term_set_option {
+            return self.elab_term_set_option(stx, expected);
+        }
         // `elabQuot`: a quotation the command's expansion did not reach (syntax Lean code elaborates), expanded
         // (`stxQuot.expand`) and the expansion elaborated.
         {
@@ -451,6 +454,21 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `elabDefaultOrNonempty`: `default` of the expected type (`Inhabited`), else `Classical.ofNonempty`
     /// (`Nonempty`).
+    /// Lean's `elabSetOption` (`set_option x v in e`): `e` elaborated with the option set (`withOptions`), the option's
+    /// name with its macro scopes erased.
+    fn elab_term_set_option(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let name = stx.arg(1).ident_name().map(|n| {
+            let n = self.m.st().names.erase_macro_scopes(n);
+            self.m.st().names.display(n)
+        }).unwrap_or_default();
+        let value = self.text(&stx.arg(3)).trim().to_string();
+        let saved = *self.m.opts();
+        self.m.opts_mut().set(&name, &value);
+        let r = self.elab_term(&stx.arg(5), expected, true, true);
+        *self.m.opts_mut() = saved;
+        r
+    }
+
     fn elab_default_or_of_nonempty(&mut self, expected: Option<Expr>) -> R<Expr> {
         let Some(t) = expected else { return err("invalid 'default_or_ofNonempty%', expected type is not known") };
         let t = self.m.instantiate_mvars(t);
@@ -1073,7 +1091,13 @@ impl<C: Core> Elab<C> {
             let v = self.with_synthesize(|elab| elab.elab(&e, None))?;
             return self.ensure_has_type(expected, v);
         }
-        let t = self.with_synthesize_partial(|elab| elab.elab_type(&ty.arg(0)))?;
+        // Lean's withSynthesize (postpone := .yes) tries default instances within the
+        // ascribed type before the term receives it as its expected type.
+        let t = self.with_synthesize_partial(|elab| {
+            let t = elab.elab_type(&ty.arg(0))?;
+            elab.synthesize_with_defaults()?;
+            Ok(t)
+        })?;
         let v = self.elab_ensuring(&e, Some(t))?;
         Ok(v)
     }

@@ -886,7 +886,7 @@ fn keyed_config<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(v as u64)
 }
 
-/// `Leap.initHeartbeats ()`: the heartbeat count the running command's budget starts from.
+/// `Leap.initHeartbeats : BaseIO Nat`: the heartbeat count the running command's budget starts from.
 fn init_heartbeats<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(lean_rt::prims::num::mk_nat_u64(rt.host.elab().m.hb_core_init()) as u64)
 }
@@ -1189,13 +1189,12 @@ fn eq_terms<C: Core>(rt: &mut Rt<H<C>>, x: Expr, y: Expr, binders: bool) -> bool
             }
             // A term or level of the lasting segment and an equal one of the declaration's have different ids.
             (E::Const(n, us), E::Const(m, vs)) => {
-                let (us, vs) = (st.lv.list_get(us), st.lv.list_get(vs));
-                if n != m || us.len() != vs.len() || !us.iter().zip(vs).all(|(&u, &v)| same_level(&st.lv, u, v)) {
+                if n != m || !st.lv.same_levels(us, vs) {
                     return false;
                 }
             }
             (E::Sort(u), E::Sort(v)) => {
-                if !same_level(&st.lv, u, v) {
+                if !st.lv.same_level(u, v) {
                     return false;
                 }
             }
@@ -1209,18 +1208,6 @@ fn eq_terms<C: Core>(rt: &mut Rt<H<C>>, x: Expr, y: Expr, binders: bool) -> bool
     true
 }
 
-/// Structural equality of levels.
-fn same_level(lv: &crate::level::LevelStore, a: crate::level::Level, b: crate::level::Level) -> bool {
-    use crate::level::LNode;
-    if a == b {
-        return true;
-    }
-    match (lv.get(a), lv.get(b)) {
-        (LNode::Succ(x), LNode::Succ(y)) => same_level(lv, x, y),
-        (LNode::Max(x, y), LNode::Max(u, v)) | (LNode::IMax(x, y), LNode::IMax(u, v)) => same_level(lv, x, u) && same_level(lv, y, v),
-        (x, y) => x == y,
-    }
-}
 pub(super) fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u64> {
     if a[0] == a[1] {
         return Ok(1);
@@ -1724,7 +1711,8 @@ fn with_term_levels<C: Core, T>(rt: &mut Rt<H<C>>, state: O, f: impl FnOnce(&mut
     let saved = std::mem::replace(&mut rt.host.elab().level_names, names.clone());
     let result = f(rt);
     if rt.host.elab().level_names != names {
-        let levels = super::frame::encode_levels(rt);
+        let current = rt.host.elab().level_names.clone();
+        let levels = super::frame::encode_levels(rt, &current);
         unsafe {
             let mut st = *cell_val(state);
             if !is_exclusive(st) {
