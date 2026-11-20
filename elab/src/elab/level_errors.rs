@@ -93,7 +93,7 @@ impl<C: Core> Elab<C> {
                 _ => unreachable!("an expression with a universe metavariable"),
             }
         };
-        let name = self.m.st_ref().names.display(diagnostic.owner().expect("declaration"));
+        let name = self.m.st_ref().names.display(diagnostic.name_args()[0]);
         let subject = match field {
             Some(x) => format!("Constructor field `{}` of `{name}`", self.show(x)),
             None if matches!(diagnostic, LeanThrow::InductiveTypeLevel(_)) => format!("Inductive type declaration `{name}`"),
