@@ -1393,7 +1393,14 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut goals = super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) })?;
     let outer = enter_term_state(rt, a[4] as O);
     let trees0 = rt.host.elab().info.trees.len();
+    let recover = unsafe { *ctor_scalar(a[1] as O, 1, 0) != 0 };
+    let sorry = term_err_to_sorry(a[3] as O);
+    let el = rt.host.elab();
+    let outer_recover = std::mem::replace(&mut el.tactic_recover, recover);
+    let outer_sorry = std::mem::replace(&mut el.err_to_sorry, sorry);
     let r = super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals));
+    rt.host.elab().tactic_recover = outer_recover;
+    rt.host.elab().err_to_sorry = outer_sorry;
     leave_term_state(rt, a[4] as O, outer);
     let r = r?;
     if rt.trace_frames
@@ -1401,20 +1408,22 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     {
         eprintln!("[meta] evalTactic `{}` failed: {e:?}", rt.host.elab().text(&stx).chars().take(200).collect::<String>());
     }
-    let roots: Vec<Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
+    let mut roots: Vec<Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
+    if let Err(crate::meta::Ex::Error(m)) = &r
+        && let Some(s) = m.structure()
+    {
+        roots.extend_from_slice(s.base.roots());
+    }
     leave(rt, ms_ref, old, &roots)?;
     hand_info_trees(rt, trees0, a[8] as O, ms_ref)?;
+    let gl = super::lean_goals(&mut rt.host, &goals);
+    unsafe {
+        dec(*cell_val(ts_ref));
+        *cell_val(ts_ref) = gl;
+    }
     match r {
-        Ok(()) => {
-            let gl = super::lean_goals(&mut rt.host, &goals);
-            unsafe {
-                dec(*cell_val(ts_ref));
-                *cell_val(ts_ref) = gl;
-            }
-            ok(bx(0))
-        }
-        Err(crate::meta::Ex::Error(s)) => meta_error(rt, &s),
-        Err(e) => meta_error(rt, &format!("{e:?}")),
+        Ok(()) => ok(bx(0)),
+        Err(e) => raise(rt, e, meta_ctx, ms_ref, a[7] as O, a[8] as O),
     }
 }
 
@@ -1529,8 +1538,12 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
                 Ok(r as u64)
             }
         }
-        crate::meta::Ex::Stuck | crate::meta::Ex::Postpone => {
-            let f = if matches!(e, crate::meta::Ex::Stuck) { rt.host.fns.mk_stuck_exception } else { rt.host.fns.mk_postpone_exception };
+        crate::meta::Ex::Stuck | crate::meta::Ex::Postpone | crate::meta::Ex::AbortTactic => {
+            let f = match e {
+                crate::meta::Ex::Stuck => rt.host.fns.mk_stuck_exception,
+                crate::meta::Ex::Postpone => rt.host.fns.mk_postpone_exception,
+                _ => rt.host.fns.mk_abort_tactic_exception,
+            };
             let e = rt.call(f, &[bx(0) as u64])? as O;
             unsafe {
                 let r = alloc_ctor(1, 1, 0);
@@ -1621,10 +1634,11 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     super::forget_unseen(rt, 0, unsafe { ctor_get(state.0, 0) }).map_err(lean_rt::interp::Trap)?;
     // In the caller's scopes (`Command.State.scopes`), which Lean code may have changed (`withWeakNamespace`,
     // `withScope`, `modifyScope`, the commands it ran).
+    let outer_options = super::env::State(super::options::caller(rt)? as O);
     if let Err(e) = super::scopes::set_native(rt, unsafe { ctor_get(state.0, 2) })? {
         return Ok(Err(e));
     }
-    let opts = rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O;
+    let opts = super::env::State(rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O);
     let consts0 = rt.host.elab().effects.consts.len();
     let before = super::env::forwarded_start(rt);
     let parser0 = rt.host.elab().effects.parser.len();
@@ -1634,7 +1648,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     let trees0 = rt.host.elab().info.trees.len();
     rt.host.elab().info_readers += 1;
     let r = super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| {
-        super::options::with_native(rt, opts, |rt| {
+        super::options::with_native_from(rt, outer_options, opts, |rt| {
             let el = rt.host.elab();
             if let Err(ex) = el.elab_nested_command(stx) {
                 if let crate::meta::Ex::Error(_) = ex && let Some(report) = el.m.take_kernel_report() {
@@ -1692,6 +1706,11 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
 /// `implicitLambda`, `heedElabAsElim`, `isNoncomputableSection`, `isMetaSection`, `ignoreTCFailures`, `inPattern`,
 /// `saveRecAppSyntax`, `holesAsSyntheticOpaque`, `checkDeprecated`).
 const TERM_CTX_HOLES_AS_SYNTHETIC_OPAQUE: usize = 9;
+
+/// The second Bool in Lean's Term.Context.
+fn term_err_to_sorry(ctx: O) -> bool {
+    unsafe { *ctor_scalar(ctx, ctor_num_objs(ctx), 1) != 0 }
+}
 /// The offset of `Term.Context.ignoreTCFailures` among the same `Bool`s.
 const TERM_CTX_IGNORE_TC_FAILURES: usize = 6;
 
@@ -1772,6 +1791,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
     let outer_holes = std::mem::replace(&mut rt.host.elab().holes_as_synthetic_opaque, holes_opaque);
+    let outer_sorry = std::mem::replace(&mut rt.host.elab().err_to_sorry, term_err_to_sorry(a[4] as O));
     let outer_ignore = enter_ignore_tc_failures(rt, a[4] as O);
     let outer_auto = enter_auto_bound(rt, a[4] as O)?;
     let aux0 = enter_aux_decls(rt, meta_ctx)?;
@@ -1786,6 +1806,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.exts.frames_epoch = frames0;
     rt.host.elab().may_postpone = outer;
     rt.host.elab().holes_as_synthetic_opaque = outer_holes;
+    rt.host.elab().err_to_sorry = outer_sorry;
     rt.host.elab().ignore_tc_failures = outer_ignore;
     rt.host.elab().auto_bound = outer_auto;
     let r = r?;

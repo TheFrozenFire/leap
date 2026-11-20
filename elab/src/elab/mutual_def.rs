@@ -6,7 +6,7 @@ use super::decl::{DeclKind, Elaborated, Var};
 use super::predef::{Modifiers, PreDef, TerminationHints};
 use super::{Elab, Postpone};
 use crate::core::Core;
-use crate::expr::{BI, E, Expr};
+use crate::expr::{E, Expr};
 use crate::level::Level;
 use crate::meta::{R, err};
 use crate::name::Name;
@@ -18,6 +18,7 @@ pub(super) struct MutualView {
     pub private: bool,
     pub kind: DeclKind,
     short: Name,
+    decl: Syntax,
     sig: Syntax,
     val: Syntax,
     unsafe_: bool,
@@ -56,16 +57,7 @@ impl<C: Core> Elab<C> {
             decl_id.arg(0).ident_name().unwrap_or(Name::ANON)
         };
         let id = self.m.st().names.erase_macro_scopes(id);
-        // The local function's name (`expandDeclId`'s short name): the identifier as written, a protected one's
-        // last component under the namespace's last.
-        let last = self.m.st_ref().names.last_str(id).unwrap_or_default().to_string();
-        let short = match self.m.st_ref().names.last_str(self.scope.ns).map(|s| s.to_string()) {
-            Some(ns) if mods.has_atom("protected") => {
-                let q = self.m.n(&ns);
-                self.m.st().names.str(q, &last)
-            }
-            _ => id,
-        };
+        let short = self.short_decl_name(id, false, mods.arg(3).has_atom("protected"))?;
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
         let has_attr = |me: &Self, n: &str| attrs.iter().any(|a| me.attr_named(a, n));
         let attr_expose = if has_attr(self, "no_expose") {
@@ -84,7 +76,7 @@ impl<C: Core> Elab<C> {
             nonrec: mods.has_atom("nonrec"),
             attrs,
         };
-        Ok(MutualView { name, private, kind, short, sig, val, unsafe_: modifiers.unsafe_, attr_expose, modifiers, termination })
+        Ok(MutualView { name, private, kind, short, decl: d, sig, val, unsafe_: modifiers.unsafe_, attr_expose, modifiers, termination })
     }
 
     /// Lean's `elabMutualDef` on the views of a `mutual` block: the block's definitions, the first returned and the
@@ -143,6 +135,7 @@ impl<C: Core> Elab<C> {
                     Some(t) => me.elab_type(t)?,
                     None => me.m.new_type_mvar(),
                 };
+                me.register_def_type_error(ty, &v.decl, ty_stx.as_ref(), v.kind);
                 me.synthesize(Postpone::No)?;
                 Ok(((ids, bfvars), ty))
             }))?;
@@ -154,6 +147,9 @@ impl<C: Core> Elab<C> {
             let mut header = self.m.instantiate_mvars(header);
             if v.kind == DeclKind::Theorem || self.m.is_prop(header) {
                 header = self.level_mvar_to_param(header, true);
+            }
+            if ty_stx.is_some() {
+                self.log_header_errors(header, views.iter().all(|v| v.kind == DeclKind::Theorem), views.len() == 1 && v.kind == DeclKind::Opaque, &binders)?;
             }
             headers.push((header, bfvars.len()));
             self.m.set_lctx(saved);
@@ -173,11 +169,7 @@ impl<C: Core> Elab<C> {
         let mut fun_locals = Vec::new();
         for (v, &(header, _)) in views.iter().zip(&headers) {
             let t = self.m.instantiate_mvars(header);
-            // An auxiliary declaration, no local instance (`withAuxDecl`).
-            let f = self.m.push_local_raw(v.short, t, None, BI::Default);
-            let id = self.m.fvar_id(f);
-            self.aux_rec_decls.push((id, v.name));
-            fun_locals.push(id);
+            fun_locals.push(self.push_fun_local(v.short, v.name, t));
         }
         let funs_lctx = self.m.lctx();
         // The bodies (`elabFunValues`), each against its header with the parameters introduced again from it.
@@ -330,6 +322,7 @@ impl<C: Core> Elab<C> {
             }
             p.lparams = lparams.clone();
             if self.m.st().ex.has_any_mvar(p.ty) || self.m.st().ex.has_any_mvar(p.value) {
+                self.log_predef_mvar_errors(p.ty, p.value)?;
                 let which = if self.m.st().ex.has_any_mvar(p.ty) { "type" } else { "value" };
                 return err(format!("don't know how to synthesize placeholder in {which} of {}", self.m.st_ref().names.display(p.name)));
             }

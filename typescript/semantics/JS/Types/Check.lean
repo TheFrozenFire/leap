@@ -10,6 +10,10 @@ checker is sound by construction (`typecheck_sound`). Annotations supply what th
 declared types of bindings and functions, the storage types of literals checked without an
 expected type, and type arguments. Loop invariants are found by joining the facts at the end of
 the body into the facts at the test, then by weakening.
+
+Programs are checked by kernel evaluation (`decide +kernel`), so the code `typecheck` runs uses
+well-founded recursion only with an explicit Nat `termination_by` (compiled to
+`WellFounded.Nat.fix`, which the kernel reduces) and no `Std.HashMap` (its hash is an opaque extern).
 -/
 
 namespace JS.Types

@@ -781,7 +781,6 @@ impl<C: Core> Elab<C> {
             }
         }
         let types: Vec<Name> = block.iter().filter(|c| matches!(c.kind, crate::env::Kind::Induct { .. })).map(|c| c.name).collect();
-        self.compile_later(&types);
         // The types were hidden only while they were elaborated; their constructions and the commands after them
         // see them.
         self.m.set_hidden(&[]);
@@ -806,6 +805,7 @@ impl<C: Core> Elab<C> {
             let added = self.m.env().get(n).cloned().expect("a constant declare_inductive added");
             self.effects.consts.push(added);
         }
+        self.compile_published(&types)?;
         let structure = ds[0].kind() == self.k.structure;
         let class_inductive = ds[0].kind() == self.k.class_inductive;
         let class = (structure && ds[0].arg(0).has_atom("class")) || class_inductive;
@@ -1977,7 +1977,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// The commands of the corpus's preamble, the scope commands before its declaration, as `elab_command` runs
-    /// them; the variables in scope after them.
+    /// them; the variables in scope after them. The preamble's local syntax commands (`macro_rules`, `notation`,
+    /// `syntax`) are skipped: `syntax_command` needs a parser view, which only file builds set up.
     pub fn process_preamble(&mut self, cmds: &[Syntax]) -> R<Vec<Var>> {
         self.in_file = false;
         self.scope = Scope::default();

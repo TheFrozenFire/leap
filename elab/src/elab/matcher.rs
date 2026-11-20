@@ -1083,20 +1083,26 @@ impl<C: Core> Elab<C> {
     /// Lean's `MVarId.intro1_`: the goal `β → α` as `fun h => ?g` with `?g : α` in the goal's context, `h` not
     /// introduced into it.
     fn intro1_(&mut self, g: u32) -> R<u32> {
-        let t = self.goal_type(g);
-        let t = self.m.whnf(t);
-        let E::Pi(n, bi, d, b) = self.m.st_ref().get(t) else { return err("intro1_: expected arrow type") };
-        if self.m.st_ref().has_loose_bvar(b, 0) {
-            return err("intro1_: expected arrow type");
-        }
-        let lctx = self.m.lctx();
-        self.m.set_lctx(self.m.mdecl(g).lctx);
-        let body = self.m.st().lower_loose(b, 0, 1);
-        let ng = self.m.new_mvar(body, MKind::SyntheticOpaque);
+        let saved = self.m.lctx();
+        let decl = self.m.mdecl(g);
+        let (target, lctx) = (decl.ty, decl.lctx);
         self.m.set_lctx(lctx);
-        let v = self.m.st().lam(n, bi, d, ng);
-        self.m.assign(g, v);
-        Ok(self.mvar_id(ng))
+        let result = (|| {
+            let target = self.m.whnf(target);
+            let target = self.m.instantiate_mvars(target);
+            if let E::Pi(name, bi, domain, body) = self.m.st_ref().get(target)
+                && self.m.st_ref().ex.lbr(body) == 0
+            {
+                let goal = self.new_goal_of(g, body);
+                let value = self.m.st().lam(name, bi, domain, goal);
+                self.m.assign(g, value);
+                return Ok(self.mvar_id(goal));
+            }
+            let goal = self.render_goals(&[g], "Leap.tacticGoalsMessage").unwrap_or_else(|_| self.show(target));
+            err(format!("intro1_: expected arrow type\n{goal}"))
+        })();
+        self.m.set_lctx(saved);
+        result
     }
 
     /// Lean's `caseValue`: `dite (x = v) (fun h => ?then) (fun h => ?else)`.
@@ -1119,7 +1125,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `introSubstEq`: the goal `x = v → C x` (or `v = x` unless `subst_lhs`) as `C v`, by `Eq.ndrec`.
-    fn intro_subst_eq(&mut self, g: u32, subst_lhs: bool) -> R<(FVarSubst, u32)> {
+    pub(super) fn intro_subst_eq(&mut self, g: u32, subst_lhs: bool) -> R<(FVarSubst, u32)> {
         let s = self.save_elab();
         match self.intro_subst_eq_core(g, subst_lhs) {
             Ok(r) => Ok(r),
@@ -1620,7 +1626,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `HEq.refl a`.
-    fn mk_heq_refl(&mut self, a: Expr) -> R<Expr> {
+    pub(super) fn mk_heq_refl(&mut self, a: Expr) -> R<Expr> {
         let t = self.m.infer(a)?;
         let u = self.m.get_level(t)?;
         Ok(self.mk_const_app("HEq.refl", &[u], &[t, a]))

@@ -1,6 +1,6 @@
 //! The file build's kernel process. Requests carry self-contained declarations, retaining metadata for readback.
 //! The kernel environment survives requests; decoded elaborator terms live only for one request. Inductive
-//! readback obtains container signatures from the caller, preserving its environment and binder names.
+//! recursors return to the elaborator for binder-name reconstruction.
 use super::Kernel;
 use crate::build::write::Writer;
 use crate::env::{Const, Env, Hints, Kind, Store};
@@ -30,17 +30,6 @@ fn intern(st: &mut Store, n: WireName) -> Name {
     })
 }
 
-fn lookup(st: &Store, n: WireName) -> Option<Name> {
-    let mut parent = Name::ANON;
-    for c in n {
-        parent = match c {
-            Component::Str(s) => st.names.find_str(parent, &s)?,
-            Component::Num(n) => st.names.find(parent, Part::Num(n))?,
-        };
-    }
-    Some(parent)
-}
-
 #[derive(Serialize, Deserialize)]
 enum Request {
     /// The dependencies' modules, module `i` importing `imports[i]`: once, before any module.
@@ -54,17 +43,19 @@ enum Request {
     Check(Vec<u8>),
     Inductive(Vec<u8>),
     Query(Vec<u8>),
-    Validate(Vec<u8>),
+    /// Check a batch and keep it installed as a tentative layer: the elaborator publishes it next, or retracts it.
+    Tentative(Vec<u8>),
+    /// Roll back the tentative layers from this depth on.
+    Retract(u32),
     Declared(WireName),
-    Containers(Vec<u8>),
     Quit,
 }
 
 #[derive(Serialize, Deserialize)]
-enum Response {
-    /// A refusal's structured exception goes with its message.
-    Done { result: Result<Vec<u8>, String>, report: Option<super::report::Report>, instructions: u64 },
-    Containers(Vec<WireName>),
+struct Response {
+    result: Result<Vec<u8>, String>,
+    report: Option<super::report::Report>,
+    instructions: u64,
 }
 
 fn send<T: Serialize>(w: &mut impl Write, value: &T) -> Result<(), String> {
@@ -98,7 +89,7 @@ impl BuildKernel {
         let mut worker = Worker {
             output: BufReader::new(child.stdout.take().expect("piped stdout")),
             input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None, deferred_failure: None,
-            confirmed: FxHashSet::default(), unresolved: Vec::new(), report: None, module: None,
+            kept: Kept::default(), report: None,
         };
         worker.read_done()??;
         Ok(Self::Background(worker))
@@ -115,17 +106,22 @@ impl BuildKernel {
         }
     }
 
-    /// Check a tentative declaration batch without installing it. The enclosing command may restore
-    /// its environment and retry with different declarations of the same names.
-    pub fn validate(&mut self, st: &Store, env: &Env, pending: &[&Const], candidates: &[&Const]) -> Result<(), String> {
+    /// Lean's synchronous `addDecl` check of a batch before the elaborator publishes it: the kernel checks it once,
+    /// with the pending declarations it depends on, and keeps it installed as a tentative layer. The layer becomes
+    /// part of the module at the next other kernel request; until then `retract` takes it back, for an
+    /// environment restored to before the batch (Lean code may retry with other declarations of the same names).
+    /// A refused batch leaves nothing installed.
+    pub fn check_tentative(&mut self, st: &Store, env: &Env, pending: &[&Const], candidates: &[&Const]) -> Result<(), String> {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                w.resolve(env);
-                let mut batch = unchecked(pending, env, &w.confirmed);
+                w.kept.resolve(env);
+                let mut batch = w.kept.unchecked(pending, env);
                 batch.extend_from_slice(candidates);
-                w.request(&Request::Validate(Writer::transport(st, &batch)));
-                w.done().map(|_| ())
+                w.request(&Request::Tentative(Writer::transport(st, &batch)));
+                w.done()?;
+                w.kept.add_layer(env, &batch);
+                Ok(())
             }
             #[cfg(test)]
             Self::Local(k) => {
@@ -133,6 +129,21 @@ impl BuildKernel {
                 batch.extend_from_slice(candidates);
                 validate(k, st, &batch)
             }
+        }
+    }
+
+    /// Take back the tentative layers holding any of `names`, and every later one: their declarations are checked
+    /// again when they are submitted.
+    pub fn retract(&mut self, names: &[Name]) {
+        match self {
+            Self::Background(w) => {
+                let Some(depth) = w.kept.layer_holding(names) else { return };
+                w.request(&Request::Retract(depth as u32));
+                w.done().expect("retract tentative kernel declarations");
+                w.kept.retract(depth);
+            }
+            #[cfg(test)]
+            Self::Local(_) => {}
         }
     }
 
@@ -194,10 +205,9 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                assert!(w.module.is_none());
                 w.request(&Request::BeginModule { module, imports });
                 w.done()?;
-                w.module = Some(Vec::new());
+                w.kept.begin_module();
                 Ok(())
             }
             #[cfg(test)]
@@ -211,7 +221,7 @@ impl BuildKernel {
                 w.finish()?;
                 w.request(&Request::CommitModule);
                 w.done()?;
-                w.module.take().expect("active module");
+                w.kept.commit_module();
                 Ok(())
             }
             #[cfg(test)]
@@ -222,14 +232,13 @@ impl BuildKernel {
     pub fn rollback_module(&mut self) -> Result<(), String> {
         match self {
             Self::Background(w) => {
-                if w.module.is_none() { return Ok(()) }
+                if !w.kept.in_module() { return Ok(()) }
                 // A failed asynchronous check is discarded together with this speculative suffix.
                 let _ = w.finish();
                 w.deferred_failure = None;
                 w.request(&Request::RollbackModule);
                 w.done()?;
-                for n in w.module.take().expect("active module") { w.confirmed.remove(&n); }
-                w.unresolved.clear();
+                w.kept.rollback_module();
                 Ok(())
             }
             #[cfg(test)]
@@ -245,51 +254,19 @@ impl BuildKernel {
                     w.request(&Request::Declared(name(st, n)));
                     w.done()
                 })().expect("kernel process availability");
-                if response == [1] { w.confirm(key(env, n)); true } else { false }
+                if response == [1] { w.kept.confirm_name(env, n); true } else { false }
             }
             #[cfg(test)]
             Self::Local(k) => k.declared(st, n),
         }
     }
 
-    pub fn inductive(&mut self, st: &mut Store, block: &[Const], env: &dyn Fn(Name) -> Option<Const>) -> Result<Vec<Const>, String> {
+    pub fn inductive(&mut self, st: &mut Store, block: &[Const]) -> Result<Vec<Const>, String> {
         match self {
             Self::Background(w) => {
                 w.finish()?;
                 w.request(&Request::Inductive(Writer::transport(st, &block.iter().collect::<Vec<_>>())));
-                let bytes = loop {
-                    match receive(&mut w.output).expect("receive inductive reply from kernel worker") {
-                        Response::Done { result, report, instructions } => {
-                            crate::instr::set_background(instructions);
-                            w.report = report;
-                            break result?;
-                        }
-                        Response::Containers(names) => {
-                            let mut cs = FxHashMap::default();
-                            for n in names {
-                                let Some(c) = lookup(st, n).and_then(env) else { continue };
-                                let induct = match &c.kind {
-                                    Kind::Induct { .. } => Some(c.name),
-                                    Kind::Ctor { induct, .. } => Some(*induct),
-                                    _ => None,
-                                };
-                                if let Some(root) = induct.and_then(env)
-                                    && let Kind::Induct { all, .. } = &root.kind
-                                {
-                                    for t in all.iter().filter_map(|&n| env(n)) {
-                                        if let Kind::Induct { ctors, .. } = &t.kind {
-                                            for c in ctors.iter().filter_map(|&n| env(n)) { cs.insert(c.name, c); }
-                                        }
-                                        cs.insert(t.name, t);
-                                    }
-                                } else { cs.insert(c.name, c); }
-                            }
-                            let mut cs: Vec<_> = cs.values().collect();
-                            cs.sort_unstable_by_key(|c| c.name);
-                            w.request(&Request::Containers(Writer::transport(st, &cs)));
-                        }
-                    }
-                };
+                let bytes = w.done()?;
                 let old = std::mem::replace(st, Store::empty());
                 let (new, mut out) = crate::ingest::read_module(old, &bytes);
                 *st = new;
@@ -302,11 +279,11 @@ impl BuildKernel {
                     }
                 }
                 // Confirmed by position once the caller has added them.
-                w.unresolved.extend(out.iter().map(|c| c.name));
+                w.kept.unresolved.extend(out.iter().map(|c| c.name));
                 Ok(out)
             }
             #[cfg(test)]
-            Self::Local(k) => k.inductive(st, block, env),
+            Self::Local(k) => k.inductive(st, block),
         }
     }
 
@@ -333,13 +310,9 @@ pub struct Worker {
     output: BufReader<ChildStdout>,
     pending: Option<Vec<Confirmed>>,
     deferred_failure: Option<String>,
-    confirmed: FxHashSet<Confirmed>,
-    /// Constants the kernel made (an inductive block) that the elaborator's environment does not have yet.
-    unresolved: Vec<Name>,
+    kept: Kept,
     /// The structured exception of the last refusal.
     report: Option<super::report::Report>,
-    /// What was confirmed since the module started, which a module rollback discards.
-    module: Option<Vec<Confirmed>>,
 }
 
 /// A constant the kernel has: by its position in the elaborator's environment (modules that do not see each other
@@ -357,26 +330,18 @@ fn key(env: &Env, n: Name) -> Confirmed {
 impl Worker {
     fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
         self.finish()?;
-        self.resolve(env);
-        let cs = unchecked(cs, env, &self.confirmed);
+        self.kept.resolve(env);
+        let cs = self.kept.unchecked(cs, env);
         if cs.is_empty() { return Ok(()) }
         self.request(&Request::Check(Writer::transport(st, &cs)));
         self.pending = Some(cs.iter().map(|c| key(env, c.name)).collect());
         Ok(())
     }
-    /// Confirm by position what the kernel made that the environment has now.
-    fn resolve(&mut self, env: &Env) {
-        let names = std::mem::take(&mut self.unresolved);
-        for n in names {
-            match env.index_of(n) {
-                Some(i) => self.confirm(Confirmed::At(i)),
-                None => self.unresolved.push(n),
-            }
-        }
-    }
     // A transport failure loses the kernel environment. Panic in the active module or stand-in
     // so the build supervisor replays the checked prefix with a fresh kernel worker.
     fn request(&mut self, request: &Request) {
+        // Any other request makes the open tentative layers part of the module, as the worker does.
+        if settles(request) { self.kept.settle(); }
         send(&mut self.input, request).expect("send request to kernel worker");
     }
 
@@ -386,31 +351,114 @@ impl Worker {
 
     /// The outer result covers the protocol. The inner result is the kernel's check.
     fn read_done(&mut self) -> Result<Result<Vec<u8>, String>, String> {
-        match receive(&mut self.output)? {
-            Response::Done { result, report, instructions } => {
-                crate::instr::set_background(instructions);
-                self.report = report;
-                Ok(result)
-            }
-            Response::Containers(_) => Err("unexpected kernel container request".into()),
-        }
+        let Response { result, report, instructions } = receive(&mut self.output)?;
+        crate::instr::set_background(instructions);
+        self.report = report;
+        Ok(result)
     }
     fn finish(&mut self) -> Result<(), String> {
         if let Some(error) = &self.deferred_failure { return Err(error.clone()); }
         let Some(names) = self.pending.take() else { return Ok(()) };
         if let Err(error) = self.done() {
             // Queries can catch this error, but the module that submitted the batch must still fail.
-            if self.module.is_some() { self.deferred_failure = Some(error.clone()); }
+            if self.kept.in_module() { self.deferred_failure = Some(error.clone()); }
             return Err(error);
         }
-        for n in names { self.confirm(n); }
+        for n in names { self.kept.confirm(n); }
         Ok(())
     }
-    fn confirm(&mut self, n: Confirmed) {
-        if self.confirmed.insert(n) {
-            if let Some(module) = &mut self.module { module.push(n); }
+}
+
+/// The declarations the worker's kernel holds, as the elaborator's side knows them.
+#[derive(Default)]
+struct Kept {
+    confirmed: FxHashSet<Confirmed>,
+    /// Constants the kernel has that the elaborator's environment does not have yet: an inductive block's, a
+    /// tentative batch's candidates until they are published.
+    unresolved: Vec<Name>,
+    /// What was confirmed since the module started, which a module rollback discards.
+    module: Option<Vec<Confirmed>>,
+    /// The open tentative layers, oldest first.
+    tentative: Vec<Layer>,
+}
+
+/// A tentative layer: its declarations' names, and what it confirmed (by position as they reach the environment).
+struct Layer {
+    names: Vec<Name>,
+    keys: Vec<Confirmed>,
+}
+
+impl Kept {
+    /// Whether `k` was not confirmed before.
+    fn confirm(&mut self, k: Confirmed) -> bool {
+        let new = self.confirmed.insert(k);
+        if new && let Some(module) = &mut self.module { module.push(k); }
+        new
+    }
+    /// Confirm `n` as the environment has it, as part of the open layer that holds it.
+    fn confirm_name(&mut self, env: &Env, n: Name) {
+        let k = key(env, n);
+        if self.confirm(k) && let Some(layer) = self.tentative.iter_mut().find(|l| l.names.contains(&n)) {
+            layer.keys.push(k);
         }
     }
+    /// Confirm by position what the kernel has that the environment has now.
+    fn resolve(&mut self, env: &Env) {
+        for n in std::mem::take(&mut self.unresolved) {
+            match env.index_of(n) {
+                Some(_) => self.confirm_name(env, n),
+                None => self.unresolved.push(n),
+            }
+        }
+    }
+    fn unchecked<'a>(&self, cs: &[&'a Const], env: &Env) -> Vec<&'a Const> {
+        unchecked(cs, env, &self.confirmed)
+    }
+    fn in_module(&self) -> bool {
+        self.module.is_some()
+    }
+    fn begin_module(&mut self) {
+        assert!(self.module.is_none());
+        self.module = Some(Vec::new());
+    }
+    fn commit_module(&mut self) {
+        self.module.take().expect("active module");
+    }
+    fn rollback_module(&mut self) {
+        for k in self.module.take().expect("active module") { self.confirmed.remove(&k); }
+        self.unresolved.clear();
+    }
+    /// A batch the worker installed as a tentative layer: what the environment has is confirmed by position, the
+    /// rest once it is published.
+    fn add_layer(&mut self, env: &Env, batch: &[&Const]) {
+        let names: Vec<Name> = batch.iter().map(|c| c.name).collect();
+        self.tentative.push(Layer { names: names.clone(), keys: Vec::new() });
+        for n in names {
+            if env.index_of(n).is_some() { self.confirm_name(env, n) } else { self.unresolved.push(n) }
+        }
+    }
+    /// The depth of the first open layer holding any of `names`.
+    fn layer_holding(&self, names: &[Name]) -> Option<usize> {
+        self.tentative.iter().position(|layer| layer.names.iter().any(|n| names.contains(n)))
+    }
+    /// The layers from `depth` on are rolled back: nothing of theirs is confirmed or awaited any more.
+    fn retract(&mut self, depth: usize) {
+        let layers: Vec<Layer> = self.tentative.drain(depth..).collect();
+        let keys: FxHashSet<Confirmed> = layers.iter().flat_map(|l| l.keys.iter().copied()).collect();
+        let names: FxHashSet<Name> = layers.iter().flat_map(|l| l.names.iter().copied()).collect();
+        for k in &keys { self.confirmed.remove(k); }
+        if let Some(module) = &mut self.module { module.retain(|k| !keys.contains(k)); }
+        self.unresolved.retain(|n| !names.contains(n));
+    }
+    /// The open layers are part of the module now.
+    fn settle(&mut self) {
+        self.tentative.clear();
+    }
+}
+
+/// Whether the worker makes its open tentative layers part of the module before `request`.
+fn settles(request: &Request) -> bool {
+    !matches!(request, Request::Tentative(_) | Request::Retract(_) | Request::Declared(_))
 }
 
 /// Keep unconfirmed declarations, retaining a whole inductive block when any of its members is needed by the
@@ -458,10 +506,10 @@ fn run(path: &Path, input: &mut impl Read, output: &mut impl Write) -> Result<()
     // Retain declarations and handles beside the elaborator, without bootstrap value caches or freed pages.
     kernel.input.flush().map_err(|e| e.to_string())?;
     release_checking_memory(&mut kernel)?;
-    send(output, &Response::Done { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start })?;
+    send(output, &Response { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start })?;
     requests(&mut kernel, input, output, start)?;
     drop(kernel);
-    send(output, &Response::Done { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start })
+    send(output, &Response { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start })
 }
 
 fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write, start: u64) -> Result<(), String> {
@@ -470,9 +518,10 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
     initial.lv.checkpoint();
     let mut store = Some(initial);
     let mut module = ModuleTransaction(None);
+    let mut tentative = Tentative(Vec::new());
     loop {
         let request = receive(input)?;
-        if matches!(request, Request::Quit) { return Ok(()) }
+        if settles(&request) { tentative.settle(kernel)?; }
         let result = match request {
             Request::BaseModules(imports) => kernel.input.base_modules(&imports).map(|()| Vec::new()).map_err(|e| e.to_string()),
             Request::BaseOwner(n, m) => {
@@ -498,11 +547,12 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 drop(bytes);
                 kernel.check(store.as_ref().unwrap(), &cs.iter().collect::<Vec<_>>()).map(|()| Vec::new())
             }
-            Request::Validate(bytes) => {
+            Request::Tentative(bytes) => {
                 let cs = decode(&mut store, &bytes);
                 drop(bytes);
-                validate(kernel, store.as_ref().unwrap(), &cs.iter().collect::<Vec<_>>()).map(|()| Vec::new())
+                tentative.check(kernel, store.as_ref().unwrap(), &cs.iter().collect::<Vec<_>>()).map(|()| Vec::new())
             }
+            Request::Retract(depth) => tentative.retract(kernel, depth as usize).map(|()| Vec::new()),
             Request::Query(bytes) => {
                 let mut cs = decode(&mut store, &bytes);
                 drop(bytes);
@@ -518,34 +568,17 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             Request::Inductive(bytes) => {
                 let block = decode(&mut store, &bytes);
                 drop(bytes);
-                let checked = kernel.check(store.as_ref().unwrap(), &block.iter().collect::<Vec<_>>());
-                let result = checked.and_then(|()| {
-                    let mut containers = FxHashMap::<Name, Option<Const>>::default();
-                    loop {
-                        let missing = std::cell::RefCell::new(FxHashSet::default());
-                        let st = store.as_mut().unwrap();
-                        let out = kernel.read_inductive(st, &block, &|n| match containers.get(&n) {
-                            Some(c) => c.clone(),
-                            None => { missing.borrow_mut().insert(n); None }
-                        })?;
-                        let missing = missing.into_inner();
-                        if missing.is_empty() { return Ok(Writer::transport(st, &out.iter().collect::<Vec<_>>())) }
-                        send(output, &Response::Containers(missing.iter().map(|&n| name(st, n)).collect()))?;
-                        let Request::Containers(bytes) = receive(input)? else { return Err("expected kernel containers".into()) };
-                        for n in missing { containers.insert(n, None); }
-                        for c in decode(&mut store, &bytes) { containers.insert(c.name, Some(c)); }
-                    }
-                });
-                result
+                let st = store.as_mut().unwrap();
+                kernel.inductive(st, &block).map(|out| Writer::transport(st, &out.iter().collect::<Vec<_>>()))
             }
-            _ => return Err("unexpected kernel request".into()),
+            Request::Quit => return Ok(()),
         };
         let report = kernel.take_report().filter(|_| result.is_err());
         reset_request_terms(kernel, store.as_mut().unwrap());
         if kernel.input.take_large_checking_release() {
             collect_pages();
         }
-        send(output, &Response::Done { result, report, instructions: crate::instr::count_with_threads() - start })?;
+        send(output, &Response { result, report, instructions: crate::instr::count_with_threads() - start })?;
     }
 }
 
@@ -561,6 +594,7 @@ impl ModuleCheckpoint {
     }
 }
 
+#[cfg(test)]
 fn validate(kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<(), String> {
     let checkpoint = ModuleCheckpoint::new(kernel)?;
     let result = kernel.to.declare(st, &mut kernel.input, cs)
@@ -568,6 +602,42 @@ fn validate(kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<(), String
     let rollback = kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string());
     kernel.to.rollback(checkpoint.memo);
     rollback.and(result)
+}
+
+/// The tentative layers of the worker: checked batches the elaborator has yet to publish, each in a checkpoint of
+/// its own inside the module's transaction.
+struct Tentative(Vec<ModuleCheckpoint>);
+
+impl Tentative {
+    fn check(&mut self, kernel: &mut Kernel, st: &Store, cs: &[&Const]) -> Result<(), String> {
+        let checkpoint = ModuleCheckpoint::new(kernel)?;
+        let result = kernel.to.declare(st, &mut kernel.input, cs)
+            .and_then(|()| kernel.input.flush().map_err(|e| e.to_string()));
+        match result {
+            Ok(()) => { self.0.push(checkpoint); Ok(()) }
+            Err(e) => {
+                kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string())?;
+                kernel.to.rollback(checkpoint.memo);
+                Err(e)
+            }
+        }
+    }
+    /// Roll back the layers from `depth` on, innermost first.
+    fn retract(&mut self, kernel: &mut Kernel, depth: usize) -> Result<(), String> {
+        while self.0.len() > depth {
+            let checkpoint = self.0.pop().expect("a tentative layer");
+            kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string())?;
+            kernel.to.rollback(checkpoint.memo);
+        }
+        Ok(())
+    }
+    /// Keep every layer in the enclosing transaction, innermost first.
+    fn settle(&mut self, kernel: &mut Kernel) -> Result<(), String> {
+        while let Some(checkpoint) = self.0.pop() {
+            kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
 }
 
 /// The transaction of the module being built: its declarations are accepted together at its end, or discarded
@@ -648,18 +718,18 @@ mod tests {
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
         for success in [true, true, true, false, true] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("module response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.is_ok(), success, "{result:?}");
         }
         for expected in [vec![1], vec![0], vec![0]] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("declaration response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.unwrap(), expected);
         }
         for _ in 0..3 {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("stand-in response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             result.unwrap();
         }
-        let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("stand-in declaration") };
+        let Response { result, .. } = receive(&mut output).unwrap();
         assert_eq!(result.unwrap(), [1]);
         assert!(output.is_empty());
         assert_eq!(kernel.input.count, 2);
@@ -687,15 +757,79 @@ mod tests {
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
         for success in [true, true, true, false, true, true] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("query response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.is_ok(), success, "{result:?}");
         }
         for expected in [vec![0], vec![0], vec![0]] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("declaration response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.unwrap(), expected);
         }
         assert!(output.is_empty());
         assert_eq!(kernel.input.count, 0);
+    }
+
+    #[test]
+    fn retracted_layers_are_submitted_again_and_settled_ones_are_not() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let a = Const { name: st.names.of("a"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let b = Const { name: st.names.of("b"), ..a.clone() };
+        let c = Const { name: st.names.of("c"), ..a.clone() };
+        let env = Env::new(vec![a.clone(), b.clone()]);
+        let names = |cs: Vec<&Const>| cs.iter().map(|c| c.name).collect::<Vec<_>>();
+        let mut kept = Kept::default();
+        kept.begin_module();
+        kept.add_layer(&env, &[&a]);
+        kept.add_layer(&env, &[&b]);
+        assert!(kept.unchecked(&[&a, &b], &env).is_empty());
+        // Dropping `b` retracts its layer only; dropping `a` would retract both.
+        assert_eq!(kept.layer_holding(&[b.name]), Some(1));
+        assert_eq!(kept.layer_holding(&[c.name]), None);
+        kept.retract(1);
+        assert_eq!(names(kept.unchecked(&[&a, &b], &env)), [b.name]);
+        kept.settle();
+        assert_eq!(kept.layer_holding(&[a.name]), None);
+        // A candidate the environment does not have yet is confirmed by position once published, in its layer.
+        kept.add_layer(&env, &[&c]);
+        let published = Env::new(vec![a.clone(), b.clone(), c.clone()]);
+        kept.resolve(&published);
+        assert!(kept.unchecked(&[&c], &published).is_empty());
+        kept.retract(0);
+        assert_eq!(names(kept.unchecked(&[&a, &c], &published)), [c.name]);
+        kept.add_layer(&published, &[&c]);
+        kept.rollback_module();
+        assert_eq!(names(kept.unchecked(&[&a, &c], &published)), [a.name, c.name]);
+    }
+
+    #[test]
+    fn tentative_layers_are_checked_once_and_retracted_or_kept() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let good = Const { name: st.names.of("good"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let other = Const { name: st.names.of("other"), ..good.clone() };
+        let after = Const { name: st.names.of("after"), ..good.clone() };
+        let bad = Const { name: st.names.of("bad"), kind: Kind::Thm { value: prop }, ..good.clone() };
+        let packet = |c: &Const| Writer::transport(&st, &[c]);
+        let declared = |c: &Const| Request::Declared(name(&st, c.name));
+        let mut input = Vec::new();
+        for request in [Request::BeginModule { module: 1, imports: Vec::new() }, Request::Tentative(packet(&bad)), Request::Tentative(packet(&good)),
+            Request::Retract(0), declared(&good), Request::Tentative(packet(&good)), Request::Tentative(packet(&other)),
+            Request::Retract(1), declared(&other), declared(&good), Request::Check(packet(&after)), Request::Retract(0),
+            Request::CommitModule, declared(&good), declared(&other), declared(&after), Request::Quit] {
+            send(&mut input, &request).unwrap();
+        }
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut output = Vec::new();
+        requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        let mut output = output.as_slice();
+        let expected: [Result<Vec<u8>, ()>; 16] = [Ok(vec![]), Err(()), Ok(vec![]), Ok(vec![]), Ok(vec![0]), Ok(vec![]), Ok(vec![]),
+            Ok(vec![]), Ok(vec![0]), Ok(vec![1]), Ok(vec![]), Ok(vec![]), Ok(vec![]), Ok(vec![1]), Ok(vec![0]), Ok(vec![1])];
+        for (i, e) in expected.into_iter().enumerate() {
+            let Response { result, .. } = receive(&mut output).unwrap();
+            assert_eq!(result.map_err(|_| ()), e, "response {i}");
+        }
+        assert!(output.is_empty());
+        assert_eq!(kernel.input.count, 2);
     }
 
     #[test]
@@ -715,11 +849,11 @@ mod tests {
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
         for success in [true, false, true, true] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("module response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.is_ok(), success, "{result:?}");
         }
         for expected in [vec![1], vec![0]] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("declaration response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.unwrap(), expected);
         }
         assert!(output.is_empty());
@@ -753,11 +887,11 @@ mod tests {
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
         for _ in 0..5 {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("module response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             result.unwrap();
         }
         for expected in [vec![0], vec![0], vec![0], vec![0]] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("declaration response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.unwrap(), expected);
         }
         assert!(output.is_empty());
@@ -845,11 +979,11 @@ mod tests {
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
         for success in [true, true, false, true, true, false] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("check response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.is_ok(), success);
         }
         for expected in [vec![1], vec![0]] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("declaration response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.unwrap(), expected);
         }
         assert!(output.is_empty());

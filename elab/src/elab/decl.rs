@@ -216,8 +216,8 @@ impl<C: Core> Elab<C> {
     /// one.
     pub(in crate::elab) fn realize_const<T>(&mut self, key: Name, realize: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let fresh = self.realizes(key);
-        // The realization's options are the context's, not the caller's: `tactic.hygienic` at its default.
-        let hygienic = std::mem::replace(&mut self.tactic_hygienic, true);
+        // A realization starts outside the enclosing equation generator's local override.
+        let suppressed = std::mem::take(&mut self.suppress_tactic_hygiene);
         // Its environment is the one the declaration enabled realizations in (`enableRealizationsForConst`), public
         // for a public declaration, whatever scope asks for it.
         let exporting = self.replace_exporting(!self.m.st_ref().names.is_private(key));
@@ -227,7 +227,7 @@ impl<C: Core> Elab<C> {
         let r = self.with_realization_quot_context(|me| me.with_aux_name_base(key, realize));
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
-        self.tactic_hygienic = hygienic;
+        self.suppress_tactic_hygiene = suppressed;
         self.set_exporting(exporting);
         if fresh {
             self.note_realized(key);
@@ -752,6 +752,11 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
+        // The corpus supplies the expanded target name for an anonymous instance.
+        if self.decl_short.is_anon() {
+            let user = self.private_to_user_name(self.decl_name);
+            self.decl_short = self.short_decl_name(user, true, false)?;
+        }
         self.level_names = self.scope.univs.clone();
 
         // Lean's `@[expose]`/`@[no_expose]` on the declaration.
@@ -779,7 +784,7 @@ impl<C: Core> Elab<C> {
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
         self.mark_compute_kind(self.decl_name, &modifiers);
         let abbrev = matches!(kind, DeclKind::Abbrev);
-        let r = self.elab_decl_core(kind, &sig, &val, unsafe_, vars, &decl_univs, attr_expose, termination, modifiers);
+        let r = self.elab_decl_core(kind, &d, &sig, &val, unsafe_, vars, &decl_univs, attr_expose, termination, modifiers);
         // `mkDefViewOfAbbrev`'s `@[inline]`, an attribute after the declaration's own.
         if abbrev {
             self.set_inline_attr(self.decl_name, 0);
@@ -790,29 +795,12 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Whether `stx` has an identifier naming `x`: `x` ends it or a prefix of it (macro scopes erased).
-    fn mentions_ident(&mut self, stx: &Syntax, x: Name) -> bool {
-        // `.n`, which the expected type can resolve to the function `T.n` itself.
-        if stx.kind() == self.k.dot_ident
-            && let Some(n) = stx.arg(1).ident_name()
-        {
-            let n = self.m.st().names.erase_macro_scopes(n);
-            let last = self.m.st_ref().names.last_str(x).map(str::to_string);
-            if last.is_some() && self.m.st_ref().names.last_str(n).map(str::to_string) == last {
-                return true;
-            }
-        }
-        if let Some(n) = stx.ident_name() {
-            let mut n = self.m.st().names.erase_macro_scopes(n);
-            while !n.is_anon() {
-                if self.name_is_suffix_of(x, n) {
-                    return true;
-                }
-                n = self.m.st().names.prefix(n);
-            }
-            return false;
-        }
-        stx.args().to_vec().iter().any(|a| self.mentions_ident(a, x))
+    /// Lean's `withAuxDecl` binds the function without registering it as a local instance.
+    pub(super) fn push_fun_local(&mut self, short: Name, full: Name, ty: Expr) -> u32 {
+        let f = self.m.push_local_raw(short, ty, None, BI::Default);
+        let id = self.m.fvar_id(f);
+        self.aux_rec_decls.push((id, full));
+        id
     }
 
     /// Lean's `declValToTerminationHint` and `elabTerminationHints`: the `termination_by` and `decreasing_by` of a
@@ -894,7 +882,7 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    fn elab_decl_core(&mut self, kind: DeclKind, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_univs: &[Name], attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
+    fn elab_decl_core(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_univs: &[Name], attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
         let (var_fvars, var_autos) = self.elab_section_vars(vars)?;
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
@@ -937,6 +925,7 @@ impl<C: Core> Elab<C> {
                 Some(t) => me.elab_type(t)?,
                 None => me.m.new_type_mvar(),
             };
+            me.register_def_type_error(ty, decl, ty_stx.as_ref(), kind);
             me.synthesize(Postpone::No)?;
             Ok(((binder_ids, bfvars), ty))
         }))?;
@@ -956,6 +945,9 @@ impl<C: Core> Elab<C> {
         let thm_like = kind == DeclKind::Theorem || is_prop;
         if thm_like {
             header = self.level_mvar_to_param(header, true);
+        }
+        if ty_stx.is_some() {
+            self.log_header_errors(header, kind == DeclKind::Theorem, kind == DeclKind::Opaque, &binders)?;
         }
         // Lean's `allUserLevelNames`: the universe names once the header is elaborated.
         let user_univs = self.level_names.clone();
@@ -984,8 +976,7 @@ impl<C: Core> Elab<C> {
         self.set_exporting(self.exporting() && exposed);
         // Lean's `withFunLocalDecls`: the function as a local under its short name, for recursive calls: an
         // auxiliary declaration, no local instance, that tactics do not use as a hypothesis and Lean code sees as
-        // `.auxDecl` (a tactic may apply it to a recursive goal); made when the body names it or termination hints
-        // make the declaration recursive. The parameters come after it, introduced again from the header (Lean's
+        // `.auxDecl` (a tactic may apply it to a recursive goal). The parameters come after it, introduced again from the header (Lean's
         // `forallBoundedTelescope` with `cleanupAnnotations`), so that a parameter of the same name shadows it and
         // the value's binders have no `optParam`/`autoParam` annotations.
         let fun_local = {
@@ -994,15 +985,7 @@ impl<C: Core> Elab<C> {
             let ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
             let c = self.m.ctx_erase(self.m.lctx(), &ids);
             self.m.set_lctx(c);
-            let short_base = self.m.st_ref().names.erase_macro_scopes(short);
-            let last = self.m.st_ref().names.part(short_base);
-            let field = self.m.st().names.mk(Name::ANON, last);
-            let recursive = self.mentions_ident(val, field) || !termination.is_none();
-            let f = (short != Name::ANON && recursive && !modifiers.nonrec).then(|| self.m.push_local_raw(short, t, None, BI::Default));
-            if let Some(f) = f {
-                let id = self.m.fvar_id(f);
-                self.aux_rec_decls.push((id, self.decl_name));
-            }
+            let f = (!modifiers.nonrec).then(|| self.push_fun_local(short, self.decl_name, t));
             let mut xs = Vec::with_capacity(bfvars.len());
             let mut rest = t;
             for _ in 0..bfvars.len() {
@@ -1019,7 +1002,7 @@ impl<C: Core> Elab<C> {
                 self.add_local_var_info(id, x);
             }
             bfvars = xs;
-            f.map(|f| self.m.fvar_id(f))
+            f
         };
         // Lean's `elabAsync`: with `Elab.async`, a theorem's proof is elaborated on a branch, the declaration
         // name generator forked (`mkChild`) when the header has no metavariables.
@@ -1090,6 +1073,7 @@ impl<C: Core> Elab<C> {
         let fty = self.m.instantiate_mvars(fty);
         let fval = self.m.instantiate_mvars(fval);
         if self.m.st().ex.has_any_mvar(fty) || self.m.st().ex.has_any_mvar(fval) {
+            self.log_predef_mvar_errors(fty, fval)?;
             let which = if self.m.st().ex.has_any_mvar(fty) { "type" } else { "value" };
             return err(format!("don't know how to synthesize placeholder in {which}: {}", self.show(if which == "type" { fty } else { fval })));
         }

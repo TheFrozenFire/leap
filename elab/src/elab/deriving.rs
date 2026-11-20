@@ -103,7 +103,16 @@ impl<C: Core> Elab<C> {
     fn derive_class(&mut self, cls: &Syntax, types: &[Name]) -> R<()> {
         // `applyDerivingHandlers`: in a `meta` scope when every type is `meta`,
         let meta = self.scope.meta;
-        self.scope.meta = meta || types.iter().all(|t| self.marked_meta.contains(t));
+        if !meta {
+            let mut all_meta = true;
+            for &t in types {
+                if !self.is_marked_meta(t)? {
+                    all_meta = false;
+                    break;
+                }
+            }
+            self.scope.meta = all_meta;
+        }
         // And public unless a type is private: the instances of a private type are private.
         let public = self.scope.public;
         self.scope.public = !types.iter().any(|&t| self.m.st_ref().names.is_private(t));
@@ -207,36 +216,44 @@ impl<C: Core> Elab<C> {
     }
 
     fn inhabited_using(&mut self, ind: &Induct, ctor: Name, hyps: bool) -> R<bool> {
+        let public = !self.m.st_ref().names.is_private(ctor);
+        let Some(cmd) = self.with_exporting(public, |me| me.inhabited_instance_cmd(ind, ctor, hyps))? else {
+            return Ok(false);
+        };
+        self.ds_command(cmd);
+        Ok(true)
+    }
+
+    fn inhabited_instance_cmd(&mut self, ind: &Induct, ctor: Name, hyps: bool) -> R<Option<Syntax>> {
         let inst = self.derived_inst_name("Inhabited", ind)?;
         let aux = {
-            let d = self.m.n("default");
+            let mutual = matches!(self.m.find(ind.name).map(|c| &c.kind), Some(crate::env::Kind::Induct { all, .. }) if all.len() > 1);
+            let d = self.m.n(if mutual { "default_1" } else { "default" });
             let full = self.m.st().names.append(inst, d);
             self.m.st().names.append(self.scope.ns, full)
         };
         let lctx = self.m.lctx();
         let s = self.save_elab();
         let before = self.aux_decls.len();
-        let private_ctor = self.m.st_ref().names.is_private(ctor);
-        let exporting = self.replace_exporting(!private_ctor);
         let declaration = std::mem::replace(&mut self.decl_name, aux);
         let r = self.with_aux_name_base(aux, |me| me.inhabited_value(ind, ctor, hyps));
         self.decl_name = declaration;
-        self.set_exporting(exporting);
         let (aux_ty, aux_val, used) = match r {
             Ok(v) => v,
             Err(_) => {
                 self.restore_elab(&s);
                 self.m.set_lctx(lctx);
-                return Ok(false);
+                return Ok(None);
             }
         };
         self.m.set_lctx(lctx);
         self.commit_aux_since(before)?;
         let hints = self.regular_hints(aux_val);
-        let c = crate::env::Const { name: aux, lparams: ind.lparams.clone(), ty: aux_ty, kind: crate::env::Kind::Def { value: aux_val, hints }, unsafe_: false };
+        let unsafe_ = self.mentions_unsafe(aux_ty) || self.mentions_unsafe(aux_val);
+        let c = crate::env::Const { name: aux, lparams: ind.lparams.clone(), ty: aux_ty, kind: crate::env::Kind::Def { value: aux_val, hints }, unsafe_ };
         // `addDecl` in the handler's exporting context (`withExporting (isExporting := !isPrivateName ctorName)`):
         // the body is public unless the constructor is private.
-        let export = if !self.module_file || !private_ctor {
+        let export = if !self.module_file || self.exporting() {
             crate::modules::Exported::AsIs
         } else {
             crate::modules::Exported::Axiom
@@ -246,10 +263,11 @@ impl<C: Core> Elab<C> {
         let added = self.m.env().get(aux).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         // `addAndCompile (markMeta := isMeta)`.
-        if self.scope.meta {
+        if self.is_marked_meta(ind.name)? {
             self.mark_meta(aux);
         }
-        self.compile_later(&[aux]);
+        self.compile_published(&[aux])?;
+        self.equation_views.enable(aux, &self.m.info().red);
         // The instance command (`mkInstanceCmdWith`).
         let inhabited = {
             let n = self.m.n("Inhabited");
@@ -274,30 +292,59 @@ impl<C: Core> Elab<C> {
         let v = self.ds_root(aux)?;
         let v = self.ds_anon_ctor(v);
         let cmd = self.ds_instance(Some(inst), binders, ty, v);
-        self.ds_command(cmd);
-        Ok(true)
+        Ok(Some(cmd))
     }
 
     /// `mkDefaultValue`: the constructor applied to the parameters and to default values of its fields, abstracted
     /// over the type's arguments and the `Inhabited` hypotheses it uses; and their parameter positions.
     fn inhabited_value(&mut self, ind: &Induct, ctor: Name, hyps: bool) -> R<(Expr, Expr, Vec<usize>)> {
-        let (xs, _) = self.m.forall_telescope_reducing(ind.ty);
-        let inhabited = self.m.n("Inhabited");
+        let mut ty = ind.ty;
+        let mut xs = Vec::new();
+        loop {
+            if !matches!(self.m.st_ref().get(ty), E::Pi(..)) {
+                ty = self.m.whnf(ty);
+            }
+            let E::Pi(n, _, dom, body) = self.m.st_ref().get(ty) else { break };
+            let x = self.m.push_local(n, dom, None, BI::Implicit, false);
+            xs.push(x);
+            ty = self.m.st().instantiate1(body, x);
+        }
         let mut insts = Vec::new();
         if hyps {
-            for (i, &x) in xs[..ind.nparams].iter().enumerate() {
-                let Ok(ty) = self.mk_app_class(inhabited, x) else { continue };
-                if !self.m.is_type_correct(ty) {
-                    continue;
-                }
-                // `mkFreshUserName `inst`.
-                let n = self.macro_scoped("inst");
-                insts.push((i, self.m.push_local(n, ty, None, BI::Inst, false)));
-            }
+            self.inhabited_hypotheses(ind, ctor, &xs, 0, &mut insts)
+        } else {
+            self.inhabited_constructor_value(ind, ctor, &xs, &insts)
         }
+    }
+
+    /// Try the rest of the constructor with an `Inhabited` hypothesis, including
+    /// unification and default synthesis. A failed continuation omits this hypothesis.
+    fn inhabited_hypotheses(&mut self, ind: &Induct, ctor: Name, xs: &[Expr], i: usize, insts: &mut Vec<(usize, Expr)>) -> R<(Expr, Expr, Vec<usize>)> {
+        if i == ind.nparams {
+            return self.inhabited_constructor_value(ind, ctor, xs, insts);
+        }
+        let saved = self.save_elab();
+        let ctx = self.m.lctx();
+        let attempt = (|| {
+            let t = self.mk_app_m("Inhabited", &[xs[i]])?;
+            if !self.m.is_type_correct(t) { return err("invalid Inhabited hypothesis"); }
+            let n = self.macro_scoped("inst");
+            let inst = self.m.push_local(n, t, None, BI::Inst, false);
+            insts.push((i, inst));
+            let r = self.inhabited_hypotheses(ind, ctor, xs, i + 1, insts);
+            insts.pop();
+            r
+        })();
+        self.m.set_lctx(ctx);
+        if attempt.is_ok() { return attempt; }
+        self.restore_elab(&saved);
+        self.inhabited_hypotheses(ind, ctor, xs, i + 1, insts)
+    }
+
+    fn inhabited_constructor_value(&mut self, ind: &Induct, ctor: Name, xs: &[Expr], insts: &[(usize, Expr)]) -> R<(Expr, Expr, Vec<usize>)> {
         let us: Vec<_> = ind.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let head = self.m.st().cnst(ind.name, &us);
-        let ty = self.m.st().apps(head, &xs);
+        let ty = self.m.st().apps(head, xs);
         let val = if self.m.info().structures.contains_key(&ind.name) {
             // `struct_inst_default%`, elaborated and synthesized.
             let stx = Syntax::node(self.k.struct_inst_default, vec![Syntax::atom("struct_inst_default%")]);
@@ -319,41 +366,40 @@ impl<C: Core> Elab<C> {
             }
             self.m.st().apps(val, &args)
         };
-        let val = self.m.instantiate_mvars(val);
-        for m in self.m.collect_mvars(val) {
-            if self.m.is_assigned(m) {
-                continue;
+        let ctx = self.m.lctx();
+        for m in self.mvars_no_delayed_pub(val) {
+            if !self.m.is_assigned(m) {
+                let ty = self.enter_goal(m);
+                let d = self.mk_default(ty);
+                self.m.set_lctx(ctx);
+                self.m.assign(m, d?);
             }
-            let t = self.m.mdecl(m).ty;
-            let t = self.m.instantiate_mvars(t);
-            let d = self.mk_default(t)?;
-            self.m.assign(m, d);
         }
         let val = self.m.instantiate_mvars(val);
-        if self.m.st_ref().has_mvar(val) {
-            return err("default value contains metavariables");
+        if self.m.st_ref().ex.has_any_mvar(val) {
+            return err(format!("default value contains metavariables {}", self.show(val)));
         }
-        let used: Vec<(usize, Expr)> = insts.into_iter().filter(|&(_, x)| self.uses_local(val, x)).collect();
-        let mut binders = xs.clone();
-        binders.extend(used.iter().map(|&(_, x)| x));
-        // `withImplicitBinderInfos`: the type's arguments implicit.
-        let lam = self.m.mk_lambda(&binders, val)?;
-        let lam = implicit_binders(self.m.st(), lam, xs.len());
-        let all = self.m.mk_forall(&binders, ty)?;
-        let all = implicit_binders(self.m.st(), all, xs.len());
-        Ok((all, lam, used.into_iter().map(|(i, _)| i).collect()))
+        let mut binders = xs.to_vec();
+        let mut used = Vec::new();
+        if !insts.is_empty() {
+            let mut fvars = rustc_hash::FxHashSet::default();
+            self.collect_fvars(val, &mut fvars);
+            for &(index, x) in insts {
+                if fvars.contains(&self.m.fvar_id(x)) {
+                    binders.push(x);
+                    used.push(index);
+                }
+            }
+        }
+        let aux_type = self.m.mk_forall(&binders, ty)?;
+        let aux_value = self.m.mk_lambda(&binders, val)?;
+        Ok((aux_type, aux_value, used))
     }
 
     /// Lean's `mkDefault`: `default` of `t` (`Inhabited.default t inst`).
     pub(super) fn mk_default(&mut self, t: Expr) -> R<Expr> {
-        let u = self.m.get_level(t)?;
-        let inhabited = self.m.n("Inhabited");
-        let c = self.m.st().cnst(inhabited, &[u]);
-        let cls = self.m.st().app(c, t);
-        let inst = self.m.synth_instance(cls)?.ok_or_else(|| Ex::Error("failed to synthesize Inhabited".into()))?;
-        let dflt = self.m.n("Inhabited.default");
-        let d = self.m.st().cnst(dflt, &[u]);
-        Ok(self.m.st().apps(d, &[t, inst]))
+        let default = self.m.n("Inhabited.default");
+        self.mk_app_opt_m(default, &[Some(t), None])
     }
 
     /// `mkAppM class #[arg]` for a class of one argument: its universe levels those that make `arg` fit.
@@ -1427,23 +1473,5 @@ impl<C: Core> Elab<C> {
         let cmd = self.instance_cmd("Hashable", &ind, inst, aux, true)?;
         self.ds_command(cmd);
         Ok(())
-    }
-}
-
-/// `e` with its first `n` binders implicit.
-fn implicit_binders(st: &mut crate::env::Store, e: Expr, n: usize) -> Expr {
-    if n == 0 {
-        return e;
-    }
-    match st.get(e) {
-        E::Pi(x, _, t, b) => {
-            let b = implicit_binders(st, b, n - 1);
-            st.pi(x, BI::Implicit, t, b)
-        }
-        E::Lam(x, _, t, b) => {
-            let b = implicit_binders(st, b, n - 1);
-            st.lam(x, BI::Implicit, t, b)
-        }
-        _ => e,
     }
 }

@@ -99,6 +99,18 @@ impl<C: Core> Elab<C> {
         self.elab_dispatch_nonapp(stx, expected)
     }
 
+    /// Lean's `elabHole`: a metavariable of the expected type (else a fresh type), synthetic opaque where holes are.
+    pub(super) fn elab_hole(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let ty = match expected {
+            Some(t) => t,
+            None => self.m.new_type_mvar(),
+        };
+        let kind = if self.in_pattern || !self.holes_as_synthetic_opaque { MKind::Natural } else { MKind::SyntheticOpaque };
+        let var = self.m.new_mvar(ty, kind);
+        self.register_hole_error(var, stx);
+        Ok(var)
+    }
+
     /// Elaborators for everything but identifiers and applications.
     pub fn elab_dispatch_nonapp(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let k = stx.kind();
@@ -110,20 +122,22 @@ impl<C: Core> Elab<C> {
             return self.elab_term(&stx.arg(1), expected, true, false);
         }
         if k == kk.hole {
-            let ty = match expected {
-                Some(t) => t,
-                None => self.m.new_type_mvar(),
-            };
-            let kind = if self.in_pattern || !self.holes_as_synthetic_opaque { MKind::Natural } else { MKind::SyntheticOpaque };
-            return Ok(self.m.new_mvar(ty, kind));
+            return self.elab_hole(stx, expected);
         }
         if k == kk.synthetic_hole {
             let name = stx.arg(1).ident_name().unwrap_or(Name::ANON);
             if self.in_pattern {
                 let ty = expected.unwrap_or_else(|| self.m.new_type_mvar());
-                return Ok(self.m.new_mvar_named(ty, MKind::Natural, name));
+                let var = self.m.new_mvar_named(ty, MKind::Natural, name);
+                self.register_hole_error(var, stx);
+                return Ok(var);
             }
-            return self.m.synthetic_hole(name, expected);
+            let first = self.m.num_mvars();
+            let value = self.m.synthetic_hole(name, expected)?;
+            if matches!(self.m.st_ref().get(value), E::MVar(m) if m as usize >= first) {
+                self.register_hole_error(value, stx);
+            }
+            return Ok(value);
         }
         if k == kk.inaccessible {
             let e = self.elab_term(&stx.arg(1), expected, true, true)?;
@@ -446,6 +460,10 @@ impl<C: Core> Elab<C> {
                 let x = self.command_syntax(&stx.to_stx())?;
                 return self.elab_term(&x, expected, true, true);
             }
+        }
+        // Lean's builtin term elaborators of the kind (`termElabAttribute`'s builtin table), before its macros.
+        if let Some(r) = self.elab_builtin_term(stx, expected) {
+            return r;
         }
         // `elabTermAux`'s `expandMacroImpl?`: a macro the command's expansion did not reach (syntax Lean code
         // elaborates), expanded with the fresh scope its try takes and its expansion elaborated.
@@ -999,7 +1017,9 @@ impl<C: Core> Elab<C> {
         let exponent = self.m.mk_nat_big(exponent);
         let boolean = if negative { self.m.k().bool_true } else { self.m.k().bool_false };
         let negative = self.m.st().cnst(boolean, &[]);
-        Ok(self.mk_const_app("OfScientific.ofScientific", &[u], &[ty, instance, mantissa, negative, exponent]))
+        let app = self.mk_const_app("OfScientific.ofScientific", &[u], &[ty, instance, mantissa, negative, exponent]);
+        self.register_implicit_error(self.mvar_id(instance), stx, app);
+        Ok(app)
     }
 
     fn parse_nat_lit(&mut self, stx: &Syntax) -> Expr {
@@ -1031,7 +1051,9 @@ impl<C: Core> Elab<C> {
         let inst = self.mk_inst_mvar(ity)?;
         let f = self.m.k().of_nat;
         let f = self.m.st().cnst(f, &[u]);
-        Ok(self.m.st().apps(f, &[ty, lit, inst]))
+        let app = self.m.st().apps(f, &[ty, lit, inst]);
+        self.register_implicit_error(self.mvar_id(inst), stx, app);
+        Ok(app)
     }
 
     /// Lean's `elabTriple`, for `⦃P⦄ x ⦃Q⦄` (`Std.Do.triple`): `Triple x spred(P) Q`, with the predicate shape `ps`

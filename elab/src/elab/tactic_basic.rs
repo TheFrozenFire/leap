@@ -37,27 +37,18 @@ impl<C: Core> Elab<C> {
     /// `intros xs*` (all binders, inaccessible, when no names are given).
     pub(super) fn tac_intros(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
-        let names = self.ident_list(&stx.arg(1));
-        let n = if names.is_empty() {
-            let mut t = self.goal_type(g);
-            let mut n = 0;
-            loop {
-                match self.m.st_ref().get(t) {
-                    E::Pi(_, _, _, b) | E::Let(_, _, _, b, _) => {
-                        n += 1;
-                        t = b;
-                    }
-                    E::MData(_, b) => t = b,
-                    _ => break,
-                }
-            }
-            n
+        let args = stx.arg(1);
+        if args.args().is_empty() {
+            goals[0] = self.intros(g)?;
         } else {
-            names.len()
-        };
-        if n != 0 {
-            let (_, ng) = self.intro_n(g, n, &names, false, false)?;
+            let names = self.ident_list(&args);
+            let (xs, ng) = self.intro_n(g, names.len(), &names, false, false)?;
             goals[0] = ng;
+            self.goal_type(ng);
+            for (stx, x) in args.args().iter().zip(xs) {
+                let fvar = self.m.st().fvar(x);
+                self.add_local_var_info(stx, fvar);
+            }
         }
         Ok(())
     }
@@ -487,7 +478,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `deltaTarget`: the main target delta-expanded (`replaceTargetDefEq`), or an error if unchanged.
-    fn delta_target(&mut self, cs: &[Name], names: &str, goals: &mut Goals) -> R<()> {
+    pub(super) fn delta_target(&mut self, cs: &[Name], names: &str, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let target = self.goal_type(g);
         let new = self.delta_expand(target, cs, &mut Default::default());
@@ -793,25 +784,57 @@ impl<C: Core> Elab<C> {
         Ok(self.intro_n(ng, reverted.len(), &names, false, true)?.1)
     }
 
-    /// Lean's `replaceLocalDeclDefEq`: hypothesis `h` with the definitionally equal type `t` in its place, the locals
-    /// from `h` on reverted and introduced again in their order, and the substitution for them.
+    /// Lean's `replaceLocalDeclDefEq`. Keep the context prefix and independent declarations.
+    /// Changed declarations have new engine handles for the same Lean free variables.
     pub(super) fn replace_local_defeq(&mut self, g: u32, h: u32, t: Expr) -> R<(FVarSubst, u32)> {
-        self.goal_type(g);
-        let fvars = self.m.ctx_fvars(self.m.lctx());
-        let Some(i) = fvars.iter().position(|&x| x == h) else { return err("replaceLocalDeclDefEq: unknown hypothesis") };
-        // The reverted variables' names in the goal's context.
-        let lctx0 = self.m.mdecl(g).lctx;
-        let (reverted, g2) = self.revert_clearing_aux(g, &fvars[i..], true)?;
-        let gt = self.goal_type(g2);
-        let E::Pi(n, bi, _, b) = self.m.st_ref().get(gt) else { return err("replaceLocalDeclDefEq: unexpected goal") };
-        let nt = self.m.st().pi(n, bi, t, b);
-        let ng = self.new_goal_of(g, nt);
-        self.m.assign(g2, ng);
-        let ng = self.mvar_id(ng);
-        let names: Vec<Name> = reverted.iter().map(|&x| self.m.local_name(lctx0, x)).collect();
-        let (xs, g) = self.intro_n(ng, reverted.len(), &names, false, true)?;
-        let subst = reverted.into_iter().zip(xs).map(|(old, new)| (old, self.m.st().fvar(new))).collect();
-        Ok((subst, g))
+        let goal = self.m.mdecl(g).clone();
+        if !self.m.ctx_contains(goal.lctx, h) {
+            return err("replaceLocalDeclDefEq: unknown hypothesis");
+        }
+        self.m.set_lctx(goal.lctx);
+        let old = self.m.fdecl(h).ty;
+        let mut subst = FVarSubst::default();
+        if t == old {
+            return Ok((subst, g));
+        }
+        let ty = self.m.instantiate_mvars(t);
+        if ty == old {
+            return Ok((subst, g));
+        }
+        let cache_type = ty == self.m.instantiate_mvars(old);
+        let mut suffix = Vec::new();
+        let mut prefix = goal.lctx;
+        while let Some((prev, x)) = self.m.ctx_tail(prefix) {
+            suffix.push((prefix, x));
+            prefix = prev;
+            if x == h { break; }
+        }
+        self.m.set_lctx(prefix);
+        for (node, x) in suffix.into_iter().rev() {
+            let decl = self.m.fdecl(x).clone();
+            let domain = if x == h { ty } else { self.fsub_apply(&subst, decl.ty) };
+            let value = decl.val.map(|v| self.fsub_apply(&subst, v));
+            if domain == decl.ty && value == decl.val {
+                let name = self.m.local_name(node, x);
+                let bi = self.m.local_bi(node, x);
+                let ctx = self.m.ctx_push_bi(self.m.lctx(), x, name, bi);
+                self.m.set_lctx(ctx);
+            } else {
+                let var = self.m.push_local_alias(node, x, domain, value);
+                subst.insert(x, var);
+            }
+        }
+        let target = self.fsub_apply(&subst, goal.ty);
+        let ctx = self.m.lctx();
+        let next = if cache_type {
+            self.m.redeclare_mvar(g, target, ctx, goal.kind, goal.depth, goal.user_name);
+            g
+        } else {
+            let next = self.m.new_mvar_named(target, goal.kind, goal.user_name);
+            self.m.assign(g, next);
+            self.mvar_id(next)
+        };
+        Ok((subst, next))
     }
 
     /// `if (h :)? c then pos else neg` (Lean's `expandIfThenElse`): `open Classical in refine if h : c
@@ -1093,6 +1116,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `MVarId.contradictionCore` with the default configuration: whether `g` was closed.
     pub(super) fn contradiction_core(&mut self, g: u32) -> R<bool> {
+        self.contradiction_with_gen_diseq(g, false)
+    }
+
+    pub(super) fn contradiction_with_gen_diseq(&mut self, g: u32, gen_diseq: bool) -> R<bool> {
         let target = self.goal_type(g);
         let u = self.m.get_level(target)?;
         if let Some(p) = self.nested_false_elim(target) {
@@ -1180,6 +1207,13 @@ impl<C: Core> Elab<C> {
                 }
                 self.m.restore(s);
             }
+            if gen_diseq && self.is_eqn_thm_hypothesis(t)
+                && let Some(proof) = self.with_new_mctx_depth(|me| me.process_gen_diseq(h, t))?
+            {
+                let v = self.mk_const_app("False.elim", &[u], &[target, proof]);
+                self.m.assign(g, v);
+                return Ok(true);
+            }
             // `(h : T)` for an inductive `T` without constructors or with indices.
             if !is_eq && !is_heq && self.elim_empty_candidate(t) {
                 let s = self.save_elab();
@@ -1193,6 +1227,31 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(false)
+    }
+
+    /// Instantiate a generalized disequality, using reflexivity only for equalities without forward dependencies.
+    fn process_gen_diseq(&mut self, h: Expr, ty: Expr) -> R<Option<Expr>> {
+        let (args, _) = self.forall_meta_telescope(ty);
+        let mut ty = ty;
+        for &arg in &args {
+            let E::Pi(_, _, _, body) = self.m.st_ref().get(ty) else { unreachable!() };
+            if !self.m.st_ref().has_loose_bvar(body, 0) {
+                let domain = self.m.infer(arg)?;
+                let refl = if let Some((_, lhs, _)) = self.match_eq(domain) {
+                    self.mk_eq_refl(lhs)?
+                } else if let Some((_, lhs, _, _)) = self.match_heq(domain) {
+                    self.mk_heq_refl(lhs)?
+                } else {
+                    ty = body;
+                    continue;
+                };
+                if !self.m.is_def_eq(arg, refl)? { return Ok(None); }
+            }
+            ty = body;
+        }
+        let proof = self.m.st().apps(h, &args);
+        let proof = self.m.instantiate_mvars(proof);
+        Ok((!self.has_assignable_mvar_in(proof)).then_some(proof))
     }
 
     /// Lean's `ElimEmptyInductive.elim`: `cases` on `x` leaves only goals with a field that is itself eliminated.
@@ -1344,8 +1403,8 @@ impl<C: Core> Elab<C> {
         // `apply funext; intro $x:term` for each, a pattern matched as `intro` matches it.
         for x in names.args() {
             self.apply_const_pub(funext, goals)?;
-            let xs = Syntax::node(self.k.null, vec![x.clone()]);
-            self.tac_intro(&xs, goals)?;
+            let intro = self.ds_tac_intro(x.clone());
+            self.tac_intro(&intro, goals)?;
         }
         Ok(())
     }

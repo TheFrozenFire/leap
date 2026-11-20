@@ -21,6 +21,7 @@ pub mod localinst;
 mod ctx;
 mod termcache;
 mod visible;
+pub(crate) use visible::alpha_eq;
 #[cfg(test)]
 mod assignment_tests;
 
@@ -129,12 +130,16 @@ impl Msg {
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
+    IntroAnnotation,
+    SubstInvalidEq,
 }
 
 impl LeanThrow {
     pub fn name(self) -> &'static str {
         match self {
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
+            LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
+            LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
         }
     }
 }
@@ -216,6 +221,8 @@ pub enum Ex {
     AutoBound(crate::name::Name),
     /// Lean code stopped after logging its errors (Lean's abort exceptions), which fail the command at its end.
     Abort,
+    /// Stop the current tactic sequence after logging errors (Lean’s `throwAbortTactic`).
+    AbortTactic,
 }
 
 pub type R<T> = Result<T, Ex>;
@@ -363,6 +370,8 @@ pub struct Opts {
     pub synth_max_heartbeats: u64,
     /// `hygiene`
     pub hygiene: bool,
+    /// `tactic.hygienic`
+    pub tactic_hygienic: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
     /// `backward.proofsInPublic`
@@ -387,6 +396,9 @@ pub struct Opts {
     pub simprocs: bool,
     /// `diagnostics`
     pub diagnostics: bool,
+    /// `linter.unusedSimpArgs` and `linter.all`, when set (`Linter.getLinterValue`).
+    pub linter_unused_simp_args: Option<bool>,
+    pub linter_all: Option<bool>,
 }
 
 impl Default for Opts {
@@ -403,6 +415,7 @@ impl Default for Opts {
             max_heartbeats: 200000,
             synth_max_heartbeats: 20000,
             hygiene: true,
+            tactic_hygienic: true,
             cleanup_let_to_have: true,
             proofs_in_public: false,
             private_in_public: false,
@@ -415,6 +428,8 @@ impl Default for Opts {
             backward_linear_no_confusion_type: true,
             simprocs: true,
             diagnostics: false,
+            linter_unused_simp_args: None,
+            linter_all: None,
         }
     }
 }
@@ -433,6 +448,7 @@ impl Opts {
             "backward.inferInstanceAs.wrap.reuseSubInstances" => self.wrap_reuse_sub_instances = on,
             "Elab.async" => self.elab_async = on,
             "hygiene" => self.hygiene = on,
+            "tactic.hygienic" => self.tactic_hygienic = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
             "backward.privateInPublic" => self.private_in_public = on,
@@ -447,6 +463,8 @@ impl Opts {
             "backward.linearNoConfusionType" => self.backward_linear_no_confusion_type = on,
             "simprocs" => self.simprocs = on,
             "diagnostics" => self.diagnostics = on,
+            "linter.unusedSimpArgs" => self.linter_unused_simp_args = Some(on),
+            "linter.all" => self.linter_all = Some(on),
             _ => {}
         }
     }
@@ -569,6 +587,9 @@ pub struct Meta {
     /// The tables of the last environment checkpoint, with what they depend on.
     checkpoint_tables: std::cell::RefCell<Option<(realize::TablesKey, std::rc::Rc<realize::Tables>)>>,
     pub info: Info,
+    /// The version of the reducibility statuses (`Reducibility::version`) the reduction and instance caches hold
+    /// results for.
+    caches_red: u64,
     pub fvars: Vec<FVarDecl>,
     pub ctx_nodes: Vec<CtxNode>,
     ctx_membership: ctx::Membership,
@@ -603,7 +624,8 @@ pub struct Meta {
     /// Lean's `zetaDeltaFVarIds` under `trackZetaDelta`: the let variables `whnf` unfolded.
     zeta_tracked: Option<FxHashSet<u32>>,
     /// Whether the running `whnf` or `isDefEq` unfolded a let variable whose value has metavariables: its result
-    /// then holds only while no assignment changes.
+    /// then holds only while no assignment changes. Every cache keyed on metavariable-free terms must respect it, as
+    /// a let variable reaches a later assignment through its value.
     whnf_let_mvar: bool,
     /// Inside match reduction below default transparency (Lean's `canUnfoldAtMatcher`).
     pub at_matcher: bool,
@@ -611,7 +633,9 @@ pub struct Meta {
     /// transparency's answer.
     pub can_unfold_custom: Option<CanUnfold>,
     /// The fresh names Lean's implementation of the engine's work so far would have drawn from Core's name generator
-    /// (Lean code calling the engine advances its generator by those of the call).
+    /// (Lean code calling the engine advances its generator by those of the call). A native port of a Lean function
+    /// reproduces the Lean state it touches besides its result (these names, caches, `zetaDeltaFVarIds`): equal
+    /// results with a shifted name generator still change later Lean output.
     pub lean_fresh: u64,
     /// The metavariables the running `mk_binding_vars` binds, which `elimMVarDeps` leaves alone.
     mvars_to_abstract: Vec<u32>,
@@ -765,6 +789,7 @@ impl Meta {
             membership_pool: Vec::new(),
             env,
             info,
+            caches_red: 0,
             fvars: vec![FVarDecl {
                 name: Name::ANON,
                 ty: Expr(0),
@@ -1052,6 +1077,18 @@ impl Meta {
     pub fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         self.push_local_kind(name, ty, val, bi, nondep, false)
     }
+    /// Add a declaration for the same Lean free variable to the current context.
+    /// The two engine declarations have independent types, values and instance indexes.
+    pub fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr {
+        let name = self.local_name(original, x);
+        let bi = self.local_bi(original, x);
+        let d = self.fdecl(x);
+        let alias = self.push_local_kind(name, ty, val, bi, d.nondep, d.impl_detail);
+        let root = self.st.fvar_root(x);
+        let id = self.fvar_id(alias);
+        self.st.fvar_alias.insert(id, root);
+        alias
+    }
     /// A term binder's local kind comes from the first name component, including for macro-scoped names.
     pub fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         let names = &self.st.names;
@@ -1151,6 +1188,43 @@ impl Meta {
         }
         false
     }
+    /// The immutable declaration representing this Lean FVarId in `ctx`.
+    pub fn local_fvar(&self, ctx: Ctx, x: u32) -> Option<u32> {
+        if ctx == UNDECLARED { return None; }
+        if self.ctx_contains(ctx, x) { return Some(x); }
+        if self.st.fvar_alias.is_empty() { return None; }
+        let root = self.st.fvar_root(x);
+        let mut c = ctx;
+        while c.0 != 0 {
+            let node = self.ctx_nodes[c.0 as usize];
+            if self.st.fvar_root(node.fvar) == root { return Some(node.fvar); }
+            c = node.prev;
+        }
+        None
+    }
+
+    /// Read an open term produced in another local context using this context's
+    /// declarations for the same Lean free variables. Unrelated variables stay free.
+    fn fvars_in_context(&mut self, ctx: Ctx, e: Expr) -> Expr {
+        if self.st.fvar_alias.is_empty() || !self.st.has_fvar(e) || ctx == UNDECLARED || ctx.0 == 0 {
+            return e;
+        }
+        let mut locals = FxHashMap::default();
+        let mut c = ctx;
+        while c.0 != 0 {
+            let node = self.ctx_nodes[c.0 as usize];
+            locals.entry(self.st.fvar_root(node.fvar)).or_insert(node.fvar);
+            c = node.prev;
+        }
+        self.st.replace(e, &mut |st, t, _| {
+            if !st.has_fvar(t) { return Some(t); }
+            if let E::FVar(x) = st.get(t) {
+                return Some(locals.get(&st.fvar_root(x)).map_or(t, |&local| st.fvar(local)));
+            }
+            None
+        })
+    }
+
     /// The newest declaration named `name`, indexed over persistent context prefixes.
     pub fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32> {
         if c.0 == 0 { return None; }
@@ -1657,6 +1731,26 @@ impl Meta {
             }
             SnapEntry::Redeclare(m, d) => self.redeclare_mvar(*m, d.ty, d.lctx, d.kind, d.depth, d.user_name),
             SnapEntry::LRedeclare(m, depth) => self.redeclare_lmvar(*m, *depth),
+        }
+    }
+    /// Drop what the reduction, defeq and instance caches hold when the reducibility statuses changed since they
+    /// were filled: by an attribute, a restored environment or a Lean caller's entries. Lean keeps no `whnf` result
+    /// below default transparency and starts its defeq caches per call; ours outlive both, so each lookup checks.
+    #[inline]
+    pub(crate) fn sync_reducibility(&mut self) {
+        let v = self.info.red.version();
+        if v != self.caches_red {
+            self.caches_red = v;
+            self.caches.whnf.clear();
+            self.caches.unfold.clear();
+            self.caches.matcher.clear();
+            self.caches.defeq.clear();
+            self.caches.binding.clear();
+            self.whnf_memo = empty_whnf_memo();
+            self.dq.transient.clear();
+            self.xcache.clear_answers();
+            self.xcands.clear();
+            self.synth.clear_scope_caches();
         }
     }
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {
