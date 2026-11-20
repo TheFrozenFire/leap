@@ -53,7 +53,7 @@ impl<C: Core> Elab<C> {
             return self.do_match_to_term_match(ctx, stx, dec);
         }
         // A dependent match the user asked for (`(dependent := true)`) is a term match as well.
-        if stx.arg(1).nargs() > 0 && stx.arg(1).arg(0).arg(3).atom_val() == Some("true") {
+        if self.do_match_dependent(stx) {
             return self.do_match_to_term_match(ctx, stx, dec);
         }
         if stx.arg(3).nargs() > 0 {
@@ -88,7 +88,7 @@ impl<C: Core> Elab<C> {
     /// a syntax match.
     fn do_match_to_term_match(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let alts: Vec<Syntax> = stx.arg(6).arg(0).args().to_vec();
-        let dependent = stx.arg(1).nargs() > 0 && stx.arg(1).arg(0).arg(3).atom_val() == Some("true");
+        let dependent = self.do_match_dependent(stx);
         if dependent {
             let (rt, bt) = (dec.ty, ctx.block_ty);
             let same = self.with_new_mctx_depth(|me| me.m.is_def_eq(rt, bt).unwrap_or(false));
@@ -125,11 +125,17 @@ impl<C: Core> Elab<C> {
             }
             let alts = Syntax::node(stx.arg(6).kind(), vec![me.null(new_alts)]);
             let term = Syntax::node(me.k.match_, vec![Syntax::atom("match"), stx.arg(2), stx.arg(3), stx.arg(4), Syntax::atom("with"), alts]);
-            let term = me.expand_syntax_match(&term)?;
+            // A syntax match compiles its quotation patterns; a dependent match is a plain term match.
+            let term = if dependent { term } else { me.expand_syntax_match(&term)? };
             let mg = me.monad_app(ctx, ctx.block_ty);
             me.elab(&term, Some(mg))
         });
         self.with_duplicable_cont(ctx, dec, &info, caller)
+    }
+
+    /// Whether the `do` match asks for a dependent match (`(dependent := true)`, its value a `trueVal` node).
+    fn do_match_dependent(&self, stx: &Syntax) -> bool {
+        stx.arg(1).nargs() > 0 && stx.arg(1).arg(0).arg(3).arg(0).atom_val() == Some("true")
     }
 
     /// `elabDoSeqWithRefinedType`: `seq` with the block's result type `γ` that the alternative's expected type
