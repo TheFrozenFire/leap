@@ -544,6 +544,17 @@ impl Store {
         self.init();
     }
 
+    /// After a successful declaration check, only the store holds NbE IDs.
+    /// Release their arenas and dependent caches together before IDs are reused.
+    /// Signatures and native authorizations refer only to declaration names.
+    pub(crate) fn release_values(&mut self) {
+        *self = Self {
+            native: std::mem::take(&mut self.native),
+            signatures: std::mem::take(&mut self.signatures),
+            ..Self::default()
+        };
+    }
+
     /// The entries every store starts with: the unused value, the empty
     /// spine, the root environment and the empty level list.
     fn init(&mut self) {
@@ -628,6 +639,12 @@ impl Store {
 }
 
 mod string_schema;
+
+/// Whether `env` declares the string literal support names with the
+/// signatures string literal expansion requires.
+pub(crate) fn canonical_string_package(t: &Terms, env: &Environment) -> bool {
+    string_schema::supported(t, env, Known::new(env))
+}
 
 /// Names the engine treats specially, resolved once per engine.
 #[derive(Clone, Copy)]
@@ -2790,15 +2807,24 @@ impl<'a> Engine<'a> {
         if i != induct || self.view().has_projections(sp) {
             return Ok(major);
         }
-        if self.is_prop_type(ty)? && !self.proof_only_structure(induct, ls, sp)? {
+        let is_prop = self.is_prop_type(ty)?;
+        if is_prop && !self.proof_only_structure(induct, ls, sp)? {
             return Ok(major);
         }
         let Kind::Inductive {
-            params, ref ctors, ..
+            params,
+            ref ctors,
+            result,
+            ..
         } = self.view().decl(induct)?.kind
         else {
             return Ok(major);
         };
+        // A parent whose installed result level is identically zero is a proposition at every
+        // instance, so a data expansion also needs that stored level to be not identically zero.
+        if !is_prop && self.t.level_eq(result, 0) {
+            return Ok(major);
+        }
         let ctor = ctors[0];
         let Kind::Constructor { fields, .. } = self.view().decl(ctor)?.kind else {
             return Ok(major);
@@ -4830,6 +4856,19 @@ mod tests {
     }
 
     #[test]
+    fn releasing_values_drops_arenas_and_preserves_name_caches() {
+        let mut store = Store::default();
+        let name = Environment::new().name("f");
+        store.native.insert(name, true);
+        store.signatures.entry(name).or_default().argument_props = 3;
+        store.envs.reserve(1024);
+        store.release_values();
+        assert_eq!(store.envs.capacity(), Store::default().envs.capacity());
+        assert_eq!(store.native.get(&name), Some(&true));
+        assert_eq!(store.signatures[&name].argument_props, 3);
+    }
+
+    #[test]
     fn closedness_cache_tracks_immutable_graphs_and_is_cleared_with_values() {
         let environment = Environment::new();
         let mut engine = Engine::new(
@@ -5133,4 +5172,68 @@ mod tests {
         assert_eq!(engine.view().lookup(key, 2).ok(), Some(one));
     }
 
+    /// Whether η expands a local of structure `n`, and whether two such locals are convertible.
+    fn structure_eta_at_a_local(input: &mut crate::parse::Input, n: Name) -> (bool, bool) {
+        let ty = input.t.constant(n, &[]);
+        let mut ck =
+            crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, Store::default(), vec![]);
+        let a = ck.local(ty, None, None);
+        let b = ck.local(ty, None, None);
+        let convertible = ck.defeq(a, b).unwrap();
+        let major = ck.en.eval_term(a).unwrap();
+        let expanded = ck.en.structure_eta(n, major).ok().unwrap() != major;
+        input.t = ck.into_parts().0;
+        (expanded, convertible)
+    }
+
+    #[test]
+    fn structure_eta_declines_prop_structures_and_installed_prop_results() {
+        use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Signature};
+        let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        let one = input.t.succ(0);
+        let prop = input.t.node(Node::Sort(0));
+        let type_ = input.t.node(Node::Sort(one));
+        let data = input.env.name("N");
+        input
+            .declare(Declaration::Axiom {
+                signature: Signature { name: data, params: vec![], ty: type_ },
+                unsafe_: false,
+            })
+            .unwrap();
+        let field = input.t.constant(data, &[]);
+        let structure = |input: &mut crate::parse::Input, name: &str, sort: Expr| {
+            let n = input.env.name(name);
+            let mk = input.env.str_name(n, "mk");
+            let target = input.t.constant(n, &[]);
+            let ctor_ty = input.t.node(Node::Pi(field, target));
+            input
+                .declare(Declaration::Inductive(InductiveBlock {
+                    params: 0,
+                    types: vec![Inductive {
+                        signature: Signature { name: n, params: vec![], ty: sort },
+                        indices: 0,
+                        constructors: vec![Constructor {
+                            signature: Signature { name: mk, params: vec![], ty: ctor_ty },
+                            fields: 1,
+                            unsafe_: false,
+                        }],
+                        unsafe_: false,
+                    }],
+                }))
+                .unwrap();
+            n
+        };
+        let proof = structure(&mut input, "Ex", prop);
+        let boxed = structure(&mut input, "Box", type_);
+        input.flush().unwrap();
+        // A Prop structure with a data field is not expanded; its inhabitants agree by proof irrelevance.
+        assert_eq!(structure_eta_at_a_local(&mut input, proof), (false, true));
+        assert_eq!(structure_eta_at_a_local(&mut input, boxed), (true, false));
+        // A data structure whose installed result level reads zero is not expanded either.
+        let mut d = input.env.get(boxed).unwrap().clone();
+        let Kind::Inductive { result, .. } = &mut d.kind else { unreachable!() };
+        *result = 0;
+        copy_on_write(&mut input.env.decls).insert(boxed, Arc::new(d));
+        assert_eq!(structure_eta_at_a_local(&mut input, boxed), (false, false));
+    }
 }

@@ -176,6 +176,7 @@ pub struct Input {
     threads: NonZeroUsize,
     jobs: Vec<Job>,
     pending: Vec<std::thread::JoinHandle<Outcome>>,
+    large_checking_release: bool,
     /// Value stores kept from batch to batch, one per worker.
     stores: Vec<Store>,
     /// The value store of the term-level checks of one inductive or
@@ -185,6 +186,10 @@ pub struct Input {
     transaction: Option<std::sync::Arc<()>>,
     dependency_undo: Vec<usize>,
     transaction_failed: bool,
+    /// Whether the environment holds the canonical String package. Accepted
+    /// declarations are never replaced, so the verdict is kept once it holds,
+    /// until a rollback to a prefix before it.
+    string_package: bool,
 }
 /// A count from the input. Counts are at most `u32::MAX`, so sums of a few
 /// of them cannot overflow.
@@ -223,12 +228,14 @@ impl Input {
             threads,
             jobs: Vec::new(),
             pending: Vec::new(),
+            large_checking_release: false,
             stores: Vec::new(),
             checks: Store::default(),
             dependencies: Vec::new(),
             transaction: None,
             dependency_undo: Vec::new(),
             transaction_failed: false,
+            string_package: false,
         }
     }
     pub fn name(&self, v: Value<'_>) -> Result<Name> {
@@ -328,10 +335,11 @@ impl Input {
                 std::mem::size_of::<Node>()
             );
             eprintln!(
-                "arena capacities (base / private): nodes {:?}, metadata {:?}; expression interner (base len/cap, private len/cap) {:?}",
+                "arena capacities (base / private): nodes {:?}, metadata {:?}; mutable hint heads / collision links (base len/cap, private len/cap) {:?} / {:?}",
                 self.t.nodes.allocation_counts(),
                 self.t.meta.allocation_counts(),
-                self.t.hints.allocation_counts()
+                self.t.hints.heads.allocation_counts(),
+                self.t.hints.previous.allocation_counts()
             );
         }
         self.flush()
@@ -598,14 +606,12 @@ impl Input {
             return Err("record must contain exactly one constructor".into());
         }
         if let Some(v) = v.get("inductive") {
-            crate::inductive::add(self, v)?;
-            self.count += 1;
-            return Ok(());
+            let result = crate::inductive::add(self, v);
+            return self.finish_package(result);
         }
         if let Some(v) = v.get("quot") {
-            crate::quotient::add(self, v)?;
-            self.count += 1;
-            return Ok(());
+            let result = crate::quotient::add(self, v);
+            return self.finish_package(result);
         }
         for (key, c) in [
             ("axiom", Constant::Axiom),
@@ -618,6 +624,15 @@ impl Input {
             }
         }
         Err("unknown record".into())
+    }
+    /// A package's intermediate NbE values may refer to its temporary terms
+    /// and auxiliary declarations. Only declarations and syntax escape the
+    /// check, so a subsequent package must start with a fresh store.
+    pub(crate) fn finish_package(&mut self, result: Result<()>) -> Result<()> {
+        self.checks = Store::default();
+        result?;
+        self.count += 1;
+        Ok(())
     }
     /// Add the record `v` of an axiom, definition, opaque constant or
     /// theorem.
@@ -686,7 +701,7 @@ impl Input {
         self.declaration(d, value, c == Constant::Theorem)
     }
     /// Install a plain declaration. Safe entries are queued for typing;
-    /// unsafe and partial entries receive structural checks and remain
+    /// unsafe and partial entries, which reserved names reject, receive structural checks and remain
     /// uninterpreted, with their flags retained for the evaluator's use guard.
     pub(crate) fn declaration(
         &mut self,
@@ -732,6 +747,7 @@ impl Input {
             }));
         }
         if uninterpreted {
+            crate::builtins::validate(&mut self.t, &self.env, &d)?;
             self.env.insert(d)?;
             self.count += 1;
             return Ok(());
@@ -743,7 +759,7 @@ impl Input {
         });
         self.env.insert(d)?;
         if self.jobs.len() >= BATCH {
-            self.submit()?;
+            self.submit(STORE_BYTES)?;
         }
         self.count += 1;
         Ok(())
@@ -768,6 +784,7 @@ impl Input {
             self.check_closed(d.name, *value)?;
             self.check_uninterpreted_expr(d.ty, &d.params, &[]).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
             self.check_uninterpreted_expr(*value, &d.params, &scope).map_err(|error| self.declaration_scope_error(error, d.name, *value))?;
+            crate::builtins::validate(&mut self.t, &self.env, d)?;
         }
         for (d, _) in decls {
             self.env.insert(d)?;
@@ -778,7 +795,7 @@ impl Input {
     /// A safe declaration's type or definition body uses only the
     /// declaration's own universe parameters. The structural scanner, run only
     /// on rejection, supplies the error.
-    fn check_universe_scope(&self, root: Expr, params: &[Name], name: Name) -> Result<()> {
+    fn check_universe_scope(&mut self, root: Expr, params: &[Name], name: Name) -> Result<()> {
         if !self.t.meta[root as usize].polymorphic || crate::inductive::params_within(&self.t, root, params) {
             return Ok(());
         }
@@ -812,7 +829,7 @@ impl Input {
     /// recursive definition's own name or its mutual block's, are in scope only
     /// in bodies, each at its declared universe arity.
     fn check_uninterpreted_expr(
-        &self,
+        &mut self,
         root: Expr,
         params: &[Name],
         scope: &[(Name, usize)],
@@ -870,7 +887,7 @@ impl Input {
                     todo.push(*argument);
                 }
                 Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
-                Node::Str(_) => self.literal_dependencies(&STRING_LITERAL_NAMES)?,
+                Node::Str(_) => self.string_literal_support()?,
                 Node::Bound(_) | Node::Free(_) => {}
             }
         }
@@ -984,7 +1001,7 @@ impl Input {
                     self.env.get(n)?;
                 }
                 Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
-                Node::Str(_) => self.literal_dependencies(&STRING_LITERAL_NAMES)?,
+                Node::Str(_) => self.string_literal_support()?,
                 _ => {}
             }
         }
@@ -1006,11 +1023,54 @@ impl Input {
         }
         Ok(())
     }
+    /// A string literal requires the canonical String package: its support
+    /// names are declared with Lean's signatures, as in every elaborated
+    /// environment.
+    pub(crate) fn string_literal_support(&mut self) -> Result<()> {
+        if self.string_package {
+            return Ok(());
+        }
+        self.literal_dependencies(&STRING_LITERAL_NAMES)?;
+        if !crate::nbe::canonical_string_package(&self.t, &self.env) {
+            return Err("string literal requires the canonical String package".into());
+        }
+        self.string_package = true;
+        Ok(())
+    }
+    /// Check the string literals of `root` against [`Self::string_literal_support`].
+    pub(crate) fn check_string_literals(&mut self, root: Expr) -> Result<()> {
+        if self.string_package {
+            return Ok(());
+        }
+        let mut seen = FxHashSet::default();
+        let mut todo = vec![root];
+        while let Some(e) = todo.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            match self.t.nodes[e as usize] {
+                Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
+                    todo.push(a);
+                    todo.push(b);
+                }
+                Node::Let(a, b, c) => {
+                    todo.push(a);
+                    todo.push(b);
+                    todo.push(c);
+                }
+                Node::Proj(_, _, a) => todo.push(a),
+                Node::Str(_) => return self.string_literal_support(),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
     fn finish(&mut self) -> Result<()> {
         let mut result = crate::verified_driver::Results::default();
         for handle in std::mem::take(&mut self.pending) {
             match handle.join() {
-                Ok((r, store)) => {
+                Ok((r, store, large_release)) => {
+                    self.large_checking_release |= large_release;
                     result.add(r);
                     self.stores.push(store);
                 }
@@ -1022,17 +1082,19 @@ impl Input {
         let result = crate::verified_driver::Results::finish(result);
         result.map_err(|mut error| { error.import(&mut self.t); error })
     }
-    /// Return the memory of the checking value stores: the pooled worker
-    /// stores and the store of the last inductive or quotient declaration's
-    /// checks. They hold only values and caches; declarations, handles and the
-    /// environment are kept, and later checks start with empty stores. Call it
-    /// after [`Input::flush`], with no checks queued.
+    /// Return and clear the oversized-store release flag from joined checking
+    /// threads, including those that reported an error. Pending threads are
+    /// counted when they join.
+    pub fn take_large_checking_release(&mut self) -> bool {
+        std::mem::take(&mut self.large_checking_release)
+    }
+    /// Release the pooled workers' value stores after [`Input::flush`], with
+    /// no checks queued. Declarations and handles survive in the environment.
     pub fn release_checking_memory(&mut self) -> Result<()> {
         if !self.jobs.is_empty() || !self.pending.is_empty() {
             return Err("flush before releasing checking memory".into());
         }
         self.stores = Vec::new();
-        self.checks = Store::default();
         Ok(())
     }
     /// Finish all queued declaration checks, reporting the first failing
@@ -1040,10 +1102,10 @@ impl Input {
     /// checkpoint or discard the input.
     pub fn flush(&mut self) -> Result<()> {
         self.transaction_ready()?;
-        let result = self.submit().and_then(|()| self.finish());
+        let result = self.submit(STORE_BYTES).and_then(|()| self.finish());
         self.transaction_result(result)
     }
-    fn submit(&mut self) -> Result<()> {
+    fn submit(&mut self, store_budget: usize) -> Result<()> {
         self.finish()?;
         if self.jobs.is_empty() {
             return Ok(());
@@ -1070,6 +1132,7 @@ impl Input {
                     let base = terms.checkpoint();
                     // The first job of the run being checked.
                     let mut at = 0;
+                    let mut budget = CheckingBudget { bytes: store_budget, large_release: false };
                     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         loop {
                             // Long runs while much of the batch is left, short
@@ -1089,7 +1152,7 @@ impl Input {
                             let left = jobs.len() - start;
                             let end =
                                 start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN).min(left);
-                            check_run(&mut terms, &env, &mut store, &jobs[start..end], base)?;
+                            check_run(&mut terms, &env, &mut store, &jobs[start..end], base, &mut budget)?;
                         }
                         Ok(())
                     }));
@@ -1100,9 +1163,9 @@ impl Input {
                     // claimed and checked without error, and that error is the
                     // one of the first failing job, as one worker would find.
                     match r {
-                        Ok(r) => (r.map_err(|e| (at, e)), store),
+                        Ok(r) => (r.map_err(|e| (at, e)), store, budget.large_release),
                         // A store left by a panic is not kept.
-                        Err(_) => (Err((at, "worker panic".into())), Store::default()),
+                        Err(_) => (Err((at, "worker panic".into())), Store::default(), budget.large_release),
                     }
                 })
                 .map_err(|e| e.to_string())?;
@@ -1125,8 +1188,13 @@ const MIN_RUN: usize = 16;
 const MAX_RUN: usize = 4096;
 
 /// What a worker yields: its first error, keyed by the first job of the run
-/// it occurred in, and its value store.
-type Outcome = (std::result::Result<(), (usize, crate::error::Error)>, Store);
+/// it occurred in, its value store, and whether it released an oversized store.
+type Outcome = (std::result::Result<(), (usize, crate::error::Error)>, Store, bool);
+
+struct CheckingBudget {
+    bytes: usize,
+    large_release: bool,
+}
 
 struct Job {
     decl: Decl,
@@ -1141,8 +1209,9 @@ fn check_run(
     store: &mut Store,
     jobs: &[Job],
     base: (usize, usize),
+    budget: &mut CheckingBudget,
 ) -> Result<()> {
-    let (checked, kept, r) = check_jobs(std::mem::take(t), env, std::mem::take(store), jobs, base);
+    let (checked, kept, r) = check_jobs(std::mem::take(t), env, std::mem::take(store), jobs, base, budget);
     *t = checked;
     *store = kept;
     r
@@ -1156,6 +1225,7 @@ fn check_jobs(
     mut store: Store,
     jobs: &[Job],
     base: (usize, usize),
+    budget: &mut CheckingBudget,
 ) -> (Terms, Store, Result<()>) {
     for job in jobs {
         if std::env::var_os("KERNEL_PROGRESS").is_some() {
@@ -1164,11 +1234,21 @@ fn check_jobs(
         let (checked, kept, r) = check_job(t, env, store, job);
         t = checked;
         store = kept;
+        let size = store.size();
+        // Each check starts within budget. Above two budgets, this one
+        // declaration grew the store by more than a whole reusable store.
+        let oversized = size > 2 * budget.bytes;
+        budget.large_release |= oversized;
         if let Err(e) = r {
-            return (t, store, Err(e.context(&env.names[job.decl.name as usize])));
+            // The diagnostic owns its syntax. A failed run has no more jobs.
+            return (t, Store::default(), Err(e.context(&env.names[job.decl.name as usize])));
         }
-        if store.size() > STORE_BYTES {
-            store.clear();
+        if size > budget.bytes {
+            if oversized {
+                store.release_values();
+            } else {
+                store.clear();
+            }
             t.rewind(base);
         }
     }
@@ -1222,6 +1302,31 @@ mod tests {
         }).unwrap();
         input.flush().unwrap();
         assert!(input.env.decls.contains_key(&first) && input.env.decls.contains_key(&second));
+    }
+
+    #[test]
+    fn large_checking_release_is_taken_once_even_on_error() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+
+        for accepted in [true, false] {
+            let mut input = input_with(1);
+            let prop = input.t.node(Node::Sort(0));
+            let bound = input.t.node(Node::Bound(0));
+            let value = input.t.node(Node::Lam(prop, bound));
+            let ty = if accepted { input.t.node(Node::Pi(prop, prop)) } else { prop };
+            let name = input.env.name("f");
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty }, value,
+                hints: Hints::Abbrev, safety: Safety::Safe,
+            }).unwrap();
+            // A budget the size of an empty store exercises a real release with a small declaration.
+            input.submit(Store::default().size()).unwrap();
+            assert!(!input.take_large_checking_release());
+            assert_eq!(input.flush().is_ok(), accepted);
+            assert!(input.take_large_checking_release());
+            assert!(!input.take_large_checking_release());
+        }
     }
 
     #[test]
@@ -1526,8 +1631,8 @@ mod tests {
     #[test]
     fn excluded_axioms_are_still_accepted() {
         for source in [
-            include_str!("../verification/counterexamples/axiom-false.ndjson"),
             include_str!("../verification/counterexamples/sorry-axiom.ndjson"),
+            include_str!("../verification/counterexamples/excluded-axiom-use.ndjson"),
         ] {
             for threads in [1, 2, 16] {
                 input_with(threads).read(source.as_bytes(), None).unwrap();
@@ -1550,32 +1655,45 @@ mod tests {
         }
     }
     #[test]
-    fn proposition_valued_string_literals_typecheck_but_do_not_expand() {
+    fn proposition_valued_string_package_rejects_literals_and_does_not_expand() {
         let source = include_str!("../verification/counterexamples/string-ordinary.ndjson");
-        let mut generated = String::new();
+        let mut package = String::new();
+        let mut literals = String::new();
         let mut doc = crate::json::Document::default();
         for line in source.lines() {
             let record = doc.parse(line).unwrap();
             if let Some(def) = record.get("def") {
                 let name = def.field("name").unwrap().as_u64().unwrap();
                 if name == 1_000_000_000_004 {
-                    generated.push_str(r#"{"ie":1000000000100,"sort":0}
+                    package.push_str(r#"{"ie":1000000000100,"sort":0}
 {"axiom":{"name":1000000000004,"levelParams":[],"type":1000000000100,"isUnsafe":false}}
 "#);
                     continue;
                 }
                 if name == 1_000_000_000_017 {
-                    generated.push_str(r#"{"axiom":{"name":1000000000017,"levelParams":[],"type":1000000000014,"isUnsafe":false}}
+                    package.push_str(r#"{"axiom":{"name":1000000000017,"levelParams":[],"type":1000000000014,"isUnsafe":false}}
 "#);
                     continue;
                 }
+                if [1_000_000_000_019, 1_000_000_000_021, 1_000_000_000_023].contains(&name) {
+                    literals.push_str(line);
+                    literals.push('\n');
+                    continue;
+                }
             }
-            generated.push_str(line);
-            generated.push('\n');
+            package.push_str(line);
+            package.push('\n');
         }
         for threads in [1, 2, 4] {
+            let error = input_with(threads)
+                .read(format!("{package}{literals}").as_bytes(), None)
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("string literal requires the canonical String package"),
+                "{error}"
+            );
             let mut input = input_with(threads);
-            input.read(generated.as_bytes(), None).unwrap();
+            input.read(package.as_bytes(), None).unwrap();
             let char_ = input.t.constant(input.env.name("Char"), &[]);
             let nil = input.t.constant(input.env.name("List.nil"), &[0]);
             let list = input.t.app(nil, char_);
