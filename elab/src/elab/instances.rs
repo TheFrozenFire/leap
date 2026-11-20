@@ -622,7 +622,9 @@ impl<C: Core> Elab<C> {
             .map_or_else(|| self.m.info().red(decl), |(_, r)| *r);
         if status != Red::Semireducible { return Ok(()); }
         let name = self.m.st_ref().names.display(decl);
-        let msg = if self.m.find(decl).is_some_and(|c| matches!(c.kind, Kind::Def { .. })) {
+        let definition = self.m.find(decl).is_some_and(|c| matches!(c.kind, Kind::Def { .. }));
+        let body_visible = !self.module_file || !self.exporting() || self.has_exposed_body(decl);
+        let msg = if definition && body_visible {
             return self.warn_class_def_reducibility(decl);
         } else if self.m.env().get(decl).is_some_and(|c| matches!(c.kind, Kind::Def { .. })) {
             format!("instance `{name}` must be marked with `@[expose]`")
