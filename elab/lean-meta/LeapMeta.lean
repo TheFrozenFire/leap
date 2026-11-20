@@ -592,6 +592,12 @@ def throwApplyUnification (subject : Nat) (hasConclusion : Bool) (goal term type
     | _ => some m!"'{.ofConstName term.constName!}'"
   Lean.Meta.throwApplyError goal.mvarId! type (if hasConclusion then some conclusion else none) target term?
 
+def throwApplyArity (n : Nat) (type : Expr) : MetaM Unit :=
+  throwError "Applied type takes fewer than {n} arguments:\n{indentExpr type}"
+
+def throwApplyNMismatch (n : Nat) (target type : Expr) : MetaM Unit :=
+  throwError "Type mismatch: target is{indentExpr target}\nbut applied expression has type{indentExpr type}\nafter applying {n} arguments."
+
 def throwApplyAssigned (goal : Expr) : MetaM Unit :=
   goal.mvarId!.checkNotAssigned `apply
 

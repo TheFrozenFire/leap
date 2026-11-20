@@ -131,6 +131,8 @@ pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
     ApplyUnification { subject: ApplySubject, conclusion: bool },
+    ApplyArity(usize),
+    ApplyNMismatch(usize),
     ApplyAssigned,
     ApplyAssignInstance,
     FailedToSynthesize,
@@ -143,6 +145,8 @@ impl LeanThrow {
     pub fn name(self) -> &'static str {
         match self {
             LeanThrow::ApplyUnification { .. } => "Leap.throwApplyUnification",
+            LeanThrow::ApplyArity(_) => "Leap.throwApplyArity",
+            LeanThrow::ApplyNMismatch(_) => "Leap.throwApplyNMismatch",
             LeanThrow::ApplyAssigned => "Leap.throwApplyAssigned",
             LeanThrow::ApplyAssignInstance => "Leap.throwApplyAssignInstance",
             LeanThrow::FailedToSynthesize => "Lean.Meta.throwFailedToSynthesize",

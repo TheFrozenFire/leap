@@ -1285,38 +1285,50 @@ impl<C: Core> Elab<C> {
     }
 
     /// `MVarId.applyN`: `e` applied to exactly `n` new metavariables, its type then unified with the goal `g`'s target
-    /// (`isDefEqApply` with the approximations); the new metavariables, whether unification solved them or not.
-    pub(in crate::elab) fn apply_n(&mut self, g: u32, e: Expr, n: usize) -> R<Vec<u32>> {
-        let target = self.enter_goal(g);
-        let ety = self.m.infer(e)?;
-        let (ms, _, t) = self.meta_telescope(ety, n);
-        if ms.len() != n {
-            return err(format!("Applied type takes fewer than {n} arguments:\n  {}", self.show(t)));
-        }
-        if !self.approx_def_eq(t, target).unwrap_or(false) {
-            return err(format!("Type mismatch: target is\n  {}\nbut applied expression has type\n  {}\nafter applying {n} arguments.",
-                self.show(target), self.show(t)));
-        }
-        let v = self.m.st().beta(e, &ms);
-        self.m.assign(g, v);
-        Ok(ms.iter().map(|&m| self.mvar_id(m)).collect())
+    /// under the requested approximation policy. Return every argument metavariable, including assigned ones.
+    pub(in crate::elab) fn apply_n(&mut self, g: u32, e: Expr, n: usize, approx: bool) -> R<Goals> {
+        self.with_apply_goal(g, |me, target| {
+            let ety = me.m.infer(e)?;
+            let (ms, _, t) = me.meta_telescope(ety, n);
+            if ms.len() != n {
+                let text = format!("Applied type takes fewer than {n} arguments:\n  {}", me.show(t));
+                return Err(me.apply_error(crate::meta::LeanThrow::ApplyArity(n), vec![t], text));
+            }
+            if !me.is_def_eq_apply(t, target, approx) {
+                let text = format!("Type mismatch: target is\n  {}\nbut applied expression has type\n  {}\nafter applying {n} arguments.",
+                    me.show(target), me.show(t));
+                return Err(me.apply_error(crate::meta::LeanThrow::ApplyNMismatch(n), vec![target, t], text));
+            }
+            let v = me.m.st().beta(e, &ms);
+            me.m.assign(g, v);
+            Ok(ms.iter().map(|&m| me.mvar_id(m)).collect())
+        })
     }
 
-    pub(super) fn apply_core_cfg(&mut self, g: u32, e: Expr, cfg: ApplyConfig, subject: crate::meta::ApplySubject) -> R<Goals> {
+    fn is_def_eq_apply(&mut self, a: Expr, b: Expr, approx: bool) -> bool {
+        if approx { self.approx_def_eq(a, b) } else { self.m.is_def_eq(a, b) }.unwrap_or(false)
+    }
+
+    fn with_apply_goal(&mut self, g: u32, f: impl FnOnce(&mut Self, Expr) -> R<Goals>) -> R<Goals> {
         let outer = self.m.lctx();
-        let ctx = self.m.mdecl(g).lctx;
+        let decl = self.m.mdecl(g);
+        let (ctx, target) = (decl.lctx, decl.ty);
         self.m.set_lctx(ctx);
-        let result = self.apply_in_context(g, e, cfg, subject);
+        let result = if self.m.is_assigned(g) {
+            let goal = self.m.st().mvar(g);
+            Err(self.apply_error(crate::meta::LeanThrow::ApplyAssigned, vec![goal], "the goal has already been assigned".into()))
+        } else {
+            f(self, target)
+        };
         self.m.set_lctx(outer);
         result
     }
 
-    fn apply_in_context(&mut self, g: u32, e: Expr, cfg: ApplyConfig, subject: crate::meta::ApplySubject) -> R<Goals> {
-        if self.m.is_assigned(g) {
-            let goal = self.m.st().mvar(g);
-            return Err(self.apply_error(crate::meta::LeanThrow::ApplyAssigned, vec![goal], "the goal has already been assigned".into()));
-        }
-        let target = self.m.mdecl(g).ty;
+    pub(super) fn apply_core_cfg(&mut self, g: u32, e: Expr, cfg: ApplyConfig, subject: crate::meta::ApplySubject) -> R<Goals> {
+        self.with_apply_goal(g, |me, target| me.apply_in_context(g, e, target, cfg, subject))
+    }
+
+    fn apply_in_context(&mut self, g: u32, e: Expr, target: Expr, cfg: ApplyConfig, subject: crate::meta::ApplySubject) -> R<Goals> {
         let ety = self.m.infer(e)?;
         let (num, mvar_head) = self.expected_num_args(ety);
         let start = if mvar_head {
@@ -1329,8 +1341,7 @@ impl<C: Core> Elab<C> {
         for i in start..=num {
             let s = self.m.save();
             let (ms, bis, t) = self.meta_telescope(ety, i);
-            let unifies = if cfg.approx { self.approx_def_eq(t, target) } else { self.m.is_def_eq(t, target) };
-            if unifies.unwrap_or(false) {
+            if self.is_def_eq_apply(t, target, cfg.approx) {
                 found = Some((ms, bis));
                 break;
             }
@@ -2666,6 +2677,26 @@ mod apply_tests {
         assert_eq!(m.assignment(inner), Some(version));
         assert!(m.checked_assign(outer, version).unwrap());
         assert_eq!(m.assignment(outer), Some(local));
+    }
+
+    #[test]
+    fn apply_n_restores_the_caller_context_and_checks_existing_assignments() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let outer = el.m.lctx();
+        let prop = el.m.st.prop();
+        let ty = el.m.push_local(Name::ANON, prop, None, BI::Default, false);
+        let proof = el.m.push_local(Name::ANON, ty, None, BI::Default, false);
+        let goal = el.m.new_mvar(ty, MKind::SyntheticOpaque);
+        let g = el.mvar_id(goal);
+        el.m.set_lctx(outer);
+        assert!(el.apply_n(g, proof, 1, false).is_err());
+        assert_eq!(el.m.lctx(), outer);
+        assert!(el.m.assignment(g).is_none());
+        assert!(el.apply_n(g, proof, 0, false).unwrap().is_empty());
+        assert_eq!(el.m.lctx(), outer);
+        assert!(el.apply_n(g, ty, 0, true).is_err());
+        assert_eq!(el.m.assignment(g), Some(proof));
+        assert_eq!(el.m.lctx(), outer);
     }
 
     #[test]

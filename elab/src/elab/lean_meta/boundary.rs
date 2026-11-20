@@ -1452,6 +1452,8 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
             if let crate::meta::LeanThrow::ApplyUnification { subject, conclusion } = lean {
                 fixed.push(State(bx(*subject as usize)));
                 fixed.push(State(bx(usize::from(*conclusion))));
+            } else if let crate::meta::LeanThrow::ApplyArity(n) | crate::meta::LeanThrow::ApplyNMismatch(n) = lean {
+                fixed.push(State(bx(*n)));
             }
             fixed.extend(args.iter().map(|&x| State(expr(&mut rt.host, x))));
             fixed
