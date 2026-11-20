@@ -2871,6 +2871,59 @@ impl<C: Core> Elab<C> {
         result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
     }
 
+    /// `elabRewriteConfig` runs the registered configuration evaluators, including their
+    /// completion info, field references and per-item error recovery.
+    pub(super) fn rw_config(&mut self, cfg: &Stx, goals: &[u32]) -> R<super::tactic::RewriteConfig> {
+        use crate::meta::{Transparency as T, kabstract::Occurrences};
+        use super::tactic::RewriteConfig;
+        if cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0 {
+            return Ok(RewriteConfig::default());
+        }
+        let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::error("rewrite configuration requires the Lean meta layer"))?;
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let roots: Vec<_> = goals.iter().map(|&g| self.m.st().mvar(g)).collect();
+        let recover = self.tactic_recover as u64;
+        let result = messages::run_frame(rt, cfg, self.m.lctx(), &roots, |rt, spec| {
+            let f = fun(rt, "Leap.rewriteConfig");
+            let cfg = env::State(syntax::to_lean(&mut rt.host, cfg));
+            let goals = env::State(lean_goals(&mut rt.host, goals));
+            rt.call_borrowing(f, &[spec as u64, cfg.0 as u64, goals.0 as u64, recover, bx(0) as u64])
+        });
+        rt.host.elab = caller;
+        let value = result.map_err(|Trap(text)| crate::meta::Ex::error(text))?;
+        let (transparency, offset_constraints, occs) = unsafe {
+            let tail = ctor_get(value.0, 1);
+            (unbx(ctor_get(value.0, 0)), unbx(ctor_get(tail, 0)) != 0, ctor_get(tail, 1))
+        };
+        let transparency = match transparency {
+            0 => T::All, 1 => T::Default, 2 => T::Reducible,
+            3 => T::Instances, 4 => T::None, 5 => T::Implicit,
+            _ => return err("invalid Lean transparency mode"),
+        };
+        let occurrences = if is_scalar(occs) {
+            Occurrences::All
+        } else {
+            let mut list = unsafe { ctor_get(occs, 0) };
+            let mut indices = Vec::new();
+            while !is_scalar(list) {
+                let i = unsafe { ctor_get(list, 0) };
+                if is_scalar(i) {
+                    indices.push(unbx(i) as u64);
+                } else if let Some(n) = num_traits::ToPrimitive::to_u64(&lean_rt::prims::num::big(i)) {
+                    indices.push(n);
+                }
+                list = unsafe { ctor_get(list, 1) };
+            }
+            match unsafe { tag(occs) } {
+                1 => Occurrences::Pos(indices),
+                2 => Occurrences::Neg(indices),
+                _ => return err("invalid Lean occurrence selector"),
+            }
+        };
+        Ok(RewriteConfig { transparency, offset_constraints, occurrences })
+    }
+
     /// Diagnostic goal rendering through the same Lean printer as unsolved-goal messages.
     pub(super) fn instance_diagnostic(&mut self, diagnostic: super::instances::InstanceDiagnostic) -> R<String> {
         use super::instances::InstanceDiagnostic as D;

@@ -228,7 +228,7 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.conv_rewrite || k == kk.conv_rw || k == kk.conv_erw {
             let erw = k == kk.conv_erw;
-            let mut cfg = self.rw_config(&stx.arg(1))?;
+            let mut cfg = self.rw_config(&stx.arg(1), goals)?;
             if erw { cfg.transparency = T::Default; }
             return self.with_rw_rules(stx, &stx.arg(2), goals, |me, rule, symm, gs| {
                 let g = me.main_goal(gs)?;

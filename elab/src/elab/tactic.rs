@@ -401,7 +401,7 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.tactic_rw || k == kk.tactic_rewrite || k == kk.tactic_erw {
             let erw = k == kk.tactic_erw;
-            let mut cfg = self.rw_config(&stx.arg(1))?;
+            let mut cfg = self.rw_config(&stx.arg(1), goals)?;
             if erw { cfg.transparency = T::Default; }
             self.tac_rewrite(stx, &stx.arg(2), &stx.arg(3), &cfg, goals)?;
             if k != self.k.tactic_rewrite {
@@ -1688,138 +1688,6 @@ impl<C: Core> Elab<C> {
     /// Lean's `MVarId.intro`: the goal becomes `fun x => ?g'` (or `let`).
     pub(super) fn intro1(&mut self, g: u32, name: Option<Name>) -> R<u32> {
         Ok(self.intro_n(g, 1, name.as_slice(), false, false)?.1)
-    }
-
-    /// Lean's `elabRewriteConfig` (`declare_config_elab` for `Rewrite.Config`): the defaults, a whole
-    /// `(config := c)`, then each `(field := v)`, `+field` or `-field`; the fields read off the values' constructors.
-    pub(super) fn rw_config(&mut self, cfg: &Syntax) -> R<RewriteConfig> {
-        let mut result = RewriteConfig::default();
-        for item in cfg.arg(0).args() {
-            let it = item.arg(0);
-            // The field as written, a macro's hygienic identifier included.
-            let key = it.arg(1).ident_name().map(|n| {
-                let n = self.m.st().names.erase_macro_scopes(n);
-                self.m.st_ref().names.display(n).to_string()
-            }).unwrap_or_default();
-            if it.kind() == self.k.pos_config_item || it.kind() == self.k.neg_config_item {
-                let on = it.kind() == self.k.pos_config_item;
-                match key.as_str() {
-                    "offsetCnstrs" => result.offset_constraints = on,
-                    _ => return err(format!("rw: configuration `{}{key}` not supported", if on { "+" } else { "-" })),
-                }
-                continue;
-            }
-            match key.as_str() {
-                "config" => {
-                    let ty = self.cnst_named("Lean.Meta.Rewrite.Config", &[]);
-                    let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
-                    let v = self.m.instantiate_mvars(v);
-                    let v = self.m.whnf(v);
-                    let (f, args) = self.m.st_ref().app_args(v);
-                    let args = args.to_vec();
-                    if self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c).to_string()).as_deref() != Some("Lean.Meta.Rewrite.Config.mk") || args.len() != 4 {
-                        return err("rw: a configuration expected");
-                    }
-                    result.transparency = self.transparency_value(args[0])?;
-                    result.offset_constraints = self.bool_value(args[1])?;
-                    result.occurrences = self.occs_value(args[2])?;
-                    self.apply_new_goals_value(args[3])?;
-                }
-                "offsetCnstrs" => {
-                    let ty = self.cnst_named("Bool", &[]);
-                    let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
-                    result.offset_constraints = self.bool_value(v)?;
-                }
-                "newGoals" => {
-                    let ty = self.cnst_named("Lean.Meta.ApplyNewGoals", &[]);
-                    let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
-                    self.apply_new_goals_value(v)?;
-                }
-                "occs" => {
-                    let ty = self.cnst_named("Lean.Meta.Occurrences", &[]);
-                    let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
-                    let v = self.m.instantiate_mvars(v);
-                    result.occurrences = self.occs_value(v)?;
-                }
-                "transparency" => {
-                    let ty = self.cnst_named("Lean.Meta.TransparencyMode", &[]);
-                    let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
-                    let v = self.m.instantiate_mvars(v);
-                    result.transparency = self.transparency_value(v)?;
-                }
-                _ => return err(format!("rw: configuration `{key}` not supported")),
-            }
-        }
-        Ok(result)
-    }
-
-    /// The constructor name of the value `v` (up to `whnf`), and its arguments.
-    fn value_ctor(&mut self, v: Expr) -> (Option<String>, Vec<Expr>) {
-        let v = self.m.whnf(v);
-        let (f, args) = self.m.st_ref().app_args(v);
-        let args = args.to_vec();
-        (self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c).to_string()), args)
-    }
-
-    fn occs_value(&mut self, v: Expr) -> R<Occurrences> {
-        Ok(match self.value_ctor(v) {
-            (Some(c), args) if c == "Lean.Meta.Occurrences.all" && args.is_empty() => Occurrences::All,
-            (Some(c), args) if c == "Lean.Meta.Occurrences.pos" && args.len() == 1 => Occurrences::Pos(self.nat_list(args[0])?),
-            (Some(c), args) if c == "Lean.Meta.Occurrences.neg" && args.len() == 1 => Occurrences::Neg(self.nat_list(args[0])?),
-            _ => return err(format!("rw: occurrences expected, not {}", self.show(v))),
-        })
-    }
-
-    fn transparency_value(&mut self, v: Expr) -> R<T> {
-        Ok(match self.value_ctor(v).0.as_deref() {
-            Some("Lean.Meta.TransparencyMode.all") => T::All,
-            Some("Lean.Meta.TransparencyMode.default") => T::Default,
-            Some("Lean.Meta.TransparencyMode.reducible") => T::Reducible,
-            Some("Lean.Meta.TransparencyMode.instances") => T::Instances,
-            Some("Lean.Meta.TransparencyMode.implicit") => T::Implicit,
-            _ => return err(format!("rw: a transparency expected, not {}", self.show(v))),
-        })
-    }
-
-    fn bool_value(&mut self, v: Expr) -> R<bool> {
-        match self.value_ctor(v).0.as_deref() {
-            Some("Bool.true") => Ok(true),
-            Some("Bool.false") => Ok(false),
-            _ => err("rw: a Boolean expected"),
-        }
-    }
-
-    fn apply_new_goals_value(&mut self, v: Expr) -> R<ApplyNewGoals> {
-        match self.value_ctor(v).0.as_deref() {
-            Some("Lean.Meta.ApplyNewGoals.nonDependentFirst") => Ok(ApplyNewGoals::NonDependentFirst),
-            Some("Lean.Meta.ApplyNewGoals.nonDependentOnly") => Ok(ApplyNewGoals::NonDependentOnly),
-            Some("Lean.Meta.ApplyNewGoals.all") => Ok(ApplyNewGoals::All),
-            _ => err("apply new-goal order expected"),
-        }
-    }
-
-    /// The natural numbers of a `List Nat` value, up to `whnf`.
-    fn nat_list(&mut self, mut e: Expr) -> R<Vec<u64>> {
-        let mut out = Vec::new();
-        loop {
-            let w = self.m.whnf(e);
-            let (f, args) = self.m.st_ref().app_args(w);
-            let args = args.to_vec();
-            let c = self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c).to_string());
-            match (c.as_deref(), args.len()) {
-                (Some("List.nil"), 1) => return Ok(out),
-                (Some("List.cons"), 3) => {
-                    let n = self.m.whnf(args[1]);
-                    match self.m.st_ref().get(n) {
-                        E::Nat(index) => out.push(index),
-                        E::BigNat(_) => {} // Beyond every addressable occurrence.
-                        _ => return err("rw: occurrence expected"),
-                    }
-                    e = args[2];
-                }
-                _ => return err("rw: a list of occurrences expected"),
-            }
-        }
     }
 
     /// Lean's `getDoHaveVars` for a `have` declaration: its name (`this` without one), or the

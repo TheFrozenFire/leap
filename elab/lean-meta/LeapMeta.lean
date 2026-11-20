@@ -1051,6 +1051,14 @@ def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : S
       fun ex => return .failed (← Tactic.getGoals) ex
     run.run { elaborator, recover } |>.run' { goals }
 
+/-- Evaluate rewrite's generated configuration elaborator in the calling tactic context. -/
+def rewriteConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
+    IO (Out (TransparencyMode × Bool × Meta.Occurrences)) :=
+  runFrame s do
+    let run := Tactic.elabRewriteConfig cfg
+    let config ← run.run { elaborator := ``Tactic.evalRewriteSeq, recover } |>.run' { goals }
+    return (config.transparency, config.offsetCnstrs, config.occs)
+
 /-- The term elaborator `elabFn` on `stx` with expected type `expectedType?`: the term, its metavariables
 instantiated; the synthetic metavariables it leaves pending go back to the native caller (`Out.pending`). -/
 def runTerm (s : FrameSpec) (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr) : IO (Out Expr) :=
