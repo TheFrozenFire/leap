@@ -318,37 +318,10 @@ pub(super) fn exit_config<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Option<cra
     Ok(())
 }
 
-/// `e` with each free variable whose Lean ID the current context declares with another of the engine's variables (a
-/// declaration Lean code replaced, `fvar_alts`) as the context's: in Lean an ID means the declaration the context has.
+/// Interpret the free variable names of a Lean expression in the caller's local context.
 pub(super) fn in_context<C: Core>(rt: &mut Rt<H<C>>, e: Expr) -> Expr {
-    if rt.host.hs.fvar_alts.is_empty() || !rt.host.elab().m.st_ref().has_fvar(e) {
-        return e;
-    }
-    let groups: Vec<Vec<u32>> = rt.host.hs.fvar_alts.values().cloned().collect();
     let m = &mut rt.host.elab().m;
-    let have: rustc_hash::FxHashSet<u32> = m.ctx_fvars(m.lctx()).into_iter().collect();
-    let mut map = rustc_hash::FxHashMap::default();
-    for g in groups {
-        if let Some(&x) = g.iter().find(|y| have.contains(y)) {
-            for &y in &g {
-                if y != x {
-                    map.insert(y, x);
-                }
-            }
-        }
-    }
-    if map.is_empty() {
-        return e;
-    }
-    m.st().replace(e, &mut |st, s, _| {
-        if !st.has_fvar(s) {
-            return Some(s);
-        }
-        match st.get(s) {
-            E::FVar(y) => map.get(&y).map(|&x| st.fvar(x)),
-            _ => None,
-        }
-    })
+    m.fvars_in_context(m.lctx(), e)
 }
 
 /// Add the caller's auxiliary declarations (`LocalContext.auxDeclToFullName` of `meta_ctx`'s local context, borrowed)
@@ -763,15 +736,16 @@ fn synth_instance_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let mut v = Vec::new();
         for i in 0..array_size(arr) {
             let fv = to_expr(&mut rt.host, ctor_get(array_get(arr, i), 1))?;
-            if let E::FVar(x) = rt.host.elab().m.st_ref().get(fv) {
-                v.push(x);
+            let st = rt.host.elab().m.st_ref();
+            if let E::FVar(x) = st.get(fv) {
+                v.push(st.fvar_root(x));
             }
         }
         v
     };
     let m = &mut rt.host.elab().m;
     let c = m.lctx();
-    let left_out: Vec<u32> = m.ctx_insts(c).into_iter().filter(|x| !lean_insts.contains(x)).collect();
+    let left_out: Vec<u32> = m.ctx_insts(c).into_iter().filter(|&x| !lean_insts.contains(&m.st_ref().fvar_root(x))).collect();
     if !left_out.is_empty() {
         let c2 = m.ctx_erase(c, &left_out);
         m.set_lctx(c2);

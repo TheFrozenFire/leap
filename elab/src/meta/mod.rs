@@ -1250,7 +1250,7 @@ impl Meta {
 
     /// Read an open term produced in another local context using this context's
     /// declarations for the same Lean free variables. Unrelated variables stay free.
-    fn fvars_in_context(&mut self, ctx: Ctx, e: Expr) -> Expr {
+    pub(crate) fn fvars_in_context(&mut self, ctx: Ctx, e: Expr) -> Expr {
         if self.st.fvar_alias.is_empty() || !self.st.has_fvar(e) || ctx == UNDECLARED || ctx.0 == 0 {
             return e;
         }

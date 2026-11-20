@@ -195,6 +195,11 @@ fn check_binding_context() {
     for binders in [true, false] {
         assert_eq!(super::super::boundary::eq_go(rt, &[left as u64, right as u64], binders).unwrap(), 1);
     }
+    let left_ctx = to_ctx(rt, contexts[0]).unwrap();
+    let right_ctx = to_ctx(rt, contexts[1]).unwrap();
+    let moved = FxHashMap::default();
+    assert_eq!(to_expr_moved(rt, left_ctx, right, &moved).unwrap(), to_expr(&mut rt.host, left).unwrap());
+    assert_eq!(to_expr_moved(rt, right_ctx, left, &moved).unwrap(), to_expr(&mut rt.host, right).unwrap());
     dec(left);
     dec(right);
     // Each context names its own declaration.

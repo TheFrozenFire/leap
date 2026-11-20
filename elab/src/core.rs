@@ -161,6 +161,7 @@ pub trait Core: 'static {
     /// Whether variable `x` is in context `c`, and how many variables `c` has.
     fn ctx_contains(&self, c: Ctx, x: u32) -> bool;
     fn local_fvar(&self, c: Ctx, x: u32) -> Option<u32>;
+    fn fvars_in_context(&mut self, c: Ctx, e: Expr) -> Expr;
     fn ctx_len(&self, c: Ctx) -> u32;
     fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32>;
     /// The last declaration of `c` and its persistent prefix.
@@ -659,6 +660,9 @@ impl Core for Meta {
     }
     fn local_fvar(&self, c: Ctx, x: u32) -> Option<u32> {
         Meta::local_fvar(self, c, x)
+    }
+    fn fvars_in_context(&mut self, c: Ctx, e: Expr) -> Expr {
+        Meta::fvars_in_context(self, c, e)
     }
     fn ctx_contains(&self, c: Ctx, x: u32) -> bool {
         Meta::ctx_contains(self, c, x)

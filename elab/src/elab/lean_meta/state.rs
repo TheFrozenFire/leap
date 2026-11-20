@@ -888,7 +888,8 @@ fn retyped<C: Core>(rt: &mut Rt<MetaHost<C>>, j: u32, old: Option<O>, d: O, move
     if old.is_some_and(|o| unsafe { ctor_get(o, 2) == ctor_get(d, 2) }) {
         return Ok(false);
     }
-    let ty = to_expr_moved(rt, unsafe { ctor_get(d, 2) }, moved)?;
+    let ctx = rt.host.elab().m.mdecl(j).lctx;
+    let ty = to_expr_moved(rt, ctx, unsafe { ctor_get(d, 2) }, moved)?;
     let m = &mut rt.host.elab().m;
     let a = m.mdecl(j).ty;
     let (a, b) = (m.instantiate_mvars(a), m.instantiate_mvars(ty));
@@ -897,8 +898,9 @@ fn retyped<C: Core>(rt: &mut Rt<MetaHost<C>>, j: u32, old: Option<O>, d: O, move
 
 /// The store term of `o` with the metavariables `moved` maps replaced: terms made through a name before this
 /// synchronization gave it a metavariable of its own.
-fn to_expr_moved<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, moved: &FxHashMap<Expr, Expr>) -> R<Expr> {
+fn to_expr_moved<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: Ctx, o: O, moved: &FxHashMap<Expr, Expr>) -> R<Expr> {
     let e = to_expr(&mut rt.host, o)?;
+    let e = rt.host.elab().m.fvars_in_context(ctx, e);
     if moved.is_empty() {
         return Ok(e);
     }
@@ -1097,7 +1099,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 && (undeclared || rt.host.hs.generated_mvar_name(j, k) || rt.host.hs.mvar_index.get(&j) == Some(&lean_index))
             {
                 let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
-                let ty = to_expr_moved(rt, unsafe { ctor_get(d, 2) }, &moved)?;
+                let ty = to_expr_moved(rt, c, unsafe { ctor_get(d, 2) }, &moved)?;
                 let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
                 let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
                 let mdepth = unbx(unsafe { ctor_get(d, 3) }) as u32;
@@ -1120,7 +1122,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 rt.host.hs.retired.remove(&NameKey(k));
                 rt.host.hs.mvar_index.insert(j, lean_index);
                 let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
-                let ty = to_expr_moved(rt, unsafe { ctor_get(d, 2) }, &moved)?;
+                let ty = to_expr_moved(rt, c, unsafe { ctor_get(d, 2) }, &moved)?;
                 let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
                 let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
                 let mdepth = unbx(unsafe { ctor_get(d, 3) }) as u32;
@@ -1139,7 +1141,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 continue;
             }
             let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
-            let ty = to_expr_moved(rt, unsafe { ctor_get(d, 2) }, &moved)?;
+            let ty = to_expr_moved(rt, c, unsafe { ctor_get(d, 2) }, &moved)?;
             let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
             let kind = kind_of(unsafe { *ctor_scalar(d, 7, 0) });
             let saved = rt.host.elab().m.lctx();
@@ -1173,7 +1175,8 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             let Some(&j) = rt.host.hs.mvar_of.get(&NameKey(k)) else {
                 return trap(format!("assignment of unknown metavariable {}", name_string(k)));
             };
-            let v = to_expr_moved(rt, v, &moved)?;
+            let ctx = rt.host.elab().m.mdecl(j).lctx;
+            let v = to_expr_moved(rt, ctx, v, &moved)?;
             rt.host.elab().m.set_assignment(j, v);
             open.remove(&j);
         }
