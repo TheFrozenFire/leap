@@ -26,6 +26,27 @@ mod tests {
     use crate::expr::{KV, KVal};
 
     #[test]
+    fn smart_unfolding_annotations_round_trip_in_module_definitions() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let mut term = prop;
+        for key in ["sunfoldMatchAlt", "noindex", "sunfoldMatch", "borrowed"] {
+            let k = st.names.of(key);
+            let kv = st.kv(&[(k, KVal::Bool(true))]);
+            term = st.mdata(kv, term);
+        }
+        let other = st.names.of("Other.sunfoldMatch");
+        let kv = st.kv(&[(other, KVal::Bool(true))]);
+        let annotated = st.mdata(kv, term);
+        assert_eq!(crate::env::strip_unexported_mdata(&mut st, annotated), term);
+        let c = Const { name: st.names.of("f._sunfold"), lparams: vec![], ty: prop,
+            kind: Kind::Def { value: annotated, hints: Hints::Abbrev }, unsafe_: false };
+        let packet = Writer::module(&st, &[&c], &FxHashMap::default());
+        let (_, cs) = crate::ingest::read_module(st, &packet);
+        assert_eq!(cs[0].value(), Some(term));
+    }
+
+    #[test]
     fn transport_preserves_metadata_and_keeps_module_exports_identical() {
         let mut st = Store::empty();
         let n = st.names.of("transport");
@@ -261,12 +282,9 @@ impl<'a> Writer<'a> {
                 }
                 continue;
             }
-            // Of metadata, only the compiler's `borrowed` annotations and `noindex` are written, as stock's exports
-            // keep them.
             if let E::MData(kv, y) = node
                 && !self.metadata
-                && !st.is_borrowed(kv)
-                && !crate::meta::discr::is_noindex(st, kv)
+                && !st.is_exported_mdata(kv)
             {
                 let i = self.exprs[&y];
                 self.exprs.insert(x, i);
@@ -350,7 +368,7 @@ impl<'a> Writer<'a> {
                 self.nat(y);
             }
             E::FVar(_) | E::MVar(_) => panic!("a module's output mentions a free variable or a metavariable"),
-            E::MData(kv, y) if self.metadata || crate::meta::discr::is_noindex(st, kv) => {
+            E::MData(kv, y) if self.metadata || !st.is_borrowed(kv) => {
                 use crate::expr::KVal;
                 let entries = st.ex.kvs[kv.0 as usize].to_vec();
                 let keys: Vec<_> = entries.iter().map(|(key, value)| {
