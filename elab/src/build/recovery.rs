@@ -104,11 +104,17 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
             (Some(libc::SIGABRT), _) | (None, Some(101)) if panic_file.exists() => Cause::Panic(fs::read_to_string(&panic_file)?),
             (Some(sig @ (libc::SIGSEGV | libc::SIGBUS | libc::SIGABRT | libc::SIGFPE | libc::SIGILL)), _) => Cause::Signal(sig),
             (None, Some(n)) if n == 128 + libc::SIGSEGV => Cause::Signal(libc::SIGSEGV),
-            _ => return Ok(code),
+            _ => {
+                if !result.success() { eprintln!("file build worker terminated: {result}"); }
+                return Ok(code);
+            }
         };
         let bytes = match fs::read(&active_file) {
             Ok(bytes) => bytes,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(code),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("file build worker crashed outside an active module: {}", cause.reason());
+                return Ok(code);
+            }
             Err(err) => return Err(err),
         };
         let Position { module, phase } = serde_json::from_slice(&bytes)?;
@@ -117,7 +123,10 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
             Phase::Build => (&mut failure.build, "build"),
             Phase::StandIn => (&mut failure.stand_in, "stand-in"),
         };
-        if slot.is_some() { return Ok(code); }
+        if slot.is_some() {
+            eprintln!("module {module}: repeated fault during {stage}: {}", cause.reason());
+            return Ok(code);
+        }
         eprintln!("module {module}: {} during {stage}, replaying file build: {}", cause.stage(), cause.reason());
         *slot = Some(cause);
         remove_outputs(out, &module)?;
@@ -126,11 +135,7 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
 
 pub(super) fn remove_outputs(out: &Path, module: &str) -> std::io::Result<()> {
     for suffix in ["bin", "jsonl", "entries", "diff.json"] {
-        match fs::remove_file(out.join(format!("{module}.{suffix}"))) {
-            Ok(()) => {}
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => return Err(err),
-        }
+        remove_if_present(&out.join(format!("{module}.{suffix}")))?;
     }
     Ok(())
 }
