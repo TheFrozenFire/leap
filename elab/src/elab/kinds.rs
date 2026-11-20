@@ -242,6 +242,7 @@ kinds! {
     tactic_exact = "Lean.Parser.Tactic.exact",
     tactic_refine = "Lean.Parser.Tactic.refine",
     tactic_apply = "Lean.Parser.Tactic.apply",
+    tactic_intro_match = "Lean.Parser.Tactic.introMatch",
     tactic_intro = "Lean.Parser.Tactic.intro",
     tactic_rfl = "Lean.Parser.Tactic.tacticRfl",
     tactic_constructor = "Lean.Parser.Tactic.constructor",

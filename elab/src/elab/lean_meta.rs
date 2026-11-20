@@ -2468,10 +2468,14 @@ impl<C: Core> Elab<C> {
 
     /// Diagnostic goal rendering through the same Lean printer as unsolved-goal messages.
     pub(crate) fn diagnostic_goals(&mut self, goals: &[u32]) -> Result<String, String> {
+        self.render_goals(goals, "Leap.diagnosticGoalsMessage")
+    }
+
+    pub(super) fn render_goals(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
         let meta = Meta::<C>::get().ok_or("goal rendering requires the Lean meta layer")?;
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let r = meta.goals_message(goals, "Leap.diagnosticGoalsMessage");
+        let r = meta.goals_message(goals, entry);
         meta.rt.host.elab = saved;
         r
     }

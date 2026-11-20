@@ -37,27 +37,18 @@ impl<C: Core> Elab<C> {
     /// `intros xs*` (all binders, inaccessible, when no names are given).
     pub(super) fn tac_intros(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
-        let names = self.ident_list(&stx.arg(1));
-        let n = if names.is_empty() {
-            let mut t = self.goal_type(g);
-            let mut n = 0;
-            loop {
-                match self.m.st_ref().get(t) {
-                    E::Pi(_, _, _, b) | E::Let(_, _, _, b, _) => {
-                        n += 1;
-                        t = b;
-                    }
-                    E::MData(_, b) => t = b,
-                    _ => break,
-                }
-            }
-            n
+        let args = stx.arg(1);
+        if args.args().is_empty() {
+            goals[0] = self.intros(g)?;
         } else {
-            names.len()
-        };
-        if n != 0 {
-            let (_, ng) = self.intro_n(g, n, &names, false, false)?;
+            let names = self.ident_list(&args);
+            let (xs, ng) = self.intro_n(g, names.len(), &names, false, false)?;
             goals[0] = ng;
+            self.goal_type(ng);
+            for (stx, x) in args.args().iter().zip(xs) {
+                let fvar = self.m.st().fvar(x);
+                self.add_local_var_info(stx, fvar);
+            }
         }
         Ok(())
     }
@@ -1336,8 +1327,8 @@ impl<C: Core> Elab<C> {
         // `apply funext; intro $x:term` for each, a pattern matched as `intro` matches it.
         for x in names.args() {
             self.apply_const_pub(funext, goals)?;
-            let xs = Syntax::node(self.k.null, vec![x.clone()]);
-            self.tac_intro(&xs, goals)?;
+            let intro = self.ds_tac_intro(x.clone());
+            self.tac_intro(&intro, goals)?;
         }
         Ok(())
     }

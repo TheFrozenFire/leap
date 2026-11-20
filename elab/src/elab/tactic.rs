@@ -154,14 +154,20 @@ impl<C: Core> Elab<C> {
     /// `evalTactic`: the tactic `stx` on `goals`, under its info node (`withTacticInfoContext`) with the unsolved
     /// goals before and after it.
     pub(super) fn eval_tactic(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        self.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_tactic_core(stx, gs))
+    }
+
+    fn with_tactic_info(
+        &mut self, stx: &Syntax, kind: Name, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<()>,
+    ) -> R<()> {
         if stx.is_missing() || !self.info.enabled {
-            return self.eval_tactic_core(stx, goals);
+            return f(self, goals);
         }
         let before = self.unsolved_goals(goals);
         let dump_before = crate::tactic_dump::selected(stx).then(|| crate::tactic_dump::goals(self, &before));
-        let elaborator = super::info_tree::Elaborator::TacticKind(stx.kind());
+        let elaborator = super::info_tree::Elaborator::TacticKind(kind);
         self.push_info_frame();
-        let r = self.eval_tactic_core(stx, goals);
+        let r = f(self, goals);
         let after = self.unsolved_goals(goals);
         let children = self.pop_info_frame();
         let dump = dump_before.map(|before| (before, crate::tactic_dump::goals(self, &after)));
@@ -249,7 +255,10 @@ impl<C: Core> Elab<C> {
             return self.tac_apply(&stx.arg(1), goals);
         }
         if k == kk.tactic_intro {
-            return self.tac_intro(&stx.arg(1), goals);
+            return self.tac_intro(stx, goals);
+        }
+        if k == kk.tactic_intro_match {
+            return self.tac_intro_match(stx, goals);
         }
         if k == kk.tactic_rfl {
             return self.tac_rfl(goals);
@@ -1317,14 +1326,15 @@ impl<C: Core> Elab<C> {
 
     /// `intro x y …`: one binder per name (none or `_` makes an inaccessible name).
     /// Lean's `evalIntro`: `intro` alone introduces one anonymous binder, else each argument in turn.
-    pub(super) fn tac_intro(&mut self, args: &Syntax, goals: &mut Goals) -> R<()> {
-        if args.nargs() == 0 {
-            let g = self.main_goal(goals)?;
-            goals[0] = self.intro1(g, None)?;
-            return Ok(());
+    pub(super) fn tac_intro(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let args = stx.arg(1);
+        if args.args().is_empty() {
+            let underscore = self.m.n("_");
+            return self.intro_step(stx, underscore, None, goals);
         }
-        for t in args.args() {
-            self.intro_arg(t, goals)?;
+        for (index, arg) in args.args().iter().enumerate() {
+            let span = if index == 0 { Syntax::node(self.k.null, vec![stx.arg(0), arg.clone()]) } else { arg.clone() };
+            self.with_tactic_info(&span, self.k.tactic_intro, goals, |me, gs| me.intro_arg(arg, gs))?;
         }
         Ok(())
     }
@@ -1340,32 +1350,54 @@ impl<C: Core> Elab<C> {
             None if h.kind() == self.k.hole => underscore,
             None => return self.intro_pattern(t, goals),
         };
-        let rfl = self.m.n("rfl");
-        let subst = name == rfl;
+        self.intro_step(&h, name, ty.as_ref(), goals)
+    }
+
+    fn intro_step(&mut self, reference: &Syntax, name: Name, ty: Option<&Syntax>, goals: &mut Goals) -> R<()> {
+        let underscore = self.m.n("_");
+        let subst = name == self.m.n("rfl");
         let g = self.main_goal(goals)?;
         let (xs, mut ng) = self.intro_n(g, 1, &[if subst { underscore } else { name }], false, false)?;
+        goals[0] = ng;
         let mut x = xs[0];
+        self.enter_goal(ng);
         if let Some(ty) = ty {
-            let saved = self.m.num_mvars();
-            self.enter_goal(g);
-            let t = self.with_synthesize(|el| el.elab_type(&ty))?;
-            self.enter_goal(ng);
-            let xt = self.m.fdecl(x).ty;
-            if !self.m.is_def_eq(t, xt)? {
-                return err("intro: type mismatch with the provided type annotation");
+            let first_mvar = self.m.num_mvars();
+            let original = self.m.fdecl(x).ty;
+            let annotated = self.with_synthesize(|me| {
+                me.enter_goal(g);
+                let annotated = me.elab_type(ty);
+                me.enter_goal(ng);
+                let annotated = annotated?;
+                me.synthesize(Postpone::Yes)?;
+                me.is_def_eq_guarded(annotated, original);
+                Ok(annotated)
+            })?;
+            if !self.is_def_eq_guarded(annotated, original) {
+                let fvar = self.m.st().fvar(x);
+                return err(format!("Type mismatch: Hypothesis `{}` has type\n  {}\nbut is expected to have type\n  {}\ndue to the provided type annotation",
+                    self.show(fvar), self.show(original), self.show(annotated)));
             }
-            let t = self.m.instantiate_mvars(t);
-            if self.m.collect_mvars(t).iter().any(|&m| m as usize >= saved) {
+            let annotated = self.m.instantiate_mvars(annotated);
+            if self.m.collect_mvars(annotated).iter().any(|&m| m as usize >= first_mvar) {
                 return err("intro: the type annotation has unassigned metavariables");
             }
-            let (subst, g) = self.replace_local_defeq(ng, x, t)?;
-            x = self.m.fvar_id(subst[&x]);
-            ng = g;
+            if self.m.instantiate_mvars(original) != annotated {
+                let (mapping, replaced) = self.replace_local_defeq(ng, x, annotated)?;
+                x = self.m.fvar_id(mapping[&x]);
+                ng = replaced;
+                goals[0] = ng;
+                self.enter_goal(ng);
+            }
         }
+        let fvar = self.m.st().fvar(x);
         if subst {
-            self.enter_goal(ng);
-            let (_, sg) = self.subst_eq(ng, x, Default::default())?;
-            ng = sg;
+            let empty = self.m.st().kv(&[]);
+            let wrapped = self.m.st().mdata(empty, fvar);
+            self.add_term_info(reference, wrapped, None, None, super::info_tree::Elaborator::Anonymous, false);
+            ng = self.subst_eq(ng, x, Default::default())?.1;
+        } else {
+            self.add_local_var_info(reference, fvar);
         }
         goals[0] = ng;
         Ok(())
@@ -1374,47 +1406,42 @@ impl<C: Core> Elab<C> {
     /// `evalArg`'s pattern case: `intro h; match @h with | t => ?_; try clear h`, `h` a fresh hygienic name, the
     /// tactic `match` as `refine no_implicit_lambda% (match …)` (`evalMatch`).
     fn intro_pattern(&mut self, t: &Syntax, goals: &mut Goals) -> R<()> {
-        let h = self.macro_scoped("h");
-        let g = self.main_goal(goals)?;
-        goals[0] = self.intro1(g, Some(h))?;
-        let d = Syntax::node(self.k.explicit, vec![Syntax::atom("@"), Syntax::ident(h)]);
+        let name = self.macro_scoped("h");
+        let h = Syntax::with_info(crate::syntax::Node::Ident(name, vec![]), t.synth_info());
+        let intro = self.ds_tac_intro(h.clone());
+        let discr = Syntax::node(self.k.explicit, vec![Syntax::atom("@"), h.clone()]);
         let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::node(self.k.hole, vec![Syntax::atom("_")])]);
-        let m = self.mk_match_one(d, t.clone(), hole);
-        let m = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), m]);
-        self.tac_refine(&m, goals)?;
-        let clear = Syntax::node(self.k.tactic_clear, vec![Syntax::atom("clear"), Syntax::node(self.k.null, vec![Syntax::ident(h)])]);
-        let s = self.save_elab();
-        let mut gs = goals.clone();
-        match self.eval_tactic(&clear, &mut gs) {
-            Ok(()) => *goals = gs,
-            Err(_) => self.restore_elab(&s),
+        let m = self.mk_match_one(discr, t.clone(), hole);
+        let m = Syntax::node(self.k.tactic_match, m.args().to_vec());
+        let clear = Syntax::node(self.k.tactic_clear, vec![Syntax::atom("clear"), Syntax::node(self.k.null, vec![h])]);
+        let clear = Syntax::node(self.k.tactic_try, vec![Syntax::atom("try"), clear]);
+        let tactic = self.ds_tactic_seq(vec![intro, m, clear]);
+        self.eval_tactic(&tactic, goals)
+    }
+
+    /// `expandMatchAltsIntoMatchTactic` introduces each discriminant before matching all of them.
+    fn tac_intro_match(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let alts = stx.arg(1);
+        let patterns = alts.arg(0).arg(0).arg(1).arg(0);
+        let mut intros = Vec::new();
+        let mut discrs = Vec::new();
+        for _ in patterns.args().iter().step_by(2) {
+            let x = Syntax::ident(self.macro_scoped("x"));
+            intros.push(self.ds_tac_intro(x.clone()));
+            let d = Syntax::node(self.k.explicit, vec![Syntax::atom("@"), x]);
+            if !discrs.is_empty() { discrs.push(Syntax::atom(",")); }
+            discrs.push(Syntax::node(self.k.match_discr, vec![Syntax::node(self.k.null, vec![]), d]));
         }
-        Ok(())
+        let empty = Syntax::node(self.k.null, vec![]);
+        intros.push(Syntax::node(self.k.tactic_match, vec![Syntax::atom("match"), empty.clone(), empty,
+            Syntax::node(self.k.null, discrs), Syntax::atom("with"), alts]));
+        let expanded = self.ds_tactic_seq(intros);
+        self.with_macro_expansion_info(stx, &expanded, |me| me.eval_tactic(&expanded, goals))
     }
 
     /// Lean's `MVarId.intro`: the goal becomes `fun x => ?g'` (or `let`).
     pub(super) fn intro1(&mut self, g: u32, name: Option<Name>) -> R<u32> {
-        let mut t = self.enter_goal(g);
-        if !matches!(self.m.st_ref().get(t), E::Pi(..) | E::Let(..)) {
-            t = self.m.whnf(t);
-        }
-        let (x, body) = match self.m.st_ref().get(t) {
-            E::Pi(n, bi, d, b) => {
-                let name = self.intro_name(name, n);
-                let x = self.m.push_local(name, d, None, bi, false);
-                (x, self.m.st().instantiate1(b, x))
-            }
-            E::Let(n, ty, v, b, _) => {
-                let name = self.intro_name(name, n);
-                let x = self.m.push_local(name, ty, Some(v), BI::Default, false);
-                (x, self.m.st().instantiate1(b, x))
-            }
-            _ => return err("intro: insufficient number of binders"),
-        };
-        let ng = self.new_goal_of(g, body);
-        let v = self.m.mk_lambda(&[x], ng)?;
-        self.m.assign(g, v);
-        Ok(self.mvar_id(ng))
+        Ok(self.intro_n(g, 1, name.as_slice(), false, false)?.1)
     }
 
     /// Lean's `elabRewriteConfig` (`declare_config_elab` for `Rewrite.Config`): the defaults, a whole
