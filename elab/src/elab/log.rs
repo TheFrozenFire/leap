@@ -80,7 +80,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn log_lint(&mut self, option: crate::name::Name, reference: &Syntax, msg: MessageData) -> R<()> {
-        self.emit_message(reference, Severity::Warning, msg.in_context(self.m.lctx), Some(option))
+        self.emit_message(reference, Severity::Warning, msg.in_context(self.m.lctx()), Some(option))
     }
 
     pub(crate) fn log_exception(&mut self, ex: &Ex) -> R<()> {
