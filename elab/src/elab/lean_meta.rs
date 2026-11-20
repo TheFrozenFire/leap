@@ -1696,8 +1696,10 @@ pub fn diagnostic_file<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Resu
 /// The start of the current module of a file build, the file `file` with text `text`: Lean code runs in that file
 /// (its source information spans `text`), after the initializers of the build's modules it imports, as Lean's
 /// import runs them (`env::run_initializers`).
-pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<(), String> {
-    let Some(meta) = Meta::<C>::get() else { return Ok(()) };
+pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: Option<&str>) -> Result<(), String> {
+    let Some(meta) = Meta::<C>::get() else {
+        return if settings.is_none() { Ok(()) } else { Err("Lake options require the module option registry".into()) };
+    };
     if !file_build() {
         return Ok(());
     }
@@ -1713,7 +1715,10 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<
         .and_then(|()| env::run_initializers(rt, e.module))
         .and_then(|()| env::environment(rt, e.module))
         // The linters of the module's imports (`Leap.scopeLinters`).
-        .and_then(|env| rt.call(rt.host.info_fns.scope_linters, &[env.into_object() as u64, bx(0) as u64]))
+        .and_then(|env| {
+            if let Some(settings) = settings { options::apply_module(rt, &env, settings)?; }
+            rt.call(rt.host.info_fns.scope_linters, &[env.into_object() as u64, bx(0) as u64])
+        })
         .and_then(|out| env::est_value(rt, out as O, "the module's linters").map(dec))
         .map_err(|Trap(t)| format!("meta layer: {t}"));
     meta.rt.host.elab = saved;

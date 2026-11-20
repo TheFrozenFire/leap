@@ -176,6 +176,8 @@ def main():
                  inputs / 'parse.jsonl', inputs / 'kernel.ndjson', build]
     if parser_bootstrap is not None:
         build_cmd.extend(['--parser-bootstrap', parser_bootstrap])
+    if not is_core:
+        build_cmd.extend(['--lake-workspace', PROJECTS.get(args.project, PROJECTS['comppoly'])])
     build_cmd.extend(targets)
     try:
         run(build_cmd, env)

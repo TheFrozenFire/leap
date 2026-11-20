@@ -73,6 +73,20 @@ pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over("Lean.Option.get._at_.Lean.Core.getMaxHeartbeats.spec_0", nat_option, Own::Borrow);
 }
 
+/// Configure the module only after its imported initializers have registered their options.
+pub(super) fn apply_module<C: Core>(rt: &mut Rt<MetaHost<C>>, environment: &env::State, settings: &str) -> R<()> {
+    let f = super::fun(rt, "Leap.moduleOptions");
+    let settings = env::State(mk_string(settings));
+    let out = rt.call_borrowing(f, &[environment.0 as u64, settings.0 as u64, bx(0) as u64])?;
+    let entries = env::State(env::est_value(rt, out as O, "module options")?);
+    let e = rt.host.elab();
+    e.project_options = unsafe { (0..array_size(entries.0)).map(|i| {
+        let pair = array_get(entries.0, i);
+        (str_ref(ctor_get(pair, 0)).to_owned(), str_ref(ctor_get(pair, 1)).to_owned())
+    }).collect() };
+    Ok(())
+}
+
 /// Options used when importing the module, before any source command changes them.
 pub(super) fn imported<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     memoized(rt, Vec::new())

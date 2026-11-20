@@ -135,7 +135,8 @@ impl<C: Core> Elab<C> {
 
     /// The value of option `key` in scope, as its source literal.
     fn scope_option(&self, key: &str) -> Option<String> {
-        self.scope.options.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+        self.scope.options.iter().rev().chain(self.project_options.iter().rev())
+            .find(|(k, _)| k == key).map(|(_, v)| v.clone())
     }
 
     fn cbv_config(&self) -> SimpConfig {

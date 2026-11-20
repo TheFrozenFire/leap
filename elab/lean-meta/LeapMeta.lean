@@ -19,6 +19,41 @@ public section
 namespace Leap
 open Lean Elab Meta
 
+private def privateModule? : Name → Option Name
+  | .num p 0 => if p.getRoot == `_private then some (p.replacePrefix `_private .anonymous) else privateModule? p
+  | .num p _ | .str p _ => privateModule? p
+  | .anonymous => none
+
+private structure LakeSetting where
+  name : String
+  value : LeanOptionValue
+  frontend : Bool
+  deriving FromJson
+
+/-- Reparse Lake's settings after the header has run the imported initializers. An initializer
+from an unrelated module in the same build can also have registered an option in the process. -/
+def moduleOptions (env : Environment) (settings : String) : IO (Array (String × String)) := do
+  let settings : Array LakeSetting ← IO.ofExcept <| Json.parse settings >>= fromJson?
+  let decls ← getOptionDecls
+  let mut raw : Options := {}
+  for entry in settings do
+    let key := entry.name.toName
+    let name := key.replacePrefix `weak .anonymous
+    let imported := (decls.find? name).any fun decl =>
+      (env.getModuleIdxFor? decl.declName).isSome ||
+        (privateModule? decl.declName).any fun m => (env.getModuleIdx? m).isSome
+    unless entry.frontend || imported do
+      if key.getRoot == `weak then continue
+      throw <| IO.userError s!"invalid -D parameter, unknown configuration option '{name}'"
+    raw := raw.insert key entry.value.toDataValue
+  let mut entries := #[]
+  for (key, value) in ← Language.Lean.reparseOptions raw do
+    let literal := match value with
+      | .ofString s => reprStr s
+      | _ => toString value
+    entries := entries.push (key.toString, literal)
+  return entries
+
 /-- Source option literals applied to the caller's option snapshot, in scope order. -/
 def scopeOptions (base : Options) (entries : Array (String × String)) : IO Options := do
   let mut opts := base
@@ -1902,11 +1937,6 @@ def scopeLinters (env : Environment) : IO Unit := do
   let all ← allLintersRef.get
   let all := all ++ (← Command.lintersRef.get).filter fun l => !all.any (·.name == l.name)
   allLintersRef.set all
-  -- A private declaration's name has its module: `_private.<module>.0.<name>`.
-  let rec privateModule? : Name → Option Name
-    | .num p 0 => if p.getRoot == `_private then some (p.replacePrefix `_private .anonymous) else privateModule? p
-    | .num p _ | .str p _ => privateModule? p
-    | .anonymous => none
   let core (m : Name) := [`Lean, `Init, `Std].contains m.getRoot
   Command.lintersRef.set <| all.filter fun l => match privateModule? l.name with
     | some m => core m || (env.getModuleIdx? m).isSome
