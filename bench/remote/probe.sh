@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# probe.sh SHA OUT PART[:MODULE,...]...: a focused run of commit SHA on a validation slot (a VM, or one of the host's),
+# probe.sh SHA OUT PART[:MODULE,...]...: a focused run of commit SHA on a validation VM,
 # for bisect.py: SHA's elaborator (a plain release build for the one target, -Ctarget-cpu=x86-64-v3 as elab/build.sh,
 # without its profile-guided passes, which change instruction counts but not results) and meta-layer image, then each
 # validate-part.sh PART (a file build restricted to the MODULEs given). OUT gets the parts' results in validate.sh's
@@ -12,43 +12,24 @@ sha=$(git -C "$repo" rev-parse --verify "$1^{commit}")
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
 shift 2
+shared_pin
 lease_up validate probe > "$out/vm.log" 2>&1
 id=$LEASED
-trap 'vm_release "$id"' EXIT
-if is_host "$id"; then
-  # A host slot works in a worktree of its own and on the host's shared data, which it holds (shared) until it ends;
-  # the parts write into OUT.
-  base=$HOME/code/leap-scratch/validate-host
-  tree=$base/probe-$id vout=$out snaps=$base/probe-snap partsh=$repo/bench/validate-part.sh
-  mkdir -p "$base/target-probe-$id"
-  [ -e "$tree/.git" ] || git -C "$repo" worktree add -q --detach "$tree" "$sha"
-  git -C "$tree" checkout -q --detach -f "$sha"
-  git -C "$tree" clean -fdq
-  ln -sfn "$base/target-probe-$id" "$tree/elab/target"
-  shared_read_lock
-  echo "shared data generation $(shared_generation)" >> "$out/vm.log"
-else
-  tree=/home/agent/validate/probe vout=/home/agent/validate/probe-out snaps=/home/agent/validate/probe-snap
-  partsh=/home/agent/validate/validate-part.sh
-  vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/code/leap-scratch/probe-target
-  shared_read_lock
-  sync_shared "$id" >> "$out/vm.log" 2>&1
-  native_objects_get "$id" >> "$out/vm.log" 2>&1
-  vm_ssh "$id" "touch /home/agent/validate/.native-marker-probe"
-  echo "shared data generation $(shared_generation)" >> "$out/vm.log"
-  shared_read_unlock
-  vm_rsync "$id" "$repo/bench/validate-part.sh" "$id:/home/agent/validate/"
-  vm_ssh "$id" "rm -rf $vout && mkdir -p $vout"
-fi
-# run_on SECONDS ARG...: the script on stdin with ARGs on the slot, given at most SECONDS.
+trap 'vm_release "$id"; shared_unpin' EXIT
+tree=/home/agent/validate/probe vout=/home/agent/validate/probe-out snaps=/home/agent/validate/probe-snap
+partsh=/home/agent/validate/validate-part.sh
+vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/code/leap-scratch/probe-target
+sync_shared "$id" "$SHARED_PINNED" >> "$out/vm.log" 2>&1
+native_objects_get "$id" >> "$out/vm.log" 2>&1
+vm_ssh "$id" "touch /home/agent/validate/.native-marker-probe"
+echo "shared data generation $SHARED_PINNED" >> "$out/vm.log"
+vm_rsync "$id" "$repo/bench/validate-part.sh" "$id:/home/agent/validate/"
+vm_ssh "$id" "rm -rf $vout && mkdir -p $vout"
+# run_on SECONDS ARG...: the script on stdin with ARGs on the VM, given at most SECONDS.
 run_on() {
   local t=$1
   shift
-  if is_host "$id"; then
-    timeout "$t" bash -c "source '$REMOTE_DIR/lib.sh'; host_run $id bash -s -- \"\$@\"" _ "$@"
-  else
-    vm_ssh_for "$t" "$id" bash -s -- "$@"
-  fi
+  vm_ssh_for "$t" "$id" bash -s -- "$@"
 }
 run_on 2400 "$tree" <<'EOF' > "$out/build.log" 2>&1 || exit 3
 [ ! -e /home/agent/.remote-env ] || . /home/agent/.remote-env
@@ -78,5 +59,5 @@ fi
 EOF
 done
 native_objects_put "$id" /home/agent/validate/.native-marker-probe
-is_host "$id" || vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
+vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
   --include='/files/*/status.jsonl' --include='/files/*/memory.json' --include='/files/*/memory-samples.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*/memory*.json*' --include='/rc-check/*.report' --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*/memory*.json*' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$vout/" "$out/"
