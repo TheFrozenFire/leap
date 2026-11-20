@@ -192,6 +192,24 @@ function that raises it, at the error's local context. -/
 def throwAt (lctx : LocalContext) (insts : LocalInstances) (k : MetaM Unit) : MetaM Unit :=
   withLCtx lctx insts k
 
+/-- Construct a native edit using Lean's source ranges and pretty printer. -/
+def nativeHintSuggestion (replacement : Lean.Meta.Tactic.TryThis.SuggestionText) (span? : Option (Nat × Nat))
+    (title? : Option String) (noDiff : Bool) : Hint.Suggestion := {
+  suggestion := replacement
+  span? := span?.map fun (start, stop) => Syntax.ofRange ⟨⟨start⟩, ⟨stop⟩⟩
+  toCodeActionTitle? := title?.map fun title _ => title
+  diffGranularity := if noDiff then .none else .auto
+}
+
+def throwText (text : String) : MetaM Unit := throwError text
+
+/-- Add a hint to the original diagnostic while recording its edits in the caller's info state. -/
+def throwWithHint (base : MetaM Unit) (ref : Syntax) (hint : String)
+    (suggestions : Array Hint.Suggestion) : MetaM Unit := do
+  try base catch
+    | .error errRef msg => throw <| .error errRef (msg ++ (← MessageData.hint hint suggestions (ref? := ref)))
+    | ex => throw ex
+
 /-- Log at `ref` the error `addDecl` raises for a kernel exception (`throwKernelException`): the constructor of
 `Kernel.Exception` numbered `kind`, its name, terms (over the local context `lctx`) and message. A declaration type
 mismatch is a definition's (`toMessageData` reads its name and type). The message is made at once, in the
@@ -463,10 +481,13 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     return (5, s!"internal exception {← id.getName}")
 
 /-- Log the structured message of a native operation using its captured context. -/
-def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (k : MetaM Unit) : IO (Out Unit) :=
+def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (linter? : Option Name) (k : MetaM Unit) : IO (Out Unit) :=
   runFrame s do
     try k catch
-      | .error ref msg => logAt ref msg (messageSeverity severity)
+      | .error ref msg =>
+        match linter? with
+        | some opt => Linter.logLint ⟨opt, true⟩ ref msg
+        | none => logAt ref msg (messageSeverity severity)
       | ex => logException ex
 
 /-- Lean's error for the goals a tactic block leaves (`Term.reportUnsolvedGoals`), as its message's text. -/

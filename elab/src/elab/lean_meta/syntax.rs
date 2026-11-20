@@ -75,7 +75,7 @@ pub fn native_name<C: Core>(h: &mut MetaHost<C>, o: O) -> Name {
     n
 }
 
-fn mk(tag: u8, fields: &[O]) -> O {
+pub(super) fn mk(tag: u8, fields: &[O]) -> O {
     unsafe {
         let o = alloc_ctor(tag, fields.len(), 0);
         for (i, f) in fields.iter().enumerate() {

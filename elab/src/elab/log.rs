@@ -76,7 +76,11 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn log_at(&mut self, reference: &Syntax, severity: Severity, msg: MessageData) -> R<()> {
         let reference = if reference.head_pos().is_some() { reference } else { self.get_ref() }.clone();
-        self.emit_message(&reference, severity, msg)
+        self.emit_message(&reference, severity, msg, None)
+    }
+
+    pub(crate) fn log_lint(&mut self, option: crate::name::Name, reference: &Syntax, msg: MessageData) -> R<()> {
+        self.emit_message(reference, Severity::Warning, msg.in_context(self.m.lctx), Some(option))
     }
 
     pub(crate) fn log_exception(&mut self, ex: &Ex) -> R<()> {

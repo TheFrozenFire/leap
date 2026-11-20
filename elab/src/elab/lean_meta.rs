@@ -2445,7 +2445,7 @@ impl<C: Core> Elab<C> {
 
     /// Emit plain text directly. Structured errors go through the throwing Lean function
     /// with the captured local context so the printer and synthetic-sorry filter see the terms.
-    pub(super) fn emit_message(&mut self, reference: &crate::syntax::Syntax, severity: super::log::Severity, msg: crate::meta::ErrMsg) -> R<()> {
+    pub(super) fn emit_message(&mut self, reference: &crate::syntax::Syntax, severity: super::log::Severity, msg: crate::meta::ErrMsg, linter: Option<Name>) -> R<()> {
         use super::log::{Message, Severity};
         let start = reference.head_pos().unwrap_or(0);
         let stop = reference.tail_end().unwrap_or(start);
@@ -2465,12 +2465,13 @@ impl<C: Core> Elab<C> {
         let caller = std::mem::replace(&mut rt.host.elab, self);
         let result = (|| {
             let sev = bx(severity as usize) as u64;
-            if let Some((crate::meta::Msg::Throw { args, .. }, ctx)) = msg.structure() {
+            if let Some(s) = msg.structure() {
                 let stx = syntax::to_lean(&mut rt.host, reference);
-                let spec = frame::spec(rt, frame::FrameIn { lctx: *ctx, roots: args, ref_stx: stx, command: false })?;
+                let spec = frame::spec(rt, frame::FrameIn { lctx: s.ctx, roots: s.base.roots(), ref_stx: stx, command: false })?;
                 let throw = boundary::throw_of(rt, &msg)?.expect("structured exception");
                 let f = rt.find_str("Leap.nativeStructuredMessage").expect("Leap.nativeStructuredMessage");
-                let out = rt.call(f, &[spec as u64, sev, throw.k.into_object() as u64, bx(0) as u64])? as O;
+                let opt = linter.map_or(bx(0), |n| env::some(syntax::lean_name(&mut rt.host, n)));
+                let out = rt.call(f, &[spec as u64, sev, opt as u64, throw.k.into_object() as u64, bx(0) as u64])? as O;
                 let ran = frame::finish(rt, out)?;
                 if let Err(ex) = ran.result { return Err(Trap(thrown_message(rt, ex))); }
             } else {
