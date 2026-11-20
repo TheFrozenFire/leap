@@ -304,10 +304,7 @@ impl<C: Core> Elab<C> {
         }
         // `fixedIndicesToParams`: the prefix of the indices every constructor keeps fixed become parameters, the
         // same for every type of the block.
-        let mut promoted = usize::MAX;
-        for vi in 0..views.len() {
-            promoted = promoted.min(self.fixed_indices_to_params(tys[vi], inds[vi], &ctors_of[vi])?);
-        }
+        let promoted = self.fixed_indices_to_params(params.len(), &tys, &nindices_of, &inds, &ctors_of)?;
         let all_ctors: Vec<(Name, Expr)> = ctors_of.iter().flatten().cloned().collect();
         let mut result_assignments = Vec::new();
         for vi in 0..views.len() {
@@ -1571,131 +1568,73 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `fixedIndicesToParams` for one type: how many of the leading indices of `ty` (the type former's type
     /// after its parameters) every constructor keeps fixed, as its leading fields of the same types
-    /// (`computeFixedIndexBitMask`, `isDomainDefEq`).
-    fn fixed_indices_to_params(&mut self, ty: Expr, ind: Expr, ctors: &[(Name, Expr)]) -> R<usize> {
-        let nparams = {
-            let t = self.m.infer(ind)?;
-            let mut t = self.m.instantiate_mvars(t);
-            let mut n = 0;
-            while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-                n += 1;
-                t = b;
-            }
-            let mut k = 0;
-            let mut t = ty;
-            while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-                k += 1;
-                t = b;
-            }
-            n - k
-        };
-        let nindices = {
-            let mut k = 0;
-            let mut t = ty;
-            while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-                k += 1;
-                t = b;
-            }
-            k
-        };
-        if nindices == 0 {
+    /// The common prefix of indices that can become parameters of this mutual block
+    /// (`fixedIndicesToParams`). Header and constructor types are already applied to the
+    /// shared parameters. Every recursive occurrence must preserve each promoted index.
+    fn fixed_indices_to_params(
+        &mut self, nparams: usize, headers: &[Expr], nindices: &[u32], inds: &[Expr],
+        ctors: &[Vec<(Name, Expr)>],
+    ) -> R<usize> {
+        let mut prefix = nindices.iter().copied().min().unwrap_or(0) as usize;
+        if prefix == 0 || !self.m.opts().inductive_auto_promote_indices {
             return Ok(0);
         }
-        let arity = nparams + nindices;
-        let lctx = self.m.lctx();
-        let mut mask = vec![true; nindices];
-        for (_, cty) in ctors {
-            let mut fields = Vec::new();
-            let mut t = self.m.instantiate_mvars(*cty);
-            loop {
-                if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                    let w = self.m.whnf(t);
-                    if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
-                        break;
-                    }
-                    t = w;
+        let saved = self.m.lctx();
+        for (_, ctor) in ctors.iter().flatten() {
+            let (fields, result) = self.m.forall_telescope_reducing(*ctor);
+            let (_, args) = self.m.st_ref().app_args(result);
+            let indices = &args[nparams..];
+            prefix = fields.iter().zip(indices).take(prefix).take_while(|(x, i)| x == i).count();
+            let mut seen = rustc_hash::FxHashSet::default();
+            let mut todo: Vec<_> = fields.iter().map(|&x| self.m.fdecl(self.m.fvar_id(x)).ty).collect();
+            while prefix > 0 && let Some(e) = todo.pop() {
+                if !self.m.st_ref().has_fvar(e) || !seen.insert(e) {
+                    continue;
                 }
-                let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { unreachable!() };
-                let h = self.m.push_local(x, d, None, bi, false);
-                fields.push(h);
-                t = self.m.st().instantiate1(b, h);
-            }
-            let (_, targs) = self.m.st().app_args(t);
-            for j in 0..nindices {
-                if !(j < fields.len() && targs.get(nparams + j) == Some(&fields[j])) {
-                    mask[j] = false;
+                let st = self.m.st_ref();
+                if inds.contains(&st.app_fn(e)) {
+                    let (_, args) = st.app_args(e);
+                    prefix = args.iter().skip(nparams).zip(indices).take(prefix).take_while(|(a, i)| a == i).count();
+                    continue;
                 }
-            }
-            for &x in &fields {
-                let xt = self.m.fdecl(self.m.fvar_id(x)).ty;
-                let xt = self.m.instantiate_mvars(xt);
-                let mut occs = Vec::new();
-                self.ind_occurrences(xt, ind, &mut occs, &mut rustc_hash::FxHashSet::default());
-                for e in occs {
-                    let (_, eargs) = self.m.st().app_args(e);
-                    for i in nparams..arity {
-                        if i >= eargs.len() || i >= targs.len() || eargs[i] != targs[i] {
-                            mask[i - nparams] = false;
-                        }
-                    }
+                match st.get(e) {
+                    E::App(f, a) | E::Pi(_, _, f, a) | E::Lam(_, _, f, a) => todo.extend([f, a]),
+                    E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+                    E::MData(_, b) | E::Proj(_, _, b) => todo.push(b),
+                    _ => {}
                 }
             }
+            self.m.set_lctx(saved);
+            if prefix == 0 { return Ok(0); }
         }
-        self.m.set_lctx(lctx);
-        if !mask.contains(&true) {
-            return Ok(0);
-        }
-        let mut types: Vec<Expr> = Vec::new();
-        for (_, cty) in ctors {
-            let t = self.m.instantiate_mvars(*cty);
-            types.push(self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(t)));
-        }
-        let mut t = ty;
-        let mut i = 0;
-        'go: while i < nindices && mask[i] {
-            let E::Pi(x, _, d, b) = self.m.st_ref().get(t) else { break };
-            for &tt in &types {
-                let E::Pi(_, _, d2, _) = self.m.st_ref().get(tt) else { break 'go };
-                if !self.m.is_def_eq(d2, d)? {
-                    break 'go;
-                }
-            }
-            let a = self.m.push_local(x, d, None, BI::Default, false);
-            t = self.m.st().instantiate1(b, a);
-            for tt in types.iter_mut() {
-                let E::Pi(_, _, _, body) = self.m.st_ref().get(*tt) else { unreachable!() };
-                let body = self.m.st().instantiate1(body, a);
-                *tt = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(body));
-            }
-            i += 1;
-        }
-        self.m.set_lctx(lctx);
-        Ok(i)
-    }
 
-    /// The subterms of `e` headed by `ind`, outermost ones only (`forEachWhere (stopWhenVisited := true)`).
-    fn ind_occurrences(&mut self, e: Expr, ind: Expr, out: &mut Vec<Expr>, seen: &mut rustc_hash::FxHashSet<Expr>) {
-        if !seen.insert(e) {
-            return;
-        }
-        let (f, _) = self.m.st_ref().app_args(e);
-        if f == ind {
-            out.push(e);
-            return;
-        }
-        match self.m.st_ref().get(e) {
-            E::App(a, b) | E::Lam(_, _, a, b) | E::Pi(_, _, a, b) => {
-                self.ind_occurrences(a, ind, out, seen);
-                self.ind_occurrences(b, ind, out, seen);
+        // Test domains of all other headers followed by all constructors in declaration
+        // order. Unification here may assign universe metavariables, as in Eq.refl.
+        let mut others: Vec<_> = headers[1..].iter().copied()
+            .chain(ctors.iter().flatten().map(|&(_, t)| t))
+            .map(|t| self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(t)))
+            .collect();
+        let mut first = headers[0];
+        let result = (|| {
+            for i in 0..prefix {
+                let E::Pi(_, _, dom, body) = self.m.st_ref().get(first) else { return Ok(i) };
+                for &other in &others {
+                    let E::Pi(_, _, other_dom, _) = self.m.st_ref().get(other) else { return Ok(i) };
+                    if !self.m.is_def_eq(other_dom, dom)? { return Ok(i); }
+                }
+                let name = self.m.n("a");
+                let param = self.m.push_local(name, dom, None, BI::Default, false);
+                first = self.m.st().instantiate1(body, param);
+                for other in &mut others {
+                    let E::Pi(_, _, _, body) = self.m.st_ref().get(*other) else { unreachable!() };
+                    let body = self.m.st().instantiate1(body, param);
+                    *other = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(body));
+                }
             }
-            E::Let(_, t, v, b, _) => {
-                self.ind_occurrences(t, ind, out, seen);
-                self.ind_occurrences(v, ind, out, seen);
-                self.ind_occurrences(b, ind, out, seen);
-            }
-            E::MData(_, b) | E::Proj(_, _, b) => self.ind_occurrences(b, ind, out, seen),
-            _ => {}
-        }
+            Ok(prefix)
+        })();
+        self.m.set_lctx(saved);
+        result
     }
 
     /// Lean's `isPropCandidate`: one constructor, with fields, all of them proofs that do not mention the type.
