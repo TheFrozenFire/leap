@@ -4,12 +4,13 @@ use super::syntax::{lean_name, native_name};
 use crate::core::Core;
 use crate::env::Kind;
 use crate::meta::{Ctx, Transparency};
-use lean_rt::interp::{Own, R, Rt};
+use lean_rt::interp::{R, Rt};
 use lean_rt::obj::*;
+use lean_rt::typed::Erased;
 use lean_rt::prims::sys::io_ok;
 
 // `getFunInduct? (unfolding) (cases) (declName)` and the Core context, state reference and world.
-fn get_fun_induct<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+fn get_fun_induct_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     let name = native_name(&mut rt.host, a[2] as O);
     let core_env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
     if env::hidden(rt, core_env, name) {
@@ -65,6 +66,13 @@ fn get_fun_induct<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     Ok(io_ok(result) as u64)
 }
 
+lean_rt::prim! {
+    /// `getFunInduct? (unfolding) (cases) (declName)` in `CoreM`.
+    fn get_fun_induct[C: Core](rt: MetaHost<C>, unfolding: u8, cases: u8, name: Obj, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        super::owned(get_fun_induct_in(rt, &[unfolding as u64, cases as u64, name.borrow().raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
-    rt.over("Lean.Meta.getFunInduct?", get_fun_induct::<C>, Own::Borrow);
+    rt.over_typed("Lean.Meta.getFunInduct?", get_fun_induct::<C>());
 }

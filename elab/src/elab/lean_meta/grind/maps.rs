@@ -23,9 +23,11 @@ impl Keys for Origins {
     }
 }
 
-fn insert<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let result = unsafe { phm::phm_insert(&mut Origins, a[0] as O, a[1], a[2], a[3] as O, a[4] as O) };
-    Ok(result.unwrap() as u64)
+lean_rt::prim! {
+    fn insert[C: Core](rt: H<C>, node: Obj, hash: usize, depth: usize, key: Obj, value: Obj) -> Obj {
+        let result = unsafe { phm::phm_insert(&mut Origins, node.into_raw(), hash as u64, depth as u64, key.into_raw(), value.into_raw()) };
+        Ok(unsafe { Obj::from_raw(result.unwrap()) })
+    }
 }
 
 struct Names;
@@ -37,16 +39,21 @@ impl Keys for Names {
     }
 }
 
-/// `Theorems.insert` for Lean's E-matching theorem instance: consume its first symbol, restore its
-/// origin, and prepend it to both indexes. Map shapes and list order follow the persistent-map API.
-fn theorem_insert<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if a.len() != 2 { return rt.fallback(a); }
+lean_rt::prim! {
+    /// `Theorems.insert` for Lean's E-matching theorem instance: consume its first symbol, restore its
+    /// origin, and prepend it to both indexes. Map shapes and list order follow the persistent-map API.
+    fn theorem_insert[C: Core](rt: H<C>, state: Obj, theorem: Obj) -> Obj {
+        theorem_insert_in(rt, state.borrow().raw(), theorem.borrow().raw()).map(|o| unsafe { Obj::from_raw(o) })
+    }
+}
+
+fn theorem_insert_in<C: Core>(rt: &mut Rt<H<C>>, state: O, theorem: O) -> R<O> {
+    let a = &[state as u64, theorem as u64];
     unsafe {
-        let (state, theorem) = (a[0] as O, a[1] as O);
         let symbols = ctor_get(theorem, 4);
-        if is_scalar(symbols) { return rt.fallback(a); }
+        if is_scalar(symbols) { return rt.fallback(a).map(|o| o as O); }
         let symbol = ctor_get(symbols, 0);
-        if is_scalar(symbol) || tag(symbol) != 2 { return rt.fallback(a); }
+        if is_scalar(symbol) || tag(symbol) != 2 { return rt.fallback(a).map(|o| o as O); }
         let name = ctor_get(symbol, 0);
         let theorem = copy_ctor(theorem);
         dec(ctor_get(theorem, 4));
@@ -74,7 +81,7 @@ fn theorem_insert<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         dec(theorem);
         let result = alloc_ctor(0, 4, 0);
         for (i, o) in [smap, origins, erased, omap].into_iter().enumerate() { ctor_set(result, i, o); }
-        Ok(result as u64)
+        Ok(result)
     }
 }
 
@@ -128,8 +135,8 @@ fn is_erased<C: Core, const BOXED: bool>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    for name in INSERT { rt.over(name, insert, Own::Decl); }
-    for name in THEOREMS_INSERT { rt.over(name, theorem_insert, Own::Borrow); }
+    for name in INSERT { rt.over_typed(name, insert::<C>()); }
+    for name in THEOREMS_INSERT { rt.over_typed(name, theorem_insert::<C>()); }
     for suffix in ["", "._redArg"] {
         rt.over(&format!("Lean.Meta.Grind.TheoremsArray.retrieve?{suffix}"), retrieve, Own::Borrow);
         rt.over(&format!("Lean.Meta.Grind.TheoremsArray.isErased{suffix}"), is_erased::<C, false>, Own::Borrow);
@@ -255,7 +262,7 @@ mod tests {
                     let hash = Origins.hash(key).unwrap();
                     inc(key);
                     expected = rt.call_ir(f, &[expected as u64, hash, 1, key as u64, bx(i) as u64]).unwrap() as O;
-                    actual = insert(rt, &[actual as u64, hash, 1, key as u64, bx(i) as u64]).unwrap() as O;
+                    actual = (insert::<Native>().imp)(rt, &[actual as u64, hash, 1, key as u64, bx(i) as u64]).unwrap() as O;
                     unsafe { assert!(same(expected, actual), "insertion {i}"); }
                     if i % 19 == 0 { inc(expected); inc(actual); saved.push((expected, actual)); }
                     for &(e, a) in &saved { unsafe { assert!(same(e, a)); } }
@@ -317,8 +324,7 @@ mod tests {
                     expected = rt.call_borrowing(f, &[before as u64, theorem as u64]).unwrap() as O;
                     dec(before);
                     let before = actual;
-                    actual = theorem_insert(rt, &[before as u64, theorem as u64]).unwrap() as O;
-                    dec(before); dec(theorem);
+                    actual = (theorem_insert::<Native>().imp)(rt, &[before as u64, theorem as u64]).unwrap() as O;
                     unsafe { assert!(same(expected, actual), "{name}, insertion {i}"); }
                     if i % 23 == 0 { inc(expected); inc(actual); saved.push((expected, actual)); }
                     for &(a, b) in &saved { unsafe { assert!(same(a, b)); } }

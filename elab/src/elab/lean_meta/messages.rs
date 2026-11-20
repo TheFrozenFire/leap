@@ -130,8 +130,11 @@ pub(super) fn run_frame<C: Core>(
     result
 }
 
-pub(super) fn current_prim<C: Core>(rt: &mut Rt<MetaHost<C>>, _: &[u64]) -> RuntimeResult<u64> {
-    Ok(current(rt)?.into_object() as u64)
+lean_rt::prim! {
+    /// `Leap.currentMessages : BaseIO MessageLog`.
+    pub(super) fn current_prim[C: Core](rt: MetaHost<C>, _w: lean_rt::typed::Erased) -> Obj {
+        Ok(unsafe { Obj::from_raw(current(rt)?.into_object()) })
+    }
 }
 
 pub(in crate::elab) fn has_errors<C: Core>(el: &Elab<C>) -> R<bool> {
@@ -191,11 +194,16 @@ fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O, context: Option<(O, O)>) -
     Ok(())
 }
 
-pub(super) fn commit_prim<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> RuntimeResult<u64> {
-    // Governs only the cost of importing a new immutable value. Equal contents at two addresses
-    // take the same path as a changed log and produce the same messages.
-    if a[0] != a[1] { install(rt, a[1] as O, Some((a[2] as O, a[3] as O)))?; }
-    Ok(bx(0) as u64)
+lean_rt::prim! {
+    /// `Leap.commitMessages (initial final) (env) (opts) : BaseIO Unit`.
+    pub(super) fn commit_prim[C: Core](rt: MetaHost<C>, initial: Obj, last: Obj, env: Obj, opts: Obj, _w: lean_rt::typed::Erased) -> Obj {
+        // Governs only the cost of importing a new immutable value. Equal contents at two addresses
+        // take the same path as a changed log and produce the same messages.
+        if !initial.borrow().same(last.borrow()) {
+            install(rt, last.borrow().raw(), Some((env.borrow().raw(), opts.borrow().raw())))?;
+        }
+        Ok(Obj::scalar(0))
+    }
 }
 
 pub(super) fn append<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeResult<()> {

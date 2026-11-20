@@ -342,6 +342,8 @@ structure FrameSpec where
   omittedVars : List Name
   outerScopes : List Command.Scope
   fixedTermElabs : Array Term.FixedTermElabRef
+  /-- The caller's recursion depth (`Core.Context.currRecDepth`). -/
+  recDepth : Nat
 
 /-- A command scope from the native elaborator's parts. -/
 def mkScope (header : String) (opts : Options) (currNamespace : Name) (openDecls : List OpenDecl)
@@ -382,10 +384,10 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varDecls : Array Syntax) (varUIds : Array Name) (scopeHeader : String) (includedVars omittedVars : List Name)
-    (outerScopes : List Command.Scope) (fixedTermElabs : Array Term.FixedTermElabRef) (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
+    (outerScopes : List Command.Scope) (fixedTermElabs : Array Term.FixedTermElabRef) (recDepth : Nat) (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, scopeHeader, includedVars, omittedVars, outerScopes, fixedTermElabs }
+    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, scopeHeader, includedVars, omittedVars, outerScopes, fixedTermElabs, recDepth }
 
 /-- A run's options with the limits `Core.Context` reads from them. -/
 structure FrameOptions where
@@ -414,7 +416,7 @@ def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
   let initHeartbeats ← initHeartbeats
   let ctx : Core.Context := {
     fileName, fileMap, options := fo.options, currNamespace := s.currNamespace, openDecls := s.openDecls,
-    maxRecDepth := fo.maxRecDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
+    maxRecDepth := fo.maxRecDepth, currRecDepth := s.recDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
     initHeartbeats, quotContext := s.mainModule, currMacroScope := s.nextMacroScope,
     suppressElabErrors := ← suppressElabErrors }
   return ctx
@@ -1988,7 +1990,10 @@ def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name 
       Lean.setImplementedBy n i
     -- With `postpone`, Lean's checks run now and code is generated when something needs it
     -- (`compiler.postponeCompile`): `meta` definitions at once, others when a compilation that runs code reaches them
-    -- (`resumeCompilation`). A module whose code other modules run at compile time is compiled at once.
+    -- (`resumeCompilation`). A module whose code other modules run at compile time is compiled at once. A file that
+    -- sets `compiler.postponeCompile` itself has it as set.
+    let opts ← getOptions
+    let postpone := if opts.contains `compiler.postponeCompile then Compiler.compiler.postponeCompile.get opts else postpone
     withOptions (Compiler.compiler.postponeCompile.set · postpone) do
       for (names, noncomputableSection) in groups do
         compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
