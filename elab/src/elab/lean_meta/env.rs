@@ -139,8 +139,12 @@ struct PersistentRegistry {
 }
 
 /// An owned extension-state root. Persistent map branches retain the versions they share.
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Hash)]
 pub(super) struct State(pub(super) O);
+
+impl std::borrow::Borrow<O> for State {
+    fn borrow(&self) -> &O { &self.0 }
+}
 
 impl State {
     pub(super) fn retain(o: O) -> Self { inc(o); Self(o) }
