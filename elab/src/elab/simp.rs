@@ -3597,7 +3597,7 @@ impl<C: Core> Elab<C> {
         } else {
             // The scope's `attribute [-simp]` erasures of the default simp set and simprocs.
             for &n in &self.scope.erased_simp.clone() {
-                self.simp_theorems_erase(&mut ctx, &super::simp_stats::Origin::decl(n))?;
+                self.simp_theorems_erase(&mut ctx, &super::simp_stats::Origin::decl(n), None)?;
                 ctx.erased_simprocs.insert(n);
             }
         }
