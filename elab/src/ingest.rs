@@ -320,7 +320,11 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
         Some(unsafe { memmap2::Mmap::map(&file) }.expect("map module export"))
     };
     let hashes: Vec<u64> = (0..n).map(|i| hash(export(i).as_deref().unwrap_or(&[]))).collect();
-    let mut recs = crate::env::read_modules(snap);
+    let mut recs = if crate::env::export_format(dir).expect("export format") == crate::env::export_format(snap).expect("snapshot export format") {
+        crate::env::read_modules(snap)
+    } else {
+        Vec::new()
+    };
     // Recursion metadata and constants share the same retained module prefix.
     let old_wf = crate::env::read_wf(snap);
     let old_structural = crate::env::read_structural(snap);
