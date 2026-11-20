@@ -3870,11 +3870,14 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let async_check = aux.len() == 1 && super::options::bool_value(opts.0, key.0, u64::from(async_default)) != 0;
         let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
         let elab = rt.host.elab();
+        // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.
+        let mut refused = None;
         let result = (|| {
             let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, exporting, force)).collect::<crate::meta::R<Vec<_>>>()?;
             if !async_check {
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
                 if let Err(e) = elab.m.check_declarations(&batch) {
+                    refused = Some(elab.m.take_kernel_report());
                     elab.publish_refused(decls)?;
                     return Err(e);
                 }
@@ -3892,6 +3895,9 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 crate::meta::Ex::Error(s) => s.into_text(),
                 e => format!("{e:?}"),
             };
+            if let Some(report) = refused {
+                return super::kernel_exception::kernel_error(rt, report.as_ref(), &msg, opts.0);
+            }
             return super::boundary::meta_error(rt, &msg);
         }
         added_constants(rt, &names, a[3] as O);

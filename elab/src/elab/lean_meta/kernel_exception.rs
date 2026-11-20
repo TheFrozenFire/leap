@@ -257,6 +257,20 @@ pub(super) fn exception_object<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>,
     out
 }
 
+/// The error result of Lean's `addDecl` for the kernel's refusal `rep` (or its message `text`) under the options
+/// `opts` (borrowed): `throwKernelException`'s error, `Leap.kernelError`.
+pub(super) fn kernel_error<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>, text: &str, opts: O) -> R<u64> {
+    let ex = exception_object(rt, rep, text)?;
+    let f = super::fun(rt, "Leap.kernelError");
+    inc(opts);
+    let e = rt.call(f, &[ex as u64, opts as u64])? as O;
+    unsafe {
+        let r = alloc_ctor(1, 1, 0);
+        ctor_set(r, 0, e);
+        Ok(r as u64)
+    }
+}
+
 /// Log the kernel's refusal `rep` of a declaration checked after its command, at `reference` (Lean's message of the
 /// exception, `Leap.nativeKernelMessage`).
 pub(in crate::elab) fn log_refusal<C: Core>(e: &mut crate::elab::Elab<C>, reference: &crate::syntax::Syntax, rep: &Report) -> crate::meta::R<()> {
