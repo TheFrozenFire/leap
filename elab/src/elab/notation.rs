@@ -1002,18 +1002,32 @@ impl<C: Core> Elab<C> {
         Ok(self.mk_const_app("OfScientific.ofScientific", &[u], &[ty, instance, mantissa, negative, exponent]))
     }
 
-    fn parse_nat_lit(&mut self, stx: &Syntax) -> Expr {
-        let s = stx.arg(0).atom_val().unwrap_or("0").replace('_', "");
-        let v: num_bigint::BigUint = if let Some(h) = s.strip_prefix("0x").or(s.strip_prefix("0X")) {
-            num_bigint::BigUint::parse_bytes(h.as_bytes(), 16).unwrap_or_default()
-        } else if let Some(b) = s.strip_prefix("0b").or(s.strip_prefix("0B")) {
-            num_bigint::BigUint::parse_bytes(b.as_bytes(), 2).unwrap_or_default()
-        } else if let Some(o) = s.strip_prefix("0o").or(s.strip_prefix("0O")) {
-            num_bigint::BigUint::parse_bytes(o.as_bytes(), 8).unwrap_or_default()
-        } else {
-            s.parse().unwrap_or_default()
+    /// Lean's `Syntax.isNatLit?`, including prefixed and separated numerals.
+    pub(super) fn syntax_nat_lit(&self, stx: &Syntax) -> Option<num_bigint::BigUint> {
+        if stx.kind() != self.k.num || stx.nargs() != 1 { return None; }
+        let atom = stx.arg(0);
+        let s = atom.atom_val()?;
+        let (radix, digits) = match s.as_bytes() {
+            [b'0', b'x' | b'X', ..] => (16, &s[2..]),
+            [b'0', b'b' | b'B', ..] => (2, &s[2..]),
+            [b'0', b'o' | b'O', ..] => (8, &s[2..]),
+            [b'0', c, ..] if !c.is_ascii_digit() => return None,
+            [c, ..] if c.is_ascii_digit() => (10, s),
+            _ => return None,
         };
-        self.m.mk_nat_big(v)
+        let digits = digits.trim_start_matches('_');
+        if digits.is_empty() {
+            Some(num_bigint::BigUint::default())
+        } else if digits.as_bytes()[0] == b'+' {
+            None
+        } else {
+            num_bigint::BigUint::parse_bytes(digits.as_bytes(), radix)
+        }
+    }
+
+    fn parse_nat_lit(&mut self, stx: &Syntax) -> Expr {
+        let value = self.syntax_nat_lit(stx).unwrap_or_default();
+        self.m.mk_nat_big(value)
     }
 
     fn elab_num(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
