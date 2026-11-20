@@ -1460,7 +1460,11 @@ mod recursor_tests {
 
     fn named_inductive(kernel: &mut Kernel, st: &mut Store, block: &[Const], dependencies: &[Const]) -> Vec<Const> {
         let mut checked = kernel.inductive(st, block).unwrap();
-        let mut m = crate::meta::Meta::new(std::mem::replace(st, Store::empty()), crate::env::Env::new(dependencies.to_vec()), Default::default());
+        let mut m = crate::meta::Meta::new(
+            std::mem::replace(st, Store::empty()),
+            crate::env::Env::new(dependencies.to_vec()),
+            crate::info::Info::default(),
+        );
         m.name_inductive_recursors(&mut checked).unwrap();
         *st = m.st;
         checked
