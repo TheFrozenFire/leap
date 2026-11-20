@@ -257,7 +257,7 @@ impl<C: Core> Elab<C> {
                     let f = self.cnst(first.name, &[]);
                     let g = self.cnst(p.name, &[]);
                     let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::MutualCodomain, args: vec![f, lhs, g, rhs] };
-                    return Err(crate::meta::Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())));
+                    return Err(crate::meta::Ex::Error(self.structured_message(text, msg)));
                 }
                 self.m.set_lctx(outer);
             }
