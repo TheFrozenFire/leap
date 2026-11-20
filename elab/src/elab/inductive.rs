@@ -594,6 +594,23 @@ impl<C: Core> Elab<C> {
         };
         let cname = self.m.st().names.append_scoped(name, id);
         let cname = if private { self.mk_private_name(cname) } else { cname };
+        // `expandFields`' check: no field is the constructor.
+        for f in fields {
+            let ids = match self.m.st_ref().names.display(f.kind()).as_str() {
+                "Lean.Parser.Command.structSimpleBinder" => vec![f.arg(1)],
+                _ => f.arg(2).args().to_vec(),
+            };
+            for id in ids {
+                let n = id.ident_name().unwrap_or(Name::ANON);
+                let n = self.m.st().names.erase_macro_scopes(n);
+                let field = self.m.st().names.append(name, n);
+                let field = if f.arg(0).arg(2).has_atom("private") { self.mk_private_name(field) } else { field };
+                if field == cname {
+                    let shown = self.m.st_ref().names.display(n).to_string();
+                    return self.with_ref(&id, |_| err(format!("Invalid field name `{shown}`: This is the name of the structure constructor")));
+                }
+            }
+        }
         let lctx = self.m.lctx();
         // Field elaboration sees ordinary fields as locals and parents as constructor-valued lets.
         let mut members = StructureFields::default();
@@ -601,7 +618,7 @@ impl<C: Core> Elab<C> {
         let mut defaults: Vec<(u32, Name, usize, Syntax)> = Vec::new();
         if parents.nargs() > 0 {
             for p in parents.arg(0).arg(1).args().iter().filter(|p| p.atom_val().is_none()) {
-                parents_with_locals.push(self.structure_parent(p, class, &mut members)?);
+                parents_with_locals.push(self.structure_parent(name, p, class, &mut members)?);
             }
         }
         members.inherited = members.names.len();
@@ -1011,7 +1028,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `withParent` for a direct `extends` entry.
-    fn structure_parent(&mut self, p: &Syntax, class: bool, members: &mut StructureFields) -> R<(Name, Name, Expr)> {
+    fn structure_parent(&mut self, struct_name: Name, p: &Syntax, class: bool, members: &mut StructureFields) -> R<(Name, Name, Expr)> {
         let t = self.elab_type(&p.arg(1))?;
         self.synthesize(Postpone::No)?;
         let t = self.m.instantiate_mvars(t);
@@ -1035,13 +1052,15 @@ impl<C: Core> Elab<C> {
             }
         };
         let bi = if class && self.m.info().classes.contains_key(&pn) { BI::Inst } else { BI::Default };
-        let local = self.add_structure_parent(proj, t, bi, None, members)?;
+        let local = self.add_structure_parent(proj, t, bi, None, members, Some((struct_name, p)))?;
         Ok((proj, pn, local))
     }
 
     /// Lean's `withStruct`: embed disjoint parents as subobjects. Construct a parent whose fields
     /// overlap existing ones by sharing those fields and copying only the remaining ones.
-    fn add_structure_parent(&mut self, proj: Name, t: Expr, bi: BI, within: Option<Expr>, members: &mut StructureFields) -> R<Expr> {
+    /// A direct parent comes with the structure's name and the parent's syntax (`direct`): a new projection to it is
+    /// a declaration of its own (`withParents`' `checkNotAlreadyDeclared` at the parent).
+    fn add_structure_parent(&mut self, proj: Name, t: Expr, bi: BI, within: Option<Expr>, members: &mut StructureFields, direct: Option<(Name, &Syntax)>) -> R<Expr> {
         let t = self.m.whnf(t);
         let (head, args) = self.m.st_ref().app_args(t);
         let E::Const(s, us) = self.m.st_ref().get(head) else { return err("expected a structure") };
@@ -1051,6 +1070,10 @@ impl<C: Core> Elab<C> {
         let us = self.m.st_ref().lv.list_get(us).to_vec();
         if let Some(x) = self.existing_structure_parent(proj, s, t, members)? {
             return Ok(x);
+        }
+        if let Some((struct_name, p)) = direct {
+            let decl = self.m.st().names.append(struct_name, proj);
+            self.with_ref(p, |me| me.check_not_already_declared(decl))?;
         }
         let flat = self.flat_fields(s);
         let elide = flat.is_empty() && !members.stored.is_empty();
@@ -1076,7 +1099,7 @@ impl<C: Core> Elab<C> {
                 self.m.st().app(pf, parent)
             });
             let x = if f.subobject.is_some() {
-                self.add_structure_parent(name, ty, f.bi, projection, members)?
+                self.add_structure_parent(name, ty, f.bi, projection, members, None)?
             } else if let Some(x) = self.structure_field_local(members, name) {
                 let prior = self.m.fdecl(self.m.fvar_id(x)).ty;
                 if !self.m.is_def_eq(ty, prior)? {
@@ -1106,7 +1129,7 @@ impl<C: Core> Elab<C> {
             let v = self.m.st().app(pf, value);
             let ty = self.m.infer(v)?;
             let projection = receiver.map(|r| self.m.st().app(pf, r));
-            self.add_structure_parent(f, ty, BI::Default, projection, members)?;
+            self.add_structure_parent(f, ty, BI::Default, projection, members, None)?;
         }
         let local = self.m.push_local(proj, t, Some(value), bi, false);
         let id = self.m.fvar_id(local);

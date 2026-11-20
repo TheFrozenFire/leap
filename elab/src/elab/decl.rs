@@ -284,6 +284,48 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's `checkNotAlreadyDeclared`: `n` names no constant of the environment, private ones included, is not a
+    /// reserved name, and neither its private nor its public form is taken. The constant found gets an info leaf
+    /// at the current reference, as Lean adds one.
+    pub(super) fn check_not_already_declared(&mut self, n: Name) -> R<()> {
+        let names = &self.m.st_ref().names;
+        let private = names.is_private(n);
+        let shown = |me: &Self, n: Name| me.m.st_ref().names.display(n).to_string();
+        if self.m.sees_name(n) {
+            self.add_declared_info(n);
+            let user = self.private_to_user_name(n);
+            return err(if private {
+                format!("private declaration `{}` has already been declared", shown(self, user))
+            } else {
+                format!("`{}` has already been declared", shown(self, n))
+            });
+        }
+        let user = self.private_to_user_name(n);
+        let as_private = if private { n } else { self.mk_private_name(n) };
+        if self.reserved_name(user).is_some() || self.reserved_name(as_private).is_some() {
+            return err(format!("`{}` is a reserved name", shown(self, n)));
+        }
+        if !private && self.m.sees_name(as_private) {
+            self.add_declared_info(as_private);
+            return err(format!("a private declaration `{}` has already been declared", shown(self, n)));
+        }
+        if private && self.m.sees_name(user) {
+            self.add_declared_info(user);
+            return err(format!("a non-private declaration `{}` has already been declared", shown(self, user)));
+        }
+        Ok(())
+    }
+
+    /// `checkNotAlreadyDeclared`'s info leaf: the constant `n` with its universe parameters, at the current
+    /// reference, in an empty local context.
+    fn add_declared_info(&mut self, n: Name) {
+        let Some(lparams) = self.m.find(n).map(|c| c.lparams.clone()) else { return };
+        let us: Vec<crate::level::Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let e = self.m.st().cnst(n, &us);
+        let stx = self.get_ref().clone();
+        self.add_term_info(&stx, e, None, Some(crate::meta::Ctx(0)), super::info_tree::Elaborator::Anonymous, false);
+    }
+
     /// Lean's `privateToUserName`: `n` without its `_private.M.0` prefix.
     fn private_to_user_name(&mut self, n: Name) -> Name {
         let parts = self.m.st().names.parts(n);

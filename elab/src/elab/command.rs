@@ -642,9 +642,8 @@ impl<C: Core> Elab<C> {
             None => self.m.st().names.append(self.scope.ns, id),
         };
         let name = if private { self.mk_private_name(name) } else { name };
-        if self.m.find(name).is_some() {
-            return err(format!("'{}' has already been declared", self.m.st_ref().names.display(name)));
-        }
+        // `applyVisibility`.
+        self.with_ref(&decl_id, |me| me.check_not_already_declared(name))?;
         Ok(name)
     }
 
