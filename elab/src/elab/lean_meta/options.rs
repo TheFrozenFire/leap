@@ -2,8 +2,9 @@
 use super::{MetaHost, env};
 use crate::core::Core;
 use crate::elab::Elab;
-use lean_rt::interp::{Own, R, Rt};
+use lean_rt::interp::{R, Rt};
 use lean_rt::obj::*;
+use lean_rt::typed::Erased;
 use std::cell::Cell;
 
 thread_local! {
@@ -87,7 +88,7 @@ fn find(mut tree: O, key: O) -> Option<O> {
 }
 
 /// `OptionDecls` uses a name tree ordered by `Name.quickCmp`; read its current root on every query.
-fn declaration<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> R<u64> {
+fn declaration_in<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> R<u64> {
     let registry = env::State(rt.call(rt.host.fns.option_registry[0], &[args[1]])? as O);
     unsafe {
         if tag(registry.0) != 0 { inc(registry.0); return Ok(registry.0 as u64); }
@@ -109,11 +110,11 @@ pub(super) fn bool_value(opts: O, name: O, default: u64) -> u64 {
     }
 }
 
-fn bool_option<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+fn bool_option_in<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     unsafe { Ok(bool_value(a[0] as O, ctor_get(a[1] as O, 0), unbx(ctor_get(a[1] as O, 1)) as u64)) }
 }
 
-fn nat_option<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+fn nat_option_in<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     unsafe {
         let option = a[1] as O;
         let value = match find(ctor_get(a[0] as O, 0), ctor_get(option, 0)) {
@@ -125,12 +126,40 @@ fn nat_option<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
+lean_rt::prim! {
+    /// `getOptionDecl (name) : IO OptionDecl`.
+    fn declaration[C: Core](rt: MetaHost<C>, name: Obj, _w: Erased) -> Obj {
+        super::owned(declaration_in(rt, &[name.borrow().raw() as u64, bx(0) as u64]))
+    }
+}
+
+lean_rt::prim! {
+    /// `Option.get (opts : @&) (opt : @&)` of a `Bool` option.
+    fn bool_option[C: Core](rt: MetaHost<C>, opts: Ref, opt: Ref) -> u8 {
+        bool_option_in(rt, &[opts.raw() as u64, opt.raw() as u64]).map(|r| r as u8)
+    }
+}
+
+lean_rt::prim! {
+    /// `Option.get (opts : @&) (opt : @&)` of a `Nat` option.
+    fn nat_option[C: Core](rt: MetaHost<C>, opts: Ref, opt: Ref) -> Obj {
+        super::owned(nat_option_in(rt, &[opts.raw() as u64, opt.raw() as u64]))
+    }
+}
+
+lean_rt::prim! {
+    /// `Options.getBool (opts : @&) (k : @&) (defVal)`.
+    fn get_bool[C: Core](rt: MetaHost<C>, opts: Ref, name: Ref, default: u8) -> u8 {
+        Ok(bool_value(opts.raw(), name.raw(), default as u64) as u8)
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
-    rt.over("Lean.getOptionDecl", declaration, Own::Borrow);
-    rt.over("Lean.Options.getBool", |_, a| Ok(bool_value(a[0] as O, a[1] as O, a[2])), Own::Borrow);
+    rt.over_typed("Lean.getOptionDecl", declaration::<C>());
+    rt.over_typed("Lean.Options.getBool", get_bool::<C>());
     // This core specialization fixes `KVMap.Value Bool` to Lean's built-in dictionary.
-    rt.over("Lean.Option.get._at_.Lean.Meta.Simp.userPreSimprocs.spec_0", bool_option, Own::Borrow);
-    rt.over("Lean.Option.get._at_.Lean.Core.getMaxHeartbeats.spec_0", nat_option, Own::Borrow);
+    rt.over_typed("Lean.Option.get._at_.Lean.Meta.Simp.userPreSimprocs.spec_0", bool_option::<C>());
+    rt.over_typed("Lean.Option.get._at_.Lean.Core.getMaxHeartbeats.spec_0", nat_option::<C>());
 }
 
 /// Keep the raw setup snapshot for import initializers, extension states and imported realizations.
@@ -340,10 +369,10 @@ mod tests {
                             option
                         });
                         let args = [opts.0 as u64, option.0 as u64];
-                        assert_eq!(rt.call_ir(option_get, &args).unwrap(), bool_option(rt, &args).unwrap());
+                        assert_eq!(rt.call_ir(option_get, &args).unwrap(), bool_option_in(rt, &args).unwrap());
                         unsafe { ctor_set(option.0, 1, lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(default + 1) << 90)); }
                         let expected = env::State(rt.call_ir(nat_get, &args).unwrap() as O);
-                        let actual = env::State(nat_option(rt, &args).unwrap() as O);
+                        let actual = env::State(nat_option_in(rt, &args).unwrap() as O);
                         assert_eq!(lean_rt::prims::num::big(actual.0), lean_rt::prims::num::big(expected.0));
                     }
                 }
@@ -378,7 +407,7 @@ mod tests {
                     if p.ty.is_obj() && !p.borrow { inc(arg as O); }
                 }
                 let expected = env::State(rt.call_ir(function, &args).unwrap() as O);
-                let actual = env::State(declaration(rt, &args).unwrap() as O);
+                let actual = env::State(declaration_in(rt, &args).unwrap() as O);
                 unsafe {
                     assert_eq!(tag(expected.0), tag(actual.0));
                     let (a, b) = (ctor_get(expected.0, 0), ctor_get(actual.0, 0));

@@ -16,7 +16,7 @@ use crate::name::Name;
 use crate::parse::engine::{Ctx, Error, First, PInfo, St};
 use crate::parse::stx::{Info, Stx};
 use crate::parse::tokens::TokenTable;
-use lean_rt::interp::{Own, R, Rt, Trap, trap};
+use lean_rt::interp::{R, Rt, Trap, trap};
 use lean_rt::obj::*;
 use lean_rt::prims::array::mk_array;
 use std::rc::Rc;
@@ -57,8 +57,15 @@ pub struct Fns {
     native: u32,
 }
 
+lean_rt::prim! {
+    /// `Leap.nativeParserFn (id : @&) (c : @&) (s : @&)`.
+    fn native_parser_fn[C: Core](rt: H<C>, id: Ref, c: Ref, s: Ref) -> Obj {
+        super::owned(native_parser_fn_in(rt, &[id.raw() as u64, c.raw() as u64, s.raw() as u64]))
+    }
+}
+
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("Leap.nativeParserFn", native_parser_fn::<C>, Own::Borrow);
+    rt.over_typed("Leap.nativeParserFn", native_parser_fn::<C>());
 }
 
 pub fn fns<C: Core>(rt: &mut Rt<H<C>>) -> Fns {
@@ -267,7 +274,7 @@ fn decode_state<C: Core>(rt: &mut Rt<H<C>>, s: O, st: &mut St) -> R<()> {
 }
 
 // `nativeParserFn (id) (c) (s)`: run native parser `id` in the context Lean code gives, on its input.
-fn native_parser_fn<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+fn native_parser_fn_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let fs = rt.host.parsing_fns;
     let id = nat(a[0] as O)? as u32;
     let Some(&native) = rt.host.parsing.native.last() else {

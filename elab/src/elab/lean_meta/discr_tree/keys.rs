@@ -25,7 +25,16 @@ fn stuck<C: Core>(rt: &mut Rt<H<C>>) -> R<u64> {
     }
 }
 
-pub(super) fn key_args<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+lean_rt::prim! {
+    /// `getKeyArgs (e) (isMatch) (root)` in `MetaM`.
+    pub(super) fn key_args[C: Core](rt: H<C>, e: Obj, is_match: u8, root: u8, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        let a = [e.borrow().raw() as u64, is_match as u64, root as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
+        super::super::owned(key_args_in(rt, &a))
+    }
+}
+
+/// `getKeyArgs`'s arguments, which it borrows.
+pub(super) fn key_args_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let [reduce, numeral, matcher, recursor, read_only] = rt.host.fns.discr_keys;
     let mut call = [0; 7];
     call[..2].copy_from_slice(&[a[0], a[2]]);
