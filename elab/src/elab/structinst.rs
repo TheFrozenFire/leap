@@ -114,7 +114,7 @@ impl<C: Core> Elab<C> {
         let syntax = stx.arg(1).arg(0);
         let mut sources = Vec::new();
         for source in syntax.args().iter().step_by(2) {
-            let Some(local) = self.local_source(source) else { return Err(Ex::Abort) };
+            let Some(local) = self.local_source(source) else { return Err(Ex::AbortTerm) };
             self.add_term_info(source, local, None, None, super::info_tree::Elaborator::Anonymous, false);
             let ty = self.m.infer(local)?;
             let ty = self.m.whnf(ty);
@@ -610,11 +610,11 @@ impl<C: Core> Elab<C> {
         let with = stx.arg(1);
         if with.nargs() == 0 { return Ok(None); }
         let list = with.arg(0);
-        if list.is_missing() { return Err(Ex::Abort); }
+        if list.is_missing() { return Err(Ex::AbortTerm); }
         let sources: Vec<_> = list.args().iter().step_by(2).collect();
         let locals: Vec<_> = sources.iter().map(|s| self.local_source(s)).collect();
         if locals.iter().all(Option::is_some) { return Ok(None); }
-        if sources.iter().any(|s| s.is_missing()) { return Err(Ex::Abort); }
+        if sources.iter().any(|s| s.is_missing()) { return Err(Ex::AbortTerm); }
         let mut args = list.args().to_vec();
         let mut bindings = Vec::new();
         for (i, (source, local)) in sources.into_iter().zip(locals).enumerate() {
@@ -953,7 +953,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn projection_auxiliary(&mut self, proj: Name, suffix: &str) -> Option<Name> {
-        let name = self.m.st().names.str_scoped(proj, suffix);
+        let name = self.m.st_ref().names.find_str_scoped(proj, suffix)?;
         self.structure_aux_info(name).map(|c| c.name)
     }
 
