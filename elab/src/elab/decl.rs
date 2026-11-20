@@ -795,7 +795,6 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Whether `stx` has an identifier naming `x`: `x` ends it or a prefix of it (macro scopes erased).
     /// Lean's `withAuxDecl` binds the function without registering it as a local instance.
     pub(super) fn push_fun_local(&mut self, short: Name, full: Name, ty: Expr) -> u32 {
         let f = self.m.push_local_raw(short, ty, None, BI::Default);
