@@ -402,6 +402,8 @@ pub struct Opts {
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
+    /// `maxUniverseOffset`
+    pub max_universe_offset: u64,
     pub strict_resolution_order: bool,
     pub trace_resolution_order: bool,
     pub trace_instance_name: bool,
@@ -448,6 +450,7 @@ impl Default for Opts {
             private_in_public: false,
             defeq_use_backward: false,
             max_rec_depth: 512,
+            max_universe_offset: 32,
             strict_resolution_order: false,
             trace_resolution_order: false,
             trace_instance_name: false,
@@ -489,6 +492,7 @@ impl Opts {
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
+            "maxUniverseOffset" => self.max_universe_offset = value.parse().expect("maxUniverseOffset: number expected"),
             "structure.strictResolutionOrder" => self.strict_resolution_order = on,
             "trace.Elab.instance.mkInstanceName" => self.trace_instance_name = on,
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
