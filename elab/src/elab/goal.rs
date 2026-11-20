@@ -19,14 +19,20 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `MVarId.rename` changes one local declaration's display name and retains its identity.
     pub(super) fn rename_goal_local(&mut self, goal: u32, fvar: u32, name: Name) -> R<u32> {
+        if self.m.is_assigned(goal) {
+            return err("Tactic `rename` failed: The metavariable below has already been assigned\n\nNote: This likely indicates an internal error in this tactic or a prior one");
+        }
         let decl = self.m.mdecl(goal);
         let (mut ctx, ty) = (decl.lctx, decl.ty);
+        let Some(local) = self.m.local_fvar(ctx, fvar) else {
+            return err("unknown free variable");
+        };
         let mut tail = Vec::new();
         while let Some((prev, x)) = self.m.ctx_tail(ctx) {
             let old = self.m.local_name(ctx, x);
             let bi = self.m.local_bi(ctx, x);
             ctx = prev;
-            if x == fvar {
+            if x == local {
                 ctx = self.m.ctx_push_bi(ctx, x, name, bi);
                 break;
             }
@@ -35,8 +41,10 @@ impl<C: Core> Elab<C> {
         for (x, old, bi) in tail.into_iter().rev() {
             ctx = self.m.ctx_push_bi(ctx, x, old, bi);
         }
+        let outer = self.m.lctx();
         self.m.set_lctx(ctx);
         let next = self.new_goal_of(goal, ty);
+        self.m.set_lctx(outer);
         self.m.assign(goal, next);
         Ok(self.mvar_id(next))
     }
@@ -985,6 +993,30 @@ mod intro_tests {
         assert_eq!(el.m.fdecl(el.m.fvar_id(x)).ty, sort);
         assert_eq!(el.m.fdecl(el.m.fvar_id(y)).ty, x);
         assert!(!el.m.is_assigned(g));
+    }
+
+    #[test]
+    fn rename_finds_the_current_declaration_of_a_simplified_hypothesis() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let name = el.m.n("h");
+        let new_name = el.m.n("simplified");
+        let hypothesis = el.m.push_local_raw(name, prop, None, BI::Default);
+        let original = el.m.lctx();
+        let id = el.m.fvar_id(hypothesis);
+        el.m.set_lctx(crate::meta::Ctx(0));
+        let alias = el.m.push_local_alias(original, id, prop, None);
+        let current = el.m.fvar_id(alias);
+        let old_goal = el.m.new_mvar(prop, MKind::SyntheticOpaque);
+        let goal = el.mvar_id(old_goal);
+        el.m.set_lctx(original);
+        let renamed = el.rename_goal_local(goal, id, new_name).unwrap();
+        let ctx = el.m.mdecl(renamed).lctx;
+        assert_eq!(el.m.ctx_find_name(ctx, new_name), Some(current));
+        assert_eq!(el.m.ctx_find_name(ctx, name), None);
+        assert_eq!(el.m.lctx(), original);
+        assert_eq!(el.m.ctx_find_name(original, name), Some(id));
+        assert_eq!(el.m.assignment(goal), Some(el.m.st.mvar(renamed)));
     }
 
     #[test]
