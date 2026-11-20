@@ -1030,6 +1030,9 @@ mod structural_source_tests {
             c(2, Kind::Induct { nparams: 1, nindices: 0, all: vec![Name(5)], ctors: vec![Name(7), Name(8)],
                 is_rec: true, reflexive: false, nnested: 2 }),
             c(3, Kind::Def { value: Expr(16), hints: Hints::Regular(9), all: Block::Alone, partial: false }),
+            c(4, Kind::Def { value: Expr(17), hints: Hints::Opaque, all: Block::Mutual(vec![Name(4), Name(6)]), partial: true }),
+            c(5, Kind::Thm { value: Expr(18), all: Block::Mutual(vec![Name(9), Name(5)]) }),
+            c(6, Kind::Opaque { value: Expr(19), all: Block::Alone }),
         ];
         let mut wire = W(Vec::new());
         for decl in &cs { write_const(&mut wire, decl); }
@@ -1043,7 +1046,10 @@ mod structural_source_tests {
             let end = base.starts.get(i + 1).copied().unwrap_or(base.bytes.len());
             assert_eq!(encoded.0, &base.bytes[base.starts[i]..end]);
             assert!(std::ptr::eq(base.get(i), base.get(i)));
+            assert_eq!(base.get(i).all(), cs[i].all());
         }
+        assert!(matches!(base.get(4).kind, Kind::Def { partial: true, .. }));
+        assert_eq!(base.get(3).all(), &[Name(3)]);
     }
 
     #[test]
