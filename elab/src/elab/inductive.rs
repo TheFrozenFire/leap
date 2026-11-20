@@ -1019,7 +1019,7 @@ impl<C: Core> Elab<C> {
         if direct.iter().any(|x| x.field == proj) {
             return Err(self.duplicate_parent_projection(proj));
         }
-        let local = self.with_ref(&reference, |me| me.add_structure_parent(raw_proj, t, bi, None, members, &reference, None))?;
+        let local = self.add_structure_parent(raw_proj, t, bi, None, members, &reference, None)?;
         Ok(Some(OpenParent { field: proj, structure: pn, local, reference, named }))
     }
 
@@ -1036,7 +1036,7 @@ impl<C: Core> Elab<C> {
             return err(format!("'{}' is not a structure", self.m.st_ref().names.display(s)));
         };
         let us = self.m.st_ref().lv.list_get(us).to_vec();
-        if let Some(x) = self.existing_structure_parent(proj, s, t, members)? {
+        if let Some(x) = self.existing_structure_parent(proj, s, t, members, proj_ref)? {
             return Ok(x);
         }
         let projection = self.m.st().names.append_scoped(members.state.view.name, proj);
@@ -1059,12 +1059,13 @@ impl<C: Core> Elab<C> {
             let ty = self.m.instantiate_mvars(ty);
             let ty = self.m.consume_type_annotations(ty);
             let x = if f.subobject.is_some() {
-                self.add_structure_parent(name, ty, f.bi, receiver, members, proj_ref, Some(s))?
+                self.add_structure_parent(name, ty, f.bi, receiver, members, &Syntax::missing(), Some(s))?
             } else if let Some(x) = members.locals.get(&name).copied() {
                 if self.scope_option("structureDiamondWarning").as_deref() == Some("true") {
                     let names = &self.m.st_ref().names;
                     let msg = format!("Field `{}` from `{}` has already been declared", names.display(name), names.display(s));
-                    self.log_at(proj_ref, super::log::Severity::Warning, msg.into())?;
+                    let reference = self.get_ref().clone();
+                    self.log_at(&reference, super::log::Severity::Warning, msg.into())?;
                 }
                 let prior = self.m.fdecl(self.m.fvar_id(x)).ty;
                 if !self.m.is_def_eq(ty, prior)? {
@@ -1115,10 +1116,10 @@ impl<C: Core> Elab<C> {
             let pf = self.m.st().apps(pf, &args);
             let v = self.m.st().app(pf, value);
             let ty = self.m.infer(v)?;
-            self.add_structure_parent(f, ty, BI::Default, receiver, members, proj_ref, Some(s))?;
+            self.add_structure_parent(f, ty, BI::Default, receiver, members, &Syntax::missing(), Some(s))?;
         }
         if members.locals.contains_key(&proj) {
-            return Err(self.duplicate_parent_projection(proj));
+            return self.with_ref(proj_ref, |me| Err(me.duplicate_parent_projection(proj)));
         }
         for name in flat {
             self.inherit_field_default(members, s, &args, name)?;
@@ -1131,7 +1132,7 @@ impl<C: Core> Elab<C> {
             let slot = self.mvar_id(receiver.expect("the stored parent"));
             self.m.assign(slot, local);
             members.state.constructor_fields.push(ConstructorField {
-                name: proj, projection, reference: proj_ref.clone(), binder_info: bi,
+                name: proj, projection, reference: self.get_ref().clone(), binder_info: bi,
                 subobject: Some(s), protected: false, param_overrides: Vec::new(),
             });
             members.stored.push(local);
@@ -1150,7 +1151,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `withStruct` shares a parent already reached through another inheritance path.
-    fn existing_structure_parent(&mut self, proj: Name, s: Name, t: Expr, members: &StructureFields) -> R<Option<Expr>> {
+    fn existing_structure_parent(&mut self, proj: Name, s: Name, t: Expr, members: &StructureFields, proj_ref: &Syntax) -> R<Option<Expr>> {
         let names = &self.m.st_ref().names;
         let describe = |name| {
             let mut field = format!("field `{}`", names.display(name));
@@ -1164,7 +1165,8 @@ impl<C: Core> Elab<C> {
             let id = self.m.fvar_id(x);
             let parent = members.parent_locals.contains(&id);
             if !parent {
-                return err(format!("{} has a name conflict with parent projection for `{}`\n\n{hint}", describe(proj), names.display(s)));
+                let msg = format!("{} has a name conflict with parent projection for `{}`\n\n{hint}", describe(proj), names.display(s));
+                return self.with_ref(proj_ref, |_| err(msg));
             }
             let prior = self.m.fdecl(id).ty;
             if !self.m.is_def_eq(t, prior)? {
@@ -1174,7 +1176,8 @@ impl<C: Core> Elab<C> {
         }
         if let Some(parent) = members.ancestors.iter().find(|p| p.s == s).and_then(|p| p.local) {
             let parent_name = self.m.fdecl(self.m.fvar_id(parent)).name;
-            return err(format!("Expected `{}` to match {} for parent `{}`\n\n{hint}", names.display(proj), describe(names.erase_macro_scopes(parent_name)), names.display(s)));
+            let msg = format!("Expected `{}` to match {} for parent `{}`\n\n{hint}", names.display(proj), describe(names.erase_macro_scopes(parent_name)), names.display(s));
+            return self.with_ref(proj_ref, |_| err(msg));
         }
         Ok(None)
     }
