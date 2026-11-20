@@ -2,7 +2,7 @@
 //! `@[elab_as_elim]` functions get their motive from the expected type by abstracting the discriminants.
 use crate::core::Core;
 use super::app::{Arg, NamedArg};
-use super::{Elab, SynthKind};
+use super::Elab;
 use crate::meta::{R, err};
 use crate::env::Kind;
 use crate::expr::{BI, E, Expr};
@@ -202,6 +202,7 @@ impl<C: Core> Elab<C> {
                     Ok(None) => self.elim_implicit_arg(&mut s, d, bi),
                 }
             };
+            self.register_arg_name(v, x);
             s.f = self.m.st().app(s.f, v);
             s.ftype = self.m.instantiate_beta_rev(b, &[v]);
             s.idx += 1;
@@ -303,11 +304,7 @@ impl<C: Core> Elab<C> {
             if !self.m.is_def_eq(motive, mval)? {
                 return err("failed to elaborate eliminator, invalid motive");
             }
-            for m in s.inst_mvars.iter().copied() {
-                if !self.synth_inst_core(m)? {
-                    self.register(m, SynthKind::TypeClass);
-                }
-            }
+            self.synth_app_inst_mvars(&s.inst_mvars, result)?;
             let result = self.m.instantiate_mvars(result);
             self.m.mk_lambda(&xs, result)
         })();

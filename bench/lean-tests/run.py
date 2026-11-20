@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""Lean 4.35's own elaboration tests (tests/elab and tests/elab_fail of the pinned source, ~/code/leap-scratch/lean4-src)
+through stock Lean and through leap-elab.
+
+`run.py prepare` makes the shared inputs, ~/code/leap-scratch/lean-tests/inputs (PREP): stock's results (each file once
+under `perf stat`: exit, output, pass, instructions), and for the files stock passes, each file's import header built
+by stock (stock's reference for the module: stock writes no .olean for a file with errors, and only our messages and
+status are read) and stock's exports of Init, Std, Lean and those headers. They depend on the toolchain, the pinned
+tests and the exporter (PREP/key.json), not on the commit; run it under shared-write.
+
+`run.py build OUT K/N [DIR/NAME.lean...]` builds shard K of N of those files (of the files named, if any) with this
+checkout's leap-elab into OUT/ours-K.jsonl: each file a project module `DIR.NAME` of a checkout of links to the test
+files, in a `leap-elab build` of its own (Lean runs each file in a process of its own; tests declare the same names). Our output is Lean's rendering of our messages (an
+info message's text alone, a warning or error as `FILE:LINE:COL: SEVERITY: TEXT`), our exit status 1 when the build
+failed the module or logged an error.
+
+A test passes as Lean's test runner has it (tests/elab/run_test.sh, tests/elab_fail/run_test.sh): its output, with
+`?m.N` suffixes, reference URLs and measurements normalized, equals FILE.out.expected (or is empty without one, or is
+not checked with FILE.out.ignored), and the exit status is 0 (elab) or 1 (elab_fail). Lean runs as the runner runs it,
+in the test's directory with `--root=..`, so the file is module `DIR.NAME` (private names follow it). Ours is also
+scored ignoring end positions, which our messages do not record yet."""
+import json, os, re, shutil, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+SCRATCH = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
+TESTS = SCRATCH / 'lean4-src/tests'
+TOOLCHAIN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0'
+LEAN, LIB = TOOLCHAIN / 'bin/lean', TOOLCHAIN / 'lib/lean'
+DIRS = {'elab': 0, 'elab_fail': 1}
+FLAGS = {'elab': ['-Dcompiler.postponeCompile=false'], 'elab_fail': []}
+SKIPPED_DIRS = {
+    'compile': 'compiles to C and runs the binary', 'compile_bench': 'compiles to C and runs the binary',
+    'elab_bench': 'a benchmark', 'server': 'needs the language server', 'server_interactive': 'needs the language server',
+    'lake': 'tests Lake', 'pkg': 'builds Lake packages', 'docparse': 'docstring parser input, not Lean files',
+    'lean': 'test directories with runners of their own', 'bench': 'benchmarks', 'lake_bench': 'benchmarks',
+    'misc_dir': 'test directories with runners of their own', 'elabissues': 'not part of the test suite',
+    'playground': 'not part of the test suite', 'simpperf': 'not part of the test suite', 'ir': 'tests the IR',
+}
+BUILDS = 6
+HEADER = re.compile(r'\s*(--.*)?$|\s*(module|prelude)\s*$|\s*(public\s+)?(meta\s+)?import\s')
+
+
+def normalize(out):
+    out = re.sub(r'(\?(\w|_\w+))\.[0-9]+', r'\1', out)
+    out = re.sub(r'https://lean-lang\.org/doc/reference/(v?[0-9.]+(-rc[0-9]+)?|latest)', 'REFERENCE', out)
+    out = re.sub(r'^measurement: (\S+) \S+( \S+)?$', r'measurement: \1 ...', out, flags=re.M)
+    return out.replace('\r\n', '\n')
+
+
+def expected(path):
+    if Path(f'{path}.out.ignored').exists():
+        return None
+    p = Path(f'{path}.out.expected')
+    return p.read_text().replace('\r\n', '\n') if p.exists() else ''
+
+
+def without_end_positions(out):
+    return re.sub(r'^(\S+?:\d+:\d+)-\d+:\d+:', r'\1:', out, flags=re.M)
+
+
+def selection(files):
+    """(dir, name, skip reason or None) for each test file."""
+    items = []
+    for d in DIRS:
+        for f in sorted((TESTS / d).glob('*.lean')):
+            rel = f'{d}/{f.name}'
+            if files and rel not in files:
+                continue
+            why = None
+            if any(Path(f'{f}{x}').exists() for x in ('.no_test', '.before.sh', '.init.sh', '.after.sh')):
+                why = 'needs a setup script of its own (or is excluded from testing)'
+            elif '.' in f.stem:
+                why = 'its name is no module name'
+            else:
+                imports = re.findall(r'^\s*(?:public\s+)?(?:meta\s+)?import\s+(?:all\s+)?(.*)$', f.read_text(errors='replace'), re.M)
+                roots = {m.split('.')[0] for line in imports for m in line.split() if not m.startswith('--')}
+                if roots - {'Init', 'Std', 'Lean'}:
+                    why = 'imports modules outside Init, Std and Lean'
+            items.append((d, f.stem, why))
+    return items
+
+
+def run_stock(item):
+    d, name, _ = item
+    stat = f'/tmp/lean-tests-stat-{d}-{name}'
+    r = subprocess.run(['perf', 'stat', '-e', 'instructions:u', '-x,', '-o', stat, str(LEAN), '--root=..',
+                        '-DprintMessageEndPos=true', '-Dlinter.all=false', '-DElab.inServer=true', *FLAGS[d], f'{name}.lean'],
+                       cwd=TESTS / d, capture_output=True, timeout=900)
+    out = normalize((r.stdout + r.stderr).decode(errors='replace'))
+    instr = None
+    try:
+        for line in open(stat):
+            if 'instructions' in line:
+                instr = int(line.split(',')[0])
+        os.remove(stat)
+    except (OSError, ValueError):
+        pass
+    want = expected(TESTS / d / f'{name}.lean')
+    ok = r.returncode == DIRS[d] and (want is None or out == want)
+    return {'dir': d, 'name': name, 'exit': r.returncode, 'pass': ok, 'instructions': instr, 'output': out[:4000]}
+
+
+def header(path):
+    lines, block = [], False
+    for line in path.read_text(errors='replace').splitlines():
+        if block:
+            lines.append(line)
+            block = '-/' not in line
+            continue
+        if line.lstrip().startswith('/-') and not line.lstrip().startswith(('/--', '/-!')):
+            lines.append(line)
+            block = '-/' not in line
+            continue
+        if not HEADER.match(line):
+            break
+        lines.append(line)
+    return '\n'.join(lines) + '\n'
+
+
+def run(args, env, **kw):
+    print('+', ' '.join(map(str, args[:6])), '…' if len(args) > 6 else '', flush=True)
+    return subprocess.run(list(map(str, args)), env=env, check=True, **kw)
+
+
+PREP = SCRATCH / 'lean-tests/inputs'
+
+
+def prepare():
+    """The shared inputs (PREP): the selection, stock's results, each stock-passing test's import header built by
+    stock (stock's reference for the module: stock writes no .olean for a file with errors), one module importing them
+    all (the exports are made of it; the tests' names like `1058` are no identifiers, so they are quoted), and the
+    exports leap-elab builds on. They depend on the toolchain, the pinned tests and the exporter, not on the commit."""
+    tmp = PREP.with_name('inputs.new')
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    items = selection(set())
+    (tmp / 'items.jsonl').write_text(''.join(json.dumps({'dir': d, 'name': n, 'skipped': w}) + '\n' for d, n, w in items))
+    (tmp / 'skipped-dirs.json').write_text(json.dumps(SKIPPED_DIRS) + '\n')
+    todo = [i for i in items if i[2] is None]
+    print(f'{len(todo)} tests to run, {len(items) - len(todo)} skipped', flush=True)
+    with ThreadPoolExecutor(os.cpu_count()) as ex:
+        stock = list(ex.map(run_stock, todo))
+    (tmp / 'stock.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in stock))
+    passing = [(r['dir'], r['name']) for r in stock if r['pass']]
+    print(f'stock passes {len(passing)} of {len(stock)}', flush=True)
+    ph, phb, inputs = tmp / 'header', tmp / 'header-build', tmp / 'inputs'
+    for d, name in passing:
+        for base in (ph, phb):
+            (base / d).mkdir(parents=True, exist_ok=True)
+        (ph / d / f'{name}.lean').write_text(header(TESTS / d / f'{name}.lean'))
+    env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}')
+
+    def compile_header(dn):
+        d, name = dn
+        r = subprocess.run([str(LEAN), '-R', str(ph), '-o', str(phb / d / f'{name}.olean'), str(ph / d / f'{name}.lean')],
+                           env=env, capture_output=True)
+        return dn, r.returncode == 0
+    with ThreadPoolExecutor(os.cpu_count()) as ex:
+        built = dict(ex.map(compile_header, passing))
+    modules = [f'{d}.{name}' for (d, name), ok in built.items() if ok]
+    (tmp / 'header-failed.txt').write_text(''.join(f'{d}/{name}.lean\n' for (d, name), ok in built.items() if not ok))
+    (ph / 'LeanTestsAll.lean').write_text(''.join(f'import «{d}».«{n}»\n' for d, n in (m.split('.', 1) for m in modules)))
+    run([LEAN, '-R', ph, '-o', phb / 'LeanTestsAll.olean', ph / 'LeanTestsAll.lean'], env)
+    inputs.mkdir()
+    exporter = ROOT / 'bench/term-elab/export/.lake/build/bin/leapexport'
+    run([TOOLCHAIN / 'bin/lake', 'build', '-q'], env, cwd=ROOT / 'bench/term-elab/export')
+    run([exporter, f'--modules={inputs / "modules"}', 'Lean', 'LeanTestsAll'], env)
+    run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', inputs / 'meta', 'Lean', 'LeanTestsAll'], env)
+    run([LEAN, '--run', ROOT / 'bench/file-build/ParseExport.lean', inputs / 'parse.jsonl', 'LeanTestsAll'], env)
+    with (inputs / 'kernel.ndjson').open('w') as f:
+        run([exporter, '--export-unsafe', 'Lean', 'Lean', 'Std', 'Init'], env, stdout=f)
+    # The export names modules as Lean prints them (`elab.«1058»`), and leap-elab finds a module's files by that name:
+    # stock's build of each gets links under it (build() links the sources likewise).
+    for q in (inputs / 'modules/modules.txt').read_text().split():
+        if '«' in q and not q.startswith('LeanTestsAll'):
+            d, n = q.split('.', 1)
+            plain = n.replace('«', '').replace('»', '')
+            for f in (phb / d).glob(f'{plain}.*'):
+                (phb / d / (n + f.name[len(plain):])).symlink_to(f.name)
+    tree = lambda p: subprocess.run(['git', '-C', str(ROOT), 'rev-parse', f'HEAD:{p}'], capture_output=True, text=True).stdout.strip()
+    (tmp / 'key.json').write_text(json.dumps({p: tree(p) for p in ('bench/term-elab/export', 'bench/term-elab/TermElab.lean',
+                                                                    'bench/file-build/ParseExport.lean', 'bench/lean-tests/run.py')}) + '\n')
+    shutil.rmtree(PREP, ignore_errors=True)
+    tmp.rename(PREP)
+
+
+def build(out, shard, shards, files):
+    """Shard SHARD of SHARDS of the stock-passing tests (of FILES, `DIR/NAME.lean`, when given; every SHARDS-th, from
+    SHARD) built by this checkout's leap-elab
+    on PREP, each test in a build of its own, into OUT/ours-SHARD.jsonl."""
+    out.mkdir(parents=True, exist_ok=True)
+    work = out / f'work-{shard}'
+    shutil.rmtree(work, ignore_errors=True)
+    src, phb, inputs = work / 'src', PREP / 'header-build', PREP / 'inputs'
+    targets = [q for q in (inputs / 'modules/modules.txt').read_text().split() if '.' in q and q.split('.')[0] in DIRS]
+    if files:
+        plain = {f.removesuffix('.lean').replace('/', '.', 1) for f in files}
+        targets = [q for q in targets if q.replace('«', '').replace('»', '') in plain]
+    targets = targets[shard::shards]
+    for q in targets:
+        d, n = q.split('.', 1)
+        (src / d).mkdir(parents=True, exist_ok=True)
+        (src / d / f'{n}.lean').symlink_to(TESTS / d / f'{n.replace("«", "").replace("»", "")}.lean')
+    shutil.copy(PREP / 'header/LeanTestsAll.lean', src / 'LeanTestsAll.lean')
+    env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}',
+               LEAP_LEAN_PATH=f'{phb}:{LIB}:{ROOT / "elab/lean-meta/.lake/build/lib/lean"}')
+    # Each test in a build of its own, as Lean runs each file in a process of its own: tests that do not import each
+    # other declare the same names and leave state behind in a shared build. BUILDS of them at a time (a build runs
+    # on about one core and can take 2 GB: six fit a large VM's 16 GB), each given at most 15 minutes. Module names print with quoted components (`elab.«1058»`);
+    # rows are found by the plain name.
+    rows, messages = {}, {}
+
+    def build_one(i):
+        """Build test i alone; its status row and messages are kept and its build directory goes (each holds a
+        dependency snapshot of ~30 MB)."""
+        q, build = targets[i], work / f'build-{i}'
+        with open(f'{build}.log', 'w') as log:
+            try:
+                subprocess.run([str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(inputs / 'modules'), str(inputs / 'meta'),
+                                str(inputs / 'parse.jsonl'), str(inputs / 'kernel.ndjson'), str(build), q],
+                               env=env, stdout=log, stderr=subprocess.STDOUT, timeout=900)
+            except subprocess.TimeoutExpired:
+                pass
+        found = []
+        if (build / 'status.jsonl').exists():
+            for x in map(json.loads, (build / 'status.jsonl').read_text().splitlines()):
+                mf = build / f'{x["module"]}.messages'
+                found.append((x, mf.read_text().splitlines() if mf.exists() else []))
+        shutil.rmtree(build, ignore_errors=True)
+        return found
+    with ThreadPoolExecutor(BUILDS) as ex:
+        for n, found in enumerate(ex.map(build_one, range(len(targets))), 1):
+            for x, msgs in found:
+                m = x['module'].replace('«', '').replace('»', '')
+                rows[m], messages[m] = x, msgs
+            if n % 250 == 0:
+                print(f'{n} of {len(targets)} tests built', flush=True)
+    ours = []
+    for q in targets:
+        d, name = q.split('.', 1)
+        name = name.replace('«', '').replace('»', '')
+        m = f'{d}.{name}'
+        row = rows.get(m)
+        msgs = messages.get(m, [])
+        text, error = [], False
+        for line in msgs:
+            mm = re.match(r'(\d+):(\d+): (info|warning|error): (.*)$', line, re.S)
+            if not mm:
+                text.append(line)
+                continue
+            ln, col, sev, body = mm.groups()
+            error |= sev == 'error'
+            text.append(body if sev == 'info' else f'{name}.lean:{ln}:{col}: {sev}: {body}')
+        output = normalize('\n'.join(text) + ('\n' if text else ''))
+        if row is None:
+            status = 'not built'
+        elif row['status'] == 'failed':
+            status, error = 'failed', True
+        else:
+            status = row['status']
+        exit_ = 1 if error else 0
+        want = expected(TESTS / d / f'{name}.lean')
+        ok = row is not None and exit_ == DIRS[d] and (want is None or output == want)
+        ok_pos = row is not None and exit_ == DIRS[d] and (want is None or output == without_end_positions(want))
+        ours.append({'dir': d, 'name': name, 'status': status, 'stage': row and row.get('stage'), 'kind': row and row.get('kind'),
+                     'command': row and row.get('command'), 'line': row and row.get('line'), 'reason': row and row.get('reason'),
+                     'exit': exit_, 'pass': ok, 'passIgnoringEndPos': ok_pos, 'output': output[:4000],
+                     'instructions': row and (row.get('instructions') or {}).get('total')})
+    (out / f'ours-{shard}.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in ours))
+    # The exports and builds stay on the slot (ours.jsonl keeps each test's output).
+    shutil.rmtree(work, ignore_errors=True)
+    print(f'ours passes {sum(r["pass"] for r in ours)} of {len(ours)} ({sum(r["passIgnoringEndPos"] for r in ours)} ignoring end positions)', flush=True)
+
+
+if __name__ == '__main__':
+    if sys.argv[1] == 'prepare':
+        prepare()
+    else:
+        k, n = map(int, sys.argv[3].split('/'))
+        build(Path(sys.argv[2]).resolve(), k, n, sys.argv[4:])

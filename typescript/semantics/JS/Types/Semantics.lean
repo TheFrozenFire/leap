@@ -108,7 +108,7 @@ def BindingAt (s : State) (env : EnvLoc) (x : String) (l : EnvLoc) (b : Binding)
 
 /-- The value reading the binding `b` of `x` in the record `l` gives (GetBindingValue, §9.1.1.1.6,
 §9.1.1.5.1): its own once initialized; an import binding, which stays uninitialized, reads the
-binding it imports. -/
+binding it imports. Typed reads go through it, never `b.value`. -/
 def bindingValue (s : State) (l : EnvLoc) (x : String) (b : Binding) : Option Value :=
   b.value.or (((s.env? l).bind (·.indirect.lookup x)).bind fun (t, y) =>
     ((s.env? t).bind (·.vars.lookup y)).bind (·.value))
@@ -287,7 +287,8 @@ structure StoreOK (W : StoreTy) (s : State) : Prop where
 outer records, `this` bindings and the names and mutability of their bindings, and initialized
 bindings stay initialized; objects typed code may not write are unchanged; arrays do not shrink;
 the intrinsics, the global environment, the import bindings of existing records and the module
-records stay. -/
+records stay. With `StoreOK`, a typed step therefore cannot add bindings to an existing record:
+a record that gets more bindings is built in one step (`fnState`), or they go into a new record. -/
 structure Preserves (W : StoreTy) (s s' : State) : Prop where
   objs_size : s.objs.size ≤ s'.objs.size
   envs_size : s.envs.size ≤ s'.envs.size

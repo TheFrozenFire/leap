@@ -691,7 +691,17 @@ impl Handles {
 }
 
 pub fn fvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> O {
-    var_name(&mut h.hs.fvar_name, &mut h.hs.fvar_of, &mut h.hs.generated_names[0], &mut h.hs.generated_prefixes[0], "_leap_fvar", i)
+    if let Some(&name) = h.hs.fvar_name.get(&i) {
+        return name;
+    }
+    let root = h.elab().m.st_ref().fvar_root(i);
+    let name = var_name(&mut h.hs.fvar_name, &mut h.hs.fvar_of, &mut h.hs.generated_names[0],
+        &mut h.hs.generated_prefixes[0], "_leap_fvar", root);
+    if i != root {
+        h.hs.fvar_name.insert(i, name);
+        h.hs.fvar_alts.entry(NameKey(name)).or_insert_with(|| vec![root]).push(i);
+    }
+    name
 }
 pub fn mvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> O {
     var_name(&mut h.hs.mvar_name, &mut h.hs.mvar_of, &mut h.hs.generated_names[1], &mut h.hs.generated_prefixes[1], "_leap_mvar", i)
