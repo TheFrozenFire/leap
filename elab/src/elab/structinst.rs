@@ -352,7 +352,7 @@ impl<C: Core> Elab<C> {
         }
         for m in insts {
             if !self.synth_inst_core(m)? {
-                self.register(m, SynthKind::TypeClass);
+                self.register_instance(m, None);
             }
         }
         let us: Vec<_> = us.into_iter().map(|u| self.m.instantiate_level(u)).collect();

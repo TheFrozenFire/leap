@@ -259,7 +259,7 @@ opaque runFixedTerm (id : Nat) : Term.FixedTermElab
 /-- A synthetic metavariable the term elaborator left pending (`Term.State.syntheticMVars`), for the caller to take
 up as its own: the metavariable as an expression, and what its kind needs. -/
 inductive PendingOut where
-  | typeClass (mvar : Expr)
+  | typeClass (mvar : Expr) (ref : Syntax) (extra? : Option MessageData)
   | coe (mvar : Expr) (expectedType e : Expr)
   | tactic (mvar : Expr) (code : Syntax) (fixed : Array Term.FixedTermElabRef) (delayOnMVars : Bool)
   | postponed (mvar : Expr) (stx : Syntax) (fixed : Array Term.FixedTermElabRef)
@@ -268,7 +268,7 @@ inductive PendingOut where
 def pendingOuts (ts : Term.State) : Array PendingOut :=
   ts.pendingMVars.reverse.toArray.filterMap fun m => ts.syntheticMVars.get? m |>.map fun d =>
     match d.kind with
-    | .typeClass .. => .typeClass (.mvar m)
+    | .typeClass extra? => .typeClass (.mvar m) d.stx extra?
     | .coe _ expectedType e .. => .coe (.mvar m) expectedType e
     | .tactic code ctx _ delayOnMVars => .tactic (.mvar m) code ctx.fixedTermElabs delayOnMVars
     | .postponed ctx => .postponed (.mvar m) d.stx ctx.fixedTermElabs
@@ -503,6 +503,35 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     if id == abortTacticExceptionId then return (6, "")
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
+
+def instanceNoteOfString (s : String) : MessageData := .ofFormat (.text s)
+
+def throwMissingInstance (type : Expr) (extra? : Option MessageData) : MetaM Unit := do
+  let extra := Term.extraMsgToMsg extra?
+  let msg ← match type with
+    | .app (.const cls _) (.const typ _) =>
+      if ← Term.hasDerivingHandler cls then
+        pure <| extra ++ .hint' m!"Adding the command `deriving instance {cls} for {typ}` may allow Lean to derive the missing instance."
+      else pure <| extra ++ Term.useTraceSynthMsg
+    | _ => pure <| extra ++ Term.useTraceSynthMsg
+  throwNamedError lean.synthInstanceFailed "failed to synthesize instance of type class{indentExpr type}{msg}"
+
+def throwUnassignedInstance (val : Expr) (extra? : Option MessageData) : MetaM Unit :=
+  throwError "failed to assign synthesized type class instance{indentExpr val}{Term.extraMsgToMsg extra?}"
+
+def throwDifferentInstances (old val : Expr) (extra? : Option MessageData) : MetaM Unit := do
+  let (old, val) ← addPPExplicitToExposeDiff old val
+  throwError "synthesized type class instance is not definitionally equal to expression inferred by typing rules, synthesized{indentExpr val}\ninferred{indentExpr old}{Term.extraMsgToMsg extra?}"
+
+def throwDifferentInstanceTypes (val oldType valType : Expr) (extra? : Option MessageData) : MetaM Unit := do
+  let (oldType, valType) ← addPPExplicitToExposeDiff oldType valType
+  throwError "synthesized type class instance type is not definitionally equal to expected type, synthesized{indentExpr val}\nhas type{indentExpr valType}\nexpected{indentExpr oldType}{Term.extraMsgToMsg extra?}"
+
+def throwStuckInstance (type : Expr) (extra? : Option MessageData) : MetaM Unit := do
+  let extra := Term.extraMsgToMsg extra?
+  let some note ← (Term.explainStuckTypeclassProblem type).run'
+    | throwError "typeclass instance problem is stuck, it is often due to metavariables{indentExpr type}{extra}"
+  throwError m!"typeclass instance problem is stuck{indentExpr type}{note}{extra}"
 
 def throwDoResultTypeMismatch (contType elementType : Expr) : MetaM Unit :=
   throwError (Lean.Elab.Do.mkMonadicResultTypeMismatchError contType elementType)

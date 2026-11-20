@@ -1461,10 +1461,24 @@ pub(super) fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R
     let lean = match &s.base {
         Msg::Text => "Leap.throwText",
         Msg::PatternCount { .. } => "Leap.throwMatchPatternCount",
+        Msg::Instance { kind, .. } => kind.function(),
         Msg::Throw { lean, .. } => lean.name(),
     };
     let mut args: Vec<State> = match &s.base {
         Msg::Text => vec![State(mk_string(m))],
+        Msg::Instance { args, note, .. } => {
+            let mut args: Vec<State> = args.iter().map(|&e| State(expr(&mut rt.host, e))).collect();
+            let extra = match note {
+                None => bx(0),
+                Some(crate::meta::InstanceNote::Text(s)) => {
+                    let f = super::fun(rt, "Leap.instanceNoteOfString");
+                    super::env::some(rt.call(f, &[mk_string(s) as u64])? as O)
+                }
+                Some(crate::meta::InstanceNote::Lean(m)) => super::env::some(m.clone().into_raw()),
+            };
+            args.push(State(extra));
+            args
+        }
         Msg::PatternCount { expected, patterns } => {
             let pats = patterns.iter().map(|p| super::syntax::to_lean(&mut rt.host, p)).collect::<Vec<_>>();
             vec![State(bx(*expected)), State(lean_rt::prims::array::mk_array(&pats))]

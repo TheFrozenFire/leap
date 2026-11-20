@@ -107,10 +107,42 @@ impl HintSuggestion {
     }
 }
 
+/// Additional Lean message data supplied by the application that requested an instance.
+#[derive(Clone)]
+pub enum InstanceNote {
+    Text(&'static str),
+    Lean(lean_rt::obj::Obj),
+}
+
+impl std::fmt::Debug for InstanceNote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Text(s) => f.debug_tuple("Text").field(s).finish(),
+            Self::Lean(_) => f.write_str("MessageData"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum InstanceFailure { Missing, Assignment, Values, Types, Stuck }
+
+impl InstanceFailure {
+    pub(crate) fn function(self) -> &'static str {
+        match self {
+            Self::Missing => "Leap.throwMissingInstance",
+            Self::Assignment => "Leap.throwUnassignedInstance",
+            Self::Values => "Leap.throwDifferentInstances",
+            Self::Types => "Leap.throwDifferentInstanceTypes",
+            Self::Stuck => "Leap.throwStuckInstance",
+        }
+    }
+}
+
 /// A message's structure, for Lean code to raise the error as Lean does.
 #[derive(Clone)]
 pub enum Msg {
     Text,
+    Instance { kind: InstanceFailure, args: Vec<crate::expr::Expr>, note: Option<InstanceNote> },
     PatternCount { expected: usize, patterns: Vec<crate::syntax::Syntax> },
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
@@ -121,7 +153,7 @@ impl Msg {
     pub(crate) fn roots(&self) -> &[crate::expr::Expr] {
         match self {
             Msg::Text | Msg::PatternCount { .. } => &[],
-            Msg::Throw { args, .. } => args,
+            Msg::Throw { args, .. } | Msg::Instance { args, .. } => args,
         }
     }
 }

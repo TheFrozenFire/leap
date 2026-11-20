@@ -1497,12 +1497,17 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
         let mv = handles::to_expr(&mut rt.host, unsafe { ctor_get(p, 0) })?;
         let e = rt.host.elab();
         let crate::expr::E::MVar(id) = e.m.st_ref().get(mv) else { continue };
-        if e.m.is_assigned(id) {
+        if e.m.is_assigned(id) && unsafe { tag(p) } != 0 {
             continue;
         }
         let lctx = e.m.mdecl(id).lctx;
         let kind = match unsafe { tag(p) } {
-            0 => crate::elab::SynthKind::TypeClass,
+            0 => {
+                let reference = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });
+                let opt = unsafe { Ref::from_raw(ctor_get(p, 2)) };
+                let note = (!is_scalar(opt.raw())).then(|| crate::meta::InstanceNote::Lean(opt.field(0).to_owned()));
+                crate::elab::SynthKind::TypeClass { reference, note }
+            }
             1 => {
                 let expected = handles::to_expr(&mut rt.host, unsafe { ctor_get(p, 1) })?;
                 let v = handles::to_expr(&mut rt.host, unsafe { ctor_get(p, 2) })?;
