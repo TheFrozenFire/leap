@@ -14,11 +14,11 @@ use std::cell::RefCell;
 /// `firstFrontendMacroScope + 1`, where a fresh context's counter starts.
 const FIRST_SCOPE: u64 = 2;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Quot {
     module: Option<Name>,
     /// The indices the module's contexts have taken (Lean's `usedQuotCtxts`).
-    used: rustc_hash::FxHashSet<u32>,
+    used: std::rc::Rc<rustc_hash::FxHashSet<u32>>,
     idx: Option<u32>,
     next: u64,
     /// Inside a realization (`realizeConst`'s fresh `Core` run): no quotation context.
@@ -84,6 +84,14 @@ pub fn names_hash(names: &Names, ns: &[Name]) -> u64 {
 }
 
 impl<C: Core> Elab<C> {
+    /// A speculative command restores its quotation context and fresh scope supply with its state.
+    pub(super) fn without_modifying_quot<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = QUOT.with(|q| q.borrow().clone());
+        let result = f(self);
+        QUOT.with(|q| *q.borrow_mut() = saved);
+        result
+    }
+
     /// Enter a quotation context of `module` with the hint `hint` (`withInitQuotContext`): its index past those the
     /// module has used, its scopes starting afresh. The enclosing context and counter, for `leave_quot_context`.
     fn enter_quot_context(&mut self, hint: u64) -> (Option<u32>, u64) {
@@ -97,7 +105,7 @@ impl<C: Core> Elab<C> {
             while q.used.contains(&idx) {
                 idx = idx.wrapping_add(1);
             }
-            q.used.insert(idx);
+            std::rc::Rc::make_mut(&mut q.used).insert(idx);
             let outer = (q.idx.replace(idx), q.next);
             q.next = FIRST_SCOPE;
             outer

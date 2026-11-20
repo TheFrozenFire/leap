@@ -6,7 +6,7 @@ use super::decl::{DeclKind, Elaborated, Var};
 use super::predef::{Modifiers, PreDef, TerminationHints};
 use super::{Elab, Postpone};
 use crate::core::Core;
-use crate::expr::{BI, E, Expr};
+use crate::expr::{E, Expr};
 use crate::level::Level;
 use crate::meta::{R, err};
 use crate::name::Name;
@@ -20,6 +20,7 @@ pub(super) struct MutualView {
     short: Name,
     decl: Syntax,
     sig: Syntax,
+    decl_univs: Vec<Name>,
     val: Syntax,
     unsafe_: bool,
     attr_expose: Option<bool>,
@@ -46,27 +47,9 @@ impl<C: Core> Elab<C> {
         };
         // `instance attrKind prio? declId? sig val`.
         let (decl_id, sig, val) = if kind == DeclKind::Instance { (d.arg(3).arg(0), d.arg(4), d.arg(5)) } else { (d.arg(1), d.arg(2), d.arg(3)) };
-        if !decl_id.is_missing() && decl_id.arg(1).nargs() > 0 {
-            return err("mutual: explicit universe parameters are not supported yet");
-        }
-        // An anonymous instance's identifier is the name `mkInstanceName` gave it (`mkDefViewOfInstance`).
-        let id = if decl_id.is_missing() {
-            let last = self.m.st_ref().names.last_str(name).unwrap_or_default().to_string();
-            self.m.n(&last)
-        } else {
-            decl_id.arg(0).ident_name().unwrap_or(Name::ANON)
-        };
-        let id = self.m.st().names.erase_macro_scopes(id);
-        // The local function's name (`expandDeclId`'s short name): the identifier as written, a protected one's
-        // last component under the namespace's last.
-        let last = self.m.st_ref().names.last_str(id).unwrap_or_default().to_string();
-        let short = match self.m.st_ref().names.last_str(self.scope.ns).map(|s| s.to_string()) {
-            Some(ns) if mods.has_atom("protected") => {
-                let q = self.m.n(&ns);
-                self.m.st().names.str(q, &last)
-            }
-            _ => id,
-        };
+        let decl_univs = decl_id.arg(1).arg(1).args().iter().filter_map(Syntax::ident_name).collect();
+        let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
+        let short = self.short_decl_name(id, false, mods.arg(3).has_atom("protected"))?;
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
         let has_attr = |me: &Self, n: &str| attrs.iter().any(|a| me.attr_named(a, n));
         let attr_expose = if has_attr(self, "no_expose") {
@@ -85,7 +68,7 @@ impl<C: Core> Elab<C> {
             nonrec: mods.has_atom("nonrec"),
             attrs,
         };
-        Ok(MutualView { name, private, kind, short, decl: d, sig, val, unsafe_: modifiers.unsafe_, attr_expose, modifiers, termination })
+        Ok(MutualView { name, private, kind, short, decl: d, sig, decl_univs, val, unsafe_: modifiers.unsafe_, attr_expose, modifiers, termination })
     }
 
     /// Lean's `elabMutualDef` on the views of a `mutual` block: the block's definitions, the first returned and the
@@ -115,7 +98,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_mutual_defs_core(&mut self, views: &[MutualView], vars: &[Var], scope_univs: Vec<Name>) -> R<Elaborated> {
-        self.level_names = scope_univs.clone();
+        self.level_names = scope_univs;
         let (var_fvars, var_autos) = self.elab_section_vars(vars)?;
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
@@ -125,9 +108,11 @@ impl<C: Core> Elab<C> {
         let mut headers: Vec<(Expr, usize)> = Vec::new();
         // Each header's binders, which its parameters' info nodes are recorded at (`binderIds`).
         let mut binder_ids: Vec<Vec<Syntax>> = Vec::new();
+        let scope_univs = self.level_names.clone();
         let mut header_univs: Option<Vec<Name>> = None;
         for v in views {
             self.level_names = scope_univs.clone();
+            self.add_decl_univs(&v.decl_univs)?;
             let saved = self.m.lctx();
             let binders: Vec<Syntax> = v.sig.arg(0).args().to_vec();
             let ty_spec = v.sig.arg(1);
@@ -164,11 +149,14 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(saved);
             match &header_univs {
                 Some(us) if *us != self.level_names => {
-                    return err("invalid mutual definition, all declarations must have the same universe parameters");
+                    return err("invalid mutually recursive definitions, universe parameters mismatch");
                 }
                 Some(_) => {}
                 None => header_univs = Some(self.level_names.clone()),
             }
+        }
+        for (v, &(header, _)) in views.iter().zip(&headers) {
+            self.instance_header_reducibility(v.kind, v.name, header, &v.modifiers.attrs);
         }
         // Lean's `allUserLevelNames`: the headers' universe names.
         let user_univs = header_univs.unwrap_or(scope_univs);
@@ -178,11 +166,7 @@ impl<C: Core> Elab<C> {
         let mut fun_locals = Vec::new();
         for (v, &(header, _)) in views.iter().zip(&headers) {
             let t = self.m.instantiate_mvars(header);
-            // An auxiliary declaration, no local instance (`withAuxDecl`).
-            let f = self.m.push_local_raw(v.short, t, None, BI::Default);
-            let id = self.m.fvar_id(f);
-            self.aux_rec_decls.push((id, v.name));
-            fun_locals.push(id);
+            fun_locals.push(self.push_fun_local(v.short, v.name, t));
         }
         let funs_lctx = self.m.lctx();
         // The bodies (`elabFunValues`), each against its header with the parameters introduced again from it.

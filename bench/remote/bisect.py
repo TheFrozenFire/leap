@@ -2,14 +2,15 @@
 """bisect.py OUT: the commits that made the items of a validation's newly-failing.txt fail.
 
 OUT is a validate.sh output with newly-failing.txt and previous (validate-board.sh). The candidates are main's
-first-parent commits after the previous run's revision up to OUT's; an item passes at the previous revision and fails
-at OUT's. Each round runs probe.sh at the midpoint of every open range, all ranges in parallel on validation slots,
+first-parent commits after the previous run's revision up to OUT's. Both endpoints are probed first, on the shared
+data the probes read: an item is bisected when it fails at OUT's revision and passes at the previous one; one that
+fails at both fails through the data (or another input that changed), not a commit. Each round runs probe.sh at the midpoint of every open range, all ranges in parallel on validation slots,
 with only the parts the range's items need (the term corpus, a project's verification corpus, a project's file build
 restricted to the item modules, the rc-check part), and splits the range's items by whether they pass there. A culprit
 that is a merge (a landing) is followed into the parent where its items fail, bisecting that parent's first-parent
 commits since the merge base, until the culprits are commits that are not merges, or a merge whose parents pass on
 their own. Writes OUT/culprits.txt (each culprit commit with the branch it landed from and its items, then the items
-that passed at OUT's revision in a focused run and so were not bisected) and prints one line per culprit. Probe
+that fail at the previous revision too, and those that passed at OUT's revision in a focused run, neither bisected) and prints one line per culprit. Probe
 outputs go to OUT/bisect/."""
 import json, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -127,6 +128,9 @@ def probe(commit, group):
     r = subprocess.run([str(here / 'probe.sh'), commit, str(d), *spec(group)], capture_output=True, text=True)
     if r.returncode == 3:
         return set(group), False
+    if r.returncode == 4:
+        refused.add(commit)
+        return set(group), False
     if r.returncode != 0:
         raise RuntimeError(f'probe.sh {commit[:12]} failed: {r.stderr[-2000:]}')
     ok = passes(d)[0]
@@ -134,6 +138,7 @@ def probe(commit, group):
 
 
 known = {}  # commit: ({item: whether it fails there}, whether it built)
+refused = set()  # commits whose exporter writes another format than the probed generation has (probe.sh's exit 4)
 
 
 def run_round(jobs):
@@ -231,16 +236,22 @@ def branch(c):
 
 
 culprits, unreproduced, broken, via, own_merge, unresolved = {}, [], set(), {}, set(), []
+data, prev_broken = [], False
 if (newer := passing_again()):
     stopped = f'{newer} shows the items passing again'
-elif len(commits) == 1:
-    culprits[commits[0]] = reps
 elif commits and reps:
-    # The items fail at OUT's revision in a focused run too; the others are not bisected.
-    failing, _ = run_round([(commits[-1], reps)])[commits[-1]]
+    # Both endpoints on the shared data the probes read: the items fail at OUT's revision in a focused run (the others
+    # are not bisected) and pass at the previous run's; those that fail there too fail through the data (or another
+    # input that changed since the previous run), not through a commit, and are not bisected.
+    ends = run_round([(commits[-1], reps), (prev, reps)])
+    failing = ends[commits[-1]][0]
     unreproduced = sorted(set(reps) - failing)
+    prev_failing, prev_broken = ends[prev][0], not ends[prev][1]
+    if not prev_broken:
+        data = sorted(failing & prev_failing)
+        failing -= prev_failing
     if failing:
-        culprits = search(commits, failing)
+        culprits = search(commits, failing) if len(commits) > 1 else {commits[0]: sorted(failing)}
 resolved = {}
 for c, g in culprits.items():
     for c2, g2 in resolve(c, g).items():
@@ -252,7 +263,9 @@ order = git('rev-list', '--reverse', '--topo-order', f'{prev}..{head}').split()
 for c in sorted(culprits, key=lambda c: order.index(c) if c in order else -1):
     subject = git('log', '-1', '--format=%s', c)
     note = f' (branch {branch(c)}, by {git("log", "-1", "--format=%an", c)})'
-    if c in broken:
+    if c in refused:
+        note += ' (its exporter writes another export format than the probed generation has: not probed)'
+    elif c in broken:
         note += ' (does not build)'
     if c in via:
         note += f' (came in through merge {via[c][:12]})'
@@ -265,6 +278,17 @@ for c in sorted(culprits, key=lambda c: order.index(c) if c in order else -1):
         if same.get(i):
             lines.append(f'    and {len(same[i])} more failing the same way: {", ".join(same[i][:5])}{" …" if len(same[i]) > 5 else ""}')
     print(f'culprit {c[:12]} for {len(set(culprits[c]))} newly failing items in {out.name}: {subject[:100]}{note}')
+if data:
+    lines.append(f'failing at the previous run\'s revision {prev[:12]} too on the shared data the probes read (generation '
+                 f'{os.environ.get("REMOTE_SHARED_GENERATION")}): input data changed, not a commit (not bisected):')
+    for i in data:
+        lines.append(f'  {i}')
+        if same.get(i):
+            lines.append(f'    and {len(same[i])} more failing the same way: {", ".join(same[i][:5])}{" …" if len(same[i]) > 5 else ""}')
+    print(f'{len(data)} newly failing items of {out.name} fail at the previous revision too: input data changed')
+if prev_broken:
+    why = 'its exporter writes another export format than the probed generation has' if prev in refused else 'it did not build in a focused run'
+    lines.append(f'the previous run\'s revision {prev[:12]} was not probed ({why}): the culprits are not checked against it')
 for lo, hi, g in unresolved:
     lines.append(f'unresolved between {lo[:12] if lo else "the previous revision"} and {hi[:12]} (the bisection stopped):')
     lines += [f'  {i}' for i in g]

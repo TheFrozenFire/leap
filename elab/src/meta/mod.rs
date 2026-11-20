@@ -376,12 +376,18 @@ pub struct Opts {
     pub cleanup_let_to_have: bool,
     /// `backward.proofsInPublic`
     pub proofs_in_public: bool,
+    pub check_synth_order: bool,
+    pub trace_synth_order: bool,
+    pub warn_class_def_reducibility: bool,
     /// `backward.privateInPublic`
     pub private_in_public: bool,
     /// `backward.defeqAttrib.useBackward`: `dsimp` also uses `@[backward_defeq]` theorems.
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
+    pub strict_resolution_order: bool,
+    pub trace_resolution_order: bool,
+    pub trace_instance_name: bool,
     /// `genCtorIdx`
     pub gen_ctor_idx: bool,
     /// `genSizeOf`
@@ -396,6 +402,9 @@ pub struct Opts {
     pub simprocs: bool,
     /// `diagnostics`
     pub diagnostics: bool,
+    /// `linter.unusedSimpArgs` and `linter.all`, when set (`Linter.getLinterValue`).
+    pub linter_unused_simp_args: Option<bool>,
+    pub linter_all: Option<bool>,
 }
 
 impl Default for Opts {
@@ -415,9 +424,15 @@ impl Default for Opts {
             tactic_hygienic: true,
             cleanup_let_to_have: true,
             proofs_in_public: false,
+            check_synth_order: true,
+            trace_synth_order: false,
+            warn_class_def_reducibility: true,
             private_in_public: false,
             defeq_use_backward: false,
             max_rec_depth: 512,
+            strict_resolution_order: false,
+            trace_resolution_order: false,
+            trace_instance_name: false,
             gen_ctor_idx: true,
             gen_size_of: true,
             gen_injectivity: true,
@@ -425,6 +440,8 @@ impl Default for Opts {
             backward_linear_no_confusion_type: true,
             simprocs: true,
             diagnostics: false,
+            linter_unused_simp_args: None,
+            linter_all: None,
         }
     }
 }
@@ -446,11 +463,17 @@ impl Opts {
             "tactic.hygienic" => self.tactic_hygienic = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
+            "synthInstance.checkSynthOrder" => self.check_synth_order = on,
+            "trace.Meta.synthOrder" => self.trace_synth_order = on,
+            "warn.classDefReducibility" => self.warn_class_def_reducibility = on,
             "backward.privateInPublic" => self.private_in_public = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
+            "structure.strictResolutionOrder" => self.strict_resolution_order = on,
+            "trace.Elab.instance.mkInstanceName" => self.trace_instance_name = on,
+            "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
             "genInjectivity" => self.gen_injectivity = on,
@@ -458,6 +481,8 @@ impl Opts {
             "backward.linearNoConfusionType" => self.backward_linear_no_confusion_type = on,
             "simprocs" => self.simprocs = on,
             "diagnostics" => self.diagnostics = on,
+            "linter.unusedSimpArgs" => self.linter_unused_simp_args = Some(on),
+            "linter.all" => self.linter_all = Some(on),
             _ => {}
         }
     }
@@ -580,6 +605,9 @@ pub struct Meta {
     /// The tables of the last environment checkpoint, with what they depend on.
     checkpoint_tables: std::cell::RefCell<Option<(realize::TablesKey, std::rc::Rc<realize::Tables>)>>,
     pub info: Info,
+    /// The version of the reducibility statuses (`Reducibility::version`) the reduction and instance caches hold
+    /// results for.
+    caches_red: u64,
     pub fvars: Vec<FVarDecl>,
     pub ctx_nodes: Vec<CtxNode>,
     ctx_membership: ctx::Membership,
@@ -614,7 +642,8 @@ pub struct Meta {
     /// Lean's `zetaDeltaFVarIds` under `trackZetaDelta`: the let variables `whnf` unfolded.
     zeta_tracked: Option<FxHashSet<u32>>,
     /// Whether the running `whnf` or `isDefEq` unfolded a let variable whose value has metavariables: its result
-    /// then holds only while no assignment changes.
+    /// then holds only while no assignment changes. Every cache keyed on metavariable-free terms must respect it, as
+    /// a let variable reaches a later assignment through its value.
     whnf_let_mvar: bool,
     /// Inside match reduction below default transparency (Lean's `canUnfoldAtMatcher`).
     pub at_matcher: bool,
@@ -622,7 +651,9 @@ pub struct Meta {
     /// transparency's answer.
     pub can_unfold_custom: Option<CanUnfold>,
     /// The fresh names Lean's implementation of the engine's work so far would have drawn from Core's name generator
-    /// (Lean code calling the engine advances its generator by those of the call).
+    /// (Lean code calling the engine advances its generator by those of the call). A native port of a Lean function
+    /// reproduces the Lean state it touches besides its result (these names, caches, `zetaDeltaFVarIds`): equal
+    /// results with a shifted name generator still change later Lean output.
     pub lean_fresh: u64,
     /// The metavariables the running `mk_binding_vars` binds, which `elimMVarDeps` leaves alone.
     mvars_to_abstract: Vec<u32>,
@@ -776,6 +807,7 @@ impl Meta {
             membership_pool: Vec::new(),
             env,
             info,
+            caches_red: 0,
             fvars: vec![FVarDecl {
                 name: Name::ANON,
                 ty: Expr(0),
@@ -1717,6 +1749,26 @@ impl Meta {
             }
             SnapEntry::Redeclare(m, d) => self.redeclare_mvar(*m, d.ty, d.lctx, d.kind, d.depth, d.user_name),
             SnapEntry::LRedeclare(m, depth) => self.redeclare_lmvar(*m, *depth),
+        }
+    }
+    /// Drop what the reduction, defeq and instance caches hold when the reducibility statuses changed since they
+    /// were filled: by an attribute, a restored environment or a Lean caller's entries. Lean keeps no `whnf` result
+    /// below default transparency and starts its defeq caches per call; ours outlive both, so each lookup checks.
+    #[inline]
+    pub(crate) fn sync_reducibility(&mut self) {
+        let v = self.info.red.version();
+        if v != self.caches_red {
+            self.caches_red = v;
+            self.caches.whnf.clear();
+            self.caches.unfold.clear();
+            self.caches.matcher.clear();
+            self.caches.defeq.clear();
+            self.caches.binding.clear();
+            self.whnf_memo = empty_whnf_memo();
+            self.dq.transient.clear();
+            self.xcache.clear_answers();
+            self.xcands.clear();
+            self.synth.clear_scope_caches();
         }
     }
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {

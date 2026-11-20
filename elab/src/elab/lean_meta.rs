@@ -24,6 +24,7 @@ mod meters;
 mod messages;
 pub(super) use messages::{LeanMessage, LeanMessageLog, has_errors};
 mod options;
+pub use options::ScopeOptions;
 mod overlay;
 pub mod parser;
 mod phm;
@@ -1405,18 +1406,23 @@ impl<C: Core> Meta<C> {
         Ok(TermOut::Term(e))
     }
 
-    /// Lean's message for the goals `goals` a tactic block leaves (`Term.reportUnsolvedGoals`).
-    fn goals_message(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
+    /// Render a string in a Lean frame with the supplied locals and metavariables.
+    fn render_string(&mut self, entry: &str, lctx: crate::meta::Ctx, roots: &[crate::expr::Expr],
+        argument: impl FnOnce(&mut MetaHost<C>) -> O) -> Result<String, String> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
-        let roots: Vec<crate::expr::Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
-        let c = rt.host.elab().m.mdecl(goals[0]).lctx;
-        let value = messages::run_frame(rt, &Stx::missing(), c, &roots, |rt, spec| {
-            let gl = env::State(lean_goals(&mut rt.host, goals));
-            let f = rt.find_str(entry).unwrap_or_else(|| panic!("missing goal renderer {entry}"));
-            rt.call_borrowing(f, &[spec as u64, gl.0 as u64, bx(0) as u64])
+        let f = rt.find_str(entry).ok_or_else(|| format!("missing renderer {entry}"))?;
+        let value = messages::run_frame(rt, &Stx::missing(), lctx, roots, |rt, spec| {
+            let arg = env::State(argument(&mut rt.host));
+            rt.call_borrowing(f, &[spec as u64, arg.0 as u64, bx(0) as u64])
         }).map_err(tr)?;
         Ok(unsafe { str_ref(value.0) }.to_owned())
+    }
+
+    fn goals_message(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
+        let roots: Vec<_> = goals.iter().map(|&g| self.rt.host.elab().m.st().mvar(g)).collect();
+        let lctx = self.rt.host.elab().m.mdecl(goals[0]).lctx;
+        self.render_string(entry, lctx, &roots, |host| lean_goals(host, goals))
     }
 
     /// Run one interpreted tactic elaborator. Unsupported syntax declines this entry.
@@ -2132,9 +2138,9 @@ impl<C: Core> Elab<C> {
         self.compile_batch(&groups, &inlines, &impls)
     }
 
-    /// Compile a published declaration at its creation site while its enclosing command is still elaborating.
-    pub(super) fn compile_published(&mut self, name: Name) -> R<()> {
-        self.compile_batch(&[(vec![name], self.scope.noncomputable)], &[], &[])
+    /// Compile a published declaration group before elaborating its dependents.
+    pub(super) fn compile_published(&mut self, names: &[Name]) -> R<()> {
+        self.compile_batch(&[(names.to_vec(), self.scope.noncomputable)], &[], &[])
     }
 
     fn compile_batch(&mut self, groups: &[(Vec<Name>, bool)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)]) -> R<()> {
@@ -2556,6 +2562,29 @@ impl<C: Core> Elab<C> {
     }
 
     /// Diagnostic goal rendering through the same Lean printer as unsolved-goal messages.
+    pub(super) fn instance_diagnostic(&mut self, diagnostic: super::instances::InstanceDiagnostic) -> R<String> {
+        use super::instances::InstanceDiagnostic as D;
+        let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::Error("instance diagnostics require the Lean meta layer".into()))?;
+        let outer = std::mem::replace(&mut meta.rt.host.elab, self);
+        let roots = diagnostic.roots();
+        let result = meta.render_string("Leap.instanceDiagnostic", self.m.lctx(), &roots, |host| {
+            fn terms<C: Core>(h: &mut MetaHost<C>, xs: &[crate::expr::Expr]) -> O {
+                let xs: Vec<_> = xs.iter().map(|&x| handles::expr(h, x)).collect();
+                lean_rt::prims::array::mk_array(&xs)
+            }
+            let indices = |xs: &[u32]| lean_rt::prims::array::mk_array(&xs.iter().map(|&x| bx(x as usize)).collect::<Vec<_>>());
+            match diagnostic {
+                D::NonClass(inst, target) => syntax::mk(0, &[syntax::lean_name(host, inst), handles::expr(host, target)]),
+                D::Impossible(pos, args) => syntax::mk(1, &[indices(&pos), terms(host, &args)]),
+                D::Stuck(inst, ty, args) => syntax::mk(2, &[syntax::lean_name(host, inst), handles::expr(host, ty), terms(host, &args)]),
+                D::OutParams(target) => syntax::mk(3, &[handles::expr(host, target)]),
+                D::SynthOrder(inst, order, tys) => syntax::mk(4, &[syntax::lean_name(host, inst), indices(&order), terms(host, &tys)]),
+            }
+        });
+        meta.rt.host.elab = outer;
+        result.map_err(|e| crate::meta::Ex::Error(e.into()))
+    }
+
     pub(crate) fn diagnostic_goals(&mut self, goals: &[u32]) -> Result<String, String> {
         self.render_goals(goals, "Leap.diagnosticGoalsMessage")
     }
@@ -3213,6 +3242,22 @@ impl<C: Core> Elab<C> {
         if fs.is_empty() {
             return first.map(Err);
         }
+        Some(self.run_tactic_handlers(meta, kind, stx, goals, fs, first))
+    }
+
+    /// Invoke a Lean tactic library operation on native goals with the same frame as a registered tactic.
+    pub(super) fn lean_builtin_tactic(&mut self, decl: &str, goals: &mut Goals) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return err(format!("{decl} needs the meta layer")) };
+        let Some(f) = meta.rt.find_str(decl) else { return err(format!("meta layer: no IR for {decl}")) };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Self;
+        let result = self.run_tactic_handlers(meta, decl, &Stx::missing(), goals, [(f, true)], None);
+        meta.rt.host.elab = saved;
+        result
+    }
+
+    fn run_tactic_handlers(&mut self, meta: &mut Meta<C>, kind: &str, stx: &Stx, goals: &mut Goals,
+                           fs: impl IntoIterator<Item = (u32, bool)>, mut first: Option<crate::meta::Ex>) -> R<()> {
         // A Lean tactic the native elaborator runs on behalf of a Lean tactic: the outer run's metavariable
         // contexts wait, and the inner run takes macro scopes from where the outer Lean code is.
         let outer = std::mem::take(&mut meta.rt.host.sync.versions);
@@ -3266,7 +3311,7 @@ impl<C: Core> Elab<C> {
         }
         // The run's `MetaM` transparency is its own: the engine's is the caller's again.
         self.m.set_transparency(transparency);
-        let out = out.or_else(|| Some(Err(first.unwrap_or_else(|| crate::meta::Ex::Error(format!("unsupported syntax {kind}").into())))));
+        let out = out.unwrap_or_else(|| Err(first.unwrap_or_else(|| crate::meta::Ex::Error(format!("unsupported syntax {kind}").into()))));
         meta.rt.host.sync.versions = outer;
         meta.rt.host.sync.depth = outer_depth;
         if let Some(s) = core_state {
