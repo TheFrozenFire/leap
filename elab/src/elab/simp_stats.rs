@@ -6,7 +6,9 @@ use super::Elab;
 use super::simp::SimpCtx;
 use crate::core::Core;
 use crate::name::Name;
-use crate::syntax::Syntax;
+use crate::meta::R;
+use crate::name::Part;
+use crate::syntax::{Node, Syntax};
 
 /// Lean's `Simp.Origin`: what a simp theorem came from. It identifies the theorem in the statistics and for
 /// erasure. A declaration's phase (`post`) is kept for display (`↓` in `simp?`) and takes no part in its identity.
@@ -113,18 +115,17 @@ pub struct SimpStats {
 impl SimpCtx {
     /// `eraseTheorem o` on the run's theorems; whether `o` was not erased before.
     pub fn erase_origin(&mut self, o: &Origin) -> bool {
-        match *o {
-            Origin::Fvar(x) => self.erased_fvars.insert(x),
-            Origin::Decl { name: n, .. } | Origin::Stx { id: n, .. } | Origin::Other(n) => self.erased.insert(n),
-        }
+        self.erased.insert(o.id())
     }
 
     /// Undo an `erase_origin` that returned `true`.
     pub fn unerase_origin(&mut self, o: &Origin) {
-        match *o {
-            Origin::Fvar(x) => self.erased_fvars.remove(&x),
-            Origin::Decl { name: n, .. } | Origin::Stx { id: n, .. } | Origin::Other(n) => self.erased.remove(&n),
-        };
+        self.erased.remove(&o.id());
+    }
+
+    /// The call's first theorem set's simp set.
+    pub fn base_set(&self) -> Option<Name> {
+        self.base
     }
 }
 
@@ -159,6 +160,40 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's `warnUnusedSimpArgs`: for the `simp` call `stx`, which of its arguments `args` the run used, as the info
+    /// the `unusedSimpArgs` linter reads. An argument that adds theorems is used when one of them is (an equation
+    /// theorem as its definition), one that unfolds or adds a simproc or let variable when that is; the others count
+    /// as used.
+    pub(crate) fn warn_unused_simp_args(&mut self, stx: &Syntax, args: &[(Syntax, super::simp_args::SimpArgResult)], used: &UsedSimps) {
+        use super::simp_args::{SimpArgResult, SimpEntry};
+        if args.is_empty() {
+            return;
+        }
+        let mask = args.iter().map(|(_, arg)| match arg {
+            SimpArgResult::AddEntries(entries) => entries.iter().any(|e| match e {
+                SimpEntry::Thm { thm, .. } => {
+                    // `usedThmIdOfSimpTheorem`.
+                    let o = match thm.origin {
+                        Origin::Decl { name, post, inv: false } => Origin::Decl { name: self.is_eqn_thm(name).unwrap_or(name), post, inv: false },
+                        ref o => o.clone(),
+                    };
+                    used.contains(&o)
+                }
+                &SimpEntry::ToUnfold(n) => used.contains(&Origin::decl(n)),
+            }),
+            &SimpArgResult::AddSimproc { name, post } => used.contains(&Origin::Decl { name, post, inv: false }),
+            &SimpArgResult::AddLetToUnfold(x) => used.contains(&Origin::Fvar(x)),
+            SimpArgResult::Ext(_) | SimpArgResult::Erase(_) | SimpArgResult::EraseSimproc(_) | SimpArgResult::Star | SimpArgResult::None => true,
+        }).collect();
+        self.push_info_leaf(super::info_tree::Info::UnusedSimpArgs { stx: stx.clone(), mask });
+    }
+
+    /// `Linter.getLinterValue linter.unusedSimpArgs`: on unless set off, or `linter.all` set off.
+    pub(crate) fn unused_simp_args_linter(&self) -> bool {
+        let o = self.m.opts();
+        o.linter_unused_simp_args.or(o.linter_all).unwrap_or(true)
+    }
+
     /// Lean's `registerEqnThms`: `thms` are the equation theorems of `decl` (`eqnsExt`'s `mapInv`).
     pub(crate) fn register_eqn_thms(&mut self, decl: Name, thms: &[Name]) {
         for &t in thms {
@@ -170,4 +205,129 @@ impl<C: Core> Elab<C> {
     pub(crate) fn is_eqn_thm(&self, n: Name) -> Option<Name> {
         self.eqn_thm_owner.get(&n).copied()
     }
+
+    /// Lean's `mkSimpOnly`: `stx` (a `simp`, `simp_all` or `dsimp` call) as `… only [args]` with exactly the theorems
+    /// `used` records. Declarations appear by the shortest names that refer to them (`unresolveNameGlobalAvoidingLocals`),
+    /// with `↓` and `←` as used, except `eq_self` and `iff_self` used left to right and match equations; then builtin
+    /// simprocs. Term arguments appear as written, and hypotheses by their names, or `*` for all of them when one
+    /// has no usable name. For `simp_all`, only let variables appear among the hypotheses.
+    pub(crate) fn mk_simp_only(&mut self, stx: &Syntax, used: &UsedSimps) -> R<Syntax> {
+        let k_null = self.k.null;
+        let is_simp_all = stx.kind() == self.m.n("Lean.Parser.Tactic.simpAll");
+        let mut stx = stx.clone();
+        if stx.arg(3).nargs() == 0 {
+            stx = set_arg(&stx, 3, Syntax::node(k_null, vec![Syntax::atom("only")]));
+        }
+        let builtins = [self.m.n("eq_self"), self.m.n("iff_self")];
+        let lctx = self.m.lctx();
+        let mut args = Vec::new();
+        let mut locals: Option<Vec<Name>> = Some(Vec::new());
+        for o in used.to_array() {
+            match o {
+                Origin::Decl { name, post, inv } => {
+                    if self.m.find(name).is_some() && (inv || !builtins.contains(&name)) && !self.is_match_eqn_theorem(name) {
+                        let id = self.unresolve_name_global_avoiding_locals(name);
+                        args.push(self.simp_lemma_stx(Syntax::ident(id), post, inv));
+                    } else if self.lean_meta_is_simproc(name)? {
+                        args.push(self.simp_lemma_stx(Syntax::ident(name), post, false));
+                    }
+                }
+                Origin::Fvar(x) => {
+                    // `lctx.find?`: a hypothesis of the context; one of a scope `contextual` entered is gone.
+                    if !self.m.ctx_fvars(lctx).contains(&x) {
+                        continue;
+                    }
+                    let (user, has_value) = {
+                        let d = self.m.fdecl(x);
+                        (d.name, d.val.is_some())
+                    };
+                    if is_simp_all && !has_value {
+                        continue;
+                    }
+                    let usable = !self.is_inaccessible_user_name(user)
+                        && !self.m.st_ref().names.has_macro_scopes(user)
+                        && self.m.ctx_find_name(lctx, user) == Some(x);
+                    locals = locals.filter(|_| usable).map(|mut ls| {
+                        ls.push(user);
+                        ls
+                    });
+                }
+                Origin::Stx { stx: arg, .. } => args.push(arg),
+                Origin::Other(_) => {}
+            }
+        }
+        match locals {
+            Some(ls) => {
+                for n in ls {
+                    args.push(self.simp_lemma_stx(Syntax::ident(n), true, false));
+                }
+            }
+            None => {
+                let star = self.m.n("Lean.Parser.Tactic.simpStar");
+                args.push(Syntax::node(star, vec![Syntax::atom("*")]));
+            }
+        }
+        // `setSimpParams`.
+        let params = if args.is_empty() {
+            Syntax::node(k_null, vec![])
+        } else {
+            let mut sep = Vec::with_capacity(2 * args.len());
+            for (i, a) in args.into_iter().enumerate() {
+                if i > 0 {
+                    sep.push(Syntax::atom(","));
+                }
+                sep.push(a);
+            }
+            Syntax::node(k_null, vec![Syntax::atom("["), Syntax::node(k_null, sep), Syntax::atom("]")])
+        };
+        Ok(set_arg(&stx, 4, params))
+    }
+
+    /// A `simpLemma` argument: `↓` unless `post`, `←` when `inv`, then `term`.
+    fn simp_lemma_stx(&mut self, term: Syntax, post: bool, inv: bool) -> Syntax {
+        let k_null = self.k.null;
+        let pre = if post {
+            Syntax::node(k_null, vec![])
+        } else {
+            let k = self.m.n("Lean.Parser.Tactic.simpPre");
+            Syntax::node(k_null, vec![Syntax::node(k, vec![Syntax::atom("↓")])])
+        };
+        let rev = Syntax::node(k_null, if inv { vec![Syntax::atom("←")] } else { vec![] });
+        let k = self.m.n("Lean.Parser.Tactic.simpLemma");
+        Syntax::node(k, vec![pre, rev, term])
+    }
+
+    /// Lean's `Match.isMatchEqnTheorem`: an equation theorem (`eq_def`, `eq_unfold`, `eq_<n>`) of a matcher.
+    fn is_match_eqn_theorem(&mut self, n: Name) -> bool {
+        let n = self.m.st_ref().names.erase_macro_scopes(n);
+        let Some(s) = self.m.st_ref().names.last_str(n) else { return false };
+        let eqn_like = s == "eq_def" || s == "eq_unfold" || s.strip_prefix("eq_").is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()));
+        eqn_like && self.m.info().matchers.contains_key(&self.m.st_ref().names.prefix(n))
+    }
+
+    /// Lean's `Name.isInaccessibleUserName`.
+    fn is_inaccessible_user_name(&self, mut n: Name) -> bool {
+        let names = &self.m.st_ref().names;
+        loop {
+            match names.part(n) {
+                Part::Str(_) => {
+                    let s = names.last_str(n).unwrap_or_default();
+                    return s.contains('✝') || s == "_inaccessible";
+                }
+                Part::Num(_) => n = names.prefix(n),
+            }
+            if n.is_anon() {
+                return false;
+            }
+        }
+    }
+}
+
+/// `stx` with its `i`-th argument replaced (Lean's `Syntax.setArg`), its source information kept.
+fn set_arg(stx: &Syntax, i: usize, x: Syntax) -> Syntax {
+    let mut args = stx.args().to_vec();
+    if i < args.len() {
+        args[i] = x;
+    }
+    Syntax::with_info(Node::Node(stx.kind(), args), stx.1.clone())
 }

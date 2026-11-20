@@ -158,7 +158,67 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// A name without its macro scopes, and the macro-scope suffix (from `_@`).
+    /// Lean's `unresolveNameGlobal?`: the shortest name that resolves to `n0` alone (`resolveGlobalName`) and satisfies
+    /// `filter`, taken from the suffixes of `n0`'s aliases (only those exported into a parent namespace of `n0` unless
+    /// `allow_horiz_aliases`) and then of `_root_.n0`, with `n0`'s macro scopes; with `full_names`, `n0` itself or
+    /// `_root_.n0`. `None` when no name refers to `n0` (a private name of another module).
+    pub fn unresolve_name_global(&mut self, n0: Name, full_names: bool, allow_horiz_aliases: bool, filter: &mut dyn FnMut(&mut Self, Name) -> bool) -> Option<Name> {
+        let (base, scopes) = self.split_macro_scopes(n0);
+        let n1 = self.private_to_user(base);
+        let root = self.m.n("_root_");
+        let rooted = self.m.st().names.append(root, n1);
+        if full_names {
+            return self.try_unresolve(n0, scopes, n1, filter).or_else(|| self.try_unresolve(n0, scopes, rooted, filter));
+        }
+        // `getRevAliases`: the aliases that stand for `n0`.
+        let mut aliases: Vec<Name> = self.m.info().aliases.iter().filter(|(_, ts)| ts.contains(&n0)).map(|(&a, _)| a).collect();
+        if !allow_horiz_aliases {
+            let n1_prefix = self.m.st_ref().names.prefix(n1);
+            aliases.retain(|&a| {
+                let p = self.m.st_ref().names.prefix(a);
+                self.m.st_ref().names.is_prefix_of(p, n1_prefix)
+            });
+        }
+        for a in aliases {
+            if let Some(r) = self.unresolve_core(n0, None, a, filter) {
+                return Some(r);
+            }
+        }
+        self.unresolve_core(n0, scopes, rooted, filter)
+    }
+
+    /// `unresolveNameGlobal?.unresolveNameCore`: the suffixes of `n` (its private prefix dropped), shortest first.
+    fn unresolve_core(&mut self, n0: Name, scopes: Option<Name>, n: Name, filter: &mut dyn FnMut(&mut Self, Name) -> bool) -> Option<Name> {
+        if self.m.st_ref().names.has_macro_scopes(n) {
+            return None;
+        }
+        let n = self.private_to_user(n);
+        let parts = self.m.st_ref().names.parts(n);
+        for i in (0..parts.len()).rev() {
+            let mut cand = Name::ANON;
+            for &p in &parts[i..] {
+                cand = self.m.st().names.mk(cand, p);
+            }
+            if let Some(r) = self.try_unresolve(n0, scopes, cand, filter) {
+                return Some(r);
+            }
+        }
+        None
+    }
+
+    /// `unresolveNameGlobal?.tryResolve`: `n` with the macro scopes, when it resolves to `n0` alone and passes `filter`.
+    fn try_unresolve(&mut self, n0: Name, scopes: Option<Name>, n: Name, filter: &mut dyn FnMut(&mut Self, Name) -> bool) -> Option<Name> {
+        let n = self.review(n, scopes);
+        let r = self.resolve_global(n);
+        (r.len() == 1 && r[0].0 == n0 && filter(self, n)).then_some(n)
+    }
+
+    /// Lean's `unresolveNameGlobalAvoidingLocals`: `unresolve_name_global` of a name no local variable takes, else `n0`.
+    pub fn unresolve_name_global_avoiding_locals(&mut self, n0: Name) -> Name {
+        self.unresolve_name_global(n0, false, false, &mut |me, n| me.resolve_local(n).is_none()).unwrap_or(n0)
+    }
+
+        /// A name without its macro scopes, and the macro-scope suffix (from `_@`).
     pub fn split_macro_scopes(&mut self, n: Name) -> (Name, Option<Name>) {
         if !self.m.st().names.has_macro_scopes(n) {
             return (n, None);
