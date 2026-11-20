@@ -596,9 +596,6 @@ impl<C: Core> Elab<C> {
 
     fn decl_modifiers(&mut self, c: &Syntax, name: Name) -> R<()> {
         let mods = c.arg(0);
-        if c.arg(1).kind() == self.k.instance {
-            self.instance_command(c, name)?;
-        }
         // Lean.isAuxRecursor includes these equality eliminators independently of the tag extension.
         let names = &self.m.st_ref().names;
         if names.prefix(name) == self.m.k().eq && matches!(names.last_str(name), Some("ndrec" | "ndrec_symm" | "ndrecOn")) {
