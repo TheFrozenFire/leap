@@ -130,6 +130,66 @@ impl<C: Core> Elab<C> {
         self.restore_env(&s.env);
     }
 
+    /// Run a tactic in a saved ancestor and return to the current branch. Keep the info
+    /// trees from the replay as Lean's tactic-state restore does.
+    pub(super) fn with_saved_tactic_state<T>(&mut self, base: &ElabSaved<C>, f: impl FnOnce(&mut Self) -> T) -> T {
+        let current = self.save_elab();
+        let meta = self.m.snapshot(&base.meta);
+        let lctx = self.m.lctx();
+        let env = &base.env;
+        let declarations = self.m.branch_entries(&env.environment);
+        let registrations = self.aux_registrations(env.aux_restore);
+        let undo = self.aux_restore[env.aux_restore..].to_vec();
+        let realized = self.realized_undo[env.realized..].to_vec();
+        let realization_states: Vec<_> = realized.iter().map(|&(n, _, _)| {
+            (n, self.branch_realized.contains(&n), self.async_realized.contains(&n))
+        }).collect();
+        let aux = self.aux_decls.split_off(env.aux_decls);
+        for d in &aux { self.branch_decls.remove(&d.name); }
+        let levels = self.level_names.split_off(base.level_names);
+        let recs = self.let_recs_to_lift.split_off(base.let_recs);
+        let lemmas = self.module_aux_lemmas.split_off(env.aux_lemmas);
+        let matchers = self.module_matchers.split_off(env.matchers);
+        let entries = self.new_entries.split_off(env.entries);
+        let compiled = self.compile_queue.split_off(env.compiled_groups);
+        let inline = self.inline_marks.split_off(env.inline_marks);
+        let implemented = self.implemented_by.split_off(env.implemented_by);
+        let consts = self.effects.consts.split_off(env.effects.0);
+        let records = self.effects.entries.split_off(env.effects.1);
+        let parsers = self.effects.parser.split_off(env.effects.2);
+        let commands = self.effects.commands.split_off(env.effects.3);
+
+        self.restore_elab(base);
+        let result = f(self);
+        self.restore_elab(base);
+        self.m.resume_branch_entries(declarations);
+        self.restore_elab(&current);
+        self.m.goto(&base.meta, &meta);
+        self.m.set_lctx(lctx);
+        self.restore_aux_registrations(registrations);
+        self.aux_restore.extend(undo);
+        for (n, branch, asynchronous) in realization_states {
+            if branch { self.branch_realized.insert(n); } else { self.branch_realized.remove(&n); }
+            if asynchronous { self.async_realized.insert(n); } else { self.async_realized.remove(&n); }
+        }
+        self.realized_undo.extend(realized);
+        self.branch_decls.extend(aux.iter().map(|d| d.name));
+        self.aux_decls.extend(aux);
+        self.level_names.extend(levels);
+        self.let_recs_to_lift.extend(recs);
+        self.module_aux_lemmas.extend(lemmas);
+        self.module_matchers.extend(matchers);
+        self.new_entries.extend(entries);
+        self.compile_queue.extend(compiled);
+        self.inline_marks.extend(inline);
+        self.implemented_by.extend(implemented);
+        self.effects.consts.extend(consts);
+        self.effects.entries.extend(records);
+        self.effects.parser.extend(parsers);
+        self.effects.commands.extend(commands);
+        result
+    }
+
     pub(super) fn save_env(&self) -> EnvSaved {
         EnvSaved {
             environment: self.m.environment_checkpoint(),

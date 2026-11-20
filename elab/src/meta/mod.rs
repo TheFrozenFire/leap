@@ -626,7 +626,7 @@ pub struct Meta {
     pub kernel: Option<crate::kernel::worker::BuildKernel>,
     /// The constants the current module added that the kernel has not declared yet (it checks them at the module's
     /// end, or before the module's next inductive block).
-    pub kernel_pending: Vec<Name>,
+    pub kernel_pending: crate::shared::Shared<Vec<Name>>,
     /// The records `add_entry` added since each open overlay (`Core::enter_entries`) began, innermost last: what the
     /// native run itself added, which stays when the overlay's entries go.
     pub overlay_entries: Vec<Vec<crate::record::Record>>,
@@ -783,7 +783,7 @@ impl Meta {
             checkpoint_tables: Default::default(),
             modules: None,
             kernel: None,
-            kernel_pending: Vec::new(),
+            kernel_pending: Default::default(),
             overlay_entries: Vec::new(),
             visible: None,
             import_all_modules: Vec::new(),

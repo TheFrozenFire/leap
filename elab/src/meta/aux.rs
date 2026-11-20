@@ -61,6 +61,9 @@ impl AuxDecls {
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Const> {
         self.inherited.declarations.iter().chain(self.declarations.iter())
     }
+    pub(super) fn since(&self, len: usize) -> &[Const] {
+        &self.declarations[len - self.inherited.declarations.len()..]
+    }
     pub fn get(&self, name: Name) -> Option<&Const> {
         self.by_name.get(&name).map(|&i| &self.declarations[i])
             .or_else(|| self.inherited.by_name.get(&name).map(|&i| &self.inherited.declarations[i]))
