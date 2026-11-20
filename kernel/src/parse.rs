@@ -335,10 +335,11 @@ impl Input {
                 std::mem::size_of::<Node>()
             );
             eprintln!(
-                "arena capacities (base / private): nodes {:?}, metadata {:?}; expression interner (base len/cap, private len/cap) {:?}",
+                "arena capacities (base / private): nodes {:?}, metadata {:?}; mutable hint heads / collision links (base len/cap, private len/cap) {:?} / {:?}",
                 self.t.nodes.allocation_counts(),
                 self.t.meta.allocation_counts(),
-                self.t.hints.allocation_counts()
+                self.t.hints.heads.allocation_counts(),
+                self.t.hints.previous.allocation_counts()
             );
         }
         self.flush()
