@@ -254,11 +254,16 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// A structure auxiliary's constant info in the elaborating declaration's environment.
+    fn structure_aux_info(&self, name: Name) -> Option<&crate::env::Const> {
+        if self.module_file && self.exporting() && !self.m.contains_public(name) { return None; }
+        self.m.find(name)
+    }
+
     /// Look up a generated flat constructor in the declaration environment at this use site.
     fn flat_constructor(&mut self, ctor: Name) -> R<&crate::env::Const> {
         let flat = self.m.st().names.str_scoped(ctor, "_flat_ctor");
-        let public = self.module_file && self.exporting();
-        if let Some(c) = self.m.find(flat).filter(|_| !public || self.m.contains_public(flat)) {
+        if let Some(c) = self.structure_aux_info(flat) {
             return Ok(c);
         }
         let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(flat));
@@ -266,13 +271,15 @@ impl<C: Core> Elab<C> {
         Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())))
     }
 
-    fn flat_constructor_value(&mut self, flat: Name, levels: crate::level::Levels) -> R<Expr> {
-        if (!self.module_file || !self.exporting() || self.has_exposed_body(flat))
-            && let Some(value) = self.m.instantiate_value(flat, levels)
+    /// `instantiateValueLevelParams` for flat constructors and field defaults uses definition and theorem bodies.
+    fn structure_aux_value(&mut self, name: Name, levels: crate::level::Levels) -> R<Expr> {
+        if (!self.module_file || !self.exporting() || self.has_exposed_body(name))
+            && matches!(self.m.const_kind(name), Some(crate::env::Kind::Def { .. } | crate::env::Kind::Thm { .. }))
+            && let Some(value) = self.m.instantiate_value(name, levels)
         {
             return Ok(value);
         }
-        err(format!("Not a definition or theorem: {}", self.m.st_ref().names.display(flat)))
+        err(format!("Not a definition or theorem: {}", self.m.st_ref().names.display(name)))
     }
 
     /// Lean's `mkCtorHeader`: apply the flat constructor to fresh parameters, unify the structure with its
@@ -311,7 +318,7 @@ impl<C: Core> Elab<C> {
             let _ = self.m.is_def_eq(wt, sty)?;
         }
         let levels = self.m.st().lv.list(&us);
-        let value = self.flat_constructor_value(flat, levels)?;
+        let value = self.structure_aux_value(flat, levels)?;
         let value = self.m.st().beta(value, &params);
         self.synth_app_inst_mvars(&insts, value)?;
         Ok(CtorHeader { ty: sty, value, fields_ty: t, levels: us, params })
@@ -642,7 +649,7 @@ impl<C: Core> Elab<C> {
             let Some((ctor, np, _)) = me.m.one_ctor_induct(parent) else { return Ok(StructVisit::Done(e)) };
             if params.len() != np as usize { return Ok(StructVisit::Done(e)); }
             let flat = me.flat_constructor(ctor)?.name;
-            let val = me.flat_constructor_value(flat, us)?;
+            let val = me.structure_aux_value(flat, us)?;
             let mut args = Vec::with_capacity(params.len() + values.len());
             for p in params {
                 args.push(me.normalize_field_type(p, top)?);
@@ -862,7 +869,7 @@ impl<C: Core> Elab<C> {
             None => self.m.st().names.append_scoped(s, f),
         };
         let dfn = self.m.st().names.str_scoped(base, suffix);
-        self.m.find(dfn).is_some().then_some(dfn)
+        self.structure_aux_info(dfn).map(|c| c.name)
     }
 
 
@@ -874,7 +881,7 @@ impl<C: Core> Elab<C> {
             None => self.const_fresh(dfn),
         };
         let E::Const(_, us) = self.m.st_ref().get(c) else { unreachable!() };
-        let Some(mut value) = self.m.instantiate_value(dfn, us) else { return Ok(None) };
+        let mut value = self.structure_aux_value(dfn, us)?;
         for &param in params {
             let E::Lam(_, _, domain, body) = self.m.st_ref().get(value) else { return Ok(None) };
             if levels.is_none() {
