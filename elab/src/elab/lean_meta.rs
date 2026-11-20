@@ -216,7 +216,7 @@ pub struct MetaHost<C: Core> {
     realizations_off: std::rc::Rc<Vec<crate::name::Name>>,
     /// The tasks running (`Host::task_begin`), each with the declaration's auxiliary declarations, cached lemmas and
     /// name generator as it began, and the parent's heartbeat budgets for scheduled tasks.
-    tasks: Vec<(usize, usize, usize, Vec<usize>, Option<crate::meta::Heartbeats>)>,
+    tasks: Vec<(usize, usize, usize, usize, Vec<usize>, Option<crate::meta::Heartbeats>)>,
     /// The environments of the `evalConst`s running, innermost last: where the IR of a function the runtime lacks
     /// is found (`Host::resolve`).
     eval_envs: Vec<O>,
@@ -272,22 +272,23 @@ impl<C: Core> Host for MetaHost<C> {
     fn cell_context(rt: &mut Rt<Self>) -> usize { env::cell_context(rt) }
     fn retain_value(rt: &mut Rt<Self>, value: O) -> lean_rt::interp::R<O> { env::retain_value(rt, value) }
     /// A task runs on its own copy of Lean's state (`Core.wrapAsync`): the auxiliary declarations it adds and the
-    /// lemmas it caches are the copy's, which the task's caller does not get, and it names them from a child of the
+    /// lemmas and matchers it caches are the copy's, which the task's caller does not get, and it names them from a child of the
     /// declaration name generator (`DeclNameGenerator.mkChild`), the parent moving past one index.
     fn task_begin(rt: &mut Rt<Self>, isolated: bool) {
         let e = rt.host.elab();
         let hb = isolated.then(|| e.m.enter_task_heartbeats());
-        let mark = (e.aux_decls.len(), e.module_aux_lemmas.len(), e.aux_name_idx, e.aux_name_parents.clone(), hb);
+        let mark = (e.aux_decls.len(), e.module_aux_lemmas.len(), e.module_matchers.len(), e.aux_name_idx, e.aux_name_parents.clone(), hb);
         e.aux_name_parents.push(e.aux_name_idx);
         e.aux_name_idx = 1;
         rt.host.tasks.push(mark);
     }
     fn task_end(rt: &mut Rt<Self>) {
-        let (decls, lemmas, idx, parents, hb) = rt.host.tasks.pop().expect("a task began");
+        let (decls, lemmas, matchers, idx, parents, hb) = rt.host.tasks.pop().expect("a task began");
         let e = rt.host.elab();
         if let Some(hb) = hb { e.m.leave_task_heartbeats(hb); }
         e.aux_decls.truncate(decls);
         e.module_aux_lemmas.truncate(lemmas);
+        e.module_matchers.truncate(matchers);
         e.aux_name_idx = idx + 1;
         e.aux_name_parents = parents;
     }
@@ -777,8 +778,9 @@ impl<C: Core> Meta<C> {
         hashes.save();
         let mode = native_mode();
         if mode != NativeMode::Off {
-            let key = lean_native::env_key(im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), *h)), mode == NativeMode::Profile);
-            let lib = env_library(&names, &key, mode == NativeMode::Profile);
+            let indirect = rt.not_from_ir();
+            let key = lean_native::env_key(im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), *h)), mode == NativeMode::Profile, &indirect);
+            let lib = env_library(&names, &indirect, &key, mode == NativeMode::Profile);
             let images: FxHashMap<String, (usize, [u8; 32])> = im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), (m.ir.begin, *h))).collect();
             let mut image = |n: O| images.get(&name_string(n)).map(|&(begin, hash)| lean_rt::native::Image { hash, begin });
             let before = lean_rt::native::resident();
@@ -1229,6 +1231,7 @@ impl<C: Core> Meta<C> {
                 e.effects.consts.retain(|c| c.name != n);
                 e.aux_decls.retain(|a| a.name != n);
                 e.module_aux_lemmas.retain(|a| a.name != n);
+                e.module_matchers.retain(|a| a.name != n);
                 e.unregister_name_prefixes(n);
                 // Its records go with it (an `_eval`'s matcher's `Match.Extension` entry), as with the environment
                 // that had them.
@@ -1792,8 +1795,9 @@ fn compile_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &
     let dir = cache_dir().join("native").join("built");
     let made = crate::instr::uncharged(|| {
         let hash = *blake3::hash(&std::fs::read(path).map_err(|e| e.to_string())?).as_bytes();
+        let indirect = decls.iter().filter(|&&d| !rt.runs_from_ir(unsafe { ctor_get(d, 0) })).map(|&d| name_string(unsafe { ctor_get(d, 0) })).collect();
         let n = mk_name(module);
-        let r = lean_native::module_library(&dir, n, &hash, (region.begin, region.size), &decls);
+        let r = lean_native::module_library(&dir, n, &hash, (region.begin, region.size), &decls, indirect);
         dec(n);
         r.map(|lib| (hash, lib))
     });
@@ -1847,9 +1851,9 @@ fn cache_dir() -> std::path::PathBuf {
 }
 
 /// The native library of the environment of the modules `roots` and their imports, whose key is `key`
-/// (`lean_native::env_key`): from the cache, built there first if missing, by `leap-elab native-env` in a process of
-/// its own (uncharged to the run), one process at a time.
-fn env_library(roots: &[String], key: &str, profile: bool) -> std::path::PathBuf {
+/// (`lean_native::env_key`), calling the functions `indirect` through the table: from the cache, built there first if
+/// missing, by `leap-elab native-env` in a process of its own (uncharged to the run), one process at a time.
+fn env_library(roots: &[String], indirect: &[String], key: &str, profile: bool) -> std::path::PathBuf {
     let dir = cache_dir().join("native").join("env");
     let lib = dir.join(format!("{key}.so"));
     if lib.exists() { return lib; }
@@ -1861,7 +1865,9 @@ fn env_library(roots: &[String], key: &str, profile: bool) -> std::path::PathBuf
     if !lib.exists() {
         let list = dir.join(format!("{key}.modules"));
         std::fs::write(&list, roots.join("\n")).unwrap_or_else(|e| panic!("{}: {e}", list.display()));
-        let args = [lib.display().to_string(), list.display().to_string(), if profile { "profile" } else { "native" }.to_string()];
+        let ind = dir.join(format!("{key}.indirect"));
+        std::fs::write(&ind, indirect.join("\n")).unwrap_or_else(|e| panic!("{}: {e}", ind.display()));
+        let args = [lib.display().to_string(), list.display().to_string(), if profile { "profile" } else { "native" }.to_string(), ind.display().to_string()];
         // Unit tests run in the test harness's executable, which has no leap-elab commands: they build in process.
         #[cfg(test)]
         native_env(&args);
@@ -1873,17 +1879,20 @@ fn env_library(roots: &[String], key: &str, profile: bool) -> std::path::PathBuf
         }
         assert!(lib.exists(), "building the environment's native library made no {}", lib.display());
         let _ = std::fs::remove_file(&list);
+        let _ = std::fs::remove_file(&ind);
     }
     lib
 }
 
-/// `leap-elab native-env LIB MODULES MODE`: build the native library `LIB` of the environment of the modules the file
-/// MODULES lists and their imports, found on `LEAP_LEAN_PATH`; MODE is `native`, or `profile` for `LEAP_NATIVE=profile`.
+/// `leap-elab native-env LIB MODULES MODE INDIRECT`: build the native library `LIB` of the environment of the modules the
+/// file MODULES lists and their imports, found on `LEAP_LEAN_PATH`, calling the functions the file INDIRECT lists
+/// through the table; MODE is `native`, or `profile` for `LEAP_NATIVE=profile`.
 pub fn native_env(args: &[String]) {
     let path = std::env::var("LEAP_LEAN_PATH").expect("LEAP_LEAN_PATH");
     let roots: Vec<O> = std::fs::read_to_string(&args[1]).unwrap_or_else(|e| panic!("{}: {e}", args[1])).lines().map(mk_name).collect();
     let images = Images::imported(path.split(':').map(Into::into).collect(), &roots).unwrap_or_else(|e| panic!("loading imported Lean images: {e}"));
-    lean_native::build_env(&images, args[2] == "profile", &cache_dir().join("native"), std::path::Path::new(&args[0])).unwrap_or_else(|e| panic!("{e}"));
+    let indirect = std::fs::read_to_string(&args[3]).unwrap_or_else(|e| panic!("{}: {e}", args[3])).lines().map(String::from).collect();
+    lean_native::build_env(&images, args[2] == "profile", indirect, &cache_dir().join("native"), std::path::Path::new(&args[0])).unwrap_or_else(|e| panic!("{e}"));
 }
 
 /// Take what stock's `.olean` of `module` exports to the persistent extensions without records, for a stand-in.

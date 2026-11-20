@@ -113,7 +113,7 @@ impl<C: Core> Elab<C> {
     /// An attribute `apply_attr` has no case for, named `name`: a simp set the imports register (Lean's
     /// `register_simp_attr`) is applied as `simp` is, and other attributes use their registered Lean handler.
     pub(super) fn other_attr(&mut self, decl: Name, inst: &Syntax, name: &str) -> R<()> {
-        let n = self.m.st().names.str(Name::ANON, name);
+        let n = self.m.n(name);
         match self.dependency_attribute(n) {
             Some(super::lean_meta::AttrKind::Simp) => self.simp_attr_of(n, decl, inst),
             _ => self.lean_attribute(decl, inst, name),
