@@ -95,7 +95,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `casesOnStuckLHS.findFVar?` follows projections to the major premise of the head recursor.
-    fn stuck_rec_major(&mut self, mut lhs: Expr) -> Option<u32> {
+    pub(super) fn stuck_rec_major(&mut self, mut lhs: Expr) -> Option<u32> {
         loop {
             let (f, args) = self.m.st_ref().app_args(lhs);
             match self.m.st_ref().get(f) {
