@@ -262,7 +262,13 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkCtorHeader`: apply the flat constructor to fresh parameters, unify the structure with its
     /// expected type, and synthesize the instance parameters before elaborating its fields.
     fn ctor_header(&mut self, sname: Name, wt: Option<Expr>) -> R<CtorHeader> {
-        let Some((ctor, nparams, _)) = self.m.one_ctor_induct(sname) else { return err("structure expected") };
+        let Some(crate::env::Kind::Induct { ctors, nparams, .. }) = self.m.const_kind(sname) else { return err("structure expected") };
+        let &[ctor] = ctors.as_slice() else { return err("structure expected") };
+        let nparams = *nparams;
+        if self.is_inaccessible_private(ctor)? {
+            let name = self.private_to_user(sname);
+            return err(format!("invalid {{...}} notation, constructor for `{}` is marked as private", self.m.st_ref().names.display(name)));
+        }
         let flat = self.m.st().names.str(ctor, "_flat_ctor");
         let Some((lps, cty)) = self.m.find(flat).map(|k| (k.lparams.clone(), k.ty)) else { return err("unknown flat constructor") };
         let us: Vec<Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
