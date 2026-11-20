@@ -2602,6 +2602,15 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    pub(super) fn lean_meta_local_simp(&mut self, set: crate::name::Name, record: &crate::record::Record) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(()) };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let result = records::local_simp(&mut meta.rt, set, record);
+        meta.rt.host.elab = saved;
+        result.or_else(|Trap(t)| err(format!("local simp entry: {t}")))
+    }
+
     /// A scope change mirrored on the scoped extensions of the current module's Lean environment.
     pub(crate) fn lean_meta_scope(&mut self, op: ScopeOp) {
         if !file_build() {
