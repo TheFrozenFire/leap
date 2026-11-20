@@ -2625,10 +2625,35 @@ pub fn module_ir_decls<C: Core>(rt: &Rt<H<C>>, module: &str) -> Option<O> {
     rt.host.exts.module_ir_entries.get(module)?.get("Lean.IR.declMapExt").copied()
 }
 
-/// Where build module `module`'s IR (its exported `.ir` entries, `exportIREntries`) differs from stock's `.ir` of the
-/// module: the first extension, in name order, whose entries differ, and for `declMapExt` the first declaration by
-/// position. `None` when they are the same Lean objects up to sharing.
-pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<Option<String>, String> {
+/// How build module `module`'s IR (its exported `.ir` entries, `exportIREntries`) differs from stock's `.ir` of the
+/// module: the IR declarations (`declMapExt`, by name) stock has that ours lacks, ours has that stock lacks, and those
+/// both have that differ, and the other extensions whose entries differ. Empty when they are the same Lean objects
+/// up to sharing.
+#[derive(Default, serde::Serialize)]
+pub struct IrDifference {
+    pub missing: Vec<String>,
+    pub extra: Vec<String>,
+    pub differ: Vec<String>,
+    pub extensions: Vec<String>,
+}
+
+impl IrDifference {
+    pub fn is_empty(&self) -> bool {
+        self.missing.is_empty() && self.extra.is_empty() && self.differ.is_empty() && self.extensions.is_empty()
+    }
+    /// The difference in a line: its first item of each kind, and their counts.
+    pub fn summary(&self) -> Option<String> {
+        if self.is_empty() {
+            return None;
+        }
+        let part = |what: &str, xs: &[String]| xs.first().map(|x| format!("{} {what} ({x}{})", xs.len(), if xs.len() > 1 { ", …" } else { "" }));
+        let parts: Vec<String> = [part("missing", &self.missing), part("extra", &self.extra), part("differing", &self.differ),
+            part("extensions differing", &self.extensions)].into_iter().flatten().collect();
+        Some(format!("IR: {}", parts.join("; ")))
+    }
+}
+
+pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDifference, String> {
     let ours = rt.host.exts.module_ir_entries.get(module).ok_or_else(|| format!("no IR entries of {module}"))?.clone();
     let stock_root = match rt.host.im.find_ir(module).map_err(|e| format!("{e}"))? {
         Some(ir) => ir.root,
@@ -2636,37 +2661,33 @@ pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<Option<
             .ok_or_else(|| format!("stock's .olean of {module} is not on the search path"))?[2].root,
     };
     let stock = Images::index_entries(unsafe { ctor_get(stock_root, lean_rt::region::module_data::ENTRIES) });
+    let mut out = IrDifference::default();
     let mut exts: Vec<&String> = ours.keys().chain(stock.keys()).collect();
     exts.sort();
     exts.dedup();
-    let empty = |m: &FxHashMap<String, O>, k: &str| m.get(k).is_none_or(|&a| unsafe { array_size(a) } == 0);
+    let entries = |m: &FxHashMap<String, O>, k: &str| -> Vec<O> {
+        m.get(k).map_or(Vec::new(), |&a| (0..unsafe { array_size(a) }).map(|i| unsafe { array_get(a, i) }).collect())
+    };
+    let mut seen = FxHashSet::default();
     for ext in exts {
-        if empty(&ours, ext) && empty(&stock, ext) {
-            continue;
-        }
-        let (Some(&a), Some(&b)) = (ours.get(ext), stock.get(ext)) else {
-            return Ok(Some(format!("{ext}: entries on one side only")));
-        };
-        let (na, nb) = unsafe { (array_size(a), array_size(b)) };
-        let mut seen = FxHashSet::default();
-        for i in 0..na.min(nb) {
-            let (x, y) = unsafe { (array_get(a, i), array_get(b, i)) };
-            if !same_object(x, y, &mut seen) {
-                let what = if ext == "Lean.IR.declMapExt" {
-                    let name = |d: O| lean_rt::name::name_string(unsafe { ctor_get(d, 0) });
-                    let (p, q) = (name(x), name(y));
-                    if p == q { format!("declaration {p}") } else { format!("declaration {p} where stock has {q}") }
-                } else {
-                    format!("entry {i}")
-                };
-                return Ok(Some(format!("{ext}: {what} differs")));
+        let (a, b) = (entries(&ours, ext), entries(&stock, ext));
+        if ext == "Lean.IR.declMapExt" {
+            let name = |d: O| lean_rt::name::name_string(unsafe { ctor_get(d, 0) });
+            let by_name: FxHashMap<String, O> = b.iter().map(|&d| (name(d), d)).collect();
+            let ours_names: FxHashSet<String> = a.iter().map(|&d| name(d)).collect();
+            for &d in &a {
+                match by_name.get(&name(d)) {
+                    None => out.extra.push(name(d)),
+                    Some(&e) if !same_object(d, e, &mut seen) => out.differ.push(name(d)),
+                    Some(_) => {}
+                }
             }
-        }
-        if na != nb {
-            return Ok(Some(format!("{ext}: {na} entries, stock {nb}")));
+            out.missing = b.iter().map(|&d| name(d)).filter(|n| !ours_names.contains(n)).collect();
+        } else if a.len() != b.len() || a.iter().zip(&b).any(|(&x, &y)| !same_object(x, y, &mut seen)) {
+            out.extensions.push(ext.clone());
         }
     }
-    Ok(None)
+    Ok(out)
 }
 
 /// Whether Lean objects `a` and `b` (borrowed) are the same value: the same constructor, scalars and fields, arrays,

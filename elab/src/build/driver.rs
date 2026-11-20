@@ -911,14 +911,23 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
         }
     }
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
-    let diff = json!({"missing": display(&r.missing), "extra": display(&r.extra),
+    // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.
+    let ir = crate::elab::lean_meta::module_ir_difference::<crate::meta::Meta>(m);
+    let ir_difference = match &ir {
+        None => None,
+        Some(Ok(d)) => d.summary(),
+        Some(Err(e)) => Some(format!("IR: {e}")),
+    };
+    let ir_json = match ir {
+        Some(Ok(d)) => serde_json::to_value(&d).expect("an IR difference"),
+        _ => serde_json::Value::Null,
+    };
+    let diff = json!({"missing": display(&r.missing), "extra": display(&r.extra), "ir": ir_json,
         "differ": r.differ.iter().map(|(n, f)| json!({"name": st.names.display(*n), "field": f})).collect::<Vec<_>>(),
         "missingRecords": r.missing_records, "extraRecords": r.extra_records,
         "renamed": r.renamed.iter().map(|(a, b)| [st.names.display(*a), st.names.display(*b)]).collect::<Vec<_>>(),
         "stockVisibility": stock_visibility, "visibility": our_visibility, "stockParser": stock_parser, "parser": our_parser});
     std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{diff}\n")).expect("write the module's differences");
-    // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.
-    let ir_difference = crate::elab::lean_meta::module_ir_difference::<crate::meta::Meta>(m).unwrap_or_else(|e| Some(e));
     stages.compare += crate::instr::raw() - i0;
     Status::Built { compatible: incompatibility.is_none(), first_difference: incompatibility, ir_difference }
 }
