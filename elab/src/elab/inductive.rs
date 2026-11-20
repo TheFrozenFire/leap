@@ -1347,15 +1347,15 @@ impl<C: Core> Elab<C> {
     /// `abbrev` hints otherwise; `self` instance-implicit for a class. The later fields' types mention the earlier
     /// projections. Each declaration is added before the next field is processed; data projections of a non-class
     /// are reducible.
-    pub(super) fn mk_projections(&mut self, s: Name, state: &StructureState, exported: crate::modules::Exported) -> R<Vec<Name>> {
+    pub(super) fn mk_projections(&mut self, s: Name, state: &StructureState) -> R<Vec<Name>> {
         let lctx = self.m.lctx();
         self.m.set_lctx(crate::meta::Ctx(0));
-        let result = self.mk_projections_in_context(s, state, exported);
+        let result = self.mk_projections_in_context(s, state);
         self.m.set_lctx(lctx);
         result
     }
 
-    fn mk_projections_in_context(&mut self, s: Name, state: &StructureState, exported: crate::modules::Exported) -> R<Vec<Name>> {
+    fn mk_projections_in_context(&mut self, s: Name, state: &StructureState) -> R<Vec<Name>> {
         let class = state.class;
         let Some(info) = self.m.env().get(s).cloned() else { return err("not an inductive type") };
         let Kind::Induct { nparams, ctors, .. } = &info.kind else { return err("not an inductive type") };
@@ -1431,7 +1431,7 @@ impl<C: Core> Elab<C> {
                     (false, true) => &["protected"],
                     (false, false) => &[],
                 };
-                el.add_derived(c, exported, tags)?;
+                el.add_structure_derived(c, tags)?;
                 let rec = crate::record::Record::Projection { name, ctor: ctor_name, nparams: *nparams, i: i as u32, from_class: class };
                 el.m.add_entry(&rec);
                 el.effects.entries.push(rec);
@@ -1451,7 +1451,7 @@ impl<C: Core> Elab<C> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn add_copied_parent_projection(
         &mut self, s: Name, proj: Name, parent: Name, terms: [Expr; 2], fields: &[Name], ancestors: &[Name],
-        class: bool, exported: crate::modules::Exported,
+        class: bool,
     ) -> R<()> {
         let info = self.m.env().get(s).cloned().expect("a structure");
         let universes: Vec<_> = info.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
@@ -1492,7 +1492,7 @@ impl<C: Core> Elab<C> {
             };
             let tags: &[&str] = if !is_prop && !instance { &["reducible"] } else { &[] };
             let c = Const { name: proj, lparams: info.lparams.clone(), ty, kind, unsafe_: info.unsafe_ };
-            self.add_derived(c, exported, tags)?;
+            self.add_structure_derived(c, tags)?;
             if !is_prop {
                 self.compile_later(&[proj]);
                 self.lean_meta_compile()?;
