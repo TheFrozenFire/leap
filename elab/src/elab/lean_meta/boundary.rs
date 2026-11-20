@@ -1464,7 +1464,15 @@ pub(super) fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R
     };
     let mut args: Vec<State> = match &s.base {
         Msg::Text => vec![State(mk_string(m))],
-        Msg::Throw { args, .. } => args.iter().map(|&x| State(expr(&mut rt.host, x))).collect(),
+        Msg::Throw { lean, args } => {
+            let mut fixed = Vec::new();
+            if let crate::meta::LeanThrow::ApplyUnification { subject, conclusion } = lean {
+                fixed.push(State(bx(*subject as usize)));
+                fixed.push(State(bx(usize::from(*conclusion))));
+            }
+            fixed.extend(args.iter().map(|&x| State(expr(&mut rt.host, x))));
+            fixed
+        }
     };
     let mut k = meta_action(rt, lean, &mut args)?;
     for hint in &s.hints {

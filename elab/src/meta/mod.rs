@@ -124,11 +124,22 @@ impl Msg {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum ApplySubject {
+    Term,
+    Expression,
+    Constant,
+}
+
 /// The Lean core `MetaM` functions that raise native errors as Lean raises them.
 #[derive(Clone, Copy, Debug)]
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
+    ApplyUnification { subject: ApplySubject, conclusion: bool },
+    ApplyAssigned,
+    ApplyAssignInstance,
+    FailedToSynthesize,
     IntroAnnotation,
     SubstInvalidEq,
 }
@@ -136,6 +147,10 @@ pub enum LeanThrow {
 impl LeanThrow {
     pub fn name(self) -> &'static str {
         match self {
+            LeanThrow::ApplyUnification { .. } => "Leap.throwApplyUnification",
+            LeanThrow::ApplyAssigned => "Leap.throwApplyAssigned",
+            LeanThrow::ApplyAssignInstance => "Leap.throwApplyAssignInstance",
+            LeanThrow::FailedToSynthesize => "Lean.Meta.throwFailedToSynthesize",
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",

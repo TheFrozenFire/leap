@@ -2,6 +2,7 @@ module
 
 public import Lean
 import all Lean.Elab.MutualInductive
+import all Lean.Meta.Tactic.Apply
 public import Lean.Compiler.Options
 public import Lean.Elab.PreDefinition.Structural.Eqns
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
@@ -515,6 +516,19 @@ def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String)
     let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
       (← addMessageContext msg)
     msg.toString
+
+def throwApplyUnification (subject : Nat) (hasConclusion : Bool) (goal term type conclusion target : Expr) : MetaM Unit := do
+  let term? : Option MessageData := match subject with
+    | 0 => none
+    | 1 => some m!"`{term}`"
+    | _ => some m!"'{.ofConstName term.constName!}'"
+  Lean.Meta.throwApplyError goal.mvarId! type (if hasConclusion then some conclusion else none) target term?
+
+def throwApplyAssigned (goal : Expr) : MetaM Unit :=
+  goal.mvarId!.checkNotAssigned `apply
+
+def throwApplyAssignInstance (goal : Expr) : MetaM Unit :=
+  throwTacticEx `apply goal.mvarId! "failed to assign synthesized instance"
 
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
