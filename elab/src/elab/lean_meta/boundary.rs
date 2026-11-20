@@ -1252,11 +1252,6 @@ pub(super) fn expr_quick_lt_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
 pub(super) fn level_beq_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(terms::level_eq(rt, a[0] as O, a[1] as O)? as u64)
 }
-pub(super) fn dbg_to_string_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let e = to_expr(&mut rt.host, a[0] as O)?;
-    let s = rt.host.elab().show(e);
-    Ok(mk_string(&s) as u64)
-}
 /// `replaceImpl (f? : Expr → Option Expr) (e)`: replace subterms where `f?` gives a replacement, top-down.
 pub(super) fn replace_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let f = a[0] as O;
@@ -1425,12 +1420,7 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     {
         eprintln!("[meta] evalTactic `{}` failed: {e:?}", rt.host.elab().text(&stx).chars().take(200).collect::<String>());
     }
-    let mut roots: Vec<Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
-    if let Err(crate::meta::Ex::Error(m)) = &r
-        && let Some(s) = m.structure()
-    {
-        roots.extend_from_slice(s.base.roots());
-    }
+    let roots: Vec<Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
     leave(rt, ms_ref, old, &roots)?;
     hand_info_trees(rt, trees0, a[8] as O, ms_ref)?;
     let gl = super::lean_goals(&mut rt.host, &goals);
@@ -1440,7 +1430,7 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     match r {
         Ok(()) => ok(bx(0)),
-        Err(e) => raise(rt, e, meta_ctx, ms_ref, a[7] as O, a[8] as O),
+        Err(e) => ex_error(rt, e),
     }
 }
 
@@ -1453,62 +1443,51 @@ fn hand_info_trees<C: Core>(rt: &mut Rt<H<C>>, trees0: usize, core_ref: O, ms_re
     super::info::push_core_trees(rt, core_ref, mctx, &trees)
 }
 
-/// The terms a structured error `r` raises Lean's exception on, which go to Lean's metavariable context with it.
-fn error_roots(r: &Result<Expr, crate::meta::Ex>) -> Vec<Expr> {
-    match r {
-        Ok(e) => vec![*e],
-        Err(crate::meta::Ex::Error(m)) => m.structure().map_or_else(Vec::new, |s| s.base.roots().to_vec()),
-        Err(_) => Vec::new(),
-    }
-}
-
-/// A structured error `m` (`Msg::Throw`) as Lean raises it: the Lean function's name and, retained, its closure over
-/// the error's terms (`MetaM Unit`), the error's local context and local instances, which `Leap.throwAt` takes.
-pub(super) struct Throw {
-    lean: &'static str,
-    pub(super) k: super::env::State,
-    lctx: super::env::State,
-    insts: super::env::State,
-}
-
-pub(super) fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R<Option<Throw>> {
+/// Build the throwing MetaM operation in the context in which the diagnostic arises.
+pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::meta::Msg) -> R<super::env::State> {
     use super::env::State;
-    use crate::meta::{Msg, SuggestionReplacement};
-    let Some(s) = m.structure() else { return Ok(None) };
-    let lean = match &s.base {
+    use crate::meta::Msg;
+    let lean = match msg {
         Msg::Text => "Leap.throwText",
         Msg::Throw { lean, .. } => lean.name(),
     };
-    let mut args: Vec<State> = match &s.base {
-        Msg::Text => vec![State(mk_string(m))],
+    let mut args: Vec<State> = match msg {
+        Msg::Text => vec![State(mk_string(text))],
         Msg::Throw { args, .. } => args.iter().map(|&x| State(expr(&mut rt.host, x))).collect(),
     };
-    let mut k = meta_action(rt, lean, &mut args)?;
-    for hint in &s.hints {
-        let f = super::fun(rt, "Leap.nativeHintSuggestion");
-        let mut suggestions = Vec::with_capacity(hint.suggestions.len());
-        for suggestion in &hint.suggestions {
-            let replacement = State(match &suggestion.replacement {
-                SuggestionReplacement::Text(text) => super::syntax::mk(1, &[mk_string(text)]),
-                SuggestionReplacement::Syntax(cat, stx) => super::syntax::mk(0, &[
-                    super::syntax::lean_name(&mut rt.host, *cat), super::syntax::to_lean(&mut rt.host, stx),
-                ]),
-            });
-            let span = State(suggestion.span.as_ref().map_or(bx(0), |r| {
-                super::env::some(super::syntax::mk(0, &[bx(r.start as usize), bx(r.end as usize)]))
-            }));
-            let title = State(suggestion.title.as_ref().map_or(bx(0), |t| super::env::some(mk_string(t))));
-            suggestions.push(State(rt.call_borrowing(f, &[replacement.0 as u64, span.0 as u64, title.0 as u64,
-                u64::from(suggestion.without_diff)])? as O));
+    meta_action(rt, lean, &mut args)
+}
+
+pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::ErrMsg, hint: &crate::meta::DiagnosticHint) -> R<super::env::State> {
+    use super::env::State;
+    use crate::meta::SuggestionReplacement;
+    let k = match message.structure() {
+        Some(data) => {
+            let data = data.data(rt)?;
+            meta_action(rt, "Leap.raiseDiagnostic", &mut vec![data])?
         }
-        let edits = suggestions.into_iter().map(State::into_object).collect::<Vec<_>>();
-        let mut args = vec![k, State(super::syntax::to_lean(&mut rt.host, &hint.reference)),
-            State(mk_string(&hint.text)), State(lean_rt::prims::array::mk_array(&edits))];
-        k = meta_action(rt, "Leap.throwWithHint", &mut args)?;
+        None => throw_action(rt, message, &crate::meta::Msg::Text)?,
+    };
+    let f = super::fun(rt, "Leap.nativeHintSuggestion");
+    let mut suggestions = Vec::with_capacity(hint.suggestions.len());
+    for suggestion in &hint.suggestions {
+        let replacement = State(match &suggestion.replacement {
+            SuggestionReplacement::Text(text) => super::syntax::mk(1, &[mk_string(text)]),
+            SuggestionReplacement::Syntax(cat, stx) => super::syntax::mk(0, &[
+                super::syntax::lean_name(&mut rt.host, *cat), super::syntax::to_lean(&mut rt.host, stx),
+            ]),
+        });
+        let span = State(suggestion.span.as_ref().map_or(bx(0), |r| {
+            super::env::some(super::syntax::mk(0, &[bx(r.start as usize), bx(r.end as usize)]))
+        }));
+        let title = State(suggestion.title.as_ref().map_or(bx(0), |t| super::env::some(mk_string(t))));
+        suggestions.push(State(rt.call_borrowing(f, &[replacement.0 as u64, span.0 as u64, title.0 as u64,
+            u64::from(suggestion.without_diff)])? as O));
     }
-    let lctx = State::retain(super::state::lean_lctx(rt, s.ctx)?);
-    let insts = State::retain(super::state::lean_insts(rt, s.ctx)?);
-    Ok(Some(Throw { lean, k, lctx, insts }))
+    let edits = suggestions.into_iter().map(State::into_object).collect::<Vec<_>>();
+    let mut args = vec![k, State(super::syntax::to_lean(&mut rt.host, &hint.reference)),
+        State(mk_string(&hint.text)), State(lean_rt::prims::array::mk_array(&edits))];
+    meta_action(rt, "Leap.throwWithHint", &mut args)
 }
 
 /// A partially applied MetaM function, including any erased type arguments before its fixed arguments.
@@ -1527,24 +1506,17 @@ fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Vec<super::en
     }
 }
 
-/// Error `e` for Lean code in the caller's Meta and Core contexts: a structured error raised as Lean raises it
-/// (`Msg::Throw`: Lean's function on its terms, at the error's local context), so that Lean's pretty printer renders
-/// it as stock's; any other as [`ex_error`] raises it.
-fn raise<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O) -> R<u64> {
-    let crate::meta::Ex::Error(m) = &e else { return ex_error(rt, e) };
-    let Some(t) = throw_of(rt, m)? else { return ex_error(rt, e) };
-    let f = rt.find_str("Leap.throwAt").expect("Leap.throwAt");
-    let out = rt.call_borrowing(f, &[t.lctx.0 as u64, t.insts.0 as u64, t.k.0 as u64, meta_ctx as u64, ms_ref as u64, core_ctx as u64, cs_ref as u64, bx(0) as u64])? as O;
-    if unsafe { tag(out) } != 1 {
-        dec(out);
-        return trap(format!("{} returned instead of raising the native error: {}", t.lean, m.as_str()));
-    }
-    Ok(out as u64)
-}
-
+/// An exception crosses the boundary with the message data and source reference it acquired when raised.
 pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64> {
     match e {
-        crate::meta::Ex::Error(s) => meta_error(rt, &s),
+        crate::meta::Ex::Error(msg) => {
+            let Some(data) = msg.structure() else { return meta_error(rt, &msg) };
+            let reference = msg.reference().cloned().unwrap_or_else(|| rt.host.elab().get_ref().clone());
+            let reference = super::syntax::to_lean(&mut rt.host, &reference);
+            let data = data.data(rt)?;
+            let ex = super::syntax::mk(0, &[reference, data.into_object()]);
+            Ok(super::syntax::mk(1, &[ex]) as u64)
+        }
         crate::meta::Ex::AutoBound(n) => {
             let f = rt.find_str("Leap.mkAutoBoundException").expect("auto-bound exception constructor");
             let n = super::syntax::lean_name(&mut rt.host, n);
@@ -1848,11 +1820,11 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         };
         eprintln!("[meta] elabTerm `{}`: {}", e.text(&stx).chars().take(200).collect::<String>(), shown.chars().take(600).collect::<String>());
     }
-    leave(rt, ms_ref, old, &error_roots(&r))?;
+    leave(rt, ms_ref, old, r.as_ref().ok().copied().as_slice())?;
     hand_info_trees(rt, trees0, a[9] as O, ms_ref)?;
     match r {
         Ok(e) => ok(expr(&mut rt.host, e)),
-        Err(e) => raise(rt, e, meta_ctx, ms_ref, a[8] as O, a[9] as O),
+        Err(e) => ex_error(rt, e),
     }
 }
 /// Lean's builtin `do` elaborator (`Term.elabDo`, as Lean code calls it when its own `do` elaborator declines or
@@ -2262,7 +2234,7 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `Expr.dbgToString (e : @&)`.
     pub(super) fn dbg_to_string[C: Core](rt: H<C>, e: Ref) -> Obj {
-        owned(dbg_to_string_in(rt, &[e.raw() as u64]))
+        terms::debug::to_string(rt, e)
     }
 }
 
