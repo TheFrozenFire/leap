@@ -1398,7 +1398,7 @@ impl<C: Core> Elab<C> {
             }
             let annotated = self.m.instantiate_mvars(annotated);
             let mut holes = self.m.get_mvars(annotated);
-            holes.retain(|&m| m as usize >= first_mvar);
+            holes.retain(|&m| m >= first_mvar);
             self.log_unassigned_and_abort(&holes)?;
             let (mapping, replaced) = self.replace_local_defeq(ng, x, annotated)?;
             if let Some(&var) = mapping.get(&x) {
