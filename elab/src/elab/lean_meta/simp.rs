@@ -1126,6 +1126,27 @@ impl<C: Core> Elab<C> {
         engine::<C, _>(r)
     }
 
+    /// Whether Lean registers a simp extension (`getSimpExtension?`) or a simproc extension
+    /// (`Simp.getSimprocExtension?`) under the name `n`: a simp set `simp`'s arguments may name.
+    pub(crate) fn lean_meta_simp_ext_registered(&mut self, n: Name) -> crate::meta::R<bool> {
+        let rt = get::<C>();
+        let saved = rt.host.elab;
+        rt.host.elab = self as *mut Elab<C>;
+        let r = (|| -> R<Result<bool, String>> {
+            for map in ["Lean.Meta.simpExtensionMapRef", "Lean.Meta.Simp.simprocExtensionMapRef"] {
+                let m = ref_const(rt, map)?;
+                for (k, _) in unsafe { hashmap_entries(m) } {
+                    if native_name(&mut rt.host, k) == n {
+                        return Ok(Ok(true));
+                    }
+                }
+            }
+            Ok(Ok(false))
+        })();
+        rt.host.elab = saved;
+        engine::<C, _>(r)
+    }
+
     /// Whether `n` is a simproc (Lean's `Simp.isSimproc`): a declaration with simproc keys, of the module or an
     /// imported one, or a builtin simproc.
     pub(crate) fn lean_meta_is_simproc(&mut self, n: Name) -> crate::meta::R<bool> {
