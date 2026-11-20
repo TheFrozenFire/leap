@@ -4,6 +4,7 @@ use crate::{core::Core, expr::E, name::Name, meta::{ErrMsg, Ex, HintSuggestion, 
 
 impl<C: Core> Elab<C> {
     pub(super) fn tac_simpa(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        self.prune(goals);
         let g = self.main_goal(goals)?;
         let tail = goals.split_off(1);
         let initial = self.save_elab();
@@ -55,16 +56,18 @@ impl<C: Core> Elab<C> {
         let target = self.enter_goal(g);
         let Some((_, arg)) = using else {
             let this = self.m.n("this");
-            let stats = if let Some(h) = self.m.ctx_find_name(self.m.lctx(), this) {
-                let (result, stats) = self.simp_goal(ctx, g, false, &[h], stats)?;
-                let Some((_, next)) = result else {
+            if let Some(h) = self.m.ctx_find_name(self.m.lctx(), this) {
+                let (result, hyp_stats) = self.simp_goal(ctx, g, false, &[h], stats.clone())?;
+                if let Some((_, next)) = result {
+                    goals[0] = next;
+                    self.assumption(next)?;
                     goals.clear();
-                    return Ok(stats);
-                };
-                goals[0] = next;
-                stats
-            } else { stats };
-            self.tac_assumption_pub(goals)?;
+                    return Ok(hyp_stats);
+                }
+            } else {
+                self.assumption(g)?;
+            }
+            goals.clear();
             return Ok(stats);
         };
 
