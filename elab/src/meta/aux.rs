@@ -28,15 +28,25 @@ impl AuxDecls {
         self.by_name.insert(c.name, self.declarations.len());
         self.declarations.push(c);
     }
-    /// The first `len` declarations again; `len` keeps the inherited and frozen prefixes.
+    /// Restore the branch to its first `len` declarations. Snapshots handed to realizations retain their own prefix.
     pub fn truncate(&mut self, len: usize) {
-        let keep = len - self.inherited.declarations.len();
-        assert!(keep + self.inherited.declarations.len() >= self.frozen.declarations.len(), "truncating a frozen prefix");
+        let inherited = self.inherited.declarations.len();
+        let keep = len.checked_sub(inherited).expect("cannot truncate inherited declarations");
         let removed: Vec<Name> = self.declarations.drain(keep..).map(|c| c.name).collect();
         for n in removed {
             self.by_name.remove(&n);
             if let Some(i) = self.declarations.iter().rposition(|c| c.name == n) {
                 self.by_name.insert(n, i);
+            }
+        }
+        if len < self.frozen.declarations.len() {
+            for c in self.frozen.declarations.split_off(len) {
+                let previous = self.by_name.get(&c.name).map(|&i| inherited + i)
+                    .or_else(|| self.inherited.by_name.get(&c.name).copied());
+                match previous {
+                    Some(i) => { self.frozen.by_name.insert(c.name, i); }
+                    None => { self.frozen.by_name.remove(&c.name); }
+                }
             }
         }
     }
@@ -122,6 +132,17 @@ mod tests {
         assert_eq!(branch.get(name).unwrap().ty, value);
         assert_eq!(branch.iter().map(|c| c.name).collect::<Vec<_>>(), aux.iter().map(|c| c.name).collect::<Vec<_>>());
         let branch_snapshot = branch.snapshot(&mut store);
+        branch.truncate(first.declarations.len());
+        let rolled_back = branch.snapshot(&mut store);
+        assert_eq!(rolled_back.by_name.get(&name), Some(&0));
+        assert_eq!(branch_snapshot.by_name.get(&name), Some(&193));
+        aux.truncate(192);
+        let replacement = store.names.of("replacement");
+        aux.push(Const { name: replacement, ..aux.get(name).unwrap().clone() });
+        let rebuilt = aux.snapshot(&mut store);
+        assert_eq!(rebuilt.by_name.get(&name), Some(&0));
+        assert!(!rebuilt.by_name.contains_key(&first.declarations[192].name));
+        assert_eq!(rebuilt.declarations[192].name, replacement);
         branch.clear();
         aux.clear();
         store.ex.rewind();

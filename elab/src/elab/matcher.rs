@@ -112,6 +112,19 @@ pub(super) struct Closure {
 
 const MAX_COUNTER_EXAMPLES: usize = 5;
 
+/// A source matcher's closed cache key, or the name of a sparse casesOn or a matcher in a replay prefix.
+#[derive(Clone, Copy)]
+pub struct ModuleMatcher {
+    pub name: Name,
+    key: Option<(Expr, bool)>,
+}
+
+impl From<Name> for ModuleMatcher {
+    fn from(name: Name) -> Self {
+        Self { name, key: None }
+    }
+}
+
 impl<C: Core> Elab<C> {
     // Patterns and alternatives.
 
@@ -2006,9 +2019,9 @@ impl<C: Core> Elab<C> {
                 return err(format!("match: the matcher is not closed: {shown}"));
             }
         }
-        let private = self.m.st_ref().names.display(name).starts_with("_private.");
+        let private = self.m.st_ref().names.is_private(name);
         let compile = self.m.opts().bootstrap_gen_matcher_code;
-        if !splitter && let Some(n) = self.find_module_matcher(&c, self.module_file && private, compile)? {
+        if !splitter && let Some(n) = self.find_module_matcher(c.value, self.module_file && private, compile) {
             return Ok((mk(self, n), false));
         }
         let exporting = self.replace_exporting(false);
@@ -2020,12 +2033,6 @@ impl<C: Core> Elab<C> {
         // `mkMatcherAuxDefinition`'s (and the splitter's) `setInlineAttribute`.
         if compile {
             self.set_inline(name, 0);
-        }
-        if !splitter {
-            self.module_matchers.push(name);
-            if !compile {
-                self.module_uncompiled_matchers.insert(name);
-            }
         }
         Ok((mk(self, name), true))
     }
@@ -2046,6 +2053,10 @@ impl<C: Core> Elab<C> {
     fn register_matcher(&mut self, mi: crate::info::MatcherInfo) -> R<()> {
         let Some((d, red)) = self.pending_matcher.take() else { return err("match: no matcher to add") };
         let (kind, name) = (d.kind, d.name);
+        // Keep the closed value before declaration export strips metadata from it.
+        let value = self.m.st().persist(d.value).expect("the persistent segment is full");
+        let compile = self.m.opts().bootstrap_gen_matcher_code;
+        self.module_matchers.push(ModuleMatcher { name, key: Some((value, compile)) });
         self.add_aux_decl(d, Some(mi), red);
         self.fork_on_add(kind, true);
         if self.m.opts().bootstrap_gen_matcher_code {
@@ -2054,34 +2065,32 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// An earlier matcher of the module with the same closed value (Lean's `matcherExt` lookup), for a new matcher
-    /// whose key is `private`. The environment's values carry no metadata (the export drops it), so the values are
-    /// compared without it.
-    fn find_module_matcher(&mut self, c: &Closure, private: bool, compile: bool) -> R<Option<Name>> {
-        let ours = self.m.st().strip_mdata(c.value);
-        for n in self.module_matchers.clone() {
-            if !self.m.info().matchers.contains_key(&n) {
+    /// Lean's `matcherExt` lookup first tries the current privacy, then public matchers in a private context.
+    fn find_module_matcher(&self, value: Expr, private: bool, compile: bool) -> Option<Name> {
+        let mut public_match = None;
+        for entry in self.module_matchers.iter().rev() {
+            if !self.m.info().matchers.contains_key(&entry.name) {
                 continue;
             }
-            if self.module_uncompiled_matchers.contains(&n) == compile {
+            let is_private = self.module_file && self.m.st_ref().names.is_private(entry.name);
+            if is_private && !private {
                 continue;
             }
-            // The cache is keyed on privacy in a `module` file: private contexts may reuse public matchers.
-            let theirs = self.module_file && self.m.st_ref().names.display(n).starts_with("_private.");
-            if theirs && !private {
-                continue;
-            }
-            let Some(k) = self.m.find(n) else { continue };
-            let (lps, v) = (k.lparams.clone(), k.value());
-            let same = lps == c.level_params && v.is_some_and(|v| self.alpha_eq(v, ours));
-            if self.trace {
-                eprintln!("matcher reuse: {} {}", self.m.st_ref().names.display(n), if same { "same" } else { "differs" });
-            }
-            if same {
-                return Ok(Some(n));
+            let (cached, compiled) = match entry.key {
+                Some(key) => key,
+                None => {
+                    let Some(body) = self.m.find(entry.name).and_then(|c| c.value()) else { continue };
+                    (body, true)
+                }
+            };
+            if compiled == compile && self.alpha_eq(cached, value) {
+                if is_private == private {
+                    return Some(entry.name);
+                }
+                public_match.get_or_insert(entry.name);
             }
         }
-        Ok(None)
+        public_match
     }
 
     /// Lean's `Expr.eqv`: equality up to binder names and binder annotations.
@@ -2094,7 +2103,16 @@ impl<C: Core> Elab<C> {
             (E::App(f1, a1), E::App(f2, a2)) => self.alpha_eq(f1, f2) && self.alpha_eq(a1, a2),
             (E::Lam(_, _, t1, b1), E::Lam(_, _, t2, b2)) | (E::Pi(_, _, t1, b1), E::Pi(_, _, t2, b2)) => self.alpha_eq(t1, t2) && self.alpha_eq(b1, b2),
             (E::Let(_, t1, v1, b1, n1), E::Let(_, t2, v2, b2, n2)) => n1 == n2 && self.alpha_eq(t1, t2) && self.alpha_eq(v1, v2) && self.alpha_eq(b1, b2),
-            (E::MData(k1, x1), E::MData(k2, x2)) => k1 == k2 && self.alpha_eq(x1, x2),
+            (E::MData(k1, x1), E::MData(k2, x2)) => {
+                // Lean's KVMap.eqv compares lookup in both directions. Syntax values use Syntax.structEq.
+                let subset = |from, to| st.kv_entries(from).iter().all(|(key, v)| {
+                    st.kv_get(to, *key).is_some_and(|w| match (v, w) {
+                        (crate::expr::KVal::Syntax(s), crate::expr::KVal::Syntax(t)) => s.equiv(t),
+                        _ => v == w,
+                    })
+                });
+                (k1 == k2 || subset(k1, k2) && subset(k2, k1)) && self.alpha_eq(x1, x2)
+            }
             (E::Proj(s1, i1, x1), E::Proj(s2, i2, x2)) => s1 == s2 && i1 == i2 && self.alpha_eq(x1, x2),
             _ => false,
         }

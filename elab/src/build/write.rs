@@ -35,6 +35,9 @@ mod tests {
             KVal::Nat(num_bigint::BigUint::from(1u8) << 130),
             KVal::Int(-(num_bigint::BigInt::from(1u8) << 140usize)),
             KVal::Int(0.into()), KVal::Int(17.into()),
+            KVal::Syntax(crate::expr::syntax_value::SyntaxValue::capture(
+                &crate::syntax::Syntax::ident(numeric), &st.names, &"".into(),
+            ).into()),
         ].into_iter().enumerate().map(|(i, v)| (st.names.num(n, i as u64), v)).collect();
         let kv = KV(st.ex.kvs.intern(entries.into_boxed_slice()));
         let prop = st.prop();
@@ -367,6 +370,12 @@ impl<'a> Writer<'a> {
                             self.out.push(4);
                             self.bool(n.sign() == num_bigint::Sign::Minus);
                             self.big(n.magnitude());
+                        }
+                        KVal::Syntax(s) => {
+                            let bytes = bincode::serialize(s).expect("serialize syntax");
+                            self.out.push(5);
+                            self.nat(bytes.len() as u64);
+                            self.out.extend_from_slice(&bytes);
                         }
                     }
                 }

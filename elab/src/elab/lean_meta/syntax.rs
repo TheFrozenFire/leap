@@ -2,6 +2,8 @@
 //!
 //! Lean's `Syntax`: `missing` (the scalar 0), `node info kind args` (1), `atom info val` (2) and
 //! `ident info rawVal val preresolved` (3), each with its `SourceInfo`.
+mod metadata;
+pub(super) use metadata::{lean_metadata_syntax, metadata_syntax};
 use super::MetaHost;
 use crate::core::Core;
 use crate::name::{Name, Part};
