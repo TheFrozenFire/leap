@@ -327,28 +327,26 @@ impl<H: Host> Descr<'_, H> {
 }
 
 /// `getQuotKind` of `` `(id| ...) ``: the parser's declaration, the category, or the alias's node kind.
-pub fn quot_kind_of<H: Host>(h: &mut H, id: Name) -> R<Name> {
-    let erased = h.st_ref().names.erase_macro_scopes(id);
-    let mut d = Descr { h, lhs_prec: None };
-    Ok(match d.resolve(id, erased, &[])? {
-        Res::Category => erased,
-        Res::Parser(c) | Res::Descr(c) => c,
-        Res::Alias => d.h.alias(erased).and_then(|a| a.kind).ok_or("parser alias without a node kind")?,
+pub fn quot_kind_of<H: Host>(h: &mut H, id: &Stx) -> R<Name> {
+    Ok(match parser_resolution(h, id)? {
+        Resolution::Category(c) | Resolution::Parser(c) => c,
+        Resolution::Alias(k) => k.ok_or("parser alias without a node kind")?,
     })
 }
 
-/// `resolveParserName` as `elabParserName?` takes it: a category, a parser declaration, or an alias with its
-/// node kind.
+/// `resolveParserName` of the identifier `id` (with its preresolution) as `elabParserName?` takes it: a category, a
+/// parser declaration, or an alias with its node kind.
 pub enum Resolution {
     Category(Name),
     Parser(Name),
     Alias(Option<Name>),
 }
 
-pub fn parser_resolution<H: Host>(h: &mut H, id: Name) -> R<Resolution> {
-    let erased = h.st_ref().names.erase_macro_scopes(id);
+pub fn parser_resolution<H: Host>(h: &mut H, id: &Stx) -> R<Resolution> {
+    let Stx::Ident(_, _, idn, pre) = id else { return Err("unsupported syntax".into()) };
+    let erased = h.st_ref().names.erase_macro_scopes(*idn);
     let mut d = Descr { h, lhs_prec: None };
-    Ok(match d.resolve(id, erased, &[])? {
+    Ok(match d.resolve(*idn, erased, pre)? {
         Res::Category => Resolution::Category(erased),
         Res::Parser(c) | Res::Descr(c) => Resolution::Parser(c),
         Res::Alias => Resolution::Alias(d.h.alias(erased).and_then(|a| a.kind)),

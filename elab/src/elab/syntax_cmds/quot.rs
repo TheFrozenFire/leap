@@ -287,8 +287,7 @@ impl<'a, H: Host> Q<'a, H> {
             "Lean.Parser.Tactic.quot" => self.n("tactic"),
             "Lean.Parser.Tactic.quotSeq" => self.n("tactic.seq"),
             "Lean.Parser.Term.dynamicQuot" => {
-                let id = super::ident(&arg(stx, 1)).ok_or("unsupported syntax")?;
-                return super::descr::quot_kind_of(self.h, id);
+                return super::descr::quot_kind_of(self.h, &arg(stx, 1));
             }
             _ => {
                 let kn = stx.node_kind().unwrap();
