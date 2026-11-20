@@ -686,6 +686,9 @@ impl<C: Core> Elab<C> {
                     // An invalid or duplicate name was reported by `checkAltNames`.
                     let Some(i) = pending.iter().position(|alt| alt.name == n) else { continue };
                     vec![pending.remove(i)]
+                } else if head.kind() != self.k.hole {
+                    // An alternative without a name was reported by `checkAltNames`.
+                    continue;
                 } else {
                     if pending.is_empty() {
                         self.throw_or_log_error_at(lhs, "Wildcard alternative is not needed".into())?;
@@ -738,8 +741,10 @@ impl<C: Core> Elab<C> {
         let mut seen: Vec<Name> = Vec::new();
         let mut invalid: Vec<(Syntax, Option<Name>)> = Vec::new();
         for (i, (lhs, _)) in lhss.iter().enumerate() {
-            let id = lhs.arg(1).arg(1);
-            let wildcard = id.kind() == self.k.hole;
+            // `getAltName`: a hole in place of `@? name` is the wildcard.
+            let head = lhs.arg(1);
+            let wildcard = head.kind() == self.k.hole;
+            let id = head.arg(1);
             if wildcard && i != lhss.len() - 1 {
                 return self.with_ref(lhs, |_| err("Invalid occurrence of the wildcard alternative `| _ => ...`: It must be the last alternative"));
             }
