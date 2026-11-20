@@ -50,7 +50,9 @@ const MDATA: usize = 10;
 const PROJ: usize = 11;
 
 pub fn tag_of<H: Host>(rt: &mut Rt<H>, o: O) -> R<usize> {
-    if unsafe { tag(o) } == EXTERNAL { H::ext_tag(rt, o) } else { Ok(unsafe { tag(o) } as usize) }
+    if is_scalar(o) { return Ok(unbx(o)); }
+    let t = unsafe { tag(o) };
+    if t == EXTERNAL { H::ext_tag(rt, o) } else { Ok(t as usize) }
 }
 /// Field `i` (borrowed).
 pub fn field<H: Host>(rt: &mut Rt<H>, o: O, i: usize) -> R<O> {
