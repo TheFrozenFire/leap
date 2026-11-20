@@ -292,6 +292,8 @@ pub struct Opts {
     pub cleanup_let_to_have: bool,
     /// `backward.proofsInPublic`
     pub proofs_in_public: bool,
+    /// `backward.privateInPublic`
+    pub private_in_public: bool,
     /// `backward.defeqAttrib.useBackward`: `dsimp` also uses `@[backward_defeq]` theorems.
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
@@ -326,6 +328,7 @@ impl Default for Opts {
             hygiene: true,
             cleanup_let_to_have: true,
             proofs_in_public: false,
+            private_in_public: false,
             defeq_use_backward: false,
             max_rec_depth: 512,
             gen_ctor_idx: true,
@@ -354,6 +357,7 @@ impl Opts {
             "hygiene" => self.hygiene = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
+            "backward.privateInPublic" => self.private_in_public = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
@@ -818,6 +822,24 @@ impl Meta {
         self.fvbound.clear();
         self.st.ex.rewind();
         self.st.lv.rewind();
+    }
+
+    /// `reset` of a declaration's settings only, its terms, contexts and metavariables kept (a declaration of a
+    /// command Lean code has the engine elaborate, whose caller holds terms of the engine's).
+    pub fn reset_settings(&mut self) {
+        self.checkpoint_tables.take();
+        self.opts = self.project_opts;
+        self.lctx = Ctx(0);
+        crate::shared::clear_vec(&mut self.postponed);
+        self.depth = 0;
+        self.allow_level_assign = false;
+        self.transparency = Transparency::Default;
+        self.cfg = defeq::Cfg::default();
+        self.zeta_delta = true;
+        self.zeta_delta_set.clear();
+        self.zeta_stash = [None, None];
+        self.zeta_tracked = None;
+        self.synth = synth::State::default();
     }
 
     pub fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {

@@ -1,0 +1,206 @@
+//! Lean 4.35's IR compiled ahead of time to native code through LLVM, for lean-rt (`lean_rt::native`): the emitter
+//! ([`emit`]), and the steps from LLVM IR to a library. LLVM is the Rust toolchain's (`llvm-tools`: `opt`, `llc`,
+//! `rust-lld`), pinned with it.
+pub mod emit;
+
+use lean_rt::images::Images;
+use lean_rt::name::name_string;
+use lean_rt::obj::*;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The functions placed together in an environment's library (`lean_hot`), so that a run's code fills few pages: those
+/// that ran in the workloads leap is measured on, as `LEAP_NATIVE=profile` reports them (`profile-env.sh`).
+pub const HOT: &str = include_str!("../hot.txt");
+
+/// The key of the library of an environment, the modules `modules` (names and image hashes, in load order): this
+/// compiler, the hot functions, whether the library profiles, and the modules.
+pub fn env_key<S: AsRef<str>>(modules: impl IntoIterator<Item = (S, [u8; 32])>, profile: bool) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(&compiler_id());
+    h.update(blake3::hash(HOT.as_bytes()).as_bytes());
+    h.update(&[profile as u8]);
+    for (name, image) in modules {
+        h.update(name.as_ref().as_bytes());
+        h.update(b"\n");
+        h.update(&image);
+    }
+    hex(&h.finalize().as_bytes()[..16])
+}
+
+/// Compile the IR of the modules of `images` to the library `lib`, each function marking that it ran with `profile`
+/// (`Rt::native_ran`), the hot functions ([`HOT`]) placed together otherwise. Each module's object file is kept in
+/// `dir/objects` by the hash of its image, of this compiler and of its hot functions, so a module is compiled again
+/// only when one of those changes. Says on stderr what it compiled.
+pub fn build_env(images: &Images, profile: bool, dir: &Path, lib: &Path) -> Result<(), String> {
+    let objects_dir = dir.join("objects");
+    let work = dir.join("work");
+    std::fs::create_dir_all(&objects_dir).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let id = compiler_id();
+    let bin = tools();
+    let layout = emit::Layout { profile, hot: if profile { Default::default() } else { HOT.lines().map(String::from).collect() } };
+    let t = std::time::Instant::now();
+    let mut objects = Vec::new();
+    let mut symbols = Vec::new();
+    let mut jobs = Vec::new();
+    for m in &images.modules {
+        let name = name_string(m.name);
+        let Some(decls) = Images::entries(m.ir.root, "Lean.IR.declMapExt") else { continue };
+        let decls: Vec<O> = (0..unsafe { array_size(decls) }).map(|i| unsafe { array_get(decls, i) }).collect();
+        if decls.is_empty() {
+            continue;
+        }
+        let image = lean_rt::native::image_hash(&m.path).map_err(|e| format!("{name}: {e}"))?;
+        let mut h = blake3::Hasher::new();
+        h.update(&id);
+        h.update(&image);
+        h.update(name.as_bytes());
+        h.update(&[layout.profile as u8]);
+        let mut hot: Vec<String> = decls.iter().map(|&d| name_string(unsafe { ctor_get(d, 0) })).filter(|n| layout.hot.contains(n)).collect();
+        hot.sort();
+        for n in &hot {
+            h.update(n.as_bytes());
+            h.update(b"\n");
+        }
+        let key = hex(&h.finalize().as_bytes()[..16]);
+        let symbol = format!("leap_desc_{key}");
+        let obj = objects_dir.join(format!("{key}.o"));
+        if !obj.exists() {
+            let ll = work.join(format!("{key}.ll"));
+            std::fs::write(&ll, emit::emit_module(m.name, &image, (m.ir.begin, m.ir.size), &decls, &symbol, &layout)).map_err(|e| e.to_string())?;
+            jobs.push((name.clone(), ll, obj.clone()));
+        }
+        objects.push(obj);
+        symbols.push(symbol);
+    }
+    let compiled = jobs.len();
+    let jobs = std::sync::Mutex::new(jobs);
+    let failed = std::sync::Mutex::new(Vec::new());
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| loop {
+                let Some((name, ll, obj)) = jobs.lock().unwrap().pop() else { break };
+                if let Err(e) = compile(&bin, &ll, &obj) {
+                    failed.lock().unwrap().push(format!("{name}: {e}"));
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner().unwrap();
+    if !failed.is_empty() {
+        return Err(failed.join("\n"));
+    }
+    link(&bin, &work, &symbols, &objects, lib)?;
+    eprintln!("[native] {}: {} modules, {compiled} compiled, in {:.0?}", lib.display(), objects.len(), t.elapsed());
+    Ok(())
+}
+
+/// What the compiled code depends on besides a module's IR: this compiler and the runtime's native interface.
+pub fn compiler_id() -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    h.update(include_bytes!("emit.rs"));
+    h.update(include_bytes!("lib.rs"));
+    h.update(include_bytes!("../../lean-rt/src/native.rs"));
+    h.update(include_bytes!("../../lean-rt/src/prog.rs"));
+    h.update(&lean_rt::native::VERSION.to_le_bytes());
+    h.update(OPT.join(" ").as_bytes());
+    *h.finalize().as_bytes()
+}
+
+const OPT: &[&str] = &["-O2", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3"];
+const LLC: &[&str] = &["-O2", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3", "-relocation-model=pic", "-filetype=obj"];
+
+/// Where the toolchain's LLVM tools are.
+pub fn tools() -> PathBuf {
+    let out = Command::new("rustc").args(["--print", "sysroot"]).output().expect("rustc");
+    let sysroot = String::from_utf8(out.stdout).unwrap();
+    PathBuf::from(sysroot.trim()).join("lib/rustlib/x86_64-unknown-linux-gnu/bin")
+}
+
+pub fn run(cmd: &mut Command) -> Result<(), String> {
+    let out = cmd.output().map_err(|e| format!("{cmd:?}: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("{cmd:?} failed:\n{}", String::from_utf8_lossy(&out.stderr)));
+    }
+    Ok(())
+}
+
+/// Compile LLVM IR `ll` to the object file `obj`, through a temporary next to it.
+pub fn compile(bin: &Path, ll: &Path, obj: &Path) -> Result<(), String> {
+    let bc = ll.with_extension("bc");
+    let tmp = obj.with_extension("o.tmp");
+    run(Command::new(bin.join("opt")).args(OPT).arg(ll).arg("-o").arg(&bc))?;
+    run(Command::new(bin.join("llc")).args(LLC).arg(&bc).arg("-o").arg(&tmp))?;
+    std::fs::rename(&tmp, obj).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&bc);
+    let _ = std::fs::remove_file(ll);
+    Ok(())
+}
+
+pub fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+
+/// Link the index of the modules `symbols` (compiled through `work`) and their `objects` into the library `lib`,
+/// through a temporary next to it.
+pub fn link(bin: &Path, work: &Path, symbols: &[String], objects: &[PathBuf], lib: &Path) -> Result<(), String> {
+    static LINKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = LINKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let ll = work.join(format!("index-{}-{n}.ll", std::process::id()));
+    std::fs::write(&ll, emit::emit_index(symbols)).map_err(|e| e.to_string())?;
+    let index = ll.with_extension("o");
+    compile(bin, &ll, &index)?;
+    let tmp = lib.with_extension(format!("so.tmp{}-{n}", std::process::id()));
+    run(Command::new(bin.join("rust-lld")).args(["-flavor", "gnu", "-shared", "--gc-sections", "-o"]).arg(&tmp).arg(&index).args(objects))?;
+    std::fs::rename(&tmp, lib).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&index);
+    Ok(())
+}
+
+/// A module's library as a build makes it, for the module's importers: its key, by which `dir` caches it, and what
+/// is left to do when it is not cached yet.
+pub enum ModuleLibrary {
+    Cached(PathBuf),
+    /// The module's LLVM IR, written: compiling and linking it, which [`ModuleLibrary::finish`] does, need no Lean
+    /// object and may run on another thread.
+    Pending { bin: PathBuf, ll: PathBuf, obj: PathBuf, symbol: String, lib: PathBuf, work: PathBuf },
+}
+
+/// The library of a module the build made, whose IR `decls` are objects of the region at `image` (where they and
+/// their literals are), `image_hash` its content: in `dir`, by the hash of the content and of this compiler.
+pub fn module_library(dir: &Path, name: O, image_hash: &[u8; 32], image: (usize, usize), decls: &[O]) -> Result<ModuleLibrary, String> {
+    let mut h = blake3::Hasher::new();
+    h.update(&compiler_id());
+    h.update(image_hash);
+    h.update(lean_rt::name::name_string(name).as_bytes());
+    let key = hex(&h.finalize().as_bytes()[..16]);
+    let lib = dir.join(format!("{key}.so"));
+    if lib.exists() {
+        return Ok(ModuleLibrary::Cached(lib));
+    }
+    let work = dir.join("work");
+    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let symbol = format!("leap_desc_{key}");
+    let layout = emit::Layout { profile: false, hot: Default::default() };
+    let ll = work.join(format!("{key}.ll"));
+    std::fs::write(&ll, emit::emit_module(name, image_hash, image, decls, &symbol, &layout)).map_err(|e| e.to_string())?;
+    Ok(ModuleLibrary::Pending { bin: tools(), obj: work.join(format!("{key}.o")), ll, symbol, lib, work })
+}
+
+impl ModuleLibrary {
+    /// The library, compiled and linked if it was not cached.
+    pub fn finish(self) -> Result<PathBuf, String> {
+        match self {
+            ModuleLibrary::Cached(lib) => Ok(lib),
+            ModuleLibrary::Pending { bin, ll, obj, symbol, lib, work } => {
+                compile(&bin, &ll, &obj)?;
+                link(&bin, &work, &[symbol], std::slice::from_ref(&obj), &lib)?;
+                let _ = std::fs::remove_file(&obj);
+                Ok(lib)
+            }
+        }
+    }
+}

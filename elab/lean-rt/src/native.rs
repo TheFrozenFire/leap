@@ -22,7 +22,7 @@ use crate::name::{mk_cached_name_num, mk_cached_name_str};
 use crate::obj::*;
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 5;
+pub const VERSION: u64 = 7;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
@@ -31,6 +31,15 @@ pub const INDEX_SYMBOL: &str = "leap_native_index";
 /// callee's function id plus one (0 while unresolved), a cached constant and whether it is cached or, for a call,
 /// whether its stub ran.
 pub const SLOT_WORDS: usize = 4;
+
+/// An external object's header `other` byte when it carries what the host knows of it as a constructor value
+/// (`obj::alloc_external_fields`): its tag plus one at byte `EXTERNAL_TAG_OFFSET` and up to `EXTERNAL_FIELD_COUNT`
+/// of its fields from byte `EXTERNAL_FIELDS_OFFSET`, each borrowed from the host, 0 where it knows none. Native code
+/// reads them without calling the host.
+pub const EXTERNAL_FIELDS: u8 = 2;
+pub const EXTERNAL_TAG_OFFSET: usize = 24;
+pub const EXTERNAL_FIELDS_OFFSET: usize = 32;
+pub const EXTERNAL_FIELD_COUNT: usize = 4;
 
 /// The most modules native code is loaded for in one process.
 const MAX_MODULES: usize = 1 << 14;
@@ -79,6 +88,8 @@ pub struct NativeCtx {
     /// and counts as `alloc_ctor` does, calling it when a list is empty.
     pub heads: *mut *mut u8,
     pub beats: *mut u64,
+    /// `expr_app(ctx, f, a)`: `Expr.app._override` on owned arguments ([`Rt::expr_app`]), for those of the host.
+    pub expr_app: unsafe extern "C" fn(*mut NativeCtx, u64, u64) -> u64,
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the
@@ -329,6 +340,15 @@ pub struct State {
     modules: Vec<Module>,
     by_index: rustc_hash::FxHashMap<u64, usize>,
     pub trap: Option<Trap>,
+    /// Native code of declarations the runtime has not added yet (a build module's, added on their first call), by
+    /// the declaration's address: installed when `Rt::add_decl` adds it.
+    pending: rustc_hash::FxHashMap<usize, (NativeFn, bool)>,
+    /// The functions that run from IR, by the address of their declaration: a library's function is found from the
+    /// declaration compiled, without reading the image. Seeded from the runtime's functions when the first library
+    /// loads, then kept by `Rt::add_decl`; a function leaves it when it gets native code.
+    by_decl: rustc_hash::FxHashMap<usize, u32>,
+    /// The functions installed from `pending`.
+    late: usize,
 }
 
 impl State {
@@ -356,10 +376,14 @@ impl State {
             app_data: n_app_data,
             heads: small_lists().0,
             beats: small_lists().1,
+            expr_app: n_expr_app::<H>,
         });
-        Box::new(State { ctx, tables, modules: Vec::new(), by_index: Default::default(), trap: None })
+        Box::new(State { ctx, tables, modules: Vec::new(), by_index: Default::default(), trap: None, pending: Default::default(), by_decl: Default::default(), late: 0 })
     }
 }
+
+/// Whether this runtime runs native code (not when it checks reference counts, `rc-check`).
+pub const SUPPORTED: bool = !cfg!(feature = "rc-check");
 
 /// A module's IR image as the runtime loaded it: the hash of its files ([`image_hash`]) and where it is mapped.
 pub struct Image {
@@ -486,6 +510,13 @@ unsafe extern "C" fn n_ext_proj<H: Host>(ctx: *mut NativeCtx, o: u64, i: u64) ->
     }
 }
 
+unsafe extern "C" fn n_expr_app<H: Host>(ctx: *mut NativeCtx, f: u64, a: u64) -> u64 {
+    unsafe {
+        let r = rt::<H>(ctx).expr_app(f as O, a as O).map(|v| v as u64);
+        ok::<H>(ctx, r)
+    }
+}
+
 unsafe extern "C" fn n_ext_sproj<H: Host>(ctx: *mut NativeCtx, o: u64, n: u64, off: u64) -> u64 {
     unsafe {
         let r = H::ext_sproj(rt::<H>(ctx), o as O, n as usize, off as usize);
@@ -580,11 +611,16 @@ impl<H: Host> Rt<H> {
     /// Load the native code of the library at `lib` for the functions of modules whose IR image `image` gives as the
     /// one compiled. Call after the IR is added and the host's replacements are registered.
     pub fn load_native(&mut self, lib: &std::path::Path, image: &mut dyn FnMut(O) -> Option<Image>) -> Result<Loaded, String> {
-        if cfg!(feature = "rc-check") {
+        if !SUPPORTED {
             return Ok(Loaded::default());
         }
         if self.native.is_none() {
-            self.native = Some(State::new::<H>());
+            let mut st = State::new::<H>();
+            st.by_decl = self.fns.iter().enumerate()
+                .filter(|(_, fun)| matches!(fun.kind, Kind::Ir) && !fun.host && fun.native.is_none())
+                .filter_map(|(f, fun)| Some((fun.head.as_ref()?.source() as usize, f as u32)))
+                .collect();
+            self.native = Some(st);
         }
         let path = std::ffi::CString::new(lib.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
         let before = resident();
@@ -605,36 +641,34 @@ impl<H: Host> Rt<H> {
             return Err(format!("{} is of native version {}, not {VERSION}", lib.display(), index.version));
         }
         let mut loaded = Loaded { resident_open: resident().saturating_sub(before), ..Loaded::default() };
-        // The functions that run from an image's IR, by the address of their declaration: a function is found from
-        // the declaration compiled without reading the image.
-        let mut by_decl: Vec<(usize, u32)> = self.fns.iter().enumerate()
-            .filter(|(_, fun)| matches!(fun.kind, Kind::Ir) && !fun.host)
-            .filter_map(|(f, fun)| Some((fun.head.as_ref()?.source() as usize, f as u32)))
-            .collect();
-        by_decl.sort_unstable();
+        let mut found = Vec::new();
         for i in 0..index.n as usize {
             let d = unsafe { &**index.modules.add(i) };
             let name = unsafe { decode_name_temp(d.name) };
-            let found = image(name);
+            let im = image(name);
             let module = crate::name::name_string(name);
             dec(name);
-            let im = match found {
-                Some(im) if im.hash == unsafe { *d.image_hash } => im,
-                _ => {
-                    loaded.stale.push(module);
-                    continue;
-                }
-            };
+            match im {
+                Some(im) if im.hash == unsafe { *d.image_hash } => found.push((d, im)),
+                _ => loaded.stale.push(module),
+            }
+        }
+        for (d, im) in found {
             self.check_prims(d)?;
             let mi = module_index(d);
             for k in 0..d.nfuns as usize {
                 let fd = unsafe { &*d.funs.add(k) };
-                let Ok(i) = by_decl.binary_search_by_key(&(im.begin + fd.decl as usize), |e| e.0) else { continue };
-                let f = by_decl[i].1;
+                let decl = im.begin + fd.decl as usize;
                 let (direct, adapter) = unsafe { (rel(&fd.direct) as *const (), rel(&fd.adapter)) };
-                let adapter: Adapter = unsafe { std::mem::transmute(adapter) };
-                self.set_native(f, NativeFn { direct, adapter }, fd.nparams > 0);
-                loaded.functions += 1;
+                let n = NativeFn { direct, adapter: unsafe { std::mem::transmute::<*const u8, Adapter>(adapter) } };
+                match self.native.as_mut().unwrap().by_decl.remove(&decl) {
+                    // A declaration replaced since (`Rt::replace_decl`) runs other code.
+                    Some(f) if self.fns[f as usize].head.as_ref().is_some_and(|h| h.source() as usize == decl) => {
+                        self.set_native(f, n, fd.nparams > 0);
+                        loaded.functions += 1;
+                    }
+                    _ => { self.native.as_mut().unwrap().pending.insert(decl, (n, fd.nparams > 0)); }
+                }
             }
             let st = self.native.as_mut().unwrap();
             if !st.by_index.contains_key(&mi) {
@@ -643,8 +677,36 @@ impl<H: Host> Rt<H> {
             }
             loaded.modules += 1;
         }
-        self.link_native();
+        let by_decl = &mut self.native.as_mut().unwrap().by_decl;
+        if by_decl.len() < by_decl.capacity() / 4 {
+            by_decl.shrink_to_fit();
+        }
+        // Slots resolved before point at stubs, which reach the new native code too; linking them skips the stub.
+        if loaded.functions > 0 {
+            self.link_native();
+        }
         Ok(loaded)
+    }
+
+    /// Install the native code of `f`, whose declaration `d` was just added, if a library has some for it.
+    pub(crate) fn native_for_added(&mut self, f: u32, d: O) {
+        let Some(st) = self.native.as_mut() else { return };
+        let fun = &self.fns[f as usize];
+        if !matches!(fun.kind, Kind::Ir) || fun.host {
+            return;
+        }
+        let Some((n, params)) = st.pending.remove(&(d as usize)) else {
+            st.by_decl.insert(d as usize, f);
+            return;
+        };
+        st.late += 1;
+        // Slots resolved to `f` before keep calling it through their stubs, which reach its native code too.
+        self.set_native(f, n, params);
+    }
+
+    /// The functions installed when their declaration was added, after their library loaded.
+    pub fn native_installed_late(&self) -> usize {
+        self.native.as_ref().map_or(0, |st| st.late)
     }
 
     /// The function of a slot, resolving it on its first use from its callee's encoded `name`: the callee is registered

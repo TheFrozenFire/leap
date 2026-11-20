@@ -709,6 +709,7 @@ impl<H: Host> Rt<H> {
         // Runtime primitives apply to externs; host replacements apply to both externs and IR.
         if !f.host && unsafe { tag(d) } == 0 { f.kind = Kind::Ir; }
         f.head = Some(unsafe { Head::new(d) });
+        self.native_for_added(id, d);
     }
 
     /// Install `d` (a `Lean.IR.Decl`) in place of the declaration of the same name, its decoded code and constant

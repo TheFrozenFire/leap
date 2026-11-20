@@ -144,6 +144,12 @@ impl<'a> Renaming<'a> {
         self.trail.extend([Undo::Map(a), Undo::Inv(b)]);
         true
     }
+    /// Pair `a` with `b` as an earlier comparison of the full constants established: two of stock's names may pair
+    /// with one of ours there (copies), which the export forms (an absent constant dropped) can no longer show.
+    fn establish(&mut self, a: Name, b: Name) {
+        self.map.insert(a, b);
+        self.inv.entry(b).or_insert(a);
+    }
     /// Whether stock's constants `a` and `b` are structurally identical, up to their own names and a renaming of
     /// the auxiliary names they mention.
     fn copies(&self, a: Name, b: Name) -> bool {
@@ -347,7 +353,7 @@ fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free:
         let aux_thms = free;
         let mut rn = Renaming::new(st, &stock_by_name, &aux_thms);
         for &(a, b) in renamed {
-            assert!(rn.name(a, b), "an injective hygienic renaming");
+            rn.establish(a, b);
         }
         let mut pending: Vec<&Const> = s.iter().collect();
         let mut one_sided = Vec::new();
@@ -472,13 +478,13 @@ fn canonical(v: &serde_json::Value) -> String {
 }
 
 /// Names in records appear as component arrays and as the heads of discrimination-tree keys.
-struct RecordRenaming {
+pub(super) struct RecordRenaming {
     names: FxHashMap<Vec<serde_json::Value>, serde_json::Value>,
     heads: FxHashMap<String, String>,
 }
 
 impl RecordRenaming {
-    fn new(names: &crate::name::Names, pairs: &[(Name, Name)]) -> Self {
+    pub(super) fn new(names: &crate::name::Names, pairs: &[(Name, Name)]) -> Self {
         let arrays = pairs.iter().map(|&(a, b)| {
             let serde_json::Value::Array(key) = crate::run::name_json(names, a) else { unreachable!("a name array"); };
             (key, crate::run::name_json(names, b))
@@ -487,7 +493,9 @@ impl RecordRenaming {
         Self { names: arrays, heads }
     }
 
-    fn apply(&self, v: serde_json::Value) -> serde_json::Value {
+    pub(super) fn is_empty(&self) -> bool { self.names.is_empty() }
+
+    pub(super) fn apply(&self, v: serde_json::Value) -> serde_json::Value {
         use serde_json::Value;
         if self.names.is_empty() { return v; }
         match v {

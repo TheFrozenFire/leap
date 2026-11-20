@@ -392,7 +392,7 @@ fn unmapped<T>(why: &str) -> Result<T, String> {
 fn config(cfg: O, max_discharge: u32) -> Result<SimpCfg, String> {
     let b = |i: usize| unsafe { *ctor_scalar(cfg, 3, i) };
     // Fields the native simp has no counterpart for, at their defaults.
-    for (i, d, n) in [(6, 0, "etaStruct"), (11, 0, "autoUnfold"), (14, 0, "ground"), (17, 1, "index"), (24, 1, "bitVecOfNat")] {
+    for (i, d, n) in [(6, 0, "etaStruct"), (14, 0, "ground"), (17, 1, "index"), (24, 1, "bitVecOfNat")] {
         if b(i) != d {
             return Err(format!("config {n}"));
         }
@@ -409,7 +409,7 @@ fn config(cfg: O, max_discharge: u32) -> Result<SimpCfg, String> {
         _ => return unmapped("config reductions"),
     };
     let max_steps = nat_value(unsafe { ctor_get(cfg, 0) }).and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
-    Ok(SimpCfg { max_steps, single_pass: b(2) == 1, max_discharge_depth: max_discharge, implicit_def_eq_proofs: b(18) == 1, congr_consts: b(23) == 1, dsimp: b(12) == 1, fail_if_unchanged: b(13) == 1, zeta_delta: b(16) == 1, neutral, iota: b(7) == 1, contextual: b(0) == 1, unfold_partial_app: b(15) == 1, decide: b(9) == 1, arith: b(10) == 1 })
+    Ok(SimpCfg { max_steps, single_pass: b(2) == 1, max_discharge_depth: max_discharge, implicit_def_eq_proofs: b(18) == 1, congr_consts: b(23) == 1, dsimp: b(12) == 1, fail_if_unchanged: b(13) == 1, zeta_delta: b(16) == 1, zeta_unused: b(19) == 1, neutral, iota: b(7) == 1, contextual: b(0) == 1, unfold_partial_app: b(15) == 1, auto_unfold: b(11) == 1, decide: b(9) == 1, arith: b(10) == 1 })
 }
 
 /// The closure's function name, when `c` is one with `fixed` arguments.
@@ -1226,7 +1226,7 @@ pub(super) fn clear_simprocs_cache<C: Core>(rt: &mut Rt<H<C>>) {
 /// The `Simp.Config` of a native run's configuration.
 fn simp_config<C: Core>(rt: &mut Rt<H<C>>, c: &SimpCfg) -> R<O> {
     Ok(rt.call(rt.host.fns.simp_config, &[c.neutral as u64, c.implicit_def_eq_proofs as u64, c.dsimp as u64, c.fail_if_unchanged as u64, c.zeta_delta as u64,
-        c.iota as u64, c.contextual as u64, c.unfold_partial_app as u64, c.decide as u64, c.arith as u64, bx(c.max_steps as usize) as u64,
+        c.zeta_unused as u64, c.iota as u64, c.contextual as u64, c.unfold_partial_app as u64, c.auto_unfold as u64, c.decide as u64, c.arith as u64, bx(c.max_steps as usize) as u64,
         bx(c.max_discharge_depth as usize) as u64])? as O)
 }
 

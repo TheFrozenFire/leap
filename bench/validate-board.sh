@@ -2,9 +2,9 @@
 # validate-board.sh OUT: the boards of validate.sh's parts in OUT (term-board.txt, verif-board.txt, file-board.md,
 # standin-causes.txt), and passes.txt (passes.py): the passing term and verification lines and the modules built on
 # own imports and compatible with stock; each part's numbers are against stock's baseline for the processor it ran on
-# (cpus.txt). Compares passes.txt with the previous run's (beside OUT, at the closest
-# ancestor of OUT's revision, named in OUT/previous), writes the items it lost to OUT/newly-failing.txt (an rc-check
-# item followed by its report, indented; a report is new unless the previous run reported on that project too), and
+# (cpus.txt). Compares passes.txt with the previous run's (beside OUT, at the closest ancestor of OUT's revision, named
+# in OUT/previous), writes the items it lost to OUT/newly-failing.txt (an rc-check or interp item followed by its
+# report, indented; an rc-check report is new unless the previous run reported on that project too), and
 # prints the changes and the headline numbers. Removes the bulky outputs; the term and verification gates'
 # gate.jsonl (each line's verdict and reason) and elab.jsonl (its instructions) and each project's file-build
 # status.jsonl stay.
@@ -54,7 +54,8 @@ def of_missing(item):
     kind, rest = item.split(' ', 1)
     project = rest.split(' ', 1)[0]
     return (kind == 'term' and 'term' in missing) or (kind == 'verification' and f'verification-{project}' in missing) or \
-        (kind in ('built', 'compatible') and f'files-{project}' in missing) or (kind == 'rc-check' and 'rc-check' in missing)
+        (kind in ('built', 'compatible') and f'files-{project}' in missing) or (kind == 'rc-check' and 'rc-check' in missing) or \
+        (kind == 'interp' and 'interp' in missing)
 sys.dont_write_bytecode = True
 sys.path.insert(0, f'{repo}/bench')
 from passes import passes
@@ -81,14 +82,15 @@ if runs:
         before |= {f'rc-check {p.stem}' for p in (out / 'rc-check').glob('*.log') if p.stem not in ('build', *reported)}
     def report(item):
         kind, rest = item.split(' ', 1)
-        r = out / 'rc-check' / f'{rest}.report'
-        return ''.join(f'    {l}\n' for l in r.read_text().splitlines()) if kind == 'rc-check' and r.exists() else ''
+        r = out / kind / f'{rest}.report'
+        return ''.join(f'    {l}\n' for l in r.read_text().splitlines()) if kind in ('rc-check', 'interp') and r.exists() else ''
     if missing:
         print(f'INCOMPLETE: parts {" ".join(missing)} did not complete; the comparison leaves their items out')
     (out / 'previous').write_text(f'{prev.name}\n')
     (out / 'newly-failing.txt').write_text(''.join(f'{p}\n{report(p)}' for p in sorted(before - items)))
     print(f'against {prev.name} ({(prev / "revision").read_text().strip()[:12]}):')
-    # Instruction counts depend on the build's target and on each part's processor (cpus.txt).
+    # Instruction counts depend on the build's target, on whether Lean code ran from native code, and on each part's
+    # processor (cpus.txt).
     def cpus(p):
         f = p / 'cpus.txt'
         return dict(l.split(' ', 1) for l in f.read_text().splitlines() if ' ' in l) if f.exists() else {}
@@ -97,7 +99,11 @@ if runs:
         print(f'  new reference: built for {b.get("target", "an unknown target")}, the previous run for '
               f'{a.get("target", "an unknown target")}; instruction counts are NOT comparable with it')
         (out / 'timing.txt').open('a').write(f'new reference: built for {b.get("target")}\n')
-    differ = sorted(k for k in a.keys() & b.keys() if k != 'target' and a[k] != b[k])
+    if a.get('native') != b.get('native'):
+        print(f'  new reference: native code {b.get("native", "off")}, the previous run\'s {a.get("native", "off")}; '
+              f'instruction counts are NOT comparable with it')
+        (out / 'timing.txt').open('a').write(f'new reference: native code {b.get("native", "off")}\n')
+    differ = sorted(k for k in a.keys() & b.keys() if k not in ('target', 'native') and a[k] != b[k])
     if differ:
         print('  instruction counts are NOT comparable with it: ' + ', '.join(f'{k} ran on {b[k]} here, {a[k]} there' for k in differ))
     for p in sorted(before - items):
@@ -111,4 +117,5 @@ find "$out/term" "$out/verification" -type f ! -name gate.jsonl ! -name elab.jso
 find "$out/term" "$out/verification" -depth -type d -empty -delete 2>/dev/null || true
 find "$out/files" -mindepth 2 -maxdepth 2 ! -name status.jsonl -exec rm -rf {} +
 find "$out/rc-check" -mindepth 2 -maxdepth 2 ! -name status.jsonl -exec rm -rf {} + 2>/dev/null || true
+rm -rf "$out"/interp/*/verification "$out"/interp/*/files
 rm -rf "$b"

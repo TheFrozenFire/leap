@@ -27,6 +27,13 @@ mkdir -p $H/.local/remote-bin $H/code/leap-scratch
 # ~/.cache, so it lives in $H/rk-lake.
 mkdir -p $H/.cache $H/rk-lake
 ln -sfn $H/rk-lake $H/.cache/rk-lake
+# leap-elab's own cache (native libraries and objects, the interpreter's prepared code: ~/.cache/leap) lives in
+# $H/leap-cache for the same reason; a directory a run made in its place moves over.
+mkdir -p $H/leap-cache
+if [ -d $H/.cache/leap ] && [ ! -L $H/.cache/leap ]; then
+  cp -a $H/.cache/leap/. $H/leap-cache/ && rm -rf $H/.cache/leap
+fi
+ln -sfn $H/leap-cache $H/.cache/leap
 cat > $H/.local/remote-bin/systemd-run <<'SH'
 #!/usr/bin/env bash
 # The host's leap.slice wrapper (systemd-run [OPTIONS] CMD...): on a VM, run CMD directly.
@@ -71,7 +78,7 @@ SH
 # Disk: a job needs room (lib.sh's FREE_MIN_GB). Below 40 GB free, what is made again when missing goes, least
 # recently used first, until 40 GB are free: on a kernel VM first Lake's cache artifacts outside the host's working
 # set (rk-lake/.keep, from rk-keep.py, and the kernel worktrees' builds); then kernel base files (the gate rebuilds a
-# missing one), the build directories of the clone's worktrees (cargo's target directories and Lake's builds outside
+# missing one), leap-elab's cache files (leap-cache: native libraries and objects, prepared code), the build directories of the clone's worktrees (cargo's target directories and Lake's builds outside
 # .lake/packages; the checkouts stay), ~/code/leap-scratch's entries outside the shared data (job outputs, which
 # remote-run copied back to the host, and caches), ~/validate's outputs and this user's files in /tmp.
 free_gb() { df -BG --output=avail $H | tail -1 | tr -dc 0-9; }
@@ -108,6 +115,11 @@ def newest(p):
 
 
 cands = []  # (last use, path)
+for root, dirs, files in os.walk(f'{H}/leap-cache'):
+    for f in files:
+        p = os.path.join(root, f)
+        st = os.lstat(p)
+        cands.append((max(st.st_atime, st.st_mtime), p))
 for root, dirs, files in os.walk(S):
     dirs[:] = [d for d in dirs if d not in ('.lake', '.git', 'target')]
     for f in files:

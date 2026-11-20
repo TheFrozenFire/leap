@@ -13,6 +13,7 @@ pub struct Checkpoint {
     dependencies: usize,
     dependency_undo: usize,
     count: usize,
+    string_package: bool,
 }
 
 #[cfg(test)]
@@ -415,6 +416,7 @@ impl Input {
             dependencies: self.dependencies.len(),
             dependency_undo: self.dependency_undo.len(),
             count: self.count,
+            string_package: self.string_package,
         })
     }
 
@@ -475,6 +477,7 @@ impl Input {
         }
         self.dependencies.truncate(checkpoint.dependencies);
         self.count = checkpoint.count;
+        self.string_package = checkpoint.string_package;
         self.transaction = checkpoint.parent;
         self.transaction_failed = false;
         Ok(())

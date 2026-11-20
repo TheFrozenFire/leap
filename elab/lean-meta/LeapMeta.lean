@@ -42,6 +42,22 @@ def scopeOptions (base : Options) (entries : Array (String × String)) : IO Opti
     opts := opts.insert name value
   return opts
 
+/-- Boolean and natural options the Lean caller changed since entering its frame, including resets. -/
+def changedNativeOptions (base next : Options) : IO (Array (String × String)) := do
+  let decls ← getOptionDecls
+  let add (changes : Array (String × String)) (key : Name) := Id.run do
+    let some decl := decls.find? key | return changes
+    match decl.defValue with
+    | .ofBool value => return changes.push (key.toString, toString (next.getBool key value))
+    | .ofNat value => return changes.push (key.toString, toString (next.get key value))
+    | _ => return changes
+  let mut changes := #[]
+  for (key, value) in next do
+    if base.find? key != some value then changes := add changes key
+  for (key, _) in base do
+    unless next.contains key do changes := add changes key
+  return changes
+
 /-- The options inherited by native elaboration re-entered from Lean. -/
 def coreOptions (ctx : Core.Context) : Options := ctx.options
 
@@ -49,6 +65,9 @@ def commandOptions (s : Command.State) : Options := s.scopes.head!.opts
 
 /-- Whether the innermost scope of `s` is public (`applyDerivingHandlers` makes it private for a private type). -/
 def commandScopePublic (s : Command.State) : Bool := s.scopes.head!.isPublic
+
+def commandScopeExpose (s : Command.State) : Bool :=
+  s.scopes.head!.attrs.any (· matches `(Parser.Term.attrInstance| expose))
 
 /-- The text of message `m` in environment `env` with options `opts`, which its lazy parts read. -/
 def msgString (env : Environment) (opts : Options) (m : MessageData) : IO String :=
@@ -240,6 +259,7 @@ structure FrameSpec where
   isNoncomputableSection : Bool
   isMetaSection : Bool
   isPublic : Bool
+  expose : Bool
   /-- The scope's section variables (`variable`): names, types and kinds, as `sectionVarDecls` takes them. -/
   varNames : Array Name
   varTypes : Array Syntax
@@ -270,10 +290,10 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varNames : Array Name) (varTypes : Array Syntax) (varKinds : Array Nat) (varUIds : Array Name)
-    (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic isExporting : Bool) : FrameSpec :=
+    (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, varNames, varTypes, varKinds, varUIds }
+    isNoncomputableSection, isMetaSection, isPublic, expose, varNames, varTypes, varKinds, varUIds }
 
 /-- A run's options with the limits `Core.Context` reads from them. -/
 structure FrameOptions where
@@ -476,13 +496,13 @@ def cachedAuxLemma (s : AuxLemmas) (type : Expr) (isPrivate defeq : Bool) : Name
 
 /-- The `Simp.Config` of a native simp run: Lean's default (`Simp.neutralConfig` when `neutral`) with the run's
 settings. -/
-def simpConfig (neutral implicitDefEqProofs' useDsimp failIfUnchanged' zetaDelta' iota' contextual' unfoldPartialApp' decide' arith' : Bool)
+def simpConfig (neutral implicitDefEqProofs' useDsimp failIfUnchanged' zetaDelta' zetaUnused' iota' contextual' unfoldPartialApp' autoUnfold' decide' arith' : Bool)
     (maxSteps' maxDischargeDepth' : Nat) : Simp.Config :=
   let c : Simp.Config := if neutral then Simp.neutralConfig else {}
   let c := { c with maxSteps := maxSteps', maxDischargeDepth := maxDischargeDepth', «dsimp» := useDsimp }
   let c := { c with implicitDefEqProofs := implicitDefEqProofs' }
-  let c := { c with failIfUnchanged := failIfUnchanged', zetaDelta := zetaDelta', iota := iota' }
-  let c := { c with contextual := contextual', unfoldPartialApp := unfoldPartialApp' }
+  let c := { c with failIfUnchanged := failIfUnchanged', zetaDelta := zetaDelta', zetaUnused := zetaUnused', iota := iota' }
+  let c := { c with contextual := contextual', unfoldPartialApp := unfoldPartialApp', autoUnfold := autoUnfold' }
   { c with «decide» := decide', arith := arith' }
 
 /-- The `pre` step (`kind` 0) or `post` step of the native simp run whose callback runs, on `e`. The host replaces
@@ -645,6 +665,7 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     scopes := [{
       header := "", opts, currNamespace := s.currNamespace, openDecls := s.openDecls,
       levelNames := s.levelNames, isPublic := s.isPublic, isMeta := s.isMetaSection,
+      attrs := if s.expose then [Unhygienic.run `(Parser.Term.attrInstance| expose)] else [],
       isNoncomputable := s.isNoncomputableSection, varDecls := sectionVarDecls s.varNames s.varTypes s.varKinds,
       varUIds := s.varUIds }]
     nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix } }
