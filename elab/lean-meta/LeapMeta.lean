@@ -511,9 +511,17 @@ def forceDiagnostic (file : String × FileMap) (env : Environment) (opts : Optio
     (mctx : MetavarContext) (configKey : UInt64) (exporting : Bool) (action : MetaM Unit) :
     IO (MessageData × Array InfoTree) := do
   let fo := keptFrameOptions opts traces
-  let core : Core.Context := { fileName := file.1, fileMap := file.2, ref, currNamespace := ns,
-    openDecls := opens, options := fo.options, maxRecDepth := fo.maxRecDepth,
-    maxHeartbeats := fo.maxHeartbeats, initHeartbeats := ← initHeartbeats }
+  let core : Core.Context := {
+    fileName := file.1
+    fileMap := file.2
+    ref
+    currNamespace := ns
+    openDecls := opens
+    options := fo.options
+    maxRecDepth := fo.maxRecDepth
+    maxHeartbeats := fo.maxHeartbeats
+    initHeartbeats := ← initHeartbeats
+  }
   let metaCtx : Meta.Context := { lctx, localInstances := insts, keyedConfig := keptKeyedConfig configKey }
   let make : MetaM MessageData := do
     try action catch
