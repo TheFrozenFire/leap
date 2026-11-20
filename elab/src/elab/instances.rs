@@ -161,15 +161,11 @@ impl<C: Core> Elab<C> {
         let null = self.k.null;
         let fields = val.arg(1);
         let source_fields = fields.arg(0);
-        let mut entries = Vec::new();
-        for field in source_fields.args().iter().step_by(2) {
-            if !entries.is_empty() { entries.push(Syntax::atom(",")); }
-            entries.push(field.clone());
-        }
+        let entries = Syntax::sep(null, source_fields.args().iter().step_by(2).cloned(), Syntax::atom(","));
         let mut body = Syntax::node(self.k.struct_inst, vec![
             Syntax::atom("{"),
             Syntax::node(null, Vec::new()),
-            Syntax::node(self.k.struct_inst_fields, vec![Syntax::node(null, entries)]),
+            Syntax::node(self.k.struct_inst_fields, vec![entries]),
             Syntax::node(self.k.opt_ellipsis, vec![Syntax::node(null, Vec::new())]),
             Syntax::node(null, Vec::new()),
             Syntax::atom("}"),

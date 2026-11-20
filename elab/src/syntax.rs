@@ -121,6 +121,17 @@ impl Syntax {
     pub fn node(kind: Name, args: Vec<Syntax>) -> Syntax {
         Syntax::of_node(Node::Node(kind, args))
     }
+    /// Lean's `Syntax.mkSep`: a null node with a separator between each pair of elements.
+    pub fn sep(null: Name, elements: impl IntoIterator<Item = Syntax>, separator: Syntax) -> Syntax {
+        let mut entries = Vec::new();
+        for element in elements {
+            if !entries.is_empty() {
+                entries.push(separator.clone());
+            }
+            entries.push(element);
+        }
+        Syntax::node(null, entries)
+    }
     pub fn atom(s: &str) -> Syntax {
         Syntax::of_node(Node::Atom(s.into()))
     }

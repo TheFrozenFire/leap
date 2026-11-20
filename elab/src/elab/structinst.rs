@@ -449,12 +449,10 @@ impl<C: Core> Elab<C> {
             let proj = Syntax::node(self.k.proj, vec![source.clone(), Syntax::atom("."), proj_name]);
             Syntax::node(self.k.explicit, vec![Syntax::atom("@"), proj])
         }).collect::<Vec<_>>();
-        let sep = |xs: &[Syntax]| {
-            let list = xs.iter().enumerate().flat_map(|(i, x)| (i > 0).then(|| Syntax::atom(",")).into_iter().chain([x.clone()])).collect();
-            Syntax::node(self.k.null, list)
+        let with = if projected.is_empty() { Vec::new() } else {
+            vec![Syntax::sep(self.k.null, projected, Syntax::atom(",")), Syntax::atom("with")]
         };
-        let with = if projected.is_empty() { Vec::new() } else { vec![sep(&projected), Syntax::atom("with")] };
-        let fields = Syntax::node(self.k.struct_inst_fields, vec![sep(fields)]);
+        let fields = Syntax::node(self.k.struct_inst_fields, vec![Syntax::sep(self.k.null, fields.iter().cloned(), Syntax::atom(","))]);
         Syntax::node(self.k.struct_inst, vec![Syntax::atom("{"), Syntax::node(self.k.null, with), fields, ellipsis.clone(), Syntax::node(self.k.null, vec![]), Syntax::atom("}")])
     }
 
@@ -930,11 +928,7 @@ impl<C: Core> Elab<C> {
         let list = fields_stx.arg(0);
         let mut changed = false;
         let mut args = Vec::new();
-        for f in list.args() {
-            if f.kind() != self.k.struct_inst_field {
-                args.push(f.clone());
-                continue;
-            }
+        for f in list.args().iter().step_by(2) {
             let rest = f.arg(1);
             let expanded = rest.nargs() > 0
                 && rest.arg(0).nargs() == 0
@@ -962,20 +956,16 @@ impl<C: Core> Elab<C> {
             changed = true;
         }
         if changed {
-            let list = Syntax::node(list.kind(), args);
-            let mut fs = fields_stx.args().to_vec();
-            fs[0] = list;
-            let mut out = stx.args().to_vec();
-            out[2] = Syntax::node(fields_stx.kind(), fs);
-            return Ok(Some(Syntax::node(stx.kind(), out)));
+            let mut comma = Syntax::atom(", ");
+            comma.1 = stx.synth_info();
+            let list = Syntax::sep(self.k.null, args, comma);
+            return Ok(Some(stx.set_arg(2, fields_stx.set_arg(0, list))));
         }
         let ascr = stx.arg(4);
         if ascr.nargs() == 0 {
             return Ok(None);
         }
-        let mut out = stx.args().to_vec();
-        out[4] = Syntax::node(self.k.null, vec![]);
-        let inner = Syntax::node(stx.kind(), out);
+        let inner = stx.set_arg(4, Syntax::node(self.k.null, vec![]));
         Ok(Some(self.stx(
             r#"(Lean.Parser.Term.typeAscription (Lean.Parser.Term.hygienicLParen "(" (hygieneInfo `[anonymous])) $e ":" (null $t) ")")"#,
             &[("e", super::stx_tmpl::Bind::One(inner)), ("t", super::stx_tmpl::Bind::One(ascr.arg(1)))],
