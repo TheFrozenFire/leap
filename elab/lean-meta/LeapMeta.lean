@@ -1908,6 +1908,13 @@ def inductiveDocs : Command.CommandElab := fun block => Command.liftTermElabM do
     for item in block[1].getArgs do
       withoutExporting (when := isPrivateName item[0].getId) <| withRef item[1] <| addDocString item[0].getId item[2] ⟨item[3]⟩
 
+/-- Record the imported non-builtin syntax kinds of a top-level command in encounter order.
+Lean's declaration lookup also records indirect dependencies and the declaration's meta visibility. -/
+def recordUsedSyntaxKinds : Command.CommandElab := fun kinds => do
+  for id in kinds.getArgs do
+    recordExtraModUseFromDecl id.getId (isMeta := true)
+  addTraceAsMessages
+
 /-- Report the native C3 merge at the structure declaration. Names in warnings use the active naming context. -/
 def reportResolutionOrder : Command.CommandElab := fun stx => withRef stx[0] do
   let order := stx[1].getArgs.map Syntax.getId

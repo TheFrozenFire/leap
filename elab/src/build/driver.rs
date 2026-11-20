@@ -563,7 +563,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
         crate::tactic_dump::enter_command(e, &stx.to_syntax());
         e.enter_top_level_command(&stx, &fe.file.src);
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
-        let cmd = crate::elab::command::HandlerCommand::Elaborate(stx);
+        let cmd = crate::elab::command::HandlerCommand::Elaborate(stx.clone());
         let mut todo = std::collections::VecDeque::from([(cmd, fe.file.src.clone(), None::<crate::elab::command::HandlerScope>)]);
         while let Some((cmd, text, hscope)) = todo.pop_front() {
             if profiling { profile_command(m, cmd_line, true); }
@@ -598,6 +598,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
                     (r, _) => r,
                 },
             };
+            let r = if r.is_err() || (todo.is_empty() && e.effects.commands.is_empty()) {
+                let uses = e.record_used_syntax_kinds(&stx, &cx.ps.builtin.kinds);
+                r.and(uses)
+            } else { r };
             stages.elaborated(i0, meta0, kernel0);
             if profiling { profile_command(m, cmd_line, false); }
             if let Err(x) = r {
