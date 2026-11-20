@@ -38,6 +38,7 @@ enum LRes {
 /// The elaboration state saved for overloaded alternatives.
 pub struct ElabSaved<C: Core> {
     meta: C::Saved,
+    messages: super::log::MessageLog,
     env: EnvSaved,
     pending: super::Pending,
     synth: super::Synth,
@@ -64,7 +65,43 @@ pub(super) struct EnvSaved {
     implemented_by: usize,
     effects: (usize, usize, usize, usize),
     realized: usize,
+    meta_aux: usize,
     eqn_thm_owner: im::HashMap<crate::name::Name, crate::name::Name>,
+}
+
+/// An overloaded alternative's state (Lean's `observing`): its metavariable assignments, pending problems, level
+/// names, and what it added to the environment, replayed onto the base state when it is chosen (`applyResult`).
+#[derive(Clone)]
+struct AppBranch<S> {
+    meta: S,
+    pending: super::Pending,
+    synth: super::Synth,
+    level_names: Vec<Name>,
+    next_param_idx: u32,
+    messages: super::log::MessageLog,
+    env: std::rc::Rc<EnvForward>,
+}
+
+type AppResults<S> = Vec<(R<Expr>, Option<AppBranch<S>>)>;
+
+/// What an elaboration added to the environment since a saved state: the state after it and the logs' entries since,
+/// with the realization marks and branch declarations as it left them.
+pub(super) struct EnvForward {
+    after: EnvSaved,
+    meta_aux: Vec<crate::env::Const>,
+    aux_decls: Vec<super::decl::AuxDecl>,
+    aux_lemmas: Vec<super::AuxLemma>,
+    aux_restore: Vec<super::decl::AuxRestore>,
+    matchers: Vec<super::matcher::ModuleMatcher>,
+    entries: Vec<crate::record::Record>,
+    compile_queue: Vec<(Vec<Name>, bool)>,
+    inline_marks: Vec<(Name, u8, bool)>,
+    implemented_by: Vec<(Name, Name)>,
+    effects: (Vec<crate::env::Const>, Vec<crate::record::Record>, Vec<super::command::ParserEffect>, Vec<(super::command::HandlerCommand, super::command::HandlerScope)>),
+    realized: Vec<(Name, bool, bool)>,
+    realized_now: Vec<(Name, bool, bool)>,
+    branch_decls: Vec<Name>,
+    kernel_pending: Vec<Name>,
 }
 
 struct AppState {
@@ -88,6 +125,7 @@ impl<C: Core> Elab<C> {
     pub fn save_elab(&self) -> ElabSaved<C> {
         ElabSaved {
             meta: self.m.save(),
+            messages: self.messages.clone(),
             env: self.save_env(),
             pending: self.pending.clone(),
             synth: self.synth.clone(),
@@ -100,6 +138,7 @@ impl<C: Core> Elab<C> {
     }
     pub fn restore_elab(&mut self, s: &ElabSaved<C>) {
         self.m.restore(s.meta.clone());
+        self.messages = s.messages.clone();
         self.pending = s.pending.clone();
         self.synth = s.synth.clone();
         self.level_names.truncate(s.level_names);
@@ -124,9 +163,75 @@ impl<C: Core> Elab<C> {
             implemented_by: self.implemented_by.len(),
             effects: (self.effects.consts.len(), self.effects.entries.len(), self.effects.parser.len(), self.effects.commands.len()),
             realized: self.realized_undo.len(),
+            meta_aux: self.m.aux_len(),
             eqn_thm_owner: self.eqn_thm_owner.clone(),
         }
     }
+    /// What was added to the environment since `base`, to replay with [`Self::replay_env`].
+    pub(super) fn env_forward(&self, base: &EnvSaved) -> EnvForward {
+        let realized: Vec<(Name, bool, bool)> = self.realized_undo[base.realized.min(self.realized_undo.len())..].to_vec();
+        let realized_now = realized.iter().map(|&(n, _, _)| (n, self.branch_realized.contains(&n), self.async_realized.contains(&n))).collect();
+        let aux_decls: Vec<super::decl::AuxDecl> = self.aux_decls[base.aux_decls..].to_vec();
+        let branch_decls = aux_decls.iter().map(|d| d.name).filter(|n| self.branch_decls.contains(n)).collect();
+        EnvForward {
+            after: self.save_env(),
+            meta_aux: self.m.aux_since(base.meta_aux),
+            aux_decls,
+            aux_lemmas: self.module_aux_lemmas[base.aux_lemmas..].to_vec(),
+            aux_restore: self.aux_restore[base.aux_restore..].to_vec(),
+            matchers: self.module_matchers[base.matchers..].to_vec(),
+            entries: self.new_entries[base.entries..].to_vec(),
+            compile_queue: self.compile_queue[base.compiled_groups..].to_vec(),
+            inline_marks: self.inline_marks[base.inline_marks..].to_vec(),
+            implemented_by: self.implemented_by[base.implemented_by..].to_vec(),
+            effects: (
+                self.effects.consts[base.effects.0..].to_vec(),
+                self.effects.entries[base.effects.1..].to_vec(),
+                self.effects.parser[base.effects.2..].to_vec(),
+                self.effects.commands[base.effects.3..].to_vec(),
+            ),
+            realized,
+            realized_now,
+            branch_decls,
+            kernel_pending: self.m.kernel_pending_since(&base.environment),
+        }
+    }
+    /// Replay `f` onto the state it was taken from (Lean's `SavedState.restore` of an observed alternative).
+    pub(super) fn replay_env(&mut self, f: &EnvForward) {
+        for c in &f.meta_aux {
+            self.m.add_aux(c.clone());
+        }
+        self.aux_decls.extend(f.aux_decls.iter().cloned());
+        self.module_aux_lemmas.extend(f.aux_lemmas.iter().copied());
+        self.aux_restore.extend(f.aux_restore.iter().cloned());
+        self.module_matchers.extend(f.matchers.iter().copied());
+        self.new_entries.extend(f.entries.iter().cloned());
+        self.compile_queue.extend(f.compile_queue.iter().cloned());
+        self.inline_marks.extend(f.inline_marks.iter().copied());
+        self.implemented_by.extend(f.implemented_by.iter().copied());
+        self.effects.consts.extend(f.effects.0.iter().cloned());
+        self.effects.entries.extend(f.effects.1.iter().cloned());
+        self.effects.parser.extend(f.effects.2.iter().cloned());
+        self.effects.commands.extend(f.effects.3.iter().cloned());
+        self.realized_undo.extend(f.realized.iter().copied());
+        for &(n, branch, asynchronous) in &f.realized_now {
+            if branch { self.branch_realized.insert(n); } else { self.branch_realized.remove(&n); }
+            if asynchronous { self.async_realized.insert(n); } else { self.async_realized.remove(&n); }
+        }
+        self.branch_decls.extend(f.branch_decls.iter().copied());
+        self.eqn_thm_owner = f.after.eqn_thm_owner.clone();
+        let aux = self.m.aux_len();
+        if self.m.restore_environment(&f.after.environment) {
+            self.simp_const_thms.clear();
+            self.simp_const_thms_decl.clear();
+            self.simp_param_deps.clear();
+            self.simp_unify_failed.clear();
+        }
+        self.m.requeue_kernel_pending(&f.kernel_pending);
+        super::lean_meta::restore_environment::<C>(&f.after.lean_environment, true);
+        debug_assert_eq!(aux, self.m.aux_len(), "the replayed auxiliary declarations are the state's");
+    }
+
     pub(super) fn restore_env(&mut self, s: &EnvSaved) {
         for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
             self.branch_decls.remove(&d.name);
@@ -218,7 +323,7 @@ impl<C: Core> Elab<C> {
 
     fn elab_app_aux(&mut self, f: &Syntax, named: Vec<NamedArg>, args: Vec<Arg>, ellipsis: bool, expected: Option<Expr>) -> R<Expr> {
         let base = self.save_elab();
-        let mut results: Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)>)> = Vec::new();
+        let mut results: AppResults<C::Snap> = Vec::new();
         self.elab_app_fn(f, Vec::new(), &named, &args, expected, false, ellipsis, false, &base, &mut results)?;
         if results.len() == 1 {
             let (r, snap) = results.pop().unwrap();
@@ -281,12 +386,14 @@ impl<C: Core> Elab<C> {
         err("overloaded, errors")
     }
 
-    fn goto_elab(&mut self, base: &ElabSaved<C>, s: &(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)) {
-        self.m.goto(&base.meta, &s.0);
-        self.pending = s.1.clone();
-        self.synth = s.2.clone();
-        self.level_names = s.3.clone();
-        self.next_param_idx = s.4;
+    fn goto_elab(&mut self, base: &ElabSaved<C>, s: &AppBranch<C::Snap>) {
+        self.m.goto(&base.meta, &s.meta);
+        self.pending = s.pending.clone();
+        self.synth = s.synth.clone();
+        self.level_names = s.level_names.clone();
+        self.next_param_idx = s.next_param_idx;
+        self.messages = s.messages.clone();
+        self.replay_env(&s.env);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -294,7 +401,7 @@ impl<C: Core> Elab<C> {
         &mut self,
         base: &ElabSaved<C>,
         overloaded: bool,
-        results: &mut Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)>)>,
+        results: &mut AppResults<C::Snap>,
         f: impl FnOnce(&mut Self) -> R<Expr>,
     ) -> R<()> {
         if !overloaded {
@@ -310,7 +417,16 @@ impl<C: Core> Elab<C> {
             self.restore_elab(base);
             return Err(Ex::Postpone);
         }
-        let snap = (self.m.snapshot(&base.meta), self.pending.clone(), self.synth.clone(), self.level_names.clone(), self.next_param_idx);
+        let env = std::rc::Rc::new(self.env_forward(&base.env));
+        let snap = AppBranch {
+            env,
+            meta: self.m.snapshot(&base.meta),
+            pending: self.pending.clone(),
+            synth: self.synth.clone(),
+            level_names: self.level_names.clone(),
+            next_param_idx: self.next_param_idx,
+            messages: self.messages.clone(),
+        };
         results.push((r, Some(snap)));
         self.restore_elab(base);
         Ok(())
@@ -328,7 +444,7 @@ impl<C: Core> Elab<C> {
         ellipsis: bool,
         overloaded: bool,
         base: &ElabSaved<C>,
-        results: &mut Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)>)>,
+        results: &mut AppResults<C::Snap>,
     ) -> R<()> {
         let k = f.kind();
         if k == self.k.choice {
@@ -430,7 +546,7 @@ impl<C: Core> Elab<C> {
         ellipsis: bool,
         overloaded: bool,
         base: &ElabSaved<C>,
-        results: &mut Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)>)>,
+        results: &mut AppResults<C::Snap>,
     ) -> R<()> {
         let n = id.ident_name().unwrap();
         let cands = match self.resolve_name_cands(n, id.pre(), us) {
