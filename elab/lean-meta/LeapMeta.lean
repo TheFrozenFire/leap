@@ -169,6 +169,16 @@ def messageParts (m : Message) : BaseIO (Nat × Nat × Nat × String) := do
     | .error e => toString e
   return (sev, m.pos.line, m.pos.column, text)
 
+private def messageSeverity (n : Nat) : MessageSeverity :=
+  match n with | 0 => .information | 1 => .warning | _ => .error
+
+/-- A plain native message in the file and options of its caller. -/
+def nativeTextMessage (pos stop : Nat) (sev : Nat) (text : String) (opts : Options) : BaseIO Message := do
+  let (fileName, map) ← fileRef.get
+  let sev := messageSeverity sev
+  let severity := if sev == .warning && warningAsError.get opts then .error else sev
+  return { fileName, pos := map.toPosition ⟨pos⟩, endPos := map.toPosition ⟨stop⟩, severity, data := text }
+
 /-- Start running a command for Lean code. -/
 def beginForward (_ : Unit) : BaseIO Unit :=
   forwardDepth.modify (· + 1)
@@ -461,6 +471,13 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     if id == unsupportedSyntaxExceptionId then return (3, "")
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
+
+/-- Log the structured message of a native operation using its captured context. -/
+def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (k : MetaM Unit) : IO (Out Unit) :=
+  runFrame s do
+    try k catch
+      | .error ref msg => logAt ref msg (messageSeverity severity)
+      | ex => logException ex
 
 /-- Lean's error for the goals a tactic block leaves (`Term.reportUnsolvedGoals`), as its message's text. -/
 def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
