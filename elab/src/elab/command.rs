@@ -857,6 +857,10 @@ impl<C: Core> Elab<C> {
                 self.add_injective_theorems(t)?;
             }
         }
+        let realization_names = block.iter().filter(|c|
+            matches!(c.kind, crate::env::Kind::Induct { .. }) || !coinductive && matches!(c.kind, crate::env::Kind::Ctor { .. })
+        ).map(|c| c.name);
+        self.enable_inductive_realizations(realization_names)?;
         if coinductive {
             self.elab_coinductive(cmds, &users, &types, &attrs, exported)?;
             return self.postprocess_inductives(cmds, users, attrs, declaration_namespace);
@@ -987,16 +991,23 @@ impl<C: Core> Elab<C> {
                     me.add_term_info(&binder.id, c, None, None, super::info_tree::Elaborator::Anonymous, true);
                 }
                 if binder.constructor {
-                    me.equation_views.enable(binder.name, &me.m.info().red);
-                    constructors.push(Syntax::ident(binder.name));
+                    constructors.push(binder.name);
                 }
             }
-            if !constructors.is_empty() && super::lean_meta::in_file_build() {
-                let names = Syntax::node(me.k.null, constructors);
-                me.lean_builtin_command("Leap.enableCtorRealizations", "constructor realizations", false, &names.to_stx())?;
-            }
-            Ok(())
+            me.enable_inductive_realizations(constructors.into_iter())
         })
+    }
+
+    fn enable_inductive_realizations(&mut self, names: impl Iterator<Item = Name>) -> R<()> {
+        let ids = names.map(|name| {
+            self.equation_views.enable(name, &self.m.info().red);
+            Syntax::ident(name)
+        }).collect::<Vec<_>>();
+        if !ids.is_empty() && super::lean_meta::in_file_build() {
+            let names = Syntax::node(self.k.null, ids);
+            self.lean_builtin_command("Leap.enableInductiveRealizations", "inductive realizations", false, &names.to_stx())?;
+        }
+        Ok(())
     }
 
     /// `addDecl`'s `addAsAxiom` for an inductive block the kernel refused, against follow-up errors: the first of the
@@ -1138,7 +1149,7 @@ impl<C: Core> Elab<C> {
         self.add_derived(c, exported, &["reducible", "protected", "auxRecursor"])?;
         if has_nat {
             self.add_ctor_idx(ind, index_export)?;
-            self.add_ctor_elims(ind, exported)?;
+            self.add_ctor_elims(ind, index_export)?;
         }
         if !(has_unit && has_eq && has_heq) {
             return Ok(());

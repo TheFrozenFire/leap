@@ -1752,8 +1752,8 @@ def inductiveDeprecatedSyntax : Command.CommandElab := fun keyword =>
   Linter.logLintIf Linter.linter.deprecated keyword
     "`inductive ... :=` has been deprecated in favor of `inductive ... where`"
 
-/-- Capture the constructor realization environments after the block's final attributes. -/
-def enableCtorRealizations : Command.CommandElab := fun names => Command.liftCoreM do
+/-- Enable realizations in the current environment for the given declarations of an inductive block. -/
+def enableInductiveRealizations : Command.CommandElab := fun names => Command.liftCoreM do
   for id in names.getArgs do
     enableRealizationsForConst id.getId
 
