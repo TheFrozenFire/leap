@@ -502,16 +502,40 @@ def exceptionInfo (e : Exception) : IO (Nat × String) := do
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
 
-/-- Construct the message while the throwing operation's local instances, environment and assignments are in scope.
-The resulting Lean object keeps these bindings through rollback and lazy printing. -/
-def captureDiagnostic (s : FrameSpec) (k : MetaM Unit) : IO (Out MessageData) :=
-  runFrame s do
-    try k catch
+/-- The immutable reader and state in which a native exception arose, together with the operation
+that constructs its message. An unobserved exception never evaluates the operation. -/
+structure PendingDiagnostic where
+  core : Core.Context
+  metaCtx : Meta.Context
+  env : Environment
+  mctx : MetavarContext
+  action : MetaM Unit
+
+def mkPendingDiagnostic (env : Environment) (opts : Options) (traces : List Name) (ns : Name)
+    (opens : List OpenDecl) (ref : Syntax) (lctx : LocalContext) (insts : LocalInstances)
+    (mctx : MetavarContext) (configKey : UInt64) (exporting forwarded : Bool) (action : MetaM Unit) :
+    BaseIO PendingDiagnostic := do
+  let fo := keptFrameOptions opts traces forwarded
+  let (fileName, fileMap) ← fileRef.get
+  return {
+    core := { fileName, fileMap, ref, currNamespace := ns, openDecls := opens, options := fo.options,
+              maxRecDepth := fo.maxRecDepth, maxHeartbeats := fo.maxHeartbeats }
+    metaCtx := { lctx, localInstances := insts, keyedConfig := keptKeyedConfig configKey }
+    env := env.setExporting exporting, mctx, action }
+
+/-- Materialize an observed exception. Pretty printing of terms and goals remains lazy. -/
+def forceDiagnostic (d : PendingDiagnostic) : IO (MessageData × Array InfoTree) := do
+  let make : MetaM MessageData := do
+    try d.action catch
       | .error _ msg =>
         let nc := { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
         return .withNamingContext nc (← addMessageContext msg)
       | ex => throw ex
     throwError "native diagnostic operation returned without throwing"
+  let ctx := { d.core with initHeartbeats := ← initHeartbeats }
+  let (msg, st) ← (make.run' d.metaCtx { mctx := d.mctx }).toIO ctx
+    { env := d.env, ngen := { namePrefix := `_pp_uniq } }
+  return (msg, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment))
 
 /-- Emit the already contextualized message at its reporting location. -/
 def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (linter? : Option Name) (data : MessageData) : IO (Out Unit) :=

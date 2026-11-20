@@ -35,9 +35,84 @@ impl Functions {
     }
 }
 
-/// Lean MessageData with its own naming and pretty-printing contexts.
+/// An exception owns its suspended computation and, once observed, the message it produced.
 #[derive(Clone)]
-pub(crate) struct StructuredMessage(pub(super) env::State);
+pub(crate) struct StructuredMessage(Rc<Diagnostic>);
+
+struct Diagnostic {
+    pending: env::State,
+    data: std::cell::OnceCell<env::State>,
+}
+
+impl StructuredMessage {
+    pub(super) fn capture<C: Core>(
+        rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, roots: &[Expr], action: env::State,
+    ) -> RuntimeResult<Self> {
+        let el = rt.host.elab();
+        let (module, ns, lctx) = (el.module, el.scope.ns, el.m.lctx());
+        let (config, exporting) = (el.m.meta_config_key(), el.exporting());
+        let mut roots = roots.to_vec();
+        for x in el.m.ctx_fvars(lctx) {
+            let decl = el.m.fdecl(x);
+            roots.push(decl.ty);
+            roots.extend(decl.val);
+        }
+        let mctx = env::State(state::capture(rt, &roots)?);
+        let environment = env::environment(rt, module)?;
+        let options = env::State(options::caller(rt)? as O);
+        let ns = env::State(syntax::lean_name(&mut rt.host, ns));
+        let opens = env::State(open_decls(&mut rt.host));
+        let ref_stx = env::State(syntax::to_lean(&mut rt.host, reference));
+        let insts = state::lean_insts(rt, lctx)?;
+        let lctx = state::lean_lctx(rt, lctx)?;
+        let traces = env::State(trace_classes());
+        let f = fun(rt, "Leap.mkPendingDiagnostic");
+        let pending = env::State(rt.call_borrowing(f, &[environment.0 as u64, options.0 as u64,
+            traces.0 as u64, ns.0 as u64, opens.0 as u64, ref_stx.0 as u64, lctx as u64,
+            insts as u64, mctx.0 as u64, config, exporting as u64, (rt.host.forward_depth > 0) as u64,
+            action.0 as u64, bx(0) as u64])? as O);
+        let pending = env::State(env::retain_value(rt, pending.0)?);
+        Ok(Self(Rc::new(Diagnostic { pending, data: Default::default() })))
+    }
+
+    pub(super) fn data<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
+        if let Some(data) = self.0.data.get() { return Ok(data.clone()); }
+        let out = isolated(rt, |rt| {
+            let f = fun(rt, "Leap.forceDiagnostic");
+            let r = rt.call_borrowing(f, &[self.0.pending.0 as u64, bx(0) as u64])?;
+            let out = env::State(env::est_value(rt, r as O, "a diagnostic")?);
+            env::retain_value(rt, out.0).map(env::State)
+        })?;
+        let (data, trees) = unsafe { (env::State::retain(ctor_get(out.0, 0)), info::lean_trees(ctor_get(out.0, 1))) };
+        rt.host.elab().push_lean_info_trees(trees);
+        let _ = self.0.data.set(data.clone());
+        Ok(data)
+    }
+}
+
+/// Resolve the names in an owned diagnostic against its own metavariable declarations. Lean's PPContext
+/// runs a fresh MetaM in IO, including when the native caller is already inside another MetaM.
+fn isolated<C: Core, T>(rt: &mut Rt<MetaHost<C>>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> RuntimeResult<T>) -> RuntimeResult<T> {
+    let el = rt.host.elab();
+    let (saved, lctx, depth) = (el.m.save(), el.m.lctx(), el.m.mctx_depth());
+    let pending = el.pending.clone();
+    let mut names = handles::Handles::default();
+    rt.host.hs.swap_context(&mut names);
+    let fresh = state::Sync::new(rt.host.sync.f);
+    let outer = std::mem::replace(&mut rt.host.sync, fresh);
+    let result = state::initial(rt, &[]).and_then(|base| { dec(base); f(rt) });
+    rt.host.sync.end_declaration();
+    rt.host.sync = outer;
+    rt.host.hs.swap_context(&mut names);
+    names.end_declaration();
+    let el = rt.host.elab();
+    el.m.restore(saved);
+    while el.m.mctx_depth() < depth { el.m.enter_depth(); }
+    while el.m.mctx_depth() > depth { el.m.exit_depth(); }
+    el.m.set_lctx(lctx);
+    el.pending = pending;
+    result
+}
 
 pub(in crate::elab) struct LeanMessage(env::State);
 #[derive(Clone)]
@@ -148,7 +223,7 @@ pub(in crate::elab) fn has_errors<C: Core>(el: &Elab<C>) -> R<bool> {
 
 fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeResult<Rc<Message>> {
     let world = bx(0) as u64;
-    let parts = rt.call_borrowing(rt.host.fns.messages.parts, &[message as u64, world])?;
+    let parts = isolated(rt, |rt| rt.call_borrowing(rt.host.fns.messages.parts, &[message as u64, world]))?;
     let result = env::State(parts as O);
     let (severity, line, column, text) = unsafe {
         let pos = ctor_get(result.0, 1);
@@ -232,14 +307,17 @@ mod tests {
                 el.command_logged_errors().pop().unwrap()
             };
             let early = capture(&mut el);
-            let unassigned = record(&mut el, early.clone());
+            let capture_before = capture(&mut el);
+            let unassigned = record(&mut el, capture_before);
             let one = el.m.st.lv.succ(crate::level::Level(0));
             el.m.lassign_set(uid, one);
             let with_level = capture(&mut el);
-            let assigned_level = record(&mut el, with_level.clone());
+            let capture_level = capture(&mut el);
+            let assigned_level = record(&mut el, capture_level);
             el.m.assign(id, prop);
             let late = capture(&mut el);
-            let assigned_both = record(&mut el, late.clone());
+            let capture_both = capture(&mut el);
+            let assigned_both = record(&mut el, capture_both);
             assert_ne!(unassigned, assigned_level);
             assert_ne!(assigned_level, assigned_both);
             assert_eq!(record(&mut el, early.clone()), unassigned);

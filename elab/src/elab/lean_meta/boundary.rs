@@ -1458,7 +1458,10 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
     use super::env::State;
     use crate::meta::SuggestionReplacement;
     let k = match message.structure() {
-        Some(data) => meta_action(rt, "Leap.raiseDiagnostic", &mut vec![data.0.clone()])?,
+        Some(data) => {
+            let data = data.data(rt)?;
+            meta_action(rt, "Leap.raiseDiagnostic", &mut vec![data])?
+        }
         None => throw_action(rt, message, &crate::meta::Msg::Text)?,
     };
     let f = super::fun(rt, "Leap.nativeHintSuggestion");
@@ -1506,7 +1509,8 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
             let Some(data) = msg.structure() else { return meta_error(rt, &msg) };
             let reference = msg.reference().cloned().unwrap_or_else(|| rt.host.elab().get_ref().clone());
             let reference = super::syntax::to_lean(&mut rt.host, &reference);
-            let ex = super::syntax::mk(0, &[reference, data.0.clone().into_object()]);
+            let data = data.data(rt)?;
+            let ex = super::syntax::mk(0, &[reference, data.into_object()]);
             Ok(super::syntax::mk(1, &[ex]) as u64)
         }
         crate::meta::Ex::AutoBound(n) => {

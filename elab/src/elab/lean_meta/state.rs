@@ -570,6 +570,14 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, x: u32, d: O) -> R<bool> {
 }
 
 
+/// A read-only projection of the current assignments that does not enter a Lean frame.
+pub(super) fn capture<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
+    let suspended = rt.host.sync.suspend();
+    let result = initial(rt, roots);
+    rt.host.sync.resume(suspended);
+    result
+}
+
 /// The engine's metavariable state as a Lean `MetavarContext`, made the first version.
 pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
     let f = rt.host.sync.f;

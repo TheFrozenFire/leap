@@ -2515,7 +2515,16 @@ impl<C: Core> Elab<C> {
         &mut self, msg: crate::meta::ErrMsg, reference: Stx, text: String, suggestions: Vec<crate::meta::HintSuggestion>,
     ) -> crate::meta::ErrMsg {
         let hint = crate::meta::DiagnosticHint { reference, text, suggestions };
-        self.capture_message(msg, &[], |rt, msg| boundary::hint_action(rt, msg, &hint))
+        let msg = self.capture_message(msg, &[], |rt, msg| boundary::hint_action(rt, msg, &hint));
+        // Lean records a hint's code action at the operation that attaches it, even when a caller catches the error.
+        if let Some(data) = msg.structure() {
+            let rt = &mut Meta::<C>::get().expect("runtime of a captured diagnostic").rt;
+            let caller = std::mem::replace(&mut rt.host.elab, self);
+            let result = data.data(rt);
+            rt.host.elab = caller;
+            if let Err(Trap(error)) = result { return error.into(); }
+        }
+        msg
     }
 
     fn capture_message(
@@ -2525,29 +2534,12 @@ impl<C: Core> Elab<C> {
         let Some(meta) = Meta::<C>::get() else { return msg };
         let rt = &mut meta.rt;
         let caller = std::mem::replace(&mut rt.host.elab, self);
-        let lctx = self.m.lctx();
-        // A free variable can mention metavariables through its declaration alone.
-        let mut roots = roots.to_vec();
-        for x in self.m.ctx_fvars(lctx) {
-            let decl = self.m.fdecl(x);
-            roots.push(decl.ty);
-            roots.extend(decl.val);
-        }
         let reference = self.get_ref().clone();
         msg.set_ref(&reference);
-        let saved = self.m.save();
-        let pending = self.pending.clone();
-        let data = messages::run_frame(rt, &reference, lctx, &roots, |rt, spec| {
-            let k = action(rt, &msg)?;
-            let capture = fun(rt, "Leap.captureDiagnostic");
-            rt.call_borrowing(capture, &[spec as u64, k.0 as u64, bx(0) as u64])
-        }).and_then(|data| env::retain_value(rt, data.0).map(env::State));
-        self.m.restore(saved);
-        self.m.set_lctx(lctx);
-        self.pending = pending;
+        let data = action(rt, &msg).and_then(|k| StructuredMessage::capture(rt, &reference, roots, k));
         rt.host.elab = caller;
         match data {
-            Ok(data) => msg.with_structure(StructuredMessage(data)),
+            Ok(data) => msg.with_structure(data),
             Err(Trap(error)) => format!("could not construct diagnostic ({msg}): {error}").into(),
         }
     }
@@ -2580,10 +2572,11 @@ impl<C: Core> Elab<C> {
         let result = (|| {
             let sev = bx(severity as usize) as u64;
             if let Some(data) = msg.structure() {
+                let data = data.data(rt)?;
                 messages::run_frame(rt, reference, self.m.lctx(), &[], |rt, spec| {
                     let f = fun(rt, "Leap.nativeStructuredMessage");
                     let opt = env::State(linter.map_or(bx(0), |n| env::some(syntax::lean_name(&mut rt.host, n))));
-                    rt.call_borrowing(f, &[spec as u64, sev, opt.0 as u64, data.0.0 as u64, bx(0) as u64])
+                    rt.call_borrowing(f, &[spec as u64, sev, opt.0 as u64, data.0 as u64, bx(0) as u64])
                 })?;
             } else {
                 let opts = options::caller(rt)?;
