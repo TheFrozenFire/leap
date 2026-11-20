@@ -128,6 +128,9 @@ def probe(commit, group):
     r = subprocess.run([str(here / 'probe.sh'), commit, str(d), *spec(group)], capture_output=True, text=True)
     if r.returncode == 3:
         return set(group), False
+    if r.returncode == 4:
+        refused.add(commit)
+        return set(group), False
     if r.returncode != 0:
         raise RuntimeError(f'probe.sh {commit[:12]} failed: {r.stderr[-2000:]}')
     ok = passes(d)[0]
@@ -135,6 +138,7 @@ def probe(commit, group):
 
 
 known = {}  # commit: ({item: whether it fails there}, whether it built)
+refused = set()  # commits whose exporter writes another format than the probed generation has (probe.sh's exit 4)
 
 
 def run_round(jobs):
@@ -259,7 +263,9 @@ order = git('rev-list', '--reverse', '--topo-order', f'{prev}..{head}').split()
 for c in sorted(culprits, key=lambda c: order.index(c) if c in order else -1):
     subject = git('log', '-1', '--format=%s', c)
     note = f' (branch {branch(c)}, by {git("log", "-1", "--format=%an", c)})'
-    if c in broken:
+    if c in refused:
+        note += ' (its exporter writes another export format than the probed generation has: not probed)'
+    elif c in broken:
         note += ' (does not build)'
     if c in via:
         note += f' (came in through merge {via[c][:12]})'
@@ -281,7 +287,8 @@ if data:
             lines.append(f'    and {len(same[i])} more failing the same way: {", ".join(same[i][:5])}{" …" if len(same[i]) > 5 else ""}')
     print(f'{len(data)} newly failing items of {out.name} fail at the previous revision too: input data changed')
 if prev_broken:
-    lines.append(f'the previous run\'s revision {prev[:12]} did not build in a focused run: the culprits are not checked against it')
+    why = 'its exporter writes another export format than the probed generation has' if prev in refused else 'it did not build in a focused run'
+    lines.append(f'the previous run\'s revision {prev[:12]} was not probed ({why}): the culprits are not checked against it')
 for lo, hi, g in unresolved:
     lines.append(f'unresolved between {lo[:12] if lo else "the previous revision"} and {hi[:12]} (the bisection stopped):')
     lines += [f'  {i}' for i in g]

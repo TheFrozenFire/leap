@@ -1219,6 +1219,11 @@ impl<H: Host> Rt<H> {
                 r
             }
             Kind::Missing => {
+                // A declaration with an initializer (`[init]`, as `initialize` makes) is its initializer's value,
+                // whatever its IR: the compiler makes it an `extern` without entries.
+                if args.is_empty() && self.inits.contains_key(&f) {
+                    return self.constant(f);
+                }
                 if fun.head.is_none() && H::resolve(self, f)? {
                     return self.call_checked(f, args);
                 }

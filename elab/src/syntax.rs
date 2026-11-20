@@ -60,6 +60,15 @@ impl Syntax {
         self.head_info().and_then(|info| info.pos())
     }
 
+    /// Lean's `getPos? (canonicalOnly := true)`: the position of the leftmost token or positioned node when its
+    /// information is original or canonical.
+    pub fn head_pos_canonical(&self) -> Option<u32> {
+        match self.head_info()? {
+            Info::Orig { pos, .. } | Info::Synth { pos, canonical: true, .. } => Some(pos),
+            _ => None,
+        }
+    }
+
     /// The end of the tree's tail, its root's or else its last child's that has one.
     pub fn tail_end(&self) -> Option<u32> {
         let own = match self.1 {
@@ -100,6 +109,14 @@ impl Syntax {
             Node::Node(_, a) => a,
             _ => &[],
         }
+    }
+    /// Replace a node's child while preserving its source information.
+    pub fn set_arg(&self, i: usize, value: Syntax) -> Syntax {
+        let Node::Node(k, args) = &*self.0 else { return self.clone() };
+        if i >= args.len() { return self.clone(); }
+        let mut args = args.clone();
+        args[i] = value;
+        Syntax::with_info(Node::Node(*k, args), self.1)
     }
     /// The `i`-th child, or missing.
     pub fn arg(&self, i: usize) -> Syntax {

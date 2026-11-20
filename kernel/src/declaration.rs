@@ -223,8 +223,10 @@ impl Input {
     pub fn declare(&mut self, declaration: Declaration) -> Result<()> {
         self.transaction_ready()?;
         let (names, types) = declaration.names();
+        // An identical redeclaration installs nothing, so its declarations keep their modules.
+        let fresh = !names.iter().any(|n| self.env.decls.contains_key(n));
         let result = self.screen_copy_names(&names).and_then(|()| self.declare_inner(declaration));
-        if result.is_ok() && self.in_module() {
+        if result.is_ok() && fresh && self.in_module() {
             self.register_installed(&names, &types);
         }
         self.transaction_result(result)

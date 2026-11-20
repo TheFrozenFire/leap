@@ -11,14 +11,15 @@ tests and the exporter (PREP/key.json), not on the commit; run it under shared-w
 `run.py build OUT K/N [DIR/NAME.lean...]` builds shard K of N of those files (of the files named, if any) with this
 checkout's leap-elab into OUT/ours-K.jsonl: each file a project module `DIR.NAME` of a checkout of links to the test
 files, in a `leap-elab build` of its own (Lean runs each file in a process of its own; tests declare the same names). Our output is Lean's rendering of our messages (an
-info message's text alone, a warning or error as `FILE:LINE:COL: SEVERITY: TEXT`), our exit status 1 when the build
+info message's text alone, a warning or error as `printMessageEndPos` prints it, `FILE:LINE:COL[-LINE:COL]:
+SEVERITY[(ERROR NAME)]: TEXT`), our exit status 1 when the build
 failed the module or logged an error.
 
 A test passes as Lean's test runner has it (tests/elab/run_test.sh, tests/elab_fail/run_test.sh): its output, with
 `?m.N` suffixes, reference URLs and measurements normalized, equals FILE.out.expected (or is empty without one, or is
 not checked with FILE.out.ignored), and the exit status is 0 (elab) or 1 (elab_fail). Lean runs as the runner runs it,
 in the test's directory with `--root=..`, so the file is module `DIR.NAME` (private names follow it). Ours is also
-scored ignoring end positions, which our messages do not record yet."""
+scored ignoring end positions."""
 import json, os, re, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -72,6 +73,75 @@ def expected(path):
         return None
     p = Path(f'{path}.out.expected')
     return p.read_text().replace('\r\n', '\n') if p.exists() else ''
+
+
+GUARD_FAILED = '❌️ Docstring on `#guard_msgs` does not match generated message:'
+
+
+def without_kernel_diagnostics(text):
+    """Guard text (messages joined by `---`) without the `[kernel] …` section of `set_option diagnostics` output, and
+    without a `[diag] Diagnostics` message left empty by that."""
+    # Our kernel checks by normalization by evaluation with memoized evaluation, so it cannot reproduce Lean's lazy-delta
+    # unfold counts: this section is a deliberate deviation (the kernel's goal allows it); everything else is compared.
+    kept = []
+    for m in text.split('\n---\n'):
+        lines = [l for l in m.split('\n') if not re.match(r'\s*\[kernel\] ', l)]
+        if not (len(lines) == 2 and lines[0].endswith('[diag] Diagnostics') and 'diagnostics.threshold' in lines[1]):
+            kept.append('\n'.join(lines))
+    return '\n---\n'.join(kept).strip()
+
+
+def kernel_only_guard_failure(body):
+    """The messages a `#guard_msgs` failure (its message body, with Lean's line diff) re-logged, `severity: text` each,
+    when expected and generated messages agree but for the kernel's diagnostics; None otherwise."""
+    if not body.startswith(GUARD_FAILED):
+        return None
+    diff = body[len(GUARD_FAILED):].strip('\n').split('\n')
+    if not all(l[:2] in ('- ', '+ ', '  ') or l in ('-', '+', '') for l in diff):
+        return None
+    want = '\n'.join(l[2:] for l in diff if l[:1] in ('-', ' '))
+    got = '\n'.join(l[2:] for l in diff if l[:1] in ('+', ' '))
+    if without_kernel_diagnostics(want) != without_kernel_diagnostics(got):
+        return None
+    return [m.strip() for m in got.split('\n---\n') if m.strip()]
+
+
+def rendered(name, msgs):
+    """Lean's console rendering of a module's messages (an info message's text alone, a warning or error as
+    `FILE:LINE:COL[-ELINE:ECOL]: SEVERITY[(NAME)]: TEXT`), normalized; whether an error remains; and the number of
+    `#guard_msgs` failures dropped (kernel_only_guard_failure)."""
+    # Messages: a header line `LINE:COL[-ELINE:ECOL]: SEVERITY[(NAME)]: TEXT` and the lines up to the next header;
+    # lines before any header (what the module printed) stay as they are.
+    parsed = []
+    for line in msgs:
+        mm = re.match(r'(\d+):(\d+)((?:-\d+:\d+)?): (info|warning|error)((?:\([^)]*\))?): (.*)$', line, re.S)
+        if mm:
+            parsed.append(list(mm.groups()))
+        elif parsed:
+            parsed[-1][5] += '\n' + line
+        else:
+            parsed.append([None, None, None, None, None, line])
+    # A `#guard_msgs` that fails only on the kernel's diagnostics passes: its failure and the messages it re-logged go.
+    relogged, guards = [], 0
+    for p in parsed:
+        if p[3] == 'error' and (r := kernel_only_guard_failure(p[5])) is not None:
+            relogged += r
+            p[3], guards = 'dropped', guards + 1
+    text, error = [], False
+    for ln, col, end, sev, kind, body in parsed:
+        if sev == 'dropped':
+            continue
+        # In a guard's text a message is `SEVERITY: TEXT`, a trace `trace: TEXT` (an info message here).
+        key = next((k for k in (f'{sev}: {body.strip()}', f'trace: {body.strip()}' if sev == 'info' else None) if k in relogged), None)
+        if key:
+            relogged.remove(key)
+            continue
+        if sev is None:
+            text.append(body)
+            continue
+        error |= sev == 'error'
+        text.append(body if sev == 'info' else f'{name}.lean:{ln}:{col}{end}: {sev}{kind}: {body}')
+    return normalize('\n'.join(text) + ('\n' if text else '')), error, guards
 
 
 def without_end_positions(out):
@@ -262,26 +332,17 @@ def build(out, shard, shards, files):
         m = f'{d}.{name}'
         row = rows.get(m)
         msgs = messages.get(m, [])
-        text, error = [], False
-        for line in msgs:
-            mm = re.match(r'(\d+):(\d+): (info|warning|error): (.*)$', line, re.S)
-            if not mm:
-                text.append(line)
-                continue
-            ln, col, sev, body = mm.groups()
-            error |= sev == 'error'
-            text.append(body if sev == 'info' else f'{name}.lean:{ln}:{col}: {sev}: {body}')
-        output = normalize('\n'.join(text) + ('\n' if text else ''))
+        output, error, guards = rendered(name, msgs)
         if row is None:
             status = 'not built'
-        elif row['status'] == 'failed':
+        elif row['status'] == 'failed' and not (guards and not error and row.get('kind') == 'Lean.guardMsgsCmd'):
             status, error = 'failed', True
         else:
-            status = row['status']
+            status = 'built' if row['status'] == 'failed' else row['status']
         exit_ = 1 if error else 0
         want = expected(TESTS / d / f'{name}.lean')
         ok = row is not None and exit_ == DIRS[d] and (want is None or output == want)
-        ok_pos = row is not None and exit_ == DIRS[d] and (want is None or output == without_end_positions(want))
+        ok_pos = row is not None and exit_ == DIRS[d] and (want is None or without_end_positions(output) == without_end_positions(want))
         ours.append({'dir': d, 'name': name, 'status': status, 'stage': row and row.get('stage'), 'kind': row and row.get('kind'),
                      'command': row and row.get('command'), 'line': row and row.get('line'), 'reason': row and row.get('reason'),
                      'exit': exit_, 'pass': ok, 'passIgnoringEndPos': ok_pos, 'output': output[:4000],
