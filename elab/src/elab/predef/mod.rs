@@ -129,12 +129,17 @@ impl<C: Core> Elab<C> {
                 let p = clique.into_iter().next().unwrap();
                 group.realizations.extend([SaveOptions(p.name), Enable(p.name)]);
                 let hints = p.termination.clone();
-                if let Some(e) = self.add_non_rec(p, target, Block::Alone, true, true, true)? {
+                // `addNonRec` under `withRef preDef.ref`.
+                let reference = p.ref_.clone();
+                if let Some(e) = self.with_ref(&reference, |me| me.add_non_rec(p, target, Block::Alone, true, true, true))? {
                     out = Some(e);
                 }
                 self.warn_unused_termination_hints(&hints, "not recursive")?;
             } else if clique.iter().any(|p| p.modifiers.unsafe_) {
-                if let Some(e) = self.add_and_compile_unsafe(&clique, target)? {
+                // The clique's declarations under `withRef preDefs[0].ref`, as `addAndCompileUnsafe` and the recursion
+                // compilers add them.
+                let reference = clique[0].ref_.clone();
+                if let Some(e) = self.with_ref(&reference, |me| me.add_and_compile_unsafe(&clique, target))? {
                     out = Some(e);
                 }
                 for p in &clique { self.warn_unused_termination_hints(&p.termination, "unsafe")?; }
@@ -142,12 +147,14 @@ impl<C: Core> Elab<C> {
                 for p in &clique {
                     group.realizations.extend([SaveOptions(p.name), Enable(p.name)]);
                 }
-                if let Some(e) = self.add_partial(&clique, target)? {
+                let reference = clique[0].ref_.clone();
+                if let Some(e) = self.with_ref(&reference, |me| me.add_partial(&clique, target))? {
                     out = Some(e);
                 }
                 for p in &clique { self.warn_unused_termination_hints(&p.termination, "partial")?; }
             } else {
-                let result = match self.elab_recursive_clique(&clique, target, &mut group) {
+                let reference = clique[0].ref_.clone();
+                let result = match self.with_ref(&reference, |me| me.elab_recursive_clique(&clique, target, &mut group)) {
                     Ok(result) => { group.recursive = true; result },
                     Err(ex) => {
                         group.realizations.clear();

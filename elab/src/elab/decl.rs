@@ -1194,7 +1194,7 @@ impl<C: Core> Elab<C> {
         };
         // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
         if !self.let_recs_to_lift.is_empty() {
-            let main = super::let_rec::MainDef { name: self.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
+            let main = super::let_rec::MainDef { ref_: self.declaration_selection_ref(decl), name: self.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
             return self.add_on_branch(branch, |me| me.let_rec_closure(vec![main]));
         }
         let used: Vec<u32> = match used_for_thm {
@@ -1250,7 +1250,7 @@ impl<C: Core> Elab<C> {
         }
         // The pre-definition added (`addNonRec`, or structural or well-founded recursion).
         let pd = super::predef::PreDef {
-            ref_: Syntax::missing(),
+            ref_: self.declaration_selection_ref(decl),
             kind,
             lparams,
             modifiers,

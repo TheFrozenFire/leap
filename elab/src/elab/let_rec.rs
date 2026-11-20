@@ -15,6 +15,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// Lean's `LetRecToLift`.
 #[derive(Clone)]
 pub struct LetRecToLift {
+    /// The declaration's identifier (Lean's `ref`).
+    ref_: Syntax,
     fvar: u32,
     attrs: Vec<Syntax>,
     decl_name: Name,
@@ -29,6 +31,8 @@ pub struct LetRecToLift {
 
 /// The declaration a command defines, as `MutualClosure.main` takes it.
 pub(super) struct MainDef {
+    /// The declaration's selection reference, its identifier (`PreDefinition.ref`).
+    pub ref_: Syntax,
     pub name: Name,
     pub kind: DeclKind,
     pub header: Expr,
@@ -136,6 +140,7 @@ impl<C: Core> Elab<C> {
                 let mut termination = v.termination.clone();
                 termination.extra_params = self.head_lambdas(value) - v.nbinders;
                 block.push(LetRecToLift {
+                    ref_: v.decl_id.clone(),
                     fvar: self.m.fvar_id(x),
                     attrs: v.attrs.clone(),
                     decl_name: v.decl_name,
@@ -323,7 +328,7 @@ impl<C: Core> Elab<C> {
                 _ => DeclKind::Def,
             };
             preds.push(PreDef {
-                ref_: Syntax::missing(),
+                ref_: c.to_lift.ref_.clone(),
                 kind,
                 lparams: Vec::new(),
                 modifiers: Modifiers { attrs: c.to_lift.attrs.clone(), ..modifiers.clone() },
@@ -339,7 +344,7 @@ impl<C: Core> Elab<C> {
             let fval = self.m.mk_binding(true, &section_vars, values[i], false)?;
             let fty = self.m.mk_binding(false, &section_vars, headers[i], false)?;
             preds.push(PreDef {
-                ref_: Syntax::missing(),
+                ref_: m.ref_.clone(),
                 kind: m.kind,
                 lparams: Vec::new(),
                 modifiers: m.modifiers,
