@@ -1586,32 +1586,17 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let f = rt.host.fns.end_forward;
     let st = rt.call(f, &[st as u64, arr as u64, bx(0) as u64])? as O;
     unsafe { *cell_val(s_ref) = st };
-    let (r, thrown) = r?;
-    // `elabCommand`'s `withLogging`: the command's error is logged at it (`Leap.logCommandError`).
-    match r {
-        Ok(()) | Err(crate::meta::Ex::Abort) => ok(bx(0)),
-        Err(crate::meta::Ex::Error(msg)) => {
-            // A kernel refusal: Lean's message of the kernel's exception.
-            if let Some(rep) = rt.host.elab().m.take_kernel_report() {
-                return super::kernel_exception::log(rt, a, &rep);
-            }
-            // A structured error: logged as Lean logs the exception its function raises.
-            if let Some(t) = thrown {
-                let f = rt.find_str("Leap.logCommandThrow").expect("Leap.logCommandThrow");
-                return rt.call_borrowing(f, &[a[0], t.lctx.0 as u64, t.insts.0 as u64, t.k.0 as u64, a[1], a[2], bx(0) as u64]);
-            }
-            let m = super::env::State(mk_string(&msg));
-            let f = rt.host.fns.log_command_error;
-            rt.call_borrowing(f, &[a[0], m.0 as u64, a[1], a[2], bx(0) as u64])
-        }
-        Err(e) => ex_error(rt, e),
+    match r? {
+        Ok(Some(report)) => super::kernel_exception::log(rt, a, &report),
+        Ok(None) => ok(bx(0)),
+        Err(ex) => ex_error(rt, ex),
     }
 }
 
 /// The command `stx` elaborated for the Lean caller of `elab_command` (its arguments `a`), in the namespace and
-/// visibility of the caller's innermost scope: its result and the structured error it raised, as Lean raises it.
+/// visibility of the caller's innermost scope: its kernel diagnostic, if the kernel refused a declaration.
 /// Its info trees and parser entries are the caller's.
-fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::stx::Stx) -> R<(crate::meta::R<()>, Option<Throw>)> {
+fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::stx::Stx) -> R<crate::meta::R<Option<crate::kernel::report::Report>>> {
     let s_ref = a[2] as O;
     let state = super::env::State::retain(unsafe { *cell_val(s_ref) });
     // The command elaborates in the caller's environment: what Lean code added that it no longer sees is gone
@@ -1634,13 +1619,20 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     super::info::freeze_command_trees(rt, s_ref)?;
     let trees0 = rt.host.elab().info.trees.len();
     rt.host.elab().info_readers += 1;
-    let r = super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| super::options::with_native(rt, opts, |rt| rt.host.elab().elab_nested_command(stx)));
+    let r = super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| {
+        super::options::with_native(rt, opts, |rt| {
+            let el = rt.host.elab();
+            if let Err(ex) = el.elab_nested_command(stx) {
+                if let crate::meta::Ex::Error(_) = ex && let Some(report) = el.m.take_kernel_report() {
+                    return Ok(Some(report));
+                }
+                el.with_ref(&stx.to_syntax(), |el| el.log_exception(&ex))?;
+            }
+            Ok(None)
+        })
+    });
     rt.host.elab().info_readers -= 1;
     let r = r?;
-    let thrown = match &r {
-        Err(crate::meta::Ex::Error(m)) => throw_of(rt, m)?,
-        _ => None,
-    };
     // The parser state changes as the command returns (`elabCommand`): what it registered is in force for the Lean
     // code's next commands and for the native elaborator's.
     let e = rt.host.elab();
@@ -1679,7 +1671,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
             return trap("Leap.parserEntriesCommand failed in Lean code's command state");
         }
     }
-    Ok((r, thrown))
+    Ok(r)
 }
 
 /// The scalar offset of `Term.Context.holesAsSyntheticOpaque` among the context's `Bool`s (`mayPostpone`, `errToSorry`,
