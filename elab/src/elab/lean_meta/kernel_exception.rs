@@ -222,7 +222,7 @@ mod tests {
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
             let spec = env::State(super::super::frame::spec(rt, super::super::frame::FrameIn {
-                lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0),
+                lctx: crate::meta::Ctx(0), roots: &[], ref_stx: bx(0), command: false,
             }).unwrap());
             let f = super::super::fun(rt, "Leap.FrameSpec.coreContext");
             let out = rt.call_borrowing(f, &[spec.0 as u64, bx(0) as u64]).unwrap() as O;

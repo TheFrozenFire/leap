@@ -72,7 +72,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let startup = crate::instr::count_with_workers();
     let recovery = Recovery::start();
     std::fs::create_dir_all(out).expect("create OUT");
-    let memory = super::memory::Tracker::start(out);
+    let memory = super::memory::Tracker::start(out, recovery.replaying());
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
     let kernel_worker = if crate::tactic_dump::enabled() { None } else { Some(start_kernel(kernel)) };
     let dependency_start = crate::instr::count_with_workers();
@@ -149,7 +149,19 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         }
     }
     startup_phase("parser import plan", &mut phase);
+    // The project's modules whose code another one runs at compile time: those a `meta import` reaches. An `import all`
+    // makes a module's code available at compile time too (`IRPhases.all`); the importer's `meta` code resumes what it
+    // uses of it when it is compiled.
+    let compiled_at_once: rustc_hash::FxHashSet<crate::name::Name> = {
+        let modules = m.modules.as_ref().expect("the build's modules");
+        let roots = (layout.deps..layout.names.len()).map(|k| k as u32);
+        modules.compile_time_imports(roots).into_iter()
+            .filter(|&name| modules.index(name).is_some_and(|i| i as usize >= layout.deps))
+            .collect()
+    };
+    startup_phase("compile-time import plan", &mut phase);
     let mut e = crate::elab::Elab::new(m);
+    e.compiled_at_once = compiled_at_once;
     let parser_boot = parser_bootstrap.map(|dir| load_parser_bootstrap(dir, &mut e.m.st.names));
     let boot_key = parser_bootstrap.map(|dir| super::cache::dependencies(&[dir]));
     let first_parser_name = e.m.st.names.len();
@@ -306,9 +318,9 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
             line["compileRuns"] = json!({"native": stages.compile_meta[0], "irRuntime": stages.compile_meta[1]});
         }
-        let (memory_after, peak_resident) = memory.end_module();
-        let growth = memory_after.total() as i64 - memory_before.total() as i64;
-        line["memory"] = json!({"before": memory_before, "after": memory_after, "peakResident": peak_resident, "growth": growth});
+        let (memory_after, peak_pss) = memory.end_module();
+        let growth = memory_after.total().zip(memory_before.total()).map(|(after, before)| after as i64 - before as i64);
+        line["memory"] = json!({"before": memory_before, "after": memory_after, "peakPss": peak_pss, "growth": growth});
         if profiling {
             line["memory"]["terms"] = json!({"total": cx.e.m.st.ex.len(), "persistent": cx.e.m.st.ex.persisted_len(), "local": cx.e.m.st.ex.local_len(), "constants": cx.e.m.env.len(), "names": cx.e.m.st.names.len()});
             line["memory"]["meta"] = crate::elab::lean_meta::memory_counts::<crate::meta::Meta>();

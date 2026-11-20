@@ -95,7 +95,7 @@ impl BuildKernel {
             input: BufWriter::new(child.stdin.take().expect("piped stdin")), child, pending: None, deferred_failure: None,
             confirmed: FxHashSet::default(), report: None, module: None,
         };
-        worker.done()?;
+        worker.read_done()??;
         Ok(Self::Background(worker))
     }
 
@@ -118,7 +118,7 @@ impl BuildKernel {
                 w.finish()?;
                 let mut batch = unchecked(pending, &w.confirmed);
                 batch.extend_from_slice(candidates);
-                send(&mut w.input, &Request::Validate(Writer::transport(st, &batch)))?;
+                w.request(&Request::Validate(Writer::transport(st, &batch)));
                 w.done().map(|_| ())
             }
             #[cfg(test)]
@@ -163,7 +163,7 @@ impl BuildKernel {
             Self::Background(w) => {
                 w.finish()?;
                 assert!(w.module.is_none());
-                send(&mut w.input, &Request::BeginModule)?;
+                w.request(&Request::BeginModule);
                 w.done()?;
                 w.module = Some(Vec::new());
                 Ok(())
@@ -177,7 +177,7 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                send(&mut w.input, &Request::CommitModule)?;
+                w.request(&Request::CommitModule);
                 w.done()?;
                 w.module.take().expect("active module");
                 Ok(())
@@ -194,7 +194,7 @@ impl BuildKernel {
                 // A failed asynchronous check is discarded together with this speculative suffix.
                 let _ = w.finish();
                 w.deferred_failure = None;
-                send(&mut w.input, &Request::RollbackModule)?;
+                w.request(&Request::RollbackModule);
                 w.done()?;
                 for n in w.module.take().expect("active module") { w.confirmed.remove(&n); }
                 Ok(())
@@ -209,7 +209,7 @@ impl BuildKernel {
             Self::Background(w) => {
                 let response = (|| {
                     w.finish()?;
-                    send(&mut w.input, &Request::Declared(name(st, n)))?;
+                    w.request(&Request::Declared(name(st, n)));
                     w.done()
                 })().expect("kernel process availability");
                 if response == [1] { w.confirm(n); true } else { false }
@@ -223,9 +223,9 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                send(&mut w.input, &Request::Inductive(Writer::transport(st, &block.iter().collect::<Vec<_>>())))?;
+                w.request(&Request::Inductive(Writer::transport(st, &block.iter().collect::<Vec<_>>())));
                 let bytes = loop {
-                    match receive(&mut w.output)? {
+                    match receive(&mut w.output).expect("receive inductive reply from kernel worker") {
                         Response::Done { result, report, instructions } => {
                             crate::instr::set_background(instructions);
                             w.report = report;
@@ -253,7 +253,7 @@ impl BuildKernel {
                             }
                             let mut cs: Vec<_> = cs.values().collect();
                             cs.sort_unstable_by_key(|c| c.name);
-                            send(&mut w.input, &Request::Containers(Writer::transport(st, &cs)))?;
+                            w.request(&Request::Containers(Writer::transport(st, &cs)));
                         }
                     }
                 };
@@ -283,7 +283,7 @@ impl BuildKernel {
                 let query = Const { name: Name::ANON, lparams: params.to_vec(), ty, kind: Kind::Def { value, hints: Hints::Opaque }, unsafe_: false };
                 let mut cs: Vec<_> = aux.iter().collect();
                 cs.push(&query);
-                send(&mut w.input, &Request::Query(Writer::transport(st, &cs)))?;
+                w.request(&Request::Query(Writer::transport(st, &cs)));
                 let result = w.done();
                 result.map(|_| ())
             }
@@ -311,16 +311,27 @@ impl Worker {
         self.finish()?;
         let cs = unchecked(cs, &self.confirmed);
         if cs.is_empty() { return Ok(()) }
-        send(&mut self.input, &Request::Check(Writer::transport(st, &cs)))?;
+        self.request(&Request::Check(Writer::transport(st, &cs)));
         self.pending = Some(cs.iter().map(|c| c.name).collect());
         Ok(())
     }
+    // A transport failure loses the kernel environment. Panic in the active module or stand-in
+    // so the build supervisor replays the checked prefix with a fresh kernel worker.
+    fn request(&mut self, request: &Request) {
+        send(&mut self.input, request).expect("send request to kernel worker");
+    }
+
     fn done(&mut self) -> Result<Vec<u8>, String> {
+        self.read_done().expect("receive reply from kernel worker")
+    }
+
+    /// The outer result covers the protocol. The inner result is the kernel's check.
+    fn read_done(&mut self) -> Result<Result<Vec<u8>, String>, String> {
         match receive(&mut self.output)? {
             Response::Done { result, report, instructions } => {
                 crate::instr::set_background(instructions);
                 self.report = report;
-                result
+                Ok(result)
             }
             Response::Containers(_) => Err("unexpected kernel container request".into()),
         }
@@ -365,8 +376,13 @@ fn unchecked<'a>(cs: &[&'a Const], confirmed: &FxHashSet<Name>) -> Vec<&'a Const
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        let result = self.finish().and_then(|()| send(&mut self.input, &Request::Quit)).and_then(|()| self.done());
-        if result.is_err() { let _ = self.child.kill(); }
+        let mut shutdown = || -> Result<(), String> {
+            if self.pending.is_some() { self.read_done()??; }
+            send(&mut self.input, &Request::Quit)?;
+            self.read_done()??;
+            Ok(())
+        };
+        if std::thread::panicking() || shutdown().is_err() { let _ = self.child.kill(); }
         let _ = self.child.wait();
     }
 }

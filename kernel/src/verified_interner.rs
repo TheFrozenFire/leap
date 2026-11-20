@@ -14,6 +14,17 @@ use std::{hash::Hash, sync::Arc};
 use vstd::prelude::*;
 
 #[cfg(not(verus))]
+impl<K, V> crate::storage::PageCache for Interner<K, V> {
+    type Record = (K, V);
+    fn pages(&self) -> Option<&crate::storage::packed::Pages<Self::Record>> {
+        self.base.pages()
+    }
+    fn pages_mut(&mut self) -> Option<&mut crate::storage::packed::Pages<Self::Record>> {
+        self.base.pages_mut()
+    }
+}
+
+#[cfg(not(verus))]
 impl<K: Hash + Eq + StableHash, V> Interner<K, V> {
     pub(crate) fn from_base(base: Map<K, V>) -> Self {
         Self { base: Arc::new(base), tail: FxHashMap::default(), private: false }
