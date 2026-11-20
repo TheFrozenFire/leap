@@ -390,7 +390,7 @@ impl<C: Core> Elab<C> {
         loop {
             self.goal_type(g);
             rt = self.whnf_forall(rt);
-            let E::Pi(_, _, d, b) = self.m.st_ref().get(rt) else { break };
+            let E::Pi(name, bi, d, b) = self.m.st_ref().get(rt) else { break };
             if pos >= ri.num_args {
                 break;
             }
@@ -413,12 +413,17 @@ impl<C: Core> Elab<C> {
                 return err("induction: ill-formed recursor");
             }
             let d = self.m.st().head_beta(d);
-            let E::Pi(_, bi, _, _) = self.m.st_ref().get(rt) else { unreachable!() };
+            let parent_tag = self.m.mdecl(g).user_name;
+            let tag = if num_minors == 1 {
+                parent_tag
+            } else {
+                super::hygiene::append_tag(&mut self.m.st().names, parent_tag, name)
+            };
             if bi == BI::Inst && names.is_empty() {
                 let inst = match self.m.synth_instance(d)? {
                     Some(i) => i,
                     None => {
-                        let mv = self.m.new_mvar(d, MKind::SyntheticOpaque);
+                        let mv = self.m.new_mvar_named(d, MKind::SyntheticOpaque, tag);
                         subgoals.push(CasesSubgoal { g: self.mvar_id(mv), fields: Vec::new(), subst: FVarSubst::default(), ctor: None });
                         mv
                     }
@@ -435,7 +440,7 @@ impl<C: Core> Elab<C> {
             }
             let nparams = arity - initial_arity;
             let nextra = reverted.len() - indices.len() - 1;
-            let mv = self.m.new_mvar(d, MKind::SyntheticOpaque);
+            let mv = self.m.new_mvar_named(d, MKind::SyntheticOpaque, tag);
             recursor = self.m.st().app(recursor, mv);
             rt = self.m.st().instantiate1(b, mv);
             let g2 = self.try_clear(self.mvar_id(mv), major_id);
@@ -520,7 +525,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(lctx);
         let (aux, refls, ni, num_eqs) = r?;
-        let nm = self.m.new_mvar(aux, MKind::SyntheticOpaque);
+        let nm = self.new_goal_of(g, aux);
         let v = self.m.st().apps(nm, indices);
         let v = self.m.st().app(v, e);
         let v = self.m.st().apps(v, &refls);
