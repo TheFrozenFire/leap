@@ -385,61 +385,78 @@ impl<C: Core> Elab<C> {
         for field in stx.arg(2).arg(0).args().iter().step_by(2) {
             let lval = field.arg(0);
             let components = self.field_components(&lval)?;
-            let val = field.arg(1).arg(2).arg(2);
-            let mut structure = target;
-            for (i, component) in components.iter().enumerate() {
-                let rest = &components[i+1..];
-                let ident = if component.kind() == self.k.field_idx {
-                    let number = component.arg(0);
-                    let index = number.atom_val().and_then(|s| s.parse::<usize>().ok());
-                    if index == Some(0) { return err("invalid field index, index must be greater than 0"); }
-                    let si = &self.m.info().structures[&structure];
-                    let Some(&name) = index.and_then(|idx| si.field_names.get(idx - 1)) else {
-                        return err(format!("invalid field index, structure `{}` has only {} fields", self.m.st_ref().names.display(structure), si.field_names.len()));
-                    };
-                    let mut ident = Syntax::ident(name);
-                    ident.1 = component.synth_info();
-                    ident
-                } else { component.clone() };
-                let Some(name) = ident.ident_name() else { return err("unexpected structure syntax") };
-                self.push_info_leaf(super::info_tree::Info::FieldCompletion { stx: ident.clone(), name, lctx: self.m.lctx(), structure });
-                if let Some(parent) = self.find_parent_proj_struct(structure, name, &mut FxHashSet::default()) {
-                    if !rest.is_empty() {
-                        structure = parent;
-                        continue;
-                    }
-                    let index = lifted.len();
-                    lifted.push(Lifted { stx: val.clone(), ident: ident.clone(), parent, local: None });
-                    for flat in self.flat_fields(parent) {
-                        if fields.contains_key(&flat) {
-                            let names = &self.m.st_ref().names;
-                            return err(format!("field `{}` from structure `{}` has already been specified", names.display(name), names.display(parent)));
-                        }
-                        fields.insert(flat, Field { ident: ident.clone(), val: FieldVal::Proj(index) });
-                    }
-                } else {
-                    if self.find_field(structure, name).is_none() {
-                        let names = &self.m.st_ref().names;
-                        return err(format!("`{}` is not a field of structure `{}`", names.display(name), names.display(structure)));
-                    }
-                    if let Some(prev) = fields.get_mut(&name) {
-                        if !rest.is_empty() && let FieldVal::Nested { fields: sub, refs, .. } = &mut prev.val {
-                            sub.push(self.nested_field_syntax(field, rest));
-                            refs.push(ident);
-                        } else {
-                            return err(format!("field `{}` has already been specified", self.m.st_ref().names.display(name)));
-                        }
-                    } else {
-                        let value = if rest.is_empty() { FieldVal::Term(val.clone()) } else {
-                            FieldVal::Nested { fields: vec![self.nested_field_syntax(field, rest)], refs: Vec::new(), sources: Vec::new() }
-                        };
-                        fields.insert(name, Field { ident, val: value });
-                    }
-                }
-                break;
+            if let Err(ex) = self.expand_struct_field(target, field, &components, &mut fields, &mut lifted) {
+                if !self.err_to_sorry { return Err(ex); }
+                self.log_exception(&ex)?;
             }
         }
         Ok((fields, lifted))
+    }
+
+    fn expand_struct_field(&mut self, target: Name, field: &Syntax, components: &[Syntax],
+                           fields: &mut FxHashMap<Name, Field>, lifted: &mut Vec<Lifted>) -> R<()> {
+        let val = field.arg(1).arg(2).arg(2);
+        let mut structure = target;
+        for (i, component) in components.iter().enumerate() {
+            let rest = &components[i+1..];
+            let ident = if component.kind() == self.k.field_idx {
+                let number = component.arg(0);
+                let index = number.atom_val().and_then(|s| s.parse::<usize>().ok());
+                if index == Some(0) {
+                    return self.with_ref(component, |_| err("invalid field index, index must be greater than 0"));
+                }
+                let si = &self.m.info().structures[&structure];
+                let Some(&name) = index.and_then(|idx| si.field_names.get(idx - 1)) else {
+                    let msg = format!("invalid field index, structure `{}` has only {} fields", self.m.st_ref().names.display(structure), si.field_names.len());
+                    return self.with_ref(component, |_| err(msg));
+                };
+                let mut ident = Syntax::ident(name);
+                ident.1 = component.synth_info();
+                ident
+            } else { component.clone() };
+            let Some(name) = ident.ident_name() else { return err("unexpected structure syntax") };
+            self.push_info_leaf(super::info_tree::Info::FieldCompletion { stx: ident.clone(), name, lctx: self.m.lctx(), structure });
+            if let Some(parent) = self.find_parent_proj_struct(structure, name, &mut FxHashSet::default()) {
+                if !rest.is_empty() {
+                    structure = parent;
+                    continue;
+                }
+                let flat_fields = self.flat_fields(parent);
+                if flat_fields.iter().any(|flat| fields.contains_key(flat)) {
+                    return self.with_ref(&ident, |me| {
+                        let names = &me.m.st_ref().names;
+                        err(format!("field `{}` from structure `{}` has already been specified", names.display(name), names.display(parent)))
+                    });
+                }
+                let index = lifted.len();
+                lifted.push(Lifted { stx: val.clone(), ident: ident.clone(), parent, local: None });
+                for flat in flat_fields {
+                    fields.insert(flat, Field { ident: ident.clone(), val: FieldVal::Proj(index) });
+                }
+            } else {
+                if self.find_field(structure, name).is_none() {
+                    return self.with_ref(&ident, |me| {
+                        let names = &me.m.st_ref().names;
+                        err(format!("`{}` is not a field of structure `{}`", names.display(name), names.display(structure)))
+                    });
+                }
+                if let Some(prev) = fields.get_mut(&name) {
+                    if !rest.is_empty() && let FieldVal::Nested { fields: sub, refs, .. } = &mut prev.val {
+                        sub.push(self.nested_field_syntax(field, rest));
+                        refs.push(ident);
+                    } else {
+                        return self.with_ref(&ident, |me| err(format!("field `{}` has already been specified", me.m.st_ref().names.display(name))));
+                    }
+                } else {
+                    let value = if rest.is_empty() { FieldVal::Term(val.clone()) } else {
+                        FieldVal::Nested { fields: vec![self.nested_field_syntax(field, rest)], refs: Vec::new(), sources: Vec::new() }
+                    };
+                    fields.insert(name, Field { ident, val: value });
+                }
+            }
+            break;
+        }
+        Ok(())
     }
 
     fn nested_field_syntax(&self, field: &Syntax, path: &[Syntax]) -> Syntax {
