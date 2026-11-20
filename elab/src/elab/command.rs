@@ -715,7 +715,14 @@ impl<C: Core> Elab<C> {
         let unsafe_ = mods.arg(5).nargs() > 0;
         for c in cmds {
             let mods = c.arg(0);
-            attrs.push(if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() });
+            let mut attributes = mods.arg(1).arg(0).arg(1).args().to_vec();
+            let d = c.arg(1);
+            if d.kind() == self.k.class_inductive || (d.kind() == self.k.structure && d.arg(0).has_atom("class")) {
+                // Both structureSyntaxToView and inductiveSyntaxToView prepend the implicit [class].
+                let class = Syntax::node(self.m.n("Lean.Parser.Attr.class"), vec![]);
+                attributes.insert(0, Syntax::node(self.k.attr_instance, vec![Syntax::missing(), class]));
+            }
+            attrs.push(attributes);
             let name = self.file_decl_name(c)?;
             names.push(name);
         }
@@ -929,14 +936,9 @@ impl<C: Core> Elab<C> {
         }
         // `elabInductiveViewsFinalize` and `elabInductiveViewsPostprocessing`: each type's attributes applied after
         // type checking, the deriving handlers, then the attributes applied after compilation.
-        for (&n, a) in names.iter().zip(&attrs) {
-            if class {
-                // Lean rejects classes in mutual blocks. Its generated [class] attribute comes first.
-                self.add_class_record(n)?;
-                self.publish_pending_entries();
-            }
+        for ((&n, a), d) in names.iter().zip(&attrs).zip(&ds) {
             self.decl_attrs = true;
-            let applied = self.apply_decl_attrs_at(n, a, false);
+            let applied = self.with_ref(&d.arg(1), |me| me.apply_decl_attrs_at(n, a, false));
             self.decl_attrs = false;
             applied?;
         }
@@ -1593,10 +1595,12 @@ impl<C: Core> Elab<C> {
     pub(super) fn apply_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         // `applyAttributesCore` runs each handler in the visibility of its signature.
         let public = !inst.arg(0).has_atom("local") && !self.m.st_ref().names.is_private(decl);
-        let exporting = self.replace_exporting(public);
-        let r = self.apply_attr_core(decl, inst);
-        self.set_exporting(exporting);
-        r
+        self.with_exporting(public, |me| me.with_ref(&inst.arg(1), |me| {
+            match me.apply_attr_core(decl, inst) {
+                Ok(()) => Ok(()),
+                Err(ex) => me.log_exception(&ex),
+            }
+        }))
     }
 
     fn apply_attr_core(&mut self, decl: Name, inst: &Syntax) -> R<()> {
