@@ -313,6 +313,7 @@ mod tests {
                 el.command_logged_errors().pop().unwrap()
             };
             let early = capture(&mut el);
+            let across_reset = capture(&mut el);
             let capture_before = capture(&mut el);
             let unassigned = record(&mut el, capture_before);
             let one = el.m.st.lv.succ(crate::level::Level(0));
@@ -332,6 +333,7 @@ mod tests {
             assert_eq!(el.m.assignment(id), Some(prop));
             assert_eq!(el.m.lassignment(uid), Some(one));
             el.reset();
+            assert_eq!(record(&mut el, across_reset), unassigned);
             assert_eq!(record(&mut el, early), unassigned);
         }).unwrap().join().unwrap();
     }
