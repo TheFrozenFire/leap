@@ -38,6 +38,7 @@ enum LRes {
 /// The elaboration state saved for overloaded alternatives.
 pub struct ElabSaved<C: Core> {
     meta: C::Saved,
+    messages: super::log::MessageLog,
     env: EnvSaved,
     pending: super::Pending,
     synth: super::Synth,
@@ -70,7 +71,18 @@ pub(super) struct EnvSaved {
 
 /// An overloaded alternative's state (Lean's `observing`): its metavariable assignments, pending problems, level
 /// names, and what it added to the environment, replayed onto the base state when it is chosen (`applyResult`).
-type Observed<C> = (<C as Core>::Snap, super::Pending, super::Synth, Vec<Name>, u32, std::rc::Rc<EnvForward>);
+#[derive(Clone)]
+struct AppBranch<S> {
+    meta: S,
+    pending: super::Pending,
+    synth: super::Synth,
+    level_names: Vec<Name>,
+    next_param_idx: u32,
+    messages: super::log::MessageLog,
+    env: std::rc::Rc<EnvForward>,
+}
+
+type AppResults<S> = Vec<(R<Expr>, Option<AppBranch<S>>)>;
 
 /// What an elaboration added to the environment since a saved state: the state after it and the logs' entries since,
 /// with the realization marks and branch declarations as it left them.
@@ -113,6 +125,7 @@ impl<C: Core> Elab<C> {
     pub fn save_elab(&self) -> ElabSaved<C> {
         ElabSaved {
             meta: self.m.save(),
+            messages: self.messages.clone(),
             env: self.save_env(),
             pending: self.pending.clone(),
             synth: self.synth.clone(),
@@ -125,6 +138,7 @@ impl<C: Core> Elab<C> {
     }
     pub fn restore_elab(&mut self, s: &ElabSaved<C>) {
         self.m.restore(s.meta.clone());
+        self.messages = s.messages.clone();
         self.pending = s.pending.clone();
         self.synth = s.synth.clone();
         self.level_names.truncate(s.level_names);
@@ -309,7 +323,7 @@ impl<C: Core> Elab<C> {
 
     fn elab_app_aux(&mut self, f: &Syntax, named: Vec<NamedArg>, args: Vec<Arg>, ellipsis: bool, expected: Option<Expr>) -> R<Expr> {
         let base = self.save_elab();
-        let mut results: Vec<(R<Expr>, Option<Observed<C>>)> = Vec::new();
+        let mut results: AppResults<C::Snap> = Vec::new();
         self.elab_app_fn(f, Vec::new(), &named, &args, expected, false, ellipsis, false, &base, &mut results)?;
         if results.len() == 1 {
             let (r, snap) = results.pop().unwrap();
@@ -372,13 +386,14 @@ impl<C: Core> Elab<C> {
         err("overloaded, errors")
     }
 
-    fn goto_elab(&mut self, base: &ElabSaved<C>, s: &Observed<C>) {
-        self.m.goto(&base.meta, &s.0);
-        self.pending = s.1.clone();
-        self.synth = s.2.clone();
-        self.level_names = s.3.clone();
-        self.next_param_idx = s.4;
-        self.replay_env(&s.5);
+    fn goto_elab(&mut self, base: &ElabSaved<C>, s: &AppBranch<C::Snap>) {
+        self.m.goto(&base.meta, &s.meta);
+        self.pending = s.pending.clone();
+        self.synth = s.synth.clone();
+        self.level_names = s.level_names.clone();
+        self.next_param_idx = s.next_param_idx;
+        self.messages = s.messages.clone();
+        self.replay_env(&s.env);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -386,7 +401,7 @@ impl<C: Core> Elab<C> {
         &mut self,
         base: &ElabSaved<C>,
         overloaded: bool,
-        results: &mut Vec<(R<Expr>, Option<Observed<C>>)>,
+        results: &mut AppResults<C::Snap>,
         f: impl FnOnce(&mut Self) -> R<Expr>,
     ) -> R<()> {
         if !overloaded {
@@ -403,7 +418,15 @@ impl<C: Core> Elab<C> {
             return Err(Ex::Postpone);
         }
         let env = std::rc::Rc::new(self.env_forward(&base.env));
-        let snap = (self.m.snapshot(&base.meta), self.pending.clone(), self.synth.clone(), self.level_names.clone(), self.next_param_idx, env);
+        let snap = AppBranch {
+            env,
+            meta: self.m.snapshot(&base.meta),
+            pending: self.pending.clone(),
+            synth: self.synth.clone(),
+            level_names: self.level_names.clone(),
+            next_param_idx: self.next_param_idx,
+            messages: self.messages.clone(),
+        };
         results.push((r, Some(snap)));
         self.restore_elab(base);
         Ok(())
@@ -421,7 +444,7 @@ impl<C: Core> Elab<C> {
         ellipsis: bool,
         overloaded: bool,
         base: &ElabSaved<C>,
-        results: &mut Vec<(R<Expr>, Option<Observed<C>>)>,
+        results: &mut AppResults<C::Snap>,
     ) -> R<()> {
         let k = f.kind();
         if k == self.k.choice {
@@ -523,7 +546,7 @@ impl<C: Core> Elab<C> {
         ellipsis: bool,
         overloaded: bool,
         base: &ElabSaved<C>,
-        results: &mut Vec<(R<Expr>, Option<Observed<C>>)>,
+        results: &mut AppResults<C::Snap>,
     ) -> R<()> {
         let n = id.ident_name().unwrap();
         let cands = match self.resolve_name_cands(n, id.pre(), us) {
