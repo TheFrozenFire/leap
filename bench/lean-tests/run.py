@@ -11,14 +11,15 @@ tests and the exporter (PREP/key.json), not on the commit; run it under shared-w
 `run.py build OUT K/N [DIR/NAME.lean...]` builds shard K of N of those files (of the files named, if any) with this
 checkout's leap-elab into OUT/ours-K.jsonl: each file a project module `DIR.NAME` of a checkout of links to the test
 files, in a `leap-elab build` of its own (Lean runs each file in a process of its own; tests declare the same names). Our output is Lean's rendering of our messages (an
-info message's text alone, a warning or error as `FILE:LINE:COL: SEVERITY: TEXT`), our exit status 1 when the build
+info message's text alone, a warning or error as `printMessageEndPos` prints it, `FILE:LINE:COL[-LINE:COL]:
+SEVERITY[(ERROR NAME)]: TEXT`), our exit status 1 when the build
 failed the module or logged an error.
 
 A test passes as Lean's test runner has it (tests/elab/run_test.sh, tests/elab_fail/run_test.sh): its output, with
 `?m.N` suffixes, reference URLs and measurements normalized, equals FILE.out.expected (or is empty without one, or is
 not checked with FILE.out.ignored), and the exit status is 0 (elab) or 1 (elab_fail). Lean runs as the runner runs it,
 in the test's directory with `--root=..`, so the file is module `DIR.NAME` (private names follow it). Ours is also
-scored ignoring end positions, which our messages do not record yet."""
+scored ignoring end positions."""
 import json, os, re, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -264,13 +265,13 @@ def build(out, shard, shards, files):
         msgs = messages.get(m, [])
         text, error = [], False
         for line in msgs:
-            mm = re.match(r'(\d+):(\d+): (info|warning|error): (.*)$', line, re.S)
+            mm = re.match(r'(\d+):(\d+)((?:-\d+:\d+)?): (info|warning|error)((?:\([^)]*\))?): (.*)$', line, re.S)
             if not mm:
                 text.append(line)
                 continue
-            ln, col, sev, body = mm.groups()
+            ln, col, end, sev, kind, body = mm.groups()
             error |= sev == 'error'
-            text.append(body if sev == 'info' else f'{name}.lean:{ln}:{col}: {sev}: {body}')
+            text.append(body if sev == 'info' else f'{name}.lean:{ln}:{col}{end}: {sev}{kind}: {body}')
         output = normalize('\n'.join(text) + ('\n' if text else ''))
         if row is None:
             status = 'not built'
@@ -281,7 +282,7 @@ def build(out, shard, shards, files):
         exit_ = 1 if error else 0
         want = expected(TESTS / d / f'{name}.lean')
         ok = row is not None and exit_ == DIRS[d] and (want is None or output == want)
-        ok_pos = row is not None and exit_ == DIRS[d] and (want is None or output == without_end_positions(want))
+        ok_pos = row is not None and exit_ == DIRS[d] and (want is None or without_end_positions(output) == without_end_positions(want))
         ours.append({'dir': d, 'name': name, 'status': status, 'stage': row and row.get('stage'), 'kind': row and row.get('kind'),
                      'command': row and row.get('command'), 'line': row and row.get('line'), 'reason': row and row.get('reason'),
                      'exit': exit_, 'pass': ok, 'passIgnoringEndPos': ok_pos, 'output': output[:4000],

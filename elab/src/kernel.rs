@@ -311,7 +311,9 @@ impl ToKernel {
                 Kind::Induct { all, .. } | Kind::Rec { all, .. } => {
                     let mut params = 0;
                     let mut types = Vec::new();
-                    for x in all {
+                    // The types first: the view names them before the constructors' types refer to them.
+                    let signatures: Vec<Signature> = all.iter().map(|x| self.signature(st, k, by_name[x])).collect();
+                    for (x, signature) in all.iter().zip(signatures) {
                         let t = by_name[x];
                         let Kind::Induct { nparams, nindices, ctors, .. } = &t.kind else { unreachable!() };
                         params = *nparams;
@@ -324,12 +326,7 @@ impl ToKernel {
                             })
                             .collect();
                         done.insert(*x);
-                        types.push(Inductive {
-                            signature: self.signature(st, k, t),
-                            indices: *nindices,
-                            constructors,
-                            unsafe_: t.unsafe_,
-                        });
+                        types.push(Inductive { signature, indices: *nindices, constructors, unsafe_: t.unsafe_ });
                     }
                     // The block's recursors are the kernel's.
                     for r in cs.iter().filter(|r| matches!(&r.kind, Kind::Rec { all: a, .. } if a == all)) {
@@ -429,6 +426,20 @@ fn unsafe_clique<'a>(st: &Store, c: &Const, by_name: &FxHashMap<Name, &'a Const>
         }
     }
     out
+}
+
+/// What [`Kernel::query`] asks of its terms.
+#[derive(Clone, Copy, Debug)]
+pub enum Op {
+    Whnf,
+    IsDefEq,
+}
+
+/// [`Kernel::query`]'s answer: a reduct closed over the query's local binders, or whether the terms convert.
+#[derive(Debug)]
+pub enum Answer {
+    Whnf(Expr),
+    IsDefEq(bool),
 }
 
 /// Our names, levels and terms from the kernel's handles: names by their keys, levels and terms by their nodes. The
@@ -895,6 +906,47 @@ impl Kernel {
             self.to.declare(st, &mut self.input, &declarations)?;
             // No candidate auxiliary may be trusted without its original proof passing full checking.
             self.input.flush().map_err(|e| e.to_string())
+        })();
+        let back = self.input.rollback(cp).map_err(|e| e.to_string());
+        self.to.rollback(memo);
+        back.and(result)
+    }
+
+    /// Lean's `Kernel.whnf` (one query) or `Kernel.isDefEq` (two) on `queries`, closed terms whose first `nlocals`
+    /// λ/let binders stand for the local context, with universe parameters `params` and the auxiliary constants
+    /// `aux` declared under fresh names and checked, in a transaction rolled back either way. A reduct comes back
+    /// closed over the same binders as λs, naming the auxiliary constants as `aux` does.
+    pub fn query(&mut self, st: &mut Store, params: &[Name], aux: &[Const], queries: &[Expr], nlocals: usize, op: Op) -> Result<Answer, String> {
+        let cp = self.input.checkpoint().map_err(|e| e.to_string())?;
+        let memo = self.to.checkpoint();
+        let result = (|| {
+            let mut fk = FromKernel::default();
+            let prefix = st.names.of("_leap_kernel_check");
+            let mut serial = self.input.env.names.len() as u64;
+            for c in aux {
+                let (name, key) = loop {
+                    let name = st.names.num(prefix, serial);
+                    serial += 1;
+                    let key = self.to.name(st, &mut self.input, name);
+                    if self.input.env.get(key).is_err() { break (name, key) }
+                };
+                self.to.rename(c.name, name);
+                fk.names.insert(key, c.name);
+            }
+            self.to.declare(st, &mut self.input, &aux.iter().collect::<Vec<_>>())?;
+            let params: Vec<kt::Name> = params.iter().map(|&p| self.to.name(st, &mut self.input, p)).collect();
+            let terms: Vec<kt::Expr> = queries.iter().map(|&q| self.to.expr(st, &mut self.input, q)).collect();
+            match (op, terms.as_slice()) {
+                (Op::Whnf, &[e]) => {
+                    let w = self.input.whnf_under(params, e, nlocals).map_err(|e| e.to_string())?;
+                    // Read back before the rollback invalidates the reduct's handles.
+                    Ok(Answer::Whnf(fk.expr(st, &mut self.input, w)))
+                }
+                (Op::IsDefEq, &[a, b]) => {
+                    self.input.is_def_eq_under(params, a, b, nlocals).map(Answer::IsDefEq).map_err(|e| e.to_string())
+                }
+                _ => Err(format!("a kernel query of {} terms for {op:?}", terms.len())),
+            }
         })();
         let back = self.input.rollback(cp).map_err(|e| e.to_string());
         self.to.rollback(memo);

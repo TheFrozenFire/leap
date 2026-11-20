@@ -385,6 +385,19 @@ struct Mapped {
     /// The origins Lean's theorems erased. Erasure keeps a theorem in its tree, so the added theorems include erased
     /// ones: these are erased again once the theorems are added.
     erased: Vec<crate::elab::simp_stats::OriginId>,
+    /// The Lean origins of the theorem terms, by key: what the run records when it uses them.
+    term_origins: HeldOrigins,
+}
+
+/// Lean `Simp.Origin`s by key (references held).
+struct HeldOrigins(Vec<(Name, O)>);
+
+impl Drop for HeldOrigins {
+    fn drop(&mut self) {
+        for &(_, o) in &self.0 {
+            dec(o);
+        }
+    }
 }
 
 fn unmapped<T>(why: &str) -> Result<T, String> {
@@ -487,6 +500,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
     let thms = unsafe { ctor_get(lctx_ctx, 6) };
     let simp_bases = bases(rt, "Lean.Meta.simpExtensionMapRef", env).map_err(tr)?;
     let (mut decls, mut terms, mut erased_ids) = (Vec::new(), Vec::new(), Vec::new());
+    let mut term_origins = HeldOrigins(Vec::new());
     for i in 0..unsafe { array_size(thms) } {
         let t = unsafe { array_get(thms, i) };
         let base = closest_base(rt, &simp_bases, t);
@@ -532,6 +546,10 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
                 inc(proof);
                 let key = native_name(&mut rt.host, unsafe { ctor_get(origin, 0) });
                 terms.push((proof, post, key, prio));
+                if !term_origins.0.iter().any(|&(k, _)| k == key) {
+                    inc(origin);
+                    term_origins.0.push((key, origin));
+                }
             }
         }
         let mut erased = Vec::new();
@@ -582,7 +600,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
         inc(disch);
         ctx.lean_disch = Some(LeanDisch(Rc::new(LeanFn { f: disch })));
     }
-    Ok(Mapped { ctx, decls, terms, erased: erased_ids })
+    Ok(Mapped { ctx, decls, terms, erased: erased_ids, term_origins })
 }
 
 /// The Lean simprocs of `simprocs` (a `SimprocsArray`, borrowed) that the native simp does not implement, into `ctx`,
@@ -799,6 +817,7 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     for &(p, _, _, _) in &m.terms {
         dec(p);
     }
+    let used = if r.is_ok() { used_origins(rt, &m) } else { lean_rt::prims::array::mk_array(&[]) };
     drop(m);
     // Lean's metavariable context from the version synchronized at entry and what the engine added since.
     let n = senv.versions;
@@ -822,15 +841,68 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     match r {
         Ok(res) => unsafe {
             let ro = lean_result(rt, res);
+            // The state with the theorems the run used (`recordSimpTheorem`).
+            inc(a[2] as O);
+            let f = rt.find_str("Leap.simpStateWithUsed").expect("Leap.simpStateWithUsed");
+            let state = rt.call(f, &[a[2], used as u64])? as O;
             let pair = alloc_ctor(0, 2, 0);
             ctor_set(pair, 0, ro);
-            inc(a[2] as O);
-            ctor_set(pair, 1, a[2] as O);
+            ctor_set(pair, 1, state);
             Ok(io_ok(pair) as u64)
         },
-        Err(crate::meta::Ex::Error(s)) => boundary::meta_error(rt, &s),
-        Err(e) => boundary::meta_error(rt, &format!("{e:?}")),
+        Err(crate::meta::Ex::Error(s)) => {
+            dec(used);
+            boundary::meta_error(rt, &s)
+        }
+        Err(e) => {
+            dec(used);
+            boundary::meta_error(rt, &format!("{e:?}"))
+        }
     }
+}
+
+/// The theorems the native run `m` used, in order, as Lean `Simp.Origin`s (an owned array): a theorem term's origin
+/// as Lean gave it.
+fn used_origins<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> O {
+    use crate::elab::simp_stats::Origin;
+    let mut os = Vec::new();
+    for o in m.ctx.stats.used.to_array() {
+        let lo = unsafe {
+            match o {
+                Origin::Decl { name, post, inv } => {
+                    let n = super::syntax::lean_name(&mut rt.host, name);
+                    inc(n);
+                    let c = alloc_ctor(0, 1, 2);
+                    ctor_set(c, 0, n);
+                    *ctor_scalar(c, 1, 0) = post as u8;
+                    *ctor_scalar(c, 1, 1) = inv as u8;
+                    c
+                }
+                Origin::Fvar(x) => {
+                    let n = super::handles::fvar_name(&mut rt.host, x);
+                    inc(n);
+                    let c = alloc_ctor(1, 1, 0);
+                    ctor_set(c, 0, n);
+                    c
+                }
+                Origin::Other(k) | Origin::Stx { id: k, .. } => match m.term_origins.0.iter().find(|&&(t, _)| t == k) {
+                    Some(&(_, lo)) => {
+                        inc(lo);
+                        lo
+                    }
+                    None => {
+                        let n = super::syntax::lean_name(&mut rt.host, k);
+                        inc(n);
+                        let c = alloc_ctor(3, 1, 0);
+                        ctor_set(c, 0, n);
+                        c
+                    }
+                },
+            }
+        };
+        os.push(lo);
+    }
+    lean_rt::prims::array::mk_array(&os)
 }
 
 /// The native simp of `e` (borrowed) with the theorems `m` adds.

@@ -21,6 +21,43 @@ use std::rc::Rc;
 
 /// An elaborator an `elabToSyntax%` node stands for (Lean's `FixedTermElab`).
 pub type FixedElab<C> = Rc<dyn Fn(&mut Elab<C>, Option<Expr>) -> R<Expr>>;
+/// The reader's fixed term elaborators. Lean callbacks remain in their shared array. Rust
+/// continuations extend it in lexical order and use declaration-local storage for their bodies.
+#[derive(Clone, Default)]
+pub struct FixedScope {
+    pub(super) interpreted: Option<lean_rt::obj::Obj>,
+    native: Option<Rc<Vec<usize>>>,
+}
+
+impl FixedScope {
+    pub(super) fn from_lean(array: lean_rt::obj::Ref<'_>) -> Self {
+        Self {
+            interpreted: (unsafe { lean_rt::obj::array_size(array.raw()) } != 0).then(|| array.to_owned()),
+            native: None,
+        }
+    }
+
+    fn interpreted_len(&self) -> usize {
+        self.interpreted.as_ref().map_or(0, |a| unsafe { lean_rt::obj::array_size(a.borrow().raw()) })
+    }
+
+    pub(super) fn native_ids(&self) -> &[usize] {
+        self.native.as_deref().map(Vec::as_slice).unwrap_or_default()
+    }
+
+    fn push(&mut self, id: usize) {
+        Rc::make_mut(self.native.get_or_insert_with(Rc::default)).push(id);
+    }
+
+    fn len(&self) -> usize { self.interpreted_len() + self.native_ids().len() }
+}
+
+impl std::fmt::Debug for FixedScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("FixedScope").field(&self.len()).finish()
+    }
+}
+
 /// A computation of the `do` elaborator (Lean's `DoElabM Expr`), run in the context it is given.
 type DoK<C> = Rc<dyn Fn(&mut Elab<C>, &DoCtx<C>) -> R<Expr>>;
 
@@ -113,24 +150,50 @@ impl<C: Core> Elab<C> {
 
     /// `elabFixedTermElab`.
     pub(super) fn elab_fixed(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let i: usize = stx.arg(1).arg(0).atom_val().and_then(|s| s.parse().ok()).ok_or_else(|| Ex::Error("elabToSyntax%: an index expected".into()))?;
-        let f = self.fixed_elabs[i].clone();
+        let Some(index) = self.syntax_nat_lit(&stx.arg(1)) else {
+            return err("unexpected syntax");
+        };
+        let size = self.fixed_scope.len();
+        let Some(i) = usize::try_from(&index).ok().filter(|&i| i < size) else {
+            return err(format!("Fixed term elaborator {index} not found. There were only {size} fixed term elaborators registered."));
+        };
+        if let Some(offset) = i.checked_sub(self.fixed_scope.interpreted_len()) {
+            self.run_native_fixed(self.fixed_scope.native_ids()[offset], expected)
+        } else {
+            self.lean_fixed_term(stx, expected)
+        }
+    }
+
+    pub(super) fn run_native_fixed(&mut self, id: usize, expected: Option<Expr>) -> R<Expr> {
+        let Some(f) = id.checked_sub(self.fixed_elab_base).and_then(|i| self.fixed_elabs.get(i)).cloned() else {
+            return err("Fixed term elaborator belongs to a finished declaration");
+        };
         f(self, expected)
+    }
+
+    fn with_fixed_scope<T>(&mut self, k: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = self.fixed_scope.clone();
+        let r = k(self);
+        self.fixed_scope = saved;
+        r
     }
 
     /// `doElabToSyntax`: syntax that elaborates as `f` in the context `ctx`.
     fn do_elab_to_syntax(&mut self, ctx: &DoCtx<C>, f: impl Fn(&mut Self, &DoCtx<C>, Option<Expr>) -> R<Expr> + 'static) -> Syntax {
         let ctx = ctx.clone();
-        let i = self.fixed_elabs.len();
+        let i = self.fixed_scope.len();
+        self.fixed_scope.push(self.fixed_elab_base + self.fixed_elabs.len());
         self.fixed_elabs.push(Rc::new(move |me: &mut Self, ty: Option<Expr>| f(me, &ctx, ty)));
         Syntax::node(self.k.elab_to_syntax, vec![Syntax::atom("elabToSyntax%"), Syntax::node(self.k.num, vec![Syntax::atom(&i.to_string())])])
     }
 
     /// `doElabToSyntax f (postponeElabTerm · (m γ))`: `f` postponed.
     fn postpone_do(&mut self, ctx: &DoCtx<C>, f: impl Fn(&mut Self, &DoCtx<C>) -> R<Expr> + 'static) -> R<Expr> {
-        let stx = self.do_elab_to_syntax(ctx, move |me, ctx, _| f(me, ctx));
-        let mg = self.monad_app(ctx, ctx.block_ty);
-        self.postpone_elab_pub(&stx, Some(mg))
+        self.with_fixed_scope(|me| {
+            let stx = me.do_elab_to_syntax(ctx, move |me, ctx, _| f(me, ctx));
+            let mg = me.monad_app(ctx, ctx.block_ty);
+            me.postpone_elab_pub(&stx, Some(mg))
+        })
     }
 
     // The monad.
@@ -333,17 +396,37 @@ impl<C: Core> Elab<C> {
         DoCont { name: r, ty, k, dup: true }
     }
 
-    /// `DoElemCont.ensureHasTypeAt`.
+    /// `DoElemCont.ensureHasTypeAt`: under `errToSorry`, a mismatch is logged and the continuation gets its result
+    /// as an implementation-detail `have` of a synthetic `sorry`.
     fn ensure_cont_type(&mut self, dec: DoCont<C>, ty: Expr) -> R<DoCont<C>> {
         if self.do_def_eq_guarded(dec.ty, ty) {
             return Ok(dec);
         }
         let (a, b) = (self.m.instantiate_mvars(ty), self.m.instantiate_mvars(dec.ty));
-        err(format!(
+        let msg = format!(
             "Type mismatch. The `do` element has monadic result type {}\nbut the rest of the `do` block has monadic result type {}",
             self.show(a),
             self.show(b)
-        ))
+        );
+        if !self.err_to_sorry {
+            return err(msg);
+        }
+        let r = self.get_ref().clone();
+        self.log_at(&r, super::log::Severity::Error, msg.into())?;
+        let name = self.fresh_user_name("__r");
+        let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| {
+            let v = me.mk_sorry(dec.ty, true)?;
+            let lctx = me.m.lctx();
+            let r = (|| {
+                let x = me.m.push_impl_detail(dec.name, dec.ty, Some(v), true);
+                let body = (dec.k)(me, ctx)?;
+                let id = me.m.fvar_id(x);
+                me.m.mk_let_fvars(&[id], body, true)
+            })();
+            me.m.set_lctx(lctx);
+            r
+        });
+        Ok(DoCont { name, ty, k, dup: dec.dup })
     }
 
     /// `DoElemCont.ensureUnit`.
