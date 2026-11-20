@@ -154,6 +154,10 @@ impl<C: Core> Elab<C> {
     /// `evalTactic`: the tactic `stx` on `goals`, under its info node (`withTacticInfoContext`) with the unsolved
     /// goals before and after it.
     pub(super) fn eval_tactic(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        self.with_ref(stx, |me| me.eval_tactic_at(stx, goals))
+    }
+
+    fn eval_tactic_at(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         if stx.is_missing() || !self.info.enabled {
             return self.eval_tactic_core(stx, goals);
         }
@@ -721,7 +725,7 @@ impl<C: Core> Elab<C> {
                 // would leave the exporting context for a proof).
                 // The macro's `body` is hygienic: each expansion's hole is its own.
                 let body_id = self.m.n("body");
-                let k = self.named_mvars.len() as u64;
+                let k = self.m.num_mvars() as u64;
                 let body_id = self.m.st().names.num(body_id, k);
                 let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::ident(body_id)]);
                 let mut dargs = decl.args().to_vec();
@@ -1214,13 +1218,9 @@ impl<C: Core> Elab<C> {
     /// not an instance has its own tag appended to the goal's, unless that is anonymous.
     fn append_parent_tag(&mut self, g: u32, ms: &[Expr], bis: &[BI]) {
         let parent = self.m.mdecl(g).user_name;
-        let set_tag = |me: &mut Self, m: u32, tag: Name| {
-            let d = me.m.mdecl(m).clone();
-            me.m.redeclare_mvar(m, d.ty, d.lctx, d.kind, d.depth, tag);
-        };
         if ms.len() == 1 {
             let m = self.mvar_id(ms[0]);
-            set_tag(self, m, parent);
+            self.m.set_mvar_user_name(m, parent);
             return;
         }
         if parent == Name::ANON {
@@ -1233,7 +1233,7 @@ impl<C: Core> Elab<C> {
             }
             let cur = self.m.mdecl(m).user_name;
             let tag = super::hygiene::append_tag(&mut self.m.st().names, parent, cur);
-            set_tag(self, m, tag);
+            self.m.set_mvar_user_name(m, tag);
         }
     }
 
@@ -1919,7 +1919,7 @@ impl<C: Core> Elab<C> {
             let mut ctx = me.simp_ctx(false, &none, &none, g, false)?;
             ctx.cfg.arith = true;
             let mut main = vec![g];
-            me.simp_location_pub(&mut ctx, &none, &mut main)?;
+            me.simp_location(&mut ctx, &none, &mut main)?;
             me.prune(&mut main);
             if !main.is_empty() {
                 return err("simp +arith left a goal");

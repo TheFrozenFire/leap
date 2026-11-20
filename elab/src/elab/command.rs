@@ -9,6 +9,7 @@ use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
 
 /// A change to the parser's state a command made, applied by the driver before the next command is parsed.
+#[derive(Clone)]
 pub enum ParserEffect {
     Register(crate::parse::state::Entry, crate::parse::module::Kind),
     PushScope,
@@ -31,6 +32,7 @@ pub struct CommandEffects {
     pub commands: Vec<(HandlerCommand, HandlerScope)>,
 }
 
+#[derive(Clone)]
 pub enum HandlerCommand {
     Elaborate(Stx),
     /// Resume the handler after the preceding target's declarations have entered the environment.
@@ -138,8 +140,9 @@ impl<C: Core> Elab<C> {
         // `elabCommandUsing`'s `withInfoTreeContext`: the command's trees under its node, in its context.
         let s = stx.to_syntax();
         let el = super::info_tree::Elaborator::CommandKind(s.kind());
+        let reference = s.clone();
         let r = self.with_info_tree_context(
-            |me| me.elab_command_core(stx).and_then(|()| me.finish_command()),
+            |me| me.with_ref(&reference, |me| me.elab_command_core(stx).and_then(|()| me.finish_command())),
             |_, cs| super::info_tree::Tree::Context(super::info_tree::Context::Command, Box::new(super::info_tree::Tree::Node(super::info_tree::Info::Command { elaborator: el, stx: s }, cs))),
         );
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
@@ -172,26 +175,24 @@ impl<C: Core> Elab<C> {
         self.lean_meta_compile()?;
         let parsers = std::mem::take(&mut self.after_compile_parsers);
         self.lean_meta_parser_entries(&parsers)?;
+        self.publish_pending_entries();
         // Each in the context it was applied in, a declaration's continuing its name generator.
         let mut last: Option<(Name, Vec<usize>, usize)> = None;
-        for (decl, inst, name, ctx) in std::mem::take(&mut self.after_compile) {
+        for (decl, inst, ctx) in std::mem::take(&mut self.after_compile) {
             let idx = match &last {
                 Some((b, p, i)) if *b == ctx.aux_name_base && *p == ctx.aux_name_parents => (*i).max(ctx.aux_name_idx),
                 _ => ctx.aux_name_idx,
             };
-            let saved = (self.decl_attrs, self.aux_name_base, self.aux_name_idx, std::mem::take(&mut self.aux_name_parents), self.exporting());
+            let saved = (self.decl_attrs, self.aux_name_base, self.aux_name_idx, std::mem::take(&mut self.aux_name_parents));
             (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) =
                 (ctx.decl_attrs, ctx.aux_name_base, idx, ctx.aux_name_parents.clone());
-            self.set_exporting(ctx.exporting);
             let before = self.aux_decls.len();
-            let r = self.lean_attribute(decl, &inst, &name).and_then(|()| self.commit_aux_since(before));
+            let r = self.apply_attr(decl, &inst).and_then(|()| self.commit_aux_since(before));
             last = Some((ctx.aux_name_base, ctx.aux_name_parents, self.aux_name_idx));
-            let exporting;
-            (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents, exporting) = saved;
-            self.set_exporting(exporting);
+            (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) = saved;
             r?;
+            self.publish_pending_entries();
         }
-        self.publish_pending_entries();
         Ok(())
     }
 
@@ -320,6 +321,7 @@ impl<C: Core> Elab<C> {
         self.new_entries.clear();
         self.marked_meta.clear();
         self.module_matchers.clear();
+        self.eqn_thm_owner.clear();
         self.module_macros.clear();
         self.command_aux_name_idx = 1;
         self.module_aux_lemmas.clear();
@@ -1356,6 +1358,10 @@ impl<C: Core> Elab<C> {
             for a in attrs {
                 let a = me.expand_attr_instance(a)?;
                 if me.attr_after_compilation(&a) == after_compilation {
+                    if after_compilation {
+                        me.defer_attribute(decl, &a);
+                        continue;
+                    }
                     let before = me.aux_decls.len();
                     me.apply_attr(decl, &a)?;
                     me.commit_aux_since(before)?;
@@ -1469,7 +1475,7 @@ impl<C: Core> Elab<C> {
                     let attr = inst.arg(1);
                     let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
                     let entry = crate::parse::state::Entry::Parser { cat, decl, prio };
-                    self.after_compile_parsers.push((entry.clone(), kind));
+                    self.lean_meta_parser_entries(&[(entry.clone(), kind)])?;
                     self.effects.parser.push(ParserEffect::Register(entry, kind));
                     return Ok(());
                 }

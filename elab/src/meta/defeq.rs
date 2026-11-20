@@ -968,7 +968,7 @@ impl Meta {
         Ok(nm)
     }
     /// Lean's `LocalContext.isSubPrefixOf`: `a`'s variables, but for `extra`, are in `b` in their order.
-    fn is_sub_prefix(&self, mut a: super::Ctx, mut b: super::Ctx, extra: &[u32]) -> bool {
+    pub(super) fn is_sub_prefix(&self, mut a: super::Ctx, mut b: super::Ctx, extra: &[u32]) -> bool {
         // Reverse subsequence matching follows the contexts' persistent tails and stops at a shared prefix.
         while a.0 != 0 && a != b {
             let an = self.ctx_nodes[a.0 as usize];

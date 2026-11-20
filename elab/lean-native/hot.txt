@@ -19881,7 +19881,6 @@ Lean.Option.get._at_.Lean.formatRawTerm.spec_1
 Lean.Option.get._at_.Lean.getSanitizeNames.spec_0
 Lean.Option.get._at_.Lean.logAt._at_.Lean.log._at_.Lean.logInfo._at_._private.Lean.Meta.Tactic.Grind.EMatchTheorem.0.Lean.Meta.Grind.logPatternWhen.spec_2.spec_2.spec_3.spec_4
 Lean.Option.get._at_.Lean.logAt._at_.Lean.log._at_.Lean.logWarning._at_._private.Lean.Elab.Tactic.Grind.Param.0.Lean.Elab.Tactic.warnRedundantEMatchArg.spec_0.spec_0.spec_1.spec_5
-Lean.Option.get._at_.Lean.logAt._at_.Lean.logErrorAt._at_.Leap.logCommandError.spec_0.spec_0.spec_2
 Lean.Option.get._at_.Lean.logAt._at_.Lean.logWarningAt._at_.Lean.Linter.logLint._at_.Lean.Linter.checkAmbiguousOpen._at_.Lean.Elab.OpenDecl.elabOpenDecl._at_.Lean.Elab.Tactic.evalOpen.spec_3.spec_10.spec_17.spec_21.spec_36.spec_52
 Lean.Option.get._at_.Lean.useDiagnosticMsg.spec_0
 Lean.Option.get._at_.Leap.FrameSpec.coreContext.spec_0
@@ -37147,7 +37146,6 @@ Lean.addMessageContextFull._at_.Lean.addTrace._at_._private.Mathlib.Geometry.Man
 Lean.addMessageContextFull._at_.Lean.addTrace._at_._private.Mathlib.Tactic.CongrExclamation.0.applyCongrThm?.spec_0.spec_0
 Lean.addMessageContextFull._at_.Lean.logAt._at_.Lean.log._at_.Lean.logInfo._at_.Aeneas.Utils.explore_term.spec_0.spec_0.spec_1.spec_2
 Lean.addMessageContextFull._at_.Lean.logAt._at_.Lean.log._at_.Lean.logWarning._at_.Lean.checkPrivateInPublic._at_.Lean.resolveGlobalName._at_._private.Lean.ResolveName.0.Lean.resolveLocalName.loop._at_.Lean.resolveLocalName._at_.Lean.unresolveNameGlobalAvoidingLocals?._at_.Lean.unresolveNameGlobalAvoidingLocals._at_.Aeneas.Step.UsedTheorem.toSyntax.spec_0.spec_0.spec_1.spec_5.spec_10.spec_15.spec_21.spec_26.spec_28.spec_31
-Lean.addMessageContextFull._at_.Lean.logAt._at_.Lean.logErrorAt._at_.Lean.Elab.logException._at_.Leap.logCommandThrow.spec_0.spec_0.spec_1.spec_2
 Lean.addMessageContextFull._at_.Lean.logAt._at_.Lean.logInfoAt._at_.Lean.Elab.Command.elabCheckCore.spec_1.spec_1.spec_2
 Lean.addMessageContextFull._at_.Lean.throwError._at_.Aesop.BuiltinRules.intros.spec_2.spec_4
 Lean.addMessageContextFull._at_.Lean.throwError._at_.Aesop.BuiltinRules.subst.spec_0.spec_0
@@ -37182,7 +37180,6 @@ Lean.addMessageContextPartial._at_.Lean.addTrace._at_.Aesop.BaseRuleSet.trace.sp
 Lean.addMessageContextPartial._at_.Lean.addTrace._at_.Aesop.BaseRuleSet.trace.spec_4.spec_6._closed_3
 Lean.addMessageContextPartial._at_.Lean.addTrace._at_.Lean.IR.log.spec_0.spec_0._closed_0
 Lean.addMessageContextPartial._at_.Lean.addTrace._at_._private.Lean.Compiler.IR.Meta.0.Lean.IR.setClosureMeta.spec_0.spec_0._closed_0
-Lean.addMessageContextPartial._at_.Lean.logAt._at_.Lean.logErrorAt._at_.Leap.logCommandError.spec_0.spec_0.spec_1._redArg
 Lean.addMessageContextPartial._at_.Lean.logAt._at_.Lean.logInfoAt._at_.Lean.Meta.Tactic.TryThis.addSuggestion.spec_0.spec_0.spec_1
 Lean.addMessageContextPartial._at_.Lean.logAt._at_.Lean.logInfoAt._at_.Lean.Meta.Tactic.TryThis.addSuggestion.spec_0.spec_0.spec_1._closed_0
 Lean.addMessageContextPartial._at_.Lean.logAt._at_.Lean.logInfoAt._at_.Lean.Meta.Tactic.TryThis.addSuggestion.spec_0.spec_0.spec_1._closed_1
@@ -38674,14 +38671,11 @@ Lean.logAt._at_.Lean.log._at_.Lean.logWarning._at_._private.Aeneas.Tactic.Step.D
 Lean.logAt._at_.Lean.log._at_.Lean.logWarning._at_._private.Lean.Elab.Tactic.Grind.Param.0.Lean.Elab.Tactic.warnRedundantEMatchArg.spec_0.spec_0.spec_1._lam_0._closed_1
 Lean.logAt._at_.Lean.log._at_.Lean.logWarning._at_._private.Lean.Widget.UserWidget.0.Lean.Widget.initFn._@.Lean.Widget.UserWidget.1579414551._hygCtx._hyg.2.spec_3.spec_4.spec_5._closed_0
 Lean.logAt._at_.Lean.logErrorAt._at_.Lean.Elab.logException._at_.Lean.Elab.elabAttrs._at_.Lean.Elab.elabDeclAttrs._at_._private.Lean.Elab.LetRec.0.Lean.Elab.Term.mkLetRecDeclView.spec_8.spec_21.spec_32.spec_38.spec_42._redArg._lam_0._closed_0
-Lean.logAt._at_.Lean.logErrorAt._at_.Lean.Elab.logException._at_.Leap.logCommandThrow.spec_0.spec_0.spec_1._redArg._lam_0._closed_1
-Lean.logAt._at_.Lean.logErrorAt._at_.Lean.Elab.logException._at_.Leap.logCommandThrow.spec_0.spec_0.spec_1._redArg._lam_0._closed_2
 Lean.logAt._at_.Lean.logErrorAt._at_.Lean.Elab.logException._at_._private.Lean.Elab.Deriving.Basic.0.Lean.Elab.Term.mkInst.go.spec_3.spec_3.spec_6._redArg._lam_0._closed_0
 Lean.logAt._at_.Lean.logErrorAt._at_.Lean.Elab.logException._at_._private.Lean.Elab.Deriving.Basic.0.Lean.Elab.Term.mkInst.go.spec_3.spec_3.spec_6._redArg._lam_0._closed_7
 Lean.logAt._at_.Lean.logErrorAt._at_.Lean.Elab.logException._at_._private.Lean.Elab.SyntheticMVars.0.Lean.Elab.Term.resumePostponed.spec_5.spec_7.spec_14._redArg._lam_0._closed_0
 Lean.logAt._at_.Lean.logErrorAt._at_.Lean.Elab.logException._at_._private.Lean.Elab.Tactic.Induction.0.Lean.Elab.Tactic.ElimApp.evalAlts.applyPreTac.spec_0.spec_0.spec_2._redArg._lam_0._closed_0
 Lean.logAt._at_.Lean.logErrorAt._at_.Lean.Elab.logException._at_._private.Lean.Elab.Tactic.Simp.0.Lean.Elab.Tactic.elabSimpArg.spec_1.spec_2.spec_7._redArg._lam_0._closed_5
-Lean.logAt._at_.Lean.logErrorAt._at_.Leap.logCommandError.spec_0.spec_0
 Lean.logAt._at_.Lean.logErrorAt._at_._private.Lean.Elab.Inductive.0.Lean.Elab.Command.inductiveSyntaxToView.spec_6.spec_13._redArg._lam_0._closed_0
 Lean.logAt._at_.Lean.logInfoAt._at_.Lean.Elab.Command.elabCheckCore.spec_1.spec_1._redArg
 Lean.logAt._at_.Lean.logInfoAt._at_.Lean.Meta.Tactic.TryThis.addSuggestion.spec_0.spec_0
@@ -38702,7 +38696,6 @@ Lean.logAt._at_.Lean.logWarningAt._at_._private.Lean.Elab.InheritDoc.0.Lean.init
 Lean.logAt._at_.Lean.logWarningAt._at_._private.Mathlib.Tactic.Measurability.0.initFn._@.Mathlib.Tactic.Measurability.2556387689._hygCtx._hyg.2.spec_1.spec_2._lam_0._closed_1
 Lean.logAt._at_._private.Lean.Elab.Tactic.Grind.BuiltinTactic.0.Lean.Elab.Tactic.Grind.showStateAt.spec_1._redArg._lam_0._closed_0
 Lean.logAt._at_._private.Lean.Elab.Tactic.Grind.BuiltinTactic.0.Lean.Elab.Tactic.Grind.showStateAt.spec_1._redArg._lam_0._closed_1
-Lean.logErrorAt._at_.Leap.logCommandError.spec_0
 Lean.logInfo._at_._private.Lean.Elab.Print.0.Lean.Elab.Command.printAxiomLike.spec_0
 Lean.logInfoAt._at_.Lean.Elab.Command.elabCheckCore.spec_1
 Lean.markBorrowed
@@ -40035,7 +40028,6 @@ Leap.FrameSpec.options
 Leap.FrameSpec.termContext
 Leap.FrameSpec.termContext._closed_0
 Leap.FrameSpec.termContext._closed_1
-Leap.addCoreMessages
 Leap.addedInstances._closed_1
 Leap.advanceNGen
 Leap.attributeAfterCompilation
@@ -40185,8 +40177,6 @@ Leap.levelJson._closed_1
 Leap.levelJson._closed_2
 Leap.levelJson._closed_3
 Leap.levelJson._closed_5
-Leap.logCommandError
-Leap.logMessages
 Leap.macroExpansionInfo
 Leap.markTermStateRoot._redArg
 Leap.matchEqnsOf
@@ -40995,8 +40985,6 @@ List.mapM.loop._at_.Lean.Meta.Grind.preprocessTheorem.spec_0
 List.mapM.loop._at_.Lean.Meta.SimpTheorem.getValue.spec_1
 List.mapM.loop._at_.Lean.Meta.Sym.Simp.Theorem.rewrite.spec_1
 List.mapM.loop._at_.Lean.mkConst'.spec_1
-List.mapM.loop._at_.Leap.logMessages.spec_0
-List.mapM.loop._at_.Leap.logMessages.spec_0._closed_1
 List.mapM.loop._at_.Mathlib.Tactic.Choose._aux_Mathlib_Tactic_Choose___elabRules_Mathlib_Tactic_Choose_choose_1.spec_2._redArg
 List.mapM.loop._at_.Mathlib.Tactic.ComputeDegree.splitApply.spec_1
 List.mapM.loop._at_.Mathlib.Tactic.ComputeDegree.tryRfl.spec_2
@@ -58503,7 +58491,6 @@ _private.Init.Data.Array.Basic.0.Array.foldlMUnsafe.fold._at_.Lean.sortExprs.spe
 _private.Init.Data.Array.Basic.0.Array.foldlMUnsafe.fold._at_.Lean.unresolveNameGlobal?._at_.Lean.unresolveNameGlobalAvoidingLocals?._at_.Lean.PrettyPrinter.Delaborator.delabConst.spec_1.spec_2.spec_9
 _private.Init.Data.Array.Basic.0.Array.foldlMUnsafe.fold._at_.Leap.FrameSpec.termContext.spec_0
 _private.Init.Data.Array.Basic.0.Array.foldlMUnsafe.fold._at_.Leap.FrameSpec.termContext.spec_1
-_private.Init.Data.Array.Basic.0.Array.foldlMUnsafe.fold._at_.Leap.addCoreMessages.spec_0
 _private.Init.Data.Array.Basic.0.Array.foldlMUnsafe.fold._at_.Leap.cbvData.spec_3
 _private.Init.Data.Array.Basic.0.Array.foldlMUnsafe.fold._at_.Leap.cbvData.spec_4
 _private.Init.Data.Array.Basic.0.Array.foldlMUnsafe.fold._at_.Leap.cbvData.spec_4._closed_0

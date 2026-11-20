@@ -62,8 +62,11 @@ host_memory() { case $1 in host-k*) echo 10G ;; *) echo 14G ;; esac; }
 host_run() {
   local slot=$1
   shift
+  # The scope is named after the slot and the calling process (remote-$slot-$$-…), so that the caller can stop it: a
+  # scope outlives the process that started it.
   REMOTE_HOST_SLOT=$slot PATH="$REMOTE_DIR/host-bin:$PATH" RUSTFLAGS=${RUSTFLAGS:--Ctarget-cpu=x86-64-v3} \
-    /usr/bin/systemd-run --user --scope -q --slice="$(host_slice "$slot")" -p MemoryMax="$(host_memory "$slot")" -p MemorySwapMax=0 "$@"
+    /usr/bin/systemd-run --user --scope -q --collect --unit="remote-$slot-$$-$(date +%s%N)" --slice="$(host_slice "$slot")" -p MemoryMax="$(host_memory "$slot")" \
+    -p MemorySwapMax=0 "$@"
 }
 
 # seed_paths ROLE: what a VM of ROLE must have on its disk: the leap clone and the toolchains, and the shared data
@@ -446,14 +449,11 @@ sync_shared() {
   sig=$(shared_signature)
   [ "$(cat "$R/shared/$id" 2>/dev/null)" = "$sig" ] && return 0
   say "syncing shared data to $id"
-  # One rsync per top-level directory, each on a connection of its own: one ssh connection carries ~40 MB/s.
-  local root pids=() ok=0
-  for root in $(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u); do
-    (cd "$HOME/code/leap-scratch" && rsync -e "ssh -F $R/ssh/$id -o ControlPath=none" -aHR --delete --no-owner --no-group \
-      --filter="merge $REMOTE_DIR/shared.filter" "./$root" "$id:/home/agent/code/leap-scratch/") & pids+=($!)
-  done
-  for root in "${pids[@]}"; do wait "$root" || ok=1; done
-  [ $ok = 0 ] || return 1
+  # One rsync per top-level directory, each on a connection of its own (one ssh connection carries ~40 MB/s), six at a
+  # time: sshd drops new connections at random beyond ten being set up at once.
+  sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u |
+    (cd "$HOME/code/leap-scratch" && xargs -P 6 -I{} rsync -e "ssh -F $R/ssh/$id -o ControlPath=none" -aHR --delete --no-owner \
+      --no-group --filter="merge $REMOTE_DIR/shared.filter" "./{}" "$id:/home/agent/code/leap-scratch/") || return 1
   echo "$sig" > "$R/shared/$id"
 }
 
@@ -566,13 +566,31 @@ shared_generation() { cat "$R/shared-generation" 2>/dev/null || echo 0; }
 # that holds the lock for its children (REMOTE_SHARED_HELD).
 shared_read_lock() {
   [ -z "${REMOTE_SHARED_WRITER:-}" ] && [ -z "${REMOTE_SHARED_HELD:-}" ] || return 0
+  shared_wait_writer
+  exec {SHARED_FD}>> "$R/shared.lock"
+  flock -s "$SHARED_FD"
+}
+
+# shared_writer_pending: the pid of a regeneration of the shared data that is pending or running, if any; nothing for
+# the regeneration's own jobs and those that hold the shared data already.
+shared_writer_pending() {
+  [ -z "${REMOTE_SHARED_WRITER:-}" ] && [ -z "${REMOTE_SHARED_HELD:-}" ] || return 1
+  local f pid
+  for f in "$R"/shared.pending.d/* "$R/shared.pending"; do
+    # shared.pending: the mark of writers started before shared.pending.d (it goes once none of them is left).
+    case $f in */shared.pending) pid=$(cat "$f" 2> /dev/null) ;; *) pid=${f##*/} ;; esac
+    [ -n "$pid" ] && kill -0 "$pid" 2> /dev/null && { echo "$pid"; return 0; }
+  done
+  return 1
+}
+
+# shared_wait_writer: wait while a regeneration of the shared data is pending or running.
+shared_wait_writer() {
   local pid waited=
-  while pid=$(cat "$R/shared.pending" 2>/dev/null) && kill -0 "$pid" 2>/dev/null; do
+  while pid=$(shared_writer_pending); do
     [ -n "$waited" ] || { say "a shared-data regeneration (pid $pid) is pending or running; waiting"; waited=1; }
     sleep 10
   done
-  exec {SHARED_FD}>> "$R/shared.lock"
-  flock -s "$SHARED_FD"
 }
 
 shared_read_unlock() { [ -z "${SHARED_FD:-}" ] || { exec {SHARED_FD}>&-; SHARED_FD=; }; }

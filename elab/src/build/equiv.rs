@@ -34,6 +34,8 @@ pub struct Report {
     pub extra_records: Vec<String>,
     /// The renaming's pairs of an auxiliary name of stock's and a different name of ours.
     pub renamed: Vec<(Name, Name)>,
+    /// Renamings of two actual, structurally matched declarations in this module.
+    pub matched_renames: Vec<(Name, Name)>,
     /// The auxiliary constants of stock's and of ours the renaming pairs with none of the other side's.
     pub one_sided: [Vec<Name>; 2],
     /// The auxiliary theorems stock's and our definition bodies use (with those their statements use): free proofs.
@@ -417,6 +419,17 @@ fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free:
         r.free = aux_thms.clone();
         r.renamed = rn.map.iter().filter(|(a, b)| a != b).map(|(&a, &b)| (a, b)).collect();
         r.renamed.sort_by_key(|&(a, _)| st.names.display(a).to_string());
+        // A pair established by a reference can name a different or absent declaration.
+        // Check its full declaration under the same renaming (also for many-to-one copies).
+        for &(a, b) in &r.renamed {
+            let (Some(x), Some(y)) = (stock_by_name.get(&a), by_name.get(&b)) else { continue };
+            if rn.aux_thms[0].contains(&a) || !paired.contains(&b) { continue; }
+            let cp = rn.trail.len();
+            if rn.difference(x, y).is_none() && !rn.trail[cp..].iter().any(|u| matches!(u, Undo::Map(n) if rn.map[n] != *n)) {
+                r.matched_renames.push((a, b));
+            }
+            rn.rollback(cp);
+        }
     }
     r
 }
@@ -661,9 +674,12 @@ fn scoped_skeleton(v: &serde_json::Value) -> (String, Vec<String>) {
 /// record of.
 pub fn visibility(m: &crate::meta::Meta, consts: &[&Const]) -> serde_json::Value {
     use crate::modules::Exported;
+    let modules = m.modules.as_ref().expect("file build module table");
+    let current = modules.current.expect("active file build module");
+    if !modules.is_module(current) { return serde_json::json!({"module": false}); }
     let (mut absent, mut axioms, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
     for c in consts {
-        let form = m.modules.as_ref().and_then(|ms| ms.exported_form(ms.current?, m.env.index_of(c.name)?));
+        let form = m.env.index_of(c.name).and_then(|i| modules.exported_form(current, i));
         let n = crate::run::name_json(&m.st.names, c.name);
         match form {
             Some(Exported::Absent) => absent.push(n),
@@ -1030,6 +1046,32 @@ fn show_level(st: &Store, l: crate::level::Level) -> String {
 #[cfg(test)]
 mod diagnostic_tests {
     use super::*;
+
+    #[test]
+    fn stand_in_renames_require_matching_local_declarations() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let one = st.lv.of_nat(1);
+        let ty = st.sort(one);
+        let public = st.names.of("root");
+        let and = st.names.of("And");
+        let and = st.cnst(and, &[]);
+        let stock = ["f._simp_1", "g._aux_1", "external._aux_1"].map(|n| st.names.of(n));
+        let ours = ["f._simp_2", "g._aux_2", "external._aux_2"].map(|n| st.names.of(n));
+        let axiom = |name, ty| Const { name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false };
+        let mut declarations_for = |names: [Name; 3], second_type| {
+            let [a, b, external] = names.map(|n| st.cnst(n, &[]));
+            let right = st.apps(and, &[b, external]);
+            let root = st.apps(and, &[a, right]);
+            [axiom(public, root), axiom(names[0], prop), axiom(names[1], second_type)]
+        };
+        let left = declarations_for(stock, prop);
+        let right = declarations_for(ours, ty);
+        let report = declarations(&st, &left, &right);
+        assert_eq!(report.renamed.len(), 3);
+        assert_eq!(report.differ, [(stock[1], "type")]);
+        assert_eq!(report.matched_renames, [(stock[0], ours[0])]);
+    }
 
     #[test]
     fn term_diagnostic_locates_the_first_changed_application_argument() {

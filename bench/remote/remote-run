@@ -29,6 +29,8 @@ ran=
 tmps=()
 finish() {
   local status=$?
+  # A connection lost while the VM was being prepared (ssh's and rsync's 255) is the VM's failure: it runs again.
+  if [ -z "$ran" ] && [ "$status" = 255 ] && [ -n "${id:-}" ] && ! is_host "$id"; then lost preparation; fi
   [ -n "$ran" ] || [ "$status" != 0 ] || status=1
   [ -n "$ran" ] || say "failed before running the command"
   [ -z "${id:-}" ] || vm_release "$id"
@@ -36,8 +38,9 @@ finish() {
   exit "$status"
 }
 trap finish EXIT
-# A build or job lost with its VM (follow.py's exit 254: the VM stopped, crashed or rebooted under it) runs once more,
-# on another slot: nothing of it was copied back yet. A second loss gives up (255).
+# A build or job lost with its VM (follow.py's exit 254: the VM stopped, crashed or rebooted under it), or its
+# preparation (a dropped connection), runs once more, on another slot: nothing of it was copied back yet. A second loss
+# gives up (255).
 lost() {
   [ -z "${REMOTE_LOST:-}" ] || { say "the $1 was lost again; giving up"; exit 255; }
   say "the $1 was lost with $id (Boat's last reboot of it: $(bo info "$id" | jq -r '.sandbox.lastReboot | "\(.at // "none") \(.reason // "")"')); running everything again, on another slot when the role has one"
@@ -48,14 +51,26 @@ lost() {
   rm -f "${tmps[@]}"
   REMOTE_LOST=$id exec "$0" "${args[@]}"
 }
-lease_up "$role" "$key"
-id=$LEASED
+# A job that reads the shared data waits for a pending regeneration before it leases a slot, and gives a slot back
+# when one turns up meanwhile: the regeneration waits for its readers, and its own jobs need slots.
+while :; do
+  [ "$role" = kernel ] || [ -z "$shared" ] || shared_wait_writer
+  lease_up "$role" "$key"
+  id=$LEASED
+  [ "$role" != kernel ] && [ -n "$shared" ] && shared_writer_pending > /dev/null || break
+  say "a shared-data regeneration became pending; giving $id back until it ends"
+  vm_release "$id"
+  exec {LEASE_FD}>&-
+  id=
+done
 say "$id ($role) for $top at ${sha:0:12}"
 
 # On a host slot the job runs in place, in the caller's checkout and on the host's shared data, which it holds (shared)
 # for its whole run.
 if is_host "$id"; then
   generation=none
+  # Stopping remote-run stops the job's scope (host_run's), which would outlive it.
+  trap 'systemctl --user stop "remote-$id-$$-*" 2> /dev/null; exit 130' INT TERM HUP
   if [ "$role" != kernel ]; then
     if [ -n "$shared" ]; then
       shared_read_lock

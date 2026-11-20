@@ -95,7 +95,8 @@ enum Form {
 
 impl Form {
     /// What the function must take owned or borrowed, by argument (`b` borrowed, `o` owned, `-` either), or `B` for
-    /// every object argument borrowed: the loader checks it. Forms reading scalars only have no requirement.
+    /// every object argument borrowed: the loader checks it against the primitive's typed signature (`Rt::signature`;
+    /// its declaration's for one not typed yet). Forms reading scalars only have no requirement.
     fn rule(self) -> Option<String> {
         if let Form::Host(bi) = self {
             return Some(format!("H:{bi:?}"));

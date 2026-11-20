@@ -8,6 +8,7 @@ use lean_rt::name::name_string;
 use lean_rt::obj::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use lean_rt::native::hex;
 
 /// The functions placed together in an environment's library (`lean_hot`), so that a run's code fills few pages: those
 /// that ran in the workloads leap is measured on, as `LEAP_NATIVE=profile` reports them (`profile-env.sh`).
@@ -149,10 +150,6 @@ pub fn compile(bin: &Path, ll: &Path, obj: &Path, frame_pointers: bool) -> Resul
     let _ = std::fs::remove_file(&bc);
     let _ = std::fs::remove_file(ll);
     Ok(())
-}
-
-pub fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 

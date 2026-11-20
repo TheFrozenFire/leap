@@ -8,6 +8,12 @@
 set -euo pipefail
 H=/home/agent
 sudo sysctl -q kernel.perf_event_paranoid=1
+# sshd's default MaxStartups (10:30:100) drops new connections at random once ten are being set up, which parallel
+# syncs and job streams reach.
+if [ ! -f /etc/ssh/sshd_config.d/90-leap.conf ]; then
+  echo 'MaxStartups 100:30:200' | sudo tee /etc/ssh/sshd_config.d/90-leap.conf > /dev/null
+  sudo systemctl reload ssh 2> /dev/null || sudo systemctl reload sshd
+fi
 echo kernel.perf_event_paranoid=1 | sudo tee /etc/sysctl.d/90-perf.conf > /dev/null
 [ -d $H ] || sudo mkdir $H
 [ "$(stat -c %U $H)" = user ] || sudo chown user:user $H

@@ -352,19 +352,21 @@ public partial def dumpConstant (c : Name) : M Unit := do
       ])
     ]
   | .defnInfo val => do
-    dumpDeps val.type
-    dumpDeps val.value
-    dumpObj [
-      ("def", Json.mkObj [
-        ("name", ← dumpName val.name),
-        ("levelParams", ← dumpUparams val.levelParams),
-        ("type", ← dumpExpr val.type),
-        ("value", ← dumpExpr val.value),
-        ("hints", val.hints.toJson),
-        ("safety", val.safety.toJson),
-        ("all", ← dumpNames val.all)
-      ])
-    ]
+    if val.safety != .safe && val.all matches _ :: _ :: _ then
+      -- A mutualDefnDecl is installed as one block. A selected root can reach
+      -- only one member through its body, even though its `all` names the rest.
+      let own := (← get).own
+      let env := (← read).env
+      let members ← val.all.mapM fun n => do
+        let some (.defnInfo d) := own.find? n <|> env.find? n
+          | throw <| IO.userError s!"missing member {n} of mutual definition {c}"
+        modify fun st => { st with visitedConstants := st.visitedConstants.insert n }
+        pure d
+      -- Emit every external dependency before the consecutive definition records.
+      let fields ← members.mapM defFields
+      fields.forM dumpObj
+    else
+      dumpObj (← defFields val)
   | .opaqueInfo val => do
     dumpDeps val.type
     dumpDeps val.value
@@ -503,6 +505,20 @@ where
   dumpDeps e := do
     for c in e.getUsedConstants do
       dumpConstant c
+  defFields (val : DefinitionVal) : M (List (String × Json)) := do
+    dumpDeps val.type
+    dumpDeps val.value
+    return [
+      ("def", Json.mkObj [
+        ("name", ← dumpName val.name),
+        ("levelParams", ← dumpUparams val.levelParams),
+        ("type", ← dumpExpr val.type),
+        ("value", ← dumpExpr val.value),
+        ("hints", val.hints.toJson),
+        ("safety", val.safety.toJson),
+        ("all", ← dumpNames val.all)
+      ])
+    ]
   /- Return these for inclusion inline with the exported `recInfo`. -/
   dumpRecRule (rule : RecursorRule) : M Json := do
     return Json.mkObj [

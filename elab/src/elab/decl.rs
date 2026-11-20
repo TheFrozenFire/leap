@@ -59,6 +59,7 @@ pub struct Elaborated {
 }
 
 /// An entry of the elaboration data an auxiliary declaration replaced.
+#[derive(Clone)]
 pub enum AuxRestore {
     Matcher(Name, Option<crate::info::MatcherInfo>),
     Sparse(Name, Option<crate::info::SparseCasesOnInfo>),
@@ -67,6 +68,7 @@ pub enum AuxRestore {
 
 /// A declaration the elaboration of the current one added (a matcher, a `where` helper, an equation lemma), under
 /// the name Lean gives it.
+#[derive(Clone)]
 pub struct AuxDecl {
     pub name: Name,
     pub lparams: Vec<Name>,
@@ -269,7 +271,7 @@ impl<C: Core> Elab<C> {
             let user = me.private_to_user_name(x);
             me.m.is_hidden(x) || me.m.is_hidden(user)
         };
-        let taken = |me: &mut Self, x: Name| me.aux_decls.iter().any(|d| d.name == x) || (!hidden(me, x) && me.m.env().get(x).is_some());
+        let taken = |me: &mut Self, x: Name| me.aux_decls.iter().any(|d| d.name == x) || (!hidden(me, x) && me.m.sees_name(x));
         if taken(self, n) {
             return true;
         }
