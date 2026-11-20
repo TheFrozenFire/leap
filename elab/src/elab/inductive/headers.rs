@@ -72,6 +72,8 @@ impl<C: Core> Elab<C> {
             Some(spec.arg(1))
         } else if spec.nargs() != 0 {
             Some(spec.arg(0).arg(1))
+        } else if let super::Ctors::Structure { view, .. } = view.ctors {
+            view.legacy_result.clone()
         } else {
             None
         };

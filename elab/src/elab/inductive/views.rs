@@ -1,9 +1,9 @@
 //! Source references the mutual inductive driver publishes before elaborating any of its members.
-use super::{FieldDefaultSyntax, StructureView, StructureFieldView, StructureFields};
+use super::{FieldDefaultSyntax, StructureView, StructureFieldView, StructureFields, StructureParentView};
 use crate::core::Core;
 use crate::expr::BI;
 use crate::elab::Elab;
-use crate::meta::{R, err};
+use crate::meta::{ErrMsg, Ex, HintSuggestion, R, err};
 use crate::name::Name;
 use crate::syntax::{Node, Syntax};
 use rustc_hash::FxHashMap;
@@ -18,30 +18,76 @@ struct DeclRef {
 }
 
 impl<C: Core> Elab<C> {
-    pub(in crate::elab) fn structure_ctor_name(&mut self, owner: Name, block: &Syntax) -> R<Name> {
-        let force_private = self.module_file && block.arg(2).arg(0).args().iter().any(|f| f.arg(0).arg(2).has_atom("private"));
-        let opt = block.arg(1);
-        let (id, private) = if opt.nargs() == 0 {
-            (self.m.n("mk"), force_private)
-        } else {
-            let ctor = opt.arg(0);
+    fn structure_visibility_error(&self, message: &str, whole: &Syntax, hint: &str,
+        edit: Option<HintSuggestion>) -> Ex {
+        let mut msg = ErrMsg::from(message);
+        if let Some(edit) = edit {
+            let mods = whole.arg(0).set_arg(0, Syntax::node(self.k.null, Vec::new()));
+            let edit = edit.with_preview(whole.set_arg(0, mods));
+            msg = msg.with_hint(self.m.lctx(), whole.clone(), hint, vec![edit]);
+        }
+        Ex::Error(msg)
+    }
+
+    fn redundant_private(&self, whole: &Syntax, description: &str, hint: &str) -> Ex {
+        let mods = whole.arg(0);
+        let edit = matches!(mods.head_info(), Some(crate::syntax::Info::Orig { .. }))
+            .then(|| mods.arg(2).range_with_trailing()).flatten()
+            .map(|span| HintSuggestion::text("", span).with_title("Delete `private` modifier"));
+        self.structure_visibility_error(description, whole, hint, edit)
+    }
+
+    fn require_private_ctor(&self, ctor: &Syntax) -> Ex {
+        let edit = (|| {
+            if !matches!(ctor.head_info(), Some(crate::syntax::Info::Orig { .. })) { return None; }
             let mods = ctor.arg(0);
-            if mods.args().iter().enumerate().any(|(i, m)| i != 0 && i != 2 && m.nargs() > 0) {
-                return err("structure constructor modifiers not supported yet");
-            }
-            let private = mods.arg(2).has_atom("private");
-            if !private && force_private {
-                return err("Constructor must be `private` because one or more of this structure's fields are `private`");
-            }
-            (ctor.arg(1).ident_name().unwrap_or(Name::ANON), private)
-        };
-        let name = self.m.st().names.append_scoped(owner, id);
-        Ok(if private { self.mk_private_name(name) } else { name })
+            let visibility = mods.arg(2);
+            let (replacement, span) = if let (Some(start), Some(end)) = (visibility.head_pos(), visibility.tail_end()) {
+                ("private", start..end)
+            } else {
+                let pos = mods.arg(0).range_with_trailing().map(|r| r.end)
+                    .or_else(|| mods.head_pos()).or_else(|| ctor.arg(1).head_pos())?;
+                ("private ", pos..pos)
+            };
+            Some(HintSuggestion::text(replacement, span).with_title("Mark constructor private"))
+        })();
+        self.structure_visibility_error("Constructor must be `private` because one or more of this structure's fields are `private`",
+            ctor, "Mark constructor as `private`", edit)
     }
 
     pub(in crate::elab) fn structure_view(&mut self, cmd: &Syntax, owner: Name) -> R<Rc<StructureView>> {
         let reference = cmd.arg(1);
         let body = reference.arg(4);
+        let extends = reference.arg(3).arg(0);
+        let result = extends.arg(2).arg(0);
+        let legacy_result = if result.is_missing() { None } else {
+            let before_extends = reference.arg(2).arg(1).nargs() != 0;
+            let severity = if before_extends { crate::elab::log::Severity::Error } else { crate::elab::log::Severity::Warning };
+            let message = if before_extends {
+                "Unexpected additional resulting type. The syntax is now `structure S : Type extends P` rather than `structure S extends P : Type`."
+            } else {
+                "The syntax is now `structure S : Type extends P` rather than `structure S extends P : Type`"
+            };
+            self.log_at(&result, severity, format!("{message}\n\nNote: The purpose of this change is to accommodate `structure S extends toP : P` syntax for naming parent projections.").into())?;
+            (!before_extends).then(|| result.arg(1))
+        };
+        let mut parents = Vec::new();
+        for parent in extends.arg(1).args().iter().step_by(2) {
+            let id = parent.arg(0).arg(0);
+            let names = if let Some(raw) = id.ident_name() {
+                let names = &self.m.st_ref().names;
+                let name = names.erase_macro_scopes(raw);
+                if !names.prefix(name).is_anon() {
+                    return self.with_ref(&id, |me| err(format!("Invalid parent projection name `{}`: Name must be atomic", me.m.st_ref().names.display(name))));
+                }
+                Some((raw, name))
+            } else { None };
+            let projection = if names.is_some() { id } else { parent.clone() };
+            parents.push(StructureParentView { reference: parent.clone(), projection, names, ty: parent.arg(1) });
+        }
+        if body.arg(0).atom_val() == Some(":=") {
+            self.lean_builtin_command("Leap.structureDeprecatedSyntax", "structure syntax", false, &reference.to_stx())?;
+        }
         let mut fields = Vec::new();
         let private_owner = cmd.arg(0).arg(2).has_atom("private");
         for field in body.arg(2).arg(0).args() {
@@ -63,7 +109,10 @@ impl<C: Core> Elab<C> {
                 if mods.arg(1).nargs() > 0 { return err("Invalid attribute: Attributes cannot be added to fields"); }
                 let private = mods.arg(2).has_atom("private");
                 let protected = mods.arg(3).has_atom("protected");
-                if private && private_owner { return err("Field cannot be marked `private` because it is already in a `private` structure"); }
+                if private && private_owner {
+                    return Err(me.redundant_private(field, "Field cannot be marked `private` because it is already in a `private` structure",
+                        "Remove `private` modifier from field"));
+                }
                 if protected && private_owner { return err("Field cannot be marked `protected` because this structure is `private`"); }
                 let spec = sig.arg(1);
                 let ty = if spec.kind() == me.k.type_spec { Some(spec.arg(1)) }
@@ -87,12 +136,39 @@ impl<C: Core> Elab<C> {
                 Ok(())
             })?;
         }
-        let ctor = self.structure_ctor_name(owner, &body)?;
+        let force_private = self.module_file && fields.iter().any(|field| field.private);
+        let explicit = body.arg(1);
+        let ctor = if explicit.nargs() == 0 {
+            let mk = self.m.n("mk");
+            let name = self.m.st().names.append_scoped(owner, mk);
+            if force_private { self.mk_private_name(name) } else { name }
+        } else {
+            let syntax = explicit.arg(0);
+            self.with_ref(&syntax, |me| {
+                let mods = syntax.arg(0);
+                Self::check_valid_ctor_modifiers(&mods)?;
+                let private = mods.arg(2).has_atom("private");
+                let protected = mods.arg(3).has_atom("protected");
+                if private && private_owner {
+                    return Err(me.redundant_private(&syntax, "Constructor cannot be marked `private` because it is already in a `private` structure",
+                        "Remove `private` modifier from constructor"));
+                }
+                if protected && private_owner {
+                    return err("Constructor cannot be `protected` because this structure is `private`");
+                }
+                if !private && force_private { return Err(me.require_private_ctor(&syntax)); }
+                let name = me.user_ctor_name(owner, &syntax.arg(1), &mods);
+                if protected {
+                    me.new_entries.push(crate::record::Record::Tag(crate::record::Tag::Protected, name));
+                }
+                Ok(name)
+            })?
+        };
         if let Some(field) = fields.iter().find(|f| f.decl == ctor) {
             return self.with_ref(&field.id, |me| err(format!("Invalid field name `{}`: This is the name of the structure constructor",
                 me.m.st_ref().names.display(field.name))));
         }
-        Ok(Rc::new(StructureView { reference, ctor, fields }))
+        Ok(Rc::new(StructureView { reference, ctor, parents, legacy_result, fields }))
     }
 
     pub(in crate::elab) fn declaration_range_entry(&self, name: Name, range: &Syntax, selection: &Syntax) -> Syntax {

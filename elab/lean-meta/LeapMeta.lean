@@ -1887,6 +1887,11 @@ def inductiveDeprecatedSyntax : Command.CommandElab := fun keyword =>
   Linter.logLintIf Linter.linter.deprecated keyword
     "`inductive ... :=` has been deprecated in favor of `inductive ... where`"
 
+def structureDeprecatedSyntax : Command.CommandElab := fun stx => withRef stx[0] do
+  let cmd := if stx[0].getKind == ``Parser.Command.classTk then "class" else "structure"
+  Linter.logLintIf Linter.linter.deprecated stx[4][0]
+    s!"`{cmd} ... :=` has been deprecated in favor of `{cmd} ... where`."
+
 /-- Enable realizations in the current environment for the given declarations of an inductive block. -/
 def enableInductiveRealizations : Command.CommandElab := fun names => Command.liftCoreM do
   for id in names.getArgs do

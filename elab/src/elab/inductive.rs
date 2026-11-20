@@ -41,7 +41,16 @@ pub(super) enum Ctors<'a> {
 pub(super) struct StructureView {
     pub reference: Syntax,
     pub(super) ctor: Name,
+    parents: Vec<StructureParentView>,
+    legacy_result: Option<Syntax>,
     pub(super) fields: Vec<StructureFieldView>,
+}
+
+struct StructureParentView {
+    reference: Syntax,
+    projection: Syntax,
+    names: Option<(Name, Name)>,
+    ty: Syntax,
 }
 
 pub(super) struct StructureFieldView {
@@ -513,7 +522,6 @@ impl<C: Core> Elab<C> {
         mutual: &[Expr],
     ) -> R<(Constructor, StructureState)> {
         let opt = view.reference.arg(4).arg(1);
-        let parents = view.reference.arg(3);
         let cname = view.ctor;
         let lctx = self.m.lctx();
         let state = StructureState {
@@ -528,11 +536,9 @@ impl<C: Core> Elab<C> {
         };
         let mut parents_with_locals = Vec::new();
         let mut defaults = Vec::new();
-        if parents.nargs() > 0 {
-            for p in parents.arg(0).arg(1).args().iter().filter(|p| p.atom_val().is_none()) {
-                let parent = self.with_ref(p, |me| me.structure_parent(p, class, &mut members, result, mutual, &parents_with_locals))?;
-                if let Some(parent) = parent { parents_with_locals.push(parent); }
-            }
+        for parent in &view.parents {
+            let entry = self.with_ref(&parent.reference, |me| me.structure_parent(parent, class, &mut members, result, mutual, &parents_with_locals))?;
+            if let Some(entry) = entry { parents_with_locals.push(entry); }
         }
         self.record_copied_fields(name, &members)?;
         members.inherited = members.names.len();
@@ -985,43 +991,32 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `withParent` for a direct `extends` entry.
-    fn structure_parent(&mut self, p: &Syntax, class: bool, members: &mut StructureFields, result: Expr, mutual: &[Expr], direct: &[OpenParent]) -> R<Option<OpenParent>> {
-        let t = self.elab_type(&p.arg(1))?;
+    fn structure_parent(&mut self, p: &StructureParentView, class: bool, members: &mut StructureFields, result: Expr, mutual: &[Expr], direct: &[OpenParent]) -> R<Option<OpenParent>> {
+        let t = self.elab_type(&p.ty)?;
         self.synthesize(Postpone::No)?;
         let t = self.m.instantiate_mvars(t);
         let t = self.m.whnf(t);
         let head = self.m.st_ref().app_fn(t);
         if head == self.m.st_ref().app_fn(result) {
-            self.log_at(p, super::log::Severity::Warning, "Structure extends itself; skipping".into())?;
+            self.log_at(&p.reference, super::log::Severity::Warning, "Structure extends itself; skipping".into())?;
             return Ok(None);
         }
         if mutual.contains(&head) {
             return err("Structure cannot extend types defined in the same mutual block");
         }
         let E::Const(pn, _) = self.m.st_ref().get(head) else { return err("expected a structure") };
-        let (raw_proj, proj) = match p.arg(0).nargs() {
-            0 => {
-                let names = &self.m.st_ref().names;
-                let last = names.last_str(names.erase_macro_scopes(pn)).unwrap_or_default().to_string();
-                let name = self.m.n(&format!("to{last}"));
-                (name, name)
-            }
-            _ => {
-                let Some(raw) = p.arg(0).arg(0).ident_name() else { return err("parent projection name") };
-                let names = &self.m.st_ref().names;
-                let name = names.erase_macro_scopes(raw);
-                if !names.prefix(name).is_anon() {
-                    return err(format!("parent projection name '{}' must be atomic", names.display(name)));
-                }
-                (raw, name)
-            }
-        };
+        let (raw_proj, proj) = p.names.unwrap_or_else(|| {
+            let names = &self.m.st_ref().names;
+            let last = names.last_str(names.erase_macro_scopes(pn)).unwrap_or_default();
+            let name = self.m.n(&format!("to{last}"));
+            (name, name)
+        });
         let bi = if class && self.m.info().classes.contains_key(&pn) { BI::Inst } else { BI::Default };
-        let named = p.arg(0).nargs() > 0;
-        let reference = if named { p.arg(0).arg(0) } else { p.clone() };
+        let named = p.names.is_some();
+        let reference = p.projection.clone();
         if direct.iter().any(|x| x.structure == pn) {
             let parent = self.m.st_ref().names.display(pn);
-            self.log_at(p, super::log::Severity::Warning, format!("Duplicate parent structure `{parent}`; skipping").into())?;
+            self.log_at(&p.reference, super::log::Severity::Warning, format!("Duplicate parent structure `{parent}`; skipping").into())?;
             return Ok(None);
         }
         if direct.iter().any(|x| x.field == proj) {

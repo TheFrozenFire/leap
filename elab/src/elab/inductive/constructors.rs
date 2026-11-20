@@ -35,6 +35,15 @@ impl<C: Core> Elab<C> {
         if parent_private && protected {
             return err("Constructor cannot be `protected` because it is in a `private` inductive datatype");
         }
+        Self::check_valid_ctor_modifiers(mods)?;
+        let id = ctor.arg(3).ident_name().unwrap_or(Name::ANON);
+        if coinductive && self.m.st_ref().names.has_macro_scopes(id) {
+            return err("Coinductive predicates are not allowed inside of macro scopes");
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_valid_ctor_modifiers(mods: &Syntax) -> R<()> {
         if mods.arg(4).has_atom("noncomputable") {
             return err("Invalid modifier: Constructors cannot be marked as `noncomputable`");
         }
@@ -46,10 +55,6 @@ impl<C: Core> Elab<C> {
         }
         if mods.arg(1).nargs() != 0 {
             return err("Invalid attribute: Attributes cannot be added to constructors");
-        }
-        let id = ctor.arg(3).ident_name().unwrap_or(Name::ANON);
-        if coinductive && self.m.st_ref().names.has_macro_scopes(id) {
-            return err("Coinductive predicates are not allowed inside of macro scopes");
         }
         Ok(())
     }

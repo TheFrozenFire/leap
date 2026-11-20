@@ -957,7 +957,7 @@ impl<C: Core> Elab<C> {
                     let doc = ctor.arg(0).arg(0);
                     let id = ctor.arg(1);
                     if id.is_ident() {
-                        let n = self.structure_ctor_name(name, &d.arg(4))?;
+                        let n = self.user_ctor_name(name, &id, &ctor.arg(0));
                         if doc.nargs() > 0 {
                             docs.push(self.inductive_doc(n, id.clone(), ctor.arg(2), doc.arg(0)));
                         }
