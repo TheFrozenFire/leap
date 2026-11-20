@@ -2527,6 +2527,16 @@ mod apply_tests {
         assert_eq!(el.m.fdecl(locals[1]).bi, BI::Implicit);
         assert_eq!(el.m.mdecl(el.mvar_id(sibling)).lctx, original_ctx);
         assert_eq!(el.m.fdecl(el.m.fvar_id(h)).val, Some(value));
+
+        // A tactic's result returns to the declaration that closes its section parameters.
+        el.m.set_lctx(original_ctx);
+        let old_h = el.m.fvar_id(h);
+        let refined_h = el.m.st.fvar(locals[1]);
+        let uses = el.used_vars(&[original, old_h], &[refined_h, target]);
+        assert_eq!(uses, vec![old_h, original]);
+        let ordered: Vec<_> = [original, old_h].into_iter().filter(|x| uses.contains(x)).collect();
+        let closed = el.m.mk_binding(true, &ordered, refined_h, false).unwrap();
+        assert!(!el.m.st.has_fvar(closed));
         el.m.restore(saved);
         assert_eq!(el.m.mdecl(g).lctx, original_ctx);
         assert_eq!(el.m.mdecl(g).ty, local);

@@ -1439,6 +1439,8 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Free variables in occurrence order, using each Lean FVarId's declaration in
+    /// the receiving context. Terms from saved tactic contexts may use another version.
     pub fn fvars_of(&mut self, e: Expr) -> Vec<u32> {
         let e = self.m.instantiate_mvars(e);
         let mut out = Vec::new();
@@ -1450,6 +1452,11 @@ impl<C: Core> Elab<C> {
             }
             match self.m.st().get(e) {
                 E::FVar(x) => {
+                    let x = if self.m.st_ref().fvar_alias.is_empty() {
+                        x
+                    } else {
+                        self.m.local_fvar(self.m.lctx(), x).unwrap_or(x)
+                    };
                     if !out.contains(&x) {
                         out.push(x)
                     }
