@@ -33,12 +33,22 @@ pub(in crate::elab) trait TraceValue {
 impl TraceValue for Expr { fn expr(&self) -> Option<Expr> { Some(*self) } }
 impl TraceValue for () { fn expr(&self) -> Option<Expr> { None } }
 
-struct TraceNode {
+pub(in crate::elab) struct TraceNode {
+    class: &'static str,
     children: Vec<env::State>,
     value: Option<Expr>,
     failed: bool,
     start: u64,
     stop: u64,
+}
+
+impl TraceNode {
+    /// Emit the parent in the current local context after collecting its children. Supply the
+    /// returned expression for Lean's expression-specific `ExceptToTraceResult` instance.
+    pub(in crate::elab) fn emit<C: Core>(mut self, el: &mut Elab<C>, parts: &[Part<'_>], value: Option<Expr>) -> crate::meta::R<()> {
+        self.value = value;
+        el.capture(self.class, parts, Some(self))
+    }
 }
 
 pub(in crate::elab) enum Part<'a> {
@@ -139,9 +149,13 @@ impl<C: Core> Elab<C> {
         self.capture_trace("Elab.structInst", parts)
     }
 
-    pub(in crate::elab) fn with_inst_node<T: TraceValue>(&mut self, node: Node, body: impl FnOnce(&mut Self) -> crate::meta::R<T>) -> crate::meta::R<T> {
+    pub(in crate::elab) fn with_trace_node<T>(
+        &mut self, class: &'static str, enabled: bool,
+        body: impl FnOnce(&mut Self) -> crate::meta::R<T>,
+        message: impl FnOnce(&mut Self, TraceNode, &crate::meta::R<T>) -> crate::meta::R<()>,
+    ) -> crate::meta::R<T> {
         let opts = *self.m.opts();
-        if !opts.trace_struct_inst && !opts.trace_profiler { return body(self); }
+        if !enabled && !opts.trace_profiler { return body(self); }
         let measure = |e: &mut Self| {
             if !opts.trace_profiler { 0 } else if opts.trace_profiler_heartbeats { e.m.heartbeats() }
             else { lean_rt::prims::sys::nanos() }
@@ -151,33 +165,40 @@ impl<C: Core> Elab<C> {
         let result = body(self);
         let stop = measure(self);
         let unit = if opts.trace_profiler_heartbeats { 1 } else { 1_000_000 };
-        if !opts.trace_struct_inst && stop.saturating_sub(start) <= opts.trace_profiler_threshold.saturating_mul(unit) { return result; }
-        let value = result.as_ref().ok().and_then(TraceValue::expr);
-        let mut parts = Vec::new();
-        match node {
-            Node::Instance(name, default) => {
-                parts.extend([Part::Text(if default { "default value elaboration for `" } else { "structure instance elaboration for `" }), Part::ConstName(name)]);
-                if let Some(e) = value {
-                    parts.extend([Part::Text("`:"), Part::Indent(e)]);
-                } else if let Err(ex) = &result {
-                    parts.extend([Part::Text("` failed: "), Part::Exception(ex)]);
-                }
-            }
-            Node::Finalize => {
-                if let Some(e) = value { parts.extend([Part::Text("finalized: "), Part::Expr(e)]); }
-                else if let Err(ex) = &result { parts.extend([Part::Text("finalization failure: "), Part::Exception(ex)]); }
-            }
-            Node::Field(n, ty) => parts.extend([Part::Text("elaborating field `"), Part::Name(n), Part::Text("` : "), Part::Expr(ty)]),
-            Node::Defaults(fields) => {
-                parts.push(Part::Text("default value synthesis for "));
-                for (i, (n, required)) in fields.into_iter().enumerate() {
-                    parts.extend([Part::Text(if i == 0 { "`" } else { ", `" }), Part::Name(n), Part::Text(if required { "`" } else { "` (not required)" })]);
-                }
-            }
-        }
+        if !enabled && stop.saturating_sub(start) <= opts.trace_profiler_threshold.saturating_mul(unit) { return result; }
         let children = self.traces.0.as_mut().map_or_else(Vec::new, |t| t.entries.split_off(from));
-        self.capture("Elab.structInst", &parts, Some(TraceNode { children, value, failed: result.is_err(), start, stop }))?;
+        let node = TraceNode { class, children, value: None, failed: result.is_err(), start, stop };
+        message(self, node, &result)?;
         result
+    }
+
+    pub(in crate::elab) fn with_inst_node<T: TraceValue>(&mut self, node: Node, body: impl FnOnce(&mut Self) -> crate::meta::R<T>) -> crate::meta::R<T> {
+        self.with_trace_node("Elab.structInst", self.m.opts().trace_struct_inst, body, |me, trace, result| {
+            let value = result.as_ref().ok().and_then(TraceValue::expr);
+            let mut parts = Vec::new();
+            match node {
+                Node::Instance(name, default) => {
+                    parts.extend([Part::Text(if default { "default value elaboration for `" } else { "structure instance elaboration for `" }), Part::ConstName(name)]);
+                    if let Some(e) = value {
+                        parts.extend([Part::Text("`:"), Part::Indent(e)]);
+                    } else if let Err(ex) = result {
+                        parts.extend([Part::Text("` failed: "), Part::Exception(ex)]);
+                    }
+                }
+                Node::Finalize => {
+                    if let Some(e) = value { parts.extend([Part::Text("finalized: "), Part::Expr(e)]); }
+                    else if let Err(ex) = result { parts.extend([Part::Text("finalization failure: "), Part::Exception(ex)]); }
+                }
+                Node::Field(n, ty) => parts.extend([Part::Text("elaborating field `"), Part::Name(n), Part::Text("` : "), Part::Expr(ty)]),
+                Node::Defaults(fields) => {
+                    parts.push(Part::Text("default value synthesis for "));
+                    for (i, (n, required)) in fields.into_iter().enumerate() {
+                        parts.extend([Part::Text(if i == 0 { "`" } else { ", `" }), Part::Name(n), Part::Text(if required { "`" } else { "` (not required)" })]);
+                    }
+                }
+            }
+            trace.emit(me, &parts, value)
+        })
     }
 
     fn capture(&mut self, class: &str, parts: &[Part<'_>], node: Option<TraceNode>) -> crate::meta::R<()> {
