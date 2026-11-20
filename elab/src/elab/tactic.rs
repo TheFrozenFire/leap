@@ -432,7 +432,7 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_simp {
             return self.tac_simp(stx, goals);
         }
-        if k == kk.tactic_simpa {
+        if k == kk.tactic_simpa || k == kk.tactic_simpa_using_bang {
             return self.tac_simpa(stx, goals);
         }
         if k == kk.tactic_omega {
@@ -2023,16 +2023,32 @@ impl<C: Core> Elab<C> {
 
     fn tac_assumption(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
-        let t = self.enter_goal(g);
-        // Lean's `evalAssumption` lets unification assign goals introduced by a preceding tactic.
-        let old = self.m.cfg_mut().assign_synthetic_opaque;
-        self.m.cfg_mut().assign_synthetic_opaque = true;
-        let hyp = self.local_of_type(t);
+        // `evalAssumption` allows solving synthetic opaque goals introduced by a preceding tactic.
+        let old = std::mem::replace(&mut self.m.cfg_mut().assign_synthetic_opaque, true);
+        let result = self.assumption(g);
         self.m.cfg_mut().assign_synthetic_opaque = old;
-        let Some(hyp) = hyp? else { return err("assumption: no hypothesis of the target type") };
-        self.m.assign(g, hyp);
+        result?;
         goals.remove(0);
         Ok(())
+    }
+
+    /// `MVarId.assumption` uses the caller's unification configuration.
+    pub(super) fn assumption(&mut self, g: u32) -> R<()> {
+        let saved_ctx = self.m.lctx();
+        let decl = self.m.mdecl(g);
+        let (lctx, ty) = (decl.lctx, decl.ty);
+        self.m.set_lctx(lctx);
+        let result = (|| {
+            if !self.m.is_assigned(g) && let Some(hyp) = self.local_of_type(ty)? {
+                self.m.assign(g, hyp);
+                return Ok(());
+            }
+            let goal = self.m.st().mvar(g);
+            let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AssumptionFailed, args: vec![goal] };
+            Err(Ex::Error(crate::meta::ErrMsg::structured("Tactic `assumption` failed".into(), msg, lctx)))
+        })();
+        self.m.set_lctx(saved_ctx);
+        result
     }
 
     /// `· tacs`: run on the main goal alone, which must be solved.

@@ -1410,8 +1410,11 @@ fn eval_tactic<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut goals = super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) })?;
     let outer = enter_term_state(rt, a[4] as O);
     let trees0 = rt.host.elab().info.trees.len();
+    let recover = unsafe { *ctor_scalar(a[1] as O, 1, 0) != 0 };
+    let outer_recover = std::mem::replace(&mut rt.host.elab().tactic_recover, recover);
     let r = with_error_recovery(rt, a[3] as O, |rt|
         super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals)));
+    rt.host.elab().tactic_recover = outer_recover;
     leave_term_state(rt, a[4] as O, outer);
     let r = r?;
     if rt.trace_frames
@@ -1714,6 +1717,11 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
 /// `implicitLambda`, `heedElabAsElim`, `isNoncomputableSection`, `isMetaSection`, `ignoreTCFailures`, `inPattern`,
 /// `saveRecAppSyntax`, `holesAsSyntheticOpaque`, `checkDeprecated`).
 const TERM_CTX_HOLES_AS_SYNTHETIC_OPAQUE: usize = 9;
+
+/// The second Bool in Lean's Term.Context.
+fn term_err_to_sorry(ctx: O) -> bool {
+    unsafe { *ctor_scalar(ctx, ctor_num_objs(ctx), 1) != 0 }
+}
 /// The offset of `Term.Context.ignoreTCFailures` among the same `Bool`s.
 const TERM_CTX_IGNORE_TC_FAILURES: usize = 6;
 
@@ -1803,6 +1811,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
     let outer_holes = std::mem::replace(&mut rt.host.elab().holes_as_synthetic_opaque, holes_opaque);
+    let outer_sorry = std::mem::replace(&mut rt.host.elab().err_to_sorry, term_err_to_sorry(a[4] as O));
     let outer_ignore = enter_ignore_tc_failures(rt, a[4] as O);
     let outer_auto = enter_auto_bound(rt, a[4] as O)?;
     let aux0 = enter_aux_decls(rt, meta_ctx)?;
@@ -1817,6 +1826,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.exts.frames_epoch = frames0;
     rt.host.elab().may_postpone = outer;
     rt.host.elab().holes_as_synthetic_opaque = outer_holes;
+    rt.host.elab().err_to_sorry = outer_sorry;
     rt.host.elab().ignore_tc_failures = outer_ignore;
     rt.host.elab().auto_bound = outer_auto;
     let r = r?;

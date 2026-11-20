@@ -718,40 +718,42 @@ impl Meta {
         }
     }
 
-    fn occurs_mvar(&mut self, m: u32, e: Expr) -> bool {
-        if !self.st.has_mvar(e) {
+    /// Lean's `occursCheck` with the result expressed as occurrence. Follow assignments
+    /// in the original expression, including arguments a beta reduction would discard.
+    pub fn occurs_mvar(&mut self, needle: u32, root: Expr) -> bool {
+        if !self.st.has_mvar(root) {
             return false;
         }
-        let e = self.instantiate_mvars(e);
         let mut seen = self.take_set();
-        let r = self.occurs_go(m, e, &mut seen);
-        self.give_set(seen);
-        r
-    }
-    fn occurs_go(&mut self, m: u32, e: Expr, seen: &mut rustc_hash::FxHashSet<Expr>) -> bool {
-        if !self.st.has_mvar(e) || !seen.insert(e) {
-            return false;
-        }
-        match self.st.get(e) {
-            E::MVar(n) => {
-                if n == m {
-                    return true;
-                }
-                if let Some(d) = self.dassign.get(&n) {
-                    let p = d.pending;
-                    if p == m {
-                        return true;
+        let mut pending = vec![root];
+        let mut found = false;
+        while let Some(e) = pending.pop() {
+            if !self.st.has_mvar(e) || !seen.insert(e) {
+                continue;
+            }
+            match self.st.get(e) {
+                E::MVar(id) => {
+                    if id == needle {
+                        found = true;
+                        break;
+                    }
+                    if let Some(value) = self.assignment(id) {
+                        pending.push(value);
+                    } else if let Some(delayed) = self.dassign.get(&id) {
+                        pending.push(self.st.mvar(delayed.pending));
                     }
                 }
-                false
+                E::App(f, a) => pending.extend([a, f]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => pending.extend([b, t]),
+                E::Let(_, t, v, b, _) => pending.extend([b, v, t]),
+                E::Proj(_, _, x) | E::MData(_, x) => pending.push(x),
+                _ => {}
             }
-            E::App(f, a) => self.occurs_go(m, f, seen) || self.occurs_go(m, a, seen),
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.occurs_go(m, t, seen) || self.occurs_go(m, b, seen),
-            E::Let(_, t, v, b, _) => self.occurs_go(m, t, seen) || self.occurs_go(m, v, seen) || self.occurs_go(m, b, seen),
-            E::Proj(_, _, x) | E::MData(_, x) => self.occurs_go(m, x, seen),
-            _ => false,
         }
+        self.give_set(seen);
+        found
     }
+
     /// Whether `m` occurs in the type of a metavariable of `v`.
     fn type_occurs(&mut self, m: u32, v: Expr) -> bool {
         if !self.st.has_mvar(v) {

@@ -1414,7 +1414,8 @@ impl<C: Core> Meta<C> {
             p.reset();
         }
         let roots = rt.host.term_states.roots();
-        let r = rt.call(rt.host.fns.run_tactic, &[spec as u64, tac as u64, elaborator as u64, stx as u64, gl as u64, bx(0) as u64]);
+        let recover = rt.host.elab().tactic_recover as u64;
+        let r = rt.call(rt.host.fns.run_tactic, &[spec as u64, tac as u64, elaborator as u64, stx as u64, gl as u64, recover, bx(0) as u64]);
         rt.host.term_states.end_roots(roots);
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()))? as O;
         let ran = frame::finish(rt, r).map_err(tr)?;
@@ -2487,6 +2488,27 @@ impl<C: Core> Elab<C> {
         let r = meta.render_string("Leap.hintTerm", self.m.lctx(), &[value], |host| handles::expr(host, value));
         meta.rt.host.elab = saved;
         r.map_err(crate::meta::Ex::error)
+    }
+
+    pub(super) fn unnecessary_simpa_enabled(&mut self) -> R<bool> {
+        let Some(meta) = Meta::<C>::get() else {
+            return Ok(self.scope_option("linter.unnecessarySimpa").or_else(|| self.scope_option("linter.all"))
+                .as_deref() != Some("false"));
+        };
+        let rt = &mut meta.rt;
+        let outer = std::mem::replace(&mut rt.host.elab, self);
+        let result = options::caller(rt).map(|opts| {
+            let opts = env::State(opts as O);
+            let mut enabled = 1;
+            for key in ["linter.all", "linter.unnecessarySimpa"] {
+                let name = rt.host.elab().m.n(key);
+                let key = env::State(syntax::lean_name(&mut rt.host, name));
+                enabled = options::bool_value(opts.0, key.0, enabled);
+            }
+            enabled != 0
+        });
+        rt.host.elab = outer;
+        result.map_err(|Trap(text)| crate::meta::Ex::error(text))
     }
 
     /// Emit plain text directly. Structured errors go through the throwing Lean function

@@ -212,3 +212,32 @@ fn named_hole_lookup_follows_case_tags_across_backtracking() {
     assert_eq!(m.mdecl(first).user_name, Name::ANON);
     assert_eq!(m.find_user_mvar(tag), None);
 }
+
+#[test]
+fn occurs_check_follows_delayed_chains_and_visits_assigned_arguments() {
+    let (mut m, needle, argument, [p, _, _]) = setup();
+    let prop = m.st.prop();
+    let arrow = m.st.pi(Name::ANON, BI::Default, prop, prop);
+    let function = m.new_mvar(arrow, MKind::Natural);
+    let E::MVar(fid) = m.st.get(function) else { unreachable!() };
+    let constant = m.st.lam(Name::ANON, BI::Default, prop, p);
+    m.assign(fid, constant);
+    let application = m.st.app(function, argument);
+    assert_eq!(m.instantiate_mvars(application), p);
+    assert!(m.occurs_mvar(needle, application));
+
+    let [first, second, third] = std::array::from_fn(|_| {
+        let e = m.new_mvar(prop, MKind::SyntheticOpaque);
+        let E::MVar(id) = m.st.get(e) else { unreachable!() };
+        id
+    });
+    let root = m.st.mvar(first);
+    m.assign_delayed(first, vec![], second);
+    m.assign_delayed(second, vec![], third);
+    let saved = m.save();
+    m.assign(third, application);
+    assert!(m.occurs_mvar(needle, root));
+    m.restore(saved);
+    assert!(!m.occurs_mvar(needle, root));
+    assert!(m.occurs_mvar(third, root));
+}
