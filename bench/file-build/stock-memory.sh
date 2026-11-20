@@ -5,7 +5,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 project=$(cd "$1" && pwd)
 mkdir -p "$3/$2"
 out=$(cd "$3/$2" && pwd)
-if [ -s "$out/memory.json" ] && python3 - "$out/memory.json" <<'PY'
+if [ -s "$out/memory.json" ] && [ -s "$out/memory-samples.jsonl" ] && python3 - "$out/memory.json" <<'PY'
 import json, sys
 m = json.load(open(sys.argv[1]))
 sys.exit(m.get('exitCode') != 0 or not m.get('peakPss'))
