@@ -955,7 +955,7 @@ impl<C: Core> Elab<C> {
             }
             let d = self.m.fdecl(x).clone();
             let mut fv = self.fvars_of(d.ty);
-            if let Some(v) = d.val {
+            if let Some(v) = d.val.filter(|_| !d.nondep) {
                 fv.extend(self.fvars_of(v));
             }
             todo.extend(fv.into_iter().filter(|y| !forbidden.contains(y)));
@@ -971,11 +971,7 @@ impl<C: Core> Elab<C> {
             if self.is_aux_decl(y) || d.bi == BI::Inst || (d.val.is_some() && !d.nondep) {
                 continue;
             }
-            let mut fv = self.fvars_of(d.ty);
-            if let Some(v) = d.val {
-                fv.extend(self.fvars_of(v));
-            }
-            if fv.iter().any(|x| deps.contains(x)) {
+            if deps.iter().any(|&x| self.decl_depends_on(y, x)) {
                 deps.push(y);
                 out.push(y);
             }

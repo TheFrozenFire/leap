@@ -1558,7 +1558,7 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let outer_depth = std::mem::replace(&mut rt.host.sync.depth, 0);
     rt.host.sync.scanned_revision = None;
     let command = std::mem::replace(&mut rt.host.command, false);
-    let (outer_ns, outer_public) = (rt.host.elab().scope.ns, rt.host.elab().scope.public);
+    let (outer_ns, outer_public, outer_expose) = (rt.host.elab().scope.ns, rt.host.elab().scope.public, rt.host.elab().scope.expose);
     let outer_parser_entries = std::mem::take(&mut rt.host.forwarded_parser_entries);
     let forward_depth = rt.host.forward_depth;
     let messages0 = rt.host.messages.len();
@@ -1570,6 +1570,7 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.forward_depth = forward_depth;
     rt.host.elab().scope.ns = outer_ns;
     rt.host.elab().scope.public = outer_public;
+    rt.host.elab().scope.expose = outer_expose;
     rt.host.command = command;
     for v in rt.host.sync.versions.drain(..) {
         dec(v.obj);
@@ -1637,6 +1638,8 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     // And with the scope's visibility (`isPublic`), which names its declarations private or public.
     let f = rt.find_str("Leap.commandScopePublic").expect("Leap.commandScopePublic");
     rt.host.elab().scope.public = rt.call_borrowing(f, &[state.0 as u64])? != 0;
+    let f = rt.find_str("Leap.commandScopeExpose").expect("Leap.commandScopeExpose");
+    rt.host.elab().scope.expose = rt.call_borrowing(f, &[state.0 as u64])? != 0;
     let epoch0 = rt.host.exts.epoch;
     let parser0 = rt.host.elab().effects.parser.len();
     // A refusal of the kernel's before this command is not its.
