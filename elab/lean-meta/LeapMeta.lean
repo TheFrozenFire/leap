@@ -188,15 +188,6 @@ def beginForward (_ : Unit) : BaseIO Unit :=
 /-- End the nested command's option scope. -/
 def endForward (_ : Unit) : BaseIO Unit := forwardDepth.modify (· - 1)
 
-/-- Report the inductive universe inference warning with the command's pretty-printing options. -/
-def inductiveUniverseWarning (levels : Array Level) : Command.CommandElab := fun ref => withRef ref do
-  let #[u, r, result, ideal] := levels.extract 0 4 | unreachable!
-  let mut constraints := #[]
-  for i in [0:(levels.size - 4) / 2] do
-    constraints := constraints.push <| indentD m!"{levels[4 + 2*i]!} ≤ {levels[5 + 2*i]!}"
-  logWarning <| m!"Inferred universe level for type may be unnecessarily high. The inferred resulting universe is{indentD <| mkSort result}\nbut it possibly could be{indentD <| mkSort ideal}\nExplicitly providing a resulting universe with no metavariables will silence this warning."
-    ++ .note m!"The elaborated resulting universe after constructor elaboration is{indentD <| mkSort u}\nThe inference algorithm attempts to compute the smallest level for `{r}` such that all universe constraints for all constructor fields are satisfied, with some approximations. The following derived constraint(s) are the cause of this possible unnecessarily high universe:{MessageData.joinSep constraints.toList ""}\nFor example, if the resulting universe is of the form `Sort (?r + 1)` and a constructor field is in universe `Sort u`, the constraint `u ≤ ?r + 1` leads to the unnecessarily high resulting universe `Sort (u + 1)`. Using `Sort (max 1 u)` avoids this universe bump, if using it is possible."
-
 def throwInductiveParamMismatch (e arg param : Expr) : MetaM Unit := do
   let (arg, param) ← Meta.addPPExplicitToExposeDiff arg param
   let msg := m!"Mismatched inductive type parameter in{indentExpr e}\nThe provided argument{indentExpr arg}\nis not definitionally equal to the expected parameter{indentExpr param}"
@@ -605,6 +596,15 @@ def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (linter? : Option N
         | some opt => Linter.logLint ⟨opt, true⟩ ref msg
         | none => logAt ref msg (messageSeverity severity)
       | ex => logException ex
+
+/-- Report the inductive universe inference warning with the command's pretty-printing options. -/
+def inductiveUniverseWarning (s : FrameSpec) (levels : Array Level) : IO (Out Unit) := runFrame s do
+  let #[u, r, result, ideal] := levels.extract 0 4 | unreachable!
+  let mut constraints := #[]
+  for i in [0:(levels.size - 4) / 2] do
+    constraints := constraints.push <| indentD m!"{levels[4 + 2*i]!} ≤ {levels[5 + 2*i]!}"
+  logWarning <| m!"Inferred universe level for type may be unnecessarily high. The inferred resulting universe is{indentD <| mkSort result}\nbut it possibly could be{indentD <| mkSort ideal}\nExplicitly providing a resulting universe with no metavariables will silence this warning."
+    ++ .note m!"The elaborated resulting universe after constructor elaboration is{indentD <| mkSort u}\nThe inference algorithm attempts to compute the smallest level for `{r}` such that all universe constraints for all constructor fields are satisfied, with some approximations. The following derived constraint(s) are the cause of this possible unnecessarily high universe:{MessageData.joinSep constraints.toList ""}\nFor example, if the resulting universe is of the form `Sort (?r + 1)` and a constructor field is in universe `Sort u`, the constraint `u ≤ ?r + 1` leads to the unnecessarily high resulting universe `Sort (u + 1)`. Using `Sort (max 1 u)` avoids this universe bump, if using it is possible."
 
 /-- Report a stand-alone tactic suggestion at the keyword while replacing its whole original tactic. -/
 def nativeTacticSuggestion (s : FrameSpec) (original : Syntax) (replacement : TSyntax `tactic) : IO (Out Unit) :=

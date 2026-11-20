@@ -2241,30 +2241,20 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// The universe inference warning uses Lean's message formatter in the source command's scope.
+    /// Log while the result's universe metavariable is still unassigned.
     pub(super) fn log_inductive_universe_warning(&mut self, levels: &[crate::level::Level], src: &Stx) -> R<()> {
         let Some(meta) = Meta::<C>::get() else { return err("inductive universe warning needs the meta layer") };
-        let Some(f) = meta.rt.find_str("Leap.inductiveUniverseWarning") else { return err("missing inductive universe warning formatter") };
-        let saved = meta.rt.host.elab;
-        meta.rt.host.elab = self as *mut Elab<C>;
-        let args: Vec<_> = levels.iter().map(|&l| handles::level(&mut meta.rt.host, l)).collect();
-        let cmd = unsafe {
-            let cmd = alloc_closure(f as usize, meta.rt.arity(f).expect("command elaborator") as u16, 1);
-            *closure_args(cmd) = lean_rt::prims::array::mk_array(&args);
-            cmd
-        };
-        let input = mk_string("");
-        let stx = parser::encode_stx(&mut meta.rt.host, input, &crate::parse::stx::Stx::of_syntax(src));
-        dec(input);
-        inc(stx);
-        let run = meta.rt.host.fns.run_command;
-        let result = meta.run_lean_command(run, &[cmd as u64, stx as u64], stx);
-        meta.rt.host.elab = saved;
-        match result {
-            Ok(Some(recs)) => self.take_records(recs),
-            Ok(None) => err("unexpected syntax formatting an inductive universe warning"),
-            Err(msg) => err(msg),
-        }
+        let roots: Vec<_> = levels.iter().map(|&l| self.m.st().sort(l)).collect();
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = messages::run_frame(rt, &src.to_syntax(), self.m.lctx(), &roots, |rt, spec| {
+            let args: Vec<_> = levels.iter().map(|&l| handles::level(&mut rt.host, l)).collect();
+            let args = env::State(lean_rt::prims::array::mk_array(&args));
+            let f = rt.find_str("Leap.inductiveUniverseWarning").expect("Leap.inductiveUniverseWarning");
+            rt.call_borrowing(f, &[spec as u64, args.0 as u64, bx(0) as u64])
+        });
+        rt.host.elab = caller;
+        result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
     }
 
     /// Lean's deriving handlers for `class` on `types` (`applyDerivingHandlers`), run as a command on the meta layer:
