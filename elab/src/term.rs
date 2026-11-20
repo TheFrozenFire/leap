@@ -154,10 +154,19 @@ impl Store {
     pub fn kv_get(&self, kv: KV, k: Name) -> Option<&KVal> {
         self.kv_entries(kv).iter().find(|(x, _)| *x == k).map(|(_, v)| v)
     }
+    /// The atomic key of a singleton true-valued annotation.
+    pub fn annotation_key(&self, kv: KV) -> Option<&str> {
+        match self.kv_entries(kv) {
+            [(key, KVal::Bool(true))] if self.names.prefix(*key).is_anon() => self.names.last_str(*key),
+            _ => None,
+        }
+    }
+    pub fn is_exported_mdata(&self, kv: KV) -> bool {
+        matches!(self.annotation_key(kv), Some("borrowed" | "noindex" | "sunfoldMatch" | "sunfoldMatchAlt"))
+    }
     /// Whether `kv` is the compiler's `borrowed` annotation (`@&`), as Lean's `isMarkedBorrowed` reads it.
     pub fn is_borrowed(&self, kv: KV) -> bool {
-        matches!(self.kv_entries(kv), [(k, KVal::Bool(true))]
-            if self.names.prefix(*k).is_anon() && self.names.last_str(*k) == Some("borrowed"))
+        self.annotation_key(kv) == Some("borrowed")
     }
     /// `e` with the compiler's `borrowed` annotation (Lean's `markBorrowed`).
     pub fn mark_borrowed(&mut self, e: Expr) -> Expr {

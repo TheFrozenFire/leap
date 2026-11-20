@@ -36,7 +36,7 @@ Names, levels and expressions are hash-consed into 32-bit ids. The environment's
 
 `whnf` (with `whnfCore`, delta, iota for recursors, quotients and matchers, projections, Nat literal arithmetic and smart unfolding), `inferType`, `isDefEq` (quick cases, proof irrelevance, lazy delta reduction, eta, eta for structures, offsets, assignment with `checkAssignment` and first-order and constant approximation), level unification and `instantiateMVars` follow Lean's code path by path, including transparency modes and the order of heuristics.
 
-The export drops `mdata`, so the `sunfoldMatch` markers of `_sunfold` definitions are recomputed as `addSmartUnfoldingDef` places them: a matcher application is marked when it contains a recursive call whose recursion argument mentions variables bound inside it.
+Module exports keep the `sunfoldMatch` and `sunfoldMatchAlt` annotations on `_sunfold` definitions. Smart unfolding reduces the marked matches and stops at marked alternatives.
 
 Assignments follow Lean 4.35's `respectTransparency` rules: implicit arguments and assignment types are compared at `.implicit` transparency, and the instance arguments of an instance being tried are instance-typed metavariables, whose assignments must keep their type at `.instances` transparency or else are synthesized. A preamble's `set_option backward.isDefEq.respectTransparency[.types] false` switches to the older behavior as in Lean.
 

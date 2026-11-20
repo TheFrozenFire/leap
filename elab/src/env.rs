@@ -901,15 +901,14 @@ fn read_const<const DECODE: bool>(r: &mut R) -> Const {
     Const { name, lparams, ty, kind, unsafe_ }
 }
 
-/// `e` without the metadata a module's export drops: every annotation but the compiler's `borrowed` (`@&`) and
-/// `noindex` (`no_index`), the ones stock's exports keep.
+/// Retain the metadata carried by module exports throughout the expression.
 pub fn strip_unexported_mdata(st: &mut Store, e: Expr) -> Expr {
     st.replace(e, &mut |st, x, _| {
         if st.ex.flags(x) & expr::F_MDATA == 0 {
             return Some(x);
         }
         match st.get(x) {
-            expr::E::MData(kv, y) if !st.is_borrowed(kv) && !crate::meta::discr::is_noindex(st, kv) => Some(strip_unexported_mdata(st, y)),
+            expr::E::MData(kv, y) if !st.is_exported_mdata(kv) => Some(strip_unexported_mdata(st, y)),
             _ => None,
         }
     })

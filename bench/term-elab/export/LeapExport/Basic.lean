@@ -184,14 +184,19 @@ def dumpNames (uparams : List Name) : M Json := do
   let nameIdxs ← uparams.mapM dumpName
   return nameIdxs.toJson
 
-/-- `e` without metadata but the compiler's `borrowed` annotations (`@&`), which code generation reads, and the
-`no_index` annotations (`noindex`), from which simp's and grind's discrimination tree keys are computed. -/
+private def exportedAnnotation? (e : Expr) : Option Name :=
+  if Meta.DiscrTree.hasNoindexAnnotation e then some `noindex
+  else if (Meta.smartUnfoldingMatch? e).isSome then some `sunfoldMatch
+  else if (Meta.smartUnfoldingMatchAlt? e).isSome then some `sunfoldMatchAlt
+  else none
+
+/-- Retain the metadata used by code generation, discrimination trees and smart unfolding. -/
 def removeMData (e : Expr) : M Expr := do
   if let some x := (← get).noMDataExprs[(e : ExprStructEq)]? then
     return x
   let e' ← match e with
   | .mdata _ e' =>
-    if isMarkedBorrowed e || Meta.DiscrTree.hasNoindexAnnotation e then pure <| e.updateMData! (← removeMData e')
+    if isMarkedBorrowed e || (exportedAnnotation? e).isSome then pure <| e.updateMData! (← removeMData e')
     else removeMData e'
   | .fvar .. | .mvar ..=> unreachable!
   | .bvar .. | .sort .. | .const .. | .lit _ => pure e
@@ -221,10 +226,8 @@ public partial def dumpExprAux (e : Expr) : M Nat := do
     | .fvar .. | .mvar .. => panic! "cannot export free variables or metavariables"
     | .mdata a e' =>
       let x ← dumpExprAux e'
-      -- The binary form keeps the two annotations `removeMData` keeps: `borrowed` (10, the annotated expression) and
-      -- `noindex` (21, metadata with its entries: the key's name, the value's kind, the value).
-      let bin ← if Meta.DiscrTree.hasNoindexAnnotation e then
-          let k ← dumpName `noindex
+      let bin ← if let some key := exportedAnnotation? e then
+          let k ← dumpName key
           pure fun (_ : Unit) => Binary.bool ((Binary.nat (Binary.nat (Binary.nat (Binary.tag 21) x) 1) k).push 1) true
         else pure fun (_ : Unit) => Binary.nat (Binary.tag 10) x
       record bin fun _ => .mkObj [
