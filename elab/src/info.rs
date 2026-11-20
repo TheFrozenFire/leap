@@ -869,11 +869,12 @@ impl Views {
                 }
             }
         }
-        for i in self.instances..info.instances.len() {
+        // The scope appends local candidates after the registrations that carry import keys.
+        for i in self.instances..info.inst_keys.len() {
             self.sources.entry(info.instances[i].module).or_default().1.push(i);
         }
         self.added = info.added.len();
-        self.instances = info.instances.len();
+        self.instances = info.inst_keys.len();
     }
 }
 
@@ -955,8 +956,9 @@ impl Info {
     /// instances are beyond this prefix and read their own priority directly.
     pub fn prepare_instance_priorities(&mut self) {
         let first = self.priorities.len();
-        if first == self.instances.len() { return; }
-        self.priorities.extend(self.instances.iter().skip(first).map(|e| e.prio));
+        let end = self.inst_keys.len();
+        if first == end { return; }
+        self.priorities.extend((first..end).map(|i| self.instances[i].prio));
         for (&i, &prio) in &self.view_prio {
             if i as usize >= first { self.priorities[i as usize] = prio; }
         }

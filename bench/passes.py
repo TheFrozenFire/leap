@@ -3,7 +3,8 @@
 passes(out) returns the passing items, one string each: `term NAME` (a term-elab line the gate accepts),
 `verification PROJECT NAME` (a verification line that elaborates and that the gate accepts), `built PROJECT MODULE` (a
 module built on own imports), `compatible PROJECT MODULE` (one of those, compatible with stock's), `rc-check PROJECT`
-(the rc-check part's build of the project ended without a report) and `interp ITEM` (the interp part's native and
+(the rc-check part's build of the project ended without a report; `rc-check-interp PROJECT` the same interpreted)
+and `interp ITEM` (the interp part's native and
 interpreted outputs of ITEM, verification or files, are the same), and the headline numbers of the parts present. `passes.py OUT` prints the items."""
 import json, os, sys
 from pathlib import Path
@@ -40,12 +41,13 @@ def passes(out):
             if r['compatible']:
                 items.add(f'compatible {d.name} {r["module"]}')
         heads.append(f'{d.name}: {len(rows)} built on own imports, {sum(r["compatible"] for r in rows)} compatible')
-    rc = sorted(p.stem for p in (out / 'rc-check').glob('*.log') if p.stem != 'build')
-    if rc:
-        clean = [p for p in rc if not (out / 'rc-check' / f'{p}.report').exists()
-                 and any(l.startswith('file build: ') for l in (out / 'rc-check' / f'{p}.log').read_text().splitlines())]
-        items |= {f'rc-check {p}' for p in clean}
-        heads.append(f'rc-check: {len(clean)}/{len(rc)} clean' + ''.join(f', {p} reported' for p in rc if p not in clean))
+    for kind in ('rc-check', 'rc-check-interp'):
+        rc = sorted(p.stem for p in (out / kind).glob('*.log') if p.stem != 'build')
+        if rc:
+            clean = [p for p in rc if not (out / kind / f'{p}.report').exists()
+                     and any(l.startswith('file build: ') for l in (out / kind / f'{p}.log').read_text().splitlines())]
+            items |= {f'{kind} {p}' for p in clean}
+            heads.append(f'{kind}: {len(clean)}/{len(rc)} clean' + ''.join(f', {p} reported' for p in rc if p not in clean))
     if (out / 'interp').is_dir():
         same = [x for x in ('verification', 'files') if not (out / 'interp' / f'{x}.report').exists()]
         items |= {f'interp {x}' for x in same}

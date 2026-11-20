@@ -1,6 +1,7 @@
 //! Hash-consed expressions in one store: an immutable base holding the
 //! environment's terms (mapped from a snapshot) and a growable local part for
 //! the terms made while elaborating, discarded after each declaration.
+pub(crate) mod syntax_value;
 use crate::level::{self, Level, LevelStore, Levels};
 use crate::name::Name;
 use bytemuck::{Pod, Zeroable};
@@ -63,7 +64,7 @@ pub enum E {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct KV(pub u32);
 
-/// A metadata value, as Lean's `DataValue` without `ofSyntax`.
+/// Lean's `DataValue`.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum KVal {
     Str(Box<str>),
@@ -71,6 +72,7 @@ pub enum KVal {
     Name(Name),
     Nat(BigUint),
     Int(num_bigint::BigInt),
+    Syntax(std::rc::Rc<syntax_value::SyntaxValue>),
 }
 
 /// The snapshot form of a node. In local storage, an application's unused `c` and `d` cache its head and arity.

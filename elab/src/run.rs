@@ -78,7 +78,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         // Lean's `elabMutualDef`: a private declaration is elaborated outside the exporting context.
         e.set_exporting(e.m.st_ref().names.display(e.m.st_ref().names.root(target)) != "_private");
         e.module_file = v["moduleFile"].as_bool().unwrap_or(false);
-        e.module_matchers = v["matchers"].as_array().map_or(Vec::new(), |ms| ms.iter().map(|m| syntax::name_of_json(&mut e.m.st().names, m)).collect());
+        e.module_matchers = v["matchers"].as_array().map_or(Vec::new(), |ms| ms.iter().map(|m| syntax::name_of_json(&mut e.m.st().names, m).into()).collect());
         // The replay this line is checked against imports the module, whose `mkAuxLemma` cache is not in its
         // `.olean`: the declaration starts from an empty cache.
         e.module_aux_lemmas = Vec::new();
