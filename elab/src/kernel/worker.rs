@@ -481,9 +481,16 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 let h = kernel.to.name(st, &mut kernel.input, n);
                 kernel.input.base_owner(h, m).map(|()| Vec::new()).map_err(|e| e.to_string())
             }
-            Request::BeginModule { module: m, imports } => module.begin(kernel)
-                .and_then(|()| kernel.input.enter_module(m, &imports).map_err(|e| e.to_string()))
-                .map(|()| Vec::new()),
+            // A module the kernel cannot enter (an import clash) leaves no transaction behind.
+            Request::BeginModule { module: m, imports } => module.begin(kernel).and_then(|()| {
+                match kernel.input.enter_module(m, &imports) {
+                    Ok(()) => Ok(Vec::new()),
+                    Err(e) => {
+                        module.rollback(kernel)?;
+                        Err(e.to_string())
+                    }
+                }
+            }),
             Request::CommitModule => module.commit(kernel).map(|()| Vec::new()),
             Request::RollbackModule => module.rollback(kernel).map(|()| Vec::new()),
             Request::Check(bytes) => {
