@@ -362,8 +362,16 @@ impl<C: Core> Elab<C> {
             E::Const(sn, us) => self.m.info().structures.get(&sn).map(|info| (info, us)),
             _ => None,
         };
+        let projection_error = |el: &Self, reason: String| {
+            use crate::meta::{ErrMsg, MessagePart};
+            let parts = vec![
+                MessagePart::Text(format!("AppBuilder for `mkProjection`, {reason}")),
+                MessagePart::Indent(s), MessagePart::Text("\nhas type".into()), MessagePart::Indent(t),
+            ];
+            Ex::Error(ErrMsg::from_parts(parts, el.m.lctx(), |e| el.show(e)))
+        };
         let Some((info, us)) = structure else {
-            return err(format!("AppBuilder for `mkProjection`, structure expected\n  {}\nhas type\n  {}", self.show(s), self.show(t)));
+            return Err(projection_error(self, "structure expected".into()));
         };
         if let Some(projection) = info.field(field).map(|f| f.proj_fn) {
             let f = self.m.st().cnst_l(projection, us);
@@ -386,7 +394,6 @@ impl<C: Core> Elab<C> {
                 Err(_) => self.m.restore(saved),
             }
         }
-        err(format!("AppBuilder for `mkProjection`, invalid field name '{}' for\n  {}\nhas type\n  {}",
-            self.m.st_ref().names.display(field), self.show(s), self.show(t)))
+        Err(projection_error(self, format!("invalid field name '{}' for", self.m.st_ref().names.display(field))))
     }
 }
