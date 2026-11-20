@@ -811,7 +811,9 @@ fn main_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let t = crate::instr::count();
     // What the native simp adds for Lean code (`mkAuxLemma`) goes to the caller's environment.
     let outer_core = rt.host.core_state.replace(a[7] as O);
-    let r = native_simp(rt, &mut m, a[0] as O);
+    // In the caller's options (`diagnostics` decides what the run counts).
+    let opts = rt.call_borrowing(rt.host.fns.core_options, &[a[6]])? as O;
+    let r = super::options::with_native(rt, opts, |rt| native_simp(rt, &mut m, a[0] as O))?;
     rt.host.core_state = outer_core;
     let t_simp = crate::instr::count();
     for &(p, _, _, _) in &m.terms {
