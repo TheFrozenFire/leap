@@ -128,6 +128,7 @@ impl<C: Core> Elab<C> {
         let matchers = self.module_matchers.len();
         let aux_lemmas = self.module_aux_lemmas.len();
         let aux_restore = self.aux_restore.len();
+        let namespaces = self.new_namespaces.len();
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
@@ -161,6 +162,10 @@ impl<C: Core> Elab<C> {
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
         self.aux_restore.truncate(aux_restore);
+        // The namespaces its auxiliary declarations registered go with it (those already exported stay visible).
+        for ns in self.new_namespaces.drain(namespaces..) {
+            self.file_namespaces.remove(&ns);
+        }
         self.aux_decls.clear();
         r.map(|_| ())
     }
