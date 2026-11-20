@@ -15,7 +15,7 @@ impl<C: Core> Elab<C> {
         let private = self.decl_private(&mods);
         let name = self.file_decl_name(c)?;
         self.reset();
-        self.m.set_hidden(&[name]);
+        self.hide_existing_file_targets(&[name]);
         self.decl_name = name;
         self.aux_name_base = name;
         self.aux_name_idx = 1;
