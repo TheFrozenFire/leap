@@ -121,13 +121,19 @@ pub(super) struct FieldDefault {
     pub inherited: bool,
 }
 
+struct StructureField {
+    name: Name,
+    ty: Expr,
+    reference: Syntax,
+}
+
 /// A structure member's state through constructor elaboration, prefinalization and finalization.
 pub(super) struct StructureState {
     pub view: std::rc::Rc<StructureView>,
     pub subobject_refs: Vec<(Name, Syntax)>,
     pub(super) class: bool,
     field_context: crate::meta::Ctx,
-    fields: Vec<(Name, Expr)>,
+    fields: Vec<StructureField>,
     pub(super) constructor_fields: Vec<(Name, Syntax)>,
     parent_types: Vec<Expr>,
     /// The subobject fields of the structure being elaborated (`toP`, `P`), in `extends` order.
@@ -170,7 +176,6 @@ struct StructureFields {
     stored: Vec<Expr>,
     /// Non-constructor locals and their expressions in the constructor telescope.
     replacements: Vec<(u32, Expr)>,
-    names: Vec<Name>,
     locals: rustc_hash::FxHashMap<Name, Expr>,
     ancestors: Vec<Ancestor>,
     parent_lets: Vec<u32>,
@@ -337,7 +342,7 @@ impl<C: Core> Elab<C> {
         let mut used_terms = headers.clone();
         used_terms.extend(ctors_of.iter().flatten().map(|c| c.ty));
         for (_, state) in &structures {
-            used_terms.extend(state.fields.iter().map(|&(_, ty)| ty));
+            used_terms.extend(state.fields.iter().map(|field| field.ty));
             used_terms.extend(state.defaults.iter().filter(|d| !d.inherited).map(|d| self.m.instantiate_mvars(d.value)));
         }
         let used = self.used_vars(&var_ids, &used_terms);
@@ -534,7 +539,7 @@ impl<C: Core> Elab<C> {
             protected_fields: vec![], param_overrides: vec![], private_fields: vec![], subobject_refs: vec![],
         };
         let mut members = StructureFields {
-            state, sources: Default::default(), stored: vec![], replacements: vec![], names: vec![], locals: Default::default(), ancestors: vec![],
+            state, sources: Default::default(), stored: vec![], replacements: vec![], locals: Default::default(), ancestors: vec![],
             parent_lets: vec![], inherited: 0, copied_fields: vec![], inherited_projections: Default::default(),
         };
         let mut parents_with_locals = Vec::new();
@@ -544,7 +549,7 @@ impl<C: Core> Elab<C> {
             if let Some(entry) = entry { parents_with_locals.push(entry); }
         }
         self.record_copied_fields(name, &members)?;
-        members.inherited = members.names.len();
+        members.inherited = members.state.fields.len();
         for field in &view.fields {
             let (id, n, bi) = (&field.id, field.name, field.bi);
             let ty_stx = &field.ty;
@@ -570,7 +575,7 @@ impl<C: Core> Elab<C> {
                         };
                         return err(format!("Field `{field_name}` has already been declared as a projection for an indirect parent structure `{}`\n\nNote: This projection was inherited from {source}", names.display(p.s)));
                     }
-                    if !members.names[..members.inherited].contains(&n) {
+                    if !members.state.fields[..members.inherited].iter().any(|f| f.name == n) {
                         return err(format!("Field `{field_name}` has already been declared"));
                     }
                     let Some(default) = &field.default else {
@@ -640,7 +645,7 @@ impl<C: Core> Elab<C> {
                 let nbinders = autos.len() + nys;
                 let t = me.m.mk_forall(&autos, t)?;
                 me.m.set_lctx(flctx);
-                members.names.push(n);
+                members.state.fields.push(StructureField { name: n, ty: t, reference: id.clone() });
                 if field.private {
                     members.state.private_fields.push(n);
                 }
@@ -665,8 +670,8 @@ impl<C: Core> Elab<C> {
         let direct: Vec<_> = parents_with_locals.iter().map(|p| p.structure).collect();
         let order = self.structure_resolution_order(name, &direct, false).names;
         self.resolve_field_defaults(&mut members, &order[1..], &mut selected)?;
-        for name in &members.names {
-            if let Some(default) = selected.remove(name) {
+        for field in &members.state.fields {
+            if let Some(default) = selected.remove(&field.name) {
                 members.state.defaults.push(default);
             }
         }
@@ -715,13 +720,10 @@ impl<C: Core> Elab<C> {
             return err("Expecting binders that update binder kinds of type parameters.");
         }
         members.state.field_context = self.m.lctx();
-        for name in members.names.clone() {
-            let field = self.structure_field_local(&members, name).expect("elaborated structure field");
-            let ty = self.m.infer(field)?;
-            members.state.fields.push((name, ty));
-            let id = self.m.fvar_id(field);
-            if members.parent_lets.contains(&id) || members.state.subobjects.iter().any(|&(f, _)| f == name) {
-                members.state.parent_types.push(ty);
+        for field in &members.state.fields {
+            let id = self.m.fvar_id(members.locals[&field.name]);
+            if members.parent_lets.contains(&id) || members.state.subobjects.iter().any(|&(f, _)| f == field.name) {
+                members.state.parent_types.push(field.ty);
             }
         }
         members.state.ordinary_fields = self.default_fn_fields(&members).1;
@@ -867,7 +869,8 @@ impl<C: Core> Elab<C> {
         let mut locals = Vec::new();
         let mut fields = Vec::new();
         let mut inherited = Vec::new();
-        for (i, &name) in members.names.iter().enumerate() {
+        for (i, field) in members.state.fields.iter().enumerate() {
+            let name = field.name;
             let x = self.structure_field_local(members, name).expect("a structure field local");
             locals.push((name, x));
             if members.parent_lets.contains(&self.m.fvar_id(x)) || members.state.subobjects.iter().any(|&(f, _)| f == name) {
@@ -1064,7 +1067,7 @@ impl<C: Core> Elab<C> {
         self.with_ref(proj_ref, |me| me.check_projection_name(projection))?;
         let flat = self.flat_fields(s);
         let elide = flat.is_empty() && !members.stored.is_empty();
-        let stored = within.is_none() && !elide && flat.iter().all(|f| !members.names.contains(f));
+        let stored = within.is_none() && !elide && flat.iter().all(|f| !members.locals.contains_key(f));
         // The field projections refer to the subobject before its local declaration exists.
         let receiver = if stored { Some(self.m.new_mvar(t, MKind::Natural)) } else { within };
         let Some((ctor, _, _)) = self.m.one_ctor_induct(s) else { return err("expected a structure constructor") };
@@ -1107,7 +1110,7 @@ impl<C: Core> Elab<C> {
                 let x = self.m.push_local(name, ty, None, f.bi, false);
                 let projection = receiver.map(|r| self.mk_projection(r, name)).transpose()?;
                 members.sources.insert(name, s);
-                members.names.push(name);
+                members.state.fields.push(StructureField { name, ty, reference: self.get_ref().clone() });
                 members.inherited_projections.insert(name, f.proj_fn);
                 members.locals.insert(name, x);
                 if let Some(p) = projection {
@@ -1152,7 +1155,7 @@ impl<C: Core> Elab<C> {
             members.replacements.push((id, value));
             members.parent_lets.push(id);
         }
-        members.names.push(proj);
+        members.state.fields.push(StructureField { name: proj, ty: t, reference: self.get_ref().clone() });
         members.ancestors[pos].local = Some(local);
         Ok(local)
     }

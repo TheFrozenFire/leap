@@ -87,8 +87,8 @@ impl<C: Core> Elab<C> {
             if u != LevelStore::ZERO && let Some((_, state)) = structures.iter().find(|(name, _)| *name == view.name) {
                 let ctx = self.m.lctx();
                 self.m.set_lctx(state.field_context);
-                let check = state.fields.iter().try_for_each(|&(n, ty)| {
-                    self.check_inductive_field_universe(None, n, ty, u)
+                let check = state.fields.iter().try_for_each(|field| {
+                    self.with_ref(&field.reference, |me| me.check_inductive_field_universe(None, field.name, field.ty, u))
                 });
                 self.m.set_lctx(ctx);
                 check?;
