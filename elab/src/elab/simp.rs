@@ -64,6 +64,8 @@ pub struct SimpCfg {
     pub contextual: bool,
     /// Definitions to unfold are unfolded also when partially applied.
     pub unfold_partial_app: bool,
+    /// Unfold recursive definitions and matches that reduce on their discriminants.
+    pub auto_unfold: bool,
     /// Closed propositions are decided (`simpUsingDecide`).
     pub decide: bool,
     /// Linear arithmetic normalization (`simpArith`).
@@ -88,6 +90,7 @@ impl Default for SimpCfg {
             iota: true,
             contextual: false,
             unfold_partial_app: false,
+            auto_unfold: false,
             decide: false,
             arith: false,
             implicit_def_eq_proofs: true,
@@ -800,10 +803,40 @@ impl<C: Core> Elab<C> {
         Ok(Step::Continue(None))
     }
 
+    /// Lean's `Simp.unfold?` with `autoUnfold`: a smart-unfolding definition or a match whose branch is known.
+    fn simp_auto_unfold(&mut self, ctx: &SimpCtx, c: Name, e: Expr) -> Option<Expr> {
+        if ctx.erased.contains(&c) || self.m.info().projections.contains_key(&c) || self.m.info().red(c) == crate::info::Red::Irreducible {
+            return None;
+        }
+        let sunfold = self.m.st().names.str(c, "_sunfold");
+        if self.m.find(sunfold).is_some() {
+            return self.m.with_transparency(T::Reducible, |m| m.unfold_definition_any(e));
+        }
+        let crate::env::Kind::Def { mut value, .. } = self.m.find(c)?.kind else { return None };
+        let st = self.m.st_ref();
+        while let E::Lam(_, _, _, body) = st.get(value) {
+            value = body;
+        }
+        let matcher = st.const_name(st.app_fn(value))?;
+        if !self.m.info().matchers.contains_key(&matcher) {
+            return None;
+        }
+        self.m.with_transparency(T::Reducible, |m| {
+            let value = m.unfold_definition_any(e)?;
+            match m.reduce_matcher(value) {
+                crate::meta::whnf::Matcher::Reduced(result) => Some(result),
+                _ => None,
+            }
+        })
+    }
+
     /// Lean's `reduceStep`: beta, projections, matchers and recursors, `let`, unfolding of the
     /// declarations to unfold, and orphan raw literals as `OfNat.ofNat`.
     fn reduce_step(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Expr> {
         if ctx.cfg.neutral {
+            if ctx.cfg.auto_unfold && let Some(c) = self.m.st_ref().const_name(self.m.st_ref().app_fn(e)) {
+                return Ok(self.simp_auto_unfold(ctx, c, e).unwrap_or(e));
+            }
             return Ok(e);
         }
         let (f, args) = self.m.st_ref().app_args(e);
@@ -843,7 +876,11 @@ impl<C: Core> Elab<C> {
             if let Some(r) = self.simp_reduce_rec_matcher(c, e) {
                 return Ok(r);
             }
-            if ctx.unfold.contains(&c) && !self.m.info().projections.contains_key(&c) {
+            if ctx.cfg.auto_unfold {
+                if let Some(r) = self.simp_auto_unfold(ctx, c, e) {
+                    return Ok(r);
+                }
+            } else if ctx.unfold.contains(&c) && !self.m.info().projections.contains_key(&c) {
                 // `unfoldDefinitionAny?`, not for partial applications.
                 if let Some(ci) = self.m.find(c)
                     && let crate::env::Kind::Def { value, .. } = ci.kind
@@ -3507,6 +3544,7 @@ impl<C: Core> Elab<C> {
             "failIfUnchanged" => cfg.fail_if_unchanged = b(self)?,
             "zetaDelta" => cfg.zeta_delta = b(self)?,
             "unfoldPartialApp" => cfg.unfold_partial_app = b(self)?,
+            "autoUnfold" => cfg.auto_unfold = b(self)?,
             "decide" => cfg.decide = b(self)?,
             "arith" => cfg.arith = b(self)?,
             "iota" => cfg.iota = b(self)?,
@@ -3520,7 +3558,7 @@ impl<C: Core> Elab<C> {
                 }
             }
             // The fields at their default value: false.
-            "ground" | "autoUnfold" | "suggestions" | "locals" => {
+            "ground" | "suggestions" | "locals" => {
                 if b(self)? {
                     return err(format!("simp: `+{name}` is not supported"));
                 }
