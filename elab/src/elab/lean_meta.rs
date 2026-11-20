@@ -1390,14 +1390,11 @@ impl<C: Core> Meta<C> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
         let f = rt.find_str(entry).ok_or_else(|| format!("missing renderer {entry}"))?;
-        let spec = frame::spec(rt, frame::FrameIn { lctx, roots, ref_stx: bx(0), command: false }).map_err(tr)?;
-        let arg = argument(&mut rt.host);
-        let r = rt.call(f, &[spec as u64, arg as u64, bx(0) as u64]).map_err(tr)? as O;
-        let ran = frame::finish(rt, r).map_err(tr)?;
-        match ran.result {
-            Ok(s) => Ok(unsafe { str_ref(s) }.to_string()),
-            Err(t) => Err(thrown_message(rt, t)),
-        }
+        let value = messages::run_frame(rt, &Stx::missing(), lctx, roots, |rt, spec| {
+            let arg = env::State(argument(&mut rt.host));
+            rt.call_borrowing(f, &[spec as u64, arg.0 as u64, bx(0) as u64])
+        }).map_err(tr)?;
+        Ok(unsafe { str_ref(value.0) }.to_owned())
     }
 
     fn goals_message(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
@@ -2599,7 +2596,7 @@ impl<C: Core> Elab<C> {
             rt.call_borrowing(f, &[spec as u64, original.0 as u64, replacement.0 as u64, bx(0) as u64])
         });
         rt.host.elab = caller;
-        result.map_err(|Trap(text)| crate::meta::Ex::error(text))
+        result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
     }
 
     /// Diagnostic goal rendering through the same Lean printer as unsolved-goal messages.
@@ -2622,23 +2619,17 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let saved = rt.host.elab;
         rt.host.elab = self;
-        let result = (|| {
+        let roots: Vec<_> = std::iter::once(self.m.st().mvar(goal)).chain(app).collect();
+        let result = messages::run_frame(rt, reference, ctx, &roots, |rt, spec| {
             let f = rt.find_str("Leap.logUnassignedMVar").expect("Leap.logUnassignedMVar");
-            let roots: Vec<_> = std::iter::once(self.m.st().mvar(goal)).chain(app).collect();
-            let ref_stx = syntax::to_lean(&mut rt.host, reference);
-            let spec = frame::spec(rt, frame::FrameIn { lctx: ctx, roots: &roots, ref_stx, command: false })?;
-            let app = app.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e)));
+            let app = env::State(app.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e))));
+            let lead = env::State(mk_string(lead));
+            let extra = env::State(mk_string(extra));
             let goal = handles::mvar_name(&mut rt.host, goal);
-            inc(goal);
-            let out = rt.call(f, &[spec as u64, mk_string(lead) as u64, goal as u64, app as u64, mk_string(extra) as u64, bx(0) as u64])? as O;
-            let ran = frame::finish(rt, out)?;
-            match ran.result {
-                Ok(_) => Ok(()),
-                Err(t) => Err(Trap(thrown_message(rt, t))),
-            }
-        })();
+            rt.call_borrowing(f, &[spec as u64, lead.0 as u64, goal as u64, app.0 as u64, extra.0 as u64, bx(0) as u64])
+        });
         rt.host.elab = saved;
-        result.map_err(|Trap(msg)| crate::meta::Ex::error(msg))
+        result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))
     }
 
     /// The error for the goals `goals` a tactic block leaves: Lean's message (`Term.reportUnsolvedGoals`), which the
