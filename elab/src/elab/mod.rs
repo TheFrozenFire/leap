@@ -489,6 +489,16 @@ impl<C: Core> Elab<C> {
         old
     }
 
+    fn with_exporting<T>(&mut self, exporting: bool, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if !self.module_file || self.exporting() == exporting {
+            return f(self);
+        }
+        let saved = self.replace_exporting(exporting);
+        let result = f(self);
+        self.set_exporting(saved);
+        result
+    }
+
     pub fn new(mut m: C) -> Self {
         let k = Kinds::new(&mut m.st().names);
         Self::with_kinds(m, k)
