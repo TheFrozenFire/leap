@@ -629,6 +629,11 @@ def simprocsArray (useDefault : Bool) (sets : Array Name) (listed : Array (Name 
       ss ← ss.add n post
     return ss) env opts
 
+/-- `s` with the theorems a native simp run used recorded after its own, in the order it used them
+(`recordSimpTheorem`'s `UsedSimps.insert`). -/
+def simpStateWithUsed (s : Simp.State) (used : Array Meta.Origin) : Simp.State :=
+  { s with usedTheorems := used.foldl (·.insert ·) s.usedTheorems }
+
 /-- Whether `n` is a simproc (`Simp.isSimproc`: its declaration has keys, or it is a builtin one). -/
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
   IO.ofExcept (← runCoreIO (Simp.isSimproc n) env opts)
