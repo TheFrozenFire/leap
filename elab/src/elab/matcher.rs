@@ -2114,7 +2114,11 @@ impl<C: Core> Elab<C> {
                 (k1 == k2 || subset(k1, k2) && subset(k2, k1)) && self.alpha_eq(x1, x2)
             }
             (E::Proj(s1, i1, x1), E::Proj(s2, i2, x2)) => s1 == s2 && i1 == i2 && self.alpha_eq(x1, x2),
-            _ => false,
+            (E::Sort(u), E::Sort(v)) => st.lv.same_level(u, v),
+            (E::Const(n, us), E::Const(m, vs)) => n == m && st.lv.same_levels(us, vs),
+            (E::BigNat(i), E::BigNat(j)) => st.ex.bignats[i as usize] == st.ex.bignats[j as usize],
+            (E::Str(i), E::Str(j)) => st.ex.strs[i as usize] == st.ex.strs[j as usize],
+            (x, y) => x == y,
         }
     }
 
