@@ -18,6 +18,10 @@ pub(super) struct Message {
     pub severity: Severity,
     pub line: usize,
     pub column: usize,
+    /// The end position's line and column, when the message has one.
+    pub end: Option<(usize, usize)>,
+    /// The error name of the message's kind (`errorNameOfKind?`).
+    pub name: Option<String>,
     pub text: String,
     pub lean: Option<LeanMessage>,
 }
@@ -60,7 +64,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn get_ref(&self) -> &Syntax { &self.reference }
 
     #[inline]
-    pub(super) fn with_ref<T>(&mut self, reference: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    pub(crate) fn with_ref<T>(&mut self, reference: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let outer = reference.head_pos().map(|_| std::mem::replace(&mut self.reference, reference.clone()));
         let mut result = f(self);
         if let Err(Ex::Error(msg)) = &mut result {
@@ -80,12 +84,6 @@ impl<C: Core> Elab<C> {
         self.structured_message(text, crate::meta::Msg::Data { data: Rc::new(data), roots })
     }
 
-    /// A structured message `msg` (with the engine's text `text`) in the current context, where Lean renders it.
-    pub(crate) fn structured_message(&mut self, text: String, msg: crate::meta::Msg) -> MessageData {
-        let ctx = self.m.lctx();
-        MessageData::structured(text, msg, ctx)
-    }
-
     /// `throwError data`.
     pub(crate) fn throw_msg<T>(&mut self, data: crate::meta::msg_data::MsgData) -> R<T> {
         Err(Ex::Error(self.msg(data)))
@@ -101,7 +99,8 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn log_lint(&mut self, option: crate::name::Name, reference: &Syntax, msg: MessageData) -> R<()> {
-        self.emit_message(reference, Severity::Warning, msg.in_context(self.m.lctx()), Some(option))
+        let msg = if msg.structure().is_some() { msg } else { self.structured_message(msg.into_text(), crate::meta::Msg::Text) };
+        self.emit_message(reference, Severity::Warning, msg, Some(option))
     }
 
     pub(crate) fn log_exception(&mut self, ex: &Ex) -> R<()> {
@@ -116,11 +115,21 @@ impl<C: Core> Elab<C> {
         self.log_at(&reference, Severity::Error, msg)
     }
 
+    /// A parse error of the file (`parseCommand`'s message) at `pos`, with the end of its range when it has one.
+    pub(crate) fn log_parse_error(&mut self, pos: u32, end: Option<u32>, text: String) -> R<()> {
+        let reference = Syntax::with_info(crate::syntax::Node::Atom("".into()), crate::syntax::Info::Synth { pos, end: end.unwrap_or(pos), canonical: false });
+        self.emit_range(&reference, pos, end, Severity::Error, text.into(), None)
+    }
+
     pub(crate) fn command_logged_errors(&mut self) -> Vec<String> {
         let errors = self.messages.errors_since(0);
         let messages = std::mem::take(&mut self.messages);
-        self.module_messages.extend(messages.iter()
-            .map(|m| format!("{}:{}: {}: {}", m.line, m.column, m.severity.label(), m.text)));
+        // `line:column[-line:column]: severity[(name)]: text`, `SerialMessage.toString`'s parts.
+        self.module_messages.extend(messages.iter().map(|m| {
+            let end = m.end.map_or(String::new(), |(l, c)| format!("-{l}:{c}"));
+            let name = m.name.as_ref().map_or(String::new(), |n| format!("({n})"));
+            format!("{}:{}{end}: {}{name}: {}", m.line, m.column, m.severity.label(), m.text)
+        }));
         errors
     }
 

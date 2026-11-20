@@ -78,6 +78,23 @@ impl Meta {
     /// The module's constants before the block are declared first, as Lean's `addDecl` has checked them at their
     /// commands.
     pub fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String> {
+        // The kernel declares the block before `add_const` sees its constants, so the dependencies' constants of
+        // its names, the recursors' included, take their modules first.
+        let types: Vec<Name> = block.iter().filter(|c| matches!(c.kind, crate::env::Kind::Induct { .. })).map(|c| c.name).collect();
+        let mut names: Vec<Name> = block.iter().map(|c| c.name).collect();
+        names.extend(types.iter().map(|&t| self.st.names.str(t, "rec")));
+        if let Some(&first) = types.first() {
+            let mut k = 1;
+            loop {
+                let n = self.st.names.str(first, &format!("rec_{k}"));
+                if self.env.index_of(n).is_none() { break }
+                names.push(n);
+                k += 1;
+            }
+        }
+        for n in names {
+            self.own_base_constant(n);
+        }
         let kernel = self.kernel.as_mut().ok_or("no kernel")?;
         let before: Vec<Const> = self.kernel_pending.iter().filter_map(|&n| self.env.get(n).cloned()).collect();
         kernel.check(&self.st, &self.env, &before.iter().collect::<Vec<_>>())?;
@@ -117,12 +134,7 @@ impl Meta {
         // A name a module outside this one's import closure also defines (Lean allows that): both constants kept.
         let i = match self.env.index_of(c.name) {
             Some(j) if !self.sees_const(j) => {
-                // A dependency's constant belongs to its module for the kernel before another module's of its name.
-                if j < self.env.imported_len() && !self.env.is_repeated(c.name)
-                    && let (Some(k), Some(ms)) = (self.kernel.as_mut(), self.modules.as_ref())
-                {
-                    k.base_owner(&self.st, c.name, ms.of_const(j)).expect("the kernel takes a base constant's module");
-                }
+                self.own_base_constant(c.name);
                 self.env.push_repeated(c.clone())
             }
             _ => self.env.push(c.clone()),
@@ -220,7 +232,7 @@ impl Meta {
                 let n = self.info.instances[i].name;
                 // As at load: a re-registered instance keeps its first slot, with the new priority.
                 match self.info.inst_index.get(&n) {
-                    Some(&j) => self.info.set_instance_priority(j, self.info.instances[i].prio),
+                    Some(j) => self.info.set_instance_priority(j, self.info.instances[i].prio),
                     None => {
                         let keys = self.info.inst_keys(i).to_vec();
                         self.inst_trie.insert(&keys, i as u32);
@@ -235,6 +247,16 @@ impl Meta {
         }
         if let Some(local) = local {
             self.set_local_instances(&local);
+        }
+    }
+    /// A dependency's constant named `n` that the current module does not see belongs to its module for the kernel,
+    /// before the module declares its own `n` (Lean allows that).
+    fn own_base_constant(&mut self, n: Name) {
+        if let Some(j) = self.env.index_of(n)
+            && j < self.env.imported_len() && !self.sees_const(j) && !self.env.is_repeated(n)
+            && let (Some(k), Some(ms)) = (self.kernel.as_mut(), self.modules.as_ref())
+        {
+            k.base_owner(&self.st, n, ms.of_const(j)).expect("the kernel takes a base constant's module");
         }
     }
     /// Whether a constant named `n` is in the current module's import closure or the module itself.

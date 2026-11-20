@@ -35,7 +35,7 @@ pub struct EqnInfo {
 
 impl<C: Core> Elab<C> {
     /// The fixpoint kind and `monotonicity` term of a `partial_fixpoint` hint.
-    fn fixpoint_hint(&self, t: &Syntax) -> (FixpointType, Option<Syntax>) {
+    pub(super) fn fixpoint_hint(&self, t: &Syntax) -> (FixpointType, Option<Syntax>) {
         let k = self.m.st_ref().names.display(t.kind());
         let ty = if k.ends_with("coinductiveFixpoint") {
             FixpointType::Coinductive
@@ -151,14 +151,9 @@ impl<C: Core> Elab<C> {
         self.app_opt_m(c, &[ty, Some(inst)])
     }
 
-    /// Lean's `PProdN.proj n i t e`.
-    pub(super) fn pf_proj(&mut self, n: usize, i: usize, e: Expr) -> R<Expr> {
-        if n == 1 { Ok(e) } else { self.pprod_proj_m(n, i, e) }
-    }
-
     /// Lean's `replaceRecApps`: each call of a clique function `names[i]` as component `i` of `f` applied to its
     /// varying arguments.
-    fn pf_replace_rec_apps(&mut self, names: &[Name], perms: &FixedParamPerms, f: Expr, e: Expr, cache: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Expr> {
+    fn pf_replace_rec_apps(&mut self, names: &[Name], perms: &FixedParamPerms, packed_type: Expr, f: Expr, e: Expr, cache: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Expr> {
         if let Some(&r) = cache.get(&e) {
             return Ok(r);
         }
@@ -167,39 +162,39 @@ impl<C: Core> Elab<C> {
         let r = if let Some(idx) = self.m.st_ref().const_name(h).and_then(|c| names.iter().position(|&n| n == c)) {
             let mut varying = pick_varying(&perms.perms[idx], &args);
             for a in varying.iter_mut() {
-                *a = self.pf_replace_rec_apps(names, perms, f, *a, cache)?;
+                *a = self.pf_replace_rec_apps(names, perms, packed_type, f, *a, cache)?;
             }
-            let p = self.pf_proj(names.len(), idx, f)?;
+            let p = self.pprod_proj(names.len(), idx, packed_type, f);
             self.m.st().apps(p, &varying)
         } else {
             match self.m.st_ref().get(e) {
                 E::App(a, b) => {
-                    let a = self.pf_replace_rec_apps(names, perms, f, a, cache)?;
-                    let b = self.pf_replace_rec_apps(names, perms, f, b, cache)?;
+                    let a = self.pf_replace_rec_apps(names, perms, packed_type, f, a, cache)?;
+                    let b = self.pf_replace_rec_apps(names, perms, packed_type, f, b, cache)?;
                     self.m.st().app(a, b)
                 }
                 E::Lam(x, bi, d, b) => {
-                    let d = self.pf_replace_rec_apps(names, perms, f, d, cache)?;
-                    let b = self.pf_replace_rec_apps(names, perms, f, b, cache)?;
+                    let d = self.pf_replace_rec_apps(names, perms, packed_type, f, d, cache)?;
+                    let b = self.pf_replace_rec_apps(names, perms, packed_type, f, b, cache)?;
                     self.m.st().lam(x, bi, d, b)
                 }
                 E::Pi(x, bi, d, b) => {
-                    let d = self.pf_replace_rec_apps(names, perms, f, d, cache)?;
-                    let b = self.pf_replace_rec_apps(names, perms, f, b, cache)?;
+                    let d = self.pf_replace_rec_apps(names, perms, packed_type, f, d, cache)?;
+                    let b = self.pf_replace_rec_apps(names, perms, packed_type, f, b, cache)?;
                     self.m.st().pi(x, bi, d, b)
                 }
                 E::Let(x, t, v, b, nd) => {
-                    let t = self.pf_replace_rec_apps(names, perms, f, t, cache)?;
-                    let v = self.pf_replace_rec_apps(names, perms, f, v, cache)?;
-                    let b = self.pf_replace_rec_apps(names, perms, f, b, cache)?;
+                    let t = self.pf_replace_rec_apps(names, perms, packed_type, f, t, cache)?;
+                    let v = self.pf_replace_rec_apps(names, perms, packed_type, f, v, cache)?;
+                    let b = self.pf_replace_rec_apps(names, perms, packed_type, f, b, cache)?;
                     self.m.st().mk(E::Let(x, t, v, b, nd))
                 }
                 E::MData(kv, b) => {
-                    let b = self.pf_replace_rec_apps(names, perms, f, b, cache)?;
+                    let b = self.pf_replace_rec_apps(names, perms, packed_type, f, b, cache)?;
                     self.m.st().mdata(kv, b)
                 }
                 E::Proj(s, i, b) => {
-                    let b = self.pf_replace_rec_apps(names, perms, f, b, cache)?;
+                    let b = self.pf_replace_rec_apps(names, perms, packed_type, f, b, cache)?;
                     self.m.st().mk(E::Proj(s, i, b))
                 }
                 _ => e,
@@ -256,7 +251,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `partialFixpoint`: the clique as one non-recursive definition, the fixpoint of the packed body, and each
     /// function as its component.
-    pub(in crate::elab) fn partial_fixpoint(&mut self, clique: &[PreDef], target: Name) -> R<Option<super::Elaborated>> {
+    pub(in crate::elab) fn partial_fixpoint(&mut self, clique: &[PreDef], target: Name, group: &mut super::PreDefGroup) -> R<Option<super::Elaborated>> {
         let hints: Vec<(FixpointType, Option<Syntax>)> = clique.iter().map(|p| self.fixpoint_hint(p.termination.partial_fixpoint.as_ref().expect("a fixpoint hint"))).collect();
         let lattice = |t: FixpointType| t != FixpointType::Partial;
         if hints.iter().any(|h| lattice(h.0)) && !hints.iter().all(|h| lattice(h.0)) {
@@ -302,7 +297,7 @@ impl<C: Core> Elab<C> {
                 let lctx = self.m.lctx();
                 let f = self.m.push_local(fname, packed_type, None, BI::Default, false);
                 let r = (|| {
-                    let b = self.pf_replace_rec_apps(&names, &perms, f, body, &mut Default::default())?;
+                    let b = self.pf_replace_rec_apps(&names, &perms, packed_type, f, body, &mut Default::default())?;
                     let b = self.m.st().head_beta(b);
                     self.m.mk_lambda(&[f], b)
                 })();
@@ -376,7 +371,8 @@ impl<C: Core> Elab<C> {
                 let ys = pick_varying(&perms.perms[fidx], &params);
                 let c = self.cnst(non_rec_name, &us);
                 let v = self.m.st().apps(c, &xs);
-                let v = self.pf_proj(n, fidx, v)?;
+                let packed_type = self.instantiate_forall(non_rec.ty, &xs)?;
+                let v = self.pprod_proj(n, fidx, packed_type, v);
                 let mut v = self.m.st().apps(v, &ys);
                 // `mkLambdaFVars (etaReduce := true)`.
                 let mut ps = params.clone();
@@ -398,6 +394,7 @@ impl<C: Core> Elab<C> {
         if non_rec_name == clique[0].name {
             out = self.add_non_rec(non_rec, target, true, false, false)?;
         } else {
+            group.packed = Some(non_rec_name);
             self.add_non_rec(non_rec, target, true, false, false)?;
             for p in preds_non_rec {
                 if let Some(e) = self.add_non_rec(p, target, true, false, false)? {

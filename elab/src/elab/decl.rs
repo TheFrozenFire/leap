@@ -54,8 +54,24 @@ pub struct Elaborated {
     pub hints: Option<crate::env::Hints>,
     /// Added by an `addDecl` with no export rule (a mutual declaration of several definitions): exported as it is.
     pub as_is: bool,
-    /// Attributes of lifted `let rec` and `where` declarations, in the order the declarations were added.
-    pub lifted_attrs: Vec<(Name, Vec<Syntax>)>,
+    /// Predefinition cliques in dependency order, including lifted definitions.
+    pub groups: Vec<PreDefGroup>,
+}
+
+#[derive(Default)]
+pub struct PreDefGroup {
+    pub members: Vec<(Name, Vec<Syntax>)>,
+    pub realizations: Vec<PreDefRealization>,
+    /// Structural and fixed-point translations mark their source definitions as recursive.
+    pub recursive: bool,
+    /// The separate packed fixed point, when the source definitions wrap one.
+    pub packed: Option<Name>,
+}
+
+/// Operations on a predefinition's equation options and saved environment, in publication order.
+pub enum PreDefRealization {
+    SaveOptions(Name),
+    Enable(Name),
 }
 
 /// An entry of the elaboration data an auxiliary declaration replaced.
@@ -839,7 +855,7 @@ impl<C: Core> Elab<C> {
         }
         let d = suffix.arg(1).arg(0);
         if !d.is_missing() {
-            h.decreasing_by = Some(d.arg(1));
+            h.decreasing_by = Some(d);
         }
         Ok(h)
     }
@@ -1238,7 +1254,13 @@ impl<C: Core> Elab<C> {
             return Ok((k(self)?, Vec::new()));
         }
         let outer = self.auto_bound.replace(Vec::new());
+        // Lean's `loop` recurses under `withIncRecDepth`: each pass one level deeper.
+        let mut depth = 0;
         let r = loop {
+            if let Err(e) = self.m.inc_rec_depth() {
+                break Err(e);
+            }
+            depth += 1;
             let s = self.save_elab();
             let lctx = self.m.lctx();
             match k(self) {
@@ -1252,6 +1274,9 @@ impl<C: Core> Elab<C> {
                 r => break r,
             }
         };
+        for _ in 0..depth {
+            self.m.dec_rec_depth();
+        }
         let autos = std::mem::replace(&mut self.auto_bound, outer).unwrap();
         Ok((r?, autos))
     }

@@ -20228,7 +20228,6 @@ Lean.Options.set._at_.Lean.Option.set._at_._private.Lean.Elab.PreDefinition.Eqns
 Lean.Options.set._at_.Lean.Option.set._at_._private.Lean.PrettyPrinter.Delaborator.Builtins.0.Lean.PrettyPrinter.Delaborator.delabForallParamsWithSignature.delabTy.spec_0.spec_0
 Lean.Options.set._at_.Lean.Option.set._at_._private.Lean.PrettyPrinter.Delaborator.Builtins.0.Lean.PrettyPrinter.Delaborator.delabForallParamsWithSignature.delabTy.spec_0.spec_0._closed_0
 Lean.Options.set._at_.Lean.PrettyPrinter.Delaborator.getOptionsAtCurrPos.spec_0
-Lean.Options.set._at_.Leap.runOptions.spec_0
 Lean.Options.set._at_._private.Lean.Elab.MutualInductive.0.Lean.Elab.Command.applyComputedFields.spec_1
 Lean.Options.set._at_._private.Lean.Elab.SetOption.0.Lean.Elab.elabSetOption.setOption._at_.Lean.Elab.elabSetOption._at_.Lean.Elab.Tactic.elabSetOption.spec_0.spec_4.spec_9
 Lean.Options.set._at_._private.Lean.Elab.SetOption.0.Lean.Elab.elabSetOption.setOption._at_.Lean.Elab.elabSetOption._at_.Lean.Elab.Tactic.elabSetOption.spec_0.spec_4.spec_9._closed_0
@@ -40034,8 +40033,6 @@ Leap.attributeAfterCompilation
 Leap.attributeKind
 Leap.auxDecls
 Leap.auxDecls._closed_0
-Leap.beginForward
-Leap.beginForward._redArg
 Leap.binderInfoOfString
 Leap.binderInfoOfString._closed_4
 Leap.binderInfoToString._closed_0
@@ -40094,7 +40091,6 @@ Leap.emptyMCtx
 Leap.emptyMCtx._closed_0
 Leap.emptyMCtx._redArg
 Leap.emptyRealizationContexts
-Leap.endForward
 Leap.envOverlay
 Leap.envOverlay._lam_0
 Leap.exceptionInfo
@@ -40304,10 +40300,6 @@ Leap.runFrame._redArg._closed_4
 Leap.runFrame._redArg._lam_0
 Leap.runFrame._redArg._lam_0._boxed
 Leap.runModuleInits
-Leap.runOptions
-Leap.runOptions._closed_0
-Leap.runOptions._closed_1
-Leap.runOptions._closed_2
 Leap.runTactic
 Leap.runTactic._lam_0
 Leap.runTactic._lam_0._boxed

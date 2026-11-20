@@ -3,8 +3,9 @@
 # (`REMOTE_BUILD=check remote-run true`: cargo check of elab and lean-meta's lake build, on the checkout's own slot,
 # whose builds are warm), and pushes HEAD to main. When the push is rejected because main moved meanwhile, merges
 # again and pushes, checking again first only when main's new commits change Rust or Lean sources or build files.
-# When the landing changes the snapshot's data types, rebuilds the four shared snapshots with the landed elaborator
-# before returning (snap-rebuild.sh). Needs a clean checkout (no changes to tracked files, no untracked Rust or Lean
+# When the landing changes the module exports' format (export-format.py), re-exports them and rebuilds the four shared
+# snapshots (export-snapshots.sh); otherwise, when it changes the snapshot's data types, rebuilds the snapshots whole
+# from the published exports (snap-rebuild.sh); in both cases with the landed elaborator, before returning. Needs a clean checkout (no changes to tracked files, no untracked Rust or Lean
 # files): the check sees what the checkout has, the push only what is committed. Exits nonzero, saying why, on a merge conflict, a failed check or
 # a push rejected for another reason.
 set -euo pipefail
@@ -39,11 +40,17 @@ while ! git push -q origin HEAD:main 2> "$err"; do
   checked=$(git rev-parse origin/main)
 done
 echo "land: $(git rev-parse --short HEAD) is on main" >&2
-# A landing that changes the sources of the snapshot's types (snap-schema.py's files) leaves the four shared snapshots
-# unreadable to the landed elaborator: they are rebuilt with it now (snap-rebuild.sh under shared-write), and land
-# returns once they are published.
+# A landing that changes the module exports' format (export-format.py) or the sources of the snapshot's types
+# (snap-schema.py's files) leaves the shared data unreadable to the landed elaborator: it is regenerated with it now,
+# everything the changed fingerprint covers (a full export, which rebuilds the snapshots too, or the snapshots whole),
+# under shared-write, and land returns once it is published.
 landed=$(git rev-parse HEAD)
-if git diff --name-only "$checked" "$landed" | grep -qxF -f <(python3 -B "$remote/snap-schema.py" files "$landed"); then
+if [ "$(python3 -B "$remote/export-format.py" rev "$checked")" != "$(python3 -B "$remote/export-format.py" rev "$landed")" ]; then
+  echo "land: ${landed:0:12} changes the module exports' format; re-exporting them and rebuilding the four shared snapshots with it" >&2
+  # The landed checkout's own copy: export-snapshots.sh exports and builds from the checkout it is in.
+  "$remote/shared-write" "$PWD/bench/remote/export-snapshots.sh" ||
+    { echo "land: the re-export failed (above); run bench/remote/shared-write bench/remote/export-snapshots.sh again" >&2; exit 1; }
+elif git diff --name-only "$checked" "$landed" | grep -qxF -f <(python3 -B "$remote/snap-schema.py" files "$landed"); then
   echo "land: ${landed:0:12} changes the snapshots' data types; rebuilding the four shared snapshots with it" >&2
   "$remote/shared-write" "$remote/snap-rebuild.sh" "$landed" ||
     { echo "land: the snapshot rebuild failed (above); run bench/remote/shared-write bench/remote/snap-rebuild.sh $landed again" >&2; exit 1; }

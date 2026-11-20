@@ -178,6 +178,11 @@ impl Terms {
     pub fn same_structure(&self, a: Expr, b: Expr) -> bool {
         crate::verified_structural::same(&self.nodes, a, b)
     }
+    /// Whether `a` and `b` are the same nested auxiliary key: structurally
+    /// equal, with levels compared by structure.
+    pub fn same_nested_key(&self, a: Expr, b: Expr) -> bool {
+        crate::nested_key::same_key(&self.nodes, &self.u.levels, a, b)
+    }
     pub fn level(&mut self, n: Univ) -> Level {
         self.u.level(n)
     }

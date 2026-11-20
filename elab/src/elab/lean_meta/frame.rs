@@ -106,6 +106,7 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     args.extend([mk_string(&header) as u64, includes as u64, omits as u64, outer as u64]);
     let fixed = rt.host.elab().fixed_scope.clone();
     args.push(fixed_array(rt, &fixed)? as u64);
+    args.push(bx(rt.host.elab().m.rec_depth() as usize) as u64);
     args.extend(flags.iter().map(|&b| b as u64));
     Ok(rt.call(f, &args)? as O)
 }
@@ -259,11 +260,8 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
         }
         let ex = ctor_get(result, 0);
         inc(ex);
-        let env = ctor_get(out, OUT_ENV);
-        inc(env);
-        let opts = super::options::caller(rt)?;
         let f = rt.host.fns.exception_info;
-        let r = rt.call(f, &[env as u64, opts, ex as u64, bx(0) as u64])? as O;
+        let r = rt.call(f, &[ex as u64, bx(0) as u64])? as O;
         let info = super::env::est_value(rt, r, "an exception")?;
         let (k, msg) = (unbx(ctor_get(info, 0)), str_ref(ctor_get(info, 1)).to_string());
         dec(info);

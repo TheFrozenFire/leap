@@ -873,12 +873,17 @@ impl<C: Core> Elab<C> {
     /// The goals `name : p ⊢ target` and `name : ¬p ⊢ target` of goal `g`, by `dite p` at `p`'s
     /// `Decidable` instance, else `Classical.propDecidable`.
     pub(super) fn by_cases_core(&mut self, g: u32, p: Expr, name: Name, tags: (Name, Name)) -> R<(u32, u32)> {
-        let target = self.goal_type(g);
+        self.goal_type(g);
         let dec = self.mk_const_app("Decidable", &[], &[p]);
         let inst = match self.m.synth_instance(dec)? {
             Some(i) => i,
             None => self.mk_const_app("Classical.propDecidable", &[], &[p]),
         };
+        self.by_cases_dec(g, p, inst, name, tags)
+    }
+
+    pub(super) fn by_cases_dec(&mut self, g: u32, p: Expr, inst: Expr, name: Name, tags: (Name, Name)) -> R<(u32, u32)> {
+        let target = self.goal_type(g);
         let u = self.m.get_level(target)?;
         let lctx = self.m.lctx();
         let branch = |me: &mut Self, ty: Expr, tag: Name| -> R<(Expr, u32)> {

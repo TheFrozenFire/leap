@@ -11,7 +11,7 @@ use crate::level::{LNode, Level};
 use crate::meta::Ctx;
 use crate::syntax::Syntax;
 use handles::tags;
-use lean_rt::interp::{Own, R, Rt};
+use lean_rt::interp::{R, Rt};
 use lean_rt::name::NameKey;
 use lean_rt::obj::*;
 use rustc_hash::FxHashMap;
@@ -943,7 +943,7 @@ pub(super) fn lean_trees(a: O) -> Vec<LeanTree> {
     }
 }
 
-fn freeze_expr<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+fn freeze_expr_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if rt.host.info_conv.is_none() {
         inc(a[0] as O);
         return Ok(a[0]);
@@ -951,7 +951,7 @@ fn freeze_expr<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     with_conv(rt, |c, rt| c.lean_expr(rt, a[0] as O)).map(|o| o as u64)
 }
 
-fn freeze_var<const MVAR: bool, C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+fn freeze_var_in<const MVAR: bool, C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if rt.host.info_conv.is_none() {
         inc(a[0] as O);
         return Ok(a[0]);
@@ -964,7 +964,7 @@ fn freeze_var<const MVAR: bool, C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64>
 const FROZEN_COUNTER: usize = 1 << 40;
 const LMVAR_COUNTER: usize = 2;
 
-fn frozen_mctx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+fn frozen_mctx_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let m = a[0] as O;
     let frozen = unsafe { let c = ctor_get(m, LMVAR_COUNTER); is_scalar(c) && unbx(c) >= FROZEN_COUNTER };
     let o = match &rt.host.info_conv {
@@ -975,7 +975,7 @@ fn frozen_mctx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(o as u64)
 }
 
-fn freeze_lctx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+fn freeze_lctx_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let l = a[0] as O;
     let Some(c) = &rt.host.info_conv else {
         inc(l);
@@ -994,12 +994,40 @@ fn freeze_lctx<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(r as u64)
 }
 
+lean_rt::prim! {
+    /// `Leap.freezeExpr (e : @&)`.
+    fn freeze_expr[C: Core](rt: H<C>, e: Ref) -> Obj {
+        super::owned(freeze_expr_in(rt, &[e.raw() as u64]))
+    }
+}
+
+lean_rt::prim! {
+    /// `Leap.freezeFVarId (x : @&)` and `Leap.freezeMVarId (m : @&)`.
+    fn freeze_var[const MVAR: bool, C: Core](rt: H<C>, x: Ref) -> Obj {
+        super::owned(freeze_var_in::<MVAR, C>(rt, &[x.raw() as u64]))
+    }
+}
+
+lean_rt::prim! {
+    /// `Leap.frozenMCtx (m : @&)`.
+    fn frozen_mctx[C: Core](rt: H<C>, m: Ref) -> Obj {
+        super::owned(frozen_mctx_in(rt, &[m.raw() as u64]))
+    }
+}
+
+lean_rt::prim! {
+    /// `Leap.freezeLCtx (lctx : @&)`.
+    fn freeze_lctx[C: Core](rt: H<C>, lctx: Ref) -> Obj {
+        super::owned(freeze_lctx_in(rt, &[lctx.raw() as u64]))
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("Leap.freezeExpr", freeze_expr, Own::Borrow);
-    rt.over("Leap.freezeFVarId", freeze_var::<false, C>, Own::Borrow);
-    rt.over("Leap.freezeMVarId", freeze_var::<true, C>, Own::Borrow);
-    rt.over("Leap.frozenMCtx", frozen_mctx, Own::Borrow);
-    rt.over("Leap.freezeLCtx", freeze_lctx, Own::Borrow);
+    rt.over_typed("Leap.freezeExpr", freeze_expr::<C>());
+    rt.over_typed("Leap.freezeFVarId", freeze_var::<false, C>());
+    rt.over_typed("Leap.freezeMVarId", freeze_var::<true, C>());
+    rt.over_typed("Leap.frozenMCtx", frozen_mctx::<C>());
+    rt.over_typed("Leap.freezeLCtx", freeze_lctx::<C>());
 }
 
 /// Hand the trees the native elaborator recorded for Lean code that had it elaborate in the current declaration to

@@ -570,20 +570,33 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, x: u32, d: O) -> R<bool> {
 }
 
 
+/// A read-only projection of the current assignments that does not enter a Lean frame.
+pub(super) fn capture<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
+    if roots.iter().all(|&e| !rt.host.elab().m.st_ref().ex.has_any_mvar(e)) {
+        return empty_context(rt);
+    }
+    let suspended = rt.host.sync.suspend();
+    let result = initial(rt, roots);
+    rt.host.sync.resume(suspended);
+    result
+}
+
+/// An empty projection starts at the caller's absolute depth and fresh-metavariable counter.
+fn empty_context<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
+    let empty = call(rt, rt.host.sync.f.mctx_empty, &[])?;
+    let context = with_mvar_counter(empty, rt.host.sync.mvar_counter);
+    let depth = rt.host.elab().m.mctx_depth() as usize;
+    unsafe {
+        // with_mvar_counter returns an exclusive context.
+        ctor_set(context, mctx::DEPTH, bx(depth));
+    }
+    Ok(context)
+}
+
 /// The engine's metavariable state as a Lean `MetavarContext`, made the first version.
 pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
-    let f = rt.host.sync.f;
-    let m = call(rt, f.mctx_empty, &[])?;
-    let m = with_mvar_counter(m, rt.host.sync.mvar_counter);
-    // A native caller may already be inside `withNewMCtxDepth`, including a simp discharger. Its declarations
-    // carry absolute depths; Lean's context must begin at the same depth to synthesize and assign fresh variables.
+    let m = empty_context(rt)?;
     let depth = rt.host.elab().m.mctx_depth() as usize;
-    let m = unsafe {
-        let c = copy_ctor(m);
-        dec(m);
-        ctor_set(c, mctx::DEPTH, bx(depth));
-        c
-    };
     rt.host.sync.depth = depth;
     let n = rt.host.elab().m.num_mvars();
     let saved = rt.host.elab().m.save();
@@ -1007,19 +1020,19 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             eprintln!("[sync] base {i} of {top}: {} decls, {} assignments, {} universe decls, {} universe assignments, depth {depth}", decls.len(), assigns.len(), ldecls.len(), lassigns.len());
         }
         for (k, d, _) in ldecls {
-            // `LevelMetavarDecl`'s only field is its depth, at which Lean declared it and where it is assignable.
             let lean_depth = unbx(unsafe { ctor_get(d, 0) });
             if let Some(&j) = rt.host.hs.lmvar_of.get(&NameKey(k)) {
-                let m = &mut rt.host.elab().m;
-                // A name declared again (a restarted name generator, in a context without the earlier declaration)
-                // keeps its unassigned metavariable, declared anew: the engine's terms made through it mean it.
-                if m.lmvar_depth(j) == lean_depth as u32 {
-                    continue;
-                }
-                if m.lassignment(j).is_none() {
-                    m.redeclare_lmvar(j, lean_depth as u32);
+                let engine = &mut rt.host.elab().m;
+                if engine.lmvar_depth(j) == lean_depth as u32 || engine.lassignment(j).is_none() {
+                    if engine.lmvar_depth(j) != lean_depth as u32 {
+                        engine.redeclare_lmvar(j, lean_depth as u32);
+                    }
+                    // The native caller may have assigned this universe since Lean captured the declaration.
+                    let binding = super::phm::id_value(unsafe { ctor_get(m, mctx::LASSIGNMENT) }, k)?;
+                    let value = binding.map(|v| super::handles::to_level(&mut rt.host, v)).transpose()?;
+                    rt.host.elab().m.set_level_assignment(j, value);
                     lmvars.insert(j);
-                    lopen.insert(j);
+                    if value.is_some() { lopen.remove(&j); } else { lopen.insert(j); }
                     continue;
                 }
             }

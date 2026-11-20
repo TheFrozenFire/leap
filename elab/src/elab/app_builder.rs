@@ -6,7 +6,7 @@ use super::Elab;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
-use crate::meta::{ErrMsg, Ex, LeanThrow, MKind, Msg, R, Transparency, err};
+use crate::meta::{Ex, LeanThrow, MKind, Msg, R, Transparency, err};
 use crate::name::Name;
 
 /// What `mkAppM` builds, `instantiateMVars (mkAppN head args)`: the head and the arguments, metavariables

@@ -332,6 +332,8 @@ pub struct Elab<C: Core> {
     /// than in a declaration's own elaboration.
     pub(crate) realizing_async: bool,
     pub trace_simp: bool,
+    /// The native simproc the dispatcher last found enabled, which a step it returns is recorded as.
+    pub(super) simproc_fired: std::cell::RefCell<Option<String>>,
     /// `Rewrite.Config.transparency` of the running rewrite: reducible, default for `erw`.
     pub rw_transparency: crate::meta::Transparency,
     /// `Rewrite.Config.occs` of the running rewrite: all occurrences, or the given ones (`nth_rw`).
@@ -453,6 +455,9 @@ pub struct Elab<C: Core> {
     pub holes_as_synthetic_opaque: bool,
     /// Lean's `ignoreTCFailures` (Lean code's `elabPattern`): a failed instance search leaves its metavariable.
     pub ignore_tc_failures: bool,
+    /// Lean's `suppressElabErrors`: the command being elaborated has a parse error (it has `missing` syntax) and
+    /// `showPartialSyntaxErrors` is unset; its elaboration errors are discarded.
+    pub suppress_elab_errors: bool,
     /// Set by `elab_patterns` when a pattern's type mismatch can be repaired by matching on an index of its
     /// discriminant's type (Lean's `PatternElabException`): the pattern's position and the path to the index.
     pub(in crate::elab) pattern_refinement: Option<(usize, Vec<usize>)>,
@@ -575,6 +580,7 @@ impl<C: Core> Elab<C> {
             run_tactics: false,
             realizing_async: false,
             trace_simp: std::env::var_os("LEAP_TRACE_SIMP").is_some(),
+            simproc_fired: Default::default(),
             rw_transparency: crate::meta::Transparency::Reducible,
             rw_occs: tactic::Occs::All,
             omega_heads: Default::default(),
@@ -630,6 +636,7 @@ impl<C: Core> Elab<C> {
             in_pattern: false,
             holes_as_synthetic_opaque: false,
             ignore_tc_failures: false,
+            suppress_elab_errors: false,
             method_specs: Default::default(),
             pattern_refinement: None,
             simp_unify_failed: Default::default(),
@@ -1231,7 +1238,12 @@ impl<C: Core> Elab<C> {
     /// `synthesizeSyntheticMVars (postpone) (ignoreStuckTC)`: stuck instance problems are dropped, not reported, when
     /// `ignore_stuck_tc`.
     pub fn synthesize_stuck_tc(&mut self, postpone: Postpone, ignore_stuck_tc: bool) -> R<()> {
+        // Lean's `loop` recurses under `withIncRecDepth`: each round one level deeper.
+        let mut depth = 0;
+        let r = (|| -> R<()> {
         loop {
+            self.m.inc_rec_depth()?;
+            depth += 1;
             if self.pending.is_empty() {
                 break;
             }
@@ -1269,6 +1281,12 @@ impl<C: Core> Elab<C> {
             }
             break;
         }
+        Ok(())
+        })();
+        for _ in 0..depth {
+            self.m.dec_rec_depth();
+        }
+        r?;
         if postpone == Postpone::No {
             let stuck = self.m.postponed_levels();
             if !self.m.process_postponed(false) {
@@ -1362,6 +1380,11 @@ impl<C: Core> Elab<C> {
         if stx.is_missing() {
             return self.mk_synthetic_sorry_for(expected);
         }
+        self.with_inc_rec_depth(|me| me.elab_term_at_depth(stx, expected, catch_postpone, implicit_lambda))
+    }
+
+    /// `elabTermAux` under its `withIncRecDepth`.
+    fn elab_term_at_depth(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         self.elab_term_scopes(stx);
         // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
         if let Some(x) = self.term_macro_expansion(stx)? {
