@@ -240,10 +240,6 @@ impl<C: Core> Elab<C> {
     /// simp set record.
     pub(super) fn add_simp_theorem(&mut self, set: Name, decl: Name, post: bool, inv: bool, prio: u32, kind: AttrKind) -> R<()> {
         let c = self.m.find(decl).cloned().ok_or_else(|| Ex::Error("unknown constant".into()))?;
-        if kind == AttrKind::Local {
-            let mark = self.m.info_mut().mark_local_simp(set, decl, inv);
-            self.scope.local_simp.push(mark);
-        }
         let us: Vec<_> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let val = self.m.st().cnst(decl, &us);
         let preprocess = inv || !self.concludes_with_eq(c.ty);
@@ -261,6 +257,10 @@ impl<C: Core> Elab<C> {
         for proof in proofs {
             let pv = self.m.st().cnst(proof, &us);
             let Some((keys, perm)) = self.thm_keys(pv, false, Default::default(), false)? else { return err("Unexpected kind of simp theorem") };
+            if kind == AttrKind::Local {
+                let mark = self.m.info_mut().mark_local_simp_theorem(set, decl, inv, proof, post, &keys);
+                self.scope.local_simp.push(mark);
+            }
             let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;
             let rfl = self.m.info().defeq.contains(&proof);
             let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);

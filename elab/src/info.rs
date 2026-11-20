@@ -199,6 +199,7 @@ pub struct CoeInfo {
 }
 
 /// A simp theorem as the data is read.
+#[derive(Debug)]
 pub struct SimpThm {
     /// The declaration the theorem comes from (what `-x` erases).
     pub origin: Name,
@@ -225,6 +226,7 @@ pub struct LocalSimpMark {
     decl: Name,
     inv: bool,
     thms: usize,
+    overwritten: Option<(usize, SimpThm)>,
     flags: [(bool, bool); 2],
     unfold: Option<(Name, Option<Name>, u32)>,
     unfold_erased: bool,

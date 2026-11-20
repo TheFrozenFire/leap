@@ -171,11 +171,19 @@ impl Info {
         LocalSimpMark {
             set, decl, inv,
             thms: s.thms.len(),
+            overwritten: None,
             flags: [flags((decl, inv)), flags((decl, !inv))],
             unfold: s.unfold.iter().find(|u| u.0 == decl).copied(),
             unfold_erased: s.unfold_erased.contains(&decl),
             unfold_thms: s.unfold_thms.get(&decl).cloned(),
         }
+    }
+    /// Save the entry that `insertVal` will replace in place, including its priority and owning module.
+    pub fn mark_local_simp_theorem(&mut self, set: Name, decl: Name, inv: bool, proof: Name, post: bool, keys: &[Key]) -> LocalSimpMark {
+        let mut mark = self.mark_local_simp(set, decl, inv);
+        let s = &self.simp_data[&set];
+        mark.overwritten = s.find_thm(proof, post, keys).map(|j| (j, s.thms[j].clone()));
+        mark
     }
     /// The end of a local simp attribute's scope: the set as before it (Lean restores the scoped extension's state),
     /// with what was added since by others kept. The theorems it added leave the trees.
@@ -194,6 +202,9 @@ impl Info {
             } else {
                 s.pre.remove(&keys, j as u32);
             }
+        }
+        if let Some((j, old)) = &m.overwritten {
+            s.thms[*j] = old.clone();
         }
         for (k, (erased, lemma)) in [((m.decl, m.inv), m.flags[0]), ((m.decl, !m.inv), m.flags[1])] {
             if erased { s.erased.insert(k); } else { s.erased.remove(&k); }
@@ -408,18 +419,18 @@ impl Info {
 impl SimpSet {
     /// The local theorem at these exact keys and phase. Replacements of mapped theorems live
     /// outside the local trees; the lowest index preserves insertion order in either case.
-    fn find_thm(&self, thm: &SimpThm) -> Option<usize> {
-        let trie = if thm.post { &self.post } else { &self.pre };
+    fn find_thm(&self, proof: Name, post: bool, keys: &[Key]) -> Option<usize> {
+        let trie = if post { &self.post } else { &self.pre };
         let mut node = Some(0);
-        for &key in &thm.keys {
+        for &key in keys {
             node = node.and_then(|n| if key == Key::Star { trie.star(n) } else { trie.child(n, key) });
             if node.is_none() { break; }
         }
         let tree = node.into_iter().flat_map(|n| trie.vals(n)).copied()
-            .filter(|&i| self.thms[i as usize].proof == thm.proof).map(|i| i as usize);
+            .filter(|&i| self.thms[i as usize].proof == proof).map(|i| i as usize);
         let replacements = self.replaced.values().copied().filter(|&i| {
             let t = &self.thms[i as usize];
-            t.post == thm.post && t.proof == thm.proof && t.keys == thm.keys
+            t.post == post && t.proof == proof && t.keys == keys
         }).map(|i| i as usize);
         tree.chain(replacements).min()
     }
@@ -432,7 +443,7 @@ impl SimpSet {
             self.erase_core(flat, converse);
         }
         self.lemma_names.insert((thm.origin, thm.inv));
-        if let Some(j) = self.find_thm(&thm) {
+        if let Some(j) = self.find_thm(thm.proof, thm.post, &thm.keys) {
             self.thms[j] = thm;
         } else if let Some(i) = flat.and_then(|f| f.find(thm.post, &thm.keys, thm.proof)) {
             self.replaced.insert(i, self.thms.len() as u32);
@@ -495,6 +506,22 @@ mod tests {
         set.add_thm(None, thm(keys, true, 60));
         assert_eq!(set.thms.len(), 4);
         assert_eq!(set.thms[0].prio, 60);
+    }
+
+    #[test]
+    fn local_simp_replacement_restores_imported_theorem() {
+        let mut info = Info::default();
+        let set = Name(5);
+        let keys = vec![Key::Const(Name(3), 1), Key::Star];
+        let mut imported = thm(keys.clone(), true, 60);
+        imported.module = 4;
+        let (origin, proof) = (imported.origin, imported.proof);
+        info.simp_data.entry(set).or_default().add_thm(None, imported);
+        let mark = info.mark_local_simp_theorem(set, origin, false, proof, true, &keys);
+        info.simp_data.get_mut(&set).unwrap().add_thm(None, thm(keys, true, 80));
+        info.undo_local_simp(&mark);
+        let restored = info.simp_set(set).unwrap().thm(0);
+        assert_eq!((restored.module, restored.prio), (4, 60));
     }
 
     #[test]
