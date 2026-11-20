@@ -805,7 +805,7 @@ impl Meta {
                 }
                 let (_, args) = self.st.app_args(e);
                 if let Some(sc) = self.smart_unfolding(c)
-                    && matches!(self.find(sc)?.kind, Kind::Def { .. })
+                    && self.find(sc).is_some_and(|ci| matches!(ci.kind, Kind::Def { .. }))
                 {
                     let r = self.smart_unfolding_beta(sc, us, &args, e)?;
                     let r = self.smart_unfolding_reduce(r)?;
