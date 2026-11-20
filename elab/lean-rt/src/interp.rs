@@ -685,6 +685,7 @@ impl<H: Host> Rt<H> {
     /// declaration, before the IR is added.
     pub fn over_typed(&mut self, name: &str, f: crate::typed::Typed<H>) {
         assert!(self.fns.is_empty(), "override {name} registered after the IR");
+        self.register_suffixes(name);
         self.overrides.insert(name, f.imp, Own::Typed(f.sig));
     }
 
