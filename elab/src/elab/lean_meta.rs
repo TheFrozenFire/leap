@@ -2530,22 +2530,23 @@ impl<C: Core> Elab<C> {
     }
 
     /// Render the original goal even when assignment has moved its unsolved holes into another goal.
-    pub(super) fn unassigned_mvar_message(&mut self, lead: &str, goal: u32, app: Option<crate::expr::Expr>) -> R<String> {
+    pub(super) fn log_unassigned_mvar(&mut self, reference: &Stx, lead: &str, goal: u32, ctx: crate::meta::Ctx, app: Option<crate::expr::Expr>, extra: &str) -> R<()> {
         let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::error("metavariable diagnostics require the Lean pretty printer"))?;
         let rt = &mut meta.rt;
         let saved = rt.host.elab;
         rt.host.elab = self;
         let result = (|| {
-            let f = rt.find_str("Leap.unassignedMVarMessage").expect("Leap.unassignedMVarMessage");
+            let f = rt.find_str("Leap.logUnassignedMVar").expect("Leap.logUnassignedMVar");
             let roots: Vec<_> = std::iter::once(self.m.st().mvar(goal)).chain(app).collect();
-            let spec = frame::spec(rt, frame::FrameIn { lctx: self.m.lctx(), roots: &roots, ref_stx: bx(0), command: false })?;
+            let ref_stx = syntax::to_lean(&mut rt.host, reference);
+            let spec = frame::spec(rt, frame::FrameIn { lctx: ctx, roots: &roots, ref_stx, command: false })?;
             let app = app.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e)));
             let goal = handles::mvar_name(&mut rt.host, goal);
             inc(goal);
-            let out = rt.call(f, &[spec as u64, mk_string(lead) as u64, goal as u64, app as u64, bx(0) as u64])? as O;
+            let out = rt.call(f, &[spec as u64, mk_string(lead) as u64, goal as u64, app as u64, mk_string(extra) as u64, bx(0) as u64])? as O;
             let ran = frame::finish(rt, out)?;
             match ran.result {
-                Ok(s) => Ok(unsafe { str_ref(s) }.to_owned()),
+                Ok(_) => Ok(()),
                 Err(t) => Err(Trap(thrown_message(rt, t))),
             }
         })();

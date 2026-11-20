@@ -485,17 +485,17 @@ def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :
       (← addMessageContext (goalsToMessageData goals))
     msg.toString
 
-/-- Render a placeholder or implicit-argument diagnostic in its registration context. -/
-def unassignedMVarMessage (s : FrameSpec) (lead : String) (goal : MVarId) (app? : Option Expr) :
-    IO (Out String) :=
+/-- Print and log a native placeholder or implicit-argument diagnostic in its registration context. -/
+def logUnassignedMVar (s : FrameSpec) (lead : String) (goal : MVarId) (app? : Option Expr) (extra : String) :
+    IO (Out Unit) :=
   runFrame s do
     let mut msg : MessageData := lead
     if let some app := app? then
       msg := msg ++ indentExpr app.setAppPPExplicitForExposingMVars
     msg := msg ++ Format.line ++ "context:" ++ Format.line ++ MessageData.ofGoal goal
-    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
-      (← addMessageContext msg)
-    msg.toString
+    if !extra.isEmpty then msg := msg.composePreservingKind extra
+    if app?.isNone then msg := .tagged `Elab.synthPlaceholder msg
+    logErrorAt s.ref msg
 
 /-- Goal diagnostics use Lean's delaborator and formatter, independently of the imported environment's printer. -/
 def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) := do

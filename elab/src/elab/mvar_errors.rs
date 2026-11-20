@@ -131,30 +131,22 @@ impl<C: Core> Elab<C> {
         errors
     }
     fn log_mvar_error(&mut self, info: ErrorInfo, extra: Option<&str>) -> crate::meta::R<()> {
-        let msg = match info.kind {
-            Kind::Custom(msg) => msg,
-            kind => {
-                let (mut lead, separator, ctx, app) = match kind {
-                    Kind::Hole => ("don't know how to synthesize placeholder".to_string(), " for argument", self.m.mdecl(info.id).lctx, None),
-                    Kind::ImplicitArg(ctx, app) => ("don't know how to synthesize implicit argument".to_string(), "", ctx, Some(self.m.instantiate_mvars(app))),
-                    Kind::Custom(_) => unreachable!(),
+        let (mut lead, separator, ctx, app) = match info.kind {
+            Kind::Custom(msg) => {
+                let msg = match extra {
+                    Some(extra) => format!("{msg}{extra}").into(),
+                    None => msg,
                 };
-                let names = &self.m.st_ref().names;
-                if let Some(&n) = self.mvar_errors.arg_names.get(&info.id) && !names.has_macro_scopes(n) {
-                    lead.push_str(&format!("{separator} `{}`", names.display(n)));
-                }
-                let old = self.m.lctx();
-                self.m.set_lctx(ctx);
-                let msg = self.unassigned_mvar_message(&lead, info.id, app);
-                self.m.set_lctx(old);
-                msg?.into()
+                return self.log_at(&info.reference, super::log::Severity::Error, msg);
             }
+            Kind::Hole => ("don't know how to synthesize placeholder".to_owned(), " for argument", self.m.mdecl(info.id).lctx, None),
+            Kind::ImplicitArg(ctx, app) => ("don't know how to synthesize implicit argument".to_owned(), "", ctx, Some(self.m.instantiate_mvars(app))),
         };
-        let msg = match extra {
-            Some(extra) => format!("{msg}{extra}").into(),
-            None => msg,
-        };
-        self.log_at(&info.reference, super::log::Severity::Error, msg)
+        let names = &self.m.st_ref().names;
+        if let Some(&n) = self.mvar_errors.arg_names.get(&info.id) && !names.has_macro_scopes(n) {
+            lead.push_str(&format!("{separator} `{}`", names.display(n)));
+        }
+        self.log_unassigned_mvar(&info.reference, &lead, info.id, ctx, app, extra.unwrap_or(""))
     }
 
     /// Lean's `logUnassignedUsingErrorInfos`: an earlier error suppresses new diagnostics,
