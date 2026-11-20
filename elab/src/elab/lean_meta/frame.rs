@@ -106,6 +106,7 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     args.extend([mk_string(&header) as u64, includes as u64, omits as u64, outer as u64]);
     let fixed = rt.host.elab().fixed_scope.clone();
     args.push(fixed_array(rt, &fixed)? as u64);
+    args.push(bx(rt.host.elab().m.rec_depth() as usize) as u64);
     args.extend(flags.iter().map(|&b| b as u64));
     Ok(rt.call(f, &args)? as O)
 }

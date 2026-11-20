@@ -229,6 +229,10 @@ pub trait Core: 'static {
     fn inc_rec_depth(&mut self) -> crate::meta::R<()>;
     /// Leave a level `inc_rec_depth` entered.
     fn dec_rec_depth(&mut self);
+    /// The current recursion depth (`Core.Context.currRecDepth`).
+    fn rec_depth(&self) -> u32;
+    /// Set the recursion depth, as a caller's context gives it.
+    fn set_rec_depth(&mut self, depth: u32);
     fn enter_depth_scope(&mut self) -> crate::meta::DepthScope;
     fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope);
     /// Change the current depth without saving or restoring metavariable state.
@@ -804,6 +808,12 @@ impl Core for Meta {
     }
     fn dec_rec_depth(&mut self) {
         self.rec_depth -= 1;
+    }
+    fn rec_depth(&self) -> u32 {
+        self.rec_depth
+    }
+    fn set_rec_depth(&mut self, depth: u32) {
+        self.rec_depth = depth;
     }
     fn exit_depth(&mut self) {
         self.depth -= 1;
