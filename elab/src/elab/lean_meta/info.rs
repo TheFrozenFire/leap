@@ -166,9 +166,7 @@ impl Conv {
     /// The conversion's name for metavariable `m`, which its context declares.
     fn mvar<C: Core>(&mut self, rt: &mut Rt<H<C>>, m: u32) -> O {
         if self.live {
-            let n = handles::mvar_name(&mut rt.host, m);
-            inc(n);
-            return n;
+            return handles::mvar_name(&mut rt.host, m).into_raw();
         }
         if self.mvars_seen.insert(m) {
             self.mvars.push(m);
@@ -235,7 +233,7 @@ impl Conv {
     /// stack since terms can be very deep.
     fn expr<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr) -> R<O> {
         if self.live {
-            return Ok(handles::expr(&mut rt.host, e));
+            return Ok(handles::expr(&mut rt.host, e).into_raw());
         }
         let mut stack = vec![(e, false)];
         while let Some((x, ready)) = stack.pop() {
@@ -286,11 +284,11 @@ impl Conv {
                     call(rt, ctor[tags::LET], &[y as u64, kid(self, t), kid(self, v), kid(self, b), nondep as u64])?
                 }
                 E::Nat(_) | E::BigNat(_) | E::Str(_) => {
-                    let l = handles::literal(&mut rt.host, x, n);
+                    let l = handles::literal(&mut rt.host, x, n).into_raw();
                     call(rt, ctor[tags::LIT], &[l as u64])?
                 }
                 E::MData(kv, y) => {
-                    let kv = handles::kvmap(&mut rt.host, kv);
+                    let kv = handles::kvmap(&mut rt.host, kv).into_raw();
                     call(rt, ctor[tags::MDATA], &[kv as u64, kid(self, y)])?
                 }
                 E::Proj(s, j, y) => {
@@ -476,9 +474,7 @@ impl Conv {
             Info::FVarAlias { user_name, id, base } => {
                 let un = syntax::lean_name(&mut rt.host, *user_name);
                 let fvar = |s: &Self, rt: &mut Rt<H<C>>, x: u32| if s.live {
-                    let n = handles::fvar_name(&mut rt.host, x);
-                    inc(n);
-                    n
+                    handles::fvar_name(&mut rt.host, x).into_raw()
                 } else {
                     Self::var(s.fvar_prefix, x)
                 };
@@ -692,7 +688,7 @@ impl Conv {
         }
         let r = unsafe {
             if tag(o) == EXTERNAL {
-                let (_, l) = handles::handle_id(&mut rt.host, o)?;
+                let (_, l) = handles::handle_id(&mut rt.host, Ref::from_raw(o))?;
                 let l = rt.host.elab().m.instantiate_level(Level(l));
                 self.level(rt, l)?
             } else {
@@ -736,7 +732,7 @@ impl Conv {
         }
         let r = unsafe {
             if tag(o) == EXTERNAL {
-                let (_, e) = handles::handle_id(&mut rt.host, o)?;
+                let (_, e) = handles::handle_id(&mut rt.host, Ref::from_raw(o))?;
                 self.term(rt, Expr(e))?
             } else {
                 let ctor = rt.host.hs.expr_ctor;

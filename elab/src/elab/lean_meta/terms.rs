@@ -59,14 +59,14 @@ pub fn field<H: Host>(rt: &mut Rt<H>, o: O, i: usize) -> R<O> {
     if unsafe { tag(o) } == EXTERNAL { H::ext_proj(rt, o, i) } else { Ok(unsafe { ctor_get(o, i) }) }
 }
 fn binder_byte<C: Core>(rt: &mut Rt<H<C>>, o: O, n: usize) -> R<u64> {
-    if unsafe { tag(o) } == EXTERNAL { sproj(rt, o, n, 8) } else { Ok(unsafe { *ctor_scalar(o, n, 8) } as u64) }
+    if unsafe { tag(o) } == EXTERNAL { sproj(rt, unsafe { Ref::from_raw(o) }, n, 8) } else { Ok(unsafe { *ctor_scalar(o, n, 8) } as u64) }
 }
 
 fn has_fvar<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<bool> {
-    Ok((super::handles::expr_flags(rt, o)? >> 40) & 1 == 1)
+    Ok((super::handles::expr_flags(rt, unsafe { Ref::from_raw(o) })? >> 40) & 1 == 1)
 }
 fn has_mvar<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<bool> {
-    Ok((super::handles::expr_flags(rt, o)? >> 41) & 1 == 1)
+    Ok((super::handles::expr_flags(rt, unsafe { Ref::from_raw(o) })? >> 41) & 1 == 1)
 }
 
 /// Lean's constructor of tag `t` on owned arguments.
@@ -270,7 +270,7 @@ pub fn eq<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, binders: bool) -> R<bool> {
         if a == b {
             continue;
         }
-        if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
+        if expr_data(rt, unsafe { Ref::from_raw(a) })? as u32 != expr_data(rt, unsafe { Ref::from_raw(b) })? as u32 {
             return Ok(false);
         }
         let (ta, tb) = (tag_of(rt, a)?, tag_of(rt, b)?);
@@ -405,7 +405,7 @@ pub fn lt<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, hash: bool) -> R<bool> {
         return Ok(ta < tb);
     }
     if hash {
-        let (ha, hb) = (expr_data(rt, a)? as u32, expr_data(rt, b)? as u32);
+        let (ha, hb) = (expr_data(rt, unsafe { Ref::from_raw(a) })? as u32, expr_data(rt, unsafe { Ref::from_raw(b) })? as u32);
         if ha != hb {
             return Ok(ha < hb);
         }
@@ -509,7 +509,7 @@ fn level_data_of<C: Core>(rt: &mut Rt<H<C>>, l: O) -> R<u64> {
     if is_scalar(l) {
         Ok(rt.call(rt.host.hs.level_data_fn, &[bx(0) as u64])?)
     } else if unsafe { tag(l) } == EXTERNAL {
-        super::handles::level_data(rt, l)
+        super::handles::level_data(rt, unsafe { Ref::from_raw(l) })
     } else {
         Ok(unsafe { *(ctor_scalar(l, ctor_num_objs(l), 0) as *const u64) })
     }
@@ -603,20 +603,20 @@ fn kvmap_lt(mut a: O, mut b: O) -> bool {
 
 
 fn range<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<u32> {
-    super::handles::expr_range(rt, o)
+    super::handles::expr_range(rt, unsafe { Ref::from_raw(o) })
 }
 
 /// `instantiateMVars e`: each largest subterm with metavariables that the engine knows instantiated by the engine
 /// (owned).
 pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<O> {
     replace(rt, e, &mut |rt, m, _| {
-        if (super::handles::expr_flags(rt, m)? >> 41) & 3 == 0 {
+        if (super::handles::expr_flags(rt, unsafe { Ref::from_raw(m) })? >> 41) & 3 == 0 {
             return keep(m);
         }
-        match known_expr(&mut rt.host, m)? {
+        match known_expr(&mut rt.host, unsafe { Ref::from_raw(m) })? {
             Some(x) => {
                 let r = rt.host.elab().m.instantiate_mvars(x);
-                Ok(Some(expr(&mut rt.host, r)))
+                Ok(Some(expr(&mut rt.host, r).into_raw()))
             }
             None => Ok(None),
         }

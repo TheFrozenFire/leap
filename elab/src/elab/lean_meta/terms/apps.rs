@@ -94,11 +94,11 @@ mod tests {
                 }
             }
             let mut native = elab.m.st.bvar(0);
-            nodes.push(crate::elab::lean_meta::handles::expr(&mut rt.host, native));
+            nodes.push(crate::elab::lean_meta::handles::expr(&mut rt.host, native).into_raw());
             for n in 0..8 {
                 let argument = elab.m.st.bvar(n + 1);
                 native = elab.m.st.app(native, argument);
-                nodes.push(crate::elab::lean_meta::handles::expr(&mut rt.host, native));
+                nodes.push(crate::elab::lean_meta::handles::expr(&mut rt.host, native).into_raw());
             }
             let huge = lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(1u8) << 100);
             let indices: Vec<_> = (0..12).map(bx).chain([huge]).collect();

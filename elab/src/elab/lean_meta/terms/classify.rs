@@ -16,7 +16,7 @@ fn original<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<u64> {
 /// `litToCtor` instantiates metavariables, then recognizes raw naturals, `OfNat.ofNat` and `Neg.neg`.
 fn lit_to_ctor<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let e = a[0] as O;
-    if super::super::handles::expr_flags(rt, e)? & (3 << 41) == 0 {
+    if super::super::handles::expr_flags(rt, unsafe { Ref::from_raw(e) })? & (3 << 41) == 0 {
         let mut head = e;
         loop {
             match tag_of(rt, head)? {
@@ -357,7 +357,7 @@ fn arrow_prop<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
             SORT if n == 0 => {
                 let u = field(rt, e, 0)?;
                 let data = if is_scalar(u) { 0 }
-                    else if unsafe { tag(u) } == EXTERNAL { super::super::handles::level_data(rt, u)? }
+                    else if unsafe { tag(u) } == EXTERNAL { super::super::handles::level_data(rt, unsafe { Ref::from_raw(u) })? }
                     else { unsafe { *(ctor_scalar(u, ctor_num_objs(u), 0) as *const u64) } };
                 if data & (1 << 32) == 0 { return answer(usize::from(always_zero(rt, u)?)); }
                 let mut a = [0; 7];
@@ -738,7 +738,7 @@ mod tests {
                 pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[SORT], &[u as u64]).unwrap() as O);
             }
             for u in [crate::level::LevelStore::ZERO] {
-                let handle = super::super::super::handles::level(&mut rt.host, u);
+                let handle = super::super::super::handles::level(&mut rt.host, u).into_raw();
                 pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[SORT], &[handle as u64]).unwrap() as O);
             }
             for name in atom_names {
@@ -800,7 +800,7 @@ mod tests {
                 ("Lean.Meta.isProof", is_proof::<Native>)] {
                 let prop_fn = super::super::super::fun(rt, name);
                 for &e in &proof_terms {
-                    let e = super::super::super::handles::expr(&mut rt.host, e);
+                    let e = super::super::super::handles::expr(&mut rt.host, e).into_raw();
                     let args = [e as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0];
                     let expected = original(rt, prop_fn, &args).unwrap() as O;
                     let actual = native(rt, &args).unwrap() as O;
@@ -814,7 +814,7 @@ mod tests {
             }
             let proof_fn = super::super::super::fun(rt, "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProofOrDecidable");
             for &e in &proof_terms {
-                let e = super::super::super::handles::expr(&mut rt.host, e);
+                let e = super::super::super::handles::expr(&mut rt.host, e).into_raw();
                 let args = [e as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0];
                 rt.fns[proof_fn as usize].kind = Kind::Ir;
                 rt.fns[proof_fn as usize].host = false;
@@ -834,9 +834,9 @@ mod tests {
             let mark_fn = super::super::super::fun(rt, "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visit");
             let mut mark_terms = Vec::new();
             for &e in &proof_terms {
-                mark_terms.push(super::super::super::handles::expr(&mut rt.host, e));
+                mark_terms.push(super::super::super::handles::expr(&mut rt.host, e).into_raw());
             }
-            mark_terms.push(super::super::super::handles::expr(&mut rt.host, repeated_proof));
+            mark_terms.push(super::super::super::handles::expr(&mut rt.host, repeated_proof).into_raw());
             for &e in &mark_terms.clone() {
                 let mdata = rt.call_borrowing(rt.host.hs.expr_ctor[MDATA], &[bx(0) as u64, e as u64]).unwrap() as O;
                 mark_terms.push(mdata);

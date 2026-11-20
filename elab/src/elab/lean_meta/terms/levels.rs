@@ -15,7 +15,7 @@ impl<const CACHE: bool> Subst<CACHE> {
         if is_scalar(u) { inc(u); return Ok(u); }
         let t = tag_of(rt, u)?;
         if matches!(t, 1 | 2 | 3) {
-            let data = if unsafe { tag(u) } == EXTERNAL { super::super::handles::level_data(rt, u)? }
+            let data = if unsafe { tag(u) } == EXTERNAL { super::super::handles::level_data(rt, unsafe { Ref::from_raw(u) })? }
                 else { unsafe { *(ctor_scalar(u, ctor_num_objs(u), 0) as *const u64) } };
             if (data >> 33) & 1 == 0 { inc(u); return Ok(u); }
         }
@@ -58,7 +58,7 @@ impl<const CACHE: bool> Subst<CACHE> {
     }
 
     fn expr<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: O) -> R<O> {
-        if (super::super::handles::expr_flags(rt, e)? >> 43) & 1 == 0 { inc(e); return Ok(e); }
+        if (super::super::handles::expr_flags(rt, unsafe { Ref::from_raw(e) })? >> 43) & 1 == 0 { inc(e); return Ok(e); }
         if CACHE && let Some(&r) = self.exprs.get(&(e as usize)) { inc(r); return Ok(r); }
         let t = tag_of(rt, e)?;
         let result = match t {
@@ -142,7 +142,7 @@ fn list_no_cache<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 fn list_inner<C: Core, const CACHE: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (mut ps, mut us) = (a[1] as O, a[2] as O);
-    if is_scalar(ps) || is_scalar(us) || (super::super::handles::expr_flags(rt, a[0] as O)? >> 43) & 1 == 0 {
+    if is_scalar(ps) || is_scalar(us) || (super::super::handles::expr_flags(rt, unsafe { Ref::from_raw(a[0] as O) })? >> 43) & 1 == 0 {
         inc(a[0] as O); return Ok(a[0]);
     }
     let mut params = Params::new();
@@ -172,7 +172,7 @@ fn list_core_no_cache<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn array<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (ps, us) = (a[1] as O, a[2] as O);
     if unsafe { array_size(ps).min(array_size(us)) } == 0
-        || (super::super::handles::expr_flags(rt, a[0] as O)? >> 43) & 1 == 0 {
+        || (super::super::handles::expr_flags(rt, unsafe { Ref::from_raw(a[0] as O) })? >> 43) & 1 == 0 {
         inc(a[0] as O); return Ok(a[0]);
     }
     let params = unsafe { (0..array_size(ps).min(array_size(us))).map(|j| (array_get(ps, j), array_get(us, j))).collect() };
@@ -256,8 +256,8 @@ mod tests {
             }
             let ordinary = roots.clone();
             for e in ordinary {
-                let native = super::super::super::handles::to_expr(&mut rt.host, e).unwrap();
-                roots.push(expr(&mut rt.host, native));
+                let native = super::super::super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(e) }).unwrap();
+                roots.push(expr(&mut rt.host, native).into_raw());
             }
             for &(p, q) in [(names[0], names[1]), (names[1], names[2]), (names[0], names[0])].iter() {
                 for us in [vec![], vec![levels[0]], vec![levels[2], levels[1]], vec![levels[4], levels[0], levels[3]]] {
@@ -285,7 +285,7 @@ mod tests {
                             let expected = rt.call_borrowing(f, &input).unwrap() as O;
                             let actual = if array_input { array(rt, &input) } else if f == fnc { list_no_cache(rt, &input) } else { list(rt, &input) }.unwrap() as O;
                             assert!(eq(rt, actual, expected, true).unwrap());
-                            assert_eq!(expr_data(rt, actual).unwrap(), expr_data(rt, expected).unwrap());
+                            assert_eq!(expr_data(rt, unsafe { Ref::from_raw(actual) }).unwrap(), expr_data(rt, unsafe { Ref::from_raw(expected) }).unwrap());
                             dec(actual);
                             dec(expected);
                         }

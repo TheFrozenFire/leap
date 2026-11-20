@@ -59,7 +59,7 @@ pub(super) fn key_args_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             4 => {
                 let name = terms::field(rt, head, 0)?;
                 let config = ctor_get(ctor_get(a[3] as O, 0), 0);
-                if *ctor_scalar(config, 0, 4) != 0 && (super::super::handles::expr_flags(rt, e)? >> 41) & 1 != 0 {
+                if *ctor_scalar(config, 0, 4) != 0 && (super::super::handles::expr_flags(rt, unsafe { Ref::from_raw(e) })? >> 41) & 1 != 0 {
                     let env = ctor_get(*cell_val(a[6] as O), 0);
                     if rt.call_borrowing(rt.host.fns.unfold_queries[0], &[env as u64, name as u64])? == 0 { return stuck(rt); }
                     let info = Held(rt.call_borrowing(matcher, &[env as u64, e as u64])? as O);
@@ -72,7 +72,7 @@ pub(super) fn key_args_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                         let end = if is_scalar(count) { start.saturating_add(unbx(count)) } else { usize::MAX };
                         let len = args.len();
                         for i in start.min(len)..end.min(len) {
-                            if (super::super::handles::expr_flags(rt, args[len - 1 - i])? >> 41) & 1 != 0 { return stuck(rt); }
+                            if (super::super::handles::expr_flags(rt, unsafe { Ref::from_raw(args[len - 1 - i]) })? >> 41) & 1 != 0 { return stuck(rt); }
                         }
                     } else if rt.call_borrowing(recursor, &[env as u64, name as u64])? != 0 { return stuck(rt); }
                 }

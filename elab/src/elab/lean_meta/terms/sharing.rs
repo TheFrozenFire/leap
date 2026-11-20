@@ -176,7 +176,7 @@ fn save_incremental_full<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 fn child_hash<C: Core>(rt: &mut Rt<H<C>>, e: O) -> R<u64> {
     Ok(if matches!(tag_of(rt, e)?, BVAR | FVAR | MVAR | SORT | CONST | 9) {
-        expr_data(rt, e)? as u32 as u64
+        expr_data(rt, unsafe { Ref::from_raw(e) })? as u32 as u64
     } else { (e as usize >> 3) as u64 })
 }
 
@@ -190,7 +190,7 @@ fn alpha_hash<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         LET => mix_hash(if binder_byte(rt, e, 4)? != 0 { 17 } else { 19 }, mix_hash(child(rt, 2)?, child(rt, 3)?)),
         MDATA => mix_hash(13, child(rt, 1)?),
         PROJ => return rt.call_ir(rt.host.fns.alpha_hash, a),
-        _ => expr_data(rt, e)? as u32 as u64,
+        _ => expr_data(rt, unsafe { Ref::from_raw(e) })? as u32 as u64,
     })
 }
 

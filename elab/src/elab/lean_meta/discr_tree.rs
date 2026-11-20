@@ -351,7 +351,7 @@ mod tests {
             });
             dec(lit_key); dec(const_key);
             for term in terms {
-                let input = Held(super::super::handles::expr(&mut rt.host, term));
+                let input = Held(super::super::handles::expr(&mut rt.host, term).into_raw());
                 for (step, reduce) in reductions {
                     let mut results = Vec::new();
                     let mut matches = Vec::new();

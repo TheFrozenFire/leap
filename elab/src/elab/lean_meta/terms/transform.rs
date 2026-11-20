@@ -10,7 +10,7 @@ pub(in super::super) fn callbacks<C: Core>(rt: &mut Rt<H<C>>) -> [u32; 3] {
 }
 
 fn cached<C: Core>(rt: &mut Rt<H<C>>, cache: O, e: O) -> R<Option<O>> {
-    let hash = expr_data(rt, e)? as u32;
+    let hash = expr_data(rt, unsafe { Ref::from_raw(e) })? as u32;
     unsafe {
         let buckets = ctor_get(cache, 1);
         // ExprStructEq uses Expr.data.hash; Raw₀ folds its upper sixteen bits into the bucket index.

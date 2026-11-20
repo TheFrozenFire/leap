@@ -568,7 +568,7 @@ mod tests {
             let native = elab.m.st().cnst(name, &[]);
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
-            let native = expr(&mut rt.host, native);
+            let native = expr(&mut rt.host, native).into_raw();
             let mut env = super::super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_object();
             let initial = env; inc(initial);
             let set = super::super::super::fun(rt, "_private.Lean.ReducibilityAttrs.0.Lean.setReducibilityStatusCore");

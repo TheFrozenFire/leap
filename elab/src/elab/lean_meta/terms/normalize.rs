@@ -19,7 +19,7 @@ struct Normalize {
 
 impl Normalize {
     fn visit<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: O, budget: usize) -> R<Step> {
-        let hash = expr_data(rt, e)? as u32;
+        let hash = expr_data(rt, unsafe { Ref::from_raw(e) })? as u32;
         if let Some(entries) = self.cache.get(&hash) {
             for &(key, value) in entries {
                 let same = if self.beta { super::super::boundary::eq_go(rt, &[key as u64, e as u64], true)? != 0 } else { eq(rt, key, e, true)? };

@@ -165,7 +165,7 @@ mod tests {
                     expressions.push(Owned(term));
                     term
                 });
-            let outer = boundary::handles::expr(&mut rt.host, outer);
+            let outer = boundary::handles::expr(&mut rt.host, outer).into_raw();
             expressions.push(Owned(outer));
             for head in [eq, proof, decidable, fun, outer] {
                 for args in [[a, b, c], [a, c, b], [b, b, a]] {

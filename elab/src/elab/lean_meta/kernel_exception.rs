@@ -188,7 +188,7 @@ pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64>
     }
     let lctx_native = rt.host.elab().m.lctx();
     let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
-    let lean_exprs: Vec<O> = exprs.iter().map(|&x| handles::expr(&mut rt.host, x)).collect();
+    let lean_exprs: Vec<O> = exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
     let lean_names: Vec<O> = name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
     rt.host.elab().m.set_lctx(saved);
     let module = rt.host.elab().module;
