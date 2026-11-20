@@ -2563,8 +2563,14 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
         inc(private);
         private
     };
-    // The module's `.ir`: every IR declaration, its initializers and package (Lean's `exportIREntries`).
-    let ir = rt.call(rt.host.fns.export_ir_entries, &[env_root.argument(rt, rt.host.fns.export_ir_entries, 0)])? as O;
+    // Lean.writeModule writes mkIRData only for a module-system file. A legacy import
+    // uses the private module data, including its persistent extension entries, for IR.
+    let ir = if is_module {
+        rt.call(rt.host.fns.export_ir_entries, &[env_root.argument(rt, rt.host.fns.export_ir_entries, 0)])? as O
+    } else {
+        inc(private);
+        private
+    };
     Ok(mk(0, &[exported, private, ir], 0))
 }
 
