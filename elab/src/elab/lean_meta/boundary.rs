@@ -1628,6 +1628,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     let f = rt.find_str("Leap.commandScopeExpose").expect("Leap.commandScopeExpose");
     rt.host.elab().scope.expose = rt.call_borrowing(f, &[state.0 as u64])? != 0;
     let consts0 = rt.host.elab().effects.consts.len();
+    let before = super::env::forwarded_start(rt);
     let parser0 = rt.host.elab().effects.parser.len();
     // A refusal of the kernel's before this command is not its.
     drop(rt.host.elab().m.take_kernel_report());
@@ -1662,7 +1663,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     // that goes back to an earlier environment drops it, as it drops what Lean code adds (`withoutModifyingEnv`, a
     // docstring's examples). Lean code's parser extension takes up the syntax it declared.
     let added: Vec<crate::name::Name> = rt.host.elab().effects.consts[consts0..].iter().map(|c| c.name).collect();
-    super::env::forwarded_constants(rt, &added, s_ref);
+    super::env::forwarded_constants(rt, before, &added, s_ref);
     if !rt.host.forwarded_parser_entries.is_empty() {
         let entries = rt.host.forwarded_parser_entries.clone();
         for &e in &entries {

@@ -303,6 +303,10 @@ pub struct Exts {
     /// The extensions without records whose states commands of the current module changed: the state in `base` is
     /// the module's, whose entries the module exports at its end.
     carried: Shared<rustc_hash::FxHashSet<usize>>,
+    /// The commands Lean code elaborated natively in the running Lean commands, innermost last: the constants epoch
+    /// each made and the module's extension states before it, which Lean code that goes back to an earlier
+    /// environment goes back to.
+    forwarded: Vec<Forwarded>,
     /// The entries a build module exports (exported and private level) by extension name, for extensions without
     /// records: of the module's own build, or of stock's `.olean` for a stand-in.
     module_entries: FxHashMap<String, [FxHashMap<String, O>; 2]>,
@@ -1088,13 +1092,51 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> V
     dropped.into_iter().map(Name).collect()
 }
 
-/// A command Lean code elaborated natively added constants `names` (the Lean caller's Command state reference
-/// `state_ref`): its environment sees them and what Lean code added under the command, and an earlier one does not.
-pub fn forwarded_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O) {
-    added_constants(rt, names, state_ref);
+/// A command Lean code elaborated natively (the Lean caller's Command state reference `state_ref`) added constants
+/// `names`, starting from the module's extension states `before`: a new constants epoch, at which the caller's
+/// environment sees them, what Lean code added under the command and the extension states it left; an earlier
+/// environment sees none of it ([`end_forwarded`]).
+pub fn forwarded_constants<C: Core>(rt: &mut Rt<H<C>>, before: ForwardedStart, names: &[Name], state_ref: O) {
+    rt.host.exts.epoch += 1;
     let epoch = rt.host.exts.epoch;
-    if unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) } < epoch {
-        set_state_epoch(rt, state_ref, epoch);
+    for n in names {
+        rt.host.exts.added_at.insert(n.0, epoch);
+    }
+    rt.host.exts.envs.clear();
+    set_state_epoch(rt, state_ref, epoch);
+    rt.host.exts.forwarded.push(Forwarded { epoch, base: before.0, carried: before.1 });
+}
+
+/// A command Lean code elaborated natively: its constants epoch and the module's extension states before it.
+struct Forwarded {
+    epoch: usize,
+    base: Shared<realize::Retained<O>>,
+    carried: Shared<rustc_hash::FxHashSet<usize>>,
+}
+
+/// The module's extension states before a command Lean code elaborates natively.
+pub struct ForwardedStart(Shared<realize::Retained<O>>, Shared<rustc_hash::FxHashSet<usize>>);
+
+pub fn forwarded_start<C: Core>(rt: &Rt<H<C>>) -> ForwardedStart {
+    ForwardedStart(rt.host.exts.base.clone(), rt.host.exts.carried.clone())
+}
+
+/// How many commands Lean code elaborated natively in the running Lean commands.
+pub fn forwarded_mark<C: Core>(rt: &Rt<H<C>>) -> usize {
+    rt.host.exts.forwarded.len()
+}
+
+/// A Lean command that started at `mark` ends with environment `env` (borrowed): the module's extension states go
+/// back to those before the first command Lean code elaborated natively in it that `env` does not see (it went back
+/// to an earlier environment: `withoutModifyingEnv`, a docstring's examples).
+pub fn end_forwarded<C: Core>(rt: &mut Rt<H<C>>, mark: usize, env: O) {
+    let seen = env_epoch(env);
+    let exts = &mut rt.host.exts;
+    let ended: Vec<Forwarded> = exts.forwarded.drain(mark..).collect();
+    if let Some(f) = ended.into_iter().find(|f| f.epoch > seen) {
+        exts.base = f.base;
+        exts.carried = f.carried;
+        exts.envs.clear();
     }
 }
 

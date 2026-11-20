@@ -1188,6 +1188,7 @@ impl<C: Core> Meta<C> {
         let env0_root = env::environment(rt, module_n).map_err(tr)?;
         let env0 = env0_root.0;
         let epoch0 = rt.host.exts.epoch;
+        let forwarded0 = env::forwarded_mark(rt);
         // A command starts in an empty local context. If it does not run a native declaration that
         // resets the arena, restore the caller's context and metavariable baseline afterward.
         let lctx = rt.host.elab().m.lctx();
@@ -1213,10 +1214,12 @@ impl<C: Core> Meta<C> {
         for v in rt.host.sync.versions.drain(..) {
             dec(v.obj);
         }
-        // The constants Lean code added that the command's environment does not keep: the environment of a command
-        // that declines or traps is discarded (the one it started from is kept), and the one a command leaves, with
-        // or without errors, drops what it restored away (`withoutModifyingEnv`).
+        // The constants Lean code added that the command's environment does not keep, and the extension states of
+        // the commands it elaborated natively that it does not keep: the environment of a command that declines or
+        // traps is discarded (the one it started from is kept), and the one a command leaves, with or without errors,
+        // drops what it restored away (`withoutModifyingEnv`).
         let drop = |rt: &mut Rt<MetaHost<C>>, env: O| -> Result<(), String> {
+            env::end_forwarded(rt, forwarded0, env);
             for n in env::dropped_constants(rt, epoch0, env) {
                 let e = rt.host.elab();
                 e.m.forget_const(n)?;
