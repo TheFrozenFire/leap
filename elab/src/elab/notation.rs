@@ -99,6 +99,18 @@ impl<C: Core> Elab<C> {
         self.elab_dispatch_nonapp(stx, expected)
     }
 
+    /// Lean's `elabHole`: a metavariable of the expected type (else a fresh type), synthetic opaque where holes are.
+    pub(super) fn elab_hole(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let ty = match expected {
+            Some(t) => t,
+            None => self.m.new_type_mvar(),
+        };
+        let kind = if self.in_pattern || !self.holes_as_synthetic_opaque { MKind::Natural } else { MKind::SyntheticOpaque };
+        let var = self.m.new_mvar(ty, kind);
+        self.register_hole_error(var, stx);
+        Ok(var)
+    }
+
     /// Elaborators for everything but identifiers and applications.
     pub fn elab_dispatch_nonapp(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let k = stx.kind();
@@ -110,14 +122,7 @@ impl<C: Core> Elab<C> {
             return self.elab_term(&stx.arg(1), expected, true, false);
         }
         if k == kk.hole {
-            let ty = match expected {
-                Some(t) => t,
-                None => self.m.new_type_mvar(),
-            };
-            let kind = if self.in_pattern || !self.holes_as_synthetic_opaque { MKind::Natural } else { MKind::SyntheticOpaque };
-            let var = self.m.new_mvar(ty, kind);
-            self.register_hole_error(var, stx);
-            return Ok(var);
+            return self.elab_hole(stx, expected);
         }
         if k == kk.synthetic_hole {
             let name = stx.arg(1).ident_name().unwrap_or(Name::ANON);
@@ -455,6 +460,10 @@ impl<C: Core> Elab<C> {
                 let x = self.command_syntax(&stx.to_stx())?;
                 return self.elab_term(&x, expected, true, true);
             }
+        }
+        // Lean's builtin term elaborators of the kind (`termElabAttribute`'s builtin table), before its macros.
+        if let Some(r) = self.elab_builtin_term(stx, expected) {
+            return r;
         }
         // `elabTermAux`'s `expandMacroImpl?`: a macro the command's expansion did not reach (syntax Lean code
         // elaborates), expanded with the fresh scope its try takes and its expansion elaborated.
