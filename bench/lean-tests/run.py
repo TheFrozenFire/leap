@@ -31,7 +31,24 @@ TESTS = SCRATCH / 'lean4-src/tests'
 TOOLCHAIN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0'
 LEAN, LIB = TOOLCHAIN / 'bin/lean', TOOLCHAIN / 'lib/lean'
 DIRS = {'elab': 0, 'elab_fail': 1}
-FLAGS = {'elab': ['-Dcompiler.postponeCompile=false'], 'elab_fail': []}
+# The options Lean's test runner gives each directory's files (tests/elab/run_test.sh, tests/elab_fail/run_test.sh):
+# stock gets them as `-D` flags, our build as the test checkout's Lake options (lakefile.toml).
+COMMON = {'printMessageEndPos': True, 'linter.all': False, 'Elab.inServer': True}
+OPTIONS = {'elab': {**COMMON, 'compiler.postponeCompile': False}, 'elab_fail': COMMON}
+
+
+def flags(d):
+    return [f'-D{k}={str(v).lower()}' for k, v in OPTIONS[d].items()]
+
+
+def lakefile():
+    """The test checkout's lakefile.toml: a library per directory, with the runner's options for its files."""
+    out = ['name = "leanTests"']
+    for d, opts in OPTIONS.items():
+        # Bare dotted keys: Lake reads `linter.all` as the option's hierarchical name (a quoted key is one component).
+        table = ', '.join(f'{k} = {str(v).lower()}' for k, v in opts.items())
+        out += ['', '[[lean_lib]]', f'name = "{d}"', f'globs = ["{d}.+"]', f'leanOptions = {{{table}}}']
+    return '\n'.join(out) + '\n'
 SKIPPED_DIRS = {
     'compile': 'compiles to C and runs the binary', 'compile_bench': 'compiles to C and runs the binary',
     'elab_bench': 'a benchmark', 'server': 'needs the language server', 'server_interactive': 'needs the language server',
@@ -87,8 +104,7 @@ def selection(files):
 def run_stock(item):
     d, name, _ = item
     stat = f'/tmp/lean-tests-stat-{d}-{name}'
-    r = subprocess.run(['perf', 'stat', '-e', 'instructions:u', '-x,', '-o', stat, str(LEAN), '--root=..',
-                        '-DprintMessageEndPos=true', '-Dlinter.all=false', '-DElab.inServer=true', *FLAGS[d], f'{name}.lean'],
+    r = subprocess.run(['perf', 'stat', '-e', 'instructions:u', '-x,', '-o', stat, str(LEAN), '--root=..', *flags(d), f'{name}.lean'],
                        cwd=TESTS / d, capture_output=True, timeout=900)
     out = normalize((r.stdout + r.stderr).decode(errors='replace'))
     instr = None
@@ -206,6 +222,7 @@ def build(out, shard, shards, files):
         (src / d).mkdir(parents=True, exist_ok=True)
         (src / d / f'{n}.lean').symlink_to(TESTS / d / f'{n.replace("«", "").replace("»", "")}.lean')
     shutil.copy(PREP / 'header/LeanTestsAll.lean', src / 'LeanTestsAll.lean')
+    (src / 'lakefile.toml').write_text(lakefile())
     env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}',
                LEAP_LEAN_PATH=f'{phb}:{LIB}:{ROOT / "elab/lean-meta/.lake/build/lib/lean"}')
     # Each test in a build of its own, as Lean runs each file in a process of its own: tests that do not import each

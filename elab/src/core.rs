@@ -95,8 +95,11 @@ pub trait Core: 'static {
     /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
     /// `Meta::declare_inductive`).
     fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String>;
-    /// Check candidate declarations before publishing them in a synchronous command with a kernel attached.
-    fn validate_declarations(&mut self, cs: &[&Const]) -> R<()>;
+    /// Lean's synchronous `addDecl` check of declarations a command publishes next, with a kernel attached: checked
+    /// once and kept by the kernel unless `retract_declarations` takes them back (`BuildKernel::check_tentative`).
+    fn check_declarations(&mut self, cs: &[&Const]) -> R<()>;
+    /// Take back declarations `check_declarations` checked that will not be published.
+    fn retract_declarations(&mut self, names: &[Name]);
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
@@ -151,6 +154,8 @@ pub trait Core: 'static {
     fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr;
     /// Introduce a source binder with Lean’s `LocalDeclKind.ofBinderName`.
     fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
+    /// Introduce an implementation-detail local (`LocalDeclKind.implDetail`).
+    fn push_impl_detail(&mut self, name: Name, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr;
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr;
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32>;
     /// Whether variable `x` is in context `c`, and how many variables `c` has.
@@ -488,6 +493,7 @@ impl Core for Meta {
         if self.env.get(n).is_none() {
             return Ok(());
         }
+        if let Some(kernel) = self.kernel.as_mut() { kernel.retract(&[n]); }
         if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, &self.env, n)) {
             return Err(format!("{} was dropped with its environment after the kernel declared it", self.st.names.display(n)));
         }
@@ -508,14 +514,17 @@ impl Core for Meta {
     fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String> {
         Meta::declare_inductive(self, block)
     }
-    fn validate_declarations(&mut self, cs: &[&Const]) -> R<()> {
+    fn retract_declarations(&mut self, names: &[Name]) {
+        if let Some(kernel) = self.kernel.as_mut() { kernel.retract(names); }
+    }
+    fn check_declarations(&mut self, cs: &[&Const]) -> R<()> {
         // The declaration corpus checks the whole block in its gate. Diagnostic prefix builds run
         // without a kernel base. Both can elaborate commands that publish declarations.
         let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
         let pending = self.kernel_pending.iter().map(|&n| {
             self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
         }).collect::<R<Vec<_>>>()?;
-        kernel.validate(&self.st, &self.env, &pending, cs).map_err(crate::meta::Ex::error)
+        kernel.check_tentative(&self.st, &self.env, &pending, cs).map_err(crate::meta::Ex::error)
     }
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())
@@ -627,6 +636,9 @@ impl Core for Meta {
     }
     fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         Meta::push_binder(self, name, ty, val, bi, nondep)
+    }
+    fn push_impl_detail(&mut self, name: Name, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
+        Meta::push_impl_detail(self, name, ty, val, nondep)
     }
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr {
         Meta::push_local_raw(self, name, ty, val, bi)

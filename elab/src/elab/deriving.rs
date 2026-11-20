@@ -236,7 +236,7 @@ impl<C: Core> Elab<C> {
         let s = self.save_elab();
         let before = self.aux_decls.len();
         let declaration = std::mem::replace(&mut self.decl_name, aux);
-        let r = self.with_aux_name_base(aux, |me| me.inhabited_value(ind, ctor, hyps));
+        let r = self.without_err_to_sorry(|me| me.with_aux_name_base(aux, |me| me.inhabited_value(ind, ctor, hyps)));
         self.decl_name = declaration;
         let (aux_ty, aux_val, used) = match r {
             Ok(v) => v,
@@ -266,7 +266,7 @@ impl<C: Core> Elab<C> {
         if self.is_marked_meta(ind.name)? {
             self.mark_meta(aux);
         }
-        self.compile_published(aux)?;
+        self.compile_published(&[aux])?;
         self.equation_views.enable(aux, &self.m.info().red);
         // The instance command (`mkInstanceCmdWith`).
         let inhabited = {
