@@ -99,6 +99,8 @@ fn check_goal_tags() {
     let goal = elab.m.st.mvar(second);
     let round_trip = initial(rt, &[goal]).unwrap();
     assert_eq!(lean_rt::name::name_string(unsafe { ctor_get(declaration(round_trip), 0) }), "branch.y");
+    assert_eq!(unsafe { ctor_get(declaration(round_trip), 6) }, unsafe { ctor_get(declaration(fresh), 6) });
+    assert_eq!(unsafe { ctor_get(round_trip, mctx::MVAR_COUNTER) }, unsafe { ctor_get(fresh, mctx::MVAR_COUNTER) });
     restore_version(rt, first_version);
     assert_eq!(rt.host.hs.mvar_of[&NameKey(name)], first);
     assert_eq!(elab.m.mdecl(first).user_name, x);
@@ -487,7 +489,7 @@ fn check_native_updates() {
         let kind = (i % 3) as u64;
         for o in [lctx, insts, ty, user, lctx, insts, ty, user] { inc(o); }
         lean = call(rt, f.add_mvar_decl, &[lean as u64, id as u64, user as u64, lctx as u64, insts as u64, ty as u64, kind, bx(i % 2) as u64]).unwrap();
-        native = add_expr_decl(native, id, user, lctx, insts, ty, kind as u8, i % 2);
+        native = add_expr_decl(native, id, user, lctx, insts, ty, kind as u8, i % 2, 0, i);
         let lid = lean_rt::images::mk_name(&format!("native.lmvar{i}"));
         mark_persistent(lid);
         lean = call(rt, f.add_lmvar_decl, &[lean as u64, lid as u64]).unwrap();

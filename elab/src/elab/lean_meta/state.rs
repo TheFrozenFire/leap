@@ -740,16 +740,15 @@ fn add_level_decl(m: O, id: O) -> O {
 
 /// `MetavarContext.addExprMVarDecl` on `m` (owned) for `id` (borrowed): the declaration's `userName`, `lctx`,
 /// `localInstances` and `type` owned.
-fn add_expr_decl(m: O, id: O, user_name: O, lctx: O, insts: O, ty: O, kind: u8, num_scope_args: usize) -> O {
+fn add_expr_decl(m: O, id: O, user_name: O, lctx: O, insts: O, ty: O, kind: u8, num_scope_args: usize, depth: u32, index: usize) -> O {
     unsafe {
         let m = exclusive(m);
-        let (depth, index) = (ctor_get(m, mctx::DEPTH), ctor_get(m, mctx::MVAR_COUNTER));
         // `MetavarDecl`: userName, lctx, type, depth, localInstances, numScopeArgs, index; kind in the scalar area.
         let decl = alloc_ctor(0, 7, 1);
-        inc(depth);
-        for (i, v) in [user_name, lctx, ty, depth, insts, bx(num_scope_args), index].into_iter().enumerate() { ctor_set(decl, i, v); }
+        for (i, v) in [user_name, lctx, ty, bx(depth as usize), insts, bx(num_scope_args), bx(index)].into_iter().enumerate() { ctor_set(decl, i, v); }
         *ctor_scalar(decl, 7, 0) = kind;
-        ctor_set(m, mctx::MVAR_COUNTER, succ_counter(index));
+        let counter = unbx(ctor_get(m, mctx::MVAR_COUNTER));
+        ctor_set(m, mctx::MVAR_COUNTER, bx(counter.max(index + 1)));
         let anonymous = is_scalar(user_name);
         if !anonymous { inc(user_name); }
         inc(id);
@@ -841,7 +840,6 @@ fn add_delayed<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32) -> R<O> {
 
 /// Add engine metavariable `i`'s declaration to `m` (consumed).
 fn add_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32) -> R<O> {
-    let f = rt.host.sync.f;
     let d = rt.host.elab().m.mdecl(i).clone();
     let name = mvar_name(&mut rt.host, i);
     let un = lean_name(&mut rt.host, d.user_name);
@@ -850,7 +848,11 @@ fn add_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32) -> R<O> {
     let ty = expr(&mut rt.host, d.ty);
     inc(lctx);
     inc(insts);
-    Ok(add_expr_decl(m, name, un, lctx, insts, ty, kind_byte(d.kind) as u8, d.num_scope_args as usize))
+    // Re-exporting a declaration into another frame must preserve its creation index.
+    // Lean can keep both frames alive in messages and later revisit them in either order.
+    let counter = unbx(unsafe { ctor_get(m, mctx::MVAR_COUNTER) }).max(rt.host.sync.mvar_counter);
+    let index = *rt.host.hs.mvar_index.entry(i).or_insert(counter);
+    Ok(add_expr_decl(m, name, un, lctx, insts, ty, kind_byte(d.kind) as u8, d.num_scope_args as usize, d.depth, index))
 }
 
 /// The entries of map `new` that map `old` lacks or maps to another value (keys are names, with `old`'s value);
@@ -1101,6 +1103,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
                 // it, mean this declaration, so the name keeps its engine metavariable, declared anew where it differs
                 // (a restarted name generator declares a name again for another metavariable).
                 rt.host.hs.retired.remove(&NameKey(k));
+                rt.host.hs.mvar_index.insert(j, lean_index);
                 let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;
                 let ty = to_expr_moved(rt, unsafe { ctor_get(d, 2) }, &moved)?;
                 let user_name = native_name(&mut rt.host, unsafe { ctor_get(d, 0) });
