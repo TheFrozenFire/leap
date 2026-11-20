@@ -216,6 +216,15 @@ impl<C: Core> Elab<C> {
     }
 
     fn inhabited_using(&mut self, ind: &Induct, ctor: Name, hyps: bool) -> R<bool> {
+        let public = !self.m.st_ref().names.is_private(ctor);
+        let Some(cmd) = self.with_exporting(public, |me| me.inhabited_instance_cmd(ind, ctor, hyps))? else {
+            return Ok(false);
+        };
+        self.ds_command(cmd);
+        Ok(true)
+    }
+
+    fn inhabited_instance_cmd(&mut self, ind: &Induct, ctor: Name, hyps: bool) -> R<Option<Syntax>> {
         let inst = self.derived_inst_name("Inhabited", ind)?;
         let aux = {
             let mutual = matches!(self.m.find(ind.name).map(|c| &c.kind), Some(crate::env::Kind::Induct { all, .. }) if all.len() > 1);
@@ -226,18 +235,15 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let s = self.save_elab();
         let before = self.aux_decls.len();
-        let private_ctor = self.m.st_ref().names.is_private(ctor);
-        let exporting = self.replace_exporting(!private_ctor);
         let declaration = std::mem::replace(&mut self.decl_name, aux);
         let r = self.with_aux_name_base(aux, |me| me.inhabited_value(ind, ctor, hyps));
         self.decl_name = declaration;
-        self.set_exporting(exporting);
         let (aux_ty, aux_val, used) = match r {
             Ok(v) => v,
             Err(_) => {
                 self.restore_elab(&s);
                 self.m.set_lctx(lctx);
-                return Ok(false);
+                return Ok(None);
             }
         };
         self.m.set_lctx(lctx);
@@ -247,7 +253,7 @@ impl<C: Core> Elab<C> {
         let c = crate::env::Const { name: aux, lparams: ind.lparams.clone(), ty: aux_ty, kind: crate::env::Kind::Def { value: aux_val, hints }, unsafe_ };
         // `addDecl` in the handler's exporting context (`withExporting (isExporting := !isPrivateName ctorName)`):
         // the body is public unless the constructor is private.
-        let export = if !self.module_file || !private_ctor {
+        let export = if !self.module_file || self.exporting() {
             crate::modules::Exported::AsIs
         } else {
             crate::modules::Exported::Axiom
@@ -260,7 +266,7 @@ impl<C: Core> Elab<C> {
         if self.is_marked_meta(ind.name)? {
             self.mark_meta(aux);
         }
-        self.compile_later(&[aux]);
+        self.compile_published(aux)?;
         self.equation_views.enable(aux, &self.m.info().red);
         // The instance command (`mkInstanceCmdWith`).
         let inhabited = {
@@ -286,8 +292,7 @@ impl<C: Core> Elab<C> {
         let v = self.ds_root(aux)?;
         let v = self.ds_anon_ctor(v);
         let cmd = self.ds_instance(Some(inst), binders, ty, v);
-        self.ds_command(cmd);
-        Ok(true)
+        Ok(Some(cmd))
     }
 
     /// `mkDefaultValue`: the constructor applied to the parameters and to default values of its fields, abstracted
