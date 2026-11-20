@@ -1,4 +1,4 @@
-//! Restart a file build after a module panics. Replaying in a fresh process reconstructs the
+//! Restart a file build after a module crashes. Replaying in a fresh process reconstructs the
 //! kernel, parser and elaborator state before installing the failed module's checked stand-in.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -6,7 +6,7 @@ use std::fs;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::process::ExitStatus;
 
 const RECOVERY: &str = "LEAP_BUILD_RECOVERY";
 type Failures = BTreeMap<String, Failure>;
@@ -18,16 +18,41 @@ pub(super) enum Phase {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Crash {
+struct Position {
     module: String,
     phase: Phase,
-    reason: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) enum Cause {
+    Panic(String),
+    Signal(i32),
+}
+
+impl Cause {
+    pub fn stage(&self) -> &'static str {
+        match self { Self::Panic(_) => "panic", Self::Signal(_) => "crash" }
+    }
+
+    pub fn reason(&self) -> String {
+        match self {
+            Self::Panic(message) => message.clone(),
+            Self::Signal(sig) => format!("build worker terminated by {}", ExitStatus::from_raw(*sig)),
+        }
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Failure {
-    pub build: Option<String>,
-    pub stand_in: Option<String>,
+    pub build: Option<Cause>,
+    pub stand_in: Option<Cause>,
+}
+
+fn remove_if_present(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
 }
 
 pub(crate) fn supervise(args: &[String]) -> i32 {
@@ -54,7 +79,8 @@ impl Drop for WorkDir {
 
 fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
     let mut failures = Failures::new();
-    let crash_file = work.join("panic.json");
+    let active_file = work.join("active.json");
+    let panic_file = work.join("panic.txt");
     let mut worker = Command::new(std::env::current_exe()?);
     worker.arg("build-worker").args(args).env(RECOVERY, work);
     let parent = std::process::id() as libc::pid_t;
@@ -67,27 +93,34 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
         Ok(())
     }); }
     loop {
+        remove_if_present(&active_file)?;
+        remove_if_present(&panic_file)?;
         fs::write(work.join("skips.json"), serde_json::to_vec(&failures)?)?;
         let result = worker.status()?;
         let code = result.code().unwrap_or_else(|| 128 + result.signal().unwrap_or(0));
-        // The panic hook attributes Rust panics. Signals such as SIGKILL leave a partial board.
-        if result.signal() != Some(libc::SIGABRT) && result.code() != Some(101) { return Ok(code); }
-        let bytes = match fs::read(&crash_file) {
+        // The runtime's diagnostic SIGSEGV handler exits with 128 + SIGSEGV.
+        // A cancellation or an external kill still terminates the entire build.
+        let cause = match (result.signal(), result.code()) {
+            (Some(libc::SIGABRT), _) | (None, Some(101)) if panic_file.exists() => Cause::Panic(fs::read_to_string(&panic_file)?),
+            (Some(sig @ (libc::SIGSEGV | libc::SIGBUS | libc::SIGABRT | libc::SIGFPE | libc::SIGILL)), _) => Cause::Signal(sig),
+            (None, Some(n)) if n == 128 + libc::SIGSEGV => Cause::Signal(libc::SIGSEGV),
+            _ => return Ok(code),
+        };
+        let bytes = match fs::read(&active_file) {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(code),
             Err(err) => return Err(err),
         };
-        let Crash { module, phase, reason } = serde_json::from_slice(&bytes)?;
+        let Position { module, phase } = serde_json::from_slice(&bytes)?;
         let failure = failures.entry(module.clone()).or_default();
         let (slot, stage) = match phase {
             Phase::Build => (&mut failure.build, "build"),
             Phase::StandIn => (&mut failure.stand_in, "stand-in"),
         };
         if slot.is_some() { return Ok(code); }
-        *slot = Some(reason);
+        eprintln!("module {module}: {} during {stage}, replaying file build: {}", cause.stage(), cause.reason());
+        *slot = Some(cause);
         remove_outputs(out, &module)?;
-        fs::remove_file(&crash_file)?;
-        eprintln!("module {module}: panic during {stage}, replaying file build");
     }
 }
 
@@ -104,7 +137,7 @@ pub(super) fn remove_outputs(out: &Path, module: &str) -> std::io::Result<()> {
 
 #[derive(Default)]
 pub(super) struct Recovery {
-    active: Option<Arc<Mutex<Option<(String, Phase)>>>>,
+    dir: Option<PathBuf>,
     failures: Failures,
 }
 
@@ -113,18 +146,13 @@ impl Recovery {
         let Some(dir) = std::env::var_os(RECOVERY).map(PathBuf::from) else { return Self::default() };
         let failures = serde_json::from_slice(&fs::read(dir.join("skips.json")).expect("read build recovery plan"))
             .expect("parse build recovery plan");
-        let active = Arc::new(Mutex::new(None::<(String, Phase)>));
-        let current = active.clone();
-        let crash_file = dir.join("panic.json");
+        let panic_file = dir.join("panic.txt");
         let report = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            if let Ok(active) = current.try_lock() && let Some((module, phase)) = &*active {
-                let crash = Crash { module: module.clone(), phase: *phase, reason: info.to_string() };
-                if let Ok(data) = serde_json::to_vec(&crash) { let _ = fs::write(&crash_file, data); }
-            }
+            let _ = fs::write(&panic_file, info.to_string());
             report(info);
         }));
-        Self { active: Some(active), failures }
+        Self { dir: Some(dir), failures }
     }
 
     pub fn failure(&self, module: &str) -> Option<&Failure> {
@@ -134,14 +162,17 @@ impl Recovery {
     pub fn replaying(&self) -> bool { !self.failures.is_empty() }
 
     pub fn enter(&self, module: &str, phase: Phase) {
-        if let Some(active) = &self.active {
-            *active.lock().expect("record active build module") = Some((module.to_owned(), phase));
+        if let Some(dir) = &self.dir {
+            remove_if_present(&dir.join("panic.txt")).expect("clear previous panic");
+            let tmp = dir.join("next.json");
+            fs::write(&tmp, serde_json::to_vec(&Position { module: module.into(), phase }).unwrap()).expect("record build position");
+            fs::rename(tmp, dir.join("active.json")).expect("publish build position");
         }
     }
 
     pub fn leave(&self) {
-        if let Some(active) = &self.active {
-            *active.lock().expect("clear active build module") = None;
+        if let Some(dir) = &self.dir {
+            remove_if_present(&dir.join("active.json")).expect("clear build position");
         }
     }
 }

@@ -5,7 +5,7 @@ For each part that ran (OUT/complete.txt; a part whose remote-run failed twice d
 the build recorded exactly the expected modules) and, per package, the modules expected (owners.json), recorded, built
 and compatible with stock on own imports (built, compatible and not on stand-ins). Writes OUT/board.txt, OUT/passes.txt
 (`PART PACKAGE MODULE`, one compatible module on own imports each) and, against the run of the closest earlier
-revision beside OUT that has passes.txt (OUT/previous), OUT/newly-failing.txt: its passes in the parts both runs ran
+revision beside OUT that has passes.txt (OUT/previous), OUT/newly-failing.txt: its passes among the modules both runs recorded
 that this run lacks. Prints the board."""
 import json, subprocess, sys
 from pathlib import Path
@@ -22,7 +22,7 @@ def ran(run):
     return set(lines(run / 'complete.txt'))
 
 
-board, items = [], set()
+board, items, recorded = [], set(), set()
 for part in lines(out / 'parts.txt'):
     d = out / part
     if part not in ran(out):
@@ -37,6 +37,7 @@ for part in lines(out / 'parts.txt'):
     owners = json.loads((d / 'owners.json').read_text()) if (d / 'owners.json').exists() else {}
     for package in sorted(set(owners.values())):
         rows = [json.loads(l) for l in lines(d / 'packages' / package / 'status.jsonl')]
+        recorded.update(f'{part} {package} {r["module"]}' for r in rows)
         built = [r for r in rows if r['status'] == 'built' and not r['onStandIns']]
         good = [r for r in built if r.get('compatible')]
         items |= {f'{part} {package} {r["module"]}' for r in good}
@@ -63,8 +64,11 @@ runs = [(d, p) for p in out.parent.iterdir() if p != out and (p / 'passes.txt').
 if runs:
     prev = max(runs, key=lambda x: x[0])[1]
     both = ran(out) & ran(prev)
-    before = {i for i in lines(prev / 'passes.txt') if i.split(' ', 1)[0] in both}
-    now = {i for i in items if i.split(' ', 1)[0] in both}
+    previous_rows = {f'{part} {file.parent.name} {json.loads(row)["module"]}'
+                     for part in both for file in (prev / part / 'packages').glob('*/status.jsonl')
+                     for row in lines(file)}
+    before = recorded.intersection(lines(prev / 'passes.txt'))
+    now = items & previous_rows
     (out / 'previous').write_text(f'{prev.name}\n')
     (out / 'newly-failing.txt').write_text(''.join(f'{i}\n' for i in sorted(before - now)))
     board.append(f'against {prev.name} ({(prev / "revision").read_text().strip()[:12]}), parts {" ".join(sorted(both))}: '
