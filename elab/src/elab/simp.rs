@@ -64,6 +64,8 @@ pub struct SimpCfg {
     pub contextual: bool,
     /// Definitions to unfold are unfolded also when partially applied.
     pub unfold_partial_app: bool,
+    /// Unfold recursive definitions and matches that reduce on their discriminants.
+    pub auto_unfold: bool,
     /// Closed propositions are decided (`simpUsingDecide`).
     pub decide: bool,
     /// Linear arithmetic normalization (`simpArith`).
@@ -88,6 +90,7 @@ impl Default for SimpCfg {
             iota: true,
             contextual: false,
             unfold_partial_app: false,
+            auto_unfold: false,
             decide: false,
             arith: false,
             implicit_def_eq_proofs: true,
@@ -800,10 +803,40 @@ impl<C: Core> Elab<C> {
         Ok(Step::Continue(None))
     }
 
+    /// Lean's `Simp.unfold?` with `autoUnfold`: a smart-unfolding definition or a match whose branch is known.
+    fn simp_auto_unfold(&mut self, ctx: &SimpCtx, c: Name, e: Expr) -> Option<Expr> {
+        if ctx.erased.contains(&c) || self.m.info().projections.contains_key(&c) || self.m.info().red(c) == crate::info::Red::Irreducible {
+            return None;
+        }
+        let sunfold = self.m.st().names.str(c, "_sunfold");
+        if self.m.find(sunfold).is_some() {
+            return self.m.with_transparency(T::Reducible, |m| m.unfold_definition_any(e));
+        }
+        let crate::env::Kind::Def { mut value, .. } = self.m.find(c)?.kind else { return None };
+        let st = self.m.st_ref();
+        while let E::Lam(_, _, _, body) = st.get(value) {
+            value = body;
+        }
+        let matcher = st.const_name(st.app_fn(value))?;
+        if !self.m.info().matchers.contains_key(&matcher) {
+            return None;
+        }
+        self.m.with_transparency(T::Reducible, |m| {
+            let value = m.unfold_definition_any(e)?;
+            match m.reduce_matcher(value) {
+                crate::meta::whnf::Matcher::Reduced(result) => Some(result),
+                _ => None,
+            }
+        })
+    }
+
     /// Lean's `reduceStep`: beta, projections, matchers and recursors, `let`, unfolding of the
     /// declarations to unfold, and orphan raw literals as `OfNat.ofNat`.
     fn reduce_step(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Expr> {
         if ctx.cfg.neutral {
+            if ctx.cfg.auto_unfold && let Some(c) = self.m.st_ref().const_name(self.m.st_ref().app_fn(e)) {
+                return Ok(self.simp_auto_unfold(ctx, c, e).unwrap_or(e));
+            }
             return Ok(e);
         }
         let (f, args) = self.m.st_ref().app_args(e);
@@ -843,7 +876,11 @@ impl<C: Core> Elab<C> {
             if let Some(r) = self.simp_reduce_rec_matcher(c, e) {
                 return Ok(r);
             }
-            if ctx.unfold.contains(&c) && !self.m.info().projections.contains_key(&c) {
+            if ctx.cfg.auto_unfold {
+                if let Some(r) = self.simp_auto_unfold(ctx, c, e) {
+                    return Ok(r);
+                }
+            } else if ctx.unfold.contains(&c) && !self.m.info().projections.contains_key(&c) {
                 // `unfoldDefinitionAny?`, not for partial applications.
                 if let Some(ci) = self.m.find(c)
                     && let crate::env::Kind::Def { value, .. } = ci.kind
@@ -1592,90 +1629,6 @@ impl<C: Core> Elab<C> {
         }
         let (h, _) = st.app_args(xs[5]);
         matches!(st.get(h), E::Const(c, _) if st.names.display(c) == "Eq.refl").then_some(xs[3])
-    }
-
-    /// Lean's `MVarId.congr?` on `f as = f' bs`: `f =?= f'`, the fixed arguments unified, a new goal
-    /// `aᵢ = bᵢ` for each other argument the congruence theorem equates, the target proved from
-    /// them as `simp` proves a congruence step. `None` when the theorem does not apply.
-    pub(super) fn congr_simp_goals(&mut self, g: u32) -> R<Option<Vec<u32>>> {
-        let t = self.goal_type(g);
-        let t = self.m.whnf(t);
-        let Some((_, lhs, rhs)) = self.match_eq(t) else { return Ok(None) };
-        let lhs = self.cleanup_annotations(lhs);
-        let (f, xs) = self.m.st_ref().app_args(lhs);
-        if xs.is_empty() {
-            return Ok(None);
-        }
-        let infos = self.param_deps(f, xs.len());
-        let kinds = Self::congr_kinds(&infos);
-        if kinds.len() != xs.len() {
-            return Ok(None);
-        }
-        // `apply` with the congruence theorem: its right side `f ys`, the fixed arguments shared
-        // with the left side, unifies with the goal's (which may unfold it).
-        let (f2, ys) = self.m.st_ref().app_args(rhs);
-        let ys: Vec<Expr> = if ys.len() == xs.len() && self.m.is_def_eq(f, f2)? {
-            ys.to_vec()
-        } else {
-            let mut ys = Vec::with_capacity(xs.len());
-            for i in 0..xs.len() {
-                let y = if kinds[i] == Kind::Fixed {
-                    xs[i]
-                } else {
-                    let ty = self.simp_param_type(f, &ys, i)?;
-                    self.m.new_mvar(ty, crate::meta::MKind::Natural)
-                };
-                ys.push(y);
-            }
-            let image = self.m.st().apps(f, &ys);
-            if !self.m.is_def_eq(image, rhs)? {
-                return Ok(None);
-            }
-            ys.into_iter().map(|y| self.m.instantiate_mvars(y)).collect()
-        };
-        let mut changes = Vec::new();
-        let mut goals = Vec::new();
-        for i in 0..xs.len() {
-            match kinds[i] {
-                Kind::Fixed => {
-                    if !self.m.is_def_eq(xs[i], ys[i])? {
-                        return Ok(None);
-                    }
-                }
-                Kind::Eq => {
-                    // The congruence theorem's hypothesis, at the parameter's type (`forallBoundedTelescope` of the
-                    // function's type, annotations cleaned up), not the argument's inferred one.
-                    let ty = self.simp_param_type(f, &xs, i)?;
-                    let ty = self.cleanup_annotations(ty);
-                    let u = self.m.get_level(ty)?;
-                    let eq = self.mk_const_app("Eq", &[u], &[ty, xs[i], ys[i]]);
-                    let h = self.m.new_mvar(eq, crate::meta::MKind::SyntheticOpaque);
-                    goals.push(self.mvar_id(h));
-                    changes.push((i, SRes { expr: ys[i], proof: Some(h) }));
-                }
-                Kind::Cast | Kind::Subsingleton => {}
-            }
-        }
-        // `mkCongrSimp?` with `subsingletonInstImplicitRhs := false`: a dependent instance at the new arguments is an
-        // implicit binder the right side's unification assigns (`Subsingleton.elim` equates it with the left's); one
-        // left unassigned is a goal.
-        let mut insts = Vec::new();
-        let Some(r) = self.congr_steps(f, xs.to_vec(), &infos, &kinds, changes, Some(&mut insts))? else { return Ok(None) };
-        if !self.m.is_def_eq(r.expr, rhs)? {
-            return Ok(None);
-        }
-        for v in insts {
-            let v = self.m.instantiate_mvars(v);
-            if let E::MVar(m) = self.m.st_ref().get(v) {
-                goals.push(m);
-            }
-        }
-        let proof = match r.proof {
-            Some(p) => p,
-            None => self.mk_eq_refl(lhs)?,
-        };
-        self.m.assign(g, proof);
-        Ok(Some(goals))
     }
 
     /// The congruence step of the conv tactics `arg` and `congr` (Lean's `mkCongrArgZeroThm` and
@@ -3507,6 +3460,7 @@ impl<C: Core> Elab<C> {
             "failIfUnchanged" => cfg.fail_if_unchanged = b(self)?,
             "zetaDelta" => cfg.zeta_delta = b(self)?,
             "unfoldPartialApp" => cfg.unfold_partial_app = b(self)?,
+            "autoUnfold" => cfg.auto_unfold = b(self)?,
             "decide" => cfg.decide = b(self)?,
             "arith" => cfg.arith = b(self)?,
             "iota" => cfg.iota = b(self)?,
@@ -3520,7 +3474,7 @@ impl<C: Core> Elab<C> {
                 }
             }
             // The fields at their default value: false.
-            "ground" | "autoUnfold" | "suggestions" | "locals" => {
+            "ground" | "suggestions" | "locals" => {
                 if b(self)? {
                     return err(format!("simp: `+{name}` is not supported"));
                 }

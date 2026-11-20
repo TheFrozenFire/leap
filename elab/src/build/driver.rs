@@ -312,10 +312,12 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             "total": crate::instr::count_with_workers() - module_start});
         // Lean's own tactics that ran interpreted in the module: `{kind: [runs, instructions]}`.
         line["coreTactics"] = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
-        let meta_end = meta_instructions();
-        line["metaRuns"] = json!({"native": meta_end[0] - meta_start[0], "irRuntime": meta_end[1] - meta_start[1]});
-        line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
-        line["compileRuns"] = json!({"native": stages.compile_meta[0], "irRuntime": stages.compile_meta[1]});
+        if profiling {
+            let meta_end = meta_instructions();
+            line["metaRuns"] = json!({"native": meta_end[0] - meta_start[0], "irRuntime": meta_end[1] - meta_start[1]});
+            line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
+            line["compileRuns"] = json!({"native": stages.compile_meta[0], "irRuntime": stages.compile_meta[1]});
+        }
         let (memory_after, peak_resident) = memory.end_module();
         let growth = memory_after.total() as i64 - memory_before.total() as i64;
         line["memory"] = json!({"before": memory_before, "after": memory_after, "peakResident": peak_resident, "growth": growth});

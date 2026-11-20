@@ -144,6 +144,36 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's `MVarId.congr?`: apply the simplifier's congruence theorem at the arity of the left-hand side.
+    fn congr_simp_goals(&mut self, g: u32) -> R<Option<Goals>> {
+        let target = self.goal_type(g);
+        let Some((_, lhs, _)) = self.match_eq(target) else { return Ok(None) };
+        let lhs = self.cleanup_annotations(lhs);
+        let (f, args) = self.m.st_ref().app_args(lhs);
+        if args.is_empty() {
+            return Ok(None);
+        }
+        let info = self.param_deps(f, args.len());
+        let kinds = Self::congr_kinds(&info);
+        let backs: Vec<_> = info.iter().map(|p| p.back.clone()).collect();
+        let saved = self.m.lctx();
+        let theorem = self.mk_congr_simp(f, &backs, &kinds, BI::Implicit);
+        self.m.set_lctx(saved);
+        let Some((ty, proof)) = theorem? else { return Ok(None) };
+        self.apply_congr_thm(g, ty, proof).map(Some)
+    }
+
+    /// Assert the theorem before applying it, so unification uses its statement without reducing its proof.
+    fn apply_congr_thm(&mut self, g: u32, ty: Expr, proof: Expr) -> R<Goals> {
+        let name = self.macro_scoped("h_congr_thm");
+        let g = self.assert_hyp(g, name, ty, proof)?;
+        let (xs, g) = self.intro_n(g, 1, &[], false, true)?;
+        let h = xs[0];
+        let local = self.m.st().fvar(h);
+        let goals = self.apply_core_cfg(g, local, false)?;
+        Ok(goals.into_iter().map(|g| self.try_clear(g, h)).collect())
+    }
+
     /// Lean's `MVarId.hcongr?`: on `HEq (f xs) rhs`, the `hcongr` theorem of `f` at `xs`'s arity
     /// applied, its equations of the arguments the new goals. `None` when it does not apply.
     fn hcongr_goals(&mut self, g: u32) -> R<Option<Goals>> {
@@ -160,7 +190,8 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         let thm = self.mk_hcongr(f, xs.len())?;
-        Ok(Some(self.apply_core(g, thm)?))
+        let ty = self.m.infer(thm)?;
+        self.apply_congr_thm(g, ty, thm).map(Some)
     }
 
     /// `HEq a b`.

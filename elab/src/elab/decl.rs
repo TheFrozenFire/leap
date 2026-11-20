@@ -161,7 +161,7 @@ impl<C: Core> Elab<C> {
             AuxKind::Axiom => crate::env::Kind::Axiom,
         };
         if self.async_proof {
-            self.branch_aux.insert(d.name);
+            self.branch_decls.insert(d.name);
         }
         self.m.add_aux(crate::env::Const { name: d.name, lparams: d.lparams.clone(), ty: d.ty, kind, unsafe_: d.unsafe_ });
         self.lean_code_aux(d.name);
@@ -1062,6 +1062,9 @@ impl<C: Core> Elab<C> {
             self.async_proof = true;
             let r = self.with_aux_name_base(decl_name, |me| me.with_aux_names_at(vec![1], idx, f));
             self.async_proof = saved;
+            if r.is_ok() {
+                self.branch_decls.insert(decl_name);
+            }
             r
         } else {
             f(self)

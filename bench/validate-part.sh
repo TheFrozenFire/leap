@@ -22,8 +22,8 @@ s=${SCRATCH:-$HOME/code/leap-scratch}
 bin=$tree/elab/target/release/leap-elab
 image=$tree/elab/lean-meta/.lake/build/lib/lean
 # The modules the rc-check part builds: Aeneas's ITreeWP tests, and per project the five modules whose meta layer ran
-# the largest share of their instructions in IR (a full file build's metaRuns.irRuntime) among those whose builds with
-# their imports are short.
+# the largest share of their instructions in IR (metaRuns.irRuntime of a full file build under LEAP_PROFILE_BUILD)
+# among those whose builds with their imports are short.
 declare -A rc_modules=(
   [aeneas]="Aeneas.Data.Coinductive.ITreeWP.Tests"
   [comppoly]="CompPoly.Data.MvPolynomial.Notation CompPoly.Univariate.NTTFast.Packed.Unrolled CompPoly.Fields.PrattCertificate CompPoly.Multivariate.Unlawful CompPoly.Fields.Montgomery.Native32Field"

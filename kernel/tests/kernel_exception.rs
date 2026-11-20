@@ -388,8 +388,12 @@ fn declaration_and_expression_failures_keep_their_lean_payloads() {
             }
             _ => {
                 let bad = input.t.node(Node::Free(3));
-                axiom(&mut input, name, bad);
-                input.flush().unwrap_err()
+                input
+                    .declare(Declaration::Axiom {
+                        signature: signature(name, bad),
+                        unsafe_: false,
+                    })
+                    .unwrap_err()
             }
         };
         match (case, error.exception()) {
