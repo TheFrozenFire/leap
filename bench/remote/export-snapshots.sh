@@ -16,6 +16,7 @@ if [[ ${1:-} == stage ]]; then
   bin=$PWD/elab/target/release/leap-elab
   exporter=$PWD/bench/term-elab/export
   cd "$exporter"
+  lean=$(elan which lean)
   lake build -q leapexport
   for p in "$@"; do
     dir=$out/$p
@@ -29,7 +30,7 @@ if [[ ${1:-} == stage ]]; then
     fi
     echo "Exporting $p from ${#roots[@]} roots"
     LEAN_PATH="$lp" LEAN_NUM_THREADS=2 "$exporter/.lake/build/bin/leapexport" "--modules=$dir/modules" "${roots[@]}"
-    LEAN_PATH="$lp" LEAN_NUM_THREADS=2 lean --run "$exporter/../TermElab.lean" meta "$dir/meta" "${roots[@]}"
+    LEAN_PATH="$lp" LEAN_NUM_THREADS=2 "$lean" --run "$exporter/../TermElab.lean" meta "$dir/meta" "${roots[@]}"
     cmp "$dir/meta/modules.txt" "$dir/modules/modules.txt"
     cmp "$(modules "$p")/imports.txt" "$dir/modules/imports.txt"
     "$bin" build-env "$dir/modules" "$dir/meta" "$dir/snap"
