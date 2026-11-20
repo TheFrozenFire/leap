@@ -36,6 +36,7 @@ const NAME_CMP: u32 = 136;
 const APP_DATA: u32 = 144;
 const HEADS: u32 = 152;
 const BEATS: u32 = 160;
+const EXPR_APP: u32 = 168;
 
 const MAX_SMALL_NAT: u64 = (usize::MAX >> 1) as u64;
 
@@ -845,6 +846,13 @@ impl Fun<'_> {
             me.line(&format!("{r} = call i64 {f}({})", a.join(", ")));
             r
         };
+        let helper_ctx = |me: &mut Self, off: u32, a: &str, b: &str| {
+            let f = me.rt_fn(off);
+            let r = me.t();
+            me.line(&format!("{r} = call i64 {f}(ptr %ctx, i64 {a}, i64 {b})"));
+            me.check();
+            r
+        };
         match bi {
             Bi::ExprMkAppData => return helper(self, APP_DATA, &[&vs[0], &vs[1]]),
             Bi::NameStr => return helper(self, NAME_NODE, &[&vs[0], &vs[1], "1"]),
@@ -889,7 +897,8 @@ impl Fun<'_> {
         let fast_end = self.cur();
         self.line(&format!("br label %{done}"));
         self.begin(&slow);
-        let s = self.call_slot(k, vs, false);
+        // The host's applications of external objects, without the slot's call.
+        let s = if bi == Bi::ExprApp { helper_ctx(self, EXPR_APP, &vs[0], &vs[1]) } else { self.call_slot(k, vs, false) };
         let slow_end = self.cur();
         self.line(&format!("br label %{done}"));
         self.begin(&done);
