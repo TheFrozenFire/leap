@@ -278,6 +278,44 @@ impl<K: Clone, V: Clone> Clone for Map<K, V> {
         }
     }
 }
+/// A packed page can be evicted only through exclusive access to its backing
+/// store. A frozen view or a cloned map can still hold references into it.
+pub(crate) trait PageCache {
+    type Record;
+    fn pages(&self) -> Option<&packed::Pages<Self::Record>>;
+    fn pages_mut(&mut self) -> Option<&mut packed::Pages<Self::Record>>;
+}
+
+impl<T> PageCache for Base<T> {
+    type Record = T;
+    fn pages(&self) -> Option<&packed::Pages<T>> {
+        Some(&self.flat.as_ref()?.pages)
+    }
+    fn pages_mut(&mut self) -> Option<&mut packed::Pages<T>> {
+        Some(&mut self.flat.as_mut()?.pages)
+    }
+}
+
+impl<K, V> PageCache for Map<K, V> {
+    type Record = (K, V);
+    fn pages(&self) -> Option<&packed::Pages<(K, V)>> {
+        self.flat.as_ref()?.entries.pages()
+    }
+    fn pages_mut(&mut self) -> Option<&mut packed::Pages<(K, V)>> {
+        Arc::get_mut(self.flat.as_mut()?)?.entries.pages_mut()
+    }
+}
+
+impl<C: PageCache> PageCache for Arc<C> {
+    type Record = C::Record;
+    fn pages(&self) -> Option<&packed::Pages<Self::Record>> {
+        (**self).pages()
+    }
+    fn pages_mut(&mut self) -> Option<&mut packed::Pages<Self::Record>> {
+        Arc::get_mut(self)?.pages_mut()
+    }
+}
+
 /// Name interning holds one ordinary hash-table probe while building its value.
 pub(crate) enum Entry<'a, K, V> {
     Occupied(V),
