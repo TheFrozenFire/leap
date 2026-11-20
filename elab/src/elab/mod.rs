@@ -1306,6 +1306,7 @@ impl<C: Core> Elab<C> {
             Some(Ok(x)) => Ok(Some(x)),
             Some(Err(m)) => err(m),
             None if k == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
+            None if k == self.k.struct_inst => self.struct_inst_macro(stx),
             None => Ok(None),
         }
     }
