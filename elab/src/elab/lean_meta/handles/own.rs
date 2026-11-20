@@ -1,6 +1,7 @@
 //! Lean objects that can outlive a native context. Lasting native handles remain shared; handles for local
 //! variables become ordinary Lean constructors, preserving their Lean names after the native context is gone.
 use super::*;
+use super::super::env::State;
 
 #[derive(Default)]
 pub(crate) struct Objects {
@@ -106,19 +107,21 @@ impl Objects {
             inc(output);
             return Ok((output, true));
         }
-        let mut values: FxHashMap<usize, (O, bool)> = FxHashMap::default();
+        // Replacing a cell or an extension state can drop its old graph during this walk.
+        // Each memo key keeps that input alive while its address identifies the conversion.
+        let mut values: FxHashMap<State, (O, bool)> = FxHashMap::default();
         let mut pending: Vec<(usize, Node)> = Vec::new();
         let mut stack = vec![(root, previous, false)];
-        let value = |o: O, values: &FxHashMap<usize, (O, bool)>| {
+        let value = |o: O, values: &FxHashMap<State, (O, bool)>| {
             // Immutable image and persistent subgraphs need no temporary ownership or value-table entry.
-            if is_scalar(o) || o.is_null() { (o, true) } else { values.get(&(o as usize)).copied().unwrap_or((o, true)) }
+            if is_scalar(o) || o.is_null() { (o, true) } else { values.get(&o).copied().unwrap_or((o, true)) }
         };
         let result = (|| {
             while let Some((o, prior, ready)) = stack.pop() {
                 if is_scalar(o) || o.is_null() { continue; }
                 let key = o as usize;
                 if !ready {
-                    if let Some((value, _)) = values.get_mut(&key) {
+                    if let Some((value, _)) = values.get_mut(&o) {
                         // A null value marks an ancestor whose immutable shell a cycle needs.
                         if value.is_null() { *value = shell(o); }
                         continue;
@@ -126,7 +129,7 @@ impl Objects {
                     if o == prior {
                         // The subtree is owned. It may still contain mutable cells.
                         inc(o);
-                        values.insert(key, (o, false));
+                        values.insert(State::retain(o), (o, false));
                         continue;
                     }
                     if rt.host.hs.images.contains(key) {
@@ -137,7 +140,7 @@ impl Objects {
                     }
                     if let Some(&output) = self.stable.get(&key) {
                         inc(output);
-                        values.insert(key, (output, true));
+                        values.insert(State::retain(o), (output, true));
                         continue;
                     }
                     let node = unsafe {
@@ -161,7 +164,7 @@ impl Objects {
                                     unsafe { clear_external_fields(o) };
                                     *((o as *mut u8).add(16) as *mut usize) = lasting;
                                     rt.host.hs.cache_lasting(kind, id, lasting, o);
-                                    inc(o); values.insert(key, (o, true)); continue;
+                                    inc(o); values.insert(State::retain(o), (o, true)); continue;
                                 }
                                 let t = case_tag(rt, o)?;
                                 let n = if kind == K_EXPR { [1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t] }
@@ -189,7 +192,7 @@ impl Objects {
                                 // Mutable cells keep their identity, including cycles through environments and
                                 // promise maps. They and their ancestors are visited on every copy.
                                 inc(o);
-                                values.insert(key, (o, false));
+                                values.insert(State::retain(o), (o, false));
                                 Shape::Cell
                             }
                             EXTERNAL if external_kind(o) == super::super::env::K_EXTS => Shape::Extensions,
@@ -198,9 +201,9 @@ impl Objects {
                         Node { shape, children, shell: std::ptr::null_mut() }
                     };
                     if matches!(node.shape, Shape::Plain) {
-                        inc(o); values.insert(key, (o, true)); continue;
+                        inc(o); values.insert(State::retain(o), (o, true)); continue;
                     }
-                    values.entry(key).or_insert((std::ptr::null_mut(), false));
+                    values.entry(State::retain(o)).or_insert((std::ptr::null_mut(), false));
                     stack.push((o, prior, true));
                     for (i, &child) in node.children.iter().enumerate().rev() {
                         let old = if child == prior { prior } else { previous_field(prior, i) };
@@ -211,7 +214,7 @@ impl Objects {
                 }
                 let (pending_key, mut node) = pending.pop().expect("an object's children were visited");
                 debug_assert_eq!(key, pending_key);
-                node.shell = values[&key].0;
+                node.shell = values[&o].0;
                 // Mutable cells already have their identity in the value table.
                 if matches!(node.shape, Shape::Cell) { node.shell = std::ptr::null_mut(); }
                 let mut stable = !matches!(node.shape, Shape::Cell | Shape::Extensions);
@@ -227,7 +230,7 @@ impl Objects {
                 if node.shell.is_null() && !(unchanged && stable)
                     && matches!(node.shape, Shape::Ctor | Shape::Array | Shape::Closure) {
                     node.shell = shell(o);
-                    values.insert(key, (node.shell, false));
+                    *values.get_mut(&o).unwrap() = (node.shell, false);
                 }
                 let output = unsafe {
                     match node.shape {
@@ -276,7 +279,8 @@ impl Objects {
                         Shape::Plain => unreachable!("an atomic object has no changed children"),
                     }
                 };
-                if let Some((old, _)) = values.insert(key, (output, stable)) { if !old.is_null() { dec(old); } }
+                let previous = std::mem::replace(values.get_mut(&o).unwrap(), (output, stable));
+                if !previous.0.is_null() { dec(previous.0); }
                 if stable && o == output && unsafe { (*o).rc } == 0 {
                     self.persistent.insert(key);
                 } else if stable {
