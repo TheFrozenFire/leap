@@ -148,6 +148,32 @@ impl Give for f64 {
     }
 }
 
+/// `Float32`: its bits in the low 32 bits of the slot.
+impl Param for f32 {
+    const PASS: Pass = Pass::Scalar;
+    #[inline(always)]
+    unsafe fn take(x: u64) -> Self {
+        f32::from_bits(x as u32)
+    }
+}
+
+impl Give for f32 {
+    const PASS: Pass = Pass::Scalar;
+    #[inline(always)]
+    fn give(self) -> u64 {
+        self.to_bits() as u64
+    }
+}
+
+/// A `Bool` result (`UInt8` in the IR).
+impl Give for bool {
+    const PASS: Pass = Pass::Scalar;
+    #[inline(always)]
+    fn give(self) -> u64 {
+        self as u64
+    }
+}
+
 /// Declare a primitive with typed parameters: `prim! { fn name(rt, x: Ref, y: Obj, n: usize) -> Obj { … } }` defines
 /// `name::<H>()`, the primitive's raw entry with its signature ([`Typed`]). The body runs with `rt: &mut Rt<H>`.
 #[macro_export]
