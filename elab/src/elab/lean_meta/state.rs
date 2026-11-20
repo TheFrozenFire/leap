@@ -600,19 +600,35 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, x: u32, d: O) -> R<bool> {
 }
 
 
+/// Counter values for all native declarations, including those a projection omits.
+fn projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, usize) {
+    let (exprs, levels) = {
+        let m = &rt.host.elab().m;
+        (m.num_mvars(), m.num_lmvars())
+    };
+    rt.host.sync.expr_indices.reserve_native(exprs);
+    rt.host.sync.level_indices.reserve_native(levels);
+    (rt.host.sync.expr_indices.next, rt.host.sync.level_indices.next)
+}
+
+/// An empty projection at the native depth, with the next indices available to Lean.
+fn empty_context<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
+    let (exprs, levels) = projection_counters(rt);
+    let empty = call(rt, rt.host.sync.f.mctx_empty, &[])?;
+    let depth = rt.host.elab().m.mctx_depth() as usize;
+    let m = with_counters(empty, exprs, levels);
+    unsafe {
+        if unbx(ctor_get(m, mctx::DEPTH)) == depth { return Ok(m); }
+        let m = exclusive(m);
+        ctor_set(m, mctx::DEPTH, bx(depth));
+        Ok(m)
+    }
+}
+
 /// The engine's metavariable state as a Lean `MetavarContext`, made the first version.
 pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
-    let f = rt.host.sync.f;
-    let m = call(rt, f.mctx_empty, &[])?;
-    // A native caller may already be inside `withNewMCtxDepth`, including a simp discharger. Its declarations
-    // carry absolute depths; Lean's context must begin at the same depth to synthesize and assign fresh variables.
-    let depth = rt.host.elab().m.mctx_depth() as usize;
-    let m = unsafe {
-        let c = copy_ctor(m);
-        dec(m);
-        ctor_set(c, mctx::DEPTH, bx(depth));
-        c
-    };
+    let m = empty_context(rt)?;
+    let depth = depth_of(m);
     rt.host.sync.depth = depth;
     let n = rt.host.elab().m.num_mvars();
     let saved = rt.host.elab().m.save();
@@ -1281,13 +1297,8 @@ fn with_counters(m: O, exprs: usize, levels: usize) -> O {
 /// After an engine call, add what the caller reaches while retaining each declaration's index.
 pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, roots: &[Expr]) -> R<O> {
     let t = rt.profile.is_some().then(crate::instr::count);
-    let (exprs, levels) = {
-        let m = &rt.host.elab().m;
-        (m.num_mvars(), m.num_lmvars())
-    };
-    rt.host.sync.expr_indices.reserve_native(exprs);
-    rt.host.sync.level_indices.reserve_native(levels);
-    let m = with_counters(m, rt.host.sync.expr_indices.next, rt.host.sync.level_indices.next);
+    let (exprs, levels) = projection_counters(rt);
+    let m = with_counters(m, exprs, levels);
     let r = write_back_go(rt, m, roots)?;
     if rt.host.sync.versions.last().expect("synchronized context").obj != r { record_now(rt, r); }
     if let Some(t) = t { rt.host.sync_instr += crate::instr::count() - t; }
