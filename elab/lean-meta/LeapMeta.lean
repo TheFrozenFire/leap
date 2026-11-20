@@ -306,8 +306,13 @@ up as its own: the metavariable as an expression, and what its kind needs. -/
 inductive PendingOut where
   | typeClass (mvar : Expr)
   | coe (mvar : Expr) (expectedType e : Expr)
-  | tactic (mvar : Expr) (code : Syntax) (kind : Term.TacticMVarKind) (declName? : Option Name) (errToSorry delayOnMVars : Bool)
-  | postponed (mvar : Expr) (stx : Syntax)
+  | tactic (mvar : Expr) (code : Syntax) (kind : Term.TacticMVarKind) (context : Term.SavedContext) (delayOnMVars : Bool)
+  | postponed (mvar : Expr) (stx : Syntax) (context : Term.SavedContext)
+
+/-- The lexical reader fields a native elaborator inherits when called by Lean. -/
+def termReaderFields (t : Term.Context) (c : Core.Context) :
+    Option Name × List OpenDecl × MacroStack × Array Term.FixedTermElabRef :=
+  (t.declName?, c.openDecls, t.macroStack, t.fixedTermElabs)
 
 /-- The synthetic metavariables pending in `ts` (`Term.State.pendingMVars`), in registration order. -/
 def pendingOuts (ts : Term.State) : Array PendingOut :=
@@ -315,8 +320,8 @@ def pendingOuts (ts : Term.State) : Array PendingOut :=
     match d.kind with
     | .typeClass .. => .typeClass (.mvar m)
     | .coe _ expectedType e .. => .coe (.mvar m) expectedType e
-    | .tactic code ctx kind delayOnMVars => .tactic (.mvar m) code kind ctx.declName? ctx.errToSorry delayOnMVars
-    | .postponed .. => .postponed (.mvar m) d.stx
+    | .tactic code ctx kind delayOnMVars => .tactic (.mvar m) code kind ctx delayOnMVars
+    | .postponed ctx => .postponed (.mvar m) d.stx ctx
 
 /-- The synthetic metavariables pending in the term state, taken out of it for the native synthesis loop, which
 synthesizes them with its own. -/
@@ -372,6 +377,8 @@ structure FrameSpec where
   varTypes : Array Syntax
   varKinds : Array Nat
   varUIds : Array Name
+  macroStack : MacroStack
+  fixedTermElabs : Array Term.FixedTermElabRef
 
 open Parser.Term in
 /-- One binder per section variable: its name, type and kind (binder info `0`…`3` times two, plus one for an anonymous
@@ -397,10 +404,11 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varNames : Array Name) (varTypes : Array Syntax) (varKinds : Array Nat) (varUIds : Array Name)
+    (macroStack : MacroStack) (fixedTermElabs : Array Term.FixedTermElabRef)
     (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, expose, varNames, varTypes, varKinds, varUIds }
+    isNoncomputableSection, isMetaSection, isPublic, expose, varNames, varTypes, varKinds, varUIds, macroStack, fixedTermElabs }
 
 /-- A run's options with the limits `Core.Context` reads from them. -/
 structure FrameOptions where
@@ -459,7 +467,8 @@ def FrameSpec.termContext (s : FrameSpec) : Term.Context :=
     | some d => m.insert d.userName uid
     | none => m
   let sectionFVars := s.sectionFVars.foldl (init := {}) fun m (n, e) => m.insert n e
-  { declName? := s.declName?, mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
+  { declName? := s.declName?, macroStack := s.macroStack, fixedTermElabs := s.fixedTermElabs,
+    mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
     heedElabAsElim := s.heedElabAsElim, inPattern := s.inPattern, implicitLambda := !s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
     isMetaSection := s.isMetaSection, sectionVars, sectionFVars
     autoBoundImplicitContext := s.autoBoundVars?.map fun xs =>

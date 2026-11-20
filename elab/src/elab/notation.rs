@@ -356,7 +356,7 @@ impl<C: Core> Elab<C> {
             let i: usize = stx.arg(0).atom_val().unwrap().parse().unwrap();
             return Ok(self.expr_stx[i]);
         }
-        if k == kk.elab_to_syntax {
+        if k == kk.native_fixed_term {
             return self.elab_fixed(stx, expected);
         }
         if k == kk.term_do {

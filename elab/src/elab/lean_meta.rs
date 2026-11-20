@@ -25,6 +25,8 @@ mod messages;
 pub(super) use options::SavedOptions;
 pub(super) use messages::{LeanMessage, LeanMessageLog, has_errors};
 mod options;
+mod term_reader;
+pub(super) use term_reader::TermReader;
 mod overlay;
 pub mod parser;
 mod phm;
@@ -1503,19 +1505,14 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                     if unsafe { tag(kind) } == 1 { super::TacticMVarKind::AutoParam(name) }
                     else { super::TacticMVarKind::FieldAutoParam(name, syntax::native_name(&mut rt.host, unsafe { ctor_get(kind, 1) })) }
                 };
-                let decl = unsafe { ctor_get(p, 3) };
-                let decl_name = if is_scalar(decl) { crate::name::Name::ANON }
-                    else { syntax::native_name(&mut rt.host, unsafe { ctor_get(decl, 0) }) };
-                let err_to_sorry = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
-                let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 1) } != 0;
-                let mut context = rt.host.elab().save_term_context();
-                context.decl_name = decl_name;
-                context.err_to_sorry = err_to_sorry;
-                crate::elab::SynthKind::Tactic { stx: code, lctx, context: std::rc::Rc::new(context), kind, delay_on_mvars }
+                let context = term_reader::saved(rt, unsafe { ctor_get(p, 3) })?;
+                let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
+                crate::elab::SynthKind::Tactic { stx: code, lctx, context, kind, delay_on_mvars }
             }
             _ => {
                 let stx = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });
-                rt.host.elab().postponed_term(stx, lctx)
+                let context = term_reader::saved(rt, unsafe { ctor_get(p, 2) })?;
+                crate::elab::SynthKind::Postponed { stx, lctx, context }
             }
         };
         rt.host.elab().register(id, kind);
@@ -3067,6 +3064,7 @@ impl<C: Core> Elab<C> {
             let builtin = match kind.as_str() {
                 // Evaluate the path as Lean code before reading it relative to the source.
                 "Lean.includeStr" => Some("Lean.Elab.Term.elabIncludeStr"),
+                "Lean.Parser.Term.elabToSyntax" => Some("Lean.Elab.Term.elabFixedTermElab"),
                 "Lean.Parser.Term.precheckedQuot" => Some("Lean.Elab.Term.Quotation.elabPrecheckedQuot"),
                 "Lean.Parser.Term.leading_parser" => Some("Lean.Elab.Term.elabLeadingParserMacro"),
                 "Lean.Parser.Term.trailing_parser" => Some("Lean.Elab.Term.elabTrailingParserMacro"),

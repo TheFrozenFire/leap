@@ -176,7 +176,7 @@ kinds! {
     let_rec_decls = "Lean.Parser.Term.letRecDecls",
     let_eqns_decl = "Lean.Parser.Term.letEqnsDecl",
     dynamic_quot = "Lean.Parser.Term.dynamicQuot",
-    elab_to_syntax = "Lean.Parser.Term.elabToSyntax",
+    native_fixed_term = "leap.fixedTerm",
     motive = "Lean.Parser.Term.motive",
     do_match_expr = "Lean.Parser.Term.doMatchExpr",
     match_expr = "Lean.Parser.Term.matchExpr",

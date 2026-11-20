@@ -187,6 +187,7 @@ pub struct SavedTermContext {
     opens: Vec<OpenDecl>,
     scope_options: Vec<(String, String)>,
     inherited_options: lean_meta::SavedOptions,
+    reader: lean_meta::TermReader,
     options: crate::meta::Opts,
     decl_name: Name,
     level_names: Vec<Name>,
@@ -333,6 +334,7 @@ pub struct Elab<C: Core> {
     pub info_readers: u32,
     /// The elaborators `elabToSyntax%` nodes stand for (Lean's `fixedTermElabs`).
     pub fixed_elabs: Vec<do_elab::FixedElab<C>>,
+    term_reader: lean_meta::TermReader,
     /// Inside `withAutoBoundImplicit` with `autoImplicit` on: the implicit locals bound so far.
     pub auto_bound: Option<Vec<Expr>>,
     /// Identifiers excluded by enclosing auto-implicit contexts.
@@ -548,6 +550,7 @@ impl<C: Core> Elab<C> {
             info: Default::default(),
             info_readers: 0,
             fixed_elabs: Vec::new(),
+            term_reader: Default::default(),
             auto_bound: None,
             auto_bound_forbidden: Vec::new(),
             auto_bound_sorries: Vec::new(),
@@ -1390,6 +1393,7 @@ impl<C: Core> Elab<C> {
             opens: self.scope.opens.clone(),
             scope_options: self.scope.options.clone(),
             inherited_options: lean_meta::SavedOptions::capture(),
+            reader: self.term_reader.clone(),
             options: *self.m.opts(),
             decl_name: self.decl_name,
             level_names: self.level_names.clone(),
@@ -1405,7 +1409,9 @@ impl<C: Core> Elab<C> {
         let levels = std::mem::replace(&mut self.level_names, context.level_names.clone());
         let decl = std::mem::replace(&mut self.decl_name, context.decl_name);
         let recover = std::mem::replace(&mut self.err_to_sorry, context.err_to_sorry);
+        let reader = std::mem::replace(&mut self.term_reader, context.reader.clone());
         let r = context.inherited_options.with(|| f(self));
+        self.term_reader = reader;
         self.err_to_sorry = recover;
         self.decl_name = decl;
         self.level_names = levels;
