@@ -227,9 +227,16 @@ tmps+=("$outs")
 [ "$role" = kernel ] || native_objects_put "$id" "$J/marker"
 for delay in 0 10 30 60 120; do
   sleep $delay
-  vm_ssh "$id" "cat $J/outputs" > "$outs" &&
-    { [ ! -s "$outs" ] || vm_rsync "$id" -a --omit-dir-times --from0 --files-from=<(tr '\0' '\n' < "$outs" | sed 's|^/||' | tr '\n' '\0') "$id:/" /; } &&
+  if vm_ssh "$id" "cat $J/outputs" > "$outs" &&
+    { [ ! -s "$outs" ] || vm_rsync "$id" -a --omit-dir-times --from0 --files-from=<(tr '\0' '\n' < "$outs" | sed 's|^/||' | tr '\n' '\0') "$id:/" /; }; then
+    # Copied, the job's outputs under ~/code/leap-scratch go on the VM, whose disk keeps the shared data and caches, not
+    # results. When some lay in the shared data's directories, its next lease syncs the shared data again.
+    tr '\0' '\n' < "$outs" | grep -q "^/home/agent/code/leap-scratch/\($(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | paste -sd'|' | sed 's/|/\\|/g')\)/" &&
+      rm -f "$R/shared/$id"
+    vm_ssh "$id" "tr '\\0' '\\n' < $J/outputs | grep '^/home/agent/code/leap-scratch/' | tr '\\n' '\\0' | xargs -0 -r rm -f" ||
+      say "removing the job's outputs from $id failed (the disk guard removes them later)"
     exit $status
+  fi
   say "copying the outputs back from $id failed; retrying"
 done
 say "could not copy the outputs back from $id; they are on the VM (listed in $J/outputs)"

@@ -58,6 +58,8 @@ role_type() { case $1 in worker-xl) echo xlarge ;; *) echo large ;; esac; }
 is_host() { [[ $1 == host-* ]]; }
 host_slice() { case $1 in host-k*) echo kp.slice ;; *) echo leap.slice ;; esac; }
 host_memory() { case $1 in host-k*) echo 10G ;; *) echo 14G ;; esac; }
+# host_jobs SLOT: parallel Lean and cargo jobs, matching kp.slice's 6-CPU quota so throttled jobs don't pile onto the load.
+host_jobs() { case $1 in host-k*) echo 6 ;; *) nproc ;; esac; }
 
 # host_run SLOT CMD...: CMD in the slot's slice and memory cap, at the slices' normal CPU weight; inside, heavy-run and
 # systemd-run run their command directly (the slot is the job's budget), and builds are for the one target.
@@ -67,6 +69,7 @@ host_run() {
   # The scope is named after the slot and the calling process (remote-$slot-$$-…), so that the caller can stop it: a
   # scope outlives the process that started it.
   REMOTE_HOST_SLOT=$slot PATH="$REMOTE_DIR/host-bin:$PATH" RUSTFLAGS=${RUSTFLAGS:--Ctarget-cpu=x86-64-v3} \
+    LEAN_NUM_THREADS="$(host_jobs "$slot")" CARGO_BUILD_JOBS="$(host_jobs "$slot")" \
     /usr/bin/systemd-run --user --scope -q --collect --unit="remote-$slot-$$-$(date +%s%N)" --slice="$(host_slice "$slot")" -p MemoryMax="$(host_memory "$slot")" \
     -p MemorySwapMax=0 "$@"
 }
@@ -165,10 +168,10 @@ vm_up() {
 
 # vm_setup ID: run vm-setup.sh on VM ID (which also frees disk space by removing what can be made again), and fail,
 # saying so, when it has less than FREE_MIN_GB free after that.
-FREE_MIN_GB=25
+FREE_MIN_GB=35
 vm_setup() {
   local id=$1 free
-  vm_ssh "$id" "SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
+  vm_ssh "$id" "SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
     { say "$id: vm-setup.sh failed"; return 1; }
   free=$(vm_ssh "$id" "df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9") || { say "$id: no ssh for the disk check"; return 1; }
   [ "$free" -ge "$FREE_MIN_GB" ] || { say "$id has $free GB of disk free after removing what can be made again, below $FREE_MIN_GB GB"; return 1; }
@@ -611,15 +614,21 @@ shared_gc() {
   done
 }
 
-# shared_publish: publish the working copy's shared part as the next generation (see above).
+# shared_publish CMD: publish the working copy's shared part as the next generation (see above), made by CMD.
 shared_publish() {
-  local cur new fd
+  local cur new fd copied
   mkdir -p "$GENERATIONS"
   cur=$(shared_generation)
   new=$(( cur + 1 ))
   rm -rf "$GENERATIONS/$new.tmp"
-  (cd "$HOME/code/leap-scratch" && rsync -aH --filter="merge $REMOTE_DIR/shared.filter" \
-    $([ ! -d "$GENERATIONS/$cur" ] || echo --link-dest="$GENERATIONS/$cur/") ./ "$GENERATIONS/$new.tmp/")
+  copied=$(mktemp)
+  (cd "$HOME/code/leap-scratch" && rsync -aH --out-format='%n' --filter="merge $REMOTE_DIR/shared.filter" \
+    $([ ! -d "$GENERATIONS/$cur" ] || echo --link-dest="$GENERATIONS/$cur/") ./ "$GENERATIONS/$new.tmp/") > "$copied"
+  # $R/generations.log: per generation, when, the regeneration that made it, and its files that differ from the
+  # previous generation's, counted per directory two levels down.
+  printf '%s\t%s\t%s\t%s\n' "$new" "$(date -Is)" "$1" \
+    "$(grep -v '/$' "$copied" | awk -F/ '{print $1 "/" $2}' | sort | uniq -c | awk '{printf "%s%s %s", sep, $2, $1; sep=", "}')" >> "$R/generations.log"
+  rm -f "$copied"
   # Under the lock, with the pointer: a collection reads both under it.
   exec {fd}>> "$R/generations.lock"
   flock "$fd"
