@@ -221,6 +221,8 @@ pub enum Ex {
     AutoBound(crate::name::Name),
     /// Lean code stopped after logging its errors (Lean's abort exceptions), which fail the command at its end.
     Abort,
+    /// Stop the current tactic sequence after logging errors (Lean’s `throwAbortTactic`).
+    AbortTactic,
 }
 
 pub type R<T> = Result<T, Ex>;

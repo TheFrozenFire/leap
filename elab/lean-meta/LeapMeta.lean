@@ -469,7 +469,7 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
       nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], infoTrees := #[] }
 
 /-- What exception `e` is, for the native caller: an error (0) with its message, a postponement (1), a stuck
-unification (2), a rejected syntax (3), an abort after logged errors (4), or another internal exception (5), named. -/
+unification (2), a rejected syntax (3), an abort after logged errors (4), another internal exception (5), named, or a tactic abort (6). -/
 def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat × String) := do
   match e with
   | .error .. => return (0, ← msgString env opts e.toMessageData)
@@ -477,6 +477,7 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     if id == postponeExceptionId then return (1, "")
     if id == isDefEqStuckExceptionId then return (2, "")
     if id == unsupportedSyntaxExceptionId then return (3, "")
+    if id == abortTacticExceptionId then return (6, "")
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
 
@@ -546,15 +547,20 @@ def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out Strin
         (← addMessageContext m!"unsolved goals\n{goalsToMessageData goals}")
       msg.toString
 
-/-- The tactic elaborator `tac` (the declaration `elaborator`) on `stx` for `goals`, as `Tactic.run` runs a tactic: the
-goals it leaves, also after an abort. -/
+/-- Run one tactic elaborator. Both a tactic abort and normal completion carry the goals at exit. -/
+inductive TacticResult where
+  | done (goals : List MVarId)
+  | aborted (goals : List MVarId)
+
 def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) :
-    IO (Out (List MVarId)) :=
+    IO (Out TacticResult) :=
   runFrame s do
     markTermStateRoot
-    let run : Tactic.TacticM (List MVarId) :=
-      try tac stx; Tactic.getUnsolvedGoals
-      catch ex => if isAbortTacticException ex then Tactic.getUnsolvedGoals else throw ex
+    let run : Tactic.TacticM TacticResult := Tactic.tryCatch
+      (do tac stx; return .done (← Tactic.getUnsolvedGoals))
+      fun ex => do
+        if isAbortTacticException ex then return .aborted (← Tactic.getGoals)
+        throw ex
     run.run { elaborator } |>.run' { goals }
 
 /-- The term elaborator `elabFn` on `stx` with expected type `expectedType?`: the term, its metavariables
@@ -685,6 +691,10 @@ def mkStuckException (_ : Unit) : Exception :=
 /-- The internal exception an elaborator throws to postpone (`tryPostpone`). -/
 def mkPostponeException (_ : Unit) : Exception :=
   .internal postponeExceptionId
+
+/-- The internal exception that stops tactic execution after diagnostics have been logged. -/
+def mkAbortTacticException (_ : Unit) : Exception :=
+  .internal abortTacticExceptionId
 
 /-- The restart requested by an auto-bound identifier in a native term callback. -/
 def mkAutoBoundException (n : Name) : Exception :=
