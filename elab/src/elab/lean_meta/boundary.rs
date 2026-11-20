@@ -898,7 +898,7 @@ fn keyed_config<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(v as u64)
 }
 
-/// `Leap.initHeartbeats ()`: the heartbeat count the running command's budget starts from.
+/// `Leap.initHeartbeats : BaseIO Nat`: the heartbeat count the running command's budget starts from.
 fn init_heartbeats<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(lean_rt::prims::num::mk_nat_u64(rt.host.elab().m.hb_core_init()) as u64)
 }
