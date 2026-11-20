@@ -1761,6 +1761,15 @@ def reportResolutionOrder : Command.CommandElab := fun stx => withRef stx[0] do
     logWarning m!"Failed to compute strict resolution order:\n{MessageData.joinSep defects.toList "\n"}"
   addTraceAsMessages
 
+/-- Trace the descriptive name computed for an anonymous or explicitly named instance. -/
+def traceInstanceName : Command.CommandElab := fun stx => withRef stx[0] do
+  let name := stx[1].getId
+  if let some declId := stx[2].getOptional? then
+    trace[Elab.instance.mkInstanceName] "generated {name} for {declId}"
+  else
+    trace[Elab.instance.mkInstanceName] "generated {name}"
+  addTraceAsMessages
+
 /-- Save the Markdown comment of a native declaration in the current module's documentation extension. -/
 def markdownDocCommand : Command.CommandElab := fun stx =>
   addMarkdownDocString stx[0].getId ⟨stx[1]⟩
