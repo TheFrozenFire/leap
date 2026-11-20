@@ -561,7 +561,7 @@ impl<C: Core> Elab<C> {
         let r = match self.m.st_ref().get(e) {
             E::App(..) => {
                 let (f, args) = self.m.st_ref().app_args(e);
-                if matches!(self.m.st_ref().get(f), E::Lam(..)) {
+                if self.m.st_ref().is_beta_fn(f) {
                     let b = self.m.st().beta(f, &args);
                     self.beta_all_go(b, cache)
                 } else {

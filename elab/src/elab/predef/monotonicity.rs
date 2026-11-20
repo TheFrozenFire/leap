@@ -59,17 +59,12 @@ impl<C: Core> Elab<C> {
         let f = if matches!(self.m.st_ref().get(f), E::Lam(..)) { f } else { self.eta_expand(f)? };
         let mut f = self.m.st().head_beta(f);
         while let E::Lam(x, bi, d, b) = self.m.st_ref().get(f)
-            && self.is_head_beta_target(b)
+            && self.m.st_ref().is_head_beta_target(b)
         {
             let b = self.m.st().head_beta(b);
             f = self.m.st().lam(x, bi, d, b);
         }
         Ok(f)
-    }
-
-    /// Lean's `isHeadBetaTarget`: an application of a lambda.
-    fn is_head_beta_target(&self, e: Expr) -> bool {
-        matches!(self.m.st_ref().get(e), E::App(..)) && matches!(self.m.st_ref().get(self.m.st_ref().app_fn(e)), E::Lam(..))
     }
 
     /// Lean's `solveMono`: goal `g` (`monotone F`) solved step by step.

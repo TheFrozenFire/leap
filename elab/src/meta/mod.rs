@@ -3,7 +3,6 @@
 //! synthesis) on the store's terms.
 pub mod aux;
 pub mod binding;
-pub mod boolcache;
 pub mod realize;
 pub mod defeq;
 pub mod discr;

@@ -862,11 +862,8 @@ impl<C: Core> Elab<C> {
             return Ok(e);
         }
         let (f, args) = self.m.st_ref().app_args(e);
-        match self.m.st_ref().get(f) {
-            E::MVar(_) => return Ok(self.m.instantiate_mvars(e)),
-            E::Lam(..) if !args.is_empty() => return Ok(self.m.st().beta(f, &args)),
-            _ => {}
-        }
+        if matches!(self.m.st_ref().get(f), E::MVar(_)) { return Ok(self.m.instantiate_mvars(e)); }
+        if !args.is_empty() && self.m.st_ref().is_beta_fn(f) { return Ok(self.m.st().beta(f, &args)); }
         if let E::Proj(_, i, s) = self.m.st_ref().get(f) {
             let s2 = self.m.with_transparency(T::Reducible, |m| m.whnf(s));
             if let Some(v) = self.m.project_core(s2, i) {

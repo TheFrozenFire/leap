@@ -99,8 +99,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether `e` contains an annotation `kind`.
-    fn has_annotation(&mut self, e: Expr, kind: &str) -> bool {
-        let k = self.m.n(kind);
+    fn has_annotation(&self, e: Expr, kind: &str) -> bool {
         let st = self.m.st_ref();
         let mut seen = rustc_hash::FxHashSet::default();
         let mut stack = vec![e];
@@ -110,7 +109,7 @@ impl<C: Core> Elab<C> {
             }
             match st.get(e) {
                 E::MData(kv, x) => {
-                    if st.kv_get(kv, k).is_some() {
+                    if st.annotation_key(kv) == Some(kind) {
                         return true;
                     }
                     stack.push(x)
