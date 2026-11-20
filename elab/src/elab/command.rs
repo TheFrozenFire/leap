@@ -149,6 +149,7 @@ impl<C: Core> Elab<C> {
         if r.is_err() {
             self.compile_queue.clear();
             self.after_compile.clear();
+            self.class_def_checks.clear();
             self.after_compile_parsers.clear();
             self.inline_marks.clear();
             self.extern_decls.clear();
@@ -193,11 +194,14 @@ impl<C: Core> Elab<C> {
             r?;
             self.publish_pending_entries();
         }
+        for (decl, reference) in std::mem::take(&mut self.class_def_checks) {
+            self.with_ref(&reference, |me| me.check_class_definition(decl))?;
+        }
         Ok(())
     }
 
     /// Publish native metadata for constants the command has committed.
-    fn publish_pending_entries(&mut self) {
+    pub(super) fn publish_pending_entries(&mut self) {
         for rec in std::mem::take(&mut self.new_entries) {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
@@ -343,7 +347,7 @@ impl<C: Core> Elab<C> {
     /// as `mkDeclName` does (the current namespace, `_root_`, `private`), elaborated, and its constants added as
     /// `addDecl` adds them, the auxiliary ones in their order around it.
     pub(super) fn file_declaration(&mut self, c: &Syntax) -> R<()> {
-        let c = &if c.arg(1).kind() == self.k.instance { self.instance_decl(c)? } else { c.clone() };
+        let c = &self.instance_decl(c)?;
         let d = c.arg(1);
         let k = d.kind();
         // The declaration's quotation context (`withInitQuotContext`): `elabMutualDef` hashes the array of its
@@ -413,7 +417,7 @@ impl<C: Core> Elab<C> {
                 if me.scope.ns == scope.as_ref().unwrap().ns {
                     me.scope = scope.take().unwrap();
                 }
-                me.file_declaration_add(c, name, private, r)
+                me.file_declaration_add(std::slice::from_ref(c), &[name], private, r)
             });
             let r = r.and_then(|()| me.def_deriving(c, name));
             if let Some(scope) = scope {
@@ -451,6 +455,13 @@ impl<C: Core> Elab<C> {
             let ended = self.end_scopes(None);
             return r.and(ended);
         }
+        if let Some((namespace, block)) = self.expand_mutual_namespace(c)? {
+            let open = Syntax::node(self.k.namespace, vec![Syntax::atom("namespace"), Syntax::ident(namespace)]);
+            self.scope_command(&open)?;
+            let result = self.elab_nested_command(&Stx::of_syntax(&block));
+            let ended = self.end_scopes(Some(namespace));
+            return result.and(ended);
+        }
         // Lean's `isDefLike`.
         let defs = [self.k.definition, self.k.theorem, self.k.abbrev, self.k.opaque, self.k.instance, self.k.example];
         let inductives = [self.k.inductive, self.k.class_inductive, self.k.coinductive, self.k.structure];
@@ -467,7 +478,12 @@ impl<C: Core> Elab<C> {
             }
             return err("invalid use of 'nonrec' modifier in 'mutual' block");
         }
-        let ids: Vec<Name> = cmds.iter().map(|d| d.arg(1).arg(1).arg(0).ident_name().unwrap_or(Name::ANON)).collect();
+        let cmds = cmds.iter().map(|c| self.instance_decl(c)).collect::<R<Vec<_>>>()?;
+        let ids: Vec<_> = cmds.iter().map(|c| {
+            let d = c.arg(1);
+            let id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
+            id.arg(0).ident_name().unwrap_or(Name::ANON)
+        }).collect();
         let hint = super::hygiene::names_hash(&self.m.st_ref().names, &ids);
         self.with_decl_quot_context(hint, |me| {
             let mut names = Vec::new();
@@ -489,13 +505,7 @@ impl<C: Core> Elab<C> {
             me.with_command_aux_names(|me| {
                 let r = me.elab_mutual_defs(&views, &vars);
                 me.scope = scope;
-                me.file_declaration_add(&cmds[0], names[0], privates[0], r)?;
-                for (i, d) in cmds.iter().enumerate().skip(1) {
-                    if d.arg(1).kind() == me.k.instance {
-                        me.instance_command(d, names[i])?;
-                    }
-                    me.decl_finish(d, names[i], views[i].kind == super::decl::DeclKind::Abbrev)?;
-                }
+                me.file_declaration_add(&cmds, &names, privates[0], r)?;
                 for (i, d) in cmds.iter().enumerate() {
                     me.def_deriving(d, names[i])?;
                 }
@@ -506,9 +516,9 @@ impl<C: Core> Elab<C> {
 
     /// The declaration `name` that `elab_declaration` gave `el` added, with its auxiliary constants, then its
     /// attributes applied.
-    fn file_declaration_add(&mut self, c: &Syntax, name: Name, private: bool, el: R<super::decl::Elaborated>) -> R<()> {
-        let mods = c.arg(0);
-        let k = c.arg(1).kind();
+    fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], private: bool, el: R<super::decl::Elaborated>) -> R<()> {
+        let mods = commands[0].arg(0);
+        let name = names[0];
         let el = el?;
         // `addDecl`'s view for importers that do not see the module's private part.
         let module_file = self.module_file;
@@ -555,19 +565,41 @@ impl<C: Core> Elab<C> {
         self.branch_realized.retain(|n| !self.async_realized.contains(n));
         // The declaration is the module's now: the commands after it see it.
         self.m.set_hidden(&[]);
-        // A lifted definition can register metadata or generate declarations used by its caller's attributes.
-        let saved = std::mem::replace(&mut self.decl_attrs, true);
-        let applied = el.lifted_attrs.iter().try_for_each(|(name, attrs)| self.apply_decl_attrs(*name, attrs));
-        self.decl_attrs = saved;
-        applied?;
-        if k == self.k.instance {
-            self.instance_command(c, name)?;
-        }
-        self.decl_finish(c, name, el.kind == super::decl::DeclKind::Abbrev)
+        let source = |name: Name| names.iter().position(|&n| n == name).map(|i| &commands[i]);
+        let previous = std::mem::replace(&mut self.decl_attrs, true);
+        let result = (|| {
+            for group in el.groups {
+                self.begin_predef_group(&group)?;
+                for (name, attrs) in &group.members {
+                    if let Some(cmd) = source(*name) {
+                        self.decl_modifiers(cmd, *name)?;
+                    }
+                    self.apply_decl_attrs_at(*name, attrs, false)?;
+                    if source(*name).is_some_and(|cmd| cmd.arg(1).kind() == self.k.abbrev) {
+                        let rec = crate::record::Record::Reducibility { name: *name, status: "reducible".into(), scope: None };
+                        self.m.add_entry(&rec);
+                        self.effects.entries.push(rec);
+                    }
+                }
+                self.finish_predef_realizations(&group.realizations)?;
+                for (name, attrs) in &group.members {
+                    if let Some(cmd) = source(*name) {
+                        self.add_markdown_doc(*name, &cmd.arg(0))?;
+                    }
+                    self.apply_decl_attrs_at(*name, attrs, true)?;
+                    if let Some(cmd) = source(*name) {
+                        let selection = self.declaration_selection_ref(&cmd.arg(1));
+                        self.add_decl_binder_info(&selection, *name, true)?;
+                    }
+                }
+            }
+            Ok(())
+        })();
+        self.decl_attrs = previous;
+        result
     }
 
-    /// A declaration's `protected` and attributes, applied after `addDecl` (Lean's `applyAttributes`).
-    fn decl_finish(&mut self, c: &Syntax, name: Name, abbrev: bool) -> R<()> {
+    fn decl_modifiers(&mut self, c: &Syntax, name: Name) -> R<()> {
         let mods = c.arg(0);
         // Lean.isAuxRecursor includes these equality eliminators independently of the tag extension.
         let names = &self.m.st_ref().names;
@@ -580,33 +612,16 @@ impl<C: Core> Elab<C> {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
+        if c.arg(1).kind() == self.k.definition && self.m.opts().warn_class_def_reducibility {
+            self.class_def_checks.push((name, c.arg(1)));
+        }
         self.implicit_defeq(c, name)?;
         self.publish_pending_entries();
-        // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
-        let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
-        // `abbrev` adds `@[inline, reducible]` after them (`mkDefViewOfAbbrev`): the reducibility is in force from the
-        // end of the type-checking attributes on, before those applied after compilation (`simp` among them).
-        self.decl_attrs = true;
-        let applied = (|| {
-            self.apply_decl_attrs_at(name, &attrs, false)?;
-            if abbrev {
-                let rec = crate::record::Record::Reducibility { name, status: "reducible".into(), scope: None };
-                self.m.add_entry(&rec);
-                self.effects.entries.push(rec);
-            }
-            if matches!(self.m.find(name).map(|c| &c.kind), Some(crate::env::Kind::Def { .. })) {
-                self.equation_views.enable(name, &self.m.info().red);
-            }
-            self.add_markdown_doc(name, &mods)?;
-            self.apply_decl_attrs_at(name, &attrs, true)
-        })();
-        self.decl_attrs = false;
-        applied?;
         Ok(())
     }
 
     /// The Markdown branch of Lean's `addDocString`, which later commands can look up by declaration name.
-    fn add_markdown_doc(&mut self, name: Name, mods: &Syntax) -> R<()> {
+    pub(super) fn add_markdown_doc(&mut self, name: Name, mods: &Syntax) -> R<()> {
         let doc = mods.arg(0).arg(0);
         if doc.arg(1).atom_val().is_none() || !super::lean_meta::in_file_build() {
             return Ok(());
@@ -834,13 +849,12 @@ impl<C: Core> Elab<C> {
             return self.elab_coinductive(cmds, &users, &types, &attrs, exported);
         }
         if structure {
-            self.add_structure(name, class, exported)?;
+            self.add_structure(name, class, exported, &ds[0])?;
         }
         if class {
             // Structure and inductive elaboration put the implicit [class] attribute first.
             // The next attribute may query the class extension through the Lean environment.
             self.add_class_record(name)?;
-            self.publish_pending_entries();
         } else {
             self.add_size_of_instances(name, constructions_export, exported)?;
             self.add_ind_pred_below(name, constructions_export)?;
@@ -865,6 +879,60 @@ impl<C: Core> Elab<C> {
             let applied = self.apply_decl_attrs_at(n, a, true);
             self.decl_attrs = false;
             applied?;
+        }
+        // `addTermInfoViews`: each type's name, and each constructor's written in the source, binds its constant.
+        self.with_save_info_context(|me| {
+            for (c, &n) in cmds.iter().zip(&names) {
+                let d = c.arg(1);
+                me.add_decl_binder_info(&d.arg(1), n, false)?;
+                if d.kind() == me.k.structure {
+                    continue;
+                }
+                let ctors = match me.m.find(n).map(|k| &k.kind) {
+                    Some(crate::env::Kind::Induct { ctors, .. }) => ctors.clone(),
+                    _ => Vec::new(),
+                };
+                for (ctor, k) in d.arg(4).args().iter().zip(ctors) {
+                    let id = ctor.arg(3);
+                    if id.head_pos_canonical().is_some() {
+                        me.add_decl_binder_info(&id, k, false)?;
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Publish `recExt` before a declaration's attributes or realization environment can observe it.
+    pub(super) fn begin_predef_group(&mut self, group: &super::decl::PreDefGroup) -> R<()> {
+        if !group.recursive { return Ok(()); }
+        if super::lean_meta::in_file_build() {
+            let names = group.packed.into_iter().chain(group.members.iter().map(|(n, _)| *n));
+            let args = Syntax::node(self.k.null, names.map(Syntax::ident).collect());
+            self.lean_builtin_command("Leap.markRecursivePreDefs", "mark recursive declarations", false, &args.to_stx())?;
+        }
+        if let Some(packed) = group.packed {
+            let attrs: Vec<_> = group.members[0].1.iter().filter(|a| self.attr_inst_name(a) != "implemented_by").cloned().collect();
+            self.apply_decl_attrs_at(packed, &attrs, false)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_predef_realizations(&mut self, actions: &[super::decl::PreDefRealization]) -> R<()> {
+        use super::decl::PreDefRealization::{Enable, SaveOptions};
+        if actions.is_empty() { return Ok(()); }
+        let mut args = Vec::with_capacity(actions.len());
+        for action in actions {
+            args.push(match *action {
+                SaveOptions(n) => Syntax::node(self.k.null, vec![Syntax::ident(n)]),
+                Enable(n) => {
+                    self.equation_views.enable(n, &self.m.info().red);
+                    Syntax::ident(n)
+                }
+            });
+        }
+        if super::lean_meta::in_file_build() {
+            self.lean_builtin_command("Leap.finishPreDefRealizations", "predefinition realizations", false, &Syntax::node(self.k.null, args).to_stx())?;
         }
         Ok(())
     }
@@ -1055,7 +1123,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's structure finalization: the projections (`mkProjections`) with their projection records, the
     /// structure's record (`registerStructure`, `setStructureParents`), and a class's (`addClass`).
-    fn add_structure(&mut self, s: Name, class: bool, exported: crate::modules::Exported) -> R<()> {
+    fn add_structure(&mut self, s: Name, class: bool, exported: crate::modules::Exported, reference: &Syntax) -> R<()> {
         let Some(crate::env::Kind::Induct { nparams, ctors, .. }) = self.m.env().get(s).map(|c| c.kind.clone()) else {
             return err("not an inductive type");
         };
@@ -1100,7 +1168,8 @@ impl<C: Core> Elab<C> {
             field_names.push(fname);
         }
         let parent_names: Vec<_> = direct.iter().map(|p| p.structure).collect();
-        let order = self.structure_resolution_order(s, &parent_names);
+        let super::inductive::ResolutionOrder { names: order, conflicts } =
+            self.structure_resolution_order(s, &parent_names, self.m.opts().strict_resolution_order);
         let c = self.mk_flat_ctor(s, &subobjects, &order[1..])?;
         self.add_derived(c, exported, &[])?;
         self.fork_command_aux_names(1);
@@ -1145,9 +1214,21 @@ impl<C: Core> Elab<C> {
             parents.push(crate::record::Parent { proj_fn: proj, struct_name: p.structure, subobject: p.copied.is_none() });
         }
         // `registerStructure` takes effect at once: the `deriving` clause's handlers see the structure.
+        let diagnostic = if !conflicts.is_empty() || self.m.opts().trace_resolution_order {
+            let names = |xs: &[Name]| Syntax::node(self.k.null, xs.iter().copied().map(Syntax::ident).collect());
+            let conflicts = conflicts.into_iter().map(|(bad, before)| {
+                Syntax::node(self.k.null, vec![Syntax::ident(bad), names(&before)])
+            }).collect();
+            Some(Stx::of_syntax(&Syntax::node(self.k.null, vec![
+                reference.clone(), names(&order), names(&parent_names), Syntax::node(self.k.null, conflicts),
+            ])))
+        } else { None };
         let rec = crate::record::Record::Structure { name: s, field_names, fields, parents, resolution_order: order };
         self.m.add_entry(&rec);
         self.effects.entries.push(rec);
+        if let Some(stx) = diagnostic {
+            self.lean_builtin_command("Leap.reportResolutionOrder", "structure resolution order", false, &stx)?;
+        }
         if class {
             self.add_parent_instances(s, &direct, &subobjects)?;
         }
@@ -1158,23 +1239,22 @@ impl<C: Core> Elab<C> {
     /// classes are made instance-reducible): those not an ancestor of another such parent, their projections global
     /// instances of default priority.
     fn add_parent_instances(&mut self, s: Name, direct: &[super::inductive::StructureParent], subobjects: &[(Name, Name)]) -> R<()> {
-        let copied = direct.iter().filter(|p| p.copied.is_some()).map(|p| (p.field, p.structure));
-        for (field, p) in subobjects.iter().copied().chain(copied) {
-            if self.m.info().classes.contains_key(&p) {
-                let proj = self.m.st().names.append(s, field);
-                let rec = crate::record::Record::Reducibility { name: proj, status: "instanceReducible".into(), scope: None };
-                self.new_entries.push(rec);
+        for &(field, parent) in subobjects {
+            if self.m.info().classes.contains_key(&parent) {
+                let projection = self.m.st().names.append(s, field);
+                self.set_instance_reducible(projection);
             }
         }
+        self.publish_pending_entries();
         let class_parents: Vec<_> = direct.iter().filter(|p| self.m.info().classes.contains_key(&p.structure)).collect();
-        let inst_parents: Vec<_> = class_parents.into_iter().map(|p| (self.m.st().names.append(s, p.field), p.structure)).collect();
-        let orders: Vec<Vec<Name>> = inst_parents.iter().map(|&(_, p)| self.m.info().structures.get(&p).map(|si| si.resolution_order.clone()).unwrap_or_default()).collect();
-        for &(proj, p) in &inst_parents {
-            if orders.iter().any(|o| o.iter().skip(1).any(|&a| a == p)) {
-                continue;
+        let ancestors: rustc_hash::FxHashSet<_> = class_parents.iter().flat_map(|p| {
+            self.m.info().structures[&p.structure].resolution_order.iter().skip(1).copied()
+        }).collect();
+        for parent in class_parents {
+            if !ancestors.contains(&parent.structure) {
+                let projection = self.m.st().names.append(s, parent.field);
+                self.register_instance(projection, super::instances::AttrKind::Global, 1000)?;
             }
-            let rec = self.instance_record(proj, 1000)?;
-            self.new_entries.push(rec);
         }
         Ok(())
     }
@@ -1214,8 +1294,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `checkOutParam` and `computeOutLevelParams` for the class `c`: the positions of its type's binders that
     /// are out-parameters (`outParam T`, or an instance argument depending on one), and those of its universe
     /// parameters that appear in no other binder's type.
-    fn out_params(&mut self, c: Name) -> R<(Vec<u32>, Vec<u32>)> {
-        let k = self.m.env().get(c).cloned().expect("a constant");
+    fn out_params(&mut self, k: &crate::env::Const) -> R<(Vec<u32>, Vec<u32>)> {
         let out_param = self.m.n("outParam");
         let mut t = k.ty;
         let (mut outs, mut others) = (Vec::new(), Vec::new());
@@ -1438,7 +1517,20 @@ impl<C: Core> Elab<C> {
                 self.effects.entries.push(rec);
                 return Ok(());
             }
-            "class" => return self.add_class_record(decl),
+            "class" => {
+                let attr = inst.arg(1);
+                let no_args = attr.is_missing() || attr.kind() == self.m.n("Lean.Parser.Attr.class")
+                    || (attr.kind() == self.m.n("Lean.Parser.Attr.simple") && attr.arg(1).nargs() == 0 && attr.arg(2).nargs() == 0);
+                if !no_args {
+                    return self.with_ref(&attr, |_| err("Unexpected attribute argument: This attribute takes no arguments"));
+                }
+                super::instances::AttrKind::of(&inst.arg(0)).require_global("class")?;
+                return self.add_class_record(decl);
+            }
+            "univ_out_params" => {
+                super::instances::AttrKind::of(&inst.arg(0)).require_global("univ_out_params")?;
+                return self.set_class_out_levels(decl, &inst.arg(1).arg(1));
+            }
             "gen_constructor_elims" => {
                 if local {
                     return err("attribute `gen_constructor_elims` must be global");
@@ -1532,12 +1624,45 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `elabExport`: `export ns (x …)` makes `curr.x` an alias of the constant `x` resolves to in `ns`.
-    fn add_class_record(&mut self, s: Name) -> R<()> {
-        let (out_params, out_levels) = self.out_params(s)?;
-        let rec = crate::record::Record::Class { name: s, out_params, out_level_params: out_levels };
-        self.new_entries.push(rec);
+    /// Register an inductive type or axiom as a class before subsequent attributes inspect it.
+    fn add_class_record(&mut self, name: Name) -> R<()> {
+        let display = self.m.st_ref().names.display(name);
+        if self.m.info().classes.contains_key(&name) {
+            return err(format!("class has already been declared '{display}'"));
+        }
+        let Some(decl) = self.m.find(name).cloned() else { return err(format!("unknown declaration '{display}'")); };
+        if !matches!(decl.kind, crate::env::Kind::Induct { .. } | crate::env::Kind::Axiom) {
+            return err(format!("invalid 'class', declaration '{display}' must be inductive datatype, structure, or constant"));
+        }
+        let (out_params, out_levels) = self.out_params(&decl)?;
+        self.record_class(name, out_params, out_levels);
         Ok(())
+    }
+
+    fn set_class_out_levels(&mut self, name: Name, args: &Syntax) -> R<()> {
+        let display = self.m.st_ref().names.display(name);
+        let Some(class) = self.m.info().classes.get(&name) else {
+            return err(format!("invalid `univ_out_params`, `{display}` is not a class"));
+        };
+        let out_params = class.out_params.clone();
+        let Some(decl) = self.m.find(name) else { return err(format!("unknown declaration '{display}'")); };
+        let levels = decl.lparams.clone();
+        let mut selected = vec![false; levels.len()];
+        for arg in args.args() {
+            let param = arg.ident_name().unwrap_or(Name::ANON);
+            let Some(i) = levels.iter().position(|&n| n == param) else {
+                return self.with_ref(arg, |me| err(format!("`{}` is not a universe parameter of `{display}`", me.text(arg))));
+            };
+            selected[i] = true;
+        }
+        let out_levels = selected.iter().enumerate().filter_map(|(i, &keep)| keep.then_some(i as u32)).collect();
+        self.record_class(name, out_params, out_levels);
+        Ok(())
+    }
+
+    fn record_class(&mut self, name: Name, out_params: Vec<u32>, out_level_params: Vec<u32>) {
+        self.new_entries.push(crate::record::Record::Class { name, out_params, out_level_params });
+        self.publish_pending_entries();
     }
 
     /// Lean's `init_quot` command (`environment::add_quot` in `src/kernel/quot.cpp`): declares `Quot`, `Quot.mk`,
@@ -1547,12 +1672,19 @@ impl<C: Core> Elab<C> {
         use crate::expr::BI;
         use crate::level::LevelStore;
         let quot = self.m.n("Quot");
-        if self.m.env().get(quot).is_some() {
+        // The kernel's `quotInit`: the module sees the quotient primitives already.
+        if self.m.sees_name(quot) && self.m.env().get(quot).is_some_and(|c| matches!(c.kind, Kind::Quot(_))) {
             return Ok(());
         }
         let quot_mk = self.m.n("Quot.mk");
         let quot_lift = self.m.n("Quot.lift");
         let quot_ind = self.m.n("Quot.ind");
+        // The kernel's `add_quot` declares the four primitives under names no constant the module sees has.
+        for n in [quot, quot_mk, quot_lift, quot_ind] {
+            if self.m.sees_name(n) {
+                return err(format!("(kernel) constant has already been declared '{}'", self.m.st_ref().names.display(n)));
+            }
+        }
         let u_name = self.m.n("u");
         let v_name = self.m.n("v");
         let alpha_n = self.m.n("α");

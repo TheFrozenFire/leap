@@ -768,7 +768,7 @@ impl<C: Core> Elab<C> {
                 let code = self.eval_syntax_constant(tac)?;
                 let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]);
                 let d = self.normalize_field_type(d, top)?;
-                self.mk_tactic_mvar(&by, d, false)
+                self.mk_tactic_mvar(&by, d, false, super::tactic::TacticKind::FieldAutoParam(fname, top.name))
             } else {
                 let d = self.normalize_field_type(d, top)?;
                 let mv = self.m.new_mvar(d, MKind::Natural);

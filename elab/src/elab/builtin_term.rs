@@ -155,10 +155,11 @@ impl<C: Core> Elab<C> {
     /// `elabTermEnsuringType stx expectedType? (errorMsgHeader? := header)`.
     fn elab_term_ensuring_type_with_header(&mut self, stx: &Syntax, expected: Option<Expr>, header: &str) -> R<Expr> {
         let e = self.elab_term(stx, expected, true, true)?;
-        match self.ensure_has_type(expected, e) {
+        let r = self.with_ref(stx, |me| match me.ensure_has_type(expected, e) {
             Err(Ex::Error(m)) if m.starts_with("type mismatch") => err(format!("{header}{}", &m["type mismatch".len()..])),
             r => r,
-        }
+        });
+        self.recover_ensuring(stx, r, expected)
     }
 
     /// Lean's `mkSilentAnnotationIfHole`: a tactic block or postponed term marked `_silent`.

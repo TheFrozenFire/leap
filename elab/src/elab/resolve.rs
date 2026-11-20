@@ -250,9 +250,9 @@ impl<C: Core> Elab<C> {
             let part = self.m.st_ref().names.part(cur);
             let could_match_aux = (0..self.aux_rec_decls.len()).any(|i| {
                 let (x, full) = self.aux_rec_decls[i];
-                if Some(x) == indexed { return true; }
+                if indexed.is_some_and(|y| self.m.st_ref().same_fvar(x, y)) { return true; }
                 let full = self.m.st().names.erase_macro_scopes(full);
-                !full.is_anon() && self.m.st_ref().names.part(full) == part && self.m.ctx_contains(c, x)
+                !full.is_anon() && self.m.st_ref().names.part(full) == part && self.m.local_fvar(c, x).is_some()
             });
             let local = if could_match_aux {
                 let mut longer = base;
@@ -285,12 +285,19 @@ impl<C: Core> Elab<C> {
         None
     }
 
+    /// Full name attached to an auxiliary declaration's Lean FVarId, shared by its context versions.
+    pub(super) fn aux_rec_name(&self, x: u32) -> Option<Name> {
+        let st = self.m.st_ref();
+        let root = st.fvar_root(x);
+        self.aux_rec_decls.iter().find(|&&(y, _)| st.fvar_root(y) == root).map(|&(_, name)| name)
+    }
+
     /// `findLocalDecl?`: the latest local matching the name `base` with macro scopes `scopes`, then, unless
     /// `skip_aux`, an auxiliary declaration of exactly that name.
     fn find_local_decl(&mut self, fvars: &[(u32, Name)], base: Name, scopes: Option<Name>, skip_aux: bool) -> Option<u32> {
         let given = self.review(base, scopes);
         for &(x, name) in fvars.iter().rev() {
-            match self.aux_rec_decls.iter().find(|&&(y, _)| y == x).map(|&(_, full)| full) {
+            match self.aux_rec_name(x) {
                 Some(full) => {
                     if !skip_aux && self.match_aux_rec_decl(name, full, base, scopes) {
                         return Some(x);
@@ -306,7 +313,7 @@ impl<C: Core> Elab<C> {
         if skip_aux {
             return None;
         }
-        fvars.iter().rev().find(|&&(x, name)| self.aux_rec_decls.iter().any(|&(y, _)| y == x) && name == given).map(|&(x, _)| x)
+        fvars.iter().rev().find(|&&(x, name)| self.aux_rec_name(x).is_some() && name == given).map(|&(x, _)| x)
     }
 
     /// `matchAuxRecDecl?`: whether the auxiliary declaration named `local` of the definition `full` matches the given name.
@@ -398,12 +405,48 @@ impl<C: Core> Elab<C> {
         if let Some((x, fs)) = pres.iter().find_map(|(d, fs)| self.section_fvars.iter().find(|(u, _)| u == d).map(|&(_, x)| (x, fs.clone()))) {
             return Ok(vec![(x, fs)]);
         }
-        let cands = if pres.is_empty() { self.resolve_global(n) } else { pres };
-        let cands: Vec<(Name, Vec<Name>)> = cands.into_iter().filter(|(c, _)| self.exists(*c)).collect();
+        let cands = if pres.is_empty() {
+            self.realize_global_name(n)?
+        } else {
+            let pres: Vec<(Name, Vec<Name>)> = pres.into_iter().filter(|(c, _)| self.exists(*c)).collect();
+            for (c, _) in &pres {
+                self.realize_reserved(*c)?;
+            }
+            pres
+        };
         let mut out = Vec::new();
         for (c, fs) in cands {
-            self.realize_reserved(c)?;
             out.push((self.mk_const(c, explicit)?, fs));
+        }
+        Ok(out)
+    }
+
+    /// Lean's `realizeGlobalName`: the global candidates of `n`, a reserved name kept only when its action defines it
+    /// (an equation index past the last is reserved but never defined); an action's error is logged and drops it.
+    fn realize_global_name(&mut self, n: Name) -> R<Vec<(Name, Vec<Name>)>> {
+        let mut out = Vec::new();
+        for (c, fs) in self.resolve_global(n) {
+            if !self.exists(c) {
+                continue;
+            }
+            if self.m.find(c).is_some() {
+                out.push((c, fs));
+                continue;
+            }
+            match self.realize_reserved(c) {
+                Ok(()) => {
+                    if self.m.find(c).is_some() {
+                        out.push((c, fs));
+                    }
+                }
+                Err(ex @ crate::meta::Ex::Error(_)) if !ex.is_runtime() => {
+                    let crate::meta::Ex::Error(m) = &ex else { unreachable!() };
+                    let text = format!("Failed to realize constant {}:\n  {}", self.m.st_ref().names.display(n), m.replace('\n', "\n  "));
+                    let r = self.get_ref().clone();
+                    self.log_at(&r, super::log::Severity::Error, text.into())?;
+                }
+                Err(ex) => return Err(ex),
+            }
         }
         Ok(out)
     }

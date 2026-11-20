@@ -475,8 +475,7 @@ impl<C: Core> Elab<C> {
             self.show(unit), self.show(dec.ty)
         );
         let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::DoResultTypeMismatch, args: vec![dec.ty, unit] };
-        let mut msg = crate::meta::ErrMsg::structured(text, msg, self.m.lctx());
-        msg.set_ref(reference);
+        let msg = self.with_ref(reference, |el| Ok(el.structured_message(text, msg)))?;
         if !self.err_to_sorry {
             return Err(Ex::Error(msg));
         }

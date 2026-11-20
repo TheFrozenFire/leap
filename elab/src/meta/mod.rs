@@ -54,14 +54,7 @@ pub struct ErrMsg(Box<ErrBody>);
 struct ErrBody {
     reference: Option<crate::syntax::Syntax>,
     text: String,
-    structure: Option<Box<StructuredMessage>>,
-}
-
-#[derive(Clone)]
-pub(crate) struct StructuredMessage {
-    pub base: Msg,
-    pub ctx: Ctx,
-    pub hints: Vec<DiagnosticHint>,
+    structure: Option<crate::elab::lean_meta::StructuredMessage>,
 }
 
 #[derive(Clone)]
@@ -160,6 +153,13 @@ impl Msg {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum ApplySubject {
+    Term,
+    Expression,
+    Constant,
+}
+
 /// The Lean core `MetaM` functions that raise native errors as Lean raises them.
 #[derive(Clone, Copy, Debug)]
 pub enum LeanThrow {
@@ -170,8 +170,15 @@ pub enum LeanThrow {
     DoResultTypeMismatch,
     DoDependentMatch,
     DoRefinedResult,
+    ApplyUnification { subject: ApplySubject, conclusion: bool },
+    ApplyArity(usize),
+    ApplyNMismatch(usize),
+    ApplyAssigned,
+    ApplyAssignInstance,
+    FailedToSynthesize,
     IntroAnnotation,
     SubstInvalidEq,
+    MutualCodomain,
 }
 
 impl LeanThrow {
@@ -183,6 +190,13 @@ impl LeanThrow {
             LeanThrow::DoResultTypeMismatch => "Leap.throwDoResultTypeMismatch",
             LeanThrow::DoDependentMatch => "Leap.throwDoDependentMatch",
             LeanThrow::DoRefinedResult => "Leap.throwDoRefinedResult",
+            LeanThrow::ApplyUnification { .. } => "Leap.throwApplyUnification",
+            LeanThrow::ApplyArity(_) => "Leap.throwApplyArity",
+            LeanThrow::ApplyNMismatch(_) => "Leap.throwApplyNMismatch",
+            LeanThrow::ApplyAssigned => "Leap.throwApplyAssigned",
+            LeanThrow::ApplyAssignInstance => "Leap.throwApplyAssignInstance",
+            LeanThrow::FailedToSynthesize => "Lean.Meta.throwFailedToSynthesize",
+            LeanThrow::MutualCodomain => "Leap.throwMutualCodomain",
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
         }
@@ -196,21 +210,12 @@ impl ErrMsg {
             self.0.reference = Some(reference.clone());
         }
     }
-    /// A message made of terms in local context `ctx`; `text` is how the engine shows it.
-    pub fn structured(text: String, msg: Msg, ctx: Ctx) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text, structure: Some(Box::new(StructuredMessage { base: msg, ctx, hints: Vec::new() })) }))
-    }
-    pub(crate) fn in_context(mut self, ctx: Ctx) -> Self {
-        self.0.structure.get_or_insert_with(|| Box::new(StructuredMessage { base: Msg::Text, ctx, hints: Vec::new() }));
+    pub(crate) fn with_structure(mut self, data: crate::elab::lean_meta::StructuredMessage) -> Self {
+        self.0.structure = Some(data);
         self
     }
-    pub fn with_hint(self, ctx: Ctx, reference: crate::syntax::Syntax, hint: impl Into<String>, suggestions: Vec<HintSuggestion>) -> Self {
-        let mut msg = self.in_context(ctx);
-        msg.0.structure.as_mut().unwrap().hints.push(DiagnosticHint { reference, text: hint.into(), suggestions });
-        msg
-    }
-    pub(crate) fn structure(&self) -> Option<&StructuredMessage> {
-        self.0.structure.as_deref()
+    pub(crate) fn structure(&self) -> Option<&crate::elab::lean_meta::StructuredMessage> {
+        self.0.structure.as_ref()
     }
     pub fn into_text(self) -> String {
         self.0.text
@@ -264,13 +269,26 @@ pub enum Ex {
     Stuck,
     /// An unbound identifier to bind as an implicit argument (Lean's `autoBoundImplicitLocal`).
     AutoBound(crate::name::Name),
-    /// Lean code stopped after logging its errors (Lean's abort exceptions), which fail the command at its end.
+    /// The command stopped after logging its errors (Lean's `throwAbortCommand`), which fail it at its end.
     Abort,
+    /// A term's elaboration stopped after logging its errors (Lean's `throwAbortTerm`): `sorry` under `errToSorry`.
+    AbortTerm,
     /// Stop the current tactic sequence after logging errors (Lean’s `throwAbortTactic`).
     AbortTactic,
 }
 
 pub type R<T> = Result<T, Ex>;
+
+impl Ex {
+    /// Lean's `Exception.isRuntime`: a heartbeat or recursion-depth error (the native stack guard's too), which
+    /// `try … catch` lets through.
+    pub fn is_runtime(&self) -> bool {
+        match self {
+            Ex::Error(m) => m.starts_with("(deterministic) timeout") || m.contains("maximum recursion depth") || crate::stack::exceeded(),
+            _ => false,
+        }
+    }
+}
 
 /// Lean's `maxRecDepthErrorMessage`.
 pub const MAX_REC_DEPTH_MESSAGE: &str = "maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit\nuse `set_option diagnostics true` to get diagnostic information";
@@ -421,12 +439,20 @@ pub struct Opts {
     pub cleanup_let_to_have: bool,
     /// `backward.proofsInPublic`
     pub proofs_in_public: bool,
+    pub check_synth_order: bool,
+    pub trace_synth_order: bool,
+    pub warn_class_def_reducibility: bool,
     /// `backward.privateInPublic`
     pub private_in_public: bool,
     /// `backward.defeqAttrib.useBackward`: `dsimp` also uses `@[backward_defeq]` theorems.
+    pub nonrecursive_eqns: bool,
+    pub deep_recursive_split: bool,
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
+    pub strict_resolution_order: bool,
+    pub trace_resolution_order: bool,
+    pub trace_instance_name: bool,
     /// `genCtorIdx`
     pub gen_ctor_idx: bool,
     /// `genSizeOf`
@@ -463,9 +489,17 @@ impl Default for Opts {
             tactic_hygienic: true,
             cleanup_let_to_have: true,
             proofs_in_public: false,
+            check_synth_order: true,
+            trace_synth_order: false,
+            warn_class_def_reducibility: true,
             private_in_public: false,
+            nonrecursive_eqns: true,
+            deep_recursive_split: true,
             defeq_use_backward: false,
             max_rec_depth: 512,
+            strict_resolution_order: false,
+            trace_resolution_order: false,
+            trace_instance_name: false,
             gen_ctor_idx: true,
             gen_size_of: true,
             gen_injectivity: true,
@@ -496,11 +530,19 @@ impl Opts {
             "tactic.hygienic" => self.tactic_hygienic = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
+            "synthInstance.checkSynthOrder" => self.check_synth_order = on,
+            "trace.Meta.synthOrder" => self.trace_synth_order = on,
+            "warn.classDefReducibility" => self.warn_class_def_reducibility = on,
             "backward.privateInPublic" => self.private_in_public = on,
+            "backward.eqns.nonrecursive" => self.nonrecursive_eqns = on,
+            "backward.eqns.deepRecursiveSplit" => self.deep_recursive_split = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
+            "structure.strictResolutionOrder" => self.strict_resolution_order = on,
+            "trace.Elab.instance.mkInstanceName" => self.trace_instance_name = on,
+            "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
             "genInjectivity" => self.gen_injectivity = on,
@@ -551,7 +593,7 @@ pub struct LMVarDecl {
 enum Undo {
     Assign(u32),
     SetAssignment(u32, Expr),
-    LAssign(u32),
+    LAssign(u32, Option<Level>),
     Delayed(u32),
     Kind(u32, MKind),
     UserName(u32, Name),
@@ -587,12 +629,11 @@ pub struct Snap {
 enum SnapEntry {
     Assign(u32, Expr),
     SetAssignment(u32, Expr),
-    LAssign(u32, Level),
+    LAssign(u32, Option<Level>),
     Delayed(u32, Delayed),
     Kind(u32, MKind),
     UserName(u32, Name),
     Reassign(u32, Expr),
-    LReassign(u32, Level),
     Redeclare(u32, Box<MVarDecl>),
     LRedeclare(u32, u32),
 }
@@ -1140,7 +1181,11 @@ impl Meta {
         let detail = names.last_str(names.root(name)).is_some_and(|s| s.starts_with("__"));
         self.push_local_kind(name, ty, val, bi, nondep, detail)
     }
-    pub(crate) fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, impl_detail: bool) -> Expr {
+    /// Add an implementation-detail local (`LocalDeclKind.implDetail`) to the current context.
+    pub fn push_impl_detail(&mut self, name: Name, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
+        self.push_local_kind(name, ty, val, BI::Default, nondep, true)
+    }
+    fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, impl_detail: bool) -> Expr {
         let inst = !impl_detail && self.is_class(ty).is_some();
         let id = self.fvars.len() as u32;
         self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, impl_detail });
@@ -1261,6 +1306,11 @@ impl Meta {
             locals.entry(self.st.fvar_root(node.fvar)).or_insert(node.fvar);
             c = node.prev;
         }
+        self.replace_local_versions(&locals, e)
+    }
+
+    fn replace_local_versions(&mut self, locals: &FxHashMap<u32, u32>, e: Expr) -> Expr {
+        if locals.is_empty() || !self.st.has_fvar(e) { return e; }
         self.st.replace(e, &mut |st, t, _| {
             if !st.has_fvar(t) { return Some(t); }
             if let E::FVar(x) = st.get(t) {
@@ -1268,6 +1318,55 @@ impl Meta {
             }
             None
         })
+    }
+
+    /// Lean's `instantiateLCtxMVars`. Share the original prefix and retain each Lean FVarId,
+    /// including its membership in the metavariable's local instances.
+    fn instantiate_lctx_mvars(&mut self, ctx: Ctx) -> (Ctx, FxHashMap<u32, u32>) {
+        let mut nodes = Vec::with_capacity(self.ctx_len(ctx) as usize);
+        let mut prefix = ctx;
+        while prefix.0 != 0 {
+            nodes.push(prefix);
+            prefix = self.ctx_nodes[prefix.0 as usize].prev;
+        }
+        let mut changed = FxHashMap::default();
+        for original in nodes.into_iter().rev() {
+            let node = self.ctx_nodes[original.0 as usize];
+            let decl = self.fvars[node.fvar as usize].clone();
+            let ty = self.instantiate_mvars(decl.ty);
+            let ty = self.replace_local_versions(&changed, ty);
+            let val = decl.val.map(|v| {
+                let v = self.instantiate_mvars(v);
+                self.replace_local_versions(&changed, v)
+            });
+            if prefix == node.prev && ty == decl.ty && val == decl.val {
+                prefix = original;
+                continue;
+            }
+            let bi = self.local_bi(original, node.fvar);
+            if ty == decl.ty && val == decl.val {
+                prefix = self.push_named_bi(prefix, node.fvar, node.name, bi);
+            } else {
+                let local = self.fvars.len() as u32;
+                self.fvars.push(FVarDecl { name: node.name, ty, val, bi, ..decl });
+                prefix = self.push_node(prefix, local);
+                self.fvars[local as usize].home = prefix;
+                let root = self.st.fvar_root(node.fvar);
+                self.st.fvar_alias.insert(local, root);
+                changed.insert(root, local);
+            }
+        }
+        (prefix, changed)
+    }
+
+    pub fn instantiate_mvar_decl_mvars(&mut self, m: u32) {
+        let d = self.mdecl(m).clone();
+        let (ctx, changes) = self.instantiate_lctx_mvars(d.lctx);
+        let ty = self.instantiate_mvars(d.ty);
+        let ty = self.replace_local_versions(&changes, ty);
+        if ctx != d.lctx || ty != d.ty {
+            self.redeclare_mvar(m, ty, ctx, d.kind, d.depth, d.user_name);
+        }
     }
 
     /// The newest declaration named `name`, indexed over persistent context prefixes.
@@ -1594,12 +1693,16 @@ impl Meta {
         self.lassign[m as usize]
     }
     pub fn lassign_set(&mut self, m: u32, l: Level) {
-        if self.lassign[m as usize].is_some() {
-            self.undo_epoch += 1;
-        }
+        self.set_level_assignment(m, Some(l));
+    }
+    /// Install the binding in a metavariable context, including an unassigned declaration.
+    pub fn set_level_assignment(&mut self, m: u32, value: Option<Level>) {
+        let old = self.lassign[m as usize];
+        if old == value { return; }
+        if old.is_some() { self.undo_epoch += 1; }
         self.assign_epoch += 1;
-        self.lassign[m as usize] = Some(l);
-        self.trail.push(Undo::LAssign(m));
+        self.lassign[m as usize] = value;
+        self.trail.push(Undo::LAssign(m, old));
         self.mark_l(m);
     }
     pub fn is_lassignable(&self, m: u32) -> bool {
@@ -1645,8 +1748,8 @@ impl Meta {
                     self.massign[m as usize] = None;
                     self.mark_m(m);
                 }
-                Undo::LAssign(m) => {
-                    self.lassign[m as usize] = None;
+                Undo::LAssign(m, old) => {
+                    self.lassign[m as usize] = old;
                     self.mark_l(m);
                 }
                 Undo::Delayed(m) => {
@@ -1688,12 +1791,11 @@ impl Meta {
             entries.push(match *u {
                 Undo::Assign(m) => SnapEntry::Assign(m, self.massign[m as usize].unwrap()),
                 Undo::SetAssignment(m, _) => SnapEntry::SetAssignment(m, self.massign[m as usize].unwrap()),
-                Undo::LAssign(m) => SnapEntry::LAssign(m, self.lassign[m as usize].unwrap()),
+                Undo::LAssign(m, _) | Undo::LReassign(m, _) => SnapEntry::LAssign(m, self.lassign[m as usize]),
                 Undo::Delayed(m) => SnapEntry::Delayed(m, self.dassign[&m].clone()),
                 Undo::UserName(m, _) => SnapEntry::UserName(m, self.mvars[m as usize].user_name),
                 Undo::Kind(m, _) => SnapEntry::Kind(m, self.mvars[m as usize].kind),
                 Undo::Reassign(m, _) => SnapEntry::Reassign(m, self.massign[m as usize].unwrap()),
-                Undo::LReassign(m, _) => SnapEntry::LReassign(m, self.lassign[m as usize].unwrap()),
                 Undo::Redeclare(m, _) => SnapEntry::Redeclare(m, Box::new(self.mvars[m as usize].clone())),
                 Undo::LRedeclare(m, _) => SnapEntry::LRedeclare(m, self.lmvars[m as usize].depth),
             });
@@ -1759,21 +1861,11 @@ impl Meta {
                 }
             }
             SnapEntry::SetAssignment(m, v) => self.set_assignment(*m, *v),
-            SnapEntry::LAssign(m, l) => {
-                if self.lassign[*m as usize].is_none() {
-                    self.lassign_set(*m, *l)
-                }
-            }
+            SnapEntry::LAssign(m, l) => self.set_level_assignment(*m, *l),
             SnapEntry::Delayed(m, d) => self.assign_delayed(*m, d.fvars.clone(), d.pending),
             SnapEntry::UserName(m, name) => self.set_mvar_user_name(*m, *name),
             SnapEntry::Kind(m, k) => self.set_kind(*m, *k),
             SnapEntry::Reassign(m, v) => self.reassign_pub(*m, *v),
-            SnapEntry::LReassign(m, l) => {
-                let old = self.lassign[*m as usize].unwrap();
-                self.lassign[*m as usize] = Some(*l);
-                self.trail.push(Undo::LReassign(*m, old));
-                self.mark_l(*m);
-            }
             SnapEntry::Redeclare(m, d) => self.redeclare_mvar(*m, d.ty, d.lctx, d.kind, d.depth, d.user_name),
             SnapEntry::LRedeclare(m, depth) => self.redeclare_lmvar(*m, *depth),
         }

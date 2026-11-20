@@ -77,6 +77,11 @@ impl Store {
     pub fn fvar_root(&self, x: u32) -> u32 {
         self.fvar_alias.get(&x).copied().unwrap_or(x)
     }
+    #[inline]
+    pub fn same_fvar(&self, x: u32, y: u32) -> bool {
+        x == y || !self.fvar_alias.is_empty() && self.fvar_root(x) == self.fvar_root(y)
+    }
+
     /// The position in `xs` of the last free variable `x` is or stands for.
     #[inline]
     pub fn fvar_pos(&self, xs: &[u32], x: u32) -> Option<usize> {
@@ -954,15 +959,7 @@ fn read_const<const DECODE: bool>(r: &mut R) -> Const {
 
 /// Retain the metadata carried by module exports throughout the expression.
 pub fn strip_unexported_mdata(st: &mut Store, e: Expr) -> Expr {
-    st.replace(e, &mut |st, x, _| {
-        if st.ex.flags(x) & expr::F_MDATA == 0 {
-            return Some(x);
-        }
-        match st.get(x) {
-            expr::E::MData(kv, y) if !st.is_exported_mdata(kv) => Some(strip_unexported_mdata(st, y)),
-            _ => None,
-        }
-    })
+    st.strip_mdata_if(e, &|st, kv| !st.is_exported_mdata(kv))
 }
 
 #[cfg(test)]

@@ -248,11 +248,11 @@ fn alter<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: O, value: O, node: O, h: us
     }
 }
 
-fn alter_aux<C: Core, V: Value>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let r = alter::<C, V>(rt, a[0] as O, a[1] as O, a[2] as O, a[3] as usize, a[4] as usize, a[5] as O);
-    dec(a[1] as O);
-    dec(a[5] as O);
-    r.map(|o| o as u64)
+lean_rt::prim! {
+    /// `alterAux (keys) (v) (node) (hash) (depth) (k)` of `insertKeyValue`, specialized to one value type.
+    fn alter_aux[C: Core, V: Value](rt: H<C>, keys: Ref, value: Obj, node: Obj, hash: usize, depth: usize, k: Obj) -> Obj {
+        alter::<C, V>(rt, keys.raw(), value.borrow().raw(), node.into_raw(), hash, depth, k.borrow().raw()).map(|o| unsafe { Obj::from_raw(o) })
+    }
 }
 
 fn contains<K: MapKey>(mut node: O, mut h: usize, key: O) -> bool {
@@ -307,10 +307,16 @@ fn erase<K: MapKey>(node: O, h: usize, key: O) -> O {
     }
 }
 
-/// Lean's pure simproc insertion: register the name, clear erasure, then update one trie.
-fn add_simproc<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+lean_rt::prim! {
+    /// Lean's pure simproc insertion: register the name, clear erasure, then update one trie.
+    fn add_simproc[C: Core](rt: H<C>, state: Obj, keys: Obj, name: Obj, post: u8, proc: Obj) -> Obj {
+        add_simproc_in(rt, state.into_raw(), keys.into_raw(), name.into_raw(), post, proc.into_raw()).map(|o| unsafe { Obj::from_raw(o) })
+    }
+}
+
+/// `add_simproc` on owned arguments, which it consumes.
+fn add_simproc_in<C: Core>(rt: &mut Rt<H<C>>, mut state: O, keys: O, name: O, post: u8, proc: O) -> R<O> {
     unsafe {
-        let (mut state, keys, name, proc) = (a[0] as O, a[1] as O, a[2] as O, a[4] as O);
         if !is_exclusive(state) { let copy = copy_ctor(state); dec(state); state = copy; }
         let hash = NameKey::hash(name) as usize;
         let names = ctor_get(state, 2);
@@ -322,9 +328,9 @@ fn add_simproc<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         ctor_set(state, 3, erase::<NameKey>(erased, hash, name));
         let olean = alloc_ctor(0, 2, 1);
         ctor_set(olean, 0, name); ctor_set(olean, 1, keys);
-        *ctor_scalar(olean, 2, 0) = a[3] as u8;
+        *ctor_scalar(olean, 2, 0) = post;
         let entry = join(bx(0), olean, proc);
-        let which = usize::from(a[3] != 0);
+        let which = usize::from(post != 0);
         let root = ctor_get(state, which);
         ctor_set(state, which, bx(0));
         let root = if array_size(keys) == 0 {
@@ -337,14 +343,20 @@ fn add_simproc<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         };
         ctor_set(state, which, root);
         dec(entry);
-        Ok(state as u64)
+        Ok(state)
     }
 }
 
-/// Lean's `addSimpTheorem`: erase the converse, update one trie, and register the origin.
-fn add_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+lean_rt::prim! {
+    /// Lean's `addSimpTheorem`: erase the converse, update one trie, and register the origin.
+    fn add_theorem[C: Core](rt: H<C>, d: Obj, e: Obj) -> Obj {
+        add_theorem_in(rt, d.into_raw(), e.into_raw()).map(|o| unsafe { Obj::from_raw(o) })
+    }
+}
+
+/// `add_theorem` on owned arguments, which it consumes.
+fn add_theorem_in<C: Core>(rt: &mut Rt<H<C>>, mut d: O, e: O) -> R<O> {
     unsafe {
-        let (mut d, e) = (a[0] as O, a[1] as O);
         let origin = ctor_get(e, 4);
         if tag(origin) == 0 {
             let converse = copy_ctor(origin);
@@ -375,19 +387,25 @@ fn add_theorem<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         inc(origin);
         ctor_set(d, 2, map_insert::<OriginKey>(names, OriginKey::hash(origin) as usize, 1, origin, bx(0)));
         dec(e);
-        Ok(d as u64)
+        Ok(d)
     }
 }
 
-/// `SimpEntry` updates the theorem trie, unfold set, or equation-name map.
-fn add_entry<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+lean_rt::prim! {
+    /// `SimpEntry` updates the theorem trie, unfold set, or equation-name map.
+    fn add_entry[C: Core](rt: H<C>, state: Obj, entry: Obj) -> Obj {
+        add_entry_in(rt, state.into_raw(), entry.into_raw()).map(|o| unsafe { Obj::from_raw(o) })
+    }
+}
+
+/// `add_entry` on owned arguments, which it consumes.
+fn add_entry_in<C: Core>(rt: &mut Rt<H<C>>, mut state: O, entry: O) -> R<O> {
     unsafe {
-        let (mut state, entry) = (a[0] as O, a[1] as O);
         let kind = tag(entry);
         if kind == 0 {
             let (cell, theorem) = take_one(entry);
             dec(cell);
-            return add_theorem(rt, &[state as u64, theorem as u64]);
+            return add_theorem_in(rt, state, theorem);
         }
         let (cell, name, value) = if kind == 1 {
             let (cell, name) = take_one(entry);
@@ -400,14 +418,20 @@ fn add_entry<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         ctor_set(state, field, bx(0));
         let map = map_insert::<NameKey>(map, NameKey::hash(name) as usize, 1, name, value);
         ctor_set(state, field, map);
-        Ok(state as u64)
+        Ok(state)
     }
 }
 
-/// Insert the instance in the trie and, for global entries, register and unerase its name.
-fn add_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+lean_rt::prim! {
+    /// Insert the instance in the trie and, for global entries, register and unerase its name.
+    fn add_instance[C: Core](rt: H<C>, state: Obj, entry: Obj) -> Obj {
+        add_instance_in(rt, state.into_raw(), entry.into_raw()).map(|o| unsafe { Obj::from_raw(o) })
+    }
+}
+
+/// `add_instance` on owned arguments, which it consumes.
+fn add_instance_in<C: Core>(rt: &mut Rt<H<C>>, mut state: O, entry: O) -> R<O> {
     unsafe {
-        let (mut state, entry) = (a[0] as O, a[1] as O);
         if !is_exclusive(state) { let copy = copy_ctor(state); dec(state); state = copy; }
         let keys = ctor_get(entry, 0);
         let root = ctor_get(state, 0);
@@ -434,18 +458,18 @@ fn add_instance<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             ctor_set(state, 2, erase::<NameKey>(erased, hash, name));
         }
         dec(entry);
-        Ok(state as u64)
+        Ok(state)
     }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("Lean.Meta.addInstanceEntry", add_instance, Own::Decl);
-    rt.over("Lean.Meta.Simp.Simprocs.addCore", add_simproc, Own::Decl);
-    rt.over(INSTANCE_ALTER, alter_aux::<C, InstanceEntry>, Own::Decl);
-    rt.over(ALTER, alter_aux::<C, SimpTheorem>, Own::Decl);
-    rt.over("Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_1", alter_aux::<C, Simproc>, Own::Decl);
-    rt.over("Lean.Meta.SimpTheorems.addSimpTheorem", add_theorem, Own::Decl);
-    rt.over("Lean.Meta.SimpTheorems.addSimpEntry", add_entry, Own::Decl);
+    rt.over_typed("Lean.Meta.addInstanceEntry", add_instance::<C>());
+    rt.over_typed("Lean.Meta.Simp.Simprocs.addCore", add_simproc::<C>());
+    rt.over_typed(INSTANCE_ALTER, alter_aux::<C, InstanceEntry>());
+    rt.over_typed(ALTER, alter_aux::<C, SimpTheorem>());
+    rt.over_typed("Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_1", alter_aux::<C, Simproc>());
+    rt.over_typed("Lean.Meta.SimpTheorems.addSimpTheorem", add_theorem::<C>());
+    rt.over_typed("Lean.Meta.SimpTheorems.addSimpEntry", add_entry::<C>());
 }
 
 #[cfg(test)]
@@ -497,7 +521,7 @@ mod tests {
                     *ctor_scalar(entry, 5, 0) = (j % 3) as u8;
                     inc(entry);
                     expected = rt.call(f, &[expected as u64, entry as u64]).unwrap() as O;
-                    actual = add_instance(rt, &[actual as u64, entry as u64]).unwrap() as O;
+                    actual = (add_instance::<_>().imp)(rt, &[actual as u64, entry as u64]).unwrap() as O;
                     objects_same(expected, actual);
                     if j % 53 == 0 { inc(expected); inc(actual); saved.push((expected, actual)); }
                     for &(a, b) in &saved { objects_same(a, b); }
@@ -545,7 +569,7 @@ mod tests {
                     }
                     inc(entry);
                     expected = rt.call(f, &[expected as u64, entry as u64]).unwrap() as O;
-                    actual = add_entry(rt, &[actual as u64, entry as u64]).unwrap() as O;
+                    actual = (add_entry::<_>().imp)(rt, &[actual as u64, entry as u64]).unwrap() as O;
                     objects_same(actual, expected);
                     for &(a, e) in &saved { objects_same(a, e); }
                 }
@@ -644,7 +668,7 @@ mod tests {
                     expected = rt.call_borrowing(f, &args).unwrap() as O;
                     dec(args[0] as O);
                     for o in [ks, name, proc] { inc(o); }
-                    actual = add_simproc(rt, &[actual as u64, ks as u64, name as u64, (j % 2) as u64, proc as u64]).unwrap() as O;
+                    actual = (add_simproc::<_>().imp)(rt, &[actual as u64, ks as u64, name as u64, (j % 2) as u64, proc as u64]).unwrap() as O;
                     objects_same(expected, actual);
                     if j % 53 == 0 { inc(expected); inc(actual); versions.push((expected, actual)); }
                     dec(proc);
@@ -711,7 +735,7 @@ mod tests {
                     a = rt.call(f, &[a as u64, theorem as u64]).unwrap() as O;
                     let entry = alloc_ctor(0, 1, 0);
                     ctor_set(entry, 0, theorem);
-                    b = add_entry(rt, &[b as u64, entry as u64]).unwrap() as O;
+                    b = (add_entry::<_>().imp)(rt, &[b as u64, entry as u64]).unwrap() as O;
                     objects_same(a, b);
                     for field in [2, 4] {
                         let (mut av, mut bv) = (Vec::new(), Vec::new());
@@ -808,8 +832,8 @@ mod tests {
                         inc(k);
                         a = rt.call(f, &[ks as u64, v as u64, a as u64, h, 1, k as u64]).unwrap() as O;
                         inc(k);
-                        let native = if instance { alter_aux::<Native, InstanceEntry> } else if simproc { alter_aux::<Native, Simproc> } else { alter_aux::<Native, SimpTheorem> };
-                        b = native(rt, &[ks as u64, v as u64, b as u64, h, 1, k as u64]).unwrap() as O;
+                        let native = if instance { alter_aux::<Native, InstanceEntry>() } else if simproc { alter_aux::<Native, Simproc>() } else { alter_aux::<Native, SimpTheorem>() };
+                        b = (native.imp)(rt, &[ks as u64, v as u64, b as u64, h, 1, k as u64]).unwrap() as O;
                         same(a, b);
                         if j % 71 == 0 { inc(a); inc(b); versions.push((a, b)); }
                     }

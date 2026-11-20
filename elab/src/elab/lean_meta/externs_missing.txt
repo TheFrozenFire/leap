@@ -32,7 +32,6 @@ IO.FS.Handle.truncate
 IO.FS.createDir
 IO.FS.createTempDir
 IO.FS.hardLink
-IO.FS.realPath
 IO.FS.removeDir
 IO.FS.rename
 IO.Prim.setAccessRights
@@ -43,9 +42,6 @@ IO.Process.getCurrentDir
 IO.Process.getPID
 IO.Process.setCurrentDir
 IO.currentDir
-IO.getStderr
-IO.getStdin
-IO.getStdout
 IO.waitAny
 Lean.CompactedRegion.free
 Lean.CompactedRegion.read

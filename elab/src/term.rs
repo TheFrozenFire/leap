@@ -20,16 +20,18 @@ impl Store {
     pub fn contains_fvar(&mut self, e: Expr, x: u32) -> bool {
         if !self.ex.has_fvar(e) { return false; }
         let target = self.fvar(x);
+        let lower_bound = if self.fvar_alias.is_empty() { target.0 } else { 0 };
         // Free variables cannot be persisted. A local node precedes every local node containing it.
-        if e.0 < target.0 { return false; }
+        if e.0 < lower_bound { return false; }
         let mut seen = self.pool.take();
         let mut todo = vec![e];
         let mut found = false;
         while let Some(e) = todo.pop() {
-            if e.0 < target.0 || !self.ex.has_fvar(e) || seen.get(e, 0).is_some() { continue; }
+            if e.0 < lower_bound || !self.ex.has_fvar(e) || seen.get(e, 0).is_some() { continue; }
             if e == target { found = true; break; }
             seen.put(e, 0, e);
             match self.get(e) {
+                E::FVar(y) if self.same_fvar(x, y) => { found = true; break; }
                 E::App(f, a) => todo.extend([a, f]),
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
                 E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
@@ -187,12 +189,19 @@ impl Store {
     }
     /// `e` with every metadata node replaced by the term it annotates, as lean4export writes terms.
     pub fn strip_mdata(&mut self, e: Expr) -> Expr {
+        self.strip_mdata_if(e, &|_, _| true)
+    }
+    /// Remove matching metadata wrappers while preserving every other annotation.
+    pub fn strip_mdata_if(&mut self, e: Expr, remove: &impl Fn(&Store, KV) -> bool) -> Expr {
+        if self.ex.flags(e) & F_MDATA == 0 {
+            return e;
+        }
         self.replace(e, &mut |st, x, _| {
             if st.ex.flags(x) & F_MDATA == 0 {
                 return Some(x);
             }
             match st.get(x) {
-                E::MData(_, y) => Some(st.strip_mdata(y)),
+                E::MData(kv, y) if remove(st, kv) => Some(st.strip_mdata_if(y, remove)),
                 _ => None,
             }
         })
@@ -812,6 +821,30 @@ impl Store {
         self.beta(f, &args)
     }
     /// Whether `e` mentions an expression metavariable (and so might change).
+    /// Lean's `Expr.collectMVars`. A shared subtree contributes its expression
+    /// metavariables once, in source traversal order.
+    pub fn expr_mvars(&self, roots: impl IntoIterator<Item = Expr>) -> Vec<u32> {
+        let mut ids = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut stack = Vec::new();
+        for root in roots {
+            if !self.has_mvar(root) { continue; }
+            stack.push(root);
+            while let Some(e) = stack.pop() {
+                if !self.has_mvar(e) || !seen.insert(e) { continue; }
+                match self.get(e) {
+                    E::MVar(id) => ids.push(id),
+                    E::App(f, a) => stack.extend([a, f]),
+                    E::Pi(_, _, t, b) | E::Lam(_, _, t, b) => stack.extend([b, t]),
+                    E::Let(_, t, v, b, _) => stack.extend([b, v, t]),
+                    E::MData(_, e) | E::Proj(_, _, e) => stack.push(e),
+                    _ => {}
+                }
+            }
+        }
+        ids
+    }
+
     pub fn has_mvar(&self, e: Expr) -> bool {
         self.ex.flags(e) & F_MVAR != 0
     }

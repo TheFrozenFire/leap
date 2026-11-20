@@ -152,14 +152,15 @@ pub trait Core: 'static {
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     /// Extend the current context with a replacement declaration of `x` from `original`.
     fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr;
-    /// Introduce an implementation-detail binder, excluded from local instance search.
-    fn push_impl_detail(&mut self, name: Name, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr;
     /// Introduce a source binder with Lean’s `LocalDeclKind.ofBinderName`.
     fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
+    /// Introduce an implementation-detail local (`LocalDeclKind.implDetail`).
+    fn push_impl_detail(&mut self, name: Name, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr;
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr;
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32>;
     /// Whether variable `x` is in context `c`, and how many variables `c` has.
     fn ctx_contains(&self, c: Ctx, x: u32) -> bool;
+    fn local_fvar(&self, c: Ctx, x: u32) -> Option<u32>;
     fn ctx_len(&self, c: Ctx) -> u32;
     fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32>;
     /// The last declaration of `c` and its persistent prefix.
@@ -195,6 +196,7 @@ pub trait Core: 'static {
     fn new_type_mvar(&mut self) -> Expr;
     fn new_lmvar(&mut self) -> Level;
     fn mdecl(&self, m: u32) -> &MVarDecl;
+    fn instantiate_mvar_decl_mvars(&mut self, m: u32);
     /// Declare metavariable `m` anew (`Meta::redeclare_mvar`).
     fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name);
     /// Declare universe metavariable `m` anew at `depth` (`Meta::redeclare_lmvar`).
@@ -220,7 +222,8 @@ pub trait Core: 'static {
     fn set_assignment(&mut self, m: u32, v: Expr);
     fn lassignment(&self, m: u32) -> Option<Level>;
     fn is_lassignable(&self, m: u32) -> bool;
-    fn lassign_set(&mut self, m: u32, l: Level);
+    fn lassign_set(&mut self, m: u32, l: Level) { self.set_level_assignment(m, Some(l)) }
+    fn set_level_assignment(&mut self, m: u32, value: Option<Level>);
     fn get_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
@@ -634,17 +637,20 @@ impl Core for Meta {
     fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
         Meta::push_local_alias(self, original, x, ty, val, nondep)
     }
-    fn push_impl_detail(&mut self, name: Name, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
-        self.push_local_kind(name, ty, val, BI::Default, nondep, true)
-    }
     fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         Meta::push_binder(self, name, ty, val, bi, nondep)
+    }
+    fn push_impl_detail(&mut self, name: Name, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
+        Meta::push_impl_detail(self, name, ty, val, nondep)
     }
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr {
         Meta::push_local_raw(self, name, ty, val, bi)
     }
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32> {
         Meta::ctx_fvars(self, c)
+    }
+    fn local_fvar(&self, c: Ctx, x: u32) -> Option<u32> {
+        Meta::local_fvar(self, c, x)
     }
     fn ctx_contains(&self, c: Ctx, x: u32) -> bool {
         Meta::ctx_contains(self, c, x)
@@ -717,6 +723,9 @@ impl Core for Meta {
     fn mdecl(&self, m: u32) -> &MVarDecl {
         Meta::mdecl(self, m)
     }
+    fn instantiate_mvar_decl_mvars(&mut self, m: u32) {
+        Meta::instantiate_mvar_decl_mvars(self, m)
+    }
     fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name) {
         Meta::redeclare_mvar(self, m, ty, lctx, kind, depth, user_name)
     }
@@ -767,8 +776,8 @@ impl Core for Meta {
     fn is_lassignable(&self, m: u32) -> bool {
         Meta::is_lassignable(self, m)
     }
-    fn lassign_set(&mut self, m: u32, l: Level) {
-        Meta::lassign_set(self, m, l)
+    fn set_level_assignment(&mut self, m: u32, value: Option<Level>) {
+        Meta::set_level_assignment(self, m, value)
     }
     fn get_mvars(&mut self, e: Expr) -> Vec<u32> {
         Meta::get_mvars(self, e)

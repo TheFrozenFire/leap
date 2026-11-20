@@ -75,7 +75,7 @@ impl<C: Core> Elab<C> {
             let t = self.elab_term(&stx.arg(1), None, true, true)?;
             self.synthesize(super::Postpone::Yes)?;
             for &x in fvars.iter().rev() {
-                if self.aux_rec_decls.iter().any(|&(y, _)| y == x) {
+                if self.aux_rec_name(x).is_some() {
                     continue;
                 }
                 let xt = self.m.fdecl(x).ty;
@@ -217,15 +217,13 @@ impl<C: Core> Elab<C> {
                 self.m.set_mvar_user_name(g, Name::ANON);
             }
             let mut gs = vec![g];
-            self.eval_tactic(&tac, &mut gs)?;
-            self.prune(&mut gs);
             if closed {
-                if let Some(&g) = gs.first() {
-                    let ty = self.m.mdecl(g).ty;
-                    let ty = self.m.instantiate_mvars(ty);
-                    return err(format!("unsolved goals: {}", self.show(ty)));
-                }
+                // `withCaseRef arr tac <| closeUsingOrAdmit (evalTactic tac)`.
+                let r = Syntax::node(self.k.null, vec![stx.arg(2), tac.clone()]);
+                self.with_ref(&r, |me| me.close_using_or_admit(&mut gs, |me, gs| me.eval_tactic(&tac, gs)))?;
             } else {
+                self.eval_tactic(&tac, &mut gs)?;
+                self.prune(&mut gs);
                 if let [remaining] = gs.as_slice() {
                     self.m.set_mvar_user_name(*remaining, original_tag);
                 }
@@ -874,12 +872,17 @@ impl<C: Core> Elab<C> {
     /// The goals `name : p ⊢ target` and `name : ¬p ⊢ target` of goal `g`, by `dite p` at `p`'s
     /// `Decidable` instance, else `Classical.propDecidable`.
     pub(super) fn by_cases_core(&mut self, g: u32, p: Expr, name: Name, tags: (Name, Name)) -> R<(u32, u32)> {
-        let target = self.goal_type(g);
+        self.goal_type(g);
         let dec = self.mk_const_app("Decidable", &[], &[p]);
         let inst = match self.m.synth_instance(dec)? {
             Some(i) => i,
             None => self.mk_const_app("Classical.propDecidable", &[], &[p]),
         };
+        self.by_cases_dec(g, p, inst, name, tags)
+    }
+
+    pub(super) fn by_cases_dec(&mut self, g: u32, p: Expr, inst: Expr, name: Name, tags: (Name, Name)) -> R<(u32, u32)> {
+        let target = self.goal_type(g);
         let u = self.m.get_level(target)?;
         let lctx = self.m.lctx();
         let branch = |me: &mut Self, ty: Expr, tag: Name| -> R<(Expr, u32)> {
@@ -935,7 +938,7 @@ impl<C: Core> Elab<C> {
             let mut g = self.mvar_cleanup(g);
             let mut locals = Vec::new();
             for x in self.m.ctx_fvars(self.m.mdecl(g).lctx) {
-                if self.aux_rec_decls.iter().any(|&(id, _)| id == x) {
+                if self.aux_rec_name(x).is_some() {
                     g = self.clear(g, x)?;
                 } else {
                     locals.push(x);

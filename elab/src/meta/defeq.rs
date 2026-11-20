@@ -385,7 +385,7 @@ impl Meta {
             return false;
         }
         match self.st.get(e) {
-            E::FVar(y) => x == y,
+            E::FVar(y) => self.st.same_fvar(x, y),
             E::App(f, a) => self.mentions_fvar(f, x) || self.mentions_fvar(a, x),
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.mentions_fvar(t, x) || self.mentions_fvar(b, x),
             E::Let(_, t, v, b, _) => self.mentions_fvar(t, x) || self.mentions_fvar(v, x) || self.mentions_fvar(b, x),
@@ -694,7 +694,7 @@ impl Meta {
         }
         let decl_lctx = self.mvars[m as usize].lctx;
         let fv: Vec<u32> = fvars.iter().map(|&x| self.fvar_id(x)).collect();
-        let has_ctx_locals = fv.iter().any(|&x| self.ctx_contains(decl_lctx, x));
+        let has_ctx_locals = fv.iter().any(|&x| self.local_fvar(decl_lctx, x).is_some());
         let mut seen = self.st.pool.take();
         let quick = self.ca_quick(m, decl_lctx, &fv, has_ctx_locals, v, &mut seen);
         self.st.pool.give(seen);
@@ -758,7 +758,7 @@ impl Meta {
         if !self.st.has_mvar(v) {
             return false;
         }
-        let ms = self.collect_mvars_shallow(v);
+        let ms = self.st.expr_mvars([v]);
         for n in ms {
             let t = self.mvars[n as usize].ty;
             if self.occurs_mvar(m, t) {
@@ -767,36 +767,6 @@ impl Meta {
         }
         false
     }
-    fn collect_mvars_shallow(&self, e: Expr) -> Vec<u32> {
-        let mut out = Vec::new();
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut todo = vec![e];
-        while let Some(e) = todo.pop() {
-            if !self.st.has_mvar(e) || !seen.insert(e) {
-                continue;
-            }
-            match self.st.get(e) {
-                E::MVar(n) => out.push(n),
-                E::App(f, a) => {
-                    todo.push(f);
-                    todo.push(a)
-                }
-                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
-                    todo.push(t);
-                    todo.push(b)
-                }
-                E::Let(_, t, v, b, _) => {
-                    todo.push(t);
-                    todo.push(v);
-                    todo.push(b)
-                }
-                E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
-                _ => {}
-            }
-        }
-        out
-    }
-
     /// `CheckAssignmentQuick`: whether `ca_check` would return `e` itself without assigning, by checks alone.
     /// A let-bound free variable outside the context, a metavariable with a delayed assignment and
     /// one whose context needs restricting are left to `ca_check`.
@@ -881,14 +851,14 @@ impl Meta {
                 self.st.mk(E::Let(x, t2, v2, b2, nd))
             }
             E::FVar(x) => {
-                if self.ctx_contains(lctx, x) {
-                    e
+                if let Some(local) = self.local_fvar(lctx, x) {
+                    self.st.fvar(local)
                 } else if let Some(v) = self.fvars[x as usize].val
                     && !self.fvars[x as usize].nondep
                 {
                     self.ca_check(m, lctx, fvars, hcl, v, cache)?
-                } else if fvars.contains(&x) {
-                    e
+                } else if let Some(i) = self.st.fvar_pos(fvars, x) {
+                    self.st.fvar(fvars[i])
                 } else {
                     return Err(CA::OutOfScope);
                 }
@@ -939,10 +909,10 @@ impl Meta {
         let nfv = self.ctx_fvars(nl);
         let mut erase: Vec<u32> = Vec::new();
         for x in nfv {
-            if self.ctx_contains(lctx, x) {
+            if self.local_fvar(lctx, x).is_some() {
                 continue;
             }
-            if fvars.contains(&x) {
+            if self.st.fvar_pos(fvars, x).is_some() {
                 let t = self.fvars[x as usize].ty;
                 if self.depends_on_any(t, &erase) {
                     erase.push(x);
@@ -968,16 +938,16 @@ impl Meta {
         // Reverse subsequence matching follows the contexts' persistent tails and stops at a shared prefix.
         while a.0 != 0 && a != b {
             let an = self.ctx_nodes[a.0 as usize];
-            if extra.contains(&an.fvar) {
+            if self.st.fvar_pos(extra, an.fvar).is_some() {
                 a = an.prev;
                 continue;
             }
-            if b.0 < self.fvars[an.fvar as usize].home.0 { return false; }
+            if b.0 < self.fvars[self.st.fvar_root(an.fvar) as usize].home.0 { return false; }
             loop {
                 if b.0 == 0 { return false; }
                 let bn = self.ctx_nodes[b.0 as usize];
                 b = bn.prev;
-                if an.fvar == bn.fvar { break; }
+                if self.st.same_fvar(an.fvar, bn.fvar) { break; }
             }
             a = an.prev;
         }
@@ -1142,7 +1112,7 @@ impl Meta {
                 if let Some(vn) = self.check_assignment(m, &pre, v)? {
                     let vn2 = self.mk_lambda(&pre, vn)?;
                     let lctx = self.mvars[m as usize].lctx;
-                    let has_ctx = pre.iter().any(|&a| self.ctx_contains(lctx, self.fvar_id(a)));
+                    let has_ctx = pre.iter().any(|&a| self.local_fvar(lctx, self.fvar_id(a)).is_some());
                     let ok = if has_ctx { self.is_type_correct(vn2) && self.check_types_and_assign(mvar, vn2)? } else { self.check_types_and_assign(mvar, vn2)? };
                     if ok {
                         return Ok(true);
@@ -1170,10 +1140,10 @@ impl Meta {
     pub fn is_type_correct(&mut self, e: Expr) -> bool {
         self.check(e).is_ok()
     }
-    /// Type-check `e` (Lean's `Meta.check`).
+    /// Type-check `e` (Lean's `Meta.check`, at its default transparency `all`).
     pub fn check(&mut self, e: Expr) -> R<()> {
         let mut seen = rustc_hash::FxHashSet::default();
-        self.check_go(e, &mut seen)
+        self.with_transparency(super::Transparency::All, |m| m.check_go(e, &mut seen))
     }
     fn check_go(&mut self, e: Expr, seen: &mut rustc_hash::FxHashSet<Expr>) -> R<()> {
         if !seen.insert(e) {
@@ -1283,10 +1253,10 @@ impl Meta {
             args[i] = a;
             match self.st.get(a) {
                 E::FVar(x) => {
-                    if args[..i].contains(&a) {
+                    if args[..i].iter().any(|&arg| matches!(self.st.get(arg), E::FVar(y) if self.st.same_fvar(x, y))) {
                         return use_fo(self, &args, i);
                     }
-                    if self.ctx_contains(lctx, x) && !self.cfg.quasi_pattern_approx {
+                    if self.local_fvar(lctx, x).is_some() && !self.cfg.quasi_pattern_approx {
                         return use_fo(self, &args, i);
                     }
                     i += 1;
@@ -1302,7 +1272,7 @@ impl Meta {
             None => use_fo(self, &args, i),
             Some(v2) => {
                 let lam = self.mk_lambda_with_let_deps(&args, v2)?;
-                let has_ctx = args.iter().any(|&a| self.ctx_contains(lctx, self.fvar_id(a)));
+                let has_ctx = args.iter().any(|&a| self.local_fvar(lctx, self.fvar_id(a)).is_some());
                 if has_ctx {
                     if self.is_type_correct(lam) {
                         self.check_types_and_assign(mvar, lam)
@@ -1429,7 +1399,7 @@ impl Meta {
                 }
             }
             (E::FVar(x), E::FVar(y)) => {
-                if x == y {
+                if self.st.same_fvar(x, y) {
                     Ok(LB::True)
                 } else if self.fvars[x as usize].val.is_some() || self.fvars[y as usize].val.is_some() {
                     Ok(LB::Undef)

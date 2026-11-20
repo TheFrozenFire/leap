@@ -6,7 +6,7 @@ use super::super::matcher::{AltLhs, DiscrInfo, MkMatcherInput};
 use super::{DoCont, DoCtx};
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{ErrMsg, Ex, LeanThrow, Msg, R, err};
+use crate::meta::{Ex, LeanThrow, Msg, R, err};
 use crate::syntax::Syntax;
 use std::rc::Rc;
 
@@ -112,7 +112,7 @@ impl<C: Core> Elab<C> {
                     self.show(block), self.show(result)
                 );
                 let msg = Msg::Throw { lean: LeanThrow::DoDependentMatch, args: vec![block, result] };
-                return Err(Ex::Error(ErrMsg::structured(text, msg, self.m.lctx())));
+                return Err(Ex::Error(self.structured_message(text, msg)));
             }
         }
         let mut info = super::control_info::ControlInfo::empty();
@@ -174,7 +174,7 @@ impl<C: Core> Elab<C> {
                 me.show(expected), me.show(monadic)
             );
             let msg = Msg::Throw { lean: LeanThrow::DoRefinedResult, args: vec![expected, monadic] };
-            Err(Ex::Error(ErrMsg::structured(text, msg, me.m.lctx())))
+            Err(Ex::Error(me.structured_message(text, msg)))
         })?;
         let dec = DoCont { ty: gamma, ..dec };
         let ci = super::ContInfo { ret: super::ReturnCont { ty: gamma, k: ctx.ci.ret.k.clone() }, brk: ctx.ci.brk.clone(), cont: ctx.ci.cont.clone() };

@@ -32,6 +32,7 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
     setup(&mut rt);
     let cache = directory::Cache::new(&rt, &im);
     if let Some(cache) = &cache && cache.restore(&mut rt, &im)? {
+        rt.fns.finish_imports();
         return Ok((rt, im));
     }
     for m in &im.modules {
@@ -72,5 +73,6 @@ pub fn load<H: Host>(host: H, mut im: Images, setup: impl FnOnce(&mut Rt<H>)) ->
         }
     }
     if let Some(cache) = cache { cache.save(&rt, &im)?; }
+    rt.fns.finish_imports();
     Ok((rt, im))
 }

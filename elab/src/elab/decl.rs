@@ -54,8 +54,24 @@ pub struct Elaborated {
     pub hints: Option<crate::env::Hints>,
     /// Added by an `addDecl` with no export rule (a mutual declaration of several definitions): exported as it is.
     pub as_is: bool,
-    /// Attributes of lifted `let rec` and `where` declarations, in the order the declarations were added.
-    pub lifted_attrs: Vec<(Name, Vec<Syntax>)>,
+    /// Predefinition cliques in dependency order, including lifted definitions.
+    pub groups: Vec<PreDefGroup>,
+}
+
+#[derive(Default)]
+pub struct PreDefGroup {
+    pub members: Vec<(Name, Vec<Syntax>)>,
+    pub realizations: Vec<PreDefRealization>,
+    /// Structural and fixed-point translations mark their source definitions as recursive.
+    pub recursive: bool,
+    /// The separate packed fixed point, when the source definitions wrap one.
+    pub packed: Option<Name>,
+}
+
+/// Operations on a predefinition's equation options and saved environment, in publication order.
+pub enum PreDefRealization {
+    SaveOptions(Name),
+    Enable(Name),
 }
 
 /// An entry of the elaboration data an auxiliary declaration replaced.
@@ -839,7 +855,7 @@ impl<C: Core> Elab<C> {
         }
         let d = suffix.arg(1).arg(0);
         if !d.is_missing() {
-            h.decreasing_by = Some(d.arg(1));
+            h.decreasing_by = Some(d);
         }
         Ok(h)
     }
@@ -895,8 +911,11 @@ impl<C: Core> Elab<C> {
         // `omit [T]`, resolved against the variables as Lean's `elabOmit` does.
         let mut omitted: Vec<u32> = Vec::new();
         for (stx, n) in self.scope.omit_types.clone() {
-            let t = self.elab_type(&stx)?;
-            self.synthesize(Postpone::No)?;
+            let t = self.without_err_to_sorry(|me| {
+                let t = me.elab_type(&stx)?;
+                me.synthesize(Postpone::No)?;
+                Ok(t)
+            })?;
             for &x in &var_fvars[..n_autos + n] {
                 let xt = self.m.fdecl(self.m.fvar_id(x)).ty;
                 let s = self.m.save();
@@ -949,6 +968,7 @@ impl<C: Core> Elab<C> {
         if ty_stx.is_some() {
             self.log_header_errors(header, kind == DeclKind::Theorem, kind == DeclKind::Opaque, &binders)?;
         }
+        self.instance_header_reducibility(kind, decl_name, header, &modifiers.attrs);
         // Lean's `allUserLevelNames`: the universe names once the header is elaborated.
         let user_univs = self.level_names.clone();
         // Section variables of the declaration.
@@ -1228,19 +1248,15 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `withAutoBoundImplicit`: run `k`; when it meets an unbound name that may be bound
     /// implicitly, restore the state, add the name as an implicit local of a fresh type, and run `k`
-    /// again. An unknown dotted identifier on the way is elaborated as `sorry`, as a later name may be bound
-    /// and resolve it; a pass that ends without that fails with its error. Returns `k`'s result with the
-    /// locals bound, oldest first.
+    /// again. Returns `k`'s result with the locals bound, oldest first.
     pub(super) fn with_auto_bound<T>(&mut self, mut k: impl FnMut(&mut Self) -> R<T>) -> R<(T, Vec<Expr>)> {
         if !self.m.opts().auto_implicit {
             return Ok((k(self)?, Vec::new()));
         }
         let outer = self.auto_bound.replace(Vec::new());
-        let outer_sorries = std::mem::take(&mut self.auto_bound_sorries);
         let r = loop {
             let s = self.save_elab();
             let lctx = self.m.lctx();
-            self.auto_bound_sorries.clear();
             match k(self) {
                 Err(Ex::AutoBound(n)) => {
                     self.restore_elab(&s);
@@ -1249,12 +1265,9 @@ impl<C: Core> Elab<C> {
                     let x = self.m.push_local(n, t, None, BI::Implicit, false);
                     self.auto_bound.as_mut().unwrap().push(x);
                 }
-                // An identifier elaborated as `sorry` that no restart resolved is the pass's error.
-                Ok(_) if !self.auto_bound_sorries.is_empty() => break err(self.auto_bound_sorries[0].clone()),
                 r => break r,
             }
         };
-        self.auto_bound_sorries = outer_sorries;
         let autos = std::mem::replace(&mut self.auto_bound, outer).unwrap();
         Ok((r?, autos))
     }
@@ -1439,6 +1452,8 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Free variables in occurrence order, using each Lean FVarId's declaration in
+    /// the receiving context. Terms from saved tactic contexts may use another version.
     pub fn fvars_of(&mut self, e: Expr) -> Vec<u32> {
         let e = self.m.instantiate_mvars(e);
         let mut out = Vec::new();
@@ -1450,6 +1465,11 @@ impl<C: Core> Elab<C> {
             }
             match self.m.st().get(e) {
                 E::FVar(x) => {
+                    let x = if self.m.st_ref().fvar_alias.is_empty() {
+                        x
+                    } else {
+                        self.m.local_fvar(self.m.lctx(), x).unwrap_or(x)
+                    };
                     if !out.contains(&x) {
                         out.push(x)
                     }

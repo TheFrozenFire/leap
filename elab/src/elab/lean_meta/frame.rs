@@ -184,8 +184,10 @@ pub(super) enum Thrown {
     Stuck,
     /// The elaborator rejects the syntax (`unsupportedSyntax`).
     Unsupported,
-    /// An abort after logged errors.
+    /// A command abort after logged errors.
     Abort,
+    /// A term abort after logged errors.
+    AbortTerm,
     AbortTactic,
     AutoBound(crate::name::Name),
     Internal(String),
@@ -257,11 +259,8 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
         }
         let ex = ctor_get(result, 0);
         inc(ex);
-        let env = ctor_get(out, OUT_ENV);
-        inc(env);
-        let opts = super::options::caller(rt)?;
         let f = rt.host.fns.exception_info;
-        let r = rt.call(f, &[env as u64, opts, ex as u64, bx(0) as u64])? as O;
+        let r = rt.call(f, &[ex as u64, bx(0) as u64])? as O;
         let info = super::env::est_value(rt, r, "an exception")?;
         let (k, msg) = (unbx(ctor_get(info, 0)), str_ref(ctor_get(info, 1)).to_string());
         dec(info);
@@ -272,6 +271,7 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
             3 => Thrown::Unsupported,
             4 => Thrown::Abort,
             6 => Thrown::AbortTactic,
+            7 => Thrown::AbortTerm,
             _ => {
                 let f = rt.find_str("Lean.Elab.isAutoBoundImplicitLocalException?").expect("auto-bound exception predicate");
                 let opt = Owned(rt.call_borrowing(f, &[ex as u64])? as O);

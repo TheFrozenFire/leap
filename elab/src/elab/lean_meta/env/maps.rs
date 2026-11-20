@@ -40,8 +40,9 @@ unsafe fn lookup(map: O, key: O) -> Option<O> {
     }
 }
 
-/// Lean's class queries read the state of this environment, including local extension versions.
-fn class_query<C: Core, const QUERY: u8, const BOXED: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+/// Lean's class queries read the state of this environment, including local extension versions: `f` of the entry for
+/// `name` in map `map` (0: classes, 1: out-level parameters) of the class extension's state in `env` (both borrowed).
+fn class_entry<C: Core, T>(rt: &mut Rt<H<C>>, env: O, name: O, map: usize, f: impl FnOnce(Option<O>) -> T) -> R<T> {
     let p = if let Some(p) = rt.host.exts.class_extension { p } else {
         let f = rt.find_str("Lean.classExtension").expect("class extension");
         let p = rt.call(f, &[])? as O;
@@ -49,14 +50,54 @@ fn class_query<C: Core, const QUERY: u8, const BOXED: bool>(rt: &mut Rt<H<C>>, a
         p
     };
     let mode = unsafe { ctor_get(ctor_get(p, 0), 2) };
-    let s = State(super::simple_state(rt, &[bx(0) as u64, p as u64, a[0], mode as u64, bx(0) as u64])? as O);
-    let map = unsafe { ctor_get(s.0, usize::from(QUERY == 2)) };
-    let value = unsafe { lookup(map, a[1] as O) };
-    if QUERY == 1 || QUERY == 2 {
-        return Ok(value.map_or(bx(0), |value| { inc(value); some(value) }) as u64);
+    let s = State(super::simple_state_in(rt, &[bx(0) as u64, p as u64, env as u64, mode as u64, bx(0) as u64])? as O);
+    let value = unsafe { lookup(ctor_get(s.0, map), name) };
+    Ok(f(value))
+}
+
+/// An entry's positions, an `Option`.
+fn positions(value: Option<O>) -> Obj {
+    unsafe { Obj::from_raw(value.map_or(bx(0), |value| { inc(value); some(value) })) }
+}
+
+/// Whether an entry has out-parameters.
+fn has_out(value: Option<O>) -> bool {
+    value.is_some_and(|value| unsafe { array_size(value) != 0 })
+}
+
+lean_rt::prim! {
+    /// `isClass (env) (n : @&)`.
+    fn is_class[C: Core](rt: H<C>, env: Obj, name: Ref) -> bool {
+        class_entry(rt, env.borrow().raw(), name.raw(), 0, |v| v.is_some())
     }
-    let result = value.is_some_and(|value| QUERY == 0 || unsafe { array_size(value) != 0 });
-    Ok(if BOXED { bx(result as usize) as u64 } else { result as u64 })
+}
+lean_rt::prim! {
+    fn is_class_boxed[C: Core](rt: H<C>, env: Obj, name: Obj) -> Obj {
+        Ok(Obj::scalar(class_entry(rt, env.borrow().raw(), name.borrow().raw(), 0, |v| v.is_some())? as usize))
+    }
+}
+lean_rt::prim! {
+    /// `getOutParamPositions? (env) (n : @&)`.
+    fn out_params[C: Core](rt: H<C>, env: Obj, name: Ref) -> Obj {
+        class_entry(rt, env.borrow().raw(), name.raw(), 0, positions)
+    }
+}
+lean_rt::prim! {
+    /// `getOutLevelParamPositions? (env) (n : @&)`.
+    fn out_level_params[C: Core](rt: H<C>, env: Obj, name: Ref) -> Obj {
+        class_entry(rt, env.borrow().raw(), name.raw(), 1, positions)
+    }
+}
+lean_rt::prim! {
+    /// `hasOutParams (env) (n : @&)`.
+    fn has_out_params[C: Core](rt: H<C>, env: Obj, name: Ref) -> bool {
+        class_entry(rt, env.borrow().raw(), name.raw(), 0, has_out)
+    }
+}
+lean_rt::prim! {
+    fn has_out_params_boxed[C: Core](rt: H<C>, env: Obj, name: Obj) -> Obj {
+        Ok(Obj::scalar(class_entry(rt, env.borrow().raw(), name.borrow().raw(), 0, has_out)? as usize))
+    }
 }
 
 fn find<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -77,9 +118,21 @@ fn contains<C: Core, const BOXED: bool>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
-fn get_aliases<C: Core, const BOXED: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let skip_protected = if BOXED { unbx(a[2] as O) != 0 } else { (a[2] & 1) != 0 };
-    let key = super::native_name(&mut rt.host, a[1] as O);
+lean_rt::prim! {
+    /// `getAliases (env) (a : @&) (skipProtected)`.
+    fn get_aliases[C: Core](rt: H<C>, _env: Obj, name: Ref, skip_protected: u8) -> Obj {
+        Ok(aliases(rt, name.raw(), skip_protected & 1 != 0))
+    }
+}
+lean_rt::prim! {
+    fn get_aliases_boxed[C: Core](rt: H<C>, _env: Obj, name: Obj, skip_protected: Obj) -> Obj {
+        Ok(aliases(rt, name.borrow().raw(), skip_protected.borrow().unbox() != 0))
+    }
+}
+
+/// The aliases of `name` (borrowed), a `List Name`.
+fn aliases<C: Core>(rt: &mut Rt<H<C>>, name: O, skip_protected: bool) -> Obj {
+    let key = super::native_name(&mut rt.host, name);
     let targets: Vec<crate::name::Name> = {
         let info = rt.host.elab().m.info();
         match info.aliases.get(&key) {
@@ -101,18 +154,19 @@ fn get_aliases<C: Core, const BOXED: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u6
         }
         list = cell;
     }
-    Ok(list as u64)
+    unsafe { Obj::from_raw(list) }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("Lean.isClass", class_query::<C, 0, false>, Own::Borrow);
-    rt.over("Lean.isClass._boxed", class_query::<C, 0, true>, Own::Borrow);
-    rt.over("Lean.getOutParamPositions?", class_query::<C, 1, false>, Own::Borrow);
-    rt.over("Lean.getOutLevelParamPositions?", class_query::<C, 2, false>, Own::Borrow);
-    rt.over("Lean.hasOutParams", class_query::<C, 3, false>, Own::Borrow);
-    rt.over("Lean.hasOutParams._boxed", class_query::<C, 3, true>, Own::Borrow);
-    rt.over("Lean.getAliases", get_aliases::<C, false>, Own::Borrow);
-    rt.over("Lean.getAliases._boxed", get_aliases::<C, true>, Own::Borrow);
+    rt.over_typed("Lean.isClass", is_class::<C>());
+    rt.over_typed("Lean.isClass._boxed", is_class_boxed::<C>());
+    rt.over_typed("Lean.getOutParamPositions?", out_params::<C>());
+    rt.over_typed("Lean.getOutLevelParamPositions?", out_level_params::<C>());
+    rt.over_typed("Lean.hasOutParams", has_out_params::<C>());
+    rt.over_typed("Lean.hasOutParams._boxed", has_out_params_boxed::<C>());
+    rt.over_typed("Lean.getAliases", get_aliases::<C>());
+    rt.over_typed("Lean.getAliases._boxed", get_aliases_boxed::<C>());
+    // `find` and `contains` serve each variant's arity.
     for suffix in ["", "._redArg"] {
         for name in FIND { rt.over(&format!("{name}{suffix}"), find, Own::Borrow); }
         rt.over(&format!("{CONTAINS}{suffix}"), contains::<C, false>, Own::Borrow);
@@ -174,13 +228,13 @@ mod tests {
                     branches.push(env);
                 }
             }
-            let queries: [(&str, Prim<H<Native>>); 6] = [
-                ("Lean.isClass", class_query::<Native, 0, false>),
-                ("Lean.isClass._boxed", class_query::<Native, 0, true>),
-                ("Lean.getOutParamPositions?", class_query::<Native, 1, false>),
-                ("Lean.getOutLevelParamPositions?", class_query::<Native, 2, false>),
-                ("Lean.hasOutParams", class_query::<Native, 3, false>),
-                ("Lean.hasOutParams._boxed", class_query::<Native, 3, true>),
+            let queries: [(&str, lean_rt::typed::Typed<H<Native>>); 6] = [
+                ("Lean.isClass", is_class::<Native>()),
+                ("Lean.isClass._boxed", is_class_boxed::<Native>()),
+                ("Lean.getOutParamPositions?", out_params::<Native>()),
+                ("Lean.getOutLevelParamPositions?", out_level_params::<Native>()),
+                ("Lean.hasOutParams", has_out_params::<Native>()),
+                ("Lean.hasOutParams._boxed", has_out_params_boxed::<Native>()),
             ];
             let names = [name, lean_rt::images::mk_name("Inhabited"), lean_rt::images::mk_name("ClassTest.absent")];
             for (query, native) in queries {
@@ -190,8 +244,12 @@ mod tests {
                 for source in [initial, branches[0], branches[1], branches[0], initial] {
                     for n in names {
                         let args = [source as u64, n as u64];
+                        rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
+                        rt.fns[f as usize].host = false;
                         let expected = rt.call_borrowing(f, &args).unwrap();
-                        let actual = native(rt, &args).unwrap();
+                        rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(native.imp, Own::Typed(native.sig));
+                        rt.fns[f as usize].host = true;
+                        let actual = rt.call_borrowing(f, &args).unwrap();
                         if query.ends_with('?') {
                             assert_eq!(is_scalar(actual as O), is_scalar(expected as O), "{query}");
                             if is_scalar(expected as O) { assert_eq!(actual, expected); } else { unsafe {
