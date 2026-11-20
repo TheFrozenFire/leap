@@ -666,6 +666,7 @@ impl<C: Core> Elab<C> {
 pub(in crate::elab) enum Reserved {
     Eqn(Name),
     UnfoldEqn(Name),
+    ConstUnfoldEqn(Name),
     MatchEqn(Name),
     MatchCongrEq(Name),
     FunInd(Name, bool),
@@ -700,31 +701,27 @@ impl<C: Core> Elab<C> {
         if s.strip_prefix("congr_eq_").is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())) {
             return self.m.info().matchers.contains_key(&p).then_some(Reserved::MatchCongrEq(p));
         }
-        let eqn = s.strip_prefix("eq_").is_some_and(|k| k.parse::<u32>().is_ok_and(|k| k > 0) && !k.starts_with('0'));
-        if !eqn && s != "eq_def" && s != "splitter" {
+        let eqn = s.strip_prefix("eq_").is_some_and(|idx| !idx.is_empty() && idx.bytes().all(|b| b.is_ascii_digit()));
+        if !eqn && !matches!(s.as_str(), "eq_def" | "eq_unfold" | "splitter") {
             return None;
         }
-        // The declaration: `p`, or the user name of a private `p` (an equation lemma of a definition whose body is
-        // not exposed is private).
         let user = self.private_to_user(p);
+        if (eqn || s == "splitter") && p != user && self.m.info().matchers.contains_key(&user) {
+            return Some(Reserved::MatchEqn(user));
+        }
+        if s == "splitter" { return None; }
         for d in [p, user] {
-            if self.m.info().matchers.contains_key(&d) {
-                // `isMatchEqName?` checks matcher info only after stripping the private prefix.
-                // A private matcher has no such public matcher; its helper names are not reserved.
-                if d != user {
-                    continue;
-                }
-                if s == "eq_def" {
-                    return None;
-                }
-                let base = self.mk_private_name(d);
-                return (self.m.st().names.str(base, &s) == n).then_some(Reserved::MatchEqn(d));
-            }
-            if s == "splitter" || !matches!(self.m.find(d).map(|k| &k.kind), Some(Kind::Def { .. })) {
-                continue;
-            }
-            if self.eq_like_name(d, &s) == n {
-                return Some(if s == "eq_def" { Reserved::UnfoldEqn(d) } else { Reserved::Eqn(d) });
+            // The body of an unexposed public definition is visible to the predicate.
+            // Its equation theorem belongs to the module requesting it.
+            let saved = self.replace_exporting(false);
+            let safe = self.m.find(d).is_some_and(|k| !k.unsafe_ && matches!(k.kind, Kind::Def { .. }));
+            self.set_exporting(saved);
+            if safe && !self.m.info().matchers.contains_key(&d) && self.eq_like_name(d, &s) == n {
+                return Some(match s.as_str() {
+                    "eq_unfold" => Reserved::ConstUnfoldEqn(d),
+                    "eq_def" => Reserved::UnfoldEqn(d),
+                    _ => Reserved::Eqn(d),
+                });
             }
         }
         None
@@ -741,6 +738,9 @@ impl<C: Core> Elab<C> {
             }
             Some(Reserved::UnfoldEqn(d)) => {
                 self.unfold_eqn_for(d, true)?;
+            }
+            Some(Reserved::ConstUnfoldEqn(d)) => {
+                self.const_unfold_eqn_for(d)?;
             }
             Some(Reserved::MatchEqn(m)) => {
                 self.match_eqns(m)?;

@@ -140,11 +140,59 @@ impl<C: Core> Elab<C> {
     pub fn unfold_eqn_for(&mut self, c: Name, non_rec: bool) -> R<Option<Name>> {
         let name = self.eq_like_name(c, "eq_def");
         let realizes = self.realizes(name);
-        let r = self.in_empty_lctx(|me| me.without_tactic_hygiene(|me| me.unfold_eqn_for_core(c, non_rec)))?;
+        let r = self.in_empty_lctx(|me| me.with_exporting(false, |me| {
+            me.without_tactic_hygiene(|me| me.unfold_eqn_for_core(c, non_rec))
+        }))?;
         if realizes && r.is_some() {
             self.realized_on_branch(name);
         }
         Ok(r)
+    }
+
+    /// `getConstUnfoldEqnFor?`: the constant equality whose application at each
+    /// argument is the pointwise unfolding equation.
+    pub(in crate::elab) fn const_unfold_eqn_for(&mut self, c: Name) -> R<Option<Name>> {
+        if self.unfold_eqn_for(c, true)?.is_none() { return Ok(None); }
+        let name = self.eq_like_name(c, "eq_unfold");
+        if self.realizes(name) {
+            self.realize_const(name, |me| {
+                let pointwise = me.unfold_eqn_for(c, true)?.expect("unfolding equation in its realization context");
+                let info = me.m.find(pointwise).cloned().ok_or_else(|| crate::meta::Ex::error("missing unfolding equation"))?;
+                let (ty, value) = me.in_empty_lctx(|me| me.with_new_mctx_depth(|me| {
+                    let (xs, eq) = me.m.forall_telescope(info.ty);
+                    let unexpected = || crate::meta::Ex::error(format!("Unexpected unfold theorem type {}", me.show(info.ty)));
+                    let st = me.m.st_ref();
+                    let (eq_head, eq_args) = st.app_args(eq);
+                    if !st.is_const_of(eq_head, me.m.k().eq) || eq_args.len() != 3 {
+                        return Err(unexpected());
+                    }
+                    let (f, args) = st.app_args(eq_args[1]);
+                    let rhs = eq_args[2];
+                    if st.const_name(f) != Some(c) || args.as_slice() != xs.as_slice() {
+                        return Err(unexpected());
+                    }
+                    let rhs = me.m.mk_lambda(&xs, rhs)?;
+                    let ty = me.mk_eq(f, rhs)?;
+                    let value = if me.try_urefl(f, rhs) {
+                        me.mk_eq_refl(f)?
+                    } else {
+                        let us = info.lparams.iter().map(|&n| me.m.st().lv.param(n)).collect::<Vec<_>>();
+                        let theorem = me.m.st().cnst(pointwise, &us);
+                        let mut proof = me.m.st().apps(theorem, &xs);
+                        for &x in xs.iter().rev() {
+                            let lam = me.m.mk_lambda(&[x], proof)?;
+                            proof = me.mk_app_m("funext", &[lam])?;
+                        }
+                        proof
+                    };
+                    Ok((ty, value))
+                }))?;
+                me.add_realized_const(c, Const { name, lparams: info.lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                me.infer_eqn_defeq_attr(c, name, ty, value);
+                Ok(())
+            })?;
+        }
+        Ok(Some(name))
     }
 
     /// `f` in the empty local context (`withLCtx {} {}`), as the equation lemmas are made whatever goal asks for
