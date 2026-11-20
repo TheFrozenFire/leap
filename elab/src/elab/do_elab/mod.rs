@@ -1089,11 +1089,12 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires LEAP_LEAN_PATH with LeapMeta"]
+    #[ignore = "requires LEAP_TEST_SNAPSHOT and LEAP_LEAN_PATH with LeapMeta"]
     fn preparsed_nested_actions_use_the_imported_do_elem_category() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             crate::elab::lean_meta::set_imports(&["Lean".into()]);
-            let mut el = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+            let snapshot = std::env::var("LEAP_TEST_SNAPSHOT").expect("an imported declaration snapshot");
+            let mut el = Elab::new(crate::load(&snapshot));
             assert!(el.parser_view.is_none());
             let do_expr = Syntax::node(el.k.do_expr, vec![Syntax::ident(el.m.n("act"))]);
             let term = Syntax::ident(el.m.n("act"));
