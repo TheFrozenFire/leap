@@ -1642,7 +1642,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_export(&mut self, c: &Syntax) -> R<()> {
-        let nss = self.resolve_namespace(c.arg(1).ident_name().unwrap_or(Name::ANON))?;
+        let nss = self.resolve_namespace_id(&c.arg(1))?;
         let curr = self.scope.ns;
         if nss == [curr] {
             return err("invalid 'export', self export");

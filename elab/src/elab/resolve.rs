@@ -333,6 +333,19 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
+    /// Lean's `resolveNamespace` of an identifier: the namespaces its quotation preresolved, else those its name
+    /// refers to.
+    pub fn resolve_namespace_id(&mut self, id: &crate::syntax::Syntax) -> R<Vec<Name>> {
+        let pre: Vec<Name> = id.pre().iter().filter_map(|p| match p {
+            Pre::Namespace(ns) => Some(*ns),
+            _ => None,
+        }).collect();
+        if !pre.is_empty() {
+            return Ok(pre);
+        }
+        self.resolve_namespace(id.ident_name().unwrap_or(Name::ANON))
+    }
+
     /// The namespaces `open X` refers to.
     pub fn resolve_namespace(&mut self, x: Name) -> R<Vec<Name>> {
         let mut out = Vec::new();
