@@ -1441,6 +1441,8 @@ impl crate::meta::Meta {
                 continue;
             };
             if !seen.insert(x) { continue }
+            // Locals' types and values may mention assigned metavariables.
+            let x = if self.st.ex.has_any_mvar(x) { self.instantiate_mvars(x) } else { x };
             if self.st.ex.has_any_mvar(x) { return err("kernel check: metavariables are not allowed") }
             let mut name = None;
             match self.st.get(x) {
@@ -1553,6 +1555,7 @@ impl crate::meta::Meta {
         let mut closed = Vec::with_capacity(terms.len());
         for &t in &terms {
             let c = self.mk_binding_ext(true, &xs, t, false, true, false)?;
+            let c = self.instantiate_mvars(c);
             let c = self.st.strip_mdata(c);
             if self.st.ex.has_fvar(c) || self.st.ex.has_any_mvar(c) {
                 return err("kernel query: expression is not closed over its context");
@@ -1560,8 +1563,13 @@ impl crate::meta::Meta {
             closed.push(c);
         }
         let Some(mut kernel) = self.kernel.take() else { return err("kernel query: no kernel environment") };
+        // The environment's pending declarations are checked as a tentative layer, as `addDecl` checks them: an
+        // environment Lean code drops after the query (`#eval`'s `withoutModifyingEnv`) takes them back.
         let result = (|| {
-            self.check_pending(&mut kernel)?;
+            let pending = self.kernel_pending.iter().map(|&n| self.env.get(n).ok_or_else(|| Ex::error("kernel check: pending declaration is absent"))).collect::<crate::meta::R<Vec<_>>>()?;
+            if !pending.is_empty() {
+                kernel.check_tentative(&self.st, &self.env, &pending, &[]).map_err(Ex::error)?;
+            }
             kernel.query(&mut self.st, &params, &aux, &closed, xs.len(), op).map_err(Ex::error)
         })();
         self.kernel = Some(kernel);
