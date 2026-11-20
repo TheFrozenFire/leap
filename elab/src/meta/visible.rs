@@ -85,10 +85,10 @@ impl Meta {
         let kernel = self.kernel.as_mut().ok_or("no kernel")?;
         let before: Vec<Const> = self.kernel_pending.iter().filter_map(|&n| self.env.get(n).cloned()).collect();
         kernel.check(&self.st, &self.env, &before.iter().collect::<Vec<_>>())?;
-        let env = &self.env;
-        let container = |n: Name| env.get(n).cloned();
         // Raw inductive blocks take addDecl’s synchronous path and retain their kernel form in the export.
-        for c in kernel.inductive(&mut self.st, block, &container)? {
+        let mut checked = kernel.inductive(&mut self.st, block)?;
+        self.name_inductive_recursors(&mut checked)?;
+        for c in checked {
             self.add_const(c, Exported::AsIs);
         }
         self.kernel_pending.clear();
@@ -295,7 +295,7 @@ impl Meta {
 }
 
 /// Whether `a` and `b` are equal up to binder names and binder infos.
-fn alpha_eq(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
+pub(crate) fn alpha_eq(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
     use crate::expr::E;
     if a == b || !seen.insert((a, b)) {
         return true;

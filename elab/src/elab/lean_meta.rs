@@ -2882,6 +2882,22 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// `isMarkedMeta` for the native command's declarations and imported declarations.
+    pub(super) fn is_marked_meta(&mut self, n: crate::name::Name) -> R<bool> {
+        if self.marked_meta.contains(&n) { return Ok(true); }
+        let Some(meta) = Meta::<C>::get() else { return Ok(false) };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let rt = &mut meta.rt;
+        let result = env::environment(rt, self.module).and_then(|env| {
+            let f = fun(rt, "Lean.isMarkedMeta");
+            let name = syntax::lean_name(&mut rt.host, n);
+            rt.call(f, &[env.argument(rt, f, 0), name as u64])
+        });
+        meta.rt.host.elab = saved;
+        result.map(|b| b != 0).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+    }
+
     /// Lean's `getInlineAttribute?` of `n` in the current module's Lean environment (`InlineAttributeKind`'s index):
     /// the inline attribute an earlier command set, whose mark this command no longer holds.
     pub(crate) fn lean_inline_attribute(&mut self, n: crate::name::Name) -> R<Option<u8>> {

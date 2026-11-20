@@ -1,6 +1,6 @@
 //! The file build's kernel process. Requests carry self-contained declarations, retaining metadata for readback.
 //! The kernel environment survives requests; decoded elaborator terms live only for one request. Inductive
-//! readback obtains container signatures from the caller, preserving its environment and binder names.
+//! recursors return to the elaborator for binder-name reconstruction.
 use super::Kernel;
 use crate::build::write::Writer;
 use crate::env::{Const, Env, Hints, Kind, Store};
@@ -30,17 +30,6 @@ fn intern(st: &mut Store, n: WireName) -> Name {
     })
 }
 
-fn lookup(st: &Store, n: WireName) -> Option<Name> {
-    let mut parent = Name::ANON;
-    for c in n {
-        parent = match c {
-            Component::Str(s) => st.names.find_str(parent, &s)?,
-            Component::Num(n) => st.names.find(parent, Part::Num(n))?,
-        };
-    }
-    Some(parent)
-}
-
 #[derive(Serialize, Deserialize)]
 enum Request {
     /// The dependencies' modules, module `i` importing `imports[i]`: once, before any module.
@@ -56,15 +45,14 @@ enum Request {
     Query(Vec<u8>),
     Validate(Vec<u8>),
     Declared(WireName),
-    Containers(Vec<u8>),
     Quit,
 }
 
 #[derive(Serialize, Deserialize)]
-enum Response {
-    /// A refusal's structured exception goes with its message.
-    Done { result: Result<Vec<u8>, String>, report: Option<super::report::Report>, instructions: u64 },
-    Containers(Vec<WireName>),
+struct Response {
+    result: Result<Vec<u8>, String>,
+    report: Option<super::report::Report>,
+    instructions: u64,
 }
 
 fn send<T: Serialize>(w: &mut impl Write, value: &T) -> Result<(), String> {
@@ -252,44 +240,12 @@ impl BuildKernel {
         }
     }
 
-    pub fn inductive(&mut self, st: &mut Store, block: &[Const], env: &dyn Fn(Name) -> Option<Const>) -> Result<Vec<Const>, String> {
+    pub fn inductive(&mut self, st: &mut Store, block: &[Const]) -> Result<Vec<Const>, String> {
         match self {
             Self::Background(w) => {
                 w.finish()?;
                 w.request(&Request::Inductive(Writer::transport(st, &block.iter().collect::<Vec<_>>())));
-                let bytes = loop {
-                    match receive(&mut w.output).expect("receive inductive reply from kernel worker") {
-                        Response::Done { result, report, instructions } => {
-                            crate::instr::set_background(instructions);
-                            w.report = report;
-                            break result?;
-                        }
-                        Response::Containers(names) => {
-                            let mut cs = FxHashMap::default();
-                            for n in names {
-                                let Some(c) = lookup(st, n).and_then(env) else { continue };
-                                let induct = match &c.kind {
-                                    Kind::Induct { .. } => Some(c.name),
-                                    Kind::Ctor { induct, .. } => Some(*induct),
-                                    _ => None,
-                                };
-                                if let Some(root) = induct.and_then(env)
-                                    && let Kind::Induct { all, .. } = &root.kind
-                                {
-                                    for t in all.iter().filter_map(|&n| env(n)) {
-                                        if let Kind::Induct { ctors, .. } = &t.kind {
-                                            for c in ctors.iter().filter_map(|&n| env(n)) { cs.insert(c.name, c); }
-                                        }
-                                        cs.insert(t.name, t);
-                                    }
-                                } else { cs.insert(c.name, c); }
-                            }
-                            let mut cs: Vec<_> = cs.values().collect();
-                            cs.sort_unstable_by_key(|c| c.name);
-                            w.request(&Request::Containers(Writer::transport(st, &cs)));
-                        }
-                    }
-                };
+                let bytes = w.done()?;
                 let old = std::mem::replace(st, Store::empty());
                 let (new, mut out) = crate::ingest::read_module(old, &bytes);
                 *st = new;
@@ -306,7 +262,7 @@ impl BuildKernel {
                 Ok(out)
             }
             #[cfg(test)]
-            Self::Local(k) => k.inductive(st, block, env),
+            Self::Local(k) => k.inductive(st, block),
         }
     }
 
@@ -386,14 +342,10 @@ impl Worker {
 
     /// The outer result covers the protocol. The inner result is the kernel's check.
     fn read_done(&mut self) -> Result<Result<Vec<u8>, String>, String> {
-        match receive(&mut self.output)? {
-            Response::Done { result, report, instructions } => {
-                crate::instr::set_background(instructions);
-                self.report = report;
-                Ok(result)
-            }
-            Response::Containers(_) => Err("unexpected kernel container request".into()),
-        }
+        let Response { result, report, instructions } = receive(&mut self.output)?;
+        crate::instr::set_background(instructions);
+        self.report = report;
+        Ok(result)
     }
     fn finish(&mut self) -> Result<(), String> {
         if let Some(error) = &self.deferred_failure { return Err(error.clone()); }
@@ -458,10 +410,10 @@ fn run(path: &Path, input: &mut impl Read, output: &mut impl Write) -> Result<()
     // Retain declarations and handles beside the elaborator, without bootstrap value caches or freed pages.
     kernel.input.flush().map_err(|e| e.to_string())?;
     release_checking_memory(&mut kernel)?;
-    send(output, &Response::Done { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start })?;
+    send(output, &Response { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start })?;
     requests(&mut kernel, input, output, start)?;
     drop(kernel);
-    send(output, &Response::Done { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start })
+    send(output, &Response { result: Ok(Vec::new()), report: None, instructions: crate::instr::count_with_threads() - start })
 }
 
 fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write, start: u64) -> Result<(), String> {
@@ -472,7 +424,6 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
     let mut module = ModuleTransaction(None);
     loop {
         let request = receive(input)?;
-        if matches!(request, Request::Quit) { return Ok(()) }
         let result = match request {
             Request::BaseModules(imports) => kernel.input.base_modules(&imports).map(|()| Vec::new()).map_err(|e| e.to_string()),
             Request::BaseOwner(n, m) => {
@@ -518,34 +469,17 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             Request::Inductive(bytes) => {
                 let block = decode(&mut store, &bytes);
                 drop(bytes);
-                let checked = kernel.check(store.as_ref().unwrap(), &block.iter().collect::<Vec<_>>());
-                let result = checked.and_then(|()| {
-                    let mut containers = FxHashMap::<Name, Option<Const>>::default();
-                    loop {
-                        let missing = std::cell::RefCell::new(FxHashSet::default());
-                        let st = store.as_mut().unwrap();
-                        let out = kernel.read_inductive(st, &block, &|n| match containers.get(&n) {
-                            Some(c) => c.clone(),
-                            None => { missing.borrow_mut().insert(n); None }
-                        })?;
-                        let missing = missing.into_inner();
-                        if missing.is_empty() { return Ok(Writer::transport(st, &out.iter().collect::<Vec<_>>())) }
-                        send(output, &Response::Containers(missing.iter().map(|&n| name(st, n)).collect()))?;
-                        let Request::Containers(bytes) = receive(input)? else { return Err("expected kernel containers".into()) };
-                        for n in missing { containers.insert(n, None); }
-                        for c in decode(&mut store, &bytes) { containers.insert(c.name, Some(c)); }
-                    }
-                });
-                result
+                let st = store.as_mut().unwrap();
+                kernel.inductive(st, &block).map(|out| Writer::transport(st, &out.iter().collect::<Vec<_>>()))
             }
-            _ => return Err("unexpected kernel request".into()),
+            Request::Quit => return Ok(()),
         };
         let report = kernel.take_report().filter(|_| result.is_err());
         reset_request_terms(kernel, store.as_mut().unwrap());
         if kernel.input.take_large_checking_release() {
             collect_pages();
         }
-        send(output, &Response::Done { result, report, instructions: crate::instr::count_with_threads() - start })?;
+        send(output, &Response { result, report, instructions: crate::instr::count_with_threads() - start })?;
     }
 }
 
@@ -648,18 +582,18 @@ mod tests {
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
         for success in [true, true, true, false, true] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("module response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.is_ok(), success, "{result:?}");
         }
         for expected in [vec![1], vec![0], vec![0]] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("declaration response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.unwrap(), expected);
         }
         for _ in 0..3 {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("stand-in response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             result.unwrap();
         }
-        let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("stand-in declaration") };
+        let Response { result, .. } = receive(&mut output).unwrap();
         assert_eq!(result.unwrap(), [1]);
         assert!(output.is_empty());
         assert_eq!(kernel.input.count, 2);
@@ -687,11 +621,11 @@ mod tests {
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
         for success in [true, true, true, false, true, true] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("query response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.is_ok(), success, "{result:?}");
         }
         for expected in [vec![0], vec![0], vec![0]] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("declaration response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.unwrap(), expected);
         }
         assert!(output.is_empty());
@@ -715,11 +649,11 @@ mod tests {
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
         for success in [true, false, true, true] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("module response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.is_ok(), success, "{result:?}");
         }
         for expected in [vec![1], vec![0]] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("declaration response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.unwrap(), expected);
         }
         assert!(output.is_empty());
@@ -753,11 +687,11 @@ mod tests {
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
         for _ in 0..5 {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("module response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             result.unwrap();
         }
         for expected in [vec![0], vec![0], vec![0], vec![0]] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("declaration response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.unwrap(), expected);
         }
         assert!(output.is_empty());
@@ -845,11 +779,11 @@ mod tests {
         requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
         let mut output = output.as_slice();
         for success in [true, true, false, true, true, false] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("check response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.is_ok(), success);
         }
         for expected in [vec![1], vec![0]] {
-            let Response::Done { result, .. } = receive(&mut output).unwrap() else { panic!("declaration response") };
+            let Response { result, .. } = receive(&mut output).unwrap();
             assert_eq!(result.unwrap(), expected);
         }
         assert!(output.is_empty());
