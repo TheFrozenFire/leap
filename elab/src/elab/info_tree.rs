@@ -325,6 +325,35 @@ impl<C: Core> Elab<C> {
         });
     }
 
+    /// `addPreDefInfo` and the other `addTermInfo' ref (← mkConstWithLevelParams decl) (isBinder := true)`: `stx`
+    /// binds the constant `decl`, in a saved context (`withSaveInfoContext`) when `save`.
+    pub(crate) fn add_decl_binder_info(&mut self, stx: &Syntax, decl: Name, save: bool) -> R<()> {
+        let Some(c) = self.m.find(decl) else { return Ok(()) };
+        let lparams = c.lparams.clone();
+        let us: Vec<_> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let e = self.m.st().cnst(decl, &us);
+        let add = |me: &mut Self| {
+            me.add_term_info(stx, e, None, None, Elaborator::Anonymous, true);
+            Ok(())
+        };
+        if save { self.with_save_info_context(add) } else { add(self) }
+    }
+
+    /// `getDeclarationSelectionRef`: a declaration's name (`declId`, an instance's name when it has one), else its
+    /// keyword.
+    pub(crate) fn declaration_selection_ref(&self, d: &Syntax) -> Syntax {
+        if d.kind() == self.k.instance {
+            return if d.arg(3).nargs() > 0 { d.arg(3).arg(0) } else { d.arg(1) };
+        }
+        if d.arg(1).arg(0).is_ident() {
+            d.arg(1).arg(0)
+        } else if d.arg(1).is_ident() {
+            d.arg(1)
+        } else {
+            d.arg(0)
+        }
+    }
+
     /// `Term.addLocalVarInfo`: `stx` binds the free variable `x`.
     pub(crate) fn add_local_var_info(&mut self, stx: &Syntax, x: Expr) {
         self.add_term_info(stx, x, None, None, Elaborator::Anonymous, true);

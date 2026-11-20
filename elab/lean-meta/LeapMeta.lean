@@ -585,6 +585,13 @@ def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :
       (← addMessageContext (goalsToMessageData goals))
     msg.toString
 
+/-- `Simp.reportDiag` of a native simp tactic's counters (`withSimpDiagnostics`). -/
+def reportSimpDiag (s : FrameSpec) (usedCounts triedCounts : Array (Meta.Origin × Nat)) (congrCounts : Array (Name × Nat)) :
+    IO (Out Unit) :=
+  runFrame s do
+    let toMap {α} [BEq α] [Hashable α] (ps : Array (α × Nat)) : PHashMap α Nat := ps.foldl (fun m p => m.insert p.1 p.2) {}
+    Simp.reportDiag { usedThmCounter := toMap usedCounts, triedThmCounter := toMap triedCounts, congrThmCounter := toMap congrCounts }
+
 /-- Print and log a native placeholder or implicit-argument diagnostic in its registration context. -/
 def logUnassignedMVar (s : FrameSpec) (lead : String) (goal : MVarId) (app? : Option Expr) (extra : String) :
     IO (Out Unit) :=

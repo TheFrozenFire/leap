@@ -2371,7 +2371,7 @@ impl Nested {
                 if let Some(&(aux, _)) = self
                     .mapping
                     .iter()
-                    .find(|(_, x)| input.t.same_structure(*x, nested))
+                    .find(|(_, x)| input.t.same_nested_key(*x, nested))
                 {
                     let aux = input.t.constant(aux, &self.levels);
                     let aux = input.t.apps(aux, &self.params);
@@ -3528,6 +3528,88 @@ mod tests {
         assert!(error.contains("is too big for the corresponding inductive datatype"), "{error}");
     }
 
+    /// The nested count of `T.{ps} | mk : PC.{a} T → PC.{b} T → T`, where
+    /// `PC.{u} (α : Type) : Type | mk : α → PC α` and `keys` gives `a` and `b`
+    /// from `ps`'s levels.
+    fn nested_level_keys(ps: &[&str], keys: fn(&mut Terms, &[Level]) -> (Level, Level)) -> usize {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let one = input.t.succ(0);
+        let ty = input.t.node(Node::Sort(one));
+        let pc = input.env.name("PC");
+        let pc_mk = input.env.str_name(pc, "mk");
+        let u = input.env.name("u");
+        let ul = input.t.level(Univ::Param(u));
+        let pc_ty = input.t.node(Node::Pi(ty, ty));
+        let pc_u = input.t.constant(pc, &[ul]);
+        let alpha = input.t.node(Node::Bound(1));
+        let pc_alpha = input.t.app(pc_u, alpha);
+        let field = input.t.node(Node::Bound(0));
+        let pc_mk_ty = input.t.node(Node::Pi(field, pc_alpha));
+        let pc_mk_ty = input.t.node(Node::Pi(ty, pc_mk_ty));
+        let block = InductiveBlock {
+            params: 1,
+            types: vec![Inductive {
+                signature: Signature { name: pc, params: vec![u], ty: pc_ty },
+                indices: 0,
+                constructors: vec![Constructor {
+                    signature: Signature { name: pc_mk, params: vec![u], ty: pc_mk_ty },
+                    fields: 1,
+                    unsafe_: false,
+                }],
+                unsafe_: false,
+            }],
+        };
+        input.declare(Declaration::Inductive(block)).unwrap();
+        input.flush().unwrap();
+
+        let t = input.env.name("T");
+        let t_mk = input.env.str_name(t, "mk");
+        let ps: Vec<Name> = ps.iter().map(|p| input.env.name(p)).collect();
+        let pls = input.t.param_levels(&ps);
+        let (a, b) = keys(&mut input.t, &pls);
+        let tt = input.t.constant(t, &pls);
+        let pca = input.t.constant(pc, &[a]);
+        let pca = input.t.app(pca, tt);
+        let pcb = input.t.constant(pc, &[b]);
+        let pcb = input.t.app(pcb, tt);
+        let mk_ty = input.t.node(Node::Pi(pcb, tt));
+        let mk_ty = input.t.node(Node::Pi(pca, mk_ty));
+        let block = InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature { name: t, params: ps.clone(), ty },
+                indices: 0,
+                constructors: vec![Constructor {
+                    signature: Signature { name: t_mk, params: ps, ty: mk_ty },
+                    fields: 2,
+                    unsafe_: false,
+                }],
+                unsafe_: false,
+            }],
+        };
+        input.declare(Declaration::Inductive(block)).unwrap();
+        input.flush().unwrap();
+        match input.env.get(t).unwrap().kind {
+            Kind::Inductive { nested, .. } => nested,
+            _ => panic!("not inductive"),
+        }
+    }
+
+    #[test]
+    fn nested_keys_compare_levels_by_structure() {
+        // Two handles that both read `succ zero`: one key, one auxiliary group.
+        let count = nested_level_keys(&[], |t, _| {
+            let a = t.succ(0);
+            t.u.levels.push(Univ::Succ(0));
+            let b = (t.u.levels.len() - 1) as Level;
+            assert_ne!(a, b);
+            (a, b)
+        });
+        assert_eq!(count, 1);
+        // `max u v` and `max v u` are different keys.
+        let count = nested_level_keys(&["u", "v"], |t, ps| (t.max(ps[0], ps[1]), t.max(ps[1], ps[0])));
+        assert_eq!(count, 2);
+    }
 }
 
 #[cfg(test)]

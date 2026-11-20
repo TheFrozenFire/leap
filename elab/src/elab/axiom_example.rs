@@ -56,7 +56,8 @@ impl<C: Core> Elab<C> {
             self.finish_predef_realizations(&[super::decl::PreDefRealization::Enable(name)])
         })();
         self.decl_attrs = previous;
-        result
+        result?;
+        self.add_decl_binder_info(&d.arg(1), name, true)
     }
 
     /// The axiom's type and universe parameters from its signature `sig` (`declSig`).

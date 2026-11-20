@@ -4093,7 +4093,7 @@ impl<C: Core> Elab<C> {
         if self.unused_simp_args_linter() {
             self.warn_unused_simp_args(stx, &args, &stats.used);
         }
-        Ok(())
+        self.report_simp_diag(&stats.diag)
     }
 
     /// Lean's `simpLocation`: `simpGoal` on the main goal at the location's hypotheses (at `*`, the nondependent
@@ -4346,7 +4346,7 @@ impl<C: Core> Elab<C> {
         if self.unused_simp_args_linter() {
             self.warn_unused_simp_args(stx, &args, &stats.used);
         }
-        Ok(())
+        self.report_simp_diag(&stats.diag)
     }
 
     /// Lean's `simpAll`: the goal `g`'s propositional hypotheses as theorems, each nondependent one simplified by the
