@@ -280,7 +280,7 @@ fn uninterpreted_entries_validate_syntax_universes_and_dependency_scope_on_both_
         i.declare(d)
             .unwrap_err()
             .to_string()
-            .contains("free locals")
+            .contains("declaration has free variables 'D'")
     );
 }
 
