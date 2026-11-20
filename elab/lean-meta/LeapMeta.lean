@@ -208,10 +208,6 @@ def throwWithHint (base : MetaM Unit) (ref : Syntax) (hint : String)
     | .error errRef msg => throw <| .error errRef (msg ++ (← MessageData.hint hint suggestions (ref? := ref)))
     | ex => throw ex
 
-/-- Log at `ref` the error `addDecl` raises for a kernel exception (`throwKernelException`): the constructor of
-`Kernel.Exception` numbered `kind`, its name, terms (over the local context `lctx`) and message. A declaration type
-mismatch is a definition's (`toMessageData` reads its name and type). The message is made at once, in the
-environment that has the kernel's provisional constants. -/
 /-- The kernel exception of constructor index `kind` (`Kernel.Exception`'s order) with the name `names[0]`, the terms
 `exprs` and the text `msg` it holds, in the kernel environment of `env` and the local context `lctx`. -/
 def kernelException (env : Environment) (lctx : LocalContext) (kind : Nat) (names : Array Name) (exprs : Array Expr)
@@ -239,6 +235,10 @@ def kernelException (env : Environment) (lctx : LocalContext) (kind : Nat) (name
     | 15 => .deepRecursion
     | _ => .interrupted
 
+/-- Log at `ref` the error `addDecl` raises for a kernel exception (`throwKernelException`): `kernelException`
+of `kind`, its name, terms (over the local context `lctx`) and message. A declaration type
+mismatch is a definition's (`toMessageData` reads its name and type). The message is made at once, in the
+environment that has the kernel's provisional constants. -/
 def logKernelException (ref : Syntax) (env : Environment) (lctx : LocalContext) (kind : Nat) (names : Array Name)
     (exprs : Array Expr) (msg : String) : Command.CommandElabM Unit := do
   let ex := kernelException env lctx kind names exprs msg

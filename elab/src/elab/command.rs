@@ -774,7 +774,7 @@ impl<C: Core> Elab<C> {
             }
         }
         if let Err(e) = self.m.declare_inductive(&block) {
-            self.add_as_axiom(&block);
+            self.add_block_as_axiom(&block);
             return Err(Ex::Error(e.into()));
         }
         // `elabInductiveViews` compiles the types before their constructions; a `meta` type and its constructors are
@@ -875,24 +875,18 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `addDecl`'s `addAsAxiom` for an inductive block the kernel refused, against follow-up errors: the first of the
-    /// block's names (`Declaration.getNames`) the kernel accepts as an axiom of type `sorryAx Prop true`, which is the
-    /// first one not declared.
-    fn add_as_axiom(&mut self, block: &[crate::env::Const]) {
+    /// `addDecl`'s `addAsAxiom` for an inductive block the kernel refused, against follow-up errors: the axiom for
+    /// the block's names (`Declaration.getNames`: each type, its recursor and its constructors).
+    fn add_block_as_axiom(&mut self, block: &[crate::env::Const]) {
         let mut names = Vec::new();
         for k in block.iter().filter(|k| matches!(k.kind, crate::env::Kind::Induct { .. })) {
             names.push(k.name);
             names.push(self.m.st().names.str(k.name, "rec"));
             names.extend(block.iter().filter(|c| matches!(&c.kind, crate::env::Kind::Ctor { induct, .. } if *induct == k.name)).map(|c| c.name));
         }
-        let Some(name) = names.into_iter().find(|&n| self.m.find(n).is_none()) else { return };
-        let st = self.m.st();
-        let (sorry, true_) = (st.names.of("sorryAx"), st.names.of("Bool.true"));
-        let one = st.lv.succ(crate::level::LevelStore::ZERO);
-        let (f, p, t) = (st.cnst(sorry, &[one]), st.sort(crate::level::LevelStore::ZERO), st.cnst(true_, &[]));
-        let ty = st.app(f, p);
-        let ty = st.app(ty, t);
-        self.m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
+        let Some(axiom) = self.add_as_axiom(&names, None) else { return };
+        let name = axiom.name;
+        self.m.add_const(axiom, crate::modules::Exported::AsIs);
         let added = self.m.env().get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
     }

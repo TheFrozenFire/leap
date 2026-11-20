@@ -3441,7 +3441,7 @@ pub(super) fn run_init<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// elaborator: the kernel declares the block, whose types, constructors and recursors are the module's constants.
 /// An `inductDecl` (borrowed): its universe parameters, parameter count, types with their constructors, and whether
 /// it is unsafe; `None` when the parameter count is not a small number.
-type InductDecl = (Vec<Name>, u32, Vec<(Name, Expr, Vec<(Name, Expr)>)>, bool);
+type InductDecl = (Vec<Name>, u32, Vec<(Name, crate::expr::Expr, Vec<(Name, crate::expr::Expr)>)>, bool);
 
 fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Option<InductDecl>> {
     let list = |mut l: O| {
@@ -3698,7 +3698,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             if !async_check {
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
                 if let Err(e) = elab.m.check_declarations(&batch) {
-                    elab.add_as_axiom(decls)?;
+                    elab.publish_refused(decls)?;
                     return Err(e);
                 }
             }

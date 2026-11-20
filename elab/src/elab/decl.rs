@@ -326,41 +326,46 @@ impl<C: Core> Elab<C> {
         self.add_term_info(&stx, e, None, Some(crate::meta::Ctx(0)), super::info_tree::Elaborator::Anonymous, false);
     }
 
-    /// Lean's `addAsAxiom` after the kernel refused the synchronously added `decls`: a safe axiom at the type of a
-    /// single definition or theorem, or else `axiom n : sorryAx.{1} Prop true` for the first name the kernel accepts
-    /// one for. A single declaration stays for elaboration (Lean's main environment has its preliminary constant), the
-    /// module's constant being the axiom; a mutual block's only constant is the axiom.
-    pub(crate) fn add_as_axiom(&mut self, decls: Vec<(crate::env::Const, crate::modules::Exported)>) -> R<()> {
+    /// Lean's `addAsAxiom` after the kernel refused a declaration: for a single definition or theorem a safe axiom at
+    /// its type (`at_type`), else `axiom n : sorryAx.{1} Prop true` for the first of its names (`Declaration.getNames`)
+    /// the kernel accepts one for. The accepted axiom, checked as a tentative layer.
+    pub(crate) fn add_as_axiom(&mut self, names: &[Name], at_type: Option<crate::env::Const>) -> Option<crate::env::Const> {
         use crate::env::{Const, Kind};
-        let single = decls.len() == 1;
+        if let Some(a) = at_type.filter(|a| self.m.check_declarations(&[a]).is_ok()) {
+            return Some(a);
+        }
+        let st = self.m.st();
+        let sorry = st.names.of("sorryAx");
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let f = st.cnst(sorry, &[one]);
+        let prop = st.prop();
+        let tt = st.names.of("Bool.true");
+        let tt = st.cnst(tt, &[]);
+        let ty = st.apps(f, &[prop, tt]);
+        names.iter().map(|&name| Const { name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false })
+            .find(|a| self.m.check_declarations(&[a]).is_ok())
+    }
+
+    /// Lean code's synchronous `addDecl` of `decls` that the kernel refused: `addAsAxiom`'s axiom published. A single
+    /// declaration stays for elaboration (Lean's main environment has its preliminary constant), the module's constant
+    /// being the axiom; a mutual block's only constant is the axiom.
+    pub(crate) fn publish_refused(&mut self, decls: Vec<(crate::env::Const, crate::modules::Exported)>) -> R<()> {
+        use crate::env::{Const, Kind};
+        let names: Vec<Name> = decls.iter().map(|(c, _)| c.name).collect();
         let at_type = match &decls[..] {
             [(c, _)] if matches!(c.kind, Kind::Def { .. } | Kind::Thm { .. }) =>
                 Some(Const { name: c.name, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Axiom, unsafe_: false }),
             _ => None,
         };
-        let mut fallback = at_type.filter(|a| self.m.check_declarations(&[a]).is_ok());
-        if fallback.is_none() {
-            let st = self.m.st();
-            let sorry = st.names.of("sorryAx");
-            let one = st.lv.succ(crate::level::LevelStore::ZERO);
-            let f = st.cnst(sorry, &[one]);
-            let prop = st.prop();
-            let tt = st.names.of("Bool.true");
-            let tt = st.cnst(tt, &[]);
-            let ty = st.apps(f, &[prop, tt]);
-            fallback = decls.iter().map(|(c, _)| Const { name: c.name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false })
-                .find(|a| self.m.check_declarations(&[a]).is_ok());
-        }
-        let Some(fallback) = fallback else { return Ok(()) };
-        if single {
+        let Some(axiom) = self.add_as_axiom(&names, at_type) else { return Ok(()) };
+        if decls.len() == 1 {
             let (c, export) = decls.into_iter().next().expect("one declaration");
             self.publish_lean_const(c, export)?;
-            let ty = self.m.st().persist(fallback.ty).expect("the persistent segment is full");
-            let axiom = Const { ty, ..fallback };
+            let ty = self.m.st().persist(axiom.ty).expect("the persistent segment is full");
             let last = self.effects.consts.iter().rposition(|c| c.name == axiom.name).expect("the published declaration's entry");
-            self.effects.consts[last] = axiom;
+            self.effects.consts[last] = Const { ty, ..axiom };
         } else {
-            self.publish_lean_const(fallback, crate::modules::Exported::AsIs)?;
+            self.publish_lean_const(axiom, crate::modules::Exported::AsIs)?;
         }
         Ok(())
     }

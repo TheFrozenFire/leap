@@ -595,7 +595,7 @@ impl<C: Core> Elab<C> {
         let cname = self.m.st().names.append_scoped(name, id);
         let cname = if private { self.mk_private_name(cname) } else { cname };
         // `expandFields`' check: no field is the constructor.
-        for f in fields {
+        for f in &fields {
             let ids = match self.m.st_ref().names.display(f.kind()).as_str() {
                 "Lean.Parser.Command.structSimpleBinder" => vec![f.arg(1)],
                 _ => f.arg(2).args().to_vec(),
