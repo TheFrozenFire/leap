@@ -22,6 +22,9 @@ use std::{
     sync::Arc,
 };
 
+#[path = "snapshot/pages.rs"]
+mod pages;
+
 /// Bases kept per export: the current kernel's and the most recent other one.
 const KEPT_BASES: usize = 2;
 
@@ -193,8 +196,8 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
     Ok(input)
 }
 
-fn base<T>(image: Arc<Image>, len: usize, decode: fn(&Image, usize) -> T) -> Base<T> {
-    Base::from_packed(len, crate::storage::packed::Pages::new(image, len, decode))
+fn base<T: pages::Footprint>(image: Arc<Image>, len: usize, decode: fn(&Image, usize) -> T) -> Base<T> {
+    Base::from_packed(len, crate::storage::packed::Pages::new(image, len, decode, pages::decoded_bytes::<T>))
 }
 
 fn record(image: &Image, section: usize, width: usize, i: usize) -> &[u32] {
@@ -807,6 +810,65 @@ mod tests {
         assert_eq!(input.t.node(sort), first);
         assert_ne!(input.t.node(bound), second);
     }
+    #[test]
+    fn page_budget_preserves_pinned_views_and_committed_overlays() {
+        use crate::storage::PageCache;
+
+        let original = fixture();
+        let mut input = from_image(Arc::new(encode(&original)), NonZeroUsize::MIN).unwrap();
+        let base_decl = input.env.name("decl5");
+        let added_name = input.env.name("extension");
+        let added_term = input.t.node(Node::Bound(9999));
+        let mut decl = input.env.get(base_decl).unwrap().clone();
+        decl.name = added_name;
+        input.env.insert(decl).unwrap();
+        input.t.freeze();
+
+        for i in 0..original.t.nodes.len() {
+            assert_eq!(input.t.nodes[i], original.t.nodes[i]);
+            assert_eq!(input.t.meta[i], original.t.meta[i]);
+        }
+        let frozen = input.t.frozen();
+        let held = &frozen.nodes[17];
+        let bytes = frozen.nodes.pages().unwrap().bytes() + frozen.meta.pages().unwrap().bytes();
+        assert!(bytes > 0);
+        crate::parse::pages::trim(&mut input, bytes);
+        assert_eq!(held, &original.t.nodes[17]);
+        assert_eq!(input.env.decls.pages().unwrap().bytes(), 0);
+        assert_eq!(input.env.name_intern.pages().unwrap().bytes(), 0);
+
+        drop(frozen);
+        crate::parse::pages::trim(&mut input, 0);
+        assert_eq!(input.t.nodes.base().decoded_pages(), 0);
+        assert_eq!(input.t.meta.base().decoded_pages(), 0);
+        assert_eq!(input.t.node(Node::Bound(9999)), added_term);
+        assert_eq!(input.env.name("extension"), added_name);
+        assert_eq!(input.env.get(added_name).unwrap().name, added_name);
+        assert_eq!(input.env.get(base_decl).unwrap().name, base_decl);
+        for i in 0..original.t.nodes.len() {
+            assert_eq!(input.t.nodes[i], original.t.nodes[i]);
+            assert_eq!(input.t.meta[i], original.t.meta[i]);
+        }
+        // A second round includes pages decoded again after eviction.
+        crate::parse::pages::trim(&mut input, bytes / 2);
+        let nodes = input.t.nodes.base().pages().unwrap();
+        let meta = input.t.meta.base().pages().unwrap();
+        assert!(nodes.bytes() + meta.bytes() <= bytes / 2);
+        assert!(nodes.bytes() + meta.bytes() > 0);
+    }
+
+    #[test]
+    fn oversized_literal_payload_counts_toward_the_page_budget() {
+        let mut original = Input::new(NonZeroUsize::MIN);
+        let s = Arc::new("x".repeat(65536));
+        let id = original.t.node(Node::Str(s.clone())) as usize;
+        let mut input = from_image(Arc::new(encode(&original)), NonZeroUsize::MIN).unwrap();
+        assert_eq!(input.t.nodes[id], Node::Str(s.clone()));
+        crate::parse::pages::trim(&mut input, s.len() / 2);
+        assert_eq!(input.t.nodes.base().decoded_pages(), 0);
+        assert_eq!(input.t.nodes[id], Node::Str(s));
+    }
+
     #[test]
     fn flat_roundtrip_preserves_handles_safety_and_lazy_forks() {
         let f = Fixture::new();
