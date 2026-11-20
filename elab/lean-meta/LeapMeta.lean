@@ -176,7 +176,7 @@ def beginForward (_ : Unit) : BaseIO Unit :=
 def endForward (_ : Unit) : BaseIO Unit := forwardDepth.modify (· - 1)
 
 /-- Raise an exception whose data already carries the context of its construction. -/
-def raiseDiagnostic (data : MessageData) : MetaM Unit :=
+def raiseDiagnostic (data : MessageData) : MetaM Unit := do
   throw <| .error (← getRef) data
 
 /-- Construct a native edit using Lean's source ranges and pretty printer. -/
