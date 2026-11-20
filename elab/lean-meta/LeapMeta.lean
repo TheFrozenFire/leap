@@ -2080,4 +2080,108 @@ def cbvData (env : Environment) : String :=
       else acc.push (Json.arr #[nameToJson e.declName, toJson phase, Json.arr (e.keys.map (Json.str ∘ keyToString))])
   record [("opaque", Json.arr opaques), ("eval", Json.arr eval), ("simprocs", Json.arr procs)]
 
+/-! The IR comparison's normalization: IR declarations compared up to the numbering of their variables, the order of
+each join point's parameters (and those its body does not use), and the order within runs of increments or of
+decrements, which the compiler takes from hash-ordered sets of free variables, whose names follow the file's name
+generator. -/
+
+namespace IRCanon
+open Lean.IR
+
+private def useVar (acc : Array VarId) (x : VarId) : Array VarId := if acc.contains x then acc else acc.push x
+
+private def useArg (acc : Array VarId) : Arg → Array VarId
+  | .var x => useVar acc x
+  | .erased => acc
+
+private def usesExpr (acc : Array VarId) : IR.Expr → Array VarId
+  | .ctor _ ys | .fap _ ys | .pap _ ys => ys.foldl useArg acc
+  | .reuse x _ _ ys | .ap x ys => ys.foldl useArg (useVar acc x)
+  | .reset _ x | .proj _ x | .uproj _ x | .sproj _ _ x | .box _ x | .unbox x | .isShared x => useVar acc x
+  | .lit _ => acc
+
+/-- The variables `b` uses, in the order it first uses them, after `acc`'s. -/
+private partial def usesBody (acc : Array VarId) : FnBody → Array VarId
+  | .vdecl _ _ e b => usesBody (usesExpr acc e) b
+  | .jdecl _ _ v b => usesBody (usesBody acc v) b
+  | .set x _ y b => usesBody (useArg (useVar acc x) y) b
+  | .setTag x _ b | .del x b | .inc x _ _ _ b | .dec x _ _ _ b => usesBody (useVar acc x) b
+  | .uset x _ y b | .sset x _ _ y _ b => usesBody (useVar (useVar acc x) y) b
+  | .case _ x _ cs => cs.foldl (init := useVar acc x) fun acc c => match c with
+    | .ctor _ b | .default b => usesBody acc b
+  | .ret a => useArg acc a
+  | .jmp _ ys => ys.foldl useArg acc
+  | .unreachable => acc
+
+/-- The positions of the parameters `xs` of a join point with body `v` that `v` uses, in the order it first uses
+them. A parameter it does not use (neither read nor released) cannot change what the code does. -/
+private def paramOrder (xs : Array Param) (v : FnBody) : Array Nat :=
+  let uses := usesBody #[] v
+  let used := (Array.range xs.size).filter fun i => uses.contains xs[i]!.x
+  used.qsort fun i j => (uses.findIdx? (· == xs[i]!.x)).getD 0 < (uses.findIdx? (· == xs[j]!.x)).getD 0
+
+/-- `b` with each join point's used parameters in `paramOrder` of its canonical body, the jumps to it passing those
+alike (`perms`: the orders of the join points in scope). -/
+private partial def canonBody (perms : Std.HashMap JoinPointId (Array Nat)) : FnBody → FnBody
+  | .jdecl j xs v b =>
+    let v := canonBody perms v
+    let order := paramOrder xs v
+    .jdecl j (order.map (xs[·]!)) v (canonBody (perms.insert j order) b)
+  | .jmp j ys => match perms[j]? with
+    | some order => .jmp j (order.map (ys[·]!))
+    | none => .jmp j ys
+  | .vdecl x t e b => .vdecl x t e (canonBody perms b)
+  | .set x i y b => .set x i y (canonBody perms b)
+  | .setTag x i b => .setTag x i (canonBody perms b)
+  | .uset x i y b => .uset x i y (canonBody perms b)
+  | .sset x i o y t b => .sset x i o y t (canonBody perms b)
+  | .inc x n c p b => .inc x n c p (canonBody perms b)
+  | .dec x n c p b => .dec x n c p (canonBody perms b)
+  | .del x b => .del x (canonBody perms b)
+  | .case tid x t cs => .case tid x t (cs.map fun c => match c with
+    | .ctor i b => .ctor i (canonBody perms b)
+    | .default b => .default (canonBody perms b))
+  | b => b
+
+/-- `b` with each run of consecutive increments, and each of consecutive decrements, ordered by variable: they
+commute, and the compiler inserts them in the order of hash-ordered variable sets. -/
+private partial def sortRC : FnBody → FnBody
+  | .inc x n c p b =>
+    let rec incs (acc : Array (VarId × Nat × Bool × Bool)) : FnBody → Array (VarId × Nat × Bool × Bool) × FnBody
+      | .inc x n c p b => incs (acc.push (x, n, c, p)) b
+      | b => (acc, b)
+    let (incs, rest) := incs #[(x, n, c, p)] b
+    let incs := incs.qsort fun a b => a.1.idx < b.1.idx
+    incs.foldr (fun (x, n, c, p) b => .inc x n c p b) (sortRC rest)
+  | .dec x n c p b =>
+    let rec decs (acc : Array (VarId × Nat × Bool × Bool)) : FnBody → Array (VarId × Nat × Bool × Bool) × FnBody
+      | .dec x n c p b => decs (acc.push (x, n, c, p)) b
+      | b => (acc, b)
+    let (decs, rest) := decs #[(x, n, c, p)] b
+    let decs := decs.qsort fun a b => a.1.idx < b.1.idx
+    decs.foldr (fun (x, n, c, p) b => .dec x n c p b) (sortRC rest)
+  | .jdecl j xs v b => .jdecl j xs (sortRC v) (sortRC b)
+  | .vdecl x t e b => .vdecl x t e (sortRC b)
+  | .set x i y b => .set x i y (sortRC b)
+  | .setTag x i b => .setTag x i (sortRC b)
+  | .uset x i y b => .uset x i y (sortRC b)
+  | .sset x i o y t b => .sset x i o y t (sortRC b)
+  | .del x b => .del x (sortRC b)
+  | .case tid x t cs => .case tid x t (cs.map fun c => match c with
+    | .ctor i b => .ctor i (sortRC b)
+    | .default b => .default (sortRC b))
+  | b => b
+
+end IRCanon
+
+/-- IR declaration `d` with its join points' used parameters ordered by first use, its variables numbered as
+`Decl.normalizeIds` numbers them, and its runs of increments and of decrements ordered by variable. -/
+def canonIRDecl (d : IR.Decl) : IR.Decl :=
+  match d with
+  | .fdecl f xs ty b info =>
+    match (IR.Decl.fdecl f xs ty (IRCanon.canonBody {} b) info).normalizeIds with
+    | .fdecl f xs ty b info => .fdecl f xs ty (IRCanon.sortRC b) info
+    | d => d
+  | d => d
+
 end Leap
