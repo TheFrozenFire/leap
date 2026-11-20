@@ -409,6 +409,10 @@ impl QLog {
                                 o.b((sign == Sign::Minus) as u8);
                                 o.bytes(&mag);
                             }
+                            KVal::Syntax(s) => {
+                                o.b(5);
+                                o.bytes(&bincode::serialize(s).expect("serialize syntax"));
+                            }
                         }
                     }
                     o.u(x.0 as u64);
@@ -1029,6 +1033,7 @@ fn kv_hash(m: &Meta, kv: KV) -> u64 {
             KVal::Name(n) => mix(mix(h, 2), n.0 as u64),
             KVal::Nat(k) => bytes(mix(h, 3), &k.to_bytes_le()),
             KVal::Int(k) => bytes(mix(h, 4), &k.to_signed_bytes_le()),
+            KVal::Syntax(s) => bytes(mix(h, 5), &bincode::serialize(s).expect("serialize syntax")),
         }
     })
 }
@@ -1299,10 +1304,12 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
                                 1 => KVal::Bool(d.b() != 0),
                                 2 => KVal::Name(ids.name(d.u32())),
                                 3 => KVal::Nat(BigUint::from_bytes_le(d.bytes())),
-                                _ => {
+                                4 => {
                                     let sign = if d.b() != 0 { Sign::Minus } else { Sign::Plus };
                                     KVal::Int(BigInt::from_bytes_le(sign, d.bytes()))
                                 }
+                                5 => KVal::Syntax(bincode::deserialize(d.bytes()).expect("query log syntax")),
+                                _ => panic!("unknown query log metadata value"),
                             };
                             (k, v)
                         })

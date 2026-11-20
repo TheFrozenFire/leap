@@ -369,9 +369,7 @@ pub struct Elab<C: Core> {
     aux_restore: Vec<decl::AuxRestore>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
-    pub module_matchers: Vec<Name>,
-    /// Subset of `module_matchers` created with `bootstrap.genMatcherCode = false` (`MatcherKey.compile = false`).
-    pub module_uncompiled_matchers: rustc_hash::FxHashSet<Name>,
+    pub module_matchers: Vec<matcher::ModuleMatcher>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
     pub(in crate::elab) module_macros: Vec<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// The declaration order of the module's native macros.
@@ -562,7 +560,6 @@ impl<C: Core> Elab<C> {
             compiled_at_once: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
-            module_uncompiled_matchers: Default::default(),
             module_macros: Vec::new(),
             macro_seq: 0,
             module_aux_lemmas: Vec::new(),

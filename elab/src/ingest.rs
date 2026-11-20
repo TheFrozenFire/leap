@@ -68,11 +68,13 @@ impl R<'_> {
     fn bool(&mut self) -> bool {
         self.byte() != 0
     }
-    fn str(&mut self) -> &str {
+    fn bytes(&mut self) -> &[u8] {
         let n = self.u() as usize;
-        let s = std::str::from_utf8(&self.b[self.at..self.at + n]).expect("a string in UTF-8");
         self.at += n;
-        s
+        &self.b[self.at - n..self.at]
+    }
+    fn str(&mut self) -> &str {
+        std::str::from_utf8(self.bytes()).expect("a string in UTF-8")
     }
 }
 
@@ -255,6 +257,7 @@ impl Builder {
                             let value = num_bigint::BigInt::from(r.big());
                             KVal::Int(if negative { -value } else { value })
                         }
+                        5 => KVal::Syntax(bincode::deserialize(r.bytes()).expect("transport syntax")),
                         _ => panic!("unknown transport metadata value"),
                     };
                     (key, value)
