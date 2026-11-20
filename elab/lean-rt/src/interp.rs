@@ -555,6 +555,8 @@ fn core_builtin(mut n: O) -> Option<Bi> {
 
 pub struct Rt<H: Host> {
     pub fns: Vec<Fun<H>>,
+    /// Typed primitives whose signatures disagree with the declarations added since [`Rt::refuse_signature_errors`].
+    signature_errors: Vec<String>,
     by_name: FxHashMap<NameKey, u32>,
     pub(crate) imported_names: crate::load::FunctionIndex,
     name_prefixes: Vec<(O, u64)>,
@@ -601,7 +603,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), fns: Vec::new(), imported_names: Default::default(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), native: None, prepared: None }
+        Rt { name_prefixes: Vec::new(), fns: Vec::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), native: None, prepared: None }
     }
 
     #[inline]
@@ -714,7 +716,7 @@ impl<H: Host> Rt<H> {
         if let Kind::Prim(_, Own::Typed(sig)) = f.kind
             && let Err(e) = sig.check(f.head.as_ref().unwrap())
         {
-            panic!("primitive {}: {e}", name_string(name));
+            self.signature_errors.push(format!("primitive {}: {e}", name_string(name)));
         }
         self.native_for_added(id, d);
     }
@@ -730,6 +732,7 @@ impl<H: Host> Rt<H> {
         self.entry[id as usize] = Entry::Slow;
         self.inline_bodies.remove(&id);
         self.add_decl(d);
+        self.refuse_signature_errors();
         if native { self.link_native(); }
     }
 
@@ -976,6 +979,12 @@ impl<H: Host> Rt<H> {
             Kind::Prim(_, Own::Typed(sig)) => Some(sig),
             _ => None,
         }
+    }
+
+    /// Refuse the primitives whose typed signatures disagree with the declarations they implement, all at once.
+    pub fn refuse_signature_errors(&mut self) {
+        let errors = std::mem::take(&mut self.signature_errors);
+        assert!(errors.is_empty(), "primitives disagree with their declarations:\n{}", errors.join("\n"));
     }
 
     pub fn arity(&self, f: u32) -> Option<usize> {
