@@ -51,6 +51,9 @@ pub trait Core: 'static {
     fn shared_end(&mut self, mark: bool) -> Option<crate::meta::Found>;
     /// Whether a result shared under `found` may be used in this declaration.
     fn shared_readable(&self, found: &crate::meta::Found) -> bool;
+    /// Whether a result shared under `found` that read no auxiliary declaration of the declaration that made it may be
+    /// used in this declaration: no hidden constant is among the constants that declaration looked up.
+    fn shared_readable_without_aux(&self, found: &crate::meta::Found) -> bool;
     fn is_structure_like(&self, n: Name) -> Option<(Name, u32, u32)>;
 
     // The declaration being elaborated.
@@ -412,6 +415,9 @@ impl Core for Meta {
     }
     fn shared_readable(&self, found: &crate::meta::Found) -> bool {
         Meta::shared_readable(self, found)
+    }
+    fn shared_readable_without_aux(&self, found: &crate::meta::Found) -> bool {
+        Meta::shared_readable_without_aux(self, found)
     }
     fn is_structure_like(&self, n: Name) -> Option<(Name, u32, u32)> {
         Meta::is_structure_like(self, n)
