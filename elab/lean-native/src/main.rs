@@ -4,59 +4,12 @@
 //! report of the functions that ran (`LEAP_NATIVE_HOT_OUT`), which a build's HOT file is.
 //!
 //! Each module's object file is cached in `OUT/cache` by the hash of its IR image and of this compiler, so a module is
-//! compiled again only when its IR or the compiler changes. LLVM is the Rust toolchain's (`llvm-tools`: `opt`, `llc`,
-//! `rust-lld`), pinned with it.
-mod emit;
-
+//! compiled again only when its IR or the compiler changes.
+use lean_native::{compile, compiler_id, emit, hex, link, tools};
 use lean_rt::images::{Images, mk_name};
 use lean_rt::name::name_string;
 use lean_rt::obj::*;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-
-/// What the compiled code depends on besides a module's IR: this compiler and the runtime's native interface.
-fn compiler_id() -> [u8; 32] {
-    let mut h = blake3::Hasher::new();
-    h.update(include_bytes!("emit.rs"));
-    h.update(include_bytes!("main.rs"));
-    h.update(include_bytes!("../../lean-rt/src/native.rs"));
-    h.update(&lean_rt::native::VERSION.to_le_bytes());
-    h.update(OPT.join(" ").as_bytes());
-    *h.finalize().as_bytes()
-}
-
-const OPT: &[&str] = &["-O2", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3"];
-const LLC: &[&str] = &["-O2", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3", "-relocation-model=pic", "-filetype=obj"];
-
-fn tools() -> PathBuf {
-    let out = Command::new("rustc").args(["--print", "sysroot"]).output().expect("rustc");
-    let sysroot = String::from_utf8(out.stdout).unwrap();
-    PathBuf::from(sysroot.trim()).join("lib/rustlib/x86_64-unknown-linux-gnu/bin")
-}
-
-fn run(cmd: &mut Command) -> Result<(), String> {
-    let out = cmd.output().map_err(|e| format!("{cmd:?}: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("{cmd:?} failed:\n{}", String::from_utf8_lossy(&out.stderr)));
-    }
-    Ok(())
-}
-
-/// Compile LLVM IR `ll` to the object file `obj`, through a temporary next to it.
-fn compile(bin: &Path, ll: &Path, obj: &Path) -> Result<(), String> {
-    let bc = ll.with_extension("bc");
-    let tmp = obj.with_extension("o.tmp");
-    run(Command::new(bin.join("opt")).args(OPT).arg(ll).arg("-o").arg(&bc))?;
-    run(Command::new(bin.join("llc")).args(LLC).arg(&bc).arg("-o").arg(&tmp))?;
-    std::fs::rename(&tmp, obj).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(&bc);
-    let _ = std::fs::remove_file(ll);
-    Ok(())
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
+use std::path::PathBuf;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -144,16 +97,6 @@ fn main() {
     }
     eprintln!("compiled in {:?}", t.elapsed());
 
-    // The index, and the library.
-    let ll = work.join("index.ll");
-    std::fs::write(&ll, emit::emit_index(&symbols)).unwrap();
-    let index = work.join("index.o");
-    compile(&bin, &ll, &index).unwrap_or_else(|e| panic!("{e}"));
-    let lib = out.join("native.so.tmp");
-    let mut link = Command::new(bin.join("rust-lld"));
-    link.args(["-flavor", "gnu", "-shared", "--gc-sections", "-o"]).arg(&lib).arg(&index).args(&objects);
-    run(&mut link).unwrap_or_else(|e| panic!("{e}"));
-    std::fs::rename(&lib, out.join("native.so")).unwrap();
-    let _ = std::fs::remove_file(&index);
+    link(&bin, &work, &symbols, &objects, &out.join("native.so")).unwrap_or_else(|e| panic!("{e}"));
     eprintln!("linked {} in {:?}", out.join("native.so").display(), t.elapsed());
 }

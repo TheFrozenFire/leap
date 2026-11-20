@@ -76,7 +76,7 @@ impl<C: Core> Elab<C> {
     /// `ac_rfl`: `rewriteUnnormalizedRefl`.
     pub(super) fn tac_ac_rfl(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
-        let cfg = SimpCfg { neutral: true, fail_if_unchanged: false, ..SimpCfg::default() };
+        let cfg = SimpCfg { fail_if_unchanged: false, ..SimpCfg::neutral() };
         let mut ctx = SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
         ctx.ac = true;

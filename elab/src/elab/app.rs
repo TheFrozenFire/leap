@@ -60,6 +60,9 @@ pub(super) struct EnvSaved {
     aux_restore: usize,
     matchers: usize,
     entries: usize,
+    compiled_groups: usize,
+    inline_marks: usize,
+    implemented_by: usize,
     effects: (usize, usize, usize, usize),
     realized: usize,
 }
@@ -118,13 +121,16 @@ impl<C: Core> Elab<C> {
             aux_restore: self.aux_restore.len(),
             matchers: self.module_matchers.len(),
             entries: self.new_entries.len(),
+            compiled_groups: self.compile_queue.len(),
+            inline_marks: self.inline_marks.len(),
+            implemented_by: self.implemented_by.len(),
             effects: (self.effects.consts.len(), self.effects.entries.len(), self.effects.parser.len(), self.effects.commands.len()),
             realized: self.realized_undo.len(),
         }
     }
     pub(super) fn restore_env(&mut self, s: &EnvSaved) {
         for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
-            self.branch_aux.remove(&d.name);
+            self.branch_decls.remove(&d.name);
         }
         self.aux_decls.truncate(s.aux_decls);
         self.module_aux_lemmas.truncate(s.aux_lemmas);
@@ -134,6 +140,9 @@ impl<C: Core> Elab<C> {
         }
         self.module_matchers.truncate(s.matchers);
         self.new_entries.truncate(s.entries);
+        self.compile_queue.truncate(s.compiled_groups);
+        self.inline_marks.truncate(s.inline_marks);
+        self.implemented_by.truncate(s.implemented_by);
         self.effects.consts.truncate(s.effects.0);
         self.effects.entries.truncate(s.effects.1);
         self.effects.parser.truncate(s.effects.2);
@@ -147,6 +156,7 @@ impl<C: Core> Elab<C> {
         let native_restored = self.m.restore_environment(&s.environment);
         if native_restored {
             self.simp_const_thms.clear();
+            self.simp_const_thms_decl.clear();
             self.simp_param_deps.clear();
             self.simp_unify_failed.clear();
         }

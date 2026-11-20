@@ -66,15 +66,15 @@ host_run() {
 }
 
 # seed_paths ROLE: what a VM of ROLE must have on its disk: the leap clone and the toolchains, and the shared data
-# (with Mathlib's build) or, for the kernel role, kernel-vm.sh's seed and the regress suite's data (kernel-vm.sh itself
-# brings a VM up as `kernel-seed`).
+# (with Mathlib's build) or, for the kernel role, kernel-vm.sh's seed (kernel-vm.sh itself brings a VM up as
+# `kernel-seed`). The regress suite's data (KERNEL_DATA) is not part of it: every kernel job syncs it first.
 seed_paths() {
   echo /home/agent/code/leap/.git /home/agent/.elan/toolchains/leanprover--lean4---v4.35.0 /home/agent/.cargo/bin/cargo
   case $1 in
     kernel-seed) ;;
     kernel) echo /home/agent/rk-lake/artifacts /home/agent/code/aeneas-pp/bin/aeneas /home/agent/code/aeneas-pp/charon/bin/charon \
       /home/agent/kp-wt/pf-SEM3/kernel/verification/aeneas/lean/.lake/packages/con-leche \
-      /home/agent/bench/arena/_build/tests/mathlib.ndjson "${KERNEL_DATA[@]}" ;;
+      /home/agent/bench/arena/_build/tests/mathlib.ndjson ;;
     *) echo /home/agent/code/leap-scratch/term-elab/run2/corpus.jsonl /home/agent/code/leap-scratch/verif-elab/corpus.jsonl \
       /home/agent/code/leap-scratch/snap/mathlib /home/agent/code/leap-scratch/ml-check/.lake/build/lib/lean/Mathlib.olean ;;
   esac
@@ -342,12 +342,11 @@ priority_waiting() {
   return $found
 }
 
-# priority_waiting_any: whether a live priority lease of any role waits.
-priority_waiting_any() {
-  local f
-  for f in "$R"/priority/*; do
-    [ -e "$f" ] || continue
-    priority_waiting "$(basename "${f%.*}")" && return 0
+# A priority lease may reserve a host slot shared with its role.
+priority_waiting_for_slot() {
+  local role
+  for role in $(awk -v id="$1" '$1 == id {print $2}' "$R/pool.tsv"); do
+    priority_waiting "$role" && return 0
   done
   return 1
 }
@@ -380,14 +379,15 @@ lease() {
       echo "$home" > "$R/affinity/$key"
     fi
     # The host's slots first (no VM to pay for or wait on), then the key's home VM, then the others.
-    # While a priority lease waits (any role: validation's lanes are), the host's slots, which roles share, are its.
     local hosts
     hosts=$(pool "$role" | grep '^host-' || true)
-    [ -n "$mark" ] || ! priority_waiting_any || hosts=
     ids="$hosts $home $(homes "$role" | grep -vx "$home" | grep -v '^host-' || true)"
     # A job run again after its VM lost it (remote-run's REMOTE_LOST) avoids that VM while the role has others.
     [ -z "${REMOTE_LOST:-}" ] || [ "$(pool "$role" | grep -vxc "$REMOTE_LOST")" = 0 ] || ids=$(tr ' ' '\n' <<< "$ids" | grep -vx "$REMOTE_LOST" | tr '\n' ' ')
     for id in $ids; do
+      if [[ $id == host-* ]] && [ -z "$mark" ] && priority_waiting_for_slot "$id"; then
+        continue
+      fi
       exec {LEASE_FD}>> "$R/lock/$id"
       if flock -n "$LEASE_FD"; then
         # A VM quarantined between reading the pool and taking its lock is not leased.
@@ -483,14 +483,18 @@ reap() {
 }
 
 # The host directories the kernel session's jobs read outside its worktrees and kernel-vm.sh's setup: the regress
-# suite's catalog witnesses (CATALOG_WITNESSES) and official findings (OFFICIAL_FINDINGS).
-KERNEL_DATA=(/home/agent/code/langbench-eval/soundness-bugs/witnesses /home/agent/bench/official-kernel-findings)
+# suite's catalog witnesses (CATALOG_WITNESSES), official findings (OFFICIAL_FINDINGS), and the Arena's small tests
+# with their outcome files (ARENA).
+KERNEL_DATA=(/home/agent/code/langbench-eval/soundness-bugs/witnesses /home/agent/bench/official-kernel-findings
+  /home/agent/bench/arena/_build/tests/{tutorial,bugs,other,corner-cases,perf} /home/agent/bench/arena/tests)
 
-# sync_kernel_data ID: KERNEL_DATA on the VM at the same paths, when any of it changed since the last sync.
+# sync_kernel_data ID: KERNEL_DATA on the VM at the same paths, when any of it changed since the last sync or is
+# missing on the VM.
 sync_kernel_data() {
   local id=$1 sig d
   sig=$(find "${KERNEL_DATA[@]}" -printf '%p %s %T@\n' | sort | sha256sum | cut -c1-16)
-  [ "$(cat "$R/shared/$id-kernel-data" 2>/dev/null)" = "$sig" ] && return 0
+  [ "$(cat "$R/shared/$id-kernel-data" 2>/dev/null)" = "$sig" ] &&
+    vm_ssh "$id" "for d in ${KERNEL_DATA[*]}; do [ -d \$d ] || exit 1; done" && return 0
   say "syncing the kernel data to $id"
   for d in "${KERNEL_DATA[@]}"; do
     vm_ssh "$id" "mkdir -p '$d'"

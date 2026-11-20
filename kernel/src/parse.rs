@@ -699,6 +699,10 @@ impl Input {
                 crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
             );
         }
+        self.check_closed(d.name, d.ty)?;
+        if let Some(value) = value {
+            self.check_closed(d.name, value)?;
+        }
         let uninterpreted = d.unsafe_ || d.partial;
         if uninterpreted {
             self.check_uninterpreted_expr(d.ty, &d.params, &[]).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
@@ -760,6 +764,8 @@ impl Input {
                     crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
                 );
             }
+            self.check_closed(d.name, d.ty)?;
+            self.check_closed(d.name, *value)?;
             self.check_uninterpreted_expr(d.ty, &d.params, &[]).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
             self.check_uninterpreted_expr(*value, &d.params, &scope).map_err(|error| self.declaration_scope_error(error, d.name, *value))?;
         }
@@ -780,6 +786,19 @@ impl Input {
             Err(error) => Err(self.declaration_scope_error(error, name, root)),
             Ok(()) => unreachable!("params_within rejects only disallowed universes"),
         }
+    }
+
+    /// Every root expression of a submitted declaration is closed, as Lean's
+    /// `add_decl` requires: a free local in a type or value is rejected before
+    /// any other check can introduce locals of the same index.
+    pub(crate) fn check_closed(&self, name: Name, root: Expr) -> Result<()> {
+        if self.t.meta[root as usize].free == 0 {
+            return Ok(());
+        }
+        Err(crate::error::Error::structured(
+            crate::error::KernelException::DeclHasFVars { name, expr: root },
+            format!("declaration has free variables '{}'", self.env.names[name as usize]),
+        ))
     }
 
     fn declaration_scope_error(&self, error: crate::error::Error, name: Name, expr: Expr) -> crate::error::Error {
@@ -1694,6 +1713,9 @@ pub mod trusted;
 #[path = "parse/transaction.rs"]
 mod transaction;
 pub use transaction::Checkpoint;
+#[cfg(test)]
+#[path = "parse/closed_tests.rs"]
+mod closed_tests;
 
 #[cfg(test)]
 mod redeclaration_tests {

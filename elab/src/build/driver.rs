@@ -17,6 +17,8 @@
 //! `OUT/deps/roots.txt` lists the dependency modules the project's modules import, one per line.
 use super::layout::Layout;
 use super::recovery::{self, Phase, Recovery};
+use crate::name::Name;
+use rustc_hash::FxHashMap;
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
@@ -185,7 +187,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     e.m.project_opts.set("Elab.async", "true");
     crate::tactic_dump::options(&mut e);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
-        stock_parse, visibility, out: out.to_path_buf() };
+        stock_parse, visibility, renamed: FxHashMap::default(), out: out.to_path_buf() };
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
     cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
     if restored { crate::parse::cache::bind(&mut cx.ps); }
@@ -310,10 +312,12 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             "total": crate::instr::count_with_workers() - module_start});
         // Lean's own tactics that ran interpreted in the module: `{kind: [runs, instructions]}`.
         line["coreTactics"] = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
-        let meta_end = meta_instructions();
-        line["metaRuns"] = json!({"native": meta_end[0] - meta_start[0], "irRuntime": meta_end[1] - meta_start[1]});
-        line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
-        line["compileRuns"] = json!({"native": stages.compile_meta[0], "irRuntime": stages.compile_meta[1]});
+        if profiling {
+            let meta_end = meta_instructions();
+            line["metaRuns"] = json!({"native": meta_end[0] - meta_start[0], "irRuntime": meta_end[1] - meta_start[1]});
+            line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
+            line["compileRuns"] = json!({"native": stages.compile_meta[0], "irRuntime": stages.compile_meta[1]});
+        }
         let (memory_after, peak_resident) = memory.end_module();
         let growth = memory_after.total() as i64 - memory_before.total() as i64;
         line["memory"] = json!({"before": memory_before, "after": memory_after, "peakResident": peak_resident, "growth": growth});
@@ -434,7 +438,9 @@ struct Cx {
     stock_export: std::path::PathBuf,
     stock_meta: std::path::PathBuf,
     stock_parse: rustc_hash::FxHashMap<String, crate::parse::state::Module>,
-    visibility: rustc_hash::FxHashMap<usize, String>,
+    visibility: FxHashMap<usize, String>,
+    /// Checked pairs of stock and own auxiliary declarations, by defining module.
+    renamed: FxHashMap<u32, Vec<(Name, Name)>>,
     out: std::path::PathBuf,
 }
 
@@ -538,8 +544,24 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, stages: &mut Stage
             let kernel0 = crate::instr::background();
             let i0 = crate::instr::raw();
             e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: text.clone() });
+            // The parser state while the command runs: the frontend, parser tables and importers' entries, and the
+            // elaborator, which outlive the command (the hook is dropped after it).
+            {
+                let (fe_p, ps_p, pe_p, e_p) = (&mut fe as *mut Frontend, &mut cx.ps as *mut crate::parse::parsers::Parsers, &mut parser_entries as *mut Vec<_>, &mut *e as *mut crate::elab::Elab<crate::meta::Meta>);
+                let boot_p = boot.map(|(ex, env)| (ex as *const crate::expr::Exprs, env as *const crate::env::Env));
+                let (aliases, text) = (aliases.clone(), text.clone());
+                e.parser_frontend = Some(Box::new(move |effects| unsafe {
+                    let e = &mut *e_p;
+                    let boot = boot_p.map(|(ex, env)| (&*ex, &*env));
+                    let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
+                    apply_parser_effects(&mut *fe_p, &mut *ps_p, &mut src, &mut *pe_p, effects)?;
+                    e.set_parser_view(crate::elab::syntax_cmds::elab_host::ParserView { scope: (*fe_p).scope().clone(), aliases: aliases.clone(), src: text.clone() });
+                    Ok(())
+                }));
+            }
             // A deriving handler's command runs in the namespace and visibility that generated it.
             let r = e.run_handler_command(cmd, hscope);
+            e.parser_frontend = None;
             // Errors Lean code logged while the command ran fail it, as a command whose log has errors fails; they are
             // the command's whether or not it failed otherwise (an abort's message is made of them).
             let r = match r {
@@ -563,27 +585,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, stages: &mut Stage
                 return Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason };
             }
             let effects = e.take_effects();
-            for p in effects.parser {
-                match p {
-                    ParserEffect::Register(entry, scope) => {
-                        let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
-                        let added = match fe.register(&mut cx.ps, &mut src, &entry, scope) {
-                            Ok(added) => added,
-                            Err(x) => return Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x },
-                        };
-                        // What importers see: the global and scoped entries.
-                        for (entry, scope) in added {
-                            match scope {
-                                crate::parse::module::Kind::Global => parser_entries.push((None, entry)),
-                                crate::parse::module::Kind::Scoped(ns) => parser_entries.push((Some(ns), entry)),
-                                crate::parse::module::Kind::Local => {}
-                            }
-                        }
-                    }
-                    ParserEffect::PushScope => fe.push_scope(),
-                    ParserEffect::PopScope => fe.pop_scope(),
-                    ParserEffect::EndLocalScope(d) => fe.end_local_scope(d),
-                    ParserEffect::Activate(ns) => fe.activate(ns),
+            {
+                let mut src = Src { names: &mut e.m.st.names, ex: &e.m.st.ex, env: &e.m.env, boot };
+                if let Err(x) = apply_parser_effects(&mut fe, &mut cx.ps, &mut src, &mut parser_entries, effects.parser) {
+                    return Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x };
                 }
             }
             consts.extend(effects.consts);
@@ -713,12 +718,29 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     let name = meta.st.names.of(m);
     let modules = meta.modules.as_mut().expect("the build's modules");
     let ours = modules.index(name).expect("a project module");
+    let visible = modules.visible(ours);
+    // A declaration realized in independent imports can have several owners. Only use
+    // an imported name when its owners agree on the destination.
+    let mut renamed = FxHashMap::default();
+    for (&owner, pairs) in &cx.renamed {
+        if visible.contains(owner) {
+            for &(stock, own) in pairs {
+                let target = renamed.entry(stock).or_insert(Some(own));
+                if *target != Some(own) {
+                    *target = None;
+                }
+            }
+        }
+    }
+    let renamed: FxHashMap<_, _> = renamed.into_iter().filter_map(|(a, b)| Some((a, b?))).collect();
+    let pairs: Vec<_> = renamed.iter().map(|(&a, &b)| (a, b)).collect();
+    let records = super::equiv::RecordRenaming::new(&meta.st.names, &pairs);
     let stand_in_mod = modules.stand_in(ours);
     modules.current = Some(stand_in_mod);
     meta.entries_changed();
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
-    let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, stand_in_mod, &read(cx.stock_export.join(format!("{stock}.bin"))));
+    let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, stand_in_mod, &read(cx.stock_export.join(format!("{stock}.bin"))), renamed);
     meta.st = st;
     for (n, mut w) in wf {
         w.ty = meta.st.persist(w.ty).expect("the persistent segment is full");
@@ -730,7 +752,7 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
         s.value = meta.st.persist(s.value).expect("the persistent segment is full");
         meta.env.structural.insert(n, s);
     }
-    let v: serde_json::Value = serde_json::from_str(visibility).expect("visibility.jsonl");
+    let v: serde_json::Value = records.apply(serde_json::from_str(visibility).expect("visibility.jsonl"));
     let mut form = rustc_hash::FxHashMap::default();
     for (key, f) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
         for n in v[key].as_array().into_iter().flatten() {
@@ -776,9 +798,14 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     };
     stages.stand_in_check += crate::instr::count_with_workers() - i0;
     checked?;
-    let records = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
+    let stock_records = String::from_utf8(read(cx.stock_meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
     // Their Lean entries are those of stock's `.olean` (`stand_in_entries`).
-    for l in records.lines().filter(|l| !l.is_empty()) {
+    for l in stock_records.lines().filter(|l| !l.is_empty()) {
+        let translated;
+        let l = if records.is_empty() { l } else {
+            translated = records.apply(serde_json::from_str(l).expect("stock record")).to_string();
+            &translated
+        };
         let r = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(l)).unwrap_or_else(|e| panic!("stock's record: {e}"));
         meta.add_held_entry(&r);
     }
@@ -801,6 +828,30 @@ fn start_kernel(kernel: &Path) -> Result<crate::kernel::worker::BuildKernel, Str
             Err(e)
         }
     }
+}
+
+/// The parser state changes `effects` of a command applied to the frontend `fe`: what importers see (the global and
+/// scoped entries) added to `parser_entries`.
+fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: &mut crate::parse::parsers::Parsers, src: &mut crate::parse::parsers::Src, parser_entries: &mut Vec<(Option<crate::name::Name>, crate::parse::state::Entry)>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
+    use crate::elab::command::ParserEffect;
+    for p in effects {
+        match p {
+            ParserEffect::Register(entry, scope) => {
+                for (entry, scope) in fe.register(ps, src, &entry, scope)? {
+                    match scope {
+                        crate::parse::module::Kind::Global => parser_entries.push((None, entry)),
+                        crate::parse::module::Kind::Scoped(ns) => parser_entries.push((Some(ns), entry)),
+                        crate::parse::module::Kind::Local => {}
+                    }
+                }
+            }
+            ParserEffect::PushScope => fe.push_scope(),
+            ParserEffect::PopScope => fe.pop_scope(),
+            ParserEffect::EndLocalScope(d) => fe.end_local_scope(d),
+            ParserEffect::Activate(ns) => fe.activate(ns),
+        }
+    }
+    Ok(())
 }
 
 /// An elaboration error as the board shows it.
@@ -843,6 +894,22 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     let stock_parser = cx.stock_parse.get(m).map_or(json!([]), |p| super::equiv::parser_entries(names, p));
     let our_parser = super::equiv::parser_entries(names, parser);
     let incompatibility = super::equiv::incompatibility(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser]);
+    // A comparison may also pair names it saw only as references, or private
+    // declarations whose exported form agrees but whose full definitions differ.
+    if incompatibility.is_none() && !r.renamed.is_empty() {
+        let declared: rustc_hash::FxHashSet<_> = stock_consts.iter().map(|c| c.name).collect();
+        let own: rustc_hash::FxHashSet<_> = our_consts.iter().map(|c| c.name).collect();
+        let live = &mut cx.e.m.st.names;
+        let mut intern = |n| crate::info::name(live, &crate::record::name_json(&st.names, n));
+        let pairs: Vec<_> = r.renamed.iter().filter(|(a, b)| {
+            declared.contains(a) && own.contains(b) && !r.differ.iter().any(|(n, _)| n == a)
+                && !r.one_sided[0].contains(a) && !r.one_sided[1].contains(b)
+        }).map(|&(a, b)| (intern(a), intern(b))).collect();
+        if !pairs.is_empty() {
+            let owner = cx.e.m.modules.as_ref().expect("the build's modules").current.expect("the built module");
+            cx.renamed.insert(owner, pairs);
+        }
+    }
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
     let diff = json!({"missing": display(&r.missing), "extra": display(&r.extra),
         "differ": r.differ.iter().map(|(n, f)| json!({"name": st.names.display(*n), "field": f})).collect::<Vec<_>>(),
