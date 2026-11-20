@@ -326,7 +326,7 @@ impl<C: Core> Elab<C> {
             std::iter::once(ty).chain(ctors.iter().map(|ctor| ctor.ty))
         });
         let pending = self.m.st_ref().expr_mvars(types);
-        self.log_unassigned_and_abort(&pending)?;
+        self.ensure_no_unassigned_mvars(&pending)?;
         let exporting = self.exporting();
         self.set_exporting(false);
         let checked = self.infer_inductive_universes(&mut headers, &mut ctors_of, &structures, &inds, promoted, views);

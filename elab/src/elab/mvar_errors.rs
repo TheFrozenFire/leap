@@ -105,7 +105,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn log_predef_mvar_errors(&mut self, ty: Expr, val: Expr) -> crate::meta::R<()> {
         let mut pending = self.m.get_mvars(val);
         pending.extend(self.m.get_mvars(ty));
-        self.log_unassigned_and_abort(&pending)
+        self.ensure_no_unassigned_mvars(&pending)
     }
 
     pub(super) fn register_arg_name(&mut self, arg: Expr, name: Name) {
@@ -160,8 +160,12 @@ impl<C: Core> Elab<C> {
         Ok(true)
     }
 
-    pub(super) fn log_unassigned_and_abort(&mut self, pending: &[u32]) -> crate::meta::R<()> {
+    pub(super) fn ensure_no_unassigned_mvars(&mut self, pending: &[u32]) -> crate::meta::R<()> {
         if self.log_unassigned_using_error_infos(pending, None)? { Err(crate::meta::Ex::Abort) } else { Ok(()) }
+    }
+
+    pub(super) fn log_unassigned_and_abort(&mut self, pending: &[u32]) -> crate::meta::R<()> {
+        if self.log_unassigned_using_error_infos(pending, None)? { Err(crate::meta::Ex::AbortTactic) } else { Ok(()) }
     }
 
 }
