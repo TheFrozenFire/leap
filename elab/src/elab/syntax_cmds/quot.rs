@@ -533,7 +533,13 @@ impl<'a, H: Host> Q<'a, H> {
         let info = Syntax::ident(self.qvars[0]);
         match stx {
             Stx::Ident(_, (a, b), val, own) => {
-                let raw = self.h.source()[*a as usize..*b as usize].to_string();
+                // The identifier's text; one made without source text (a notation's or a macro's) has its name's
+                // (`mkIdent`).
+                let raw = if a < b {
+                    self.h.source()[*a as usize..*b as usize].to_string()
+                } else {
+                    crate::pretty::names::to_string(&self.h.st_ref().names, *val)
+                };
                 // Without hygiene: no macro scope, and only the identifier's own preresolution.
                 let pres = if self.h.hygiene() { self.preresolve(*val, own) } else { own.to_vec() };
                 let mut pre = Vec::new();
