@@ -1689,6 +1689,13 @@ pub fn unverified_externs_reached<C: Core>() -> serde_json::Value {
     serde_json::Value::Array(rows.into_iter().map(|(symbol, lean)| serde_json::json!({ "symbol": symbol, "lean": lean })).collect())
 }
 
+/// Read the input file associated with the active elaboration frame.
+pub(super) fn with_file_source<C: Core, T>(f: impl FnOnce(&str) -> T) -> T {
+    let ptr = META.get() as *const Meta<C>;
+    let text = if ptr.is_null() { "" } else { unsafe { str_ref((*ptr).rt.host.source) } };
+    f(text)
+}
+
 /// The source backing the positioned syntax of a corpus diagnostic.
 pub fn diagnostic_file<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<(), String> {
     let Some(meta)=Meta::<C>::get() else {return Ok(())};

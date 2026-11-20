@@ -301,9 +301,7 @@ impl<C: Core> Elab<C> {
         let val = if self.m.info().structures.contains_key(&ind.name) {
             // `struct_inst_default%`, elaborated and synthesized.
             let stx = Syntax::node(self.k.struct_inst_default, vec![Syntax::atom("struct_inst_default%")]);
-            let v = self.elab(&stx, Some(ty))?;
-            self.synthesize(super::Postpone::No)?;
-            v
+            self.with_synthesize(|me| me.elab(&stx, Some(ty)))?
         } else {
             let ctor_c = self.m.st().cnst(ctor, &us);
             let val = self.m.st().apps(ctor_c, &xs[..ind.nparams]);

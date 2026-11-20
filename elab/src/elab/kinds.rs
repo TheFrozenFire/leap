@@ -95,6 +95,7 @@ kinds! {
     example = "Lean.Parser.Command.example",
     axiom = "Lean.Parser.Command.axiom",
     opt_ellipsis = "Lean.Parser.Term.optEllipsis",
+    struct_inst_fields = "Lean.Parser.Term.structInstFields",
     struct_inst_field = "Lean.Parser.Term.structInstField",
     struct_inst_array_ref = "Lean.Parser.Term.structInstArrayRef",
     struct_inst_field_def = "Lean.Parser.Term.structInstFieldDef",

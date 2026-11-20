@@ -69,6 +69,34 @@ impl Syntax {
         }
     }
 
+    /// The source ranges of the components of an original identifier, including identifier escapes.
+    /// As in `Syntax.identComponents?`, mismatched source and name arity leave the original range intact.
+    pub fn identifier_component_spans(&self, text: &str, count: usize) -> Vec<Info> {
+        use crate::parse::chars::{ID_BEGIN_ESCAPE, ID_END_ESCAPE, is_id_first, is_id_rest};
+        let Info::Orig { lead, pos, end, trail } = self.1 else { return Vec::new() };
+        let Some(mut raw) = text.get(pos as usize..end as usize) else { return Vec::new() };
+        let mut spans = Vec::with_capacity(count);
+        let mut start = pos;
+        while let Some(first) = raw.chars().next() {
+            let len = if first == ID_BEGIN_ESCAPE {
+                let Some(i) = raw.find(ID_END_ESCAPE) else { return Vec::new() };
+                i + ID_END_ESCAPE.len_utf8()
+            } else if is_id_first(first) {
+                raw.find(|c| !is_id_rest(c)).unwrap_or(raw.len())
+            } else if first.is_ascii_digit() {
+                raw.find(|c: char| !c.is_ascii_digit()).unwrap_or(raw.len())
+            } else { return Vec::new() };
+            let stop = start + len as u32;
+            spans.push(Info::Orig { lead: if start == pos { lead } else { start }, pos: start,
+                end: stop, trail: if stop == end { trail } else { stop } });
+            if stop == end { return if spans.len() == count { spans } else { Vec::new() }; }
+            let Some(rest) = raw[len..].strip_prefix('.') else { return Vec::new() };
+            start = stop + 1;
+            raw = rest;
+        }
+        Vec::new()
+    }
+
     /// Replace source information throughout a syntax tree, preserving identifiers and their pre-resolutions.
     pub fn with_source_info_recursive(&self, info: Info) -> Syntax {
         if let Node::Node(k, args) = &*self.0 {
@@ -101,6 +129,14 @@ impl Syntax {
             Node::Node(_, a) => a,
             _ => &[],
         }
+    }
+    /// Replace an argument, preserving the source information of the containing node.
+    pub fn set_arg(&self, i: usize, value: Syntax) -> Syntax {
+        let Node::Node(k, args) = &*self.0 else { return self.clone() };
+        if i >= args.len() { return self.clone(); }
+        let mut args = args.clone();
+        args[i] = value;
+        Syntax::with_info(Node::Node(*k, args), self.1)
     }
     /// The `i`-th child, or missing.
     pub fn arg(&self, i: usize) -> Syntax {
