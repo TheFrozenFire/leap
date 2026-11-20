@@ -22,12 +22,11 @@ enum FieldVal {
 }
 
 /// A parent given whole (`toP := e`): its term, elaborated once at the parent's type into `local`, `e` itself when a
-/// local, else Lean's lifted implementation-detail local `__P` (`bound`).
+/// local, else Lean's lifted implementation-detail local `__P`.
 struct Lifted {
     stx: Syntax,
     parent: Name,
     local: Option<Expr>,
-    bound: bool,
 }
 
 /// The structure an instance is built of, its type, and its resolution order (Lean's `structNameSet`: the structures
@@ -313,13 +312,12 @@ impl<C: Core> Elab<C> {
         let mut holes: Vec<(Name, Expr)> = Vec::new();
         let lctx = self.m.lctx();
         let r = (|| {
-            let e = self.build_struct(&top, &header, &fields, srcs, &mut values, &mut holes, &mut lifted)?;
+            let (e, ids) = self.build_struct(&top, &header, &fields, srcs, &mut values, &mut holes, &mut lifted)?;
             self.resolve_defaults(&top, &header.levels, &header.params, &values, &holes, use_inhabited, ellipsis)?;
             // `finalize`: the constructors compacted, for the structure and its parents; the lifted parents bound
             // (substituted in a pattern).
             let e = self.eta_struct_reduce(e, &top.order)?;
             let e = self.m.instantiate_mvars(e);
-            let ids: Vec<u32> = lifted.iter().filter(|l| l.bound).filter_map(|l| l.local).map(|x| self.m.fvar_id(x)).collect();
             let e = if self.in_pattern {
                 let vals: Vec<Expr> = ids.iter().map(|&id| self.m.fdecl(id).val.expect("a lifted parent's value")).collect();
                 let ab = self.m.st().abstract_fvars(e, &ids);
@@ -336,7 +334,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkCtorHeader`: apply the flat constructor to fresh parameters, unify the structure with its
     /// expected type, and synthesize the instance parameters before elaborating its fields.
     fn ctor_header(&mut self, sname: Name, wt: Option<Expr>) -> R<CtorHeader> {
-        let Some((ctor, nparams, _)) = self.m.is_structure_like(sname) else { return err("structure expected") };
+        let Some((ctor, nparams, _)) = self.m.one_ctor_induct(sname) else { return err("structure expected") };
         let flat = self.m.st().names.str(ctor, "_flat_ctor");
         let Some((lps, cty)) = self.m.find(flat).map(|k| (k.lparams.clone(), k.ty)) else { return err("unknown flat constructor") };
         let us: Vec<Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
@@ -475,7 +473,7 @@ impl<C: Core> Elab<C> {
                 continue;
             };
             let i = lifted.len();
-            lifted.push(Lifted { stx: stx.clone(), parent, local: None, bound: false });
+            lifted.push(Lifted { stx: stx.clone(), parent, local: None });
             for pf in self.flat_fields(parent) {
                 if out.iter().any(|g| g.name == pf) {
                     let names = &self.m.st_ref().names;
@@ -489,11 +487,11 @@ impl<C: Core> Elab<C> {
 
     /// The lifted parent `i`'s local, elaborating its term at the parent's type (Lean's `getParentStructType`) the
     /// first time.
-    fn lifted_local(&mut self, top: &Top, lifted: &mut [Lifted], i: usize, values: &[(Name, Expr)]) -> R<Expr> {
-        if let Some(x) = lifted[i].local {
+    fn lifted_local(&mut self, top: &Top, parent_field: &mut Lifted, bound: &mut Vec<u32>, values: &[(Name, Expr)]) -> R<Expr> {
+        if let Some(x) = parent_field.local {
             return Ok(x);
         }
-        let parent = lifted[i].parent;
+        let parent = parent_field.parent;
         let pt = match self.struct_inst_parent_type(top, parent, values)? {
             Some(pt) => pt,
             None => {
@@ -503,7 +501,7 @@ impl<C: Core> Elab<C> {
                 self.m.st().apps(c, &params)
             }
         };
-        let stx = lifted[i].stx.clone();
+        let stx = parent_field.stx.clone();
         let v = self.elab(&stx, Some(pt))?;
         let v = self.ensure_has_type(Some(pt), v)?;
         let v = self.m.instantiate_mvars(v);
@@ -512,14 +510,14 @@ impl<C: Core> Elab<C> {
         } else {
             let last = self.m.st_ref().names.last_str(self.m.st_ref().names.erase_macro_scopes(parent)).map(|s| s.to_string());
             let n = self.macro_scoped(&match last { Some(s) => format!("__{s}"), None => "__psrc".to_string() });
-            lifted[i].bound = true;
             // `withExistingLocalDecls` adds the implementation-detail parent without a local instance.
             let x = self.m.push_local_raw(n, pt, Some(v), BI::Default);
             let id = self.m.fvar_id(x);
             self.m.set_impl_detail(id);
+            bound.push(id);
             x
         };
-        lifted[i].local = Some(x);
+        parent_field.local = Some(x);
         Ok(x)
     }
 
@@ -741,8 +739,9 @@ impl<C: Core> Elab<C> {
         srcs: &[Expr],
         values: &mut Vec<(Name, Expr)>,
         holes: &mut Vec<(Name, Expr)>,
-        lifted: &mut Vec<Lifted>,
-    ) -> R<Expr> {
+        lifted: &mut [Lifted],
+    ) -> R<(Expr, Vec<u32>)> {
+        let mut bound = Vec::new();
         let mut ct = header.fields_ty;
         let mut args = Vec::new();
         while let E::Pi(fname, bi, raw, b) = self.m.st_ref().get(ct) {
@@ -766,7 +765,7 @@ impl<C: Core> Elab<C> {
                         v
                     }
                     FieldVal::Proj(i) => {
-                        let x = self.lifted_local(top, lifted, i, values)?;
+                        let x = self.lifted_local(top, &mut lifted[i], &mut bound, values)?;
                         let e = self.mk_projection(x, fname)?;
                         let et = self.m.infer(e)?;
                         if !self.m.is_def_eq(et, d)? {
@@ -797,7 +796,7 @@ impl<C: Core> Elab<C> {
             args.push(v);
             ct = b;
         }
-        Ok(self.m.st().beta(header.value, &args))
+        Ok((self.m.st().beta(header.value, &args), bound))
     }
 
     fn source_struct(&mut self, s: Expr) -> Option<Name> {

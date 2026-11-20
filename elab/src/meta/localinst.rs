@@ -26,11 +26,12 @@ pub struct LocalInsts {
 }
 
 impl Meta {
-    pub(super) fn prepare_local_instances(&mut self) {
-        for (i, e) in self.info.instances.iter().enumerate().skip(self.local.base) {
+    pub(super) fn prepare_local_instances(&mut self, registered: usize) {
+        for i in self.local.base..registered {
+            let e = &self.info.instances[i];
             self.local.by_name.entry(e.name).or_default().push(i as u32);
         }
-        self.local.base = self.info.instances.len();
+        self.local.base = registered;
     }
 
     /// Replace the scope's local instances by `local`, with their priorities, in order.
@@ -135,6 +136,10 @@ mod tests {
         m.set_scope(&[], &[(instance, 1000)], &[]);
         assert_eq!(m.get_instances(ty).unwrap().len(), 1);
         assert_eq!(m.info.instances.len(), 2);
+        let saved = m.save_entries();
+        m.restore_entries(saved);
+        assert_eq!(m.local.base, 1);
+        assert_eq!(m.local.by_name[&instance], [0]);
         m.set_scope(&[namespace], &[(instance, 1000)], &[]);
         assert_eq!(m.info.instances.len(), 1);
         assert_eq!(m.get_instances(ty).unwrap().len(), 1);

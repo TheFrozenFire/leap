@@ -509,10 +509,20 @@ impl Meta {
     }
 
     /// Whether `n` is a structure: an inductive type with one constructor,
-    /// no indices, not recursive.
+    /// no indices, not recursive (Lean's `isStructureLike`).
     pub fn is_structure_like(&self, n: Name) -> Option<(Name, u32, u32)> {
         let c = self.find(n)?;
-        let Kind::Induct { nindices: 0, is_rec: false, ref ctors, nparams, .. } = c.kind else { return None };
+        if !matches!(c.kind, Kind::Induct { is_rec: false, .. }) {
+            return None;
+        }
+        self.one_ctor_induct(n)
+    }
+
+    /// The constructor, parameter and field counts of an inductive type with one constructor and no indices, recursive
+    /// or not, which `Expr.proj` projects from (Lean's `matchConstStructure`).
+    pub fn one_ctor_induct(&self, n: Name) -> Option<(Name, u32, u32)> {
+        let c = self.find(n)?;
+        let Kind::Induct { nindices: 0, ref ctors, nparams, .. } = c.kind else { return None };
         if ctors.len() != 1 {
             return None;
         }
