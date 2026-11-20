@@ -1,0 +1,213 @@
+//! Source information for unresolved expression metavariables (Lean's `Term.MVarErrorInfo`).
+use super::Elab;
+use crate::{core::Core, expr::{E, Expr}, meta::{Ctx, ErrMsg}, name::Name, syntax::Syntax};
+use rustc_hash::FxHashSet;
+
+#[derive(Clone)]
+enum Kind {
+    Hole,
+    ImplicitArg(Ctx, Expr),
+    Custom(ErrMsg),
+}
+
+#[derive(Clone)]
+struct ErrorInfo {
+    id: u32,
+    reference: Syntax,
+    kind: Kind,
+}
+
+/// Lean's term-state error registrations and argument names. They can be registered in either order.
+#[derive(Clone, Default)]
+pub(super) struct MVarErrors {
+    infos: im::Vector<ErrorInfo>,
+    arg_names: im::HashMap<u32, Name, rustc_hash::FxBuildHasher>,
+}
+
+impl<C: Core> Elab<C> {
+    pub(super) fn register_hole_error(&mut self, e: Expr, reference: &Syntax) {
+        let id = self.mvar_id(e);
+        self.mvar_errors.infos.push_back(ErrorInfo { id, reference: reference.clone(), kind: Kind::Hole });
+    }
+
+    pub(super) fn register_implicit_error(&mut self, id: u32, reference: &Syntax, app: Expr) {
+        let kind = Kind::ImplicitArg(self.m.lctx(), app);
+        self.mvar_errors.infos.push_back(ErrorInfo { id, reference: reference.clone(), kind });
+    }
+
+    pub(super) fn register_custom_error_if_mvar(&mut self, e: Expr, reference: &Syntax, message: impl FnOnce(&Self) -> ErrMsg) {
+        let head = self.m.st_ref().app_fn(e);
+        if let E::MVar(id) = self.m.st_ref().get(head) {
+            let kind = Kind::Custom(message(self));
+            self.mvar_errors.infos.push_back(ErrorInfo { id, reference: reference.clone(), kind });
+        }
+    }
+
+    pub(super) fn register_binder_error(&mut self, ty: Expr, view: &super::binders::BinderView) {
+        self.register_custom_error_if_mvar(ty, &view.stx, |el| {
+            let names = &el.m.st_ref().names;
+            if names.has_macro_scopes(view.id) {
+                "Failed to infer binder type".into()
+            } else {
+                format!("Failed to infer type of binder `{}`", names.display(view.id)).into()
+            }
+        });
+    }
+
+    pub(super) fn register_let_type_error(&mut self, ty: Expr, reference: &Syntax, nondep: bool) {
+        self.register_custom_error_if_mvar(ty, reference, |_| {
+            let kind = if nondep { "have" } else { "let" };
+            format!("failed to infer `{kind}` declaration type").into()
+        });
+    }
+
+    pub(super) fn register_def_type_error(&mut self, ty: Expr, decl: &Syntax, explicit: Option<&Syntax>, kind: super::decl::DeclKind) {
+        use super::decl::DeclKind;
+        let id = if kind == DeclKind::Instance { decl.arg(3).arg(0) } else { decl.arg(1) };
+        let reference = if self.in_example { decl.arg(0) } else if kind == DeclKind::Instance { decl.arg(1) } else { id.clone() };
+        self.register_custom_error_if_mvar(ty, explicit.unwrap_or(&reference), |el| {
+            let what = if el.in_example { "example" } else {
+                match kind { DeclKind::Instance => "instance", DeclKind::Theorem => "theorem", _ => "definition" }
+            };
+            let named = !el.in_example && (kind != DeclKind::Instance || matches!(id.arg(0).1, crate::syntax::Info::Orig { .. }));
+            if named {
+                format!("Failed to infer type of {what} `{}`", el.text(&id)).into()
+            } else {
+                format!("Failed to infer type of {what}").into()
+            }
+        });
+    }
+
+    /// `getPendingMVarErrorMessage` from `elabHeaders`, computed only for an explicitly written
+    /// header that still has unassigned metavariables.
+    pub(super) fn log_header_errors(&mut self, header: Expr, all_theorems: bool, single_opaque: bool, binders: &[Syntax]) -> crate::meta::R<()> {
+        let pending = self.m.get_mvars(header);
+        if pending.is_empty() { return Ok(()); }
+        let note = if (single_opaque || self.in_example) && !binders.is_empty() && binders.iter().all(Syntax::is_ident) {
+            let names: Vec<_> = binders.iter().map(|b| self.text(b)).collect();
+            let list = |params: bool| {
+                let xs: Vec<_> = names.iter().map(|n| if params { format!("`({n} : _)`") } else { format!("`{n}`") }).collect();
+                let (last, init) = xs.split_last().expect("nonempty binders");
+                match init { [] => last.clone(), [one] => format!("{one} and {last}"), _ => format!("{}, and {last}", init.join(", ")) }
+            };
+            let start = if single_opaque { "Multiple constants cannot be declared in a single declaration." } else { "Examples do not have names." };
+            let (subject, verb, object) = if names.len() == 1 { ("identifier", "is", "a parameter") } else { ("identifiers", "are", "parameters") };
+            format!("{start} The {subject} {} {verb} being interpreted as {object} {}.", list(false), list(true))
+        } else if all_theorems {
+            "All parameter types and holes (e.g., `_`) in the header of a theorem are resolved before the proof is processed; information from the proof cannot be used to infer what these values should be".to_string()
+        } else {
+            "Because this declaration's type has been explicitly provided, all parameter types and holes (e.g., `_`) in its header are resolved before its body is processed; information from the declaration body cannot be used to infer what these values should be".to_string()
+        };
+        self.log_unassigned_using_error_infos(&pending, Some(&format!("\n\nNote: {note}")))?;
+        Ok(())
+    }
+
+    pub(super) fn log_predef_mvar_errors(&mut self, ty: Expr, val: Expr) -> crate::meta::R<()> {
+        let mut pending = self.m.get_mvars(val);
+        pending.extend(self.m.get_mvars(ty));
+        self.log_unassigned_and_abort(&pending)
+    }
+
+    pub(super) fn register_arg_name(&mut self, arg: Expr, name: Name) {
+        if let E::MVar(m) = self.m.st_ref().get(arg) {
+            self.mvar_errors.arg_names.insert(m, name);
+        }
+    }
+
+    /// Visit each registration's original metavariable once, using its newest registration.
+    /// Its assigned expression can contain several pending holes or a delayed assignment.
+    fn unassigned_error_infos(&mut self, pending: &[u32]) -> Vec<ErrorInfo> {
+        if pending.is_empty() || self.mvar_errors.infos.is_empty() { return Vec::new(); }
+        let pending: FxHashSet<_> = pending.iter().copied().collect();
+        let mut seen = FxHashSet::default();
+        let mut errors = Vec::new();
+        for info in self.mvar_errors.infos.iter().rev() {
+            if !seen.insert(info.id) { continue; }
+            let var = self.m.st().mvar(info.id);
+            if self.m.get_mvars(var).iter().any(|id| pending.contains(id)) {
+                errors.push(info.clone());
+            }
+        }
+        errors
+    }
+    fn log_mvar_error(&mut self, info: ErrorInfo, extra: Option<&str>) -> crate::meta::R<()> {
+        let msg = match info.kind {
+            Kind::Custom(msg) => msg,
+            kind => {
+                let (mut lead, separator, ctx, app) = match kind {
+                    Kind::Hole => ("don't know how to synthesize placeholder".to_string(), " for argument", self.m.mdecl(info.id).lctx, None),
+                    Kind::ImplicitArg(ctx, app) => ("don't know how to synthesize implicit argument".to_string(), "", ctx, Some(self.m.instantiate_mvars(app))),
+                    Kind::Custom(_) => unreachable!(),
+                };
+                let names = &self.m.st_ref().names;
+                if let Some(&n) = self.mvar_errors.arg_names.get(&info.id) && !names.has_macro_scopes(n) {
+                    lead.push_str(&format!("{separator} `{}`", names.display(n)));
+                }
+                let old = self.m.lctx();
+                self.m.set_lctx(ctx);
+                let msg = self.unassigned_mvar_message(&lead, info.id, app);
+                self.m.set_lctx(old);
+                msg?.into()
+            }
+        };
+        let msg = match extra {
+            Some(extra) => format!("{msg}{extra}").into(),
+            None => msg,
+        };
+        self.log_at(&info.reference, super::log::Severity::Error, msg)
+    }
+
+    /// Lean's `logUnassignedUsingErrorInfos`: an earlier error suppresses new diagnostics,
+    /// while any matching registration still asks the caller to abort.
+    pub(super) fn log_unassigned_using_error_infos(&mut self, pending: &[u32], extra: Option<&str>) -> crate::meta::R<bool> {
+        let infos = self.unassigned_error_infos(pending);
+        if infos.is_empty() { return Ok(false); }
+        if !self.has_errors() {
+            for info in infos { self.log_mvar_error(info, extra)?; }
+        }
+        Ok(true)
+    }
+
+    pub(super) fn log_unassigned_and_abort(&mut self, pending: &[u32]) -> crate::meta::R<()> {
+        if self.log_unassigned_using_error_infos(pending, None)? { Err(crate::meta::Ex::Abort) } else { Ok(()) }
+    }
+
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{env::{Env, Store}, meta::{MKind, Meta}};
+
+    #[test]
+    fn unassigned_error_infos_follow_assignments_in_registration_order() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let p = el.m.st.prop();
+        let hidden = el.m.new_mvar(p, MKind::Natural);
+        let pending = el.m.new_mvar(hidden, MKind::SyntheticOpaque);
+        let registered = el.m.new_mvar(p, MKind::Natural);
+        let delayed = el.m.new_mvar(p, MKind::SyntheticOpaque);
+        let assigned = el.m.new_mvar(p, MKind::Natural);
+        let pid = el.mvar_id(pending);
+        let rid = el.mvar_id(registered);
+        let did = el.mvar_id(delayed);
+        let aid = el.mvar_id(assigned);
+        let reference = Syntax::missing();
+        el.register_hole_error(registered, &reference);
+        el.register_hole_error(delayed, &reference);
+        el.register_implicit_error(rid, &reference, assigned);
+        let original = el.save_elab();
+        el.register_hole_error(assigned, &reference);
+        el.m.assign(rid, pending);
+        el.m.assign(aid, delayed);
+        el.m.assign_delayed(did, Vec::new(), pid);
+        let errors = el.unassigned_error_infos(&[pid]);
+        assert_eq!(errors.iter().map(|i| i.id).collect::<Vec<_>>(), [aid, rid, did]);
+        assert!(matches!(errors[1].kind, Kind::ImplicitArg(..)));
+        let hidden_id = el.mvar_id(hidden);
+        assert!(el.unassigned_error_infos(&[hidden_id]).is_empty());
+        el.restore_elab(&original);
+        assert_eq!(el.mvar_errors.infos.len(), 3);
+        assert!(el.unassigned_error_infos(&[pid]).is_empty());
+    }
+}

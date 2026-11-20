@@ -243,6 +243,7 @@ kinds! {
     tactic_seq_bracketed = "Lean.Parser.Tactic.tacticSeqBracketed",
     tactic_exact = "Lean.Parser.Tactic.exact",
     tactic_refine = "Lean.Parser.Tactic.refine",
+    tactic_refine_prime = "Lean.Parser.Tactic.refine'",
     tactic_apply = "Lean.Parser.Tactic.apply",
     tactic_intro_match = "Lean.Parser.Tactic.introMatch",
     tactic_intro = "Lean.Parser.Tactic.intro",

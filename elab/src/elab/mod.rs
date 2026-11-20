@@ -51,6 +51,7 @@ pub mod kinds;
 pub mod lean_meta;
 pub mod let_rec;
 pub mod mutual_def;
+mod mvar_errors;
 pub mod notation;
 pub mod omega;
 pub mod omega_tac;
@@ -279,6 +280,7 @@ pub struct Elab<C: Core> {
     /// Parameters made from level metavariables of the final declaration.
     pub extra_level_names: Vec<Name>,
     pub next_param_idx: u32,
+    mvar_errors: mvar_errors::MVarErrors,
     pub may_postpone: bool,
     /// Elaborate recursor applications using the expected motive (Lean's `heedElabAsElim`).
     pub heed_elab_as_elim: bool,
@@ -525,6 +527,7 @@ impl<C: Core> Elab<C> {
             level_names: Vec::new(),
             extra_level_names: Vec::new(),
             next_param_idx: 1,
+            mvar_errors: Default::default(),
             may_postpone: true,
             heed_elab_as_elim: true,
             run_tactics: false,
@@ -637,6 +640,7 @@ impl<C: Core> Elab<C> {
         self.level_names.clear();
         self.extra_level_names.clear();
         self.next_param_idx = 1;
+        self.mvar_errors = Default::default();
         self.may_postpone = true;
         self.errors.clear();
         self.expr_stx.clear();

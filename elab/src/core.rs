@@ -203,11 +203,13 @@ pub trait Core: 'static {
     fn delayed(&self, m: u32) -> Option<&Delayed>;
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32);
     fn assign(&mut self, m: u32, v: Expr);
+    fn checked_assign(&mut self, m: u32, v: Expr) -> R<bool>;
     /// Lean's low-level assignment update, including replacement, restored by saved states and snapshots.
     fn set_assignment(&mut self, m: u32, v: Expr);
     fn lassignment(&self, m: u32) -> Option<Level>;
     fn is_lassignable(&self, m: u32) -> bool;
     fn lassign_set(&mut self, m: u32, l: Level);
+    fn get_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
     fn mctx_depth(&self) -> u32;
@@ -714,6 +716,11 @@ impl Core for Meta {
     fn assign(&mut self, m: u32, v: Expr) {
         Meta::assign(self, m, v)
     }
+    fn checked_assign(&mut self, m: u32, v: Expr) -> R<bool> {
+        let Some(value) = self.check_assignment(m, &[], v)? else { return Ok(false) };
+        self.assign(m, value);
+        Ok(true)
+    }
     fn set_assignment(&mut self, m: u32, v: Expr) {
         Meta::set_assignment(self, m, v)
     }
@@ -725,6 +732,9 @@ impl Core for Meta {
     }
     fn lassign_set(&mut self, m: u32, l: Level) {
         Meta::lassign_set(self, m, l)
+    }
+    fn get_mvars(&mut self, e: Expr) -> Vec<u32> {
+        Meta::get_mvars(self, e)
     }
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32> {
         Meta::collect_mvars(self, e)

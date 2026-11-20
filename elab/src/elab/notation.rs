@@ -115,15 +115,24 @@ impl<C: Core> Elab<C> {
                 None => self.m.new_type_mvar(),
             };
             let kind = if self.in_pattern || !self.holes_as_synthetic_opaque { MKind::Natural } else { MKind::SyntheticOpaque };
-            return Ok(self.m.new_mvar(ty, kind));
+            let var = self.m.new_mvar(ty, kind);
+            self.register_hole_error(var, stx);
+            return Ok(var);
         }
         if k == kk.synthetic_hole {
             let name = stx.arg(1).ident_name().unwrap_or(Name::ANON);
             if self.in_pattern {
                 let ty = expected.unwrap_or_else(|| self.m.new_type_mvar());
-                return Ok(self.m.new_mvar_named(ty, MKind::Natural, name));
+                let var = self.m.new_mvar_named(ty, MKind::Natural, name);
+                self.register_hole_error(var, stx);
+                return Ok(var);
             }
-            return self.m.synthetic_hole(name, expected);
+            let first = self.m.num_mvars();
+            let value = self.m.synthetic_hole(name, expected)?;
+            if matches!(self.m.st_ref().get(value), E::MVar(m) if m as usize >= first) {
+                self.register_hole_error(value, stx);
+            }
+            return Ok(value);
         }
         if k == kk.inaccessible {
             let e = self.elab_term(&stx.arg(1), expected, true, true)?;
@@ -996,7 +1005,9 @@ impl<C: Core> Elab<C> {
         let exponent = self.m.mk_nat_big(exponent);
         let boolean = if negative { self.m.k().bool_true } else { self.m.k().bool_false };
         let negative = self.m.st().cnst(boolean, &[]);
-        Ok(self.mk_const_app("OfScientific.ofScientific", &[u], &[ty, instance, mantissa, negative, exponent]))
+        let app = self.mk_const_app("OfScientific.ofScientific", &[u], &[ty, instance, mantissa, negative, exponent]);
+        self.register_implicit_error(self.mvar_id(instance), stx, app);
+        Ok(app)
     }
 
     fn parse_nat_lit(&mut self, stx: &Syntax) -> Expr {
@@ -1028,7 +1039,9 @@ impl<C: Core> Elab<C> {
         let inst = self.mk_inst_mvar(ity)?;
         let f = self.m.k().of_nat;
         let f = self.m.st().cnst(f, &[u]);
-        Ok(self.m.st().apps(f, &[ty, lit, inst]))
+        let app = self.m.st().apps(f, &[ty, lit, inst]);
+        self.register_implicit_error(self.mvar_id(inst), stx, app);
+        Ok(app)
     }
 
     /// Lean's `elabTriple`, for `⦃P⦄ x ⦃Q⦄` (`Std.Do.triple`): `Triple x spred(P) Q`, with the predicate shape `ps`

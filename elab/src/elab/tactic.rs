@@ -248,8 +248,8 @@ impl<C: Core> Elab<C> {
             let term = Syntax::node(self.k.calc, stx.args().to_vec());
             return self.tac_refine(&term, goals);
         }
-        if k == kk.tactic_refine {
-            return self.tac_refine(&stx.arg(1), goals);
+        if k == kk.tactic_refine || k == kk.tactic_refine_prime {
+            return self.refine_core(&stx.arg(1), goals, k == kk.tactic_refine_prime);
         }
         if k == kk.tactic_apply {
             return self.tac_apply(&stx.arg(1), goals);
@@ -871,27 +871,9 @@ impl<C: Core> Elab<C> {
     pub(super) fn mvars_no_delayed_pub(&mut self, e: Expr) -> Vec<u32> {
         self.mvars_no_delayed(e)
     }
-    /// Lean's `getMVarsNoDelayed`: the metavariables of `e` (`collectMVars`, which collects a delayed-assigned
-    /// metavariable's pending one instantiated, before it), less the delayed-assigned ones.
+    /// Lean's `getMVarsNoDelayed`.
     fn mvars_no_delayed(&mut self, e: Expr) -> Vec<u32> {
-        let mut out = Vec::new();
-        self.collect_mvars_pending(e, &mut out);
-        out.into_iter().filter(|&m| self.m.delayed(m).is_none()).collect()
-    }
-    fn collect_mvars_pending(&mut self, e: Expr, out: &mut Vec<u32>) {
-        for m in self.m.collect_mvars(e) {
-            if out.contains(&m) {
-                continue;
-            }
-            if let Some(p) = self.m.delayed(m).map(|d| d.pending) {
-                let pm = self.m.st().mvar(p);
-                let pm = self.m.instantiate_mvars(pm);
-                self.collect_mvars_pending(pm, out);
-            }
-            if !out.contains(&m) {
-                out.push(m);
-            }
-        }
+        self.m.get_mvars(e).into_iter().filter(|&m| self.m.delayed(m).is_none()).collect()
     }
 
     fn tac_exact(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
@@ -899,10 +881,12 @@ impl<C: Core> Elab<C> {
         let target = self.enter_goal(g);
         let mark = self.m.num_mvars() as u32;
         let r = self.tac_elab_ensuring(stx, Some(target))?;
-        if self.mvars_no_delayed(r).iter().any(|&m| m >= mark) {
-            return err("exact: the term has unassigned metavariables");
+        let pending = self.fresh_term_mvars(r, mark);
+        self.log_unassigned_and_abort(&pending)?;
+        if !self.m.checked_assign(g, r)? {
+            let goal = self.render_goals(&[g], "Leap.tacticGoalsMessage").map_err(crate::meta::Ex::error)?;
+            return err(format!("Tactic `exact` failed: attempting to close the goal using\n  {}\nthis is often due to an occurs-check failure\n\n{goal}", self.show(r)));
         }
-        self.m.assign(g, r);
         goals.remove(0);
         Ok(())
     }
@@ -918,32 +902,68 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `refineCore` without natural holes: new goals are the synthetic holes left.
+    /// `filterOldMVars (← getMVars e) mvarCounterSaved`.
+    fn fresh_term_mvars(&mut self, e: Expr, mark: u32) -> Vec<u32> {
+        self.m.get_mvars(e).into_iter().filter(|&m| m >= mark).collect()
+    }
+
     pub(super) fn tac_refine(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        self.refine_core(stx, goals, false)
+    }
+
+    fn refine_core(&mut self, stx: &Syntax, goals: &mut Goals, allow_natural: bool) -> R<()> {
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
         let mark = self.m.num_mvars() as u32;
-        let val = self.tac_elab_ensuring(stx, Some(target))?;
-        let mut new = Vec::new();
-        for m in self.mvars_no_delayed(val) {
-            // `withCollectingNewGoalsFrom`: only the metavariables made during the elaboration (`collectFreshMVars`),
-            // less let-rec auxiliary variables, which are synthesized later.
-            if m < mark || self.is_let_rec_aux_mvar(m) {
-                continue;
-            }
-            if self.m.mdecl(m).kind == MKind::Natural {
-                let ty = self.m.mdecl(m).ty;
-                return err(format!("refine: the term has unassigned metavariables: ?{m} : {}", self.show(ty)));
-            }
-            new.push(m);
+        let elab = if allow_natural {
+            let holes = std::mem::replace(&mut self.holes_as_synthetic_opaque, true);
+            let assign = std::mem::replace(&mut self.m.cfg_mut().assign_synthetic_opaque, true);
+            let result = self.tac_elab_ensuring(stx, Some(target));
+            self.m.cfg_mut().assign_synthetic_opaque = assign;
+            self.holes_as_synthetic_opaque = holes;
+            result
+        } else {
+            self.tac_elab_ensuring(stx, Some(target))
+        };
+        let val = elab?;
+        let mut new = self.mvars_no_delayed(val);
+        new.retain(|&m| m >= mark && !self.is_let_rec_aux_mvar(m));
+        new.sort_unstable();
+        if !allow_natural {
+            let natural: Vec<_> = new.iter().copied().filter(|&m| self.m.mdecl(m).kind == MKind::Natural).collect();
+            self.log_unassigned_and_abort(&natural)?;
         }
-        let gm = self.m.st().mvar(g);
-        if val == gm {
-            return err("refine: the term is the goal itself");
+        let parent = self.m.mdecl(g).user_name;
+        let suffix = self.m.n(if allow_natural { "refine'" } else { "refine" });
+        self.tag_untagged_goals(parent, suffix, &new);
+        let val = self.m.instantiate_mvars(val);
+        if val == self.m.st().mvar(g) {
+            goals.splice(1..1, new);
+        } else {
+            if self.mentions_mvar_raw(val, g) {
+                let goal = self.m.st().mvar(g);
+                return err(format!("`refine` tactic failed, value\n  {}\ndepends on the main goal metavariable `{}`", self.show(val), self.show(goal)));
+            }
+            self.m.assign(g, val);
+            goals.splice(0..1, new);
         }
-        self.m.assign(g, val);
-        goals.splice(0..1, new);
         Ok(())
+    }
+
+    /// Lean's `tagUntaggedGoals` numbers only the anonymous children of a multi-goal refinement.
+    fn tag_untagged_goals(&mut self, parent: Name, suffix: Name, goals: &[u32]) {
+        let anonymous = goals.iter().filter(|&&g| self.m.mdecl(g).user_name.is_anon()).count();
+        let mut idx = 1;
+        for &g in goals {
+            if self.m.mdecl(g).user_name.is_anon() {
+                let tag = if anonymous == 1 { parent } else {
+                    let stem = self.append_index_after(suffix, idx);
+                    self.m.st().names.append(parent, stem)
+                };
+                self.m.set_mvar_user_name(g, tag);
+                idx += 1;
+            }
+        }
     }
 
     /// Lean's `isLetRecAuxMVar`: `m`'s delayed-assignment root (`getDelayedMVarRoot`) is a pending let-rec's variable.
@@ -1358,7 +1378,7 @@ impl<C: Core> Elab<C> {
         let mut x = xs[0];
         self.enter_goal(ng);
         if let Some(ty) = ty {
-            let first_mvar = self.m.num_mvars();
+            let first_mvar = self.m.num_mvars() as u32;
             let original = self.m.fdecl(x).ty;
             let annotated = self.with_synthesize(|me| {
                 me.enter_goal(g);
@@ -1375,9 +1395,8 @@ impl<C: Core> Elab<C> {
                     self.show(fvar), self.show(original), self.show(annotated)));
             }
             let annotated = self.m.instantiate_mvars(annotated);
-            if self.m.collect_mvars(annotated).iter().any(|&m| m as usize >= first_mvar) {
-                return err("intro: the type annotation has unassigned metavariables");
-            }
+            let pending = self.fresh_term_mvars(annotated, first_mvar);
+            self.log_unassigned_and_abort(&pending)?;
             let (mapping, replaced) = self.replace_local_defeq(ng, x, annotated)?;
             if let Some(&var) = mapping.get(&x) {
                 x = self.m.fvar_id(var);

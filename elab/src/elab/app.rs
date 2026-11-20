@@ -41,6 +41,7 @@ pub struct ElabSaved<C: Core> {
     env: EnvSaved,
     pending: super::Pending,
     synth: super::Synth,
+    mvar_errors: super::mvar_errors::MVarErrors,
     level_names: usize,
     next_param_idx: u32,
     auto_bound_sorries: Vec<String>,
@@ -75,6 +76,7 @@ struct AppState {
     expected: Option<Expr>,
     eta_args: Vec<Expr>,
     inst_mvars: Vec<u32>,
+    implicit_errors: Vec<u32>,
     propagate_expected: bool,
     result_out_param: Option<u32>,
     explicit: bool,
@@ -90,6 +92,7 @@ impl<C: Core> Elab<C> {
             env: self.save_env(),
             pending: self.pending.clone(),
             synth: self.synth.clone(),
+            mvar_errors: self.mvar_errors.clone(),
             level_names: self.level_names.len(),
             next_param_idx: self.next_param_idx,
             auto_bound_sorries: self.auto_bound_sorries.clone(),
@@ -101,6 +104,7 @@ impl<C: Core> Elab<C> {
         self.m.restore(s.meta.clone());
         self.pending = s.pending.clone();
         self.synth = s.synth.clone();
+        self.mvar_errors = s.mvar_errors.clone();
         self.level_names.truncate(s.level_names);
         self.next_param_idx = s.next_param_idx;
         self.auto_bound_sorries = s.auto_bound_sorries.clone();
@@ -215,7 +219,7 @@ impl<C: Core> Elab<C> {
 
     fn elab_app_aux(&mut self, f: &Syntax, named: Vec<NamedArg>, args: Vec<Arg>, ellipsis: bool, expected: Option<Expr>) -> R<Expr> {
         let base = self.save_elab();
-        let mut results: Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)>)> = Vec::new();
+        let mut results: Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32, super::mvar_errors::MVarErrors)>)> = Vec::new();
         self.elab_app_fn(f, Vec::new(), &named, &args, expected, false, ellipsis, false, &base, &mut results)?;
         if results.len() == 1 {
             let (r, snap) = results.pop().unwrap();
@@ -278,12 +282,13 @@ impl<C: Core> Elab<C> {
         err("overloaded, errors")
     }
 
-    fn goto_elab(&mut self, base: &ElabSaved<C>, s: &(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)) {
+    fn goto_elab(&mut self, base: &ElabSaved<C>, s: &(C::Snap, super::Pending, super::Synth, Vec<Name>, u32, super::mvar_errors::MVarErrors)) {
         self.m.goto(&base.meta, &s.0);
         self.pending = s.1.clone();
         self.synth = s.2.clone();
         self.level_names = s.3.clone();
         self.next_param_idx = s.4;
+        self.mvar_errors = s.5.clone();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -291,7 +296,7 @@ impl<C: Core> Elab<C> {
         &mut self,
         base: &ElabSaved<C>,
         overloaded: bool,
-        results: &mut Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)>)>,
+        results: &mut Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32, super::mvar_errors::MVarErrors)>)>,
         f: impl FnOnce(&mut Self) -> R<Expr>,
     ) -> R<()> {
         if !overloaded {
@@ -307,7 +312,7 @@ impl<C: Core> Elab<C> {
             self.restore_elab(base);
             return Err(Ex::Postpone);
         }
-        let snap = (self.m.snapshot(&base.meta), self.pending.clone(), self.synth.clone(), self.level_names.clone(), self.next_param_idx);
+        let snap = (self.m.snapshot(&base.meta), self.pending.clone(), self.synth.clone(), self.level_names.clone(), self.next_param_idx, self.mvar_errors.clone());
         results.push((r, Some(snap)));
         self.restore_elab(base);
         Ok(())
@@ -325,7 +330,7 @@ impl<C: Core> Elab<C> {
         ellipsis: bool,
         overloaded: bool,
         base: &ElabSaved<C>,
-        results: &mut Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)>)>,
+        results: &mut Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32, super::mvar_errors::MVarErrors)>)>,
     ) -> R<()> {
         let k = f.kind();
         if k == self.k.choice {
@@ -427,7 +432,7 @@ impl<C: Core> Elab<C> {
         ellipsis: bool,
         overloaded: bool,
         base: &ElabSaved<C>,
-        results: &mut Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32)>)>,
+        results: &mut Vec<(R<Expr>, Option<(C::Snap, super::Pending, super::Synth, Vec<Name>, u32, super::mvar_errors::MVarErrors)>)>,
     ) -> R<()> {
         let n = id.ident_name().unwrap();
         let cands = match self.resolve_name_cands(n, id.pre(), us) {
@@ -601,16 +606,19 @@ impl<C: Core> Elab<C> {
 
     fn consume_implicits(&mut self, mut e: Expr, ety: Expr, has_args: bool) -> R<(Expr, Expr)> {
         let mut t = ety;
+        let reference = self.get_ref().clone();
         loop {
             t = self.m.whnf_core(t);
             let E::Pi(_, bi, d, b) = self.m.st().get(t) else { return Ok((e, t)) };
             if bi == BI::Implicit || (has_args && bi == BI::StrictImplicit) {
                 let mv = self.m.new_mvar(d, MKind::Natural);
+                self.register_hole_error(mv, &reference);
                 e = self.m.st().app(e, mv);
                 t = self.m.st().instantiate1(b, mv);
             } else if bi == BI::Inst {
                 let mv = self.mk_inst_mvar(d)?;
                 e = self.m.st().app(e, mv);
+                self.register_implicit_error(self.mvar_id(mv), &reference, e);
                 t = self.m.st().instantiate1(b, mv);
             } else if let Some(dv) = self.opt_param_default(d) {
                 e = self.m.st().app(e, dv);
@@ -928,6 +936,7 @@ impl<C: Core> Elab<C> {
             expected,
             eta_args: Vec::new(),
             inst_mvars: Vec::new(),
+            implicit_errors: Vec::new(),
             propagate_expected: propagate,
             result_out_param: None,
             explicit,
@@ -964,8 +973,9 @@ impl<C: Core> Elab<C> {
     fn add_new_arg(&mut self, s: &mut AppState, a: Expr) {
         s.f = self.m.st().app(s.f, a);
         s.fargs.push(a);
-        let E::Pi(_, _, _, b) = self.m.st().get(s.ftype) else { unreachable!() };
+        let E::Pi(name, _, _, b) = self.m.st().get(s.ftype) else { unreachable!() };
         s.ftype = b;
+        self.register_arg_name(a, name);
     }
 
     fn elab_and_add_arg(&mut self, s: &mut AppState, a: Arg) -> R<()> {
@@ -1088,11 +1098,14 @@ impl<C: Core> Elab<C> {
         s.inst_mvars = keep;
         Ok(())
     }
-    fn synth_app_inst_mvars(&mut self, s: &mut AppState) -> R<()> {
-        let ms = std::mem::take(&mut s.inst_mvars);
-        for m in ms {
-            if !self.synth_inst_core(m)? {
-                self.register(m, SynthKind::TypeClass);
+    /// Lean's `Term.synthesizeAppInstMVars` registers the application as the error context
+    /// for each instance left for synthesis.
+    pub(super) fn synth_app_inst_mvars(&mut self, mvars: &[u32], app: Expr) -> R<()> {
+        for &id in mvars {
+            if !self.synth_inst_core(id)? {
+                self.register(id, SynthKind::TypeClass);
+                let reference = self.get_ref().clone();
+                self.register_implicit_error(id, &reference, app);
             }
         }
         Ok(())
@@ -1100,12 +1113,16 @@ impl<C: Core> Elab<C> {
 
     fn finalize(&mut self, s: &mut AppState) -> R<Expr> {
         let mut e = s.f;
+        let reference = self.get_ref().clone();
+        for &id in &s.implicit_errors {
+            self.register_implicit_error(id, &reference, e);
+        }
         if !s.eta_args.is_empty() {
             e = self.m.mk_lambda(&s.eta_args.clone(), e)?;
         }
         let et = self.m.infer(e)?;
         if let Some(om) = s.result_out_param {
-            self.synth_app_inst_mvars(s)?;
+            self.synth_app_inst_mvars(&std::mem::take(&mut s.inst_mvars), s.f)?;
             let et2 = self.m.instantiate_mvars(et);
             if !self.m.is_assigned(om) && self.m.st().get(et2) == E::MVar(om) {
                 self.synthesize_with_defaults()?;
@@ -1118,7 +1135,7 @@ impl<C: Core> Elab<C> {
             // metavariables such as `?m Bool = MetaM Bool` before synthesizing `Pure ?m`.
             let _ = self.m.is_def_eq(ex, et);
         }
-        self.synth_app_inst_mvars(s)?;
+        self.synth_app_inst_mvars(&std::mem::take(&mut s.inst_mvars), s.f)?;
         Ok(e)
     }
 
@@ -1179,6 +1196,7 @@ impl<C: Core> Elab<C> {
         } else {
             self.m.new_mvar(at, MKind::Natural)
         };
+        s.implicit_errors.push(self.mvar_id(mv));
         self.add_new_arg(s, mv);
         Ok(())
     }
