@@ -2,6 +2,7 @@
 //! Native checkpoints retain that same value and the rendered diagnostics for the module.
 use super::*;
 use crate::elab::log::{Message, MessageLog, Severity};
+use crate::expr::Expr;
 use lean_rt::interp::R as RuntimeResult;
 use std::rc::Rc;
 
@@ -104,6 +105,20 @@ pub(super) fn finish_core<C: Core>(rt: &mut Rt<MetaHost<C>>, initial: env::State
         let opts = env::State(rt.call_borrowing(rt.host.fns.core_options, &[context as u64])? as O);
         let env = env::State::retain(unsafe { ctor_get(*cell_val(cell), 0) });
         install(rt, log.0, Some((env.0, opts.0)))?;
+    }
+    Ok(())
+}
+
+/// Run a diagnostic at its source location and keep the resulting message log and info leaves.
+pub(super) fn run_frame<C: Core>(
+    rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, lctx: crate::meta::Ctx, roots: &[Expr],
+    run: impl FnOnce(&mut Rt<MetaHost<C>>, O) -> RuntimeResult<u64>,
+) -> RuntimeResult<()> {
+    let ref_stx = syntax::to_lean(&mut rt.host, reference);
+    let spec = env::State(frame::spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?);
+    let out = run(rt, spec.0)? as O;
+    if let Err(ex) = frame::finish(rt, out)?.result {
+        return Err(Trap(thrown_message(rt, ex)));
     }
     Ok(())
 }
