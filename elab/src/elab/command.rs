@@ -857,9 +857,13 @@ impl<C: Core> Elab<C> {
                 self.add_injective_theorems(t)?;
             }
         }
-        let realization_names = block.iter().filter(|c|
-            matches!(c.kind, crate::env::Kind::Induct { .. }) || !coinductive && matches!(c.kind, crate::env::Kind::Ctor { .. })
-        ).map(|c| c.name);
+        let realization_names = block.iter().filter_map(|c| match &c.kind {
+            crate::env::Kind::Induct { ctors, .. } => {
+                let ctors = if coinductive { &[] } else { ctors.as_slice() };
+                Some(std::iter::once(c.name).chain(ctors.iter().copied()))
+            }
+            _ => None,
+        }).flatten();
         self.enable_inductive_realizations(realization_names)?;
         if coinductive {
             self.elab_coinductive(cmds, &users, &types, &attrs, exported)?;
