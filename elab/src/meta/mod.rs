@@ -143,6 +143,7 @@ impl InstanceFailure {
 pub enum Msg {
     Text,
     Instance { kind: InstanceFailure, args: Vec<crate::expr::Expr>, note: Option<InstanceNote> },
+    LeanAction { action: lean_rt::obj::Obj, roots: Vec<crate::expr::Expr> },
     PatternCount { expected: usize, patterns: Vec<crate::syntax::Syntax> },
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
@@ -153,6 +154,7 @@ impl Msg {
     pub(crate) fn roots(&self) -> &[crate::expr::Expr] {
         match self {
             Msg::Text | Msg::PatternCount { .. } => &[],
+            Msg::LeanAction { roots, .. } => roots,
             Msg::Throw { args, .. } | Msg::Instance { args, .. } => args,
         }
     }
@@ -163,6 +165,8 @@ impl Msg {
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
+    TermTypeMismatch,
+    DelayedTactic,
     DoResultTypeMismatch,
     DoDependentMatch,
     DoRefinedResult,
@@ -173,6 +177,8 @@ pub enum LeanThrow {
 impl LeanThrow {
     pub fn name(self) -> &'static str {
         match self {
+            LeanThrow::TermTypeMismatch => "Leap.throwTermTypeMismatch",
+            LeanThrow::DelayedTactic => "Leap.throwDelayedTactic",
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
             LeanThrow::DoResultTypeMismatch => "Leap.throwDoResultTypeMismatch",
             LeanThrow::DoDependentMatch => "Leap.throwDoDependentMatch",

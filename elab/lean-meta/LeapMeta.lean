@@ -260,7 +260,7 @@ opaque runFixedTerm (id : Nat) : Term.FixedTermElab
 up as its own: the metavariable as an expression, and what its kind needs. -/
 inductive PendingOut where
   | typeClass (mvar : Expr) (ref : Syntax) (extra? : Option MessageData)
-  | coe (mvar : Expr) (expectedType e : Expr)
+  | coe (mvar : Expr) (expectedType e : Expr) (ref : Syntax) (report : MetaM Unit)
   | tactic (mvar : Expr) (code : Syntax) (fixed : Array Term.FixedTermElabRef) (delayOnMVars : Bool)
   | postponed (mvar : Expr) (stx : Syntax) (fixed : Array Term.FixedTermElabRef)
 
@@ -269,7 +269,7 @@ def pendingOuts (ts : Term.State) : Array PendingOut :=
   ts.pendingMVars.reverse.toArray.filterMap fun m => ts.syntheticMVars.get? m |>.map fun d =>
     match d.kind with
     | .typeClass extra? => .typeClass (.mvar m) d.stx extra?
-    | .coe _ expectedType e .. => .coe (.mvar m) expectedType e
+    | .coe _ expectedType e .. => .coe (.mvar m) expectedType e d.stx (Term.reportStuckSyntheticMVar m d).run'
     | .tactic code ctx _ delayOnMVars => .tactic (.mvar m) code ctx.fixedTermElabs delayOnMVars
     | .postponed ctx => .postponed (.mvar m) d.stx ctx.fixedTermElabs
 
@@ -505,6 +505,12 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     if id == abortTacticExceptionId then return (6, "")
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
+
+def throwTermTypeMismatch (expected e : Expr) : MetaM Unit := do
+  Term.throwTypeMismatchError none expected (← inferType e) e
+
+def throwDelayedTactic (type : Expr) : MetaM Unit :=
+  throwError "tactic execution is stuck, goal contains metavariables{indentExpr type}"
 
 def instanceNoteOfString (s : String) : MessageData := .ofFormat (.text s)
 

@@ -169,10 +169,26 @@ impl Scope {
 pub type Pending = im::Vector<u32>;
 pub type Synth = im::HashMap<u32, SynthKind, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
 
+/// How to report a postponed coercion in the final metavariable context.
+#[derive(Clone)]
+pub enum CoeError {
+    Term { function: Option<Expr> },
+    FromLean(lean_rt::obj::Obj),
+}
+
+impl std::fmt::Debug for CoeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Term { function } => f.debug_tuple("Term").field(function).finish(),
+            Self::FromLean(_) => f.write_str("Term.reportStuckSyntheticMVar"),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum SynthKind {
     TypeClass { reference: Syntax, note: Option<crate::meta::InstanceNote> },
-    Coe { e: Expr, expected: Expr },
+    Coe { e: Expr, expected: Expr, reference: Syntax, error: CoeError },
     Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<PostponedContext> },
     /// A `by` block (Lean's `tacticCode`), the local context it was written in and the declaration it belongs to
     /// (Lean's `SavedContext`, whose `declName?` `decl_name%` reads); `delay_on_mvars`: it runs only once its goal has
@@ -918,7 +934,7 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(saved);
                 result
             },
-            SynthKind::Coe { e, expected } => {
+            SynthKind::Coe { e, expected, .. } => {
                 let lctx = self.m.mdecl(id).lctx;
                 let saved = self.m.lctx();
                 self.m.set_lctx(lctx);
@@ -1177,6 +1193,62 @@ impl<C: Core> Elab<C> {
     pub fn synthesize(&mut self, postpone: Postpone) -> R<()> {
         self.synthesize_stuck_tc(postpone, false)
     }
+    /// `reportStuckSyntheticMVars`. Only the first unsuppressed problem throws. A non-instance
+    /// precedes instances, then the shortest instance range wins, with ties broken by its start.
+    fn report_stuck_synthetic_mvars(&mut self, ignore_stuck_tc: bool) -> R<()> {
+        #[derive(PartialEq, Eq, PartialOrd, Ord)]
+        enum Priority {
+            NonInstance,
+            Ranged { bytes: u32, start: u32 },
+            Unlocated { index: usize },
+        }
+        let pending = std::mem::take(&mut self.pending);
+        let problems = pending.iter().enumerate().rev().filter_map(|(i, id)| {
+            let kind = self.synth.get(id)?;
+            let priority = match kind {
+                SynthKind::TypeClass { .. } if ignore_stuck_tc => return None,
+                SynthKind::TypeClass { reference, .. } => match reference.head_pos().zip(reference.tail_end()) {
+                    Some((start, end)) => Priority::Ranged { bytes: end.saturating_sub(start), start },
+                    // Lean's merge comparison chooses the right entry when both ranges are missing.
+                    None => Priority::Unlocated { index: i },
+                },
+                _ => Priority::NonInstance,
+            };
+            Some((*id, priority))
+        });
+        let Some((id, _)) = problems.min_by(|(_, a), (_, b)| a.cmp(b)) else { return Ok(()) };
+        let kind = self.synth[&id].clone();
+        if matches!(kind, SynthKind::TypeClass { .. }) && self.has_errors()? { return Ok(()); }
+        let decl = self.m.mdecl(id);
+        let (ty, ctx) = (decl.ty, decl.lctx);
+        let saved = self.m.lctx();
+        self.m.set_lctx(ctx);
+        let result = match kind {
+            SynthKind::TypeClass { reference, note } => self.with_ref(&reference, |me| {
+                Err(me.inst_error(crate::meta::InstanceFailure::Stuck, vec![ty], note.as_ref(),
+                    format!("typeclass instance problem is stuck: {}", me.show(ty))))
+            }),
+            SynthKind::Coe { e, expected, reference, error } => self.with_ref(&reference, |me| {
+                Err(match error {
+                    CoeError::Term { function } => me.coercion_error(expected, e, function)?,
+                    CoeError::FromLean(action) => {
+                        let roots = vec![me.m.st().mvar(id), expected, e];
+                        let msg = crate::meta::Msg::LeanAction { action, roots };
+                        Ex::Error(crate::meta::ErrMsg::structured("failed to coerce term".into(), msg, ctx))
+                    }
+                })
+            }),
+            SynthKind::Tactic { stx, delay_on_mvars: true, .. } => self.with_ref(&stx, |me| {
+                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::DelayedTactic, args: vec![ty] };
+                let text = format!("tactic execution is stuck, goal contains metavariables {}", me.show(ty));
+                Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, ctx)))
+            }),
+            _ => err("unexpected stuck synthetic metavariable"),
+        };
+        self.m.set_lctx(saved);
+        result
+    }
+
     /// `synthesizeSyntheticMVars (postpone) (ignoreStuckTC)`: stuck instance problems are dropped, not reported, when
     /// `ignore_stuck_tc`.
     pub fn synthesize_stuck_tc(&mut self, postpone: Postpone, ignore_stuck_tc: bool) -> R<()> {
@@ -1214,44 +1286,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             if postpone == Postpone::No {
-                if ignore_stuck_tc {
-                    // Lean's `reportStuckSyntheticMVars (ignoreStuckTC := true)` removes these
-                    // from pending synthesis; their remaining metavariables are tactic goals.
-                    for id in std::mem::take(&mut self.pending) {
-                        if matches!(self.synth.get(&id), Some(SynthKind::TypeClass { .. })) {
-                            self.synth.remove(&id);
-                        } else {
-                            self.pending.push_back(id);
-                        }
-                    }
-                    if self.pending.is_empty() {
-                        break;
-                    }
-                }
-                if self.trace {
-                    for &p in &self.pending.clone() {
-                        let ty = self.m.mdecl(p).ty;
-                        let ty = self.m.instantiate_mvars(ty);
-                        let a = self.m.is_assigned(p);
-                        eprintln!("stuck pending ?m{} assigned={} : {}", p, a, self.show(ty));
-                    }
-                }
-                // Lean's `reportStuckSyntheticMVars`: the latest pending problem first.
-                let id = *self.pending.last().expect("pending problems");
-                let ty = self.m.mdecl(id).ty;
-                let ty = self.m.instantiate_mvars(ty);
-                if matches!(self.synth.get(&id), Some(SynthKind::Tactic { delay_on_mvars: true, .. })) {
-                    return err(format!("tactic execution is stuck, goal contains metavariables {}", self.show(ty)));
-                }
-                if let Some(SynthKind::TypeClass { reference, note }) = self.synth.get(&id).cloned() {
-                    let outer = self.m.lctx();
-                    self.m.set_lctx(self.m.mdecl(id).lctx);
-                    let ex = self.inst_error(crate::meta::InstanceFailure::Stuck, vec![ty], note.as_ref(),
-                        format!("typeclass instance problem is stuck: {}", self.show(ty)));
-                    self.m.set_lctx(outer);
-                    return self.with_ref(&reference, |_| Err(ex));
-                }
-                return err(format!("typeclass instance problem is stuck: {}", self.show(ty)));
+                self.report_stuck_synthetic_mvars(ignore_stuck_tc)?;
             }
             break;
         }
@@ -1621,26 +1656,30 @@ impl<C: Core> Elab<C> {
     fn mk_coe(&mut self, expected: Expr, e: Expr, f: Option<Expr>) -> R<Expr> {
         match self.coerce(e, expected) {
             Ok(Some(c)) => Ok(c),
-            Ok(None) => {
-                let et = self.m.infer(e)?;
-                let et = self.m.instantiate_mvars(et);
-                let ex = self.m.instantiate_mvars(expected);
-                let text = format!("type mismatch: {} : {} expected {}", self.show(e), self.show(et), self.show(ex));
-                // `throwTypeMismatchError` with `f?`.
-                let Some(f) = f else { return err(text) };
-                let args = vec![self.m.instantiate_mvars(f), self.m.instantiate_mvars(e)];
-                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
-                Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())))
-            }
+            Ok(None) => Err(self.coercion_error(expected, e, f)?),
             Err(Ex::Stuck) => {
                 // Delay the coercion until the types are known.
                 let mv = self.m.new_mvar(expected, MKind::SyntheticOpaque);
                 let id = self.mvar_id(mv);
-                self.register(id, SynthKind::Coe { e, expected });
+                self.register(id, SynthKind::Coe { e, expected, reference: self.get_ref().clone(), error: CoeError::Term { function: f } });
                 Ok(mv)
             }
             Err(x) => Err(x),
         }
+    }
+
+    fn coercion_error(&mut self, expected: Expr, e: Expr, function: Option<Expr>) -> R<Ex> {
+        use crate::meta::{ErrMsg, LeanThrow, Msg};
+        let ty = self.m.infer(e)?;
+        let ty = self.m.instantiate_mvars(ty);
+        let expected = self.m.instantiate_mvars(expected);
+        let e = self.m.instantiate_mvars(e);
+        let text = format!("type mismatch: {} : {} expected {}", self.show(e), self.show(ty), self.show(expected));
+        let (lean, args) = match function {
+            Some(f) => (LeanThrow::AppTypeMismatch, vec![self.m.instantiate_mvars(f), e]),
+            None => (LeanThrow::TermTypeMismatch, vec![expected, e]),
+        };
+        Ok(Ex::Error(ErrMsg::structured(text, Msg::Throw { lean, args }, self.m.lctx())))
     }
 
     /// `coerce?`: `Ok(None)` if no coercion exists, `Err(Stuck)` if it cannot be decided yet.

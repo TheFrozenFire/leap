@@ -1460,12 +1460,14 @@ pub(super) fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R
     let Some(s) = m.structure() else { return Ok(None) };
     let lean = match &s.base {
         Msg::Text => "Leap.throwText",
+        Msg::LeanAction { .. } => "Term.reportStuckSyntheticMVar",
         Msg::PatternCount { .. } => "Leap.throwMatchPatternCount",
         Msg::Instance { kind, .. } => kind.function(),
         Msg::Throw { lean, .. } => lean.name(),
     };
     let mut args: Vec<State> = match &s.base {
         Msg::Text => vec![State(mk_string(m))],
+        Msg::LeanAction { .. } => Vec::new(),
         Msg::Instance { args, note, .. } => {
             let mut args: Vec<State> = args.iter().map(|&e| State(expr(&mut rt.host, e))).collect();
             let extra = match note {
@@ -1485,7 +1487,10 @@ pub(super) fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R
         }
         Msg::Throw { args, .. } => args.iter().map(|&x| State(expr(&mut rt.host, x))).collect(),
     };
-    let mut k = meta_action(rt, lean, &mut args)?;
+    let mut k = match &s.base {
+        Msg::LeanAction { action, .. } => State(action.clone().into_raw()),
+        _ => meta_action(rt, lean, &mut args)?,
+    };
     for hint in &s.hints {
         let f = super::fun(rt, "Leap.nativeHintSuggestion");
         let mut suggestions = Vec::with_capacity(hint.suggestions.len());

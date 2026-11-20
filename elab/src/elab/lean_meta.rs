@@ -1512,7 +1512,9 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
             1 => {
                 let expected = handles::to_expr(&mut rt.host, unsafe { ctor_get(p, 1) })?;
                 let v = handles::to_expr(&mut rt.host, unsafe { ctor_get(p, 2) })?;
-                crate::elab::SynthKind::Coe { e: v, expected }
+                let reference = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 3) });
+                let report = unsafe { Ref::from_raw(ctor_get(p, 4)) }.to_owned();
+                crate::elab::SynthKind::Coe { e: v, expected, reference, error: crate::elab::CoeError::FromLean(report) }
             }
             2 => {
                 // The `by` block (`tacticCode`).

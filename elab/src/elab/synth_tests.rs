@@ -1,4 +1,4 @@
-use super::{Elab, SynthKind};
+use super::Elab;
 use crate::{
     core::Core,
     env::{Const, Env, Kind, Store},
@@ -45,4 +45,32 @@ fn pending_instance_assignment_keeps_its_local_context() {
     let body = e.m.st.mk(E::Let(i_name, prop, zero, body, false));
     let expected = e.m.st.lam(x_name, BI::Default, prop, body);
     assert_eq!(e.m.assignment(function_id), Some(expected));
+}
+
+#[test]
+fn stuck_instances_report_the_smallest_then_leftmost_source_range() {
+    use crate::syntax::{Info, Syntax};
+
+    let mut el = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+    let goal_type = el.m.st.prop();
+    let outer = el.m.lctx();
+    let mut references = Vec::new();
+    for (start, end) in [(4, 30), (16, 22), (8, 14), (12, 28)] {
+        let goal = el.m.new_mvar(goal_type, MKind::Synthetic);
+        let id = el.mvar_id(goal);
+        let mut stx = Syntax::atom("class");
+        stx.1 = Info::Synth { pos: start, end, canonical: true };
+        el.with_ref(&stx, |el| { el.register_instance(id, None); Ok(()) }).unwrap();
+        references.push(stx);
+    }
+    let queued = el.pending.clone();
+    let Err(crate::meta::Ex::Error(msg)) = el.report_stuck_synthetic_mvars(false) else {
+        panic!("expected a stuck instance error");
+    };
+    assert_eq!(msg.reference().and_then(Syntax::head_pos), references[2].head_pos());
+    assert!(el.pending.is_empty());
+    assert_eq!(el.m.lctx(), outer);
+    el.pending = queued;
+    el.report_stuck_synthetic_mvars(true).unwrap();
+    assert!(el.pending.is_empty());
 }
