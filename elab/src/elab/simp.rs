@@ -127,6 +127,8 @@ pub enum UnfoldPre {
     Delta(Name),
     /// `zetaDeltaFVars`: every occurrence of the `let` variable; no proof.
     Local(u32),
+    /// `Split.simpMatch` visits every matcher in the target.
+    Matchers,
     /// `split`'s `simpMatchCore`: an application of the matcher reduced, or else rewritten by its equation.
     Match { matcher: Name, eqn: Name, arity: usize },
 }
@@ -595,6 +597,16 @@ impl<C: Core> Elab<C> {
                     };
                     return Ok(Step::Done(SRes::same(r)));
                 }
+                UnfoldPre::Matchers => {
+                    let Some(app) = self.match_matcher_app(e, false) else { return Ok(Step::Continue(None)) };
+                    if let crate::meta::whnf::Matcher::Reduced(r) = self.m.reduce_matcher(e) {
+                        return Ok(Step::Done(SRes::same(r)));
+                    }
+                    return Ok(match self.try_match_equations(ctx, e, app.matcher_name, app.remaining.len())? {
+                        Some(r) => Step::Done(r),
+                        None => Step::Continue(None),
+                    });
+                }
                 UnfoldPre::Match { matcher, eqn, arity } => {
                     let f = self.m.st_ref().app_fn(e);
                     if self.m.st_ref().const_name(f) != Some(matcher) {
@@ -670,12 +682,16 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.simp_match_discrs(ctx, &mi, e)? {
             return Ok(Some(r));
         }
+        self.try_match_equations(ctx, e, c, args.len() - arity)
+    }
+
+    fn try_match_equations(&mut self, ctx: &mut SimpCtx, e: Expr, c: Name, extra: usize) -> R<Option<SRes>> {
         let eqns = self.match_eqns(c)?.eqn_names;
         let old = self.m.transparency();
         self.m.set_transparency(T::Reducible);
         let mut out = None;
         for eqn in eqns {
-            match self.try_match_equation(ctx, e, eqn, args.len() - arity) {
+            match self.try_match_equation(ctx, e, eqn, extra) {
                 Ok(None) => {}
                 r => {
                     out = Some(r);

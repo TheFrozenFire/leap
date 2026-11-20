@@ -379,6 +379,7 @@ pub struct Opts {
     /// `backward.privateInPublic`
     pub private_in_public: bool,
     /// `backward.defeqAttrib.useBackward`: `dsimp` also uses `@[backward_defeq]` theorems.
+    pub deep_recursive_split: bool,
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
@@ -416,6 +417,7 @@ impl Default for Opts {
             cleanup_let_to_have: true,
             proofs_in_public: false,
             private_in_public: false,
+            deep_recursive_split: true,
             defeq_use_backward: false,
             max_rec_depth: 512,
             gen_ctor_idx: true,
@@ -447,6 +449,7 @@ impl Opts {
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
             "backward.privateInPublic" => self.private_in_public = on,
+            "backward.eqns.deepRecursiveSplit" => self.deep_recursive_split = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),

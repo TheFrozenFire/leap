@@ -91,9 +91,24 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// The functions of `c`'s recursive clique (Lean's `info.all` of a recursive definition), empty for a
-    /// non-recursive one: `c` itself, which is what `mkEqnTypes`'s split rule reads.
-    fn recursive_clique(&self, c: Name) -> Vec<Name> {
+    /// Recursive calls that can justify splitting a matcher under the shallow splitting policy.
+    fn recursive_clique(&mut self, c: Name) -> Vec<Name> {
+        use super::fun_ind::RecEqnInfo;
+        if let Some(info) = self.rec_eqn_infos.get(&c) {
+            match &**info {
+                RecEqnInfo::Structural { decl_names, .. } | RecEqnInfo::Wf { decl_names, .. } => return decl_names.clone(),
+            }
+        }
+        if let Some(info) = self.m.env().structural.get(&c) {
+            return info.decl_names.clone();
+        }
+        if let Some(info) = self.m.env().wf.get(&c) {
+            return info.decl_names.clone();
+        }
+        if let Some(info) = self.pf_eqn_info(c) {
+            return info.decl_names.clone();
+        }
+        // A recursive packed function is a definition in its own right.
         if self.is_recursive_definition(c) { vec![c] } else { Vec::new() }
     }
 
@@ -408,11 +423,15 @@ impl<C: Core> Elab<C> {
             }
         };
         let saved = self.m.lctx();
-        let types = (|| {
-            let (xs, goal) = self.m.forall_telescope(target);
-            let names = self.recursive_clique(c);
-            self.mk_eqn_types(&names, &xs, goal)
-        })();
+        let types = self.with_new_mctx_depth(|me| {
+            let (_, goal) = me.forall_bounded_clean(target, usize::MAX);
+            let names = if me.m.opts().deep_recursive_split { Vec::new() } else { me.recursive_clique(c) };
+            let old = me.m.transparency();
+            me.m.set_transparency(Transparency::Reducible);
+            let types = me.mk_eqn_types(&names, goal);
+            me.m.set_transparency(old);
+            types
+        });
         self.m.set_lctx(saved);
         types
     }
