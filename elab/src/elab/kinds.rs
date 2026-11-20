@@ -257,6 +257,7 @@ kinds! {
     tactic_rw = "Lean.Parser.Tactic.rwSeq",
     tactic_simp = "Lean.Parser.Tactic.simp",
     tactic_simpa = "Lean.Parser.Tactic.simpa",
+    tactic_simpa_using_bang = "Lean.Parser.Tactic.simpaUsingBang",
     tactic_dsimp = "Lean.Parser.Tactic.dsimp",
     tactic_rewrite = "Lean.Parser.Tactic.rewriteSeq",
     tactic_rwa = "Lean.Parser.Tactic.rwa",

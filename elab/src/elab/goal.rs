@@ -17,6 +17,30 @@ impl<C: Core> Elab<C> {
         self.m.new_mvar_named(ty, MKind::SyntheticOpaque, tag)
     }
 
+    /// Lean's `MVarId.rename` changes one local declaration's display name and retains its identity.
+    pub(super) fn rename_goal_local(&mut self, goal: u32, fvar: u32, name: Name) -> R<u32> {
+        let decl = self.m.mdecl(goal);
+        let (mut ctx, ty) = (decl.lctx, decl.ty);
+        let mut tail = Vec::new();
+        while let Some((prev, x)) = self.m.ctx_tail(ctx) {
+            let old = self.m.local_name(ctx, x);
+            let bi = self.m.local_bi(ctx, x);
+            ctx = prev;
+            if x == fvar {
+                ctx = self.m.ctx_push_bi(ctx, x, name, bi);
+                break;
+            }
+            tail.push((x, old, bi));
+        }
+        for (x, old, bi) in tail.into_iter().rev() {
+            ctx = self.m.ctx_push_bi(ctx, x, old, bi);
+        }
+        self.m.set_lctx(ctx);
+        let next = self.new_goal_of(goal, ty);
+        self.m.assign(goal, next);
+        Ok(self.mvar_id(next))
+    }
+
     /// The goal's instantiated type, with the local context set to the goal's.
     pub(super) fn goal_type(&mut self, g: u32) -> Expr {
         let d = self.m.mdecl(g);

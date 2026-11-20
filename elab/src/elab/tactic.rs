@@ -432,7 +432,7 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_simp {
             return self.tac_simp(stx, goals);
         }
-        if k == kk.tactic_simpa {
+        if k == kk.tactic_simpa || k == kk.tactic_simpa_using_bang {
             return self.tac_simpa(stx, goals);
         }
         if k == kk.tactic_omega {

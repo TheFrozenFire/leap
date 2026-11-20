@@ -60,6 +60,7 @@ pub mod predef;
 pub mod rcases;
 pub mod resolve;
 pub mod simp;
+mod simpa;
 pub mod simp_arith;
 pub mod simp_attr;
 pub mod simp_lit;

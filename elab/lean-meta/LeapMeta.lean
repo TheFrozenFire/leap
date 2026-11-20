@@ -462,6 +462,17 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
 
+/-- The error raised by the final type check of a native `simpa using`. -/
+def throwSimpaMismatch (term target actual h : Expr) : MetaM Unit :=
+  Term.throwTypeMismatchError target actual h
+    (header? := some m!"Type mismatch: After simplification, term{indentExpr term}\n")
+
+def throwSimpaOccurs (term goal : Expr) : MetaM Unit :=
+  throwError "Occurs check failed: Expression{indentExpr term}\ncontains the goal {goal}"
+
+def throwSimpaClose (proof goal : Expr) : MetaM Unit :=
+  throwTacticEx `simpa goal.mvarId! m!"attempting to close the goal using{indentExpr proof}\nthis is often due to an occurs-check failure"
+
 /-- Log the structured message of a native operation using its captured context. -/
 def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (k : MetaM Unit) : IO (Out Unit) :=
   runFrame s do
