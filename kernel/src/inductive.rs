@@ -2020,6 +2020,10 @@ struct Nested {
     ctors: Vec<Ctor>,
     mapping: Vec<(Name, Expr)>,
     ctor_mapping: Vec<(Name, Name, Name)>,
+    /// The index in `mapping` of each group's first auxiliary: one group per
+    /// nested occurrence, holding an auxiliary for each member of its
+    /// container's mutual block.
+    groups: Vec<usize>,
     next: usize,
     /// Results of `replace`, which do not change once computed: a nested
     /// occurrence met again finds the auxiliary made for it.
@@ -2056,6 +2060,7 @@ impl Nested {
             ctors: ctors.to_vec(),
             mapping: Vec::new(),
             ctor_mapping: Vec::new(),
+            groups: Vec::new(),
             next: 1,
             replaced: FxHashMap::default(),
         })
@@ -2072,6 +2077,100 @@ impl Nested {
             idx += 1;
         }
         Ok(())
+    }
+    /// Order the ordinary groups, whose container is not nested itself, so
+    /// that each comes after every other ordinary group its auxiliaries'
+    /// constructors mention, and reject the block if no such order exists.
+    /// Groups are numbered as in `groups`; a group's position in the order is
+    /// its rank. Groups of nested containers are exempt.
+    fn group_order(&self, input: &Input) -> Result<Vec<usize>> {
+        let ngroups = self.groups.len();
+        let mut group_of = FxHashMap::default();
+        let mut ordinary = Vec::with_capacity(ngroups);
+        let mut g = 0;
+        while g < ngroups {
+            let end = if g + 1 < ngroups { self.groups[g + 1] } else { self.mapping.len() };
+            let mut k = self.groups[g];
+            while k < end {
+                group_of.insert(self.mapping[k].0, g);
+                k += 1;
+            }
+            let (head, _) = input.t.head_arity(self.mapping[self.groups[g]].1);
+            let Node::Const(container, _) = input.t.nodes[head as usize] else {
+                return Err("nested occurrence is not headed by its container".into());
+            };
+            let Kind::Inductive { nested, .. } = input.env.get(container)?.kind else {
+                return Err("nested mutual group is not inductive".into());
+            };
+            ordinary.push(nested == 0);
+            g += 1;
+        }
+        // `waiting[g]` counts the edges from `g` to ordinary groups not yet
+        // ordered; `users[h]` lists the source group of each edge into `h`.
+        let mut waiting = vec![0usize; ngroups];
+        let mut users = vec![Vec::new(); ngroups];
+        for c in &self.ctors {
+            let Some(&from) = group_of.get(&c.induct) else { continue };
+            if !ordinary[from] {
+                continue;
+            }
+            let mut todo = vec![c.d.ty];
+            let mut seen = FxHashSet::default();
+            while let Some(e) = todo.pop() {
+                if !seen.insert(e) {
+                    continue;
+                }
+                match input.t.nodes[e as usize] {
+                    Node::Const(n, _) => {
+                        if let Some(&to) = group_of.get(&n)
+                            && to != from
+                            && ordinary[to]
+                        {
+                            waiting[from] += 1;
+                            users[to].push(from);
+                        }
+                    }
+                    Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
+                        todo.push(a);
+                        todo.push(b);
+                    }
+                    Node::Let(a, b, c) => {
+                        todo.push(a);
+                        todo.push(b);
+                        todo.push(c);
+                    }
+                    Node::Proj(_, _, a) => todo.push(a),
+                    _ => {}
+                }
+            }
+        }
+        let mut order = Vec::new();
+        let mut g = 0;
+        while g < ngroups {
+            if ordinary[g] && waiting[g] == 0 {
+                order.push(g);
+            }
+            g += 1;
+        }
+        let mut at = 0;
+        while at < order.len() {
+            let h = order[at];
+            for &g in &users[h] {
+                waiting[g] -= 1;
+                if waiting[g] == 0 {
+                    order.push(g);
+                }
+            }
+            at += 1;
+        }
+        if order.len() < ordinary.iter().filter(|&&o| o).count() {
+            return Err(format!(
+                "invalid nested inductive datatype '{}', its nested occurrences depend on each other in a cycle through their containers",
+                input.env.names[self.inds[0].d.name as usize]
+            )
+            .into());
+        }
+        Ok(order)
     }
     fn set_nested_count(&mut self, nnested: usize) {
         for i in &mut self.inds {
@@ -2278,6 +2377,7 @@ impl Nested {
                     let aux = input.t.apps(aux, &self.params);
                     return Ok(input.t.apps(aux, &args[np..]));
                 }
+                self.groups.push(self.mapping.len());
                 let mut result = None;
                 let mut at = 0;
                 while at < all.len() {
@@ -2643,6 +2743,7 @@ fn generate_nested(
 ) -> Result<(Vec<Decl>, bool, bool, usize, Level, Vec<Level>)> {
     let mut nested = Nested::new(input, inds, ctors)?;
     nested.replace_ctors(input)?;
+    nested.group_order(input)?;
     let nnested = nested.mapping.len();
     if let BlockRecords::Export(_) = records {
         if inds.iter().any(|i| i.nested != nnested) {
@@ -3427,4 +3528,230 @@ mod tests {
         assert!(error.contains("is too big for the corresponding inductive datatype"), "{error}");
     }
 
+}
+
+#[cfg(test)]
+mod group_order_tests {
+    use super::*;
+    use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Signature};
+    use std::num::NonZeroUsize;
+
+    /// A parameter kind: `Type`, or an arrow between kinds.
+    #[derive(Clone)]
+    enum K {
+        Type,
+        Arrow(Box<K>, Box<K>),
+    }
+    fn arrow(ks: &[K]) -> K {
+        ks.iter().rev().fold(K::Type, |out, k| K::Arrow(Box::new(k.clone()), Box::new(out)))
+    }
+    /// A field type built from constants and the container's parameters.
+    #[derive(Clone)]
+    enum Tm {
+        C(&'static str),
+        P(u32),
+        App(Box<Tm>, Box<Tm>),
+    }
+    fn app(f: Tm, xs: &[Tm]) -> Tm {
+        xs.iter().fold(f, |f, x| Tm::App(Box::new(f), Box::new(x.clone())))
+    }
+    fn c(name: &'static str) -> Tm {
+        Tm::C(name)
+    }
+
+    struct World {
+        input: Input,
+        ty: Expr,
+    }
+    impl World {
+        /// Containers with one constructor each, in the style of the O1 key
+        /// searches: `D` ignores its first parameter, `C` and `E` nest under
+        /// an applied higher-kinded parameter, and `Rose` is itself nested.
+        fn new() -> World {
+            let mut input = Input::new(NonZeroUsize::MIN);
+            let one = input.t.succ(0);
+            let ty = input.t.node(Node::Sort(one));
+            let mut w = World { input, ty };
+            let (t, f1, f2) = (K::Type, arrow(&[K::Type]), arrow(&[K::Type, K::Type]));
+            let p = Tm::P;
+            w.container("Nat0", &[], &[]);
+            w.container("List", &[t.clone()], &[p(0), app(c("List"), &[p(0)])]);
+            w.container("Prod", &[t.clone(), t.clone()], &[p(0), p(1)]);
+            w.container("D", &[t.clone(), t.clone()], &[p(1)]);
+            w.container("E", &[f1.clone()], &[app(p(0), &[c("Nat0")])]);
+            w.container("C", &[f1.clone()], &[app(p(0), &[app(c("E"), &[p(0)])])]);
+            w.container("D2", &[f2.clone(), t.clone()], &[app(p(0), &[p(1), p(1)])]);
+            w.container("S", &[f2, f1, t.clone()], &[app(p(0), &[p(2), app(p(1), &[p(2)])])]);
+            w.container("Rose", &[t], &[app(c("List"), &[app(c("Rose"), &[p(0)])])]);
+            w
+        }
+        fn kind(&mut self, k: &K) -> Expr {
+            match k {
+                K::Type => self.ty,
+                K::Arrow(a, b) => {
+                    let a = self.kind(a);
+                    let b = self.kind(b);
+                    self.input.t.node(Node::Pi(a, b))
+                }
+            }
+        }
+        fn term(&mut self, t: &Tm, depth: u32) -> Expr {
+            match t {
+                Tm::C(name) => {
+                    let n = self.input.env.str_name(0, name);
+                    self.input.t.constant(n, &[])
+                }
+                Tm::P(i) => self.input.t.node(Node::Bound(depth - 1 - i)),
+                Tm::App(f, a) => {
+                    let f = self.term(f, depth);
+                    let a = self.term(a, depth);
+                    self.input.t.app(f, a)
+                }
+            }
+        }
+        /// `name params | mk : fields → name params`.
+        fn block(&mut self, name: &str, params: &[K], fields: &[Tm]) -> InductiveBlock {
+            let n = self.input.env.str_name(0, name);
+            let mk = self.input.env.str_name(n, "mk");
+            let (np, nf) = (params.len() as u32, fields.len() as u32);
+            let mut cty = self.input.t.constant(n, &[]);
+            for i in 0..np {
+                let b = self.input.t.node(Node::Bound(np + nf - 1 - i));
+                cty = self.input.t.app(cty, b);
+            }
+            for (j, f) in fields.iter().enumerate().rev() {
+                let d = self.term(f, np + j as u32);
+                cty = self.input.t.node(Node::Pi(d, cty));
+            }
+            let mut ity = self.ty;
+            for p in params.iter().rev() {
+                let k = self.kind(p);
+                cty = self.input.t.node(Node::Pi(k, cty));
+                ity = self.input.t.node(Node::Pi(k, ity));
+            }
+            InductiveBlock {
+                params: np,
+                types: vec![Inductive {
+                    signature: Signature { name: n, params: vec![], ty: ity },
+                    indices: 0,
+                    constructors: vec![Constructor {
+                        signature: Signature { name: mk, params: vec![], ty: cty },
+                        fields: nf,
+                        unsafe_: false,
+                    }],
+                    unsafe_: false,
+                }],
+            }
+        }
+        /// Declare the block, returning its nested count.
+        fn declare(&mut self, name: &str, params: &[K], fields: &[Tm]) -> Result<usize> {
+            let block = self.block(name, params, fields);
+            self.input.declare(Declaration::Inductive(block))?;
+            self.input.flush()?;
+            let n = self.input.env.str_name(0, name);
+            match self.input.env.get(n)?.kind {
+                Kind::Inductive { nested, .. } => Ok(nested),
+                _ => Err("not inductive".into()),
+            }
+        }
+        fn container(&mut self, name: &str, params: &[K], fields: &[Tm]) {
+            if let Err(error) = self.declare(name, params, fields) {
+                panic!("container {name}: {error}");
+            }
+        }
+        /// The ordinary group order of `T | mk : field → T`, and the
+        /// auxiliaries' containers by group.
+        fn order(&mut self, field: Tm) -> (Result<Vec<usize>>, Vec<String>) {
+            let block = self.block("T", &[], &[field]);
+            let input = &mut self.input;
+            let i = block.types.into_iter().next().unwrap();
+            let name = i.signature.name;
+            let ctor_names = i.constructors.iter().map(|c| c.signature.name).collect();
+            let ind = Ind {
+                d: i.signature.into_decl(input, Kind::Axiom, false, false).unwrap(),
+                params: 0,
+                indices: 0,
+                ctors: ctor_names,
+                nested: 0,
+                recursive: false,
+                reflexive: false,
+                all: vec![name],
+            };
+            let c = i.constructors.into_iter().next().unwrap();
+            let ctor = Ctor {
+                d: c.signature.into_decl(input, Kind::Axiom, false, false).unwrap(),
+                induct: name,
+                index: 0,
+                params: 0,
+                fields: c.fields as usize,
+            };
+            let mut nested = Nested::new(input, &[ind], &[ctor]).unwrap();
+            nested.replace_ctors(input).unwrap();
+            let heads = nested
+                .groups
+                .iter()
+                .map(|&k| {
+                    let (head, _) = input.t.head_arity(nested.mapping[k].1);
+                    let Node::Const(n, _) = input.t.nodes[head as usize] else { unreachable!() };
+                    input.env.names[n as usize].to_string()
+                })
+                .collect();
+            (nested.group_order(input), heads)
+        }
+    }
+
+    #[test]
+    fn higher_kinded_chain_is_ordered_by_dependency() {
+        let mut w = World::new();
+        let field = app(c("C"), &[app(c("D"), &[c("T")])]);
+        let (order, heads) = w.order(field.clone());
+        // C (D T) → D T (E (D T)) → E (D T) → D T Nat0
+        assert_eq!(heads, ["C", "D", "E", "D"]);
+        assert_eq!(order.unwrap(), [3, 2, 1, 0]);
+        assert_eq!(w.declare("T", &[], &[field]).unwrap(), 4);
+    }
+
+    #[test]
+    fn order_differs_from_creation_order() {
+        let mut w = World::new();
+        let list = app(c("List"), &[c("T")]);
+        let prod = app(c("Prod"), &[c("T"), list.clone()]);
+        let field = app(c("Prod"), &[list, prod]);
+        let (order, heads) = w.order(field.clone());
+        // Prod (List T) (Prod T (List T)) → List T, Prod T (List T); the
+        // later group Prod T (List T) → List T points back to an earlier one.
+        assert_eq!(heads, ["Prod", "List", "Prod"]);
+        assert_eq!(order.unwrap(), [1, 2, 0]);
+        assert_eq!(w.declare("T", &[], &[field]).unwrap(), 3);
+    }
+
+    #[test]
+    fn untyped_cycle_through_containers_is_rejected() {
+        let mut w = World::new();
+        let field = app(c("S"), &[c("D2"), c("D2"), app(c("S"), &[c("T")])]);
+        let (order, heads) = w.order(field.clone());
+        // S D2 D2 (S T) → D2 (S T) (D2 (S T)) ⇄ S T (D2 (S T)) (D2 (S T))
+        assert_eq!(heads, ["S", "D2", "S"]);
+        let error = order.unwrap_err().to_string();
+        assert!(error.contains("cycle through their containers"), "{error}");
+        let error = w.declare("T", &[], &[field]).unwrap_err().to_string();
+        assert!(error.contains("cycle through their containers"), "{error}");
+    }
+
+    #[test]
+    fn list_and_rose_nestings_are_unchanged() {
+        let mut w = World::new();
+        let field = app(c("List"), &[c("T")]);
+        let (order, _) = w.order(field.clone());
+        assert_eq!(order.unwrap(), [0]);
+        assert_eq!(w.declare("T", &[], &[field]).unwrap(), 1);
+
+        // Rose T ⇄ List (Rose T): the cycle runs through the exempt Rose group.
+        let mut w = World::new();
+        let field = app(c("Rose"), &[c("T")]);
+        let (order, heads) = w.order(field.clone());
+        assert_eq!(heads, ["Rose", "List"]);
+        assert_eq!(order.unwrap(), [1]);
+        assert_eq!(w.declare("T", &[], &[field]).unwrap(), 2);
+    }
 }

@@ -111,26 +111,20 @@ impl<C: Core> Elab<C> {
     }
 
     /// An attribute `apply_attr` has no case for, named `name`: a simp set the imports register (Lean's
-    /// `register_simp_attr`) is applied as `simp` is; any other by Lean's handler, once the command's definitions
-    /// are compiled when Lean applies it after the declaration's compilation.
+    /// `register_simp_attr`) is applied as `simp` is, and other attributes use their registered Lean handler.
     pub(super) fn other_attr(&mut self, decl: Name, inst: &Syntax, name: &str) -> R<()> {
         let n = self.m.n(name);
         match self.dependency_attribute(n) {
             Some(super::lean_meta::AttrKind::Simp) => self.simp_attr_of(n, decl, inst),
-            Some(_) if self.lean_attr_time(n) == super::lean_meta::AttrTime::AfterCompilation => {
-                self.defer_attribute(decl, inst, name);
-                Ok(())
-            }
             _ => self.lean_attribute(decl, inst, name),
         }
     }
 
-    /// Apply the attribute `name` on `decl` (`inst`) once the command's definitions are compiled, in the context it is
-    /// applied in now.
-    pub(super) fn defer_attribute(&mut self, decl: Name, inst: &Syntax, name: &str) {
+    /// Keep the declaration name generator for an attribute that runs after compilation.
+    pub(super) fn defer_attribute(&mut self, decl: Name, inst: &Syntax) {
         let ctx = super::AttrCtx { decl_attrs: self.decl_attrs, aux_name_base: self.aux_name_base, aux_name_idx: self.aux_name_idx,
-            aux_name_parents: self.aux_name_parents.clone(), exporting: self.exporting() };
-        self.after_compile.push((decl, inst.clone(), name.to_string(), ctx));
+            aux_name_parents: self.aux_name_parents.clone() };
+        self.after_compile.push((decl, inst.clone(), ctx));
     }
 
     /// Lean's handler of the attribute `name` on `decl` (`inst`, an `attrInstance`).

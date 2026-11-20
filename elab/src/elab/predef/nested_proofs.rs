@@ -181,15 +181,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `Core.betaReduce`.
     pub(super) fn beta_reduce(&mut self, e: Expr) -> Expr {
-        self.m.st().replace(e, &mut |st, x, _| {
-            let (f, args) = st.app_args(x);
-            if !args.is_empty() && matches!(st.get(f), E::Lam(..)) {
-                let r = st.head_beta(x);
-                Some(beta_reduce_store(st, r))
-            } else {
-                None
-            }
-        })
+        beta_reduce_store(self.m.st(), e)
     }
 
     /// Lean's `mkAuxTheorem` with `zetaDelta`: the closure of `proof : ty` as an auxiliary lemma, applied to the
@@ -264,8 +256,7 @@ impl<C: Core> Elab<C> {
 
 fn beta_reduce_store(st: &mut crate::env::Store, e: Expr) -> Expr {
     st.replace(e, &mut |st, x, _| {
-        let (f, args) = st.app_args(x);
-        if !args.is_empty() && matches!(st.get(f), E::Lam(..)) {
+        if st.is_head_beta_target(x) {
             let r = st.head_beta(x);
             Some(beta_reduce_store(st, r))
         } else {

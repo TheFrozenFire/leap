@@ -28,6 +28,7 @@ mod overlay;
 pub mod parser;
 mod phm;
 mod records;
+mod scopes;
 mod simp;
 pub use simp::{LeanDisch, LeanEnv, LeanSimproc, LeanThms};
 pub use env::ScopeOp;
@@ -260,7 +261,9 @@ pub struct MetaHost<C: Core> {
     keyed_configs: FxHashMap<u64, O>,
     /// The scope's section variables as frames pass them (`varDecls`' names, binder types, binder kinds and `varUIds`),
     /// owned, with the variables they were made from (`frame::section_variables`).
-    section_vars: Option<(Vec<frame::VarKey>, [O; 4])>,
+    section_vars: Option<((Vec<crate::syntax::Syntax>, Vec<crate::name::Name>), [O; 2])>,
+    /// The scopes around the native current one as Lean's list, for the scope stack of `Elab::scope_generation`.
+    outer_scopes: Option<(u64, O)>,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -319,6 +322,7 @@ impl<C: Core> Host for MetaHost<C> {
         };
         mark_persistent(decl);
         rt.add_decl(decl);
+        rt.refuse_signature_errors();
         Ok(true)
     }
     fn ext_tag(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<usize> {
@@ -741,6 +745,7 @@ impl<C: Core> Meta<C> {
             frame_options: Vec::new(),
             keyed_configs: FxHashMap::default(),
             section_vars: None,
+            outer_scopes: None,
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
@@ -777,7 +782,8 @@ impl<C: Core> Meta<C> {
         let cache = cache_dir();
         std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
         let mut hashes = lean_rt::native::HashCache::open(cache.join("image-hashes"));
-        let hashed: Vec<[u8; 32]> = im.modules.iter().map(|m| hashes.hash(&m.path).unwrap_or_else(|e| panic!("{}: {e}", m.path.display()))).collect();
+        // Hashing an image is once per file on a machine (`image-hashes`), uncharged as compiling native code is.
+        let hashed: Vec<[u8; 32]> = crate::instr::uncharged(|| im.modules.iter().map(|m| hashes.hash(&m.path).unwrap_or_else(|e| panic!("{}: {e}", m.path.display()))).collect());
         hashes.save();
         let mode = native_mode();
         if mode != NativeMode::Off {
@@ -1239,7 +1245,8 @@ impl<C: Core> Meta<C> {
             }
         };
         unsafe {
-            // `EST.Out.ok (Option (Environment × Nat × Array InfoTree))`, `none` when the elaborator rejects the syntax.
+            // `EST.Out.ok (Option (Environment × Nat × Array InfoTree × Option (List Scope)))`, `none` when the
+            // elaborator rejects the syntax.
             let o = ctor_get(r, 0);
             if is_scalar(o) {
                 dec(r);
@@ -1249,8 +1256,21 @@ impl<C: Core> Meta<C> {
             let t = ctor_get(o, 0);
             let (env1, tail) = (ctor_get(t, 0), ctor_get(t, 1));
             let next = ctor_get(tail, 0);
+            let (trees, scopes) = (ctor_get(ctor_get(tail, 1), 0), ctor_get(ctor_get(tail, 1), 1));
+            // The scopes the command changed are the native elaborator's from now on (a command Lean code runs, or
+            // `modifyScope`, opened, closed or changed them).
+            if !is_scalar(scopes) {
+                match scopes::set_native(rt, ctor_get(scopes, 0)).map_err(tr)? {
+                    Ok(()) => {}
+                    Err(e) => {
+                        dec(r);
+                        drop(rt, env0)?;
+                        return Err(format!("{e:?}"));
+                    }
+                }
+            }
             // The info trees the command recorded, the native elaborator's where it ran the code.
-            let trees = info::lean_trees(ctor_get(tail, 1));
+            let trees = info::lean_trees(trees);
             rt.host.elab().push_lean_info_trees(trees);
             let errors = pending_errors(rt, messages0);
             drop(rt, env1)?;
@@ -1884,10 +1904,9 @@ pub fn stand_in_entries<C: Core>(module: &str) -> Result<(), String> {
 /// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
 /// `LEAP_LEAN_IMPORTS`), before the meta layer loads. The build's own modules are then outside the meta layer's
 /// imports: entering a module whose view has them leaves their entries to the engine.
-pub fn set_build_imports(names: &[String], build_modules: &[String], snapshot: &std::path::Path) {
+pub fn set_build_imports(names: &[String], build_modules: &[String]) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
     BUILD_MODULES.with(|b| *b.borrow_mut() = build_modules.iter().cloned().collect());
-    image_index::set_snapshot(snapshot);
 }
 
 pub(self) fn is_build_module(name: &str) -> bool {
@@ -3191,34 +3210,7 @@ impl<C: Core> Elab<C> {
 /// The scope's `open`s as Lean's `List OpenDecl` (`simple ns except`, `explicit id declName`), the latest first.
 fn open_decls<C: Core>(h: &mut MetaHost<C>) -> O {
     let opens = h.elab().scope.opens.clone();
-    let cons = |x: O, l: O| unsafe {
-        let c = alloc_ctor(1, 2, 0);
-        ctor_set(c, 0, x);
-        ctor_set(c, 1, l);
-        c
-    };
-    let mut l = bx(0);
-    for o in opens {
-        let d = unsafe {
-            match o {
-                super::OpenDecl::Simple(ns, exs) => {
-                    let ex = exs.iter().rev().fold(bx(0), |l, &n| cons(syntax::lean_name(h, n), l));
-                    let d = alloc_ctor(0, 2, 0);
-                    ctor_set(d, 0, syntax::lean_name(h, ns));
-                    ctor_set(d, 1, ex);
-                    d
-                }
-                super::OpenDecl::Explicit(id, decl) => {
-                    let d = alloc_ctor(1, 2, 0);
-                    ctor_set(d, 0, syntax::lean_name(h, id));
-                    ctor_set(d, 1, syntax::lean_name(h, decl));
-                    d
-                }
-            }
-        };
-        l = cons(d, l);
-    }
-    l
+    scopes::open_decls(h, &opens)
 }
 
 // `Macro.Methods`, as closures over the elaborator. Each takes its arguments owned, then the macro
