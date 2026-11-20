@@ -582,6 +582,12 @@ def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String)
       (← addMessageContext msg)
     msg.toString
 
+def throwMutualCodomain (first lhs other rhs : Expr) : MetaM Unit := do
+  withOptions (pp.sanitizeNames.set · false) do
+    throwError m!"invalid mutual definition, result types must be in the same universe level, resulting type " ++
+      m!"for `{first.constName!}` is{indentExpr lhs} : {← inferType lhs}\n" ++
+      m!"and for `{other.constName!}` is{indentExpr rhs} : {← inferType rhs}"
+
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
     (← mkHasTypeButIsExpectedMsg actual annotated (trailing? := "due to the provided type annotation"))
@@ -684,10 +690,17 @@ def simprocsArray (useDefault : Bool) (sets : Array Name) (listed : Array (Name 
       ss ← ss.add n post
     return ss) env opts
 
-/-- `s` with the theorems a native simp run used recorded after its own, in the order it used them
-(`recordSimpTheorem`'s `UsedSimps.insert`). -/
-def simpStateWithUsed (s : Simp.State) (used : Array Meta.Origin) : Simp.State :=
-  { s with usedTheorems := used.foldl (·.insert ·) s.usedTheorems }
+/-- `s` with what a native simp run recorded: the theorems it used, in the order it used them (`recordSimpTheorem`'s
+`UsedSimps.insert`), and its diagnostic counters (`Simp.Diagnostics`) added to `s`'s. -/
+def simpStateWith (s : Simp.State) (used : Array Meta.Origin) (usedCounts triedCounts : Array (Meta.Origin × Nat))
+    (congrCounts : Array (Name × Nat)) : Simp.State :=
+  let add {α} [BEq α] [Hashable α] (m : PHashMap α Nat) (p : α × Nat) := m.insert p.1 (m.findD p.1 0 + p.2)
+  { s with
+    usedTheorems := used.foldl (·.insert ·) s.usedTheorems
+    diag := { s.diag with
+      usedThmCounter := usedCounts.foldl add s.diag.usedThmCounter
+      triedThmCounter := triedCounts.foldl add s.diag.triedThmCounter
+      congrThmCounter := congrCounts.foldl add s.diag.congrThmCounter } }
 
 /-- Whether `n` is a simproc (`Simp.isSimproc`: its declaration has keys, or it is a builtin one). -/
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do

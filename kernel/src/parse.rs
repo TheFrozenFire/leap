@@ -1923,6 +1923,8 @@ pub mod trusted;
 mod transaction;
 #[path = "parse/views.rs"]
 mod views;
+#[path = "parse/query.rs"]
+mod query;
 #[path = "parse/pages.rs"]
 pub(crate) mod pages;
 pub use transaction::Checkpoint;
