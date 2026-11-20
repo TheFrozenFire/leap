@@ -761,7 +761,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `MVarId.refl`: an equation goal (its type in weak head normal form) closed by `Eq.refl` when its sides
     /// are definitionally equal.
-    fn mvar_refl(&mut self, g: u32) -> R<()> {
+    pub(in crate::elab) fn mvar_refl(&mut self, g: u32) -> R<()> {
         let t = self.goal_type(g);
         let t = self.m.whnf(t);
         let (f, args) = self.m.st_ref().app_args(t);
