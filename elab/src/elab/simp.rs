@@ -3466,22 +3466,50 @@ impl<C: Core> Elab<C> {
             "iota" => cfg.iota = b(self)?,
             "implicitDefEqProofs" => cfg.implicit_def_eq_proofs = b(self)?,
             "congrConsts" => cfg.congr_consts = b(self)?,
-            // The fields at their default value: true.
-            "zeta" | "beta" | "eta" | "proj" | "memoize" | "index" | "zetaUnused" | "letToHave"
-            | "bitVecOfNat" | "catchRuntime" | "warnExponents" => {
-                if !b(self)? {
-                    return err(format!("simp: `-{name}` is not supported"));
-                }
-            }
-            // The fields at their default value: false.
-            "ground" | "suggestions" | "locals" => {
-                if b(self)? {
-                    return err(format!("simp: `+{name}` is not supported"));
-                }
-            }
-            _ => return err(format!("simp: unknown configuration field `{name}`")),
+            _ => return self.simp_field_at_default(name, val),
         }
         Ok(())
+    }
+
+    /// A field of Lean's `Simp.Config` or `DSimp.Config` the native simp has no counterpart for: accepted at the
+    /// structure's default value (`field._default`), unsupported at another; a name neither structure has is an
+    /// unknown field.
+    fn simp_field_at_default(&mut self, name: &str, val: &Syntax) -> R<()> {
+        // An identifier, or the constructor name of a dot identifier `.c`.
+        let given = val.ident_name().or_else(|| (val.nargs() == 2 && val.arg(0).atom_val() == Some(".")).then(|| val.arg(1).ident_name()).flatten()).map(|n| {
+            let n = self.m.st().names.erase_macro_scopes(n);
+            self.m.st_ref().names.last_str(n).unwrap_or_default().to_string()
+        });
+        for st in ["Lean.Meta.Simp.Config", "Lean.Meta.DSimp.Config"] {
+            let proj = self.m.n(&format!("{st}.{name}"));
+            if self.m.find(proj).is_none() {
+                continue;
+            }
+            let dflt = self.m.n(&format!("{st}.{name}._default"));
+            // The default's value is the field's value under `id` (`id Bool Bool.false`).
+            let default = match self.m.find(dflt).map(|c| c.kind.clone()) {
+                Some(crate::env::Kind::Def { mut value, .. }) => {
+                    loop {
+                        let (f, args) = self.m.st_ref().app_args(value);
+                        match self.m.st_ref().const_name(f) {
+                            Some(c) if args.len() == 2 && self.m.st_ref().names.display(c) == "id" => value = args[1],
+                            _ => break,
+                        }
+                    }
+                    self.m.st_ref().const_name(value).and_then(|c| self.m.st_ref().names.last_str(c).map(|s| s.to_string()))
+                }
+                _ => None,
+            };
+            if given.is_some() && given == default {
+                return Ok(());
+            }
+            return err(match given.as_deref() {
+                Some("true") => format!("simp: `+{name}` is not supported"),
+                Some("false") => format!("simp: `-{name}` is not supported"),
+                _ => format!("simp: configuration field `{name}` is not supported at this value"),
+            });
+        }
+        err(format!("simp: unknown configuration field `{name}`"))
     }
 
     pub(super) fn simp_ctx(&mut self, only: bool, config: &Syntax, args: &Syntax, goal: u32, dsimp: bool) -> R<SimpCtx> {
@@ -3502,11 +3530,17 @@ impl<C: Core> Elab<C> {
                 self.add_local_thm(&mut ctx, c, false, false, Some(c), DEFAULT_PRIO)?;
             }
         }
-        // Local `attribute [-simp]` erasures of the scope, of a theorem or of a simproc.
+        // Local `attribute [-simp]` erasures of the scope, of a theorem or of a simproc; a definition's equation lemmas
+        // in the sets go with it (`SimpTheorems.eraseCore`).
         for &n in &self.scope.erased_simp.clone() {
             ctx.erased.insert(n);
             ctx.unfold.remove(&n);
             ctx.erased_simprocs.insert(n);
+            for &set in &ctx.sets {
+                if let Some((eqns, _)) = self.m.info().simp_set(set).and_then(|s| s.unfold_thms(n)) {
+                    ctx.erased.extend(eqns.iter().copied());
+                }
+            }
         }
         // The Lean simprocs of the call (`mkSimpContext`, `elabSimpArgs`): the simp sets and simprocs among the
         // arguments.
@@ -3593,11 +3627,15 @@ impl<C: Core> Elab<C> {
                     }
                     continue;
                 }
-                // A simp set by its attribute name.
+                // A simp set by its attribute name (`getSimpExtension?`, `Simp.getSimprocExtension?`): its theorems, which
+                // the native index has when the set has any, and its simprocs.
                 let n_plain = self.m.st_ref().names.erase_macro_scopes(n);
-                if self.m.info().simp_set(n_plain).is_some() {
-                    ctx.sets.push(n_plain);
-                    self.add_set_unfolds(&mut ctx, n_plain);
+                let indexed = self.m.info().simp_set(n_plain).is_some();
+                if indexed || self.lean_meta_simp_ext_registered(n_plain)? {
+                    if indexed {
+                        ctx.sets.push(n_plain);
+                        self.add_set_unfolds(&mut ctx, n_plain);
+                    }
                     lean_sets.push(n_plain);
                     continue;
                 }
