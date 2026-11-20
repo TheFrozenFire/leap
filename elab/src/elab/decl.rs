@@ -752,6 +752,11 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
+        // The corpus supplies the expanded target name for an anonymous instance.
+        if self.decl_short.is_anon() {
+            let user = self.private_to_user_name(self.decl_name);
+            self.decl_short = self.short_decl_name(user, true, false)?;
+        }
         self.level_names = self.scope.univs.clone();
 
         // Lean's `@[expose]`/`@[no_expose]` on the declaration.
@@ -790,29 +795,12 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Whether `stx` has an identifier naming `x`: `x` ends it or a prefix of it (macro scopes erased).
-    fn mentions_ident(&mut self, stx: &Syntax, x: Name) -> bool {
-        // `.n`, which the expected type can resolve to the function `T.n` itself.
-        if stx.kind() == self.k.dot_ident
-            && let Some(n) = stx.arg(1).ident_name()
-        {
-            let n = self.m.st().names.erase_macro_scopes(n);
-            let last = self.m.st_ref().names.last_str(x).map(str::to_string);
-            if last.is_some() && self.m.st_ref().names.last_str(n).map(str::to_string) == last {
-                return true;
-            }
-        }
-        if let Some(n) = stx.ident_name() {
-            let mut n = self.m.st().names.erase_macro_scopes(n);
-            while !n.is_anon() {
-                if self.name_is_suffix_of(x, n) {
-                    return true;
-                }
-                n = self.m.st().names.prefix(n);
-            }
-            return false;
-        }
-        stx.args().to_vec().iter().any(|a| self.mentions_ident(a, x))
+    /// Lean's `withAuxDecl` binds the function without registering it as a local instance.
+    pub(super) fn push_fun_local(&mut self, short: Name, full: Name, ty: Expr) -> u32 {
+        let f = self.m.push_local_raw(short, ty, None, BI::Default);
+        let id = self.m.fvar_id(f);
+        self.aux_rec_decls.push((id, full));
+        id
     }
 
     /// Lean's `declValToTerminationHint` and `elabTerminationHints`: the `termination_by` and `decreasing_by` of a
@@ -964,6 +952,7 @@ impl<C: Core> Elab<C> {
         if ty_stx.is_some() {
             self.log_header_errors(header, kind == DeclKind::Theorem, kind == DeclKind::Opaque, &binders)?;
         }
+        self.instance_header_reducibility(kind, decl_name, header, &modifiers.attrs);
         // Lean's `allUserLevelNames`: the universe names once the header is elaborated.
         let user_univs = self.level_names.clone();
         // Section variables of the declaration.
@@ -991,8 +980,7 @@ impl<C: Core> Elab<C> {
         self.set_exporting(self.exporting() && exposed);
         // Lean's `withFunLocalDecls`: the function as a local under its short name, for recursive calls: an
         // auxiliary declaration, no local instance, that tactics do not use as a hypothesis and Lean code sees as
-        // `.auxDecl` (a tactic may apply it to a recursive goal); made when the body names it or termination hints
-        // make the declaration recursive. The parameters come after it, introduced again from the header (Lean's
+        // `.auxDecl` (a tactic may apply it to a recursive goal). The parameters come after it, introduced again from the header (Lean's
         // `forallBoundedTelescope` with `cleanupAnnotations`), so that a parameter of the same name shadows it and
         // the value's binders have no `optParam`/`autoParam` annotations.
         let fun_local = {
@@ -1001,15 +989,7 @@ impl<C: Core> Elab<C> {
             let ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
             let c = self.m.ctx_erase(self.m.lctx(), &ids);
             self.m.set_lctx(c);
-            let short_base = self.m.st_ref().names.erase_macro_scopes(short);
-            let last = self.m.st_ref().names.part(short_base);
-            let field = self.m.st().names.mk(Name::ANON, last);
-            let recursive = self.mentions_ident(val, field) || !termination.is_none();
-            let f = (short != Name::ANON && recursive && !modifiers.nonrec).then(|| self.m.push_local_raw(short, t, None, BI::Default));
-            if let Some(f) = f {
-                let id = self.m.fvar_id(f);
-                self.aux_rec_decls.push((id, self.decl_name));
-            }
+            let f = (!modifiers.nonrec).then(|| self.push_fun_local(short, self.decl_name, t));
             let mut xs = Vec::with_capacity(bfvars.len());
             let mut rest = t;
             for _ in 0..bfvars.len() {
@@ -1026,7 +1006,7 @@ impl<C: Core> Elab<C> {
                 self.add_local_var_info(id, x);
             }
             bfvars = xs;
-            f.map(|f| self.m.fvar_id(f))
+            f
         };
         // Lean's `elabAsync`: with `Elab.async`, a theorem's proof is elaborated on a branch, the declaration
         // name generator forked (`mkChild`) when the header has no metavariables.

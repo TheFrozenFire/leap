@@ -54,8 +54,11 @@ case $# in
 esac
 git fetch -q origin
 schema=$(python3 "$here/snap-schema.py" rev origin/main)
+format=$(python3 "$here/export-format.py" rev HEAD)
 pairs=()
 for p in "${projects[@]}"; do
+  cmp <(printf '%s\n' "$format") "$stage/$p/modules/export-format"
+  cmp "$stage/$p/modules/export-format" "$stage/$p/snap/export-format"
   cmp "$(modules "$p")/modules.txt" "$stage/$p/modules/modules.txt"
   cmp "$(modules "$p")/imports.txt" "$stage/$p/modules/imports.txt"
   cmp "$stage/$p/modules/modules.txt" "$stage/$p/snap/modules.txt"

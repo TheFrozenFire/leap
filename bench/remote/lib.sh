@@ -58,6 +58,8 @@ role_type() { case $1 in worker-xl) echo xlarge ;; *) echo large ;; esac; }
 is_host() { [[ $1 == host-* ]]; }
 host_slice() { case $1 in host-k*) echo kp.slice ;; *) echo leap.slice ;; esac; }
 host_memory() { case $1 in host-k*) echo 10G ;; *) echo 14G ;; esac; }
+# host_jobs SLOT: parallel Lean and cargo jobs, matching kp.slice's 6-CPU quota so throttled jobs don't pile onto the load.
+host_jobs() { case $1 in host-k*) echo 6 ;; *) nproc ;; esac; }
 
 # host_run SLOT CMD...: CMD in the slot's slice and memory cap, at the slices' normal CPU weight; inside, heavy-run and
 # systemd-run run their command directly (the slot is the job's budget), and builds are for the one target.
@@ -67,6 +69,7 @@ host_run() {
   # The scope is named after the slot and the calling process (remote-$slot-$$-…), so that the caller can stop it: a
   # scope outlives the process that started it.
   REMOTE_HOST_SLOT=$slot PATH="$REMOTE_DIR/host-bin:$PATH" RUSTFLAGS=${RUSTFLAGS:--Ctarget-cpu=x86-64-v3} \
+    LEAN_NUM_THREADS="$(host_jobs "$slot")" CARGO_BUILD_JOBS="$(host_jobs "$slot")" \
     /usr/bin/systemd-run --user --scope -q --collect --unit="remote-$slot-$$-$(date +%s%N)" --slice="$(host_slice "$slot")" -p MemoryMax="$(host_memory "$slot")" \
     -p MemorySwapMax=0 "$@"
 }
@@ -578,6 +581,16 @@ shared_pin() {
   exec {fd}>&-
   [ -d "$GENERATIONS/$gen" ] || { say "generation $gen of the shared data is not published (in $GENERATIONS)"; return 1; }
   SHARED_PINNED=$gen
+}
+
+# shared_format_check SHA: whether the pinned generation's module exports and snapshots have the format SHA's exporter
+# writes (export-format.py); says why not. A revision run on another format reads data its exporter did not write.
+shared_format_check() {
+  local want have
+  want=$(python3 "$REMOTE_DIR/export-format.py" rev "$1") || return 1
+  have=$(python3 "$REMOTE_DIR/export-format.py" published "$GENERATIONS/$SHARED_PINNED") ||
+    { say "generation $SHARED_PINNED of the shared data has no export format"; return 1; }
+  [ "$want" = "$have" ] || { say "${1:0:12}'s exporter writes $want; generation $SHARED_PINNED of the shared data has $have"; return 1; }
 }
 
 # shared_unpin: let go of this process's pin, and remove the generations no one needs any longer.

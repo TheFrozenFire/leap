@@ -132,7 +132,7 @@ pub struct Scope {
     /// The `variable`s in scope, from `var_decls` and `var_uids`.
     pub vars: Vec<decl::Var>,
     /// The `set_option`s in force, in order, over the project's options (Lean's `Scope.opts`).
-    pub options: Vec<(String, String)>,
+    pub options: lean_meta::ScopeOptions,
 }
 
 /// The pending synthetic metavariables, oldest first, and their kinds: persistent, so that saving
@@ -303,6 +303,8 @@ pub struct Elab<C: Core> {
     /// Global simp lemmas, with the arguments left out, whose left side did not unify with a metavariable-free
     /// term in this declaration: unification at reducible transparency fails again on the same term.
     pub simp_unify_failed: rustc_hash::FxHashSet<(Name, u32, Expr)>,
+    /// The version of the reducibility statuses `simp_unify_failed` and `simp_param_deps` hold results for.
+    pub simp_red: u64,
     /// Simp's parameter information of metavariable-free functions, by function, number of arguments and
     /// transparency (as Lean's `getFunInfo` cache).
     pub simp_param_deps: rustc_hash::FxHashMap<(Expr, usize, crate::meta::Transparency), std::rc::Rc<Vec<simp::ParamDeps>>>,
@@ -360,6 +362,8 @@ pub struct Elab<C: Core> {
     pub compile_queue: Vec<(Vec<Name>, bool)>,
     /// The declaration's `afterCompilation` attributes, in source order.
     pub after_compile: Vec<(Name, crate::syntax::Syntax, AttrCtx)>,
+    /// Declarations whose class reducibility is checked after compilation-time attributes.
+    class_def_checks: Vec<(Name, Syntax)>,
     /// The declarations given an inline attribute (the kind as `InlineAttributeKind` numbers them), set before the
     /// command's definitions are compiled: by an attribute application (`true`) or Lean's `setInlineAttribute`.
     pub inline_marks: Vec<(Name, u8, bool)>,
@@ -581,6 +585,7 @@ impl<C: Core> Elab<C> {
             aux_decls: Vec::new(),
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
+            class_def_checks: Vec::new(),
             inline_marks: Vec::new(),
             extern_decls: Default::default(),
             implemented_by: Vec::new(),
@@ -619,6 +624,7 @@ impl<C: Core> Elab<C> {
             method_specs: Default::default(),
             pattern_refinement: None,
             simp_unify_failed: Default::default(),
+            simp_red: 0,
             simp_param_deps: Default::default(),
             simp_last_unify_failed: false,
             simp_const_thms: Default::default(),
@@ -676,7 +682,7 @@ impl<C: Core> Elab<C> {
         }
         // A file's declaration elaborates with its scope's options.
         if self.in_file {
-            for (k, v) in &self.scope.options {
+            for (k, v) in self.scope.options.iter() {
                 self.m.opts_mut().set(k, v);
             }
         }

@@ -856,14 +856,9 @@ impl<C: Core> Elab<C> {
         if si.field_names.contains(&f) {
             return Some(s);
         }
-        for p in &si.parents {
-            if p.subobject
-                && let Some(b) = self.find_field(p.struct_name, f)
-            {
-                return Some(b);
-            }
-        }
-        None
+        si.field_names.iter()
+            .filter_map(|&name| si.field(name)?.subobject)
+            .find_map(|parent| self.find_field(parent, f))
     }
 
     fn find_method(&mut self, s: Name, f: Name) -> R<Option<(Name, Name)>> {
