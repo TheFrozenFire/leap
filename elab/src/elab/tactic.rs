@@ -2677,6 +2677,10 @@ mod apply_tests {
         assert_eq!(m.assignment(inner), Some(version));
         assert!(m.checked_assign(outer, version).unwrap());
         assert_eq!(m.assignment(outer), Some(local));
+        assert_eq!(m.instantiate_mvars(pending_inner), local);
+        m.set_lctx(inner_ctx);
+        assert_eq!(m.instantiate_mvars(pending_inner), version);
+        assert_eq!(m.instantiate_mvars(pending_outer), version);
     }
 
     #[test]

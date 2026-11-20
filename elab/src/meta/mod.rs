@@ -1288,10 +1288,10 @@ impl Meta {
         for original in nodes.into_iter().rev() {
             let node = self.ctx_nodes[original.0 as usize];
             let decl = self.fvars[node.fvar as usize].clone();
-            let ty = self.instantiate_mvars(decl.ty);
+            let ty = self.instantiate_mvars_in(prefix, decl.ty);
             let ty = self.replace_local_versions(&changed, ty);
             let val = decl.val.map(|v| {
-                let v = self.instantiate_mvars(v);
+                let v = self.instantiate_mvars_in(prefix, v);
                 self.replace_local_versions(&changed, v)
             });
             if prefix == node.prev && ty == decl.ty && val == decl.val {
@@ -1317,7 +1317,7 @@ impl Meta {
     pub fn instantiate_mvar_decl_mvars(&mut self, m: u32) {
         let d = self.mdecl(m).clone();
         let (ctx, changes) = self.instantiate_lctx_mvars(d.lctx);
-        let ty = self.instantiate_mvars(d.ty);
+        let ty = self.instantiate_mvars_in(ctx, d.ty);
         let ty = self.replace_local_versions(&changes, ty);
         if ctx != d.lctx || ty != d.ty {
             self.redeclare_mvar(m, ty, ctx, d.kind, d.depth, d.user_name);
