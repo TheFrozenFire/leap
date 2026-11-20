@@ -23,6 +23,8 @@ A module that fails is stood in for by stock's export of it, so that its importe
 
 `OUT/inputs` holds the filtered stock module and metadata exports, parser input, source links, module owners and expected module list. Its kernel input exports only the external bootstrap imports: declarations of packages being built never enter the kernel base. `OUT/build` holds the combined build and module artifacts; `OUT/packages/P` holds each package's status rows and links to its artifacts. `OUT/summary.json` reports completeness and the headline: compatible modules built on own imports out of all selected modules, dependencies included. Dependency validation runs separately from the fast per-head regression lane, with the project import union before the complete Mathlib library.
 
+File builds load the Lake workspace once and use each module’s resolved build-type, package and library `leanOptions`. Weak options apply when the frontend or a header import has registered them. For a source tree assembled from several packages, `leap-elab build … OUT --lake-workspace DIR [MODULE...]` selects the workspace that owns the targets. The dependency harness supplies it for mixed builds.
+
 ## The numbers
 
 | number | what |
@@ -126,3 +128,5 @@ The per-head project regression board uses stock package imports. Dependency bui
 A module's macro declarations and parser and macro registrations are part of its output. Running a macro the project defines, in the same file or an own import, needs the compiler: `Meta.expand` runs executable IR from the dependencies' images only, and such a macro's use is a failure reason of its own on the board.
 
 A parser written in Lean (a `Parser` around a function of its own, like Mathlib's superscripts, or one whose definition is beyond the evaluator) runs on the meta layer from its dependency's IR, applied to our parsers where it takes parsers. `leap-elab parse-stage PROJECT EXPORT META STOCK OUT` measures the parse stage as the build runs it, with no stock state: the environment and the parser state start from the dependencies alone, each project module is parsed with the parser state its imports (our outputs) and its commands so far leave, every command is elaborated and its parser effects applied, and each command's tree and parser-state change are compared with stock's. `OUT/parse-stage.jsonl` has a line per module: identical, different, or blocked by the first command whose parser-state change the elaborator does not make yet (in the module or upstream).
+
+Build memory is measured in bytes of proportional set size (PSS). Each module’s status records its starting, ending and peak usage. `memory.json` gives the project peak. Its `peakPid` and `peakSample` identify the row in `memory-samples.jsonl` with the module, process IDs and contributions to that peak. A child sharing its parent’s address space before exec is listed with `sharedVmWith` and contributes zero additional bytes.

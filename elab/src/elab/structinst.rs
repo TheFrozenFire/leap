@@ -12,11 +12,13 @@ struct Field {
     val: FieldVal,
 }
 
-/// A field's value: a term, or (Lean's `ExpandedFieldVal.proj`) the field of the parent value given whole as the
-/// `i`-th lifted parent.
+/// The source of a flattened field in Lean's structure instance notation.
 enum FieldVal {
     Term(Syntax),
+    /// Project the field from the lifted parent at this index.
     Proj(usize),
+    /// Project the field from this explicit source local.
+    Source(Expr),
     /// A field a parent class's instance gives (`addParentInstanceFields`), taken as it is.
     Inferred(Expr),
 }
@@ -299,12 +301,13 @@ impl<C: Core> Elab<C> {
         let header = self.ctor_header(sname, sty)?;
         let (fields_expanded, mut lifted) = self.expand_parent_fields(sname, fields)?;
         fields = fields_expanded;
+        self.add_source_fields(sname, srcs, &mut fields)?;
         // Patterns bind omitted fields instead of taking defaults or filling them from instances.
         let use_defaults = !self.in_pattern || use_inhabited;
         let order = self.m.info().structures[&sname].resolution_order.clone();
         let top = Top { name: sname, ty: header.ty, order, use_defaults };
         if use_defaults {
-            for (n, e) in self.parent_instance_fields(&top, &fields, srcs, use_inhabited)? {
+            for (n, e) in self.parent_instance_fields(&top, &fields, use_inhabited)? {
                 fields.push(Field { name: n, val: FieldVal::Inferred(e) });
             }
         }
@@ -312,7 +315,7 @@ impl<C: Core> Elab<C> {
         let mut holes: Vec<(Name, Expr)> = Vec::new();
         let lctx = self.m.lctx();
         let r = (|| {
-            let (e, ids) = self.build_struct(&top, &header, &fields, srcs, &mut values, &mut holes, &mut lifted)?;
+            let (e, ids) = self.build_struct(&top, &header, &fields, &mut values, &mut holes, &mut lifted)?;
             self.resolve_defaults(&top, &header.levels, &header.params, &values, &holes, use_inhabited, ellipsis)?;
             // `finalize`: the constructors compacted, for the structure and its parents; the lifted parents bound
             // (substituted in a pattern).
@@ -637,11 +640,11 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `addParentInstanceFields`: for each parent class in resolution order whose fields are all missing and
     /// one of them still unfilled, the fields of a synthesized instance of it.
-    fn parent_instance_fields(&mut self, top: &Top, fields: &[Field], srcs: &[Expr], use_inhabited: bool) -> R<Vec<(Name, Expr)>> {
+    fn parent_instance_fields(&mut self, top: &Top, fields: &[Field], use_inhabited: bool) -> R<Vec<(Name, Expr)>> {
         let all = self.flat_fields(top.name);
         // The fields given, explicitly or by a source (Lean adds the sources' fields first, `addSourceFields`).
         let given: Vec<Name> = all.iter().copied()
-            .filter(|&f| fields.iter().any(|g| g.name == f) || self.sources_provide(srcs, f))
+            .filter(|&f| fields.iter().any(|g| g.name == f))
             .collect();
         if all.iter().all(|f| given.contains(f)) {
             return Ok(Vec::new());
@@ -721,22 +724,11 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
-    /// Whether field `f` belongs to structure `s` or one of its subobject parents.
-    fn struct_has_field(&self, s: Name, f: Name) -> bool {
-        let Some(si) = self.m.info().structures.get(&s) else { return false };
-        if si.field_names.contains(&f) {
-            return true;
-        }
-        si.fields.iter().any(|fi| fi.subobject.is_some_and(|p| self.struct_has_field(p, f)))
-    }
-
-    #[allow(clippy::too_many_arguments)]
     fn build_struct(
         &mut self,
         top: &Top,
         header: &CtorHeader,
         fields: &[Field],
-        srcs: &[Expr],
         values: &mut Vec<(Name, Expr)>,
         holes: &mut Vec<(Name, Expr)>,
         lifted: &mut [Lifted],
@@ -764,6 +756,10 @@ impl<C: Core> Elab<C> {
                         }
                         v
                     }
+                    FieldVal::Source(src) => {
+                        let v = self.mk_projection(src, fname)?;
+                        self.ensure_has_type(Some(d), v)?
+                    }
                     FieldVal::Proj(i) => {
                         let x = self.lifted_local(top, &mut lifted[i], &mut bound, values)?;
                         let e = self.mk_projection(x, fname)?;
@@ -775,8 +771,6 @@ impl<C: Core> Elab<C> {
                         e
                     }
                 }
-            } else if let Some(v) = self.field_from_sources(srcs, fname)? {
-                self.ensure_has_type(Some(d), v)?
             } else if top.use_defaults && bi == BI::Inst {
                 let d = self.normalize_field_type(d, top)?;
                 self.mk_inst_mvar(d)?
@@ -799,26 +793,25 @@ impl<C: Core> Elab<C> {
         Ok((self.m.st().beta(header.value, &args), bound))
     }
 
-    fn source_struct(&mut self, s: Expr) -> Option<Name> {
-        let t = self.m.infer(s).ok()?;
-        let t = self.m.whnf(t);
-        self.m.st().head_const(t)
-    }
-
-    /// Whether one of the sources provides field `f`.
-    fn sources_provide(&mut self, srcs: &[Expr], f: Name) -> bool {
-        srcs.iter().any(|&s| self.source_struct(s).is_some_and(|sn| self.struct_has_field(sn, f)))
-    }
-
-    fn field_from_sources(&mut self, srcs: &[Expr], f: Name) -> R<Option<Expr>> {
-        for &s in srcs {
-            let Some(sn) = self.source_struct(s) else { continue };
-            if self.struct_has_field(sn, f) {
-                // A source supplies the projection itself, including any field binders.
-                return self.mk_projection(s, f).map(Some);
+    /// Supply each missing flat field from the first explicit source that has that field.
+    fn add_source_fields(&mut self, target: Name, sources: &[Expr], fields: &mut Vec<Field>) -> R<()> {
+        if sources.is_empty() { return Ok(()); }
+        let mut missing: rustc_hash::FxHashSet<_> = self.flat_fields(target).into_iter().collect();
+        for field in fields.iter() {
+            missing.remove(&field.name);
+        }
+        for &src in sources {
+            if missing.is_empty() { break; }
+            let ty = self.m.infer(src)?;
+            let ty = self.m.whnf(ty);
+            let Some(s) = self.m.st_ref().head_const(ty) else { continue };
+            for name in self.flat_fields(s) {
+                if missing.remove(&name) {
+                    fields.push(Field { name, val: FieldVal::Source(src) });
+                }
             }
         }
-        Ok(None)
+        Ok(())
     }
 
     /// Fill missing fields from their default-value functions, whose explicit
