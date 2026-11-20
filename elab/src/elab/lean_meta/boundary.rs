@@ -1684,16 +1684,18 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     super::info::freeze_command_trees(rt, s_ref)?;
     let trees0 = rt.host.elab().info.trees.len();
     rt.host.elab().info_readers += 1;
-    let r = super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| {
-        super::options::with_native_from(rt, outer_options, opts, |rt| {
-            let el = rt.host.elab();
-            if let Err(ex) = el.elab_nested_command(stx) {
-                if let crate::meta::Ex::Error(_) = ex && let Some(report) = el.m.take_kernel_report() {
-                    return Ok(Some(report));
+    let r = super::env::with_forwarded_declarations(rt, consts0, |rt| {
+        super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| {
+            super::options::with_native_from(rt, outer_options, opts, |rt| {
+                let el = rt.host.elab();
+                if let Err(ex) = el.elab_nested_command(stx) {
+                    if let crate::meta::Ex::Error(_) = ex && let Some(report) = el.m.take_kernel_report() {
+                        return Ok(Some(report));
+                    }
+                    el.with_ref(&stx.to_syntax(), |el| el.log_exception(&ex))?;
                 }
-                el.with_ref(&stx.to_syntax(), |el| el.log_exception(&ex))?;
-            }
-            Ok(None)
+                Ok(None)
+            })
         })
     });
     rt.host.elab().info_readers -= 1;

@@ -269,6 +269,8 @@ pub struct Exts {
     pub epoch: usize,
     /// The epoch of the environment returned to the native caller.
     current_epoch: usize,
+    /// Published native declarations already visible to frames of the current forwarded command.
+    forwarded_prefix: Option<usize>,
     /// A constants epoch normally extends its immediate predecessor. A fork records the
     /// earlier environment that the caller restored before adding the next declaration.
     forks: im::OrdMap<usize, usize>,
@@ -531,6 +533,7 @@ fn opaque(what: usize) -> O {
 
 /// The environment of module `module`, retained independently of the current epoch's lookup cache.
 pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
+    sync_forwarded_declarations(rt);
     if let Some(o) = rt.host.exts.envs.get(&module.0) {
         return Ok(o.clone());
     }
@@ -1210,6 +1213,32 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R
     Ok(dropped.into_iter().map(Name).collect())
 }
 
+/// A nested native command shares its declaration environment with every Lean frame it enters.
+/// Record the prefix at entry so a frame retains precisely the declarations published by then.
+pub(super) fn with_forwarded_declarations<C: Core, T>(
+    rt: &mut Rt<H<C>>, start: usize, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
+) -> R<T> {
+    let outer = rt.host.exts.forwarded_prefix.replace(start);
+    let result = f(rt);
+    if result.is_ok() { sync_forwarded_declarations(rt); }
+    rt.host.exts.forwarded_prefix = outer;
+    result
+}
+
+fn sync_forwarded_declarations<C: Core>(rt: &mut Rt<H<C>>) {
+    let Some(from) = rt.host.exts.forwarded_prefix else { return };
+    let elab = rt.host.elab();
+    let module = elab.module;
+    let end = elab.effects.consts.len();
+    if from == end { return; }
+    let names: Vec<_> = elab.effects.consts[from.min(end)..].iter().map(|c| c.name).collect();
+    rt.host.exts.forwarded_prefix = Some(end);
+    let current = rt.host.exts.current_epoch;
+    if names.iter().any(|n| rt.host.exts.added_at.get(&n.0).is_none_or(|b| !rt.host.exts.sees_epoch(current, b.epoch))) {
+        rt.host.exts.enter_constants_epoch(module, current, &names);
+    }
+}
+
 /// A command Lean code elaborated natively (the Lean caller's Command state reference `state_ref`) added constants
 /// `names`, starting from the module's extension states `before`: a new constants epoch, at which the caller's
 /// environment sees them, what Lean code added under the command and the extension states it left; an earlier
@@ -1217,6 +1246,8 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R
 pub fn forwarded_constants<C: Core>(rt: &mut Rt<H<C>>, before: ForwardedStart, names: &[Name], state_ref: O) {
     let parent = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
     let module = rt.host.elab().module;
+    let current = rt.host.exts.current_epoch;
+    let parent = if rt.host.exts.sees_epoch(current, parent) { current } else { parent };
     let epoch = rt.host.exts.enter_constants_epoch(module, parent, names);
     set_state_epoch(rt, state_ref, epoch);
     rt.host.exts.forwarded.push(Forwarded { epoch, base: before.0, carried: before.1 });
