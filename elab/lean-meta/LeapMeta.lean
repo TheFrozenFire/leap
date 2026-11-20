@@ -40,8 +40,9 @@ def moduleOptions (env : Environment) (settings : String) : IO (Array (String ×
     let key := entry.name.toName
     let name := key.replacePrefix `weak .anonymous
     let imported := (decls.find? name).any fun decl =>
-      (env.getModuleIdxFor? decl.declName).isSome ||
-        (privateModule? decl.declName).any fun m => (env.getModuleIdx? m).isSome
+      let owner := env.getModuleIdxFor? decl.declName <|> (privateModule? decl.declName).bind env.getModuleIdx?
+      owner.any fun i =>
+        env.header.modules[i.toNat]!.irPhases != .runtime || getIRPhases env decl.declName != .runtime
     unless entry.frontend || imported do
       if key.getRoot == `weak then continue
       throw <| IO.userError s!"invalid -D parameter, unknown configuration option '{name}'"
