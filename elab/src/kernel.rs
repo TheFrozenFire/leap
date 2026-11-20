@@ -435,11 +435,11 @@ impl FromKernel {
             }
             Univ::Max(a, b) => {
                 let (a, b) = (self.level(st, k, a), self.level(st, k, b));
-                st.lv.max(a, b)
+                st.lv.max_raw(a, b)
             }
             Univ::IMax(a, b) => {
                 let (a, b) = (self.level(st, k, a), self.level(st, k, b));
-                st.lv.imax(a, b)
+                st.lv.imax_raw(a, b)
             }
             Univ::Param(n) => {
                 let n = self.name(st, k, n);
