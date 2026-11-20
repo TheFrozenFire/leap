@@ -788,10 +788,35 @@ pub fn dec(o: O) {
             if (*o).rc > 1 {
                 (*o).rc -= 1;
             } else if (*o).rc == 1 {
-                free_rec(o);
+                free_unique(o);
             }
         }
     }
+}
+
+/// Free `o` (reference count 1): directly when it is a small constructor whose fields all outlive it, the common case,
+/// else through [`free_rec`].
+#[inline(never)]
+unsafe fn free_unique(o: O) {
+    #[cfg(not(feature = "rc-check"))]
+    unsafe {
+        let sz = (*o).cs_sz as usize;
+        if (*o).tag <= MAX_CTOR_TAG && sz <= SMALL {
+            let n = ctor_num_objs(o);
+            let last = |c: O| !is_scalar(c) && !c.is_null() && (*c).rc == 1;
+            if !(0..n).any(|i| last(ctor_get(o, i))) {
+                for i in 0..n {
+                    let c = ctor_get(o, i);
+                    if !is_scalar(c) && !c.is_null() && (*c).rc > 1 {
+                        (*c).rc -= 1;
+                    }
+                }
+                raw_free(o, sz);
+                return;
+            }
+        }
+    }
+    unsafe { free_rec(o) }
 }
 /// `lean_is_exclusive`: the only reference, so that it may be updated in place.
 #[inline(always)]
@@ -1014,6 +1039,32 @@ mod tests {
         unsafe {
             *(cell as *mut *mut u8) = f.heads[bytes / 8];
             f.heads[bytes / 8] = cell as *mut u8;
+        }
+    }
+
+    #[cfg(not(feature = "rc-check"))]
+    #[test]
+    fn a_unique_constructor_frees_directly_or_with_its_last_children() {
+        unsafe {
+            let shared = alloc_ctor(0, 0, 8);
+            inc(shared);
+            let leaf = alloc_ctor(1, 0, 0);
+            // A constructor whose fields outlive it: the shared one loses a reference, the scalar is untouched.
+            let direct = alloc_ctor(0, 2, 0);
+            ctor_set(direct, 0, shared);
+            ctor_set(direct, 1, bx(3));
+            dec(direct);
+            assert_eq!((*shared).rc, 1);
+            // One whose fields die with it: all three cells go back to their free lists.
+            let parent = alloc_ctor(0, 2, 0);
+            ctor_set(parent, 0, shared);
+            ctor_set(parent, 1, leaf);
+            let (shared_cell, leaf_cell, parent_cell) = (shared as *mut u8, leaf as *mut u8, parent as *mut u8);
+            dec(parent);
+            let heads = small_lists().0;
+            assert_eq!(*heads.add(2), shared_cell);
+            assert_eq!(*heads.add(1), leaf_cell);
+            assert_eq!(*heads.add(3), parent_cell);
         }
     }
 

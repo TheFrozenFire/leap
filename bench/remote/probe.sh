@@ -33,6 +33,8 @@ else
   vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/code/leap-scratch/probe-target
   shared_read_lock
   sync_shared "$id" >> "$out/vm.log" 2>&1
+  native_objects_get "$id" >> "$out/vm.log" 2>&1
+  vm_ssh "$id" "touch /home/agent/validate/.native-marker-probe"
   echo "shared data generation $(shared_generation)" >> "$out/vm.log"
   shared_read_unlock
   vm_rsync "$id" "$repo/bench/validate-part.sh" "$id:/home/agent/validate/"
@@ -75,5 +77,6 @@ if [ "$part" = term ] && grep -q 'rebuild it with build-meta' "$out/term.log"; t
 fi
 EOF
 done
+native_objects_put "$id" /home/agent/validate/.native-marker-probe
 is_host "$id" || vm_rsync "$id" -am --include='*/' --include='*.log' --include='gate.jsonl' --include='elab.jsonl' --include='corpus.jsonl' \
   --include='/files/*/status.jsonl' --include='/rc-check/*/status.jsonl' --include='/rc-check/*.report' --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$vout/" "$out/"

@@ -168,6 +168,35 @@ vm_setup() {
   [ "$free" -ge "$FREE_MIN_GB" ] || { say "$id has $free GB of disk free after removing what can be made again, below $FREE_MIN_GB GB"; return 1; }
 }
 
+# The native code objects leap-elab compiles (~/.cache/leap/native/objects) are content-addressed and each written once
+# by rename, so a copy from any machine is valid: the pool shares them through the host's store. A VM gets the host's
+# objects used in the last three days before it works (native_objects_get, skipped while the store is as at its last
+# copy there) and gives back those it made (native_objects_put).
+NATIVE_OBJECTS=$HOME/.cache/leap/native/objects
+native_objects_get() {
+  local id=$1 sig list
+  ! is_host "$id" || return 0
+  mkdir -p "$NATIVE_OBJECTS"
+  sig="$(ls "$NATIVE_OBJECTS" | wc -l) $(find "$NATIVE_OBJECTS" -maxdepth 1 -name '*.o' -printf '%T@\n' | sort -n | tail -1)"
+  [ "$(cat "$R/shared/$id-native" 2>/dev/null)" != "$sig" ] || return 0
+  list=$(mktemp)
+  (cd "$NATIVE_OBJECTS" && find . -maxdepth 1 -name '*.o' \( -atime -3 -o -mtime -3 \) -printf '%f\n') > "$list"
+  vm_ssh "$id" "mkdir -p /home/agent/leap-cache/native/objects" &&
+    vm_rsync "$id" -a --ignore-existing --files-from="$list" "$NATIVE_OBJECTS/" "$id:/home/agent/leap-cache/native/objects/" &&
+    echo "$sig" > "$R/shared/$id-native"
+  rm -f "$list"
+}
+# native_objects_put ID MARKER: the objects VM ID made since its file MARKER (a path there), into the host's store.
+native_objects_put() {
+  local id=$1 marker=$2 list
+  ! is_host "$id" || return 0
+  list=$(mktemp)
+  vm_ssh "$id" "cd /home/agent/leap-cache/native/objects 2> /dev/null && find . -maxdepth 1 -name '*.o' -newer $marker -printf '%f\n' || true" > "$list" &&
+    { [ ! -s "$list" ] || vm_rsync "$id" -a --ignore-existing --files-from="$list" "$id:/home/agent/leap-cache/native/objects/" "$NATIVE_OBJECTS/"; } ||
+    say "could not copy $id's new native objects to the host"
+  rm -f "$list"
+}
+
 # vm_failed ID REASON: record that VM ID failed a job through no fault of the job (a dropped connection, a failed
 # preparation, a crash); a second failure within a day moves it to quarantine.
 vm_failed() {
