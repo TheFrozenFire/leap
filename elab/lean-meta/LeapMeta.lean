@@ -538,14 +538,14 @@ def cachedAuxLemma (s : AuxLemmas) (type : Expr) (isPrivate defeq : Bool) : Name
 
 /-- The `Simp.Config` of a native simp run: Lean's default (`Simp.neutralConfig` when `neutral`) with the run's
 settings. -/
-def simpConfig (neutral implicitDefEqProofs' useDsimp failIfUnchanged' zetaDelta' zetaUnused' iota' contextual' unfoldPartialApp' autoUnfold' decide' arith' : Bool)
+def simpConfig (neutral implicitDefEqProofs' useDsimp failIfUnchanged' zetaDelta' zetaUnused' iota' contextual' unfoldPartialApp' autoUnfold' decide' arith' instances' : Bool)
     (maxSteps' maxDischargeDepth' : Nat) : Simp.Config :=
   let c : Simp.Config := if neutral then Simp.neutralConfig else {}
   let c := { c with maxSteps := maxSteps', maxDischargeDepth := maxDischargeDepth', «dsimp» := useDsimp }
   let c := { c with implicitDefEqProofs := implicitDefEqProofs' }
   let c := { c with failIfUnchanged := failIfUnchanged', zetaDelta := zetaDelta', zetaUnused := zetaUnused', iota := iota' }
   let c := { c with contextual := contextual', unfoldPartialApp := unfoldPartialApp', autoUnfold := autoUnfold' }
-  { c with «decide» := decide', arith := arith' }
+  { c with «decide» := decide', arith := arith', instances := instances' }
 
 /-- The `pre` step (`kind` 0) or `post` step of the native simp run whose callback runs, on `e`. The host replaces
 it; the body uses every argument so that the compiler keeps them all. -/
@@ -1703,6 +1703,10 @@ def computedFieldsCommand : Command.CommandElab := fun block => do
         matchAlts := ⟨cf[4]⟩ : Command.ComputedFieldView }
     { (default : Command.InductiveView) with declName := type[0].getId, computedFields }
   Command.applyComputedFields views
+
+/-- Save the Markdown comment of a native declaration in the current module's documentation extension. -/
+def markdownDocCommand : Command.CommandElab := fun stx =>
+  addMarkdownDocString stx[0].getId ⟨stx[1]⟩
 
 /-- Lean's delta deriving for the definition `declName` (`elabMutualDef`'s `processDeriving`): each class of its
 `deriving` clause (`classes`, `derivingClass` syntax), as a command. -/

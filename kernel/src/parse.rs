@@ -194,6 +194,8 @@ pub struct Input {
     /// The unsafe or partial definition records read so far of a mutual
     /// block whose members are still to come.
     clique: Option<Clique>,
+    /// The module views of a file build.
+    views: views::ModuleViews,
 }
 /// Definition records sharing an `all` list of several names, which Lean
 /// adds as one unsafe or partial mutual block. Members follow each other
@@ -250,6 +252,7 @@ impl Input {
             transaction_failed: false,
             string_package: false,
             clique: None,
+            views: views::ModuleViews::default(),
         }
     }
     pub fn name(&self, v: Value<'_>) -> Result<Name> {
@@ -482,6 +485,7 @@ impl Input {
                     c.literal(b"}}")?;
                     let len = c.line_end()?;
                     self.names.fresh(id)?;
+                    self.read_name_part(part);
                     (self.env.str_name(pre, part), len)
                 } else {
                     c.literal(b",\"num\":{\"i\":")?;
@@ -536,7 +540,10 @@ impl Input {
         }
         let p = self.name_index(&prefix)?;
         let n = match part {
-            NamePart::Str(part) => self.env.str_name(p, &part),
+            NamePart::Str(part) => {
+                self.read_name_part(&part);
+                self.env.str_name(p, &part)
+            }
             NamePart::Num(i) => self.env.num_name(p, i),
         };
         self.names.insert(id, n);
@@ -779,6 +786,7 @@ impl Input {
         value: Option<Expr>,
         theorem: bool,
     ) -> Result<()> {
+        self.reject_copy_name(d.name)?;
         if self.env.decls.contains_key(&d.name) {
             return Err(
                 crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
@@ -845,6 +853,7 @@ impl Input {
         let scope: Vec<(Name, usize)> =
             decls.iter().map(|(d, _)| (d.name, d.params.len())).collect();
         for (d, value) in &decls {
+            self.reject_copy_name(d.name)?;
             if self.env.decls.contains_key(&d.name) {
                 return Err(
                     crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
@@ -1912,6 +1921,8 @@ mod tests {
 pub mod trusted;
 #[path = "parse/transaction.rs"]
 mod transaction;
+#[path = "parse/views.rs"]
+mod views;
 #[path = "parse/pages.rs"]
 pub(crate) mod pages;
 pub use transaction::Checkpoint;
