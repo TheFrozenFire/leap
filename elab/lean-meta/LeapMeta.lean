@@ -186,8 +186,13 @@ def logCommandError (ref : Syntax) (msg : String) : Command.CommandElabM Unit :=
 def commandErrorAt (ref : Syntax) (text : String) : BaseIO Message := do
   let (name, file) ← fileRef.get
   let pos := ref.getPos?.getD 0
-  return { fileName := name, pos := file.toPosition pos, endPos := file.toPosition (ref.getTailPos?.getD pos),
-    severity := .error, data := text }
+  return {
+    fileName := name
+    pos := file.toPosition pos
+    endPos := file.toPosition (ref.getTailPos?.getD pos)
+    severity := .error
+    data := text
+  }
 
 /-- Report the inductive universe inference warning with the command's pretty-printing options. -/
 def inductiveUniverseWarning (levels : Array Level) : Command.CommandElab := fun ref => withRef ref do
@@ -1737,6 +1742,11 @@ def inductiveRanges : Command.CommandElab := fun refs => do
 def inductiveDeprecatedSyntax : Command.CommandElab := fun keyword =>
   Linter.logLintIf Linter.linter.deprecated keyword
     "`inductive ... :=` has been deprecated in favor of `inductive ... where`"
+
+/-- Capture the constructor realization environments after the block's final attributes. -/
+def enableCtorRealizations : Command.CommandElab := fun names => Command.liftCoreM do
+  for id in names.getArgs do
+    enableRealizationsForConst id.getId
 
 /-- Check a mutual block's declaration and constructor documentation in declaration order. -/
 def inductiveDocs : Command.CommandElab := fun block => Command.liftTermElabM do

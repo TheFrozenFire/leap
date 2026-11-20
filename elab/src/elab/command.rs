@@ -35,7 +35,13 @@ pub enum HandlerCommand {
     Elaborate(Stx),
     /// Resume the handler after the preceding target's declarations have entered the environment.
     Derive { class: Name, targets: std::vec::IntoIter<Name> },
-    InductiveDocsAndAttrs { docs: Vec<Syntax>, attributes: Vec<(Name, Vec<Syntax>)> },
+    FinishInductive { docs: Vec<Syntax>, attributes: Vec<(Name, Vec<Syntax>)>, binders: Vec<InductiveBinder> },
+}
+
+pub struct InductiveBinder {
+    name: Name,
+    id: Syntax,
+    constructor: bool,
 }
 
 /// The deriving handler's namespace and the visibility set by `applyDerivingHandlers`.
@@ -94,8 +100,8 @@ impl<C: Core> Elab<C> {
         }
         let result = match cmd {
             HandlerCommand::Elaborate(stx) => self.elab_command(&stx),
-            HandlerCommand::InductiveDocsAndAttrs { docs, attributes } => {
-                self.inductive_docs_and_attrs(&docs, &attributes).and_then(|()| self.finish_command())
+            HandlerCommand::FinishInductive { docs, attributes, binders } => {
+                self.finish_inductive(&docs, &attributes, &binders).and_then(|()| self.finish_command())
             }
             HandlerCommand::Derive { class, targets } => {
                 self.derive_targets(class, targets).and_then(|()| self.finish_command())
@@ -902,8 +908,10 @@ impl<C: Core> Elab<C> {
         let result = (|| {
             self.derive_block(cmds, &names)?;
             let mut docs = Vec::new();
+            let mut binders = Vec::new();
             for (cmd, &name) in cmds.iter().zip(&names) {
                 let d = cmd.arg(1);
+                binders.push(InductiveBinder { name, id: d.arg(1), constructor: false });
                 let doc = cmd.arg(0).arg(0);
                 if doc.nargs() > 0 {
                     docs.push(self.inductive_doc(name, d.arg(1), d.arg(2).arg(0), doc.arg(0)));
@@ -911,30 +919,33 @@ impl<C: Core> Elab<C> {
                 if d.kind() == self.k.structure {
                     let ctor = d.arg(4).arg(1).arg(0);
                     let doc = ctor.arg(0).arg(0);
-                    if doc.nargs() > 0 && let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.find(name).map(|c| &c.kind) {
-                        docs.push(self.inductive_doc(ctors[0], ctor.arg(1), ctor.arg(2), doc.arg(0)));
+                    let id = ctor.arg(1);
+                    if id.is_ident() {
+                        let n = self.structure_ctor_name(name, &d.arg(4))?;
+                        if doc.nargs() > 0 {
+                            docs.push(self.inductive_doc(n, id.clone(), ctor.arg(2), doc.arg(0)));
+                        }
+                        Self::collect_ctor_binder(&mut binders, n, id);
                     }
                 } else {
                     for ctor in d.arg(4).args() {
                         let leading = ctor.arg(0);
                         let mods = ctor.arg(2);
                         let doc = if leading.nargs() > 0 { leading } else { mods.arg(0) };
+                        let id = ctor.arg(3);
+                        let n = self.user_ctor_name(name, &id, &mods);
                         if doc.nargs() > 0 {
-                            let id = ctor.arg(3);
-                            let n = self.user_ctor_name(name, &id, &mods);
-                            docs.push(self.inductive_doc(n, id, ctor.arg(4).arg(0), doc.arg(0)));
+                            docs.push(self.inductive_doc(n, id.clone(), ctor.arg(4).arg(0), doc.arg(0)));
                         }
+                        Self::collect_ctor_binder(&mut binders, n, id);
                     }
                 }
             }
             let attributes: Vec<_> = names.into_iter().zip(attrs).collect();
-            if docs.is_empty() && attributes.iter().all(|(_, a)| a.is_empty()) {
-                return Ok(());
-            }
             if self.effects.commands.is_empty() {
-                self.inductive_docs_and_attrs(&docs, &attributes)
+                self.finish_inductive(&docs, &attributes, &binders)
             } else {
-                self.queue_handler_command(HandlerCommand::InductiveDocsAndAttrs { docs, attributes });
+                self.queue_handler_command(HandlerCommand::FinishInductive { docs, attributes, binders });
                 Ok(())
             }
         })();
@@ -942,11 +953,18 @@ impl<C: Core> Elab<C> {
         result
     }
 
+    fn collect_ctor_binder(binders: &mut Vec<InductiveBinder>, name: Name, id: Syntax) {
+        use crate::syntax::Info;
+        if matches!(id.1, Info::Orig { .. } | Info::Synth { canonical: true, .. }) {
+            binders.push(InductiveBinder { name, id, constructor: true });
+        }
+    }
+
     fn inductive_doc(&self, name: Name, reference: Syntax, binders: Syntax, doc: Syntax) -> Syntax {
         Syntax::node(self.k.null, vec![Syntax::ident(name), reference, binders, doc])
     }
 
-    fn inductive_docs_and_attrs(&mut self, docs: &[Syntax], attrs: &[(Name, Vec<Syntax>)]) -> R<()> {
+    fn finish_inductive(&mut self, docs: &[Syntax], attrs: &[(Name, Vec<Syntax>)], binders: &[InductiveBinder]) -> R<()> {
         if !docs.is_empty() {
             let block = Syntax::node(self.k.null, vec![Syntax::ident(attrs[0].0), Syntax::node(self.k.null, docs.to_vec())]);
             self.lean_builtin_command("Leap.inductiveDocs", "inductive documentation", false, &block.to_stx())?;
@@ -957,7 +975,28 @@ impl<C: Core> Elab<C> {
             self.decl_attrs = false;
             applied?;
         }
-        Ok(())
+        self.with_save_info_context(|me| {
+            let mut constructors = Vec::new();
+            for binder in binders {
+                if me.info.enabled {
+                    let lparams = me.m.env().get(binder.name)
+                        .ok_or_else(|| Ex::Error(format!("unknown declaration '{}'", me.m.st_ref().names.display(binder.name)).into()))?
+                        .lparams.clone();
+                    let levels: Vec<_> = lparams.into_iter().map(|p| me.m.st().lv.param(p)).collect();
+                    let c = me.m.st().cnst(binder.name, &levels);
+                    me.add_term_info(&binder.id, c, None, None, super::info_tree::Elaborator::Anonymous, true);
+                }
+                if binder.constructor {
+                    me.equation_views.enable(binder.name, &me.m.info().red);
+                    constructors.push(Syntax::ident(binder.name));
+                }
+            }
+            if !constructors.is_empty() && super::lean_meta::in_file_build() {
+                let names = Syntax::node(me.k.null, constructors);
+                me.lean_builtin_command("Leap.enableCtorRealizations", "constructor realizations", false, &names.to_stx())?;
+            }
+            Ok(())
+        })
     }
 
     /// `addDecl`'s `addAsAxiom` for an inductive block the kernel refused, against follow-up errors: the first of the

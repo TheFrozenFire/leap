@@ -16,7 +16,7 @@ struct DeclRef {
 }
 
 impl<C: Core> Elab<C> {
-    pub(super) fn structure_ctor_name(&mut self, owner: Name, block: &Syntax) -> R<Name> {
+    pub(in crate::elab) fn structure_ctor_name(&mut self, owner: Name, block: &Syntax) -> R<Name> {
         let force_private = self.module_file && block.arg(2).arg(0).args().iter().any(|f| f.arg(0).arg(2).has_atom("private"));
         let opt = block.arg(1);
         let (id, private) = if opt.nargs() == 0 {

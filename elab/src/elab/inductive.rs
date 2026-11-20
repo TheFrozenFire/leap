@@ -181,6 +181,7 @@ impl<C: Core> Elab<C> {
         let mut structures = Vec::new();
         for (vi, v) in views.iter().enumerate() {
             let (name, ind, nindices) = (v.name, inds[vi], nindices_of[vi]);
+            self.add_local_var_info(&v.d.arg(1), ind);
             let ind_params = self.m.st().apps(ind, &params);
             let mut ctors = Vec::new();
             let cs = match v.ctors {
@@ -383,51 +384,26 @@ impl<C: Core> Elab<C> {
         let mut overrides = Vec::new();
         for (i, b) in binders.iter().enumerate() {
             let k = b.kind();
-            let parsed: Option<(Vec<Name>, BI)> = if k == self.k.explicit_binder {
-                if b.arg(2).nargs() == 0 && b.arg(3).nargs() == 0 {
-                    let ids: Option<Vec<Name>> = b.arg(1).args().iter().map(|a| a.ident_name()).collect();
-                    ids.map(|v| (v, BI::Default))
-                } else {
-                    None
-                }
-            } else if k == self.k.implicit_binder {
-                if b.arg(2).nargs() == 0 {
-                    let ids: Option<Vec<Name>> = b.arg(1).args().iter().map(|a| a.ident_name()).collect();
-                    ids.map(|v| (v, BI::Implicit))
-                } else {
-                    None
-                }
-            } else if k == self.k.strict_implicit_binder {
-                if b.arg(2).nargs() == 0 {
-                    let ids: Option<Vec<Name>> = b.arg(1).args().iter().map(|a| a.ident_name()).collect();
-                    ids.map(|v| (v, BI::StrictImplicit))
-                } else {
-                    None
-                }
-            } else if k == self.k.inst_binder {
-                if b.arg(1).nargs() == 0 {
-                    b.arg(2).ident_name().map(|id| (vec![id], BI::Inst))
-                } else {
-                    None
-                }
+            let (ids, bi) = if k == self.k.explicit_binder && b.arg(2).nargs() == 0 && b.arg(3).nargs() == 0 {
+                (b.arg(1).args().to_vec(), BI::Default)
+            } else if k == self.k.implicit_binder && b.arg(2).nargs() == 0 {
+                (b.arg(1).args().to_vec(), BI::Implicit)
+            } else if k == self.k.strict_implicit_binder && b.arg(2).nargs() == 0 {
+                (b.arg(1).args().to_vec(), BI::StrictImplicit)
+            } else if k == self.k.inst_binder && b.arg(1).nargs() == 0 {
+                (vec![b.arg(2)], BI::Inst)
             } else {
-                None
-            };
-            let Some((ids, bi)) = parsed else {
                 return Ok((binders[i..].to_vec(), overrides));
             };
-            let mut decls = Vec::with_capacity(ids.len());
-            for id in &ids {
-                if let Some(fid) = self.m.ctx_find_name(lctx, *id)
-                    && !field_ids.contains(&fid)
-                {
-                    decls.push(fid);
-                }
-            }
-            if decls.len() != ids.len() {
+            let decls: Option<Vec<_>> = ids.iter().map(|id| {
+                self.m.ctx_find_name(lctx, id.ident_name()?).filter(|fid| !field_ids.contains(fid))
+            }).collect();
+            let Some(decls) = decls else {
                 return Ok((binders[i..].to_vec(), overrides));
-            }
-            for fid in decls {
+            };
+            for (id, fid) in ids.iter().zip(decls) {
+                let x = self.m.st().fvar(fid);
+                self.add_term_info(id, x, None, None, super::info_tree::Elaborator::Anonymous, false);
                 let Some(idx) = struct_params.iter().position(|&p| self.m.fvar_id(p) == fid) else {
                     return err("Only parameters appearing in the declaration header may have their binders kinds be overridden\n\nHint: If this is not intended to be an override, use a binder with a type: for example, `(x : _)`");
                 };
