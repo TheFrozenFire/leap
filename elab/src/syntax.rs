@@ -47,11 +47,28 @@ impl Syntax {
     pub fn with_info(node: Node, info: Info) -> Syntax {
         Syntax(Rc::new(node), info)
     }
-    fn head_info(&self) -> Option<Info> {
+    pub(crate) fn head_info(&self) -> Option<Info> {
         match (&*self.0, self.1) {
             (Node::Missing, _) => None,
             (Node::Node(_, args), Info::None) => args.iter().find_map(Syntax::head_info),
             (_, info) => Some(info),
+        }
+    }
+
+    fn tail_info(&self) -> Option<Info> {
+        match (&*self.0, self.1) {
+            (Node::Missing, _) => None,
+            (Node::Node(_, args), Info::None) => args.iter().rev().find_map(Syntax::tail_info),
+            (_, info) => Some(info),
+        }
+    }
+
+    pub(crate) fn range_with_trailing(&self) -> Option<std::ops::Range<u32>> {
+        let start = self.head_pos()?;
+        match self.tail_info()? {
+            Info::Orig { trail, .. } => Some(start..trail),
+            Info::Synth { end, .. } => Some(start..end),
+            Info::None => None,
         }
     }
 

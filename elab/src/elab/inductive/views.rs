@@ -62,6 +62,8 @@ impl<C: Core> Elab<C> {
                     if leading.nargs() > 0 && mods.arg(0).nargs() > 0 {
                         self.log_at(&leading.arg(0), crate::elab::log::Severity::Error, "Duplicate doc string".into())?;
                     }
+                    self.with_ref(ctor, |me| me.check_ctor_modifiers(ctor, &mods,
+                        cmd.arg(0).arg(2).has_atom("private"), d.kind() == me.k.coinductive))?;
                     let id = ctor.arg(3);
                     let name = self.user_ctor_name(owner, &id, &mods);
                     refs.push(DeclRef { name, is_type: false, range: ctor.clone(), selection: id.clone(), id });

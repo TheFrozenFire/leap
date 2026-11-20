@@ -240,7 +240,8 @@ def throwAt (lctx : LocalContext) (insts : LocalInstances) (k : MetaM Unit) : Me
 
 /-- Construct a native edit using Lean's source ranges and pretty printer. -/
 def nativeHintSuggestion (replacement : Lean.Meta.Tactic.TryThis.SuggestionText) (span? : Option (Nat × Nat))
-    (title? : Option String) (noDiff : Bool) : Hint.Suggestion := {
+    (previewSpan? : Option Syntax) (title? : Option String) (noDiff : Bool) : Hint.Suggestion := {
+  previewSpan?
   suggestion := replacement
   span? := span?.map fun (start, stop) => Syntax.ofRange ⟨⟨start⟩, ⟨stop⟩⟩
   toCodeActionTitle? := title?.map fun title _ => title

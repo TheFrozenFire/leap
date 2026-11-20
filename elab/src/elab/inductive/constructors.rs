@@ -15,13 +15,24 @@ impl<C: Core> Elab<C> {
         if mods.arg(2).has_atom("private") { self.mk_private_name(n) } else { n }
     }
 
-    pub(super) fn inductive_ctor_name(&mut self, v: &IndView, ctor: &Syntax, mods: &Syntax) -> R<Name> {
+    pub(super) fn check_ctor_modifiers(&mut self, ctor: &Syntax, mods: &Syntax, parent_private: bool, coinductive: bool) -> R<()> {
         let private = mods.arg(2).has_atom("private");
         let protected = mods.arg(3).has_atom("protected");
-        if v.explicitly_private && private {
-            return err("Constructor cannot be marked `private` because it is already in a `private` inductive datatype\n\nHint: Remove `private` modifier from constructor");
+        if parent_private && private {
+            let mut msg = ErrMsg::from("Constructor cannot be marked `private` because it is already in a `private` inductive datatype");
+            if matches!(mods.head_info(), Some(crate::parse::stx::Info::Orig { .. }))
+                && let Some(range) = mods.arg(2).range_with_trailing()
+            {
+                // The preview starts after the documentation and stops at the constructor name.
+                let mods = Syntax::node(mods.kind(), mods.args()[1..].to_vec());
+                let preview = Syntax::node(ctor.kind(), vec![mods, ctor.arg(3)]);
+                let edit = crate::meta::HintSuggestion::text("", range)
+                    .with_title("Delete `private` modifier").with_preview(preview);
+                msg = msg.with_hint(self.m.lctx(), ctor.clone(), "Remove `private` modifier from constructor", vec![edit]);
+            }
+            return Err(Ex::Error(msg));
         }
-        if v.explicitly_private && protected {
+        if parent_private && protected {
             return err("Constructor cannot be `protected` because it is in a `private` inductive datatype");
         }
         if mods.arg(4).has_atom("noncomputable") {
@@ -37,9 +48,13 @@ impl<C: Core> Elab<C> {
             return err("Invalid attribute: Attributes cannot be added to constructors");
         }
         let id = ctor.arg(3).ident_name().unwrap_or(Name::ANON);
-        if v.d.kind() == self.k.coinductive && self.m.st_ref().names.has_macro_scopes(id) {
+        if coinductive && self.m.st_ref().names.has_macro_scopes(id) {
             return err("Coinductive predicates are not allowed inside of macro scopes");
         }
+        Ok(())
+    }
+
+    pub(super) fn inductive_ctor_name(&mut self, v: &IndView, ctor: &Syntax, mods: &Syntax) -> R<Name> {
         let mut name = self.user_ctor_name(v.user_name, &ctor.arg(3), mods);
         if v.user_name != v.name {
             let names = &mut self.m.st().names;
@@ -49,7 +64,7 @@ impl<C: Core> Elab<C> {
         if self.m.find(name).is_some() {
             return err(format!("'{}' has already been declared", self.m.st_ref().names.display(name)));
         }
-        if protected {
+        if mods.arg(3).has_atom("protected") {
             self.new_entries.push(Record::Tag(Tag::Protected, name));
         }
         Ok(name)

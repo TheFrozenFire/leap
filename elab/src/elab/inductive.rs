@@ -26,7 +26,6 @@ pub(super) struct IndView<'a> {
     pub user_name: Name,
     pub short: Name,
     pub unsafe_: bool,
-    pub explicitly_private: bool,
 }
 
 /// Where a block's constructors come from.
