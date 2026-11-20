@@ -600,6 +600,8 @@ shared_gc() {
     [ -d "$d" ] && [[ ${d##*/} =~ ^[0-9]+$ ]] && [[ $keep != *" ${d##*/} "* ]] && mv "$d" "$trash/" || true
   done
   exec {fd}>&-
+  # Copies of read-only sources (a Lean toolchain's) are removed too.
+  chmod -R u+w "$trash"
   rm -rf "$trash"
 }
 
