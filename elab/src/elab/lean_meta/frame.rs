@@ -25,7 +25,18 @@ pub(super) struct FrameIn<'a> {
 /// `Leap.mkFrameSpec` for the current module and the native elaborator's scope, declaration and term settings.
 pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let f = rt.host.fns.mk_frame_spec;
-    let mctx = state::initial(rt, input.roots)?;
+    // Lean code can inspect a local's type or let value even when the expression it
+    // received contains only the free variable. Project assignments reachable there too.
+    let el = rt.host.elab();
+    let locals = el.m.ctx_fvars(input.lctx);
+    let mut roots = std::borrow::Cow::Borrowed(input.roots);
+    for &local in &locals {
+        let decl = el.m.fdecl(local);
+        for term in std::iter::once(decl.ty).chain(decl.val) {
+            if el.m.st_ref().ex.has_any_mvar(term) { roots.to_mut().push(term); }
+        }
+    }
+    let mctx = state::initial(rt, &roots)?;
     let lctx = state::lean_lctx(rt, input.lctx)?;
     inc(lctx);
     // `Meta.Context.localInstances`: the context's instances, as Lean elaborates in it.
@@ -69,7 +80,7 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     };
     // `Term.Context.sectionFVars`: the section variables among the frame's locals (those of the declaration being
     // elaborated; the engine keeps the last declaration's after it ends).
-    let locals: rustc_hash::FxHashSet<u32> = rt.host.elab().m.ctx_fvars(input.lctx).into_iter().collect();
+    let locals: rustc_hash::FxHashSet<u32> = locals.into_iter().collect();
     let section: Vec<(crate::name::Name, Expr)> = {
         let e = rt.host.elab();
         e.section_fvars.iter().copied()
