@@ -418,12 +418,6 @@ crate::prim! {
     }
 }
 crate::prim! {
-    /// `IO.setStdout (s) (world)` and friends return the previous stream; output is not redirected.
-    pub(crate) fn set_stream(rt, s: Obj, _w: Erased) -> Obj {
-        Ok(s)
-    }
-}
-crate::prim! {
     /// `panicCore [@& Inhabited α] (msg)`.
     pub(crate) fn panic_fn(rt, _t: Erased, default: Ref, msg: Obj) -> Obj {
         eprintln!("PANIC: {}", msg.borrow().str());
