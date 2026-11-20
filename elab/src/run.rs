@@ -107,7 +107,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         // Errors Lean code logged while the declaration elaborated fail it, as a command whose log has errors fails;
         // they are the declaration's whether or not it failed otherwise (an abort's message is made of them).
         let r = match r {
-            Err(Ex::Abort) => r,
+            Err(Ex::Abort | Ex::AbortTactic) => r,
             r => match (r, e.command_logged_errors()) {
                 (Ok(_), errs) if !errs.is_empty() => Err(Ex::Error(errs.join("\n").into())),
                 (r, _) => r,
@@ -191,7 +191,7 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
                     Ex::Postpone => "postponed".to_string(),
                     Ex::Stuck => "stuck".to_string(),
                     Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st().names.display(n)),
-                    Ex::Abort => e.logged_errors_message(),
+                    Ex::Abort | Ex::AbortTactic => e.logged_errors_message(),
                 };
                 let core = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
                 let r = json!({"index": i, "name": tname, "ok": false, "error": msg, "instructions": instr, "coreTactics": core});

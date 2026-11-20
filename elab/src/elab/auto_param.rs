@@ -199,8 +199,7 @@ impl<C: Core> Elab<C> {
         self.add_derived(c, exported, &[])?;
         // `declareTacticSyntax`: the tactic's syntax is `meta`.
         self.mark_meta(name);
-        self.compile_later(&[name]);
-        Ok(())
+        self.compile_published(name)
     }
 
     /// `declareTacticSyntax` of a binder's tactic (under a fresh macro scope, named by `mkAuxDeclName `_auto`), an

@@ -39,24 +39,6 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// `MVarId.intros`: every leading binder of the target introduced, with inaccessible names.
-    pub(super) fn intros(&mut self, g: u32) -> R<u32> {
-        let t = self.goal_type(g);
-        let mut t = self.m.instantiate_mvars(t);
-        let mut n = 0;
-        loop {
-            match self.m.st_ref().get(t) {
-                E::Pi(_, _, _, b) | E::Let(_, _, _, b, _) => {
-                    n += 1;
-                    t = b;
-                }
-                E::MData(_, x) => t = x,
-                _ => break,
-            }
-        }
-        Ok(self.intro_n(g, n, &[], false, false)?.1)
-    }
-
     /// Lean's `contradictionQuick`: a hypothesis `p` and one `¬p` with `p` structurally equal.
     fn contradiction_quick(&mut self, g: u32) -> R<bool> {
         let target = self.goal_type(g);
