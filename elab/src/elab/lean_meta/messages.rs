@@ -301,6 +301,8 @@ mod tests {
             type Native = crate::meta::Meta;
             set_imports(&["Lean".into()]);
             let mut el = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            // The fixture has an empty environment; raw printing needs only the captured expressions.
+            el.scope.options.push(("pp.raw".into(), "true".into()));
             diagnostic_file(&mut el, "Capture.lean", "test").unwrap();
             let prop = el.m.st.prop();
             let u = el.m.new_lmvar();
