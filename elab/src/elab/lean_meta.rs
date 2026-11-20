@@ -2247,7 +2247,7 @@ impl<C: Core> Elab<C> {
         let roots: Vec<_> = levels.iter().map(|&l| self.m.st().sort(l)).collect();
         let rt = &mut meta.rt;
         let caller = std::mem::replace(&mut rt.host.elab, self);
-        let result = messages::run_frame(rt, &src.to_syntax(), self.m.lctx(), &roots, |rt, spec| {
+        let result = messages::run_frame(rt, src, self.m.lctx(), &roots, |rt, spec| {
             let args: Vec<_> = levels.iter().map(|&l| handles::level(&mut rt.host, l)).collect();
             let args = env::State(lean_rt::prims::array::mk_array(&args));
             let f = rt.find_str("Leap.inductiveUniverseWarning").expect("Leap.inductiveUniverseWarning");
