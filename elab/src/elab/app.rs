@@ -1511,7 +1511,11 @@ mod replay_tests {
                 exported: Exported::AsIs, unsafe_: false }, None, Some(Red::Reducible));
         };
         let stx = Syntax::missing();
+        let pending = el.m.n("checkBeforeTactic");
+        el.m.kernel_pending.push(pending);
         let initial = el.save_elab();
+        el.m.kernel_pending.clear();
+        el.m.kernel_pending.push(permanent);
         add(&mut el, kept);
         declare(&mut el, permanent);
         let queue = el.m.kernel_pending.clone();
@@ -1524,7 +1528,7 @@ mod replay_tests {
                 assert!(!el.m.is_assigned(goal));
                 assert_eq!(el.messages.len(), 0);
                 assert!(el.m.env.get(permanent).is_none());
-                assert!(el.m.kernel_pending.is_empty());
+                assert_eq!(el.m.kernel_pending.as_slice(), &[pending]);
                 declare(el, temporary);
                 add(el, discarded);
                 el.m.kernel_pending.clear();
