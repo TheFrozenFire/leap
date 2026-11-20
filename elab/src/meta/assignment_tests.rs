@@ -142,3 +142,26 @@ fn inferred_pi_sort_tracks_assignments_in_the_domain_declaration() {
     m.lassign_set(id, one);
     assert_eq!(m.get_level(pi).unwrap(), one);
 }
+
+#[test]
+fn named_hole_reuses_tactic_metavariable_and_restores_shadowed_names() {
+    let (mut m, _, _, [p, q, _]) = setup();
+    let prop = m.st.prop();
+    let name = m.st.names.of("x");
+    let empty = m.save();
+    let x = m.new_mvar_in(prop, m.lctx, MKind::Natural, name);
+    let E::MVar(id) = m.st.get(x) else { unreachable!() };
+    m.assign(id, p);
+    assert_eq!(m.synthetic_hole(name, None).unwrap(), x);
+    let original = m.save();
+    let y = m.new_mvar_in(prop, m.lctx, MKind::Natural, name);
+    let E::MVar(yid) = m.st.get(y) else { unreachable!() };
+    m.assign(yid, q);
+    let later = m.snapshot(&original);
+    m.restore(original.clone());
+    assert_eq!(m.find_user_mvar(name), Some(id));
+    m.goto(&original, &later);
+    assert_eq!(m.find_user_mvar(name), Some(yid));
+    m.restore(empty);
+    assert_eq!(m.find_user_mvar(name), None);
+}

@@ -118,29 +118,12 @@ impl<C: Core> Elab<C> {
             return Ok(self.m.new_mvar(ty, kind));
         }
         if k == kk.synthetic_hole {
-            if !self.in_pattern
-                && let Some(id) = stx.arg(1).ident_name()
-                && let Some(&(_, mv)) = self.named_mvars.iter().rev().find(|(n, _)| *n == id)
-            {
-                return Ok(mv);
-            }
-            let ty = match expected {
-                Some(t) => t,
-                None => self.m.new_type_mvar(),
-            };
+            let name = stx.arg(1).ident_name().unwrap_or(Name::ANON);
             if self.in_pattern {
-                let name = stx.arg(1).ident_name().unwrap_or(Name::ANON);
+                let ty = expected.unwrap_or_else(|| self.m.new_type_mvar());
                 return Ok(self.m.new_mvar_named(ty, MKind::Natural, name));
             }
-            // Lean's `elabSyntheticHole`: `?x` is a goal tagged `x`, and later `?x` are the same.
-            return Ok(match stx.arg(1).ident_name() {
-                Some(id) => {
-                    let mv = self.m.new_mvar_named(ty, MKind::SyntheticOpaque, id);
-                    self.named_mvars.push((id, mv));
-                    mv
-                }
-                None => self.m.new_mvar(ty, MKind::SyntheticOpaque),
-            });
+            return self.m.synthetic_hole(name, expected);
         }
         if k == kk.inaccessible {
             let e = self.elab_term(&stx.arg(1), expected, true, true)?;
@@ -336,20 +319,25 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.let_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
+            if self.m.find_user_mvar(id).is_some() {
+                return err(format!("invalid `let_mvar%`, metavariable `?{}` has already been used", self.m.st_ref().names.display(id)));
+            }
             let v = self.elab(&stx.arg(4), None)?;
             let t = self.m.infer(v)?;
-            let mv = self.m.new_mvar(t, MKind::Natural);
+            let mv = self.m.new_mvar_named(t, MKind::SyntheticOpaque, id);
             let mid = self.mvar_id(mv);
             self.m.assign(mid, v);
-            self.named_mvars.push((id, mv));
             return self.elab_term(&stx.arg(6), expected, true, true);
         }
         if k == kk.wait_if_type_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
-            if let Some(&(_, mv)) = self.named_mvars.iter().rev().find(|(n, _)| *n == id) {
-                let t = self.m.infer(mv)?;
-                self.try_postpone_if_mvar(t)?;
-            }
+            let Some(m) = self.m.find_user_mvar(id) else {
+                return err(format!("unknown metavariable `?{}`", self.m.st_ref().names.display(id)));
+            };
+            let mv = self.m.st().mvar(m);
+            let mv = self.m.instantiate_mvars(mv);
+            let t = self.m.infer(mv)?;
+            self.try_postpone_if_mvar(t)?;
             return self.elab_term(&stx.arg(4), expected, true, true);
         }
         if k == kk.coe_notation {

@@ -721,7 +721,7 @@ impl<C: Core> Elab<C> {
                 // would leave the exporting context for a proof).
                 // The macro's `body` is hygienic: each expansion's hole is its own.
                 let body_id = self.m.n("body");
-                let k = self.named_mvars.len() as u64;
+                let k = self.m.num_mvars() as u64;
                 let body_id = self.m.st().names.num(body_id, k);
                 let body = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::ident(body_id)]);
                 let mut dargs = decl.args().to_vec();

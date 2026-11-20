@@ -418,8 +418,6 @@ enum Undo {
     LRedeclare(u32, u32),
 }
 
-/// Assignments made since a saved state, to re-establish it later
-/// (instance search jumps between such states).
 pub(crate) const IMV_MEMO_BITS: u32 = 14;
 
 fn empty_whnf_memo() -> Box<[(u32, u32, u64, Transparency)]> {
@@ -428,8 +426,12 @@ fn empty_whnf_memo() -> Box<[(u32, u32, u64, Transparency)]> {
     unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() }
 }
 
+type MVarNames = im::HashMap<Name, u32, rustc_hash::FxBuildHasher>;
+
+/// Assignments and user names to restore when instance search revisits a saved state.
 #[derive(Clone, Debug, Default)]
 pub struct Snap {
+    user_names: MVarNames,
     /// Entries after those of `parent`.
     entries: Rc<Vec<SnapEntry>>,
     /// Number of ancestors.
@@ -453,6 +455,7 @@ enum SnapEntry {
 
 #[derive(Clone, Debug)]
 pub struct Saved {
+    user_names: MVarNames,
     trail: usize,
     postponed: Vec<Postponed>,
     /// `undo_epoch` when saved: while it is unchanged, the trail past `trail` is what happened since.
@@ -494,6 +497,8 @@ pub struct Meta {
     ctx_bis: FxHashMap<u32, BI>,
     pub lctx: Ctx,
     pub mvars: Vec<MVarDecl>,
+    /// Lean's MetavarContext.userNames, including assigned metavariables.
+    user_names: MVarNames,
     pub massign: Vec<Option<Expr>>,
     pub dassign: FxHashMap<u32, Delayed>,
     pub lmvars: Vec<LMVarDecl>,
@@ -692,6 +697,7 @@ impl Meta {
             ctx_bis: Default::default(),
             lctx: Ctx(0),
             mvars: Vec::new(),
+            user_names: Default::default(),
             massign: Vec::new(),
             dassign: FxHashMap::default(),
             lmvars: Vec::new(),
@@ -793,6 +799,7 @@ impl Meta {
         crate::shared::clear_map(&mut self.ctx_bis);
         self.lctx = Ctx(0);
         crate::shared::clear_vec(&mut self.mvars);
+        self.user_names = Default::default();
         crate::shared::clear_vec(&mut self.massign);
         crate::shared::clear_map(&mut self.dassign);
         crate::shared::clear_vec(&mut self.lmvars);
@@ -1175,8 +1182,59 @@ impl Meta {
     pub fn new_mvar_in(&mut self, ty: Expr, lctx: Ctx, kind: MKind, user_name: Name) -> Expr {
         let id = self.mvars.len() as u32;
         self.mvars.push(MVarDecl { ty, lctx, kind, depth: self.depth, user_name, num_scope_args: 0, instance_typed: false });
+        if lctx != UNDECLARED && !user_name.is_anon() {
+            self.user_names.insert(user_name, id);
+        }
         self.massign.push(None);
         self.st.mvar(id)
+    }
+    pub fn find_user_mvar(&self, name: Name) -> Option<u32> {
+        self.user_names.get(&name).copied()
+    }
+
+    /// `elabSyntheticHole` may reuse an assigned metavariable after its local context changes
+    /// if every variable in the instantiated value still belongs to the active context.
+    fn well_formed_in(&self, e: Expr, lctx: Ctx) -> bool {
+        let mut todo = vec![e];
+        let mut seen = FxHashSet::default();
+        while let Some(e) = todo.pop() {
+            if (!self.st.has_fvar(e) && !self.st.has_mvar(e)) || !seen.insert(e) { continue; }
+            match self.st.get(e) {
+                E::FVar(x) if !self.ctx_contains(lctx, x) => return false,
+                E::MVar(m) if !self.is_sub_prefix(self.mdecl(m).lctx, lctx, &[]) => {
+                    let Some(value) = self.assignment(m) else { return false };
+                    todo.push(value);
+                }
+                E::App(f, a) | E::Pi(_, _, f, a) | E::Lam(_, _, f, a) => todo.extend([f, a]),
+                E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
+                E::MData(_, b) | E::Proj(_, _, b) => todo.push(b),
+                _ => {}
+            }
+        }
+        true
+    }
+
+    pub fn synthetic_hole(&mut self, name: Name, expected: Option<Expr>) -> R<Expr> {
+        let previous = self.find_user_mvar(name);
+        if let Some(m) = previous {
+            let context = self.mdecl(m).lctx;
+            if self.is_sub_prefix(context, self.lctx, &[]) { return Ok(self.st.mvar(m)); }
+            if let Some(value) = self.assignment(m) {
+                let value = self.instantiate_mvars(value);
+                if self.well_formed_in(value, self.lctx) { return Ok(value); }
+                return err("synthetic hole has already been defined and assigned to value incompatible with the current context");
+            }
+            if self.dassign.contains_key(&m) {
+                return err("synthetic hole has already been defined and delayed-assigned with an incompatible local context");
+            }
+            if !self.is_sub_prefix(self.lctx, context, &[]) {
+                return err("synthetic hole has already been defined with an incompatible local context");
+            }
+        }
+        let ty = expected.unwrap_or_else(|| self.new_type_mvar());
+        let hole = self.new_mvar_in(ty, self.lctx, MKind::SyntheticOpaque, name);
+        if let Some(m) = previous { self.assign(m, hole); }
+        Ok(hole)
     }
     pub fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr {
         self.new_mvar_in(ty, self.lctx, kind, Name::ANON)
@@ -1296,6 +1354,14 @@ impl Meta {
     pub fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name) {
         let d = MVarDecl { ty, lctx, kind, depth, user_name, ..self.mvars[m as usize].clone() };
         let old = std::mem::replace(&mut self.mvars[m as usize], d);
+        if old.user_name != user_name || old.lctx == UNDECLARED {
+            if old.lctx != UNDECLARED && !old.user_name.is_anon() {
+                self.user_names.remove(&old.user_name);
+            }
+            if lctx != UNDECLARED && !user_name.is_anon() {
+                self.user_names.insert(user_name, m);
+            }
+        }
         self.trail.push(Undo::Redeclare(m, Box::new(old)));
         self.assign_epoch += 1;
         self.undo_epoch += 1;
@@ -1321,7 +1387,7 @@ impl Meta {
         d == self.depth || (self.allow_level_assign && d <= self.depth)
     }
     pub fn save(&self) -> Saved {
-        Saved { trail: self.trail.len(), postponed: self.postponed.clone(), undo: self.undo_epoch }
+        Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.postponed.clone(), undo: self.undo_epoch }
     }
     /// The metavariables the trail assigns or delay-assigns past the lowest point it went down to since `s` was
     /// saved, possibly repeated: among them every metavariable assigned now that was not when `s` was saved. `None`
@@ -1390,6 +1456,7 @@ impl Meta {
             }
         }
         self.postponed = s.postponed;
+        self.user_names = s.user_names;
     }
     fn snap_entries(&self, from: usize) -> Vec<SnapEntry> {
         let mut entries = Vec::with_capacity(self.trail.len() - from);
@@ -1416,13 +1483,14 @@ impl Meta {
             && *mark <= self.trail.len()
         {
             return Snap {
+                user_names: self.user_names.clone(),
                 entries: Rc::new(self.snap_entries(*mark)),
                 depth: parent.depth + 1,
                 parent: Some(parent.clone()),
                 postponed: self.postponed.clone(),
             };
         }
-        Snap { entries: Rc::new(self.snap_entries(base.trail)), depth: 0, parent: None, postponed: self.postponed.clone() }
+        Snap { user_names: self.user_names.clone(), entries: Rc::new(self.snap_entries(base.trail)), depth: 0, parent: None, postponed: self.postponed.clone() }
     }
     /// Return to the state `base` extended by `snap`.
     pub fn goto(&mut self, base: &Saved, snap: &Snap) {
@@ -1442,7 +1510,7 @@ impl Meta {
             cur = s.parent.as_deref();
         }
         let trail = if k == 0 { base.trail } else { self.snap_path.1[k - 1].1 };
-        self.restore(Saved { trail, postponed: base.postponed.clone(), undo: base.undo });
+        self.restore(Saved { trail, user_names: base.user_names.clone(), postponed: base.postponed.clone(), undo: base.undo });
         if k == 0 {
             self.snap_path = (base.trail, Vec::new());
         } else {
@@ -1455,6 +1523,7 @@ impl Meta {
             self.snap_path.1.push((entries.clone(), self.trail.len()));
         }
         self.postponed = snap.postponed.clone();
+        self.user_names = snap.user_names.clone();
         self.snap_mark = Some((base.trail, self.trail.len(), Rc::new(snap.clone())));
     }
     fn replay(&mut self, e: &SnapEntry) {
@@ -1698,7 +1767,7 @@ impl Meta {
     }
     /// Start a fresh metavariable scope with read-only outer variables and no postponed levels.
     pub fn enter_depth_scope(&mut self) -> DepthScope {
-        let saved = Saved { trail: self.trail.len(), postponed: self.take_postponed(), undo: self.undo_epoch };
+        let saved = Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.take_postponed(), undo: self.undo_epoch };
         let allow_level_assign = std::mem::replace(&mut self.allow_level_assign, false);
         self.depth += 1;
         DepthScope { saved, allow_level_assign }
