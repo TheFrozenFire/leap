@@ -55,6 +55,8 @@ up() {
   vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/code/leap-scratch/validate-target || return 1
   vm_ssh "$id" "rm -rf $out && mkdir -p $out" || return 1
   sync_shared "$id" >> "$out/vm-$id.log" 2>&1 || return 1
+  native_objects_get "$id" >> "$out/vm-$id.log" 2>&1 || return 1
+  vm_ssh "$id" "touch /home/agent/validate/.native-marker" || return 1
   # The parts script is the lane's, so any commit can be validated.
   vm_rsync "$id" "$repo/bench/validate-part.sh" "$id:/home/agent/validate/" || return 1
 }
@@ -181,6 +183,7 @@ lane() {
     --include='/files/*/status.jsonl' --include='/files/*/memory.json' --include='/rc-check/*/status.jsonl' --include='/rc-check/*.report' \
     --include='/rc-check-interp/*/status.jsonl' --include='/rc-check-interp/*.report' --include='/interp/*.report' --exclude='*' "$id:$out/" "$out/"
   is_host "$id" || vm_ssh "$id" "rm -rf $out"
+  native_objects_put "$id" /home/agent/validate/.native-marker
   # Incomplete parts, each again on a VM of its own.
   for rerun in $(cat "$products/rerun-$i" 2>/dev/null); do
     (REMOTE_LOST=$id lane "rerun-$rerun" "$rerun") &

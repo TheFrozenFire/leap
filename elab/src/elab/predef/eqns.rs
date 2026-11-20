@@ -23,6 +23,7 @@ impl EquationViews {
     }
 
     pub(in crate::elab) fn enable(&mut self, name: Name, red: &crate::info::Reducibility) {
+        if self.definitions.contains_key(&name) { return; }
         if self.views.last().is_none_or(|v| !v.same_view(red)) {
             self.views.push(red.clone());
         }
@@ -31,28 +32,29 @@ impl EquationViews {
 }
 
 impl<C: Core> Elab<C> {
-    /// Lean calls `inferDefEqAttr` inside `realizeConst`. Run its strict equality test in
-    /// the definition's reducibility view, with separate unification and reduction caches.
-    fn infer_eqn_defeq_attr(&mut self, owner: Name, name: Name, ty: Expr, value: Expr) {
-        if !self.is_rfl_proof(ty, value, true) {
-            return;
-        }
+    /// Equation proofs and attributes use the reducibility saved by `enableRealizationsForConst`.
+    /// A different view needs its own unification and reduction caches.
+    fn in_equation_view<T>(&mut self, owner: Name, f: impl FnOnce(&mut Self) -> T) -> T {
         let view = self.equation_views.definitions.get(&owner).copied().or_else(|| {
             self.m.module_of(owner).filter(|&m| m != self.module).map(|_| 0)
         }).and_then(|i| self.equation_views.views.get(i));
-        let strict = if let Some(red) = view.filter(|red| !red.same_view(&self.m.info().red)) {
+        if let Some(red) = view.filter(|red| !red.same_view(&self.m.info().red)) {
             let env = self.m.realization_environment(false);
             let mut inner = self.m.fork_realization(&env);
             inner.info_mut().red = red.clone();
             let outer = std::mem::replace(&mut self.m, inner);
-            let ok = self.strict_defeq(ty);
+            let result = f(self);
             let inner = std::mem::replace(&mut self.m, outer);
             self.m.restore_realization(inner);
-            ok
+            result
         } else {
-            self.strict_defeq(ty)
-        };
-        if strict.unwrap_or(false) {
+            f(self)
+        }
+    }
+
+    fn infer_eqn_defeq_attr(&mut self, owner: Name, name: Name, ty: Expr, value: Expr) {
+        if !self.is_rfl_proof(ty, value, true) { return; }
+        if self.in_equation_view(owner, |me| me.strict_defeq(ty)).unwrap_or(false) {
             self.tag_defeq(name);
         }
         self.tag_backward_defeq(name);
@@ -463,16 +465,13 @@ impl<C: Core> Elab<C> {
         let mut names = Vec::new();
         for (i, ty) in types.into_iter().enumerate() {
             let n = self.eq_like_name(c, &format!("eq_{}", i + 1));
-            let rfl = {
-                let saved = self.m.lctx();
-                let (_, body) = self.m.forall_telescope(ty);
-                let r = match self.match_eq(body) {
-                    Some((_, l, r)) => self.try_urefl(l, r),
-                    None => false,
-                };
-                self.m.set_lctx(saved);
+            let rfl = self.in_equation_view(c, |me| {
+                let saved = me.m.lctx();
+                let (_, body) = me.m.forall_telescope(ty);
+                let r = me.match_eq(body).is_some_and(|(_, l, r)| me.try_urefl(l, r));
+                me.m.set_lctx(saved);
                 r
-            };
+            });
             if self.in_file && rfl {
                 self.add_rfl_eqn(c, n, lparams.clone(), ty)?;
             } else if self.in_file
