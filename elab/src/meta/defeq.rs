@@ -139,9 +139,14 @@ pub struct ParamInfo {
 
 pub type FunInfo = Rc<Vec<ParamInfo>>;
 
+/// A defeq cache key (Lean's `DefEqCacheKey`): the two terms in a fixed order and the configuration's key.
+pub type DefEqKey = (Expr, Expr, u64);
+
 #[derive(Default)]
 pub struct DefEqState {
-    pub transient: FxHashMap<(Expr, Expr), bool>,
+    /// Lean's `defEqTrans`: results of problems with metavariables (or under a custom unfolding predicate), keyed by
+    /// the terms as instantiated when the result was found; emptied by every `checkpointDefEq`.
+    pub transient: FxHashMap<DefEqKey, bool>,
     pub fun_info: FxHashMap<(Expr, u32), FunInfo>,
     /// Metavariable-free terms whose free variables all belong to an immutable local context.
     pub(super) assignment_scopes: super::ctx::Membership,
@@ -184,7 +189,28 @@ impl Meta {
         if let Some(r) = self.q_defeq(t, s) {
             return r;
         }
+        // Lean's `isExprDefEq` resets the permanent cache on every call: a result without metavariables in `t` and
+        // `s` can still depend on metavariables in their free variables' types.
+        self.reset_defeq_perm_cache();
         self.checkpoint_defeq(true, |m| m.defeq(t, s))
+    }
+    fn reset_defeq_perm_cache(&mut self) {
+        let c = &mut self.caches.defeq;
+        if c.is_empty() {
+            return;
+        }
+        // A large table emptied would be cleared again at its full capacity on every later call.
+        if c.capacity() > 4096 { *c = FxHashMap::default() } else { c.clear() }
+    }
+    /// Lean's `configKey`: what defeq results depend on beyond the terms, namely the configuration flags,
+    /// transparency, `zetaDelta` and structure eta.
+    pub(crate) fn defeq_config_key(&self) -> u64 {
+        self.cfg.bits() as u64 | (self.transparency as u64) << 32 | (self.zeta_delta as u64) << 40 | (self.eta_struct as u64) << 41
+    }
+    /// Lean's `mkDefEqCacheKey`: the pair in a fixed order, so that `s =?= t` finds `t =?= s`.
+    fn defeq_key(&self, t: Expr, s: Expr) -> DefEqKey {
+        let cfg = self.defeq_config_key();
+        if t.0 <= s.0 { (t, s, cfg) } else { (s, t, cfg) }
     }
     /// Like `is_def_eq`, treating stuck problems as failure.
     pub fn is_def_eq_ok(&mut self, t: Expr, s: Expr) -> bool {
@@ -1620,13 +1646,11 @@ impl Meta {
         }
         let t = self.instantiate_mvars(t);
         let s = self.instantiate_mvars(s);
-        let perm = !self.st.ex.has_any_mvar(t) && !self.st.ex.has_any_mvar(s);
-        let key = (t, s, self.transparency);
-        if perm {
-            if let Some(&r) = self.caches.defeq.get(&key) {
-                return Ok(r);
-            }
-        } else if let Some(&r) = self.dq.transient.get(&(t, s)) {
+        // Lean's `getDefEqCacheKind`.
+        let perm = !self.st.ex.has_any_mvar(t) && !self.st.ex.has_any_mvar(s) && self.can_unfold_custom.is_none();
+        let key = self.defeq_key(t, s);
+        let cached = if perm { self.caches.defeq.get(&key) } else { self.dq.transient.get(&key) };
+        if let Some(&r) = cached {
             return Ok(r);
         }
         let np = self.postponed.len();
@@ -1634,7 +1658,6 @@ impl Meta {
             eprintln!("{:w$}{} =?= {}", "", crate::pp::pp(self, t, 6), crate::pp::pp(self, s, 6), w = self.defeq_depth);
         }
         self.defeq_depth += 1;
-        let epoch = self.assign_epoch;
         let outer = std::mem::replace(&mut self.whnf_let_mvar, false);
         let r = self.expensive(t, s);
         // An answer reached through a let value with metavariables changes with their assignments, which leave the
@@ -1649,10 +1672,12 @@ impl Meta {
         if np == self.postponed.len() && !let_mvar {
             if perm {
                 self.caches.defeq.insert(key, r);
-            } else if self.assign_epoch == epoch {
-                // Keyed by the terms as instantiated now: only when no assignment was made or undone, which
-                // leaves them as they are. Few later lookups would meet a problem whose assignments changed.
-                self.dq.transient.insert((t, s), r);
+            } else {
+                // Keyed by the terms with the assignments made meanwhile instantiated, so that the key stays valid
+                // when they are undone (Lean's `cacheResult`).
+                let (t, s) = (self.instantiate_mvars(t), self.instantiate_mvars(s));
+                let key = self.defeq_key(t, s);
+                self.dq.transient.insert(key, r);
             }
         }
         Ok(r)

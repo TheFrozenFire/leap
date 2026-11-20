@@ -190,6 +190,7 @@ impl FVarDecl {
 pub struct ZetaTrackSaved {
     outer: Option<FxHashSet<u32>>,
     caches: inst::Caches,
+    transient: FxHashMap<defeq::DefEqKey, bool>,
     memo: Box<[(u32, u32, u64, Transparency)]>,
     infer_memo: Box<[(u32, u32, u64)]>,
 }
@@ -211,6 +212,8 @@ pub struct ZetaSaved {
     set: FxHashSet<u32>,
     keep: bool,
     held: Option<(inst::Caches, Box<[(u32, u32, u64, Transparency)]>)>,
+    /// The transient defeq cache, set aside while a nonempty `zetaDeltaSet` runs on fresh caches.
+    transient: Option<FxHashMap<defeq::DefEqKey, bool>>,
 }
 
 /// The caches of the other `eta_struct` setting, which `exit_eta_struct` brings back.
@@ -1639,7 +1642,9 @@ impl Meta {
         } else {
             Some(cur)
         };
-        ZetaSaved { on, set, keep, held }
+        // Lean's `withZetaDeltaSet` runs a nonempty set on fresh caches (`withFreshCache`), the transient one included.
+        let transient = (!self.zeta_delta_set.is_empty()).then(|| std::mem::take(&mut self.dq.transient));
+        ZetaSaved { on, set, keep, held, transient }
     }
     pub fn exit_zeta_delta(&mut self, saved: ZetaSaved) {
         let back = match saved.held {
@@ -1651,6 +1656,9 @@ impl Meta {
         self.caches.ticks = ticks;
         if saved.keep && self.zeta_delta_set.is_empty() {
             self.zeta_stash[self.zeta_delta as usize] = Some(mine);
+        }
+        if let Some(t) = saved.transient {
+            self.dq.transient = t;
         }
         self.zeta_delta = saved.on;
         self.zeta_delta_set = saved.set;
@@ -1674,7 +1682,8 @@ impl Meta {
         let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
         let infer_memo = std::mem::replace(&mut self.infer_memo, vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice());
         let outer = self.zeta_tracked.replace(FxHashSet::default());
-        ZetaTrackSaved { outer, caches, memo, infer_memo }
+        let transient = std::mem::take(&mut self.dq.transient);
+        ZetaTrackSaved { outer, caches, transient, memo, infer_memo }
     }
     /// The let variables `whnf` unfolded since `enter_zeta_tracking` (added to an enclosing tracking's too).
     pub fn exit_zeta_tracking(&mut self, saved: ZetaTrackSaved) -> FxHashSet<u32> {
@@ -1687,6 +1696,7 @@ impl Meta {
         self.caches.ticks = ticks;
         self.whnf_memo = saved.memo;
         self.infer_memo = saved.infer_memo;
+        self.dq.transient = saved.transient;
         set
     }
     /// Run `f` with the current local context restored afterwards.

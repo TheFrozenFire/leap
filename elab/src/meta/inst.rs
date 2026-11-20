@@ -29,7 +29,8 @@ pub struct Caches {
     /// Whether the recursive argument of a function's call in a term mentions a bound variable
     /// below a depth, by term, depth and function: syntactic.
     pub rec_arg_bound: super::boolcache::BoolCache<(u32, Name)>,
-    pub defeq: FxHashMap<(Expr, Expr, Transparency), bool>,
+    /// Lean's `defEqPerm`: results of problems without metavariables, reset by every top-level `is_def_eq`.
+    pub defeq: FxHashMap<super::defeq::DefEqKey, bool>,
     /// Binder comparisons in their local context and configuration, valid while assignments are unchanged.
     pub binding: FxHashMap<(Expr, Expr, super::Ctx, Transparency, u32, u32, bool), (u64, bool, bool)>,
     /// Instantiated universe-level lists while assignments are unchanged.
