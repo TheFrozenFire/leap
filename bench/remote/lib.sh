@@ -611,15 +611,21 @@ shared_gc() {
   done
 }
 
-# shared_publish: publish the working copy's shared part as the next generation (see above).
+# shared_publish CMD: publish the working copy's shared part as the next generation (see above), made by CMD.
 shared_publish() {
-  local cur new fd
+  local cur new fd copied
   mkdir -p "$GENERATIONS"
   cur=$(shared_generation)
   new=$(( cur + 1 ))
   rm -rf "$GENERATIONS/$new.tmp"
-  (cd "$HOME/code/leap-scratch" && rsync -aH --filter="merge $REMOTE_DIR/shared.filter" \
-    $([ ! -d "$GENERATIONS/$cur" ] || echo --link-dest="$GENERATIONS/$cur/") ./ "$GENERATIONS/$new.tmp/")
+  copied=$(mktemp)
+  (cd "$HOME/code/leap-scratch" && rsync -aH --out-format='%n' --filter="merge $REMOTE_DIR/shared.filter" \
+    $([ ! -d "$GENERATIONS/$cur" ] || echo --link-dest="$GENERATIONS/$cur/") ./ "$GENERATIONS/$new.tmp/") > "$copied"
+  # $R/generations.log: per generation, when, the regeneration that made it, and its files that differ from the
+  # previous generation's, counted per directory two levels down.
+  printf '%s\t%s\t%s\t%s\n' "$new" "$(date -Is)" "$1" \
+    "$(grep -v '/$' "$copied" | awk -F/ '{print $1 "/" $2}' | sort | uniq -c | awk '{printf "%s%s %s", sep, $2, $1; sep=", "}')" >> "$R/generations.log"
+  rm -f "$copied"
   # Under the lock, with the pointer: a collection reads both under it.
   exec {fd}>> "$R/generations.lock"
   flock "$fd"
