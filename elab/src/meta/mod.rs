@@ -139,6 +139,7 @@ pub enum LeanThrow {
     UnassignedLevels(LevelErrorSite),
     InductiveParamMismatch,
     InductiveParamMissing,
+    DeclarationValueLevel(Name),
     InductiveTypeLevel(Name),
     InductiveFieldLevel(Name),
     InductiveCtorLevel(Name),
@@ -170,7 +171,7 @@ impl LevelErrorSite {
 impl LeanThrow {
     pub fn owner(self) -> Option<Name> {
         match self {
-            Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) => Some(n),
+            Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) => Some(n),
             Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => Some(n),
             _ => None,
         }
@@ -188,6 +189,7 @@ impl LeanThrow {
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
             LeanThrow::InductiveParamMismatch => "Leap.throwInductiveParamMismatch",
             LeanThrow::InductiveParamMissing => "Leap.throwInductiveParamMissing",
+            LeanThrow::DeclarationValueLevel(_) => "Leap.throwDeclarationValueLevel",
             LeanThrow::InductiveTypeLevel(_) => "Leap.throwInductiveTypeLevel",
             LeanThrow::InductiveFieldLevel(_) => "Leap.throwInductiveFieldLevel",
             LeanThrow::InductiveCtorLevel(_) => "Leap.throwInductiveCtorLevel",

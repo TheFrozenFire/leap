@@ -107,9 +107,10 @@ impl<C: Core> Elab<C> {
         for p in preds.iter_mut() {
             p.ty = self.m.instantiate_mvars(p.ty);
             p.value = self.m.instantiate_mvars(p.value);
-            if self.m.st_ref().ex.has_any_mvar(p.ty) || self.m.st_ref().ex.has_any_mvar(p.value) {
+            if self.m.st_ref().ex.has_any_mvar(p.ty) || self.m.st_ref().ex.has_mvar(p.value) {
                 return err(format!("declaration {} has unassigned metavariables", self.m.st_ref().names.display(p.name)));
             }
+            p.value = self.recover_predef_levels(p.name, p.value)?;
         }
         let preds = self.beta_reduce_let_rec_apps(preds);
         // Lifted declarations inherit the enclosing definition's compute kind.
