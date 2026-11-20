@@ -38,6 +38,7 @@ fn command() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("kernel-worker") => kernel::worker::serve(std::path::Path::new(&args[2])),
+        Some("native-env") => elab::lean_meta::native_env(&args[2..]),
         Some("tactic-dump") => {
             // tactic-dump PROJECT EXPORT META PARSE OUT MODULE START END [--parser-bootstrap EXPORT] [TRACE…]
             lean_rt::obj::prepare_file_build_allocator();
