@@ -14,8 +14,8 @@ use crate::name::{Name, Part};
 /// What a `mkCast` substitutes: the equation `h : a = b` of a rewritten argument, or a resynthesized instance.
 #[derive(Clone, Copy)]
 enum EqInfo {
-    Hyp { a: Expr, b: Expr, h: Expr },
-    DecSubsingleton,
+    Hyp(Expr),
+    Subsingleton { lhs: Expr, rhs: Expr },
 }
 
 impl<C: Core> Elab<C> {
@@ -138,8 +138,7 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// `mkCongrSimpCore?`'s `mk?`: the theorem's statement and proof, `None` where a cast would substitute a
-    /// resynthesized instance.
+    /// `mkCongrSimpCore?`'s `mk?`: the theorem's statement and proof.
     pub(super) fn mk_congr_simp(&mut self, f: Expr, backs: &[Vec<usize>], kinds: &[Kind], subsingleton_rhs: BI) -> R<Option<(Expr, Expr)>> {
         let ft = self.m.infer(f)?;
         let (lhss, _) = self.forall_bounded_clean(ft, kinds.len());
@@ -160,7 +159,7 @@ impl<C: Core> Elab<C> {
                     let et = self.mk_eq(lhs, rhs)?;
                     let h = self.m.push_local(en, et, None, BI::Default, false);
                     rhss.push(rhs);
-                    eqs.push(Some(EqInfo::Hyp { a: lhs, b: rhs, h }));
+                    eqs.push(Some(EqInfo::Hyp(h)));
                     hyps.extend([rhs, h]);
                 }
                 Kind::Fixed => {
@@ -169,7 +168,7 @@ impl<C: Core> Elab<C> {
                 }
                 Kind::Cast => {
                     let t = self.replace_lhss(d.ty, &lhss, &rhss);
-                    let Some(rhs) = self.congr_cast(lhs, t, &backs[i], &eqs)? else { return Ok(None) };
+                    let rhs = self.congr_cast(lhs, t, &backs[i], &eqs)?;
                     rhss.push(rhs);
                     eqs.push(None);
                 }
@@ -178,7 +177,7 @@ impl<C: Core> Elab<C> {
                     let t = self.replace_lhss(d.ty, &lhss, &rhss);
                     let rhs = self.m.push_local(d.name, t, None, subsingleton_rhs, false);
                     rhss.push(rhs);
-                    eqs.push(Some(EqInfo::DecSubsingleton));
+                    eqs.push(Some(EqInfo::Subsingleton { lhs, rhs }));
                     hyps.push(rhs);
                 }
             }
@@ -201,28 +200,40 @@ impl<C: Core> Elab<C> {
 
     /// `mkCast`: the argument `lhs` at the type `t` of the right-hand side, a goal of type `t` closed by `lhs` after
     /// `substCore (symm := true)` along the equations of the arguments its type depends on, the first outermost.
-    fn congr_cast(&mut self, lhs: Expr, t: Expr, deps: &[usize], eqs: &[Option<EqInfo>]) -> R<Option<Expr>> {
+    fn congr_cast(&mut self, lhs: Expr, t: Expr, deps: &[usize], eqs: &[Option<EqInfo>]) -> R<Expr> {
         let hs: Vec<EqInfo> = deps.iter().filter_map(|&j| eqs[j]).collect();
         if hs.is_empty() {
-            return Ok(Some(lhs));
+            return Ok(lhs);
         }
         let saved = self.m.lctx();
         let mvar = self.m.new_mvar(t, crate::meta::MKind::Natural);
         let mut g = self.mvar_id(mvar);
         let mut s = super::goal::FVarSubst::default();
         for e in hs {
-            let EqInfo::Hyp { h, .. } = e else {
-                self.m.set_lctx(saved);
-                return Ok(None);
+            let h = match e {
+                EqInfo::Hyp(h) => {
+                    let h = self.fsub_apply(&s, h);
+                    self.m.fvar_id(h)
+                }
+                EqInfo::Subsingleton { lhs, rhs } => {
+                    self.enter_goal(g);
+                    let lhs = self.fsub_apply(&s, lhs);
+                    let rhs = self.fsub_apply(&s, rhs);
+                    let ty = self.mk_eq(lhs, rhs)?;
+                    let value = self.mk_app_m("Subsingleton.elim", &[lhs, rhs])?;
+                    let name = self.m.n("h");
+                    let asserted = self.assert_hyp(g, name, ty, value)?;
+                    let (hs, next) = self.intro_n(asserted, 1, &[], false, false)?;
+                    g = next;
+                    hs[0]
+                }
             };
-            let h = self.fsub_apply(&s, h);
-            let h = self.m.fvar_id(h);
             (s, g) = self.subst_core(g, h, true, s, false)?;
         }
         let x = self.fsub_apply(&s, lhs);
         self.m.assign(g, x);
         self.m.set_lctx(saved);
-        Ok(Some(self.m.instantiate_mvars(mvar)))
+        Ok(self.m.instantiate_mvars(mvar))
     }
 
     /// `t` with the binders at `positions` (counted from `at`) implicit (`withImplicitBinderInfos`).

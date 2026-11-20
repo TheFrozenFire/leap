@@ -1,0 +1,271 @@
+use super::*;
+use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Signature};
+use std::num::NonZeroUsize;
+
+/// Propositions `P` and `Q` with proofs `hp` and `hq`, outside any module.
+struct Base {
+    input: Input,
+    p: Expr,
+    q: Expr,
+    hp: Expr,
+    hq: Expr,
+}
+
+fn axiom(input: &mut Input, name: &str, ty: Expr) -> Expr {
+    let name = input.env.name(name);
+    input.declare(Declaration::Axiom { signature: Signature { name, params: vec![], ty }, unsafe_: false }).unwrap();
+    input.t.constant(name, &[])
+}
+
+fn base() -> Base {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    let prop = input.t.node(Node::Sort(0));
+    let p = axiom(&mut input, "P", prop);
+    let q = axiom(&mut input, "Q", prop);
+    let hp = axiom(&mut input, "hp", p);
+    let hq = axiom(&mut input, "hq", q);
+    input.flush().unwrap();
+    Base { input, p, q, hp, hq }
+}
+
+fn theorem(input: &mut Input, name: Name, ty: Expr, value: Expr) -> Result<()> {
+    input.declare(Declaration::Theorem { signature: Signature { name, params: vec![], ty }, value })?;
+    input.flush()
+}
+
+/// Build module `module` importing `imports`, committed when `body` succeeds and rolled back otherwise.
+fn module(input: &mut Input, module: u32, imports: &[u32], body: impl FnOnce(&mut Input) -> Result<()>) -> Result<()> {
+    let cp = input.checkpoint().unwrap();
+    let result = input.enter_module(module, imports).and_then(|()| body(input));
+    match result {
+        Ok(()) => input.commit_checkpoint(&cp),
+        Err(e) => {
+            input.rollback(cp).unwrap();
+            Err(e)
+        }
+    }
+}
+
+/// The name module `module` (importing `imports`) resolves display name `n` to.
+fn resolved(input: &mut Input, m: u32, imports: &[u32], n: Name) -> Name {
+    let mut seen = 0;
+    module(input, m, imports, |input| {
+        seen = input.visible_constant(n);
+        Ok(())
+    })
+    .unwrap();
+    seen
+}
+
+/// `Mathlib.Tactic.Attr.Core` (module 0) and `Mathlib.Tactic.Push` (module 1), neither importing the other,
+/// both declare `forall_const._simp_2`, here of different statements.
+fn two_simp_lemmas(b: &mut Base) -> (Name, Name) {
+    let n = b.input.env.name("forall_const._simp_2");
+    let (p, q, hp, hq) = (b.p, b.q, b.hp, b.hq);
+    module(&mut b.input, 0, &[], |input| {
+        let name = input.declaration_name(n);
+        assert_eq!(name, n);
+        theorem(input, name, p, hp)
+    })
+    .unwrap();
+    let mut copy = 0;
+    module(&mut b.input, 1, &[], |input| {
+        assert!(!input.declared(n));
+        copy = input.declaration_name(n);
+        assert_ne!(copy, n);
+        assert_eq!(input.visible_constant(n), copy);
+        theorem(input, copy, q, hq)
+    })
+    .unwrap();
+    (n, copy)
+}
+
+#[test]
+fn modules_outside_each_others_closure_declare_the_same_name() {
+    let mut b = base();
+    let (n, copy) = two_simp_lemmas(&mut b);
+    assert_eq!(b.input.env.names[copy as usize].as_ref(), "forall_const._simp_2._leap_copy.#1");
+    assert_eq!(b.input.display_name(copy), n);
+    // Without a view the name is its first declaration.
+    assert_eq!(b.input.visible_constant(n), n);
+}
+
+#[test]
+fn lookups_resolve_per_view() {
+    let mut b = base();
+    let (n, copy) = two_simp_lemmas(&mut b);
+    assert_eq!(resolved(&mut b.input, 2, &[0], n), n);
+    assert_eq!(resolved(&mut b.input, 3, &[1], n), copy);
+    assert_eq!(resolved(&mut b.input, 4, &[3], n), copy);
+    // A use of the lemma checks against the copy its module sees.
+    let (p, q) = (b.p, b.q);
+    for (m, import, ty, accepted) in [(5, 0, p, true), (6, 1, q, true), (7, 0, q, false), (8, 1, p, false)] {
+        let user = b.input.env.name(&format!("user{m}"));
+        let result = module(&mut b.input, m, &[import], |input| {
+            let lemma = input.visible_constant(n);
+            let value = input.t.constant(lemma, &[]);
+            theorem(input, user, ty, value)
+        });
+        assert_eq!(result.is_ok(), accepted, "module {m}: {result:?}");
+    }
+}
+
+#[test]
+fn two_visible_copies_are_an_import_clash() {
+    let mut b = base();
+    two_simp_lemmas(&mut b);
+    let error = module(&mut b.input, 2, &[0, 1], |_| Ok(())).unwrap_err().to_string();
+    assert!(error.contains("environment already contains 'forall_const._simp_2'"), "{error}");
+    // A module that sees a copy cannot declare another.
+    let n = b.input.env.name("forall_const._simp_2");
+    let (q, hq) = (b.q, b.hq);
+    let error = module(&mut b.input, 3, &[0], |input| {
+        let name = input.declaration_name(n);
+        theorem(input, name, q, hq)
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("duplicate declaration"), "{error}");
+}
+
+#[test]
+fn subsumed_copies_are_one_declaration() {
+    let mut b = base();
+    let n = b.input.env.name("realized");
+    let (p, hp) = (b.p, b.hp);
+    let mut copy = 0;
+    module(&mut b.input, 0, &[], |input| theorem(input, n, p, hp)).unwrap();
+    module(&mut b.input, 1, &[], |input| {
+        copy = input.declaration_name(n);
+        theorem(input, copy, p, hp)
+    })
+    .unwrap();
+    // Theorems of the same statement subsume each other: the later stands for both, as stock's import keeps it.
+    assert_eq!(resolved(&mut b.input, 2, &[0, 1], n), copy);
+}
+
+#[test]
+fn a_rolled_back_module_is_forgotten() {
+    let mut b = base();
+    let n = b.input.env.name("forall_const._simp_2");
+    let (p, q, hp, hq) = (b.p, b.q, b.hp, b.hq);
+    module(&mut b.input, 0, &[], |input| theorem(input, n, p, hp)).unwrap();
+    let error = module(&mut b.input, 1, &[], |input| {
+        let copy = input.declaration_name(n);
+        theorem(input, copy, q, hq)?;
+        Err("the module fails".into())
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("the module fails"));
+    let error = module(&mut b.input, 2, &[1], |_| Ok(())).unwrap_err().to_string();
+    assert!(error.contains("not entered"), "{error}");
+    assert!(!b.input.repeated(n));
+    // Its stand-in enters afresh and declares the copy again.
+    let mut copy = 0;
+    module(&mut b.input, 1, &[], |input| {
+        copy = input.declaration_name(n);
+        theorem(input, copy, q, hq)
+    })
+    .unwrap();
+    assert_eq!(resolved(&mut b.input, 2, &[1], n), copy);
+}
+
+/// `T : Prop` with constructors `T.mk` and `T.mk'`, the second only when `two`.
+fn inductive(input: &mut Input, two: bool) -> Result<()> {
+    let t = input.env.name("T");
+    let mk = input.env.str_name(t, "mk");
+    let mk2 = input.env.str_name(t, "mk'");
+    let t = input.declaration_name(t);
+    let mut ctors = vec![input.declaration_name(mk)];
+    if two {
+        ctors.push(input.declaration_name(mk2));
+    }
+    let ty = input.t.node(Node::Sort(0));
+    let former = input.t.constant(t, &[]);
+    let constructors = ctors
+        .into_iter()
+        .map(|name| Constructor { signature: Signature { name, params: vec![], ty: former }, fields: 0, unsafe_: false })
+        .collect();
+    input.declare(Declaration::Inductive(InductiveBlock {
+        params: 0,
+        types: vec![Inductive { signature: Signature { name: t, params: vec![], ty }, indices: 0, constructors, unsafe_: false }],
+    }))?;
+    input.flush()
+}
+
+#[test]
+fn generated_names_of_a_copied_type_resolve_per_view() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    module(&mut input, 0, &[], |input| inductive(input, false)).unwrap();
+    module(&mut input, 1, &[], |input| inductive(input, true)).unwrap();
+    let rec = input.env.name("T.rec");
+    let mk = input.env.name("T.mk");
+    assert_eq!(resolved(&mut input, 2, &[0], rec), rec);
+    let copied = resolved(&mut input, 3, &[1], rec);
+    assert_eq!(input.env.names[copied as usize].as_ref(), "T._leap_copy.#1.rec");
+    assert_eq!(input.display_name(copied), rec);
+    let Kind::Recursor { minors, rules, .. } = &input.env.get(copied).unwrap().kind else { panic!("a recursor") };
+    assert_eq!((*minors, rules.len()), (2, 2));
+    let copied_mk = resolved(&mut input, 4, &[1], mk);
+    assert_eq!(input.env.names[copied_mk as usize].as_ref(), "T.mk._leap_copy.#1");
+    assert_eq!(resolved(&mut input, 5, &[0], mk), mk);
+}
+
+#[test]
+fn base_declarations_belong_to_the_base_module_given() {
+    let mut b = base();
+    let n = b.input.env.name("hp");
+    b.input.base_modules(&[vec![], vec![]]).unwrap();
+    b.input.base_owner(n, 1).unwrap();
+    let (q, hq) = (b.q, b.hq);
+    let mut copy = 0;
+    module(&mut b.input, 2, &[0], |input| {
+        copy = input.declaration_name(n);
+        assert_ne!(copy, n);
+        theorem(input, copy, q, hq)
+    })
+    .unwrap();
+    assert_eq!(resolved(&mut b.input, 3, &[1], n), n);
+    assert_eq!(resolved(&mut b.input, 4, &[2], n), copy);
+    // An axiom and a theorem of different statements clash.
+    assert!(module(&mut b.input, 5, &[1, 2], |_| Ok(())).is_err());
+}
+
+#[test]
+fn only_declaration_name_makes_copy_names() {
+    let mut b = base();
+    let copy = b.input.env.name("x._leap_copy");
+    let copy = b.input.env.num_name(copy, 1u8.into());
+    let (p, hp) = (b.p, b.hp);
+    let error = theorem(&mut b.input, copy, p, hp).unwrap_err().to_string();
+    assert!(error.contains("reserved component '_leap_copy'"), "{error}");
+    let mut b = base();
+    let copy = b.input.env.name("x._leap_copy");
+    let copy = b.input.env.num_name(copy, 1u8.into());
+    let (p, hp) = (b.p, b.hp);
+    let error = module(&mut b.input, 0, &[], |input| theorem(input, copy, p, hp)).unwrap_err().to_string();
+    assert!(error.contains("reserved component '_leap_copy'"), "{error}");
+    let ndjson = r#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":1,"str":{"pre":0,"str":"x"}}
+{"in":2,"str":{"pre":1,"str":"_leap_copy"}}
+{"in":3,"num":{"pre":2,"i":1}}
+{"ie":0,"sort":0}
+{"axiom":{"isUnsafe":false,"levelParams":[],"name":3,"type":0}}
+"#;
+    let error = Input::new(NonZeroUsize::MIN).read(ndjson.as_bytes(), None).unwrap_err().to_string();
+    assert!(error.contains("reserved component '_leap_copy'"), "{error}");
+    let ndjson = ndjson.replace(r#"{"axiom":{"isUnsafe":false,"levelParams":[],"name":3,"type":0}}"#,
+        r#"{"inductive":{"types":[{"name":3,"levelParams":[],"type":0,"numParams":0,"numIndices":0,"all":[3],"ctors":[],"numNested":0,"isRec":false,"isUnsafe":false,"isReflexive":false}],"ctors":[],"recs":[]}}"#);
+    let error = Input::new(NonZeroUsize::MIN).read(ndjson.as_bytes(), None).unwrap_err().to_string();
+    assert!(error.contains("reserved component '_leap_copy'"), "{error}");
+}
+
+#[test]
+fn without_a_view_a_repeated_name_stays_a_duplicate() {
+    let mut b = base();
+    let n = b.input.env.name("hp");
+    assert_eq!(b.input.declaration_name(n), n);
+    let (p, hp) = (b.p, b.hp);
+    let error = theorem(&mut b.input, n, p, hp).unwrap_err().to_string();
+    assert!(error.contains("duplicate declaration"), "{error}");
+}

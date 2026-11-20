@@ -160,7 +160,7 @@ vm_up() {
 
 # vm_setup ID: run vm-setup.sh on VM ID (which also frees disk space by removing what can be made again), and fail,
 # saying so, when it has less than FREE_MIN_GB free after that.
-FREE_MIN_GB=30
+FREE_MIN_GB=25
 vm_setup() {
   local id=$1 free
   vm_ssh "$id" "SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||

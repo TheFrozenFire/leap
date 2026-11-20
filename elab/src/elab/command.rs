@@ -594,11 +594,22 @@ impl<C: Core> Elab<C> {
             if matches!(self.m.find(name).map(|c| &c.kind), Some(crate::env::Kind::Def { .. })) {
                 self.equation_views.enable(name, &self.m.info().red);
             }
+            self.add_markdown_doc(name, &mods)?;
             self.apply_decl_attrs_at(name, &attrs, true)
         })();
         self.decl_attrs = false;
         applied?;
         Ok(())
+    }
+
+    /// The Markdown branch of Lean's `addDocString`, which later commands can look up by declaration name.
+    fn add_markdown_doc(&mut self, name: Name, mods: &Syntax) -> R<()> {
+        let doc = mods.arg(0).arg(0);
+        if doc.arg(1).atom_val().is_none() || !super::lean_meta::in_file_build() {
+            return Ok(());
+        }
+        let args = Syntax::node(self.k.null, vec![Syntax::ident(name), doc]);
+        self.lean_builtin_command("Leap.markdownDocCommand", "addMarkdownDocString", false, &Stx::of_syntax(&args))
     }
 
     /// Lean's `mkDeclName` for the declaration command `c` of a file: its identifier in the current namespace, or
@@ -1284,7 +1295,7 @@ impl<C: Core> Elab<C> {
         }
         // Otherwise the attribute's own application time (`AttributeImpl.applicationTime`): a dependency's simp set or
         // grind attribute (`register_grind_attr`) is applied after compilation.
-        let n = self.m.st().names.str(Name::ANON, &name);
+        let n = self.m.n(&name);
         self.lean_attr_time(n) == super::lean_meta::AttrTime::AfterCompilation
     }
 

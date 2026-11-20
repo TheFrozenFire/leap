@@ -114,7 +114,7 @@ impl<C: Core> Elab<C> {
     /// `register_simp_attr`) is applied as `simp` is; any other by Lean's handler, once the command's definitions
     /// are compiled when Lean applies it after the declaration's compilation.
     pub(super) fn other_attr(&mut self, decl: Name, inst: &Syntax, name: &str) -> R<()> {
-        let n = self.m.st().names.str(Name::ANON, name);
+        let n = self.m.n(name);
         match self.dependency_attribute(n) {
             Some(super::lean_meta::AttrKind::Simp) => self.simp_attr_of(n, decl, inst),
             Some(_) if self.lean_attr_time(n) == super::lean_meta::AttrTime::AfterCompilation => {
