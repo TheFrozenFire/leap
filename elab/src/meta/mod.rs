@@ -500,6 +500,7 @@ pub struct Opts {
     pub inductive_check_resulting_universe: bool,
     pub strict_resolution_order: bool,
     pub trace_resolution_order: bool,
+    pub trace_structure: bool,
     pub trace_instance_name: bool,
     /// `genCtorIdx`
     pub gen_ctor_idx: bool,
@@ -548,6 +549,7 @@ impl Default for Opts {
             inductive_check_resulting_universe: true,
             strict_resolution_order: false,
             trace_resolution_order: false,
+            trace_structure: false,
             trace_instance_name: false,
             gen_ctor_idx: true,
             gen_size_of: true,
@@ -592,6 +594,7 @@ impl Opts {
             "inductive.autoPromoteIndices" => self.inductive_auto_promote_indices = on,
             "structure.strictResolutionOrder" => self.strict_resolution_order = on,
             "trace.Elab.instance.mkInstanceName" => self.trace_instance_name = on,
+            "trace.Elab.structure" => self.trace_structure = on,
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,

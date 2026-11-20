@@ -8,6 +8,7 @@ mod constructors;
 mod universes;
 mod views;
 
+use super::lean_meta::traces::Part as TracePart;
 use super::decl::Var;
 use super::{Elab, Postpone};
 use crate::core::Core;
@@ -232,6 +233,15 @@ impl<C: Core> Elab<C> {
             Ok(xs)
         })?;
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
+        if self.m.opts().trace_structure {
+            for v in views {
+                if matches!(v.ctors, Ctors::Structure { .. }) {
+                    let mut levels = self.level_names.clone();
+                    levels.extend(decl_univs(&v.d));
+                    self.with_ref(&v.d, |me| me.structure_trace(&[TracePart::Text("view.levelNames: "), TracePart::Names(&levels)]))?;
+                }
+            }
+        }
         for v in &views[1..] {
             let levels = decl_univs(&v.d);
             if levels != own {
@@ -695,9 +705,18 @@ impl<C: Core> Elab<C> {
             if let Some(default) = selected.remove(&name) {
                 members.state.defaults.push(default);
             } else if !members.state.resolved_tactics.contains_key(&name)
-                && let Some(candidates) = members.inherited_defaults.remove(&name)
-                && let Some((_, default)) = candidates.into_iter().min_by_key(|(parent, _)| ranks[parent])
+                && let Some(mut candidates) = members.inherited_defaults.remove(&name)
             {
+                if self.m.opts().trace_structure {
+                    candidates.sort_by_key(|(parent, _)| ranks[parent]);
+                    let ds = candidates.iter().map(|&(p, ref d)| match *d {
+                        InheritedDefault::Value(e) => (p, false, e),
+                        InheritedDefault::Tactic(n) => (p, true, self.m.st().cnst(n, &[])),
+                    }).collect();
+                    self.structure_trace(&[TracePart::Text("inherited defaults for '"), TracePart::Name(name),
+                        TracePart::Text("' are "), TracePart::Defaults(ds)])?;
+                }
+                let (_, default) = candidates.into_iter().min_by_key(|(parent, _)| ranks[parent]).expect("nonempty inherited defaults");
                 match default {
                     InheritedDefault::Value(value) => members.state.defaults.push(FieldDefault { field: name, value, inherited: true }),
                     InheritedDefault::Tactic(tactic) => { members.state.resolved_tactics.insert(name, tactic); }
@@ -713,6 +732,12 @@ impl<C: Core> Elab<C> {
                 auto_params.push((index, tactic, level));
             }
         }
+        let binders = opt.arg(0).arg(2);
+        let (rest, overrides) = self.elab_param_info_updates(struct_params, binders.args(), |_, _| true)?;
+        if !rest.is_empty() {
+            return err("Expecting binders that update binder kinds of type parameters.");
+        }
+        self.structure_trace(&[TracePart::Text("constructor param overrides "), TracePart::Syntax(&binders)])?;
         // mkCtorLCtx replaces each non-constructor field with its projection or parent value.
         let mut subst = rustc_hash::FxHashMap::default();
         for &(id, expr) in &members.replacements {
@@ -737,16 +762,20 @@ impl<C: Core> Elab<C> {
             self.bind_ctor_fields(false, result, &members.stored, &subst)
         };
         let mut t = self.wrap_auto_params(t, 0, &auto_params);
+        self.structure_trace(&[TracePart::Text("constructor type before reductions:"), TracePart::Indent(t)])?;
         if !members.ancestors.is_empty() {
             // `mkCtor` puts the entire constructor type in field normal form once every parent is known.
             let ancestors: Vec<_> = members.ancestors.iter().map(|p| p.s).collect();
             t = self.reduce_field_projs(t, &ancestors);
             t = self.eta_struct_reduce(t, &ancestors)?;
         }
-        let binders = opt.arg(0).arg(2);
-        let (rest, overrides) = self.elab_param_info_updates(struct_params, binders.args(), |_, _| true)?;
-        if !rest.is_empty() {
-            return err("Expecting binders that update binder kinds of type parameters.");
+        self.structure_trace(&[TracePart::Text("constructor type after reductions:"), TracePart::Indent(t)])?;
+        if self.m.opts().trace_structure {
+            let full = self.m.mk_forall(struct_params, t)?;
+            let full = self.m.instantiate_mvars(full);
+            let full = self.infer_implicit(full, struct_params.len());
+            let full = self.update_forall_binder_infos(full, 0, &overrides);
+            self.structure_trace(&[TracePart::Text("full constructor type:"), TracePart::Indent(full)])?;
         }
         members.state.field_context = self.m.lctx();
         for field in &members.state.fields {
@@ -965,6 +994,8 @@ impl<C: Core> Elab<C> {
     fn inherit_field_default(&mut self, members: &mut StructureFields, parent: Name, params: &[Expr], field: Name) -> R<()> {
         if let Some(function) = self.field_default_fn(parent, field, "_default") {
             if let Some(default) = self.instantiate_default_fn(function, None, params, |n| members.locals.get(&n).copied())? {
+                self.structure_trace(&[TracePart::Text("found default value for '"), TracePart::Name(field),
+                    TracePart::Text("' from '"), TracePart::ConstName(parent), TracePart::Text("'"), TracePart::Indent(default.value)])?;
                 members.inherited_defaults.entry(field).or_default().push((parent, InheritedDefault::Value(default.value)));
                 return Ok(());
             }
@@ -974,6 +1005,8 @@ impl<C: Core> Elab<C> {
             self.log_at(&reference, super::log::Severity::Warning, msg.into())?;
         }
         if let Some(tactic) = self.field_default_fn(parent, field, "_autoParam") {
+            self.structure_trace(&[TracePart::Text("found autoparam for '"), TracePart::Name(field),
+                TracePart::Text("' from '"), TracePart::ConstName(parent), TracePart::Text("'")])?;
             members.inherited_defaults.entry(field).or_default().push((parent, InheritedDefault::Tactic(tactic)));
         }
         Ok(())
@@ -1013,6 +1046,7 @@ impl<C: Core> Elab<C> {
             (name, name)
         });
         let bi = if class && self.m.info().classes.contains_key(&pn) { BI::Inst } else { BI::Default };
+        self.structure_trace(&[TracePart::Text("binfo for "), TracePart::Name(proj), TracePart::Text(" is "), TracePart::Binder(bi)])?;
         let named = p.names.is_some();
         let reference = p.projection.clone();
         if direct.iter().any(|x| x.structure == pn) {
@@ -1039,6 +1073,8 @@ impl<C: Core> Elab<C> {
             return err(format!("'{}' is not a structure", self.m.st_ref().names.display(s)));
         };
         let us = self.m.st_ref().lv.list_get(us).to_vec();
+        self.structure_trace(&[TracePart::Text("withStructField '"), TracePart::ConstName(s),
+            TracePart::Text("', using parent field '"), TracePart::Name(proj), TracePart::Text("'")])?;
         if let Some(x) = self.existing_structure_parent(proj, s, t, members, proj_ref)? {
             return Ok(x);
         }
@@ -1056,7 +1092,10 @@ impl<C: Core> Elab<C> {
         let mut fields = Vec::new();
         let pos = members.ancestors.len();
         members.ancestors.push(Ancestor { s, local: None });
+        self.structure_trace(&[TracePart::Text("withStructFields '"), TracePart::ConstName(s), TracePart::Text("'")])?;
         for &name in &si.field_names {
+            self.structure_trace(&[TracePart::Text("withStructField '"), TracePart::ConstName(s),
+                TracePart::Text("', field '"), TracePart::Name(name), TracePart::Text("'")])?;
             let f = si.field(name).expect("field of a structure");
             let E::Pi(_, _, ty, rest) = self.m.st_ref().get(remaining) else { return err("expected a constructor field") };
             let ty = self.m.instantiate_mvars(ty);

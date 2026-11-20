@@ -2026,6 +2026,39 @@ def reportResolutionOrder : Command.CommandElab := fun stx => withRef stx[0] do
     logWarning m!"Failed to compute strict resolution order:\n{MessageData.joinSep defects.toList "\n"}"
   addTraceAsMessages
 
+/-- Operands of trace messages produced by the native structure elaborator. -/
+inductive StructureTracePart where
+  | text (s : String)
+  | name (n : Name)
+  | constName (n : Name)
+  | names (ns : Array Name)
+  | indent (e : Expr)
+  | stx (s : Syntax)
+  | binder (bi : BinderInfo)
+  | defaults (ds : Array (Name × Command.Structure.StructFieldDefault))
+
+private def StructureTracePart.message : StructureTracePart → MessageData
+  | .text s => m!"{s}"
+  | .name n => m!"{n}"
+  | .constName n => .ofConstName n
+  | .names ns => m!"{ns.toList}"
+  | .indent e => indentExpr e
+  | .stx s => m!"{s}"
+  | .binder bi => m!"{repr bi}"
+  | .defaults ds => m!"{repr ds}"
+
+/-- Capture the context at the trace site; the enclosing command groups traces by source range. -/
+def structureTrace (s : FrameSpec) (parts : Array StructureTracePart) : IO (Out TraceElem) :=
+  runFrame s <| withOptions (fun _ => s.opts) do
+    addTrace `Elab.structure (.joinSep (parts.toList.map StructureTracePart.message) .nil)
+    let t := (← getTraces).toArray.back!
+    resetTraceState
+    return t
+
+def flushNativeTraces (s : FrameSpec) (entries : Array TraceElem) : IO (Out Unit) :=
+  runFrame s <| withOptions (fun _ => s.opts) do
+    modifyTraces (fun traces => entries.foldl (·.push ·) traces)
+
 /-- Trace the descriptive name computed for an anonymous or explicitly named instance. -/
 def traceInstanceName : Command.CommandElab := fun stx => withRef stx[0] do
   let name := stx[1].getId
