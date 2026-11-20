@@ -1807,6 +1807,13 @@ def computedFieldsCommand : Command.CommandElab := fun block => do
     { (default : Command.InductiveView) with declName := type[0].getId, computedFields }
   Command.applyComputedFields views
 
+/-- Effective equation options in the declaration's environment, including defaults. -/
+def equationOptions (env : Environment) (decl : Name) : Array (String × String) := Id.run do
+  let mut opts : Options := {}
+  for (key, value) in (Meta.eqnOptionsExt.find? env decl).getD #[] do
+    opts := opts.insert key value
+  return Meta.eqnAffectingOptions.map fun o => (o.name.toString, toString (o.get opts))
+
 /-- Save equation-affecting options and enable the clique's realizations in elaboration order. -/
 def finishPreDefRealizations : Command.CommandElab := fun actions => Command.liftTermElabM do
   for action in actions.getArgs do

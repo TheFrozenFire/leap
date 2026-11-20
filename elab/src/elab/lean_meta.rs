@@ -2792,6 +2792,35 @@ impl<C: Core> Elab<C> {
         result.map(|b| b != 0).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
+    /// Options saved by the owner of a realization, read from the current environment.
+    pub(super) fn with_equation_options<T>(&mut self, decl: Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let Some(meta) = Meta::<C>::get().filter(|_| file_build()) else { return f(self) };
+        let saved_elab = std::mem::replace(&mut meta.rt.host.elab, self as *mut Elab<C>);
+        let rt = &mut meta.rt;
+        let entries = (|| {
+            let environment = env::environment(rt, self.module)?;
+            let read = fun(rt, "Leap.equationOptions");
+            let name = env::State(syntax::lean_name(&mut rt.host, decl));
+            let out = env::State(rt.call_borrowing(read, &[environment.0 as u64, name.0 as u64])? as O);
+            Ok(unsafe { (0..array_size(out.0)).map(|i| {
+                let pair = array_get(out.0, i);
+                (str_ref(ctor_get(pair, 0)).to_owned(), str_ref(ctor_get(pair, 1)).to_owned())
+            }).collect::<Vec<_>>() })
+        })();
+        meta.rt.host.elab = saved_elab;
+        let entries = entries.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?;
+        let opts = *self.m.opts();
+        let scope_len = self.scope.options.len();
+        for (key, value) in entries {
+            self.m.opts_mut().set(&key, &value);
+            self.scope.options.push((key, value));
+        }
+        let result = f(self);
+        self.scope.options.truncate(scope_len);
+        *self.m.opts_mut() = opts;
+        result
+    }
+
     /// Lean's `getInlineAttribute?` of `n` in the current module's Lean environment (`InlineAttributeKind`'s index):
     /// the inline attribute an earlier command set, whose mark this command no longer holds.
     pub(crate) fn lean_inline_attribute(&mut self, n: crate::name::Name) -> R<Option<u8>> {

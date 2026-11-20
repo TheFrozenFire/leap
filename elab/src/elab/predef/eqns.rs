@@ -223,11 +223,28 @@ impl<C: Core> Elab<C> {
         if !non_rec {
             return Ok(None);
         }
-        let k = self.m.find(c).cloned().unwrap();
-        let v = k.value().unwrap();
-        let (ty, rfl) = self.unfold_eq_type(c, &k.lparams, v, true)?;
-        self.realize_unfold_eqn(c, name, k.lparams, ty, rfl)?;
+        self.with_equation_options(c, |me| me.simple_equation(c, name))?;
         Ok(Some(name))
+    }
+
+    /// Lean's `mkSimpleEqThm`: the unfolded body under its lambda telescope, proved by reflexivity.
+    fn simple_equation(&mut self, c: Name, name: Name) -> R<()> {
+        let k = self.m.find(c).cloned().unwrap();
+        let saved = self.m.lctx();
+        let terms = (|| -> R<_> {
+            let (xs, rhs) = self.lambda_telescope_clean(k.value().unwrap());
+            let us: Vec<_> = k.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+            let head = self.cnst(c, &us);
+            let lhs = self.m.st().apps(head, &xs);
+            let eq = self.mk_eq(lhs, rhs)?;
+            let ty = self.m.mk_forall(&xs, eq)?;
+            let ty = self.let_to_have(ty)?;
+            let proof = self.mk_eq_refl(lhs)?;
+            Ok((ty, self.m.mk_lambda(&xs, proof)?))
+        })();
+        self.m.set_lctx(saved);
+        let (ty, proof) = terms?;
+        self.publish_equation(c, name, k.lparams, ty, proof)
     }
 
     /// A realized unfolding equation: in a file build one `Eq.refl` proves a constant of the module.
@@ -356,8 +373,15 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let (ty, value) = self.finish_eqn_proof(ty, r?)?;
-        self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
-        self.infer_eqn_defeq_attr(for_const, name, ty, value);
+        self.publish_equation(for_const, name, lparams, ty, value)
+    }
+
+    /// Publish the equation with the safety inferred by Lean's `mkThmOrUnsafeDef`.
+    fn publish_equation(&mut self, owner: Name, name: Name, lparams: Vec<Name>, ty: Expr, value: Expr) -> R<()> {
+        let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
+        let kind = if unsafe_ { Kind::Def { value, hints: crate::env::Hints::Opaque } } else { Kind::Thm { value } };
+        self.add_realized_const(owner, Const { name, lparams, ty, kind, unsafe_ })?;
+        self.infer_eqn_defeq_attr(owner, name, ty, value);
         Ok(())
     }
 
@@ -442,7 +466,7 @@ impl<C: Core> Elab<C> {
         // declaration's asynchronous proof made are realized again.
         let eq1 = self.eq_like_name(c, "eq_1");
         let realizes = self.realizes(eq1);
-        let r = self.in_empty_lctx(|me| me.without_tactic_hygiene(|me| me.eqns_for_core(c)))?;
+        let r = self.with_equation_options(c, |me| me.in_empty_lctx(|me| me.without_tactic_hygiene(|me| me.eqns_for_core(c))))?;
         if let Some(eqs) = &r {
             if realizes {
                 for &n in eqs {
@@ -481,6 +505,10 @@ impl<C: Core> Elab<C> {
         // The registered `GetEqnsFn`s: the equations an `@[eqns]` attribute gave `c` (Mathlib's `eqnsAttribute`).
         if let Some(thms) = self.m.info().eqns.get(&c) {
             return Ok(Some(thms.clone()));
+        }
+        if !self.m.opts().nonrecursive_eqns && !self.is_recursive_definition(c) {
+            self.simple_equation(c, eq1)?;
+            return Ok(Some(vec![eq1]));
         }
         let lparams = self.m.find(c).unwrap().lparams.clone();
         let types = self.eqn_realization_value(|me| me.eqn_statements(c))?;
