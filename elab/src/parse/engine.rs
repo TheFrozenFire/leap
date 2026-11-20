@@ -1973,8 +1973,12 @@ impl<'a> Engine<'a> {
     }
 
     fn lex_error(&self, e: LexError, s: &mut St) {
-        s.pos = e.pos as u32;
-        s.mk_unexpected(e.msg, true);
+        if e.expected {
+            s.mk_error_at(e.msg, e.pos as u32, None);
+        } else {
+            s.pos = e.pos as u32;
+            s.mk_unexpected(e.msg, true);
+        }
     }
 
     fn lit(&self, k: Name, t: Tok) -> Stx {
