@@ -1407,17 +1407,20 @@ impl Meta {
     }
 
     /// Whether a heartbeat budget is spent, recording which.
+    /// `checkMaxHeartbeats`: the core budget, which nested checks (`checkSystem` in whnf, isDefEq, …) read.
     fn over_heartbeats(&mut self) -> bool {
         let now = self.heartbeats();
-        if let Some(s) = self.hb.synth_init
-            && self.opts.synth_max_heartbeats != 0
-            && now.saturating_sub(s) > self.opts.synth_max_heartbeats * 1000
-        {
-            self.hb.timeout = Some(super::Timeout::Synth);
-            return true;
-        }
         if self.opts.max_heartbeats != 0 && now.saturating_sub(self.hb.core_init) > self.opts.max_heartbeats * 1000 {
             self.hb.timeout = Some(super::Timeout::Core);
+            return true;
+        }
+        false
+    }
+    /// The typeclass budget (`synthInstance.maxHeartbeats`) of a running search, which Lean checks between its steps.
+    pub(crate) fn over_synth_budget(&mut self) -> bool {
+        let Some(s) = self.hb.synth_init else { return false };
+        if self.opts.synth_max_heartbeats != 0 && self.heartbeats().saturating_sub(s) > self.opts.synth_max_heartbeats * 1000 {
+            self.hb.timeout = Some(super::Timeout::Synth);
             return true;
         }
         false
@@ -1505,8 +1508,12 @@ mod tests {
             for _ in 0..64 {
                 assert!(m.tick());
             }
-            assert!(!m.tick());
+            // The core budget is read by every 256th tick; the typeclass one between search steps only.
+            assert_eq!(m.tick(), synth);
             assert_eq!(m.caches.ticks, 512);
+            if synth {
+                assert!(m.over_synth_budget());
+            }
             assert!(matches!(
                 (synth, m.hb.timeout),
                 (false, Some(super::super::Timeout::Core)) | (true, Some(super::super::Timeout::Synth))
@@ -1533,7 +1540,10 @@ mod tests {
             assert!(m.hb.timeout.is_none());
             lean_rt::obj::set_heartbeats(start + 1001);
             m.caches.ticks = 511;
-            assert!(!m.tick());
+            assert_eq!(m.tick(), synth);
+            if synth {
+                assert!(m.over_synth_budget());
+            }
             assert!(matches!(
                 (synth, m.hb.timeout),
                 (false, Some(super::super::Timeout::Core)) | (true, Some(super::super::Timeout::Synth))

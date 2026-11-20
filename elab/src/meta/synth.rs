@@ -6,8 +6,6 @@ use crate::name::Name;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
-pub const MAX_RESULT_SIZE: u32 = 128;
-pub(crate) const MAX_STEPS: u32 = 200_000;
 
 #[derive(Clone)]
 pub struct Cached {
@@ -43,7 +41,7 @@ pub(crate) struct Cand {
     pub(crate) synth_order: Rc<Vec<u32>>,
 }
 
-/// An instance candidate; a constant gets fresh universe metavariables only when it is tried.
+/// An instance candidate: a constant (with its number of universe parameters) or a local instance.
 #[derive(Clone, Copy)]
 pub(crate) enum CandVal {
     Const(Name, usize),
@@ -55,6 +53,8 @@ struct GNode {
     key: Expr,
     snap: Snap,
     insts: Vec<Cand>,
+    /// Each constant candidate's fresh universe metavariables, made with the node as `getInstances` makes them.
+    levels: Vec<Vec<Level>>,
     idx: usize,
     type_has_mvars: bool,
 }
@@ -77,6 +77,8 @@ enum Waiter {
 struct Answer {
     res: Cached,
     ty: Expr,
+    /// `ty` up to binder names and annotations (Lean's `Expr` equality), which `isNewAnswer` compares.
+    key: Expr,
     size: u32,
 }
 
@@ -112,11 +114,7 @@ impl Meta {
         self.cfg.in_tc = true;
         self.transparency = T::Instances;
         let i0 = if self.trace_tc_stats { crate::instr::count() } else { 0 };
-        // `synthInstance`'s `withCurrHeartbeats` and its own budget.
-        let now = self.heartbeats();
-        let (core_init, synth_init) = (std::mem::replace(&mut self.hb.core_init, now), self.hb.synth_init.replace(now));
         let r = self.synth_core(ty);
-        (self.hb.core_init, self.hb.synth_init) = (core_init, synth_init);
         if self.trace_tc_stats {
             let ok = matches!(r, Ok(Some(_)));
             eprintln!("TCSTAT {} {} {} {}", self.depth, crate::instr::count() - i0, ok, crate::pp::pp(self, ty, 4).chars().take(200).collect::<String>().replace('\n', " "));
@@ -149,7 +147,7 @@ impl Meta {
         self.searching += 1;
         let r = (|| {
             let goal = if has_outs || !self.st.ex.has_any_mvar(ty) { self.preprocess_out_param(ty)? } else { ty };
-            self.tc_main(goal)
+            self.tc_main_budgeted(goal)
         })();
         self.searching -= 1;
         let searched_hidden = self.searched_hidden.replace(outer_hidden || self.searched_hidden.get());
@@ -166,7 +164,7 @@ impl Meta {
             (Some(c), Some(res)) if c.num_mvars == 0 && c.lparams.is_empty() && !has_outs => {
                 Some(Some(Cached { expr: res, num_mvars: 0, lparams: Vec::new() }))
             }
-            (Some(_), None) if !has_outs => Some(None),
+            (Some(c), None) if c.num_mvars == 0 && c.lparams.is_empty() && !has_outs => Some(None),
             (Some(c), _) => Some(Some(c.clone())),
         };
         if let Some(v) = cache_val {
@@ -289,16 +287,18 @@ impl Meta {
         self.info.classes.get(&c).map(|ci| ci.out_level_params.iter().map(|&k| k as usize).collect()).unwrap_or_default()
     }
 
+    /// Lean's `assignOutParams`, under `synthInstanceCore?`'s configuration (stuck problems throw).
     fn assign_out_params(&mut self, ty: Expr, result: Expr) -> R<bool> {
         let rt = self.infer(result)?;
         let old_cfg = self.cfg;
         self.cfg.assign_synthetic_opaque = true;
-        self.cfg.stuck_ex = false;
         let r = self.with_transparency(T::Default, |m| m.is_def_eq(ty, rt));
         self.cfg = old_cfg;
         r
     }
 
+    /// Lean's `applyAbstractResult?`: `check` (at `.all`) propagates the universe constraints the result implies,
+    /// and its failure is an error.
     fn apply_abstract(&mut self, ty: Expr, c: &Cached) -> R<Option<Expr>> {
         let res = self.open_abstract(c);
         if !self.assign_out_params(ty, res)? {
@@ -306,13 +306,7 @@ impl Meta {
         }
         let res = self.instantiate_mvars(res);
         if self.instance_check_may_assign(res) {
-            let old_cfg = self.cfg;
-            self.cfg.stuck_ex = false;
-            let ok = self.with_transparency(T::Default, |m| m.check(res));
-            self.cfg = old_cfg;
-            if ok.is_err() {
-                return Ok(None);
-            }
+            self.check(res)?;
         }
         Ok(Some(res))
     }
@@ -590,12 +584,12 @@ impl Meta {
             LNode::Max(a, b) => {
                 let a = self.tk_level(a, next, lmap);
                 let b = self.tk_level(b, next, lmap);
-                self.st.lv.max_raw(a, b)
+                self.st.lv.max(a, b)
             }
             LNode::IMax(a, b) => {
                 let a = self.tk_level(a, next, lmap);
                 let b = self.tk_level(b, next, lmap);
-                self.st.lv.imax_raw(a, b)
+                self.st.lv.imax(a, b)
             }
             _ => l,
         }
@@ -840,6 +834,27 @@ impl Meta {
         r
     }
 
+    /// `SynthInstance.main`: the search under `withCurrHeartbeats`, the core budget and the typeclass one counted from
+    /// its start, a runtime error inside it (a spent budget, the recursion limit) reported as Lean does.
+    fn tc_main_budgeted(&mut self, ty: Expr) -> R<Option<Cached>> {
+        let now = self.heartbeats();
+        let core_init = std::mem::replace(&mut self.hb.core_init, now);
+        let synth_init = self.hb.synth_init.replace(now);
+        let timeout = self.hb.timeout.take();
+        let r = self.tc_main(ty);
+        let r = match r {
+            Err(Ex::Error(m)) if self.hb.timeout.is_some() || m.text().contains("maximum recursion depth") => {
+                Err(Ex::Error(format!("failed to synthesize\n  {}\n{}\n\nHint: Additional diagnostic information may be available using the `set_option diagnostics true` command.",
+                    crate::pp::pp(self, ty, 8), m.text()).into()))
+            }
+            r => r,
+        };
+        self.hb.core_init = core_init;
+        self.hb.synth_init = synth_init;
+        self.hb.timeout = self.hb.timeout.or(timeout);
+        r
+    }
+
     fn tc_main(&mut self, ty: Expr) -> R<Option<Cached>> {
         let mvar = self.new_mvar(ty, MKind::Natural);
         let key = self.table_key(ty);
@@ -847,11 +862,13 @@ impl Meta {
         let mut s = Search { base, result: None, gstack: Vec::new(), rstack: Vec::new(), table: FxHashMap::default() };
         let snap = Snap::default();
         self.new_subgoal(&mut s, snap, key, mvar, Waiter::Root)?;
-        let mut steps = 0;
         loop {
-            steps += 1;
-            if steps > MAX_STEPS || !self.tick() {
-                return Err(Ex::Error("instance search: too many steps".into()));
+            // `checkSystem`: the typeclass budget, checked between steps.
+            if self.over_synth_budget() {
+                return Err(self.limit_error("typeclass"));
+            }
+            if !crate::stack::ok() {
+                return Err(self.limit_error("typeclass"));
             }
             if let Some((cn, ans)) = s.rstack.pop() {
                 self.tc_resume(&mut s, cn, ans)?;
@@ -879,13 +896,17 @@ impl Meta {
         if insts.is_empty() {
             return Ok(());
         }
+        let levels: Vec<Vec<Level>> = insts.iter().map(|c| match c.val {
+            CandVal::Const(_, nl) => (0..nl).map(|_| self.new_lmvar()).collect(),
+            CandVal::FVar(_) => Vec::new(),
+        }).collect();
         let has = self.st.ex.has_any_mvar(mt);
         let snap = self.snapshot(&s.base);
         let n = insts.len();
         if self.trace_tc {
             eprintln!("TC new goal [{}] {} ({} instances)", s.table.len(), crate::pp::pp(self, mt, 5), n);
         }
-        s.gstack.push(GNode { mvar, key, snap, insts, idx: n, type_has_mvars: has });
+        s.gstack.push(GNode { mvar, key, snap, insts, levels, idx: n, type_has_mvars: has });
         s.table.insert(key, Entry { waiters: vec![w], answers: Vec::new() });
         Ok(())
     }
@@ -907,6 +928,7 @@ impl Meta {
         s.gstack[top].idx -= 1;
         let idx = s.gstack[top].idx;
         let inst = s.gstack[top].insts[idx].clone();
+        let us = s.gstack[top].levels[idx].clone();
         let mvar = s.gstack[top].mvar;
         let snap = s.gstack[top].snap.clone();
         self.goto(&s.base, &snap);
@@ -917,14 +939,14 @@ impl Meta {
             };
             eprintln!("TC try {}", crate::pp::pp(self, v, 2));
         }
-        if let Some(subgoals) = self.try_resolve(mvar, &inst)? {
+        if let Some(subgoals) = self.try_resolve(mvar, &inst, us)? {
             let snap = self.snapshot(&s.base);
             self.consume(s, CNode { mvar, key, snap, subgoals, size: 0 })?;
         }
         Ok(())
     }
 
-    fn try_resolve(&mut self, mvar: Expr, inst: &Cand) -> R<Option<Vec<Expr>>> {
+    fn try_resolve(&mut self, mvar: Expr, inst: &Cand, us: Vec<Level>) -> R<Option<Vec<Expr>>> {
         let E::MVar(m) = self.st.get(mvar) else { unreachable!() };
         let mt = self.mvars[m as usize].ty;
         let saved = self.lctx;
@@ -935,8 +957,7 @@ impl Meta {
             // getSubgoals
             // The instance's type with its universe parameters `ps` still to be replaced by `us`.
             let (mut val, mut cur, mut ps, us) = match inst.val {
-                CandVal::Const(n, nl) => {
-                    let us: Vec<Level> = (0..nl).map(|_| self.new_lmvar()).collect();
+                CandVal::Const(n, _) => {
                     let c = self.find(n).expect("instance constant");
                     let (ty, ps) = (c.ty, c.lparams.clone());
                     (self.st.cnst(n, &us), ty, ps, us)
@@ -968,9 +989,10 @@ impl Meta {
                 {
                     break t;
                 }
+                // `instTypeBody` is the type in weak head normal form.
                 let t2 = self.whnf(t);
                 if !matches!(self.st.get(t2), E::Pi(..)) {
-                    break t;
+                    break t2;
                 }
                 cur = t2;
                 start = apps.len();
@@ -1033,7 +1055,8 @@ impl Meta {
                     let v = self.instantiate_mvars(a.res.expr);
                     let tr = self.st.beta(transformer, &[v]);
                     let ty = self.infer(tr)?;
-                    transformed.push(Rc::new(Answer { res: Cached { expr: tr, num_mvars: a.res.num_mvars, lparams: a.res.lparams.clone() }, ty, size: a.size }));
+                    let key = self.synth_alpha_key(ty);
+                    transformed.push(Rc::new(Answer { res: Cached { expr: tr, num_mvars: a.res.num_mvars, lparams: a.res.lparams.clone() }, ty, key, size: a.size }));
                 }
                 for a in transformed {
                     s.rstack.push((cn.clone(), a));
@@ -1103,16 +1126,17 @@ impl Meta {
     }
 
     fn add_answer(&mut self, s: &mut Search, cn: CNode) -> R<()> {
-        if cn.size >= MAX_RESULT_SIZE {
+        if cn.size >= self.opts.synth_max_size {
             return Ok(());
         }
         self.goto(&s.base, &cn.snap);
         let v = self.instantiate_mvars(cn.mvar);
         let res = self.abstract_mvars(v)?;
         let ty = self.infer(res.expr)?;
-        let ans = Rc::new(Answer { res, ty, size: cn.size + 1 });
+        let key = self.synth_alpha_key(ty);
+        let ans = Rc::new(Answer { res, ty, key, size: cn.size + 1 });
         let Some(entry) = s.table.get_mut(&cn.key) else { return Ok(()) };
-        if entry.answers.iter().any(|a| a.ty == ans.ty) {
+        if entry.answers.iter().any(|a| a.key == ans.key) {
             return Ok(());
         }
         entry.answers.push(ans.clone());

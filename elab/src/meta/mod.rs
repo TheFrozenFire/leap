@@ -90,6 +90,9 @@ impl ErrMsg {
     pub fn into_text(self) -> String {
         self.0.text
     }
+    pub fn text(&self) -> &str {
+        &self.0.text
+    }
 }
 
 impl From<String> for ErrMsg {
@@ -289,6 +292,8 @@ pub struct Opts {
     /// `maxHeartbeats` and `synthInstance.maxHeartbeats`, in thousands (0: no limit).
     pub max_heartbeats: u64,
     pub synth_max_heartbeats: u64,
+    /// `synthInstance.maxSize`: the largest answer instance search keeps, in instances.
+    pub synth_max_size: u32,
     /// `hygiene`
     pub hygiene: bool,
     /// `cleanup.letToHave`
@@ -328,6 +333,7 @@ impl Default for Opts {
             elab_async: false,
             max_heartbeats: 200000,
             synth_max_heartbeats: 20000,
+            synth_max_size: 128,
             hygiene: true,
             cleanup_let_to_have: true,
             proofs_in_public: false,
@@ -364,6 +370,7 @@ impl Opts {
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
+            "synthInstance.maxSize" => self.synth_max_size = value.parse().expect("synthInstance.maxSize: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,

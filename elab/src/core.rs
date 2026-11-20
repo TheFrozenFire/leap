@@ -1032,6 +1032,10 @@ impl Core for Meta {
         self.exporting
     }
     fn set_exporting(&mut self, exporting: bool) {
+        // The scope's candidate lists hold what the exporting view shows.
+        if self.exporting != exporting {
+            self.synth.clear_scope_caches();
+        }
         self.exporting = exporting;
     }
     fn visible_entry(&self, m: u32, n: Name) -> bool {
