@@ -230,16 +230,14 @@ impl Input {
                 self.declaration(d, Some(value), false)
             }
             Declaration::Inductive(block) => {
-                crate::inductive::add_typed(self, block)?;
-                self.count += 1;
-                Ok(())
+                let result = crate::inductive::add_typed(self, block);
+                self.finish_package(result)
             }
             Declaration::Quotient { signature, kind } => {
                 let kind = kind.as_str();
                 let d = signature.into_decl(self, Kind::Quot(kind.into()), false, false)?;
-                crate::quotient::declare(self, d, kind)?;
-                self.count += 1;
-                Ok(())
+                let result = crate::quotient::declare(self, d, kind);
+                self.finish_package(result)
             }
             Declaration::MutualDefinitions { defs, safety } => {
                 if defs.is_empty() {
