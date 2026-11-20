@@ -59,6 +59,7 @@ pub struct Elaborated {
 }
 
 /// An entry of the elaboration data an auxiliary declaration replaced.
+#[derive(Clone)]
 pub enum AuxRestore {
     Matcher(Name, Option<crate::info::MatcherInfo>),
     Sparse(Name, Option<crate::info::SparseCasesOnInfo>),
@@ -67,6 +68,7 @@ pub enum AuxRestore {
 
 /// A declaration the elaboration of the current one added (a matcher, a `where` helper, an equation lemma), under
 /// the name Lean gives it.
+#[derive(Clone)]
 pub struct AuxDecl {
     pub name: Name,
     pub lparams: Vec<Name>,
@@ -214,8 +216,8 @@ impl<C: Core> Elab<C> {
     /// one.
     pub(in crate::elab) fn realize_const<T>(&mut self, key: Name, realize: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let fresh = self.realizes(key);
-        // The realization's options are the context's, not the caller's: `tactic.hygienic` at its default.
-        let hygienic = std::mem::replace(&mut self.tactic_hygienic, true);
+        // A realization starts outside the enclosing equation generator's local override.
+        let suppressed = std::mem::take(&mut self.suppress_tactic_hygiene);
         // Its environment is the one the declaration enabled realizations in (`enableRealizationsForConst`), public
         // for a public declaration, whatever scope asks for it.
         let exporting = self.replace_exporting(!self.m.st_ref().names.is_private(key));
@@ -225,7 +227,7 @@ impl<C: Core> Elab<C> {
         let r = self.with_realization_quot_context(|me| me.with_aux_name_base(key, realize));
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
-        self.tactic_hygienic = hygienic;
+        self.suppress_tactic_hygiene = suppressed;
         self.set_exporting(exporting);
         if fresh {
             self.note_realized(key);

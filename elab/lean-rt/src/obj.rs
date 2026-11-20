@@ -753,6 +753,116 @@ pub unsafe fn mpz_value(o: O) -> BigInt {
 }
 
 
+// Owned and borrowed values.
+
+/// An owned reference to a Lean value: released when dropped, another one taken only by [`Obj::clone`].
+#[repr(transparent)]
+pub struct Obj(O);
+
+impl Obj {
+    /// Take over the reference `o` its caller owns.
+    #[inline(always)]
+    pub unsafe fn from_raw(o: O) -> Obj {
+        Obj(o)
+    }
+    /// Hand the reference over to a caller that owns it from now on.
+    #[inline(always)]
+    pub fn into_raw(self) -> O {
+        let o = self.0;
+        std::mem::forget(self);
+        o
+    }
+    /// The scalar `n`, boxed.
+    #[inline(always)]
+    pub fn scalar(n: usize) -> Obj {
+        Obj(bx(n))
+    }
+    #[inline(always)]
+    pub fn borrow(&self) -> Ref<'_> {
+        Ref(self.0, std::marker::PhantomData)
+    }
+}
+
+impl Drop for Obj {
+    #[inline(always)]
+    fn drop(&mut self) {
+        dec(self.0)
+    }
+}
+
+impl Clone for Obj {
+    #[inline(always)]
+    fn clone(&self) -> Obj {
+        inc(self.0);
+        Obj(self.0)
+    }
+}
+
+/// A Lean value borrowed for `'a`: neither released nor kept past it.
+#[repr(transparent)]
+#[derive(Clone, Copy)]
+pub struct Ref<'a>(O, std::marker::PhantomData<&'a Obj>);
+
+impl<'a> Ref<'a> {
+    /// Borrow `o` for `'a`, during which its owner keeps it.
+    #[inline(always)]
+    pub unsafe fn from_raw(o: O) -> Ref<'a> {
+        Ref(o, std::marker::PhantomData)
+    }
+    /// The borrowed value, for code that has not moved to these types yet.
+    #[inline(always)]
+    pub fn raw(self) -> O {
+        self.0
+    }
+    /// A reference of its own to the value.
+    #[inline(always)]
+    pub fn to_owned(self) -> Obj {
+        inc(self.0);
+        Obj(self.0)
+    }
+    /// Whether `self` and `other` are the same object (or the same scalar).
+    #[inline(always)]
+    pub fn same(self, other: Ref<'_>) -> bool {
+        self.0 == other.0
+    }
+    #[inline(always)]
+    pub fn is_scalar(self) -> bool {
+        is_scalar(self.0)
+    }
+    /// The boxed scalar's value.
+    #[inline(always)]
+    pub fn unbox(self) -> usize {
+        unbx(self.0)
+    }
+    /// A natural number's value when it is a boxed scalar, else `usize::MAX` (a big number is no valid index).
+    #[inline(always)]
+    pub fn index(self) -> usize {
+        if is_scalar(self.0) { unbx(self.0) } else { usize::MAX }
+    }
+    #[inline(always)]
+    pub fn tag(self) -> u8 {
+        unsafe { tag(self.0) }
+    }
+    /// Field `i` of a constructor.
+    #[inline(always)]
+    pub fn field(self, i: usize) -> Ref<'a> {
+        Ref(unsafe { ctor_get(self.0, i) }, std::marker::PhantomData)
+    }
+    #[inline(always)]
+    pub fn array_size(self) -> usize {
+        unsafe { array_size(self.0) }
+    }
+    /// Element `i` of an array, which must have it.
+    #[inline(always)]
+    pub fn array_get(self, i: usize) -> Ref<'a> {
+        Ref(unsafe { array_get(self.0, i) }, std::marker::PhantomData)
+    }
+    #[inline(always)]
+    pub fn str(self) -> &'a str {
+        unsafe { str_ref(self.0) }
+    }
+}
+
 // Reference counting.
 
 #[inline(always)]

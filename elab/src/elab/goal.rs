@@ -271,7 +271,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkFreshBinderNameForTactic`: under `tactic.hygienic` an inaccessible name based on `n`, otherwise
     /// `n` without macro scopes made unused in the local context (`getUnusedName`).
     pub(super) fn fresh_binder_name_for_tactic(&mut self, n: Name) -> Name {
-        if self.tactic_hygienic {
+        if self.m.opts().tactic_hygienic && !self.suppress_tactic_hygiene {
             let scope = self.fresh_macro_scope();
             return self.add_scope(n, scope);
         }
@@ -298,9 +298,9 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `withOptions (tactic.hygienic.set · false)`.
     pub(super) fn without_tactic_hygiene<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let saved = std::mem::replace(&mut self.tactic_hygienic, false);
+        let saved = std::mem::replace(&mut self.suppress_tactic_hygiene, true);
         let r = f(self);
-        self.tactic_hygienic = saved;
+        self.suppress_tactic_hygiene = saved;
         r
     }
 
@@ -483,6 +483,13 @@ impl<C: Core> Elab<C> {
         Ok((ys[0], g))
     }
 
+    fn invalid_subst_eq(&mut self, g: u32, ty: Expr) -> crate::meta::Ex {
+        let goal = self.m.st().mvar(g);
+        let text = format!("Tactic `subst` failed: invalid equality proof, it is not of the form (x = t) or (t = x)\n  {}", self.show(ty));
+        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::SubstInvalidEq, args: vec![goal, ty] };
+        crate::meta::Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx()))
+    }
+
     /// Lean's `substEq`: `h : a = b` (after `heqToEq`) with a free variable on either side (the right
     /// side first, up to `whnf`).
     pub(super) fn subst_eq(&mut self, g: u32, h: u32, fsub: FVarSubst) -> R<(FVarSubst, u32)> {
@@ -492,14 +499,14 @@ impl<C: Core> Elab<C> {
             let d = self.m.fdecl(h);
             (d.name, d.ty)
         };
-        let Some((_, lhs, rhs)) = self.match_eq(hty) else { return err("subst: invalid equality proof, it is not of the form (x = t) or (t = x)") };
+        let Some((_, lhs, rhs)) = self.match_eq(hty) else { return Err(self.invalid_subst_eq(g, hty)) };
         let rhs2 = self.m.whnf(rhs);
         let (symm, new_ty) = if matches!(self.m.st_ref().get(rhs2), E::FVar(_)) {
             (true, if rhs2 != rhs { Some(self.mk_eq(lhs, rhs2)?) } else { None })
         } else {
             let lhs2 = self.m.whnf(lhs);
             if !matches!(self.m.st_ref().get(lhs2), E::FVar(_)) {
-                return err("subst: invalid equality proof, it is not of the form (x = t) or (t = x)");
+                return Err(self.invalid_subst_eq(g, hty));
             }
             (false, if lhs2 != lhs { Some(self.mk_eq(lhs2, rhs)?) } else { None })
         };
@@ -918,6 +925,7 @@ mod intro_tests {
         assert_eq!(unchanged, next);
         el.m.assign(next, s[&el.m.fvar_id(y)]);
         let proof = el.m.instantiate_mvars(goal);
+        assert_eq!(proof, y);
         let original_y = el.m.fvar_id(y);
         assert_eq!(el.m.st.abstract_fvars(proof, &[original_y]), el.m.st.bvar(0));
         el.m.restore(before);
@@ -926,6 +934,26 @@ mod intro_tests {
         assert_eq!(el.m.fdecl(el.m.fvar_id(x)).ty, sort);
         assert_eq!(el.m.fdecl(el.m.fvar_id(y)).ty, x);
         assert!(!el.m.is_assigned(g));
+    }
+
+    #[test]
+    fn binding_an_open_goal_reverts_the_declaration_in_its_own_context() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let x = el.m.push_local(Name::ANON, prop, None, BI::Default, false);
+        let original = el.m.lctx();
+        let root = el.m.fvar_id(x);
+        el.m.set_lctx(crate::meta::Ctx(0));
+        let kv = el.m.st.kv(&[]);
+        let annotated = el.m.st.mdata(kv, prop);
+        let alias = el.m.push_local_alias(original, root, annotated, None);
+        let hole = el.m.new_mvar(prop, MKind::SyntheticOpaque);
+        el.m.set_lctx(original);
+        let body = el.m.mk_lambda(&[x], hole).unwrap();
+        el.m.assign(el.mvar_id(hole), alias);
+        let body = el.m.instantiate_mvars(body);
+        let zero = el.m.st.bvar(0);
+        assert_eq!(body, el.m.st.lam(Name::ANON, BI::Default, prop, zero));
     }
 
     #[test]
