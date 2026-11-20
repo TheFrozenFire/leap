@@ -361,7 +361,7 @@ fn capture_version_state<C: Core>(rt: &mut Rt<H<C>>, base: &mut ExtensionStates,
     Ok(())
 }
 
-/// Copy an environment's native-backed fields into a persistent declaration-time branch.
+/// Capture the module's persistent roots with the extension changes visible on this branch.
 fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
     let module = rt.host.elab().module;
     let native = rt.host.elab().m.realization_environment(imported);
@@ -375,7 +375,16 @@ fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O> {
     }
     let checked = State(checked_exts(rt, env)?);
     let checked_version = exts_version(checked.0)?;
-    if checked_version != version {
+    if checked_version & FROZEN != 0 {
+        let checked = version_states(rt, checked_version);
+        if !checked.ptr_eq(&view.base) {
+            for &i in &rt.host.exts.checked_extensions {
+                if let Some(state) = checked.get(&i) {
+                    view.base.insert(i, state.clone());
+                }
+            }
+        }
+    } else if checked_version != version && checked_version != 0 {
         for (i, state) in version_states(rt, checked_version) {
             if rt.host.exts.checked_extensions.contains(&i) {
                 capture_version_state(rt, &mut view.base, i, state)?;
