@@ -4151,24 +4151,7 @@ impl<C: Core> Elab<C> {
     /// propositional ones) and its target; the main goal replaced by the result. The run's statistics.
     pub(crate) fn simp_location(&mut self, ctx: &mut SimpCtx, loc: &Syntax, goals: &mut Vec<u32>) -> R<super::simp_stats::SimpStats> {
         let g = self.main_goal_pub(goals)?;
-        let mut hyps: Vec<u32> = Vec::new();
-        let target;
-        let lctx = self.m.mdecl(g).lctx;
-        self.m.set_lctx(lctx);
-        let location = if loc.nargs() == 0 { Some((Vec::new(), true)) } else { self.expand_location(loc) };
-        if location.is_none() {
-            // Lean's `simpLocation` at `*`: `getNondepPropHyps`, inaccessible ones included.
-            hyps = self.nondep_prop_hyps(g);
-            target = true;
-        } else {
-            let (hs, t) = location.unwrap();
-            for h in &hs {
-                let Some(n) = h.ident_name() else { return err("simp at: hypothesis expected") };
-                let Some((x, _)) = self.resolve_local(n) else { return err("simp at: unknown hypothesis") };
-                hyps.push(self.m.fvar_id(x));
-            }
-            target = t;
-        }
+        let (hyps, target) = self.simp_location_targets(&self.expand_location(loc), g)?;
         let (r, stats) = self.simp_goal(ctx, g, target, &hyps, Default::default())?;
         match r {
             Some((_, ng)) => goals[0] = ng,
@@ -4545,30 +4528,21 @@ impl<C: Core> Elab<C> {
             let lctx = self.m.mdecl(g).lctx;
             self.m.set_lctx(lctx);
             let mut ctx = self.unfold_ctx(id)?;
-            let Some((hyps, target)) = self.expand_location(&stx.arg(2)) else {
-                self.simp_location(&mut ctx, &stx.arg(2), goals)?;
-                continue;
-            };
             ctx.may_close_goal = false;
-            // `withLocation`: each hypothesis (`unfoldLocalDecl`), then the target (`unfoldTarget`).
-            for h in hyps {
-                let g = self.main_goal_pub(goals)?;
-                let lctx = self.m.mdecl(g).lctx;
-                self.m.set_lctx(lctx);
-                let Some(n) = h.ident_name() else { return err("unfold at: hypothesis expected") };
-                let Some((x, _)) = self.resolve_local(n) else { return err("unfold at: unknown hypothesis") };
-                let x = self.m.fvar_id(x);
-                goals[0] = self.unfold_local_decl(&mut ctx, g, x)?;
-            }
-            if target {
-                let g = self.main_goal_pub(goals)?;
-                let t = self.goal_type(g);
-                match self.simp_target(&mut ctx, g)? {
-                    Some(ng) if ng == g && self.goal_type(ng) == t => return err("unfold: failed to unfold the target"),
-                    Some(ng) => goals[0] = ng,
-                    None => unreachable!("the goal is left open"),
+            self.with_location(&self.expand_location(&stx.arg(2)), goals, |el, hyp, gs| {
+                let g = el.main_goal_pub(gs)?;
+                if let Some(x) = hyp {
+                    gs[0] = el.unfold_local_decl(&mut ctx, g, x)?;
+                } else {
+                    let t = el.goal_type(g);
+                    match el.simp_target(&mut ctx, g)? {
+                        Some(ng) if ng == g && el.goal_type(ng) == t => return err("unfold: failed to unfold the target"),
+                        Some(ng) => gs[0] = ng,
+                        None => unreachable!("unfold leaves the goal open"),
+                    }
                 }
-            }
+                Ok(())
+            }, |el, _| err(format!("unfold: did not unfold '{}'", el.text(id))))?;
         }
         Ok(())
     }
@@ -4702,18 +4676,7 @@ impl<C: Core> Elab<C> {
         self.goal_type(g);
         // Lean's `dsimpLocation`/`dsimpGoal`: the hypotheses by their place in the context, which
         // `replace_local_defeq` keeps.
-        let (xs, target) = match self.expand_location(loc) {
-            Some((hs, t)) => {
-                let mut xs = Vec::new();
-                for h in &hs {
-                    let Some(n) = h.ident_name() else { return err("dsimp at: hypothesis expected") };
-                    let Some((x, _)) = self.resolve_local(n) else { return err("dsimp at: unknown hypothesis") };
-                    xs.push(self.m.fvar_id(x));
-                }
-                (xs, t)
-            }
-            None => (self.nondep_prop_hyps(g), true),
-        };
+        let (xs, target) = self.simp_location_targets(&self.expand_location(loc), g)?;
         let order = self.m.ctx_fvars(self.m.lctx());
         let places: Vec<usize> = xs.iter().filter_map(|x| order.iter().position(|y| y == x)).collect();
         let mut progress = false;

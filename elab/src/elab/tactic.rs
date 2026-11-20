@@ -2200,61 +2200,12 @@ impl<C: Core> Elab<C> {
         Ok(Some(out))
     }
 
-    /// Lean's `expandOptLocation` on an optional `location`: `None` for `at *`, else the
-    /// hypotheses and whether the target is a location (no `at`, or a `⊢` among the hypotheses).
-    pub(super) fn expand_location(&self, loc: &Syntax) -> Option<(Vec<Syntax>, bool)> {
-        if loc.nargs() == 0 {
-            return Some((Vec::new(), true));
-        }
-        let l = loc.arg(0).arg(1);
-        if l.kind() == self.k.tactic_location_wildcard {
-            return None;
-        }
-        let list = l.arg(0);
-        let all = list.args();
-        let hyps: Vec<Syntax> = all.iter().filter(|h| h.kind() != self.k.tactic_location_type).cloned().collect();
-        let target = hyps.len() < all.len();
-        Some((hyps, target))
-    }
-
     /// One rule at `loc` (the target if empty).
     fn rewrite_at(&mut self, rule: Rule, symm: bool, loc: &Syntax, goals: &mut Goals) -> R<()> {
-        {
-            let Some((hyps, target)) = self.expand_location(loc) else {
-                // Lean's `withLocation` at `*`: the target, then every hypothesis from the last.
-                let mut worked = self.backtracking(goals, |me, gs| me.rewrite_target(rule, symm, gs)).is_ok();
-                let Ok(g) = self.main_goal(goals) else { return Ok(()) };
-                self.enter_goal(g);
-                for x in self.m.ctx_fvars(self.m.lctx()).into_iter().rev() {
-                    worked |= self
-                        .backtracking(goals, |me, gs| {
-                            let g = me.main_goal(gs)?;
-                            me.enter_goal(g);
-                            if !me.m.ctx_fvars(me.m.lctx()).contains(&x) {
-                                return err("rewrite: hypothesis replaced");
-                            }
-                            me.rewrite_hyp(rule, symm, x, gs)
-                        })
-                        .is_ok();
-                }
-                if !worked {
-                    return err("rewrite: did not find instance of the pattern in the current goal");
-                }
-                return Ok(());
-            };
-            for h in &hyps {
-                let g = self.main_goal(goals)?;
-                self.enter_goal(g);
-                let Some(n) = h.ident_name() else { return err("rewrite at: hypothesis expected") };
-                let Some((x, _)) = self.resolve_local(n) else { return err("rewrite at: unknown hypothesis") };
-                let x = self.m.fvar_id(x);
-                self.rewrite_hyp(rule, symm, x, goals)?;
-            }
-            if target {
-                self.rewrite_target(rule, symm, goals)?;
-            }
-        }
-        Ok(())
+        self.with_location(&self.expand_location(loc), goals, |el, hyp, gs| match hyp {
+            Some(x) => el.rewrite_hyp(rule, symm, x, gs),
+            None => el.rewrite_target(rule, symm, gs),
+        }, |_, _| err("rewrite: did not find instance of the pattern in the current goal"))
     }
 
     /// The rewrite of `e` by the equation `stx` (Lean's `MVarId.rewrite`): the new term, the proof of
