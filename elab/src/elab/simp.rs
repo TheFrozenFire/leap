@@ -12,7 +12,7 @@ use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::level::{Level, Levels};
 use crate::meta::discr::Trie;
-use crate::meta::{R, Transparency as T, err};
+use crate::meta::{Ex, R, Transparency as T, err};
 use crate::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -418,12 +418,35 @@ impl<C: Core> Elab<C> {
         ctx.steps = 0;
         ctx.cache.clear();
         ctx.dsimp_cache.clear();
-        self.simp(ctx, e)
+        // `withCatchingRuntimeEx`: a failure reports the diagnostics; a runtime one is nested in a `simp` error.
+        match self.simp(ctx, e) {
+            Err(ex) if !crate::stack::exceeded() => {
+                self.report_simp_diag(&ctx.stats.diag)?;
+                match &ex {
+                    Ex::Error(m) if ex.is_runtime() => err(format!("Tactic `simp` failed with a nested error:\n{}", m.as_str())),
+                    _ => Err(ex),
+                }
+            }
+            r => r,
+        }
+    }
+
+    /// Lean's `withIncRecDepth`.
+    pub(crate) fn with_inc_rec_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.m.inc_rec_depth()?;
+        let r = f(self);
+        self.m.dec_rec_depth();
+        r
     }
 
     /// Lean's `Simp.simp` within a run, under simp's `Meta` configuration (`withSimpContext`'s `mkMetaConfig`):
     /// reducible transparency, `zetaDelta` as configured, the let variables given as arguments unfolding regardless.
     pub fn simp(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
+        // `simpImpl`'s `withIncRecDepth`.
+        self.with_inc_rec_depth(|me| me.simp_impl(ctx, e))
+    }
+
+    fn simp_impl(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         if self.m.is_proof(e) {
             return Ok(SRes::same(e));
         }
@@ -437,7 +460,12 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Lean's `simpLoop`, under `withIncRecDepth`.
     fn simp_loop(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
+        self.with_inc_rec_depth(|me| me.simp_loop_core(ctx, e))
+    }
+
+    fn simp_loop_core(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         if self.trace_simp {
             eprintln!("simp {}", self.show(e));
         }
@@ -446,7 +474,7 @@ impl<C: Core> Elab<C> {
             return Ok(r);
         }
         if ctx.steps > ctx.cfg.max_steps {
-            return err("simp failed: maximum number of steps exceeded");
+            return err("`simp` failed: maximum number of steps exceeded");
         }
         if !self.m.tick() {
             return Err(self.m.limit_error("simp"));
@@ -654,7 +682,7 @@ impl<C: Core> Elab<C> {
         {
             return Ok(Step::Continue(Some(SRes::same(x))));
         }
-        if let Some(s) = self.simproc(ctx, e, false)? {
+        if let Some(s) = self.native_simproc(ctx, e, false)? {
             return Ok(s);
         }
         if let Some(s) = self.lean_simproc(ctx, e, false)? {
@@ -824,7 +852,7 @@ impl<C: Core> Elab<C> {
         {
             return Ok(if done { Step::Done(SRes::same(x)) } else { Step::Continue(Some(SRes::same(x))) });
         }
-        if let Some(s) = self.simproc(ctx, e, true)? {
+        if let Some(s) = self.native_simproc(ctx, e, true)? {
             return Ok(s);
         }
         if let Some(s) = self.lean_simproc(ctx, e, true)? {
@@ -3216,9 +3244,28 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn simproc_on(&self, ctx: &SimpCtx, n: &str) -> bool {
         let names = &self.m.st_ref().names;
-        (ctx.simprocs || ctx.listed_simprocs.iter().any(|&x| names.display(x) == n))
+        let on = (ctx.simprocs || ctx.listed_simprocs.iter().any(|&x| names.display(x) == n))
             && ctx.simproc_only.is_none_or(|o| o == n)
-            && !ctx.erased_simprocs.iter().any(|&x| names.display(x) == n)
+            && !ctx.erased_simprocs.iter().any(|&x| names.display(x) == n);
+        if on {
+            *self.simproc_fired.borrow_mut() = Some(n.to_string());
+        }
+        on
+    }
+
+    /// The native simprocs on `e` (`simproc`), the one that applies recorded as used (`recordSimpTheorem (.decl
+    /// declName post)`).
+    fn native_simproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
+        *self.simproc_fired.borrow_mut() = None;
+        let r = self.simproc(ctx, e, post)?;
+        let fired = self.simproc_fired.borrow_mut().take();
+        if r.is_some()
+            && let Some(n) = fired
+        {
+            let name = self.m.n(&n);
+            self.record_simp_theorem(ctx, super::simp_stats::Origin::Decl { name, post, inv: false });
+        }
+        Ok(r)
     }
 
     /// The Lean simprocs of `ctx` whose keys match `e` or a prefix of it, in discrimination tree order, up to the
@@ -3372,8 +3419,12 @@ impl<C: Core> Elab<C> {
     /// Whether the simproc `n`, not a default one, is given as an argument and not erased.
     fn simproc_listed(&self, ctx: &SimpCtx, n: &str) -> bool {
         let names = &self.m.st_ref().names;
-        ctx.listed_simprocs.iter().any(|&x| names.display(x) == n) && ctx.simproc_only.is_none_or(|o| o == n)
-            && !ctx.erased_simprocs.iter().any(|&x| names.display(x) == n)
+        let on = ctx.listed_simprocs.iter().any(|&x| names.display(x) == n) && ctx.simproc_only.is_none_or(|o| o == n)
+            && !ctx.erased_simprocs.iter().any(|&x| names.display(x) == n);
+        if on {
+            *self.simproc_fired.borrow_mut() = Some(n.to_string());
+        }
+        on
     }
 
     /// `reduceCtorIdx`: `T.ctorIdx ps is (T.c …)` is the constructor index of `T.c`.

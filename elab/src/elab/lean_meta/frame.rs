@@ -118,6 +118,7 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let omits = to_list(rt, &omits);
     let outer = if input.command { super::scopes::outer(rt)? } else { bx(0) };
     args.extend([mk_string(&header) as u64, includes as u64, omits as u64, outer as u64]);
+    args.push(bx(rt.host.elab().m.rec_depth() as usize) as u64);
     args.extend(flags.iter().map(|&b| b as u64));
     Ok(rt.call(f, &args)? as O)
 }
