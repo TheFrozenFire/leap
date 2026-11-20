@@ -749,7 +749,7 @@ mod tests {
     fn captured_views_share_history_and_leave_derived_caches_with_the_caller() {
         let mut exts = Exts::default();
         exts.epoch = 7;
-        exts.added_at.insert(10, Binding::new(3));
+        exts.added_at.insert(10, Binding::new(Name(2), 3));
         exts.envs.insert(1, State(bx(11)));
         exts.consts.insert(2, bx(12));
         let found = lean_rt::name::mk_name_str(bx(0), "found");
@@ -781,8 +781,8 @@ mod tests {
         exts.base.insert(4, bx(14));
         assert!(again.base.is_empty());
         assert!(!again.is_current(&exts));
-        exts.added_at.insert(10, Binding::new(8));
-        exts.added_at.insert(20, Binding::new(9));
+        exts.added_at.insert(10, Binding::new(Name(2), 8));
+        exts.added_at.insert(20, Binding::new(Name(2), 9));
         assert_eq!(captured.added_at.get(&10).map(|b| b.epoch), Some(3));
         assert!(!captured.added_at.contains_key(&20));
         exts.forget_terms();

@@ -171,6 +171,7 @@ unsafe fn drop_version(data: usize) {
 /// visibility forms until the last snapshot of the binding is released.
 #[derive(Clone)]
 struct Binding {
+    module: Name,
     epoch: usize,
     retired: std::rc::Rc<std::cell::OnceCell<[Option<State>; 2]>>,
 }
@@ -178,8 +179,8 @@ struct Binding {
 type Bindings = im::HashMap<u32, Binding, rustc_hash::FxBuildHasher>;
 
 impl Binding {
-    fn new(epoch: usize) -> Self {
-        Self { epoch, retired: Default::default() }
+    fn new(module: Name, epoch: usize) -> Self {
+        Self { module, epoch, retired: Default::default() }
     }
 }
 
@@ -1028,7 +1029,7 @@ impl Exts {
         binding.is_some_and(|b| !self.sees_epoch(realize::epoch(map.epoch_scope), b.epoch))
     }
 
-    fn enter_constants_epoch(&mut self, parent: usize, names: &[Name]) -> usize {
+    fn enter_constants_epoch(&mut self, module: Name, parent: usize, names: &[Name]) -> usize {
         self.epoch += 1;
         if parent != self.epoch - 1 { self.forks.insert(self.epoch, parent); }
         for n in names {
@@ -1036,8 +1037,8 @@ impl Exts {
             // frame. Both branches refer to that installation until it is retracted.
             let binding = match self.added_at.get(&n.0) {
                 Some(b) if b.epoch == self.epoch || self.sees_epoch(parent, b.epoch) => continue,
-                Some(b) => Binding { epoch: self.epoch, retired: b.retired.clone() },
-                None => Binding::new(self.epoch),
+                Some(b) => Binding { epoch: self.epoch, ..b.clone() },
+                None => Binding::new(module, self.epoch),
             };
             self.added_at.insert(n.0, binding);
         }
@@ -1084,7 +1085,8 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O)
         return;
     }
     let parent = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
-    let epoch = rt.host.exts.enter_constants_epoch(parent, names);
+    let module = rt.host.elab().module;
+    let epoch = rt.host.exts.enter_constants_epoch(module, parent, names);
     set_state_epoch(rt, state_ref, epoch);
 }
 
@@ -1179,7 +1181,8 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R
 /// environment sees none of it ([`end_forwarded`]).
 pub fn forwarded_constants<C: Core>(rt: &mut Rt<H<C>>, before: ForwardedStart, names: &[Name], state_ref: O) {
     let parent = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
-    let epoch = rt.host.exts.enter_constants_epoch(parent, names);
+    let module = rt.host.elab().module;
+    let epoch = rt.host.exts.enter_constants_epoch(module, parent, names);
     set_state_epoch(rt, state_ref, epoch);
     rt.host.exts.forwarded.push(Forwarded { epoch, base: before.0, carried: before.1 });
 }
@@ -1289,7 +1292,14 @@ pub(super) fn module_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: O) -> R<O>
         constants.materialized.set(o.0);
         return Ok(o.0);
     }
-    let names = rt.host.elab().m.module_constants(module, true);
+    let mut names = rt.host.elab().m.module_constants(module, true);
+    // The native module index contains committed declarations. Lean's local map
+    // also contains declarations retained by this snapshot of the command.
+    let indexed: FxHashSet<_> = names.iter().copied().collect();
+    names.extend(constants.bindings.iter().filter_map(|(&n, binding)| {
+        let name = Name(n);
+        (binding.module == module && !indexed.contains(&name)).then_some(name)
+    }));
     let find = |rt: &Rt<H<C>>, n: &str| rt.find_str(n).unwrap_or_else(|| panic!("{n}"));
     let (beq, hashable) = (rt.call(find(rt, "Lean.Name.instBEq"), &[])? as O, rt.call(find(rt, "Lean.instHashableName"), &[])? as O);
     let insert = find(rt, "Lean.PersistentHashMap.insert._redArg");

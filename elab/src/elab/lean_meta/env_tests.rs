@@ -390,14 +390,14 @@ fn forwarding_an_installation_keeps_the_inner_snapshot_and_reuse_gets_a_new_bind
     let mut exts = Exts::default();
     let name = Name(42);
     let root = State(constants_object(&exts, 0, &exts.added_at));
-    let inner_epoch = exts.enter_constants_epoch(0, &[name]);
+    let inner_epoch = exts.enter_constants_epoch(Name(2), 0, &[name]);
     let inner = State(constants_object(&exts, inner_epoch, &exts.added_at));
     let inner_binding = exts.added_at[&name.0].clone();
-    let outer_epoch = exts.enter_constants_epoch(0, &[name]);
+    let outer_epoch = exts.enter_constants_epoch(Name(2), 0, &[name]);
     let outer = State(constants_object(&exts, outer_epoch, &exts.added_at));
     let outer_binding = exts.added_at.remove(&name.0).unwrap();
     assert!(std::rc::Rc::ptr_eq(&inner_binding.retired, &outer_binding.retired));
-    let reused = exts.enter_constants_epoch(0, &[name]);
+    let reused = exts.enter_constants_epoch(Name(2), 0, &[name]);
     assert!(exts.hidden_at(root.0, name));
     assert!(!exts.hidden_at(inner.0, name));
     assert!(!exts.hidden_at(outer.0, name));
