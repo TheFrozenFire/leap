@@ -271,7 +271,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkFreshBinderNameForTactic`: under `tactic.hygienic` an inaccessible name based on `n`, otherwise
     /// `n` without macro scopes made unused in the local context (`getUnusedName`).
     pub(super) fn fresh_binder_name_for_tactic(&mut self, n: Name) -> Name {
-        if self.tactic_hygienic {
+        if self.m.opts().tactic_hygienic && !self.suppress_tactic_hygiene {
             let scope = self.fresh_macro_scope();
             return self.add_scope(n, scope);
         }
@@ -298,9 +298,9 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `withOptions (tactic.hygienic.set · false)`.
     pub(super) fn without_tactic_hygiene<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let saved = std::mem::replace(&mut self.tactic_hygienic, false);
+        let saved = std::mem::replace(&mut self.suppress_tactic_hygiene, true);
         let r = f(self);
-        self.tactic_hygienic = saved;
+        self.suppress_tactic_hygiene = saved;
         r
     }
 

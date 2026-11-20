@@ -288,6 +288,8 @@ pub struct Opts {
     pub synth_max_heartbeats: u64,
     /// `hygiene`
     pub hygiene: bool,
+    /// `tactic.hygienic`
+    pub tactic_hygienic: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
     /// `backward.proofsInPublic`
@@ -328,6 +330,7 @@ impl Default for Opts {
             max_heartbeats: 200000,
             synth_max_heartbeats: 20000,
             hygiene: true,
+            tactic_hygienic: true,
             cleanup_let_to_have: true,
             proofs_in_public: false,
             private_in_public: false,
@@ -358,6 +361,7 @@ impl Opts {
             "backward.inferInstanceAs.wrap.reuseSubInstances" => self.wrap_reuse_sub_instances = on,
             "Elab.async" => self.elab_async = on,
             "hygiene" => self.hygiene = on,
+            "tactic.hygienic" => self.tactic_hygienic = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
             "backward.privateInPublic" => self.private_in_public = on,
