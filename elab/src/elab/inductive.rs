@@ -784,7 +784,7 @@ impl<C: Core> Elab<C> {
                 }
                 match field.default.as_ref().expect("default site") {
                     FieldDefaultSyntax::Tactic(tactic) => {
-                        let c = me.m.st().names.str(field.decl, "_autoParam");
+                        let c = me.m.st().names.str_scoped(field.decl, "_autoParam");
                         me.declare_tactic_syntax(tactic, c, crate::modules::Exported::AsIs)?;
                         members.state.auto_params.push((name, c));
                     }
@@ -1393,7 +1393,7 @@ impl<C: Core> Elab<C> {
         args.push(me);
         let mut out = Vec::with_capacity(state.constructor_fields.len());
         for (i, (field, reference)) in state.constructor_fields.iter().enumerate() {
-            let name = self.m.st().names.append(s, *field);
+            let name = self.m.st().names.append_scoped(s, *field);
             let name = if state.private_fields.contains(field) { self.mk_private_name(name) } else { name };
             let exporting = self.exporting();
             if self.m.st_ref().names.is_private(name) { self.set_exporting(false); }
@@ -1582,7 +1582,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.infer(value)?;
         let ty = self.infer_implicit(ty, np);
         self.m.set_lctx(lctx);
-        let name = self.m.st().names.str(ctor.name, "_flat_ctor");
+        let name = self.m.st().names.str_scoped(ctor.name, "_flat_ctor");
         Ok(Const { name, lparams: info.lparams.clone(), ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: info.unsafe_ })
     }
 
@@ -1595,7 +1595,7 @@ impl<C: Core> Elab<C> {
             Some(Kind::Induct { ctors, .. }) => ctors.first().copied(),
             _ => None,
         };
-        let flat = ctor.map(|c| self.m.st().names.str(c, "_flat_ctor"));
+        let flat = ctor.map(|c| self.m.st().names.str_scoped(c, "_flat_ctor"));
         let Some(c) = flat.and_then(|f| self.m.find(f).cloned()) else {
             return err(format!("parent `{}` has no flat constructor", self.m.st_ref().names.display(p)));
         };

@@ -126,7 +126,7 @@ impl<C: Core> Elab<C> {
                     if !me.m.st_ref().names.prefix(name).is_anon() {
                         return me.with_ref(&id, |me| err(format!("Invalid field name `{}`: Field names must be atomic", me.m.st_ref().names.display(name))));
                     }
-                    let decl = me.m.st().names.append(owner, name);
+                    let decl = me.m.st().names.append_scoped(owner, name);
                     let decl = if private { me.mk_private_name(decl) } else { decl };
                     fields.push(StructureFieldView {
                         id, name, decl, binders: sig.arg(0), doc: mods.arg(0), bi, private, protected,
@@ -186,7 +186,7 @@ impl<C: Core> Elab<C> {
         if members.copied_fields.is_empty() || !crate::elab::lean_meta::in_file_build() { return Ok(()); }
         let mut entries = Vec::new();
         for (name, source, reference) in &members.copied_fields {
-            let name = self.m.st().names.append(owner, *name);
+            let name = self.m.st().names.append_scoped(owner, *name);
             let name = if self.m.st_ref().names.is_private(*source) { self.mk_private_name(name) } else { name };
             entries.push(Syntax::node(self.k.null, vec![Syntax::ident(name), Syntax::ident(*source),
                 self.declaration_range_entry(name, reference, reference)]));

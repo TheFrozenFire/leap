@@ -264,7 +264,7 @@ impl<C: Core> Elab<C> {
             let name = self.private_to_user(sname);
             return err(format!("invalid {{...}} notation, constructor for `{}` is marked as private", self.m.st_ref().names.display(name)));
         }
-        let flat = self.m.st().names.str(ctor, "_flat_ctor");
+        let flat = self.m.st().names.str_scoped(ctor, "_flat_ctor");
         let Some((lps, cty)) = self.m.find(flat).map(|k| (k.lparams.clone(), k.ty)) else { return err("unknown flat constructor") };
         let us: Vec<Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
         let mut t = self.m.st().instantiate_lparams(cty, &lps, &us);
@@ -620,7 +620,7 @@ impl<C: Core> Elab<C> {
             let E::Const(_, us) = me.m.st_ref().get(h) else { return Ok(StructVisit::Done(e)) };
             let Some((ctor, np, _)) = me.m.one_ctor_induct(parent) else { return Ok(StructVisit::Done(e)) };
             if params.len() != np as usize { return Ok(StructVisit::Done(e)); }
-            let flat = me.m.st().names.str(ctor, "_flat_ctor");
+            let flat = me.m.st().names.str_scoped(ctor, "_flat_ctor");
             let Some(val) = me.m.instantiate_value(flat, us) else { return err("parent has no flat constructor") };
             let mut args = Vec::with_capacity(params.len() + values.len());
             for p in params {
@@ -838,9 +838,9 @@ impl<C: Core> Elab<C> {
         let proj = self.m.info().structures.get(&s).and_then(|si| si.field(f)).map(|fi| fi.proj_fn);
         let base = match proj {
             Some(p) => p,
-            None => self.m.st().names.append(s, f),
+            None => self.m.st().names.append_scoped(s, f),
         };
-        let dfn = self.m.st().names.str(base, suffix);
+        let dfn = self.m.st().names.str_scoped(base, suffix);
         self.m.find(dfn).is_some().then_some(dfn)
     }
 

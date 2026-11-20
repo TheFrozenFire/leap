@@ -1239,7 +1239,7 @@ impl<C: Core> Elab<C> {
         let ctor = ctors[0];
         let mut ranges = Vec::new();
         for (field, selection) in &state.subobject_refs {
-            let decl = self.m.st().names.append(s, *field);
+            let decl = self.m.st().names.append_scoped(s, *field);
             ranges.push(self.declaration_range_entry(decl, &state.view.reference, selection));
         }
         self.add_inductive_ranges(ranges)?;
@@ -1260,9 +1260,8 @@ impl<C: Core> Elab<C> {
                 t = b;
             }
         }
-        for (i, &pname) in projs.iter().enumerate() {
-            let f = self.m.st_ref().names.last_str(pname).map(|x| x.to_string()).unwrap_or_default();
-            let fname = self.m.n(&f);
+        for (i, &(fname, _)) in state.constructor_fields.iter().enumerate() {
+            let pname = projs[i];
             let sub = state.subobjects.iter().find(|(p, _)| *p == fname).map(|(_, q)| *q);
             let bi = match bis.get(i) {
                 Some(crate::expr::BI::Implicit) => "implicit",
@@ -1286,9 +1285,9 @@ impl<C: Core> Elab<C> {
         let lparams = self.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
         for default in std::mem::take(&mut state.defaults) {
             let (field, value) = (default.field, default.value);
-            let proj = self.m.st().names.append(s, field);
+            let proj = self.m.st().names.append_scoped(s, field);
             let proj = if state.private_fields.contains(&field) { self.mk_private_name(proj) } else { proj };
-            let name = self.m.st().names.str(proj, if default.inherited { "_inherited_default" } else { "_default" });
+            let name = self.m.st().names.str_scoped(proj, if default.inherited { "_inherited_default" } else { "_default" });
             let ty = self.m.infer(value)?;
             let ty = self.m.instantiate_mvars(ty);
             let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
@@ -1306,7 +1305,7 @@ impl<C: Core> Elab<C> {
         }
         let mut parents = Vec::new();
         for p in &state.parents {
-            let proj = self.m.st().names.append(s, p.field);
+            let proj = self.m.st().names.append_scoped(s, p.field);
             if let Some(terms) = p.copied {
                 self.add_copied_parent_projection(s, proj, p.structure, terms, &projs, &order[1..], state.class, exported)?;
                 let range = self.declaration_range_entry(proj, &state.view.reference, &p.reference);
@@ -1341,13 +1340,13 @@ impl<C: Core> Elab<C> {
         let copied = direct.iter().filter(|p| p.copied.is_some()).map(|p| (p.field, p.structure));
         for (field, p) in subobjects.iter().copied().chain(copied) {
             if self.m.info().classes.contains_key(&p) {
-                let proj = self.m.st().names.append(s, field);
+                let proj = self.m.st().names.append_scoped(s, field);
                 let rec = crate::record::Record::Reducibility { name: proj, status: "instanceReducible".into(), scope: None };
                 self.new_entries.push(rec);
             }
         }
         let class_parents: Vec<_> = direct.iter().filter(|p| self.m.info().classes.contains_key(&p.structure)).collect();
-        let inst_parents: Vec<_> = class_parents.into_iter().map(|p| (self.m.st().names.append(s, p.field), p.structure)).collect();
+        let inst_parents: Vec<_> = class_parents.into_iter().map(|p| (self.m.st().names.append_scoped(s, p.field), p.structure)).collect();
         let orders: Vec<Vec<Name>> = inst_parents.iter().map(|&(_, p)| self.m.info().structures.get(&p).map(|si| si.resolution_order.clone()).unwrap_or_default()).collect();
         for &(proj, p) in &inst_parents {
             if orders.iter().any(|o| o.iter().skip(1).any(|&a| a == p)) {
