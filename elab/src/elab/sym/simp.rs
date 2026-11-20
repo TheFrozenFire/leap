@@ -663,7 +663,7 @@ impl<C: Core> Elab<C> {
         }
         let backs: Vec<Vec<usize>> = infos.iter().map(|p| p.back.clone()).collect();
         let saved = self.m.lctx();
-        let r = self.mk_congr_simp(f, &backs, &kinds);
+        let r = self.mk_congr_simp(f, &backs, &kinds, BI::Inst);
         self.m.set_lctx(saved);
         match r? {
             Some((ty, proof)) => Ok(CongrInfo::Theorem(proof, ty, Rc::new(kinds))),

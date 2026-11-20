@@ -44,6 +44,7 @@ pub struct HandlerScope {
     pub meta: bool,
     pub public: bool,
     pub exporting: bool,
+    pub expose: bool,
 }
 
 /// An enclosing scope (Lean's `Command.Scope` below the current one): the `namespace` or `section` component that
@@ -82,11 +83,12 @@ impl crate::parse::eval::NsScope for NsView<'_> {
 
 impl<C: Core> Elab<C> {
     pub fn run_handler_command(&mut self, cmd: HandlerCommand, scope: Option<HandlerScope>) -> R<()> {
-        let saved = (self.scope.ns, self.scope.meta, self.scope.public, self.exporting());
+        let saved = (self.scope.ns, self.scope.meta, self.scope.public, self.scope.expose, self.exporting());
         if let Some(h) = scope {
             self.scope.ns = h.namespace;
             self.scope.meta |= h.meta;
             self.scope.public = h.public;
+            self.scope.expose = h.expose;
             self.set_exporting(h.exporting);
         }
         let result = match cmd {
@@ -97,7 +99,7 @@ impl<C: Core> Elab<C> {
         };
         if scope.is_some() {
             let exporting;
-            (self.scope.ns, self.scope.meta, self.scope.public, exporting) = saved;
+            (self.scope.ns, self.scope.meta, self.scope.public, self.scope.expose, exporting) = saved;
             self.set_exporting(exporting);
         }
         result
@@ -120,7 +122,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn queue_handler_command(&mut self, cmd: HandlerCommand) {
-        let scope = HandlerScope { namespace: self.scope.ns, meta: self.scope.meta, public: self.scope.public, exporting: self.exporting() };
+        let scope = HandlerScope { namespace: self.scope.ns, meta: self.scope.meta, public: self.scope.public, expose: self.scope.expose, exporting: self.exporting() };
         self.effects.commands.push((cmd, scope));
     }
 

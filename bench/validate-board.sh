@@ -88,7 +88,8 @@ if runs:
     (out / 'previous').write_text(f'{prev.name}\n')
     (out / 'newly-failing.txt').write_text(''.join(f'{p}\n{report(p)}' for p in sorted(before - items)))
     print(f'against {prev.name} ({(prev / "revision").read_text().strip()[:12]}):')
-    # Instruction counts depend on the build's target and on each part's processor (cpus.txt).
+    # Instruction counts depend on the build's target, on whether Lean code ran from native code, and on each part's
+    # processor (cpus.txt).
     def cpus(p):
         f = p / 'cpus.txt'
         return dict(l.split(' ', 1) for l in f.read_text().splitlines() if ' ' in l) if f.exists() else {}
@@ -97,7 +98,11 @@ if runs:
         print(f'  new reference: built for {b.get("target", "an unknown target")}, the previous run for '
               f'{a.get("target", "an unknown target")}; instruction counts are NOT comparable with it')
         (out / 'timing.txt').open('a').write(f'new reference: built for {b.get("target")}\n')
-    differ = sorted(k for k in a.keys() & b.keys() if k != 'target' and a[k] != b[k])
+    if a.get('native') != b.get('native'):
+        print(f'  new reference: native code {b.get("native", "off")}, the previous run\'s {a.get("native", "off")}; '
+              f'instruction counts are NOT comparable with it')
+        (out / 'timing.txt').open('a').write(f'new reference: native code {b.get("native", "off")}\n')
+    differ = sorted(k for k in a.keys() & b.keys() if k not in ('target', 'native') and a[k] != b[k])
     if differ:
         print('  instruction counts are NOT comparable with it: ' + ', '.join(f'{k} ran on {b[k]} here, {a[k]} there' for k in differ))
     for p in sorted(before - items):

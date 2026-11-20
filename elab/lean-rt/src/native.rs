@@ -379,6 +379,9 @@ impl State {
     }
 }
 
+/// Whether this runtime runs native code (not when it checks reference counts, `rc-check`).
+pub const SUPPORTED: bool = !cfg!(feature = "rc-check");
+
 /// A module's IR image as the runtime loaded it: the hash of its files ([`image_hash`]) and where it is mapped.
 pub struct Image {
     pub hash: [u8; 32],
@@ -598,7 +601,7 @@ impl<H: Host> Rt<H> {
     /// Load the native code of the library at `lib` for the functions of modules whose IR image `image` gives as the
     /// one compiled. Call after the IR is added and the host's replacements are registered.
     pub fn load_native(&mut self, lib: &std::path::Path, image: &mut dyn FnMut(O) -> Option<Image>) -> Result<Loaded, String> {
-        if cfg!(feature = "rc-check") {
+        if !SUPPORTED {
             return Ok(Loaded::default());
         }
         if self.native.is_none() {

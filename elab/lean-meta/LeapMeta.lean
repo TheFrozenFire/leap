@@ -66,6 +66,9 @@ def commandOptions (s : Command.State) : Options := s.scopes.head!.opts
 /-- Whether the innermost scope of `s` is public (`applyDerivingHandlers` makes it private for a private type). -/
 def commandScopePublic (s : Command.State) : Bool := s.scopes.head!.isPublic
 
+def commandScopeExpose (s : Command.State) : Bool :=
+  s.scopes.head!.attrs.any (· matches `(Parser.Term.attrInstance| expose))
+
 /-- The text of message `m` in environment `env` with options `opts`, which its lazy parts read. -/
 def msgString (env : Environment) (opts : Options) (m : MessageData) : IO String :=
   (MessageData.withContext { env, mctx := {}, lctx := {}, opts } m).toString
@@ -256,6 +259,7 @@ structure FrameSpec where
   isNoncomputableSection : Bool
   isMetaSection : Bool
   isPublic : Bool
+  expose : Bool
   /-- The scope's section variables (`variable`): names, types and kinds, as `sectionVarDecls` takes them. -/
   varNames : Array Name
   varTypes : Array Syntax
@@ -286,10 +290,10 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varNames : Array Name) (varTypes : Array Syntax) (varKinds : Array Nat) (varUIds : Array Name)
-    (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic isExporting : Bool) : FrameSpec :=
+    (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, varNames, varTypes, varKinds, varUIds }
+    isNoncomputableSection, isMetaSection, isPublic, expose, varNames, varTypes, varKinds, varUIds }
 
 /-- A run's options with the limits `Core.Context` reads from them. -/
 structure FrameOptions where
@@ -661,6 +665,7 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     scopes := [{
       header := "", opts, currNamespace := s.currNamespace, openDecls := s.openDecls,
       levelNames := s.levelNames, isPublic := s.isPublic, isMeta := s.isMetaSection,
+      attrs := if s.expose then [Unhygienic.run `(Parser.Term.attrInstance| expose)] else [],
       isNoncomputable := s.isNoncomputableSection, varDecls := sectionVarDecls s.varNames s.varTypes s.varKinds,
       varUIds := s.varUIds }]
     nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix } }
