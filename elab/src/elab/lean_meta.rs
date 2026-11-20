@@ -27,6 +27,7 @@ pub(super) use messages::{LeanMessage, LeanMessageLog, has_errors};
 mod options;
 mod term_reader;
 pub(super) use term_reader::TermReader;
+pub use options::ScopeOptions;
 mod overlay;
 pub mod parser;
 mod phm;

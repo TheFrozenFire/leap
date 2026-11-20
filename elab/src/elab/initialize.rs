@@ -196,7 +196,7 @@ impl<C: Core> Elab<C> {
     /// command's declaration name generator.
     pub fn leave_top_level_command(&mut self, project: crate::meta::Opts) {
         let mut opts = project;
-        for (k, v) in &self.scope.options {
+        for (k, v) in self.scope.options.iter() {
             opts.set(k, v);
         }
         if opts.elab_async {
