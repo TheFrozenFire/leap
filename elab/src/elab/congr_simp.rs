@@ -223,7 +223,7 @@ impl<C: Core> Elab<C> {
                     let value = self.mk_app_m("Subsingleton.elim", &[lhs, rhs])?;
                     let name = self.m.n("h");
                     let asserted = self.assert_hyp(g, name, ty, value)?;
-                    let (hs, next) = self.intro_n(asserted, 1, &[], false, true)?;
+                    let (hs, next) = self.intro_n(asserted, 1, &[], false, false)?;
                     g = next;
                     hs[0]
                 }
