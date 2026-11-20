@@ -1,9 +1,8 @@
 //! The modules of a snapshot's environment: the module each constant comes from, the modules each module imports and
 //! how, and what each module's exported part shows, so that a declaration of module M can see what a build of M sees.
 //!
-//! A build of M imports `import all M` at Lean's exported level (`importModulesCore`): a module's data is loaded when
-//! it is reached along imports that are each public or under `import all`, and its private part (the bodies of the
-//! definitions it does not expose, its private declarations) when every import on the way is `import all`.
+//! `importModulesCore` loads private data throughout the import graph of a legacy file. A module-system file
+//! sees an import's private declarations only through an uninterrupted chain of `import all` edges.
 use crate::env::{Const, Env, Kind};
 use crate::name::{Name, Names, NameDelta};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -25,7 +24,7 @@ mod tests {
     use crate::env::Store;
 
     #[test]
-    fn exported_reachability_matches_effective_imports_on_branched_graphs() {
+    fn declaration_visibility_matches_effective_imports_on_branched_graphs() {
         for seed in 0..64u64 {
             let mut random = seed + 1;
             let mut next = || {
@@ -44,10 +43,14 @@ mod tests {
             }
             let check = |modules: &Modules| {
                 for m in 0..modules.names.len() as u32 {
-                    let expected: FxHashSet<_> = modules.effective_imports(m).into_iter().filter(|e| e.is_exported).map(|e| e.module).collect();
+                    let expected: FxHashMap<_, _> = modules.effective_imports(m).into_iter().map(|e| (e.module, e)).collect();
                     let visible = modules.visible(m);
                     for dep in 0..modules.names.len() as u32 {
-                        assert_eq!(modules.is_module(m) && dep != m && visible.exports(dep), expected.contains(&dep), "seed {seed}, root {m}, import {dep}");
+                        let entry = expected.get(&dep);
+                        let flags = (visible.contains(dep), visible.private(dep), visible.exports(dep));
+                        let header = (entry.is_some_and(|e| e.has_data), entry.is_some_and(|e| e.has_data && e.import_all),
+                            entry.is_some_and(|e| e.is_exported));
+                        assert_eq!(flags, if dep == m { (true, true, true) } else { header }, "seed {seed}, root {m}, import {dep}");
                     }
                 }
             };
@@ -230,9 +233,9 @@ mod tests {
         assert_eq!(replacement, 64);
         {
             let cached = modules.closures.borrow();
-            assert_eq!(cached.get(&(dependency, true, true)), Some(&dependency_view));
-            assert_eq!(cached.get(&(unrelated, true, true)), Some(&unrelated_view));
-            assert!(!cached.contains_key(&(importer, true, true)));
+            assert_eq!(cached.get(&(dependency, ImportAccess::All, true)), Some(&dependency_view));
+            assert_eq!(cached.get(&(unrelated, ImportAccess::All, true)), Some(&unrelated_view));
+            assert!(!cached.contains_key(&(importer, ImportAccess::All, true)));
         }
         let actual = [dependency, importer, unrelated, replacement].map(|m| modules.visible(m));
         assert!(actual[1].contains(replacement));
@@ -582,6 +585,21 @@ impl ModuleSet {
     }
 }
 
+/// Access to declarations along an import path. The root's private import level applies transitively.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ImportAccess { Exported, All, Legacy }
+
+impl ImportAccess {
+    fn through(self, edge: &Import) -> Option<Self> {
+        match self {
+            Self::Legacy => Some(Self::Legacy),
+            Self::All if edge.all => Some(Self::All),
+            Self::All => Some(Self::Exported),
+            Self::Exported => edge.public.then_some(Self::Exported),
+        }
+    }
+}
+
 /// An import: the imported module, whether it is public (re-exported), whether it is `import all` and whether it is
 /// `meta`.
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -714,7 +732,7 @@ impl Axioms {
 pub struct Modules {
     /// The module the current declarations are of (`Meta::enter_module`).
     pub current: Option<u32>,
-    closures: std::rc::Rc<std::cell::RefCell<im::HashMap<(u32, bool, bool), ModuleSet, rustc_hash::FxBuildHasher>>>,
+    closures: std::rc::Rc<std::cell::RefCell<im::HashMap<(u32, ImportAccess, bool), ModuleSet, rustc_hash::FxBuildHasher>>>,
     names: crate::shared::Shared<Vec<Name>>,
     by_name: crate::shared::Shared<FxHashMap<Name, u32>>,
     imports: crate::shared::Shared<Vec<crate::shared::Shared<Vec<Import>>>>,
@@ -1150,16 +1168,16 @@ impl Modules {
             Exported::Absent => None,
         }
     }
-    /// What a build of module `m` sees: `importModulesCore` at the exported level from `import all m`, with a module
-    /// reached again visited again when it is reached with more.
+    /// The declaration view of a file, including the declarations added by the file itself.
     pub fn visible(&self, m: u32) -> ModuleSet {
-        self.import_closure(m, true, true)
+        let access = if self.is_module(m) { ImportAccess::All } else { ImportAccess::Legacy };
+        self.import_closure(m, access, true)
     }
-    fn import_closure(&self, m: u32, all: bool, exported: bool) -> ModuleSet {
-        let key = (m, all, exported);
+    fn import_closure(&self, m: u32, level: ImportAccess, exported: bool) -> ModuleSet {
+        let key = (m, level, exported);
         if let Some(s) = self.closures.borrow().get(&key) { return s.clone(); }
         let mut access = vec![0; m as usize / 32 + 1];
-        access[m as usize / 32] = (if all { 3 } else { 1 }) << (2 * (m % 32));
+        access[m as usize / 32] = (if level == ImportAccess::Exported { 1 } else { 3 }) << (2 * (m % 32));
         let mut public = Vec::new();
         if exported {
             public.resize(m as usize / 64 + 1, 0);
@@ -1167,8 +1185,8 @@ impl Modules {
         }
         let mut s = ModuleSet { access: access.into(), exported: public.into() };
         for i in &self.imports[m as usize] {
-            if !i.public && !all { continue; }
-            let child = self.import_closure(i.module, all && i.all, exported && i.public);
+            let Some(child_level) = level.through(i) else { continue };
+            let child = self.import_closure(i.module, child_level, exported && level != ImportAccess::Legacy && i.public);
             for (dest, src) in [(&mut s.access, &child.access), (&mut s.exported, &child.exported)] {
                 if dest.len() < src.len() { dest.resize(src.len(), 0); }
                 for (a, b) in dest.iter_mut().zip(src) { *a |= b; }
