@@ -159,13 +159,14 @@ impl<C: Core> Elab<C> {
                     // Lean tries structural recursion, then well-founded recursion.
                     let s = self.m.save();
                     let lctx = self.m.lctx();
-                    let aux = self.aux_decls.len();
+                    let (aux, matchers) = (self.aux_decls.len(), self.module_matchers.len());
                     match self.structural_recursion(&clique, &measures, target) {
                         Ok(r) => r,
                         Err(e1) => {
                             self.m.restore(s);
                             self.m.set_lctx(lctx);
                             self.aux_decls.truncate(aux);
+                            self.module_matchers.truncate(matchers);
                             self.wf_recursion(&clique, measures, target).map_err(|e2| crate::meta::Ex::Error(format!("fail to show termination: structural recursion: {e1:?}; well-founded recursion: {e2:?}").into()))?
                         }
                     }
