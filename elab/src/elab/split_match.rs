@@ -7,7 +7,7 @@ use super::simp::{SimpCfg, SimpCtx, UnfoldPre};
 use super::tactic::Goals;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{R, err};
+use crate::meta::{R, Transparency, err};
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
@@ -59,7 +59,7 @@ impl<C: Core> Elab<C> {
         let motive = self.m.mk_lambda(&discrs_new, mvar_type)?;
         let splitter = self.m.st().app(splitter, motive);
         let splitter = self.m.st().apps(splitter, &discrs_new);
-        self.m.check(splitter)?;
+        self.m.with_transparency(Transparency::All, |m| m.check(splitter))?;
         let gs = self.apply_n(g, splitter, eqns.eqn_names.len())?;
         let num_discr_eqs = info.discr_hnames.iter().filter(|h| h.is_some()).count();
         let mut out = Vec::new();
@@ -129,7 +129,7 @@ impl<C: Core> Elab<C> {
             let mut bs = discr_vars.clone();
             bs.extend(eqs.iter().copied());
             let t = self.m.mk_forall(&bs, new_target)?;
-            if self.m.check(t).is_err() {
+            if self.m.with_transparency(Transparency::All, |m| m.check(t)).is_err() {
                 return err("`split` tactic failed to generalize discriminant(s): resulting expression was not type correct; possible solution: generalize discriminant(s) manually before using `split`");
             }
             Ok((t, rfls))
