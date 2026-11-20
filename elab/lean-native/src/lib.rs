@@ -67,7 +67,7 @@ pub fn build_env(images: &Images, profile: bool, dir: &Path, lib: &Path) -> Resu
         let symbol = format!("leap_desc_{key}");
         let obj = objects_dir.join(format!("{key}.o"));
         if !obj.exists() {
-            let ll = work.join(format!("{key}.ll"));
+            let ll = work.join(format!("{key}-{}.ll", std::process::id()));
             std::fs::write(&ll, emit::emit_module(m.name, &image, (m.ir.begin, m.ir.size), &decls, &symbol, &layout)).map_err(|e| e.to_string())?;
             jobs.push((name.clone(), ll, obj.clone()));
         }
@@ -127,10 +127,11 @@ pub fn run(cmd: &mut Command) -> Result<(), String> {
     Ok(())
 }
 
-/// Compile LLVM IR `ll` to the object file `obj`, through a temporary next to it.
+/// Compile LLVM IR `ll` to the object file `obj`, through a temporary next to it (this process's: builds that run at
+/// once compile the same modules into one cache).
 pub fn compile(bin: &Path, ll: &Path, obj: &Path) -> Result<(), String> {
     let bc = ll.with_extension("bc");
-    let tmp = obj.with_extension("o.tmp");
+    let tmp = obj.with_extension(format!("o.tmp{}", std::process::id()));
     run(Command::new(bin.join("opt")).args(OPT).arg(ll).arg("-o").arg(&bc))?;
     run(Command::new(bin.join("llc")).args(LLC).arg(&bc).arg("-o").arg(&tmp))?;
     std::fs::rename(&tmp, obj).map_err(|e| e.to_string())?;
@@ -185,9 +186,9 @@ pub fn module_library(dir: &Path, name: O, image_hash: &[u8; 32], image: (usize,
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     let symbol = format!("leap_desc_{key}");
     let layout = emit::Layout { profile: false, hot: Default::default() };
-    let ll = work.join(format!("{key}.ll"));
+    let ll = work.join(format!("{key}-{}.ll", std::process::id()));
     std::fs::write(&ll, emit::emit_module(name, image_hash, image, decls, &symbol, &layout)).map_err(|e| e.to_string())?;
-    Ok(ModuleLibrary::Pending { bin: tools(), obj: work.join(format!("{key}.o")), ll, symbol, lib, work })
+    Ok(ModuleLibrary::Pending { bin: tools(), obj: work.join(format!("{key}-{}.o", std::process::id())), ll, symbol, lib, work })
 }
 
 impl ModuleLibrary {
