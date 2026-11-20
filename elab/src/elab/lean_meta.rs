@@ -1641,7 +1641,9 @@ pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item
 pub fn finish_run<C: Core>() {
     let Some(meta) = Meta::<C>::get() else { return };
     // The build's own modules' libraries finish compiling, for the cache.
-    load_built_native(&mut meta.rt);
+    for (module, _, _, job) in std::mem::take(&mut meta.rt.host.built_native) {
+        job.join().expect("a native compile thread").unwrap_or_else(|e| panic!("native code for {module}: {e}"));
+    }
     // Kept for later runs, which skip preparing the code: uncharged, as compiling native code is.
     crate::instr::uncharged(|| meta.rt.save_prepared());
     // A profiling run's report: the functions that ran, added to those of earlier runs (`lean_native::HOT`).
@@ -1701,14 +1703,14 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<
     if !file_build() {
         return Ok(());
     }
-    load_built_native(&mut meta.rt);
     let saved = meta.rt.host.elab;
     meta.rt.host.elab = e as *mut Elab<C>;
     let rt = &mut meta.rt;
     let source = mk_string(text);
     mark_persistent(source);
     rt.host.source = source;
-    let r = rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64])
+    let r = load_built_native(rt, e.module)
+        .and_then(|()| rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64]))
         .and_then(|out| env::est_value(rt, out as O, "the module's file").map(dec))
         .and_then(|()| env::run_initializers(rt, e.module))
         .and_then(|()| env::environment(rt, e.module))
@@ -1759,7 +1761,7 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path, co
 /// With native code, compile the IR of the module the build just made, whose exports were written to `path` and mapped
 /// as `region`, for its importers: cached by the region's content in this machine's cache (`native/built`). The LLVM
 /// IR is emitted here, uncharged to the build's instructions (a machine compiles a module once); LLVM compiles it in
-/// processes of their own, and the next module loads the library (`load_built_native`).
+/// processes of their own, and the first module built after it that imports it loads the library (`load_built_native`).
 fn compile_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &std::path::Path, region: &lean_rt::region::Region) {
     if rt.host.native_lib.is_none() { return; }
     let Some(decls) = env::module_ir_decls(rt, module) else { return };
@@ -1778,10 +1780,15 @@ fn compile_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &
     rt.host.built_native.push((module.to_string(), region.begin, hash, job));
 }
 
-/// Load the native libraries of the modules the build made so far, waiting for those still compiling: a module's
-/// code runs natively from the next module on, whatever the compiles' timing.
-fn load_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>) {
-    for (module, begin, hash, job) in std::mem::take(&mut rt.host.built_native) {
+/// Load the native libraries of the modules the build made that module `module` imports, waiting for those still
+/// compiling: a module's code runs natively in every module built after it that imports it (the only ones its code can
+/// run in), whatever the compiles' timing.
+fn load_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>, module: crate::name::Name) -> lean_rt::interp::R<()> {
+    if rt.host.built_native.is_empty() { return Ok(()); }
+    let imports: rustc_hash::FxHashSet<String> = env::build_imports(rt, module)?.into_iter().collect();
+    let (needed, rest) = std::mem::take(&mut rt.host.built_native).into_iter().partition(|j| imports.contains(&j.0));
+    rt.host.built_native = rest;
+    for (module, begin, hash, job) in needed {
         let start = crate::instr::raw();
         let lib = job.join().expect("a native compile thread").unwrap_or_else(|e| panic!("native code for {module}: {e}"));
         let mut image = |n: O| (name_string(n) == module).then_some(lean_rt::native::Image { hash, begin });
@@ -1790,6 +1797,7 @@ fn load_built_native<C: Core>(rt: &mut Rt<MetaHost<C>>) {
         rt.host.built_loaded.1 += l.functions;
         rt.host.built_loaded.2 += crate::instr::raw() - start;
     }
+    Ok(())
 }
 
 /// How Lean code runs (`LEAP_NATIVE`): from native code where the environment's library has some (unset), from IR
