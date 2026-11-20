@@ -265,7 +265,11 @@ impl<C: Core> Elab<C> {
             return err(format!("invalid {{...}} notation, constructor for `{}` is marked as private", self.m.st_ref().names.display(name)));
         }
         let flat = self.m.st().names.str_scoped(ctor, "_flat_ctor");
-        let Some((lps, cty)) = self.m.find(flat).map(|k| (k.lparams.clone(), k.ty)) else { return err("unknown flat constructor") };
+        let Some((lps, cty)) = self.m.find(flat).map(|k| (k.lparams.clone(), k.ty)) else {
+            let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(flat));
+            let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownConstant(flat), args: Vec::new() };
+            return Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())));
+        };
         let us: Vec<Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
         let mut t = self.m.st().instantiate_lparams(cty, &lps, &us);
         let mut params = Vec::with_capacity(nparams as usize);
@@ -290,7 +294,7 @@ impl<C: Core> Elab<C> {
             let _ = self.m.is_def_eq(wt, sty)?;
         }
         let levels = self.m.st().lv.list(&us);
-        let Some(value) = self.m.instantiate_value(flat, levels) else { return err("flat constructor has no body") };
+        let Some(value) = self.m.instantiate_value(flat, levels) else { return err(format!("Not a definition or theorem: {}", self.m.st_ref().names.display(flat))) };
         let value = self.m.st().beta(value, &params);
         self.synth_app_inst_mvars(&insts, value)?;
         Ok(CtorHeader { ty: sty, value, fields_ty: t, levels: us, params })

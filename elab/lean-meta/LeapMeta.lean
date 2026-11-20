@@ -208,6 +208,8 @@ def throwInductiveParamMissing (parent e expected : Expr) : MetaM Unit := do
 private def throwUnassignedLevels (msg : MessageData) (e : Expr) : MetaM Unit := do
   throwError "{msg}{indentExpr (← Term.exposeLevelMVars e)}"
 
+def throwUnknownConstInTerm (name : Name) : MetaM Unit := throwUnknownConstant name
+
 def throwBinderLevel (n : Name) (e : Expr) : MetaM Unit :=
   throwUnassignedLevels (if n.hasMacroScopes then m!"Failed to infer universe levels in binder type"
     else m!"Failed to infer universe levels in type of binder `{n}`") e
