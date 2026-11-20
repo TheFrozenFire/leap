@@ -1616,6 +1616,9 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::stx::Stx) -> R<(crate::meta::R<()>, Option<Throw>)> {
     let s_ref = a[2] as O;
     let state = super::env::State::retain(unsafe { *cell_val(s_ref) });
+    // The command elaborates in the caller's environment: what Lean code added that it no longer sees is gone
+    // (`#eval` runs its action after dropping its `_eval`), and the command's later epoch does not bring it back.
+    super::forget_unseen(rt, 0, unsafe { ctor_get(state.0, 0) }).map_err(lean_rt::interp::Trap)?;
     // In the current namespace of Lean's innermost scope (`withWeakNamespace` changes it).
     let ns = unsafe { super::syntax::native_name(&mut rt.host, ctor_get(ctor_get(ctor_get(state.0, 2), 0), 2)) };
     let opts = rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O;
@@ -1685,6 +1688,14 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
 /// `implicitLambda`, `heedElabAsElim`, `isNoncomputableSection`, `isMetaSection`, `ignoreTCFailures`, `inPattern`,
 /// `saveRecAppSyntax`, `holesAsSyntheticOpaque`, `checkDeprecated`).
 const TERM_CTX_HOLES_AS_SYNTHETIC_OPAQUE: usize = 9;
+/// The offset of `Term.Context.ignoreTCFailures` among the same `Bool`s.
+const TERM_CTX_IGNORE_TC_FAILURES: usize = 6;
+
+/// The caller's `Term.Context.ignoreTCFailures` (`term_ctx` borrowed) in force natively; the native one, to restore.
+fn enter_ignore_tc_failures<C: Core>(rt: &mut Rt<H<C>>, term_ctx: O) -> bool {
+    let on = unsafe { *ctor_scalar(term_ctx, ctor_num_objs(term_ctx), TERM_CTX_IGNORE_TC_FAILURES) != 0 };
+    std::mem::replace(&mut rt.host.elab().ignore_tc_failures, on)
+}
 /// `Term.Context.autoBoundImplicitContext`, its third object field.
 const TERM_CTX_AUTO_BOUND: usize = 2;
 
@@ -1757,6 +1768,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
     let outer_holes = std::mem::replace(&mut rt.host.elab().holes_as_synthetic_opaque, holes_opaque);
+    let outer_ignore = enter_ignore_tc_failures(rt, a[4] as O);
     let outer_auto = enter_auto_bound(rt, a[4] as O)?;
     let aux0 = enter_aux_decls(rt, meta_ctx)?;
     let pending = enter_term_state(rt, a[5] as O);
@@ -1770,6 +1782,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.exts.frames_epoch = frames0;
     rt.host.elab().may_postpone = outer;
     rt.host.elab().holes_as_synthetic_opaque = outer_holes;
+    rt.host.elab().ignore_tc_failures = outer_ignore;
     rt.host.elab().auto_bound = outer_auto;
     let r = r?;
     if rt.trace_frames {
@@ -1842,10 +1855,12 @@ fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::P
     }
     let old = enter(rt, c[2] as O, c[3] as O, c[4] as O, c[5] as O)?;
     let outer = enter_term_state(rt, c[1] as O);
+    let outer_ignore = enter_ignore_tc_failures(rt, c[0] as O);
     let r = super::register_pending(rt, unsafe { ctor_get(out, 0) });
     dec(out);
     let trees0 = rt.host.elab().info.trees.len();
     let r = r.and_then(|()| super::options::with_core(rt, c[4] as O, c[5] as O, |e| e.synthesize_stuck_tc(postpone, ignore_stuck_tc)));
+    rt.host.elab().ignore_tc_failures = outer_ignore;
     leave_term_state(rt, c[1] as O, outer);
     let r = r?;
     leave(rt, c[3] as O, old, &[])?;

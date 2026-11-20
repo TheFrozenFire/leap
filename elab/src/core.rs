@@ -175,6 +175,9 @@ pub trait Core: 'static {
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
     /// A metavariable with the user name (a goal's tag) `name`.
     fn new_mvar_named(&mut self, ty: Expr, kind: MKind, name: Name) -> Expr;
+    fn set_mvar_user_name(&mut self, m: u32, name: Name);
+    fn find_user_mvar(&self, name: Name) -> Option<u32>;
+    fn synthetic_hole(&mut self, name: Name, expected: Option<Expr>) -> R<Expr>;
     fn new_type_mvar(&mut self) -> Expr;
     fn new_lmvar(&mut self) -> Level;
     fn mdecl(&self, m: u32) -> &MVarDecl;
@@ -216,6 +219,8 @@ pub trait Core: 'static {
     fn snapshot(&self, base: &Self::Saved) -> Self::Snap;
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
     fn process_postponed(&mut self, may_postpone: bool) -> bool;
+    /// The postponed level constraints, `lhs =?= rhs`.
+    fn postponed_levels(&self) -> Vec<(crate::level::Level, crate::level::Level)>;
 
     // Queries.
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T;
@@ -502,7 +507,6 @@ impl Core for Meta {
     fn add_local_simp_entry(&mut self, r: &crate::record::Record, depth: usize) {
         let modules = self.modules.as_ref().expect("local simp outside a module");
         let module = modules.current.expect("local simp outside a module");
-        crate::elab::lean_meta::log_record(|| self.st.names.display(modules.name(module)).to_string(), r);
         self.environment_generation += 1;
         self.info.apply_record(&mut self.st.names, r, module, Some(depth));
     }
@@ -652,6 +656,15 @@ impl Core for Meta {
         let lctx = self.lctx;
         Meta::new_mvar_in(self, ty, lctx, kind, name)
     }
+    fn set_mvar_user_name(&mut self, m: u32, name: Name) {
+        Meta::set_mvar_user_name(self, m, name)
+    }
+    fn find_user_mvar(&self, name: Name) -> Option<u32> {
+        Meta::find_user_mvar(self, name)
+    }
+    fn synthetic_hole(&mut self, name: Name, expected: Option<Expr>) -> R<Expr> {
+        Meta::synthetic_hole(self, name, expected)
+    }
     fn new_type_mvar(&mut self) -> Expr {
         Meta::new_type_mvar(self)
     }
@@ -744,6 +757,9 @@ impl Core for Meta {
     }
     fn process_postponed(&mut self, may_postpone: bool) -> bool {
         self.process_postponed_cfg(may_postpone)
+    }
+    fn postponed_levels(&self) -> Vec<(crate::level::Level, crate::level::Level)> {
+        self.postponed.iter().map(|p| (p.lhs, p.rhs)).collect()
     }
 
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T {
