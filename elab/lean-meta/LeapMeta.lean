@@ -50,7 +50,7 @@ def moduleOptions (env : Environment) (setup : Array LakeSetting × Options) : I
         Elab.inServer.get opts || env.header.modules[i.toNat]!.irPhases != .runtime || getIRPhases env decl.declName != .runtime
     unless entry.frontend || imported do
       if key.getRoot == `weak then continue
-      throw <| IO.userError s!"invalid -D parameter, unknown configuration option '{name}'"
+      throw <| IO.userError s!"invalid -D parameter, unknown configuration option '{name}'\n\nIf the option is defined in a library, use '-D{`weak ++ name}' to set it conditionally"
     raw := raw.insert key entry.value.toDataValue
   let mut entries := #[]
   for (key, value) in ← Language.Lean.reparseOptions raw do
