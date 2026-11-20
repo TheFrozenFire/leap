@@ -51,14 +51,26 @@ lost() {
   rm -f "${tmps[@]}"
   REMOTE_LOST=$id exec "$0" "${args[@]}"
 }
-lease_up "$role" "$key"
-id=$LEASED
+# A job that reads the shared data waits for a pending regeneration before it leases a slot, and gives a slot back
+# when one turns up meanwhile: the regeneration waits for its readers, and its own jobs need slots.
+while :; do
+  [ "$role" = kernel ] || [ -z "$shared" ] || shared_wait_writer
+  lease_up "$role" "$key"
+  id=$LEASED
+  [ "$role" != kernel ] && [ -n "$shared" ] && shared_writer_pending > /dev/null || break
+  say "a shared-data regeneration became pending; giving $id back until it ends"
+  vm_release "$id"
+  exec {LEASE_FD}>&-
+  id=
+done
 say "$id ($role) for $top at ${sha:0:12}"
 
 # On a host slot the job runs in place, in the caller's checkout and on the host's shared data, which it holds (shared)
 # for its whole run.
 if is_host "$id"; then
   generation=none
+  # Stopping remote-run stops the job's scope (host_run's), which would outlive it.
+  trap 'systemctl --user stop "remote-$id-$$-*" 2> /dev/null; exit 130' INT TERM HUP
   if [ "$role" != kernel ]; then
     if [ -n "$shared" ]; then
       shared_read_lock
