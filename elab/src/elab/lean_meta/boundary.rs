@@ -898,6 +898,11 @@ fn keyed_config<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn init_heartbeats<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
     Ok(lean_rt::prims::num::mk_nat_u64(rt.host.elab().m.hb_core_init()) as u64)
 }
+/// `Leap.suppressElabErrors : BaseIO Bool`: the running command's `suppressElabErrors`.
+fn suppress_elab_errors<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
+    Ok(rt.host.elab().suppress_elab_errors as u64)
+}
+
 /// The native elaborator's declaration name generator as Lean's `DeclNameGenerator` (`namePrefix`, `idx`,
 /// `parentIdxs` innermost first).
 pub(super) fn decl_ngen<C: Core>(h: &mut MetaHost<C>) -> O {
@@ -1581,6 +1586,10 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let outer_depth = std::mem::replace(&mut rt.host.sync.depth, 0);
     rt.host.sync.scanned_revision = None;
     let command = std::mem::replace(&mut rt.host.command, false);
+    // The caller's `suppressElabErrors` (`Command.Context`) is the command's.
+    let f = rt.find_str("Leap.commandSuppressElabErrors").expect("Leap.commandSuppressElabErrors");
+    let suppress = rt.call_borrowing(f, &[a[1]])? != 0;
+    let outer_suppress = std::mem::replace(&mut rt.host.elab().suppress_elab_errors, suppress);
     let outer_parser_entries = std::mem::take(&mut rt.host.forwarded_parser_entries);
     let forward_depth = rt.host.forward_depth;
     let f = rt.host.fns.begin_forward;
@@ -1591,6 +1600,7 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let messages = super::messages::leave(rt, scope);
     rt.host.forward_depth = forward_depth;
     rt.host.command = command;
+    rt.host.elab().suppress_elab_errors = outer_suppress;
     for v in rt.host.sync.versions.drain(..) {
         dec(v.obj);
     }
@@ -2262,6 +2272,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.getReducibilityStatusCore", reducibility_status),
         ("Lean.Meta.canUnfoldDefault", can_unfold_default),
         ("Leap.initHeartbeats", init_heartbeats),
+        ("Leap.suppressElabErrors", suppress_elab_errors),
         ("Leap.keptFrameOptions", frame_options),
         ("Leap.keptKeyedConfig", keyed_config),
         ("Leap.auxDeclNGen", aux_decl_ngen),

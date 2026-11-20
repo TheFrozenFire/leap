@@ -142,7 +142,7 @@ unsafe fn relocate(r: &Region, deps: &[Region]) -> Result<O, String> {
                         }
                         sz = 24 + 8 * array_cap(o);
                     }
-                    SCALAR_ARRAY => sz = 24 + other(o) as usize * array_cap(o),
+                    SCALAR_ARRAY => sz = 24 + sarray_elem(o) * array_cap(o),
                     STRING => sz = 32 + str_cap(o),
                     MPZ => {
                         let p = o as *mut u8;
@@ -219,7 +219,7 @@ pub fn write(path: &std::path::Path, root: O, base: usize, external: &mut dyn Fn
                     todo.extend((0..array_size(o)).map(|i| array_get(o, i)));
                     24 + 8 * array_size(o)
                 }
-                SCALAR_ARRAY => 24 + other(o) as usize * array_size(o),
+                SCALAR_ARRAY => 24 + sarray_elem(o) * array_size(o),
                 STRING => 32 + str_size(o),
                 MPZ => 24 + 8 * mpz_limbs(&mpz_value(o)).len(),
                 THUNK | TASK | REF => {
@@ -287,7 +287,7 @@ pub fn write(path: &std::path::Path, root: O, base: usize, external: &mut dyn Fn
                 SCALAR_ARRAY => {
                     header(&mut out, 0, other(o));
                     let n = array_size(o);
-                    let bytes = other(o) as usize * n;
+                    let bytes = sarray_elem(o) * n;
                     put(&mut out, off + 8, n as u64);
                     put(&mut out, off + 16, n as u64);
                     out[off + 24..off + 24 + bytes].copy_from_slice(std::slice::from_raw_parts((o as *const u8).add(24), bytes));
