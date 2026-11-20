@@ -317,6 +317,8 @@ pub struct Opts {
     pub backward_linear_no_confusion_type: bool,
     /// `simprocs`
     pub simprocs: bool,
+    /// `diagnostics`
+    pub diagnostics: bool,
 }
 
 impl Default for Opts {
@@ -344,6 +346,7 @@ impl Default for Opts {
             bootstrap_gen_matcher_code: true,
             backward_linear_no_confusion_type: true,
             simprocs: true,
+            diagnostics: false,
         }
     }
 }
@@ -375,6 +378,7 @@ impl Opts {
             "bootstrap.genMatcherCode" => self.bootstrap_gen_matcher_code = on,
             "backward.linearNoConfusionType" => self.backward_linear_no_confusion_type = on,
             "simprocs" => self.simprocs = on,
+            "diagnostics" => self.diagnostics = on,
             _ => {}
         }
     }
@@ -617,6 +621,9 @@ pub struct Meta {
     /// The constants the current module added that the kernel has not declared yet (it checks them at the module's
     /// end, or before the module's next inductive block).
     pub kernel_pending: Vec<Name>,
+    /// The records `add_entry` added since each open overlay (`Core::enter_entries`) began, innermost last: what the
+    /// native run itself added, which stays when the overlay's entries go.
+    pub overlay_entries: Vec<Vec<crate::record::Record>>,
     /// The modules the current declaration sees, all when none.
     pub visible: Option<crate::modules::ModuleSet>,
     /// Effective `import all` modules, in environment order, excluding the current module.
@@ -771,6 +778,7 @@ impl Meta {
             modules: None,
             kernel: None,
             kernel_pending: Vec::new(),
+            overlay_entries: Vec::new(),
             visible: None,
             import_all_modules: Vec::new(),
             exporting: true,

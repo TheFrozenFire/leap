@@ -62,6 +62,7 @@ pub mod simp;
 pub mod simp_arith;
 pub mod simp_attr;
 pub mod simp_lit;
+pub mod simp_stats;
 pub mod size_of;
 pub mod split;
 pub mod split_match;
@@ -372,6 +373,9 @@ pub struct Elab<C: Core> {
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
     pub module_matchers: Vec<matcher::ModuleMatcher>,
+    /// The equation theorems registered for their definitions by `getEqnsFor?` in the module's environment, each
+    /// with its definition (Lean's `eqnsExt` `mapInv`, not exported).
+    pub(in crate::elab) eqn_thm_owner: im::HashMap<Name, Name>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
     pub(in crate::elab) module_macros: Vec<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
     /// The declaration order of the module's native macros.
@@ -566,6 +570,7 @@ impl<C: Core> Elab<C> {
             compiled_at_once: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: Vec::new(),
+            eqn_thm_owner: Default::default(),
             module_macros: Vec::new(),
             macro_seq: 0,
             module_aux_lemmas: Vec::new(),
@@ -601,6 +606,24 @@ impl<C: Core> Elab<C> {
             simp_const_thms_decl: Default::default(),
             simp_local_blocks: Default::default(),
             realizations_off: Default::default(),
+        }
+    }
+
+    /// The registrations of the auxiliary declarations registered since the `aux_restore` entry `from`, as they are
+    /// now.
+    pub(super) fn aux_registrations(&self, from: usize) -> Vec<decl::AuxRestore> {
+        let info = self.m.info();
+        self.aux_restore[from.min(self.aux_restore.len())..].iter().map(|r| match r {
+            decl::AuxRestore::Matcher(n, _) => decl::AuxRestore::Matcher(*n, info.matchers.get(n).cloned()),
+            decl::AuxRestore::Sparse(n, _) => decl::AuxRestore::Sparse(*n, info.sparse_cases_on.get(n).cloned()),
+            decl::AuxRestore::Red(n, _) => decl::AuxRestore::Red(*n, info.red.get(n).copied()),
+        }).collect()
+    }
+
+    /// Put back registrations `aux_registrations` gave.
+    pub(super) fn restore_aux_registrations(&mut self, made: Vec<decl::AuxRestore>) {
+        for r in made {
+            self.undo_aux(r);
         }
     }
 

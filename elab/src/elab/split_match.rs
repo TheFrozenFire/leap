@@ -315,7 +315,7 @@ impl<C: Core> Elab<C> {
         let t = self.m.instantiate_mvars(t);
         // `simpMatchCore` is a simp pass: the congruence theorems its visit realizes.
         self.realize_simp_congrs(t, Some(matcher))?;
-        let r = self.simp(&mut ctx, t)?;
+        let r = self.simp_main(&mut ctx, t)?;
         if r.expr == t && r.proof.is_none() {
             return Ok(g);
         }
