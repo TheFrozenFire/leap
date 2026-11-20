@@ -86,7 +86,7 @@ impl<C: Core> Elab<C> {
             star = !ignore_star && (star || matches!(r, SimpArgResult::Star));
             args.push((it.clone(), r));
         }
-        for (_, arg) in &args {
+        for (stx, arg) in &args {
             match arg {
                 SimpArgResult::AddEntries(entries) => {
                     for e in entries {
@@ -107,7 +107,7 @@ impl<C: Core> Elab<C> {
                     if matches!(o, Origin::Fvar(_)) || ctx.cfg.auto_unfold {
                         self.erase_core(ctx, o);
                     } else {
-                        self.simp_theorems_erase(ctx, o)?;
+                        self.simp_theorems_erase(ctx, o, Some(stx))?;
                     }
                 }
                 &SimpArgResult::EraseSimproc(n) => {
@@ -401,8 +401,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// `SimpTheorems.erase`: a lemma, declaration to unfold or definition with equation theorems erased, else its
-    /// converse (`attribute [-simp] foo` undoes `attribute [simp ←] foo`), else nothing, with Lean's warning.
-    pub(crate) fn simp_theorems_erase(&mut self, ctx: &mut SimpCtx, o: &Origin) -> R<()> {
+    /// converse (`attribute [-simp] foo` undoes `attribute [simp ←] foo`), else nothing, with Lean's warning at `warn`.
+    pub(crate) fn simp_theorems_erase(&mut self, ctx: &mut SimpCtx, o: &Origin, warn: Option<&Syntax>) -> R<()> {
         let known = self.is_lemma(ctx, o) || match *o {
             Origin::Decl { name, .. } => ctx.unfold.contains(&name)
                 || ctx.base_set().is_some_and(|s| self.m.info().simp_set(s).is_some_and(|s| s.unfold_thms(name).is_some())),
@@ -416,6 +416,14 @@ impl<C: Core> Elab<C> {
             && self.is_lemma(ctx, &c)
         {
             self.erase_core(ctx, &c);
+            return Ok(());
+        }
+        if let Some(r) = warn {
+            let key = match *o {
+                Origin::Decl { name, .. } | Origin::Stx { id: name, .. } | Origin::Other(name) => self.m.st_ref().names.display(name),
+                Origin::Fvar(x) => self.m.st_ref().names.display(self.m.fdecl(x).name),
+            };
+            self.log_at(r, super::log::Severity::Warning, format!("`{key}` does not have the `[simp]` attribute").into())?;
         }
         Ok(())
     }
