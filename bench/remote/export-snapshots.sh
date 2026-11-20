@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# shared-write bench/remote/export-snapshots.sh: replace the four per-module exports and
-# their elaborator snapshots from the pinned oleans and matching per-module metadata.
+# shared-write bench/remote/export-snapshots.sh: regenerate each project's module binaries,
+# elaboration metadata and snapshot from the same pinned oleans.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.."
@@ -23,17 +23,16 @@ if [[ ${1:-} == stage ]]; then
     if [[ $p == mathlib ]]; then
       roots=(Mathlib)
       lp=$(cat "$s/pgo/mathlib-lean-path.txt")
-      meta=$s/term-elab/meta
     else
       mapfile -t roots < "$s/verif-elab/$p/imports.txt"
       lp=$(cat "$s/verif-elab/$p-env/lean-path.txt")
-      meta=$s/verif-elab/$p-env/meta
     fi
     echo "Exporting $p from ${#roots[@]} roots"
     LEAN_PATH="$lp" LEAN_NUM_THREADS=2 "$exporter/.lake/build/bin/leapexport" "--modules=$dir/modules" "${roots[@]}"
-    cmp "$meta/modules.txt" "$dir/modules/modules.txt"
+    LEAN_PATH="$lp" LEAN_NUM_THREADS=2 lean --run "$exporter/../TermElab.lean" meta "$dir/meta" "${roots[@]}"
+    cmp "$dir/meta/modules.txt" "$dir/modules/modules.txt"
     cmp "$(modules "$p")/imports.txt" "$dir/modules/imports.txt"
-    "$bin" build-env "$dir/modules" "$meta" "$dir/snap"
+    "$bin" build-env "$dir/modules" "$dir/meta" "$dir/snap"
   done
   exit 0
 fi
@@ -63,7 +62,9 @@ for p in "${projects[@]}"; do
   cmp "$(modules "$p")/imports.txt" "$stage/$p/modules/imports.txt"
   cmp "$stage/$p/modules/modules.txt" "$stage/$p/snap/modules.txt"
   cmp "$stage/$p/modules/imports.txt" "$stage/$p/snap/imports.txt"
-  pairs+=("$stage/$p/modules" "$(modules "$p")" "$stage/$p/snap" "$s/snap/$p")
+  live_modules=$(modules "$p")
+  cmp "$stage/$p/meta/modules.txt" "$stage/$p/modules/modules.txt"
+  pairs+=("$stage/$p/modules" "$live_modules" "$stage/$p/meta" "${live_modules%/*}/meta" "$stage/$p/snap" "$s/snap/$p")
 done
 python3 - "$schema" "${pairs[@]}" <<'PY'
 import ctypes
@@ -76,11 +77,14 @@ schema = int(sys.argv[1], 16)
 pairs = list(zip(sys.argv[2::2], sys.argv[3::2], strict=True))
 for incoming, _ in pairs:
     directory = Path(incoming)
-    if directory.name == "modules":
+    if directory.name in ("modules", "meta"):
         count = len((directory / "modules.txt").read_text().splitlines())
+        suffix = ".bin" if directory.name == "modules" else ".jsonl"
+        if directory.name == "meta" and not (directory / "head.jsonl").is_file():
+            raise SystemExit(f"{directory}: missing builtin metadata")
         for i in range(count):
-            if not (directory / f"{i}.bin").is_file():
-                raise SystemExit(f"{directory}: missing module {i}")
+            if not (directory / f"{i}{suffix}").is_file():
+                raise SystemExit(f"{directory}: missing module {i}{suffix}")
     else:
         stamp, = unpack("<Q", (directory / "stamp.bin").read_bytes())
         for file in ("elab.bin", "simp.bin"):
