@@ -280,6 +280,21 @@ mod tests {
     use crate::{env::{Env, Store}, expr::BI, meta::Meta};
 
     #[test]
+    fn closure_abstracts_one_parameter_across_level_segments() {
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+        let name = e.m.n("u");
+        let u = e.m.st.lv.param(name);
+        let persistent = e.m.st.lv.persist(u).unwrap();
+        assert_ne!(u, persistent);
+        let succ = e.m.st.lv.succ(u);
+        let ty = e.m.st.sort(succ);
+        let value = e.m.st.sort(persistent);
+        let closure = e.mk_value_type_closure(ty, value, true).unwrap();
+        assert_eq!(closure.level_args, [u]);
+        assert_eq!(e.m.infer(closure.value).unwrap(), closure.ty);
+    }
+
+    #[test]
     fn nested_proof_traversal_head_beta_reduces_lambda_binder_types() {
         let mut e = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
         let prop = e.m.st.prop();
