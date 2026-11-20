@@ -324,8 +324,6 @@ pub struct Elab<C: Core> {
     /// `try`, `any_goals`, termination-proof probes): an unsolved-goals failure under them skips rendering its goals,
     /// as Lean's lazy message data would.
     pub discarding_errors: u32,
-    /// Metavariables named by `?x` or `let_mvar%` in the current elaboration branch.
-    pub named_mvars: crate::shared::Shared<Vec<(Name, Expr)>>,
     /// Terms embedded in syntax by `leap.exprStx` nodes.
     pub expr_stx: Vec<Expr>,
     /// The info trees of the command being elaborated.
@@ -541,7 +539,6 @@ impl<C: Core> Elab<C> {
             trace: std::env::var_os("LEAP_TRACE").is_some(),
             discarding_errors: 0,
             depth: 0,
-            named_mvars: Default::default(),
             expr_stx: Vec::new(),
             info: Default::default(),
             info_readers: 0,
@@ -642,7 +639,6 @@ impl<C: Core> Elab<C> {
         self.next_param_idx = 1;
         self.may_postpone = true;
         self.errors.clear();
-        self.named_mvars.clear();
         self.expr_stx.clear();
         self.fixed_elabs.clear();
         self.auto_bound = None;

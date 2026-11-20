@@ -731,8 +731,7 @@ impl<C: Core> Elab<C> {
                 let d = self.m.mdecl(new);
                 if d.user_name.is_anon() {
                     let tag = self.m.mdecl(g).user_name;
-                    let d = d.clone();
-                    self.m.redeclare_mvar(new, d.ty, d.lctx, d.kind, d.depth, tag);
+                    self.m.set_mvar_user_name(new, tag);
                 }
             }
             out.extend(gs);
