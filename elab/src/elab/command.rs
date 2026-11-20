@@ -1547,12 +1547,19 @@ impl<C: Core> Elab<C> {
         use crate::expr::BI;
         use crate::level::LevelStore;
         let quot = self.m.n("Quot");
-        if self.m.env().get(quot).is_some() {
+        // The kernel's `quotInit`: the module sees the quotient primitives already.
+        if self.m.sees_name(quot) && self.m.env().get(quot).is_some_and(|c| matches!(c.kind, Kind::Quot(_))) {
             return Ok(());
         }
         let quot_mk = self.m.n("Quot.mk");
         let quot_lift = self.m.n("Quot.lift");
         let quot_ind = self.m.n("Quot.ind");
+        // The kernel's `add_quot` declares the four primitives under names no constant the module sees has.
+        for n in [quot, quot_mk, quot_lift, quot_ind] {
+            if self.m.sees_name(n) {
+                return err(format!("(kernel) constant has already been declared '{}'", self.m.st_ref().names.display(n)));
+            }
+        }
         let u_name = self.m.n("u");
         let v_name = self.m.n("v");
         let alpha_n = self.m.n("α");
