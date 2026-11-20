@@ -88,10 +88,9 @@ struct Constructor {
     binders: Vec<(usize, BI)>,
 }
 
-/// An inherited structure at its universes and parameters, with its constructor-valued local.
+/// An inherited structure and its constructor-valued local.
 struct Ancestor {
     s: Name,
-    args: Vec<Expr>,
     local: Option<Expr>,
 }
 
@@ -167,6 +166,11 @@ pub(super) struct ResolutionOrder {
     pub conflicts: Vec<(Name, Vec<Name>)>,
 }
 
+enum InheritedDefault {
+    Value(Expr),
+    Tactic(Name),
+}
+
 struct StructureFields {
     /// The containing structure from which an inherited field or parent projection first entered the telescope.
     sources: rustc_hash::FxHashMap<Name, Name>,
@@ -180,7 +184,7 @@ struct StructureFields {
     locals: rustc_hash::FxHashMap<Name, Expr>,
     ancestors: Vec<Ancestor>,
     parent_locals: rustc_hash::FxHashSet<u32>,
-    inherited: usize,
+    inherited_defaults: rustc_hash::FxHashMap<Name, Vec<(Name, InheritedDefault)>>,
 }
 
 impl<C: Core> Elab<C> {
@@ -540,7 +544,7 @@ impl<C: Core> Elab<C> {
         };
         let mut members = StructureFields {
             state, sources: Default::default(), stored: vec![], replacements: vec![], locals: Default::default(), ancestors: vec![],
-            parent_locals: Default::default(), inherited: 0, copied_fields: vec![], inherited_projections: Default::default(),
+            parent_locals: Default::default(), inherited_defaults: Default::default(), copied_fields: vec![], inherited_projections: Default::default(),
         };
         let mut parents_with_locals = Vec::new();
         let mut defaults = Vec::new();
@@ -549,7 +553,6 @@ impl<C: Core> Elab<C> {
             if let Some(entry) = entry { parents_with_locals.push(entry); }
         }
         self.record_copied_fields(&members)?;
-        members.inherited = members.state.fields.len();
         for field in &view.fields {
             let (id, n, bi) = (&field.id, field.name, field.bi);
             let ty_stx = &field.ty;
@@ -575,7 +578,7 @@ impl<C: Core> Elab<C> {
                         };
                         return err(format!("Field `{field_name}` has already been declared as a projection for an indirect parent structure `{}`\n\nNote: This projection was inherited from {source}", names.display(p.s)));
                     }
-                    if !members.state.fields[..members.inherited].iter().any(|f| f.name == n) {
+                    if !members.inherited_projections.contains_key(&n) {
                         return err(format!("Field `{field_name}` has already been declared"));
                     }
                     let Some(default) = &field.default else {
@@ -664,10 +667,20 @@ impl<C: Core> Elab<C> {
         self.synthesize(Postpone::No)?;
         let direct: Vec<_> = parents_with_locals.iter().map(|p| p.structure).collect();
         let order = self.structure_resolution_order(name, &direct, false).names;
-        self.resolve_field_defaults(&mut members, &order[1..], &mut selected)?;
+        members.state.resolved_tactics.extend(members.state.auto_params.iter().copied());
+        let ranks: rustc_hash::FxHashMap<_, _> = order.into_iter().enumerate().map(|(i, s)| (s, i)).collect();
         for field in &members.state.fields {
-            if let Some(default) = selected.remove(&field.name) {
+            let name = field.name;
+            if let Some(default) = selected.remove(&name) {
                 members.state.defaults.push(default);
+            } else if !members.state.resolved_tactics.contains_key(&name)
+                && let Some(candidates) = members.inherited_defaults.remove(&name)
+                && let Some((_, default)) = candidates.into_iter().min_by_key(|(parent, _)| ranks[parent])
+            {
+                match default {
+                    InheritedDefault::Value(value) => members.state.defaults.push(FieldDefault { field: name, value, inherited: true }),
+                    InheritedDefault::Tactic(tactic) => { members.state.resolved_tactics.insert(name, tactic); }
+                }
             }
         }
         let mut auto_params = Vec::new();
@@ -721,7 +734,8 @@ impl<C: Core> Elab<C> {
                 members.state.parent_types.push(field.ty);
             }
         }
-        members.state.ordinary_fields = self.default_fn_fields(&members).1;
+        members.state.ordinary_fields = members.state.fields.iter().map(|f| members.locals[&f.name])
+            .filter(|&x| !members.parent_locals.contains(&self.m.fvar_id(x))).collect();
         members.state.ancestors = members.ancestors;
         self.m.set_lctx(lctx);
         Ok((Constructor { name: cname, ty: t, binders: overrides }, members.state))
@@ -858,25 +872,6 @@ impl<C: Core> Elab<C> {
         result
     }
 
-    /// The locals a default can refer to, the ordinary fields it can bind, and the inherited ordinary fields.
-    /// Follow their declaration order even when their constructor fields and projections use different storage.
-    fn default_fn_fields(&mut self, members: &StructureFields) -> (Vec<(Name, Expr)>, Vec<Expr>, Vec<Expr>) {
-        let mut locals = Vec::new();
-        let mut fields = Vec::new();
-        let mut inherited = Vec::new();
-        for (i, field) in members.state.fields.iter().enumerate() {
-            let name = field.name;
-            let x = self.structure_field_local(members, name).expect("a structure field local");
-            locals.push((name, x));
-            if members.parent_locals.contains(&self.m.fvar_id(x)) {
-                continue;
-            }
-            fields.push(x);
-            if i < members.inherited { inherited.push(x); }
-        }
-        (locals, fields, inherited)
-    }
-
     fn structure_field_local(&mut self, members: &StructureFields, name: Name) -> Option<Expr> {
         members.locals.get(&name).copied()
     }
@@ -963,33 +958,21 @@ impl<C: Core> Elab<C> {
         ResolutionOrder { names, conflicts }
     }
 
-    /// Resolve value and tactic defaults together, before making either constructor. An explicit default
-    /// overrides all inherited ones, then the first ancestor with an applicable default wins.
-    fn resolve_field_defaults(&mut self, members: &mut StructureFields, order: &[Name], values: &mut rustc_hash::FxHashMap<Name, FieldDefault>) -> R<()> {
-        members.state.resolved_tactics.extend(members.state.auto_params.iter().copied());
-        let (locals, _, inherited) = self.default_fn_fields(members);
-        let ancestors = &members.ancestors;
-        for y in inherited {
-            let f = self.m.fdecl(self.m.fvar_id(y)).name;
-            if members.state.resolved_tactics.contains_key(&f) || values.contains_key(&f) {
-                continue;
+    /// Look up an explicit parent default in the field telescope available at this point in traversal.
+    /// A parent can override an embedded field, so its flattened fields are visited again after its constructor.
+    fn inherit_field_default(&mut self, members: &mut StructureFields, parent: Name, params: &[Expr], field: Name) -> R<()> {
+        if let Some(function) = self.field_default_fn(parent, field, "_default") {
+            if let Some(default) = self.instantiate_default_fn(function, None, params, |n| members.locals.get(&n).copied())? {
+                members.inherited_defaults.entry(field).or_default().push((parent, InheritedDefault::Value(default.value)));
+                return Ok(());
             }
-            for &s in order {
-                let Some(parent) = ancestors.iter().find(|p| p.s == s) else { continue };
-                if !self.flat_fields(s).contains(&f) {
-                    continue;
-                }
-                if let Some(dfn) = self.field_default_fn(s, f, "_default")
-                    && let Some(default) = self.instantiate_default_fn(dfn, None, &parent.args, |n| locals.iter().find(|(k, _)| *k == n).map(|&(_, v)| v))?
-                {
-                    values.insert(f, FieldDefault { field: f, value: default.value, inherited: true });
-                    break;
-                }
-                if let Some(tactic) = self.field_default_fn(s, f, "_autoParam") {
-                    members.state.resolved_tactics.insert(f, tactic);
-                    break;
-                }
-            }
+            let names = &self.m.st_ref().names;
+            let msg = format!("Default value for field `{}` of structure `{}` could not be instantiated; ignoring", names.display(field), names.display(parent));
+            let reference = self.get_ref().clone();
+            self.log_at(&reference, super::log::Severity::Warning, msg.into())?;
+        }
+        if let Some(tactic) = self.field_default_fn(parent, field, "_autoParam") {
+            members.inherited_defaults.entry(field).or_default().push((parent, InheritedDefault::Tactic(tactic)));
         }
         Ok(())
     }
@@ -1071,7 +1054,7 @@ impl<C: Core> Elab<C> {
         let mut remaining = self.m.infer(ctor)?;
         let mut fields = Vec::new();
         let pos = members.ancestors.len();
-        members.ancestors.push(Ancestor { s, args: args.to_vec(), local: None });
+        members.ancestors.push(Ancestor { s, local: None });
         for &name in &si.field_names {
             let f = si.field(name).expect("field of a structure");
             let E::Pi(_, _, ty, rest) = self.m.st_ref().get(remaining) else { return err("expected a constructor field") };
@@ -1120,6 +1103,9 @@ impl<C: Core> Elab<C> {
                 }
                 x
             };
+            if f.subobject.is_none() {
+                self.inherit_field_default(members, s, &args, name)?;
+            }
             fields.push(x);
             remaining = self.m.st().instantiate1(rest, x);
         }
@@ -1135,6 +1121,9 @@ impl<C: Core> Elab<C> {
         }
         if members.locals.contains_key(&proj) {
             return Err(self.duplicate_parent_projection(proj));
+        }
+        for name in flat {
+            self.inherit_field_default(members, s, &args, name)?;
         }
         let local = self.m.push_local(raw_proj, t, Some(value), bi, false);
         if let Some(source) = source { members.sources.insert(proj, source); }
