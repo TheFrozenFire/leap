@@ -52,6 +52,7 @@ pub mod lean_meta;
 pub(crate) mod log;
 pub mod let_rec;
 pub mod mutual_def;
+mod mvar_errors;
 pub mod notation;
 pub mod omega;
 pub mod omega_tac;
@@ -252,9 +253,8 @@ pub struct Elab<C: Core> {
     pub decl_short: Name,
     /// Lean's `auxDeclToFullName`: the locals standing for definitions being defined, with their full names.
     pub aux_rec_decls: Vec<(u32, Name)>,
-    /// The option `tactic.hygienic`: whether introduced binders without a given name get fresh macro scopes, or
-    /// else an accessible name unused in the local context. Equation lemmas are made with it off.
-    pub tactic_hygienic: bool,
+    /// Equation generation locally disables tactic hygiene for its binder names.
+    suppress_tactic_hygiene: bool,
     /// The index of the command's declaration name generator (`auxDeclNGen` outside declarations, prefix
     /// `_private.M.0`), which carries over from command to command.
     pub command_aux_name_idx: usize,
@@ -289,6 +289,7 @@ pub struct Elab<C: Core> {
     /// Parameters made from level metavariables of the final declaration.
     pub extra_level_names: Vec<Name>,
     pub next_param_idx: u32,
+    mvar_errors: mvar_errors::MVarErrors,
     pub may_postpone: bool,
     /// Elaborate recursor applications using the expected motive (Lean's `heedElabAsElim`).
     pub heed_elab_as_elim: bool,
@@ -528,7 +529,7 @@ impl<C: Core> Elab<C> {
             struct_private: Vec::new(),
             decl_short: Name::ANON,
             aux_rec_decls: Vec::new(),
-            tactic_hygienic: true,
+            suppress_tactic_hygiene: false,
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
             command_scope: 0,
@@ -543,6 +544,7 @@ impl<C: Core> Elab<C> {
             level_names: Vec::new(),
             extra_level_names: Vec::new(),
             next_param_idx: 1,
+            mvar_errors: Default::default(),
             may_postpone: true,
             heed_elab_as_elim: true,
             run_tactics: false,
@@ -675,6 +677,7 @@ impl<C: Core> Elab<C> {
         self.level_names.clear();
         self.extra_level_names.clear();
         self.next_param_idx = 1;
+        self.mvar_errors = Default::default();
         self.may_postpone = true;
         self.errors.clear();
         self.expr_stx.clear();
@@ -937,7 +940,7 @@ impl<C: Core> Elab<C> {
                         self.restore_elab(&s);
                         Ok(false)
                     }
-                    Err(e @ (Ex::AutoBound(_) | Ex::Abort)) => Err(e),
+                    Err(e @ (Ex::AutoBound(_) | Ex::Abort | Ex::AbortTactic)) => Err(e),
                     Err(e) => {
                         if postpone_on_error {
                             self.restore_elab(&s);

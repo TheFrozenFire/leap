@@ -164,6 +164,7 @@ pub(super) enum Thrown {
     Unsupported,
     /// An abort after logged errors.
     Abort,
+    AbortTactic,
     AutoBound(crate::name::Name),
     Internal(String),
 }
@@ -248,6 +249,7 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
             2 => Thrown::Stuck,
             3 => Thrown::Unsupported,
             4 => Thrown::Abort,
+            6 => Thrown::AbortTactic,
             _ => {
                 let f = rt.find_str("Lean.Elab.isAutoBoundImplicitLocalException?").expect("auto-bound exception predicate");
                 let opt = Owned(rt.call_borrowing(f, &[ex as u64])? as O);
