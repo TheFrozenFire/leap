@@ -146,6 +146,7 @@ impl<C: Core> Elab<C> {
             for v in self.binder_views(b)? {
                 let ty = self.binder_type(&v.ty, &v.tactic, &mut declared)?;
                 let t = self.elab_type(&ty)?;
+                self.register_level_error(t, &v.stx, crate::meta::LevelErrorSite::Binder(v.id));
                 self.register_binder_error(t, &v);
                 let x = self.m.push_binder(v.id, t, None, v.bi, false);
                 self.add_local_var_info(&v.stx, x);
@@ -245,6 +246,7 @@ impl<C: Core> Elab<C> {
             let mut xs = Vec::new();
             for v in views {
                 let t = self.elab_type(&v.ty)?;
+                self.register_level_error(t, &v.stx, crate::meta::LevelErrorSite::Binder(v.id));
                 self.register_binder_error(t, &v);
                 // Unify with the expected domain before adding the variable, so
                 // that a class-typed binder becomes a local instance.
@@ -321,6 +323,7 @@ impl<C: Core> Elab<C> {
             let r = (|| {
                 let xs = self.elab_binders(&binders)?;
                 let ty = self.with_synthesize_as(super::Postpone::Partial, |me| me.elab_type(&ty_stx))?;
+                self.register_level_error(ty, &ty_stx, if nondep { crate::meta::LevelErrorSite::Have } else { crate::meta::LevelErrorSite::Let });
                 self.register_let_type_error(ty, &ty_stx, nondep);
                 if postpone_value {
                     let ty = self.m.mk_forall(&xs, ty)?;

@@ -17,6 +17,30 @@ impl<C: Core> Elab<C> {
         self.m.new_mvar_named(ty, MKind::SyntheticOpaque, tag)
     }
 
+    /// Lean's `MVarId.rename` changes one local declaration's display name and retains its identity.
+    pub(super) fn rename_goal_local(&mut self, goal: u32, fvar: u32, name: Name) -> R<u32> {
+        let decl = self.m.mdecl(goal);
+        let (mut ctx, ty) = (decl.lctx, decl.ty);
+        let mut tail = Vec::new();
+        while let Some((prev, x)) = self.m.ctx_tail(ctx) {
+            let old = self.m.local_name(ctx, x);
+            let bi = self.m.local_bi(ctx, x);
+            ctx = prev;
+            if x == fvar {
+                ctx = self.m.ctx_push_bi(ctx, x, name, bi);
+                break;
+            }
+            tail.push((x, old, bi));
+        }
+        for (x, old, bi) in tail.into_iter().rev() {
+            ctx = self.m.ctx_push_bi(ctx, x, old, bi);
+        }
+        self.m.set_lctx(ctx);
+        let next = self.new_goal_of(goal, ty);
+        self.m.assign(goal, next);
+        Ok(self.mvar_id(next))
+    }
+
     /// The goal's instantiated type, with the local context set to the goal's.
     pub(super) fn goal_type(&mut self, g: u32) -> Expr {
         let d = self.m.mdecl(g);
@@ -834,6 +858,33 @@ impl<C: Core> Elab<C> {
 #[cfg(test)]
 mod dependency_tests {
     use super::*;
+
+    #[test]
+    fn nondependent_prop_hypotheses_follow_assignments_and_visible_let_values() {
+        use crate::{env::{Env, Store}, meta::Meta};
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let p = el.m.push_local_raw(Name::ANON, prop, None, BI::Default);
+        let family_ty = el.m.st.pi(Name::ANON, BI::Default, p, prop);
+        let family = el.m.push_local_raw(Name::ANON, family_ty, None, BI::Default);
+        let [from_assignment, independent, from_let, from_target] =
+            std::array::from_fn(|_| el.m.push_local_raw(Name::ANON, p, None, BI::Default));
+        let hidden = el.m.new_mvar(p, MKind::Natural);
+        let hidden_id = el.mvar_id(hidden);
+        el.m.assign(hidden_id, from_assignment);
+        let dependent_ty = el.m.st.app(family, hidden);
+        let dependent = el.m.push_local_raw(Name::ANON, dependent_ty, None, BI::Default);
+        el.m.push_local(Name::ANON, p, Some(from_let), BI::Default, false);
+        let have = el.m.push_local(Name::ANON, p, Some(independent), BI::Default, true);
+        let ignored_ty = el.m.st.app(family, independent);
+        let ignored = el.m.push_local_raw(Name::ANON, ignored_ty, None, BI::Default);
+        let ignored_id = el.m.fvar_id(ignored);
+        el.m.set_impl_detail(ignored_id);
+        let target = el.m.st.app(family, from_target);
+        let goal = el.m.new_mvar(target, MKind::SyntheticOpaque);
+        let id = el.mvar_id(goal);
+        assert_eq!(el.nondep_prop_hyps(id), [independent, dependent, have].map(|e| el.m.fvar_id(e)));
+    }
 
     #[test]
     fn dependency_queries_match_collecting_instantiated_free_variables() {

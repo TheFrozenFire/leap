@@ -24,25 +24,58 @@ impl<C: Core> Elab<C> {
         // A proof leaving the exporting context waits for a goal without metavariables, which could otherwise carry
         // private data back into it.
         let delay_on_mvars = self.module_file && self.exporting() && !self.m.opts().proofs_in_public;
-        Ok(self.mk_tactic_mvar(stx, et, delay_on_mvars))
+        Ok(self.mk_tactic_mvar(stx, et, super::TacticMVarKind::Term, delay_on_mvars))
     }
 
     /// Lean's `mkTacticMVar`: a metavariable of type `ty` solved by the `by` block `stx` later.
-    pub(super) fn mk_tactic_mvar(&mut self, stx: &Syntax, ty: Expr, delay_on_mvars: bool) -> Expr {
+    pub(super) fn mk_tactic_mvar(&mut self, stx: &Syntax, ty: Expr, kind: super::TacticMVarKind, delay_on_mvars: bool) -> Expr {
         let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
-        self.register(id, SynthKind::Tactic { stx: stx.clone(), lctx: self.m.lctx(), decl_name: self.decl_name, delay_on_mvars });
+        self.register(id, SynthKind::Tactic { stx: stx.clone(), lctx: self.m.lctx(), decl_name: self.decl_name, err_to_sorry: self.err_to_sorry, kind, delay_on_mvars });
         mv
+    }
+
+    pub(super) fn auto_param_hole(&mut self, code: Syntax, reference: &Syntax, ty: Expr, kind: super::TacticMVarKind) -> Expr {
+        use crate::syntax::Info;
+        let info = match reference.head_info() {
+            Some(Info::Orig { pos, end, .. } | Info::Synth { pos, end, .. }) => Info::Synth { pos, end, canonical: false },
+            _ => Info::None,
+        };
+        let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]).with_source_info_recursive(info);
+        let value = self.mk_tactic_mvar(&by, ty, kind, false);
+        self.add_term_info(&by, value, None, None, super::info_tree::Elaborator::Anonymous, false);
+        value
+    }
+
+    fn log_auto_param_error(&mut self, stx: &Syntax, kind: super::TacticMVarKind) -> R<()> {
+        let names = &self.m.st_ref().names;
+        let subject = match kind {
+            super::TacticMVarKind::Term => return Ok(()),
+            super::TacticMVarKind::AutoParam(n) => format!("parameter '{}'", names.display(n)),
+            super::TacticMVarKind::FieldAutoParam(f, s) => format!("field '{}' of '{}'", names.display(f), names.display(s)),
+        };
+        self.log_at(stx, super::log::Severity::Error, format!("could not synthesize default value for {subject} using tactics").into())
+    }
+
+    fn admit_tactic_goal(&mut self, goal: u32, stx: &Syntax) -> R<()> {
+        let d = self.m.mdecl(goal);
+        let (ctx, ty) = (d.lctx, d.ty);
+        let outer = self.m.lctx();
+        self.m.set_lctx(ctx);
+        let sorry = self.mk_labeled_sorry(stx, ty, true, true);
+        self.m.set_lctx(outer);
+        self.m.assign(goal, sorry?);
+        Ok(())
     }
 
     /// Lean's `runTactic`: run `code` on the goal `mvar`; every goal must be solved. A proof leaves a module's
     /// exporting context: the tactics run on a fresh goal, whose proof becomes an auxiliary theorem made back in the
     /// exporting context, so that the exported term mentions no private declaration.
-    pub(super) fn run_tactic(&mut self, mvar: u32, code: &Syntax) -> R<()> {
+    pub(super) fn run_tactic(&mut self, mvar: u32, stx: &Syntax, kind: super::TacticMVarKind) -> R<()> {
         let d = self.m.mdecl(mvar).clone();
         let was_exporting = self.module_file && self.exporting();
         if !was_exporting || self.m.opts().proofs_in_public || !self.m.is_prop(d.ty) {
-            return self.run_tactic_core(mvar, code);
+            return self.run_tactic_core(mvar, stx, kind);
         }
         let saved_lctx = self.m.lctx();
         self.m.set_lctx(d.lctx);
@@ -50,7 +83,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved_lctx);
         let goal = self.mvar_id(fresh);
         self.set_exporting(false);
-        let r = self.run_tactic_core(goal, code);
+        let r = self.run_tactic_core(goal, stx, kind);
         self.set_exporting(true);
         r?;
         let e = self.m.instantiate_mvars(fresh);
@@ -69,25 +102,44 @@ impl<C: Core> Elab<C> {
         self.m.assign(mvar, e);
         Ok(())
     }
-    fn run_tactic_core(&mut self, mvar: u32, code: &Syntax) -> R<()> {
+    fn run_tactic_core(&mut self, mvar: u32, stx: &Syntax, kind: super::TacticMVarKind) -> R<()> {
         let saved_lctx = self.m.lctx();
         let saved_pending = std::mem::take(&mut self.pending);
         // The enclosing synthesis step's permission to run tactic blocks is not the tactic's: its
         // own elaborations synthesize as their callers ask (Lean's `runTactics` argument).
         let saved_run = std::mem::replace(&mut self.run_tactics, false);
         let mut goals: Goals = vec![mvar];
+        let recover = self.err_to_sorry;
+        let tactic_recover = self.tactic_recover;
+        if !matches!(kind, super::TacticMVarKind::Term) {
+            self.err_to_sorry = false;
+            self.tactic_recover = false;
+        }
         let r = (|| {
-            self.eval_tactic(code, &mut goals)?;
+            self.eval_tactic(&stx.arg(1), &mut goals)?;
             self.synthesize(Postpone::No)
         })();
+        self.err_to_sorry = recover;
+        self.tactic_recover = tactic_recover;
         self.run_tactics = saved_run;
-        let new = std::mem::replace(&mut self.pending, saved_pending);
-        self.pending.extend(new);
+        self.pending = saved_pending;
         self.m.set_lctx(saved_lctx);
-        r?;
+        // A tactic abort preserves its diagnostics, assignments, and current goals.
+        if let Err(ex) = r && !matches!(ex, Ex::AbortTactic) {
+            self.log_auto_param_error(stx, kind)?;
+            if !recover || !matches!(ex, Ex::Error(_) | Ex::Abort) { return Err(ex); }
+            let root = self.m.st().mvar(mvar);
+            for goal in self.m.collect_mvars(root) {
+                if !self.m.is_assigned(goal) { self.admit_tactic_goal(goal, stx)?; }
+            }
+            return self.log_exception(&ex);
+        }
         self.prune(&mut goals);
         if !goals.is_empty() {
-            return Err(self.unsolved_goals_error(&goals));
+            self.log_auto_param_error(stx, kind)?;
+            let ex = self.unsolved_goals_error(&goals);
+            self.log_exception(&ex)?;
+            for goal in goals { self.admit_tactic_goal(goal, stx)?; }
         }
         Ok(())
     }
@@ -432,7 +484,7 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_simp {
             return self.tac_simp(stx, goals);
         }
-        if k == kk.tactic_simpa {
+        if k == kk.tactic_simpa || k == kk.tactic_simpa_using_bang {
             return self.tac_simpa(stx, goals);
         }
         if k == kk.tactic_omega {
@@ -2023,16 +2075,32 @@ impl<C: Core> Elab<C> {
 
     fn tac_assumption(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
-        let t = self.enter_goal(g);
-        // Lean's `evalAssumption` lets unification assign goals introduced by a preceding tactic.
-        let old = self.m.cfg_mut().assign_synthetic_opaque;
-        self.m.cfg_mut().assign_synthetic_opaque = true;
-        let hyp = self.local_of_type(t);
+        // `evalAssumption` allows solving synthetic opaque goals introduced by a preceding tactic.
+        let old = std::mem::replace(&mut self.m.cfg_mut().assign_synthetic_opaque, true);
+        let result = self.assumption(g);
         self.m.cfg_mut().assign_synthetic_opaque = old;
-        let Some(hyp) = hyp? else { return err("assumption: no hypothesis of the target type") };
-        self.m.assign(g, hyp);
+        result?;
         goals.remove(0);
         Ok(())
+    }
+
+    /// `MVarId.assumption` uses the caller's unification configuration.
+    pub(super) fn assumption(&mut self, g: u32) -> R<()> {
+        let saved_ctx = self.m.lctx();
+        let decl = self.m.mdecl(g);
+        let (lctx, ty) = (decl.lctx, decl.ty);
+        self.m.set_lctx(lctx);
+        let result = (|| {
+            if !self.m.is_assigned(g) && let Some(hyp) = self.local_of_type(ty)? {
+                self.m.assign(g, hyp);
+                return Ok(());
+            }
+            let goal = self.m.st().mvar(g);
+            let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AssumptionFailed, args: vec![goal] };
+            Err(Ex::Error(crate::meta::ErrMsg::structured("Tactic `assumption` failed".into(), msg, lctx)))
+        })();
+        self.m.set_lctx(saved_ctx);
+        result
     }
 
     /// `· tacs`: run on the main goal alone, which must be solved.

@@ -44,6 +44,8 @@ pub enum Info {
     FieldCompletion { stx: Syntax, name: Name, lctx: Ctx, structure: Name },
     /// `FieldInfo`.
     Field { proj: Name, field: Name, lctx: Ctx, val: Expr, stx: Syntax },
+    /// An inherited field whose default is redeclared.
+    FieldRedecl { stx: Syntax },
     /// `FVarAliasInfo`: free variable `id` stands for `base`.
     FVarAlias { user_name: Name, id: u32, base: u32 },
     /// `Term.BodyInfo` (a `CustomInfo`): a definition's body, `None` when it failed to elaborate.

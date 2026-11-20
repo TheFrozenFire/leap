@@ -79,6 +79,7 @@ pub struct HostFns {
     mk_error: u32,
     mk_stuck_exception: u32,
     mk_postpone_exception: u32,
+    mk_abort_tactic_exception: u32,
     options_empty: u32,
     option_registry: [u32; 2],
     scope_options: u32,
@@ -584,6 +585,13 @@ enum TermOut {
     Term(crate::expr::Expr),
     Unsupported,
     Postponed,
+    AbortTactic,
+}
+
+/// The goals an interpreted tactic leaves, including when it calls `throwAbortTactic`.
+enum TacticOut {
+    Done(Goals),
+    Aborted(Goals),
 }
 
 /// The entries of a `KeyedDeclsAttribute` (a `ScopedEnvExtension` of `OLeanEntry { key, declName }`:
@@ -844,7 +852,7 @@ impl<C: Core> Meta<C> {
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
         rt.host.info_fns = info::Fns::resolve(&mut rt);
-        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), resume_inits_command: fun(&mut rt, "Leap.resumeInitsCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_config: fun(&mut rt, "Leap.simpConfig"), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instance_helpers: ["Lean.Meta.instanceExtension", "Lean.PersistentEnvExtension.getState._redArg"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), assignment_helpers: ["Lean.MetavarContext.getExprAssignmentCore?", "Lean.MetavarContext.getDelayedMVarAssignmentCore?"].map(|n| fun(&mut rt, n)), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), mk_postpone_exception: fun(&mut rt, "Leap.mkPostponeException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), cbv_data: fun(&mut rt, "Leap.cbvData"), mk_frame_spec: fun(&mut rt, "Leap.mkFrameSpec"), zeta_delta_fvars: fun(&mut rt, "Leap.zetaDeltaFVarIds"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), attribute_application_time: fun(&mut rt, "Leap.attributeApplicationTime"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), begin_forward: fun(&mut rt, "Leap.beginForward"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), end_forward: fun(&mut rt, "Leap.endForward"), take_pending: fun(&mut rt, "Leap.takePending"),
+        rt.host.fns = HostFns { run_tactic: fun(&mut rt, "Leap.runTactic"), run_term: fun(&mut rt, "Leap.runTerm"), run_command: fun(&mut rt, "Leap.runCommand"), deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), resume_inits_command: fun(&mut rt, "Leap.resumeInitsCommand._boxed"), simprocs_array: fun(&mut rt, "Leap.simprocsArray"), is_simproc_decl: fun(&mut rt, "Leap.isSimprocDecl"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), simp_config: fun(&mut rt, "Leap.simpConfig"), simp_callback_env: fun(&mut rt, "Leap.simpCallbackEnv"), local_instance_helpers: ["Lean.Meta.instanceExtension", "Lean.PersistentEnvExtension.getState._redArg"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "Leap.findIRDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), attribute_kind: fun(&mut rt, "Leap.attributeKind"), attribute_ref: fun(&mut rt, "Leap.attributeRef"), run_attribute: fun(&mut rt, "Leap.runAttribute"), new_records: fun(&mut rt, "Leap.newRecords"), record_extensions: fun(&mut rt, "Leap.recordExtensions"), assignment_helpers: ["Lean.MetavarContext.getExprAssignmentCore?", "Lean.MetavarContext.getDelayedMVarAssignmentCore?"].map(|n| fun(&mut rt, n)), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), mk_error: fun(&mut rt, "Leap.mkError"), mk_stuck_exception: fun(&mut rt, "Leap.mkStuckException"), mk_postpone_exception: fun(&mut rt, "Leap.mkPostponeException"), mk_abort_tactic_exception: fun(&mut rt, "Leap.mkAbortTacticException"), options_empty: fun(&mut rt, "Lean.Options.empty"), scope_options: fun(&mut rt, "Leap.scopeOptions"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), command_options: fun(&mut rt, "Leap.commandOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), set_file: fun(&mut rt, "Leap.setFile"), keyed_decls: fun(&mut rt, "Leap.keyedDecls"), cbv_data: fun(&mut rt, "Leap.cbvData"), mk_frame_spec: fun(&mut rt, "Leap.mkFrameSpec"), zeta_delta_fvars: fun(&mut rt, "Leap.zetaDeltaFVarIds"), exception_info: fun(&mut rt, "Leap.exceptionInfo"), messages: messages::Functions::load(&mut rt), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), attribute_application_time: fun(&mut rt, "Leap.attributeApplicationTime"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), exception_to_string: fun(&mut rt, "Leap.exceptionToString"), kvmap_eqv: fun(&mut rt, "Lean.KVMap.eqv"), core_type_inst: fun(&mut rt, "Lean.Core.instantiateTypeLevelParams._redArg"), alpha_hash: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash"), alpha_dummy: fun(&mut rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.dummy"), check_system: fun(&mut rt, "Lean.Core.checkSystem"), normalize_level: fun(&mut rt, "Lean.Level.normalize"), can_unfold: fun(&mut rt, "Lean.Meta.canUnfold"), config_set_transparency: fun(&mut rt, "Lean.Meta.ConfigWithKey.setTransparency"), begin_forward: fun(&mut rt, "Leap.beginForward"), log_kernel_exception: fun(&mut rt, "Leap.logKernelException"), end_forward: fun(&mut rt, "Leap.endForward"), take_pending: fun(&mut rt, "Leap.takePending"),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             classify: ["inferConstType", "inferFVarType", "inferMVarType", "isArrowProposition", "isArrowProp"].map(|n| fun(&mut rt, &format!("_private.Lean.Meta.InferType.0.Lean.Meta.{n}"))),
             option_registry: ["Lean.getOptionDecls", "Lean.Name.toString"].map(|n| fun(&mut rt, n)),
@@ -1358,6 +1366,7 @@ impl<C: Core> Meta<C> {
             Ok(term) => term,
             Err(frame::Thrown::AutoBound(n)) => return Ok(TermOut::AutoBound(n)),
             Err(frame::Thrown::Postpone) => return Ok(TermOut::Postponed),
+            Err(frame::Thrown::AbortTactic) => return Ok(TermOut::AbortTactic),
             Err(frame::Thrown::Unsupported) => return Ok(TermOut::Unsupported),
             Err(t) => return Err(thrown_message(rt, t)),
         };
@@ -1394,8 +1403,8 @@ impl<C: Core> Meta<C> {
         self.render_string(entry, lctx, &roots, |host| lean_goals(host, goals))
     }
 
-    /// Run the tactic elaborator for the supplied goals.
-    fn run_tactic(&mut self, f: u32, stx: O, goals: &Goals) -> Result<Option<Goals>, String> {
+    /// Run one interpreted tactic elaborator. Unsupported syntax declines this entry.
+    fn run_tactic(&mut self, f: u32, stx: O, goals: &Goals) -> Result<Option<TacticOut>, String> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
         let roots: Vec<crate::expr::Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
@@ -1414,7 +1423,8 @@ impl<C: Core> Meta<C> {
             p.reset();
         }
         let roots = rt.host.term_states.roots();
-        let r = rt.call(rt.host.fns.run_tactic, &[spec as u64, tac as u64, elaborator as u64, stx as u64, gl as u64, bx(0) as u64]);
+        let recover = rt.host.elab().tactic_recover as u64;
+        let r = rt.call(rt.host.fns.run_tactic, &[spec as u64, tac as u64, elaborator as u64, stx as u64, gl as u64, recover, bx(0) as u64]);
         rt.host.term_states.end_roots(roots);
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()))? as O;
         let ran = frame::finish(rt, r).map_err(tr)?;
@@ -1423,7 +1433,8 @@ impl<C: Core> Meta<C> {
             Err(frame::Thrown::Unsupported) => return Ok(None),
             Err(t) => return Err(thrown_message(rt, t)),
         };
-        let out = goals_of(&mut rt.host, gs).map_err(tr)?;
+        let aborted = unsafe { tag(gs) == 1 };
+        let out = goals_of(&mut rt.host, unsafe { ctor_get(gs, 0) }).map_err(tr)?;
         if rt.trace_frames {
             let e = rt.host.elab();
             let show = |e: &mut Elab<C>, gs: &[u32]| -> Vec<String> {
@@ -1436,7 +1447,7 @@ impl<C: Core> Meta<C> {
             eprintln!("[meta] {} goals in: {:?}", e.m.st_ref().names.display(e.module), show(e, goals));
             eprintln!("[meta] goals out: {:?}", show(e, &out));
         }
-        Ok(Some(out))
+        Ok(Some(if aborted { TacticOut::Aborted(out) } else { TacticOut::Done(out) }))
     }
 }
 
@@ -1448,7 +1459,7 @@ fn thrown_message<C: Core>(rt: &mut Rt<MetaHost<C>>, t: frame::Thrown) -> String
         frame::Thrown::Postpone => "postponed".into(),
         frame::Thrown::Stuck => "stuck".into(),
         frame::Thrown::Unsupported => "unsupported syntax".into(),
-        frame::Thrown::Abort => {
+        frame::Thrown::Abort | frame::Thrown::AbortTactic => {
             let errs = pending_errors(rt, 0);
             if errs.is_empty() { "elaboration aborted".into() } else { errs.join("\n") }
         }
@@ -1483,9 +1494,20 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
             2 => {
                 // The `by` block (`tacticCode`).
                 let code = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });
-                let decl_name = rt.host.elab().decl_name;
-                let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
-                crate::elab::SynthKind::Tactic { stx: code, lctx, decl_name, delay_on_mvars }
+                let kind = unsafe { ctor_get(p, 2) };
+                let kind = if is_scalar(kind) {
+                    super::TacticMVarKind::Term
+                } else {
+                    let name = syntax::native_name(&mut rt.host, unsafe { ctor_get(kind, 0) });
+                    if unsafe { tag(kind) } == 1 { super::TacticMVarKind::AutoParam(name) }
+                    else { super::TacticMVarKind::FieldAutoParam(name, syntax::native_name(&mut rt.host, unsafe { ctor_get(kind, 1) })) }
+                };
+                let decl = unsafe { ctor_get(p, 3) };
+                let decl_name = if is_scalar(decl) { crate::name::Name::ANON }
+                    else { syntax::native_name(&mut rt.host, unsafe { ctor_get(decl, 0) }) };
+                let err_to_sorry = unsafe { *ctor_scalar(p, ctor_num_objs(p), 0) } != 0;
+                let delay_on_mvars = unsafe { *ctor_scalar(p, ctor_num_objs(p), 1) } != 0;
+                crate::elab::SynthKind::Tactic { stx: code, lctx, decl_name, err_to_sorry, kind, delay_on_mvars }
             }
             _ => {
                 let stx = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });
@@ -2175,6 +2197,32 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// The universe inference warning uses Lean's message formatter in the source command's scope.
+    pub(super) fn log_inductive_universe_warning(&mut self, levels: &[crate::level::Level], src: &Stx) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return err("inductive universe warning needs the meta layer") };
+        let Some(f) = meta.rt.find_str("Leap.inductiveUniverseWarning") else { return err("missing inductive universe warning formatter") };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let args: Vec<_> = levels.iter().map(|&l| handles::level(&mut meta.rt.host, l)).collect();
+        let cmd = unsafe {
+            let cmd = alloc_closure(f as usize, meta.rt.arity(f).expect("command elaborator") as u16, 1);
+            *closure_args(cmd) = lean_rt::prims::array::mk_array(&args);
+            cmd
+        };
+        let input = mk_string("");
+        let stx = parser::encode_stx(&mut meta.rt.host, input, &crate::parse::stx::Stx::of_syntax(src));
+        dec(input);
+        inc(stx);
+        let run = meta.rt.host.fns.run_command;
+        let result = meta.run_lean_command(run, &[cmd as u64, stx as u64], stx);
+        meta.rt.host.elab = saved;
+        match result {
+            Ok(Some(recs)) => self.take_records(recs),
+            Ok(None) => err("unexpected syntax formatting an inductive universe warning"),
+            Err(msg) => err(msg),
+        }
+    }
+
     /// Lean's deriving handlers for `class` on `types` (`applyDerivingHandlers`), run as a command on the meta layer:
     /// what they declare and the records of what they add are the module's.
     pub(crate) fn lean_meta_derive(&mut self, class: crate::name::Name, types: &[crate::name::Name]) -> R<()> {
@@ -2402,9 +2450,8 @@ impl<C: Core> Elab<C> {
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
         let out = meta.core_run(core_tactic, label, |meta| {
-            let inp = mk_string("");
-            let l = parser::encode_stx(&mut meta.rt.host, inp, stx);
-            dec(inp);
+            let source = meta.rt.host.source;
+            let l = parser::encode_stx(&mut meta.rt.host, source, stx);
             meta.run_command(f, l)
         });
         meta.rt.host.elab = saved;
@@ -2462,6 +2509,27 @@ impl<C: Core> Elab<C> {
         let r = meta.render_string("Leap.hintTerm", self.m.lctx(), &[value], |host| handles::expr(host, value));
         meta.rt.host.elab = saved;
         r.map_err(crate::meta::Ex::error)
+    }
+
+    pub(super) fn unnecessary_simpa_enabled(&mut self) -> R<bool> {
+        let Some(meta) = Meta::<C>::get() else {
+            return Ok(self.scope_option("linter.unnecessarySimpa").or_else(|| self.scope_option("linter.all"))
+                .as_deref() != Some("false"));
+        };
+        let rt = &mut meta.rt;
+        let outer = std::mem::replace(&mut rt.host.elab, self);
+        let result = options::caller(rt).map(|opts| {
+            let opts = env::State(opts as O);
+            let mut enabled = 1;
+            for key in ["linter.all", "linter.unnecessarySimpa"] {
+                let name = rt.host.elab().m.n(key);
+                let key = env::State(syntax::lean_name(&mut rt.host, name));
+                enabled = options::bool_value(opts.0, key.0, enabled);
+            }
+            enabled != 0
+        });
+        rt.host.elab = outer;
+        result.map_err(|Trap(text)| crate::meta::Ex::error(text))
     }
 
     /// Emit plain text directly. Structured errors go through the throwing Lean function
@@ -3072,7 +3140,7 @@ impl<C: Core> Elab<C> {
         for &f in fs {
             let lstx = syntax::to_lean(&mut meta.rt.host, stx);
             let r = meta.run_term(f, lstx, expected);
-            if !matches!(r, Ok(TermOut::Term(_))) {
+            if !matches!(r, Ok(TermOut::Term(_) | TermOut::AbortTactic)) {
                 // Initializing the empty Lean context can fail before creating a version.
                 if !meta.rt.host.sync.versions.is_empty() {
                     state::restore_version(&mut meta.rt, 0);
@@ -3087,6 +3155,7 @@ impl<C: Core> Elab<C> {
                 Ok(TermOut::Unsupported) => continue,
                 Ok(TermOut::Term(e)) => out = Some(Ok(e)),
                 Ok(TermOut::AutoBound(n)) => out = Some(Err(crate::meta::Ex::AutoBound(n))),
+                Ok(TermOut::AbortTactic) => out = Some(Err(crate::meta::Ex::AbortTactic)),
                 Ok(TermOut::Postponed) => out = Some(Err(crate::meta::Ex::Postpone)),
                 Err(msg) => {
                     if meta.rt.trace_frames {
@@ -3208,7 +3277,12 @@ impl<C: Core> Elab<C> {
             }
             debug_assert_eq!(meta.rt.host.sync.depth, 0, "the engine back at the tactic's depth");
             match r {
-                Ok(Some(gs)) => {
+                Ok(Some(TacticOut::Aborted(gs))) => {
+                    *goals = gs;
+                    out = Some(Err(crate::meta::Ex::AbortTactic));
+                    break;
+                }
+                Ok(Some(TacticOut::Done(gs))) => {
                     *goals = gs;
                     out = Some(Ok(()));
                     break;

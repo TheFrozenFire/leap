@@ -250,6 +250,7 @@ impl<C: Core> Elab<C> {
         let tv = (|| {
             let xs = self.elab_binders(&binders)?;
             let ty = self.with_synthesize_as(super::super::Postpone::Partial, |me| me.elab_type(&ty_stx))?;
+            self.register_level_error(ty, &ty_stx, if nondep { crate::meta::LevelErrorSite::Have } else { crate::meta::LevelErrorSite::Let });
             self.register_let_type_error(ty, &ty_stx, nondep);
             let val = self.elab_ensuring(&val_stx, Some(ty))?;
             let val = self.m.mk_lambda(&xs, val)?;

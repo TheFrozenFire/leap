@@ -187,6 +187,55 @@ def beginForward (_ : Unit) : BaseIO Unit :=
 /-- End the nested command's option scope. -/
 def endForward (_ : Unit) : BaseIO Unit := forwardDepth.modify (· - 1)
 
+/-- Report the inductive universe inference warning with the command's pretty-printing options. -/
+def inductiveUniverseWarning (levels : Array Level) : Command.CommandElab := fun ref => withRef ref do
+  let #[u, r, result, ideal] := levels.extract 0 4 | unreachable!
+  let mut constraints := #[]
+  for i in [0:(levels.size - 4) / 2] do
+    constraints := constraints.push <| indentD m!"{levels[4 + 2*i]!} ≤ {levels[5 + 2*i]!}"
+  logWarning <| m!"Inferred universe level for type may be unnecessarily high. The inferred resulting universe is{indentD <| mkSort result}\nbut it possibly could be{indentD <| mkSort ideal}\nExplicitly providing a resulting universe with no metavariables will silence this warning."
+    ++ .note m!"The elaborated resulting universe after constructor elaboration is{indentD <| mkSort u}\nThe inference algorithm attempts to compute the smallest level for `{r}` such that all universe constraints for all constructor fields are satisfied, with some approximations. The following derived constraint(s) are the cause of this possible unnecessarily high universe:{MessageData.joinSep constraints.toList ""}\nFor example, if the resulting universe is of the form `Sort (?r + 1)` and a constructor field is in universe `Sort u`, the constraint `u ≤ ?r + 1` leads to the unnecessarily high resulting universe `Sort (u + 1)`. Using `Sort (max 1 u)` avoids this universe bump, if using it is possible."
+
+def throwInductiveParamMismatch (e arg param : Expr) : MetaM Unit := do
+  let (arg, param) ← Meta.addPPExplicitToExposeDiff arg param
+  let msg := m!"Mismatched inductive type parameter in{indentExpr e}\nThe provided argument{indentExpr arg}\nis not definitionally equal to the expected parameter{indentExpr param}"
+  throwNamedError lean.inductiveParamMismatch (msg ++ .note m!"The value of parameter `{param}` must be fixed throughout the inductive declaration. Consider making this parameter an index if it must vary.")
+
+def throwInductiveParamMissing (parent e expected : Expr) : MetaM Unit := do
+  let msg := m!"Missing parameter(s) in occurrence of inductive type: In the expression{indentExpr parent}\nfound{indentExpr e}\nbut expected all parameters to be specified:{indentExpr expected}"
+  throwNamedError lean.inductiveParamMissing (msg ++ .note m!"All occurrences of an inductive type in the types of its constructors must specify its fixed parameters. Only indices can be omitted in a partial application of the type constructor.")
+
+private def throwUnassignedLevels (msg : MessageData) (e : Expr) : MetaM Unit := do
+  throwError "{msg}{indentExpr (← Term.exposeLevelMVars e)}"
+
+def throwBinderLevel (n : Name) (e : Expr) : MetaM Unit :=
+  throwUnassignedLevels (if n.hasMacroScopes then m!"Failed to infer universe levels in binder type"
+    else m!"Failed to infer universe levels in type of binder `{n}`") e
+
+def throwLetLevel (e : Expr) : MetaM Unit :=
+  throwUnassignedLevels "failed to infer universe levels in `let` declaration type" e
+
+def throwHaveLevel (e : Expr) : MetaM Unit :=
+  throwUnassignedLevels "failed to infer universe levels in `have` declaration type" e
+
+def throwFieldLevel (n : Name) (e : Expr) : MetaM Unit :=
+  throwUnassignedLevels m!"Failed to infer universe levels in type of field `{.ofConstName n}`" e
+
+def throwFieldDefaultLevel (n : Name) (e : Expr) : MetaM Unit :=
+  throwUnassignedLevels m!"Failed to infer universe levels in default value for field `{.ofConstName n}`" e
+
+def throwDeclarationValueLevel (name : Name) (e value : Expr) : MetaM Unit := do
+  throwError "declaration `{name}` contains universe level metavariables at the expression{indentExpr (← Term.exposeLevelMVars e)}\nin the declaration body{indentExpr (← Term.exposeLevelMVars value)}"
+
+def throwInductiveTypeLevel (name : Name) (e type : Expr) : MetaM Unit := do
+  throwError "Inductive type declaration `{name}` contains universe level metavariables at the expression{indentExpr (← Term.exposeLevelMVars e)}\nin the type{indentExpr (← Term.exposeLevelMVars type)}"
+
+def throwInductiveFieldLevel (name : Name) (field e type : Expr) : MetaM Unit := do
+  throwError "Constructor field `{field}` of `{name}` contains universe level metavariables at the expression{indentExpr (← Term.exposeLevelMVars e)}\nin its type{indentExpr (← Term.exposeLevelMVars type)}"
+
+def throwInductiveCtorLevel (name : Name) (e type : Expr) : MetaM Unit := do
+  throwError "Constructor `{name}` contains universe level metavariables at the expression{indentExpr (← Term.exposeLevelMVars e)}\nin the type{indentExpr (← Term.exposeLevelMVars type)}"
+
 /-- `k` in local context `lctx` with local instances `insts`: a native error raised as Lean raises it, by the Lean
 function that raises it, at the error's local context. -/
 def throwAt (lctx : LocalContext) (insts : LocalInstances) (k : MetaM Unit) : MetaM Unit :=
@@ -194,7 +243,8 @@ def throwAt (lctx : LocalContext) (insts : LocalInstances) (k : MetaM Unit) : Me
 
 /-- Construct a native edit using Lean's source ranges and pretty printer. -/
 def nativeHintSuggestion (replacement : Lean.Meta.Tactic.TryThis.SuggestionText) (span? : Option (Nat × Nat))
-    (title? : Option String) (noDiff : Bool) : Hint.Suggestion := {
+    (previewSpan? : Option Syntax) (title? : Option String) (noDiff : Bool) : Hint.Suggestion := {
+  previewSpan?
   suggestion := replacement
   span? := span?.map fun (start, stop) => Syntax.ofRange ⟨⟨start⟩, ⟨stop⟩⟩
   toCodeActionTitle? := title?.map fun title _ => title
@@ -256,7 +306,7 @@ up as its own: the metavariable as an expression, and what its kind needs. -/
 inductive PendingOut where
   | typeClass (mvar : Expr)
   | coe (mvar : Expr) (expectedType e : Expr)
-  | tactic (mvar : Expr) (code : Syntax) (delayOnMVars : Bool)
+  | tactic (mvar : Expr) (code : Syntax) (kind : Term.TacticMVarKind) (declName? : Option Name) (errToSorry delayOnMVars : Bool)
   | postponed (mvar : Expr) (stx : Syntax)
 
 /-- The synthetic metavariables pending in `ts` (`Term.State.pendingMVars`), in registration order. -/
@@ -265,7 +315,7 @@ def pendingOuts (ts : Term.State) : Array PendingOut :=
     match d.kind with
     | .typeClass .. => .typeClass (.mvar m)
     | .coe _ expectedType e .. => .coe (.mvar m) expectedType e
-    | .tactic code _ _ delayOnMVars => .tactic (.mvar m) code delayOnMVars
+    | .tactic code ctx kind delayOnMVars => .tactic (.mvar m) code kind ctx.declName? ctx.errToSorry delayOnMVars
     | .postponed .. => .postponed (.mvar m) d.stx
 
 /-- The synthetic metavariables pending in the term state, taken out of it for the native synthesis loop, which
@@ -469,7 +519,7 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
       nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], infoTrees := #[] }
 
 /-- What exception `e` is, for the native caller: an error (0) with its message, a postponement (1), a stuck
-unification (2), a rejected syntax (3), an abort after logged errors (4), or another internal exception (5), named. -/
+unification (2), a rejected syntax (3), an abort after logged errors (4), another internal exception (5), named, or a tactic abort (6). -/
 def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat × String) := do
   match e with
   | .error .. => return (0, ← msgString env opts e.toMessageData)
@@ -477,8 +527,20 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     if id == postponeExceptionId then return (1, "")
     if id == isDefEqStuckExceptionId then return (2, "")
     if id == unsupportedSyntaxExceptionId then return (3, "")
+    if id == abortTacticExceptionId then return (6, "")
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
+
+/-- The error raised by the final type check of a native `simpa using`. -/
+def throwSimpaMismatch (term target actual h : Expr) : MetaM Unit :=
+  Term.throwTypeMismatchError target actual h
+    (header? := some m!"Type mismatch: After simplification, term{indentExpr term}\n")
+
+def throwSimpaOccurs (term goal : Expr) : MetaM Unit :=
+  throwError "Occurs check failed: Expression{indentExpr term}\ncontains the goal {goal}"
+
+def throwSimpaClose (proof goal : Expr) : MetaM Unit :=
+  throwTacticEx `simpa goal.mvarId! m!"attempting to close the goal using{indentExpr proof}\nthis is often due to an occurs-check failure"
 
 /-- Log the structured message of a native operation using its captured context. -/
 def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (linter? : Option Name) (k : MetaM Unit) : IO (Out Unit) :=
@@ -513,6 +575,10 @@ def hintTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
     (← mkHasTypeButIsExpectedMsg actual annotated (trailing? := "due to the provided type annotation"))
+
+def throwAssumptionFailed (goal : Expr) : MetaM Unit := do
+  goal.mvarId!.checkNotAssigned `assumption
+  throwTacticEx `assumption goal.mvarId!
 
 def throwSubstInvalidEq (goal type : Expr) : MetaM Unit :=
   throwTacticEx `subst goal.mvarId!
@@ -552,16 +618,21 @@ def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out Strin
         (← addMessageContext m!"unsolved goals\n{goalsToMessageData goals}")
       msg.toString
 
-/-- The tactic elaborator `tac` (the declaration `elaborator`) on `stx` for `goals`, as `Tactic.run` runs a tactic: the
-goals it leaves, also after an abort. -/
-def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) :
-    IO (Out (List MVarId)) :=
+/-- Run one tactic elaborator. Both a tactic abort and normal completion carry the goals at exit. -/
+inductive TacticResult where
+  | done (goals : List MVarId)
+  | aborted (goals : List MVarId)
+
+def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) (recover : Bool) :
+    IO (Out TacticResult) :=
   runFrame s do
     markTermStateRoot
-    let run : Tactic.TacticM (List MVarId) :=
-      try tac stx; Tactic.getUnsolvedGoals
-      catch ex => if isAbortTacticException ex then Tactic.getUnsolvedGoals else throw ex
-    run.run { elaborator } |>.run' { goals }
+    let run : Tactic.TacticM TacticResult := Tactic.tryCatch
+      (do tac stx; return .done (← Tactic.getUnsolvedGoals))
+      fun ex => do
+        if isAbortTacticException ex then return .aborted (← Tactic.getGoals)
+        throw ex
+    run.run { elaborator, recover } |>.run' { goals }
 
 /-- The term elaborator `elabFn` on `stx` with expected type `expectedType?`: the term, its metavariables
 instantiated; the synthetic metavariables it leaves pending go back to the native caller (`Out.pending`). -/
@@ -691,6 +762,10 @@ def mkStuckException (_ : Unit) : Exception :=
 /-- The internal exception an elaborator throws to postpone (`tryPostpone`). -/
 def mkPostponeException (_ : Unit) : Exception :=
   .internal postponeExceptionId
+
+/-- The internal exception that stops tactic execution after diagnostics have been logged. -/
+def mkAbortTacticException (_ : Unit) : Exception :=
+  .internal abortTacticExceptionId
 
 /-- The restart requested by an auto-bound identifier in a native term callback. -/
 def mkAutoBoundException (n : Name) : Exception :=
@@ -1780,6 +1855,33 @@ def computedFieldsCommand : Command.CommandElab := fun block => do
     { (default : Command.InductiveView) with declName := type[0].getId, computedFields }
   Command.applyComputedFields views
 
+/-- Native command views supply the two source spans used by the declaration range extension. -/
+def inductiveRanges : Command.CommandElab := fun refs => do
+  for entry in refs.getArgs do
+    addDeclarationRangesFromSyntax entry[0].getId entry[1] entry[2]
+
+/-- Copied fields inherit their original projection's documentation at the parent declaration site. -/
+def copiedStructureFields : Command.CommandElab := fun fields => do
+  for field in fields.getArgs do
+    addInheritedDocString field[0].getId field[1].getId
+    let entry := field[2]
+    addDeclarationRangesFromSyntax entry[0].getId entry[1] entry[2]
+
+def inductiveDeprecatedSyntax : Command.CommandElab := fun keyword =>
+  Linter.logLintIf Linter.linter.deprecated keyword
+    "`inductive ... :=` has been deprecated in favor of `inductive ... where`"
+
+/-- Enable realizations in the current environment for the given declarations of an inductive block. -/
+def enableInductiveRealizations : Command.CommandElab := fun names => Command.liftCoreM do
+  for id in names.getArgs do
+    enableRealizationsForConst id.getId
+
+/-- Check a mutual block's declaration and constructor documentation in declaration order. -/
+def inductiveDocs : Command.CommandElab := fun block => Command.liftTermElabM do
+  Term.withDeclName block[0].getId do
+    for item in block[1].getArgs do
+      withoutExporting (when := isPrivateName item[0].getId) <| withRef item[1] <| addDocString item[0].getId item[2] ⟨item[3]⟩
+
 /-- Report the native C3 merge at the structure declaration. Names in warnings use the active naming context. -/
 def reportResolutionOrder : Command.CommandElab := fun stx => withRef stx[0] do
   let order := stx[1].getArgs.map Syntax.getId
@@ -1962,6 +2064,8 @@ def macroExpansionInfo (lctx : LocalContext) (stx output : Syntax) : Elab.Info :
 
 def fieldInfo (projName fieldName : Name) (lctx : LocalContext) (val : Expr) (stx : Syntax) : Elab.Info :=
   .ofFieldInfo { projName, fieldName, lctx, val, stx }
+
+def fieldRedeclInfo (stx : Syntax) : Elab.Info := .ofFieldRedeclInfo { stx }
 
 def fieldCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (structName : Name) : Elab.Info :=
   .ofCompletionInfo (.fieldId stx (some name) lctx structName)

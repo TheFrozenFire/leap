@@ -30,6 +30,7 @@ pub struct Fns {
     tactic_info: u32,
     macro_expansion_info: u32,
     field_info: u32,
+    field_redecl_info: u32,
     field_completion: u32,
     fvar_alias_info: u32,
     body_info: u32,
@@ -61,6 +62,7 @@ impl Fns {
             tactic_info: f("Leap.tacticInfo"),
             macro_expansion_info: f("Leap.macroExpansionInfo"),
             field_info: f("Leap.fieldInfo"),
+            field_redecl_info: f("Leap.fieldRedeclInfo"),
             field_completion: f("Leap.fieldCompletion"),
             fvar_alias_info: f("Leap.fvarAliasInfo"),
             body_info: f("Leap.bodyInfo"),
@@ -479,6 +481,10 @@ impl Conv {
                 let val = self.term(rt, *val)?;
                 let stx = self.syntax(rt, stx);
                 call(rt, f.field_info, &[proj as u64, field as u64, lctx as u64, val as u64, stx as u64])
+            }
+            Info::FieldRedecl { stx } => {
+                let stx = self.syntax(rt, stx);
+                call(rt, f.field_redecl_info, &[stx as u64])
             }
             Info::FVarAlias { user_name, id, base } => {
                 let un = syntax::lean_name(&mut rt.host, *user_name);
