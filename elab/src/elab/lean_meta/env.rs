@@ -3684,7 +3684,7 @@ pub(super) fn add_decl_check<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 elab.m.check_declarations(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>())?;
                 for (c, export) in decls {
                     if let Err(e) = elab.publish_lean_const(c, export) {
-                        elab.m.retract_declarations(&names);
+                        elab.m.retract_declarations(&names)?;
                         return Err(e);
                     }
                 }
@@ -3895,7 +3895,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             }
             for (c, export) in decls {
                 if let Err(e) = elab.publish_lean_const(c, export) {
-                    elab.m.retract_declarations(&names);
+                    elab.m.retract_declarations(&names)?;
                     return Err(e);
                 }
             }

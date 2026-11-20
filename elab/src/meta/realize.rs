@@ -131,7 +131,10 @@ impl Meta {
         self.local_insts = saved.instances.clone();
         self.erased_insts = saved.erased.clone();
         if let Some(kernel) = self.kernel.as_mut() && self.kernel_pending.len() > saved.pending {
-            kernel.retract(&self.kernel_pending[saved.pending..]);
+            // What the retracted layers held that the restored environment keeps is checked again. A submission that
+            // fails is the module's failure, which its kernel finish reports.
+            let retracted = kernel.retract(&self.kernel_pending[saved.pending..]);
+            let _ = kernel.resubmit(&self.st, &self.env, &retracted);
         }
         self.kernel_pending.truncate(saved.pending);
         self.environment_limit = saved.limit;

@@ -1657,9 +1657,10 @@ fn interpreted_report<C: Core>(rt: &Rt<MetaHost<C>>) {
 /// they leave the module with their auxiliary declarations and records (an `_eval`'s matcher's `Match.Extension`
 /// entry), as with the environment that had them.
 pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
-    for n in env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)? {
+    let dropped = env::dropped_constants(rt, epoch0, env).map_err(|Trap(t)| t)?;
+    rt.host.elab().m.forget_consts(&dropped)?;
+    for n in dropped {
         let e = rt.host.elab();
-        e.m.forget_const(n)?;
         e.effects.consts.retain(|c| c.name != n);
         e.aux_decls.retain(|a| a.name != n);
         e.module_aux_lemmas.retain(|a| a.name != n);
