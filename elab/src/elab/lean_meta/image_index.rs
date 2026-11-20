@@ -5,17 +5,8 @@ use lean_rt::obj::O;
 use lean_rt::region::Region;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
-use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
-
-thread_local! {
-    static SNAPSHOT: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
-}
-
-pub(super) fn set_snapshot(dir: &Path) {
-    SNAPSHOT.with(|p| *p.borrow_mut() = Some(dir.to_owned()));
-}
 
 /// An array may belong to an earlier part of the same compaction.
 #[derive(Serialize, Deserialize)]
@@ -82,10 +73,16 @@ fn decode(raw: &[u8], key: blake3::Hash, regions: &[[Region; 3]]) -> Option<Imag
     Some(indices)
 }
 
-fn populate(images: &mut Images, path: &Path) -> Result<(), lean_rt::region::Error> {
+/// Index the images' extension arrays from the cache in `dir` (this machine's cache, `startup/` by the images' key) or
+/// build the index there, and name the runtime's function directory cache next to it.
+fn populate(images: &mut Images, dir: &Path) -> Result<(), lean_rt::region::Error> {
     let regions: Vec<_> = (0..images.modules.len()).map(|i| images.olean(i)).collect::<Result<_, _>>()?;
     let key = key(images, &regions);
-    images.registration_cache = Some((path.with_file_name("ir-functions.bin"), key));
+    let dir = dir.join(lean_rt::native::hex(&key.as_bytes()[..16]));
+    std::fs::create_dir_all(&dir).map_err(|e| lean_rt::region::Error::Format(format!("{}: {e}", dir.display())))?;
+    let path = dir.join("olean-entries.bin");
+    let path = path.as_path();
+    images.registration_cache = Some((dir.join("ir-functions.bin"), key));
     if let Ok(raw) = std::fs::read(path)
         && let Some(indices) = decode(&raw, key, &regions)
     {
@@ -108,12 +105,10 @@ fn populate(images: &mut Images, path: &Path) -> Result<(), lean_rt::region::Err
     Ok(())
 }
 
+/// Index the images' extension arrays and set up the runtime's function directory cache, both kept by the images'
+/// content in this machine's cache (`startup/`), so that every process loading the same images reads them.
 pub(super) fn prepare(images: &mut Images) {
-    SNAPSHOT.with_borrow(|dir| {
-        if let Some(dir) = dir {
-            populate(images, &dir.join("olean-entries.bin")).expect("index imported Lean extension entries");
-        }
-    });
+    populate(images, &super::cache_dir().join("startup")).expect("index imported Lean extension entries");
 }
 
 #[cfg(test)]
