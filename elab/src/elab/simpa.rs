@@ -80,7 +80,7 @@ impl<C: Core> Elab<C> {
         let mark = self.m.num_mvars() as u32;
         let term = self.with_synthesize_partial(|el| el.elab_term(arg, None, true, true))?;
         let term = self.m.instantiate_mvars(term);
-        if self.m.get_mvars(term).contains(&g) {
+        if self.m.occurs_mvar(g, term) {
             let goal = self.m.st().mvar(g);
             let text = format!("Occurs check failed: Expression\n  {}\ncontains the goal {}", self.show(term), self.show(goal));
             return Err(Ex::Error(ErrMsg::structured(text, Msg::Throw { lean: LeanThrow::SimpaOccurs, args: vec![term, goal] }, self.m.lctx())));
