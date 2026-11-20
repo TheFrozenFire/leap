@@ -72,8 +72,7 @@ impl<C: Core> Elab<C> {
         };
 
         let mark = self.m.num_mvars() as u32;
-        let term = self.with_synthesize_partial(|el| el.elab_term(arg, None, true, true))?;
-        let term = self.m.instantiate_mvars(term);
+        let term = self.elab_tactic_term(arg, None, Postpone::Yes)?;
         if self.m.occurs_mvar(g, term) {
             let goal = self.m.st().mvar(g);
             let text = format!("Occurs check failed: Expression\n  {}\ncontains the goal {}", self.show(term), self.show(goal));
@@ -129,11 +128,9 @@ impl<C: Core> Elab<C> {
         if !self.unnecessary_simpa_enabled()? { return Ok(()); }
         let replacement = self.simp_replacement(stx, at);
         let valid = self.with_saved_tactic_state(initial, |el| {
-            let recover = std::mem::replace(&mut el.tactic_recover, false);
             let sorry = std::mem::replace(&mut el.err_to_sorry, false);
-            let result = el.eval_tactic(&replacement, &mut vec![g]);
+            let result = el.without_tactic_recovery(|el| el.eval_tactic(&replacement, &mut vec![g]));
             el.err_to_sorry = sorry;
-            el.tactic_recover = recover;
             result.is_ok()
         });
         let mut msg = ErrMsg::from("`simp` already closes the goal");
