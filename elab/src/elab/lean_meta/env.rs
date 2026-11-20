@@ -2517,6 +2517,12 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
         let p = unsafe { array_get(pexts, k) };
         let ext_name = unsafe { ctor_get(p, 1) };
         let name = lean_rt::name::name_string(ext_name);
+        // ScopedEnvExtension.exportEntriesFn visits only StateStack.newEntries. Importing
+        // an extension and activating namespaces never populate this list.
+        let i = ext_idx(unsafe { ctor_get(p, 0) });
+        if !rt.host.exts.carried.contains(&i) && !by_extension.contains_key(&name) && scoped_descr(rt, i)?.is_some() {
+            continue;
+        }
         let parts = if name == EXPORTED_AXIOMS {
             let es = exported_axioms(rt, env, p, consts, is_module)?;
             inc(es);
