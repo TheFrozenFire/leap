@@ -553,12 +553,18 @@ impl<C: Core> Elab<C> {
             consts.push(main);
         }
         self.commit_aux_info();
-        // `addDecl` under `withRef preDef.ref`: the declaration's identifier.
-        let d = c.arg(1);
-        let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
+        // `addDecl` under `withRef preDef.ref`: each declaration's identifier.
+        let decl_id = |me: &Self, cmd: &Syntax| {
+            let d = cmd.arg(1);
+            if d.kind() == me.k.instance { d.arg(3).arg(0) } else { d.arg(1) }
+        };
+        let main_id = decl_id(self, &commands[0]);
         for (c, e) in consts {
-            // The declaration at its identifier (`withRef preDef.ref`), an auxiliary one where it was made.
-            let reference = if c.name == name { decl_id.clone() } else { self.decl_refs.get(&c.name).cloned().unwrap_or_else(|| decl_id.clone()) };
+            // A declaration of the block at its identifier, an auxiliary one where it was made.
+            let reference = match names.iter().position(|&n| n == c.name) {
+                Some(i) => decl_id(self, &commands[i]),
+                None => self.decl_refs.get(&c.name).cloned().unwrap_or_else(|| main_id.clone()),
+            };
             self.with_ref(&reference, |me| {
                 me.note_added(c.name);
                 me.warn_if_uses_sorry(&c)
