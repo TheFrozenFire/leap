@@ -138,7 +138,7 @@ pub enum LeanThrow {
     TypeMismatch,
     /// `reportStuckSyntheticMVar`'s error for a stuck instance problem of the type given.
     StuckTypeclass,
-    /// `decide`'s error when `Decidable.decide p` (`dec`) reduces to `r`, not `true`.
+    /// `decide`'s error on the goal given, whose proposition did not reduce to `true`.
     DecideFailed,
     /// `MVarId.apply`'s `throwApplyError` (texts: whether there is a conclusion, whether the term is named; terms:
     /// goal, type, conclusion, target, term).

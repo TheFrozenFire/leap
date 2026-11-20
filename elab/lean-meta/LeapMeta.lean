@@ -225,7 +225,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MessageData
   | .line => .ofFormat .line
   | .nest n m => .nest n m.toMessageData
   | .compose ms => ms.foldl (fun acc m => acc ++ m.toMessageData) .nil
-  | .inlineExpr e => inlineExpr e
+  | .inlineExpr e => Lean.inlineExpr e
   | .note m => .note m.toMessageData
   | .tagged t m => .tagged t m.toMessageData
 
@@ -239,10 +239,11 @@ def throwStuckTypeclass (type : Expr) : MetaM Unit := do
     | throwError "typeclass instance problem is stuck, it is often due to metavariables{indentExpr type}"
   throwError m!"typeclass instance problem is stuck{indentExpr type}{note}"
 
-/-- `decide`'s error (`evalDecideCore.doElab`) when `dec`, `Decidable.decide expectedType`, reduces to `r`. -/
-def throwDecideFailed (expectedType dec r : Expr) : MetaM Unit :=
-  throwError MessageData.ofLazyM (es := #[expectedType]) do
-    Tactic.evalDecideCore.diagnose `decide expectedType dec r
+/-- `decide`'s error on the goal `goal`, which the native `decide` failed to reduce to `true`: Lean's
+`evalDecideCore` run on it, whose diagnosis is the error. -/
+def throwDecideFailed (goal : Expr) : MetaM Unit := do
+  let _ ← (Tactic.run goal.mvarId! (Tactic.evalDecideCore `decide {})).run'
+  throwError "Tactic `decide` failed"
 
 /-- `MVarId.apply`'s `throwApplyError`: the conclusion `conclusionType` only when `hasConclusion` is nonempty, the
 term `term` named only when `hasTerm` is. -/
