@@ -2510,12 +2510,41 @@ impl<C: Core> Elab<C> {
 
     /// Diagnostic goal rendering through the same Lean printer as unsolved-goal messages.
     pub(crate) fn diagnostic_goals(&mut self, goals: &[u32]) -> Result<String, String> {
+        self.render_goals(goals, "Leap.diagnosticGoalsMessage")
+    }
+
+    pub(super) fn render_goals(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
         let meta = Meta::<C>::get().ok_or("goal rendering requires the Lean meta layer")?;
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let r = meta.goals_message(goals, "Leap.diagnosticGoalsMessage");
+        let r = meta.goals_message(goals, entry);
         meta.rt.host.elab = saved;
         r
+    }
+
+    /// Render the original goal even when assignment has moved its unsolved holes into another goal.
+    pub(super) fn log_unassigned_mvar(&mut self, reference: &Stx, lead: &str, goal: u32, ctx: crate::meta::Ctx, app: Option<crate::expr::Expr>, extra: &str) -> R<()> {
+        let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::error("metavariable diagnostics require the Lean pretty printer"))?;
+        let rt = &mut meta.rt;
+        let saved = rt.host.elab;
+        rt.host.elab = self;
+        let result = (|| {
+            let f = rt.find_str("Leap.logUnassignedMVar").expect("Leap.logUnassignedMVar");
+            let roots: Vec<_> = std::iter::once(self.m.st().mvar(goal)).chain(app).collect();
+            let ref_stx = syntax::to_lean(&mut rt.host, reference);
+            let spec = frame::spec(rt, frame::FrameIn { lctx: ctx, roots: &roots, ref_stx, command: false })?;
+            let app = app.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e)));
+            let goal = handles::mvar_name(&mut rt.host, goal);
+            inc(goal);
+            let out = rt.call(f, &[spec as u64, mk_string(lead) as u64, goal as u64, app as u64, mk_string(extra) as u64, bx(0) as u64])? as O;
+            let ran = frame::finish(rt, out)?;
+            match ran.result {
+                Ok(_) => Ok(()),
+                Err(t) => Err(Trap(thrown_message(rt, t))),
+            }
+        })();
+        rt.host.elab = saved;
+        result.map_err(|Trap(msg)| crate::meta::Ex::error(msg))
     }
 
     /// The error for the goals `goals` a tactic block leaves: Lean's message (`Term.reportUnsolvedGoals`), which the

@@ -277,7 +277,39 @@ impl Meta {
         self.st.ex.has_any_mvar(e)
     }
 
-    /// The unassigned expression metavariables of `e`, in order of occurrence.
+    /// Lean's `Meta.getMVars`: collect the instantiated expression's own metavariables in
+    /// occurrence order, then visit each delayed assignment's pending expression.
+    pub fn get_mvars(&mut self, e: Expr) -> Vec<u32> {
+        if !self.st.has_mvar(e) { return Vec::new(); }
+        let mut seen = self.take_set();
+        let mut result = Vec::new();
+        let mut pending = vec![e];
+        let mut terms = Vec::new();
+        while let Some(root) = pending.pop() {
+            let start = result.len();
+            terms.push(self.instantiate_mvars(root));
+            while let Some(e) = terms.pop() {
+                if !self.st.has_mvar(e) || !seen.insert(e) { continue; }
+                match self.st.get(e) {
+                    E::MVar(m) => result.push(m),
+                    E::App(f, a) => terms.extend([a, f]),
+                    E::Pi(_, _, t, b) | E::Lam(_, _, t, b) => terms.extend([b, t]),
+                    E::Let(_, t, v, b, _) => terms.extend([b, v, t]),
+                    E::Proj(_, _, x) | E::MData(_, x) => terms.push(x),
+                    _ => {}
+                }
+            }
+            for m in result[start..].iter().rev() {
+                if let Some(d) = self.dassign.get(m) {
+                    pending.push(self.st.mvar(d.pending));
+                }
+            }
+        }
+        self.give_set(seen);
+        result
+    }
+
+    /// Unassigned metavariables reachable through the expression, their types and delayed assignments.
     pub fn collect_mvars(&mut self, e: Expr) -> Vec<u32> {
         let e = self.instantiate_mvars(e);
         let mut out = Vec::new();

@@ -916,7 +916,17 @@ impl<C: Core> Elab<C> {
                 solved.push(field.name);
             }
             if solved.is_empty() {
-                if ellipsis { return Ok(()); }
+                if ellipsis {
+                    for p in &pending {
+                        if let Some(id) = self.field_mvar(p.field.value) {
+                            let mv = self.m.st().mvar(id);
+                            self.register_custom_error_if_mvar(mv, &top.stx, |el| {
+                                format!("Cannot synthesize placeholder for field `{}`", el.m.st_ref().names.display(p.field.name)).into()
+                            });
+                        }
+                    }
+                    return Ok(());
+                }
                 return self.missing_struct_fields(&top.stx, &pending, errors);
             }
             for n in solved { unresolved.remove(&n); }
