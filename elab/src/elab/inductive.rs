@@ -5,13 +5,14 @@
 //! kernel to declare. A structure's constructor is its fields'.
 mod headers;
 mod constructors;
+mod universes;
 
 use super::decl::Var;
 use super::{Elab, Postpone};
 use crate::core::Core;
 use crate::env::{Const, Kind};
 use crate::expr::{BI, E, Expr};
-use crate::level::{LNode, Level, LevelStore};
+use crate::level::Level;
 use crate::meta::{MKind, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
@@ -63,6 +64,9 @@ pub(super) struct StructureParent {
 #[derive(Default)]
 pub(super) struct StructureState {
     pub(super) class: bool,
+    field_context: crate::meta::Ctx,
+    fields: Vec<(Name, Expr)>,
+    parent_types: Vec<Expr>,
     /// The subobject fields of the structure being elaborated (`toP`, `P`), in `extends` order.
     pub(super) subobjects: Vec<(Name, Name)>,
     pub(super) parents: Vec<StructureParent>,
@@ -257,83 +261,26 @@ impl<C: Core> Elab<C> {
         // `fixedIndicesToParams`: the prefix of the indices every constructor keeps fixed become parameters, the
         // same for every type of the block.
         let promoted = self.fixed_indices_to_params(params.len(), &tys, &nindices_of, &inds, &ctors_of)?;
-        let all_ctors: Vec<_> = ctors_of.iter().flatten().map(|c| c.ty).collect();
-        let mut result_assignments = Vec::new();
-        for vi in 0..views.len() {
-            let (level, assignment) = self.infer_resulting_universe(tys[vi], headers[vi], ind_ids[vi], &all_ctors, promoted)?;
-            self.propagate_universes_to_ctors(level, &ctors_of[vi], promoted)?;
-            if let Some(assignment) = assignment {
-                result_assignments.push(assignment);
-            }
+        let mut used_terms = headers.clone();
+        used_terms.extend(ctors_of.iter().flatten().map(|c| c.ty));
+        for (_, state) in &structures {
+            used_terms.extend(state.fields.iter().map(|&(_, ty)| ty));
+            used_terms.extend(state.defaults.iter().chain(&state.inherited_defaults).map(|&(_, value)| value));
         }
-        // Normalize the inferred result after its metavariables have their final parameter names.
-        if !result_assignments.is_empty() {
-            let mut variables = Vec::new();
-            let mut seen = rustc_hash::FxHashSet::default();
-            for &header in &headers {
-                let h = self.m.instantiate_mvars(header);
-                self.collect_level_mvars(h, &mut variables, &mut seen);
-            }
-            for &(_, inferred) in &result_assignments {
-                let l = self.m.instantiate_level(inferred);
-                self.level_mvars_of(l, &mut variables);
-            }
-            for m in variables {
-                if self.m.is_lassignable(m) && !result_assignments.iter().any(|&(r, _)| r == m) {
-                    let param = self.fresh_level_param();
-                    self.m.lassign_set(m, param);
-                }
-            }
-            for (m, inferred) in result_assignments {
-                let l = self.m.instantiate_level(inferred);
-                let l = self.m.normalize_level(l);
-                self.m.lassign_set(m, l);
-            }
+        let used = self.used_vars(&var_ids, &used_terms);
+        let used: Vec<_> = var_ids.into_iter().filter(|x| used.contains(x)).collect();
+        for header in &mut headers {
+            *header = self.m.mk_binding(false, &used, *header, false)?;
+            *header = self.m.instantiate_mvars(*header);
         }
-        let mut headers: Vec<Expr> = headers.iter().map(|&h| {
-            let h = self.m.instantiate_mvars(h);
-            self.level_mvar_to_param(h, true)
-        }).collect();
-        let mut ctor_tys_of: Vec<Vec<Expr>> = Vec::new();
-        for cs in &ctors_of {
-            let mut tys = Vec::new();
-            for c in cs {
-                let t = self.m.instantiate_mvars(c.ty);
-                tys.push(self.level_mvar_to_param(t, false));
-            }
-            ctor_tys_of.push(tys);
-        }
-        for (vi, v) in views.iter().enumerate() {
-            for &e in std::iter::once(&headers[vi]).chain(&ctor_tys_of[vi]) {
-                if self.m.st_ref().ex.has_any_mvar(e) {
-                    return err(format!("failed to infer universe levels in '{}'", self.m.st_ref().names.display(v.name)));
-                }
-            }
-        }
-        // The section variables the block uses (`withUsed`), before the parameters.
-        let mut es = headers.clone();
-        es.extend(ctor_tys_of.iter().flatten());
-        for (_, state) in &mut structures {
-            for terms in state.parents.iter_mut().filter_map(|p| p.copied.as_mut()) {
-                for term in terms {
-                    let t = self.m.instantiate_mvars(*term);
-                    *term = self.level_mvar_to_param(t, false);
-                    es.push(*term);
-                }
-            }
-            for (_, term) in state.defaults.iter().chain(&state.inherited_defaults) {
-                es.push(self.m.instantiate_mvars(*term));
-            }
-        }
-        let used = self.used_vars(&var_ids, &es);
-        let used: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
-        // `updateParams`: section variable domains can introduce levels absent from the open headers.
-        for (v, header) in views.iter().zip(&mut headers) {
-            let ty = self.m.mk_binding(false, &used, *header, false)?;
-            *header = self.closed_type(ty, v.name)?;
-        }
-        es[..headers.len()].copy_from_slice(&headers);
-        let lparams = self.sort_level_params(&user_univs, &es);
+        let exporting = self.exporting();
+        self.set_exporting(false);
+        let checked = self.infer_inductive_universes(&mut headers, &mut ctors_of, &structures, &inds, promoted, views);
+        self.set_exporting(exporting);
+        checked?;
+        let mut types = headers.clone();
+        types.extend(ctors_of.iter().flatten().map(|c| c.ty));
+        let lparams = self.sort_level_params(&user_univs, &types);
         let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         // `replaceIndFVarsWithConsts`: each type's local becomes its constant applied to the section variables.
         let used_fvars: Vec<Expr> = used.iter().map(|&x| self.m.st().fvar(x)).collect();
@@ -390,8 +337,8 @@ impl<C: Core> Elab<C> {
             }
         }
         for (vi, v) in views.iter().enumerate() {
-            for (cidx, (ctor, &t)) in ctors_of[vi].iter().zip(&ctor_tys_of[vi]).enumerate() {
-                let t = replace_inds(self, t);
+            for (cidx, ctor) in ctors_of[vi].iter().enumerate() {
+                let t = replace_inds(self, ctor.ty);
                 // `withExplicitToImplicit`: the section variables and the parameters are implicit in constructors.
                 let t = self.m.mk_binding(false, &param_ids, t, false)?;
                 let t = self.explicit_to_implicit(t, param_ids.len());
@@ -701,6 +648,16 @@ impl<C: Core> Elab<C> {
         let (rest, overrides) = self.elab_param_info_updates(struct_params, binders.args(), &[])?;
         if !rest.is_empty() {
             return err("Expecting binders that update binder kinds of type parameters.");
+        }
+        members.state.field_context = self.m.lctx();
+        for name in members.names.clone() {
+            let field = self.structure_field_local(&members, name).expect("elaborated structure field");
+            let ty = self.m.infer(field)?;
+            members.state.fields.push((name, ty));
+            let id = self.m.fvar_id(field);
+            if members.parent_lets.contains(&id) || members.state.subobjects.iter().any(|&(f, _)| f == name) {
+                members.state.parent_types.push(ty);
+            }
         }
         self.m.set_lctx(lctx);
         Ok((Constructor { name: cname, ty: t, binders: overrides }, members.state))
@@ -1123,264 +1080,6 @@ impl<C: Core> Elab<C> {
         self.m.st().pi(x, bi, d, b)
     }
 
-    /// Lean's `inferResultingUniverse`: when the type's resulting universe `u` is `?r + k` for an unassigned `?r`,
-    /// `?r := 0` for a proposition candidate (`isPropCandidate`), otherwise the least `?r` meeting the constraints
-    /// the constructors' fields give (`collectUniverseConstraints`), and `1 ≤ ?r` when `k = 0`, but those `u`
-    /// already meets.
-    fn infer_resulting_universe(&mut self, ty: Expr, header: Expr, ind: u32, ctors: &[Expr], promoted: usize) -> R<(Level, Option<(u32, Level)>)> {
-        let (_, u) = self.inductive_header_sort(ty)?;
-        let u = self.m.instantiate_level(u);
-        let un = self.m.normalize_level(u);
-        if let LNode::MVar(m) = self.m.st_ref().lv.get(un)
-            && self.is_prop_candidate(ind, ctors, promoted)?
-        {
-            self.m.lassign_set(m, LevelStore::ZERO);
-            return Ok((LevelStore::ZERO, None));
-        }
-        // `processResultingUniverseForInference`: `?r + k`.
-        let (mut base, mut k) = (un, 0i64);
-        while let LNode::Succ(l) = self.m.st_ref().lv.get(base) {
-            base = l;
-            k += 1;
-        }
-        let LNode::MVar(m) = self.m.st_ref().lv.get(base) else {
-            return Ok((un, None));
-        };
-        // The level metavariables of the type former, its parameters' included, which fields may mention as
-        // constraints.
-        let mut type_lmvars = Vec::new();
-        let tyi = self.m.instantiate_mvars(header);
-        self.collect_level_mvars(tyi, &mut type_lmvars, &mut rustc_hash::FxHashSet::default());
-        let mut acc: Vec<(Level, i64)> = Vec::new();
-        let lctx = self.m.lctx();
-        for &ctor in ctors {
-            let mut t = ctor;
-            let mut i = 0;
-            while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
-                let d = self.m.instantiate_mvars(d);
-                let h = self.m.push_local(x, d, None, bi, false);
-                t = self.m.st().instantiate1(b, h);
-                i += 1;
-                if i <= promoted {
-                    continue;
-                }
-                let l = self.m.get_level(d)?;
-                let l = self.m.instantiate_level(l);
-                let l = self.m.normalize_level(l);
-                self.acc_level(l, m, k, &type_lmvars, &mut acc)?;
-            }
-        }
-        self.m.set_lctx(lctx);
-        if k == 0 {
-            push_min(&mut acc, LevelStore::ZERO, -1);
-        }
-        let mut inferred = LevelStore::ZERO;
-        for &(l, off) in &acc {
-            let ideal = self.m.st().lv.add_offset(l, (k - off).max(0) as u64);
-            let st = self.m.st();
-            if st.lv.geq(&st.names, u, ideal) {
-                continue;
-            }
-            let lifted = self.m.st().lv.add_offset(l, (-off).max(0) as u64);
-            inferred = self.m.st().lv.max(inferred, lifted);
-        }
-        let inferred = self.m.normalize_level(inferred);
-        let result = self.m.st().lv.add_offset(inferred, k as u64);
-        Ok((result, Some((m, inferred))))
-    }
-
-    /// Lean's `propagateUniversesToConstructors`: with the resulting universe simplified to `r + k`
-    /// (`simplifyResultingUniverse`), each level metavariable `?v` of a field with the sole constraint `?v ≤ r + k'`
-    /// is `r + k'` when that is the unique solution: `k' = 0`, or `k' = 1` for a field that must not be a proof.
-    fn propagate_universes_to_ctors(&mut self, u: Level, ctors: &[Constructor], promoted: usize) -> R<()> {
-        if u == LevelStore::ZERO {
-            return Ok(());
-        }
-        let u = self.simplify_resulting_universe(u);
-        let (mut r, mut k) = (u, 0i64);
-        while let LNode::Succ(l) = self.m.st_ref().lv.get(r) {
-            r = l;
-            k += 1;
-        }
-        if !matches!(self.m.st_ref().lv.get(r), LNode::Param(_) | LNode::MVar(_) | LNode::Zero) {
-            return Ok(());
-        }
-        let mut levels: Vec<(u32, i64)> = Vec::new();
-        let mut lo: Vec<u32> = Vec::new();
-        let lctx = self.m.lctx();
-        for ctor in ctors {
-            let mut t = ctor.ty;
-            let mut i = 0;
-            while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
-                let d = self.m.instantiate_mvars(d);
-                let h = self.m.push_local(x, d, None, bi, false);
-                t = self.m.st().instantiate1(b, h);
-                i += 1;
-                if i <= promoted {
-                    continue;
-                }
-                let v = self.m.get_level(d)?;
-                let v = self.m.instantiate_level(v);
-                let v = self.m.normalize_level(v);
-                self.extract_level_constraints(v, r, k, 1, &mut levels, &mut lo);
-            }
-        }
-        self.m.set_lctx(lctx);
-        for (v, k2) in levels {
-            if k2 == if lo.contains(&v) { 1 } else { 0 } {
-                let l = self.m.st().lv.add_offset(r, k2 as u64);
-                self.m.lassign_set(v, l);
-            }
-        }
-        Ok(())
-    }
-
-    /// `extractConstraints`: the constraints `v ≤ r + k` gives on the level metavariables of `v`.
-    fn extract_level_constraints(&mut self, v: Level, r: Level, k: i64, lo: u32, levels: &mut Vec<(u32, i64)>, los: &mut Vec<u32>) {
-        if !self.m.st_ref().lv.has_mvar(v) {
-            return;
-        }
-        match self.m.st_ref().lv.get(v) {
-            LNode::Zero | LNode::Param(_) => {}
-            LNode::Succ(_) => {
-                let (mut b, mut off) = (v, 0i64);
-                while let LNode::Succ(l) = self.m.st_ref().lv.get(b) {
-                    b = l;
-                    off += 1;
-                }
-                self.extract_level_constraints(b, r, k - off, 0, levels, los);
-            }
-            LNode::Max(a, b) => {
-                self.extract_level_constraints(a, r, k, lo, levels, los);
-                self.extract_level_constraints(b, r, k, lo, levels, los);
-            }
-            LNode::IMax(a, b) => {
-                if lo > 0 {
-                    self.extract_level_constraints(a, r, k, lo, levels, los);
-                }
-                self.extract_level_constraints(b, r, k, lo, levels, los);
-            }
-            LNode::MVar(m) => {
-                if v != r {
-                    match levels.iter_mut().find(|(x, _)| *x == m) {
-                        Some(e) => e.1 = e.1.min(k),
-                        None => levels.push((m, k)),
-                    }
-                    if lo > 0 && !los.contains(&m) {
-                        los.push(m);
-                    }
-                }
-            }
-        }
-    }
-
-    /// Lean's `simplifyResultingUniverse`: a level equal to `u` at infinity, the `max` of its varying parts
-    /// (metavariables and parameters) with their largest offsets, or of its constants when none varies.
-    fn simplify_resulting_universe(&mut self, u: Level) -> Level {
-        let mut acc: Vec<(Level, u64)> = Vec::new();
-        self.simplify_universe_acc(u, 0, &mut acc);
-        self.germ_max(acc)
-    }
-
-    fn simplify_universe_acc(&mut self, u: Level, offset: u64, acc: &mut Vec<(Level, u64)>) {
-        let insert = |acc: &mut Vec<(Level, u64)>, l: Level, o: u64| match acc.iter_mut().find(|(x, _)| *x == l) {
-            Some(e) => e.1 = e.1.max(o),
-            None => acc.push((l, o)),
-        };
-        match self.m.st_ref().lv.get(u) {
-            LNode::Zero | LNode::MVar(_) | LNode::Param(_) => insert(acc, u, offset),
-            LNode::Succ(_) => {
-                let (mut b, mut off) = (u, 0u64);
-                while let LNode::Succ(l) = self.m.st_ref().lv.get(b) {
-                    b = l;
-                    off += 1;
-                }
-                self.simplify_universe_acc(b, offset + off, acc);
-            }
-            LNode::Max(a, b) => {
-                self.simplify_universe_acc(a, offset, acc);
-                self.simplify_universe_acc(b, offset, acc);
-            }
-            LNode::IMax(a, b) => {
-                if b == LevelStore::ZERO {
-                    insert(acc, LevelStore::ZERO, offset);
-                } else if a == LevelStore::ZERO || self.m.st_ref().lv.is_never_zero(b) {
-                    self.simplify_universe_acc(a, offset, acc);
-                    self.simplify_universe_acc(b, offset, acc);
-                } else {
-                    let (mut acca, mut accb) = (Vec::new(), Vec::new());
-                    self.simplify_universe_acc(a, 0, &mut acca);
-                    self.simplify_universe_acc(b, 0, &mut accb);
-                    let mut accab = accb.clone();
-                    for &(l, o) in &acca {
-                        insert(&mut accab, l, o);
-                    }
-                    let accab = self.simp_acc(accab);
-                    if accab.iter().all(|(l, n)| accb.iter().any(|(m, k)| m == l && n <= k)) {
-                        for (l, n) in accb {
-                            insert(acc, l, n + offset);
-                        }
-                    } else {
-                        let (ga, gb) = (self.germ_max(acca), self.germ_max(accb));
-                        let im = self.m.st().lv.mk(LNode::IMax(ga, gb));
-                        insert(acc, im, offset);
-                    }
-                }
-            }
-        }
-    }
-
-    /// `simpAcc`: the varying levels alone when there are any.
-    fn simp_acc(&self, acc: Vec<(Level, u64)>) -> Vec<(Level, u64)> {
-        let lv = &self.m.st_ref().lv;
-        let varies = |l: Level| lv.has_mvar(l) || lv.has_param(l);
-        if acc.iter().any(|&(l, _)| varies(l)) { acc.into_iter().filter(|&(l, _)| varies(l)).collect() } else { acc }
-    }
-
-    /// `germMax`: the `max` of the accumulated levels with their offsets.
-    fn germ_max(&mut self, acc: Vec<(Level, u64)>) -> Level {
-        let acc = self.simp_acc(acc);
-        let mut r = LevelStore::ZERO;
-        for (l, o) in acc {
-            let l = self.m.st().lv.add_offset(l, o);
-            r = if r == LevelStore::ZERO { l } else { self.m.st().lv.max(r, l) };
-        }
-        r
-    }
-
-    /// Lean's `accLevel`: the constraints `u ≤ ?r + off` gives, `max` and `imax` taken apart.
-    fn acc_level(&mut self, u: Level, r: u32, off: i64, type_lmvars: &[u32], acc: &mut Vec<(Level, i64)>) -> R<()> {
-        match self.m.st_ref().lv.get(u) {
-            LNode::Max(a, b) | LNode::IMax(a, b) => {
-                self.acc_level(a, r, off, type_lmvars, acc)?;
-                self.acc_level(b, r, off, type_lmvars, acc)
-            }
-            LNode::Param(_) => {
-                push_min(acc, u, off);
-                Ok(())
-            }
-            LNode::Succ(a) => self.acc_level(a, r, off - 1, type_lmvars, acc),
-            LNode::Zero => {
-                if off < 0 {
-                    push_min(acc, LevelStore::ZERO, off);
-                }
-                Ok(())
-            }
-            LNode::MVar(i) => {
-                if i == r {
-                    if off < 0 {
-                        return err("universe inference: a level inequality on the resulting universe is inconsistent");
-                    }
-                } else if type_lmvars.contains(&i) {
-                    push_min(acc, u, off);
-                } else if off < 0 {
-                    push_min(acc, LevelStore::ZERO, off);
-                }
-                Ok(())
-            }
-        }
-    }
-
     /// Lean's `reorderCtorArgs`: the leading arguments of a constructor's resulting type that are its own implicit,
     /// inaccessible, independent binders move to the front, named after the type former's binders.
     fn reorder_ctor_args(&mut self, cty: Expr, ind: Expr) -> R<Expr> {
@@ -1516,32 +1215,7 @@ impl<C: Core> Elab<C> {
         result
     }
 
-    /// Lean's `isPropCandidate`: one constructor, with fields, all of them proofs that do not mention the type.
-    fn is_prop_candidate(&mut self, ind: u32, ctors: &[Expr], promoted: usize) -> R<bool> {
-        if ctors.len() != 1 {
-            return Ok(false);
-        }
-        let lctx = self.m.lctx();
-        let mut t = ctors[0];
-        let mut fields = 0;
-        let mut all = true;
-        let mut i = 0;
-        while let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) {
-            let d = self.m.instantiate_mvars(d);
-            let h = self.m.push_local(x, d, None, bi, false);
-            t = self.m.st().instantiate1(b, h);
-            i += 1;
-            if i <= promoted {
-                continue;
-            }
-            if !self.m.is_prop(d) || self.fvars_of(d).contains(&ind) {
-                all = false;
-            }
-            fields += 1;
-        }
-        self.m.set_lctx(lctx);
-        Ok(all && fields > 0)
-    }
+
 }
 
 impl<C: Core> Elab<C> {
@@ -1899,9 +1573,3 @@ impl<C: Core> Elab<C> {
 }
 
 /// A constraint recorded at its lowest offset (Lean's `AccLevelState.push`).
-fn push_min(acc: &mut Vec<(Level, i64)>, l: Level, off: i64) {
-    match acc.iter_mut().find(|(m, _)| *m == l) {
-        Some(e) => e.1 = e.1.min(off),
-        None => acc.push((l, off)),
-    }
-}

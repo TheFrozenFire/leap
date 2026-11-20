@@ -300,6 +300,8 @@ pub struct Opts {
     pub max_rec_depth: u32,
     /// `inductive.autoPromoteIndices`
     pub inductive_auto_promote_indices: bool,
+    /// `bootstrap.inductiveCheckResultingUniverse`
+    pub inductive_check_resulting_universe: bool,
     /// `genCtorIdx`
     pub gen_ctor_idx: bool,
     /// `genSizeOf`
@@ -334,6 +336,7 @@ impl Default for Opts {
             defeq_use_backward: false,
             max_rec_depth: 512,
             inductive_auto_promote_indices: true,
+            inductive_check_resulting_universe: true,
             gen_ctor_idx: true,
             gen_size_of: true,
             gen_injectivity: true,
@@ -365,6 +368,7 @@ impl Opts {
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
+            "bootstrap.inductiveCheckResultingUniverse" => self.inductive_check_resulting_universe = on,
             "inductive.autoPromoteIndices" => self.inductive_auto_promote_indices = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,

@@ -182,6 +182,15 @@ def endForward (s : Command.State) (msgs : Array Message) : BaseIO Command.State
 def logCommandError (ref : Syntax) (msg : String) : Command.CommandElabM Unit :=
   logErrorAt ref msg
 
+/-- Report the inductive universe inference warning with the command's pretty-printing options. -/
+def inductiveUniverseWarning (levels : Array Level) : Command.CommandElab := fun ref => withRef ref do
+  let #[u, r, result, ideal] := levels.extract 0 4 | unreachable!
+  let mut constraints := #[]
+  for i in [0:(levels.size - 4) / 2] do
+    constraints := constraints.push <| indentD m!"{levels[4 + 2*i]!} ≤ {levels[5 + 2*i]!}"
+  logWarning <| m!"Inferred universe level for type may be unnecessarily high. The inferred resulting universe is{indentD <| mkSort result}\nbut it possibly could be{indentD <| mkSort ideal}\nExplicitly providing a resulting universe with no metavariables will silence this warning."
+    ++ .note m!"The elaborated resulting universe after constructor elaboration is{indentD <| mkSort u}\nThe inference algorithm attempts to compute the smallest level for `{r}` such that all universe constraints for all constructor fields are satisfied, with some approximations. The following derived constraint(s) are the cause of this possible unnecessarily high universe:{MessageData.joinSep constraints.toList ""}\nFor example, if the resulting universe is of the form `Sort (?r + 1)` and a constructor field is in universe `Sort u`, the constraint `u ≤ ?r + 1` leads to the unnecessarily high resulting universe `Sort (u + 1)`. Using `Sort (max 1 u)` avoids this universe bump, if using it is possible."
+
 /-- `k` in local context `lctx` with local instances `insts`: a native error raised as Lean raises it, by the Lean
 function that raises it, at the error's local context. -/
 def throwAt (lctx : LocalContext) (insts : LocalInstances) (k : MetaM Unit) : MetaM Unit :=
