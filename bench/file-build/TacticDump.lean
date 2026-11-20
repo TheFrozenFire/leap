@@ -149,6 +149,7 @@ def dumpTerms (input : InputContext) (h : IO.FS.Handle) (tree : InfoTree) (baseD
 
 /-- TacticInfo contexts saved before a speculative tactic's state can be restored. -/
 structure Observer where
+  moduleOptions : Array (String × String) := #[]
   trees : IO.Ref (Array (Nat × InfoTree))
   depth : IO.Ref Nat
   originals : IO.Ref (NameMap Tactic.Tactic)
@@ -242,7 +243,7 @@ unsafe def loop (input : InputContext) (selector : String) (h : IO.FS.Handle)
     IO.FS.writeFile (out / "command.json") <| Json.compress <| Json.mkObj [
       ("start", range.start.byteIdx), ("end", range.stop.byteIdx), ("line", first),
       ("declarations", toJson names), ("scopes", Json.arr scopes), ("prefixModule", prefixName.toString),
-      ("commandIndex", commandIndex),
+      ("commandIndex", commandIndex), ("moduleOptions", toJson observer.moduleOptions),
       ("matchers", Json.arr <| (prefixEnv.constants.map₂.toArray.filterMap fun (n, _) =>
         if Meta.isMatcherCore prefixEnv n || (Meta.getSparseCasesOnInfoCore prefixEnv n).isSome then some n else none)
         |>.qsort Name.lt |>.map nameJson),
@@ -394,14 +395,24 @@ unsafe def main (args : List String) : IO Unit := do
   enableInitializersExecution
   let input ← IO.FS.readFile file
   let input := Parser.mkInputContext input file
-  let opts := traces.foldl (fun opts trace => opts.setBool ("trace." ++ trace).toName true)
-    (({} : Options).setBool `Elab.async true |>.setBool `linter.all false)
+  let lakeOptions : LeanOptions ← IO.ofExcept <| Json.parse (← IO.FS.readFile (System.FilePath.mk out / "lake-options.json")) >>= fromJson?
+  let opts := lakeOptions.toOptions
   let (header, parserState, messages) ← Parser.parseHeader input
   let (env, messages) ← processHeader header opts messages input (mainModule := mod.toName)
   if messages.hasErrors then throw <| IO.userError "stock header import failed"
+  let opts ← Language.Lean.reparseOptions opts
+  let mut moduleOptions := #[]
+  for (key, value) in opts do
+    let literal := match value with
+      | .ofString s => reprStr s
+      | _ => toString value
+    moduleOptions := moduleOptions.push (key.toString, literal)
+  let opts := traces.foldl (fun opts trace => opts.setBool ("trace." ++ trace).toName true)
+    ((Elab.async.setIfNotSet opts true).setBool `linter.all false)
   let commandState := { Command.mkState env messages opts with infoState.enabled := true }
   let h ← IO.FS.Handle.mk (out ++ "/stock.jsonl") .write
   let observer : Observer := {
+    moduleOptions
     trees := ← IO.mkRef #[]
     depth := ← IO.mkRef 0
     originals := ← IO.mkRef {}

@@ -1178,7 +1178,6 @@ pub(super) fn module_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: O) -> R<O>
     Ok(map)
 }
 
-/// Whether `env` (borrowed) is an `Environment` in its public scope (`isExporting`).
 /// Names `contains` found: persistent ones by address, those Lean code built by their structure (retained), and the
 /// latest found objects by address in a direct-mapped table (Lean code asks for the same name objects again and again).
 #[derive(Default)]
@@ -1266,6 +1265,7 @@ impl Drop for Found {
     }
 }
 
+/// Whether `env` (borrowed) is an `Environment` in its public scope (`isExporting`).
 pub(super) fn exporting(env: O) -> bool {
     unsafe { ctor_num_objs(env) == 8 && *ctor_scalar(env, 8, 0) != 0 }
 }
@@ -2153,7 +2153,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let module = rt.host.elab().module;
     let env_root = environment(rt, module)?;
     let env = env_root.0;
-    let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
+    let opts = super::options::header(rt)?;
     inc(env);
     let ctx = mk(0, &[env, opts], 0);
     // The current module's records of the extension are added as it makes them (`catch_up`).
@@ -2353,6 +2353,13 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
 }
 
 /// Forget the extension states and constant forms computed for the current module.
+/// A persistent extension's import fold may read the Lake setup options through its ImportM context.
+pub(super) fn forget_import_option_states<C: Core>(rt: &mut Rt<H<C>>) {
+    for (_, value) in rt.host.exts.dependency_states.drain() { dec(value); }
+    rt.host.exts.imported_states.clear();
+    forget_states(rt);
+}
+
 fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.found.clear();
     rt.host.exts.carried.clear();
@@ -2628,7 +2635,12 @@ pub fn module_ir_decls<C: Core>(rt: &Rt<H<C>>, module: &str) -> Option<O> {
 /// How build module `module`'s IR (its exported `.ir` entries, `exportIREntries`) differs from stock's `.ir` of the
 /// module: the IR declarations (`declMapExt`, by name) stock has that ours lacks, ours has that stock lacks, and those
 /// both have that differ, and the other extensions whose entries differ. Empty when they are the same Lean objects
-/// up to sharing.
+/// up to sharing and the naming of extracted closed terms (`_closed_N`).
+///
+/// Closed terms compare by value: a reference to one is the same as a reference to the other when their declarations
+/// are the same. Which declaration's closed term another one reuses follows Lean's closed-term cache
+/// (`closedTermCacheExt`), which realizations and asynchronous compilations take up from their own environment
+/// branches and no module exports.
 #[derive(Default, serde::Serialize)]
 pub struct IrDifference {
     pub missing: Vec<String>,
@@ -2670,17 +2682,22 @@ pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDiffe
     let entries = |m: &FxHashMap<String, O>, k: &str| -> Vec<O> {
         m.get(k).map_or(Vec::new(), |&a| (0..unsafe { array_size(a) }).map(|i| unsafe { array_get(a, i) }).collect())
     };
-    let mut seen = FxHashSet::default();
+    let name = |d: O| lean_rt::name::name_string(unsafe { ctor_get(d, 0) });
+    let decls = |m: &FxHashMap<String, O>| -> FxHashMap<String, O> {
+        entries(m, "Lean.IR.declMapExt").into_iter().map(|d| (name(d), d)).collect()
+    };
+    let mut cx = Compare { closed: [decls(&ours), decls(&stock)], seen: FxHashSet::default() };
     for ext in exts {
         let (a, b) = (entries(&ours, ext), entries(&stock, ext));
         if ext == "Lean.IR.declMapExt" {
-            let name = |d: O| lean_rt::name::name_string(unsafe { ctor_get(d, 0) });
+            let (a, b): (Vec<O>, Vec<O>) = (a.into_iter().filter(|&d| !is_closed_term(unsafe { ctor_get(d, 0) })).collect(),
+                b.into_iter().filter(|&d| !is_closed_term(unsafe { ctor_get(d, 0) })).collect());
             let by_name: FxHashMap<String, O> = b.iter().map(|&d| (name(d), d)).collect();
             let ours_names: FxHashSet<String> = a.iter().map(|&d| name(d)).collect();
             for &d in &a {
                 match by_name.get(&name(d)) {
                     None => out.extra.push(name(d)),
-                    Some(&e) if !same_object(d, e, &mut seen) => {
+                    Some(&e) if !cx.same(d, e) => {
                         out.differ.push(name(d));
                         if out.shown.len() < 5 {
                             let f = rt.find_str("Lean.IR.declToString").expect("Lean.IR.declToString");
@@ -2700,52 +2717,78 @@ pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDiffe
                 }
             }
             out.missing = b.iter().map(|&d| name(d)).filter(|n| !ours_names.contains(n)).collect();
-        } else if a.len() != b.len() || a.iter().zip(&b).any(|(&x, &y)| !same_object(x, y, &mut seen)) {
+        } else if a.len() != b.len() || a.iter().zip(&b).any(|(&x, &y)| !cx.same(x, y)) {
             out.extensions.push(ext.clone());
         }
     }
     Ok(out)
 }
 
-/// Whether Lean objects `a` and `b` (borrowed) are the same value: the same constructor, scalars and fields, arrays,
-/// strings and numbers, whatever their sharing (`seen` holds the pairs already found the same).
-fn same_object(a: O, b: O, seen: &mut FxHashSet<(usize, usize)>) -> bool {
-    if a == b {
-        return true;
-    }
-    if is_scalar(a) || is_scalar(b) {
-        return false;
-    }
-    if !seen.insert((a as usize, b as usize)) {
-        return true;
-    }
+/// Whether Lean object `n` is the name of an extracted closed term: `Name.str _ "_closed_N"`.
+fn is_closed_term(n: O) -> bool {
     unsafe {
-        let t = tag(a);
-        if t != tag(b) {
+        !is_scalar(n) && tag(n) == 1 && ctor_num_objs(n) == 2 && !is_scalar(ctor_get(n, 1)) && tag(ctor_get(n, 1)) == STRING
+            && std::str::from_utf8(str_bytes(ctor_get(n, 1))).ok()
+                .and_then(|s| s.strip_prefix("_closed_")).is_some_and(|i| !i.is_empty() && i.bytes().all(|c| c.is_ascii_digit()))
+    }
+}
+
+/// Comparison of two modules' IR: `closed` holds each side's IR declarations by name, through which closed terms
+/// compare; `seen` holds the pairs of objects already found the same.
+struct Compare {
+    closed: [FxHashMap<String, O>; 2],
+    seen: FxHashSet<(usize, usize)>,
+}
+
+impl Compare {
+    /// Whether Lean objects `a` (ours) and `b` (stock's, both borrowed) are the same value: the same constructor,
+    /// scalars and fields, arrays, strings and numbers, whatever their sharing, and closed terms of the same value.
+    fn same(&mut self, a: O, b: O) -> bool {
+        if a == b {
+            return true;
+        }
+        if is_scalar(a) || is_scalar(b) {
             return false;
         }
-        if t <= MAX_CTOR_TAG {
-            let n = ctor_num_objs(a);
-            if n != ctor_num_objs(b) {
-                return false;
-            }
-            // The scalar area, without the allocators' padding.
-            let scalars = ((*a).cs_sz as usize).min((*b).cs_sz as usize) - 8 - 8 * n;
-            let (sa, sb) = (ctor_scalar(a, n, 0) as *const u8, ctor_scalar(b, n, 0) as *const u8);
-            if std::slice::from_raw_parts(sa, scalars) != std::slice::from_raw_parts(sb, scalars) {
-                return false;
-            }
-            return (0..n).all(|i| same_object(ctor_get(a, i), ctor_get(b, i), seen));
+        if !self.seen.insert((a as usize, b as usize)) {
+            return true;
         }
-        match t {
-            ARRAY => array_size(a) == array_size(b) && (0..array_size(a)).all(|i| same_object(array_get(a, i), array_get(b, i), seen)),
-            STRING => str_bytes(a) == str_bytes(b),
-            SCALAR_ARRAY => {
-                let bytes = |o: O| std::slice::from_raw_parts(sarray_data(o) as *const u8, array_size(o) * (*o).other as usize);
-                (*a).other == (*b).other && bytes(a) == bytes(b)
+        if is_closed_term(a) && is_closed_term(b) {
+            let decl = |k: usize, n: O| self.closed[k].get(&lean_rt::name::name_string(n)).copied();
+            if let (Some(x), Some(y)) = (decl(0, a), decl(1, b)) {
+                // The declarations after their names.
+                return unsafe { ctor_num_objs(x) == ctor_num_objs(y) && tag(x) == tag(y)
+                    && (1..ctor_num_objs(x)).all(|i| self.same(ctor_get(x, i), ctor_get(y, i))) };
             }
-            MPZ => mpz_value(a) == mpz_value(b),
-            _ => false,
+        }
+        unsafe {
+            let t = tag(a);
+            if t != tag(b) {
+                return false;
+            }
+            if t <= MAX_CTOR_TAG {
+                let n = ctor_num_objs(a);
+                if n != ctor_num_objs(b) {
+                    return false;
+                }
+                // The scalar area, without the allocators' padding.
+                let scalars = ((*a).cs_sz as usize).min((*b).cs_sz as usize) - 8 - 8 * n;
+                let (sa, sb) = (ctor_scalar(a, n, 0) as *const u8, ctor_scalar(b, n, 0) as *const u8);
+                if std::slice::from_raw_parts(sa, scalars) != std::slice::from_raw_parts(sb, scalars) {
+                    return false;
+                }
+                return (0..n).all(|i| self.same(ctor_get(a, i), ctor_get(b, i)));
+            }
+            match t {
+                ARRAY => array_size(a) == array_size(b) && (0..array_size(a)).all(|i| self.same(array_get(a, i), array_get(b, i))),
+                STRING => str_bytes(a) == str_bytes(b),
+                SCALAR_ARRAY => {
+                    let bytes = |o: O| std::slice::from_raw_parts(sarray_data(o) as *const u8, array_size(o) * (*o).other as usize);
+                    (*a).other == (*b).other && bytes(a) == bytes(b)
+                }
+                MPZ => mpz_value(a) == mpz_value(b),
+                _ => false,
+            }
         }
     }
 }
@@ -3252,7 +3295,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
         return Ok(());
     }
     let f = rt.host.fns.run_module_inits;
-    let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
+    let opts = super::options::header(rt)?;
     let modules = unsafe { ctor_get(header, 3) };
     let registered = registered_extensions(rt)?;
     rt.initializing += 1;
@@ -3462,12 +3505,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             }
             // `DefinitionVal`: objects toConstantVal, value, hints, all; scalar safety (unsafe, safe, partial).
             1 => {
-                // `DefinitionSafety`: unsafe, safe, partial.
+                // `DefinitionSafety`: unsafe, safe, partial; a partial definition is unsafe, as our constants have it
+                // (`unsafe_partial.rs`).
                 let safety = unsafe { *ctor_scalar(v, 4, 0) };
-                if safety == 2 {
-                    return super::boundary::meta_error(rt, "addDecl from Lean code: a partial definition");
-                }
-                unsafe_ = safety == 0;
+                unsafe_ = safety != 1;
                 let h = unsafe { ctor_get(v, 2) };
                 let hints = if is_scalar(h) {
                     if unbx(h) == 0 { Hints::Opaque } else { Hints::Abbrev }
@@ -3580,18 +3621,13 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if !rt.host.elab().realizes(n) {
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
-    for &x in &a[2..7] {
-        inc(x as O);
-    }
-    let mut args: Vec<O> = a[3..8].iter().map(|&x| x as O).collect();
-    let fresh = rt.find_str("Leap.freshMetaContext").expect("Leap.freshMetaContext");
-    dec(args[0]);
-    args[0] = rt.call(fresh, &[bx(0) as u64])? as O;
     let for_const = native_name(&mut rt.host, a[0] as O);
     if rt.host.realizations_off.contains(&for_const) {
         let s = format!("trying to realize `Lean.ConstantInfo` value but `enableRealizationsForConst` must be called for '{}' first", rt.host.elab().m.st_ref().names.display(for_const));
         return super::boundary::meta_error(rt, &s);
     }
+    let fresh = rt.find_str("Leap.freshMetaContext").expect("Leap.freshMetaContext");
+    let meta_ctx = rt.call(fresh, &[bx(0) as u64])? as O;
     let older = !rt.host.elab().m.is_hidden(for_const);
     let again = rt.host.elab().m.find(n).is_some();
     let env0 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
@@ -3605,6 +3641,11 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let prefix = super::syntax::lean_name(&mut rt.host, prefix);
     super::boundary::set_core_decl_ngen(a[6] as O, mk(0, &[prefix, bx(1), bx(0)], 0));
     rt.host.realizing.push(older.then_some(for_const));
+    let args = [meta_ctx, a[4] as O, a[5] as O, a[6] as O, a[7] as O];
+    inc(a[2] as O);
+    for &state_or_context in &args[1..4] {
+        inc(state_or_context);
+    }
     let r = rt.apply(a[2] as O, &args);
     rt.host.realizing.pop();
     super::boundary::set_core_decl_ngen(a[6] as O, caller_gen);

@@ -76,7 +76,7 @@ SH
   done
 ) || true
 # Disk: a job needs room (lib.sh's FREE_MIN_GB). Below 40 GB free, what is made again when missing goes, least
-# recently used first, until 40 GB are free: on a kernel VM first Lake's cache artifacts outside the host's working
+# recently used first, until 40 GB are free (what was used in the last six hours only while below 30 GB): on a kernel VM first Lake's cache artifacts outside the host's working
 # set (rk-lake/.keep, from rk-keep.py, and the kernel worktrees' builds); then kernel base files (the gate rebuilds a
 # missing one), leap-elab's cache files (leap-cache: native libraries and objects, prepared code), the build directories of the clone's worktrees (cargo's target directories and Lake's builds outside
 # .lake/packages; the checkouts stay), ~/code/leap-scratch's entries outside the shared data (job outputs, which
@@ -92,7 +92,7 @@ if [ "$(free_gb)" -lt 40 ] && [ -d $H/rk-lake/artifacts ]; then
   ) || true
 fi
 [ "$(free_gb)" -ge 40 ] || SHARED_ROOTS=${SHARED_ROOTS:-} python3 - <<'EOF' || true
-import os, shutil, subprocess
+import os, shutil, subprocess, time
 H = '/home/agent'
 S = f'{H}/code/leap-scratch'
 TARGET = 40
@@ -163,17 +163,24 @@ for n in os.listdir('/tmp'):
             cands.append((newest(p), p))
     except OSError:
         pass
-before, removed = free(), 0
-for _, p in sorted(cands):
-    if free() >= TARGET:
-        break
-    if os.path.isdir(p) and not os.path.islink(p):
-        shutil.rmtree(p, ignore_errors=True)
-    else:
-        try:
-            os.remove(p)
-        except OSError:
-            pass
-    removed += 1
+# Entries used in the last six hours (the native environment the last job built, say) go only when the disk would
+# otherwise stay below what a lease needs (lib.sh's FREE_MIN_GB): on a VM whose shared data leaves less than TARGET
+# free, the target is out of reach, and pruning them would only make the next job build them again.
+FLOOR, RECENT = 30, 6 * 3600
+before, removed, now = free(), 0, time.time()
+for target, recent in ((TARGET, False), (FLOOR, True)):
+    for t, p in sorted(cands):
+        if free() >= target:
+            break
+        if (now - t < RECENT) != recent or not os.path.lexists(p):
+            continue
+        if os.path.isdir(p) and not os.path.islink(p):
+            shutil.rmtree(p, ignore_errors=True)
+        else:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        removed += 1
 print(f'disk: {before:.0f} GB free; removed the {removed} least recently used of {len(cands)} rebuildable entries; {free():.0f} GB free')
 EOF

@@ -18,8 +18,8 @@ cd "$top"
   part() { "$top/bench/validate-part.sh" "$top" "$out" "files-$1" $(awk -v p=$1 "\$1 == p {print \$2}" "$top/bench/file-build/guards.txt"); }
   # Two builds at a time fit a 16 GB VM: Aeneas beside CompPoly and then CompStark.
   part aeneas & part comppoly; part compstark; wait
-  # Only the statuses and logs come back.
-  find "$out/files" -mindepth 2 ! -name status.jsonl -delete' _ "$top" "$out" || status=$?
+  # Keep the statuses and the measurements behind their module peaks.
+  find "$out/files" -mindepth 2 ! -name status.jsonl ! -name memory.json ! -name memory-samples.jsonl -delete' _ "$top" "$out" || status=$?
 python3 - "$here/guards.txt" "$out" <<'PY' || status=1
 import json, sys
 from pathlib import Path

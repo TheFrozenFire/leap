@@ -143,6 +143,7 @@ if [ "$role" != kernel ]; then
     shared_read_unlock
     say "shared data generation $generation"
   fi
+  native_objects_get "$id"
   # The incremental build of the elaborator and the meta layer's image, as the host's tree has them: detached on the
   # VM like the job below (its own session, its log and exit status in the build directory B), and followed through
   # dropped connections by follow.py; its log comes here when it fails.
@@ -222,6 +223,7 @@ if [ "$status" != 0 ] && vm_ssh "$id" "grep -qs 'No space left on device' $J/err
 fi
 outs=$(mktemp)
 tmps+=("$outs")
+[ "$role" = kernel ] || native_objects_put "$id" "$J/marker"
 for delay in 0 10 30 60 120; do
   sleep $delay
   vm_ssh "$id" "cat $J/outputs" > "$outs" &&
