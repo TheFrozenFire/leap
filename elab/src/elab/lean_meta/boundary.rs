@@ -1448,10 +1448,7 @@ fn hand_info_trees<C: Core>(rt: &mut Rt<H<C>>, trees0: usize, core_ref: O, ms_re
 fn error_roots(r: &Result<Expr, crate::meta::Ex>) -> Vec<Expr> {
     match r {
         Ok(e) => vec![*e],
-        Err(crate::meta::Ex::Error(m)) => match m.structure() {
-            Some((crate::meta::Msg::Throw { args, .. }, _)) => args.clone(),
-            None => Vec::new(),
-        },
+        Err(crate::meta::Ex::Error(m)) => m.structure().map_or_else(Vec::new, |s| s.base.roots().to_vec()),
         Err(_) => Vec::new(),
     }
 }
@@ -1466,24 +1463,63 @@ pub(super) struct Throw {
 }
 
 pub(super) fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R<Option<Throw>> {
-    let Some((crate::meta::Msg::Throw { lean, args }, ctx)) = m.structure() else { return Ok(None) };
-    let throw = rt.find_str(lean.name()).expect("a Lean function raising a native error");
-    // Its explicit terms after the erased type arguments, before the Meta and Core contexts, references and world.
-    let arity = rt.arity(throw).expect("IR of a Lean function raising a native error");
-    let owner = lean.owner();
-    let mut fixed: Vec<O> = vec![bx(0); arity - 5 - args.len() - usize::from(owner.is_some())];
-    if let Some(n) = owner { fixed.push(super::syntax::lean_name(&mut rt.host, n)); }
-    fixed.extend(args.iter().map(|&x| expr(&mut rt.host, x)));
-    let k = unsafe {
-        let c = alloc_closure(throw as usize, arity as u16, fixed.len() as u16);
-        for (i, &o) in fixed.iter().enumerate() {
+    use super::env::State;
+    use crate::meta::{Msg, SuggestionReplacement};
+    let Some(s) = m.structure() else { return Ok(None) };
+    let lean = match &s.base {
+        Msg::Text => "Leap.throwText",
+        Msg::Throw { lean, .. } => lean.name(),
+    };
+    let mut args: Vec<State> = match &s.base {
+        Msg::Text => vec![State(mk_string(m))],
+        Msg::Throw { lean, args } => {
+            let mut fixed: Vec<_> = lean.owner().into_iter().map(|n| State(super::syntax::lean_name(&mut rt.host, n))).collect();
+            fixed.extend(args.iter().map(|&x| State(expr(&mut rt.host, x))));
+            fixed
+        }
+    };
+    let mut k = meta_action(rt, lean, &mut args)?;
+    for hint in &s.hints {
+        let f = super::fun(rt, "Leap.nativeHintSuggestion");
+        let mut suggestions = Vec::with_capacity(hint.suggestions.len());
+        for suggestion in &hint.suggestions {
+            let replacement = State(match &suggestion.replacement {
+                SuggestionReplacement::Text(text) => super::syntax::mk(1, &[mk_string(text)]),
+                SuggestionReplacement::Syntax(cat, stx) => super::syntax::mk(0, &[
+                    super::syntax::lean_name(&mut rt.host, *cat), super::syntax::to_lean(&mut rt.host, stx),
+                ]),
+            });
+            let span = State(suggestion.span.as_ref().map_or(bx(0), |r| {
+                super::env::some(super::syntax::mk(0, &[bx(r.start as usize), bx(r.end as usize)]))
+            }));
+            let title = State(suggestion.title.as_ref().map_or(bx(0), |t| super::env::some(mk_string(t))));
+            suggestions.push(State(rt.call_borrowing(f, &[replacement.0 as u64, span.0 as u64, title.0 as u64,
+                u64::from(suggestion.without_diff)])? as O));
+        }
+        let edits = suggestions.into_iter().map(State::into_object).collect::<Vec<_>>();
+        let mut args = vec![k, State(super::syntax::to_lean(&mut rt.host, &hint.reference)),
+            State(mk_string(&hint.text)), State(lean_rt::prims::array::mk_array(&edits))];
+        k = meta_action(rt, "Leap.throwWithHint", &mut args)?;
+    }
+    let lctx = State::retain(super::state::lean_lctx(rt, s.ctx)?);
+    let insts = State::retain(super::state::lean_insts(rt, s.ctx)?);
+    Ok(Some(Throw { lean, k, lctx, insts }))
+}
+
+/// A partially applied MetaM function, including any erased type arguments before its fixed arguments.
+fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Vec<super::env::State>) -> R<super::env::State> {
+    let f = super::fun(rt, name);
+    let f = super::boxed_function(rt, f)?;
+    let arity = rt.arity(f).expect("MetaM function arity");
+    let nargs = arity - 5;
+    let erased = nargs.checked_sub(fixed.len()).expect("MetaM function arguments");
+    unsafe {
+        let c = alloc_closure(f as usize, arity as u16, nargs as u16);
+        for (i, o) in std::iter::repeat_n(bx(0), erased).chain(fixed.drain(..).map(super::env::State::into_object)).enumerate() {
             *closure_args(c).add(i) = o;
         }
-        super::env::State(c)
-    };
-    let lctx = super::env::State::retain(super::state::lean_lctx(rt, *ctx)?);
-    let insts = super::env::State::retain(super::state::lean_insts(rt, *ctx)?);
-    Ok(Some(Throw { lean: lean.name(), k, lctx, insts }))
+        Ok(super::env::State(c))
+    }
 }
 
 /// Error `e` for Lean code in the caller's Meta and Core contexts: a structured error raised as Lean raises it
