@@ -64,6 +64,50 @@ impl<C: Core> Elab<C> {
         e
     }
 
+    /// Construct Lean's labeled sorry. Unique sorries are indexed by the fresh label itself;
+    /// nonunique ones erase the label to Unit under reduction.
+    pub(super) fn mk_labeled_sorry(&mut self, reference: &Syntax, ty: Expr, synthetic: bool, unique: bool) -> R<Expr> {
+        let name = self.m.n("Lean.Name");
+        let sorry = self.m.n("sorryAx");
+        if self.m.find(name).is_none() || self.m.find(sorry).is_none() {
+            return Err(Ex::Abort);
+        }
+        let range = super::lean_meta::with_file_source::<C, _>(|source| {
+            let position = |pos: u32| {
+                let prefix = source.get(..pos as usize)?;
+                let line = prefix.rsplit_once('\n').map_or(prefix, |(_, tail)| tail);
+                Some((1 + prefix.bytes().filter(|&c| c == b'\n').count(), line.chars().count(), line.encode_utf16().count()))
+            };
+            let (l, c, u) = position(reference.head_pos()?)?;
+            let (end_l, end_c, end_u) = position(reference.tail_end()?)?;
+            Some([l, c, end_l, end_c, u, end_u])
+        });
+        let mut label = Name::ANON;
+        if let Some(range) = range {
+            label = self.module;
+            for index in range { label = self.m.st().names.num(label, index as u64); }
+        }
+        let label = self.m.st().names.str(label, "_sorry");
+        let scope = self.fresh_macro_scope();
+        let label = self.add_scope(label, scope);
+        let label = self.name_to_expr(label);
+        let name_ty = self.m.st().cnst(name, &[]);
+        let (tag_ty, tag) = if unique {
+            (name_ty, label)
+        } else {
+            let unit = self.mk_const_app("Unit", &[], &[]);
+            let unit_value = self.mk_const_app("Unit.unit", &[], &[]);
+            let one = self.m.st().lv.succ(crate::level::LevelStore::ZERO);
+            (unit, self.mk_const_app("Function.const", &[one, one], &[unit, name_ty, unit_value, label]))
+        };
+        let binder = self.m.n("tag");
+        let indexed_ty = self.m.st().pi(binder, crate::expr::BI::Default, tag_ty, ty);
+        let level = self.m.get_level(indexed_ty)?;
+        let flag = if synthetic { self.m.k().bool_true } else { self.m.k().bool_false };
+        let flag = self.m.st().cnst(flag, &[]);
+        Ok(self.mk_const_app("sorryAx", &[level], &[indexed_ty, flag, tag]))
+    }
+
     fn str_lit(&mut self, s: String) -> Expr {
         let i = self.m.st().ex.strs.intern(s.into());
         self.m.st().mk(E::Str(i))
@@ -115,32 +159,28 @@ impl<C: Core> Elab<C> {
                 None => self.m.new_type_mvar(),
             };
             let kind = if self.in_pattern || !self.holes_as_synthetic_opaque { MKind::Natural } else { MKind::SyntheticOpaque };
-            return Ok(self.m.new_mvar(ty, kind));
+            let var = self.m.new_mvar(ty, kind);
+            self.register_hole_error(var, stx);
+            return Ok(var);
+        }
+        if k == kk.sorry {
+            let ty = expected.unwrap_or_else(|| self.m.new_type_mvar());
+            return self.mk_labeled_sorry(stx, ty, false, true);
         }
         if k == kk.synthetic_hole {
-            if !self.in_pattern
-                && let Some(id) = stx.arg(1).ident_name()
-                && let Some(&(_, mv)) = self.named_mvars.iter().rev().find(|(n, _)| *n == id)
-            {
-                return Ok(mv);
-            }
-            let ty = match expected {
-                Some(t) => t,
-                None => self.m.new_type_mvar(),
-            };
+            let name = stx.arg(1).ident_name().unwrap_or(Name::ANON);
             if self.in_pattern {
-                let name = stx.arg(1).ident_name().unwrap_or(Name::ANON);
-                return Ok(self.m.new_mvar_named(ty, MKind::Natural, name));
+                let ty = expected.unwrap_or_else(|| self.m.new_type_mvar());
+                let var = self.m.new_mvar_named(ty, MKind::Natural, name);
+                self.register_hole_error(var, stx);
+                return Ok(var);
             }
-            // Lean's `elabSyntheticHole`: `?x` is a goal tagged `x`, and later `?x` are the same.
-            return Ok(match stx.arg(1).ident_name() {
-                Some(id) => {
-                    let mv = self.m.new_mvar_named(ty, MKind::SyntheticOpaque, id);
-                    self.named_mvars.push((id, mv));
-                    mv
-                }
-                None => self.m.new_mvar(ty, MKind::SyntheticOpaque),
-            });
+            let first = self.m.num_mvars();
+            let value = self.m.synthetic_hole(name, expected)?;
+            if matches!(self.m.st_ref().get(value), E::MVar(m) if m as usize >= first) {
+                self.register_hole_error(value, stx);
+            }
+            return Ok(value);
         }
         if k == kk.inaccessible {
             let e = self.elab_term(&stx.arg(1), expected, true, true)?;
@@ -334,21 +374,46 @@ impl<C: Core> Elab<C> {
         if k == kk.struct_inst {
             return self.elab_struct_inst(stx, expected);
         }
+        if k == kk.struct_inst_default {
+            return self.elab_struct_inst_default(stx, expected);
+        }
         if k == kk.let_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
+            if self.m.find_user_mvar(id).is_some() {
+                return err(format!("invalid `let_mvar%`, metavariable `?{}` has already been used", self.m.st_ref().names.display(id)));
+            }
             let v = self.elab(&stx.arg(4), None)?;
             let t = self.m.infer(v)?;
-            let mv = self.m.new_mvar(t, MKind::Natural);
+            let mv = self.m.new_mvar_named(t, MKind::SyntheticOpaque, id);
             let mid = self.mvar_id(mv);
             self.m.assign(mid, v);
-            self.named_mvars.push((id, mv));
-            return self.elab_term(&stx.arg(6), expected, true, true);
+            let body = self.elab_term(&stx.arg(6), expected, true, true)?;
+            if matches!(self.m.st_ref().get(body), E::MVar(_)) {
+                let save_info = self.m.n("save_info");
+                return Ok(self.mk_annotation(save_info, body));
+            }
+            return Ok(body);
         }
-        if k == kk.wait_if_type_mvar {
+        if k == kk.wait_if_type_mvar || k == kk.wait_if_type_contains_mvar || k == kk.wait_if_contains_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
-            if let Some(&(_, mv)) = self.named_mvars.iter().rev().find(|(n, _)| *n == id) {
-                let t = self.m.infer(mv)?;
-                self.try_postpone_if_mvar(t)?;
+            let Some(m) = self.m.find_user_mvar(id) else {
+                return err(format!("unknown metavariable `?{}`", self.m.st_ref().names.display(id)));
+            };
+            let mv = self.m.st().mvar(m);
+            let mv = self.m.instantiate_mvars(mv);
+            if k == self.k.wait_if_type_mvar {
+                let ty = self.m.infer(mv)?;
+                self.try_postpone_if_mvar(ty)?;
+            } else {
+                let watched = if k == self.k.wait_if_type_contains_mvar {
+                    let ty = self.m.infer(mv)?;
+                    self.m.instantiate_mvars(ty)
+                } else {
+                    mv
+                };
+                if self.m.st_ref().has_mvar(watched) {
+                    self.try_postpone()?;
+                }
             }
             return self.elab_term(&stx.arg(4), expected, true, true);
         }
@@ -991,7 +1056,9 @@ impl<C: Core> Elab<C> {
         let exponent = self.m.mk_nat_big(exponent);
         let boolean = if negative { self.m.k().bool_true } else { self.m.k().bool_false };
         let negative = self.m.st().cnst(boolean, &[]);
-        Ok(self.mk_const_app("OfScientific.ofScientific", &[u], &[ty, instance, mantissa, negative, exponent]))
+        let app = self.mk_const_app("OfScientific.ofScientific", &[u], &[ty, instance, mantissa, negative, exponent]);
+        self.register_implicit_error(self.mvar_id(instance), stx, app);
+        Ok(app)
     }
 
     fn parse_nat_lit(&mut self, stx: &Syntax) -> Expr {
@@ -1023,7 +1090,9 @@ impl<C: Core> Elab<C> {
         let inst = self.mk_inst_mvar(ity)?;
         let f = self.m.k().of_nat;
         let f = self.m.st().cnst(f, &[u]);
-        Ok(self.m.st().apps(f, &[ty, lit, inst]))
+        let app = self.m.st().apps(f, &[ty, lit, inst]);
+        self.register_implicit_error(self.mvar_id(inst), stx, app);
+        Ok(app)
     }
 
     /// Lean's `elabTriple`, for `⦃P⦄ x ⦃Q⦄` (`Std.Do.triple`): `Triple x spred(P) Q`, with the predicate shape `ps`

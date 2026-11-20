@@ -334,6 +334,37 @@ mod tests {
         assert!(!supported(&i.t, &i.env, Known::new(&i.env)));
     }
 
+    /// A literal checks in constant space under the supported schema, and
+    /// through its own constructor form otherwise.
+    #[test]
+    fn literal_type_check_expands_only_outside_the_schema() {
+        for schema_supported in [true, false] {
+            let mut i = input();
+            if !schema_supported {
+                let of_nat = i.env.name("Char.ofNat");
+                let mut d = i.env.get(of_nat).unwrap().clone();
+                d.params.push(i.env.name("extra"));
+                crate::env::copy_on_write(&mut i.env.decls).insert(of_nat, Arc::new(d));
+            }
+            let length = 100_000;
+            let literal = i.t.node(Node::Str(Arc::new("a".repeat(length))));
+            let string = i.t.constant(i.env.name("String"), &[]);
+            let mut checker = crate::check::Checker::new(
+                std::mem::take(&mut i.t),
+                &i.env,
+                super::super::Store::default(),
+                vec![],
+            );
+            if schema_supported {
+                assert!(checker.check_type(literal, string).unwrap());
+                assert!(checker.en.s.vals.len() < 1_000, "{}", checker.en.s.vals.len());
+            } else {
+                // The literal's characters need the declined `Char.ofNat`.
+                assert!(checker.check_type(literal, string).is_err());
+            }
+        }
+    }
+
     #[test]
     fn declined_string_projection_keeps_its_type_and_syntax() {
         use crate::{

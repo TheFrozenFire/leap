@@ -1,4 +1,6 @@
 //! Structure instances `{ x := v, .. }` and `{ s with x := v }` (after Lean's `StructInst.lean`).
+mod hint;
+
 use crate::core::Core;
 use super::{Elab, SynthKind};
 use crate::expr::{E, Expr, BI};
@@ -6,26 +8,31 @@ use crate::level::Level;
 use crate::meta::{Ex, MKind, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
+use rustc_hash::{FxHashMap, FxHashSet};
 
+struct ExplicitSource {
+    stx: Syntax,
+    local: Expr,
+    structure: Name,
+}
+
+/// One flat constructor field. Nested updates keep each reference until the value is elaborated.
 struct Field {
-    name: Name,
+    ident: Syntax,
     val: FieldVal,
 }
 
-/// The source of a flattened field in Lean's structure instance notation.
 enum FieldVal {
     Term(Syntax),
-    /// Project the field from the lifted parent at this index.
     Proj(usize),
-    /// Project the field from this explicit source local.
     Source(Expr),
-    /// A field a parent class's instance gives (`addParentInstanceFields`), taken as it is.
-    Inferred(Expr),
+    Nested { fields: Vec<Syntax>, refs: Vec<Syntax>, sources: Vec<Syntax> },
 }
 
 /// A parent given whole (`toP := e`): its term, elaborated once at the parent's type into `local`, `e` itself when a
 /// local, else Lean's lifted implementation-detail local `__P`.
 struct Lifted {
+    ident: Syntax,
     stx: Syntax,
     parent: Name,
     local: Option<Expr>,
@@ -34,6 +41,7 @@ struct Lifted {
 /// The structure an instance is built of, its type, and its resolution order (Lean's `structNameSet`: the structures
 /// whose projections of constructors field types reduce).
 struct Top {
+    stx: Syntax,
     name: Name,
     ty: Expr,
     order: Vec<Name>,
@@ -49,159 +57,93 @@ struct CtorHeader {
     params: Vec<Expr>,
 }
 
+/// The unapplied field names of a default function record its dependencies even when a field
+/// has a metavariable as its current value.
+pub(super) struct FieldDefault {
+    pub(super) value: Expr,
+    dependencies: Vec<Name>,
+}
+
+struct OmittedField {
+    name: Name,
+    value: Expr,
+    ty: Expr,
+    required: bool,
+}
+
+struct PendingField {
+    field: OmittedField,
+    default: Option<FieldDefault>,
+}
+
+/// The pre-order part of a Lean expression transformation.
+enum StructVisit {
+    Continue,
+    Done(Expr),
+    Visit(Expr),
+}
+
 impl<C: Core> Elab<C> {
     pub fn elab_struct_inst(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         if let Some(e) = self.expand_non_atomic_sources(stx)? {
-            return self.elab(&e, expected);
+            return self.with_macro_expansion_info(stx, &e, |me| me.elab(&e, expected));
         }
-        // Sources: `{ s₁, s₂ with ... }`.
-        let mut srcs: Vec<Expr> = Vec::new();
-        let with = stx.arg(1);
-        let src_stx: Vec<Syntax> = if with.nargs() > 0 {
-            with.arg(0).args().iter().filter(|a| a.atom_val() != Some(",")).cloned().collect()
-        } else {
-            Vec::new()
-        };
-        // `isModifyOp?`: a lone field `[i]… := v` updates the one source at index `i` (`elabModifyOp`).
-        let field_stxs: Vec<Syntax> = stx.arg(2).arg(0).args().iter().filter(|f| f.kind() == self.k.struct_inst_field).cloned().collect();
-        if let Some(f) = field_stxs.iter().find(|f| f.arg(0).arg(0).kind() == self.k.struct_inst_array_ref) {
-            if field_stxs.len() > 1 {
-                return err("invalid {...} notation, can't mix field and `[..]` at a given level");
-            }
-            let f = f.clone();
-            return self.elab_modify_op(stx, &f, &src_stx, expected);
+        let sources = self.struct_sources(stx)?;
+        let fields_stx = stx.arg(2).arg(0);
+        let field_stxs: Vec<_> = fields_stx.args().iter().filter(|f| f.kind() == self.k.struct_inst_field).collect();
+        if let Some(field) = self.modify_op_field(&field_stxs)? {
+            return self.elab_modify_op(stx, field, &sources, expected);
         }
-        // `{ … : T }` (`expandStructInstExpectedType`'s `({ … } : T)`): the instance of type `T`.
-        let ascr = stx.arg(4);
-        let ty = if ascr.nargs() > 0 {
-            Some(self.elab_type(&ascr.arg(1))?)
-        } else {
-            expected
-        };
-        for s in &src_stx {
-            let e = self.elab(s, None)?;
-            let ty = self.m.infer(e)?;
+        let (sname, sty) = self.struct_inst_name(expected, &sources)?;
+        let ellipsis = stx.arg(3).arg(0).nargs() > 0;
+        self.with_synthesize_partial(|me| me.elab_struct_inst_view(stx, &sources, sname, sty, expected, false, ellipsis))
+    }
+
+    fn local_source(&mut self, stx: &Syntax) -> Option<Expr> {
+        let (value, projections) = self.resolve_local(stx.ident_name()?)?;
+        projections.is_empty().then_some(value)
+    }
+
+    fn struct_sources(&mut self, stx: &Syntax) -> R<Vec<ExplicitSource>> {
+        let syntax = stx.arg(1).arg(0);
+        let mut sources = Vec::new();
+        for source in syntax.args().iter().step_by(2) {
+            let Some(local) = self.local_source(source) else { return Err(Ex::Abort) };
+            self.add_term_info(source, local, None, None, super::info_tree::Elaborator::Anonymous, false);
+            let ty = self.m.infer(local)?;
             let ty = self.m.whnf(ty);
             self.try_postpone_if_mvar(ty)?;
-            srcs.push(e);
+            let Some(structure) = self.m.st_ref().head_const(ty) else { return err("expected structure") };
+            if !self.m.info().structures.contains_key(&structure) {
+                return err(format!("`{}` is not a structure", self.m.st_ref().names.display(structure)));
+            }
+            sources.push(ExplicitSource { stx: source.clone(), local, structure });
         }
-        let (sname, sty) = self.struct_inst_name(ty, &srcs)?;
-        let mut fields: Vec<Field> = Vec::new();
-        // `expandFields`: a field `a.b… := v` is part of the nested field `a`, the instance `{ … with b… := v }`.
-        let mut nested: Vec<(Name, Vec<Syntax>)> = Vec::new();
-        for f in &field_stxs {
-            let lval = f.arg(0);
-            let head = lval.arg(0);
-            if f.arg(1).nargs() == 0 && (!head.is_ident() || lval.arg(1).nargs() != 0) {
-                return err("unsupported structure instance field abbreviation, expecting identifier");
-            }
-            let n = if let Some(n) = head.ident_name() {
-                self.m.st().names.erase_macro_scopes(n)
-            } else if head.kind() == self.k.field_idx {
-                let index = head.arg(0).atom_val().and_then(|s| s.parse::<usize>().ok());
-                if index == Some(0) {
-                    return err("invalid field index, index must be greater than 0");
+        Ok(sources)
+    }
+
+    fn modify_op_field<'a>(&self, fields: &[&'a Syntax]) -> R<Option<&'a Syntax>> {
+        let mut first: Option<&Syntax> = None;
+        let array_update = |f: &Syntax| f.arg(0).arg(0).kind() == self.k.struct_inst_array_ref;
+        for &field in fields {
+            if field.arg(1).arg(2).kind() != self.k.struct_inst_field_def { continue; }
+            if let Some(prior) = first {
+                if array_update(field) && array_update(prior) {
+                    return err("invalid {...} notation, can have at most one `[..]` at a given level");
                 }
-                let fields = &self.m.info().structures[&sname].field_names;
-                let Some(&n) = index.and_then(|i| fields.get(i - 1)) else {
-                    return err(format!("invalid field index, structure `{}` has only {} fields", self.m.st_ref().names.display(sname), fields.len()));
-                };
-                n
+                if array_update(field) || array_update(prior) {
+                    return err("invalid {...} notation, can't mix field and `[..]` at a given level");
+                }
             } else {
-                return err("unexpected structure syntax");
-            };
-            let parts = self.m.st_ref().names.parts(n);
-            if parts.len() == 1 && lval.arg(1).nargs() > 0 {
-                // `a[i]… := v` or `a.b… := v` written as a path: part of the nested field `a`, its rest the subfield's.
-                let comps = lval.arg(1).args().to_vec();
-                let first = if comps[0].kind() == self.k.struct_inst_array_ref { comps[0].clone() } else { comps[0].arg(1) };
-                let sub_lval = Syntax::node(lval.kind(), vec![first, Syntax::node(self.k.null, comps[1..].to_vec())]);
-                let mut args = f.args().to_vec();
-                args[0] = sub_lval;
-                let sub = Syntax::node(f.kind(), args);
-                if fields.iter().any(|g| g.name == n) && !nested.iter().any(|(h, _)| *h == n) {
-                    return err(format!("field `{}` has already been specified", self.m.st_ref().names.display(n)));
-                }
-                match nested.iter_mut().find(|(h, _)| *h == n) {
-                    Some((_, subs)) => subs.push(sub),
-                    None => {
-                        nested.push((n, vec![sub]));
-                        fields.push(Field { name: n, val: FieldVal::Term(Syntax::missing()) });
-                    }
-                }
-                continue;
+                first = Some(field);
             }
-            if parts.len() > 1 {
-                let names = &mut self.m.st().names;
-                let head = names.mk(Name::ANON, parts[0]);
-                let rest = parts[1..].iter().fold(Name::ANON, |acc, &p| names.mk(acc, p));
-                let lval = Syntax::node(lval.kind(), vec![Syntax::ident(rest), lval.arg(1)]);
-                let mut args = f.args().to_vec();
-                args[0] = lval;
-                let sub = Syntax::node(f.kind(), args);
-                if fields.iter().any(|g| g.name == head) && !nested.iter().any(|(h, _)| *h == head) {
-                    return err(format!("field `{}` has already been specified", self.m.st_ref().names.display(head)));
-                }
-                match nested.iter_mut().find(|(h, _)| *h == head) {
-                    Some((_, subs)) => subs.push(sub),
-                    None => {
-                        nested.push((head, vec![sub]));
-                        fields.push(Field { name: head, val: FieldVal::Term(Syntax::missing()) });
-                    }
-                }
-                continue;
-            }
-            if fields.iter().any(|g| g.name == n) {
-                return err(format!("field `{}` has already been specified", self.m.st_ref().names.display(n)));
-            }
-            let rest = f.arg(1);
-            let val = if rest.nargs() == 0 {
-                // `{ x }`: the field abbreviation `x := x`.
-                lval.arg(0)
-            } else {
-                self.expand_struct_inst_field(&rest)?
-            };
-            fields.push(Field { name: n, val: FieldVal::Term(val) });
         }
-        // `processField` of a nested field: the instance of its subfields over the sources' projections to it
-        // (`addSourceFields`: the sources that have the field), with the instance's ellipsis.
-        for (head, subs) in nested {
-            let mut src_stxs = Vec::new();
-            for (s, &e) in src_stx.iter().zip(&srcs) {
-                let t = self.m.infer(e)?;
-                let t = self.m.whnf(t);
-                let has = match self.m.st_ref().get(self.m.st_ref().app_fn(t)) {
-                    E::Const(sn, _) => self.flat_fields(sn).contains(&head),
-                    _ => false,
-                };
-                if has {
-                    let proj = Syntax::node(self.k.proj, vec![s.clone(), Syntax::atom("."), Syntax::ident(head)]);
-                    src_stxs.push(Syntax::node(self.k.explicit, vec![Syntax::atom("@"), proj]));
-                }
-            }
-            let null = self.m.n("null");
-            let sep = |xs: Vec<Syntax>| xs.into_iter().enumerate().flat_map(|(i, x)| (i > 0).then(|| Syntax::atom(",")).into_iter().chain([x])).collect::<Vec<_>>();
-            let with = if src_stxs.is_empty() {
-                Syntax::node(null, Vec::new())
-            } else {
-                Syntax::node(null, vec![Syntax::node(null, sep(src_stxs)), Syntax::atom("with")])
-            };
-            let fields_kind = stx.arg(2).kind();
-            let sub_fields = Syntax::node(fields_kind, vec![Syntax::node(null, sep(subs))]);
-            let inst = Syntax::node(self.k.struct_inst, vec![Syntax::atom("{"), with, sub_fields, stx.arg(3), Syntax::node(null, Vec::new()), Syntax::atom("}")]);
-            let f = fields.iter_mut().find(|g| g.name == head).expect("the nested field");
-            f.val = FieldVal::Term(inst);
-        }
-        // `..`: fields without a value or default are left as metavariables (`unsynthesizedAsMVars`).
-        let ellipsis = stx.arg(3).arg(0).nargs() > 0;
-        // `withSynthesize (postpone := .yes)`: the fields' pending problems are synthesized here, the enclosing ones
-        // are not.
-        self.with_synthesize_partial(|me| me.elab_struct_inst_view(fields, &srcs, sname, sty, ty, false, ellipsis))
+        Ok(first.filter(|f| array_update(f)))
     }
 
     /// Lean's `elabModifyOp`: `{ src with [i] rest := v }` is `src.modifyOp (idx := i) (fun s => v')`, `v'` being `v`
     /// without `rest`, else `{ s with rest := v }`.
-    fn elab_modify_op(&mut self, stx: &Syntax, field: &Syntax, srcs: &[Syntax], expected: Option<Expr>) -> R<Expr> {
+    fn elab_modify_op(&mut self, stx: &Syntax, field: &Syntax, srcs: &[ExplicitSource], expected: Option<Expr>) -> R<Expr> {
         if srcs.len() != 1 {
             return err("invalid {...} notation, exactly one explicit source is required when using '[<index>] := <value>' update notation");
         }
@@ -229,18 +171,18 @@ impl<C: Core> Elab<C> {
             Syntax::node(stx.kind(), inst)
         };
         let modify_op = self.m.n("modifyOp");
-        let fn_ = Syntax::node(self.k.proj, vec![srcs[0].clone(), Syntax::atom("."), Syntax::ident(modify_op)]);
+        let fn_ = Syntax::node(self.k.proj, vec![srcs[0].stx.clone(), Syntax::atom("."), Syntax::ident(modify_op)]);
         let idx_name = self.m.n("idx");
         let named = Syntax::node(self.k.named_argument, vec![Syntax::atom("("), Syntax::ident(idx_name), Syntax::atom(":="), idx, Syntax::atom(")")]);
         let basic = Syntax::node(self.k.basic_fun, vec![Syntax::node(null, vec![s]), Syntax::node(null, vec![]), Syntax::atom("=>"), val]);
         let fun = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), basic]);
         let app = Syntax::node(self.k.app, vec![fn_, Syntax::node(null, vec![named, fun])]);
-        self.elab(&app, expected)
+        self.with_macro_expansion_info(stx, &app, |me| me.elab(&app, expected))
     }
 
     /// Lean's `getStructName`: postponed while the expected type is unknown, then the structure of the expected type
     /// (`Some` of it in whnf), else that of the first source (`useSource`).
-    fn struct_inst_name(&mut self, expected: Option<Expr>, srcs: &[Expr]) -> R<(Name, Option<Expr>)> {
+    fn struct_inst_name(&mut self, expected: Option<Expr>, srcs: &[ExplicitSource]) -> R<(Name, Option<Expr>)> {
         let expected = expected.map(|t| self.m.instantiate_mvars(t));
         match expected {
             None => self.try_postpone()?,
@@ -260,13 +202,8 @@ impl<C: Core> Elab<C> {
                 return Ok((c, Some(w)));
             }
         }
-        if let Some(&src) = srcs.first() {
-            let t = self.m.infer(src)?;
-            let t = self.m.whnf(t);
-            return match self.m.st_ref().get(self.m.st_ref().app_fn(t)) {
-                E::Const(c, _) if self.m.info().structures.contains_key(&c) => Ok((c, None)),
-                _ => err(format!("invalid {{...}} notation, source type is not of the form (C ...)\n  {}", self.show(t))),
-            };
+        if let Some(src) = srcs.first() {
+            return Ok((src.structure, None));
         }
         match expected {
             Some(t) if !matches!(self.m.st_ref().get(self.m.st_ref().app_fn(t)), E::MVar(_)) => {
@@ -278,53 +215,41 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `elabStructInstDefault` (`struct_inst_default%`): the instance of the expected type with no fields
     /// given, each field from its default value or else from `Inhabited`.
-    pub(super) fn elab_struct_inst_default(&mut self, ty: Expr) -> R<Expr> {
-        let ty = self.m.instantiate_mvars(ty);
-        let w = self.m.whnf(ty);
-        let h = self.m.st().app_fn(w);
-        let E::Const(sname, _) = self.m.st().get(h) else {
-            if matches!(self.m.st().get(h), E::MVar(_)) {
-                self.try_postpone()?;
-            }
-            return err("invalid structure instance: expected type is not a structure");
-        };
-        if !self.m.info().structures.contains_key(&sname) {
-            return err("invalid structure instance: not a structure");
-        }
-        self.with_synthesize_partial(|me| me.elab_struct_inst_view(Vec::new(), &[], sname, Some(w), Some(ty), true, false))
+    pub(super) fn elab_struct_inst_default(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let (name, ty) = self.struct_inst_name(expected, &[])?;
+        self.with_synthesize_partial(|me| me.elab_struct_inst_view(stx, &[], name, ty, expected, true, false))
     }
 
     /// Lean's `elabStructInstView` of the instance of structure `sname`, of the structure type `sty` when known, with
     /// `fields` and sources `srcs`, at the type `expected`; `use_inhabited` lets the fields without a value or
     /// default, and the parents, come from `Inhabited`.
-    fn elab_struct_inst_view(&mut self, mut fields: Vec<Field>, srcs: &[Expr], sname: Name, sty: Option<Expr>, expected: Option<Expr>, use_inhabited: bool, ellipsis: bool) -> R<Expr> {
+    fn elab_struct_inst_view(&mut self, stx: &Syntax, srcs: &[ExplicitSource], sname: Name, sty: Option<Expr>, expected: Option<Expr>, use_inhabited: bool, ellipsis: bool) -> R<Expr> {
         let header = self.ctor_header(sname, sty)?;
-        let (fields_expanded, mut lifted) = self.expand_parent_fields(sname, fields)?;
-        fields = fields_expanded;
-        self.add_source_fields(sname, srcs, &mut fields)?;
+        let (mut fields, mut lifted) = self.expand_struct_fields(sname, stx)?;
+        self.add_source_fields(sname, srcs, &mut fields);
         // Patterns bind omitted fields instead of taking defaults or filling them from instances.
         let use_defaults = !self.in_pattern || use_inhabited;
         let order = self.m.info().structures[&sname].resolution_order.clone();
-        let top = Top { name: sname, ty: header.ty, order, use_defaults };
-        if use_defaults {
-            for (n, e) in self.parent_instance_fields(&top, &fields, use_inhabited)? {
-                fields.push(Field { name: n, val: FieldVal::Inferred(e) });
-            }
-        }
-        let mut values: Vec<(Name, Expr)> = Vec::new();
-        let mut holes: Vec<(Name, Expr)> = Vec::new();
+        let top = Top { stx: stx.clone(), name: sname, ty: header.ty, order, use_defaults };
+        let mut values = if use_defaults {
+            self.parent_instance_fields(&top, &fields, use_inhabited)?
+        } else {
+            FxHashMap::default()
+        };
+        let mut omitted = Vec::new();
         let lctx = self.m.lctx();
         let r = (|| {
-            let (e, ids) = self.build_struct(&top, &header, &fields, &mut values, &mut holes, &mut lifted)?;
-            self.resolve_defaults(&top, &header.levels, &header.params, &values, &holes, use_inhabited, ellipsis)?;
+            let (e, ids) = self.build_struct(&top, &header, &fields, &mut values, &mut omitted, &mut lifted)?;
+            self.resolve_defaults(&top, &header, &values, omitted, use_inhabited, ellipsis)?;
             // `finalize`: the constructors compacted, for the structure and its parents; the lifted parents bound
             // (substituted in a pattern).
             let e = self.eta_struct_reduce(e, &top.order)?;
             let e = self.m.instantiate_mvars(e);
             let e = if self.in_pattern {
-                let vals: Vec<Expr> = ids.iter().map(|&id| self.m.fdecl(id).val.expect("a lifted parent's value")).collect();
-                let ab = self.m.st().abstract_fvars(e, &ids);
-                self.m.st().instantiate_rev(ab, &vals)
+                if ids.is_empty() { e } else {
+                    let lifted: FxHashSet<_> = ids.iter().copied().collect();
+                    self.unfold_struct_lets(e, |_, id| lifted.contains(&id))?
+                }
             } else {
                 self.m.mk_let_fvars(&ids, e, true)?
             };
@@ -346,6 +271,7 @@ impl<C: Core> Elab<C> {
         let mut insts = Vec::new();
         for _ in 0..nparams {
             let E::Pi(_, bi, d, b) = self.m.st().get(t) else { return err("unexpected constructor type") };
+            let d = self.m.instantiate_beta_rev(d, &params);
             let mv = if bi == BI::Inst {
                 let mv = self.m.new_mvar(d, MKind::Synthetic);
                 insts.push(self.mvar_id(mv));
@@ -354,24 +280,22 @@ impl<C: Core> Elab<C> {
                 self.m.new_mvar(d, MKind::Natural)
             };
             params.push(mv);
-            t = self.m.st().instantiate1(b, mv);
+            t = b;
         }
+        let t = self.m.instantiate_beta_rev(t, &params);
         let c = self.m.st().cnst(sname, &us);
         let sty = self.m.st().apps(c, &params);
         if let Some(wt) = wt {
             let _ = self.m.is_def_eq(wt, sty)?;
         }
+        let levels = self.m.st().lv.list(&us);
+        let Some(value) = self.m.instantiate_value(flat, levels) else { return err("flat constructor has no body") };
+        let value = self.m.st().beta(value, &params);
         for m in insts {
             if !self.synth_inst_core(m)? {
                 self.register(m, SynthKind::TypeClass);
             }
         }
-        let us: Vec<_> = us.into_iter().map(|u| self.m.instantiate_level(u)).collect();
-        let params: Vec<_> = params.into_iter().map(|p| self.m.instantiate_mvars(p)).collect();
-        let sty = self.m.instantiate_mvars(sty);
-        let levels = self.m.st().lv.list(&us);
-        let Some(value) = self.m.instantiate_value(flat, levels) else { return err("flat constructor has no body") };
-        let value = self.m.st().beta(value, &params);
         Ok(CtorHeader { ty: sty, value, fields_ty: t, levels: us, params })
     }
 
@@ -379,134 +303,206 @@ impl<C: Core> Elab<C> {
     /// and compact constructors.
     fn normalize_field_type(&mut self, d: Expr, top: &Top) -> R<Expr> {
         let d = self.m.instantiate_mvars(d);
-        let lctx = self.m.lctx();
         let d = if self.m.st_ref().has_fvar(d) {
-            let mut ids = Vec::new();
-            let mut ctx = lctx;
-            while let Some((prev, x)) = self.m.ctx_tail(ctx) {
-                let decl = self.m.fdecl(x);
-                if decl.impl_detail && decl.val.is_some() { ids.push(x); }
-                ctx = prev;
-            }
-            let result = self.zeta_impl_details_in_props(d, &ids);
-            self.m.set_lctx(lctx);
-            result?
+            self.map_struct_expr(d, &mut |me, e| {
+                if !me.m.st_ref().has_fvar(e) { return Ok(StructVisit::Done(e)); }
+                if me.m.is_prop(e) {
+                    let value = me.unfold_struct_lets(e, |me, id| me.m.fdecl(id).impl_detail)?;
+                    return Ok(StructVisit::Done(value));
+                }
+                Ok(StructVisit::Continue)
+            }, &mut |_, e| Ok(e))?
         } else { d };
         let d = self.reduce_field_projs(d, &top.order);
         self.eta_struct_reduce(d, &top.order)
     }
 
-    /// `zetaDeltaImplDetailsInProps`. Visit the let declarations newest first so unfolding a value also
-    /// unfolds any earlier implementation-detail locals it uses.
-    fn zeta_impl_details_in_props(&mut self, e: Expr, ids: &[u32]) -> R<Expr> {
-        if !ids.iter().any(|&id| self.m.st().contains_fvar(e, id)) {
-            return Ok(e);
-        }
-        if self.m.is_prop(e) {
-            let mut e = e;
-            for &id in ids {
-                let val = self.m.fdecl(id).val.expect("implementation-detail let");
-                let val = self.m.instantiate_mvars(val);
-                e = self.zeta_delta_fvar(e, id, val, &mut Default::default());
+    /// Zeta-reduce selected locals at the head of an application, revisiting the result after
+    /// beta reduction so dependencies between lifted lets are unfolded in the same traversal.
+    fn unfold_struct_lets(&mut self, e: Expr, selected: impl Fn(&Self, u32) -> bool) -> R<Expr> {
+        self.map_struct_expr(e, &mut |me, e| {
+            if !me.m.st_ref().has_fvar(e) { return Ok(StructVisit::Done(e)); }
+            let head = me.m.st_ref().app_fn(e);
+            if let E::FVar(id) = me.m.st_ref().get(head)
+                && selected(me, id)
+                && let Some(value) = me.m.fdecl(id).val
+            {
+                let value = me.m.instantiate_mvars(value);
+                let (_, args) = me.m.st_ref().app_args(e);
+                return Ok(StructVisit::Visit(me.m.st().beta(value, &args)));
             }
-            return Ok(e);
-        }
-        Ok(match self.m.st().get(e) {
-            E::App(f, a) => {
-                let f = self.zeta_impl_details_in_props(f, ids)?;
-                let a = self.zeta_impl_details_in_props(a, ids)?;
-                self.m.st().app(f, a)
-            }
-            E::Lam(x, bi, t, b) | E::Pi(x, bi, t, b) => {
-                let pi = matches!(self.m.st().get(e), E::Pi(..));
-                let t = self.zeta_impl_details_in_props(t, ids)?;
-                let y = self.m.push_local(x, t, None, bi, false);
-                let b = self.m.st().instantiate1(b, y);
-                let b = self.zeta_impl_details_in_props(b, ids)?;
-                let yid = self.m.fvar_id(y);
-                let b = self.m.st().abstract_fvars(b, &[yid]);
-                if pi { self.m.st().pi(x, bi, t, b) } else { self.m.st().lam(x, bi, t, b) }
-            }
-            E::Let(n, t, v, b, nd) => {
-                let t = self.zeta_impl_details_in_props(t, ids)?;
-                let v = self.zeta_impl_details_in_props(v, ids)?;
-                let x = self.m.push_local(n, t, Some(v), BI::Default, nd);
-                let b = self.m.st().instantiate1(b, x);
-                let b = self.zeta_impl_details_in_props(b, ids)?;
-                let id = self.m.fvar_id(x);
-                let b = self.m.st().abstract_fvars(b, &[id]);
-                self.m.st().mk(E::Let(n, t, v, b, nd))
-            }
-            E::MData(kv, x) => {
-                let x = self.zeta_impl_details_in_props(x, ids)?;
-                self.m.st().mk(E::MData(kv, x))
-            }
-            E::Proj(sn, i, x) => {
-                let x = self.zeta_impl_details_in_props(x, ids)?;
-                self.m.st().mk(E::Proj(sn, i, x))
-            }
-            _ => e,
-        })
+            Ok(StructVisit::Continue)
+        }, &mut |_, e| Ok(e))
     }
 
     /// Lean's `findParentProjStruct?`: the parent whose projection `name` ends, of `s` or else of its ancestors in
     /// order.
-    fn find_parent_proj_struct(&self, s: Name, name: Name, seen: &mut Vec<Name>) -> Option<Name> {
+    fn find_parent_proj_struct(&self, s: Name, name: Name, seen: &mut FxHashSet<Name>) -> Option<Name> {
         if seen.contains(&s) {
             return None;
         }
-        let parents = self.m.info().structures.get(&s).map(|si| si.parents.clone()).unwrap_or_default();
+        let parents = &self.m.info().structures.get(&s)?.parents;
         let names = &self.m.st_ref().names;
         if let Some(pi) = parents.iter().find(|pi| names.last_str(pi.proj_fn).is_some() && names.last_str(pi.proj_fn) == names.last_str(name)) {
             return Some(pi.struct_name);
         }
-        seen.push(s);
+        seen.insert(s);
         parents.iter().find_map(|pi| self.find_parent_proj_struct(pi.struct_name, name, seen))
     }
 
-    /// Lean's `expandParentFields`: a parent field `toP := e` as each of `P`'s flattened fields, the projection of
-    /// `e` elaborated once; a field given twice is an error.
-    fn expand_parent_fields(&mut self, sname: Name, fields: Vec<Field>) -> R<(Vec<Field>, Vec<Lifted>)> {
-        let mut out: Vec<Field> = Vec::new();
-        let mut lifted = Vec::new();
-        for f in fields {
-            let parent = self.find_parent_proj_struct(sname, f.name, &mut Vec::new());
-            let (Some(parent), FieldVal::Term(stx)) = (parent, &f.val) else {
-                out.push(f);
-                continue;
-            };
-            let i = lifted.len();
-            lifted.push(Lifted { stx: stx.clone(), parent, local: None });
-            for pf in self.flat_fields(parent) {
-                if out.iter().any(|g| g.name == pf) {
-                    let names = &self.m.st_ref().names;
-                    return err(format!("field `{}` from structure `{}` has already been specified", names.display(f.name), names.display(parent)));
+    /// Split identifiers before resolving field numbers and walking parent projection prefixes.
+    /// The remaining tail belongs to a nested update, whose expected type is known at its field binder.
+    fn field_components(&mut self, lval: &Syntax) -> R<Vec<Syntax>> {
+        let mut out = Vec::new();
+        for part in std::iter::once(lval.arg(0)).chain(lval.arg(1).args().iter().cloned()) {
+            let part = if part.kind() == self.k.group { part.arg(1) } else { part };
+            if let Some(name) = part.ident_name() {
+                let names = &mut self.m.st().names;
+                let name = names.erase_macro_scopes(name);
+                let parts = names.parts(name);
+                let spans = if parts.len() > 1 {
+                    super::lean_meta::with_file_source::<C, _>(|text| part.identifier_component_spans(text, parts.len()))
+                } else { Vec::new() };
+                for (index, &p) in parts.iter().enumerate() {
+                    let mut id = Syntax::ident(names.mk(Name::ANON, p));
+                    id.1 = spans.get(index).copied().unwrap_or(part.1);
+                    out.push(id);
                 }
-                out.push(Field { name: pf, val: FieldVal::Proj(i) });
+            } else if part.kind() == self.k.field_idx || part.kind() == self.k.struct_inst_array_ref {
+                out.push(part);
+            } else {
+                return err("unexpected structure syntax");
             }
         }
-        Ok((out, lifted))
+        Ok(out)
+    }
+
+    fn expand_struct_fields(&mut self, target: Name, stx: &Syntax) -> R<(FxHashMap<Name, Field>, Vec<Lifted>)> {
+        let mut fields = FxHashMap::default();
+        let mut lifted = Vec::new();
+        for field in stx.arg(2).arg(0).args().iter().step_by(2) {
+            let lval = field.arg(0);
+            let components = self.field_components(&lval)?;
+            let val = field.arg(1).arg(2).arg(2);
+            let mut structure = target;
+            for (i, component) in components.iter().enumerate() {
+                let rest = &components[i+1..];
+                let ident = if component.kind() == self.k.field_idx {
+                    let number = component.arg(0);
+                    let index = number.atom_val().and_then(|s| s.parse::<usize>().ok());
+                    if index == Some(0) { return err("invalid field index, index must be greater than 0"); }
+                    let si = &self.m.info().structures[&structure];
+                    let Some(&name) = index.and_then(|idx| si.field_names.get(idx - 1)) else {
+                        return err(format!("invalid field index, structure `{}` has only {} fields", self.m.st_ref().names.display(structure), si.field_names.len()));
+                    };
+                    let mut ident = Syntax::ident(name);
+                    ident.1 = component.synth_info();
+                    ident
+                } else { component.clone() };
+                let Some(name) = ident.ident_name() else { return err("unexpected structure syntax") };
+                self.push_info_leaf(super::info_tree::Info::FieldCompletion { stx: ident.clone(), name, lctx: self.m.lctx(), structure });
+                if let Some(parent) = self.find_parent_proj_struct(structure, name, &mut FxHashSet::default()) {
+                    if !rest.is_empty() {
+                        structure = parent;
+                        continue;
+                    }
+                    let index = lifted.len();
+                    lifted.push(Lifted { stx: val.clone(), ident: ident.clone(), parent, local: None });
+                    for flat in self.flat_fields(parent) {
+                        if fields.contains_key(&flat) {
+                            let names = &self.m.st_ref().names;
+                            return err(format!("field `{}` from structure `{}` has already been specified", names.display(name), names.display(parent)));
+                        }
+                        fields.insert(flat, Field { ident: ident.clone(), val: FieldVal::Proj(index) });
+                    }
+                } else {
+                    if self.find_field(structure, name).is_none() {
+                        let names = &self.m.st_ref().names;
+                        return err(format!("`{}` is not a field of structure `{}`", names.display(name), names.display(structure)));
+                    }
+                    if let Some(prev) = fields.get_mut(&name) {
+                        if !rest.is_empty() && let FieldVal::Nested { fields: sub, refs, .. } = &mut prev.val {
+                            sub.push(self.nested_field_syntax(field, rest));
+                            refs.push(ident);
+                        } else {
+                            return err(format!("field `{}` has already been specified", self.m.st_ref().names.display(name)));
+                        }
+                    } else {
+                        let value = if rest.is_empty() { FieldVal::Term(val.clone()) } else {
+                            FieldVal::Nested { fields: vec![self.nested_field_syntax(field, rest)], refs: Vec::new(), sources: Vec::new() }
+                        };
+                        fields.insert(name, Field { ident, val: value });
+                    }
+                }
+                break;
+            }
+        }
+        Ok((fields, lifted))
+    }
+
+    fn nested_field_syntax(&self, field: &Syntax, path: &[Syntax]) -> Syntax {
+        let tail = path[1..].iter().map(|comp| {
+            if comp.kind() == self.k.struct_inst_array_ref { return comp.clone(); }
+            let mut dot = Syntax::atom(".");
+            dot.1 = comp.synth_info();
+            Syntax::node(self.k.group, vec![dot, comp.clone()])
+        }).collect();
+        let lval = Syntax::node(field.arg(0).kind(), vec![path[0].clone(), Syntax::node(self.k.null, tail)]);
+        field.set_arg(0, lval)
+    }
+
+    fn nested_struct_syntax(&mut self, ident: &Syntax, fields: &[Syntax], sources: &[Syntax], ellipsis: &Syntax) -> Syntax {
+        let name = ident.ident_name().expect("a normalized field name");
+        let projected = sources.iter().map(|source| {
+            let mut proj_name = Syntax::ident(name);
+            proj_name.1 = source.synth_info();
+            let proj = Syntax::node(self.k.proj, vec![source.clone(), Syntax::atom("."), proj_name]);
+            Syntax::node(self.k.explicit, vec![Syntax::atom("@"), proj])
+        }).collect::<Vec<_>>();
+        let with = if projected.is_empty() { Vec::new() } else {
+            vec![Syntax::sep(self.k.null, projected, Syntax::atom(",")), Syntax::atom("with")]
+        };
+        let fields = Syntax::node(self.k.struct_inst_fields, vec![Syntax::sep(self.k.null, fields.iter().cloned(), Syntax::atom(","))]);
+        Syntax::node(self.k.struct_inst, vec![Syntax::atom("{"), Syntax::node(self.k.null, with), fields, ellipsis.clone(), Syntax::node(self.k.null, vec![]), Syntax::atom("}")])
+    }
+
+    fn elab_flat_field(&mut self, top: &Top, name: Name, field: &Field, term: &Syntax, ty: Expr) -> R<Expr> {
+        let ty = self.normalize_field_type(ty, top)?;
+        let val = self.elab_ensuring(term, Some(ty))?;
+        if self.info.enabled && let Some(owner) = self.find_field(top.name, name)
+            && let Some(proj) = self.m.info().structures[&owner].field(name).map(|f| f.proj_fn)
+        {
+            let extra = match &field.val { FieldVal::Nested { refs, .. } => refs.as_slice(), _ => &[] };
+            for stx in std::iter::once(&field.ident).chain(extra) {
+                self.push_info_leaf(super::info_tree::Info::Field { proj, field: name, lctx: self.m.lctx(), val, stx: stx.clone() });
+            }
+        }
+        Ok(val)
     }
 
     /// The lifted parent `i`'s local, elaborating its term at the parent's type (Lean's `getParentStructType`) the
     /// first time.
-    fn lifted_local(&mut self, top: &Top, parent_field: &mut Lifted, bound: &mut Vec<u32>, values: &[(Name, Expr)]) -> R<Expr> {
+    fn lifted_local(&mut self, top: &Top, parent_field: &mut Lifted, bound: &mut Vec<u32>, values: &FxHashMap<Name, Expr>) -> R<Expr> {
         if let Some(x) = parent_field.local {
             return Ok(x);
         }
         let parent = parent_field.parent;
-        let pt = match self.struct_inst_parent_type(top, parent, values)? {
-            Some(pt) => pt,
+        let (pt, proj) = match self.struct_inst_parent_type(top, parent, values)? {
+            Some(result) => result,
             None => {
                 let c = self.const_fresh(parent);
                 let ty = self.m.infer(c)?;
-                let (params, _) = self.forall_meta_telescope(ty);
-                self.m.st().apps(c, &params)
+                let (params, _, _) = self.meta_telescope_reducing(ty);
+                (self.m.st().apps(c, &params), None)
             }
         };
         let stx = parent_field.stx.clone();
         let v = self.elab(&stx, Some(pt))?;
         let v = self.ensure_has_type(Some(pt), v)?;
+        if let Some(proj) = proj {
+            let field = parent_field.ident.ident_name().expect("a parent field");
+            self.push_info_leaf(super::info_tree::Info::Field { proj, field, lctx: self.m.lctx(), val: v, stx: parent_field.ident.clone() });
+        }
         let v = self.m.instantiate_mvars(v);
         let x = if matches!(self.m.st_ref().get(v), E::FVar(_)) {
             v
@@ -528,93 +524,97 @@ impl<C: Core> Elab<C> {
     /// `let __src := s; { __src, … with … }`, so that the fields taken from it project a local.
     fn expand_non_atomic_sources(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
         let with = stx.arg(1);
-        if with.nargs() == 0 {
-            return Ok(None);
-        }
-        let sources = with.arg(0);
-        for (i, src) in sources.args().iter().enumerate() {
-            if src.atom_val().is_some() || self.is_suitable_local_source(src)? {
-                continue;
+        if with.nargs() == 0 { return Ok(None); }
+        let list = with.arg(0);
+        if list.is_missing() { return Err(Ex::Abort); }
+        let sources: Vec<_> = list.args().iter().step_by(2).collect();
+        let locals: Vec<_> = sources.iter().map(|s| self.local_source(s)).collect();
+        if locals.iter().all(Option::is_some) { return Ok(None); }
+        if sources.iter().any(|s| s.is_missing()) { return Err(Ex::Abort); }
+        let mut args = list.args().to_vec();
+        let mut bindings = Vec::new();
+        for (i, (source, local)) in sources.into_iter().zip(locals).enumerate() {
+            if let Some(local) = local {
+                let ty = self.m.infer(local)?;
+                let ty = self.m.whnf(ty);
+                if !matches!(self.m.st_ref().get(ty), E::Pi(..)) { continue; }
             }
-            let x = Syntax::ident(self.m.fresh_name("__src._@._hyg"));
-            let mut srcs = sources.args().to_vec();
-            srcs[i] = x.clone();
-            let mut with_args = with.args().to_vec();
-            with_args[0] = Syntax::node(sources.kind(), srcs);
-            let mut args = stx.args().to_vec();
-            args[1] = Syntax::node(with.kind(), with_args);
-            let body = Syntax::node(stx.kind(), args);
-            let null = |me: &Self, v: Vec<Syntax>| Syntax::node(me.k.null, v);
-            let id_decl = Syntax::node(
-                self.k.let_id_decl,
-                vec![Syntax::node(self.k.let_id, vec![x]), null(self, vec![]), null(self, vec![]), Syntax::atom(":="), src.clone()],
-            );
+            let name = Syntax::ident(self.macro_scoped("__src"));
+            args[2*i] = name.clone();
+            bindings.push((name, source));
+        }
+        let mut body = stx.set_arg(1, with.set_arg(0, Syntax::node(list.kind(), args)));
+        for (name, source) in bindings.into_iter().rev() {
+            let empty = || Syntax::node(self.k.null, Vec::new());
+            let id = Syntax::node(self.k.let_id, vec![name]);
+            let id_decl = Syntax::node(self.k.let_id_decl, vec![id, empty(), empty(), Syntax::atom(":="), source.clone()]);
             let decl = Syntax::node(self.k.let_decl, vec![id_decl]);
-            return Ok(Some(Syntax::node(self.k.let_, vec![Syntax::atom("let"), null(self, vec![]), decl, Syntax::atom(";"), body])));
+            body = Syntax::node(self.k.let_, vec![Syntax::atom("let"), empty(), decl, Syntax::atom(";"), body]);
         }
-        Ok(None)
-    }
-
-    /// `isSuitableLocalIdent`: a local variable that is not a function.
-    fn is_suitable_local_source(&mut self, src: &Syntax) -> R<bool> {
-        let Some(n) = src.ident_name() else { return Ok(false) };
-        let Some((x, fs)) = self.resolve_local(n) else { return Ok(false) };
-        if !fs.is_empty() {
-            return Ok(false);
-        }
-        let t = self.m.infer(x)?;
-        let t = self.m.whnf(t);
-        Ok(!matches!(self.m.st_ref().get(t), E::Pi(..)))
+        Ok(Some(body))
     }
 
     /// Lean's `getStructureFieldsFlattened (includeSubobjectFields := false)`: the fields of `s`, those of its
     /// subobject parents in their place.
     pub(super) fn flat_fields(&self, s: Name) -> Vec<Name> {
-        let Some(si) = self.m.info().structures.get(&s) else { return Vec::new() };
-        let mut out = Vec::new();
-        for &f in &si.field_names {
-            match si.field(f).and_then(|fi| fi.subobject) {
-                Some(p) => out.extend(self.flat_fields(p)),
-                None => out.push(f),
+        let mut fields = Vec::new();
+        self.collect_flat_fields(s, &mut fields);
+        fields
+    }
+
+    fn collect_flat_fields(&self, s: Name, fields: &mut Vec<Name>) {
+        let Some(info) = self.m.info().structures.get(&s) else { return };
+        let subobjects: smallvec::SmallVec<[(Name, Name); 4]> = info.fields.iter()
+            .filter_map(|f| Some((f.name, f.subobject?)))
+            .collect();
+        if subobjects.is_empty() {
+            fields.extend_from_slice(&info.field_names);
+            return;
+        }
+        for &name in &info.field_names {
+            if let Some(&(_, parent)) = subobjects.iter().find(|(field, _)| *field == name) {
+                self.collect_flat_fields(parent, fields);
+            } else {
+                fields.push(name);
             }
         }
-        out
     }
 
     /// `getParentStructType?` reduces parent projections of `self` using the fields already inferred by the
     /// structure instance. A parent can depend on a preceding subobject, as `OrderTop` depends on `LE`.
-    fn struct_inst_parent_type(&mut self, top: &Top, parent: Name, fields: &[(Name, Expr)]) -> R<Option<Expr>> {
+    fn struct_inst_parent_type(&mut self, top: &Top, parent: Name, fields: &FxHashMap<Name, Expr>) -> R<Option<(Expr, Option<Name>)>> {
         self.parent_struct_type(top.name, parent, top.ty, |me, x, ty| {
             let ty = me.normalize_field_type(ty, top)?;
+            let id = me.m.fvar_id(x);
+            if !me.m.st().contains_fvar(ty, id) { return Ok(ty); }
             let ty = me.reduce_self_projs(ty, x, top, fields)?;
             me.normalize_field_type(ty, top)
         })
     }
 
-    fn reduce_self_projs(&mut self, ty: Expr, x: Expr, top: &Top, fields: &[(Name, Expr)]) -> R<Expr> {
+    fn reduce_self_projs(&mut self, ty: Expr, x: Expr, top: &Top, fields: &FxHashMap<Name, Expr>) -> R<Expr> {
         let saved = self.m.lctx();
         let r = self.map_struct_expr(ty, &mut |me, e| {
-            if !me.m.st_ref().has_fvar(e) { return Ok(Some(e)); }
-            let Some(parent) = me.self_subobject(e, x, &top.order) else { return Ok(None) };
+            if !me.m.st_ref().has_fvar(e) { return Ok(StructVisit::Done(e)); }
+            let Some(parent) = me.self_subobject(e, x, &top.order) else { return Ok(StructVisit::Continue) };
             let Some(values) = me.flat_fields(parent).iter()
-                .map(|f| fields.iter().find(|(n, _)| n == f).map(|(_, v)| *v)).collect::<Option<Vec<_>>>() else {
-                return Ok(Some(e));
+                .map(|f| fields.get(f).copied()).collect::<Option<Vec<_>>>() else {
+                return Ok(StructVisit::Done(e));
             };
             let t = me.m.infer(e)?;
             let t = me.m.whnf(t);
             let (h, params) = me.m.st_ref().app_args(t);
-            let E::Const(_, us) = me.m.st_ref().get(h) else { return Ok(Some(e)) };
-            let Some((ctor, np, _)) = me.m.is_structure_like(parent) else { return Ok(Some(e)) };
-            if params.len() != np as usize { return Ok(Some(e)); }
+            let E::Const(_, us) = me.m.st_ref().get(h) else { return Ok(StructVisit::Done(e)) };
+            let Some((ctor, np, _)) = me.m.one_ctor_induct(parent) else { return Ok(StructVisit::Done(e)) };
+            if params.len() != np as usize { return Ok(StructVisit::Done(e)); }
             let flat = me.m.st().names.str(ctor, "_flat_ctor");
             let Some(val) = me.m.instantiate_value(flat, us) else { return err("parent has no flat constructor") };
             let mut args = Vec::with_capacity(params.len() + values.len());
             for p in params {
-                let p = me.normalize_field_type(p, top)?;
-                args.push(me.reduce_self_projs(p, x, top, fields)?);
+                args.push(me.normalize_field_type(p, top)?);
             }
             args.extend(values);
-            Ok(Some(me.m.st().beta(val, &args)))
+            Ok(StructVisit::Visit(me.m.st().beta(val, &args)))
         }, &mut |_, e| Ok(e));
         self.m.set_lctx(saved);
         r
@@ -640,282 +640,332 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `addParentInstanceFields`: for each parent class in resolution order whose fields are all missing and
     /// one of them still unfilled, the fields of a synthesized instance of it.
-    fn parent_instance_fields(&mut self, top: &Top, fields: &[Field], use_inhabited: bool) -> R<Vec<(Name, Expr)>> {
-        let all = self.flat_fields(top.name);
-        // The fields given, explicitly or by a source (Lean adds the sources' fields first, `addSourceFields`).
-        let given: Vec<Name> = all.iter().copied()
-            .filter(|&f| fields.iter().any(|g| g.name == f))
-            .collect();
-        if all.iter().all(|f| given.contains(f)) {
-            return Ok(Vec::new());
-        }
-        let mut parents: std::collections::VecDeque<Name> = top.order.iter().copied()
-            .filter(|&p| p != top.name && (use_inhabited || self.m.info().classes.contains_key(&p))).collect();
-        let mut deferred = Vec::new();
-        let allowed: Vec<Name> = all.iter().copied().filter(|f| !given.contains(f)).collect();
+    fn parent_instance_fields(&mut self, top: &Top, fields: &FxHashMap<Name, Field>, use_inhabited: bool) -> R<FxHashMap<Name, Expr>> {
+        let allowed: FxHashSet<_> = self.flat_fields(top.name).into_iter().filter(|n| !fields.contains_key(n)).collect();
+        let mut values = FxHashMap::default();
+        if allowed.is_empty() { return Ok(values); }
+        let mut parents: std::collections::VecDeque<_> = top.order.iter().copied()
+            .filter(|&p| p != top.name && (use_inhabited || self.m.info().classes.contains_key(&p)))
+            .map(|p| (p, self.flat_fields(p))).collect();
         let mut remaining = allowed.clone();
-        let mut out: Vec<(Name, Expr)> = Vec::new();
-        while let Some(p) = parents.pop_front() {
-            let pfields = self.flat_fields(p);
-            if !(remaining.iter().any(|f| pfields.contains(f)) && pfields.iter().all(|f| allowed.contains(f))) {
-                continue;
-            }
-            let Some(pty) = self.struct_inst_parent_type(top, p, &out)? else {
-                deferred.push(p);
+        let mut deferred = Vec::new();
+        while let Some((parent, names)) = parents.pop_front() {
+            if !names.iter().any(|n| remaining.contains(n)) || !names.iter().all(|n| allowed.contains(n)) { continue; }
+            let Some((ty, _)) = self.struct_inst_parent_type(top, parent, &values)? else {
+                deferred.push((parent, names));
                 continue;
             };
-            let saved = self.m.save();
-            // `trySynthParent`: the class instance, or with `use_inhabited` the `Inhabited` default.
-            let mut inst = None;
-            if self.m.info().classes.contains_key(&p) {
-                match self.m.synth_instance(pty) {
-                    Ok(result) => inst = result,
-                    Err(Ex::Stuck) => {
-                        self.m.restore(saved);
-                        deferred.push(p);
-                        continue;
-                    }
-                    Err(e) => return Err(e),
+            let instance = match self.synth_struct_parent(parent, ty, use_inhabited) {
+                Ok(Some(value)) => value,
+                Ok(None) => continue,
+                Err(Ex::Stuck) => {
+                    deferred.push((parent, names));
+                    continue;
                 }
-            }
-            if inst.is_none() && use_inhabited {
-                match self.mk_default(pty) {
-                    Ok(v) => inst = Some(v),
-                    Err(Ex::Stuck) => {
-                        self.m.restore(saved);
-                        deferred.push(p);
-                        continue;
-                    }
-                    Err(_) => {}
-                }
-            }
-            let Some(inst) = inst else {
-                self.m.restore(saved);
-                continue;
+                Err(e) => return Err(e),
             };
-            let r = (|| {
-                let mut got = Vec::new();
-                for &f in &pfields {
-                    // `mkProjection` and `normalizeExpr`.
-                    let v = self.mk_projection(inst, f)?;
-                    let v = self.normalize_field_type(v, top)?;
-                    match out.iter().find(|(n, _)| *n == f).map(|(_, e)| *e) {
-                        Some(prev) => {
-                            let ty = self.m.infer(v)?;
-                            let prev_ty = self.m.infer(prev)?;
-                            if !self.m.is_def_eq(ty, prev_ty)? || !self.m.is_def_eq(v, prev)? {
-                                return err("parent field not definitionally equal to the overlapping field");
-                            }
+            let saved = self.save_elab();
+            let new_fields: R<Option<Vec<(Name, Expr)>>> = (|| {
+                let mut added = Vec::new();
+                for &name in &names {
+                    let proj = self.mk_projection(instance, name)?;
+                    let proj = self.normalize_field_type(proj, top)?;
+                    if let Some(&existing) = values.get(&name) {
+                        let ty = self.m.infer(proj)?;
+                        let existing_ty = self.m.infer(existing)?;
+                        if !self.m.is_def_eq(ty, existing_ty)? || !self.m.is_def_eq(proj, existing)? {
+                            return Ok(None);
                         }
-                        None => got.push((f, v)),
+                    } else {
+                        added.push((name, proj));
                     }
                 }
-                Ok(got)
+                Ok(Some(added))
             })();
-            match r {
-                Ok(got) => {
-                    out.extend(got);
-                    remaining.retain(|f| !pfields.contains(f));
+            match new_fields {
+                Ok(Some(added)) => {
+                    values.extend(added);
+                    for n in &names { remaining.remove(n); }
                     while let Some(p) = deferred.pop() { parents.push_front(p); }
                 }
-                Err(_) => self.m.restore(saved),
+                Ok(None) | Err(_) => self.restore_elab(&saved),
             }
         }
-        Ok(out)
+        Ok(values)
+    }
+
+    fn synth_struct_parent(&mut self, parent: Name, ty: Expr, use_inhabited: bool) -> R<Option<Expr>> {
+        if self.m.info().classes.contains_key(&parent)
+            && let Some(inst) = self.m.synth_instance(ty)?
+        {
+            return Ok(Some(inst));
+        }
+        if !use_inhabited { return Ok(None); }
+        let u = self.m.get_level(ty)?;
+        let inhabited = self.mk_const_app("Inhabited", &[u], &[ty]);
+        let Some(inst) = self.m.synth_instance(inhabited)? else { return Ok(None) };
+        Ok(Some(self.mk_const_app("Inhabited.default", &[u], &[ty, inst])))
     }
 
     fn build_struct(
         &mut self,
         top: &Top,
         header: &CtorHeader,
-        fields: &[Field],
-        values: &mut Vec<(Name, Expr)>,
-        holes: &mut Vec<(Name, Expr)>,
+        fields: &FxHashMap<Name, Field>,
+        values: &mut FxHashMap<Name, Expr>,
+        omitted: &mut Vec<OmittedField>,
         lifted: &mut [Lifted],
     ) -> R<(Expr, Vec<u32>)> {
         let mut bound = Vec::new();
+        let mut instance_fields = Vec::new();
         let mut ct = header.fields_ty;
         let mut args = Vec::new();
         while let E::Pi(fname, bi, raw, b) = self.m.st_ref().get(ct) {
             let raw = self.m.instantiate_beta_rev(raw, &args);
             let d = self.m.consume_type_annotations(raw);
-            let v = if let Some(f) = fields.iter().find(|f| f.name == fname) {
-                match f.val {
-                    FieldVal::Term(ref stx) => {
-                        let d = self.normalize_field_type(d, top)?;
-                        let stx = stx.clone();
-                        let v = self.elab(&stx, Some(d))?;
-                        self.ensure_has_type(Some(d), v)?
-                    }
-                    // `loop`'s inferred field: its type defeq to the field's.
-                    FieldVal::Inferred(v) => {
-                        let vt = self.m.infer(v)?;
-                        if !self.m.is_def_eq(d, vt)? {
-                            let names = &self.m.st_ref().names;
-                            return err(format!("field `{}` inferred from a parent class has a type other than the field's", names.display(fname)));
-                        }
-                        v
+            let v = if let Some(&value) = values.get(&fname) {
+                let ty = self.m.infer(value)?;
+                if !self.m.is_def_eq(raw, ty)? {
+                    let name = self.m.st_ref().names.display(fname);
+                    return err(format!("field `{name}` inferred from a parent class has type\n  {}\nbut is expected to have type\n  {}", self.show(ty), self.show(raw)));
+                }
+                value
+            } else if let Some(field) = fields.get(&fname) {
+                match &field.val {
+                    FieldVal::Term(stx) => self.elab_flat_field(top, fname, field, stx, d)?,
+                    FieldVal::Nested { fields, sources, .. } => {
+                        let stx = self.nested_struct_syntax(&field.ident, fields, sources, &top.stx.arg(3));
+                        self.elab_flat_field(top, fname, field, &stx, d)?
                     }
                     FieldVal::Source(src) => {
-                        let v = self.mk_projection(src, fname)?;
+                        let v = self.mk_projection(*src, fname)?;
                         self.ensure_has_type(Some(d), v)?
                     }
                     FieldVal::Proj(i) => {
-                        let x = self.lifted_local(top, &mut lifted[i], &mut bound, values)?;
+                        let x = self.lifted_local(top, &mut lifted[*i], &mut bound, values)?;
                         let e = self.mk_projection(x, fname)?;
                         let et = self.m.infer(e)?;
                         if !self.m.is_def_eq(et, d)? {
                             let names = &self.m.st_ref().names;
-                            return err(format!("type of field `{}` from structure `{}` does not match", names.display(fname), names.display(lifted[i].parent)));
+                            return err(format!("type of field `{}` from structure `{}` does not match", names.display(fname), names.display(lifted[*i].parent)));
                         }
                         e
                     }
                 }
             } else if top.use_defaults && bi == BI::Inst {
                 let d = self.normalize_field_type(d, top)?;
-                self.mk_inst_mvar(d)?
+                let mv = self.m.new_mvar(d, MKind::Synthetic);
+                instance_fields.push(self.mvar_id(mv));
+                mv
             } else if top.use_defaults && let Some(tac) = self.auto_param_tactic(raw) {
                 // Lean's `processNoField`: an absent auto-param field is its tactic's block.
                 let code = self.eval_syntax_constant(tac)?;
                 let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]);
                 let d = self.normalize_field_type(d, top)?;
-                self.mk_tactic_mvar(&by, d, false)
+                let info = match top.stx.head_info() {
+                    Some(crate::syntax::Info::Orig { pos, end, .. } | crate::syntax::Info::Synth { pos, end, .. }) => {
+                        crate::syntax::Info::Synth { pos, end, canonical: false }
+                    }
+                    _ => crate::syntax::Info::None,
+                };
+                let by = by.with_source_info_recursive(info);
+                let value = self.mk_tactic_mvar(&by, d, false);
+                self.add_term_info(&by, value, None, None, super::info_tree::Elaborator::Anonymous, false);
+                value
             } else {
-                let d = self.normalize_field_type(d, top)?;
-                let mv = self.m.new_mvar(d, MKind::Natural);
-                holes.push((fname, mv));
+                let ty = self.normalize_field_type(d, top)?;
+                let mv = self.m.new_mvar(ty, MKind::Natural);
+                omitted.push(OmittedField { name: fname, value: mv, ty: d, required: bi == BI::Default });
                 mv
             };
-            values.push((fname, v));
+            values.insert(fname, v);
             args.push(v);
             ct = b;
         }
-        Ok((self.m.st().beta(header.value, &args), bound))
+        let value = self.m.st().beta(header.value, &args);
+        for id in instance_fields {
+            if !self.synth_inst_core(id)? {
+                self.register(id, SynthKind::TypeClass);
+            }
+        }
+        Ok((value, bound))
     }
 
-    /// Supply each missing flat field from the first explicit source that has that field.
-    fn add_source_fields(&mut self, target: Name, sources: &[Expr], fields: &mut Vec<Field>) -> R<()> {
-        if sources.is_empty() { return Ok(()); }
-        let mut missing: rustc_hash::FxHashSet<_> = self.flat_fields(target).into_iter().collect();
-        for field in fields.iter() {
-            missing.remove(&field.name);
-        }
-        for &src in sources {
-            if missing.is_empty() { break; }
-            let ty = self.m.infer(src)?;
-            let ty = self.m.whnf(ty);
-            let Some(s) = self.m.st_ref().head_const(ty) else { continue };
-            for name in self.flat_fields(s) {
-                if missing.remove(&name) {
-                    fields.push(Field { name, val: FieldVal::Source(src) });
+    /// Missing fields come from the first source with the field. Nested fields keep every such
+    /// source in order for the recursively elaborated structure instance.
+    fn add_source_fields(&self, target: Name, sources: &[ExplicitSource], fields: &mut FxHashMap<Name, Field>) {
+        if sources.is_empty() { return; }
+        let target_fields: FxHashSet<_> = self.flat_fields(target).into_iter().collect();
+        for source in sources {
+            for name in self.flat_fields(source.structure) {
+                if !target_fields.contains(&name) { continue; }
+                match fields.entry(name) {
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(Field { ident: source.stx.clone(), val: FieldVal::Source(source.local) });
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut entry) => {
+                        if let FieldVal::Nested { sources, .. } = &mut entry.get_mut().val {
+                            sources.push(source.stx.clone());
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    /// Lean's `getFnForFieldUsing?` for an ancestor's value or tactic default.
+    pub(super) fn field_default_fn(&mut self, s: Name, f: Name, suffix: &str) -> Option<Name> {
+        let proj = self.m.info().structures.get(&s).and_then(|si| si.field(f)).map(|fi| fi.proj_fn);
+        let base = match proj {
+            Some(p) => p,
+            None => self.m.st().names.append(s, f),
+        };
+        let dfn = self.m.st().names.str(base, suffix);
+        self.m.find(dfn).is_some().then_some(dfn)
+    }
+
+
+    /// Instantiate the structure parameters, then bind fields by name until the default's body.
+    /// Structure declarations infer the universe arguments. An instance already has its constructor's levels.
+    pub(super) fn instantiate_default_fn(&mut self, dfn: Name, levels: Option<&[Level]>, params: &[Expr], field: impl Fn(Name) -> Option<Expr>) -> R<Option<FieldDefault>> {
+        let c = match levels {
+            Some(us) => self.m.st().cnst(dfn, us),
+            None => self.const_fresh(dfn),
+        };
+        let E::Const(_, us) = self.m.st_ref().get(c) else { unreachable!() };
+        let Some(mut value) = self.m.instantiate_value(dfn, us) else { return Ok(None) };
+        for &param in params {
+            let E::Lam(_, _, domain, body) = self.m.st_ref().get(value) else { return Ok(None) };
+            if levels.is_none() {
+                let ty = self.m.infer(param)?;
+                if !self.m.is_def_eq(ty, domain)? { return Ok(None); }
+            }
+            value = self.m.st().instantiate1(body, param);
+        }
+        let mut dependencies = Vec::new();
+        while let E::Lam(name, _, domain, body) = self.m.st_ref().get(value) {
+            let Some(arg) = field(name) else { return Ok(None) };
+            let ty = self.m.infer(arg)?;
+            if !self.m.is_def_eq(ty, domain)? { return Ok(None); }
+            dependencies.push(name);
+            value = self.m.st().instantiate1(body, arg);
+        }
+        let (head, args) = self.m.st_ref().app_args(value);
+        if args.len() == 2 && self.m.st_ref().const_name(head) == Some(self.m.k().id) {
+            value = args[1];
+        }
+        Ok(Some(FieldDefault { value, dependencies }))
+    }
+
+    fn field_mvar(&mut self, value: Expr) -> Option<u32> {
+        let value = self.m.instantiate_mvars(value);
+        match self.m.st_ref().get(value) {
+            E::MVar(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Structure defaults are tried in rounds. A dependency leaves the pending set only after its
+    /// assignment succeeded or it was already inferred. Failed assignments are retried after progress.
+    fn resolve_defaults(&mut self, top: &Top, header: &CtorHeader, values: &FxHashMap<Name, Expr>, omitted: Vec<OmittedField>, use_inhabited: bool, ellipsis: bool) -> R<()> {
+        if omitted.is_empty() { return Ok(()); }
+        self.synthesize_with_defaults()?;
+        let mut pending = Vec::new();
+        for field in omitted {
+            if !field.required && self.field_mvar(field.value).is_none() { continue; }
+            let mut default = None;
+            if top.use_defaults && let Some(dfn) = self.field_default_fn(top.name, field.name, "_default")
+                .or_else(|| self.field_default_fn(top.name, field.name, "_inherited_default"))
+            {
+                default = self.instantiate_default_fn(dfn, Some(&header.levels), &header.params, |n| values.get(&n).copied())?;
+                if default.is_none() {
+                    let names = &self.m.st_ref().names;
+                    self.errors.push(format!("default value for field `{}` of structure `{}` could not be instantiated, ignoring", names.display(field.name), names.display(top.name)));
+                }
+            }
+            if default.is_none() && use_inhabited {
+                let saved = self.m.save();
+                match self.mk_default(field.ty) {
+                    Ok(value) => default = Some(FieldDefault { value, dependencies: Vec::new() }),
+                    Err(_) => self.m.restore(saved),
+                }
+            }
+            pending.push(PendingField { field, default });
+        }
+        let mut unresolved: FxHashSet<_> = pending.iter().map(|p| p.field.name).collect();
+        while !unresolved.is_empty() {
+            let mut solved = Vec::new();
+            let mut errors = Vec::new();
+            for p in &mut pending {
+                let Some(default) = &p.default else { continue };
+                if default.dependencies.iter().any(|n| unresolved.contains(n)) { continue; }
+                let field = &p.field;
+                if let Some(id) = self.field_mvar(field.value) {
+                    let ty = self.m.infer(default.value)?;
+                    if !self.m.is_def_eq(field.ty, ty)? {
+                        errors.push(format!("default value for field `{}` has type\n  {}\nbut is expected to have type\n  {}", self.m.st_ref().names.display(field.name), self.show(ty), self.show(field.ty)));
+                        continue;
+                    }
+                    if !self.m.checked_assign(id, default.value)? {
+                        errors.push(format!("Occurs check failed: Field `{}` of type\n  {}\ncannot be assigned the default value\n  {}", self.m.st_ref().names.display(field.name), self.show(field.ty), self.show(default.value)));
+                        continue;
+                    }
+                } else if field.required {
+                    p.default = None;
+                }
+                solved.push(field.name);
+            }
+            if solved.is_empty() {
+                if ellipsis {
+                    for p in &pending {
+                        if let Some(id) = self.field_mvar(p.field.value) {
+                            let mv = self.m.st().mvar(id);
+                            self.register_custom_error_if_mvar(mv, &top.stx, |el| {
+                                format!("Cannot synthesize placeholder for field `{}`", el.m.st_ref().names.display(p.field.name)).into()
+                            });
+                        }
+                    }
+                    return Ok(());
+                }
+                return self.missing_struct_fields(&top.stx, &pending, errors);
+            }
+            for n in solved { unresolved.remove(&n); }
+            pending.retain(|p| p.default.is_none() || unresolved.contains(&p.field.name));
         }
         Ok(())
     }
 
-    /// Fill missing fields from their default-value functions, whose explicit
-    /// binders name the fields they depend on.
-    fn resolve_defaults(&mut self, top: &Top, us: &[Level], params: &[Expr], values: &[(Name, Expr)], holes: &[(Name, Expr)], use_inhabited: bool, ellipsis: bool) -> R<()> {
-        let mut todo = holes.to_vec();
-        loop {
-            let mut progress = false;
-            let mut rest = Vec::new();
-            for (f, mv) in todo {
-                let m = self.mvar_id(mv);
-                if self.m.is_assigned(m) {
-                    progress = true;
-                    continue;
-                }
-                let mut v = if top.use_defaults { self.default_value(top.name, us, params, f, values, holes)? } else { None };
-                // `getFieldDefaultValueUsingInhabited`.
-                if v.is_none() && use_inhabited {
-                    let t = self.m.mdecl(m).ty;
-                    let t = self.m.instantiate_mvars(t);
-                    let saved = self.m.save();
-                    match self.mk_default(t) {
-                        Ok(d) => v = Some(d),
-                        Err(_) => self.m.restore(saved),
-                    }
-                }
-                match v {
-                    Some(v) => {
-                        if self.m.is_def_eq(mv, v)? {
-                            progress = true;
-                        } else {
-                            rest.push((f, mv));
-                        }
-                    }
-                    None => rest.push((f, mv)),
-                }
+    fn missing_struct_fields(&mut self, stx: &Syntax, pending: &[PendingField], mut reasons: Vec<String>) -> R<()> {
+        let all_have_defaults = pending.iter().all(|p| p.default.is_some());
+        let mut missing = Vec::new();
+        for p in pending {
+            let field = &p.field;
+            let name = self.m.st_ref().names.display(field.name);
+            let value = self.m.instantiate_mvars(field.value);
+            let inferred = !matches!(self.m.st_ref().get(value), E::MVar(_));
+            if inferred {
+                reasons.push(format!("Field `{name}` must be explicitly provided; its synthesized value is\n  {}", self.show(value)));
             }
-            if rest.is_empty() {
-                return Ok(());
-            }
-            if !progress {
-                if ellipsis {
-                    return Ok(());
-                }
-                let names: Vec<String> = rest.iter().map(|(f, _)| self.m.st().names.display(*f)).collect();
-                return err(format!("fields missing: {}", names.join(", ")));
-            }
-            todo = rest;
-        }
-    }
-
-    /// The value of field `x` in Lean's `fieldMap` once it is known; `None` while it is a hole (the default using it
-    /// is not ready). A hole stands as its metavariable, as in Lean's `fieldMap`, so that the applications of it in a
-    /// default value are beta-reduced when it is instantiated.
-    fn field_value(&mut self, x: Name, values: &[(Name, Expr)], holes: &[(Name, Expr)]) -> R<Option<Expr>> {
-        if let Some(&(_, a)) = values.iter().rev().find(|(n, _)| *n == x) {
-            if let Some(&(_, mv)) = holes.iter().find(|(f, _)| *f == x) {
-                let m = self.mvar_id(mv);
-                if !self.m.is_assigned(m) {
-                    return Ok(None);
-                }
-                return Ok(Some(mv));
-            }
-            return Ok(Some(self.m.instantiate_mvars(a)));
-        }
-        Ok(None)
-    }
-
-    /// Lean's `getFieldDefaultValue?` for field `f` of the structure `top` being built (levels `us`, parameters
-    /// `params`): its effective default function (`getEffectiveDefaultFnForField?`, `top.f._default` or
-    /// `top.f._inherited_default`) instantiated with them (`instantiateStructDefaultValueFn?`), then with the fields
-    /// its binders name.
-    fn default_value(&mut self, top: Name, us: &[Level], params: &[Expr], f: Name, values: &[(Name, Expr)], holes: &[(Name, Expr)]) -> R<Option<Expr>> {
-        let tf = self.m.st().names.append(top, f);
-        let dflt = self.m.st().names.str(tf, "_default");
-        let inherited = self.m.st().names.str(tf, "_inherited_default");
-        let Some(dfn) = [dflt, inherited].into_iter().find(|&n| self.m.find(n).is_some()) else { return Ok(None) };
-        let c = self.m.st().cnst(dfn, us);
-        let E::Const(_, us) = self.m.st().get(c) else { unreachable!() };
-        let Some(mut v) = self.m.instantiate_value(dfn, us) else { return Ok(None) };
-        for &p in params {
-            let E::Lam(_, _, _, b) = self.m.st().get(v) else { return Ok(None) };
-            v = self.m.st().instantiate1(b, p);
-        }
-        loop {
-            match self.m.st().get(v) {
-                E::Lam(x, _, d, b) => {
-                    let Some(a) = self.field_value(x, values, holes)? else { return Ok(None) };
-                    let at = self.m.infer(a)?;
-                    if !self.m.is_def_eq(at, d)? {
-                        return Ok(None);
-                    }
-                    v = self.m.st().instantiate1(b, a);
-                }
-                // The `id` the structure command wraps a default value in (`instantiateStructDefaultValueFn?`).
-                _ => {
-                    let (f, args) = self.m.st_ref().app_args(v);
-                    if args.len() == 2 && self.m.st_ref().const_name(f) == Some(self.m.k().id) {
-                        return Ok(Some(args[1]));
-                    }
-                    return Ok(Some(v));
-                }
+            if p.default.is_none() || all_have_defaults {
+                missing.push((name, inferred.then_some(value)));
             }
         }
+        let names: Vec<_> = missing.iter().map(|(name, _)| format!("`{name}`")).collect();
+        let mut message = format!("Fields missing: {}", names.join(", "));
+        for reason in reasons {
+            message.push_str("\n\n");
+            message.push_str(&reason);
+        }
+        let message = self.missing_fields_hint(message.into(), stx, &missing)?;
+        if !self.err_to_sorry { return Err(Ex::Error(message)); }
+        for p in pending {
+            if let Some(id) = self.field_mvar(p.field.value) {
+                let ty = self.m.mdecl(id).ty;
+                let sorry = self.mk_labeled_sorry(stx, ty, true, true)?;
+                self.m.assign(id, sorry);
+            }
+        }
+        self.log_at(stx, super::log::Severity::Error, message)
     }
 }
 
@@ -928,11 +978,7 @@ impl<C: Core> Elab<C> {
         let list = fields_stx.arg(0);
         let mut changed = false;
         let mut args = Vec::new();
-        for f in list.args() {
-            if f.kind() != self.k.struct_inst_field {
-                args.push(f.clone());
-                continue;
-            }
+        for f in list.args().iter().step_by(2) {
             let rest = f.arg(1);
             let expanded = rest.nargs() > 0
                 && rest.arg(0).nargs() == 0
@@ -960,20 +1006,16 @@ impl<C: Core> Elab<C> {
             changed = true;
         }
         if changed {
-            let list = Syntax::node(list.kind(), args);
-            let mut fs = fields_stx.args().to_vec();
-            fs[0] = list;
-            let mut out = stx.args().to_vec();
-            out[2] = Syntax::node(fields_stx.kind(), fs);
-            return Ok(Some(Syntax::node(stx.kind(), out)));
+            let mut comma = Syntax::atom(", ");
+            comma.1 = stx.synth_info();
+            let list = Syntax::sep(self.k.null, args, comma);
+            return Ok(Some(stx.set_arg(2, fields_stx.set_arg(0, list))));
         }
         let ascr = stx.arg(4);
         if ascr.nargs() == 0 {
             return Ok(None);
         }
-        let mut out = stx.args().to_vec();
-        out[4] = Syntax::node(self.k.null, vec![]);
-        let inner = Syntax::node(stx.kind(), out);
+        let inner = stx.set_arg(4, Syntax::node(self.k.null, vec![]));
         Ok(Some(self.stx(
             r#"(Lean.Parser.Term.typeAscription (Lean.Parser.Term.hygienicLParen "(" (hygieneInfo `[anonymous])) $e ":" (null $t) ")")"#,
             &[("e", super::stx_tmpl::Bind::One(inner)), ("t", super::stx_tmpl::Bind::One(ascr.arg(1)))],
@@ -1020,54 +1062,70 @@ impl<C: Core> Elab<C> {
     pub(super) fn eta_struct_reduce(&mut self, e: Expr, structs: &[Name]) -> R<Expr> {
         let e = self.m.instantiate_mvars(e);
         let saved = self.m.lctx();
-        let r = self.map_struct_expr(e, &mut |_, _| Ok(None), &mut |me, v| Ok(me.eta_struct(v, structs)?.unwrap_or(v)));
+        let r = self.map_struct_expr(e, &mut |_, _| Ok(StructVisit::Continue), &mut |me, v| Ok(me.eta_struct(v, structs)?.unwrap_or(v)));
         self.m.set_lctx(saved);
         r
     }
 
-    fn map_struct_expr(&mut self, e: Expr, pre: &mut impl FnMut(&mut Self, Expr) -> R<Option<Expr>>,
+    /// Traverse shared subexpressions once, opening binders in their lexical local context.
+    fn map_struct_expr(&mut self, e: Expr, pre: &mut impl FnMut(&mut Self, Expr) -> R<StructVisit>,
         post_app: &mut impl FnMut(&mut Self, Expr) -> R<Expr>) -> R<Expr> {
-        if let Some(v) = pre(self, e)? { return Ok(v); }
-        match self.m.st_ref().get(e) {
-            E::App(..) => {
-                let (f, args) = self.m.st_ref().app_args(e);
-                let args = args.to_vec();
-                let f2 = self.map_struct_expr(f, pre, post_app)?;
-                let mut args2 = Vec::with_capacity(args.len());
-                for &a in &args {
-                    args2.push(self.map_struct_expr(a, pre, post_app)?);
+        self.map_struct_expr_go(e, pre, post_app, &mut FxHashMap::default())
+    }
+
+    fn map_struct_expr_go(&mut self, e: Expr, pre: &mut impl FnMut(&mut Self, Expr) -> R<StructVisit>,
+        post_app: &mut impl FnMut(&mut Self, Expr) -> R<Expr>, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
+        if let Some(&result) = cache.get(&e) { return Ok(result); }
+        let result = match pre(self, e)? {
+            StructVisit::Done(result) => result,
+            StructVisit::Visit(replacement) => self.map_struct_expr_go(replacement, pre, post_app, cache)?,
+            StructVisit::Continue => match self.m.st_ref().get(e) {
+                E::App(..) => {
+                    let (f, args) = self.m.st_ref().app_args(e);
+                    let mut f = self.map_struct_expr_go(f, pre, post_app, cache)?;
+                    for a in args {
+                        let a = self.map_struct_expr_go(a, pre, post_app, cache)?;
+                        f = self.m.st().app(f, a);
+                    }
+                    post_app(self, f)?
                 }
-                let e2 = if f2 == f && args2 == args { e } else { self.m.st().apps(f2, &args2) };
-                post_app(self, e2)
-            }
-            E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
-                let pi = matches!(self.m.st_ref().get(e), E::Pi(..));
-                let d = self.map_struct_expr(d, pre, post_app)?;
-                let xv = self.m.push_local(x, d, None, bi, false);
-                let b = self.m.st().instantiate1(b, xv);
-                let b = self.map_struct_expr(b, pre, post_app)?;
-                if pi { self.m.mk_forall(&[xv], b) } else { self.m.mk_lambda(&[xv], b) }
-            }
-            E::Let(x, t, v, b, nd) => {
-                let t = self.map_struct_expr(t, pre, post_app)?;
-                let v = self.map_struct_expr(v, pre, post_app)?;
-                let xv = self.m.push_local(x, t, Some(v), BI::Default, nd);
-                let b = self.m.st().instantiate1(b, xv);
-                let b = self.map_struct_expr(b, pre, post_app)?;
-                let id = self.m.fvar_id(xv);
-                let b = self.m.st().abstract_fvars(b, &[id]);
-                Ok(self.m.st().mk(E::Let(x, t, v, b, nd)))
-            }
-            E::MData(kv, b) => {
-                let b = self.map_struct_expr(b, pre, post_app)?;
-                Ok(self.m.st().mdata(kv, b))
-            }
-            E::Proj(s, i, b) => {
-                let b = self.map_struct_expr(b, pre, post_app)?;
-                Ok(self.m.st().mk(E::Proj(s, i, b)))
-            }
-            _ => Ok(e),
-        }
+                E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
+                    let pi = matches!(self.m.st_ref().get(e), E::Pi(..));
+                    let d = self.map_struct_expr_go(d, pre, post_app, cache)?;
+                    let saved = self.m.lctx();
+                    let xv = self.m.push_local(x, d, None, bi, false);
+                    let b = self.m.st().instantiate1(b, xv);
+                    let result = self.map_struct_expr_go(b, pre, post_app, cache).and_then(|b| {
+                        if pi { self.m.mk_forall(&[xv], b) } else { self.m.mk_lambda(&[xv], b) }
+                    });
+                    self.m.set_lctx(saved);
+                    result?
+                }
+                E::Let(x, t, v, b, nd) => {
+                    let t = self.map_struct_expr_go(t, pre, post_app, cache)?;
+                    let v = self.map_struct_expr_go(v, pre, post_app, cache)?;
+                    let saved = self.m.lctx();
+                    let xv = self.m.push_local(x, t, Some(v), BI::Default, nd);
+                    let b = self.m.st().instantiate1(b, xv);
+                    let body = self.map_struct_expr_go(b, pre, post_app, cache);
+                    self.m.set_lctx(saved);
+                    let id = self.m.fvar_id(xv);
+                    let b = self.m.st().abstract_fvars(body?, &[id]);
+                    self.m.st().mk(E::Let(x, t, v, b, nd))
+                }
+                E::MData(kv, b) => {
+                    let b = self.map_struct_expr_go(b, pre, post_app, cache)?;
+                    self.m.st().mdata(kv, b)
+                }
+                E::Proj(s, i, b) => {
+                    let b = self.map_struct_expr_go(b, pre, post_app, cache)?;
+                    self.m.st().mk(E::Proj(s, i, b))
+                }
+                _ => e,
+            },
+        };
+        cache.insert(e, result);
+        Ok(result)
     }
 
     /// Lean's `etaStruct?`: `x` for `S.mk params x.1 … x.n`, `n > 0` and `S` among `structs`, each `x.i` a native
@@ -1080,13 +1138,11 @@ impl<C: Core> Elab<C> {
         if !structs.contains(&induct) || nf == 0 || args.len() != np + nf {
             return Ok(None);
         }
-        let args = args.to_vec();
         let params = &args[..np];
         let Some(x) = self.projected_expr(ctor, induct, params, 0, args[np], None)? else { return Ok(None) };
         for i in 1..nf {
-            match self.projected_expr(ctor, induct, params, i, args[np + i], Some(x))? {
-                Some(y) if y == x => {}
-                _ => return Ok(None),
+            if self.projected_expr(ctor, induct, params, i, args[np + i], Some(x))?.is_none() {
+                return Ok(None);
             }
         }
         Ok(Some(x))
@@ -1096,10 +1152,10 @@ impl<C: Core> Elab<C> {
     /// (and `x`, when given).
     fn projected_expr(&mut self, ctor: Name, induct: Name, params: &[Expr], idx: usize, e: Expr, x: Option<Expr>) -> R<Option<Expr>> {
         if let E::Proj(s, i, y) = self.m.st_ref().get(e) {
-            if i as usize == idx && s == induct && x.is_none_or(|x| x == y) {
+            if i as usize == idx && s == induct && x.is_none_or(|x| self.alpha_eq(x, y)) {
                 let t = self.m.infer(e)?;
                 let t = self.m.whnf(t);
-                let ps = self.m.st_ref().app_args(t).1.to_vec();
+                let ps = self.m.st_ref().app_args(t).1;
                 if self.same_params(params, &ps) {
                     return Ok(Some(y));
                 }
@@ -1107,7 +1163,6 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         let (h, args) = self.m.st_ref().app_args(e);
-        let args = args.to_vec();
         if let E::Const(fname, _) = self.m.st_ref().get(h)
             && let Some(pi) = self.m.info().projections.get(&fname).copied()
             && pi.ctor == ctor
@@ -1115,7 +1170,7 @@ impl<C: Core> Elab<C> {
             && args.len() == pi.nparams as usize + 1
         {
             let y = *args.last().unwrap();
-            if x.is_none_or(|x| x == y) && self.same_params(params, &args[..args.len() - 1]) {
+            if x.is_none_or(|x| self.alpha_eq(x, y)) && self.same_params(params, &args[..args.len() - 1]) {
                 return Ok(Some(y));
             }
         }
@@ -1124,6 +1179,6 @@ impl<C: Core> Elab<C> {
 
     /// `etaStruct?`'s `sameParams`: pairwise definitionally equal, at a new metavariable context depth.
     fn same_params(&mut self, a: &[Expr], b: &[Expr]) -> bool {
-        a.len() == b.len() && a.iter().zip(b).all(|(&p, &q)| self.m.new_depth(|m| m.is_def_eq(p, q).unwrap_or(false)))
+        a.len() == b.len() && self.m.new_depth(|m| a.iter().zip(b).all(|(&p, &q)| m.is_def_eq(p, q).unwrap_or(false)))
     }
 }

@@ -25,17 +25,17 @@ impl<C: Core> Elab<C> {
         let mut ctx = SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
         ctx.norm_cast = Some(NormCastStep::Numerals);
-        let r = self.simp(&mut ctx, e)?;
+        let r = self.simp_main(&mut ctx, e)?;
         let up = self.norm_cast_set("up");
         let mut ctx = SimpCtx::new(vec![up], cfg);
         ctx.simprocs = false;
         ctx.norm_cast = Some(NormCastStep::Up);
-        let r2 = self.simp(&mut ctx, r.expr)?;
+        let r2 = self.simp_main(&mut ctx, r.expr)?;
         let r = self.trans(r, r2)?;
         let squash = self.norm_cast_set("squash");
         let mut ctx = SimpCtx::new(vec![squash], cfg);
         ctx.simproc_only = Some("reduceCtorEq");
-        let r3 = self.simp(&mut ctx, r.expr)?;
+        let r3 = self.simp_main(&mut ctx, r.expr)?;
         self.trans(r, r3)
     }
 
@@ -181,8 +181,8 @@ impl<C: Core> Elab<C> {
         self.m.set_transparency(T::Reducible);
         let r = (|| {
             let mut ctx = SimpCtx::new(vec![down], SimpCfg::default());
-            let ra = self.simp(&mut ctx, a)?;
-            let rb = self.simp(&mut ctx, b)?;
+            let ra = self.simp_main(&mut ctx, a)?;
+            let rb = self.simp_main(&mut ctx, b)?;
             if !self.m.is_def_eq(ra.expr, rb.expr)? {
                 return Ok(None);
             }
@@ -444,6 +444,7 @@ impl<C: Core> Elab<C> {
             ctx.sets = vec![push];
         }
         ctx.cfg.fail_if_unchanged = false;
-        self.simp_location_pub(&mut ctx, &stx.arg(5), goals)
+        self.simp_location(&mut ctx, &stx.arg(5), goals)?;
+        Ok(())
     }
 }

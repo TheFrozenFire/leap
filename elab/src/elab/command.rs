@@ -9,6 +9,7 @@ use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
 
 /// A change to the parser's state a command made, applied by the driver before the next command is parsed.
+#[derive(Clone)]
 pub enum ParserEffect {
     Register(crate::parse::state::Entry, crate::parse::module::Kind),
     PushScope,
@@ -31,6 +32,7 @@ pub struct CommandEffects {
     pub commands: Vec<(HandlerCommand, HandlerScope)>,
 }
 
+#[derive(Clone)]
 pub enum HandlerCommand {
     Elaborate(Stx),
     /// Resume the handler after the preceding target's declarations have entered the environment.
@@ -138,8 +140,9 @@ impl<C: Core> Elab<C> {
         // `elabCommandUsing`'s `withInfoTreeContext`: the command's trees under its node, in its context.
         let s = stx.to_syntax();
         let el = super::info_tree::Elaborator::CommandKind(s.kind());
+        let reference = s.clone();
         let r = self.with_info_tree_context(
-            |me| me.elab_command_core(stx).and_then(|()| me.finish_command()),
+            |me| me.with_ref(&reference, |me| me.elab_command_core(stx).and_then(|()| me.finish_command())),
             |_, cs| super::info_tree::Tree::Context(super::info_tree::Context::Command, Box::new(super::info_tree::Tree::Node(super::info_tree::Info::Command { elaborator: el, stx: s }, cs))),
         );
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
@@ -320,6 +323,7 @@ impl<C: Core> Elab<C> {
         self.new_entries.clear();
         self.marked_meta.clear();
         self.module_matchers.clear();
+        self.eqn_thm_owner.clear();
         self.module_macros.clear();
         self.command_aux_name_idx = 1;
         self.module_aux_lemmas.clear();
@@ -831,7 +835,7 @@ impl<C: Core> Elab<C> {
             return self.elab_coinductive(cmds, &users, &types, &attrs, exported);
         }
         if structure {
-            self.add_structure(name, class, exported)?;
+            self.add_structure(name, class, exported, &ds[0])?;
         }
         if class {
             // Structure and inductive elaboration put the implicit [class] attribute first.
@@ -1052,7 +1056,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's structure finalization: the projections (`mkProjections`) with their projection records, the
     /// structure's record (`registerStructure`, `setStructureParents`), and a class's (`addClass`).
-    fn add_structure(&mut self, s: Name, class: bool, exported: crate::modules::Exported) -> R<()> {
+    fn add_structure(&mut self, s: Name, class: bool, exported: crate::modules::Exported, reference: &Syntax) -> R<()> {
         let Some(crate::env::Kind::Induct { nparams, ctors, .. }) = self.m.env().get(s).map(|c| c.kind.clone()) else {
             return err("not an inductive type");
         };
@@ -1097,7 +1101,8 @@ impl<C: Core> Elab<C> {
             field_names.push(fname);
         }
         let parent_names: Vec<_> = direct.iter().map(|p| p.structure).collect();
-        let order = self.structure_resolution_order(s, &parent_names);
+        let super::inductive::ResolutionOrder { names: order, conflicts } =
+            self.structure_resolution_order(s, &parent_names, self.m.opts().strict_resolution_order);
         let c = self.mk_flat_ctor(s, &subobjects, &order[1..])?;
         self.add_derived(c, exported, &[])?;
         self.fork_command_aux_names(1);
@@ -1142,9 +1147,21 @@ impl<C: Core> Elab<C> {
             parents.push(crate::record::Parent { proj_fn: proj, struct_name: p.structure, subobject: p.copied.is_none() });
         }
         // `registerStructure` takes effect at once: the `deriving` clause's handlers see the structure.
+        let diagnostic = if !conflicts.is_empty() || self.m.opts().trace_resolution_order {
+            let names = |xs: &[Name]| Syntax::node(self.k.null, xs.iter().copied().map(Syntax::ident).collect());
+            let conflicts = conflicts.into_iter().map(|(bad, before)| {
+                Syntax::node(self.k.null, vec![Syntax::ident(bad), names(&before)])
+            }).collect();
+            Some(Stx::of_syntax(&Syntax::node(self.k.null, vec![
+                reference.clone(), names(&order), names(&parent_names), Syntax::node(self.k.null, conflicts),
+            ])))
+        } else { None };
         let rec = crate::record::Record::Structure { name: s, field_names, fields, parents, resolution_order: order };
         self.m.add_entry(&rec);
         self.effects.entries.push(rec);
+        if let Some(stx) = diagnostic {
+            self.lean_builtin_command("Leap.reportResolutionOrder", "structure resolution order", false, &stx)?;
+        }
         if class {
             self.add_parent_instances(s, &direct, &subobjects)?;
         }

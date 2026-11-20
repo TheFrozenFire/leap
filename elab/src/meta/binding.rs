@@ -134,7 +134,10 @@ impl Meta {
                 E::MVar(m) => Bound::MVar(m),
                 _ => return None,
             };
-            let j = xs.iter().rposition(|&y| y == x)?;
+            let j = xs.iter().rposition(|&y| match (x, y) {
+                (Bound::FVar(a), Bound::FVar(b)) => st.fvar_root(a) == st.fvar_root(b),
+                _ => x == y,
+            })?;
             Some(st.bvar(off + n - 1 - j as u32))
         }))
     }

@@ -169,8 +169,8 @@ pub struct LocalThm {
     pub proof: LocalProof,
     pub perm: bool,
     pub rfl: bool,
-    /// The declaration or hypothesis it stands for (for erasure), if any.
-    pub origin: Option<Name>,
+    /// What it came from (Lean's `SimpTheorem.origin`): its identity in the statistics and for erasure.
+    pub origin: super::simp_stats::Origin,
     /// The discrimination tree path of the left side.
     pub keys: Vec<crate::meta::discr::Key>,
     /// Its priority among the candidates of a rewrite.
@@ -181,7 +181,10 @@ pub struct LocalThm {
 pub struct SimpCtx {
     /// Simp sets, in order (`@[simp]` first unless `only`).
     pub sets: Vec<Name>,
+    /// The erased origins by key: declarations (both directions) and the other origins but hypotheses.
     pub erased: FxHashSet<Name>,
+    /// The erased hypotheses (`.fvar` origins).
+    pub erased_fvars: FxHashSet<u32>,
     /// Theorems of the simp sets erased in one direction: a declaration given as an argument erases
     /// its use in the other direction (Lean's `eraseFwdIfBwd`), so that `simp [← c]` cannot loop
     /// against `@[simp] c`.
@@ -245,6 +248,8 @@ pub struct SimpCtx {
     /// Each term's key in `cache`.
     alpha_keys: FxHashMap<Expr, Expr>,
     steps: u32,
+    /// The run's statistics (Lean's `Simp.State.usedTheorems` and `diag`), handed in and out by the entry points.
+    pub stats: super::simp_stats::SimpStats,
 }
 
 impl SimpCtx {
@@ -258,6 +263,7 @@ impl SimpCtx {
         SimpCtx {
             sets,
             erased: FxHashSet::default(),
+            erased_fvars: FxHashSet::default(),
             erased_dir: FxHashSet::default(),
             unfold: FxHashSet::default(),
             unfold_fvars: FxHashSet::default(),
@@ -291,6 +297,7 @@ impl SimpCtx {
             dsimp_cache: FxHashMap::default(),
             alpha_keys: FxHashMap::default(),
             steps: 0,
+            stats: Default::default(),
         }
     }
 }
@@ -400,8 +407,17 @@ impl<C: Core> Elab<C> {
 
     // The main loop.
 
-    /// Simp's `Meta` configuration (`withSimpContext`'s `mkMetaConfig`): reducible transparency, `zetaDelta` as
-    /// configured, the let variables given as arguments unfolding regardless.
+    /// Lean's `Simp.main`: one run of the simplifier on `e` from a fresh state (no steps taken, empty caches); the
+    /// context's statistics accumulate across runs.
+    pub fn simp_main(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
+        ctx.steps = 0;
+        ctx.cache.clear();
+        ctx.dsimp_cache.clear();
+        self.simp(ctx, e)
+    }
+
+    /// Lean's `Simp.simp` within a run, under simp's `Meta` configuration (`withSimpContext`'s `mkMetaConfig`):
+    /// reducible transparency, `zetaDelta` as configured, the let variables given as arguments unfolding regardless.
     pub fn simp(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         if self.m.is_proof(e) {
             return Ok(SRes::same(e));
@@ -836,8 +852,12 @@ impl<C: Core> Elab<C> {
     /// declarations to unfold, and orphan raw literals as `OfNat.ofNat`.
     fn reduce_step(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Expr> {
         if ctx.cfg.neutral {
-            if ctx.cfg.auto_unfold && let Some(c) = self.m.st_ref().const_name(self.m.st_ref().app_fn(e)) {
-                return Ok(self.simp_auto_unfold(ctx, c, e).unwrap_or(e));
+            if ctx.cfg.auto_unfold
+                && let Some(c) = self.m.st_ref().const_name(self.m.st_ref().app_fn(e))
+                && let Some(r) = self.simp_auto_unfold(ctx, c, e)
+            {
+                self.record_simp_theorem(ctx, super::simp_stats::Origin::decl(c));
+                return Ok(r);
             }
             return Ok(e);
         }
@@ -861,6 +881,7 @@ impl<C: Core> Elab<C> {
                 // even off a constructor (`unfoldProjInst?`).
                 if p.from_class && ctx.unfold.contains(&c) {
                     if let Some(r) = self.m.with_transparency(T::Instances, |m| m.unfold_definition(e)) {
+                        self.record_simp_theorem(ctx, super::simp_stats::Origin::decl(c));
                         return Ok(r);
                     }
                 }
@@ -880,6 +901,7 @@ impl<C: Core> Elab<C> {
             }
             if ctx.cfg.auto_unfold {
                 if let Some(r) = self.simp_auto_unfold(ctx, c, e) {
+                    self.record_simp_theorem(ctx, super::simp_stats::Origin::decl(c));
                     return Ok(r);
                 }
             } else if ctx.unfold.contains(&c) && !self.m.info().projections.contains_key(&c) {
@@ -898,6 +920,7 @@ impl<C: Core> Elab<C> {
                     let partial_ok = ctx.cfg.unfold_partial_app || self.m.find(sunfold).is_some();
                     if (partial_ok || arity <= args.len()) && self.m.info().red(c) != crate::info::Red::Irreducible {
                         if let Some(r) = self.m.unfold_definition_any(e) {
+                            self.record_simp_theorem(ctx, super::simp_stats::Origin::decl(c));
                             return Ok(r);
                         }
                     }
@@ -1044,6 +1067,10 @@ impl<C: Core> Elab<C> {
                 Ok(SRes { expr: self.m.st().mdata(kv, r.expr), proof: r.proof })
             }
             E::FVar(x) => {
+                // `reduceFVar`: a let variable unfolded because it was given is recorded as used.
+                if !ctx.cfg.zeta_delta && ctx.unfold_fvars.contains(&x) {
+                    self.record_simp_theorem(ctx, super::simp_stats::Origin::Fvar(x));
+                }
                 let d = self.m.fdecl(x);
                 match d.val {
                     // `getValue?`: not the value of a nondependent `let` (`have`).
@@ -1110,6 +1137,7 @@ impl<C: Core> Elab<C> {
         if self.m.find(t.name).is_none() {
             return Ok(None);
         }
+        self.record_congr_theorem(ctx, t.name);
         let thm = self.const_fresh(t.name);
         let ty = self.m.infer(thm)?;
         let n = self.expected_num_args(ty).0;
@@ -2057,8 +2085,8 @@ impl<C: Core> Elab<C> {
         let mut r = Ok(());
         for &x in xs {
             if self.m.is_proof(x) {
-                let name = self.m.fdecl(self.m.fvar_id(x)).name;
-                r = self.add_hyp_thm_as(ctx, x, false, false, Some(name), DEFAULT_PRIO);
+                let origin = super::simp_stats::Origin::Fvar(self.m.fvar_id(x));
+                r = self.add_hyp_thm_as(ctx, x, false, false, origin, DEFAULT_PRIO);
                 if r.is_err() {
                     break;
                 }
@@ -2324,7 +2352,10 @@ impl<C: Core> Elab<C> {
                         continue;
                     }
                     self.simp_last_unify_failed = false;
+                    let o = super::simp_stats::Origin::Decl { name: origin, post, inv };
+                    self.record_tried_simp_theorem(ctx, &o);
                     if let Some(r) = self.try_theorem(ctx, e, LocalProof::Const(proof), perm, rfl, extra)? {
+                        self.record_simp_theorem(ctx, o);
                         return Ok(Some(r));
                     }
                     if mvar_free && self.simp_last_unify_failed {
@@ -2333,19 +2364,32 @@ impl<C: Core> Elab<C> {
                 } else {
                     let (proof, perm, rfl, origin) = {
                         let t = &ctx.local[i as usize];
-                        (t.proof, t.perm, t.rfl, t.origin)
+                        (t.proof, t.perm, t.rfl, t.origin.clone())
                     };
                     let rfl = self.rfl_or_backward(rfl, proof);
-                    if rfl_only && !rfl || origin.is_some_and(|o| ctx.erased.contains(&o)) {
+                    if rfl_only && !rfl || self.origin_erased(ctx, &origin) {
                         continue;
                     }
+                    self.record_tried_simp_theorem(ctx, &origin);
                     if let Some(r) = self.try_theorem(ctx, e, proof, perm, rfl, extra)? {
+                        self.record_simp_theorem(ctx, origin);
                         return Ok(Some(r));
                     }
                 }
             }
         }
         Ok(None)
+    }
+
+    /// Lean's `SimpTheorems.isErased`: an erased declaration (an equation theorem with its definition), hypothesis
+    /// or other origin.
+    fn origin_erased(&self, ctx: &SimpCtx, o: &super::simp_stats::Origin) -> bool {
+        use super::simp_stats::Origin;
+        match *o {
+            Origin::Decl { name, .. } => ctx.erased.contains(&name) || self.is_eqn_thm(name).is_some_and(|d| ctx.erased.contains(&d)),
+            Origin::Fvar(x) => ctx.erased_fvars.contains(&x),
+            Origin::Stx { id, .. } | Origin::Other(id) => ctx.erased.contains(&id),
+        }
     }
 
     /// `thm.rfl || (backward.defeqAttrib.useBackward && thm.backwardRfl)`, which decides both whether `dsimp` may
@@ -3088,6 +3132,9 @@ impl<C: Core> Elab<C> {
             }
             // `reduceFVar`: a `let` variable given as an argument.
             E::FVar(x) if ctx.unfold_fvars.contains(&x) => {
+                if !ctx.cfg.zeta_delta {
+                    self.record_simp_theorem(ctx, super::simp_stats::Origin::Fvar(x));
+                }
                 let d = self.m.fdecl(x);
                 match d.val {
                     Some(v) if !d.nondep => return self.dsimp_go(ctx, v, depth + 1, cache),
@@ -3156,6 +3203,9 @@ impl<C: Core> Elab<C> {
             let (p, rest) = self.peel(e, extra);
             let s = self.lean_meta_simproc(&h, ctx, p)?;
             let add = |me: &mut Self, r: SRes| -> R<SRes> { rest.iter().try_fold(r, |r, &a| me.congr_fun_res(r, a)) };
+            if !matches!(s, Step::Continue(None)) {
+                self.record_simp_theorem(ctx, super::simp_stats::Origin::Decl { name: h.name, post, inv: false });
+            }
             match s {
                 Step::Continue(None) => {}
                 Step::Done(r) => return Ok(Some(Step::Done(add(self, r)?))),
@@ -3188,7 +3238,11 @@ impl<C: Core> Elab<C> {
             }
             let (p, rest) = self.peel(e, extra);
             let add = |me: &mut Self, r: SRes| SRes::same(me.m.st().apps(r.expr, &rest));
-            match self.lean_meta_dsimproc(&h, ctx, p)? {
+            let s = self.lean_meta_dsimproc(&h, ctx, p)?;
+            if !matches!(s, Step::Continue(None)) {
+                self.record_simp_theorem(ctx, super::simp_stats::Origin::Decl { name: h.name, post, inv: false });
+            }
+            match s {
                 Step::Continue(None) => {}
                 Step::Done(r) => return Ok(Some(Step::Done(add(self, r)))),
                 Step::Visit(r) => return Ok(Some(Step::Visit(add(self, r)))),
@@ -3354,7 +3408,7 @@ impl<C: Core> Elab<C> {
         let (t, lctx) = (d.ty, d.lctx);
         self.m.set_lctx(lctx);
         let t = self.m.instantiate_mvars(t);
-        let r = self.simp(ctx, t)?;
+        let r = self.simp_main(ctx, t)?;
         // `simpTargetCore`: a target simplified to `True` closes the goal, changed or not.
         if ctx.may_close_goal && self.is_true(r.expr) {
             let v = match r.proof {
@@ -3364,10 +3418,8 @@ impl<C: Core> Elab<C> {
             self.m.assign(g, v);
             return Ok(None);
         }
+        // `applySimpResultToTarget`: an unchanged target without a proof leaves the goal as it is.
         if self.eqv(ctx, r.expr, t) && r.proof.is_none() {
-            if ctx.cfg.fail_if_unchanged {
-                return err("simp made no progress");
-            }
             return Ok(Some(g));
         }
         let ng = self.new_goal_of(g, r.expr);
@@ -3541,7 +3593,7 @@ impl<C: Core> Elab<C> {
         if only {
             for n in ["eq_self", "iff_self"] {
                 let c = self.m.n(n);
-                self.add_local_thm(&mut ctx, c, false, false, Some(c), DEFAULT_PRIO)?;
+                self.add_local_thm(&mut ctx, c, false, false, DEFAULT_PRIO)?;
             }
         }
         for &n in &self.scope.erased_simp {
@@ -3588,6 +3640,14 @@ impl<C: Core> Elab<C> {
             if k == k_erase {
                 let id = it.arg(1);
                 let n = id.ident_name().unwrap_or(Name::ANON);
+                // `isLocalIdent?`: a hypothesis, erased as `.fvar` before its theorem is added.
+                if let Some((x, fs)) = self.resolve_local(n)
+                    && fs.is_empty()
+                {
+                    let x = self.m.fvar_id(x);
+                    ctx.erased_fvars.insert(x);
+                    continue;
+                }
                 match self.resolve_name(n, id.pre(), &[]) {
                     Ok(cs) if cs.len() == 1 => {
                         if let E::Const(c, _) = self.m.st_ref().get(cs[0].0) {
@@ -3623,8 +3683,9 @@ impl<C: Core> Elab<C> {
                         // Lean's origin `.stx (← mkFreshId) arg`, not `.fvar`: simplifying the hypothesis itself
                         // does not erase it (`simpGoal` erases `.fvar` origins, those of `[*]`).
                         let stx_origin = self.m.n("_simp_arg");
-                        let origin = self.m.st().names.num(stx_origin, ctx.local.len() as u64);
-                        self.add_hyp_thm_as(&mut ctx, x, inv, !post, Some(origin), DEFAULT_PRIO)?;
+                        let id = self.m.st().names.num(stx_origin, ctx.local.len() as u64);
+                        let origin = super::simp_stats::Origin::Stx { id, stx: it.clone() };
+                        self.add_hyp_thm_as(&mut ctx, x, inv, !post, origin, DEFAULT_PRIO)?;
                     } else if val.is_some() && !inv {
                         ctx.unfold_fvars.insert(id);
                     } else {
@@ -3675,7 +3736,10 @@ impl<C: Core> Elab<C> {
             let e = self.with_synthesize_stuck_tc(super::Postpone::No, true, |el| el.elab_term(&term, None, true, true))?;
             let e = self.m.instantiate_mvars(e);
             let (e, ps) = self.abstract_term_mvars(e)?;
-            self.add_term_thm(&mut ctx, e, ps, inv, !post, None, DEFAULT_PRIO)?;
+            // Origin `.stx (← mkFreshId) arg`.
+            let stx_origin = self.m.n("_simp_arg");
+            let id = self.m.st().names.num(stx_origin, ctx.local.len() as u64);
+            self.add_term_thm(&mut ctx, e, ps, inv, !post, super::simp_stats::Origin::Stx { id, stx: it.clone() }, DEFAULT_PRIO)?;
         }
         let _ = goal;
         self.lean_meta_simprocs(&mut ctx, only || !self.m.opts().simprocs, &lean_sets, &lean_listed)?;
@@ -3689,7 +3753,7 @@ impl<C: Core> Elab<C> {
         if let Some(ty) = self.m.find(c).map(|ci| ci.ty)
             && self.m.is_prop(ty)
         {
-            self.add_local_thm(ctx, c, inv, !post, Some(c), DEFAULT_PRIO)?;
+            self.add_local_thm(ctx, c, inv, !post, DEFAULT_PRIO)?;
             return Ok(true);
         }
         match self.m.find(c).map(|ci| ci.kind.clone()) {
@@ -3708,14 +3772,19 @@ impl<C: Core> Elab<C> {
                 let ignore = self.m.info().projections.contains_key(&c) || self.m.info().red(c) == crate::info::Red::Reducible;
                 let realized = if in_sets.is_none() && !ignore { self.eqns_for(c)? } else { None };
                 let eqns = in_sets.or(realized);
+                // `getEqnsFor?` registers the equations it returns.
+                if let Some(thms) = &eqns {
+                    self.register_eqn_thms(c, thms);
+                }
                 match eqns {
                     Some(thms) if !inv => {
+                        ctx.erased.remove(&c);
                         // More specific equations first, all below the default priority (as unfolding comes after
                         // rewriting); past 100 equations, priority 1 but for the last.
                         let n = thms.len();
                         for (i, t) in thms.into_iter().enumerate() {
                             let prio = if n > 100 { if i + 1 == n { 0 } else { 1 } } else { 100 - i as u32 };
-                            self.add_local_thm(ctx, t, false, !post, Some(c), prio)?;
+                            self.add_local_thm(ctx, t, false, !post, prio)?;
                         }
                         // `unfoldEvenWithEqns`: a definition with smart unfolding, or a non-recursive one, is unfolded
                         // too, where its equation theorems do not apply.
@@ -3736,7 +3805,7 @@ impl<C: Core> Elab<C> {
                 return Ok(true);
             }
             Some(_) => {
-                self.add_local_thm(ctx, c, inv, !post, Some(c), DEFAULT_PRIO)?;
+                self.add_local_thm(ctx, c, inv, !post, DEFAULT_PRIO)?;
                 return Ok(true);
             }
             _ => {}
@@ -3798,7 +3867,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn add_local_thm_pub(&mut self, ctx: &mut SimpCtx, c: Name) -> R<()> {
-        self.add_local_thm(ctx, c, false, false, Some(c), DEFAULT_PRIO)
+        self.add_local_thm(ctx, c, false, false, DEFAULT_PRIO)
     }
 
     /// `add_local_thm` of each declaration of `decls` (name, `←`, post, priority), as its own origin. Into a context
@@ -3829,7 +3898,7 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         for &(c, inv, post, prio) in decls {
-            self.add_local_thm(ctx, c, inv, !post, Some(c), prio)?;
+            self.add_local_thm(ctx, c, inv, !post, prio)?;
         }
         if !fresh {
             return Ok(());
@@ -3878,12 +3947,12 @@ impl<C: Core> Elab<C> {
         current.as_ref().is_some_and(|c| std::rc::Rc::ptr_eq(c, found)) || self.m.shared_readable_without_aux(found)
     }
 
-    pub(crate) fn add_local_thm(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
+    /// The theorems of constant `c` (`mkSimpTheoremsFromConst`), all of origin `.decl c`.
+    pub(crate) fn add_local_thm(&mut self, ctx: &mut SimpCtx, c: Name, inv: bool, pre: bool, prio: u32) -> R<()> {
         ctx.erased_dir.insert((c, !inv));
         // `SimpTheorems.addSimpTheorem`: an added theorem is no longer erased (an `attribute [-simp]` of the scope).
-        if let Some(o) = origin {
-            ctx.erased.remove(&o);
-        }
+        ctx.erased.remove(&c);
+        let origin = super::simp_stats::Origin::Decl { name: c, post: !pre, inv };
         // A constant's theorems depend on the environment only, so they are shared with later declarations.
         let thms = match self.cached_const_thms(c, inv) {
             Some(t) => t,
@@ -3915,7 +3984,7 @@ impl<C: Core> Elab<C> {
             };
             let i = ctx.local.len() as u32;
             if pre { ctx.local_pre.insert(keys, i) } else { ctx.local_post.insert(keys, i) }
-            ctx.local.push(LocalThm { proof, perm: *perm, rfl, origin, keys: keys.clone(), prio });
+            ctx.local.push(LocalThm { proof, perm: *perm, rfl, origin: origin.clone(), keys: keys.clone(), prio });
         }
         Ok(())
     }
@@ -3978,7 +4047,7 @@ impl<C: Core> Elab<C> {
         let Some((keys, perm)) = self.local_proof_keys_val(proof)? else { return Ok(()) };
         let i = ctx.local.len() as u32;
         if pre { ctx.local_pre.insert(&keys, i) } else { ctx.local_post.insert(&keys, i) }
-        ctx.local.push(LocalThm { proof, perm, rfl: false, origin: Some(c), keys, prio: DEFAULT_PRIO });
+        ctx.local.push(LocalThm { proof, perm, rfl: false, origin: super::simp_stats::Origin::Decl { name: c, post: !pre, inv: false }, keys, prio: DEFAULT_PRIO });
         Ok(())
     }
 
@@ -4096,8 +4165,8 @@ impl<C: Core> Elab<C> {
 
     fn add_hyp_thm(&mut self, ctx: &mut SimpCtx, h: Expr, inv: bool, pre: bool) -> R<()> {
         let origin = match self.m.st_ref().get(h) {
-            E::FVar(x) => Some(self.m.fdecl(x).name),
-            _ => None,
+            E::FVar(x) => super::simp_stats::Origin::Fvar(x),
+            _ => super::simp_stats::Origin::Other(Name::ANON),
         };
         self.add_hyp_thm_as(ctx, h, inv, pre, origin, DEFAULT_PRIO)
     }
@@ -4107,20 +4176,20 @@ impl<C: Core> Elab<C> {
         self.add_hyp_thm(ctx, h, false, false)
     }
 
-    pub(crate) fn add_hyp_thm_as(&mut self, ctx: &mut SimpCtx, h: Expr, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
+    pub(crate) fn add_hyp_thm_as(&mut self, ctx: &mut SimpCtx, h: Expr, inv: bool, pre: bool, origin: super::simp_stats::Origin, prio: u32) -> R<()> {
         let ps = self.m.st().lv.list(&[]);
         self.add_term_thm(ctx, h, ps, inv, pre, origin, prio)
     }
 
     /// The theorems of the term `h` over the universe parameters `ps`.
-    fn add_term_thm(&mut self, ctx: &mut SimpCtx, h: Expr, ps: Levels, inv: bool, pre: bool, origin: Option<Name>, prio: u32) -> R<()> {
+    fn add_term_thm(&mut self, ctx: &mut SimpCtx, h: Expr, ps: Levels, inv: bool, pre: bool, origin: super::simp_stats::Origin, prio: u32) -> R<()> {
         for (p, _) in self.preprocess(h, inv)? {
             let Some((keys, perm)) = self.thm_keys(p, ctx.cfg.zeta_delta, ctx.index_zeta_set.clone(), ctx.cfg.iota)? else { continue };
             // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`.
             let keys = no_index_at_args(&keys);
             let i = ctx.local.len() as u32;
             if pre { ctx.local_pre.insert(&keys, i) } else { ctx.local_post.insert(&keys, i) }
-            ctx.local.push(LocalThm { proof: LocalProof::Term(p, ps), perm, rfl: false, origin, keys, prio });
+            ctx.local.push(LocalThm { proof: LocalProof::Term(p, ps), perm, rfl: false, origin: origin.clone(), keys, prio });
         }
         Ok(())
     }
@@ -4182,30 +4251,19 @@ impl<C: Core> Elab<C> {
         let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), g, false)?;
         ctx.disch = Self::discharger(&stx.arg(2));
         let loc = stx.arg(5);
-        self.simp_location(&mut ctx, &loc, goals)
+        self.simp_location(&mut ctx, &loc, goals)?;
+        Ok(())
     }
 
-    pub(super) fn simp_location_pub(&mut self, ctx: &mut SimpCtx, loc: &Syntax, goals: &mut Vec<u32>) -> R<()> {
-        self.simp_location(ctx, loc, goals)
-    }
-
-    fn simp_location(&mut self, ctx: &mut SimpCtx, loc: &Syntax, goals: &mut Vec<u32>) -> R<()> {
+    /// Lean's `simpLocation`: `simpGoal` on the main goal at the location's hypotheses (at `*`, the nondependent
+    /// propositional ones) and its target; the main goal replaced by the result. The run's statistics.
+    pub(crate) fn simp_location(&mut self, ctx: &mut SimpCtx, loc: &Syntax, goals: &mut Vec<u32>) -> R<super::simp_stats::SimpStats> {
         let g = self.main_goal_pub(goals)?;
-        if loc.nargs() == 0 {
-            let r = self.simp_target(ctx, g)?;
-            match r {
-                None => {
-                    goals.remove(0);
-                }
-                Some(ng) => goals[0] = ng,
-            }
-            return Ok(());
-        }
-        let location = self.expand_location(loc);
         let mut hyps: Vec<u32> = Vec::new();
         let target;
         let lctx = self.m.mdecl(g).lctx;
         self.m.set_lctx(lctx);
+        let location = if loc.nargs() == 0 { Some((Vec::new(), true)) } else { self.expand_location(loc) };
         if location.is_none() {
             // Lean's `simpLocation` at `*`: `getNondepPropHyps`, inaccessible ones included.
             hyps = self.nondep_prop_hyps(g);
@@ -4219,21 +4277,31 @@ impl<C: Core> Elab<C> {
             }
             target = t;
         }
-        match self.simp_at_hyps(ctx, g, &hyps, target)? {
-            Some(ng) => goals[0] = ng,
+        let (r, stats) = self.simp_goal(ctx, g, target, &hyps, Default::default())?;
+        match r {
+            Some((_, ng)) => goals[0] = ng,
             None => { goals.remove(0); }
         }
-        Ok(())
+        Ok(stats)
     }
 
-    fn simp_at_hyps(&mut self, ctx: &mut SimpCtx, g: u32, hyps: &[u32], target: bool) -> R<Option<u32>> {
+    /// Lean's `simpGoal`: the hypotheses `hyps` and (when `target`) the target of `g` simplified, the statistics
+    /// `stats` extended. `None` when the goal closed, else the hypotheses asserted anew and the new goal.
+    pub(crate) fn simp_goal(&mut self, ctx: &mut SimpCtx, g: u32, target: bool, hyps: &[u32], stats: super::simp_stats::SimpStats)
+        -> R<(Option<(Vec<u32>, u32)>, super::simp_stats::SimpStats)> {
+        ctx.stats = stats;
+        let r = self.simp_goal_core(ctx, g, hyps, target);
+        let stats = std::mem::take(&mut ctx.stats);
+        Ok((r?, stats))
+    }
+
+    fn simp_goal_core(&mut self, ctx: &mut SimpCtx, g: u32, hyps: &[u32], target: bool) -> R<Option<(Vec<u32>, u32)>> {
         let lctx = self.m.mdecl(g).lctx;
-        // Lean's `simpGoal`: every hypothesis simplified in `g`'s context; one with a proof asserted afterwards
-        // (`assertHypotheses`, the old ones cleared by `tryClearMany`), one without replaced in place
-        // (`replaceLocalDeclDefEq`), here by new variables, `sub` mapping `g`'s variables to `cur`'s.
-        let fail = ctx.cfg.fail_if_unchanged;
-        ctx.cfg.fail_if_unchanged = false;
+        // Every hypothesis simplified in `g`'s context; one with a proof asserted afterwards (`assertHypotheses`, the
+        // old ones cleared by `tryClearMany`), one without replaced in place (`replaceLocalDeclDefEq`), here by new
+        // variables, `sub` mapping `g`'s variables to `cur`'s.
         let mut cur = g;
+        let mut asserted = Vec::new();
         let mut sub = super::goal::FVarSubst::default();
         let mut to_assert: Vec<(Name, Expr, Expr)> = Vec::new();
         let mut replaced = Vec::new();
@@ -4244,16 +4312,12 @@ impl<C: Core> Elab<C> {
                 (d.name, d.ty)
             };
             let ty = self.m.instantiate_mvars(ty);
-            // A hypothesis is simplified without itself as a theorem.
-            let fresh = ctx.erased.insert(name);
-            ctx.cache.clear();
-            ctx.dsimp_cache.clear();
-            let r = self.simp(ctx, ty);
+            // A hypothesis is simplified without itself as a theorem (`eraseTheorem (.fvar fvarId)`).
+            let fresh = ctx.erased_fvars.insert(x);
+            let r = self.simp_main(ctx, ty);
             if fresh {
-                ctx.erased.remove(&name);
+                ctx.erased_fvars.remove(&x);
             }
-            ctx.cache.clear();
-            ctx.dsimp_cache.clear();
             let r = r?;
             let xe = self.m.st().fvar(x);
             match r.proof {
@@ -4313,7 +4377,9 @@ impl<C: Core> Elab<C> {
             self.m.assign(cur, v);
             let ng = self.mvar_id(ng);
             let names: Vec<Name> = hs.iter().map(|h| h.0).collect();
-            cur = self.intro_n(ng, hs.len(), &names, false, true)?.1;
+            let (xs, ng) = self.intro_n(ng, hs.len(), &names, false, true)?;
+            asserted = xs;
+            cur = ng;
         }
         // `tryClearMany`: the hypotheses not replaced, last first.
         for &x in hyps.iter().rev() {
@@ -4326,10 +4392,10 @@ impl<C: Core> Elab<C> {
             self.goal_type(cur);
             cur = self.try_clear(cur, x2);
         }
-        if fail && cur == g {
-            return err("simp made no progress");
+        if ctx.cfg.fail_if_unchanged && cur == g {
+            return err("`simp` made no progress");
         }
-        Ok(Some(cur))
+        Ok(Some((asserted, cur)))
     }
 
     /// `mkFalseElim`: goal `g` closed by `h : False`, a term over the variables `sub` maps to `g`'s.
@@ -4359,7 +4425,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let ty = self.m.fdecl(x).ty;
         let ty = self.m.instantiate_mvars(ty);
-        let r = self.simp(ctx, ty)?;
+        let r = self.simp_main(ctx, ty)?;
         if self.eqv(ctx, r.expr, ty) && r.proof.is_none() {
             return Ok(HypResult::Same);
         }
@@ -4423,22 +4489,43 @@ impl<C: Core> Elab<C> {
     /// until nothing changes, then the target. The changed hypotheses (and those after the first
     /// changed one) are asserted anew and the old ones cleared where possible.
     pub(super) fn tac_simp_all(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
-        struct Entry {
-            fvar: u32,
-            name: Name,
-            id: Name,
-            orig: Expr,
-            ty: Expr,
-            proof: Expr,
-        }
         let g = self.main_goal_pub(goals)?;
         let only = stx.arg(3).nargs() > 0;
         // `Simp.ConfigCtx`: `contextual` unless the configuration says otherwise.
         let cfg = self.simp_config_from(&stx.arg(1), SimpCfg { contextual: true, ..SimpCfg::default() })?;
         let mut ctx = self.simp_ctx_with(cfg, only, &stx.arg(4), g, false)?;
         ctx.disch = Self::discharger(&stx.arg(2));
+        match self.simp_all(&mut ctx, g, Default::default())?.0 {
+            None => {
+                goals.remove(0);
+            }
+            Some(ng) => goals[0] = ng,
+        }
+        Ok(())
+    }
+
+    /// Lean's `simpAll`: the goal `g`'s propositional hypotheses as theorems, each nondependent one simplified by the
+    /// others until nothing changes, then the target; the changed hypotheses (and those after the first changed one)
+    /// asserted anew and the old ones cleared where possible. `None` when the goal closed; the statistics `stats`
+    /// extended.
+    pub(crate) fn simp_all(&mut self, ctx: &mut SimpCtx, g: u32, stats: super::simp_stats::SimpStats)
+        -> R<(Option<u32>, super::simp_stats::SimpStats)> {
+        ctx.stats = stats;
+        let r = self.simp_all_core(ctx, g);
+        let stats = std::mem::take(&mut ctx.stats);
+        Ok((r?, stats))
+    }
+
+    fn simp_all_core(&mut self, ctx: &mut SimpCtx, g: u32) -> R<Option<u32>> {
+        struct Entry {
+            fvar: u32,
+            name: Name,
+            id: super::simp_stats::Origin,
+            orig: Expr,
+            ty: Expr,
+            proof: Expr,
+        }
         let fail = ctx.cfg.fail_if_unchanged;
-        ctx.cfg.fail_if_unchanged = false;
         let target = self.goal_type(g);
         let xs = self.local_hyps();
         let id_base = self.m.n("_simp_all");
@@ -4449,13 +4536,12 @@ impl<C: Core> Elab<C> {
                 let d = self.m.fdecl(x);
                 (d.ty, d.name)
             };
-            if ctx.erased.contains(&name) || !self.m.is_prop(ty) {
+            if ctx.erased_fvars.contains(&x) || !self.m.is_prop(ty) {
                 continue;
             }
             let h = self.m.st().fvar(x);
-            let id = self.m.st().names.num(id_base, next_id);
-            next_id += 1;
-            self.add_hyp_thm_as(&mut ctx, h, false, false, Some(id), DEFAULT_PRIO)?;
+            let id = super::simp_stats::Origin::Fvar(x);
+            self.add_hyp_thm_as(ctx, h, false, false, id.clone(), DEFAULT_PRIO)?;
             let dep = self.mentions(target, x) || xs.iter().any(|&y| y != x && {
                 let t = self.m.fdecl(y).ty;
                 self.mentions(t, x)
@@ -4465,19 +4551,17 @@ impl<C: Core> Elab<C> {
                 entries.push(Entry { fvar: x, name, id, orig: ty, ty, proof: h });
             }
         }
-        let fvar_ids: Vec<Name> = entries.iter().map(|e| e.id).collect();
         let mut cur = g;
         let closed = 'run: loop {
             let mut modified = false;
             for i in 0..entries.len() {
-                let (id, ty, proof) = (entries[i].id, entries[i].ty, entries[i].proof);
-                let fresh = ctx.erased.insert(id);
-                ctx.cache.clear();
-                ctx.dsimp_cache.clear();
+                let (ty, proof) = (entries[i].ty, entries[i].proof);
+                // The entry is not a theorem while it is simplified (`eraseTheorem entry.id`).
+                let fresh = ctx.erase_origin(&entries[i].id);
                 self.goal_type(cur);
-                let r = self.simp(&mut ctx, ty);
+                let r = self.simp_main(ctx, ty);
                 if fresh {
-                    ctx.erased.remove(&id);
+                    ctx.unerase_origin(&entries[i].id);
                 }
                 let r = r?;
                 let proof2 = match r.proof {
@@ -4491,25 +4575,24 @@ impl<C: Core> Elab<C> {
                     self.m.assign(cur, v);
                     break 'run true;
                 }
-                if !self.eqv(&mut ctx, r.expr, ty) {
+                if !self.eqv(ctx, r.expr, ty) {
                     // `applySimpResult`: a change without a proof is a type hint.
                     let proof2 = if r.proof.is_none() { self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[r.expr, proof2]) } else { proof2 };
-                    // The hypothesis as it was is no longer a theorem; its new form is, by a new id.
-                    ctx.erased.insert(fvar_ids[i]);
-                    let id2 = self.m.st().names.num(id_base, next_id);
+                    // The hypothesis as it was is no longer a theorem (`eraseTheorem (.fvar entry.fvarId)`); its new
+                    // form is, by a new id (`.other (← mkFreshId)`).
+                    ctx.erased_fvars.insert(entries[i].fvar);
+                    let id2 = super::simp_stats::Origin::Other(self.m.st().names.num(id_base, next_id));
                     next_id += 1;
                     let hint = self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[r.expr, proof2]);
-                    self.add_hyp_thm_as(&mut ctx, hint, false, false, Some(id2), DEFAULT_PRIO)?;
+                    self.add_hyp_thm_as(ctx, hint, false, false, id2.clone(), DEFAULT_PRIO)?;
                     entries[i].ty = r.expr;
                     entries[i].proof = proof2;
                     entries[i].id = id2;
                     modified = true;
                 }
             }
-            ctx.cache.clear();
-            ctx.dsimp_cache.clear();
             let before = self.m.mdecl(cur).ty;
-            match self.simp_target(&mut ctx, cur)? {
+            match self.simp_target(ctx, cur)? {
                 None => break true,
                 Some(ng) => {
                     if ng != cur || self.m.mdecl(ng).ty != before {
@@ -4523,8 +4606,7 @@ impl<C: Core> Elab<C> {
             }
         };
         if closed {
-            goals.remove(0);
-            return Ok(());
+            return Ok(None);
         }
         // `assertHypotheses` then `tryClearMany`.
         let mut assert = Vec::new();
@@ -4561,8 +4643,7 @@ impl<C: Core> Elab<C> {
                 out = g2;
             }
         }
-        goals[0] = out;
-        Ok(())
+        Ok(Some(out))
     }
 
     /// `unfold ids (at loc)?` (Lean's `evalUnfold`): each declaration by `Meta.unfold`, each `let`
@@ -4606,7 +4687,7 @@ impl<C: Core> Elab<C> {
     fn unfold_local_decl(&mut self, ctx: &mut SimpCtx, g: u32, x: u32) -> R<u32> {
         let ty = self.m.fdecl(x).ty;
         let ty = self.m.instantiate_mvars(ty);
-        let r = self.simp(ctx, ty)?;
+        let r = self.simp_main(ctx, ty)?;
         if r.expr == ty && r.proof.is_none() {
             return err("unfold: failed to unfold the hypothesis");
         }
@@ -4676,7 +4757,7 @@ impl<C: Core> Elab<C> {
         if using.nargs() == 0 {
             let this = self.m.n("this");
             if let Some(x) = self.m.ctx_find_name(lctx, this) {
-                let Some(g) = self.simp_at_hyps(&mut ctx, ng, &[x], false)? else {
+                let Some((_, g)) = self.simp_goal(&mut ctx, ng, false, &[x], Default::default())?.0 else {
                     goals.remove(0);
                     return Ok(());
                 };
@@ -4698,7 +4779,7 @@ impl<C: Core> Elab<C> {
         let copy = self.new_goal_of(ng, t);
         let noted = self.assert_hyp(self.mvar_id(copy), name, ty, e)?;
         let (xs, noted) = self.intro_n(noted, 1, &[], false, true)?;
-        if let Some(g) = self.simp_at_hyps(&mut ctx, noted, &xs, false)? {
+        if let Some((_, g)) = self.simp_goal(&mut ctx, noted, false, &xs, Default::default())?.0 {
             let target = self.goal_type(g);
             let h = self.elab(&Syntax::ident(name), Some(target))?;
             self.synthesize(super::Postpone::No)?;

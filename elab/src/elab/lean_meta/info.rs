@@ -30,6 +30,7 @@ pub struct Fns {
     tactic_info: u32,
     macro_expansion_info: u32,
     field_info: u32,
+    field_completion: u32,
     fvar_alias_info: u32,
     body_info: u32,
     command_ctx: u32,
@@ -60,6 +61,7 @@ impl Fns {
             tactic_info: f("Leap.tacticInfo"),
             macro_expansion_info: f("Leap.macroExpansionInfo"),
             field_info: f("Leap.fieldInfo"),
+            field_completion: f("Leap.fieldCompletion"),
             fvar_alias_info: f("Leap.fvarAliasInfo"),
             body_info: f("Leap.bodyInfo"),
             command_ctx: f("Leap.commandCtx"),
@@ -463,6 +465,13 @@ impl Conv {
                 let lctx = self.lctx(rt, *lctx)?;
                 let (stx, output) = (self.syntax(rt, stx), self.syntax(rt, output));
                 call(rt, f.macro_expansion_info, &[lctx as u64, stx as u64, output as u64])
+            }
+            Info::FieldCompletion { stx, name, lctx, structure } => {
+                let stx = self.syntax(rt, stx);
+                let name = syntax::lean_name(&mut rt.host, *name);
+                let lctx = self.lctx(rt, *lctx)?;
+                let structure = syntax::lean_name(&mut rt.host, *structure);
+                call(rt, f.field_completion, &[stx as u64, name as u64, lctx as u64, structure as u64])
             }
             Info::Field { proj, field, lctx, val, stx } => {
                 let (proj, field) = (syntax::lean_name(&mut rt.host, *proj), syntax::lean_name(&mut rt.host, *field));
