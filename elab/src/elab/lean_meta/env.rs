@@ -2635,6 +2635,8 @@ pub struct IrDifference {
     pub extra: Vec<String>,
     pub differ: Vec<String>,
     pub extensions: Vec<String>,
+    /// The first differing declarations as Lean prints them (`declToString`): name, ours, stock's.
+    pub shown: Vec<(String, String, String)>,
 }
 
 impl IrDifference {
@@ -2678,7 +2680,22 @@ pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDiffe
             for &d in &a {
                 match by_name.get(&name(d)) {
                     None => out.extra.push(name(d)),
-                    Some(&e) if !same_object(d, e, &mut seen) => out.differ.push(name(d)),
+                    Some(&e) if !same_object(d, e, &mut seen) => {
+                        out.differ.push(name(d));
+                        if out.shown.len() < 5 {
+                            let f = rt.find_str("Lean.IR.declToString").expect("Lean.IR.declToString");
+                            let mut show = |x: O| -> R<String> {
+                                inc(x);
+                                let s = rt.call(f, &[x as u64])? as O;
+                                let t = unsafe { str_ref(s) }.to_string();
+                                dec(s);
+                                Ok(t)
+                            };
+                            let tr = |lean_rt::interp::Trap(t)| t;
+                            let (p, q) = (show(d).map_err(tr)?, show(e).map_err(tr)?);
+                            out.shown.push((name(d), p, q));
+                        }
+                    }
                     Some(_) => {}
                 }
             }
