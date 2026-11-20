@@ -948,7 +948,6 @@ def emitConstant (o : MetaOut) (n : Name) : CoreM Unit := do
     o.emit <| ("noConfusion", j) :: match info with
       | .regular arity lhs rhs => [("arity", toJson arity), ("lhs", toJson lhs), ("rhs", toJson rhs)]
       | .perCtor arity fields => [("arity", toJson arity), ("fields", toJson fields)]
-  if Meta.recExt.isTagged env n then o.emit [("recursive", j)]
   if let some info := Elab.Structural.eqnInfoExt.find? env n then
     o.emit [("structuralRec", j), ("recArgPos", info.recArgPos)]
   if (Elab.WF.eqnInfoExt.find? env n).isSome then o.emit [("wfRec", j)]
@@ -1031,6 +1030,8 @@ def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Uni
       | .heq => "heq"
       | .subsingletonInst => "subsingletonInst"
     o.emit [("congrKinds", nameToJson n), ("kinds", toJson kinds)]
+  for n in Meta.recExt.getModuleEntries env i do
+    o.emit [("recursive", nameToJson n)]
   for (n, info) in Meta.funIndInfoExt.getModuleEntries env i do
     let params := info.params.map fun k => match k with
       | .dropped => "dropped"
