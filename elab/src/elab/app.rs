@@ -1500,13 +1500,25 @@ mod replay_tests {
         let goal = el.mvar_id(hole);
         let kept = el.m.n("kept");
         let discarded = el.m.n("discarded");
+        let permanent = el.m.n("permanent");
+        let temporary = el.m.n("temporary");
+        let declare = |el: &mut Elab<Meta>, name| {
+            el.m.add_const(crate::env::Const { name, lparams: vec![], ty: prop,
+                kind: crate::env::Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        };
         let add = |el: &mut Elab<Meta>, name| {
             el.add_aux_decl(AuxDecl { name, lparams: vec![], ty: prop, value: prop, kind: AuxKind::Axiom,
                 exported: Exported::AsIs, unsafe_: false }, None, Some(Red::Reducible));
         };
         let stx = Syntax::missing();
+        let pending = el.m.n("checkBeforeTactic");
+        el.m.kernel_pending.push(pending);
         let initial = el.save_elab();
+        el.m.kernel_pending.clear();
+        el.m.kernel_pending.push(permanent);
         add(&mut el, kept);
+        declare(&mut el, permanent);
+        let queue = el.m.kernel_pending.clone();
         let proof = el.m.st.cnst(kept, &[]);
         el.m.assign(goal, proof);
         el.log_at(&stx, Severity::Information, "current".into()).unwrap();
@@ -1515,7 +1527,11 @@ mod replay_tests {
                 assert!(el.m.aux.get(kept).is_none());
                 assert!(!el.m.is_assigned(goal));
                 assert_eq!(el.messages.len(), 0);
+                assert!(el.m.env.get(permanent).is_none());
+                assert_eq!(el.m.kernel_pending.as_slice(), &[pending]);
+                declare(el, temporary);
                 add(el, discarded);
+                el.m.kernel_pending.clear();
                 let temporary = el.m.st.cnst(discarded, &[]);
                 el.m.assign(goal, temporary);
                 el.log_at(&stx, Severity::Error, "replay".into())?;
@@ -1529,7 +1545,10 @@ mod replay_tests {
             assert_eq!(el.aux_decls[0].name, kept);
             assert!(!el.branch_decls.contains(&kept));
             assert_eq!(el.m.info().red.get(&kept), Some(&Red::Reducible));
-            assert!(!el.m.info().red.contains_key(&discarded));
+            assert!(el.m.info().red.get(&discarded).is_none());
+            assert!(el.m.env.get(permanent).is_some());
+            assert!(el.m.env.get(temporary).is_none());
+            assert_eq!(el.m.kernel_pending, queue);
             assert_eq!(el.messages.iter().map(|m| &*m.text).collect::<Vec<_>>(), ["current"]);
         }
     }
