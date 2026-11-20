@@ -91,6 +91,19 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
         opens as u64, bx(scope) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
         config_key, decl_name as u64, levels as u64, autos as u64, section as u64];
     args.extend(var_arrays);
+    // `Scope.header`, `includedVars`, `omittedVars`, and for a command the scopes around this one.
+    let header = super::scopes::current_header_string(rt);
+    let (includes, omits) = { let s = &rt.host.elab().scope; (s.includes.clone(), s.omits.clone()) };
+    let to_list = |rt: &mut Rt<H<C>>, ns: &[crate::name::Name]| ns.iter().rev().fold(bx(0), |l, &n| unsafe {
+        let c = alloc_ctor(1, 2, 0);
+        ctor_set(c, 0, syntax::lean_name(&mut rt.host, n));
+        ctor_set(c, 1, l);
+        c
+    });
+    let includes = to_list(rt, &includes);
+    let omits = to_list(rt, &omits);
+    let outer = if input.command { super::scopes::outer(rt)? } else { bx(0) };
+    args.extend([mk_string(&header) as u64, includes as u64, omits as u64, outer as u64]);
     args.extend(flags.iter().map(|&b| b as u64));
     Ok(rt.call(f, &args)? as O)
 }
@@ -122,40 +135,21 @@ pub(super) fn decode_levels<C: Core>(rt: &mut Rt<H<C>>, mut list: O) -> Vec<crat
     names
 }
 
-/// What a section variable's Lean values are made from: its names, binder kind and its binder type's syntax, the
-/// same tree (held, so that its identity stays its own).
-pub(super) type VarKey = (crate::name::Name, crate::name::Name, crate::expr::BI, bool, crate::syntax::Syntax);
-
-fn same_var(a: &VarKey, b: &VarKey) -> bool {
-    (a.0, a.1, a.2, a.3, a.4.1) == (b.0, b.1, b.2, b.3, b.4.1) && std::rc::Rc::ptr_eq(&a.4.0, &b.4.0)
-}
-
-/// `Scope.varDecls` and `varUIds` (names, binder types, binder kinds, unique names), owned: the scope's section
-/// variables, which Lean's `runTermElabM` elaborates. Frames of one scope share them.
-fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> [O; 4] {
-    let keys: Vec<VarKey> = rt.host.elab().scope.vars.iter()
-        .map(|v| (v.name, v.uid, v.bi, v.anonymous, v.ty.clone())).collect();
-    if let Some((k, arrays)) = &rt.host.section_vars && k.len() == keys.len() && k.iter().zip(&keys).all(|(a, b)| same_var(a, b)) {
+/// `Scope.varDecls` and `varUIds`, owned: the scope's `variable` binders as written and their unique names, which
+/// Lean's `runTermElabM` elaborates. Frames of one scope share them.
+fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> [O; 2] {
+    let (decls, uids) = { let s = &rt.host.elab().scope; (s.var_decls.clone(), s.var_uids.clone()) };
+    if let Some(((k, u), arrays)) = &rt.host.section_vars
+        && *u == uids && k.len() == decls.len() && k.iter().zip(&decls).all(|(a, b)| std::rc::Rc::ptr_eq(&a.0, &b.0) && a.1 == b.1)
+    {
         for &a in arrays { inc(a); }
         return *arrays;
     }
-    let vars = rt.host.elab().scope.vars.clone();
-    let mut var_arrays: [Vec<O>; 4] = Default::default();
-    for v in &vars {
-        let bi = match v.bi {
-            crate::expr::BI::Default => 0,
-            crate::expr::BI::Implicit => 1,
-            crate::expr::BI::StrictImplicit => 2,
-            crate::expr::BI::Inst => 3,
-        };
-        var_arrays[0].push(syntax::lean_name(&mut rt.host, v.name));
-        var_arrays[1].push(syntax::to_lean(&mut rt.host, &v.ty));
-        var_arrays[2].push(bx(bi * 2 + v.anonymous as usize));
-        var_arrays[3].push(syntax::lean_name(&mut rt.host, v.uid));
-    }
-    let arrays = var_arrays.map(|a| lean_rt::prims::array::mk_array(&a));
+    let ds: Vec<O> = decls.iter().map(|d| syntax::to_lean(&mut rt.host, d)).collect();
+    let us: Vec<O> = uids.iter().map(|&u| syntax::lean_name(&mut rt.host, u)).collect();
+    let arrays = [lean_rt::prims::array::mk_array(&ds), lean_rt::prims::array::mk_array(&us)];
     for &a in &arrays { inc(a); }
-    if let Some((_, old)) = rt.host.section_vars.replace((keys, arrays)) {
+    if let Some((_, old)) = rt.host.section_vars.replace(((decls, uids), arrays)) {
         for o in old { dec(o); }
     }
     arrays

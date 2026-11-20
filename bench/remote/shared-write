@@ -6,7 +6,11 @@
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 [ $# -gt 0 ] || { echo "usage: shared-write CMD..." >&2; exit 2; }
-echo $$ > "$R/shared.pending"
+# Each waiting or running writer marks itself in shared.pending.d (readers wait while a marked writer lives) and
+# removes only its own mark, so that one writer's end does not hide the next.
+mkdir -p "$R/shared.pending.d"
+touch "$R/shared.pending.d/$$"
+trap 'rm -f "$R/shared.pending.d/$$"' EXIT
 exec {fd}>> "$R/shared.lock"
 flock -n "$fd" || { say "waiting for the jobs reading the shared data"; flock "$fd"; }
 say "regenerating shared data (generation $(shared_generation) until it ends)"
@@ -14,6 +18,5 @@ status=0
 REMOTE_SHARED_WRITER=1 REMOTE_PRIORITY=1 "$@" || status=$?
 gen=$(( $(shared_generation) + 1 ))
 echo "$gen" > "$R/shared-generation.tmp" && mv "$R/shared-generation.tmp" "$R/shared-generation"
-rm -f "$R/shared.pending"
 say "shared data generation $gen (the command exited $status)"
 exit $status
