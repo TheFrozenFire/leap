@@ -266,7 +266,7 @@ impl<C: Core> Elab<C> {
         if self.is_marked_meta(ind.name)? {
             self.mark_meta(aux);
         }
-        self.compile_published(aux)?;
+        self.compile_published(&[aux])?;
         self.equation_views.enable(aux, &self.m.info().red);
         // The instance command (`mkInstanceCmdWith`).
         let inhabited = {
