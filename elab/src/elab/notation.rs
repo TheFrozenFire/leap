@@ -317,6 +317,9 @@ impl<C: Core> Elab<C> {
         if k == kk.struct_inst {
             return self.elab_struct_inst(stx, expected);
         }
+        if k == kk.struct_inst_default {
+            return self.elab_struct_inst_default(expected);
+        }
         if k == kk.let_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
             if self.m.find_user_mvar(id).is_some() {
