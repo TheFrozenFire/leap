@@ -1040,8 +1040,9 @@ mod structural_source_tests {
             assert!(std::ptr::eq(base.get(i), base.get(i)));
             assert_eq!(base.get(i).all(), cs[i].all());
         }
-        assert!(matches!(base.get(4).kind, Kind::Def { partial: true, .. }));
-        assert_eq!(base.get(3).all(), &[Name(3)]);
+        let at = |n: u32| cs.iter().position(|c| c.name == Name(n)).unwrap();
+        assert!(matches!(base.get(at(4)).kind, Kind::Def { partial: true, .. }));
+        assert_eq!(base.get(at(3)).all(), &[Name(3)]);
     }
 
     #[test]
