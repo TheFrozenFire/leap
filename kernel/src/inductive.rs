@@ -959,7 +959,7 @@ fn check_type_formers(
         if count - np != i.indices {
             return Err("inductive arity metadata mismatch".into());
         }
-        let l = ck.sort(ty)?;
+        let l = ck.ensure_sort(ty)?;
         if idx == 0 {
             result = l;
         } else if !ck.en.t.level_eq(l, result) {
