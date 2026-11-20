@@ -598,7 +598,7 @@ impl<C: Core> Elab<C> {
         let (cond, then, els) = (stx.arg(1), stx.arg(3), stx.arg(5).arg(1));
         let ti = self.control_info_seq(&then)?;
         let ei = self.control_info_seq(&els)?;
-        let info = ti.alternative(&ei);
+        let info = ti.alternative(ei);
         let caller = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>, dec: DoCont<C>| {
             let (dt, de) = (dec.clone(), dec);
             let (then2, els2) = (then.clone(), els.clone());

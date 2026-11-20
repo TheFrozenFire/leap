@@ -89,7 +89,7 @@ impl<C: Core> Elab<C> {
         let mut info = super::control_info::ControlInfo::empty();
         for a in &alts {
             let i = self.control_info_seq(&a.rhs)?;
-            info = info.alternative(&i);
+            info = info.alternative(i);
         }
         let alts = Rc::new(alts);
         let caller = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>, dec: DoCont<C>| me.elab_do_match_core(ctx, &discrs, &alts, dec));
@@ -118,7 +118,7 @@ impl<C: Core> Elab<C> {
         let mut info = super::control_info::ControlInfo::empty();
         for a in &alts {
             let i = self.control_info_seq(&a.arg(3))?;
-            info = info.alternative(&i);
+            info = info.alternative(i);
         }
         let stx = stx.clone();
         let caller = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>, dec: DoCont<C>| {

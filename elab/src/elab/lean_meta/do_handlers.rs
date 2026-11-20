@@ -16,7 +16,10 @@ impl<C: Core> Elab<C> {
         }, |rt, value| unsafe {
             let reassigns = boundary::objs(ctor_get(value, 1)).iter().map(|&n| syntax::native_name(&mut rt.host, n)).collect();
             Ok(ControlInfo {
-                num_regular_exits: lean_rt::prims::num::nat_u64(ctor_get(value, 0)) as usize,
+                num_regular_exits: {
+                    let count = ctor_get(value, 0);
+                    if is_scalar(count) { unbx(count).min(2) as u8 } else { 2 }
+                },
                 reassigns,
                 breaks: *ctor_scalar(value, 2, 0) != 0,
                 continues: *ctor_scalar(value, 2, 1) != 0,

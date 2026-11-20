@@ -4,6 +4,7 @@ use crate::core::Core;
 use crate::meta::{Ex, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
+use rustc_hash::FxHashSet;
 
 /// Lean's `ControlInfo`.
 #[derive(Clone, Debug)]
@@ -11,18 +12,18 @@ pub(in crate::elab) struct ControlInfo {
     pub breaks: bool,
     pub continues: bool,
     pub returns_early: bool,
-    /// How often the block wires the enclosing continuation into its elaboration.
-    pub num_regular_exits: usize,
+    /// The native continuation builder distinguishes zero, one, and multiple regular exits.
+    pub num_regular_exits: u8,
     /// Control never falls through to the next element.
     pub no_fallthrough: bool,
     /// The variables reassigned somewhere in the block.
-    pub reassigns: Vec<Name>,
+    pub reassigns: FxHashSet<Name>,
 }
 
 impl ControlInfo {
     /// `ControlInfo.pure`.
     pub fn pure() -> Self {
-        ControlInfo { breaks: false, continues: false, returns_early: false, num_regular_exits: 1, no_fallthrough: false, reassigns: Vec::new() }
+        ControlInfo { breaks: false, continues: false, returns_early: false, num_regular_exits: 1, no_fallthrough: false, reassigns: FxHashSet::default() }
     }
 
     /// `ControlInfo.empty`.
@@ -30,35 +31,32 @@ impl ControlInfo {
         ControlInfo { num_regular_exits: 0, no_fallthrough: true, ..Self::pure() }
     }
 
-    fn union(mut a: Vec<Name>, b: &[Name]) -> Vec<Name> {
-        for &n in b {
-            if !a.contains(&n) {
-                a.push(n);
-            }
-        }
+    fn union(mut a: FxHashSet<Name>, mut b: FxHashSet<Name>) -> FxHashSet<Name> {
+        if a.len() < b.len() { std::mem::swap(&mut a, &mut b); }
+        a.extend(b);
         a
     }
 
     /// `ControlInfo.sequence`.
-    pub fn sequence(&self, b: &ControlInfo) -> ControlInfo {
+    pub fn sequence(self, b: ControlInfo) -> ControlInfo {
         ControlInfo {
             breaks: self.breaks || b.breaks,
             continues: self.continues || b.continues,
             returns_early: self.returns_early || b.returns_early,
-            reassigns: Self::union(self.reassigns.clone(), &b.reassigns),
+            reassigns: Self::union(self.reassigns, b.reassigns),
             num_regular_exits: b.num_regular_exits,
             no_fallthrough: self.no_fallthrough || b.no_fallthrough,
         }
     }
 
     /// `ControlInfo.alternative`.
-    pub fn alternative(&self, b: &ControlInfo) -> ControlInfo {
+    pub fn alternative(self, b: ControlInfo) -> ControlInfo {
         ControlInfo {
             breaks: self.breaks || b.breaks,
             continues: self.continues || b.continues,
             returns_early: self.returns_early || b.returns_early,
-            reassigns: Self::union(self.reassigns.clone(), &b.reassigns),
-            num_regular_exits: self.num_regular_exits + b.num_regular_exits,
+            reassigns: Self::union(self.reassigns, b.reassigns),
+            num_regular_exits: (self.num_regular_exits + b.num_regular_exits).min(2),
             no_fallthrough: self.no_fallthrough && b.no_fallthrough,
         }
     }
@@ -70,7 +68,7 @@ impl<C: Core> Elab<C> {
         let mut info = ControlInfo::pure();
         for el in self.do_elems(seq) {
             let i = self.control_info_elem(&el)?;
-            info = info.sequence(&i);
+            info = info.sequence(i);
         }
         Ok(info)
     }
@@ -112,6 +110,12 @@ impl<C: Core> Elab<C> {
         if k == kk.do_nested {
             return self.control_info_seq(&stx.arg(1));
         }
+        if k == kk.do_let_expr || k == kk.do_let_meta_expr {
+            let otherwise = self.control_info_seq(&stx.arg(5))?;
+            let body = stx.arg(6);
+            let body = self.control_info_opt_seq((body.nargs() != 0).then(|| body.arg(0)))?;
+            return Ok(otherwise.alternative(body));
+        }
         if k == kk.do_let_else {
             let body = (stx.arg(8).nargs() > 0).then(|| stx.arg(8).arg(0));
             return self.control_info_let(Vec::new(), None, Some(stx.arg(7)), body);
@@ -135,7 +139,7 @@ impl<C: Core> Elab<C> {
             let mut info = ControlInfo::empty();
             for alt in stx.arg(6).arg(0).args() {
                 let i = self.control_info_seq(&alt.arg(3))?;
-                info = info.alternative(&i);
+                info = info.alternative(i);
             }
             return Ok(info);
         }
@@ -144,7 +148,7 @@ impl<C: Core> Elab<C> {
             let mut info = self.control_info_seq(&alts.arg(1).arg(3))?;
             for alt in alts.arg(0).args() {
                 let i = self.control_info_seq(&alt.arg(3))?;
-                info = i.alternative(&info);
+                info = i.alternative(info);
             }
             return Ok(info);
         }
@@ -153,14 +157,14 @@ impl<C: Core> Elab<C> {
             let mut info = self.control_info_opt_seq(els)?;
             for g in stx.arg(4).args().iter().rev() {
                 let t = self.control_info_seq(&g.arg(3))?;
-                info = t.alternative(&info);
+                info = t.alternative(info);
             }
             let t = self.control_info_seq(&stx.arg(3))?;
-            return Ok(t.alternative(&info));
+            return Ok(t.alternative(info));
         }
         if k == kk.do_unless {
             let i = self.control_info_seq(&stx.arg(3))?;
-            return Ok(ControlInfo::pure().alternative(&i));
+            return Ok(ControlInfo::pure().alternative(i));
         }
         if k == kk.do_for {
             let i = self.control_info_seq(&stx.arg(5))?;
@@ -168,24 +172,26 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.do_repeat {
             let i = self.control_info_seq(&stx.arg(3))?;
-            return Ok(ControlInfo { num_regular_exits: usize::from(i.breaks), continues: false, breaks: false, no_fallthrough: !i.breaks, ..i });
+            return Ok(ControlInfo { num_regular_exits: u8::from(i.breaks), continues: false, breaks: false, no_fallthrough: !i.breaks, ..i });
         }
         if k == kk.do_try {
             let mut info = self.control_info_seq(&stx.arg(1))?;
             for c in stx.arg(2).args() {
                 if c.kind() == self.k.do_catch {
                     let i = self.control_info_seq(&c.arg(4))?;
-                    info = i.alternative(&info);
-                } else {
+                    info = i.alternative(info);
+                } else if c.kind() == self.k.do_catch_match {
                     for alt in c.arg(1).arg(0).args() {
                         let i = self.control_info_seq(&alt.arg(3))?;
-                        info = info.alternative(&i);
+                        info = info.alternative(i);
                     }
+                } else {
+                    return err(format!("Not a catch or catch match: {}", self.text(c)));
                 }
             }
             let fin = (stx.arg(3).nargs() > 0).then(|| stx.arg(3).arg(0).arg(1));
             let f = self.control_info_opt_seq(fin)?;
-            return Ok(info.sequence(&f));
+            return Ok(info.sequence(f));
         }
         self.registered_do_control_info(stx)
     }
@@ -195,6 +201,9 @@ impl<C: Core> Elab<C> {
         if decl.kind() == self.k.do_id_decl {
             let vars = if reassign { vec![decl.arg(0)] } else { Vec::new() };
             return self.control_info_let(vars, Some(decl.arg(3)), None, None);
+        }
+        if decl.kind() != self.k.do_pat_decl {
+            return err(format!("Not a let or reassignment declaration: {}", self.text(decl)));
         }
         let vars = if reassign { self.do_pattern_vars(&[decl.arg(0)])? } else { Vec::new() };
         let alt = decl.arg(4);
@@ -210,10 +219,8 @@ impl<C: Core> Elab<C> {
         };
         let otherwise = self.control_info_opt_seq(otherwise)?;
         let body = self.control_info_opt_seq(body)?;
-        let mut info = rhs.sequence(&body.alternative(&otherwise));
-        for id in reassigned.iter().filter_map(Syntax::ident_name) {
-            if !info.reassigns.contains(&id) { info.reassigns.push(id); }
-        }
+        let mut info = rhs.sequence(body.alternative(otherwise));
+        info.reassigns.extend(reassigned.iter().filter_map(Syntax::ident_name));
         Ok(info)
     }
 }

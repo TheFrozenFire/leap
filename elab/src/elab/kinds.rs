@@ -147,6 +147,8 @@ kinds! {
     do_seq_item = "Lean.Parser.Term.doSeqItem",
     do_let = "Lean.Parser.Term.doLet",
     do_erased = "Lean.Parser.Term.doErased",
+    do_let_expr = "Lean.Parser.Term.doLetExpr",
+    do_let_meta_expr = "Lean.Parser.Term.doLetMetaExpr",
     do_let_else = "Lean.Parser.Term.doLetElse",
     do_let_rec = "Lean.Parser.Term.doLetRec",
     do_id_decl = "Lean.Parser.Term.doIdDecl",
