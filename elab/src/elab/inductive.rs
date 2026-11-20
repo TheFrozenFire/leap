@@ -214,11 +214,6 @@ impl<C: Core> Elab<C> {
         self.section_fvars.clear();
         // The universe names: the scope's, those the section variables auto-bind, then the declaration's own
         // (`expandDeclId` inside `runTermElabM`), the same for every type.
-        let decl_univs = |d: &Syntax| -> Vec<Name> {
-            let us = d.arg(1).arg(1);
-            if us.nargs() > 0 { us.arg(1).args().iter().filter_map(|u| u.ident_name()).collect() } else { Vec::new() }
-        };
-        let own = decl_univs(&views[0].d);
         self.level_names = self.scope.univs.clone();
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
         let (var_fvars, var_autos) = self.with_auto_bound(|me| {
@@ -233,26 +228,22 @@ impl<C: Core> Elab<C> {
             Ok(xs)
         })?;
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
-        if self.m.opts().trace_structure {
-            for v in views {
-                if matches!(v.ctors, Ctors::Structure { .. }) {
-                    let mut levels = self.level_names.clone();
-                    levels.extend(decl_univs(&v.d));
-                    self.with_ref(&v.d, |me| me.structure_trace(&[TracePart::Text("view.levelNames: "), TracePart::Names(&levels)]))?;
-                }
+        let scope_level_count = self.level_names.len();
+        let mut member_levels = Vec::with_capacity(views.len());
+        for view in views {
+            self.level_names.truncate(scope_level_count);
+            self.add_decl_univs(&view.d.arg(1))?;
+            let levels = self.level_names.clone();
+            if self.m.opts().trace_structure && matches!(view.ctors, Ctors::Structure { .. }) {
+                self.with_ref(&view.d, |me| me.structure_trace(&[TracePart::Text("view.levelNames: "), TracePart::Names(&levels)]))?;
+            }
+            member_levels.push(levels);
+        }
+        for (view, levels) in views.iter().zip(&member_levels).skip(1) {
+            if *levels != member_levels[0] {
+                return self.with_ref(&view.d, |me| me.inductive_level_name_mismatch(view.short, levels, views[0].short, &member_levels[0]));
             }
         }
-        for v in &views[1..] {
-            let levels = decl_univs(&v.d);
-            if levels != own {
-                let mut first = self.level_names.clone();
-                first.extend(&own);
-                let mut current = self.level_names.clone();
-                current.extend(levels);
-                return self.inductive_level_name_mismatch(v.short, &current, views[0].short, &first);
-            }
-        }
-        self.add_decl_univs(&own)?;
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
         let forbidden = self.auto_bound_forbidden.len();
@@ -399,6 +390,9 @@ impl<C: Core> Elab<C> {
         let mut types = headers.clone();
         types.extend(ctors_of.iter().flatten().map(|c| c.ty));
         let lparams = self.sort_level_params(&user_univs, &types);
+        if let Some(level) = user_univs[scope_level_count..].iter().rev().find(|u| !lparams.contains(u)) {
+            return self.with_ref(&views[0].d.arg(1), |me| err(format!("unused universe parameter '{}'", me.m.st_ref().names.display(*level))));
+        }
         let us: Vec<Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         // `replaceIndFVarsWithConsts`: each type's local becomes its constant applied to the section variables.
         let used_fvars: Vec<Expr> = used.iter().map(|&x| self.m.st().fvar(x)).collect();
