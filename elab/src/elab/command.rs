@@ -739,7 +739,7 @@ impl<C: Core> Elab<C> {
         let r = self.elab_inductives(&views, &vars, unsafe_ && !coinductive);
         self.scope = scope;
         self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
-        let block = r?;
+        let super::inductive::InductiveBlock { constants: block, mut structures } = r?;
         self.commit_aux_since(before_aux)?;
         let block = if coinductive { self.flat_inductive(block)? } else { block };
         // `addDecl`: the kernel declares the block and adds its types, constructors and recursors.
@@ -811,6 +811,13 @@ impl<C: Core> Elab<C> {
             exported
         };
         self.add_constructions(&types, constructions_export, exported)?;
+        if !coinductive && !class {
+            self.add_size_of_instances(name, constructions_export, exported)?;
+            self.add_ind_pred_below(name, constructions_export)?;
+            for &t in &types {
+                self.add_injective_theorems(t)?;
+            }
+        }
         if ds.iter().any(|d| d.kind() != self.k.structure && d.arg(5).nargs() > 0) {
             let block = ds.iter().zip(&names).map(|(d, &name)| {
                 let fields = if d.kind() == self.k.structure { Syntax::missing() } else { d.arg(5).arg(0).arg(1) };
@@ -825,28 +832,31 @@ impl<C: Core> Elab<C> {
         if coinductive {
             return self.elab_coinductive(cmds, &users, &types, &attrs, exported);
         }
-        if structure {
-            self.add_structure(name, class, exported)?;
-        }
-        if class {
-            // Structure and inductive elaboration put the implicit [class] attribute first.
-            // The next attribute may query the class extension through the Lean environment.
-            self.add_class_record(name)?;
-            self.publish_pending_entries();
-        } else {
-            self.add_size_of_instances(name, constructions_export, exported)?;
-            self.add_ind_pred_below(name, constructions_export)?;
-            for &t in &types {
-                self.add_injective_theorems(t)?;
-            }
+        let mut projections = Vec::with_capacity(structures.len());
+        for (name, state) in &mut structures {
+            projections.push(self.prefinalize_structure(*name, state, exported)?);
         }
         // `elabInductiveViewsFinalize` and `elabInductiveViewsPostprocessing`: each type's attributes applied after
         // type checking, the deriving handlers, then the attributes applied after compilation.
         for (&n, a) in names.iter().zip(&attrs) {
+            if class {
+                // Lean rejects classes in mutual blocks. Its generated [class] attribute comes first.
+                self.add_class_record(n)?;
+                self.publish_pending_entries();
+            }
             self.decl_attrs = true;
             let applied = self.apply_decl_attrs_at(n, a, false);
             self.decl_attrs = false;
             applied?;
+        }
+        for ((name, state), projs) in structures.iter().zip(projections) {
+            for proj in projs {
+                self.equation_views.enable(proj, &self.m.info().red);
+            }
+            if state.class {
+                self.add_parent_instances(*name, &state.parents, &state.subobjects)?;
+                self.publish_pending_entries();
+            }
         }
         let namespace = std::mem::replace(&mut self.scope.ns, declaration_namespace);
         let derived = self.derive_block(cmds, &names);
@@ -1047,16 +1057,15 @@ impl<C: Core> Elab<C> {
 
     /// Lean's structure finalization: the projections (`mkProjections`) with their projection records, the
     /// structure's record (`registerStructure`, `setStructureParents`), and a class's (`addClass`).
-    fn add_structure(&mut self, s: Name, class: bool, exported: crate::modules::Exported) -> R<()> {
+    fn prefinalize_structure(&mut self, s: Name, state: &mut super::inductive::StructureState, exported: crate::modules::Exported) -> R<Vec<Name>> {
+        let class = state.class;
         let Some(crate::env::Kind::Induct { nparams, ctors, .. }) = self.m.env().get(s).map(|c| c.kind.clone()) else {
             return err("not an inductive type");
         };
         let ctor = ctors[0];
-        let projs = self.mk_projections(s, class, exported)?;
+        let projs = self.mk_projections(s, state, exported)?;
         // `prefinalize` runs outside `withDeclName`: each projection's `addDecl` forks the command's generator.
         self.fork_command_aux_names(projs.len());
-        let subobjects = self.struct_subobjects.clone();
-        let direct = self.struct_parents.clone();
         let mut fields = Vec::new();
         let mut field_names = Vec::new();
         // The field binder kinds, from the constructor's binders after the parameters.
@@ -1079,7 +1088,7 @@ impl<C: Core> Elab<C> {
             let rec = crate::record::Record::Projection { name: pname, ctor, nparams: nparams as u32, i: i as u32, from_class: class };
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
-            let sub = subobjects.iter().find(|(p, _)| *p == fname).map(|(_, q)| *q);
+            let sub = state.subobjects.iter().find(|(p, _)| *p == fname).map(|(_, q)| *q);
             let bi = match bis.get(i) {
                 Some(crate::expr::BI::Implicit) => "implicit",
                 Some(crate::expr::BI::StrictImplicit) => "strictImplicit",
@@ -1091,15 +1100,15 @@ impl<C: Core> Elab<C> {
             });
             field_names.push(fname);
         }
-        let parent_names: Vec<_> = direct.iter().map(|p| p.structure).collect();
+        let parent_names: Vec<_> = state.parents.iter().map(|p| p.structure).collect();
         let order = self.structure_resolution_order(s, &parent_names);
-        let c = self.mk_flat_ctor(s, &subobjects, &order[1..])?;
+        let c = self.mk_flat_ctor(s, state, &order[1..])?;
         self.add_derived(c, exported, &[])?;
         self.fork_command_aux_names(1);
         // Lean's `addDefaults`: `S.x._default`, the default value as an abbreviation over the parameters and the
         // fields it uses.
         let lparams = self.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
-        for (field, value) in std::mem::take(&mut self.struct_inherited_defaults) {
+        for (field, value) in std::mem::take(&mut state.inherited_defaults) {
             let proj = self.m.st().names.append(s, field);
             let name = self.m.st().names.str(proj, "_inherited_default");
             let ty = self.m.infer(value)?;
@@ -1109,7 +1118,7 @@ impl<C: Core> Elab<C> {
             self.add_derived(c, exported, &[])?;
             self.fork_command_aux_names(1);
         }
-        for (field, value) in std::mem::take(&mut self.struct_defaults) {
+        for (field, value) in std::mem::take(&mut state.defaults) {
             let proj = self.m.st().names.append(s, field);
             let name = self.m.st().names.str(proj, "_default");
             let ty = self.m.infer(value)?;
@@ -1122,13 +1131,13 @@ impl<C: Core> Elab<C> {
                 f.default = Some(name);
             }
         }
-        for (field, c) in std::mem::take(&mut self.struct_auto_params) {
+        for (field, c) in std::mem::take(&mut state.auto_params) {
             if let Some(f) = fields.iter_mut().find(|f| f.name == field) {
                 f.auto_param = Some(c);
             }
         }
         let mut parents = Vec::new();
-        for p in &direct {
+        for p in &state.parents {
             let proj = self.m.st().names.append(s, p.field);
             if let Some(terms) = p.copied {
                 self.add_copied_parent_projection(s, proj, p.structure, terms, &projs, &order[1..], class, exported)?;
@@ -1140,10 +1149,7 @@ impl<C: Core> Elab<C> {
         let rec = crate::record::Record::Structure { name: s, field_names, fields, parents, resolution_order: order };
         self.m.add_entry(&rec);
         self.effects.entries.push(rec);
-        if class {
-            self.add_parent_instances(s, &direct, &subobjects)?;
-        }
-        Ok(())
+        Ok(projs)
     }
 
     /// The class `s`'s parents that are classes (Lean's `addParentInstances`, after its subobject projections to

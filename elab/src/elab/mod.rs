@@ -221,25 +221,6 @@ pub struct Elab<C: Core> {
     /// Whether commands come from a file being built (`new_file`), rather than a corpus preamble's replay, whose
     /// effects are already in the snapshot.
     pub in_file: bool,
-    /// The subobject fields of the structure being elaborated (`toP`, `P`), in `extends` order.
-    pub struct_subobjects: Vec<(Name, Name)>,
-    struct_parents: Vec<inductive::StructureParent>,
-    /// The default values of the structure being elaborated, by field (`addDefaults`): over the fields' locals
-    /// while its constructor is elaborated, then closed over its parameters.
-    pub struct_defaults: Vec<(Name, Expr)>,
-    /// Inherited default values selected by the structure's resolution order, abstracted as `struct_defaults`.
-    pub struct_inherited_defaults: Vec<(Name, Expr)>,
-    /// Tactic defaults for all constructor fields after resolving overrides and inheritance.
-    struct_resolved_tactics: rustc_hash::FxHashMap<Name, Name>,
-    /// The auto-param tactics of the structure being elaborated, by field: their `S.x._autoParam` constants.
-    pub struct_auto_params: Vec<(Name, Name)>,
-    /// The fields of the structure being elaborated declared `protected`.
-    pub struct_protected: Vec<Name>,
-    /// Parameter binder info overrides on projections of the structure being elaborated (`elabParamInfoUpdatesForField`),
-    /// keyed by field name, each entry `(param_index, new_bi)`.
-    pub struct_param_overrides: Vec<(Name, Vec<(usize, BI)>)>,
-    /// The fields of the structure being elaborated declared `private`.
-    struct_private: Vec<Name>,
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
     /// Lean's `auxDeclToFullName`: the locals standing for definitions being defined, with their full names.
@@ -503,15 +484,6 @@ impl<C: Core> Elab<C> {
             new_namespaces: Vec::new(),
             new_entries: Vec::new(),
             in_file: false,
-            struct_subobjects: Vec::new(),
-            struct_parents: Vec::new(),
-            struct_defaults: Vec::new(),
-            struct_inherited_defaults: Vec::new(),
-            struct_resolved_tactics: Default::default(),
-            struct_auto_params: Vec::new(),
-            struct_protected: Vec::new(),
-            struct_param_overrides: Vec::new(),
-            struct_private: Vec::new(),
             decl_short: Name::ANON,
             aux_rec_decls: Vec::new(),
             tactic_hygienic: true,
