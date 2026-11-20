@@ -583,6 +583,16 @@ shared_pin() {
   SHARED_PINNED=$gen
 }
 
+# shared_format_check SHA: whether the pinned generation's module exports and snapshots have the format SHA's exporter
+# writes (export-format.py); says why not. A revision run on another format reads data its exporter did not write.
+shared_format_check() {
+  local want have
+  want=$(python3 "$REMOTE_DIR/export-format.py" rev "$1") || return 1
+  have=$(python3 "$REMOTE_DIR/export-format.py" published "$GENERATIONS/$SHARED_PINNED") ||
+    { say "generation $SHARED_PINNED of the shared data has no export format"; return 1; }
+  [ "$want" = "$have" ] || { say "${1:0:12}'s exporter writes $want; generation $SHARED_PINNED of the shared data has $have"; return 1; }
+}
+
 # shared_unpin: let go of this process's pin, and remove the generations no one needs any longer.
 shared_unpin() { rm -f "$R/pins/$$"; shared_gc; }
 

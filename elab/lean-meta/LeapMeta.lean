@@ -2,6 +2,7 @@ module
 
 public import Lean
 import all Lean.Elab.MutualInductive
+import Lean.Meta.PPBinder
 public import Lean.Compiler.Options
 public import Lean.Elab.PreDefinition.Structural.Eqns
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
@@ -520,6 +521,35 @@ def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (linter? : Option N
 def nativeTacticSuggestion (s : FrameSpec) (original : Syntax) (replacement : TSyntax `tactic) : IO (Out Unit) :=
   runFrame s do
     Meta.Tactic.TryThis.addSuggestion (← getRef) replacement (origSpan? := original)
+
+/-- Terms from native instance registration, in the telescope where the diagnostic arose. -/
+inductive InstanceDiagnostic where
+  | nonClass (inst : Name) (target : Expr)
+  | impossible (positions : Array Nat) (args : Array Expr)
+  | stuck (inst : Name) (type : Expr) (remaining : Array Expr)
+  | outParams (target : Expr)
+  | synthOrder (inst : Name) (order : Array Nat) (types : Array Expr)
+
+def instanceDiagnostic (s : FrameSpec) (problem : InstanceDiagnostic) : IO (Out String) :=
+  runFrame s do
+    withOptions (fun _ => s.opts) do
+      let msg : MessageData ← match problem with
+        | .nonClass inst target => pure m!"The declaration `{← mkConstWithLevelParams inst}` should not be an instance as its return type `{target}` is not a type class."
+        | .impossible positions args => do
+          let mut lines := #[]
+          for pos in positions, arg in args do
+            if let some binder ← arg.fvarId!.ppAsBinder then
+              lines := lines.push <| indentD m!"argument {pos}: `{binder}`"
+          pure m!"This instance has {lines.size} argument{if lines.size = 1 then "" else "s"} that cannot be inferred using typeclass synthesis. Specifically\n{.joinSep lines.toList .nil}\n\nThese arguments are not instance-implicit and appear neither in another instance-implicit argument nor the return type, so they cannot be inferred using typeclass synthesis."
+        | .stuck inst type remaining =>
+          pure m!"cannot find synthesization order for instance {← mkConstWithLevelParams inst} with type{indentExpr type}\nall remaining arguments have metavariables:{.joinSep (remaining.map (fun t => indentExpr (t.setPPExplicit true))).toList .nil}"
+        | .outParams target => pure m!"instance does not provide concrete values for (semi-)out-params{indentExpr (target.setPPExplicit true)}"
+        | .synthOrder inst order types => do
+          trace[Meta.synthOrder] "synthesizing the arguments of {← mkConstWithLevelParams inst} in the order {order}:{.joinSep (types.map indentExpr).toList .nil}"
+          addTraceAsMessages
+          pure .nil
+      let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls } (← addMessageContext msg)
+      msg.toString
 
 /-- Lean's error for the goals a tactic block leaves (`Term.reportUnsolvedGoals`), as its message's text. -/
 def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
@@ -1817,6 +1847,29 @@ def computedFieldsCommand : Command.CommandElab := fun block => do
         matchAlts := ⟨cf[4]⟩ : Command.ComputedFieldView }
     { (default : Command.InductiveView) with declName := type[0].getId, computedFields }
   Command.applyComputedFields views
+
+/-- Report the native C3 merge at the structure declaration. Names in warnings use the active naming context. -/
+def reportResolutionOrder : Command.CommandElab := fun stx => withRef stx[0] do
+  let order := stx[1].getArgs.map Syntax.getId
+  trace[Elab.structure.resolutionOrder] "computed resolution order: {order}"
+  let conflicts := stx[3].getArgs
+  unless conflicts.isEmpty do
+    let direct := stx[2].getArgs.map Syntax.getId
+    let parent (n : Name) := m!"{if direct.contains n then "parent" else "indirect parent"} `{MessageData.ofConstName n}`"
+    let defects := conflicts.map fun c =>
+      let before := c[1].getArgs.map fun id => parent id.getId
+      m!"- {parent c[0].getId} must come after {MessageData.andList before.toList}"
+    logWarning m!"Failed to compute strict resolution order:\n{MessageData.joinSep defects.toList "\n"}"
+  addTraceAsMessages
+
+/-- Trace the descriptive name computed for an anonymous or explicitly named instance. -/
+def traceInstanceName : Command.CommandElab := fun stx => withRef stx[0] do
+  let name := stx[1].getId
+  if let some declId := stx[2].getOptional? then
+    trace[Elab.instance.mkInstanceName] "generated {name} for {declId}"
+  else
+    trace[Elab.instance.mkInstanceName] "generated {name}"
+  addTraceAsMessages
 
 /-- Save the Markdown comment of a native declaration in the current module's documentation extension. -/
 def markdownDocCommand : Command.CommandElab := fun stx =>
