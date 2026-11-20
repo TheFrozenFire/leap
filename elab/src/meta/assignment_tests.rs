@@ -241,3 +241,28 @@ fn occurs_check_follows_delayed_chains_and_visits_assigned_arguments() {
     assert!(!m.occurs_mvar(needle, root));
     assert!(m.occurs_mvar(third, root));
 }
+
+#[test]
+fn captured_universe_binding_replays_before_and_after_assignment() {
+    let (mut m, ..) = setup();
+    let u = m.new_lmvar();
+    let LNode::MVar(id) = m.st.lv.get(u) else { unreachable!() };
+    let sort = m.st.sort(u);
+    let one = m.st.lv.one();
+    let ty = m.st.sort(one);
+    m.lassign_set(id, one);
+    let assigned = m.save();
+    m.set_level_assignment(id, None);
+    let open = m.snapshot(&assigned);
+    assert_eq!(m.instantiate_mvars(sort), sort);
+    m.goto(&assigned, &open);
+    m.lassign_set(id, Level(0));
+    let zero = m.snapshot(&assigned);
+    m.goto(&assigned, &open);
+    assert_eq!(m.instantiate_mvars(sort), sort);
+    m.goto(&assigned, &zero);
+    let prop = m.st.prop();
+    assert_eq!(m.instantiate_mvars(sort), prop);
+    m.restore(assigned);
+    assert_eq!(m.instantiate_mvars(sort), ty);
+}

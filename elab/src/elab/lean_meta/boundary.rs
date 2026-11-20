@@ -490,16 +490,8 @@ fn lean_throw<C: Core>(rt: &mut Rt<H<C>>, thrower: &str, args: &[u64], ctx: &[u6
     rt.call_borrowing(f, &all)
 }
 
-fn id_decl(map: O, id: O) -> R<Option<O>> {
-    unsafe {
-        let hash = lean_rt::name::mix_hash(0, lean_rt::name::name_hash(id));
-        super::phm::phm_find(map, hash, |other| Ok(lean_rt::name::name_eq(id, other)))
-            .map(|entry| entry.map(|(_, decl)| decl))
-    }
-}
-
 fn local_decl(context: O, id: O) -> R<Option<O>> {
-    id_decl(unsafe { ctor_get(context, 0) }, id)
+    super::phm::id_value(unsafe { ctor_get(context, 0) }, id)
 }
 
 fn fvar_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -665,7 +657,7 @@ pub(super) fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 local_decl(ctor_get(a[1] as O, MCTX_LCTX), id)?.map(|d| ctor_get(d, 3))
             } else {
                 let mctx = ctor_get(*cell_val(a[2] as O), 0);
-                id_decl(ctor_get(mctx, state::mctx::DECLS), id)?.map(|d| ctor_get(d, 2))
+                super::phm::id_value(ctor_get(mctx, state::mctx::DECLS), id)?.map(|d| ctor_get(d, 2))
             }
         };
         if let Some(ty) = ty {

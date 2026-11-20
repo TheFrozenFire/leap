@@ -670,6 +670,12 @@ def hintTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
     let stx ← withOptions (pp.mvars.set · false) <| PrettyPrinter.delab value
     pure (← PrettyPrinter.ppCategory `term stx).pretty
 
+def throwMutualCodomain (first lhs other rhs : Expr) : MetaM Unit := do
+  withOptions (pp.sanitizeNames.set · false) do
+    throwError m!"invalid mutual definition, result types must be in the same universe level, resulting type " ++
+      m!"for `{first.constName!}` is{indentExpr lhs} : {← inferType lhs}\n" ++
+      m!"and for `{other.constName!}` is{indentExpr rhs} : {← inferType rhs}"
+
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
     (← mkHasTypeButIsExpectedMsg actual annotated (trailing? := "due to the provided type annotation"))

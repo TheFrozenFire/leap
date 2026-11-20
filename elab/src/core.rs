@@ -222,7 +222,8 @@ pub trait Core: 'static {
     fn set_assignment(&mut self, m: u32, v: Expr);
     fn lassignment(&self, m: u32) -> Option<Level>;
     fn is_lassignable(&self, m: u32) -> bool;
-    fn lassign_set(&mut self, m: u32, l: Level);
+    fn lassign_set(&mut self, m: u32, l: Level) { self.set_level_assignment(m, Some(l)) }
+    fn set_level_assignment(&mut self, m: u32, value: Option<Level>);
     fn occurs_mvar(&mut self, m: u32, e: Expr) -> bool;
     fn get_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
@@ -770,8 +771,8 @@ impl Core for Meta {
     fn is_lassignable(&self, m: u32) -> bool {
         Meta::is_lassignable(self, m)
     }
-    fn lassign_set(&mut self, m: u32, l: Level) {
-        Meta::lassign_set(self, m, l)
+    fn set_level_assignment(&mut self, m: u32, value: Option<Level>) {
+        Meta::set_level_assignment(self, m, value)
     }
     fn occurs_mvar(&mut self, m: u32, e: Expr) -> bool {
         Meta::occurs_mvar(self, m, e)
