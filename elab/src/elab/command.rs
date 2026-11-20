@@ -9,6 +9,7 @@ use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
 
 /// A change to the parser's state a command made, applied by the driver before the next command is parsed.
+#[derive(Clone)]
 pub enum ParserEffect {
     Register(crate::parse::state::Entry, crate::parse::module::Kind),
     PushScope,
@@ -31,6 +32,7 @@ pub struct CommandEffects {
     pub commands: Vec<(HandlerCommand, HandlerScope)>,
 }
 
+#[derive(Clone)]
 pub enum HandlerCommand {
     Elaborate(Stx),
     /// Resume the handler after the preceding target's declarations have entered the environment.

@@ -95,6 +95,15 @@ impl Meta {
         self.entries_version += 1;
     }
 
+    /// The declarations queued for the kernel since `saved`.
+    pub fn kernel_pending_since(&self, saved: &Checkpoint) -> Vec<Name> {
+        self.kernel_pending[saved.pending.min(self.kernel_pending.len())..].to_vec()
+    }
+    /// Queue `names` for the kernel again (a replayed elaboration's declarations).
+    pub fn requeue_kernel_pending(&mut self, names: &[Name]) {
+        self.kernel_pending.extend_from_slice(names);
+    }
+
     pub fn restore_environment(&mut self, saved: &Checkpoint) -> bool {
         self.aux.truncate(saved.aux);
         if self.env.revision() == saved.revision && self.environment_generation == saved.generation && self.exporting == saved.exporting {
