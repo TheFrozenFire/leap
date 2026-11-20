@@ -15,7 +15,7 @@ use crate::core::Core;
 use crate::env::{Const, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
-use crate::meta::{MKind, R, err};
+use crate::meta::{Ex, MKind, MessagePart, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -591,17 +591,24 @@ impl<C: Core> Elab<C> {
                     let names = &me.m.st_ref().names;
                     let field_name = names.display(n);
                     if let Some(p) = parents_with_locals.iter().find(|p| p.field == n) {
-                        return err(format!("Field `{field_name}` has already been declared as a projection for parent `{}`", names.display(p.structure)));
+                        return Err(Ex::Error(me.message_with_const(format!("Field `{field_name}` has already been declared as a projection for parent `"), p.structure, "`")));
                     }
                     if let Some(p) = members.ancestors.iter().find(|p| p.local == Some(inherited)) {
-                        let parents: Vec<_> = parents_with_locals.iter().map(|p| format!("`{}`", names.display(p.structure))).collect();
-                        let source = match parents.as_slice() {
-                            [one] => format!("this structure's immediate parent {one}"),
-                            [a, b] => format!("one of this structure's immediate parents {a} or {b}"),
-                            [first @ .., last] => format!("one of this structure's immediate parents {}, or {last}", first.join(", ")),
-                            [] => unreachable!("an inherited parent has a direct parent"),
-                        };
-                        return err(format!("Field `{field_name}` has already been declared as a projection for an indirect parent structure `{}`\n\nNote: This projection was inherited from {source}", names.display(p.s)));
+                        let parents = &parents_with_locals;
+                        let mut note = vec![MessagePart::Text(if parents.len() == 1 {
+                            "This projection was inherited from this structure's immediate parent ".into()
+                        } else {
+                            "This projection was inherited from one of this structure's immediate parents ".into()
+                        })];
+                        for (i, parent) in parents.iter().enumerate() {
+                            let sep = if i == 0 { "`" } else if parents.len() == 2 { " or `" }
+                                else if i + 1 == parents.len() { ", or `" } else { ", `" };
+                            note.extend([MessagePart::Text(sep.into()), MessagePart::ConstName(parent.structure), MessagePart::Text("`".into())]);
+                        }
+                        return Err(Ex::Error(me.message_from_parts(vec![
+                            MessagePart::Text(format!("Field `{field_name}` has already been declared as a projection for an indirect parent structure `")),
+                            MessagePart::ConstName(p.s), MessagePart::Text("`".into()), MessagePart::Note(note),
+                        ])));
                     }
                     if !members.inherited_projections.contains_key(&n) {
                         return err(format!("Field `{field_name}` has already been declared"));
@@ -656,7 +663,7 @@ impl<C: Core> Elab<C> {
                     let reference = ty_stx.as_ref().unwrap_or(id);
                     me.register_level_error(t, reference, crate::meta::LevelErrorSite::Field(n));
                     me.register_custom_error_if_mvar(inst, reference, |el| {
-                        format!("Failed to infer type of field `{}`", el.m.st_ref().names.display(n)).into()
+                        el.message_with_const("Failed to infer type of field `", n, "`")
                     });
                     // `synthesizeSyntheticMVarsNoPostponing`, default instances included, before the auto-bound
                     // implicits are added.
@@ -862,7 +869,7 @@ impl<C: Core> Elab<C> {
                         me.solve_parent_mvars(value, &members.ancestors)?;
                         let inst = me.m.instantiate_mvars(value);
                         me.register_custom_error_if_mvar(inst, stx, |el| {
-                            format!("Failed to infer default value for field `{}`", el.m.st_ref().names.display(name)).into()
+                            el.message_with_const("Failed to infer default value for field `", name, "`")
                         });
                         me.register_level_error(value, stx, crate::meta::LevelErrorSite::FieldDefault(name));
                         values.insert(name, FieldDefault { field: name, value, inherited: false });
@@ -994,9 +1001,10 @@ impl<C: Core> Elab<C> {
                 return Ok(());
             }
             let names = &self.m.st_ref().names;
-            let msg = format!("Default value for field `{}` of structure `{}` could not be instantiated; ignoring", names.display(field), names.display(parent));
+            let prefix = format!("Default value for field `{}` of structure `", names.display(field));
+            let msg = self.message_with_const(prefix, parent, "` could not be instantiated; ignoring");
             let reference = self.get_ref().clone();
-            self.log_at(&reference, super::log::Severity::Warning, msg.into())?;
+            self.log_at(&reference, super::log::Severity::Warning, msg)?;
         }
         if let Some(tactic) = self.field_default_fn(parent, field, "_autoParam") {
             self.structure_trace(&[TracePart::Text("found autoparam for '"), TracePart::Name(field),
@@ -1023,14 +1031,11 @@ impl<C: Core> Elab<C> {
         if mutual.contains(&head) {
             return err("Structure cannot extend types defined in the same mutual block");
         }
-        let pn = match self.m.st_ref().get(head) {
-            E::Const(pn, _) if self.m.info().structures.contains_key(&pn) => pn,
-            head => {
-                let reason = match head {
-                    E::Const(n, _) => format!("`{}` is not a structure", self.m.st_ref().names.display(n)),
-                    _ => "expected structure".to_owned(),
-                };
-                return self.with_ref(&p.ty, |_| err(format!("{reason}\n\nHint: This error is possibly due to a change in the `structure` syntax. Now the syntax is `structure S : Type extends P` rather than `structure S extends P : Type`.\n\nThe purpose of the change is to accommodate `structure S extends toP : P` syntax for naming parent projections.")));
+        let pn = match self.structure_name(t) {
+            Ok(name) => name,
+            Err(mut parts) => {
+                parts.push(MessagePart::Hint("This error is possibly due to a change in the `structure` syntax. Now the syntax is `structure S : Type extends P` rather than `structure S extends P : Type`.\n\nThe purpose of the change is to accommodate `structure S extends toP : P` syntax for naming parent projections.".into()));
+                return self.with_ref(&p.ty, |me| Err(Ex::Error(me.message_from_parts(parts))));
             }
         };
         let (raw_proj, proj) = p.names.unwrap_or_else(|| {
@@ -1039,18 +1044,18 @@ impl<C: Core> Elab<C> {
             let name = self.m.n(&format!("to{last}"));
             (name, name)
         });
-        let bi = if class && self.m.info().classes.contains_key(&pn) { BI::Inst } else { BI::Default };
-        self.structure_trace(&[TracePart::Text("binfo for "), TracePart::Name(proj), TracePart::Text(" is "), TracePart::Binder(bi)])?;
-        let named = p.names.is_some();
-        let reference = p.projection.clone();
         if direct.iter().any(|x| x.structure == pn) {
-            let parent = self.m.st_ref().names.display(pn);
-            self.log_at(&p.reference, super::log::Severity::Warning, format!("Duplicate parent structure `{parent}`; skipping").into())?;
+            let message = self.message_with_const("Duplicate parent structure `", pn, "`; skipping");
+            self.log_at(&p.reference, super::log::Severity::Warning, message)?;
             return Ok(None);
         }
         if direct.iter().any(|x| x.field == proj) {
             return Err(self.duplicate_parent_projection(proj));
         }
+        let bi = if class && self.m.info().classes.contains_key(&pn) { BI::Inst } else { BI::Default };
+        self.structure_trace(&[TracePart::Text("binfo for "), TracePart::Name(proj), TracePart::Text(" is "), TracePart::Binder(bi)])?;
+        let named = p.names.is_some();
+        let reference = p.projection.clone();
         let local = self.add_structure_parent(raw_proj, t, bi, None, members, &reference, None)?;
         Ok(Some(OpenParent { field: proj, structure: pn, local, reference, named }))
     }
@@ -1062,10 +1067,9 @@ impl<C: Core> Elab<C> {
         let t = self.m.whnf(t);
         let t = self.reduce_parent_projs(t, ProjectionParents::FieldTelescope(&members.ancestors));
         let (head, args) = self.m.st_ref().app_args(t);
-        let E::Const(s, us) = self.m.st_ref().get(head) else { return err("expected a structure") };
-        let Some(si) = self.m.info().structures.get(&s).cloned() else {
-            return err(format!("'{}' is not a structure", self.m.st_ref().names.display(s)));
-        };
+        let s = self.structure_name(t).map_err(|parts| Ex::Error(self.message_from_parts(parts)))?;
+        let E::Const(_, us) = self.m.st_ref().get(head) else { unreachable!("structure type head") };
+        let si = self.m.info().structures[&s].clone();
         let us = self.m.st_ref().lv.list_get(us).to_vec();
         self.structure_trace(&[TracePart::Text("withStructField '"), TracePart::ConstName(s),
             TracePart::Text("', using parent field '"), TracePart::Name(proj), TracePart::Text("'")])?;
@@ -1090,7 +1094,10 @@ impl<C: Core> Elab<C> {
         for &name in &si.field_names {
             self.structure_trace(&[TracePart::Text("withStructField '"), TracePart::ConstName(s),
                 TracePart::Text("', field '"), TracePart::Name(name), TracePart::Text("'")])?;
-            let f = si.field(name).expect("field of a structure");
+            let Some(f) = si.field(name) else {
+                let prefix = format!("Internal error in withStructField: No such field `{}` of `", self.m.st_ref().names.display(name));
+                return Err(Ex::Error(self.message_with_const(prefix, s, "`")));
+            };
             let E::Pi(_, _, ty, rest) = self.m.st_ref().get(remaining) else { return err("expected a constructor field") };
             let ty = self.m.instantiate_mvars(ty);
             let ty = self.m.consume_type_annotations(ty);
@@ -1099,9 +1106,10 @@ impl<C: Core> Elab<C> {
             } else if let Some(x) = members.locals.get(&name).copied() {
                 if self.scope_option("structureDiamondWarning").as_deref() == Some("true") {
                     let names = &self.m.st_ref().names;
-                    let msg = format!("Field `{}` from `{}` has already been declared", names.display(name), names.display(s));
+                    let prefix = format!("Field `{}` from `", names.display(name));
+                    let msg = self.message_with_const(prefix, s, "` has already been declared");
                     let reference = self.get_ref().clone();
-                    self.log_at(&reference, super::log::Severity::Warning, msg.into())?;
+                    self.log_at(&reference, super::log::Severity::Warning, msg)?;
                 }
                 let prior = self.m.fdecl(self.m.fvar_id(x)).ty;
                 if !self.m.is_def_eq(ty, prior)? {
@@ -1180,28 +1188,35 @@ impl<C: Core> Elab<C> {
         Ok(local)
     }
 
-    fn duplicate_parent_projection(&self, proj: Name) -> crate::meta::Ex {
+    fn parent_projection_hint() -> MessagePart {
+        MessagePart::Hint("The `toParent : P` syntax can be used to adjust the name for the parent projection".into())
+    }
+
+    fn duplicate_parent_projection(&mut self, proj: Name) -> Ex {
         let field = self.m.st_ref().names.display(proj);
-        crate::meta::Ex::error(format!("Field `{field}` has already been declared\n\nHint: The `toParent : P` syntax can be used to adjust the name for the parent projection"))
+        Ex::Error(self.message_from_parts(vec![
+            MessagePart::Text(format!("Field `{field}` has already been declared")), Self::parent_projection_hint(),
+        ]))
     }
 
     /// Lean's `withStruct` shares a parent already reached through another inheritance path.
     fn existing_structure_parent(&mut self, proj: Name, s: Name, t: Expr, members: &StructureFields, proj_ref: &Syntax) -> R<Option<Expr>> {
+        use MessagePart::{ConstName, Text};
         let names = &self.m.st_ref().names;
-        let describe = |name| {
-            let mut field = format!("field `{}`", names.display(name));
+        let describe = |parts: &mut Vec<MessagePart>, name| {
+            parts.push(Text(format!("field `{}`", names.display(name))));
             if let Some(&source) = members.sources.get(&name) {
-                field.push_str(&format!(" from `{}`", names.display(source)));
+                parts.extend([Text(" from `".into()), ConstName(source), Text("`".into())]);
             }
-            field
         };
-        let hint = "Hint: The `toParent : P` syntax can be used to adjust the name for the parent projection";
         if let Some(&x) = members.locals.get(&proj) {
             let id = self.m.fvar_id(x);
             let parent = members.parent_locals.contains(&id);
             if !parent {
-                let msg = format!("{} has a name conflict with parent projection for `{}`\n\n{hint}", describe(proj), names.display(s));
-                return self.with_ref(proj_ref, |_| err(msg));
+                let mut parts = Vec::new();
+                describe(&mut parts, proj);
+                parts.extend([Text(" has a name conflict with parent projection for `".into()), ConstName(s), Text("`".into()), Self::parent_projection_hint()]);
+                return self.with_ref(proj_ref, |me| Err(Ex::Error(me.message_from_parts(parts))));
             }
             let prior = self.m.fdecl(id).ty;
             if !self.m.is_def_eq(t, prior)? {
@@ -1211,8 +1226,10 @@ impl<C: Core> Elab<C> {
         }
         if let Some(parent) = members.ancestors.iter().find(|p| p.s == s).and_then(|p| p.local) {
             let parent_name = self.m.fdecl(self.m.fvar_id(parent)).name;
-            let msg = format!("Expected `{}` to match {} for parent `{}`\n\n{hint}", names.display(proj), describe(names.erase_macro_scopes(parent_name)), names.display(s));
-            return self.with_ref(proj_ref, |_| err(msg));
+            let mut parts = vec![Text(format!("Expected `{}` to match ", names.display(proj)))];
+            describe(&mut parts, names.erase_macro_scopes(parent_name));
+            parts.extend([Text(" for parent `".into()), ConstName(s), Text("`".into()), Self::parent_projection_hint()]);
+            return self.with_ref(proj_ref, |me| Err(Ex::Error(me.message_from_parts(parts))));
         }
         Ok(None)
     }

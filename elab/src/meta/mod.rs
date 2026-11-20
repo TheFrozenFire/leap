@@ -123,16 +123,28 @@ pub enum MessagePart {
     Text(String),
     Indent(Expr),
     TypeMismatch(Expr, Expr),
+    ConstName(Name),
+    Note(Vec<MessagePart>),
+    Hint(String),
 }
 
 impl MessagePart {
-    pub(crate) fn render(parts: &[MessagePart], show: impl Fn(Expr) -> String) -> String {
+    pub(crate) fn render<C: crate::core::Core>(parts: &[MessagePart], m: &C) -> String {
         let mut text = String::new();
         for part in parts {
             match part {
                 MessagePart::Text(s) => text.push_str(s),
-                MessagePart::Indent(e) => text.push_str(&format!("\n  {}", show(*e))),
-                MessagePart::TypeMismatch(a, b) => text.push_str(&format!("has type\n  {}\nbut is expected to have type\n  {}", show(*a), show(*b))),
+                MessagePart::ConstName(n) => text.push_str(&m.st_ref().names.display(*n)),
+                MessagePart::Note(parts) => {
+                    text.push_str("\n\nNote: ");
+                    text.push_str(&Self::render(parts, m));
+                }
+                MessagePart::Hint(s) => {
+                    text.push_str("\n\nHint: ");
+                    text.push_str(s);
+                }
+                MessagePart::Indent(e) => text.push_str(&format!("\n  {}", crate::pp::pp(m, *e, 8))),
+                MessagePart::TypeMismatch(a, b) => text.push_str(&format!("has type\n  {}\nbut is expected to have type\n  {}", crate::pp::pp(m, *a, 8), crate::pp::pp(m, *b, 8))),
             }
         }
         text
@@ -146,13 +158,17 @@ impl Msg {
             Msg::Throw { args, .. } => std::borrow::Cow::Borrowed(args),
             Msg::Parts(parts) => {
                 let mut roots = Vec::new();
-                for part in parts {
-                    match *part {
-                        MessagePart::Text(_) => (),
-                        MessagePart::Indent(e) => roots.push(e),
-                        MessagePart::TypeMismatch(a, b) => roots.extend([a, b]),
+                fn collect(parts: &[MessagePart], roots: &mut Vec<Expr>) {
+                    for part in parts {
+                        match part {
+                            MessagePart::Text(_) | MessagePart::ConstName(_) | MessagePart::Hint(_) => (),
+                            MessagePart::Note(parts) => collect(parts, roots),
+                            MessagePart::Indent(e) => roots.push(*e),
+                            MessagePart::TypeMismatch(a, b) => roots.extend([*a, *b]),
+                        }
                     }
                 }
+                collect(parts, &mut roots);
                 std::borrow::Cow::Owned(roots)
             }
         }

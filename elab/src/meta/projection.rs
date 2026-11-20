@@ -104,7 +104,7 @@ impl DiagnosticContext {
 
 impl super::Meta {
     pub(crate) fn message_from_parts(&mut self, parts: Vec<super::MessagePart>) -> super::ErrMsg {
-        let text = super::MessagePart::render(&parts, |e| crate::pp::pp(self, e, 8));
+        let text = super::MessagePart::render(&parts, self);
         let msg = super::Msg::Parts(parts);
         let ctx = DiagnosticContext::capture(self, &msg.roots());
         let data = crate::elab::lean_meta::StructuredMessage::native(ctx, msg);

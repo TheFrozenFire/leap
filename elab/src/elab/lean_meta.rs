@@ -2569,8 +2569,13 @@ impl<C: Core> Elab<C> {
         result.map_err(|Trap(s)| crate::meta::Ex::error(s))
     }
 
+    pub(super) fn message_with_const(&mut self, before: impl Into<String>, name: crate::name::Name, after: impl Into<String>) -> crate::meta::ErrMsg {
+        use crate::meta::MessagePart::{ConstName, Text};
+        self.message_from_parts(vec![Text(before.into()), ConstName(name), Text(after.into())])
+    }
+
     pub(crate) fn message_from_parts(&mut self, parts: Vec<crate::meta::MessagePart>) -> crate::meta::ErrMsg {
-        let text = crate::meta::MessagePart::render(&parts, |e| self.show(e));
+        let text = crate::meta::MessagePart::render(&parts, &self.m);
         self.structured_message(text, crate::meta::Msg::Parts(parts))
     }
 

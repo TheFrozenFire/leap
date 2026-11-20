@@ -235,15 +235,24 @@ inductive NativeMessagePart where
   | text (s : String)
   | indent (e : Expr)
   | typeMismatch (actual expected : Expr)
+  | constName (n : Name)
+  | note (parts : Array NativeMessagePart)
+  | hint (s : String)
 
-def throwMessageParts (parts : Array NativeMessagePart) : MetaM Unit := do
+private partial def messageOfParts (parts : Array NativeMessagePart) : MetaM MessageData := do
   let mut msg : MessageData := .nil
   for part in parts do
     match part with
     | .text s => msg := msg ++ s
     | .indent e => msg := msg ++ indentExpr e
     | .typeMismatch actual expected => msg := msg ++ (← mkHasTypeButIsExpectedMsg actual expected)
-  throwError msg
+    | .constName n => msg := msg ++ .ofConstName n
+    | .note parts => msg := msg ++ .note (← messageOfParts parts)
+    | .hint s => msg := msg ++ .hint' s
+  return msg
+
+def throwMessageParts (parts : Array NativeMessagePart) : MetaM Unit := do
+  throwError (← messageOfParts parts)
 
 def throwText (text : String) : MetaM Unit := throwError text
 

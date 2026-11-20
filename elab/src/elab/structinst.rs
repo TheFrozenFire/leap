@@ -120,13 +120,17 @@ impl<C: Core> Elab<C> {
             let ty = self.m.infer(local)?;
             let ty = self.m.whnf(ty);
             self.try_postpone_if_mvar(ty)?;
-            let Some(structure) = self.m.st_ref().head_const(ty) else { return err("expected structure") };
-            if !self.m.info().structures.contains_key(&structure) {
-                return err(format!("`{}` is not a structure", self.m.st_ref().names.display(structure)));
-            }
+            let structure = self.structure_name(ty).map_err(|parts| Ex::Error(self.message_from_parts(parts)))?;
             sources.push(ExplicitSource { stx: source.clone(), local, structure });
         }
         Ok(sources)
+    }
+
+    /// Lean's getStructureName reads the head of an already weak-head-normalized type.
+    pub(super) fn structure_name(&self, ty: Expr) -> Result<Name, Vec<MessagePart>> {
+        let Some(name) = self.m.st_ref().head_const(ty) else { return Err(vec![MessagePart::Text("expected structure".into())]); };
+        if self.m.info().structures.contains_key(&name) { return Ok(name); }
+        Err(vec![MessagePart::Text("`".into()), MessagePart::ConstName(name), MessagePart::Text("` is not a structure".into())])
     }
 
     fn modify_op_field<'a>(&mut self, fields: &'a Syntax) -> R<Option<&'a Syntax>> {
@@ -339,8 +343,7 @@ impl<C: Core> Elab<C> {
         let &[ctor] = ctors.as_slice() else { return err("structure expected") };
         let nparams = *nparams;
         if self.is_inaccessible_private(ctor)? {
-            let name = self.private_to_user(sname);
-            return err(format!("invalid {{...}} notation, constructor for `{}` is marked as private", self.m.st_ref().names.display(name)));
+            return Err(Ex::Error(self.message_with_const("invalid {...} notation, constructor for `", sname, "` is marked as private")));
         }
         let (flat, cty, lps) = self.flat_constructor(ctor, |c| (c.name, c.ty, c.lparams.clone()))?;
         let us: Vec<Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
@@ -479,8 +482,8 @@ impl<C: Core> Elab<C> {
                 }
                 let si = &self.m.info().structures[&structure];
                 let Some(&name) = index.and_then(|idx| si.field_names.get(idx - 1)) else {
-                    let msg = format!("invalid field index, structure `{}` has only {} fields", self.m.st_ref().names.display(structure), si.field_names.len());
-                    return self.with_ref(component, |_| err(msg));
+                    let count = si.field_names.len();
+                    return self.with_ref(component, |me| Err(Ex::Error(me.message_with_const("invalid field index, structure `", structure, format!("` has only {count} fields")))));
                 };
                 let mut ident = Syntax::ident(name);
                 ident.1 = component.synth_info();
@@ -497,7 +500,8 @@ impl<C: Core> Elab<C> {
                 if flat_fields.iter().any(|flat| fields.contains_key(flat)) {
                     return self.with_ref(&ident, |me| {
                         let names = &me.m.st_ref().names;
-                        err(format!("field `{}` from structure `{}` has already been specified", names.display(name), names.display(parent)))
+                        let prefix = format!("field `{}` from structure `", names.display(name));
+                        Err(Ex::Error(me.message_with_const(prefix, parent, "` has already been specified")))
                     });
                 }
                 let index = lifted.len();
@@ -509,7 +513,8 @@ impl<C: Core> Elab<C> {
                 if self.find_field(structure, name).is_none() {
                     return self.with_ref(&ident, |me| {
                         let names = &me.m.st_ref().names;
-                        err(format!("`{}` is not a field of structure `{}`", names.display(name), names.display(structure)))
+                        let prefix = format!("`{}` is not a field of structure `", names.display(name));
+                        Err(Ex::Error(me.message_with_const(prefix, structure, "`")))
                     });
                 }
                 if let Some(prev) = fields.get_mut(&name) {
@@ -1026,8 +1031,9 @@ impl<C: Core> Elab<C> {
                 default = self.instantiate_default_fn(dfn, Some(&header.levels), &header.params, |n| values.get(&n).copied())?;
                 if default.is_none() {
                     let names = &self.m.st_ref().names;
-                    let msg = format!("default value for field `{}` of structure `{}` could not be instantiated, ignoring", names.display(field.name), names.display(top.name));
-                    self.log_at(&top.stx, super::log::Severity::Error, msg.into())?;
+                    let prefix = format!("default value for field `{}` of structure `", names.display(field.name));
+                    let msg = self.message_with_const(prefix, top.name, "` could not be instantiated, ignoring");
+                    self.log_at(&top.stx, super::log::Severity::Error, msg)?;
                 }
             }
             if default.is_none() && use_inhabited {
