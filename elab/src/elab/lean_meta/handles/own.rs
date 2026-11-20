@@ -375,6 +375,21 @@ mod tests {
                 assert!(!objects.persistent.contains(first as usize));
                 let ty = rt.host.elab().m.st().prop();
                 let term = rt.host.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
+                // Replacing the ref's contents releases the original record. Projecting the application
+                // then allocates its metavariable handle in the same size class as that record.
+                let record = alloc_ctor(0, 7, 0);
+                ctor_set(record, 0, alloc_cell(REF, bx(0), bx(0)));
+                for i in 1..7 { ctor_set(record, i, bx(0)); }
+                let app = rt.host.elab().m.st().app(term, ty);
+                let roots = alloc_ctor(0, 2, 0);
+                ctor_set(roots, 0, alloc_cell(REF, record, bx(0)));
+                ctor_set(roots, 1, expr(&mut rt.host, app));
+                let saved = objects.copy(rt, roots).unwrap();
+                let saved_app = ctor_get(saved, 1);
+                assert_eq!(tag(ctor_get(saved_app, 0)), tags::MVAR as u8);
+                assert_eq!(to_expr(&mut rt.host, saved_app).unwrap(), app);
+                dec(saved); dec(roots);
+
                 *cell_val(cell) = expr(&mut rt.host, term);
                 set_cell_context(cell, 17);
                 let second = objects.copy(rt, first).unwrap();
