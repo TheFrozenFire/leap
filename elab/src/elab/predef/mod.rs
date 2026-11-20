@@ -417,6 +417,18 @@ impl<C: Core> Elab<C> {
 
     /// Whether `e` mentions one of the constants `names`.
     pub(in crate::elab) fn mentions_any(&self, e: Expr, names: &[Name]) -> bool {
+        self.contains_expr(e, |node| matches!(node, E::Const(c, _) if names.contains(&c)))
+    }
+
+    pub(in crate::elab) fn has_synthetic_sorry(&mut self, e: Expr) -> bool {
+        let sorry = self.m.n("sorryAx");
+        let true_ = self.m.k().bool_true;
+        let st = self.m.st_ref();
+        self.contains_expr(e, |node| matches!(node, E::App(f, a) if st.is_const_of(a, true_)
+            && matches!(st.get(f), E::App(k, _) if st.is_const_of(k, sorry))))
+    }
+
+    fn contains_expr(&self, e: Expr, mut p: impl FnMut(E) -> bool) -> bool {
         let st = self.m.st_ref();
         let mut seen = rustc_hash::FxHashSet::default();
         let mut stack = vec![e];
@@ -424,8 +436,9 @@ impl<C: Core> Elab<C> {
             if !seen.insert(e) {
                 continue;
             }
-            match st.get(e) {
-                E::Const(c, _) if names.contains(&c) => return true,
+            let node = st.get(e);
+            if p(node) { return true; }
+            match node {
                 E::App(f, a) => stack.extend([f, a]),
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
                 E::Let(_, t, v, b, _) => stack.extend([t, v, b]),

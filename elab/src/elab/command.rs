@@ -1257,19 +1257,11 @@ impl<C: Core> Elab<C> {
         // Lean's `addDefaults`: `S.x._default`, the default value as an abbreviation over the parameters and the
         // fields it uses.
         let lparams = self.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
-        for (field, value) in std::mem::take(&mut state.inherited_defaults) {
+        for default in std::mem::take(&mut state.defaults) {
+            let (field, value) = (default.field, default.value);
             let proj = self.m.st().names.append(s, field);
-            let name = self.m.st().names.str(proj, "_inherited_default");
-            let ty = self.m.infer(value)?;
-            let ty = self.m.instantiate_mvars(ty);
-            let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
-            let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_ };
-            self.add_derived(c, exported, &[])?;
-            self.fork_command_aux_names(1);
-        }
-        for (field, value) in std::mem::take(&mut state.defaults) {
-            let proj = self.m.st().names.append(s, field);
-            let name = self.m.st().names.str(proj, "_default");
+            let proj = if state.private_fields.contains(&field) { self.mk_private_name(proj) } else { proj };
+            let name = self.m.st().names.str(proj, if default.inherited { "_inherited_default" } else { "_default" });
             let ty = self.m.infer(value)?;
             let ty = self.m.instantiate_mvars(ty);
             let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
@@ -1277,7 +1269,7 @@ impl<C: Core> Elab<C> {
             self.add_derived(c, exported, &[])?;
             self.fork_command_aux_names(1);
             if let Some(f) = fields.iter_mut().find(|f| f.name == field) {
-                f.default = Some(name);
+                if default.inherited { f.inherited_default = Some(name); } else { f.default = Some(name); }
             }
         }
         for (field, c) in std::mem::take(&mut state.auto_params) {

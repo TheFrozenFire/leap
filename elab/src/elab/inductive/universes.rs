@@ -51,6 +51,7 @@ impl<C: Core> Elab<C> {
             let l = self.m.normalize_level(l);
             self.m.lassign_set(id, l);
         }
+        for (_, state) in structures { self.check_structure_defaults(state)?; }
         let mut pending = Vec::new();
         let mut seen = Default::default();
         for ty in headers.iter_mut().chain(ctors.iter_mut().flatten().map(|c| &mut c.ty)) {
