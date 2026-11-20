@@ -60,13 +60,42 @@ impl Syntax {
         self.head_info().and_then(|info| info.pos())
     }
 
-    /// The end of the tree's tail, its root's or else its last child's that has one.
+    fn tail_info(&self) -> Option<Info> {
+        match (&*self.0, self.1) {
+            (Node::Missing, _) => None,
+            (Node::Node(_, args), Info::None) => args.iter().rev().find_map(Syntax::tail_info),
+            (_, info) => Some(info),
+        }
+    }
+
+    /// Lean's `getTailPos?`: the end of the last token or positioned node.
     pub fn tail_end(&self) -> Option<u32> {
-        let own = match self.1 {
-            Info::None => None,
+        match self.tail_info()? {
             Info::Orig { end, .. } | Info::Synth { end, .. } => Some(end),
-        };
-        own.or_else(|| self.args().iter().rev().find_map(|a| a.tail_end()))
+            Info::None => None,
+        }
+    }
+
+    /// Lean's `Syntax.unsetTrailing` on a piece of syntax spliced into a suggestion.
+    pub fn unset_trailing(&self) -> Syntax {
+        fn set_tail(s: &Syntax, info: Info) -> Option<Syntax> {
+            match &*s.0 {
+                Node::Missing => None,
+                Node::Atom(_) | Node::Ident(..) => Some(Syntax(s.0.clone(), info)),
+                Node::Node(k, children) => {
+                    let (index, last) = children.iter().enumerate().rev()
+                        .find_map(|(i, c)| Some((i, set_tail(c, info)?)))?;
+                    let mut args = children.clone();
+                    args[index] = last;
+                    Some(Syntax::with_info(Node::Node(*k, args), s.1))
+                }
+            }
+        }
+        match self.tail_info() {
+            Some(Info::Orig { lead, pos, end, .. }) =>
+                set_tail(self, Info::Orig { lead, pos, end, trail: end }).unwrap_or_else(|| self.clone()),
+            _ => self.clone(),
+        }
     }
 
     /// Lean's `SourceInfo.fromRef`: synthetic, the range of `self`; none when it has no position.

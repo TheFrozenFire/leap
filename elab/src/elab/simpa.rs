@@ -20,7 +20,16 @@ impl<C: Core> Elab<C> {
         ctx.disch = Self::discharger(&rest.arg(1));
         ctx.cfg.auto_unfold |= stx.arg(2).nargs() != 0;
         ctx.cfg.fail_if_unchanged = false;
-        let _stats = self.simpa_goal(stx, &initial, &mut ctx, g, using.as_ref(), reducible, goals)?;
+        let lctx = self.m.lctx();
+        let result = self.simpa_goal(stx, &initial, &mut ctx, g, using.as_ref(), reducible, goals);
+        self.m.set_lctx(lctx);
+        let stats = result?;
+        if self.m.opts().simp_trace || stx.arg(1).nargs() != 0 {
+            let simp = self.plain_simp(&rest, self.k.tactic_simp, "simp", Syntax::node(self.k.null, vec![]));
+            let only = self.mk_simp_only(&simp.unset_trailing(), &stats.used)?;
+            let replacement = self.simpa_only(stx, &only, using.as_ref().map(|(_, arg)| arg));
+            self.add_tactic_suggestion(&stx.arg(0), stx, &replacement)?;
+        }
         goals.extend(tail);
         Ok(())
     }
@@ -162,8 +171,37 @@ impl<C: Core> Elab<C> {
             };
         }
         let (kind, token) = if unfold { (self.m.n("Lean.Parser.Tactic.simpAutoUnfold"), "simp!") } else { (self.k.tactic_simp, "simp") };
+        self.plain_simp(&rest, kind, token, loc)
+    }
+
+    fn plain_simp(&self, rest: &Syntax, kind: Name, token: &str, loc: Syntax) -> Syntax {
         // In simp the optional bracketed list is anonymous. simpa wraps it in a named simpArgs node.
-        let args = Syntax::node(null, rest.arg(3).arg(0).args().to_vec());
+        let args = Syntax::node(self.k.null, rest.arg(3).arg(0).args().to_vec());
         Syntax::node(kind, vec![Syntax::atom(token), rest.arg(0), rest.arg(1), rest.arg(2), args, loc])
+    }
+
+    fn simpa_only(&mut self, stx: &Syntax, simp: &Syntax, using: Option<&Syntax>) -> Syntax {
+        let null = self.k.null;
+        let args = simp.arg(4);
+        let args = (args.nargs() > 0).then(|| Syntax::node(self.m.n("Lean.Parser.Tactic.simpArgs"), args.args().to_vec()));
+        let mut fields = vec![simp.arg(1), simp.arg(2), simp.arg(3), Syntax::node(null, args.into_iter().collect())];
+        let bang = stx.arg(2).nargs() != 0;
+        let none = Syntax::node(null, vec![]);
+        if stx.kind() == self.k.tactic_simpa_using_bang {
+            fields.push(Syntax::atom("using!"));
+            fields.push(using.expect("using! has a term").unset_trailing());
+            let rest = Syntax::node(self.m.n("Lean.Parser.Tactic.simpaUsingBangArgsRest"), fields);
+            let unfold = Syntax::node(null, bang.then(|| Syntax::atom("!")).into_iter().collect());
+            Syntax::node(stx.kind(), vec![Syntax::atom("simpa"), none, unfold, rest])
+        } else {
+            let clause = using.map(|arg| vec![Syntax::atom("using"), arg.unset_trailing()]).unwrap_or_default();
+            fields.push(Syntax::node(null, clause));
+            let rest = Syntax::node(self.m.n("Lean.Parser.Tactic.simpaArgsRest"), fields);
+            if bang {
+                Syntax::node(self.m.n("Lean.Parser.Tactic.tacticSimpa!_"), vec![Syntax::atom("simpa!"), rest])
+            } else {
+                Syntax::node(stx.kind(), vec![Syntax::atom("simpa"), none.clone(), none, rest])
+            }
+        }
     }
 }
