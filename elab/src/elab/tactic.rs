@@ -1886,21 +1886,19 @@ impl<C: Core> Elab<C> {
         let g = self.main_goal(goals)?;
         let rest: Goals = goals[1..].to_vec();
         let mut gs: Goals = vec![g];
-        let h = if at {
-            let Some(n) = stx.arg(3).ident_name() else { return err("rwa at: hypothesis expected") };
-            Some(n)
+        let cfg = RewriteConfig::default();
+        let hypothesis = if at {
+            self.enter_goal(g);
+            let mut hyp = self.location_fvar(&stx.arg(3))?;
+            self.with_rw_rules(stx, &stx.arg(1), &mut gs, |me, rule, symm, gs| {
+                hyp = me.rewrite_hyp(rule, symm, hyp, &cfg, gs)?;
+                Ok(())
+            })?;
+            Some(hyp)
         } else {
+            self.tac_rewrite(stx, &stx.arg(1), &Syntax::node(self.k.null, vec![]), &cfg, &mut gs)?;
             None
         };
-        let loc = match h {
-            None => Syntax::node(self.k.null, vec![]),
-            Some(_) => {
-                let hyps = Syntax::node(self.k.null, vec![stx.arg(3)]);
-                let l = Syntax::node(self.k.null, vec![hyps]);
-                Syntax::node(self.k.null, vec![Syntax::node(self.k.null, vec![Syntax::atom("at"), l])])
-            }
-        };
-        self.tac_rewrite(&stx.arg(1), &loc, &mut gs)?;
         let reducible_rfl = |me: &mut Self, gs: &mut Goals| {
             me.backtracking(gs, |me, gs| {
                 let old = me.m.transparency();
@@ -1911,20 +1909,19 @@ impl<C: Core> Elab<C> {
             })
         };
         if reducible_rfl(self, &mut gs).is_err() {
-            match h {
+            match hypothesis {
                 None => self.tac_assumption(&mut gs)?,
-                Some(n) => {
-                    // `closeUsingFVar`.
+                Some(hyp) => {
                     let g = self.main_goal(&mut gs)?;
                     let target = self.enter_goal(g);
-                    let Some((x, _)) = self.resolve_local(n) else { return err("rwa at: unknown hypothesis") };
+                    let x = self.m.st().fvar(hyp);
                     let xt = self.m.infer(x)?;
-                    let o = self.m.cfg_mut().assign_synthetic_opaque;
-                    self.m.cfg_mut().assign_synthetic_opaque = true;
-                    let ok = self.m.is_def_eq(xt, target);
-                    self.m.cfg_mut().assign_synthetic_opaque = o;
-                    if !ok? {
-                        return err("rwa: the rewritten hypothesis does not have the target's type");
+                    let old = std::mem::replace(&mut self.m.cfg_mut().assign_synthetic_opaque, true);
+                    let compatible = self.m.is_def_eq(xt, target);
+                    self.m.cfg_mut().assign_synthetic_opaque = old;
+                    if !compatible? {
+                        return Err(self.apply_error(crate::meta::LeanThrow::RwaTypeMismatch, vec![x, xt, target],
+                            format!("Type mismatch: The rewritten hypothesis {} has type {} but is expected to have type {}", self.show(x), self.show(xt), self.show(target))));
                     }
                     self.m.assign(g, x);
                     gs.remove(0);
@@ -2165,7 +2162,7 @@ impl<C: Core> Elab<C> {
     /// One rule at `loc` (the target if empty).
     fn rewrite_at(&mut self, rule: &Syntax, symm: bool, loc: &Syntax, cfg: &RewriteConfig, goals: &mut Goals) -> R<()> {
         self.with_location(&self.expand_location(loc), goals, |el, hyp, gs| match hyp {
-            Some(x) => el.rewrite_hyp(rule, symm, x, cfg, gs),
+            Some(x) => el.rewrite_hyp(rule, symm, x, cfg, gs).map(|_| ()),
             None => el.rewrite_target(rule, symm, cfg, gs),
         }, |el, g| {
             let goal = el.m.st().mvar(g);
@@ -2335,7 +2332,7 @@ impl<C: Core> Elab<C> {
 
     /// Rewrite hypothesis `x`: the goal continues with `x` replaced by a hypothesis of the new type,
     /// `Eq.mp prf x`.
-    pub(super) fn rewrite_hyp(&mut self, rule: &Syntax, symm: bool, x: u32, cfg: &RewriteConfig, goals: &mut Goals) -> R<()> {
+    pub(super) fn rewrite_hyp(&mut self, rule: &Syntax, symm: bool, x: u32, cfg: &RewriteConfig, goals: &mut Goals) -> R<u32> {
         let g = self.main_goal(goals)?;
         self.enter_goal(g);
         let xty = self.m.fdecl(x).ty;
@@ -2346,7 +2343,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `replaceLocalDecl` on the main goal `g`: hypothesis `x` replaced by `Eq.mp prf x` with
     /// `prf : type of x = t_new`, then the goals `new`.
-    pub(super) fn replace_hyp_eq(&mut self, g: u32, x: u32, t_new: Expr, prf: Expr, new: Goals, goals: &mut Goals) -> R<()> {
+    pub(super) fn replace_hyp_eq(&mut self, g: u32, x: u32, t_new: Expr, prf: Expr, new: Goals, goals: &mut Goals) -> R<u32> {
         let t_new = self.m.instantiate_mvars(t_new);
         let (xname, xty) = {
             let d = self.m.fdecl(x);
@@ -2374,14 +2371,14 @@ impl<C: Core> Elab<C> {
         // `assertAfter` reverts the suffix, retaining ordinary lets even when unused, then introduces it again.
         let (reverted, ng) = self.revert_clearing_aux(g, &all[at + 1..], true)?;
         let ng = self.assert_hyp(ng, xname, t_new, hv)?;
-        let (_, ng) = self.intro_n(ng, 1, &[], false, true)?;
+        let (inserted, ng) = self.intro_n(ng, 1, &[], false, true)?;
         let (_, ng) = self.intro_n(ng, reverted.len(), &[], false, true)?;
         self.enter_goal(ng);
         let ng = self.try_clear(ng, x);
         let mut gs = vec![ng];
         gs.extend(new);
         goals.splice(0..1, gs);
-        Ok(())
+        Ok(inserted[0])
     }
 
     pub(in crate::elab) fn mk_eq(&mut self, a: Expr, b: Expr) -> R<Expr> {

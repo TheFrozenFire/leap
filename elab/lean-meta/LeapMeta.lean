@@ -730,6 +730,9 @@ def throwRewriteEquations (decl : Name) (hint : Bool) : MetaM Unit := do
   let hint := if hint then MessageData.hint' m!"Try rewriting with `{Name.str decl unfoldThmSuffix}`" else m!""
   throwError m!"Failed to rewrite using equation theorems for `{.ofConstName decl}`" ++ hint
 
+def throwRwaTypeMismatch (hyp actual target : Expr) : MetaM Unit := do
+  throwError "Type mismatch: The rewritten hypothesis{indentExpr hyp}\n{← Meta.mkHasTypeButIsExpectedMsg actual target}"
+
 def throwLocationFVar (e : Expr) : MetaM Unit :=
   throwError "Unexpected term `{e}`; expected single reference to variable"
 

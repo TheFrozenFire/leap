@@ -113,7 +113,7 @@ impl<C: Core> Elab<C> {
             let eq = self.mk_eq(xty, e_clean)?;
             self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[eq, prf])
         };
-        self.replace_hyp_eq(g, x, e_clean, prf, new, goals)
+        self.replace_hyp_eq(g, x, e_clean, prf, new, goals).map(|_| ())
     }
 
     /// `MVarId.depRewrite` on `e`: the new term, the proof of `e = eNew` and the new goals.

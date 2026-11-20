@@ -1569,7 +1569,10 @@ pub(super) fn wrap_diagnostic<C: Core>(rt: &mut Rt<H<C>>, msg: &crate::meta::Err
 ) -> R<super::env::State> {
     use super::env::State;
     let action = match msg.structure() {
-        Some(message) => meta_action(rt, "Leap.raiseDiagnostic", &mut vec![message.data(rt)?])?,
+        Some(message) => {
+            let data = message.data(rt)?;
+            meta_action(rt, "Leap.raiseDiagnostic", &mut vec![data])?
+        }
         None => throw_action(rt, msg, &crate::meta::Msg::Text)?,
     };
     let mut args: Vec<_> = roots.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())).collect();

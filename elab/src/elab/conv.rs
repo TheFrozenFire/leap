@@ -32,7 +32,7 @@ impl<C: Core> Elab<C> {
             let xty = self.m.fdecl(x).ty;
             let xty = self.m.instantiate_mvars(xty);
             let (t_new, prf) = self.conv_convert(xty, run)?;
-            return self.replace_hyp_eq(g, x, t_new, prf, Vec::new(), goals);
+            return self.replace_hyp_eq(g, x, t_new, prf, Vec::new(), goals).map(|_| ());
         }
         let (t_new, prf) = self.conv_convert(target, run)?;
         self.replace_target_eq(g, target, t_new, prf, Vec::new(), goals)?;
