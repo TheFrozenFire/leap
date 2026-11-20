@@ -130,7 +130,7 @@ impl<C: Core> Elab<C> {
     }
     pub(super) fn restore_env(&mut self, s: &EnvSaved) {
         for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
-            self.branch_aux.remove(&d.name);
+            self.branch_decls.remove(&d.name);
         }
         self.aux_decls.truncate(s.aux_decls);
         self.module_aux_lemmas.truncate(s.aux_lemmas);

@@ -330,10 +330,6 @@ fn ctor_fields(ck: &mut Checker<'_>, c: &Ctor, params: &[Expr]) -> Result<(Vec<E
     ck.telescope(ty, |ck, _, a, binder| Ok(Some(ck.checked_local(a, Some(binder))?)))
 }
 pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
-    // The declaration's checks share values over its terms, which the
-    // committer reclaims after it, and over constants, which the nested
-    // auxiliaries of another declaration may name differently.
-    input.checks = Store::default();
     exactly(v, &["types", "ctors", "recs"])?;
     let inds = read_inds(input, v.field("types")?)?;
     let header = block_header(input, &inds)?;
@@ -381,7 +377,6 @@ pub(crate) fn add_typed(
     input: &mut Input,
     block: crate::declaration::InductiveBlock,
 ) -> Result<()> {
-    input.checks = Store::default();
     let names = block
         .types
         .iter()
@@ -432,6 +427,8 @@ fn check_block(
         ps,
         levels,
     } = header;
+    check_block_closed(input, &inds, &ctors, &recursors)?;
+    check_block_literals(input, &inds, &ctors, &recursors)?;
     let mut used = match &recursors {
         BlockRecords::Generated => reserve_names(input, &inds, &ctors, &[])?,
         BlockRecords::Export(recs) => reserve_names(input, &inds, &ctors, recs)?,
@@ -461,6 +458,40 @@ fn check_block(
     install_inductive_metadata(input, &inds, recursive, reflexive, nested, result, &index_levels);
     validate_all(input, used)
         .map_err(|error| package_error(input, &inds, &ctors, &generated, error))
+}
+/// The block's submitted types and recursor rules are closed.
+fn check_block_closed(input: &Input, inds: &[Ind], ctors: &[Ctor], recursors: &BlockRecords) -> Result<()> {
+    for d in inds.iter().map(|i| &i.d).chain(ctors.iter().map(|c| &c.d)) {
+        input.check_closed(d.name, d.ty)?;
+    }
+    if let BlockRecords::Export(recs) = recursors {
+        for r in recs {
+            input.check_closed(r.d.name, r.d.ty)?;
+            if let Kind::Recursor { rules, .. } = &r.d.kind {
+                for rule in rules {
+                    input.check_closed(r.d.name, rule.rhs)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_block_literals(input: &mut Input, inds: &[Ind], ctors: &[Ctor], recursors: &BlockRecords) -> Result<()> {
+    for d in inds.iter().map(|i| &i.d).chain(ctors.iter().map(|c| &c.d)) {
+        input.check_string_literals(d.ty)?;
+    }
+    if let BlockRecords::Export(recs) = recursors {
+        for r in recs {
+            input.check_string_literals(r.d.ty)?;
+            if let Kind::Recursor { rules, .. } = &r.d.kind {
+                for rule in rules {
+                    input.check_string_literals(rule.rhs)?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn read_inds(input: &mut Input, types: Value<'_>) -> Result<Vec<Ind>> {
@@ -941,7 +972,7 @@ fn check_type_formers(
         if count - np != i.indices {
             return Err("inductive arity metadata mismatch".into());
         }
-        let l = ck.sort(ty)?;
+        let l = ck.ensure_sort(ty)?;
         if idx == 0 {
             result = l;
         } else if !ck.en.t.level_eq(l, result) {

@@ -57,7 +57,7 @@ impl<C: Core> Elab<C> {
         let kinds = Self::congr_kinds(&infos);
         let backs: Vec<Vec<usize>> = infos.iter().map(|p| p.back.clone()).collect();
         let saved = self.m.lctx();
-        let r = self.mk_congr_simp(fc, &backs, &kinds);
+        let r = self.mk_congr_simp(fc, &backs, &kinds, BI::Inst);
         self.m.set_lctx(saved);
         let Ok(Some((ty, value))) = r else { return Ok(()) };
         self.realize_const(name, |me| {
@@ -140,7 +140,7 @@ impl<C: Core> Elab<C> {
 
     /// `mkCongrSimpCore?`'s `mk?`: the theorem's statement and proof, `None` where a cast would substitute a
     /// resynthesized instance.
-    pub(super) fn mk_congr_simp(&mut self, f: Expr, backs: &[Vec<usize>], kinds: &[Kind]) -> R<Option<(Expr, Expr)>> {
+    pub(super) fn mk_congr_simp(&mut self, f: Expr, backs: &[Vec<usize>], kinds: &[Kind], subsingleton_rhs: BI) -> R<Option<(Expr, Expr)>> {
         let ft = self.m.infer(f)?;
         let (lhss, _) = self.forall_bounded_clean(ft, kinds.len());
         if lhss.len() != kinds.len() {
@@ -176,7 +176,7 @@ impl<C: Core> Elab<C> {
                 Kind::Subsingleton => {
                     implicit.push(hyps.len() - 1);
                     let t = self.replace_lhss(d.ty, &lhss, &rhss);
-                    let rhs = self.m.push_local(d.name, t, None, BI::Inst, false);
+                    let rhs = self.m.push_local(d.name, t, None, subsingleton_rhs, false);
                     rhss.push(rhs);
                     eqs.push(Some(EqInfo::DecSubsingleton));
                     hyps.push(rhs);
