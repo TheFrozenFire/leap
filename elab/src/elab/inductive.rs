@@ -200,7 +200,8 @@ impl<C: Core> Elab<C> {
         // The constructors (`elabCtors`): binders and type under the parameters, the type `I params` when omitted;
         // each is `∀ params, binders → type`.
         let mut ctors_of: Vec<Vec<(Name, Expr)>> = Vec::new();
-        let mut struct_param_fvars: Vec<(Name, Vec<(u32, BI)>)> = Vec::new();
+        let mut field_overrides = Vec::new();
+        let mut ctor_overrides = Vec::new();
         for (vi, v) in views.iter().enumerate() {
             let (name, ind, nindices) = (v.name, inds[vi], nindices_of[vi]);
             let ind_id = ind_ids[vi];
@@ -212,7 +213,9 @@ impl<C: Core> Elab<C> {
                     if views.len() > 1 {
                         return err("mutual: structures are not supported yet");
                     }
-                    ctors.push(self.structure_ctor(&params, block, parents, class, name, ind_params, &mut struct_param_fvars)?);
+                    let (cname, ty, overrides) = self.structure_ctor(&params, block, parents, class, name, ind_params, &mut field_overrides)?;
+                    ctors.push((cname, ty));
+                    ctor_overrides = overrides;
                     Vec::new()
                 }
             };
@@ -446,28 +449,19 @@ impl<C: Core> Elab<C> {
             closed.push((field, from, v));
         }
         self.struct_inherited_defaults = closed;
-        if !struct_param_fvars.is_empty() {
-            let mut all_params: Vec<u32> = used.clone();
-            all_params.extend(&param_ids);
-            for (field, ovs) in struct_param_fvars {
-                let mapped: Vec<(usize, BI)> = ovs
-                    .into_iter()
-                    .filter_map(|(fid, bi)| all_params.iter().position(|&p| p == fid).map(|idx| (idx, bi)))
-                    .collect();
-                if !mapped.is_empty() {
-                    self.struct_param_overrides.push((field, mapped));
-                }
-            }
+        // Used section variables precede the structure header parameters in the closed declarations.
+        for (idx, _) in field_overrides.iter_mut().flat_map(|(_, ovs)| ovs).chain(&mut ctor_overrides) {
+            *idx += used.len();
         }
+        self.struct_param_overrides = field_overrides;
         for (vi, v) in views.iter().enumerate() {
             for (cidx, ((cname, _), &t)) in ctors_of[vi].iter().zip(&ctor_tys_of[vi]).enumerate() {
                 let t = replace_inds(self, t);
                 // `withExplicitToImplicit`: the section variables and the parameters are implicit in constructors.
-                let mut all_bound: Vec<u32> = used.clone();
-                all_bound.extend(&param_ids);
                 let t = self.m.mk_binding(false, &param_ids, t, false)?;
                 let t = self.m.mk_binding(false, &used, t, false)?;
-                let t = self.explicit_to_implicit(t, all_bound.len());
+                let t = self.explicit_to_implicit(t, used.len() + param_ids.len());
+                let t = self.update_forall_binder_infos(t, 0, &ctor_overrides);
                 let t = self.closed_type(t, *cname)?;
                 let mut nfields = 0;
                 let mut r = t;
@@ -493,14 +487,13 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `typelessBinder?` + `elabParamInfoUpdates` (`MutualInductive.lean:430-468`):
     /// peels leading typeless bracketed binders that name header parameters (and not previously declared fields),
-    /// returning the remaining binders and `(param_fvar_id, new_bi)` overrides.
+    /// returning the remaining binders and overrides indexed within the header parameters.
     fn elab_param_info_updates(
         &mut self,
         struct_params: &[Expr],
         binders: &[Syntax],
         field_ids: &[u32],
-    ) -> R<(Vec<Syntax>, Vec<(u32, BI)>)> {
-        let param_ids: Vec<u32> = struct_params.iter().map(|&p| self.m.fvar_id(p)).collect();
+    ) -> R<(Vec<Syntax>, Vec<(usize, BI)>)> {
         let lctx = self.m.lctx();
         let mut overrides = Vec::new();
         for (i, b) in binders.iter().enumerate() {
@@ -550,13 +543,13 @@ impl<C: Core> Elab<C> {
                 return Ok((binders[i..].to_vec(), overrides));
             }
             for fid in decls {
-                if !param_ids.contains(&fid) {
+                let Some(idx) = struct_params.iter().position(|&p| self.m.fvar_id(p) == fid) else {
                     return err("Only parameters appearing in the declaration header may have their binders kinds be overridden");
-                }
-                if let Some(existing) = overrides.iter_mut().find(|(p, _)| *p == fid) {
+                };
+                if let Some(existing) = overrides.iter_mut().find(|(p, _)| *p == idx) {
                     existing.1 = bi;
                 } else {
-                    overrides.push((fid, bi));
+                    overrides.push((idx, bi));
                 }
             }
         }
@@ -575,17 +568,15 @@ impl<C: Core> Elab<C> {
         class: bool,
         name: Name,
         result: Expr,
-        param_overrides: &mut Vec<(Name, Vec<(u32, BI)>)>,
-    ) -> R<(Name, Expr)> {
+        param_overrides: &mut Vec<(Name, Vec<(usize, BI)>)>,
+    ) -> R<(Name, Expr, Vec<(usize, BI)>)> {
         let opt = if block.nargs() > 0 { block.arg(1) } else { Syntax::missing() };
         let fields: Vec<Syntax> = if block.nargs() > 0 { block.arg(2).arg(0).args().to_vec() } else { Vec::new() };
         let force_private = self.module_file && fields.iter().any(|f| f.arg(0).arg(2).has_atom("private"));
         let (id, private) = if opt.nargs() > 0 {
             let ctor = opt.arg(0);
             let mods = ctor.arg(0);
-            if mods.args().iter().enumerate().any(|(i, m)| i != 0 && i != 2 && m.nargs() > 0)
-                || ctor.arg(2).nargs() > 0
-            {
+            if mods.args().iter().enumerate().any(|(i, m)| i != 0 && i != 2 && m.nargs() > 0) {
                 return err("structure constructor modifiers not supported yet");
             }
             let private = mods.arg(2).has_atom("private");
@@ -763,8 +754,13 @@ impl<C: Core> Elab<C> {
             t = self.reduce_field_projs(t, &ancestors);
             t = self.eta_struct_reduce(t, &ancestors)?;
         }
+        let binders = opt.arg(0).arg(2);
+        let (rest, overrides) = self.elab_param_info_updates(struct_params, binders.args(), &[])?;
+        if !rest.is_empty() {
+            return err("Expecting binders that update binder kinds of type parameters.");
+        }
         self.m.set_lctx(lctx);
-        Ok((cname, t))
+        Ok((cname, t, overrides))
     }
 
     /// `t` with the domain of its `i`-th binder `autoParam.{u} d c` for each `(i, c, u)`.
