@@ -24,16 +24,21 @@ private def privateModule? : Name → Option Name
   | .num p _ | .str p _ => privateModule? p
   | .anonymous => none
 
-private structure LakeSetting where
+structure LakeSetting where
   name : String
   value : LeanOptionValue
   frontend : Bool
   deriving FromJson
 
+/-- The raw, typed setup options supplied to Lean's header import, including weak prefixes. -/
+def importOptions (json : String) : IO (Array LakeSetting × Options) := do
+  let settings : Array LakeSetting ← IO.ofExcept <| Json.parse json >>= fromJson?
+  return (settings, settings.foldl (init := {}) fun opts s => opts.insert s.name.toName s.value.toDataValue)
+
 /-- Reparse Lake's settings after the header has run the imported initializers. An initializer
 from an unrelated module in the same build can also have registered an option in the process. -/
-def moduleOptions (env : Environment) (settings : String) : IO (Array (String × String)) := do
-  let settings : Array LakeSetting ← IO.ofExcept <| Json.parse settings >>= fromJson?
+def moduleOptions (env : Environment) (setup : Array LakeSetting × Options) : IO (Array (String × String)) := do
+  let (settings, opts) := setup
   let decls ← getOptionDecls
   let mut raw : Options := {}
   for entry in settings do
@@ -42,7 +47,7 @@ def moduleOptions (env : Environment) (settings : String) : IO (Array (String ×
     let imported := (decls.find? name).any fun decl =>
       let owner := env.getModuleIdxFor? decl.declName <|> (privateModule? decl.declName).bind env.getModuleIdx?
       owner.any fun i =>
-        env.header.modules[i.toNat]!.irPhases != .runtime || getIRPhases env decl.declName != .runtime
+        Elab.inServer.get opts || env.header.modules[i.toNat]!.irPhases != .runtime || getIRPhases env decl.declName != .runtime
     unless entry.frontend || imported do
       if key.getRoot == `weak then continue
       throw <| IO.userError s!"invalid -D parameter, unknown configuration option '{name}'"
@@ -1777,7 +1782,7 @@ def resumeInitsCommand : Command.CommandElab := fun _ => Command.liftCoreM do
 process: each `[init]` declaration at most once (`interpretedModInits`, per declaration since each module's importers
 reach it with their own phases), when the import's IR phases run it. -/
 unsafe def runModuleInits (env : Environment) (opts : Options) (mod : EffectiveImport) (modIdx : Nat) : IO Unit := do
-  let initRuntime := mod.irPhases != .runtime
+  let initRuntime := Elab.inServer.get opts || mod.irPhases != .runtime
   let modEntries := regularInitAttr.ext.getModuleEntries env modIdx
   let modEntries := modEntries ++ (regularInitAttr.ext.getModuleIREntries env modIdx).filter (!modEntries.contains ·)
   for (decl, initDecl) in modEntries do

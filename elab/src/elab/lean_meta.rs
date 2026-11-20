@@ -240,6 +240,8 @@ pub struct MetaHost<C: Core> {
     forwarded_parser_entries: Vec<O>,
     /// The module's messages so far, as `line:column: severity: text`.
     module_messages: Vec<String>,
+    /// Lake's module settings and raw import options, keyed by the resolved configuration.
+    file_setup: Option<(String, env::State)>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
     options_memo: FxHashMap<(Vec<(String, String)>, Vec<(String, String)>), O>,
     /// The native libraries of modules the build made, compiling in the background: each module's name, where its
@@ -727,6 +729,7 @@ impl<C: Core> Meta<C> {
             forward_depth: 0,
             forwarded_parser_entries: Vec::new(),
             module_messages: Vec::new(),
+            file_setup: None,
             options_memo: FxHashMap::default(),
             built_native: Vec::new(),
             native_lib: None,
@@ -1712,11 +1715,12 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.source = source;
     let r = rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64])
         .and_then(|out| env::est_value(rt, out as O, "the module's file").map(dec))
+        .and_then(|()| options::prepare_import(rt, settings))
         .and_then(|()| env::run_initializers(rt, e.module))
         .and_then(|()| env::environment(rt, e.module))
         // The linters of the module's imports (`Leap.scopeLinters`).
         .and_then(|env| {
-            if let Some(settings) = settings { options::apply_module(rt, &env, settings)?; }
+            if settings.is_some() { options::apply_module(rt, &env)?; }
             rt.call(rt.host.info_fns.scope_linters, &[env.into_object() as u64, bx(0) as u64])
         })
         .and_then(|out| env::est_value(rt, out as O, "the module's linters").map(dec))
