@@ -1407,11 +1407,14 @@ fn instantiate_params(st: &mut Store, mut ty: Expr, params: &[Expr]) -> Expr {
 
 impl crate::meta::Meta {
     /// Check in the engine's current environment and local context, independently of its unifier.
-    pub fn check_with_kernel(&mut self, e: Expr) -> crate::meta::R<Expr> {
+    /// What a kernel query of the terms `roots` needs: the local variables of the current context they reach (in
+    /// context order), the universe parameters, and the current declaration's auxiliary declarations they reach;
+    /// with `infer`, that term's type, whose reach counts too.
+    fn kernel_inputs(&mut self, roots: &[Expr], infer: Option<Expr>) -> crate::meta::R<(Vec<u32>, Vec<Name>, Vec<Const>, Option<Expr>)> {
         use crate::meta::{Ex, err};
         let mut xs = self.ctx_fvars(self.lctx);
         let mut locals = rustc_hash::FxHashSet::default();
-        let mut roots = vec![e];
+        let mut roots = roots.to_vec();
         let mut seen = rustc_hash::FxHashSet::default();
         let mut aux_names = rustc_hash::FxHashSet::default();
         let mut params = Vec::new();
@@ -1420,7 +1423,7 @@ impl crate::meta::Meta {
         let mut inferred = None;
         loop {
             let Some(x) = roots.pop() else {
-                if inferred.is_some() { break }
+                let Some(e) = infer.filter(|_| inferred.is_none()) else { break };
                 let ty = self.infer(e)?;
                 inferred = Some(ty);
                 roots.push(ty);
@@ -1473,15 +1476,6 @@ impl crate::meta::Meta {
         // Only declarations reached from the expression, its type and their dependencies belong to the query.
         // Other locals can contain unresolved metavariables, as Lean's kernel local context permits.
         xs.retain(|x| locals.contains(x));
-        // Keep let values rather than turning them into arbitrary assumptions.
-        let ty = inferred.expect("inferred after validating the input");
-        let closed = self.mk_binding_ext(true, &xs, e, false, true, false)?;
-        let closed_ty = self.mk_binding_ext(false, &xs, ty, false, true, false)?;
-        let closed = self.st.strip_mdata(closed);
-        let closed_ty = self.st.strip_mdata(closed_ty);
-        if [closed, closed_ty].into_iter().any(|x| self.st.ex.has_fvar(x) || self.st.ex.has_any_mvar(x)) {
-            return err("kernel check: expression is not closed over its context");
-        }
         let mut aux = Vec::new();
         for c in self.aux.iter().rev() {
             if aux_names.remove(&c.name) {
@@ -1498,23 +1492,80 @@ impl crate::meta::Meta {
             }
         }
         aux.reverse();
+        Ok((xs, params, aux, inferred))
+    }
+
+    pub fn check_with_kernel(&mut self, e: Expr) -> crate::meta::R<Expr> {
+        use crate::meta::{Ex, err};
+        let (xs, params, aux, inferred) = self.kernel_inputs(&[e], Some(e))?;
+        // Keep let values rather than turning them into arbitrary assumptions.
+        let ty = inferred.expect("inferred after validating the input");
+        let closed = self.mk_binding_ext(true, &xs, e, false, true, false)?;
+        let closed_ty = self.mk_binding_ext(false, &xs, ty, false, true, false)?;
+        let closed = self.st.strip_mdata(closed);
+        let closed_ty = self.st.strip_mdata(closed_ty);
+        if [closed, closed_ty].into_iter().any(|x| self.st.ex.has_fvar(x) || self.st.ex.has_any_mvar(x)) {
+            return err("kernel check: expression is not closed over its context");
+        }
         let Some(mut kernel) = self.kernel.take() else { return err("kernel check: no kernel environment") };
         let result = (|| {
-            let pending: Vec<&Const> = self.kernel_pending.iter().map(|&n| {
-                self.env.get(n).ok_or_else(|| Ex::Error("kernel check: pending declaration is absent".into()))
-            }).collect::<Result<_, _>>()?;
-            for c in &pending {
-                if std::iter::once(c.ty).chain(c.value()).any(|x| self.st.ex.has_fvar(x) || self.st.ex.has_any_mvar(x)) {
-                    return err("kernel check: pending declaration has free or meta variables");
-                }
-            }
-            kernel.check(&self.st, &self.env, &pending).map_err(Ex::error)?;
-            self.kernel_pending.clear();
+            self.check_pending(&mut kernel)?;
             kernel.check_closed(&mut self.st, closed, closed_ty, &params, &aux).map_err(Ex::error)?;
             Ok(ty)
         })();
         self.kernel = Some(kernel);
         result
+    }
+
+    /// The module's pending declarations checked before a kernel query, which may mention them.
+    fn check_pending(&mut self, kernel: &mut crate::kernel::worker::BuildKernel) -> crate::meta::R<()> {
+        use crate::meta::{Ex, err};
+        let pending: Vec<&Const> = self.kernel_pending.iter().map(|&n| {
+            self.env.get(n).ok_or_else(|| Ex::Error("kernel check: pending declaration is absent".into()))
+        }).collect::<Result<_, _>>()?;
+        for c in &pending {
+            if std::iter::once(c.ty).chain(c.value()).any(|x| self.st.ex.has_fvar(x) || self.st.ex.has_any_mvar(x)) {
+                return err("kernel check: pending declaration has free or meta variables");
+            }
+        }
+        kernel.check(&self.st, &self.env, &pending).map_err(Ex::error)?;
+        self.kernel_pending.clear();
+        Ok(())
+    }
+
+    /// Lean's `Kernel.whnf` (`Op::Whnf`, one term) or `Kernel.isDefEq` (`Op::IsDefEq`, two terms) in the current local
+    /// context: the terms closed over the locals they reach, let values kept, and a reduct opened over them again.
+    pub fn kernel_query(&mut self, terms: &[Expr], op: Op) -> crate::meta::R<Answer> {
+        use crate::meta::{Ex, err};
+        let (xs, params, aux, _) = self.kernel_inputs(terms, None)?;
+        let mut closed = Vec::with_capacity(terms.len());
+        for &t in terms {
+            let c = self.mk_binding_ext(true, &xs, t, false, true, false)?;
+            let c = self.st.strip_mdata(c);
+            if self.st.ex.has_fvar(c) || self.st.ex.has_any_mvar(c) {
+                return err("kernel query: expression is not closed over its context");
+            }
+            closed.push(c);
+        }
+        let Some(mut kernel) = self.kernel.take() else { return err("kernel query: no kernel environment") };
+        let result = (|| {
+            self.check_pending(&mut kernel)?;
+            kernel.query(&mut self.st, &params, &aux, &closed, xs.len(), op).map_err(Ex::error)
+        })();
+        self.kernel = Some(kernel);
+        match result? {
+            Answer::Whnf(mut e) => {
+                for _ in 0..xs.len() {
+                    e = match self.st.get(e) {
+                        E::Lam(_, _, _, b) | E::Let(_, _, _, b, _) => b,
+                        _ => return err("kernel query: the reduct is not closed over the query's locals"),
+                    };
+                }
+                let fvars: Vec<Expr> = xs.iter().map(|&x| self.st.fvar(x)).collect();
+                Ok(Answer::Whnf(self.st.instantiate_rev(e, &fvars)))
+            }
+            answer => Ok(answer),
+        }
     }
 }
 

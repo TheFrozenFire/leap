@@ -47,6 +47,9 @@ enum Request {
     Tentative(Vec<u8>),
     /// Roll back the tentative layers from this depth on.
     Retract(u32),
+    /// Lean's `Kernel.whnf` (`true`) or `Kernel.isDefEq` (`false`): auxiliary declarations, then the query terms as
+    /// definitions (one, or two to compare) closed over the given number of leading local binders.
+    KernelQuery(Vec<u8>, u32, bool),
     Declared(WireName),
     Quit,
 }
@@ -172,6 +175,31 @@ impl BuildKernel {
             Self::Background(w) => std::mem::take(&mut w.refused),
             #[cfg(test)]
             Self::Local(_) => Vec::new(),
+        }
+    }
+
+    /// Lean's `Kernel.whnf` or `Kernel.isDefEq` (`Kernel::query`): the auxiliary declarations `aux` in a transaction
+    /// rolled back after, then the `queries` closed over `nlocals` leading local binders.
+    pub fn query(&mut self, st: &mut Store, params: &[Name], aux: &[Const], queries: &[Expr], nlocals: usize, op: super::Op) -> Result<super::Answer, String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                let whnf = matches!(op, super::Op::Whnf);
+                let qs: Vec<Const> = queries.iter().map(|&value| Const { name: Name::ANON, lparams: params.to_vec(), ty: value, kind: Kind::Def { value, hints: Hints::Opaque }, unsafe_: false }).collect();
+                let mut cs: Vec<&Const> = aux.iter().collect();
+                cs.extend(qs.iter());
+                w.request(&Request::KernelQuery(Writer::transport(st, &cs), nlocals as u32, whnf));
+                let bytes = w.done()?;
+                if !whnf {
+                    return Ok(super::Answer::IsDefEq(bytes == [1]));
+                }
+                let old = std::mem::replace(st, Store::empty());
+                let (new, out) = crate::ingest::read_module(old, &bytes);
+                *st = new;
+                Ok(super::Answer::Whnf(out[0].value().expect("the reduct's definition")))
+            }
+            #[cfg(test)]
+            Self::Local(k) => k.query(st, params, aux, queries, nlocals, op),
         }
     }
 
@@ -576,6 +604,22 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 tentative.check(kernel, store.as_ref().unwrap(), &cs.iter().collect::<Vec<_>>()).map(|()| Vec::new())
             }
             Request::Retract(depth) => tentative.retract(kernel, depth as usize).map(|()| Vec::new()),
+            Request::KernelQuery(bytes, nlocals, whnf) => {
+                let mut cs = decode(&mut store, &bytes);
+                drop(bytes);
+                let queries = cs.split_off(cs.len() - if whnf { 1 } else { 2 });
+                let st = store.as_mut().unwrap();
+                let params = queries[0].lparams.clone();
+                let terms: Vec<Expr> = queries.iter().map(|q| q.value().expect("a query definition")).collect();
+                let op = if whnf { super::Op::Whnf } else { super::Op::IsDefEq };
+                kernel.query(st, &params, &cs, &terms, nlocals as usize, op).map(|answer| match answer {
+                    super::Answer::Whnf(e) => {
+                        let c = Const { name: Name::ANON, lparams: params, ty: e, kind: Kind::Def { value: e, hints: Hints::Opaque }, unsafe_: false };
+                        Writer::transport(st, &[&c])
+                    }
+                    super::Answer::IsDefEq(b) => vec![u8::from(b)],
+                })
+            }
             Request::Query(bytes) => {
                 let mut cs = decode(&mut store, &bytes);
                 drop(bytes);

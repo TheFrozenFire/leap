@@ -1868,6 +1868,43 @@ fn kernel_diag<C: Core>(_: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
 }
 
 /// `Kernel.check (env) (lctx) (e)`: full native kernel inference, with a pure `Except` result.
+/// Lean's `Kernel.whnf (env) (lctx) (e)` (`lean_kernel_whnf`): the kernel's weak head normal form of `e` in the local
+/// context `lctx`, or its exception.
+pub(super) fn kernel_whnf<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    kernel_query(rt, a, crate::kernel::Op::Whnf)
+}
+
+/// Lean's `Kernel.isDefEq (env) (lctx) (a) (b)` (`lean_kernel_is_def_eq`): whether the kernel finds `a` and `b`
+/// definitionally equal in the local context `lctx`, or its exception.
+pub(super) fn kernel_is_def_eq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    kernel_query(rt, a, crate::kernel::Op::IsDefEq)
+}
+
+fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) -> R<u64> {
+    check_env(a[0] as O)?;
+    let n = if matches!(op, crate::kernel::Op::Whnf) { 1 } else { 2 };
+    let saved = rt.host.elab().m.lctx();
+    let result = (|| {
+        let ctx = super::state::to_ctx(rt, a[1] as O)?;
+        rt.host.elab().m.set_lctx(ctx);
+        let terms = (0..n).map(|i| super::handles::to_expr(&mut rt.host, a[2 + i] as O)).collect::<R<Vec<_>>>()?;
+        Ok(rt.host.elab().m.kernel_query(&terms, op))
+    })();
+    rt.host.elab().m.set_lctx(saved);
+    Ok(match result? {
+        Ok(crate::kernel::Answer::Whnf(e)) => mk(1, &[expr(&mut rt.host, e)], 0) as u64,
+        Ok(crate::kernel::Answer::IsDefEq(b)) => mk(1, &[bx(usize::from(b))], 0) as u64,
+        Err(e) => {
+            let text = match e {
+                crate::meta::Ex::Error(s) => s.into_text(),
+                e => format!("{e:?}"),
+            };
+            let ex = super::kernel_exception::exception_object(rt, None, &text)?;
+            mk(0, &[ex], 0) as u64
+        }
+    })
+}
+
 pub(super) fn kernel_check<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let env = a[0] as O;
     check_env(env)?;
@@ -3620,10 +3657,10 @@ fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Option<InductDecl>> {
 }
 
 /// Lean's `addDeclCheck` (`lean_elab_add_decl`, under `Environment.addDeclCore`): Lean code adding a declaration to an
-/// environment `a[0]` (owned) itself. The kernel checks it once (a tentative layer, or an inductive block at once);
+/// environment `a[0]` (borrowed) itself. The kernel checks it once (a tentative layer, or an inductive block at once);
 /// accepted, its constants are published at a new constants epoch and the environment at that epoch is returned
 /// (one that drops it gives them up, `forget_unseen`); refused, the kernel's exception.
-fn add_decl_check<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+pub(super) fn add_decl_check<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let env = a[0] as O;
     let d = a[3] as O;
     let added: crate::meta::R<Vec<Name>> = match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
@@ -3652,18 +3689,12 @@ fn add_decl_check<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     match added {
         Ok(names) => {
-            rt.host.exts.epoch += 1;
-            let epoch = rt.host.exts.epoch;
-            for n in &names {
-                rt.host.exts.added_at.insert(n.0, epoch);
-            }
-            rt.host.exts.envs.clear();
+            let module = rt.host.elab().module;
+            let epoch = rt.host.exts.enter_constants_epoch(module, env_epoch(env), &names);
             let out = with_epoch(rt, env, epoch);
-            dec(env);
             Ok(mk(1, &[out], 0) as u64)
         }
         Err(e) => {
-            dec(env);
             let text = match e {
                 crate::meta::Ex::Error(s) => s.into_text(),
                 e => format!("{e:?}"),
@@ -4094,7 +4125,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         rt.over(n, *f, b);
     }
     rt.over("_private.Lean.Environment.0.Lean.EnvExtension.modifyStateImpl", modify_state_impl, Own::Decl);
-    rt.over("_private.Lean.Environment.0.Lean.Environment.addDeclCheck", add_decl_check, Own::Decl);
     rt.over("_private.Lean.Environment.0.Lean.EnvExtension.setStateImpl", set_state_impl, Own::Decl);
     let specialized: &[(&str, Prim<H<C>>)] =
         &[("Std.DHashMap.Internal.Raw₀.contains._at_.Lean.Environment.realizeValue", realize::modules_contains), ("Lean.Environment.realizeValue", realize::value), ("Lean.SMap.find?", smap_find), ("Lean.SMap.find?'", smap_find), ("Lean.SMap.contains", smap_contains)];

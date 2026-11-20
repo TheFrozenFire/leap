@@ -262,6 +262,8 @@ pub trait Core: 'static {
     /// Lean's `Meta.check`.
     fn check(&mut self, e: Expr) -> R<()>;
     /// Infer `e` with the independent kernel in the current local context, rejecting metavariables and hidden constants.
+    /// Lean's `Kernel.whnf` or `Kernel.isDefEq` on terms of the current local context (`Meta::kernel_query`).
+    fn kernel_query(&mut self, terms: &[Expr], op: crate::kernel::Op) -> R<crate::kernel::Answer>;
     fn check_with_kernel(&mut self, e: Expr) -> R<Expr>;
     /// Lean's `hasExposedBody`: whether `n`'s body is visible to importers of its module.
     fn has_exposed_body(&self, n: Name) -> bool;
@@ -850,6 +852,9 @@ impl Core for Meta {
     }
     fn check(&mut self, e: Expr) -> R<()> {
         Meta::check(self, e)
+    }
+    fn kernel_query(&mut self, terms: &[Expr], op: crate::kernel::Op) -> R<crate::kernel::Answer> {
+        Meta::kernel_query(self, terms, op)
     }
     fn check_with_kernel(&mut self, e: Expr) -> R<Expr> {
         Meta::check_with_kernel(self, e)
