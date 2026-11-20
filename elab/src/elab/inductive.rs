@@ -609,7 +609,8 @@ impl<C: Core> Elab<C> {
                 }
                 // Lean's `elabFieldType`: the field's binders around its type.
                 let flctx = me.m.lctx();
-                let ((t, nys), autos) = me.with_auto_bound(|me| {
+                me.auto_bound_forbidden.push(n);
+                let elaborated = me.with_auto_bound(|me| {
                     let ys = me.elab_binders(&binders)?;
                     let t = match ty_stx {
                         Some(t) => {
@@ -630,7 +631,9 @@ impl<C: Core> Elab<C> {
                     me.synthesize(Postpone::No)?;
                     let t = me.m.instantiate_mvars(t);
                     Ok((me.m.mk_forall(&ys, t)?, ys.len()))
-                })?;
+                });
+                me.auto_bound_forbidden.pop();
+                let ((t, nys), autos) = elaborated?;
                 let mut t = t;
                 let autos = me.add_auto_bound(autos, Vec::new(), std::slice::from_mut(&mut t))?;
                 let nbinders = autos.len() + nys;

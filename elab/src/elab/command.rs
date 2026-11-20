@@ -936,9 +936,7 @@ impl<C: Core> Elab<C> {
             applied?;
         }
         for ((name, state), projs) in structures.iter().zip(projections) {
-            for proj in projs {
-                self.equation_views.enable(proj, &self.m.info().red);
-            }
+            self.enable_inductive_realizations(projs.into_iter())?;
             if state.class {
                 self.add_parent_instances(*name, &state.parents, &state.subobjects)?;
                 self.publish_pending_entries();
@@ -962,7 +960,10 @@ impl<C: Core> Elab<C> {
             }
             if self.info.enabled {
                 self.with_save_info_context(|me| {
-                    for (decl, id) in binders { me.inductive_binder_info(decl, id)?; }
+                    for (decl, id) in binders {
+                        let exporting = me.exporting() && !me.m.st_ref().names.is_private(decl);
+                        me.with_exporting(exporting, |me| me.inductive_binder_info(decl, id))?;
+                    }
                     Ok(())
                 })?;
             }
