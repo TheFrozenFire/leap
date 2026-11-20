@@ -1366,8 +1366,8 @@ impl<C: Core> Elab<C> {
         Ok(goals)
     }
 
-    fn apply_error(&self, lean: crate::meta::LeanThrow, args: Vec<Expr>, text: String) -> Ex {
-        Ex::Error(crate::meta::ErrMsg::structured(text, crate::meta::Msg::Throw { lean, args }, self.m.lctx()))
+    fn apply_error(&mut self, lean: crate::meta::LeanThrow, args: Vec<Expr>, text: String) -> Ex {
+        Ex::Error(self.structured_message(text, crate::meta::Msg::Throw { lean, args }))
     }
 
     /// Classify direct occurrences in the declared types. Each partition retains telescope order.
@@ -1570,7 +1570,7 @@ impl<C: Core> Elab<C> {
                 let text = format!("Type mismatch: Hypothesis `{}` has type\n  {}\nbut is expected to have type\n  {}\ndue to the provided type annotation",
                     self.show(fvar), self.show(original), self.show(annotated));
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::IntroAnnotation, args: vec![fvar, original, annotated] };
-                return Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())));
+                return Err(Ex::Error(self.structured_message(text, msg)));
             }
             let annotated = self.m.instantiate_mvars(annotated);
             let mut holes = self.m.get_mvars(annotated);

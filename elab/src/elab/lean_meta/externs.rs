@@ -14,7 +14,7 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         e("lean_expr_abstract", "Lean.Expr.abstract", Opaque, boundary::abstract_::<C>, B),
         e("lean_expr_abstract_range", "Lean.Expr.abstractRange", Opaque, boundary::abstract_range::<C>, B),
         e("lean_expr_data", "Lean.Expr.data", Definition, boundary::e_data::<C>, B),
-        e("lean_expr_dbg_to_string", "Lean.Expr.dbgToString", Opaque, boundary::dbg_to_string::<C>, B),
+        e("lean_expr_dbg_to_string", "Lean.Expr.dbgToString", Opaque, super::terms::debug::to_string::<C>, B),
         e("lean_expr_equal", "Lean.Expr.equal", Opaque, boundary::equal::<C>, B),
         e("lean_expr_eqv", "Lean.Expr.eqv", Opaque, boundary::eqv::<C>, B),
         e("lean_find_ext_expr", "Lean.Expr.findExtImpl?", Opaque, boundary::find_ext::<C>, B),

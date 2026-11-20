@@ -259,11 +259,8 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
         }
         let ex = ctor_get(result, 0);
         inc(ex);
-        let env = ctor_get(out, OUT_ENV);
-        inc(env);
-        let opts = super::options::caller(rt)?;
         let f = rt.host.fns.exception_info;
-        let r = rt.call(f, &[env as u64, opts, ex as u64, bx(0) as u64])? as O;
+        let r = rt.call(f, &[ex as u64, bx(0) as u64])? as O;
         let info = super::env::est_value(rt, r, "an exception")?;
         let (k, msg) = (unbx(ctor_get(info, 0)), str_ref(ctor_get(info, 1)).to_string());
         dec(info);

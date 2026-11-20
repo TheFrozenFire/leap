@@ -251,7 +251,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `partialFixpoint`: the clique as one non-recursive definition, the fixpoint of the packed body, and each
     /// function as its component.
-    pub(in crate::elab) fn partial_fixpoint(&mut self, clique: &[PreDef], target: Name) -> R<Option<super::Elaborated>> {
+    pub(in crate::elab) fn partial_fixpoint(&mut self, clique: &[PreDef], target: Name, group: &mut super::PreDefGroup) -> R<Option<super::Elaborated>> {
         let hints: Vec<(FixpointType, Option<Syntax>)> = clique.iter().map(|p| self.fixpoint_hint(p.termination.partial_fixpoint.as_ref().expect("a fixpoint hint"))).collect();
         let lattice = |t: FixpointType| t != FixpointType::Partial;
         if hints.iter().any(|h| lattice(h.0)) && !hints.iter().all(|h| lattice(h.0)) {
@@ -394,6 +394,7 @@ impl<C: Core> Elab<C> {
         if non_rec_name == clique[0].name {
             out = self.add_non_rec(non_rec, target, true, false, false)?;
         } else {
+            group.packed = Some(non_rec_name);
             self.add_non_rec(non_rec, target, true, false, false)?;
             for p in preds_non_rec {
                 if let Some(e) = self.add_non_rec(p, target, true, false, false)? {
