@@ -3524,11 +3524,17 @@ impl<C: Core> Elab<C> {
                 self.add_local_thm(&mut ctx, c, false, false, Some(c), DEFAULT_PRIO)?;
             }
         }
-        // Local `attribute [-simp]` erasures of the scope, of a theorem or of a simproc.
+        // Local `attribute [-simp]` erasures of the scope, of a theorem or of a simproc; a definition's equation lemmas
+        // in the sets go with it (`SimpTheorems.eraseCore`).
         for &n in &self.scope.erased_simp.clone() {
             ctx.erased.insert(n);
             ctx.unfold.remove(&n);
             ctx.erased_simprocs.insert(n);
+            for &set in &ctx.sets {
+                if let Some((eqns, _)) = self.m.info().simp_set(set).and_then(|s| s.unfold_thms(n)) {
+                    ctx.erased.extend(eqns.iter().copied());
+                }
+            }
         }
         // The Lean simprocs of the call (`mkSimpContext`, `elabSimpArgs`): the simp sets and simprocs among the
         // arguments.
