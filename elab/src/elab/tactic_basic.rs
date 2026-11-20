@@ -512,7 +512,8 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn find_tag(&mut self, goals: &[u32], tag: Name) -> Option<usize> {
-        let tags: Vec<Name> = goals.iter().map(|&g| self.m.mdecl(g).user_name).collect();
+        let names = &self.m.st_ref().names;
+        let tags: Vec<Name> = goals.iter().map(|&g| names.erase_macro_scopes(self.m.mdecl(g).user_name)).collect();
         let tp = self.m.st().names.parts(tag);
         let is_suffix = |me: &mut Self, t: Name| {
             let p = me.m.st().names.parts(t);
