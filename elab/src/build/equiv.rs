@@ -1045,6 +1045,32 @@ mod diagnostic_tests {
     use super::*;
 
     #[test]
+    fn stand_in_renames_require_matching_local_declarations() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let one = st.lv.of_nat(1);
+        let ty = st.sort(one);
+        let public = st.names.of("root");
+        let and = st.names.of("And");
+        let and = st.cnst(and, &[]);
+        let stock = ["f._simp_1", "g._aux_1", "external._aux_1"].map(|n| st.names.of(n));
+        let ours = ["f._simp_2", "g._aux_2", "external._aux_2"].map(|n| st.names.of(n));
+        let axiom = |name, ty| Const { name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false };
+        let mut declarations_for = |names: [Name; 3], second_type| {
+            let [a, b, external] = names.map(|n| st.cnst(n, &[]));
+            let right = st.apps(and, &[b, external]);
+            let root = st.apps(and, &[a, right]);
+            [axiom(public, root), axiom(names[0], prop), axiom(names[1], second_type)]
+        };
+        let left = declarations_for(stock, prop);
+        let right = declarations_for(ours, ty);
+        let report = declarations(&st, &left, &right);
+        assert_eq!(report.renamed.len(), 3);
+        assert_eq!(report.differ, [(stock[1], "type")]);
+        assert_eq!(report.matched_renames, [(stock[0], ours[0])]);
+    }
+
+    #[test]
     fn term_diagnostic_locates_the_first_changed_application_argument() {
         let mut st=Store::empty();
         let n=st.names.of("definition");
