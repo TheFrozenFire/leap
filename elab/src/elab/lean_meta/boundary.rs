@@ -1824,8 +1824,9 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let pending = enter_term_state(rt, a[5] as O);
     let trees0 = rt.host.elab().info.trees.len();
     let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
-    let r = with_error_recovery(rt, a[4] as O, |rt| with_term_levels(rt, a[5] as O, |rt|
-        super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0))));
+    let r = super::term_reader::with_caller(rt, a[4] as O, a[8] as O, |rt|
+        with_error_recovery(rt, a[4] as O, |rt| with_term_levels(rt, a[5] as O, |rt|
+            super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0))))).and_then(|r| r);
     rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[5] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[9] as O).map(|c| r.and_then(|x| c.map(|()| x))));

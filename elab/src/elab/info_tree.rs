@@ -250,7 +250,10 @@ impl<C: Core> Elab<C> {
     /// `withMacroExpansionInfo`.
     pub(crate) fn with_macro_expansion_info<T>(&mut self, stx: &Syntax, output: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let (stx, output) = (stx.clone(), output.clone());
-        self.with_info_tree_context(f, |me, cs| Tree::Node(Info::MacroExpansion { lctx: me.m.lctx(), stx, output }, cs))
+        self.term_reader.expansions.push_back((stx.clone(), output.clone()));
+        let r = self.with_info_tree_context(f, |me, cs| Tree::Node(Info::MacroExpansion { lctx: me.m.lctx(), stx, output }, cs));
+        self.term_reader.expansions.pop_back();
+        r
     }
 
     /// `isTacticOrPostponedHole?`: the metavariable `e` is when a tactic block or a postponed term fills it later.
