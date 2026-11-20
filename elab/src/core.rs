@@ -214,6 +214,7 @@ pub trait Core: 'static {
     fn lassignment(&self, m: u32) -> Option<Level>;
     fn is_lassignable(&self, m: u32) -> bool;
     fn lassign_set(&mut self, m: u32, l: Level);
+    fn occurs_mvar(&mut self, m: u32, e: Expr) -> bool;
     fn get_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
@@ -749,6 +750,9 @@ impl Core for Meta {
     }
     fn lassign_set(&mut self, m: u32, l: Level) {
         Meta::lassign_set(self, m, l)
+    }
+    fn occurs_mvar(&mut self, m: u32, e: Expr) -> bool {
+        Meta::occurs_mvar(self, m, e)
     }
     fn get_mvars(&mut self, e: Expr) -> Vec<u32> {
         Meta::get_mvars(self, e)
