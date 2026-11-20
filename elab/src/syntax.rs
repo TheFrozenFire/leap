@@ -101,6 +101,14 @@ impl Syntax {
             _ => &[],
         }
     }
+    /// Replace a node's child while preserving its source information.
+    pub fn set_arg(&self, i: usize, value: Syntax) -> Syntax {
+        let Node::Node(k, args) = &*self.0 else { return self.clone() };
+        if i >= args.len() { return self.clone(); }
+        let mut args = args.clone();
+        args[i] = value;
+        Syntax::with_info(Node::Node(*k, args), self.1)
+    }
     /// The `i`-th child, or missing.
     pub fn arg(&self, i: usize) -> Syntax {
         self.args().get(i).cloned().unwrap_or_else(Syntax::missing)
