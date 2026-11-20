@@ -109,6 +109,7 @@ pub trait Core: 'static {
     /// `records` (Lean's extension states hold their entries), the scoped entries of the namespaces `active`, and the
     /// instances `instances` (with their priorities), until `exit_entries` brings the engine's back.
     fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved;
+    /// Bring the engine's entries back, with the records the native run added since `enter_entries`.
     fn exit_entries(&mut self, saved: EntriesSaved);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
@@ -522,6 +523,7 @@ impl Core for Meta {
     fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved {
         let scope = Core::instance_scope(self);
         let saved = EntriesSaved { entries: self.save_entries(), scope: scope.clone() };
+        self.overlay_entries.push(Vec::new());
         for r in records {
             Meta::add_held_entry(self, r);
         }
@@ -532,9 +534,17 @@ impl Core for Meta {
         saved
     }
     fn exit_entries(&mut self, saved: EntriesSaved) {
+        let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
         self.restore_entries(saved.entries);
         let (active, local, erased) = saved.scope;
         Meta::set_scope(self, &active, &local, &erased);
+        // The caller's entries go; what the native run added stays, also for an enclosing overlay.
+        for r in &added {
+            Meta::add_held_entry(self, r);
+        }
+        if let Some(outer) = self.overlay_entries.last_mut() {
+            outer.extend(added);
+        }
     }
     fn opts(&self) -> &Opts {
         &self.opts

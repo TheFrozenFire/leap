@@ -907,21 +907,12 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     let stock_parser = cx.stock_parse.get(m).map_or(json!([]), |p| super::equiv::parser_entries(names, p));
     let our_parser = super::equiv::parser_entries(names, parser);
     let incompatibility = super::equiv::incompatibility(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser]);
-    // A comparison may also pair names it saw only as references, or private
-    // declarations whose exported form agrees but whose full definitions differ.
-    if incompatibility.is_none() && !r.renamed.is_empty() {
-        let declared: rustc_hash::FxHashSet<_> = stock_consts.iter().map(|c| c.name).collect();
-        let own: rustc_hash::FxHashSet<_> = our_consts.iter().map(|c| c.name).collect();
+    if !r.matched_renames.is_empty() {
         let live = &mut cx.e.m.st.names;
         let mut intern = |n| crate::info::name(live, &crate::record::name_json(&st.names, n));
-        let pairs: Vec<_> = r.renamed.iter().filter(|(a, b)| {
-            declared.contains(a) && own.contains(b) && !r.differ.iter().any(|(n, _)| n == a)
-                && !r.one_sided[0].contains(a) && !r.one_sided[1].contains(b)
-        }).map(|&(a, b)| (intern(a), intern(b))).collect();
-        if !pairs.is_empty() {
-            let owner = cx.e.m.modules.as_ref().expect("the build's modules").current.expect("the built module");
-            cx.renamed.insert(owner, pairs);
-        }
+        let pairs = r.matched_renames.iter().map(|&(a, b)| (intern(a), intern(b))).collect();
+        let owner = cx.e.m.modules.as_ref().expect("the build's modules").current.expect("the built module");
+        cx.renamed.insert(owner, pairs);
     }
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
     // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.
