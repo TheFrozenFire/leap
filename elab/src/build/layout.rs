@@ -103,6 +103,9 @@ impl Layout {
         for d in [&e, &m] {
             std::fs::write(d.join("modules.txt"), &modules).expect("write");
         }
+        if let Some(format) = crate::env::export_format(export).expect("export format") {
+            std::fs::write(e.join("export-format"), format).expect("write export format");
+        }
         std::fs::write(e.join("imports.txt"), self.imports_txt(self.deps)).expect("write");
         let visibility = std::fs::read_to_string(export.join("visibility.jsonl")).expect("visibility.jsonl");
         let rows: Vec<_> = visibility.lines().collect();
