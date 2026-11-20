@@ -69,12 +69,16 @@ pub enum Msg {
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
+    InductiveParamMismatch,
+    InductiveParamMissing,
 }
 
 impl LeanThrow {
     pub fn name(self) -> &'static str {
         match self {
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
+            LeanThrow::InductiveParamMismatch => "Leap.throwInductiveParamMismatch",
+            LeanThrow::InductiveParamMissing => "Leap.throwInductiveParamMissing",
         }
     }
 }

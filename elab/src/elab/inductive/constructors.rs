@@ -3,7 +3,7 @@ use super::IndView;
 use crate::core::Core;
 use crate::elab::Elab;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{R, err};
+use crate::meta::{ErrMsg, Ex, LeanThrow, Msg, R, err};
 use crate::name::Name;
 use crate::record::{Record, Tag};
 use crate::syntax::Syntax;
@@ -83,15 +83,19 @@ impl<C: Core> Elab<C> {
             let (_, mut args) = self.m.st_ref().app_args(e);
             for (arg, &param) in args.iter_mut().zip(params) {
                 if *arg != param && !self.m.is_def_eq(param, *arg)? {
-                    return err(format!("Mismatched inductive type parameter in\n  {}\nThe provided argument\n  {}\nis not definitionally equal to the expected parameter\n  {}\n\nNote: The value of parameter `{}` must be fixed throughout the inductive declaration. Consider making this parameter an index if it must vary.",
-                        self.show(e), self.show(*arg), self.show(param), self.show(param)));
+                    let text = format!("Mismatched inductive type parameter in\n  {}\nThe provided argument\n  {}\nis not definitionally equal to the expected parameter\n  {}\n\nNote: The value of parameter `{}` must be fixed throughout the inductive declaration. Consider making this parameter an index if it must vary.",
+                        self.show(e), self.show(*arg), self.show(param), self.show(param));
+                    let msg = Msg::Throw { lean: LeanThrow::InductiveParamMismatch, args: vec![e, *arg, param] };
+                    return Err(Ex::Error(ErrMsg::structured(text, msg, self.m.lctx())));
                 }
                 *arg = param;
             }
             if args.len() < params.len() {
                 let expected = self.m.st().apps(head, params);
-                return err(format!("Missing parameter(s) in occurrence of inductive type: In the expression\n  {}\nfound\n  {}\nbut expected all parameters to be specified:\n  {}\n\nNote: All occurrences of an inductive type in the types of its constructors must specify its fixed parameters. Only indices can be omitted in a partial application of the type constructor.",
-                    self.show(parent), self.show(e), self.show(expected)));
+                let text = format!("Missing parameter(s) in occurrence of inductive type: In the expression\n  {}\nfound\n  {}\nbut expected all parameters to be specified:\n  {}\n\nNote: All occurrences of an inductive type in the types of its constructors must specify its fixed parameters. Only indices can be omitted in a partial application of the type constructor.",
+                    self.show(parent), self.show(e), self.show(expected));
+                let msg = Msg::Throw { lean: LeanThrow::InductiveParamMissing, args: vec![parent, e, expected] };
+                return Err(Ex::Error(ErrMsg::structured(text, msg, self.m.lctx())));
             }
             self.m.st().apps(head, &args)
         } else {

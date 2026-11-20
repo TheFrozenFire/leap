@@ -1084,22 +1084,7 @@ impl<C: Core> Elab<C> {
     /// inaccessible, independent binders move to the front, named after the type former's binders.
     fn reorder_ctor_args(&mut self, cty: Expr, ind: Expr) -> R<Expr> {
         let lctx = self.m.lctx();
-        let mut as_ = Vec::new();
-        let mut t = cty;
-        loop {
-            if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                let w = self.m.whnf(t);
-                if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
-                    break;
-                }
-                t = w;
-            }
-            let E::Pi(x, bi, d, b) = self.m.st_ref().get(t) else { unreachable!() };
-            let d = self.m.st().instantiate_rev(d, &as_);
-            as_.push(self.m.push_local(x, d, None, bi, false));
-            t = b;
-        }
-        let ty = self.m.st().instantiate_rev(t, &as_);
+        let (mut as_, ty) = self.m.forall_telescope_reducing(cty);
         let (_, bs) = self.m.st().app_args(ty);
         let mut prefix: Vec<Expr> = Vec::new();
         for &b in bs.iter() {
@@ -1109,8 +1094,7 @@ impl<C: Core> Elab<C> {
             if d.bi == BI::Default || !self.m.st_ref().names.has_macro_scopes(d.name) {
                 break;
             }
-            let ids: Vec<u32> = as_.iter().map(|&a| self.m.fvar_id(a)).collect();
-            if self.fvars_of(d.ty).iter().any(|y| ids.contains(y)) {
+            if as_.iter().any(|&a| self.decl_depends_on(id, self.m.fvar_id(a))) {
                 break;
             }
             prefix.push(b);
