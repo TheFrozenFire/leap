@@ -405,6 +405,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::env::State;
 
     unsafe fn same(a: O, b: O) {
         unsafe {
@@ -563,8 +564,8 @@ mod tests {
                         _ => {
                             let old = rt.host.grind_simprocs.last.as_ref().unwrap().inputs[1];
                             let copy = copy_ctor(old); mark_persistent(copy);
-                            let idx = *rt.host.exts.base.iter().find(|(_, value)| **value == old).unwrap().0;
-                            rt.host.exts.base.insert(idx, copy);
+                            let idx = *rt.host.exts.base.iter().find(|(_, value)| value.0 == old).unwrap().0;
+                            rt.host.exts.base.insert(idx, State(copy));
                         }
                     }
                     let next = rt.call_borrowing(f, &args).unwrap() as O;
