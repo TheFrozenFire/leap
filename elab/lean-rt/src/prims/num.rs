@@ -95,6 +95,31 @@ nat2!(nat_shiftr, |x, y| Some(if y >= 64 { 0 } else { x >> y }), |x, y| x >> y.t
 nat2!(nat_shiftl, |x, y| if y < 64 && (x << y) >> y == x { Some(x << y) } else { None }, |x, y| x << y.to_usize().expect("shift too large"));
 nat2!(nat_pow, |x, y| if y <= u32::MAX as u64 { x.checked_pow(y as u32) } else { None }, |x, y| num_traits::pow(x, y.to_usize().expect("exponent too large")));
 crate::prim! {
+    /// `Nat.powMod (b e m : @& Nat)`: `b ^ e % m`, which is `b ^ e` when `m = 0`.
+    pub(crate) fn nat_powmod(rt, b: Ref, e: Ref, m: Ref) -> Obj {
+        let (b, m) = (big(b.raw()), big(m.raw()));
+        if m.is_zero() {
+            if !e.is_scalar() {
+                return crate::interp::trap("Nat.pow exponent is too big");
+            }
+            return o(mk_nat(num_traits::pow(b, e.unbox())));
+        }
+        o(mk_nat(b.modpow(&big(e.raw()), &m)))
+    }
+}
+crate::prim! {
+    /// `strictAnd`: both arguments evaluated.
+    pub(crate) fn strict_and(rt, x: u8, y: u8) -> bool {
+        Ok(x != 0 && y != 0)
+    }
+}
+crate::prim! {
+    /// `strictOr`: both arguments evaluated.
+    pub(crate) fn strict_or(rt, x: u8, y: u8) -> bool {
+        Ok(x != 0 || y != 0)
+    }
+}
+crate::prim! {
     /// `Nat.divExact (x y : @& Nat) (h)`.
     pub(crate) fn nat_div_exact(rt, x: Ref, y: Ref, _h: Erased) -> Obj {
         nat_op(x, y, nat_div_fast, nat_div_slow)
@@ -467,7 +492,8 @@ crate::prim! {
     }
 }
 crate::prim! {
-    pub(crate) fn bool_to_u64(rt, x: u8) -> u64 {
+    /// `Bool.toUInt64` and the other `Bool` conversions: `0` or `1` at every width.
+    pub(crate) fn bool_to_int(rt, x: u8) -> u64 {
         Ok(x as u64 & 1)
     }
 }

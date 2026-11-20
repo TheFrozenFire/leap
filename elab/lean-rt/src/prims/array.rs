@@ -31,11 +31,13 @@ pub unsafe fn exclusive(a: O, extra: usize) -> O {
             }
             // Move the elements into a larger cell.
             let r = alloc_array(n, (n + extra).max(2 * n + 1));
+            carry_linear_mark(a, r);
             std::ptr::copy_nonoverlapping(array_data(a), array_data(r), n);
             set_array_size(a, 0);
             free_cell(a);
             return r;
         }
+        check_linear(a, "array marked by `Array.markLinear`");
         let r = copy_array(a, if extra == 0 { n } else { (n + extra).max(2 * n + 1) });
         dec(a);
         r
@@ -230,8 +232,17 @@ crate::prim! {
     }
 }
 crate::prim! {
-    /// `Array.propagateMark (xs : @& Array α) (ys : Array β)`: `ys`.
-    pub(crate) fn a_propagate_mark(rt, _a: Erased, _b: Erased, _xs: Ref, ys: Obj) -> Obj {
-        Ok(ys)
+    /// `Array.propagateMark (xs : @& Array α) (ys : Array β)`: `ys`, marked linear when `xs` is.
+    pub(crate) fn a_propagate_mark(rt, _a: Erased, _b: Erased, xs: Ref, ys: Obj) -> Obj {
+        if !unsafe { is_marked_linear(xs.raw()) } {
+            return Ok(ys);
+        }
+        Ok(unsafe { Obj::from_raw(super::string::mark_linear(ys.into_raw(), exclusive)) })
+    }
+}
+crate::prim! {
+    /// `Array.markLinear (xs : Array α)`.
+    pub(crate) fn a_mark_linear(rt, _a: Erased, xs: Obj) -> Obj {
+        Ok(unsafe { Obj::from_raw(super::string::mark_linear(xs.into_raw(), exclusive)) })
     }
 }
