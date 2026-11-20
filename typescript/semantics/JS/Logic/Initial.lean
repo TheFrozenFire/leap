@@ -6,7 +6,8 @@ import JS.Realm
 
 `checkWorld` decides the properties of `World` for a state, and `checkWorld_sound` proves it
 correct; the kernel evaluates it on `initialState`, the state in which modules are evaluated, so
-that `world_initialState` holds by computation.
+that `world_initialState` holds by computation. Plain `decide` (the elaborator's `whnf`) on this
+state runs out of memory.
 -/
 
 namespace JS.Logic

@@ -119,7 +119,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `Expr.eta`: `fun x => f x` is `f` when `x` does not occur in `f`, under nested lambdas.
-    fn expr_eta(&mut self, e: Expr) -> Expr {
+    pub(super) fn expr_eta(&mut self, e: Expr) -> Expr {
         let E::Lam(n, bi, d, b) = self.m.st_ref().get(e) else { return e };
         let b2 = self.expr_eta(b);
         if let E::App(f, a) = self.m.st_ref().get(b2)

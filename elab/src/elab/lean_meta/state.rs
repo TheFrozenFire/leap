@@ -1101,7 +1101,9 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             {
                 // A metavariable is its name: Lean's terms that mention the name, and the engine's terms made through
                 // it, mean this declaration, so the name keeps its engine metavariable, declared anew where it differs
-                // (a restarted name generator declares a name again for another metavariable).
+                // (a restarted name generator declares a name again for another metavariable). Comparing types
+                // cannot tell a re-declaration of the same metavariable (Aesop's proof extraction) from another
+                // metavariable (universe metavariables, bare-metavariable types), so the name alone decides.
                 rt.host.hs.retired.remove(&NameKey(k));
                 rt.host.hs.mvar_index.insert(j, lean_index);
                 let c = to_ctx(rt, unsafe { ctor_get(d, 1) })?;

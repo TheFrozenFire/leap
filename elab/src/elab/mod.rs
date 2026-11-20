@@ -61,6 +61,7 @@ pub mod rcases;
 pub mod resolve;
 pub mod simp;
 pub mod simp_arith;
+pub mod simp_args;
 pub mod simp_attr;
 pub mod simp_lit;
 pub mod simp_stats;
@@ -496,6 +497,16 @@ impl<C: Core> Elab<C> {
         let old = self.exporting();
         self.set_exporting(exporting);
         old
+    }
+
+    fn with_exporting<T>(&mut self, exporting: bool, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if !self.module_file || self.exporting() == exporting {
+            return f(self);
+        }
+        let saved = self.replace_exporting(exporting);
+        let result = f(self);
+        self.set_exporting(saved);
+        result
     }
 
     pub fn new(mut m: C) -> Self {

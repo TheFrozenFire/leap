@@ -672,7 +672,9 @@ impl<H: Host> Rt<H> {
     }
 
     /// Replace the function `name`, whatever its IR, by a primitive (the host's boundary), before the IR
-    /// is added.
+    /// is added. With [`Own::Borrow`] the interpreter releases the owned arguments after the primitive returns, so a
+    /// primitive that runs the replaced IR for arguments it does not serve does so with [`Rt::fallback`]: a plain
+    /// `call_ir` lets the IR consume them too, a double release.
     pub fn over(&mut self, name: &str, f: Prim<H>, own: Own) {
         assert!(self.fns.is_empty(), "override {name} registered after the IR");
         self.register_suffixes(name);
@@ -710,7 +712,8 @@ impl<H: Host> Rt<H> {
         None
     }
 
-    /// Run the IR of the function a primitive of [`Rt::over_specialized`] replaces, on the arguments it received.
+    /// Run the IR of the function a primitive of [`Rt::over_specialized`] or a borrowing [`Rt::over`] replaces, on the
+    /// arguments it received.
     pub fn fallback(&mut self, args: &[u64]) -> R<u64> {
         let mut f = self.current();
         let reduced;

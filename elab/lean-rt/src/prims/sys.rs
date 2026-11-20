@@ -12,6 +12,8 @@ use crate::typed::Erased;
 fn o(x: O) -> R<Obj> {
     Ok(unsafe { Obj::from_raw(x) })
 }
+/// `EST.Out.ok v`, the result of an `IO`, `EIO` or `CoreM` primitive. A `BaseIO` primitive returns `v` itself (`Unit`
+/// as `bx(0)`): Lean would take the wrapper for its value.
 pub fn io_ok(v: O) -> O {
     unsafe {
         let r = alloc_ctor(0, 1, 0);
