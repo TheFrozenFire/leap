@@ -10,7 +10,7 @@ use num_traits::ToPrimitive;
 
 pub enum Matcher {
     Reduced(Expr),
-    Stuck,
+    Stuck(Option<Expr>),
     NotMatcher,
     Partial,
 }
@@ -249,7 +249,7 @@ impl Meta {
         }
         match self.reduce_matcher(e) {
             Matcher::Reduced(r) => return self.whnf_core(r),
-            Matcher::Partial | Matcher::Stuck => return e,
+            Matcher::Partial | Matcher::Stuck(_) => return e,
             Matcher::NotMatcher => {}
         }
         // The head reduced to may be an application itself: its function's constant, the new term's arguments.
@@ -610,7 +610,8 @@ impl Meta {
         Some(self.st.apps(r, &args[major_pos + 1..]))
     }
 
-    pub fn reduce_matcher(&mut self, e: Expr) -> Matcher {
+    pub fn reduce_matcher(&mut self, mut e: Expr) -> Matcher {
+        while let E::MData(_, inner) = self.st.get(e) { e = inner; }
         let f = self.st.app_fn(e);
         let E::Const(c, us) = self.st.get(f) else { return Matcher::NotMatcher };
         let Some(mi) = self.info.matchers.get(&c) else { return Matcher::NotMatcher };
@@ -637,20 +638,24 @@ impl Meta {
         let plain = !self.st.ex.has_any_mvar(head);
         if plain && let Some(r) = self.caches.matcher.get(&key) {
             return match r {
-                Some((j, rargs)) => {
+                Ok((j, rargs)) => {
                     let rargs = smallvec::SmallVec::<[Expr; 4]>::from_slice(rargs);
                     self.matcher_alt(&args, prefix, nalts, j, &rargs)
                 }
-                None => Matcher::Stuck,
+                Err(stuck) => Matcher::Stuck(Some(stuck)),
             };
         }
-        let (r, local) = self.matcher_alt_of(c, us, &args, prefix, nalts);
-        if plain && !local {
-            self.caches.matcher.insert(key, r.as_ref().map(|(j, args)| (*j, args.as_slice())));
-        }
-        match r {
-            Some((j, rargs)) => self.matcher_alt(&args, prefix, nalts, j, &rargs),
-            None => Matcher::Stuck,
+        match self.matcher_alt_of(c, us, &args, prefix, nalts) {
+            Ok((j, rargs, local)) => {
+                if plain && !local { self.caches.matcher.insert(key, Ok((j, &rargs))); }
+                self.matcher_alt(&args, prefix, nalts, j, &rargs)
+            }
+            Err(stuck) => {
+                if plain && let Some(r) = stuck && !self.st.ex.has_any_mvar(r) {
+                    self.caches.matcher.insert(key, Err(r));
+                }
+                Matcher::Stuck(stuck)
+            }
         }
     }
     fn matcher_alt(&mut self, args: &[Expr], prefix: usize, nalts: usize, j: usize, rargs: &[Expr]) -> Matcher {
@@ -658,16 +663,15 @@ impl Meta {
         let res = self.st.apps(alt, &args[prefix + nalts..]);
         Matcher::Reduced(self.st.head_beta(res))
     }
-    /// The alternative a matcher application reduces to and the alternative's arguments, `None` when stuck; and
-    /// whether the arguments mention the locals standing for the alternatives.
-    #[allow(clippy::type_complexity)]
-    fn matcher_alt_of(&mut self, c: Name, us: crate::level::Levels, args: &[Expr], prefix: usize, nalts: usize) -> (Option<(usize, Vec<Expr>)>, bool) {
-        let Some(mut fv) = self.instantiate_value(c, us) else { return (None, false) };
+    /// The selected alternative, its arguments and whether they mention the telescope locals.
+    /// On a stuck reduction keep its auxiliary application's WHNF for `getStuckMVar?`.
+    fn matcher_alt_of(&mut self, c: Name, us: crate::level::Levels, args: &[Expr], prefix: usize, nalts: usize) -> Result<(usize, crate::term::Args, bool), Option<Expr>> {
+        let Some(mut fv) = self.instantiate_value(c, us) else { return Err(None) };
         if matches!(self.transparency, T::Reducible | T::Instances | T::Implicit) {
             fv = self.unfold_nested_dite(fv);
         }
         let aux = self.st.apps(fv, &args[..prefix]);
-        let Ok(aux_ty) = self.infer(aux) else { return (None, false) };
+        let Ok(aux_ty) = self.infer(aux) else { return Err(None) };
         let saved = self.lctx;
         let mut hs = Vec::with_capacity(nalts);
         let mut ty = aux_ty;
@@ -686,7 +690,7 @@ impl Meta {
                 ty = self.whnf(ty);
                 if !matches!(self.st.get(ty), E::Pi(..)) {
                     self.lctx = saved;
-                    return (None, false);
+                    return Err(None);
                 }
             }
         }
@@ -698,10 +702,10 @@ impl Meta {
         self.at_matcher = old;
         self.lctx = saved;
         let (rf, rargs) = self.st.app_args(r);
-        let Some(j) = hs.iter().position(|&h| rf == h) else { return (None, false) };
+        let Some(j) = hs.iter().position(|&h| rf == h) else { return Err(Some(r)) };
         let first = self.fvar_id(hs[0]);
         let local = self.mentions_fvar_from(&rargs, first);
-        (Some((j, rargs.to_vec())), local)
+        Ok((j, rargs, local))
     }
 
     /// Whether the arguments mention a free variable numbered `first` or later, sharing one traversal memo.
@@ -948,34 +952,13 @@ impl Meta {
                     }
                     return self.smart_unfolding_reduce(r);
                 }
-                Matcher::Stuck => {
-                    let m = self.matcher_stuck_mvar(e)?;
+                Matcher::Stuck(stuck) => {
+                    let m = self.get_stuck_mvar(stuck?)?;
                     if !self.synth_pending(m).unwrap_or(false) { return None; }
                 }
                 Matcher::NotMatcher | Matcher::Partial => return None,
             }
         }
-    }
-
-    /// The metavariable a stuck matcher application waits on: that of one of its discriminants, reduced as the
-    /// matcher's reduction reduces them (`whnfMatcher`, at instances transparency).
-    fn matcher_stuck_mvar(&mut self, e: Expr) -> Option<u32> {
-        // Without metavariables nothing waits on one.
-        if !self.st.has_mvar(e) {
-            return None;
-        }
-        let c = self.st.head_const(e)?;
-        let mi = self.info.matchers.get(&c)?;
-        let (np, nd) = (mi.num_params as usize, mi.num_discrs as usize);
-        let (_, args) = self.st.app_args(e);
-        for i in np + 1..np + 1 + nd {
-            let a = *args.get(i)?;
-            let d = self.with_transparency(T::Instances, |m| m.whnf(a));
-            if let Some(m) = self.get_stuck_mvar(d) {
-                return Some(m);
-            }
-        }
-        None
     }
 
     pub fn reduce_nat(&mut self, e: Expr) -> Option<Expr> {
@@ -1410,9 +1393,10 @@ mod tests {
         });
         let f = m.st.cnst(matcher, &[]);
         let prefix = m.st.apps(f, &[x, x]);
-        m.caches.matcher.insert((prefix, m.transparency), Some((0, &[])));
+        m.caches.matcher.insert((prefix, m.transparency), Ok((0, &[])));
         let app = m.st.app(prefix, alt);
-        let marked = mark(&mut m, "sunfoldMatch", app);
+        let wrapped = mark(&mut m, "noindex", app);
+        let marked = mark(&mut m, "sunfoldMatch", wrapped);
         assert_eq!(m.smart_unfolding_reduce(marked), Some(bad));
         assert_eq!(m.smart_unfolding_reduce(app), None);
         let app = m.st.app(prefix, x);
