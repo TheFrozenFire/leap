@@ -13,6 +13,8 @@ pub struct Caches {
     pub infer: FxHashMap<Expr, Expr>,
     pub const_type: FxHashMap<(Expr, Levels), Expr>,
     pub const_value: FxHashMap<(Name, Levels), Expr>,
+    /// The inductive head of the major binder in a recursor telescope.
+    pub rec_major: FxHashMap<(Expr, usize), Name>,
     /// Recursor rules' right sides with the recursor's universe parameters instantiated, by right side and levels.
     pub rec_rhs: FxHashMap<(Expr, Levels), Expr>,
     pub unfold: super::termcache::TermCache<Option<Expr>>,
@@ -44,6 +46,7 @@ impl Caches {
         crate::shared::clear_map(&mut self.infer);
         crate::shared::clear_map(&mut self.const_type);
         crate::shared::clear_map(&mut self.const_value);
+        crate::shared::clear_map(&mut self.rec_major);
         crate::shared::clear_map(&mut self.rec_rhs);
         self.unfold.clear();
         crate::shared::clear_map(&mut self.delta);
@@ -67,6 +70,7 @@ impl Default for Caches {
             infer: FxHashMap::default(),
             const_type: FxHashMap::default(),
             const_value: FxHashMap::default(),
+            rec_major: FxHashMap::default(),
             rec_rhs: FxHashMap::default(),
             unfold: Default::default(),
             delta: FxHashMap::default(),
