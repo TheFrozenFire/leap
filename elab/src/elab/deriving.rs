@@ -301,7 +301,10 @@ impl<C: Core> Elab<C> {
         let val = if self.m.info().structures.contains_key(&ind.name) {
             // `struct_inst_default%`, elaborated and synthesized.
             let stx = Syntax::node(self.k.struct_inst_default, vec![Syntax::atom("struct_inst_default%")]);
-            self.with_synthesize(|me| me.elab(&stx, Some(ty)))?
+            let recover = std::mem::replace(&mut self.err_to_sorry, false);
+            let value = self.with_synthesize(|me| me.elab(&stx, Some(ty)));
+            self.err_to_sorry = recover;
+            value?
         } else {
             let ctor_c = self.m.st().cnst(ctor, &us);
             let val = self.m.st().apps(ctor_c, &xs[..ind.nparams]);
