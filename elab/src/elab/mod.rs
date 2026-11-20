@@ -105,8 +105,8 @@ pub struct Scope {
     pub erased_instances: Vec<Name>,
     /// `attribute [-simp]` declarations.
     pub erased_simp: Vec<Name>,
-    /// What local simp attributes changed in the simp sets, undone when the scope ends.
-    pub local_simp: Vec<crate::info::LocalSimpMark>,
+    /// The innermost scope that delimits local simp entries.
+    pub simp_depth: usize,
     pub local_red: Vec<(Name, crate::info::Red)>,
     /// The module's `local` native macros (`syntax_cmds::native_macro`), by declaration order.
     pub local_macros: Vec<(u64, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,

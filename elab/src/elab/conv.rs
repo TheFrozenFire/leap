@@ -376,12 +376,52 @@ impl<C: Core> Elab<C> {
         self.conv_arg(i, explicit, goals)
     }
 
-    /// Lean's `congrArgN` on an application: into its `i`-th argument (explicit ones unless
-    /// `explicit`), counted from the end when negative.
+    /// Lean's `congrArgN`: select a forall's domain or codomain, or an application's
+    /// `i`-th argument (explicit ones unless `explicit`), counted from the end when negative.
     fn conv_arg(&mut self, i: i64, explicit: bool, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let (lhs, rhs) = self.conv_sides(g)?;
         let lhs = self.cleanup_annotations(lhs);
+        if let E::Pi(n, bi, d, b) = self.m.st_ref().get(lhs) {
+            let binder = crate::expr::BI::Default;
+            let (proof, next) = match i {
+                1 | -2 => {
+                    let (d2, next) = self.conv_goal_for(d)?;
+                    if !self.m.st_ref().has_loose_bvar(b, 0) {
+                        let refl = self.mk_eq_refl(b)?;
+                        let proof = self.mk_app_m("implies_congr", &[next, refl])?;
+                        let expr = self.m.st().pi(n, bi, d2, b);
+                        return self.conv_resolve(g, rhs, SRes { expr, proof: Some(proof) }, vec![next], goals);
+                    }
+                    if !self.m.is_prop(d) || !self.m.is_prop(lhs) {
+                        return err("conv arg: cannot select domain");
+                    }
+                    let pred = self.m.st().lam(n, binder, d, b);
+                    (self.mk_app_m("forall_prop_congr_dom", &[next, pred])?, next)
+                }
+                2 | -1 => {
+                    let saved = self.m.lctx();
+                    let r: R<_> = (|| {
+                        let name = self.intro_name(None, n);
+                        let a = self.m.push_local(name, d, None, binder, false);
+                        let qa = self.m.st().instantiate1(b, a);
+                        let (qb, next) = self.conv_goal_for(qa)?;
+                        let p = self.m.st().lam(n, binder, d, b);
+                        let q = self.m.mk_lambda(&[a], qb)?;
+                        let h = self.m.mk_lambda(&[a], next)?;
+                        let u = self.m.get_level(d)?;
+                        let v = self.m.get_level(qa)?;
+                        Ok((self.mk_const_app("pi_congr", &[u, v], &[d, p, q, h]), next))
+                    })();
+                    self.m.set_lctx(saved);
+                    r?
+                }
+                _ => return err("conv arg: index out of bounds for pi type"),
+            };
+            let ty = self.m.infer(proof)?;
+            let Some((_, _, expr)) = self.match_eq(ty) else { return err("conv arg: expected congruence equality") };
+            return self.conv_resolve(g, rhs, SRes { expr, proof: Some(proof) }, vec![next], goals);
+        }
         if !matches!(self.m.st_ref().get(lhs), E::App(..)) {
             return err("conv arg: application expected");
         }

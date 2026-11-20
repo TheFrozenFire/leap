@@ -1248,7 +1248,7 @@ impl<C: Core> Elab<C> {
         let mut a = Analysis::default();
         if let Some(et) = expected {
             let et = self.m.instantiate_mvars(et);
-            let et = self.m.consume_type_annotations(et);
+            let et = self.cleanup_annotations(et);
             if !self.is_unknown(et) {
                 a.max = Some(et);
             }
@@ -1271,7 +1271,7 @@ impl<C: Core> Elab<C> {
             Tree::Term(e) => {
                 let ty = self.m.infer(*e)?;
                 let ty = self.m.instantiate_mvars(ty);
-                let ty = self.m.consume_type_annotations(ty);
+                let ty = self.cleanup_annotations(ty);
                 if self.is_unknown(ty) {
                     a.unknown = true;
                     return Ok(());
@@ -1404,7 +1404,7 @@ impl<C: Core> Elab<C> {
             Tree::Term(e) => {
                 let ty = self.m.infer(e)?;
                 let ty = self.m.instantiate_mvars(ty);
-                let ty = self.m.consume_type_annotations(ty);
+                let ty = self.cleanup_annotations(ty);
                 if self.is_unknown(ty)
                     && let Some(g) = f
                     && self.has_heterogeneous_default_instances(g, max, lhs)

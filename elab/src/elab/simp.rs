@@ -52,6 +52,7 @@ pub struct SimpCfg {
     pub single_pass: bool,
     pub max_discharge_depth: u32,
     pub dsimp: bool,
+    pub instances: bool,
     pub fail_if_unchanged: bool,
     pub zeta_delta: bool,
     pub zeta_unused: bool,
@@ -83,6 +84,7 @@ impl Default for SimpCfg {
             single_pass: false,
             max_discharge_depth: 2,
             dsimp: true,
+            instances: false,
             fail_if_unchanged: true,
             zeta_delta: false,
             zeta_unused: true,
@@ -1361,7 +1363,7 @@ impl<C: Core> Elab<C> {
             e = self.m.st().app(fe, a);
             let simp_arg = if i < infos.len() {
                 let (inst, fwd) = (infos[i].inst, infos[i].fwd);
-                if inst {
+                if inst && !ctx.cfg.instances {
                     None
                 } else {
                     Some(!fwd || fty_arrow(self, fe)?)
@@ -3024,7 +3026,7 @@ impl<C: Core> Elab<C> {
         let e1 = match self.m.st_ref().get(e) {
             E::App(..) => {
                 let (f, args) = self.m.st_ref().app_args(e);
-                let infos = self.inst_params(f, args.len());
+                let infos = if ctx.cfg.instances { Vec::new() } else { self.inst_params(f, args.len()) };
                 let f2 = self.dsimp_go(ctx, f, depth + 1, cache)?;
                 let mut a2 = Vec::with_capacity(args.len());
                 for (i, &a) in args.iter().enumerate() {
@@ -3434,6 +3436,7 @@ impl<C: Core> Elab<C> {
                 self.set_simp_field(&mut cfg, &name, &val)?;
             }
         }
+        cfg.instances |= self.scope_option("backward.dsimp.instances").as_deref() == Some("true");
         Ok(cfg)
     }
 
@@ -3457,6 +3460,7 @@ impl<C: Core> Elab<C> {
             "singlePass" => cfg.single_pass = b(self)?,
             "contextual" => cfg.contextual = b(self)?,
             "dsimp" => cfg.dsimp = b(self)?,
+            "instances" => cfg.instances = b(self)?,
             "failIfUnchanged" => cfg.fail_if_unchanged = b(self)?,
             "zetaDelta" => cfg.zeta_delta = b(self)?,
             "unfoldPartialApp" => cfg.unfold_partial_app = b(self)?,

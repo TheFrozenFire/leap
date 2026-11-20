@@ -133,6 +133,36 @@ pub enum Declaration {
     },
 }
 
+impl Declaration {
+    /// The names the declaration installs besides generated recursors, and its inductive types.
+    fn names(&self) -> (Vec<Name>, Vec<Name>) {
+        let mut names = Vec::new();
+        let mut types = Vec::new();
+        match self {
+            Declaration::Axiom { signature, .. }
+            | Declaration::Definition { signature, .. }
+            | Declaration::Theorem { signature, .. }
+            | Declaration::Opaque { signature, .. }
+            | Declaration::Quotient { signature, .. } => names.push(signature.name),
+            Declaration::Inductive(block) => {
+                for t in &block.types {
+                    names.push(t.signature.name);
+                    types.push(t.signature.name);
+                    for c in &t.constructors {
+                        names.push(c.signature.name);
+                    }
+                }
+            }
+            Declaration::MutualDefinitions { defs, .. } => {
+                for d in defs {
+                    names.push(d.signature.name);
+                }
+            }
+        }
+        (names, types)
+    }
+}
+
 impl Signature {
     pub(crate) fn into_decl(
         self,
@@ -188,9 +218,15 @@ impl Input {
     /// Identical existing declarations are no-ops, including their count and
     /// queue; differing content or partially present mutual blocks is an error.
     /// Inductive blocks retain all generated recursors and their terms.
+    /// Only [`Input::declaration_name`] makes the names with the reserved
+    /// component `_leap_copy`; any other such name is rejected.
     pub fn declare(&mut self, declaration: Declaration) -> Result<()> {
         self.transaction_ready()?;
-        let result = self.declare_inner(declaration);
+        let (names, types) = declaration.names();
+        let result = self.screen_copy_names(&names).and_then(|()| self.declare_inner(declaration));
+        if result.is_ok() && self.in_module() {
+            self.register_installed(&names, &types);
+        }
         self.transaction_result(result)
     }
     fn declare_inner(&mut self, declaration: Declaration) -> Result<()> {

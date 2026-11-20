@@ -98,6 +98,8 @@ pub trait Core: 'static {
     fn add_entry(&mut self, r: &crate::record::Record);
     /// `add_entry` of a record whose entry the meta layer's extension state already holds (Lean code made it).
     fn add_held_entry(&mut self, r: &crate::record::Record);
+    /// Register a local simp record down to its delimiting section.
+    fn add_local_simp_entry(&mut self, r: &crate::record::Record, depth: usize);
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
@@ -498,6 +500,13 @@ impl Core for Meta {
     }
     fn add_entry(&mut self, r: &crate::record::Record) {
         Meta::add_entry(self, r)
+    }
+    fn add_local_simp_entry(&mut self, r: &crate::record::Record, depth: usize) {
+        let modules = self.modules.as_ref().expect("local simp outside a module");
+        let module = modules.current.expect("local simp outside a module");
+        crate::elab::lean_meta::log_record(|| self.st.names.display(modules.name(module)).to_string(), r);
+        self.environment_generation += 1;
+        self.info.apply_record(&mut self.st.names, r, module, Some(depth));
     }
     fn add_held_entry(&mut self, r: &crate::record::Record) {
         Meta::add_held_entry(self, r)
