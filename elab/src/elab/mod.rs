@@ -613,6 +613,24 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// The registrations of the auxiliary declarations registered since the `aux_restore` entry `from`, as they are
+    /// now.
+    pub(super) fn aux_registrations(&self, from: usize) -> Vec<decl::AuxRestore> {
+        let info = self.m.info();
+        self.aux_restore[from.min(self.aux_restore.len())..].iter().map(|r| match r {
+            decl::AuxRestore::Matcher(n, _) => decl::AuxRestore::Matcher(*n, info.matchers.get(n).cloned()),
+            decl::AuxRestore::Sparse(n, _) => decl::AuxRestore::Sparse(*n, info.sparse_cases_on.get(n).cloned()),
+            decl::AuxRestore::Red(n, _) => decl::AuxRestore::Red(*n, info.red.get(n).copied()),
+        }).collect()
+    }
+
+    /// Put back registrations `aux_registrations` gave.
+    pub(super) fn restore_aux_registrations(&mut self, made: Vec<decl::AuxRestore>) {
+        for r in made {
+            self.undo_aux(r);
+        }
+    }
+
     /// Undoes an auxiliary declaration's matcher, sparse-case or reducibility registration.
     fn undo_aux(&mut self, r: decl::AuxRestore) {
         match r {

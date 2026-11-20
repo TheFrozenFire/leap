@@ -154,7 +154,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn log_unassigned_using_error_infos(&mut self, pending: &[u32], extra: Option<&str>) -> crate::meta::R<bool> {
         let infos = self.unassigned_error_infos(pending);
         if infos.is_empty() { return Ok(false); }
-        if !self.has_errors() {
+        if !self.has_errors()? {
             for info in infos { self.log_mvar_error(info, extra)?; }
         }
         Ok(true)
