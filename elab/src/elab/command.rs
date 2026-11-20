@@ -347,7 +347,7 @@ impl<C: Core> Elab<C> {
     /// as `mkDeclName` does (the current namespace, `_root_`, `private`), elaborated, and its constants added as
     /// `addDecl` adds them, the auxiliary ones in their order around it.
     pub(super) fn file_declaration(&mut self, c: &Syntax) -> R<()> {
-        let c = &if c.arg(1).kind() == self.k.instance { self.instance_decl(c)? } else { c.clone() };
+        let c = &self.instance_decl(c)?;
         let d = c.arg(1);
         let k = d.kind();
         // The declaration's quotation context (`withInitQuotContext`): `elabMutualDef` hashes the array of its
@@ -471,7 +471,12 @@ impl<C: Core> Elab<C> {
             }
             return err("invalid use of 'nonrec' modifier in 'mutual' block");
         }
-        let ids: Vec<Name> = cmds.iter().map(|d| d.arg(1).arg(1).arg(0).ident_name().unwrap_or(Name::ANON)).collect();
+        let cmds = cmds.iter().map(|c| self.instance_decl(c)).collect::<R<Vec<_>>>()?;
+        let ids: Vec<_> = cmds.iter().map(|c| {
+            let d = c.arg(1);
+            let id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
+            id.arg(0).ident_name().unwrap_or(Name::ANON)
+        }).collect();
         let hint = super::hygiene::names_hash(&self.m.st_ref().names, &ids);
         self.with_decl_quot_context(hint, |me| {
             let mut names = Vec::new();
@@ -583,15 +588,12 @@ impl<C: Core> Elab<C> {
         self.implicit_defeq(c, name)?;
         self.publish_pending_entries();
         // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
-        let mut attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
-        if c.arg(1).kind() == self.k.instance {
-            attrs.push(self.instance_command_attr(c, name, &attrs)?);
-        }
+        let attrs = mods.arg(1).arg(0).arg(1);
         // `abbrev` adds `@[inline, reducible]` after them (`mkDefViewOfAbbrev`): the reducibility is in force from the
         // end of the type-checking attributes on, before those applied after compilation (`simp` among them).
         self.decl_attrs = true;
         let applied = (|| {
-            self.apply_decl_attrs_at(name, &attrs, false)?;
+            self.apply_decl_attrs_at(name, attrs.args(), false)?;
             if abbrev {
                 let rec = crate::record::Record::Reducibility { name, status: "reducible".into(), scope: None };
                 self.m.add_entry(&rec);
@@ -601,7 +603,7 @@ impl<C: Core> Elab<C> {
                 self.equation_views.enable(name, &self.m.info().red);
             }
             self.add_markdown_doc(name, &mods)?;
-            self.apply_decl_attrs_at(name, &attrs, true)
+            self.apply_decl_attrs_at(name, attrs.args(), true)
         })();
         self.decl_attrs = false;
         applied?;

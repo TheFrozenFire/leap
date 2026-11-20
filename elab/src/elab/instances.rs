@@ -156,10 +156,21 @@ pub(super) fn eta_expanded_strict(st: &crate::env::Store, e: Expr) -> Option<Exp
 }
 
 impl<C: Core> Elab<C> {
-    /// Lean's `mkDefViewOfInstance`'s declaration identifier: the `instance` declaration `c` as it is when named,
-    /// otherwise with the identifier `mkInstanceName` gives it.
+    /// Build the instance view before elaborating its header: resolve its attribute priority
+    /// in the enclosing scope and give anonymous declarations their hygienic name.
     pub(super) fn instance_decl(&mut self, c: &Syntax) -> R<Syntax> {
         let d = c.arg(1);
+        if d.kind() != self.k.instance { return Ok(c.clone()); }
+        let priority = if d.arg(2).nargs() > 0 { self.priority(&d.arg(2).arg(0).arg(3))? } else { 1000 };
+        let numeral = Syntax::node(self.k.num, vec![Syntax::atom(&priority.to_string())]);
+        let param = Syntax::node(self.k.null, vec![numeral]);
+        let kind = self.m.n("Lean.Parser.Attr.instance");
+        let attr = Syntax::node(kind, vec![Syntax::atom("instance"), param]);
+        let attr = Syntax::node(self.k.attr_instance, vec![d.arg(0), attr]);
+        let mods = c.arg(0);
+        let mut attrs: Vec<_> = mods.arg(1).arg(0).arg(1).args().iter().step_by(2).cloned().collect();
+        attrs.push(attr);
+        let c = c.set_arg(0, mods.set_arg(1, self.attributes(attrs)));
         let declared = d.arg(3);
         let tracing = self.m.opts().trace_instance_name;
         if declared.nargs() > 0 && !tracing { return Ok(c.clone()); }
@@ -179,11 +190,7 @@ impl<C: Core> Elab<C> {
             ident.1 = crate::syntax::Info::Synth { pos, end, canonical: true };
         }
         let id = Syntax::node(null, vec![Syntax::node(decl_id, vec![ident, Syntax::node(null, Vec::new())])]);
-        let mut args = d.args().to_vec();
-        args[3] = id;
-        let mut cargs = c.args().to_vec();
-        cargs[1] = Syntax::with_info(crate::syntax::Node::Node(d.kind(), args), d.1);
-        Ok(Syntax::with_info(crate::syntax::Node::Node(c.kind(), cargs), c.1))
+        Ok(c.set_arg(1, d.set_arg(3, id)))
     }
 
     /// Lean's `expandWhereStructInst`: the body `where f₁ := v₁; …` of a declaration as the structure instance
@@ -480,23 +487,15 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    /// Default reducibility of a data instance and the attribute appended by `mkDefViewOfInstance`.
-    pub(super) fn instance_command_attr(&mut self, c: &Syntax, name: Name, attrs: &[Syntax]) -> R<Syntax> {
-        let has_reducibility = attrs.iter().any(|a| matches!(self.attr_inst_name(a).as_str(),
-            "reducible" | "instance_reducible" | "implicit_reducible" | "irreducible"));
-        let ty = self.m.find(name).map(|c| c.ty).ok_or_else(|| crate::meta::Ex::Error("unknown instance declaration".into()))?;
-        if !has_reducibility && !self.m.is_prop(ty) {
-            let rec = crate::record::Record::Reducibility { name, status: "instanceReducible".into(), scope: None };
-            self.m.add_entry(&rec);
-            self.effects.entries.push(rec);
+    /// `elabMutualDef` establishes the default transparency of data instances after checking
+    /// the headers, before any member's body or declaration attributes run.
+    pub(super) fn instance_header_reducibility(&mut self, kind: super::decl::DeclKind, name: Name, header: Expr, attrs: &[Syntax]) {
+        if kind == super::decl::DeclKind::Instance && !self.m.is_prop(header)
+            && !attrs.iter().any(|a| matches!(self.attr_inst_name(a).as_str(),
+                "reducible" | "instance_reducible" | "implicit_reducible" | "irreducible"))
+        {
+            self.set_instance_reducible(name);
         }
-        let d = c.arg(1);
-        let prio = if d.arg(2).nargs() > 0 { self.priority(&d.arg(2).arg(0).arg(3))? } else { 1000 };
-        let numeral = Syntax::node(self.k.num, vec![Syntax::atom(&prio.to_string())]);
-        let param = Syntax::node(self.k.null, vec![numeral]);
-        let kind = self.m.n("Lean.Parser.Attr.instance");
-        let attr = Syntax::node(kind, vec![Syntax::atom("instance"), param]);
-        Ok(Syntax::node(self.k.attr_instance, vec![d.arg(0), attr]))
     }
 
     pub(super) fn set_instance_reducible(&mut self, name: Name) {

@@ -957,6 +957,7 @@ impl<C: Core> Elab<C> {
         if thm_like {
             header = self.level_mvar_to_param(header, true);
         }
+        self.instance_header_reducibility(kind, decl_name, header, &modifiers.attrs);
         // Lean's `allUserLevelNames`: the universe names once the header is elaborated.
         let user_univs = self.level_names.clone();
         // Section variables of the declaration.

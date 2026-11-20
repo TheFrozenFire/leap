@@ -265,7 +265,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `@[a₁, a₂, …]`, or nothing for no attributes.
-    fn attributes(&mut self, insts: Vec<Syntax>) -> Syntax {
+    pub(super) fn attributes(&mut self, insts: Vec<Syntax>) -> Syntax {
         if insts.is_empty() {
             return Syntax::node(Name::ANON, vec![]);
         }
