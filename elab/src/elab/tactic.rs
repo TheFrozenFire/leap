@@ -131,11 +131,13 @@ impl<C: Core> Elab<C> {
         if let Err(ex) = r && !matches!(ex, Ex::AbortTactic) {
             self.log_auto_param_error(stx, kind)?;
             if !recover || !matches!(ex, Ex::Error(_) | Ex::Abort) { return Err(ex); }
+            // Structured exceptions render in the goal state in which the tactic failed.
+            self.log_exception(&ex)?;
             let root = self.m.st().mvar(mvar);
             for goal in self.m.collect_mvars(root) {
                 if !self.m.is_assigned(goal) { self.admit_tactic_goal(goal, stx)?; }
             }
-            return self.log_exception(&ex);
+            return Ok(());
         }
         self.prune(&mut goals);
         if !goals.is_empty() {
