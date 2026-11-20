@@ -356,13 +356,15 @@ impl Input {
         self.views.generation
     }
     /// Note an export name record with component `part`.
+    #[inline(always)]
     pub(crate) fn read_name_part(&mut self, part: &str) {
-        if part == COPY {
+        if part.len() == COPY.len() && part == COPY {
             self.views.read_copy_component = true;
         }
     }
     /// Reject an export's declaration of a name with the reserved component [`COPY`]. Export names only have it
     /// after a name record with that component.
+    #[inline(always)]
     pub(crate) fn reject_copy_name(&self, n: Name) -> Result<()> {
         if !self.views.read_copy_component {
             return Ok(());
