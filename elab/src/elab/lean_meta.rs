@@ -2761,6 +2761,12 @@ impl<C: Core> Elab<C> {
         msg
     }
 
+    pub(super) fn with_rewrite_diagnostic(&mut self, msg: crate::meta::ErrMsg, function: &str,
+        roots: &[crate::expr::Expr], action_first: bool,
+    ) -> crate::meta::ErrMsg {
+        self.capture_message(msg, roots, |rt, msg| boundary::wrap_diagnostic(rt, msg, function, roots, action_first))
+    }
+
     fn capture_message(
         &mut self, mut msg: crate::meta::ErrMsg, roots: &[crate::expr::Expr],
         action: impl FnOnce(&mut Rt<MetaHost<C>>, &crate::meta::ErrMsg) -> lean_rt::interp::R<env::State>,

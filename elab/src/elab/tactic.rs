@@ -48,6 +48,18 @@ pub enum TacticKind {
     FieldAutoParam(Name, Name),
 }
 
+pub(super) struct RewriteConfig {
+    pub transparency: T,
+    pub offset_constraints: bool,
+    pub occurrences: Occurrences,
+}
+
+impl Default for RewriteConfig {
+    fn default() -> Self {
+        Self { transparency: T::Reducible, offset_constraints: true, occurrences: Occurrences::All }
+    }
+}
+
 impl<C: Core> Elab<C> {
     /// `by tac` (`elabByTactic`): a metavariable of the expected type, solved by the tactic block later.
     pub fn elab_by(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
@@ -388,15 +400,10 @@ impl<C: Core> Elab<C> {
             return self.with_ref(&r, |me| me.tac_focus(&stx.arg(1), goals));
         }
         if k == kk.tactic_rw || k == kk.tactic_rewrite || k == kk.tactic_erw {
-            // `erw` is `rw (transparency := .default)`.
             let erw = k == kk.tactic_erw;
-            if erw {
-                self.rw_transparency = T::Default;
-            }
-            let r = self.rw_config(&stx.arg(1)).and_then(|_| self.tac_rewrite(&stx.arg(2), &stx.arg(3), goals));
-            self.rw_transparency = T::Reducible;
-            self.rw_occs = Occurrences::All;
-            r?;
+            let mut cfg = self.rw_config(&stx.arg(1))?;
+            if erw { cfg.transparency = T::Default; }
+            self.tac_rewrite(stx, &stx.arg(2), &stx.arg(3), &cfg, goals)?;
             if k != self.k.tactic_rewrite {
                 // `rw` is `rewrite` followed by `try (with_reducible rfl)`.
                 let s = self.save_elab();
@@ -435,10 +442,8 @@ impl<C: Core> Elab<C> {
                 let Some(v) = n.arg(0).atom_val().and_then(|a| a.parse().ok()) else { return err("nth_rw: occurrence expected") };
                 occs.push(v);
             }
-            self.rw_occs = Occurrences::Pos(occs);
-            let r = self.tac_rewrite(&stx.arg(4), &stx.arg(5), goals);
-            self.rw_occs = Occurrences::All;
-            r?;
+            let cfg = RewriteConfig { occurrences: Occurrences::Pos(occs), ..Default::default() };
+            self.tac_rewrite(stx, &stx.arg(4), &stx.arg(5), &cfg, goals)?;
             let s = self.save_elab();
             let mut gs = goals.clone();
             let old = self.m.transparency();
@@ -1687,9 +1692,8 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `elabRewriteConfig` (`declare_config_elab` for `Rewrite.Config`): the defaults, a whole
     /// `(config := c)`, then each `(field := v)`, `+field` or `-field`; the fields read off the values' constructors.
-    /// The transparency and occurrences are set; `offsetCnstrs` and `newGoals` other than their defaults are
-    /// reported as not supported.
-    fn rw_config(&mut self, cfg: &Syntax) -> R<()> {
+    pub(super) fn rw_config(&mut self, cfg: &Syntax) -> R<RewriteConfig> {
+        let mut result = RewriteConfig::default();
         for item in cfg.arg(0).args() {
             let it = item.arg(0);
             // The field as written, a macro's hygienic identifier included.
@@ -1700,7 +1704,7 @@ impl<C: Core> Elab<C> {
             if it.kind() == self.k.pos_config_item || it.kind() == self.k.neg_config_item {
                 let on = it.kind() == self.k.pos_config_item;
                 match key.as_str() {
-                    "offsetCnstrs" if on => {}
+                    "offsetCnstrs" => result.offset_constraints = on,
                     _ => return err(format!("rw: configuration `{}{key}` not supported", if on { "+" } else { "-" })),
                 }
                 continue;
@@ -1716,12 +1720,15 @@ impl<C: Core> Elab<C> {
                     if self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c).to_string()).as_deref() != Some("Lean.Meta.Rewrite.Config.mk") || args.len() != 4 {
                         return err("rw: a configuration expected");
                     }
-                    self.rw_transparency = self.transparency_value(args[0])?;
-                    if !self.bool_value(args[1])? {
-                        return err("rw: configuration `offsetCnstrs := false` not supported");
-                    }
-                    self.rw_occs = self.occs_value(args[2])?;
+                    result.transparency = self.transparency_value(args[0])?;
+                    result.offset_constraints = self.bool_value(args[1])?;
+                    result.occurrences = self.occs_value(args[2])?;
                     self.apply_new_goals_value(args[3])?;
+                }
+                "offsetCnstrs" => {
+                    let ty = self.cnst_named("Bool", &[]);
+                    let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
+                    result.offset_constraints = self.bool_value(v)?;
                 }
                 "newGoals" => {
                     let ty = self.cnst_named("Lean.Meta.ApplyNewGoals", &[]);
@@ -1732,18 +1739,18 @@ impl<C: Core> Elab<C> {
                     let ty = self.cnst_named("Lean.Meta.Occurrences", &[]);
                     let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
                     let v = self.m.instantiate_mvars(v);
-                    self.rw_occs = self.occs_value(v)?;
+                    result.occurrences = self.occs_value(v)?;
                 }
                 "transparency" => {
                     let ty = self.cnst_named("Lean.Meta.TransparencyMode", &[]);
                     let v = self.with_synthesize(|el| el.elab_ensuring(&it.arg(3), Some(ty)))?;
                     let v = self.m.instantiate_mvars(v);
-                    self.rw_transparency = self.transparency_value(v)?;
+                    result.transparency = self.transparency_value(v)?;
                 }
                 _ => return err(format!("rw: configuration `{key}` not supported")),
             }
         }
-        Ok(())
+        Ok(result)
     }
 
     /// The constructor name of the value `v` (up to `whnf`), and its arguments.
@@ -2241,82 +2248,96 @@ impl<C: Core> Elab<C> {
 
     /// `rewrite [rules] (at loc)?`: each rule in turn, at each location (Lean's `withRWRulesSeq`
     /// and `withLocation`).
-    fn tac_rewrite(&mut self, rules: &Syntax, loc: &Syntax, goals: &mut Goals) -> R<()> {
-        self.with_rw_rules(rules, goals, |me, rule, symm, gs| me.rewrite_at(rule, symm, loc, gs))
+    fn tac_rewrite(&mut self, stx: &Syntax, rules: &Syntax, loc: &Syntax, cfg: &RewriteConfig, goals: &mut Goals) -> R<()> {
+        self.with_rw_rules(stx, rules, goals, |me, rule, symm, gs| me.rewrite_at(rule, symm, loc, cfg, gs))
     }
 
     /// Lean's `withRWRulesSeq`: `one` on each rule of `rules` in turn, a definition's name by the
     /// first of its equation lemmas that succeeds.
-    pub(super) fn with_rw_rules(&mut self, rules: &Syntax, goals: &mut Goals, mut one: impl FnMut(&mut Self, Rule, bool, &mut Goals) -> R<()>) -> R<()> {
-        let rs: Vec<Syntax> = rules.arg(1).args().iter().filter(|r| r.atom_val().is_none()).cloned().collect();
-        for r in rs {
-            let symm = r.arg(0).nargs() > 0;
-            let term = r.arg(1);
-            // A definition's name rewrites with its equation lemmas, the first that applies.
-            if let Some(eqns) = self.rw_equations(&term)? {
-                let mut last = err("rewrite: no equation applies");
-                for eqn in eqns {
-                    let s = self.save_elab();
-                    let mut gs = goals.clone();
-                    last = one(self, Rule::Term(eqn), symm, &mut gs);
-                    if last.is_ok() {
-                        *goals = gs;
-                        break;
+    pub(super) fn with_rw_rules(&mut self, tactic: &Syntax, rules: &Syntax, goals: &mut Goals, mut one: impl FnMut(&mut Self, &Syntax, bool, &mut Goals) -> R<()>) -> R<()> {
+        let initial = Syntax::node(self.k.null, vec![tactic.arg(0), rules.arg(0)]);
+        self.with_tactic_info(&initial, tactic.kind(), goals, |_, _| Ok(()))?;
+        let rs = rules.arg(1);
+        for pair in rs.args().chunks(2) {
+            let rule = &pair[0];
+            let sep = pair.get(1).cloned().unwrap_or_else(Syntax::missing);
+            let span = Syntax::node(self.k.null, vec![rule.clone(), sep]);
+            self.with_tactic_info(&span, tactic.kind(), goals, |me, gs| me.with_ref(rule, |me| {
+                let symm = rule.arg(0).nargs() > 0;
+                let term = rule.arg(1);
+                let id = if term.kind() == me.k.explicit { term.arg(1) } else { term.clone() };
+                let g = me.main_goal(gs)?;
+                me.enter_goal(g);
+                let Some((decl, eqns)) = me.rw_equations(&id)? else { return one(me, &term, symm, gs) };
+                let c = me.mk_const(decl, &[])?;
+                me.add_term_info(&id, c, None, Some(me.m.lctx()), super::info_tree::Elaborator::Anonymous, false);
+                for &eqn in &eqns {
+                    let eq = me.ds_cident(eqn).with_source_info_recursive(id.synth_info());
+                    if me.backtracking(gs, |me, gs| one(me, &eq, symm, gs)).is_ok() {
+                        return Ok(());
                     }
-                    self.restore_elab(&s);
                 }
-                last?;
-                continue;
-            }
-            one(self, Rule::Stx(&term), symm, goals)?;
+                let msg = format!("Failed to rewrite using equation theorems for `{}`", me.m.st_ref().names.display(decl));
+                Err(me.apply_error(crate::meta::LeanThrow::RewriteEquations(decl, eqns.len() != 1), vec![], msg))
+            }))?;
         }
         Ok(())
     }
 
-    /// Lean's `getEqnsFor?` for the rule `stx`, when it names a definition: its equation lemmas.
-    fn rw_equations(&mut self, stx: &Syntax) -> R<Option<Vec<Expr>>> {
-        let Some(n) = stx.ident_name() else { return Ok(None) };
-        if self.resolve_local(n).is_some() {
-            return Ok(None);
-        }
-        let Ok(cs) = self.resolve_name(n, stx.pre(), &[]) else { return Ok(None) };
+    fn rw_equations(&mut self, id: &Syntax) -> R<Option<(Name, Vec<Name>)>> {
+        let Some(n) = id.ident_name() else { return Ok(None) };
+        if self.resolve_local(n).is_some() { return Ok(None); }
+        let Ok(cs) = self.resolve_name(n, id.pre(), &[]) else { return Ok(None) };
         let [(f, fields)] = cs.as_slice() else { return Ok(None) };
-        if !fields.is_empty() {
-            return Ok(None);
-        }
+        if !fields.is_empty() { return Ok(None); }
         let E::Const(c, _) = self.m.st_ref().get(*f) else { return Ok(None) };
-        let Some(eqns) = self.eqns_for(c)? else { return Ok(None) };
-        let mut out = Vec::new();
-        for eq in eqns {
-            let k = self.m.find(eq).expect("a realized equation lemma").lparams.len();
-            let us = self.fresh_levels(k);
-            out.push(self.m.st().cnst(eq, &us));
-        }
-        Ok(Some(out))
+        Ok(self.eqns_for(c)?.map(|eqns| (c, eqns)))
     }
 
     /// One rule at `loc` (the target if empty).
-    fn rewrite_at(&mut self, rule: Rule, symm: bool, loc: &Syntax, goals: &mut Goals) -> R<()> {
+    fn rewrite_at(&mut self, rule: &Syntax, symm: bool, loc: &Syntax, cfg: &RewriteConfig, goals: &mut Goals) -> R<()> {
         self.with_location(&self.expand_location(loc), goals, |el, hyp, gs| match hyp {
-            Some(x) => el.rewrite_hyp(rule, symm, x, gs),
-            None => el.rewrite_target(rule, symm, gs),
-        }, |_, _| err("rewrite: did not find instance of the pattern in the current goal"))
+            Some(x) => el.rewrite_hyp(rule, symm, x, cfg, gs),
+            None => el.rewrite_target(rule, symm, cfg, gs),
+        }, |el, g| {
+            let goal = el.m.st().mvar(g);
+            Err(el.apply_error(crate::meta::LeanThrow::RewriteNoLocation, vec![goal],
+                "Did not find an occurrence of the pattern in the current goal".into()))
+        })
     }
 
-    /// The rewrite of `e` by the equation `stx` (Lean's `MVarId.rewrite`): the new term, the proof of
-    /// `e = eNew`, and the new goals.
-    pub(super) fn rewrite_core(&mut self, e: Expr, rule: Rule, symm: bool) -> R<(Expr, Expr, Goals)> {
-        // `elabRewrite`: only metavariables made from here on are new goals.
+    /// Elaborate the rule in the target's context. Only holes created while elaborating this rule become goals.
+    pub(super) fn elab_rewrite(&mut self, g: u32, e: Expr, rule: &Syntax, symm: bool, cfg: &RewriteConfig) -> R<(Expr, Expr, Goals)> {
         let mark = self.m.num_mvars() as u32;
-        let heq_in = match rule {
-            Rule::Stx(stx) => self.elab_tactic_term(stx, None, Postpone::Yes)?,
-            Rule::Term(t) => t,
-        };
-        let heq_in = self.m.instantiate_mvars(heq_in);
+        let term = self.with_synthesize_partial(|me| me.elab_term(rule, None, true, true))?;
+        let term = self.m.instantiate_mvars(term);
+        if self.has_synthetic_sorry(term) { return Err(Ex::AbortTactic); }
+        if self.m.occurs_mvar(g, term) {
+            return self.with_ref(rule, |me| {
+                let goal = me.m.st().mvar(g);
+                let text = format!("Occurs check failed: Expression\n  {}\ncontains the goal {}", me.show(term), me.show(goal));
+                Err(me.apply_error(crate::meta::LeanThrow::TacticOccurs, vec![term, goal], text))
+            });
+        }
+        let (next, proof, mut goals) = self.rewrite_core(g, e, term, symm, cfg).map_err(|ex| match ex {
+            Ex::Error(msg) => Ex::Error(self.with_rewrite_diagnostic(msg, "Leap.withInstancesNote", &[e], false)),
+            other => other,
+        })?;
+        goals.retain(|&m| m >= mark);
+        Ok((next, proof, goals))
+    }
+
+    /// Lean's `MVarId.rewrite`: rewrite an expression under a goal and leave the goal unassigned.
+    pub(super) fn rewrite_core(&mut self, g: u32, e: Expr, heq_in: Expr, symm: bool, cfg: &RewriteConfig) -> R<(Expr, Expr, Goals)> {
+        self.enter_goal(g);
+        let goal = self.m.st().mvar(g);
+        use crate::meta::LeanThrow;
+        if self.m.is_assigned(g) {
+            return Err(self.apply_error(LeanThrow::RewriteAssigned, vec![goal], "Tactic `rewrite` failed: goal is already assigned".into()));
+        }
         let ht = self.m.infer(heq_in)?;
         let ht = self.m.instantiate_mvars(ht);
-        let n = self.expected_num_args(ht).0;
-        let (ms, bis, ht) = self.meta_telescope(ht, n);
+        let (ms, bis, ht) = self.meta_telescope(ht, usize::MAX);
         let mut heq = self.m.st().apps(heq_in, &ms);
         let mut ht = ht;
         // `Iff` rewrites through `propext`.
@@ -2338,7 +2359,7 @@ impl<C: Core> Elab<C> {
         let ht_w = if is_eq(self, ht) { ht } else { self.m.whnf(ht) };
         let (f, args) = self.m.st_ref().app_args(ht_w);
         if !self.m.st_ref().is_const_of(f, eqn) || args.len() != 3 {
-            return err(format!("rewrite: equality or iff proof expected: {}", self.show(ht)));
+            return Err(self.apply_error(LeanThrow::RewriteInvalid, vec![heq, ht], format!("Invalid rewrite argument: equality or iff proof expected, got {}", self.show(ht))));
         }
         let (alpha, mut lhs, mut rhs) = (args[0], args[1], args[2]);
         if symm {
@@ -2346,37 +2367,41 @@ impl<C: Core> Elab<C> {
             let u = self.m.get_level(alpha)?;
             heq = self.mk_const_app("Eq.symm", &[u], &[alpha, lhs, rhs, heq]);
             std::mem::swap(&mut lhs, &mut rhs);
+            ht = self.mk_eq(lhs, rhs)?;
         }
         let lf = self.m.st_ref().app_fn(lhs);
         if matches!(self.m.st_ref().get(lf), E::MVar(_)) {
-            return err("rewrite: the pattern is a metavariable");
+            return Err(self.apply_error(LeanThrow::RewriteMVar, vec![lhs, ht], "Invalid rewrite argument: the pattern is a metavariable".into()));
         }
         let e = self.m.instantiate_mvars(e);
-        let rt = self.rw_transparency;
-        let occs = &self.rw_occs;
-        let abst = self.m.with_transparency(rt, |m| m.kabstract(e, lhs, occs))?;
+        let abst = self.m.with_transparency(cfg.transparency, |m| {
+            let old = std::mem::replace(&mut m.cfg_mut().no_offset, !cfg.offset_constraints);
+            let r = m.kabstract(e, lhs, &cfg.occurrences);
+            m.cfg_mut().no_offset = old;
+            r
+        })?;
         if self.m.st_ref().ex.lbr(abst) == 0 {
-            return err(format!("rewrite: did not find an occurrence of {} in {}", self.show(lhs), self.show(e)));
+            return Err(self.apply_error(LeanThrow::RewriteNoOccurrence, vec![goal, e, lhs], format!("Did not find an occurrence of {} in {}", self.show(lhs), self.show(e))));
         }
         let e_new = self.m.st().instantiate1(abst, rhs);
         let e_new = self.m.instantiate_mvars(e_new);
+        let hint = self.m.n("binderNameHint");
+        let e_new = if self.mentions_any(rhs, &[hint]) { self.resolve_binder_name_hint(e_new) } else { e_new };
         let ety = self.m.infer(e)?;
         let a_name = self.m.n("_a");
         let motive = self.m.st().lam(a_name, BI::Default, alpha, abst);
-        if !self.m.is_type_correct(motive) {
-            return err("rewrite: motive is not type correct");
-        }
+        self.m.with_transparency(T::All, |m| m.check(motive)).map_err(|ex| match ex {
+            Ex::Error(msg) => Ex::Error(self.with_rewrite_diagnostic(msg, "Leap.throwRewriteMotive", &[goal, motive], true)),
+            other => other,
+        })?;
         let saved = self.m.lctx();
         let a = self.m.push_local(a_name, alpha, None, BI::Default, false);
         let body = self.m.st().instantiate1(abst, a);
         let bt = self.m.infer(body);
-        let dep_ok = match bt {
-            Ok(bt) => self.m.is_def_eq(bt, ety)?,
-            Err(_) => false,
-        };
+        let dep_ok = bt.and_then(|bt| self.m.is_def_eq(bt, ety));
         self.m.set_lctx(saved);
-        if !dep_ok {
-            return err("rewrite: motive is dependent");
+        if !dep_ok? {
+            return Err(self.apply_error(LeanThrow::RewriteDependent, vec![goal, motive, e, lhs], "Tactic `rewrite` failed: Motive is dependent".into()));
         }
         let u1 = self.m.get_level(alpha)?;
         let u2 = self.m.get_level(ety)?;
@@ -2385,51 +2410,37 @@ impl<C: Core> Elab<C> {
         let prf = self.m.st().apps(ca, &[alpha, ety, lhs, rhs, motive, heq]);
         // `postprocessAppMVars`: instance arguments unification left unassigned are synthesized
         // (`tactic.skipAssignedInstances`).
-        self.synth_app_instances(&ms, &bis, false, false, |_| Ex::error("rewrite: failed to assign synthesized instance"))?;
+        self.synth_app_instances(&ms, &bis, !self.m.opts().skip_assigned_instances, false, |me|
+            me.apply_error(LeanThrow::RewriteAssignInstance, vec![goal], "Tactic `rewrite` failed: failed to assign synthesized instance".into()))?;
         let mut new: Goals = ms.iter().map(|&m| self.mvar_id(m)).filter(|&m| !self.m.is_assigned(m)).collect();
+        self.append_parent_tag(g, &ms, &bis);
         for m in self.mvars_no_delayed(heq_in) {
             if !new.contains(&m) {
                 new.push(m);
             }
         }
-        new.retain(|&m| m >= mark);
         Ok((e_new, prf, new))
     }
 
-    /// Lean's `finishElabRewrite`: the new goals left unassigned, a proof goal made synthetic opaque (a fresh one of
-    /// its type standing for it), so that later unification assigns other metavariables to it rather than it.
-    fn finish_rewrite_goals(&mut self, new: Goals) -> R<Goals> {
-        let mut out = Vec::new();
-        for m in new {
-            if self.m.is_assigned(m) {
-                continue;
-            }
+    /// Proof side goals become synthetic opaque in place after term synthesis.
+    pub(super) fn finish_rewrite_goals(&mut self, mut goals: Goals) -> Goals {
+        goals.retain(|&m| !self.m.is_assigned(m));
+        let saved = self.m.lctx();
+        for &m in &goals {
             let d = self.m.mdecl(m);
-            let (ty, lctx, kind) = (d.ty, d.lctx, d.kind);
-            if kind == MKind::SyntheticOpaque {
-                out.push(m);
-                continue;
-            }
-            let saved = self.m.lctx();
-            self.m.set_lctx(lctx);
-            let ng = self.m.is_prop(ty).then(|| self.new_goal_of(m, ty));
-            self.m.set_lctx(saved);
-            match ng {
-                Some(ng) => {
-                    self.m.assign(m, ng);
-                    out.push(self.mvar_id(ng));
-                }
-                None => out.push(m),
-            }
+            let (ty, ctx) = (d.ty, d.lctx);
+            self.m.set_lctx(ctx);
+            if self.m.is_prop(ty) { self.m.set_mvar_kind(m, MKind::SyntheticOpaque); }
         }
-        Ok(out)
+        self.m.set_lctx(saved);
+        goals
     }
 
-    pub(super) fn rewrite_target(&mut self, rule: Rule, symm: bool, goals: &mut Goals) -> R<()> {
+    pub(super) fn rewrite_target(&mut self, rule: &Syntax, symm: bool, cfg: &RewriteConfig, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
-        let (t_new, prf, new) = self.with_synthesize(|el| el.rewrite_core(target, rule, symm))?;
-        let new = self.finish_rewrite_goals(new)?;
+        let (t_new, prf, new) = self.with_synthesize(|el| el.elab_rewrite(g, target, rule, symm, cfg))?;
+        let new = self.finish_rewrite_goals(new);
         self.replace_target_eq(g, target, t_new, prf, new, goals)
     }
 
@@ -2456,12 +2467,12 @@ impl<C: Core> Elab<C> {
 
     /// Rewrite hypothesis `x`: the goal continues with `x` replaced by a hypothesis of the new type,
     /// `Eq.mp prf x`.
-    pub(super) fn rewrite_hyp(&mut self, rule: Rule, symm: bool, x: u32, goals: &mut Goals) -> R<()> {
+    pub(super) fn rewrite_hyp(&mut self, rule: &Syntax, symm: bool, x: u32, cfg: &RewriteConfig, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         self.enter_goal(g);
         let xty = self.m.fdecl(x).ty;
-        let (t_new, prf, new) = self.with_synthesize(|el| el.rewrite_core(xty, rule, symm))?;
-        let new = self.finish_rewrite_goals(new)?;
+        let (t_new, prf, new) = self.with_synthesize(|el| el.elab_rewrite(g, xty, rule, symm, cfg))?;
+        let new = self.finish_rewrite_goals(new);
         self.replace_hyp_eq(g, x, t_new, prf, new, goals)
     }
 
@@ -2512,13 +2523,6 @@ impl<C: Core> Elab<C> {
         let eq = self.m.st().cnst(eq, &[u]);
         Ok(self.m.st().apps(eq, &[t, a, b]))
     }
-}
-
-/// A rewrite rule: syntax to elaborate, or a term.
-#[derive(Clone, Copy)]
-pub(super) enum Rule<'a> {
-    Stx(&'a Syntax),
-    Term(Expr),
 }
 
 #[cfg(test)]
