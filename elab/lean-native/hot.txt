@@ -40028,7 +40028,6 @@ Leap.FrameSpec.options
 Leap.FrameSpec.termContext
 Leap.FrameSpec.termContext._closed_0
 Leap.FrameSpec.termContext._closed_1
-Leap.addCoreMessages
 Leap.addedInstances._closed_1
 Leap.advanceNGen
 Leap.attributeAfterCompilation
@@ -40178,7 +40177,6 @@ Leap.levelJson._closed_1
 Leap.levelJson._closed_2
 Leap.levelJson._closed_3
 Leap.levelJson._closed_5
-Leap.logMessages
 Leap.macroExpansionInfo
 Leap.markTermStateRoot._redArg
 Leap.matchEqnsOf
@@ -40987,8 +40985,6 @@ List.mapM.loop._at_.Lean.Meta.Grind.preprocessTheorem.spec_0
 List.mapM.loop._at_.Lean.Meta.SimpTheorem.getValue.spec_1
 List.mapM.loop._at_.Lean.Meta.Sym.Simp.Theorem.rewrite.spec_1
 List.mapM.loop._at_.Lean.mkConst'.spec_1
-List.mapM.loop._at_.Leap.logMessages.spec_0
-List.mapM.loop._at_.Leap.logMessages.spec_0._closed_1
 List.mapM.loop._at_.Mathlib.Tactic.Choose._aux_Mathlib_Tactic_Choose___elabRules_Mathlib_Tactic_Choose_choose_1.spec_2._redArg
 List.mapM.loop._at_.Mathlib.Tactic.ComputeDegree.splitApply.spec_1
 List.mapM.loop._at_.Mathlib.Tactic.ComputeDegree.tryRfl.spec_2
@@ -58495,7 +58491,6 @@ _private.Init.Data.Array.Basic.0.Array.foldlMUnsafe.fold._at_.Lean.sortExprs.spe
 _private.Init.Data.Array.Basic.0.Array.foldlMUnsafe.fold._at_.Lean.unresolveNameGlobal?._at_.Lean.unresolveNameGlobalAvoidingLocals?._at_.Lean.PrettyPrinter.Delaborator.delabConst.spec_1.spec_2.spec_9
 _private.Init.Data.Array.Basic.0.Array.foldlMUnsafe.fold._at_.Leap.FrameSpec.termContext.spec_0
 _private.Init.Data.Array.Basic.0.Array.foldlMUnsafe.fold._at_.Leap.FrameSpec.termContext.spec_1
-_private.Init.Data.Array.Basic.0.Array.foldlMUnsafe.fold._at_.Leap.addCoreMessages.spec_0
 _private.Init.Data.Array.Basic.0.Array.foldlMUnsafe.fold._at_.Leap.cbvData.spec_3
 _private.Init.Data.Array.Basic.0.Array.foldlMUnsafe.fold._at_.Leap.cbvData.spec_4
 _private.Init.Data.Array.Basic.0.Array.foldlMUnsafe.fold._at_.Leap.cbvData.spec_4._closed_0

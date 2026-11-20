@@ -1,5 +1,5 @@
 //! Command messages in emission order, shared by native and interpreted elaboration.
-use super::{Elab, lean_meta::LeanMessage};
+use super::{Elab, lean_meta::{LeanMessage, LeanMessageLog}};
 use crate::{core::Core, meta::{Ex, R}, syntax::Syntax};
 use std::rc::Rc;
 
@@ -24,7 +24,10 @@ pub(super) struct Message {
 
 /// Saving a branch shares the log. A later restore can revisit either branch.
 #[derive(Default, Clone)]
-pub(super) struct MessageLog(Option<Rc<Entries>>);
+pub(super) struct MessageLog {
+    entries: Option<Rc<Entries>>,
+    pub(super) lean: Option<LeanMessageLog>,
+}
 
 #[derive(Default, Clone)]
 struct Entries {
@@ -33,41 +36,23 @@ struct Entries {
 }
 
 impl MessageLog {
-    pub fn len(&self) -> usize { self.0.as_ref().map_or(0, |log| log.items.len()) }
-    fn has_errors(&self) -> bool { self.0.as_ref().is_some_and(|log| log.errors != 0) }
+    pub fn len(&self) -> usize { self.entries.as_ref().map_or(0, |log| log.items.len()) }
+    pub(super) fn has_errors(&self) -> bool { self.entries.as_ref().is_some_and(|log| log.errors != 0) }
 
-    pub fn push(&mut self, message: Message) {
-        let log = Rc::make_mut(self.0.get_or_insert_with(Default::default));
+    pub fn push(&mut self, message: Message) { self.push_shared(Rc::new(message)); }
+
+    pub fn push_shared(&mut self, message: Rc<Message>) {
+        let log = Rc::make_mut(self.entries.get_or_insert_with(Default::default));
         log.errors += usize::from(message.severity == Severity::Error);
-        log.items.push_back(Rc::new(message));
+        log.items.push_back(message);
     }
 
-    pub fn iter_from(&self, from: usize) -> impl Iterator<Item = &Rc<Message>> {
-        self.0.iter().flat_map(move |log| log.items.iter().skip(from))
-    }
-
-    pub fn has_errors_since(&self, from: usize) -> bool {
-        self.has_errors() && (from == 0 || self.iter_from(from).any(|m| m.severity == Severity::Error))
-    }
+    pub fn iter(&self) -> impl Iterator<Item = &Rc<Message>> { self.entries.iter().flat_map(|log| &log.items) }
 
     pub fn errors_since(&self, from: usize) -> Vec<String> {
         if !self.has_errors() { return Vec::new(); }
-        self.iter_from(from)
+        self.iter().skip(from)
             .filter(|m| m.severity == Severity::Error).map(|m| m.text.clone()).collect()
-    }
-
-    pub fn take_since(&mut self, from: usize) -> impl Iterator<Item = Rc<Message>> {
-        let items = match self.0.as_mut() {
-            None => None,
-            Some(_) if from == 0 => self.0.take().map(|log| Rc::unwrap_or_clone(log).items),
-            Some(log) => {
-                let log = Rc::make_mut(log);
-                let items = log.items.split_off(from);
-                log.errors -= items.iter().filter(|m| m.severity == Severity::Error).count();
-                Some(items)
-            }
-        };
-        items.into_iter().flatten()
     }
 }
 
@@ -108,7 +93,8 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn command_logged_errors(&mut self) -> Vec<String> {
         let errors = self.messages.errors_since(0);
-        self.module_messages.extend(self.messages.take_since(0)
+        let messages = std::mem::take(&mut self.messages);
+        self.module_messages.extend(messages.iter()
             .map(|m| format!("{}:{}: {}: {}", m.line, m.column, m.severity.label(), m.text)));
         errors
     }
