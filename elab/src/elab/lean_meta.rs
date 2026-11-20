@@ -276,6 +276,7 @@ pub struct MetaHost<C: Core> {
     section_vars: Option<((Vec<crate::syntax::Syntax>, Vec<crate::name::Name>), [O; 2])>,
     /// The scopes around the native current one as Lean's list, for the scope stack of `Elab::scope_generation`.
     outer_scopes: Option<(u64, O)>,
+    scope_frame: Option<scopes::CommandFrame>,
 }
 
 impl<C: Core> MetaHost<C> {
@@ -767,6 +768,7 @@ impl<C: Core> Meta<C> {
             keyed_configs: FxHashMap::default(),
             section_vars: None,
             outer_scopes: None,
+            scope_frame: None,
             parsing: parser::Parsing::default(),
             parsing_fns: parser::Fns::default(),
         };
@@ -1240,7 +1242,9 @@ impl<C: Core> Meta<C> {
         let queued = rt.host.elab().aux_decls.len();
         let aux = std::mem::replace(&mut rt.host.command_aux, queued);
         let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
+        let parent_scope_frame = rt.host.scope_frame.replace(scopes::CommandFrame::default());
         let r = rt.call(run, &args);
+        let scope_frame = std::mem::replace(&mut rt.host.scope_frame, parent_scope_frame).unwrap();
         rt.host.exts.frames_epoch = frames0;
         rt.host.command_aux = aux;
         rt.host.command = false;
@@ -1263,6 +1267,7 @@ impl<C: Core> Meta<C> {
         let r = match r {
             Ok(r) => r as O,
             Err(m) => {
+                scope_frame.restore(rt.host.elab());
                 drop(rt, env0)?;
                 return Err(m);
             }
@@ -1273,6 +1278,7 @@ impl<C: Core> Meta<C> {
             let o = ctor_get(r, 0);
             if is_scalar(o) {
                 dec(r);
+                scope_frame.restore(rt.host.elab());
                 drop(rt, env0)?;
                 return Ok(None);
             }
@@ -1282,14 +1288,16 @@ impl<C: Core> Meta<C> {
             let (trees, scopes) = (ctor_get(ctor_get(tail, 1), 0), ctor_get(ctor_get(tail, 1), 1));
             // The scopes the command changed are the native elaborator's from now on (a command Lean code runs, or
             // `modifyScope`, opened, closed or changed them).
-            if !is_scalar(scopes) {
-                match scopes::set_native(rt, ctor_get(scopes, 0)).map_err(tr)? {
-                    Ok(()) => {}
-                    Err(e) => {
-                        dec(r);
-                        drop(rt, env0)?;
-                        return Err(format!("{e:?}"));
-                    }
+            if is_scalar(scopes) {
+                scope_frame.restore(rt.host.elab());
+            } else {
+                let applied = scopes::set_native(rt, ctor_get(scopes, 0))
+                    .map_err(tr).and_then(|r| r.map_err(|e| format!("{e:?}")));
+                if let Err(error) = applied {
+                    dec(r);
+                    scope_frame.restore(rt.host.elab());
+                    drop(rt, env0)?;
+                    return Err(error);
                 }
             }
             // The info trees the command recorded, the native elaborator's where it ran the code.
