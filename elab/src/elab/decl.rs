@@ -59,6 +59,7 @@ pub struct Elaborated {
 }
 
 /// An entry of the elaboration data an auxiliary declaration replaced.
+#[derive(Clone)]
 pub enum AuxRestore {
     Matcher(Name, Option<crate::info::MatcherInfo>),
     Sparse(Name, Option<crate::info::SparseCasesOnInfo>),
@@ -67,6 +68,7 @@ pub enum AuxRestore {
 
 /// A declaration the elaboration of the current one added (a matcher, a `where` helper, an equation lemma), under
 /// the name Lean gives it.
+#[derive(Clone)]
 pub struct AuxDecl {
     pub name: Name,
     pub lparams: Vec<Name>,

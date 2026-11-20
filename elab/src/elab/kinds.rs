@@ -91,6 +91,7 @@ kinds! {
     unop = "Lean.Parser.Term.unop",
     infer_instance_as = "Lean.Parser.Term.inferInstanceAs",
     struct_inst = "Lean.Parser.Term.structInst",
+    struct_inst_default = "Lean.Parser.Term.structInstDefault",
     where_struct_inst = "Lean.Parser.Command.whereStructInst",
     deriving_cmd = "Lean.Parser.Command.deriving",
     example = "Lean.Parser.Command.example",
