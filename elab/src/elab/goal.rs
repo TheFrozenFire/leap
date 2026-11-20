@@ -483,6 +483,13 @@ impl<C: Core> Elab<C> {
         Ok((ys[0], g))
     }
 
+    fn invalid_subst_eq(&mut self, g: u32, ty: Expr) -> crate::meta::Ex {
+        let goal = self.m.st().mvar(g);
+        let text = format!("Tactic `subst` failed: invalid equality proof, it is not of the form (x = t) or (t = x)\n  {}", self.show(ty));
+        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::SubstInvalidEq, args: vec![goal, ty] };
+        crate::meta::Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx()))
+    }
+
     /// Lean's `substEq`: `h : a = b` (after `heqToEq`) with a free variable on either side (the right
     /// side first, up to `whnf`).
     pub(super) fn subst_eq(&mut self, g: u32, h: u32, fsub: FVarSubst) -> R<(FVarSubst, u32)> {
@@ -492,14 +499,14 @@ impl<C: Core> Elab<C> {
             let d = self.m.fdecl(h);
             (d.name, d.ty)
         };
-        let Some((_, lhs, rhs)) = self.match_eq(hty) else { return err("subst: invalid equality proof, it is not of the form (x = t) or (t = x)") };
+        let Some((_, lhs, rhs)) = self.match_eq(hty) else { return Err(self.invalid_subst_eq(g, hty)) };
         let rhs2 = self.m.whnf(rhs);
         let (symm, new_ty) = if matches!(self.m.st_ref().get(rhs2), E::FVar(_)) {
             (true, if rhs2 != rhs { Some(self.mk_eq(lhs, rhs2)?) } else { None })
         } else {
             let lhs2 = self.m.whnf(lhs);
             if !matches!(self.m.st_ref().get(lhs2), E::FVar(_)) {
-                return err("subst: invalid equality proof, it is not of the form (x = t) or (t = x)");
+                return Err(self.invalid_subst_eq(g, hty));
             }
             (false, if lhs2 != lhs { Some(self.mk_eq(lhs2, rhs)?) } else { None })
         };

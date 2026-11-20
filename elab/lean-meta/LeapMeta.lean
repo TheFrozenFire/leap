@@ -478,6 +478,14 @@ def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String)
       (← addMessageContext msg)
     msg.toString
 
+def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
+  throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
+    (← mkHasTypeButIsExpectedMsg actual annotated (trailing? := "due to the provided type annotation"))
+
+def throwSubstInvalidEq (goal type : Expr) : MetaM Unit :=
+  throwTacticEx `subst goal.mvarId!
+    m!"invalid equality proof, it is not of the form (x = t) or (t = x){indentExpr type}"
+
 /-- The goals at the end of a tactic exception, in the active printing and naming context. -/
 def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
   runFrame s do

@@ -70,12 +70,16 @@ pub enum Msg {
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
+    IntroAnnotation,
+    SubstInvalidEq,
 }
 
 impl LeanThrow {
     pub fn name(self) -> &'static str {
         match self {
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
+            LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
+            LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
         }
     }
 }
