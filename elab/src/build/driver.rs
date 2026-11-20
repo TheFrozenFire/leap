@@ -247,6 +247,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             drop(crate::elab::lean_meta::take_module_messages());
             let settings = settings.remove(m);
             let s = module(&mut cx, project, m, layout.stock[k], settings.as_deref().map(|raw| raw.get()), &mut stages);
+            cx.e.leave_local_simp_scope(0);
             // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
             let msgs = crate::elab::lean_meta::take_module_messages();
             if !msgs.is_empty() {

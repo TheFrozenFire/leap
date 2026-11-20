@@ -489,7 +489,6 @@ impl<C: Core> Elab<C> {
                 // `mkEqns`' `doRealize`: `inferDefEqAttr`.
                 self.infer_eqn_defeq_attr(c, n, ty, value);
             } else if self.in_file
-                && !self.is_recursive_definition(c)
                 && let Some(value) = self.eqn_realization_value(|me| me.mk_eqn_proof_goal(c, ty))?
             {
                 let (ty, value) = self.finish_eqn_proof(ty, value)?;
@@ -504,8 +503,8 @@ impl<C: Core> Elab<C> {
         Ok(Some(names))
     }
 
-    /// Lean's `mkEqnProof` for a non-recursive definition `c`: the equation `ty` as a goal, its binders introduced,
-    /// `rfl`, else the left side's `c` unfolded (`deltaLHS`) and `go`'s steps.
+    /// Lean's `mkEqnProof`: introduce the binders and try reflexivity, then unfold the
+    /// left side with its unfolding theorem or by delta reduction and prove the new goal.
     fn mk_eqn_proof_goal(&mut self, c: Name, ty: Expr) -> R<Option<Expr>> {
         let base = self.m.lctx();
         let mv = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
@@ -522,7 +521,6 @@ impl<C: Core> Elab<C> {
             if self.eqn_goal_refl(g)? {
                 return Ok(true);
             }
-            // `deltaLHS`.
             let target = self.goal_type(g);
             let Some((_, lhs, rhs)) = self.match_eq(target) else { return Ok(false) };
             let (f, args) = self.m.st_ref().app_args(lhs);
@@ -531,9 +529,21 @@ impl<C: Core> Elab<C> {
                 return Ok(false);
             }
             let args = args.to_vec();
-            let Some(v) = self.m.instantiate_value(c, us) else { return Ok(false) };
-            let lhs2 = self.m.st().beta(v, &args);
-            let g = self.replace_eq_lhs(g, lhs2, rhs)?;
+            let g = if let Some(unfold) = self.unfold_eqn_for(c, false)? {
+                let thm = self.m.st().cnst_l(unfold, us);
+                let h = self.m.st().apps(thm, &args);
+                let ty = self.m.infer(h)?;
+                let Some((_, _, lhs2)) = self.match_eq(ty) else { return Ok(false) };
+                let target = self.mk_eq(lhs2, rhs)?;
+                let next = self.new_goal_of(g, target);
+                let proof = self.mk_eq_trans(h, next)?;
+                self.m.assign(g, proof);
+                self.mvar_id(next)
+            } else {
+                let Some(v) = self.m.instantiate_value(c, us) else { return Ok(false) };
+                let lhs2 = self.m.st().beta(v, &args);
+                self.replace_eq_lhs(g, lhs2, rhs)?
+            };
             self.eqn_proof_go(g, 0)
         })();
         self.m.set_lctx(base);
