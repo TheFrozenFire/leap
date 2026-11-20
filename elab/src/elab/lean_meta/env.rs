@@ -2194,7 +2194,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
     let module = rt.host.elab().module;
     let env_root = environment(rt, module)?;
     let env = env_root.0;
-    let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
+    let opts = super::options::header(rt)?;
     inc(env);
     let ctx = mk(0, &[env, opts], 0);
     // The current module's records of the extension are added as it makes them (`catch_up`).
@@ -2394,6 +2394,13 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
 }
 
 /// Forget the extension states and constant forms computed for the current module.
+/// A persistent extension's import fold may read the Lake setup options through its ImportM context.
+pub(super) fn forget_import_option_states<C: Core>(rt: &mut Rt<H<C>>) {
+    for (_, value) in rt.host.exts.dependency_states.drain() { dec(value); }
+    rt.host.exts.imported_states.clear();
+    forget_states(rt);
+}
+
 fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.found.clear();
     rt.host.exts.carried.clear();
@@ -3329,7 +3336,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
         return Ok(());
     }
     let f = rt.host.fns.run_module_inits;
-    let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
+    let opts = super::options::header(rt)?;
     let modules = unsafe { ctor_get(header, 3) };
     let registered = registered_extensions(rt)?;
     rt.initializing += 1;
@@ -3655,18 +3662,13 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if !rt.host.elab().realizes(n) {
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
-    for &x in &a[2..7] {
-        inc(x as O);
-    }
-    let mut args: Vec<O> = a[3..8].iter().map(|&x| x as O).collect();
-    let fresh = rt.find_str("Leap.freshMetaContext").expect("Leap.freshMetaContext");
-    dec(args[0]);
-    args[0] = rt.call(fresh, &[bx(0) as u64])? as O;
     let for_const = native_name(&mut rt.host, a[0] as O);
     if rt.host.realizations_off.contains(&for_const) {
         let s = format!("trying to realize `Lean.ConstantInfo` value but `enableRealizationsForConst` must be called for '{}' first", rt.host.elab().m.st_ref().names.display(for_const));
         return super::boundary::meta_error(rt, &s);
     }
+    let fresh = rt.find_str("Leap.freshMetaContext").expect("Leap.freshMetaContext");
+    let meta_ctx = rt.call(fresh, &[bx(0) as u64])? as O;
     let older = !rt.host.elab().m.is_hidden(for_const);
     let again = rt.host.elab().m.find(n).is_some();
     let env0 = unsafe { ctor_get(*cell_val(a[6] as O), 0) };
@@ -3680,6 +3682,11 @@ fn realize_const<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let prefix = super::syntax::lean_name(&mut rt.host, prefix);
     super::boundary::set_core_decl_ngen(a[6] as O, mk(0, &[prefix, bx(1), bx(0)], 0));
     rt.host.realizing.push(older.then_some(for_const));
+    let args = [meta_ctx, a[4] as O, a[5] as O, a[6] as O, a[7] as O];
+    inc(a[2] as O);
+    for &state_or_context in &args[1..4] {
+        inc(state_or_context);
+    }
     let r = rt.apply(a[2] as O, &args);
     rt.host.realizing.pop();
     super::boundary::set_core_decl_ngen(a[6] as O, caller_gen);
