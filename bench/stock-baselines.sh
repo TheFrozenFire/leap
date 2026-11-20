@@ -4,7 +4,7 @@
 # OUT/verif-elab/baseline.jsonl for $s/verif-elab/corpus.jsonl (each declaration replayed as the corpora's corpus.sh
 # replays it: TermElab.lean replay-module, one process per module, its instructions counted on the elaborating
 # thread) and OUT/baseline-run/P for the file-build board (file-build/baseline.sh; each project's peak memory of a
-# cold `lake build` is taken over from $s/baseline-run/out). Each baseline lists the corpus's lines in its order; a
+# cold `lake build` is measured on this machine). Each baseline lists the corpus's lines in its order; a
 # line whose replay fails stops the script.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -73,6 +73,5 @@ EOF
 declare -A opts=([comppoly]= [compstark]= [aeneas]=-Dweak.linter.dupNamespace=false)
 for p in comppoly compstark aeneas; do
   mkdir -p "$out/baseline-run/$p"
-  cp "$s/baseline-run/out/$p/memory.json" "$out/baseline-run/$p/"
   "$here/file-build/baseline.sh" "${checkout[$p]}" "$p" "$out/baseline-run" ${opts[$p]}
 done

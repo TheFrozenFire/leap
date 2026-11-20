@@ -97,18 +97,19 @@ for p in projects:
         count(('interpreted core tactics', 'instructions (G)'), p, core)
         count(('interpreted core tactics', 'share of elaboration (%)'), p, 100 * core / max(elaborate, 1))
     memory_path = f'{out}/{p}/memory.json'
-    peak = json.load(open(memory_path))['peakResident'] if os.path.exists(memory_path) else None
-    for k, value in [('leap peak RSS', peak), ('stock lake build peak RSS', stock_memory.get(p, {}).get('peakResident'))]:
-        row = ('memory (GiB)', k)
-        if row not in rows:
-            order.append(row)
-        rows[row][p] = value
-    measured = [s['memory'] for s in statuses if 'growth' in s.get('memory', {})]
-    if measured:
-        count(('memory (GiB)', 'largest module growth'), p, max(m['growth'] for m in measured))
-        first, last = measured[0]['before'], measured[-1]['after']
-        growth = last['resident'] + last['workersResident'] - first['resident'] - first['workersResident']
-        count(('memory (GiB)', 'retained growth across modules'), p, growth)
+    leap_memory = json.load(open(memory_path)) if os.path.exists(memory_path) else {}
+    for metric, key in [('PSS', 'peakPss'), ('RSS', 'peakResident')]:
+        for name, memory in [('leap', leap_memory), ('stock lake build', stock_memory.get(p, {}))]:
+            if memory.get(key) is not None:
+                count(('memory (GiB)', f'{name} peak {metric}'), p, memory[key])
+        parent, children = ('pss', 'workersPss') if metric == 'PSS' else ('resident', 'workersResident')
+        measured = [s['memory'] for s in statuses if s.get('memory', {}).get('growth') is not None
+                    and parent in s['memory']['before']]
+        if measured:
+            count(('memory (GiB)', f'largest module {metric} growth'), p, max(m['growth'] for m in measured))
+            first, last = measured[0]['before'], measured[-1]['after']
+            growth = last[parent] + last[children] - first[parent] - first[children]
+            count(('memory (GiB)', f'retained {metric} growth across modules'), p, growth)
 
 SECTIONS = ('modules', 'memory (GiB)', 'first blockers', 'failures by stage', 'on stand-ins', 'on stand-ins: failures of all modules by command kind or reason',
             'instructions of the compatible modules (G)', 'speed', 'interpreted core tactics')
@@ -126,4 +127,4 @@ for section in sorted(dict.fromkeys(s for s, _ in order), key=SECTIONS.index):
     for k in keys:
         r = rows[(section, k)]
         fmt = (lambda v: '—' if v is None else f'{v / 2**30:.2f}') if section == 'memory (GiB)' else (lambda v: f'{v / 1e9:.2f}') if section.startswith('instructions') or k.endswith('(G)') else (lambda v: f'{v:.1f}x' if section == 'speed' else f'{v:.1f}' if k.endswith('(%)') else str(v))
-        print(f'| {k} | ' + ' | '.join(fmt(r[p]) for p in projects) + ' |')
+        print(f'| {k} | ' + ' | '.join(fmt(r.get(p) if section == 'memory (GiB)' else r[p]) for p in projects) + ' |')

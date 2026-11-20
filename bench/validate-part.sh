@@ -110,7 +110,7 @@ measured = {
     'status.jsonl': ('instructions', 'coreTactics', 'metaRuns', 'compileRuns', 'elaborationRuns', 'memory'),
 }
 files = lambda d: {os.path.relpath(os.path.join(r, f), d) for r, _, fs in os.walk(d) if not os.path.relpath(r, d).startswith('deps')
-                   for f in fs if f not in ('memory.json', 'externs.json') and not f.endswith('.log')}
+                   for f in fs if f not in ('memory.json', 'memory-samples.jsonl', 'externs.json') and not f.endswith('.log')}
 fa, fb = files(a), files(b)
 for f in sorted(fa ^ fb):
     print(f'{f}: only in the {"native" if f in fa else "interpreted"} run')
