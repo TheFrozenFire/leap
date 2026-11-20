@@ -520,6 +520,73 @@ pub fn drop_records(module: &str) {
     });
 }
 
+/// Take up what Lean code changed in the extensions of the environment it ran in, from `env0_root` to `env1` (borrowed):
+/// the records of the extensions the engine takes up as records, its own from now on (`newRecords`, which reads the
+/// entries `env0_root` had), and the states of the others, carried as the module's (`env::carry`).
+fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State, env1: O) -> Result<Vec<LeanRecord>, String> {
+    let tr = |Trap(t)| format!("meta layer: {t}");
+    let env0 = env0_root.0;
+    unsafe {
+        let changed = env::changed_extensions(rt, env0, env1).map_err(tr)?;
+        let plain = env::changed_plain_extensions(rt, env0, env1).map_err(tr)?;
+        if changed.is_empty() && plain.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut taken = Vec::new();
+        let mut rest = Vec::new();
+        for c in changed {
+            if record_extension(rt, &c.0).map_err(tr)? { taken.push(c) } else { rest.push(c) }
+        }
+        // An extension the Lean code changed keeps the state it made, the module's from now on (its importers take
+        // the entries it exports), and so does one without a persistent part; except one whose module states take
+        // the module's records (`env::catch_up`), whose entries come back that way. Those with records give the
+        // native elaborator theirs first (`newRecords`, which reads the entries `env0` had).
+        let mut replayed = Vec::new();
+        let mut carried = if file_build() {
+            let mut idxs: Vec<usize> = rest.iter().map(|c| c.2).collect();
+            for c in &taken {
+                if env::decoded(rt, &c.0).map_err(tr)? { replayed.push((c.0.clone(), c.2)); } else { idxs.push(c.2); }
+            }
+            idxs.extend(plain);
+            idxs
+        } else {
+            let rest: Vec<&str> = rest.iter().map(|c| c.0.as_str()).filter(|n| !IGNORED_EXTENSIONS.contains(n)).collect();
+            if !rest.is_empty() {
+                return Err(format!("meta layer: a dependency's command changed extensions whose entries the engine does not take up: {}", rest.join(", ")));
+            }
+            Vec::new()
+        };
+        taken.extend(rest.iter().filter(|c| KEPT_RECORDED_EXTENSIONS.contains(&c.0.as_str())).cloned());
+        let names = env::State(lean_rt::prims::array::mk_array(&taken.iter().map(|&(_, o, _)| {
+            inc(o);
+            o
+        }).collect::<Vec<_>>()));
+        inc(env1);
+        let out = rt.call(rt.host.fns.new_records, &[env0_root.argument(rt, rt.host.fns.new_records, 0), env1 as u64,
+            names.argument(rt, rt.host.fns.new_records, 2), bx(0) as u64]).map_err(tr)? as O;
+        let arr = ctor_get(out, 0);
+        // A local attribute changes the scoped state without producing a persistent entry. No
+        // record will replay that change. Keep the state until the corresponding scope pops.
+        for i in 0..array_size(arr) {
+            let entries = ctor_get(array_get(arr, i), 1);
+            for j in 0..array_size(entries) {
+                let ext = name_string(ctor_get(array_get(entries, j), 0));
+                replayed.retain(|(name, _)| *name != ext);
+            }
+        }
+        carried.extend(replayed.into_iter().map(|(_, idx)| idx));
+        env::carry(rt, env1, &carried).map_err(tr)?;
+        let recs = (0..array_size(arr)).map(|i| {
+            let pair = array_get(arr, i);
+            let entries = ctor_get(pair, 1);
+            inc(entries);
+            LeanRecord { record: str_ref(ctor_get(pair, 0)).to_string(), entries: frame::Owned(entries) }
+        }).collect();
+        dec(out);
+        Ok(recs)
+    }
+}
+
 /// Whether the engine takes up extension `name`'s entries as records (`LeapMeta.recordExtensions`).
 fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::interp::R<bool> {
     if rt.host.record_exts.is_none() {
@@ -1303,60 +1370,14 @@ impl<C: Core> Meta<C> {
             let completed = env::completed_environment(rt, env0, env1).map_err(tr)?;
             let env1 = completed.0;
             crate::elab::hygiene::advance_next_scope(unbx(next) as u64);
-            let changed = env::changed_extensions(rt, env0, env1).map_err(tr)?;
-            let mut taken = Vec::new();
-            let mut rest = Vec::new();
-            for c in changed {
-                if record_extension(rt, &c.0).map_err(tr)? { taken.push(c) } else { rest.push(c) }
-            }
-            // An extension the command changed keeps the state it made, the module's from now on (its importers take
-            // the entries it exports), and so does one without a persistent part; except one whose module states take
-            // the module's records (`env::catch_up`), whose entries come back that way. Those with records give the
-            // native elaborator theirs first (`newRecords`, which reads the entries `env0` had).
-            let mut replayed = Vec::new();
-            let mut carried = if file_build() {
-                let mut idxs: Vec<usize> = rest.iter().map(|c| c.2).collect();
-                for c in &taken {
-                    if env::decoded(rt, &c.0).map_err(tr)? { replayed.push((c.0.clone(), c.2)); } else { idxs.push(c.2); }
-                }
-                idxs.extend(env::changed_plain_extensions(rt, env0, env1).map_err(tr)?);
-                idxs
-            } else {
-                let rest: Vec<&str> = rest.iter().map(|c| c.0.as_str()).filter(|n| !IGNORED_EXTENSIONS.contains(n)).collect();
-                if !rest.is_empty() {
+            let recs = match take_up_environment(rt, &env0_root, env1) {
+                Ok(recs) => recs,
+                Err(e) => {
                     dec(r);
-                    return Err(format!("meta layer: a dependency's command changed extensions whose entries the engine does not take up: {}", rest.join(", ")));
+                    return Err(e);
                 }
-                Vec::new()
             };
-            taken.extend(rest.iter().filter(|c| KEPT_RECORDED_EXTENSIONS.contains(&c.0.as_str())).cloned());
-            let names = env::State(lean_rt::prims::array::mk_array(&taken.iter().map(|&(_, o, _)| {
-                inc(o);
-                o
-            }).collect::<Vec<_>>()));
-            inc(env1);
-            let out = rt.call(rt.host.fns.new_records, &[env0_root.argument(rt, rt.host.fns.new_records, 0), env1 as u64,
-                names.argument(rt, rt.host.fns.new_records, 2), bx(0) as u64]).map_err(tr)? as O;
-            let arr = ctor_get(out, 0);
-            // A local attribute changes the scoped state without producing a persistent entry. No
-            // record will replay that change. Keep the state until the corresponding scope pops.
-            for i in 0..array_size(arr) {
-                let entries = ctor_get(array_get(arr, i), 1);
-                for j in 0..array_size(entries) {
-                    let ext = name_string(ctor_get(array_get(entries, j), 0));
-                    replayed.retain(|(name, _)| *name != ext);
-                }
-            }
-            carried.extend(replayed.into_iter().map(|(_, idx)| idx));
-            env::carry(rt, env1, &carried).map_err(tr)?;
             dec(r);
-            let recs = (0..array_size(arr)).map(|i| {
-                let pair = array_get(arr, i);
-                let entries = ctor_get(pair, 1);
-                inc(entries);
-                LeanRecord { record: str_ref(ctor_get(pair, 0)).to_string(), entries: frame::Owned(entries) }
-            }).collect();
-            dec(out);
             Ok(Some(recs))
         }
     }
@@ -1388,11 +1409,12 @@ impl<C: Core> Meta<C> {
             },
         };
         let elab_fn = closure(rt, f).map_err(tr)?;
+        let env0 = env::State::retain(unsafe { ctor_get(spec, frame::SPEC_ENV) });
         let roots = rt.host.term_states.roots();
         let r = rt.call(rt.host.fns.run_term, &[spec as u64, elab_fn as u64, stx as u64, expected as u64, bx(0) as u64]);
         rt.host.term_states.end_roots(roots);
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()))? as O;
-        let ran = frame::finish(rt, r).map_err(tr)?;
+        let ran = frame::finish(rt, &env0, r).map_err(tr)?;
         let term = match ran.result {
             Ok(term) => term,
             Err(frame::Thrown::AutoBound(n)) => return Ok(TermOut::AutoBound(n)),
@@ -1451,12 +1473,13 @@ impl<C: Core> Meta<C> {
         if let Some(p) = &mut rt.profile {
             p.reset();
         }
+        let env0 = env::State::retain(unsafe { ctor_get(spec, frame::SPEC_ENV) });
         let roots = rt.host.term_states.roots();
         let recover = rt.host.elab().tactic_recover as u64;
         let r = rt.call(rt.host.fns.run_tactic, &[spec as u64, tac as u64, elaborator as u64, stx as u64, gl as u64, recover, bx(0) as u64]);
         rt.host.term_states.end_roots(roots);
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()))? as O;
-        let ran = frame::finish(rt, r).map_err(tr)?;
+        let ran = frame::finish(rt, &env0, r).map_err(tr)?;
         let gs = match ran.result {
             Ok(gs) => gs,
             Err(frame::Thrown::Unsupported) => return Ok(None),

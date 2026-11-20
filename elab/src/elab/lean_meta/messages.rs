@@ -234,7 +234,8 @@ pub(super) fn run_frame<C: Core>(
         let ref_stx = syntax::to_lean(&mut rt.host, reference);
         let spec = env::State(frame::spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?);
         let out = run(rt, spec.0)? as O;
-        let ran = frame::finish(rt, out)?;
+        let env0 = env::State::retain(unsafe { ctor_get(spec.0, frame::SPEC_ENV) });
+        let ran = frame::finish(rt, &env0, out)?;
         match ran.result {
             Ok(value) => Ok(env::State::retain(value)),
             Err(ex) => Err(Trap(thrown_message(rt, ex))),
