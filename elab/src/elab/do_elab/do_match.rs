@@ -13,15 +13,6 @@ use std::rc::Rc;
 impl<C: Core> Elab<C> {
     /// `elabDoMatch`.
     pub(super) fn elab_do_match(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
-        if stx.arg(1).nargs() > 0 {
-            return err("dependent `match` in `do` blocks not supported yet");
-        }
-        if stx.arg(3).nargs() > 0 {
-            return err("The `do` elaborator does not support custom motives.\nIf you want a dependent match, try `(dependent := true)`.\nIf you want to provide an expected type, do so via type ascription on the bind.");
-        }
-        if stx.arg(2).nargs() > 0 {
-            return err("The `do` elaborator does not support dependent matches and generalization by default. Try `(dependent := true)`.");
-        }
         let discrs: Vec<Syntax> = stx.arg(4).args().iter().filter(|d| d.kind() == self.k.match_discr).cloned().collect();
         let alts = self.do_match_alt_views(&stx.arg(6));
         // Non-atomic discriminants elaborated first, as independent problems (`expandNonAtomicDiscrs?`).
@@ -39,7 +30,9 @@ impl<C: Core> Elab<C> {
                     sep.push(Syntax::node(d.kind(), vec![d.arg(0), es]));
                 }
             }
+            // The new `match` keeps `generalizing` and the motive, not `(dependent := …)`.
             let mut args = stx.args().to_vec();
+            args[1] = self.null(vec![]);
             args[4] = self.null(sep);
             let s = Syntax::node(stx.kind(), args);
             return self.elab_do_elem(ctx, &s, dec, true);
@@ -58,6 +51,16 @@ impl<C: Core> Elab<C> {
         }
         if alts.iter().any(|a| a.patterns.iter().any(|p| self.is_quot(p) || p.kind() == self.k.named_pattern && self.is_quot(&p.arg(3)))) {
             return self.do_match_to_term_match(ctx, stx, dec);
+        }
+        // A dependent match the user asked for (`(dependent := true)`) is a term match as well.
+        if stx.arg(1).nargs() > 0 && stx.arg(1).arg(0).arg(3).atom_val() == Some("true") {
+            return self.do_match_to_term_match(ctx, stx, dec);
+        }
+        if stx.arg(3).nargs() > 0 {
+            return err("The `do` elaborator does not support custom motives.\nIf you want a dependent match, try `(dependent := true)`.\nIf you want to provide an expected type, do so via type ascription on the bind.");
+        }
+        if stx.arg(2).nargs() > 0 {
+            return err("The `do` elaborator does not support dependent matches and generalization by default. Try `(dependent := true)`.");
         }
         let mut alts = alts;
         for a in alts.iter_mut() {
@@ -85,6 +88,15 @@ impl<C: Core> Elab<C> {
     /// a syntax match.
     fn do_match_to_term_match(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let alts: Vec<Syntax> = stx.arg(6).arg(0).args().to_vec();
+        let dependent = stx.arg(1).nargs() > 0 && stx.arg(1).arg(0).arg(3).atom_val() == Some("true");
+        if dependent {
+            let (rt, bt) = (dec.ty, ctx.block_ty);
+            let same = self.with_new_mctx_depth(|me| me.m.is_def_eq(rt, bt).unwrap_or(false));
+            if !same {
+                let (bt, rt) = (self.show(bt), self.show(rt));
+                return err(format!("Dependent match is not supported when the result type of the `do` block \n  {bt}\n is different to the result type of the `match` \n  {rt}"));
+            }
+        }
         let mut info = super::control_info::ControlInfo::empty();
         for a in &alts {
             let i = self.control_info_seq(&a.arg(3))?;
@@ -102,9 +114,12 @@ impl<C: Core> Elab<C> {
                 }
                 me.check_mut_shadowing(ctx, &names)?;
                 let (seq, d) = (a.arg(3), dec.clone());
-                let rhs = me.do_elab_to_syntax(ctx, move |me, ctx, _| {
+                let rhs = me.do_elab_to_syntax(ctx, move |me, ctx, ty| {
                     let seq = me.command_syntax(&seq.to_stx())?;
-                    me.elab_do_seq(ctx, &seq, d.clone(), true)
+                    match ty {
+                        Some(ty) if dependent => me.elab_do_seq_refined(ctx, ty, &seq, d.clone()),
+                        _ => me.elab_do_seq(ctx, &seq, d.clone(), true),
+                    }
                 });
                 new_alts.push(Syntax::node(a.kind(), vec![a.arg(0), a.arg(1), a.arg(2), rhs]));
             }
@@ -115,6 +130,30 @@ impl<C: Core> Elab<C> {
             me.elab(&term, Some(mg))
         });
         self.with_duplicable_cont(ctx, dec, &info, caller)
+    }
+
+    /// `elabDoSeqWithRefinedType`: `seq` with the block's result type `γ` that the alternative's expected type
+    /// `ty = m γ` refines, the continuation's and the `return` continuation's result type too.
+    fn elab_do_seq_refined(&mut self, ctx: &DoCtx<C>, ty: Expr, seq: &Syntax, dec: DoCont<C>) -> R<Expr> {
+        let u = ctx.mi.u;
+        let refined = self.with_new_mctx_depth(|me| {
+            let su = me.m.st().lv.succ(u);
+            let sort = me.m.st().sort(su);
+            let g = me.m.new_mvar(sort, crate::meta::MKind::Natural);
+            let mg = me.monad_app(ctx, g);
+            if me.m.is_def_eq(ty, mg).unwrap_or(false) { Ok(me.m.instantiate_mvars(g)) } else { Err(mg) }
+        });
+        let gamma = match refined {
+            Ok(g) => g,
+            Err(mg) => {
+                let (t, mg) = (self.show(ty), self.show(mg));
+                return err(format!("Could not determine dependently-refined result type of `do` block.\n\n        Expected type {t} was not def eq to {mg}"));
+            }
+        };
+        let dec = DoCont { ty: gamma, ..dec };
+        let ci = super::ContInfo { ret: super::ReturnCont { ty: gamma, k: ctx.ci.ret.k.clone() }, brk: ctx.ci.brk.clone(), cont: ctx.ci.cont.clone() };
+        let ctx = DoCtx { mi: ctx.mi, muts: ctx.muts.clone(), block_ty: gamma, ci: Rc::new(ci) };
+        self.elab_do_seq(&ctx, seq, dec, true)
     }
 
     /// `elabDoMatchExpr`: the term `match_expr` with the alternatives' `do` sequences as right-hand sides, on the
