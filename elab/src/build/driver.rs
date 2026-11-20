@@ -26,7 +26,7 @@ use std::path::Path;
 /// How far a module got.
 enum Status {
     Probed,
-    Built { compatible: bool, first_difference: Option<String> },
+    Built { compatible: bool, first_difference: Option<String>, ir_difference: Option<String> },
     Failed { stage: &'static str, command: Option<usize>, line: Option<usize>, kind: Option<String>, reason: String },
     Blocked { by: String },
 }
@@ -147,19 +147,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         }
     }
     startup_phase("parser import plan", &mut phase);
-    // The project's modules whose code another one runs at compile time: those a `meta import` reaches. An `import all`
-    // makes a module's code available at compile time too (`IRPhases.all`); the importer's `meta` code resumes what it
-    // uses of it when it is compiled.
-    let compiled_at_once: rustc_hash::FxHashSet<crate::name::Name> = {
-        let modules = m.modules.as_ref().expect("the build's modules");
-        let roots = (layout.deps..layout.names.len()).map(|k| k as u32);
-        modules.compile_time_imports(roots).into_iter()
-            .filter(|&name| modules.index(name).is_some_and(|i| i as usize >= layout.deps))
-            .collect()
-    };
-    startup_phase("compile-time import plan", &mut phase);
     let mut e = crate::elab::Elab::new(m);
-    e.compiled_at_once = compiled_at_once;
     let parser_boot = parser_bootstrap.map(|dir| load_parser_bootstrap(dir, &mut e.m.st.names));
     let boot_key = parser_bootstrap.map(|dir| super::cache::dependencies(&[dir]));
     let first_parser_name = e.m.st.names.len();
@@ -291,8 +279,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         }
         let line = match s {
             Status::Probed => json!({"module": m, "status": "probed"}),
-            Status::Built { compatible, first_difference } => {
-                json!({"module": m, "status": "built", "compatible": compatible, "firstDifference": first_difference})
+            Status::Built { compatible, first_difference, ir_difference } => {
+                json!({"module": m, "status": "built", "compatible": compatible, "firstDifference": first_difference, "irDifference": ir_difference})
             }
             Status::Failed { stage, command, line, kind, reason } => {
                 json!({"module": m, "status": "failed", "stage": stage, "command": command, "line": line, "kind": kind, "reason": reason})
@@ -911,14 +899,25 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
         }
     }
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
-    let diff = json!({"missing": display(&r.missing), "extra": display(&r.extra),
+    // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.
+    let ir = crate::elab::lean_meta::module_ir_difference::<crate::meta::Meta>(m);
+    let ir_difference = match &ir {
+        None => None,
+        Some(Ok(d)) => d.summary(),
+        Some(Err(e)) => Some(format!("IR: {e}")),
+    };
+    let ir_json = match ir {
+        Some(Ok(d)) => serde_json::to_value(&d).expect("an IR difference"),
+        _ => serde_json::Value::Null,
+    };
+    let diff = json!({"missing": display(&r.missing), "extra": display(&r.extra), "ir": ir_json,
         "differ": r.differ.iter().map(|(n, f)| json!({"name": st.names.display(*n), "field": f})).collect::<Vec<_>>(),
         "missingRecords": r.missing_records, "extraRecords": r.extra_records,
         "renamed": r.renamed.iter().map(|(a, b)| [st.names.display(*a), st.names.display(*b)]).collect::<Vec<_>>(),
         "stockVisibility": stock_visibility, "visibility": our_visibility, "stockParser": stock_parser, "parser": our_parser});
     std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{diff}\n")).expect("write the module's differences");
     stages.compare += crate::instr::raw() - i0;
-    Status::Built { compatible: incompatibility.is_none(), first_difference: incompatibility }
+    Status::Built { compatible: incompatibility.is_none(), first_difference: incompatibility, ir_difference }
 }
 
 /// The constants the constants `cs` mention, in their types and values.
