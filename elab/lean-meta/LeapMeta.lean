@@ -538,6 +538,11 @@ def throwStuckInstance (type : Expr) (extra? : Option MessageData) : MetaM Unit 
 def throwDoResultTypeMismatch (contType elementType : Expr) : MetaM Unit :=
   throwError (Lean.Elab.Do.mkMonadicResultTypeMismatchError contType elementType)
 
+def throwForwardHint (head : Syntax) (before : String) (ty : Option Expr) (after : String) : MetaM Unit := do
+  let arg : MessageData := ty.map (fun e => m!"`{e}`") |>.getD .nil
+  let reason := toMessageData before ++ arg ++ toMessageData after
+  throwError "`{head}` is not a valid `do←` wrapper: {reason}. The wrapper must have type `(… → m α) → m α` for some `α` that is universally quantified in the wrapper's signature and does not appear elsewhere."
+
 def throwMatchPatternCount (expected : Nat) (patterns : Array Syntax) : MetaM Unit := do
   Meta.Match.throwIncorrectNumberOfPatternsAt (← getRef)
     (if patterns.size < expected then "Not enough" else "Too many") expected patterns.size patterns.toList

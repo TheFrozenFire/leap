@@ -218,10 +218,21 @@ impl<C: Core> Elab<C> {
         let opt_ty = b.arg(1);
         let body = b.arg(3);
         // Elaborate the expanded patterns under this lambda's implicit-binder policy.
-        let (binders, body) = self.expand_fun_binders(&binders, &body)?.unwrap_or((binders, body));
+        let (binders, body, _) = self.expand_fun_binders(&binders, &body)?;
+        self.with_fun_binders(&binders, &opt_ty, expected, |me, xs, exp| {
+            let e = me.elab_ensuring(&body, exp)?;
+            me.m.mk_lambda(xs, e)
+        })
+    }
+
+    /// Elaborate function binders against successive expected domains, then run the body in their telescope.
+    pub(super) fn with_fun_binders(
+        &mut self, binders: &[Syntax], opt_ty: &Syntax, expected: Option<Expr>,
+        body: impl FnOnce(&mut Self, &[Expr], Option<Expr>) -> R<Expr>,
+    ) -> R<Expr> {
         // `fun x y : T => b`: the type applies to every binder.
         let mut views = Vec::new();
-        for bd in &binders {
+        for bd in binders {
             if bd.kind() == self.k.tuple {
                 return err("unsupported fun binder pattern");
             }
@@ -264,8 +275,7 @@ impl<C: Core> Elab<C> {
                 xs.push(x);
                 exp = body_ty.map(|b2| self.m.st().instantiate1(b2, x));
             }
-            let e = self.elab_ensuring(&body, exp)?;
-            self.m.mk_lambda(&xs, e)
+            body(self, &xs, exp)
         })();
         self.m.set_lctx(saved);
         r
@@ -383,8 +393,8 @@ impl<C: Core> Elab<C> {
     /// whose values are destructured with `casesOn`.
     /// Lean's `expandFunBinders`: each binder that is not a variable binder (a pattern, or a parenthesized term
     /// that is not a sequence of fresh identifiers) becomes `(x✝ : _)`, the body then `match x✝ with | p => body`;
-    /// `None` when every binder is a variable binder.
-    pub(super) fn expand_fun_binders(&mut self, binders: &[Syntax], body: &Syntax) -> R<Option<(Vec<Syntax>, Syntax)>> {
+    /// The Boolean records whether the expanded body contains a pattern match.
+    pub(super) fn expand_fun_binders(&mut self, binders: &[Syntax], body: &Syntax) -> R<(Vec<Syntax>, Syntax, bool)> {
         let mut new_binders = Vec::new();
         let mut matches: Vec<(Syntax, Name)> = Vec::new();
         let hole = |me: &Self| Syntax::node(me.k.hole, vec![Syntax::atom("_")]);
@@ -429,14 +439,12 @@ impl<C: Core> Elab<C> {
             new_binders.push(explicit(self, Syntax::ident(x), h));
             matches.push((bd.clone(), x));
         }
-        if matches.is_empty() {
-            return Ok(None);
-        }
+        let is_pattern = !matches.is_empty();
         let mut body = body.clone();
         for (p, x) in matches.into_iter().rev() {
             body = self.mk_match_one(Syntax::ident(x), p, body);
         }
-        Ok(Some((new_binders, body)))
+        Ok((new_binders, body, is_pattern))
     }
 
     /// `match d with | p => rhs`.

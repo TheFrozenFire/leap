@@ -137,6 +137,7 @@ pub enum Msg {
     Text,
     Instance { kind: InstanceFailure, args: Vec<crate::expr::Expr>, note: Option<InstanceNote> },
     LeanAction { action: lean_rt::obj::Obj, roots: Vec<crate::expr::Expr> },
+    ForwardHint { head: crate::syntax::Syntax, prefix: &'static str, ty: Option<crate::expr::Expr>, suffix: &'static str },
     PatternCount { expected: usize, patterns: Vec<crate::syntax::Syntax> },
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
@@ -147,6 +148,7 @@ impl Msg {
     pub(crate) fn roots(&self) -> &[crate::expr::Expr] {
         match self {
             Msg::Text | Msg::PatternCount { .. } => &[],
+            Msg::ForwardHint { ty, .. } => ty.as_slice(),
             Msg::LeanAction { roots, .. } => roots,
             Msg::Throw { args, .. } | Msg::Instance { args, .. } => args,
         }
