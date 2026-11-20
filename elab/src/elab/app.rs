@@ -1430,7 +1430,7 @@ impl<C: Core> Elab<C> {
                 let code = self.eval_syntax_constant(c)?;
                 let et = self.m.consume_type_annotations(pt);
                 let reference = self.get_ref().clone();
-                let mv = self.auto_param_hole(code, &reference, et, super::TacticMVarKind::AutoParam(x));
+                let mv = self.auto_param_hole(code, &reference, et, super::TacticMVarKind::AutoParam(x))?;
                 self.add_new_arg(s, mv);
                 return Ok(true);
             }

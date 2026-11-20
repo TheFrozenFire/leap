@@ -12,6 +12,28 @@ thread_local! {
     static INHERITED: Cell<Option<(O, usize)>> = const { Cell::new(None) };
 }
 
+/// The Lean option reader inherited by a native term and the extent of its source option scope.
+pub(in crate::elab) struct SavedOptions(Option<(env::State, usize)>);
+
+impl std::fmt::Debug for SavedOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SavedOptions").field(&self.0.as_ref().map(|(_, from)| from)).finish()
+    }
+}
+
+impl SavedOptions {
+    pub(in crate::elab) fn capture() -> Self {
+        Self(INHERITED.get().map(|(opts, from)| (env::State::retain(opts), from)))
+    }
+
+    pub(in crate::elab) fn with<T>(&self, f: impl FnOnce() -> T) -> T {
+        let outer = INHERITED.replace(self.0.as_ref().map(|(opts, from)| (opts.0, *from)));
+        let r = f();
+        INHERITED.set(outer);
+        r
+    }
+}
+
 /// `NameMap` lookup in the immutable tree selected by the caller.
 fn find(mut tree: O, key: O) -> Option<O> {
     unsafe {
