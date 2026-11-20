@@ -795,6 +795,10 @@ def simpCallbackEnv (config : Simp.Config) (cached : Option SimpTheoremsArray) (
 def mkError (msg : String) : Exception :=
   .error .missing (MessageData.ofFormat (.text msg))
 
+/-- The error `addDecl` throws for the kernel exception `ex` (`throwKernelException`). -/
+def kernelError (ex : Kernel.Exception) (opts : Options) : Exception :=
+  .error .missing (ex.toMessageData opts)
+
 /-- The internal exception caught when instance search waits for unresolved metavariables. -/
 def mkStuckException (_ : Unit) : Exception :=
   .internal isDefEqStuckExceptionId
