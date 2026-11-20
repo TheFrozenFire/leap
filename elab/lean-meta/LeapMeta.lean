@@ -519,6 +519,10 @@ def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
     (← mkHasTypeButIsExpectedMsg actual annotated (trailing? := "due to the provided type annotation"))
 
+def throwAssumptionFailed (goal : Expr) : MetaM Unit := do
+  goal.mvarId!.checkNotAssigned `assumption
+  throwTacticEx `assumption goal.mvarId!
+
 def throwSubstInvalidEq (goal type : Expr) : MetaM Unit :=
   throwTacticEx `subst goal.mvarId!
     m!"invalid equality proof, it is not of the form (x = t) or (t = x){indentExpr type}"

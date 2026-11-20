@@ -135,6 +135,7 @@ pub enum LeanThrow {
     SimpaClose,
     IntroAnnotation,
     SubstInvalidEq,
+    AssumptionFailed,
 }
 
 impl LeanThrow {
@@ -145,6 +146,7 @@ impl LeanThrow {
             LeanThrow::SimpaOccurs => "Leap.throwSimpaOccurs",
             LeanThrow::SimpaClose => "Leap.throwSimpaClose",
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
+            LeanThrow::AssumptionFailed => "Leap.throwAssumptionFailed",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
         }
     }
