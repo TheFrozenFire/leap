@@ -260,7 +260,7 @@ pub struct MetaHost<C: Core> {
     keyed_configs: FxHashMap<u64, O>,
     /// The scope's section variables as frames pass them (`varDecls`' names, binder types, binder kinds and `varUIds`),
     /// owned, with the variables they were made from (`frame::section_variables`).
-    section_vars: Option<(Vec<frame::VarKey>, [O; 4])>,
+    section_vars: Option<((Vec<crate::syntax::Syntax>, Vec<crate::name::Name>), [O; 2])>,
 }
 
 impl<C: Core> MetaHost<C> {
