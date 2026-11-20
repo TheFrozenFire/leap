@@ -1974,3 +1974,28 @@ fn red_status(r: crate::info::Red) -> Option<&'static str> {
         crate::info::Red::InstanceReducible => Some("instanceReducible"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Const, Env, Kind, Store};
+    use crate::meta::Meta;
+
+    #[test]
+    fn file_targets_preserve_earlier_constructions_and_mask_preloaded_equations() {
+        let mut st = Store::empty();
+        let fresh = st.names.of("work");
+        let flat = st.names.of("work.Result.mk._flat_ctor");
+        let preloaded = st.names.of("previous");
+        let equation = st.names.of("previous.eq_1");
+        let ty = st.prop();
+        let constants = [flat, preloaded, equation].map(|name| Const {
+            name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false,
+        });
+        let mut e = Elab::new(Meta::new(st, Env::new(constants.into()), Default::default()));
+        e.hide_existing_file_targets(&[fresh, preloaded]);
+        assert!(e.m.find(flat).is_some());
+        assert!(e.m.find(preloaded).is_none());
+        assert!(e.m.find(equation).is_none());
+    }
+}
