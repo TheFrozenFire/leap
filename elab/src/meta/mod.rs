@@ -376,12 +376,18 @@ pub struct Opts {
     pub cleanup_let_to_have: bool,
     /// `backward.proofsInPublic`
     pub proofs_in_public: bool,
+    pub check_synth_order: bool,
+    pub trace_synth_order: bool,
+    pub warn_class_def_reducibility: bool,
     /// `backward.privateInPublic`
     pub private_in_public: bool,
     /// `backward.defeqAttrib.useBackward`: `dsimp` also uses `@[backward_defeq]` theorems.
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
+    pub strict_resolution_order: bool,
+    pub trace_resolution_order: bool,
+    pub trace_instance_name: bool,
     /// `genCtorIdx`
     pub gen_ctor_idx: bool,
     /// `genSizeOf`
@@ -418,9 +424,15 @@ impl Default for Opts {
             tactic_hygienic: true,
             cleanup_let_to_have: true,
             proofs_in_public: false,
+            check_synth_order: true,
+            trace_synth_order: false,
+            warn_class_def_reducibility: true,
             private_in_public: false,
             defeq_use_backward: false,
             max_rec_depth: 512,
+            strict_resolution_order: false,
+            trace_resolution_order: false,
+            trace_instance_name: false,
             gen_ctor_idx: true,
             gen_size_of: true,
             gen_injectivity: true,
@@ -451,11 +463,17 @@ impl Opts {
             "tactic.hygienic" => self.tactic_hygienic = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
+            "synthInstance.checkSynthOrder" => self.check_synth_order = on,
+            "trace.Meta.synthOrder" => self.trace_synth_order = on,
+            "warn.classDefReducibility" => self.warn_class_def_reducibility = on,
             "backward.privateInPublic" => self.private_in_public = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
+            "structure.strictResolutionOrder" => self.strict_resolution_order = on,
+            "trace.Elab.instance.mkInstanceName" => self.trace_instance_name = on,
+            "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
             "genInjectivity" => self.gen_injectivity = on,
@@ -587,6 +605,9 @@ pub struct Meta {
     /// The tables of the last environment checkpoint, with what they depend on.
     checkpoint_tables: std::cell::RefCell<Option<(realize::TablesKey, std::rc::Rc<realize::Tables>)>>,
     pub info: Info,
+    /// The version of the reducibility statuses (`Reducibility::version`) the reduction and instance caches hold
+    /// results for.
+    caches_red: u64,
     pub fvars: Vec<FVarDecl>,
     pub ctx_nodes: Vec<CtxNode>,
     ctx_membership: ctx::Membership,
@@ -786,6 +807,7 @@ impl Meta {
             membership_pool: Vec::new(),
             env,
             info,
+            caches_red: 0,
             fvars: vec![FVarDecl {
                 name: Name::ANON,
                 ty: Expr(0),
@@ -1727,6 +1749,26 @@ impl Meta {
             }
             SnapEntry::Redeclare(m, d) => self.redeclare_mvar(*m, d.ty, d.lctx, d.kind, d.depth, d.user_name),
             SnapEntry::LRedeclare(m, depth) => self.redeclare_lmvar(*m, *depth),
+        }
+    }
+    /// Drop what the reduction, defeq and instance caches hold when the reducibility statuses changed since they
+    /// were filled: by an attribute, a restored environment or a Lean caller's entries. Lean keeps no `whnf` result
+    /// below default transparency and starts its defeq caches per call; ours outlive both, so each lookup checks.
+    #[inline]
+    pub(crate) fn sync_reducibility(&mut self) {
+        let v = self.info.red.version();
+        if v != self.caches_red {
+            self.caches_red = v;
+            self.caches.whnf.clear();
+            self.caches.unfold.clear();
+            self.caches.matcher.clear();
+            self.caches.defeq.clear();
+            self.caches.binding.clear();
+            self.whnf_memo = empty_whnf_memo();
+            self.dq.transient.clear();
+            self.xcache.clear_answers();
+            self.xcands.clear();
+            self.synth.clear_scope_caches();
         }
     }
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {

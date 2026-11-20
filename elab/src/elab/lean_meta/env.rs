@@ -2713,7 +2713,10 @@ pub fn module_ir_decls<C: Core>(rt: &Rt<H<C>>, module: &str) -> Option<O> {
 /// How build module `module`'s IR (its exported `.ir` entries, `exportIREntries`) differs from stock's `.ir` of the
 /// module: the IR declarations (`declMapExt`, by name) stock has that ours lacks, ours has that stock lacks, and those
 /// both have that differ, and the other extensions whose entries differ. Empty when they are the same Lean objects
-/// up to sharing and the naming of extracted closed terms (`_closed_N`).
+/// up to sharing, the naming of extracted closed terms (`_closed_N`), and within a declaration the numbering of its
+/// variables, the order of its join points' parameters (and those unused) and the order within runs of increments or
+/// of decrements (`Leap.canonIRDecl`), which the compiler takes from hash-ordered sets of free variables named by the
+/// file's name generator.
 ///
 /// Closed terms compare by value: a reference to one is the same as a reference to the other when their declarations
 /// are the same. Which declaration's closed term another one reuses follows Lean's closed-term cache
@@ -2725,7 +2728,8 @@ pub struct IrDifference {
     pub extra: Vec<String>,
     pub differ: Vec<String>,
     pub extensions: Vec<String>,
-    /// The first differing declarations as Lean prints them (`declToString`): name, ours, stock's.
+    /// The first differing declarations in canonical form (`Leap.canonIRDecl`) as Lean prints them (`declToString`):
+    /// name, ours, stock's.
     pub shown: Vec<(String, String, String)>,
 }
 
@@ -2764,7 +2768,7 @@ pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDiffe
     let decls = |m: &FxHashMap<String, O>| -> FxHashMap<String, O> {
         entries(m, "Lean.IR.declMapExt").into_iter().map(|d| (name(d), d)).collect()
     };
-    let mut cx = Compare { closed: [decls(&ours), decls(&stock)], seen: FxHashSet::default() };
+    let mut cx = Compare { closed: [decls(&ours), decls(&stock)], seen: FxHashSet::default(), kept: Vec::new() };
     for ext in exts {
         let (a, b) = (entries(&ours, ext), entries(&stock, ext));
         if ext == "Lean.IR.declMapExt" {
@@ -2772,16 +2776,19 @@ pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDiffe
                 b.into_iter().filter(|&d| !is_closed_term(unsafe { ctor_get(d, 0) })).collect());
             let by_name: FxHashMap<String, O> = b.iter().map(|&d| (name(d), d)).collect();
             let ours_names: FxHashSet<String> = a.iter().map(|&d| name(d)).collect();
+            let canon = rt.find_str("Leap.canonIRDecl").expect("Leap.canonIRDecl");
             for &d in &a {
                 match by_name.get(&name(d)) {
                     None => out.extra.push(name(d)),
-                    Some(&e) if !cx.same(d, e) => {
+                    Some(&e) if !cx.same(d, e) && !same_canonical(rt, &mut cx, canon, d, e).map_err(|lean_rt::interp::Trap(t)| t)? => {
                         out.differ.push(name(d));
                         if out.shown.len() < 5 {
                             let f = rt.find_str("Lean.IR.declToString").expect("Lean.IR.declToString");
+                            // In the canonical form the comparison used last.
                             let mut show = |x: O| -> R<String> {
                                 inc(x);
-                                let s = rt.call(f, &[x as u64])? as O;
+                                let x = rt.call(canon, &[x as u64])?;
+                                let s = rt.call(f, &[x])? as O;
                                 let t = unsafe { str_ref(s) }.to_string();
                                 dec(s);
                                 Ok(t)
@@ -2802,6 +2809,20 @@ pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDiffe
     Ok(out)
 }
 
+/// Whether IR declarations `d` and `e` (borrowed) are the same in the canonical form `canon` (`Leap.canonIRDecl`)
+/// gives them.
+fn same_canonical<C: Core>(rt: &mut Rt<H<C>>, cx: &mut Compare, canon: u32, d: O, e: O) -> R<bool> {
+    let [d, e] = [d, e].map(|x| {
+        inc(x);
+        rt.call(canon, &[x as u64]).map(|r| unsafe { Obj::from_raw(r as O) })
+    });
+    let (d, e) = (d?, e?);
+    let same = cx.same(d.borrow().raw(), e.borrow().raw());
+    // `seen` holds their objects' addresses: they stay for the comparison's lifetime.
+    cx.kept.extend([d, e]);
+    Ok(same)
+}
+
 /// Whether Lean object `n` is the name of an extracted closed term: `Name.str _ "_closed_N"`.
 fn is_closed_term(n: O) -> bool {
     unsafe {
@@ -2812,10 +2833,12 @@ fn is_closed_term(n: O) -> bool {
 }
 
 /// Comparison of two modules' IR: `closed` holds each side's IR declarations by name, through which closed terms
-/// compare; `seen` holds the pairs of objects already found the same.
+/// compare; `seen` holds the pairs of objects already compared.
 struct Compare {
     closed: [FxHashMap<String, O>; 2],
     seen: FxHashSet<(usize, usize)>,
+    /// The canonical forms compared so far, whose addresses `seen` holds.
+    kept: Vec<Obj>,
 }
 
 impl Compare {
@@ -3710,9 +3733,14 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, exporting, force)).collect::<crate::meta::R<Vec<_>>>()?;
             if !async_check {
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
-                elab.m.validate_declarations(&batch)?;
+                elab.m.check_declarations(&batch)?;
             }
-            for (c, export) in decls { elab.publish_lean_const(c, export)?; }
+            for (c, export) in decls {
+                if let Err(e) = elab.publish_lean_const(c, export) {
+                    elab.m.retract_declarations(&names);
+                    return Err(e);
+                }
+            }
             Ok(())
         })();
         if let Err(e) = result {

@@ -7,6 +7,7 @@ use crate::level::Level;
 use crate::name::Name;
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
+use rustc_hash::FxHashSet;
 
 pub enum Matcher {
     Reduced(Expr),
@@ -643,6 +644,7 @@ impl Meta {
         }
         let key = (head, self.transparency);
         let plain = !self.st.ex.has_any_mvar(head);
+        self.sync_reducibility();
         if plain && let Some(r) = self.caches.matcher.get(&key) {
             return match r {
                 Ok((j, rargs)) => {
@@ -788,6 +790,7 @@ impl Meta {
             return self.unfold_definition_core(e, false);
         }
         let key = (e, self.transparency);
+        self.sync_reducibility();
         if let Some(&r) = self.caches.unfold.get(&key) {
             return r;
         }
@@ -892,6 +895,13 @@ impl Meta {
     /// Lean's `smartUnfoldingReduce?` visits the term under binders and reduces just the matches
     /// marked by the structural recursion compiler.
     fn smart_unfolding_reduce(&mut self, e: Expr) -> Option<Expr> {
+        self.smart_unfolding_visit(e, &mut FxHashSet::default()).map(|(r, _)| r)
+    }
+
+    /// The boolean records whether this visit left both the expression and the meta state untouched.
+    /// Such subterms can be reused throughout this input DAG. Binders allocate fresh
+    /// names on each occurrence, and a marked matcher can synthesize a pending instance.
+    fn smart_unfolding_visit(&mut self, e: Expr, inert: &mut FxHashSet<Expr>) -> Option<(Expr, bool)> {
         match self.st.get(e) {
             E::Let(n, t, v, b, nd) => {
                 let v = self.smart_unfolding_reduce(v)?;
@@ -903,7 +913,7 @@ impl Meta {
                 let r = self.smart_unfolding_reduce(b)
                     .and_then(|b| self.mk_binding_ext(true, &[id], b, false, true, false).ok());
                 self.lctx = saved;
-                r
+                r.map(|r| (r, false))
             }
             E::Lam(..) => {
                 let saved = self.lctx;
@@ -918,27 +928,44 @@ impl Meta {
                 let b = self.st.instantiate_rev(b, &xs);
                 let r = self.smart_unfolding_reduce(b).and_then(|b| self.mk_lambda(&xs, b).ok());
                 self.lctx = saved;
-                r
+                r.map(|r| (r, false))
             }
             E::App(..) => {
-                let (head, args) = self.st.app_args(e);
-                let mut r = self.smart_unfolding_reduce(head)?;
-                for a in args {
-                    let a = self.smart_unfolding_reduce(a)?;
-                    r = self.st.app(r, a);
+                let mut spine = smallvec::SmallVec::<[(Expr, Expr); 8]>::new();
+                let mut head = e;
+                let (mut result, mut pure) = loop {
+                    let E::App(f, a) = self.st.get(head) else { break self.smart_unfolding_visit(head, inert)? };
+                    if inert.contains(&head) { break (head, true); }
+                    spine.push((head, a));
+                    head = f;
+                };
+                for (app, arg) in spine.into_iter().rev() {
+                    let (value, arg_pure) = self.smart_unfolding_visit(arg, inert)?;
+                    pure &= arg_pure;
+                    result = if pure {
+                        inert.insert(app);
+                        app
+                    } else {
+                        self.st.app(result, value)
+                    };
                 }
-                Some(r)
+                Some((result, pure))
             }
+            E::Proj(..) | E::MData(..) if inert.contains(&e) => Some((e, true)),
             E::Proj(s, i, x) => {
-                let x = self.smart_unfolding_reduce(x)?;
-                Some(self.st.mk(E::Proj(s, i, x)))
+                let (value, pure) = self.smart_unfolding_visit(x, inert)?;
+                if pure { inert.insert(e); }
+                Some((if x == value { e } else { self.st.mk(E::Proj(s, i, value)) }, pure))
             }
-            E::MData(kv, x) if self.st.annotation_key(kv) == Some("sunfoldMatch") => self.sunfold_match(x),
+            E::MData(kv, x) if self.st.annotation_key(kv) == Some("sunfoldMatch") => {
+                self.sunfold_match(x).map(|r| (r, false))
+            }
             E::MData(kv, x) => {
-                let x = self.smart_unfolding_reduce(x)?;
-                Some(self.st.mdata(kv, x))
+                let (value, pure) = self.smart_unfolding_visit(x, inert)?;
+                if pure { inert.insert(e); }
+                Some((if x == value { e } else { self.st.mdata(kv, value) }, pure))
             }
-            _ => Some(e),
+            _ => Some((e, true)),
         }
     }
 
@@ -1111,6 +1138,7 @@ impl Meta {
         // simp indexes terms) are neither looked up nor kept.
         let variant = self.cfg.whnf_variant() || self.can_unfold_custom.is_some();
         let use_cache = !self.st.has_mvar(e) && !variant;
+        self.sync_reducibility();
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
         if use_cache {
             if let Some(&r) = self.caches.whnf.get(&(e, self.transparency)) {
@@ -1440,6 +1468,29 @@ mod tests {
     }
 
     #[test]
+    fn smart_unfolding_shares_inert_applications_and_visits_each_binder_occurrence() {
+        let (mut m, x) = nat_variable();
+        let projected = m.st.mk(E::Proj(m.k.nat, 0, x));
+        let mut dag = mark(&mut m, "noindex", projected);
+        for _ in 0..64 {
+            dag = m.st.app(dag, dag);
+        }
+        let mut inert = FxHashSet::default();
+        assert_eq!(m.smart_unfolding_visit(dag, &mut inert), Some((dag, true)));
+        assert_eq!(inert.len(), 66);
+
+        let ty = m.st.cnst(m.k.nat, &[]);
+        let b = m.st.bvar(0);
+        let name = m.n("arg");
+        let lam = m.st.lam(name, BI::Default, ty, b);
+        let applied = m.st.app(x, lam);
+        let repeated = m.st.app(applied, applied);
+        let fresh = m.lean_fresh;
+        assert_eq!(m.smart_unfolding_reduce(repeated), Some(repeated));
+        assert_eq!(m.lean_fresh - fresh, 2);
+    }
+
+    #[test]
     fn smart_unfolding_restores_context_on_failure_and_drops_unused_lets() {
         let (mut m, x) = nat_variable();
         let saved = m.lctx;
@@ -1455,6 +1506,42 @@ mod tests {
         let term = m.st.mk(E::Let(name, ty, x, lam, false));
         assert_eq!(m.smart_unfolding_reduce(term), None);
         assert_eq!(m.lctx, saved);
+    }
+
+    #[test]
+    fn reduction_caches_follow_reducibility_changes_and_restores() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let name = m.n("redTarget");
+        let ty = m.st.cnst(m.k.nat, &[]);
+        let seven = m.st.nat_lit(7);
+        m.add_const(crate::env::Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value: seven, hints: Hints::Regular(1) }, unsafe_: false },
+            crate::modules::Exported::AsIs);
+        let target = m.st.cnst(name, &[]);
+        // The environment's copy of the value: `add_const` persists it.
+        let seven = m.find(name).and_then(|c| c.value()).expect("the definition's value");
+        let saved = m.info.red.clone();
+        let at_reducible = |m: &mut Meta| {
+            let t = std::mem::replace(&mut m.transparency, T::Reducible);
+            let r = (m.whnf(target), m.is_def_eq(target, seven).unwrap());
+            m.transparency = t;
+            r
+        };
+        let (w, d) = at_reducible(&mut m);
+        assert!(w == target && !d, "semireducible: whnf unfolded {}, defeq {d}", w != target);
+        m.info.red.insert(name, crate::info::Red::Reducible);
+        let (w, d) = at_reducible(&mut m);
+        let found = m.find(name).is_some();
+        let red = m.info.red(name);
+        let t = std::mem::replace(&mut m.transparency, T::Reducible);
+        let can = m.can_unfold_name(name);
+        let unfoldable = m.unfoldable_value(name).is_some();
+        m.transparency = T::Default;
+        let at_default = m.whnf(target) == seven;
+        m.transparency = t;
+        assert!(w == seven && d, "reducible: whnf unfolded {}, defeq {d}; found {found}, status {red:?}, can unfold {can}, unfoldable {unfoldable}, unfolds at default {at_default}", w == seven);
+        m.info.red = saved;
+        let (w, d) = at_reducible(&mut m);
+        assert!(w == target && !d, "restored: whnf unfolded {}, defeq {d}", w != target);
     }
 
     #[test]

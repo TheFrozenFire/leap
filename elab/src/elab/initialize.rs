@@ -195,7 +195,7 @@ impl<C: Core> Elab<C> {
     /// command's declaration name generator.
     pub fn leave_top_level_command(&mut self, project: crate::meta::Opts) {
         let mut opts = project;
-        for (k, v) in &self.scope.options {
+        for (k, v) in self.scope.options.iter() {
             opts.set(k, v);
         }
         if opts.elab_async {
@@ -265,7 +265,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `@[a₁, a₂, …]`, or nothing for no attributes.
-    fn attributes(&mut self, insts: Vec<Syntax>) -> Syntax {
+    pub(super) fn attributes(&mut self, insts: Vec<Syntax>) -> Syntax {
         if insts.is_empty() {
             return Syntax::node(Name::ANON, vec![]);
         }
