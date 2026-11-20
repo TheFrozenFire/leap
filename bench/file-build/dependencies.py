@@ -14,7 +14,8 @@ SCRATCH = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
 LEAN = Path.home() / '.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean'
 CORE = {'init': 'Init', 'std': 'Std', 'lean': 'Lean'}
 CORE_ROOT = SCRATCH / 'projects/lean4-core'
-CORE_PACKAGES = {p: CORE_ROOT for p in CORE}
+# Lean's own sources are the toolchain's, the same version as the pinned Init and Std.
+CORE_PACKAGES = {**{p: CORE_ROOT for p in CORE if p != 'lean'}, 'lean': LEAN.parent.parent / 'src/lean'}
 LIBRARIES = {'batteries': 'Batteries', 'Qq': 'Qq', 'aesop': 'Aesop', 'plausible': 'Plausible',
              'Cli': 'Cli', 'importGraph': 'ImportGraph', 'LeanSearchClient': 'LeanSearchClient',
              'proofwidgets': 'ProofWidgets', 'mathlib': 'Mathlib'}
