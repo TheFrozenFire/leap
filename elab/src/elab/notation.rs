@@ -1091,7 +1091,13 @@ impl<C: Core> Elab<C> {
             let v = self.with_synthesize(|elab| elab.elab(&e, None))?;
             return self.ensure_has_type(expected, v);
         }
-        let t = self.with_synthesize_partial(|elab| elab.elab_type(&ty.arg(0)))?;
+        // Lean's withSynthesize (postpone := .yes) tries default instances within the
+        // ascribed type before the term receives it as its expected type.
+        let t = self.with_synthesize_partial(|elab| {
+            let t = elab.elab_type(&ty.arg(0))?;
+            elab.synthesize_with_defaults()?;
+            Ok(t)
+        })?;
         let v = self.elab_ensuring(&e, Some(t))?;
         Ok(v)
     }

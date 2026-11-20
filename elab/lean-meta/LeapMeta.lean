@@ -1679,10 +1679,9 @@ def defDerivingCommand (declName : Name) (classes : Array Syntax) : Command.Comm
 attribute's `add`, Lean's own marks `setInlineAttribute`) and the
 implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group of `groups` in turn, as a
 command (run by `runCommand`): a group in a `noncomputable section` logs no error unless one of its definitions is
-`meta` (`PreDefinition.compileDecl`). Code is generated at once, as stock's builds do (`compiler.postponeCompile`
-off). -/
-def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool)) :
-    Command.CommandElab := fun _ =>
+`meta` (`PreDefinition.compileDecl`). -/
+def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool))
+    (postpone : Bool) : Command.CommandElab := fun _ =>
   Command.liftCoreM do
     for (n, k, attr) in inlines do
       let kind : Compiler.InlineAttributeKind := match k with
@@ -1695,8 +1694,12 @@ def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name 
         setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
     for (n, i) in impls do
       Lean.setImplementedBy n i
-    for (names, noncomputableSection) in groups do
-      compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
+    -- With `postpone`, Lean's checks run now and code is generated when something needs it
+    -- (`compiler.postponeCompile`): `meta` definitions at once, others when a compilation that runs code reaches them
+    -- (`resumeCompilation`). A module whose code other modules run at compile time is compiled at once.
+    withOptions (Compiler.compiler.postponeCompile.set · postpone) do
+      for (names, noncomputableSection) in groups do
+        compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
 
 /-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
 scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `addParserCategory` and the parser attributes add them;

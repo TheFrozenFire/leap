@@ -22,14 +22,14 @@ use crate::name::{mk_cached_name_num, mk_cached_name_str};
 use crate::obj::*;
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 8;
+pub const VERSION: u64 = 9;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
 
 /// The words of a slot in a module's table: the code a call runs (the callee's native code, or the slot's stub), the
-/// callee's function id plus one (0 while unresolved), a cached constant and whether it is cached or, for a call,
-/// whether its stub ran.
+/// callee's function id plus one (0 while unresolved; [`PRIM_BIT`] set for a primitive), a cached constant and whether
+/// it is cached or, for a call, whether its stub ran.
 pub const SLOT_WORDS: usize = 4;
 
 /// An external object's header `other` byte when it carries what the host knows of it as a constructor value
@@ -388,6 +388,10 @@ impl State {
     }
 }
 
+/// In a slot's function word (fid + 1), the bit that says the function is a primitive (a runtime or host function
+/// over IR values): native code calls it through `call` at the call site, without the slot's stub.
+pub const PRIM_BIT: u64 = 1 << 63;
+
 /// Whether this runtime checks reference counts (`rc-check`): native code for it is compiled checked as well
 /// (`lean-native`), its libraries kept apart from the others by the compiler's hash.
 pub const CHECKED: bool = cfg!(feature = "rc-check");
@@ -550,8 +554,11 @@ unsafe extern "C" fn n_first<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name:
     let rt = unsafe { rt::<H>(ctx) };
     let f = unsafe { rt.resolve_slot(slot, name) };
     let fun = &rt.fns[f as usize];
-    if matches!(fun.kind, Kind::Prim(..)) && fun.head.as_ref().is_some_and(|h| h.ext.is_some()) {
-        rt.externs_reached.insert(f);
+    if matches!(fun.kind, Kind::Prim(..)) {
+        if fun.head.as_ref().is_some_and(|h| h.ext.is_some()) {
+            rt.externs_reached.insert(f);
+        }
+        unsafe { *slot.add(1) |= PRIM_BIT };
     }
     f as u64
 }
@@ -727,7 +734,7 @@ impl<H: Host> Rt<H> {
         unsafe {
             let w = *slot.add(1);
             if w != 0 {
-                return (w - 1) as u32;
+                return ((w & !PRIM_BIT) - 1) as u32;
             }
             let f = self.slot_fun(name);
             *slot.add(1) = f as u64 + 1;
@@ -804,7 +811,7 @@ impl<H: Host> Rt<H> {
             let d = unsafe { &*m.desc };
             let Some(table) = &mut m.table else { continue };
             for k in 0..d.nslots as usize {
-                let w = table[SLOT_WORDS * k + 1];
+                let w = table[SLOT_WORDS * k + 1] & !PRIM_BIT;
                 if w == 0 { continue; }
                 let stub = unsafe { rel(d.slot_stubs.add(k)) };
                 table[SLOT_WORDS * k] = self.fns[w as usize - 1].native.map_or(stub as u64, |n| n.direct as u64);
