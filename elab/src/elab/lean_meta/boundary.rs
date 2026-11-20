@@ -1847,11 +1847,7 @@ fn synthesize_no_postponing<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// core contexts and references `c` (borrowed) and the world: the native ones and those Lean code registered in it
 /// (`Leap.takePending`).
 fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::Postpone, ignore_stuck_tc: bool) -> R<u64> {
-    for &x in &c[..6] {
-        inc(x as O);
-    }
-    let f = rt.host.fns.take_pending;
-    let out = rt.call(f, c)? as O;
+    let out = rt.call_borrowing(rt.host.fns.take_pending, c)? as O;
     if unsafe { tag(out) } != 0 {
         return Ok(out as u64);
     }
