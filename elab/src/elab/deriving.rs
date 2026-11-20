@@ -261,6 +261,7 @@ impl<C: Core> Elab<C> {
             self.mark_meta(aux);
         }
         self.compile_later(&[aux]);
+        self.equation_views.enable(aux, &self.m.info().red);
         // The instance command (`mkInstanceCmdWith`).
         let inhabited = {
             let n = self.m.n("Inhabited");

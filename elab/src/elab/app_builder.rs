@@ -6,7 +6,7 @@ use super::Elab;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
-use crate::meta::{MKind, R, Transparency, err};
+use crate::meta::{ErrMsg, Ex, LeanThrow, MKind, Msg, R, Transparency, err};
 use crate::name::Name;
 
 /// What `mkAppM` builds, `instantiateMVars (mkAppN head args)`: the head and the arguments, metavariables
@@ -87,8 +87,12 @@ impl<C: Core> Elab<C> {
 
     fn app_builder_mismatch<T>(&mut self, f: Expr, args: &[Expr], x: Expr, ty: Expr, dom: Expr) -> R<T> {
         let fa = self.m.st().apps(f, args);
-        err(format!("Application type mismatch: The argument\n  {}\nhas type\n  {}\nbut is expected to have type\n  {}\nin the application\n  {}",
-            self.show(x), self.show(ty), self.show(dom), self.show(fa)))
+        let application = self.m.st().app(fa, x);
+        let text = format!("Application type mismatch: The argument\n  {}\nhas type\n  {}\nbut is expected to have type\n  {}\nin the application\n  {}",
+            self.show(x), self.show(ty), self.show(dom), self.show(application));
+        let args = vec![self.m.instantiate_mvars(fa), self.m.instantiate_mvars(x)];
+        let msg = Msg::Throw { lean: LeanThrow::AppTypeMismatch, args };
+        Err(Ex::Error(ErrMsg::structured(text, msg, self.m.lctx())))
     }
 
     /// Lean's `mkAppM' f xs` in parts: `mkAppM` of the term `f`, whose type is inferred before the new depth.
