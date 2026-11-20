@@ -169,16 +169,17 @@ unsafe fn drop_version(data: usize) {
 
 /// Rollback removes the live binding. Environments that contained it retain both
 /// visibility forms until the last snapshot of the binding is released.
+#[derive(Clone)]
 struct Binding {
     epoch: usize,
-    retired: std::cell::OnceCell<[Option<State>; 2]>,
+    retired: std::rc::Rc<std::cell::OnceCell<[Option<State>; 2]>>,
 }
 
-type Bindings = im::HashMap<u32, std::rc::Rc<Binding>, rustc_hash::FxBuildHasher>;
+type Bindings = im::HashMap<u32, Binding, rustc_hash::FxBuildHasher>;
 
 impl Binding {
-    fn new(epoch: usize) -> std::rc::Rc<Self> {
-        std::rc::Rc::new(Self { epoch, retired: Default::default() })
+    fn new(epoch: usize) -> Self {
+        Self { epoch, retired: Default::default() }
     }
 }
 
@@ -1021,15 +1022,24 @@ impl Exts {
         added == seen
     }
 
-    fn hidden_at(&self, seen: usize, n: Name) -> bool {
-        self.added_at.get(&n.0).is_some_and(|binding| !self.sees_epoch(seen, binding.epoch))
+    fn hidden_at(&self, consts: O, n: Name) -> bool {
+        let map = unsafe { &*(external_data(consts) as *const Constants) };
+        let binding = map.bindings.get(&n.0).or_else(|| self.added_at.get(&n.0));
+        binding.is_some_and(|b| !self.sees_epoch(realize::epoch(map.epoch_scope), b.epoch))
     }
 
     fn enter_constants_epoch(&mut self, parent: usize, names: &[Name]) -> usize {
         self.epoch += 1;
         if parent != self.epoch - 1 { self.forks.insert(self.epoch, parent); }
         for n in names {
-            self.added_at.insert(n.0, Binding::new(self.epoch));
+            // A forwarded command can publish a declaration already installed by a nested
+            // frame. Both branches refer to that installation until it is retracted.
+            let binding = match self.added_at.get(&n.0) {
+                Some(b) if b.epoch == self.epoch || self.sees_epoch(parent, b.epoch) => continue,
+                Some(b) => Binding { epoch: self.epoch, retired: b.retired.clone() },
+                None => Binding::new(self.epoch),
+            };
+            self.added_at.insert(n.0, binding);
         }
         self.current_epoch = self.epoch;
         self.envs.clear();
@@ -1039,7 +1049,7 @@ impl Exts {
 
 /// Whether environment `env` does not see constant `n`: Lean code added it after `env` was made.
 pub(super) fn hidden<C: Core>(rt: &mut Rt<H<C>>, env: O, n: Name) -> bool {
-    rt.host.exts.hidden_at(env_epoch(env), n)
+    rt.host.exts.hidden_at(env_constants(env), n)
 }
 
 /// `env` at constants epoch `epoch`: a copy whose kernel environment carries it.
@@ -1130,7 +1140,7 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R
         .map(|(&n, _)| n).collect();
     for &n in &dropped {
         let binding = rt.host.exts.added_at.remove(&n).expect("a dropped binding");
-        if std::rc::Rc::strong_count(&binding) > 1 && binding.retired.get().is_none() {
+        if std::rc::Rc::strong_count(&binding.retired) > 1 && binding.retired.get().is_none() {
             let private = constant_info(&mut rt.host, Name(n)).map(State::retain);
             let public = public_constant(&mut rt.host, Name(n)).map(State::retain);
             if let Some(ci) = &private { super::handles::make_lasting(&mut rt.host, ci.0, bx(0))?; }
@@ -1535,7 +1545,7 @@ fn constants_find_active<C: Core>(rt: &mut Rt<H<C>>, consts: O, key: O) -> Optio
 
 fn constant_at<C: Core>(rt: &mut Rt<H<C>>, consts: O, n: Name) -> Option<O> {
     if let Some(ci) = retired_constant(rt, consts, n, false) { return ci; }
-    if rt.host.exts.hidden_at(realize::epoch(constants_data(consts)), n) {
+    if rt.host.exts.hidden_at(consts, n) {
         return None;
     }
     constant_info(&mut rt.host, n)
