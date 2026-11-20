@@ -631,14 +631,13 @@ impl<C: Core> Elab<C> {
     /// `elabDoRepeat`: `for _ in Loop.mk do seq`, then `unreachable!` when the loop has no `break` and the block goes
     /// on with another type than `PUnit`.
     fn elab_do_repeat(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
-        if stx.arg(1).nargs() > 0 || stx.arg(2).nargs() > 0 {
-            return err("loop annotations (`invariant`, `decreasing`) not supported yet");
-        }
         let seq = stx.arg(3);
         let hole = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
         let lm = self.do_global("Lean.Loop.mk");
         let d = Syntax::node(self.k.do_for_decl, vec![self.null(vec![]), hole, Syntax::atom("in"), lm]);
-        let mut expanded = Syntax::node(self.k.do_for, vec![Syntax::atom("for"), self.null(vec![d]), self.null(vec![]), self.null(vec![]), Syntax::atom("do"), seq.clone()]);
+        let mut token = Syntax::atom("for");
+        token.1 = stx.arg(0).synth_info();
+        let mut expanded = Syntax::node(self.k.do_for, vec![token, self.null(vec![d]), stx.arg(1), stx.arg(2), Syntax::atom("do"), seq.clone()]);
         let info = self.control_info_seq(&seq)?;
         let unit = self.punit(ctx);
         if !info.breaks && !self.do_def_eq_guarded(dec.ty, unit) {
@@ -647,6 +646,6 @@ impl<C: Core> Elab<C> {
             let u = Syntax::node(self.k.do_expr, vec![u]);
             expanded = Syntax::node(self.k.do_nested, vec![Syntax::atom("do"), self.do_seq(vec![expanded, u])]);
         }
-        self.elab_do_elem(ctx, &expanded, dec, true)
+        self.with_macro_expansion_info(stx, &expanded, |me| me.elab_do_elem(ctx, &expanded, dec, true))
     }
 }
