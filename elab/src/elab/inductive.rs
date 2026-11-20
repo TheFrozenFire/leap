@@ -505,7 +505,7 @@ impl<C: Core> Elab<C> {
                 let x = self.m.st().fvar(fid);
                 self.add_term_info(id, x, None, None, super::info_tree::Elaborator::Anonymous, false);
                 let Some(idx) = struct_params.iter().position(|&p| self.m.fvar_id(p) == fid) else {
-                    return err("Only parameters appearing in the declaration header may have their binders kinds be overridden\n\nHint: If this is not intended to be an override, use a binder with a type: for example, `(x : _)`");
+                    return self.with_ref(id, |_| err("Only parameters appearing in the declaration header may have their binders kinds be overridden\n\nHint: If this is not intended to be an override, use a binder with a type: for example, `(x : _)`"));
                 };
                 if let Some(existing) = overrides.iter_mut().find(|(p, _)| *p == idx) {
                     existing.1 = bi;
@@ -1458,8 +1458,10 @@ impl<C: Core> Elab<C> {
                 let is_prop = el.m.is_prop(d);
                 if predicate && !is_prop {
                     let names = &el.m.st_ref().names;
-                    return err(format!("failed to generate projection `{}` for the 'Prop'-valued type `{}`, field must be a proof, but it has type\n  {}",
-                        names.display(name), names.display(s), el.show(d)));
+                    let header = format!("failed to generate projection `{}` for the 'Prop'-valued type `{}`, field must be a proof, but it has type",
+                        names.display(name), names.display(s));
+                    let parts = vec![crate::meta::MessagePart::Text(header), crate::meta::MessagePart::Indent(d)];
+                    return Err(crate::meta::Ex::Error(crate::meta::ErrMsg::from_parts(parts, el.m.lctx(), |e| el.show(e))));
                 }
                 let ty = el.m.mk_forall(&args, d)?;
                 let ty = el.with_binder_infos(ty, &bis);
