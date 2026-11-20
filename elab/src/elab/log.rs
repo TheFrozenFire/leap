@@ -126,10 +126,12 @@ impl<C: Core> Elab<C> {
     /// each one's message after the messages of the command that added it, and in the module's constants the
     /// replacement `addAsAxiom` gave it (a safe axiom at its type, `axiom n : sorryAx.{1} Prop true`, or none).
     /// Elaboration keeps the declaration, as Lean's main environment keeps its preliminary constant.
-    pub(crate) fn report_kernel_refusals(&mut self, refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<()> {
+    pub(crate) fn report_kernel_refusals(&mut self, refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<Vec<String>> {
         use crate::kernel::worker::Fallback;
+        let mut messages = Vec::with_capacity(refusals.len());
         for r in refusals {
             let name = r.name(self.m.st());
+            messages.push(format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message));
             let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
             let outer = std::mem::take(&mut self.messages);
             let logged = match &r.report {
@@ -163,7 +165,7 @@ impl<C: Core> Elab<C> {
                 Fallback::None => drop(consts.remove(i)),
             }
         }
-        Ok(())
+        Ok(messages)
     }
 
     /// A batch of declarations went to the kernel: its refusals' messages follow the messages logged so far.
