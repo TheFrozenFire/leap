@@ -42,23 +42,44 @@ stage=$(mktemp -d "$s/export-snapshots.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 # The VM stages new directories. The old directories remain complete throughout copy-back.
 REMOTE_TYPE=xlarge "$here/remote-run" bash -euc 'mkdir -p "$2"; exec bash "$1" stage "$2" "${@:3}"' _ "$here/export-snapshots.sh" "$stage" "${projects[@]}"
+git fetch -q origin
+schema=$(python3 "$here/snap-schema.py" rev origin/main)
 pairs=()
 for p in "${projects[@]}"; do
   cmp "$stage/$p/modules/modules.txt" "$stage/$p/snap/modules.txt"
   cmp "$stage/$p/modules/imports.txt" "$stage/$p/snap/imports.txt"
   pairs+=("$stage/$p/modules" "$(modules "$p")" "$stage/$p/snap" "$s/snap/$p")
 done
-python3 - "${pairs[@]}" <<'PY'
+python3 - "$schema" "${pairs[@]}" <<'PY'
 import ctypes
 import os
 import sys
+from pathlib import Path
+from struct import unpack
+
+schema = int(sys.argv[1], 16)
+pairs = list(zip(sys.argv[2::2], sys.argv[3::2], strict=True))
+for incoming, _ in pairs:
+    directory = Path(incoming)
+    if directory.name == "modules":
+        count = len((directory / "modules.txt").read_text().splitlines())
+        for i in range(count):
+            if not (directory / f"{i}.bin").is_file():
+                raise SystemExit(f"{directory}: missing module {i}")
+    else:
+        stamp, = unpack("<Q", (directory / "stamp.bin").read_bytes())
+        for file in ("elab.bin", "simp.bin"):
+            with (directory / file).open("rb") as stream:
+                if unpack("<QQ", stream.read(16)) != (stamp, schema):
+                    raise SystemExit(f"{directory}/{file}: snapshot stamp or main schema differs")
+
 libc = ctypes.CDLL(None, use_errno=True)
 def exchange(a, b):
     if libc.renameat2(-100, os.fsencode(a), -100, os.fsencode(b), 2) != 0:
         raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()), a, b)
 swapped = []
 try:
-    for a, b in zip(sys.argv[1::2], sys.argv[2::2], strict=True):
+    for a, b in pairs:
         exchange(a, b)
         swapped.append((a, b))
 except BaseException:
