@@ -217,15 +217,13 @@ impl<C: Core> Elab<C> {
                 self.m.set_mvar_user_name(g, Name::ANON);
             }
             let mut gs = vec![g];
-            self.eval_tactic(&tac, &mut gs)?;
-            self.prune(&mut gs);
             if closed {
-                if let Some(&g) = gs.first() {
-                    let ty = self.m.mdecl(g).ty;
-                    let ty = self.m.instantiate_mvars(ty);
-                    return err(format!("unsolved goals: {}", self.show(ty)));
-                }
+                // `withCaseRef arr tac <| closeUsingOrAdmit (evalTactic tac)`.
+                let r = Syntax::node(self.k.null, vec![stx.arg(2), tac.clone()]);
+                self.with_ref(&r, |me| me.close_using_or_admit(&mut gs, |me, gs| me.eval_tactic(&tac, gs)))?;
             } else {
+                self.eval_tactic(&tac, &mut gs)?;
+                self.prune(&mut gs);
                 if let [remaining] = gs.as_slice() {
                     self.m.set_mvar_user_name(*remaining, original_tag);
                 }

@@ -600,14 +600,25 @@ pub fn prefix_table(dir: &Path, nodes: usize) -> Vec<u32> {
     t
 }
 
+/// Sparse exports assembled from individual modules may have no common writer identity.
+pub(crate) fn export_format(dir: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match std::fs::read(dir.join("export-format")) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// Write the snapshot of `st` and `env`, built from the module exports in `export` that `modules` records, to `dir`,
 /// with the export's module list and imports. Its `modules.bin` is removed first and written last, so that only a
 /// complete snapshot records its modules.
 pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, modules: &[ModuleRec], table: &[u32], dups: &[[u32; 2]]) -> std::io::Result<u64> {
     std::fs::create_dir_all(dir)?;
-    match std::fs::remove_file(dir.join("modules.bin")) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
-        _ => {}
+    for file in ["modules.bin", "export-format"] {
+        match std::fs::remove_file(dir.join(file)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
     }
     let stamp = save_names(dir, &st.names)?;
     let mut w = W(Vec::new());
@@ -694,6 +705,9 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
     replace(&dir.join("modules.bin"), bytemuck::cast_slice(modules))?;
     write_wf(dir, &env.wf)?;
     write_structural(dir, &env.structural)?;
+    if let Some(format) = export_format(export)? {
+        replace(&dir.join("export-format"), &format)?;
+    }
     Ok(stamp)
 }
 

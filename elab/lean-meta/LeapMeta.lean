@@ -2,6 +2,7 @@ module
 
 public import Lean
 import all Lean.Elab.MutualInductive
+import Lean.Meta.PPBinder
 public import Lean.Compiler.Options
 public import Lean.Elab.PreDefinition.Structural.Eqns
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
@@ -249,13 +250,21 @@ are the native caller's. The meta host implements it (the body reads `r` so that
 /-- `termStateRoot` on the term state running. -/
 def markTermStateRoot : TermElabM Unit := fun _ r => (termStateRoot r : MetaM Unit)
 
+/-- Invoke a native fixed term elaborator in the current term and meta contexts. -/
+@[extern "leap_run_fixed_term"]
+opaque runFixedTerm (id : Nat) : Term.FixedTermElab
+
+@[noinline] def nativeFixedTerm (id : Nat) : Term.FixedTermElabRef :=
+  (runFixedTerm id).toFixedTermElabRef
+
 /-- A synthetic metavariable the term elaborator left pending (`Term.State.syntheticMVars`), for the caller to take
 up as its own: the metavariable as an expression, and what its kind needs. -/
 inductive PendingOut where
   | typeClass (mvar : Expr)
   | coe (mvar : Expr) (expectedType e : Expr)
-  | tactic (mvar : Expr) (code : Syntax) (delayOnMVars : Bool)
-  | postponed (mvar : Expr) (stx : Syntax)
+  /-- `kind`: `TacticMVarKind`'s constructor index, with its names (`.anonymous` where it has fewer). -/
+  | tactic (mvar : Expr) (code : Syntax) (fixed : Array Term.FixedTermElabRef) (kind : Nat) (name₁ name₂ : Name) (delayOnMVars : Bool)
+  | postponed (mvar : Expr) (stx : Syntax) (fixed : Array Term.FixedTermElabRef)
 
 /-- The synthetic metavariables pending in `ts` (`Term.State.pendingMVars`), in registration order. -/
 def pendingOuts (ts : Term.State) : Array PendingOut :=
@@ -263,8 +272,12 @@ def pendingOuts (ts : Term.State) : Array PendingOut :=
     match d.kind with
     | .typeClass .. => .typeClass (.mvar m)
     | .coe _ expectedType e .. => .coe (.mvar m) expectedType e
-    | .tactic code _ _ delayOnMVars => .tactic (.mvar m) code delayOnMVars
-    | .postponed .. => .postponed (.mvar m) d.stx
+    | .tactic code ctx kind delayOnMVars =>
+      match kind with
+      | .term => .tactic (.mvar m) code ctx.fixedTermElabs 0 .anonymous .anonymous delayOnMVars
+      | .autoParam argName => .tactic (.mvar m) code ctx.fixedTermElabs 1 argName .anonymous delayOnMVars
+      | .fieldAutoParam fieldName structName => .tactic (.mvar m) code ctx.fixedTermElabs 2 fieldName structName delayOnMVars
+    | .postponed ctx => .postponed (.mvar m) d.stx ctx.fixedTermElabs
 
 /-- The synthetic metavariables pending in the term state, taken out of it for the native synthesis loop, which
 synthesizes them with its own. -/
@@ -324,6 +337,7 @@ structure FrameSpec where
   includedVars : List Name
   omittedVars : List Name
   outerScopes : List Command.Scope
+  fixedTermElabs : Array Term.FixedTermElabRef
 
 /-- A command scope from the native elaborator's parts. -/
 def mkScope (header : String) (opts : Options) (currNamespace : Name) (openDecls : List OpenDecl)
@@ -364,10 +378,10 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varDecls : Array Syntax) (varUIds : Array Name) (scopeHeader : String) (includedVars omittedVars : List Name)
-    (outerScopes : List Command.Scope) (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
+    (outerScopes : List Command.Scope) (fixedTermElabs : Array Term.FixedTermElabRef) (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, scopeHeader, includedVars, omittedVars, outerScopes }
+    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, scopeHeader, includedVars, omittedVars, outerScopes, fixedTermElabs }
 
 /-- A run's options with the limits `Core.Context` reads from them. -/
 structure FrameOptions where
@@ -428,7 +442,7 @@ def FrameSpec.termContext (s : FrameSpec) : Term.Context :=
   let sectionFVars := s.sectionFVars.foldl (init := {}) fun m (n, e) => m.insert n e
   { declName? := s.declName?, mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
     heedElabAsElim := s.heedElabAsElim, inPattern := s.inPattern, implicitLambda := !s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
-    isMetaSection := s.isMetaSection, sectionVars, sectionFVars
+    isMetaSection := s.isMetaSection, fixedTermElabs := s.fixedTermElabs, sectionVars, sectionFVars
     autoBoundImplicitContext := s.autoBoundVars?.map fun xs =>
       { autoImplicitEnabled := autoImplicit.get s.opts, boundVariables := xs.toPArray' } }
 
@@ -486,7 +500,8 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
       nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], infoTrees := #[] }
 
 /-- What exception `e` is, for the native caller: an error (0) with its message, a postponement (1), a stuck
-unification (2), a rejected syntax (3), an abort after logged errors (4), another internal exception (5), named, or a tactic abort (6). -/
+unification (2), a rejected syntax (3), a command abort after logged errors (4), another internal exception (5), named, a
+tactic abort (6) or a term abort (7). -/
 def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat × String) := do
   match e with
   | .error .. => return (0, ← msgString env opts e.toMessageData)
@@ -495,6 +510,7 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     if id == isDefEqStuckExceptionId then return (2, "")
     if id == unsupportedSyntaxExceptionId then return (3, "")
     if id == abortTacticExceptionId then return (6, "")
+    if id == abortTermExceptionId then return (7, "")
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
 
@@ -512,6 +528,35 @@ def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (linter? : Option N
 def nativeTacticSuggestion (s : FrameSpec) (original : Syntax) (replacement : TSyntax `tactic) : IO (Out Unit) :=
   runFrame s do
     Meta.Tactic.TryThis.addSuggestion (← getRef) replacement (origSpan? := original)
+
+/-- Terms from native instance registration, in the telescope where the diagnostic arose. -/
+inductive InstanceDiagnostic where
+  | nonClass (inst : Name) (target : Expr)
+  | impossible (positions : Array Nat) (args : Array Expr)
+  | stuck (inst : Name) (type : Expr) (remaining : Array Expr)
+  | outParams (target : Expr)
+  | synthOrder (inst : Name) (order : Array Nat) (types : Array Expr)
+
+def instanceDiagnostic (s : FrameSpec) (problem : InstanceDiagnostic) : IO (Out String) :=
+  runFrame s do
+    withOptions (fun _ => s.opts) do
+      let msg : MessageData ← match problem with
+        | .nonClass inst target => pure m!"The declaration `{← mkConstWithLevelParams inst}` should not be an instance as its return type `{target}` is not a type class."
+        | .impossible positions args => do
+          let mut lines := #[]
+          for pos in positions, arg in args do
+            if let some binder ← arg.fvarId!.ppAsBinder then
+              lines := lines.push <| indentD m!"argument {pos}: `{binder}`"
+          pure m!"This instance has {lines.size} argument{if lines.size = 1 then "" else "s"} that cannot be inferred using typeclass synthesis. Specifically\n{.joinSep lines.toList .nil}\n\nThese arguments are not instance-implicit and appear neither in another instance-implicit argument nor the return type, so they cannot be inferred using typeclass synthesis."
+        | .stuck inst type remaining =>
+          pure m!"cannot find synthesization order for instance {← mkConstWithLevelParams inst} with type{indentExpr type}\nall remaining arguments have metavariables:{.joinSep (remaining.map (fun t => indentExpr (t.setPPExplicit true))).toList .nil}"
+        | .outParams target => pure m!"instance does not provide concrete values for (semi-)out-params{indentExpr (target.setPPExplicit true)}"
+        | .synthOrder inst order types => do
+          trace[Meta.synthOrder] "synthesizing the arguments of {← mkConstWithLevelParams inst} in the order {order}:{.joinSep (types.map indentExpr).toList .nil}"
+          addTraceAsMessages
+          pure .nil
+      let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls } (← addMessageContext msg)
+      msg.toString
 
 /-- Lean's error for the goals a tactic block leaves (`Term.reportUnsolvedGoals`), as its message's text. -/
 def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
@@ -592,7 +637,13 @@ instantiated; the synthetic metavariables it leaves pending go back to the nativ
 def runTerm (s : FrameSpec) (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr) : IO (Out Expr) :=
   runFrame s do
     markTermStateRoot
-    instantiateMVars (← elabFn stx expectedType?)
+    -- `elabUsingElabFnsAux`: under `errToSorry`, an error or a term abort is logged and the term is a `sorry`.
+    let e ← try elabFn stx expectedType? catch ex => match ex with
+      | .error .. =>
+        if (← read).errToSorry then Term.exceptionToSorry ex expectedType? else throw ex
+      | .internal id _ =>
+        if (← read).errToSorry && id == abortTermExceptionId then Term.exceptionToSorry ex expectedType? else throw ex
+    instantiateMVars e
 
 /-! Simprocs of a native simp run: the sets a `simp` call uses, and what a simproc it calls back runs in. -/
 
@@ -617,6 +668,11 @@ def simprocsArray (useDefault : Bool) (sets : Array Name) (listed : Array (Name 
     for (n, post) in listed do
       ss ← ss.add n post
     return ss) env opts
+
+/-- `s` with the theorems a native simp run used recorded after its own, in the order it used them
+(`recordSimpTheorem`'s `UsedSimps.insert`). -/
+def simpStateWithUsed (s : Simp.State) (used : Array Meta.Origin) : Simp.State :=
+  { s with usedTheorems := used.foldl (·.insert ·) s.usedTheorems }
 
 /-- Whether `n` is a simproc (`Simp.isSimproc`: its declaration has keys, or it is a builtin one). -/
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
@@ -716,6 +772,14 @@ def mkPostponeException (_ : Unit) : Exception :=
 /-- The internal exception that stops tactic execution after diagnostics have been logged. -/
 def mkAbortTacticException (_ : Unit) : Exception :=
   .internal abortTacticExceptionId
+
+/-- The internal exception that stops a term's elaboration after its errors have been logged. -/
+def mkAbortTermException (_ : Unit) : Exception :=
+  .internal abortTermExceptionId
+
+/-- The internal exception that stops a command after its errors have been logged. -/
+def mkAbortCommandException (_ : Unit) : Exception :=
+  .internal abortCommandExceptionId
 
 /-- The restart requested by an auto-bound identifier in a native term callback. -/
 def mkAutoBoundException (n : Name) : Exception :=
@@ -1825,6 +1889,29 @@ def finishPreDefRealizations : Command.CommandElab := fun actions => Command.lif
     else
       Meta.saveEqnAffectingOptions action[0].getId
 
+/-- Report the native C3 merge at the structure declaration. Names in warnings use the active naming context. -/
+def reportResolutionOrder : Command.CommandElab := fun stx => withRef stx[0] do
+  let order := stx[1].getArgs.map Syntax.getId
+  trace[Elab.structure.resolutionOrder] "computed resolution order: {order}"
+  let conflicts := stx[3].getArgs
+  unless conflicts.isEmpty do
+    let direct := stx[2].getArgs.map Syntax.getId
+    let parent (n : Name) := m!"{if direct.contains n then "parent" else "indirect parent"} `{MessageData.ofConstName n}`"
+    let defects := conflicts.map fun c =>
+      let before := c[1].getArgs.map fun id => parent id.getId
+      m!"- {parent c[0].getId} must come after {MessageData.andList before.toList}"
+    logWarning m!"Failed to compute strict resolution order:\n{MessageData.joinSep defects.toList "\n"}"
+  addTraceAsMessages
+
+/-- Trace the descriptive name computed for an anonymous or explicitly named instance. -/
+def traceInstanceName : Command.CommandElab := fun stx => withRef stx[0] do
+  let name := stx[1].getId
+  if let some declId := stx[2].getOptional? then
+    trace[Elab.instance.mkInstanceName] "generated {name} for {declId}"
+  else
+    trace[Elab.instance.mkInstanceName] "generated {name}"
+  addTraceAsMessages
+
 /-- Save the Markdown comment of a native declaration in the current module's documentation extension. -/
 def markdownDocCommand : Command.CommandElab := fun stx =>
   addMarkdownDocString stx[0].getId ⟨stx[1]⟩
@@ -2145,5 +2232,109 @@ def cbvData (env : Environment) : String :=
       if s.erased.contains e.declName then acc
       else acc.push (Json.arr #[nameToJson e.declName, toJson phase, Json.arr (e.keys.map (Json.str ∘ keyToString))])
   record [("opaque", Json.arr opaques), ("eval", Json.arr eval), ("simprocs", Json.arr procs)]
+
+/-! The IR comparison's normalization: IR declarations compared up to the numbering of their variables, the order of
+each join point's parameters (and those its body does not use), and the order within runs of increments or of
+decrements, which the compiler takes from hash-ordered sets of free variables, whose names follow the file's name
+generator. -/
+
+namespace IRCanon
+open Lean.IR
+
+private def useVar (acc : Array VarId) (x : VarId) : Array VarId := if acc.contains x then acc else acc.push x
+
+private def useArg (acc : Array VarId) : Arg → Array VarId
+  | .var x => useVar acc x
+  | .erased => acc
+
+private def usesExpr (acc : Array VarId) : IR.Expr → Array VarId
+  | .ctor _ ys | .fap _ ys | .pap _ ys => ys.foldl useArg acc
+  | .reuse x _ _ ys | .ap x ys => ys.foldl useArg (useVar acc x)
+  | .reset _ x | .proj _ x | .uproj _ x | .sproj _ _ x | .box _ x | .unbox x | .isShared x => useVar acc x
+  | .lit _ => acc
+
+/-- The variables `b` uses, in the order it first uses them, after `acc`'s. -/
+private partial def usesBody (acc : Array VarId) : FnBody → Array VarId
+  | .vdecl _ _ e b => usesBody (usesExpr acc e) b
+  | .jdecl _ _ v b => usesBody (usesBody acc v) b
+  | .set x _ y b => usesBody (useArg (useVar acc x) y) b
+  | .setTag x _ b | .del x b | .inc x _ _ _ b | .dec x _ _ _ b => usesBody (useVar acc x) b
+  | .uset x _ y b | .sset x _ _ y _ b => usesBody (useVar (useVar acc x) y) b
+  | .case _ x _ cs => cs.foldl (init := useVar acc x) fun acc c => match c with
+    | .ctor _ b | .default b => usesBody acc b
+  | .ret a => useArg acc a
+  | .jmp _ ys => ys.foldl useArg acc
+  | .unreachable => acc
+
+/-- The positions of the parameters `xs` of a join point with body `v` that `v` uses, in the order it first uses
+them. A parameter it does not use (neither read nor released) cannot change what the code does. -/
+private def paramOrder (xs : Array Param) (v : FnBody) : Array Nat :=
+  let uses := usesBody #[] v
+  let used := (Array.range xs.size).filter fun i => uses.contains xs[i]!.x
+  used.qsort fun i j => (uses.findIdx? (· == xs[i]!.x)).getD 0 < (uses.findIdx? (· == xs[j]!.x)).getD 0
+
+/-- `b` with each join point's used parameters in `paramOrder` of its canonical body, the jumps to it passing those
+alike (`perms`: the orders of the join points in scope). -/
+private partial def canonBody (perms : Std.HashMap JoinPointId (Array Nat)) : FnBody → FnBody
+  | .jdecl j xs v b =>
+    let v := canonBody perms v
+    let order := paramOrder xs v
+    .jdecl j (order.map (xs[·]!)) v (canonBody (perms.insert j order) b)
+  | .jmp j ys => match perms[j]? with
+    | some order => .jmp j (order.map (ys[·]!))
+    | none => .jmp j ys
+  | .vdecl x t e b => .vdecl x t e (canonBody perms b)
+  | .set x i y b => .set x i y (canonBody perms b)
+  | .setTag x i b => .setTag x i (canonBody perms b)
+  | .uset x i y b => .uset x i y (canonBody perms b)
+  | .sset x i o y t b => .sset x i o y t (canonBody perms b)
+  | .inc x n c p b => .inc x n c p (canonBody perms b)
+  | .dec x n c p b => .dec x n c p (canonBody perms b)
+  | .del x b => .del x (canonBody perms b)
+  | .case tid x t cs => .case tid x t (cs.map fun c => match c with
+    | .ctor i b => .ctor i (canonBody perms b)
+    | .default b => .default (canonBody perms b))
+  | b => b
+
+/-- `b` with each run of consecutive increments, and each of consecutive decrements, ordered by variable: they
+commute, and the compiler inserts them in the order of hash-ordered variable sets. -/
+private partial def sortRC : FnBody → FnBody
+  | .inc x n c p b =>
+    let rec incs (acc : Array (VarId × Nat × Bool × Bool)) : FnBody → Array (VarId × Nat × Bool × Bool) × FnBody
+      | .inc x n c p b => incs (acc.push (x, n, c, p)) b
+      | b => (acc, b)
+    let (incs, rest) := incs #[(x, n, c, p)] b
+    let incs := incs.qsort fun a b => a.1.idx < b.1.idx
+    incs.foldr (fun (x, n, c, p) b => .inc x n c p b) (sortRC rest)
+  | .dec x n c p b =>
+    let rec decs (acc : Array (VarId × Nat × Bool × Bool)) : FnBody → Array (VarId × Nat × Bool × Bool) × FnBody
+      | .dec x n c p b => decs (acc.push (x, n, c, p)) b
+      | b => (acc, b)
+    let (decs, rest) := decs #[(x, n, c, p)] b
+    let decs := decs.qsort fun a b => a.1.idx < b.1.idx
+    decs.foldr (fun (x, n, c, p) b => .dec x n c p b) (sortRC rest)
+  | .jdecl j xs v b => .jdecl j xs (sortRC v) (sortRC b)
+  | .vdecl x t e b => .vdecl x t e (sortRC b)
+  | .set x i y b => .set x i y (sortRC b)
+  | .setTag x i b => .setTag x i (sortRC b)
+  | .uset x i y b => .uset x i y (sortRC b)
+  | .sset x i o y t b => .sset x i o y t (sortRC b)
+  | .del x b => .del x (sortRC b)
+  | .case tid x t cs => .case tid x t (cs.map fun c => match c with
+    | .ctor i b => .ctor i (sortRC b)
+    | .default b => .default (sortRC b))
+  | b => b
+
+end IRCanon
+
+/-- IR declaration `d` with its join points' used parameters ordered by first use, its variables numbered as
+`Decl.normalizeIds` numbers them, and its runs of increments and of decrements ordered by variable. -/
+def canonIRDecl (d : IR.Decl) : IR.Decl :=
+  match d with
+  | .fdecl f xs ty b info =>
+    match (IR.Decl.fdecl f xs ty (IRCanon.canonBody {} b) info).normalizeIds with
+    | .fdecl f xs ty b info => .fdecl f xs ty (IRCanon.sortRC b) info
+    | d => d
+  | d => d
 
 end Leap

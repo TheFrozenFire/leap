@@ -28,6 +28,8 @@ impl<C: Core> Elab<C> {
             ));
         }
         let saved = self.m.lctx();
+        // Without `errToSorry`.
+        let outer = std::mem::replace(&mut self.err_to_sorry, false);
         let r = (|| {
             let (ys, t) = self.forall_bounded_clean(ty, arity - extra_params);
             // `elabFunBinders` against the expected type: each variable binds the next parameter.
@@ -55,6 +57,7 @@ impl<C: Core> Elab<C> {
             let f = self.m.mk_lambda(&all, body)?;
             Ok(self.m.instantiate_mvars(f))
         })();
+        self.err_to_sorry = outer;
         self.m.set_lctx(saved);
         let f = r?;
         if self.m.st_ref().ex.has_any_mvar(f) {
