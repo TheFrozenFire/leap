@@ -91,9 +91,11 @@ impl Cfg {
             eta_not_classes: b(18),
         }
     }
-    /// Whether whnf results may differ from the default configuration's: Lean keys its caches by the configuration.
-    pub fn whnf_variant(&self) -> bool {
-        self.proj_none || self.proj_i || self.proj_yes || self.no_iota || self.no_beta || self.no_zeta || self.no_zeta_have || self.no_zeta_unused
+    /// The flags whnf results depend on, 0 for the default configuration: with the transparency, the whnf caches' part
+    /// of Lean's `configKey` (structure eta and `zetaDelta` choose the cache set).
+    pub fn whnf_bits(&self) -> u32 {
+        [self.proj_none, self.proj_i, self.proj_yes, self.no_iota, self.no_beta, self.no_zeta, self.no_zeta_have, self.no_zeta_unused, self.eta_not_classes]
+            .iter().enumerate().fold(0, |acc, (i, &b)| acc | ((b as u32) << i))
     }
     /// The configuration with Lean's `withImplicitConfig`, `withExactInstancesConfig` and `withInferTypeConfig`
     /// settings: `beta`, `iota`, `zeta` and `zetaHave` on, `proj := .yesWithDelta`.
@@ -1683,25 +1685,14 @@ impl Meta {
         Ok(r)
     }
 
+    /// Lean's `whnfCoreAtDefEq`: whnfCore with `proj := .yesWithDeltaI`, every projection's structure reduced at most at
+    /// instances transparency.
     fn whnf_core_defeq(&mut self, e: Expr) -> Expr {
-        // whnfCore, with projection structures reduced at most at instances transparency.
-        match self.st.get(e) {
-            E::Proj(..) => {
-                let old = self.transparency;
-                self.transparency = old.min(T::Instances);
-                let r = self.whnf_core(e);
-                self.transparency = old;
-                r
-            }
-            E::App(..) if matches!(self.st.get(self.st.app_fn(e)), E::Proj(..)) => {
-                let old = self.transparency;
-                self.transparency = old.min(T::Instances);
-                let r = self.whnf_core(e);
-                self.transparency = old;
-                r
-            }
-            _ => self.whnf_core(e),
-        }
+        let cfg = self.cfg;
+        self.cfg = Cfg { proj_i: true, proj_none: false, proj_yes: false, ..cfg };
+        let r = self.whnf_core(e);
+        self.cfg = cfg;
+        r
     }
 
     fn expensive(&mut self, t: Expr, s: Expr) -> R<bool> {

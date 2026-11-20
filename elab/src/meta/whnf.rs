@@ -210,7 +210,7 @@ impl Meta {
     /// Lean's `whnfAtMostI`: `whnf` at instances transparency when the current one is above it.
     pub fn whnf_at_most_i(&mut self, e: Expr) -> Expr {
         match self.transparency {
-            T::All | T::Default => self.with_transparency(T::Instances, |m| m.whnf(e)),
+            T::All | T::Default | T::Implicit => self.with_transparency(T::Instances, |m| m.whnf(e)),
             _ => self.whnf(e),
         }
     }
@@ -633,7 +633,7 @@ impl Meta {
             let E::App(f, _) = self.st.get(head) else { unreachable!() };
             head = f;
         }
-        let key = (head, self.transparency);
+        let key = (head, self.transparency, self.cfg.whnf_bits());
         let plain = !self.st.ex.has_any_mvar(head);
         if plain && let Some(r) = self.caches.matcher.get(&key) {
             return match r {
@@ -776,7 +776,7 @@ impl Meta {
         if self.at_matcher || self.st.ex.has_any_mvar(e) {
             return self.unfold_definition_core(e, false);
         }
-        let key = (e, self.transparency);
+        let key = (e, self.transparency, self.cfg.whnf_bits());
         if let Some(&r) = self.caches.unfold.get(&key) {
             return r;
         }
@@ -1166,13 +1166,13 @@ impl Meta {
                 e1
             };
         }
-        // Lean keys its `whnf` cache by the configuration as well: results with projections or iota left alone (as
-        // simp indexes terms) are neither looked up nor kept.
-        let variant = self.cfg.whnf_variant() || self.can_unfold_custom.is_some();
-        let use_cache = !self.st.has_mvar(e) && !variant;
+        // Keyed by the configuration, as Lean's `whnf` cache is; under a custom unfolding predicate, not cached.
+        let bits = self.cfg.whnf_bits();
+        let variant = bits != 0 || self.can_unfold_custom.is_some();
+        let use_cache = !self.st.has_mvar(e) && self.can_unfold_custom.is_none();
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
         if use_cache {
-            if let Some(&r) = self.caches.whnf.get(&(e, self.transparency)) {
+            if let Some(&r) = self.caches.whnf.get(&(e, self.transparency, bits)) {
                 return r;
             }
         }
@@ -1195,7 +1195,7 @@ impl Meta {
         let let_mvar = self.whnf_let_mvar;
         self.whnf_let_mvar |= outer;
         if use_cache && !let_mvar {
-            self.caches.whnf.insert((e, self.transparency), r);
+            self.caches.whnf.insert((e, self.transparency, bits), r);
         } else if !variant {
             self.whnf_memo[slot] = (e.0, r.0, self.assign_epoch, self.transparency);
         }
