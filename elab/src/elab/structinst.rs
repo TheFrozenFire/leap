@@ -2,7 +2,7 @@
 mod hint;
 
 use crate::core::Core;
-use super::{Elab, SynthKind};
+use super::Elab;
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
 use crate::meta::{Ex, MKind, R, err};
@@ -297,11 +297,7 @@ impl<C: Core> Elab<C> {
         let levels = self.m.st().lv.list(&us);
         let Some(value) = self.m.instantiate_value(flat, levels) else { return err("flat constructor has no body") };
         let value = self.m.st().beta(value, &params);
-        for m in insts {
-            if !self.synth_inst_core(m)? {
-                self.register(m, SynthKind::TypeClass);
-            }
-        }
+        self.synth_app_inst_mvars(&insts, value)?;
         Ok(CtorHeader { ty: sty, value, fields_ty: t, levels: us, params })
     }
 
@@ -779,11 +775,7 @@ impl<C: Core> Elab<C> {
             ct = b;
         }
         let value = self.m.st().beta(header.value, &args);
-        for id in instance_fields {
-            if !self.synth_inst_core(id)? {
-                self.register(id, SynthKind::TypeClass);
-            }
-        }
+        self.synth_app_inst_mvars(&instance_fields, value)?;
         Ok((value, bound))
     }
 
@@ -876,7 +868,8 @@ impl<C: Core> Elab<C> {
                 default = self.instantiate_default_fn(dfn, Some(&header.levels), &header.params, |n| values.get(&n).copied())?;
                 if default.is_none() {
                     let names = &self.m.st_ref().names;
-                    self.errors.push(format!("default value for field `{}` of structure `{}` could not be instantiated, ignoring", names.display(field.name), names.display(top.name)));
+                    let msg = format!("default value for field `{}` of structure `{}` could not be instantiated, ignoring", names.display(field.name), names.display(top.name));
+                    self.log_at(&top.stx, super::log::Severity::Error, msg.into())?;
                 }
             }
             if default.is_none() && use_inhabited {
