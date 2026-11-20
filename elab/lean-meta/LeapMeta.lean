@@ -74,7 +74,7 @@ def msgString (env : Environment) (opts : Options) (m : MessageData) : IO String
   (MessageData.withContext { env, mctx := {}, lctx := {}, opts } m).toString
 
 /-- The heartbeat count the running command's budget starts from (`Core.Context.initHeartbeats`), the engine's. -/
-@[extern "leap_init_heartbeats"] opaque initHeartbeats : Unit → Nat
+@[extern "leap_init_heartbeats"] opaque initHeartbeats : BaseIO Nat
 
 /-- The native elaborator's declaration name generator (`Core.State.auxDeclNGen`), which Lean code run on its behalf
 continues. -/
@@ -321,10 +321,11 @@ def FrameSpec.options (s : FrameSpec) : BaseIO Options := do
 def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
   let fo ← s.frameOptions
   let (fileName, fileMap) ← fileRef.get
+  let initHeartbeats ← initHeartbeats
   let ctx : Core.Context := {
     fileName, fileMap, options := fo.options, currNamespace := s.currNamespace, openDecls := s.openDecls,
     maxRecDepth := fo.maxRecDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
-    initHeartbeats := initHeartbeats (), quotContext := s.mainModule, currMacroScope := s.nextMacroScope }
+    initHeartbeats, quotContext := s.mainModule, currMacroScope := s.nextMacroScope }
   return ctx
 
 def FrameSpec.coreState (s : FrameSpec) : BaseIO Core.State := do
@@ -1763,6 +1764,10 @@ def irUses (env : Environment) (n : Name) : Array Name :=
   | none => #[]
 
 def emptyRealizationContexts (_ : Unit) : NameMap NonScalar := {}
+
+/-- The `Meta.Context` a realization runs in (`realizeConst`'s `act.run'`): the default configuration and an empty
+local context. -/
+def freshMetaContext (_ : Unit) : Meta.Context := {}
 
 def realizationContext? (m : NameMap α) (n : Name) : Option α := m.find? n
 

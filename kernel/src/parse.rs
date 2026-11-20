@@ -1088,13 +1088,14 @@ impl Input {
     pub fn take_large_checking_release(&mut self) -> bool {
         std::mem::take(&mut self.large_checking_release)
     }
-    /// Release the pooled workers' value stores after [`Input::flush`], with
-    /// no checks queued. Declarations and handles survive in the environment.
+    /// Release pooled workers' stores and trim decoded snapshot pages at a
+    /// quiescent module boundary. Declarations and handles survive.
     pub fn release_checking_memory(&mut self) -> Result<()> {
         if !self.jobs.is_empty() || !self.pending.is_empty() {
             return Err("flush before releasing checking memory".into());
         }
         self.stores = Vec::new();
+        pages::trim_decoded_pages(self);
         Ok(())
     }
     /// Finish all queued declaration checks, reporting the first failing
@@ -1830,6 +1831,8 @@ mod tests {
 pub mod trusted;
 #[path = "parse/transaction.rs"]
 mod transaction;
+#[path = "parse/pages.rs"]
+pub(crate) mod pages;
 pub use transaction::Checkpoint;
 #[cfg(test)]
 #[path = "parse/closed_tests.rs"]
