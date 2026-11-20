@@ -5,6 +5,6 @@ pub(crate) mod cache;
 pub mod driver;
 pub mod equiv;
 pub mod layout;
-mod memory;
+pub(crate) mod memory;
 pub(crate) mod recovery;
 pub mod write;
