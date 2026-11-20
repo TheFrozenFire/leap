@@ -1577,13 +1577,13 @@ impl<C: Core> Elab<C> {
                 let Some(f) = f else {
                     use crate::meta::MessagePart::{Indent, Text, TypeMismatch};
                     let parts = vec![Text("Type mismatch".into()), Indent(e), Text("\n".into()), TypeMismatch(et, ex)];
-                    let msg = crate::meta::ErrMsg::from_parts(parts, self.m.lctx(), |v| self.show(v));
+                    let msg = self.message_from_parts(parts);
                     return Err(Ex::Error(msg));
                 };
                 let text = format!("type mismatch: {} : {} expected {}", self.show(e), self.show(et), self.show(ex));
                 let args = vec![self.m.instantiate_mvars(f), e];
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
-                Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())))
+                Err(Ex::Error(self.structured_message(text, msg)))
             }
             Err(Ex::Stuck) => {
                 // Delay the coercion until the types are known.

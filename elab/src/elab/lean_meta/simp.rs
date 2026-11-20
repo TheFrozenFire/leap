@@ -1036,7 +1036,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         inc(entry);
         let senv = Rc::new(SimpEnv { objs, versions: rt.host.sync.versions.len(), mctx: entry });
         let result = callback_in(rt, f, &senv, ctx, root);
-        super::messages::finish_core(rt, initial_messages, objs[5], objs[6])?;
+        super::messages::finish_core(rt, initial_messages, objs[6])?;
         result
     })();
     for v in rt.host.sync.versions.drain(..) {
@@ -1084,11 +1084,10 @@ fn callback_thms_closure<C: Core>(rt: &mut Rt<H<C>>, fixed: [O; 4]) -> R<O> {
 fn callback<C: Core>(rt: &mut Rt<H<C>>, h: &LeanFn, ctx: *mut SimpCtx, root: Expr) -> R<Result<O, String>> {
     match unsafe { (*ctx).lean_env.clone() } {
         Some(e) => {
-            let core_ctx = e.0.objs[5];
             let core_ref = e.0.objs[6];
             let initial = super::messages::resume_core(rt, core_ref)?;
             let result = callback_in(rt, h.f, &e.0, ctx, root);
-            super::messages::finish_core(rt, initial, core_ctx, core_ref)?;
+            super::messages::finish_core(rt, initial, core_ref)?;
             result
         }
         None => native_callback(rt, h.f, ctx, root),

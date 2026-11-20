@@ -24,7 +24,7 @@ impl<C: Core> Elab<C> {
         if let Some(edit) = edit {
             let mods = whole.arg(0).set_arg(0, Syntax::node(self.k.null, Vec::new()));
             let edit = edit.with_preview(whole.set_arg(0, mods));
-            msg = msg.with_hint(self.m.lctx(), whole.clone(), hint, vec![edit]);
+            msg = self.with_message_hint(msg, whole.clone(), hint, vec![edit]);
         }
         Ex::Error(msg)
     }

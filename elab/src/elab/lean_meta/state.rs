@@ -600,6 +600,42 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, x: u32, d: O) -> R<bool> {
 }
 
 
+/// A read-only projection of the current assignments that does not enter a Lean frame.
+pub(super) fn capture<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
+    if roots.iter().all(|&e| !rt.host.elab().m.st_ref().ex.has_any_mvar(e)) {
+        return empty_context(rt);
+    }
+    let suspended = rt.host.sync.suspend();
+    let result = initial(rt, roots);
+    rt.host.sync.resume(suspended);
+    result
+}
+
+/// Materialize an exception's captured native declarations without modifying the engine state.
+pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::meta::projection::DiagnosticContext) -> R<O> {
+    let mut m = unsafe { exclusive(empty_context(rt)?) };
+    unsafe { ctor_set(m, mctx::DEPTH, bx(ctx.depth as usize)); }
+    for &(i, depth, value) in &ctx.levels {
+        let id = super::handles::lmvar_name(&mut rt.host, i);
+        m = add_level_decl(m, id, depth, rt.host.sync.level_indices.by_native_id[i as usize]);
+        if let Some(v) = value {
+            let value = super::handles::level(&mut rt.host, v);
+            m = assign_field(m, mctx::LASSIGNMENT, id, value);
+        }
+    }
+    for (i, decl, value, delayed) in &ctx.exprs {
+        m = add_captured_decl(rt, m, *i, decl)?;
+        if let Some(d) = delayed {
+            m = add_delayed_value(rt, m, *i, d)?;
+        } else if let Some(v) = value {
+            let id = mvar_name(&mut rt.host, *i);
+            let value = expr(&mut rt.host, *v);
+            m = assign_field(m, mctx::EASSIGNMENT, id, value);
+        }
+    }
+    Ok(m)
+}
+
 /// Counter values for all native declarations, including those a projection omits.
 fn projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, usize) {
     let (exprs, levels) = {
@@ -648,68 +684,9 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<O> {
 fn reachable<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr], fresh: &[u32]) -> (FxHashSet<u32>, FxHashSet<u32>) {
     let version = rt.host.sync.versions.last().expect("synchronized context");
     let (known, skipped) = (version.mvars, version.skipped.clone());
-    let m = &mut rt.host.elab().m;
-    let mut stack: Vec<Expr> = roots.to_vec();
-    let mut out = FxHashSet::default();
-    let mut levels = Vec::new();
-    // Declared metavariables' types and contexts are already in the Lean state. Only new assignments can
-    // introduce further declarations through them.
-    for &i in fresh {
-        stack.extend(m.assignment(i));
-        if let Some(p) = m.delayed(i).map(|d| d.pending) { stack.push(m.st().mvar(p)); }
-    }
-    let mut seen = FxHashSet::default();
-    let mut ctxs = FxHashSet::default();
-    while let Some(e) = stack.pop() {
-        if !m.st_ref().ex.has_any_mvar(e) || !seen.insert(e) {
-            continue;
-        }
-        match m.st_ref().get(e) {
-            E::MVar(j) => {
-                // An undeclared metavariable is Lean's own, declared in Lean's context.
-                if (j as usize >= known || skipped.contains(&j)) && m.mdecl(j).lctx != crate::meta::UNDECLARED && out.insert(j) {
-                    let (ty, mut c) = (m.mdecl(j).ty, m.mdecl(j).lctx);
-                    stack.push(ty);
-                    while ctxs.insert(c.0) {
-                        let Some((prev, x)) = m.ctx_tail(c) else { break; };
-                        let d = m.fdecl(x);
-                        stack.push(d.ty);
-                        stack.extend(d.val);
-                        c = prev;
-                    }
-                    if let Some(v) = m.assignment(j) {
-                        stack.push(v);
-                    }
-                    if let Some(p) = m.delayed(j).map(|d| d.pending) {
-                        let pe = m.st().mvar(p);
-                        stack.push(pe);
-                    }
-                }
-            }
-            E::Sort(l) => levels.push(l),
-            E::Const(_, us) => levels.extend_from_slice(m.st_ref().lv.list_get(us)),
-            E::App(f, x) => stack.extend([f, x]),
-            E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => stack.extend([d, b]),
-            E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
-            E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
-            _ => {}
-        }
-    }
-    let mut universe = FxHashSet::default();
-    let mut seen_levels = FxHashSet::default();
-    while let Some(l) = levels.pop() {
-        if !m.st_ref().lv.has_mvar(l) || !seen_levels.insert(l) { continue; }
-        match m.st_ref().lv.get(l) {
-            LNode::MVar(i) => {
-                universe.insert(i);
-                levels.extend(m.lassignment(i));
-            }
-            LNode::Succ(l) => levels.push(l),
-            LNode::Max(a, b) | LNode::IMax(a, b) => levels.extend([a, b]),
-            _ => {}
-        }
-    }
-    (out, universe)
+    crate::meta::projection::reachable(&mut rt.host.elab().m, roots.to_vec(), fresh, |j| {
+        j as usize >= known || skipped.contains(&j)
+    })
 }
 
 /// Add to `m` (consumed) the engine's universe metavariables Lean code has seen (those with Lean names) since
@@ -839,8 +816,12 @@ fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, v: (im::HashSet<u32>, im:
 
 /// Add engine metavariable `i`'s delayed assignment to `m` (consumed): `{ fvars, mvarIdPending }`.
 fn add_delayed<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32) -> R<O> {
-    let f = rt.host.sync.f;
     let d = rt.host.elab().m.delayed(i).unwrap().clone();
+    add_delayed_value(rt, m, i, &d)
+}
+
+fn add_delayed_value<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32, d: &crate::meta::Delayed) -> R<O> {
+    let f = rt.host.sync.f;
     let xs: Vec<O> = d
         .fvars
         .iter()
@@ -876,8 +857,11 @@ fn add_delayed<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32) -> R<O> {
 
 /// Add engine metavariable `i`'s declaration to `m` (consumed).
 fn add_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32) -> R<O> {
-    let f = rt.host.sync.f;
     let d = rt.host.elab().m.mdecl(i).clone();
+    add_captured_decl(rt, m, i, &d)
+}
+
+fn add_captured_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O, i: u32, d: &crate::meta::MVarDecl) -> R<O> {
     let name = mvar_name(&mut rt.host, i);
     let un = lean_name(&mut rt.host, d.user_name);
     let lctx = lean_lctx(rt, d.lctx)?;

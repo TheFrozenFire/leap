@@ -13,7 +13,6 @@ pub(super) struct Functions {
     has_errors: u32,
     all: u32,
     parts: u32,
-    scoped_parts: u32,
     core_get: u32,
     core_set: u32,
     command_get: u32,
@@ -28,13 +27,133 @@ impl Functions {
             has_errors: fun(rt, "Lean.MessageLog.hasErrors"),
             all: fun(rt, "Leap.allMessages"),
             parts: fun(rt, "Leap.messageParts"),
-            scoped_parts: fun(rt, "Leap.scopedMessageParts"),
             core_get: fun(rt, "Leap.coreStateMessages"),
             core_set: fun(rt, "Leap.setCoreMessages"),
             command_get: fun(rt, "Leap.commandStateMessages"),
             command_set: fun(rt, "Leap.setCommandMessages"),
         }
     }
+}
+
+/// An exception owns its suspended computation and, once observed, the message it produced.
+#[derive(Clone)]
+pub(crate) struct StructuredMessage(Rc<std::cell::RefCell<Diagnostic>>);
+
+enum Diagnostic {
+    Native(crate::meta::projection::DiagnosticContext, crate::meta::Msg),
+    Pending(env::State),
+    Ready(env::State),
+}
+
+impl StructuredMessage {
+    pub(crate) fn native(ctx: crate::meta::projection::DiagnosticContext, msg: crate::meta::Msg) -> Self {
+        Self(Rc::new(std::cell::RefCell::new(Diagnostic::Native(ctx, msg))))
+    }
+
+    /// Complete the reader at the native Meta to Elab boundary. The inference telescope and
+    /// the reachable assignments come from the exception even if inference has unwound.
+    pub(super) fn bind<C: Core>(
+        &self, rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax,
+    ) -> RuntimeResult<()> {
+        let pending = {
+            let current = self.0.borrow();
+            let Diagnostic::Native(ctx, msg) = &*current else { return Ok(()) };
+            let action = boundary::throw_action(rt, "", msg)?;
+            let mctx = env::State(state::captured_context(rt, ctx)?);
+            Self::pending(rt, reference, ctx.local, ctx.config, mctx, action)?
+        };
+        *self.0.borrow_mut() = Diagnostic::Pending(pending);
+        Ok(())
+    }
+
+    pub(super) fn needs_reader(&self) -> bool {
+        matches!(&*self.0.borrow(), Diagnostic::Native(..))
+    }
+
+    pub(super) fn capture<C: Core>(
+        rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, roots: &[Expr], action: env::State,
+    ) -> RuntimeResult<Self> {
+        let el = rt.host.elab();
+        let lctx = el.m.lctx();
+        let config = el.m.meta_config_key();
+        let mut roots = roots.to_vec();
+        for x in el.m.ctx_fvars(lctx) {
+            let decl = el.m.fdecl(x);
+            roots.push(decl.ty);
+            roots.extend(decl.val);
+        }
+        let mctx = env::State(state::capture(rt, &roots)?);
+        let pending = Self::pending(rt, reference, lctx, config, mctx, action)?;
+        Ok(Self(Rc::new(std::cell::RefCell::new(Diagnostic::Pending(pending)))))
+    }
+
+    fn pending<C: Core>(
+        rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, lctx: crate::meta::Ctx,
+        config: u64, mctx: env::State, action: env::State,
+    ) -> RuntimeResult<env::State> {
+        let el = rt.host.elab();
+        let (module, ns, exporting) = (el.module, el.scope.ns, el.exporting());
+        let environment = env::environment(rt, module)?;
+        let options = env::State(options::caller(rt)? as O);
+        let ns = env::State(syntax::lean_name(&mut rt.host, ns));
+        let opens = env::State(open_decls(&mut rt.host));
+        let ref_stx = env::State(syntax::to_lean(&mut rt.host, reference));
+        let insts = state::lean_insts(rt, lctx)?;
+        let lctx = state::lean_lctx(rt, lctx)?;
+        let traces = env::State(trace_classes());
+        let f = fun(rt, "Leap.mkPendingDiagnostic");
+        let pending = env::State(rt.call_borrowing(f, &[environment.0 as u64, options.0 as u64,
+            traces.0 as u64, ns.0 as u64, opens.0 as u64, ref_stx.0 as u64, lctx as u64,
+            insts as u64, mctx.0 as u64, config, exporting as u64,
+            action.0 as u64, bx(0) as u64])? as O);
+        env::retain_value(rt, pending.0).map(env::State)
+    }
+
+    pub(super) fn data<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
+        if self.needs_reader() {
+            let reference = rt.host.elab().get_ref().clone();
+            self.bind(rt, &reference)?;
+        }
+        let pending = match &*self.0.borrow() {
+            Diagnostic::Native(..) => unreachable!("bound diagnostic"),
+            Diagnostic::Ready(data) => return Ok(data.clone()),
+            Diagnostic::Pending(pending) => pending.clone(),
+        };
+        let out = isolated(rt, |rt| {
+            let f = fun(rt, "Leap.forceDiagnostic");
+            let r = rt.call_borrowing(f, &[pending.0 as u64, bx(0) as u64])?;
+            let out = env::State(env::est_value(rt, r as O, "a diagnostic")?);
+            env::retain_value(rt, out.0).map(env::State)
+        })?;
+        let (data, trees) = unsafe { (env::State::retain(ctor_get(out.0, 0)), info::lean_trees(ctor_get(out.0, 1))) };
+        rt.host.elab().push_lean_info_trees(trees);
+        *self.0.borrow_mut() = Diagnostic::Ready(data.clone());
+        Ok(data)
+    }
+}
+
+/// Resolve the names in an owned diagnostic against its own metavariable declarations. Lean's PPContext
+/// runs a fresh MetaM in IO, including when the native caller is already inside another MetaM.
+fn isolated<C: Core, T>(rt: &mut Rt<MetaHost<C>>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> RuntimeResult<T>) -> RuntimeResult<T> {
+    let el = rt.host.elab();
+    let (saved, lctx, depth) = (el.m.save(), el.m.lctx(), el.m.mctx_depth());
+    let pending = el.pending.clone();
+    let mut names = handles::Handles::default();
+    rt.host.hs.swap_context(&mut names);
+    let fresh = state::Sync::new(rt.host.sync.f);
+    let outer = std::mem::replace(&mut rt.host.sync, fresh);
+    let result = state::initial(rt, &[]).and_then(|base| { dec(base); f(rt) });
+    rt.host.sync.end_declaration();
+    rt.host.sync = outer;
+    rt.host.hs.swap_context(&mut names);
+    names.end_declaration();
+    let el = rt.host.elab();
+    el.m.restore(saved);
+    while el.m.mctx_depth() < depth { el.m.enter_depth(); }
+    while el.m.mctx_depth() > depth { el.m.exit_depth(); }
+    el.m.set_lctx(lctx);
+    el.pending = pending;
+    result
 }
 
 pub(in crate::elab) struct LeanMessage(env::State);
@@ -99,12 +218,10 @@ pub(super) fn resume_core<C: Core>(rt: &mut Rt<MetaHost<C>>, cell: O) -> Runtime
     Ok(initial)
 }
 
-pub(super) fn finish_core<C: Core>(rt: &mut Rt<MetaHost<C>>, initial: env::State, context: O, cell: O) -> RuntimeResult<()> {
+pub(super) fn finish_core<C: Core>(rt: &mut Rt<MetaHost<C>>, initial: env::State, cell: O) -> RuntimeResult<()> {
     let log = Caller::Core(cell).get(rt)?;
     if log.0 != initial.0 {
-        let opts = env::State(rt.call_borrowing(rt.host.fns.core_options, &[context as u64])? as O);
-        let env = env::State::retain(unsafe { ctor_get(*cell_val(cell), 0) });
-        install(rt, log.0, Some((env.0, opts.0)))?;
+        install(rt, log.0)?;
     }
     Ok(())
 }
@@ -146,12 +263,9 @@ pub(in crate::elab) fn has_errors<C: Core>(el: &Elab<C>) -> R<bool> {
     Ok(el.messages.has_errors())
 }
 
-fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O, context: Option<(O, O)>) -> RuntimeResult<Rc<Message>> {
+fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeResult<Rc<Message>> {
     let world = bx(0) as u64;
-    let parts = match context {
-        Some((env, opts)) => rt.call_borrowing(rt.host.fns.messages.scoped_parts, &[env as u64, opts as u64, message as u64, world]),
-        None => rt.call_borrowing(rt.host.fns.messages.parts, &[message as u64, world]),
-    }?;
+    let parts = isolated(rt, |rt| rt.call_borrowing(rt.host.fns.messages.parts, &[message as u64, world]))?;
     let result = env::State(parts as O);
     // `(severity, line, column, end position?, error name?, text)`.
     let (severity, line, column, end, name, text) = unsafe {
@@ -172,8 +286,10 @@ fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O, context: Option<(O, O)>
     Ok(Rc::new(Message { severity, line, column, end, name, text, lean: Some(LeanMessage(env::State::retain(message))) }))
 }
 
-fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O, context: Option<(O, O)>) -> RuntimeResult<()> {
-    let objs = env::State(rt.call_borrowing(rt.host.fns.messages.all, &[log as u64])? as O);
+fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O) -> RuntimeResult<()> {
+    // Lazy printers can close over declaration-local handles, including through a saved metavariable context.
+    let log = env::State(env::retain_value(rt, log)?);
+    let objs = env::State(rt.call_borrowing(rt.host.fns.messages.all, &[log.0 as u64])? as O);
     let known: FxHashMap<_, _> = rt.host.elab().messages.iter().filter_map(|m| {
         m.lean.as_ref().map(|l| (l.0.0, m.clone()))
     }).collect();
@@ -181,11 +297,11 @@ fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O, context: Option<(O, O)>) -
     for &m in boundary::objs(objs.0).iter() {
         let item = match known.get(&m) {
             Some(existing) => existing.clone(),
-            None => render(rt, m, context)?,
+            None => render(rt, m)?,
         };
         updated.push_shared(item);
     }
-    updated.lean = Some(LeanMessageLog(env::State::retain(log)));
+    updated.lean = Some(LeanMessageLog(log));
     rt.host.elab().messages = updated;
     Ok(())
 }
@@ -193,7 +309,7 @@ fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O, context: Option<(O, O)>) -
 pub(super) fn commit_prim<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> RuntimeResult<u64> {
     // Governs only the cost of importing a new immutable value. Equal contents at two addresses
     // take the same path as a changed log and produce the same messages.
-    if a[0] != a[1] { install(rt, a[1] as O, Some((a[2] as O, a[3] as O)))?; }
+    if a[0] != a[1] { install(rt, a[1] as O)?; }
     Ok(bx(0) as u64)
 }
 
@@ -202,9 +318,9 @@ pub(super) fn append<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeRe
     let new = env::State(rt.call_borrowing(rt.host.fns.messages.add, &[message as u64, old.0 as u64])? as O);
     // On a callback's first write its caller can already have messages of its own.
     if rt.host.message_scope.is_some() && rt.host.elab().messages.lean.is_none() {
-        return install(rt, new.0, None);
+        return install(rt, new.0);
     }
-    let item = render(rt, message, None)?;
+    let item = render(rt, message)?;
     let log = &mut rt.host.elab().messages;
     log.push_shared(item);
     log.lean = Some(LeanMessageLog(new));
@@ -215,6 +331,90 @@ pub(super) fn append<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeRe
 mod tests {
     use super::*;
     use crate::{env::{Env, Store}, syntax::{Info, Node, Syntax}};
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with LeapMeta"]
+    fn projection_error_keeps_the_inference_telescope_and_unsolved_type() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            use crate::meta::{Ctx, Ex, Meta as Native, MessagePart, Msg};
+            use crate::expr::{BI, E};
+            set_imports(&["Lean".into()]);
+            let mut el = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            diagnostic_file(&mut el, "Projection.lean", "example").unwrap();
+            let ty = el.m.new_type_mvar();
+            let E::MVar(id) = el.m.st.get(ty) else { unreachable!() };
+            let name = el.m.n("operand");
+            let operand = el.m.push_local(name, ty, None, BI::Default, false);
+            let struct_name = el.m.n("Prod");
+            let proj = el.m.st.mk(E::Proj(struct_name, 0, operand));
+            let expected = el.structured_message("projection error".into(), Msg::Parts(vec![
+                MessagePart::Text("invalid projection".into()), MessagePart::Indent(proj),
+                MessagePart::Text("\nfrom type".into()), MessagePart::Indent(ty),
+            ]));
+            let Ex::Error(actual) = el.m.infer(proj).unwrap_err() else { panic!("expected projection error") };
+            el.m.set_lctx(Ctx(0));
+            let prop = el.m.st.prop();
+            el.m.assign(id, prop);
+            el.log_at(&Syntax::missing(), Severity::Error, expected).unwrap();
+            el.log_at(&Syntax::missing(), Severity::Error, actual).unwrap();
+            let errors = el.command_logged_errors();
+            assert_eq!(errors.len(), 2);
+            assert!(errors[0].contains("operand"), "{}", errors[0]);
+            assert_eq!(errors[0], errors[1]);
+            assert_eq!(el.m.assignment(id), Some(prop));
+            assert_eq!(el.m.lctx(), Ctx(0));
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with LeapMeta"]
+    fn delayed_native_message_keeps_expression_and_universe_assignments() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            use crate::meta::{LeanThrow, MKind, Msg};
+            type Native = crate::meta::Meta;
+            set_imports(&["Lean".into()]);
+            let mut el = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            diagnostic_file(&mut el, "Capture.lean", "test").unwrap();
+            let prop = el.m.st.prop();
+            let u = el.m.new_lmvar();
+            let crate::level::LNode::MVar(uid) = el.m.st.lv.get(u) else { unreachable!() };
+            let sort = el.m.st.sort(u);
+            let var = el.m.new_mvar(sort, MKind::Natural);
+            let crate::expr::E::MVar(id) = el.m.st.get(var) else { unreachable!() };
+            let capture = |el: &mut Elab<Native>| el.structured_message("annotation mismatch".to_owned(),
+                Msg::Throw { lean: LeanThrow::IntroAnnotation, args: vec![var, sort, prop] });
+            let record = |el: &mut Elab<Native>, msg: crate::meta::ErrMsg| {
+                assert!(msg.structure().is_some(), "{msg}");
+                el.log_at(&Syntax::missing(), Severity::Error, msg).unwrap();
+                el.command_logged_errors().pop().unwrap()
+            };
+            let early = capture(&mut el);
+            let across_reset = capture(&mut el);
+            let capture_before = capture(&mut el);
+            let unassigned = record(&mut el, capture_before);
+            let one = el.m.st.lv.succ(crate::level::Level(0));
+            el.m.lassign_set(uid, one);
+            let with_level = capture(&mut el);
+            let capture_level = capture(&mut el);
+            let assigned_level = record(&mut el, capture_level);
+            el.m.assign(id, prop);
+            let late = capture(&mut el);
+            let capture_both = capture(&mut el);
+            let assigned_both = record(&mut el, capture_both);
+            assert_ne!(unassigned, assigned_level);
+            assert_ne!(assigned_level, assigned_both);
+            assert_eq!(record(&mut el, early.clone()), unassigned);
+            assert_eq!(record(&mut el, with_level), assigned_level);
+            assert_eq!(record(&mut el, late), assigned_both);
+            assert_eq!(el.m.assignment(id), Some(prop));
+            let assigned = el.m.lassignment(uid).unwrap();
+            let crate::level::LNode::Succ(zero) = el.m.st.lv.get(assigned) else { panic!("expected universe one") };
+            assert_eq!(el.m.st.lv.get(zero), crate::level::LNode::Zero);
+            el.reset();
+            assert_eq!(record(&mut el, across_reset), unassigned);
+            assert_eq!(record(&mut el, early), unassigned);
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with LeapMeta"]
@@ -249,13 +449,13 @@ mod tests {
             let checkpoint = el.save_elab();
             let mark = fun(rt, "Lean.MessageLog.markAllReported");
             let reported = env::State(rt.call_borrowing(mark, &[before.0 as u64]).unwrap() as O);
-            install(rt, reported.0, None).unwrap();
+            install(rt, reported.0).unwrap();
             assert!(el.has_errors().unwrap());
             let now = current(rt).unwrap();
             let rows = env::State(rt.call_borrowing(unreported, &[now.0 as u64]).unwrap() as O);
             assert_eq!(unsafe { array_size(rows.0) }, 0);
             let empty = env::State(rt.call(rt.host.fns.messages.empty, &[]).unwrap() as O);
-            install(rt, empty.0, None).unwrap();
+            install(rt, empty.0).unwrap();
             assert!(!el.has_errors().unwrap());
             el.restore_elab(&checkpoint);
             assert_eq!(current(rt).unwrap().0, before.0);
@@ -265,7 +465,7 @@ mod tests {
             assert_eq!(caller.get(rt).unwrap().0, after.0);
             assert_eq!(current(rt).unwrap().0, before.0);
 
-            install(rt, after.0, None).unwrap();
+            install(rt, after.0).unwrap();
             rt.host.elab = previous;
             assert_eq!(el.command_logged_errors(), ["warning", "term failed"]);
             assert_eq!(el.take_module_messages(), ["2:2-2:3: error: warning", "2:2-2:3: error: term failed"]);

@@ -69,6 +69,7 @@ impl<C: Core> Elab<C> {
         let mut result = f(self);
         if let Err(Ex::Error(msg)) = &mut result {
             msg.set_ref(&self.reference);
+            if let Err(error) = self.bind_meta_message(msg) { result = Err(error); }
         }
         if let Some(r) = outer { self.reference = r; }
         result
@@ -84,7 +85,8 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn log_lint(&mut self, option: crate::name::Name, reference: &Syntax, msg: MessageData) -> R<()> {
-        self.emit_message(reference, Severity::Warning, msg.in_context(self.m.lctx()), Some(option))
+        let msg = if msg.structure().is_some() { msg } else { self.structured_message(msg.into_text(), crate::meta::Msg::Text) };
+        self.emit_message(reference, Severity::Warning, msg, Some(option))
     }
 
     pub(crate) fn log_exception(&mut self, ex: &Ex) -> R<()> {

@@ -112,6 +112,6 @@ impl<C: Core> Elab<C> {
             suggestions.push(Format::text(&format!("{name} := {value}")));
         }
         let width = self.scope_option("format.inputWidth").and_then(|v| v.parse().ok()).unwrap_or(100);
-        Ok(msg.with_hint(self.m.lctx(), stx.clone(), "Add missing fields:".to_owned(), vec![layout.suggestion(suggestions, width)]))
+        Ok(self.with_message_hint(msg, stx.clone(), "Add missing fields:".to_owned(), vec![layout.suggestion(suggestions, width)]))
     }
 }

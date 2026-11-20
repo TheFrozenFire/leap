@@ -1532,7 +1532,7 @@ impl<C: Core> Elab<C> {
                 let text = format!("Type mismatch: Hypothesis `{}` has type\n  {}\nbut is expected to have type\n  {}\ndue to the provided type annotation",
                     self.show(fvar), self.show(original), self.show(annotated));
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::IntroAnnotation, args: vec![fvar, original, annotated] };
-                return Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())));
+                return Err(Ex::Error(self.structured_message(text, msg)));
             }
             let annotated = self.m.instantiate_mvars(annotated);
             let mut holes = self.m.get_mvars(annotated);
@@ -2183,7 +2183,7 @@ impl<C: Core> Elab<C> {
             }
             let goal = self.m.st().mvar(g);
             let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AssumptionFailed, args: vec![goal] };
-            Err(Ex::Error(crate::meta::ErrMsg::structured("Tactic `assumption` failed".into(), msg, lctx)))
+            Err(Ex::Error(self.structured_message("Tactic `assumption` failed".into(), msg)))
         })();
         self.m.set_lctx(saved_ctx);
         result

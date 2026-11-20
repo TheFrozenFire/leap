@@ -111,10 +111,6 @@ def coreOptions (ctx : Core.Context) : Options := ctx.options
 
 def commandOptions (s : Command.State) : Options := s.scopes.head!.opts
 
-/-- The text of message `m` in environment `env` with options `opts`, which its lazy parts read. -/
-def msgString (env : Environment) (opts : Options) (m : MessageData) : IO String :=
-  (MessageData.withContext { env, mctx := {}, lctx := {}, opts } m).toString
-
 /-- The heartbeat count the running command's budget starts from (`Core.Context.initHeartbeats`), the engine's. -/
 @[extern "leap_init_heartbeats"] opaque initHeartbeats : BaseIO Nat
 
@@ -144,8 +140,7 @@ def setFile (fileName input : String) : IO Unit :=
 @[extern "leap_current_messages"] opaque currentMessages : BaseIO MessageLog
 
 /-- Return the log of an interpreted frame to its native caller. -/
-@[extern "leap_commit_messages"] opaque commitMessages (initial final : MessageLog)
-    (env : Environment) (opts : Options) : BaseIO Unit
+@[extern "leap_commit_messages"] opaque commitMessages (initial final : MessageLog) : BaseIO Unit
 
 def coreStateMessages (s : Core.State) : MessageLog := s.messages
 def commandStateMessages (s : Command.State) : MessageLog := s.messages
@@ -169,12 +164,6 @@ def messageParts (m : Message) : BaseIO (Nat × Nat × Nat × Option (Nat × Nat
     | .error e => toString e
   let text := if m.caption == "" then text else m.caption ++ ":\n" ++ text
   return (sev, m.pos.line, m.pos.column, m.endPos.map (fun p => (p.line, p.column)), (errorNameOfKind? m.kind).map toString, text)
-
-/-- Render a diagnostic while its environment still has the scope in which it was logged.
-The structured message itself remains in the command log. -/
-def scopedMessageParts (env : Environment) (opts : Options) (m : Message) :
-    BaseIO (Nat × Nat × Nat × Option (Nat × Nat) × Option String × String) :=
-  messageParts { m with data := .withContext { env, mctx := {}, lctx := {}, opts } m.data }
 
 private def messageSeverity (n : Nat) : MessageSeverity :=
   match n with | 0 => .information | 1 => .warning | _ => .error
@@ -228,10 +217,9 @@ def throwInductiveFieldLevel (name : Name) (field e type : Expr) : MetaM Unit :=
 def throwInductiveCtorLevel (name : Name) (e type : Expr) : MetaM Unit := do
   throwError "Constructor `{name}` contains universe level metavariables at the expression{indentExpr (← Term.exposeLevelMVars e)}\nin the type{indentExpr (← Term.exposeLevelMVars type)}"
 
-/-- `k` in local context `lctx` with local instances `insts`: a native error raised as Lean raises it, by the Lean
-function that raises it, at the error's local context. -/
-def throwAt (lctx : LocalContext) (insts : LocalInstances) (k : MetaM Unit) : MetaM Unit :=
-  withLCtx lctx insts k
+/-- Raise an exception whose data already carries the context of its construction. -/
+def raiseDiagnostic (data : MessageData) : MetaM Unit := do
+  throw <| .error (← getRef) data
 
 /-- Construct a native edit using Lean's source ranges and pretty printer. -/
 def nativeHintSuggestion (replacement : Lean.Meta.Tactic.TryThis.SuggestionText) (span? : Option (Nat × Nat))
@@ -537,7 +525,7 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
       -- Named as a logged message is (`logMessage` adds the naming context), for the native caller's text.
       | .error ref msg => do
         let nc := { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
-        pure (.error (.error ref (MessageData.withNamingContext nc msg)))
+        pure (.error (.error ref (MessageData.withNamingContext nc (← addMessageContext msg))))
       | ex => pure (.error ex)
     addTraceAsMessages
     return r
@@ -548,7 +536,7 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
   match r with
   | .ok (((result, ts), ms), cs) =>
     setAuxDeclNGen cs.auxDeclNGen
-    commitMessages initial cs.messages cs.env coreCtx.options
+    commitMessages initial cs.messages
     return {
       result, env := cs.env, mctx := ms.mctx, nextMacroScope := cs.nextMacroScope, levelNames := ts.levelNames,
       pending := pendingOuts ts,
@@ -561,9 +549,9 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
 /-- What exception `e` is, for the native caller: an error (0) with its message, a postponement (1), a stuck
 unification (2), a rejected syntax (3), a command abort after logged errors (4), another internal exception (5), named, a
 tactic abort (6) or a term abort (7). -/
-def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat × String) := do
+def exceptionInfo (e : Exception) : IO (Nat × String) := do
   match e with
-  | .error .. => return (0, ← msgString env opts e.toMessageData)
+  | .error .. => return (0, ← e.toMessageData.toString)
   | .internal id _ =>
     if id == postponeExceptionId then return (1, "")
     if id == isDefEqStuckExceptionId then return (2, "")
@@ -584,15 +572,47 @@ def throwSimpaOccurs (term goal : Expr) : MetaM Unit :=
 def throwSimpaClose (proof goal : Expr) : MetaM Unit :=
   throwTacticEx `simpa goal.mvarId! m!"attempting to close the goal using{indentExpr proof}\nthis is often due to an occurs-check failure"
 
-/-- Log the structured message of a native operation using its captured context. -/
-def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (linter? : Option Name) (k : MetaM Unit) : IO (Out Unit) :=
+/-- The immutable reader and state in which a native exception arose, together with the operation
+that constructs its message. An unobserved exception never evaluates the operation. -/
+structure PendingDiagnostic where
+  core : Core.Context
+  metaCtx : Meta.Context
+  env : Environment
+  mctx : MetavarContext
+  action : MetaM Unit
+
+def mkPendingDiagnostic (env : Environment) (opts : Options) (traces : List Name) (ns : Name)
+    (opens : List OpenDecl) (ref : Syntax) (lctx : LocalContext) (insts : LocalInstances)
+    (mctx : MetavarContext) (configKey : UInt64) (exporting : Bool) (action : MetaM Unit) :
+    BaseIO PendingDiagnostic := do
+  let fo := keptFrameOptions opts traces
+  let (fileName, fileMap) ← fileRef.get
+  return {
+    core := { fileName, fileMap, ref, currNamespace := ns, openDecls := opens, options := fo.options,
+              maxRecDepth := fo.maxRecDepth, maxHeartbeats := fo.maxHeartbeats }
+    metaCtx := { lctx, localInstances := insts, keyedConfig := keptKeyedConfig configKey }
+    env := env.setExporting exporting, mctx, action }
+
+/-- Materialize an observed exception. Pretty printing of terms and goals remains lazy. -/
+def forceDiagnostic (d : PendingDiagnostic) : IO (MessageData × Array InfoTree) := do
+  let make : MetaM MessageData := do
+    try d.action catch
+      | .error _ msg =>
+        let nc := { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
+        return .withNamingContext nc (← addMessageContext msg)
+      | ex => throw ex
+    throwError "native diagnostic operation returned without throwing"
+  let ctx := { d.core with initHeartbeats := ← initHeartbeats }
+  let (msg, st) ← (make.run' d.metaCtx { mctx := d.mctx }).toIO ctx
+    { env := d.env, ngen := { namePrefix := `_pp_uniq } }
+  return (msg, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment))
+
+/-- Emit the already contextualized message at its reporting location. -/
+def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (linter? : Option Name) (data : MessageData) : IO (Out Unit) :=
   runFrame s do
-    try k catch
-      | .error ref msg =>
-        match linter? with
-        | some opt => Linter.logLint ⟨opt, true⟩ ref msg
-        | none => logAt ref msg (messageSeverity severity)
-      | ex => logException ex
+    match linter? with
+    | some opt => Linter.logLint ⟨opt, true⟩ (← getRef) data
+    | none => logAt (← getRef) data (messageSeverity severity)
 
 /-- Report the inductive universe inference warning with the command's pretty-printing options. -/
 def inductiveUniverseWarning (s : FrameSpec) (levels : Array Level) : IO (Out Unit) := runFrame s do
@@ -1009,13 +1029,13 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
   match ← (run.run ctx |>.run st).toBaseIO with
   | .ok (false, _) => return none
   | .ok (true, st) =>
-    commitMessages initial st.messages st.env st.scopes.head!.opts
+    commitMessages initial st.messages
     -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
     let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes
     return some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment), scopes)
   | .error e =>
     let msg : Message := { fileName := ctx.fileName, pos := ⟨1, 0⟩, severity := .error, data := e.toMessageData }
-    commitMessages initial (initial.add msg) s.env st.scopes.head!.opts
+    commitMessages initial (initial.add msg)
     return some (s.env, s.nextMacroScope, #[], none)
 
 /-! Records of what a command adds to extensions, in the format of the term-elab exporter's `meta` records
@@ -2127,7 +2147,6 @@ inductive StructureTracePart where
   | expanded (fs : Array (Name × TraceField))
   | values (fs : Array (Name × Expr))
   | defaultVal (e : Expr) (deps : Array Name)
-  | raised (lctx : LocalContext) (insts : LocalInstances) (act : MetaM Unit)
   | exception (ex : Exception)
 
 private def StructureTracePart.message : StructureTracePart → TermElabM MessageData
@@ -2156,9 +2175,6 @@ private def StructureTracePart.message : StructureTracePart → TermElabM Messag
   | .defaultVal e deps => do
     let deps : NameSet := deps.foldl (init := {}) fun s n => s.insert n
     return inlineExpr e ++ (if deps.isEmpty then m!"" else m!"(depends on fields {deps.toArray})")
-  | .raised lctx insts act => do
-    try withLCtx lctx insts act catch ex => return ex.toMessageData
-    return .nil
   | .exception ex => return ex.toMessageData
 
 /-- Result, time counters and children of a native execution of a traced action. -/

@@ -201,7 +201,7 @@ impl<C: Core> Elab<C> {
     fn struct_inst_name(&mut self, expected: Option<Expr>, srcs: &[ExplicitSource]) -> R<(Name, Option<Expr>)> {
         let type_error = |me: &Self, message: &str, ty: Expr| {
             let parts = vec![MessagePart::Text(message.into()), MessagePart::Indent(ty)];
-            Ex::Error(crate::meta::ErrMsg::from_parts(parts, me.m.lctx(), |e| me.show(e)))
+            Ex::Error(me.message_from_parts(parts))
         };
         let expected = expected.map(|t| self.m.instantiate_mvars(t));
         match expected {
@@ -318,7 +318,7 @@ impl<C: Core> Elab<C> {
         }
         let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(flat));
         let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownConstant(flat), args: Vec::new() };
-        Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())))
+        Err(Ex::Error(self.structured_message(text, msg)))
     }
 
     /// `instantiateValueLevelParams` for flat constructors and field defaults uses definition and theorem bodies.
@@ -787,7 +787,7 @@ impl<C: Core> Elab<C> {
                         if let Some(mut msg) = mismatch {
                             let label = format!("parent field `{}`", self.m.st_ref().names.display(name));
                             msg.insert(0, MessagePart::Text(if matches!(msg.first(), Some(MessagePart::TypeMismatch(..))) { label + " " } else { label }));
-                            return Err(Ex::Error(crate::meta::ErrMsg::from_parts(msg, self.m.lctx(), |e| self.show(e))));
+                            return Err(Ex::Error(self.message_from_parts(msg)));
                         }
                         self.inst_trace(&[Part::Text("field `"), Part::Name(name), Part::Text("` from parent `"), Part::Expr(ty),
                             Part::Text("` is definitionally equal to existing inferred field")])?;
@@ -927,7 +927,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn struct_field_type_error(&mut self, prefix: String, lean: crate::meta::LeanThrow, actual: Expr, expected: Expr) -> Ex {
         let text = format!("{prefix} has type\n  {}\nbut is expected to have type\n  {}", self.show(actual), self.show(expected));
         let msg = crate::meta::Msg::Throw { lean, args: vec![actual, expected] };
-        Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx()))
+        Ex::Error(self.structured_message(text, msg))
     }
 
     /// Missing fields come from the first source with the field. Nested fields keep every such
@@ -1111,7 +1111,7 @@ impl<C: Core> Elab<C> {
         let names: Vec<_> = missing.iter().map(|(name, _)| format!("`{name}`")).collect();
         let header = format!("Fields missing: {}", names.join(", "));
         reasons.insert(0, MessagePart::Text(header));
-        let message = crate::meta::ErrMsg::from_parts(reasons, self.m.lctx(), |e| self.show(e));
+        let message = self.message_from_parts(reasons);
         let message = self.missing_fields_hint(message, stx, &missing)?;
         if !self.err_to_sorry { return Err(Ex::Error(message)); }
         for p in pending {

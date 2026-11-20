@@ -3,7 +3,7 @@ use crate::{
     core::Core,
     expr::{BI, E, Expr},
     level::LevelStore,
-    meta::{Ctx, ErrMsg, LeanThrow, LevelErrorSite, Msg, R},
+    meta::{Ctx, LeanThrow, LevelErrorSite, Msg, R},
     syntax::Syntax,
 };
 use super::{Elab, log::Severity};
@@ -42,9 +42,10 @@ impl<C: Core> Elab<C> {
                     let outer = self.m.lctx();
                     self.m.set_lctx(entry.ctx);
                     let text = format!("{}\n  {}", entry.site.label(&self.m.st_ref().names), self.show(expr));
-                    self.m.set_lctx(outer);
                     let msg = Msg::Throw { lean: LeanThrow::UnassignedLevels(entry.site), args: vec![expr] };
-                    self.log_at(&entry.reference, Severity::Error, ErrMsg::structured(text, msg, entry.ctx))?;
+                    let message = self.with_ref(&entry.reference, |me| Ok(me.structured_message(text, msg)));
+                    self.m.set_lctx(outer);
+                    self.log_at(&entry.reference, Severity::Error, message?)?;
                 }
             }
         }
@@ -103,7 +104,7 @@ impl<C: Core> Elab<C> {
         let location = if matches!(diagnostic, LeanThrow::DeclarationValueLevel(_)) { "in the declaration body" } else if field.is_some() { "in its type" } else { "in the type" };
         let text = format!("{subject} contains universe level metavariables at the expression\n  {}\n{location}\n  {}", self.show(offending), self.show(ty));
         let args = field.into_iter().chain([offending, ty]).collect();
-        let msg = ErrMsg::structured(text, Msg::Throw { lean: diagnostic, args }, self.m.lctx());
+        let msg = self.structured_message(text, Msg::Throw { lean: diagnostic, args });
         self.m.set_lctx(outer);
         Err(crate::meta::Ex::Error(msg))
     }

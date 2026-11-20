@@ -28,7 +28,7 @@ impl<C: Core> Elab<C> {
                 let preview = Syntax::node(ctor.kind(), vec![mods, ctor.arg(3)]);
                 let edit = crate::meta::HintSuggestion::text("", range)
                     .with_title("Delete `private` modifier").with_preview(preview);
-                msg = msg.with_hint(self.m.lctx(), ctor.clone(), "Remove `private` modifier from constructor", vec![edit]);
+                msg = self.with_message_hint(msg, ctor.clone(), "Remove `private` modifier from constructor".into(), vec![edit]);
             }
             return Err(Ex::Error(msg));
         }
@@ -115,7 +115,7 @@ impl<C: Core> Elab<C> {
                     let text = format!("Mismatched inductive type parameter in\n  {}\nThe provided argument\n  {}\nis not definitionally equal to the expected parameter\n  {}\n\nNote: The value of parameter `{}` must be fixed throughout the inductive declaration. Consider making this parameter an index if it must vary.",
                         self.show(e), self.show(*arg), self.show(param), self.show(param));
                     let msg = Msg::Throw { lean: LeanThrow::InductiveParamMismatch, args: vec![e, *arg, param] };
-                    return Err(Ex::Error(ErrMsg::structured(text, msg, self.m.lctx())));
+                    return Err(Ex::Error(self.structured_message(text, msg)));
                 }
                 *arg = param;
             }
@@ -124,7 +124,7 @@ impl<C: Core> Elab<C> {
                 let text = format!("Missing parameter(s) in occurrence of inductive type: In the expression\n  {}\nfound\n  {}\nbut expected all parameters to be specified:\n  {}\n\nNote: All occurrences of an inductive type in the types of its constructors must specify its fixed parameters. Only indices can be omitted in a partial application of the type constructor.",
                     self.show(parent), self.show(e), self.show(expected));
                 let msg = Msg::Throw { lean: LeanThrow::InductiveParamMissing, args: vec![parent, e, expected] };
-                return Err(Ex::Error(ErrMsg::structured(text, msg, self.m.lctx())));
+                return Err(Ex::Error(self.structured_message(text, msg)));
             }
             self.m.st().apps(head, &args)
         } else {

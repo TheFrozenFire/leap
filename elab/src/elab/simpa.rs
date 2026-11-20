@@ -83,7 +83,7 @@ impl<C: Core> Elab<C> {
         if self.m.occurs_mvar(g, term) {
             let goal = self.m.st().mvar(g);
             let text = format!("Occurs check failed: Expression\n  {}\ncontains the goal {}", self.show(term), self.show(goal));
-            return Err(Ex::Error(ErrMsg::structured(text, Msg::Throw { lean: LeanThrow::SimpaOccurs, args: vec![term, goal] }, self.m.lctx())));
+            return Err(Ex::Error(self.structured_message(text, Msg::Throw { lean: LeanThrow::SimpaOccurs, args: vec![term, goal] })));
         }
         let copy = self.new_goal_of(g, target);
         let h = self.m.n("h");
@@ -107,7 +107,7 @@ impl<C: Core> Elab<C> {
             if !compatible? {
                 let text = format!("Type mismatch: After simplification, term\n  {}\nhas type\n  {}\nbut is expected to have type\n  {}", self.show(term), self.show(actual), self.show(target));
                 let msg = Msg::Throw { lean: LeanThrow::SimpaMismatch, args: vec![term, target, actual, proof] };
-                return Err(Ex::Error(ErrMsg::structured(text, msg, self.m.lctx())));
+                return Err(Ex::Error(self.structured_message(text, msg)));
             }
             let mut pending = self.m.get_mvars(term);
             pending.retain(|&id| id >= mark);
@@ -117,7 +117,7 @@ impl<C: Core> Elab<C> {
                 let goal = self.render_goals(&[next], "Leap.tacticGoalsMessage").map_err(crate::meta::Ex::error)?;
                 let text = format!("Tactic `simpa` failed: attempting to close the goal using\n  {}\nthis is often due to an occurs-check failure\n\n{goal}", self.show(proof));
                 let msg = Msg::Throw { lean: LeanThrow::SimpaClose, args: vec![proof, self.m.st().mvar(next)] };
-                return Err(Ex::Error(ErrMsg::structured(text, msg, self.m.lctx())));
+                return Err(Ex::Error(self.structured_message(text, msg)));
             }
             goals.remove(0);
         } else if let E::FVar(h) = self.m.st_ref().get(term) {
@@ -144,7 +144,7 @@ impl<C: Core> Elab<C> {
         let mut msg = ErrMsg::from("`simp` already closes the goal");
         if valid {
             let suggestion = HintSuggestion::syntax(self.m.n("tactic"), replacement).without_diff();
-            msg = msg.with_hint(self.m.lctx(), stx.clone(), "Use `simp` instead of `simpa`:", vec![suggestion]);
+            msg = self.with_message_hint(msg, stx.clone(), "Use `simp` instead of `simpa`:".into(), vec![suggestion]);
         }
         let option = self.m.n("linter.unnecessarySimpa");
         self.log_lint(option, stx, msg)

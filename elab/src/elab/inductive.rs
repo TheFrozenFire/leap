@@ -1486,7 +1486,7 @@ impl<C: Core> Elab<C> {
                     let header = format!("failed to generate projection `{}` for the 'Prop'-valued type `{}`, field must be a proof, but it has type",
                         names.display(name), names.display(s));
                     let parts = vec![crate::meta::MessagePart::Text(header), crate::meta::MessagePart::Indent(d)];
-                    return Err(crate::meta::Ex::Error(crate::meta::ErrMsg::from_parts(parts, el.m.lctx(), |e| el.show(e))));
+                    return Err(crate::meta::Ex::Error(el.message_from_parts(parts)));
                 }
                 let ty = el.m.mk_forall(&args, d)?;
                 let ty = el.with_binder_infos(ty, &bis);

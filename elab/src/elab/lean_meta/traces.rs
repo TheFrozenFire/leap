@@ -121,13 +121,10 @@ impl Part<'_> {
                 return Ok(syntax::mk(14, &[handles::expr(host, e), ns]));
             }
             Self::Exception(e) => {
-                if let crate::meta::Ex::Error(msg) = e && let Some(t) = boundary::throw_of(rt, msg)? {
-                    return Ok(syntax::mk(15, &[t.lctx.into_object(), t.insts.into_object(), t.k.into_object()]));
-                }
                 let except = env::State(boundary::ex_error(rt, e.clone())? as O);
                 let ex = unsafe { ctor_get(except.0, 0) };
                 inc(ex);
-                (16, ex)
+                (15, ex)
             }
         };
         Ok(syntax::mk(tag, &[field]))
@@ -214,7 +211,6 @@ impl<C: Core> Elab<C> {
                     match f { Field::Source(e) => roots.push(*e), Field::Nested(_, es) => roots.extend(es), _ => {} }
                 },
                 Part::Values(vs) => roots.extend(vs.values()),
-                Part::Exception(crate::meta::Ex::Error(msg)) => if let Some(m) = msg.structure() { roots.extend(m.base.roots().iter().copied()); },
                 Part::Defaults(ds) => roots.extend(ds.iter().map(|d| d.2)),
                 _ => {}
             }

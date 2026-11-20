@@ -363,12 +363,12 @@ impl<C: Core> Elab<C> {
             _ => None,
         };
         let projection_error = |el: &Self, reason: String| {
-            use crate::meta::{ErrMsg, MessagePart};
+            use crate::meta::MessagePart;
             let parts = vec![
                 MessagePart::Text(format!("AppBuilder for `mkProjection`, {reason}")),
                 MessagePart::Indent(s), MessagePart::Text("\nhas type".into()), MessagePart::Indent(t),
             ];
-            Ex::Error(ErrMsg::from_parts(parts, el.m.lctx(), |e| el.show(e)))
+            Ex::Error(el.message_from_parts(parts))
         };
         let Some((info, us)) = structure else {
             return Err(projection_error(self, "structure expected".into()));
