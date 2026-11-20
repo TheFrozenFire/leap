@@ -80,14 +80,17 @@ impl<C: Core> Elab<C> {
             } else {
                 self.elab_ensuring(&stx.arg(1).arg(0), Some(ret.ty))?
             };
+            self.elab_as_syntactically_dead(ctx, dec)?;
             return (ret.k)(self, ctx, e);
         }
         if k == kk.do_break {
             let Some(b) = ctx.ci.brk.clone() else { return err("`break` must be nested inside a loop") };
+            self.elab_as_syntactically_dead(ctx, dec)?;
             return b(self, ctx);
         }
         if k == kk.do_continue {
             let Some(c) = ctx.ci.cont.clone() else { return err("`continue` must be nested inside a loop") };
+            self.elab_as_syntactically_dead(ctx, dec)?;
             return c(self, ctx);
         }
         if k == kk.do_for {

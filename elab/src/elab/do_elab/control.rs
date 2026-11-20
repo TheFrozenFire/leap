@@ -464,7 +464,9 @@ impl<C: Core> Elab<C> {
             let i2 = self.mk_inst_mvar(c2)?;
             body = self.mk_const_app("tryFinally", &[mi.u, mi.v], &[mi.m, fw.lifted_ty, beta, i1, i2, body, f]);
         }
-        let rc = self.stack_restore_cont(ctx, &fw.layers, fw.orig.clone())?;
+        let mut rc = self.stack_restore_cont(ctx, &fw.layers, fw.orig.clone())?;
+        let k = rc.k;
+        rc.k = Rc::new(move |me, ctx| me.continue_after_region(ctx, &k, info.no_fallthrough));
         self.mk_bind_unless_pure(ctx, rc, body)
     }
 

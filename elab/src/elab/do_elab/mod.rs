@@ -64,9 +64,17 @@ impl<C: Core> Clone for ContInfo<C> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CodeLiveness {
+    Alive,
+    DeadSyntactically,
+    DeadSemantically,
+}
+
 /// Lean's `Do.Context`.
 struct DoCtx<C: Core> {
     mi: MonadInfo,
+    liveness: CodeLiveness,
     /// The `mut` variables in declaration order.
     muts: Rc<Vec<MutVar>>,
     /// The result type of the current block.
@@ -76,7 +84,7 @@ struct DoCtx<C: Core> {
 
 impl<C: Core> Clone for DoCtx<C> {
     fn clone(&self) -> Self {
-        DoCtx { mi: self.mi, muts: self.muts.clone(), block_ty: self.block_ty, ci: self.ci.clone() }
+        DoCtx { mi: self.mi, liveness: self.liveness, muts: self.muts.clone(), block_ty: self.block_ty, ci: self.ci.clone() }
     }
 }
 
@@ -107,7 +115,7 @@ impl<C: Core> Elab<C> {
                 me.mk_pure_app(ctx, t, x)
             }),
         };
-        let ctx = DoCtx { mi, muts: Rc::new(Vec::new()), block_ty: ty, ci: Rc::new(ContInfo { ret, brk: None, cont: None }) };
+        let ctx = DoCtx { mi, liveness: CodeLiveness::Alive, muts: Rc::new(Vec::new()), block_ty: ty, ci: Rc::new(ContInfo { ret, brk: None, cont: None }) };
         let cont = self.pure_cont(ty);
         self.elab_do_seq(&ctx, &stx.arg(1), cont, true)
     }
@@ -238,6 +246,10 @@ impl<C: Core> Elab<C> {
     /// `pure (α := α) e` (`DoOps.default.mkPureApp`).
     fn mk_pure_app(&mut self, ctx: &DoCtx<C>, a: Expr, e: Expr) -> R<Expr> {
         let MonadInfo { m, u, v } = ctx.mi;
+        if ctx.liveness == CodeLiveness::DeadSyntactically {
+            let ty = self.monad_app(ctx, a);
+            return Ok(self.m.new_mvar(ty, MKind::Natural));
+        }
         let l = self.m.st().lv.succ(u);
         let s = self.m.st().sort(l);
         let a = self.ensure_has_type(Some(s), a)?;
@@ -358,6 +370,33 @@ impl<C: Core> Elab<C> {
         let dec = self.ensure_unit(ctx, dec)?;
         let (t, v) = (self.punit(ctx), self.punit_unit(ctx));
         self.map_let_decl_zeta(dec.name, t, v, |me| (dec.k)(me, ctx))
+    }
+
+    /// Visit the continuation after a jump for its warnings. Its terms, assignments,
+    /// diagnostics of other severities and environment changes are speculative.
+    fn elab_as_syntactically_dead(&mut self, ctx: &DoCtx<C>, dec: DoCont<C>) -> R<()> {
+        self.with_new_mctx_depth(|me| {
+            let outer = me.m.lctx();
+            let ty = me.fresh_result_type(ctx);
+            let result = me.m.push_local(dec.name, ty, None, BI::Default, false);
+            let id = me.m.fvar_id(result);
+            me.m.set_impl_detail(id);
+            let ctx = DoCtx { liveness: CodeLiveness::DeadSyntactically, ..ctx.clone() };
+            let saved = me.save_elab();
+            let outcome = me.isolate_messages().map(|()| {
+                let _ = (dec.k)(me, &ctx);
+                std::mem::take(&mut me.messages)
+            });
+            me.restore_elab(&saved);
+            me.m.set_lctx(outer);
+            me.append_warning_messages(outcome?)
+        })
+    }
+
+    /// Run the continuation after a control-flow region in its computed liveness.
+    fn continue_after_region(&mut self, ctx: &DoCtx<C>, k: &DoK<C>, no_fallthrough: bool) -> R<Expr> {
+        let liveness = if no_fallthrough { CodeLiveness::DeadSemantically } else { CodeLiveness::Alive };
+        k(self, &DoCtx { liveness, ..ctx.clone() })
     }
 
     /// `DoElemCont.mkBindUnlessPure`: `e >>= fun dec.name => dec.k`, contracted when the continuation is `pure` of its
@@ -485,7 +524,7 @@ impl<C: Core> Elab<C> {
                 for (v, &t) in muts.iter().zip(&tys) {
                     xs.push(self.m.push_local(v.name, t, None, BI::Default, false));
                 }
-                let e = (nondup.k)(self, ctx)?;
+                let e = self.continue_after_region(ctx, &nondup.k, info.no_fallthrough)?;
                 self.m.mk_lambda(&xs, e)
             })();
             self.m.set_lctx(saved);
@@ -654,6 +693,26 @@ impl<C: Core> Elab<C> {
 
     /// `elabDoElem`: the element's macro expanded, its nested actions lifted, then its elaborator.
     fn elab_do_elem(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>, catch_postpone: bool) -> R<Expr> {
+        self.with_ref(stx, |me| match ctx.liveness {
+            CodeLiveness::DeadSyntactically => {
+                me.log_at(stx, super::log::Severity::Warning, "This `do` element and its control-flow region are dead code. Consider removing it.".into())?;
+                let ty = me.monad_app(ctx, ctx.block_ty);
+                let goal = me.m.new_mvar(ty, MKind::Natural);
+                let name = me.m.n("deadCode");
+                let id = me.mvar_id(goal);
+                me.m.set_mvar_user_name(id, name);
+                Ok(goal)
+            }
+            CodeLiveness::DeadSemantically => {
+                me.log_at(stx, super::log::Severity::Warning, "This `do` element and its control-flow region are dead code. Consider refactoring your code to remove it.".into())?;
+                let live = DoCtx { liveness: CodeLiveness::Alive, ..ctx.clone() };
+                me.elab_live_do_elem(&live, stx, dec, catch_postpone)
+            }
+            CodeLiveness::Alive => me.elab_live_do_elem(ctx, stx, dec, catch_postpone),
+        })
+    }
+
+    fn elab_live_do_elem(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>, catch_postpone: bool) -> R<Expr> {
         if let Some(r) = self.lean_meta_expand_macro(stx) {
             let s = r.map_err(Ex::error)?;
             return self.elab_do_elem(ctx, &s, dec, catch_postpone);

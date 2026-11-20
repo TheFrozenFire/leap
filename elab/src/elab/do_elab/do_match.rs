@@ -154,7 +154,7 @@ impl<C: Core> Elab<C> {
         };
         let dec = DoCont { ty: gamma, ..dec };
         let ci = super::ContInfo { ret: super::ReturnCont { ty: gamma, k: ctx.ci.ret.k.clone() }, brk: ctx.ci.brk.clone(), cont: ctx.ci.cont.clone() };
-        let ctx = DoCtx { mi: ctx.mi, muts: ctx.muts.clone(), block_ty: gamma, ci: Rc::new(ci) };
+        let ctx = DoCtx { block_ty: gamma, ci: Rc::new(ci), ..ctx.clone() };
         self.elab_do_seq(&ctx, seq, dec, true)
     }
 
