@@ -1170,10 +1170,10 @@ impl Meta {
     pub fn is_type_correct(&mut self, e: Expr) -> bool {
         self.check(e).is_ok()
     }
-    /// Type-check `e` (Lean's `Meta.check`).
+    /// Type-check `e` (Lean's `Meta.check`, at its default transparency `all`).
     pub fn check(&mut self, e: Expr) -> R<()> {
         let mut seen = rustc_hash::FxHashSet::default();
-        self.check_go(e, &mut seen)
+        self.with_transparency(super::Transparency::All, |m| m.check_go(e, &mut seen))
     }
     fn check_go(&mut self, e: Expr, seen: &mut rustc_hash::FxHashSet<Expr>) -> R<()> {
         if !seen.insert(e) {

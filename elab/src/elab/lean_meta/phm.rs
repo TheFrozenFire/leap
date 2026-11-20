@@ -113,6 +113,15 @@ pub unsafe fn phm_find<E>(mut node: O, mut hash: u64, mut equal: impl FnMut(O) -
     }
 }
 
+/// Lookup in a map keyed by a metavariable or free variable ID (a one-field name wrapper).
+pub(super) fn id_value(map: O, id: O) -> lean_rt::interp::R<Option<O>> {
+    unsafe {
+        let hash = lean_rt::name::mix_hash(0, lean_rt::name::name_hash(id));
+        phm_find(map, hash, |other| Ok(lean_rt::name::name_eq(id, other)))
+            .map(|entry| entry.map(|(_, decl)| decl))
+    }
+}
+
 /// Lean's `eraseAux`, consuming the map and borrowing the key. A unary child is promoted into its
 /// parent's entry; collision arrays retain the order of their remaining keys and values.
 pub unsafe fn phm_erase<K: Keys>(keys: &mut K, node: O, hash: u64, key: O) -> Result<O, K::Error> {
