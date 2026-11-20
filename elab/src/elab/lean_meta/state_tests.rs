@@ -186,6 +186,17 @@ fn check_binding_context() {
     let y = rt.host.hs.fvar_of[&NameKey(id)];
     assert_ne!(y, x);
     assert_eq!(elab.m.fdecl(y).ty, ty1);
+    // Expr.equal and Expr.eqv observe the FVarId of nested occurrences.
+    let [left, right] = [x, y].map(|id| {
+        let local = elab.m.st.fvar(id);
+        let app = elab.m.st.app(local, prop);
+        expr(&mut rt.host, app)
+    });
+    for binders in [true, false] {
+        assert_eq!(super::super::boundary::eq_go(rt, &[left as u64, right as u64], binders).unwrap(), 1);
+    }
+    dec(left);
+    dec(right);
     // Each context names its own declaration.
     to_ctx(rt, contexts[0]).unwrap();
     assert_eq!(rt.host.hs.fvar_of[&NameKey(id)], x);

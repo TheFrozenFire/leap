@@ -1160,6 +1160,9 @@ fn eq_terms<C: Core>(rt: &mut Rt<H<C>>, x: Expr, y: Expr, binders: bool) -> bool
             continue;
         }
         match (st.get(x), st.get(y)) {
+            (E::FVar(a), E::FVar(b)) => {
+                if !st.same_fvar(a, b) { return false; }
+            }
             (E::App(f, a), E::App(g, b)) => todo.extend([(f, g), (a, b)]),
             (E::Lam(n, bi, t, b), E::Lam(m, bj, u, c)) | (E::Pi(n, bi, t, b), E::Pi(m, bj, u, c)) => {
                 if binders && (n != m || bi != bj) {
