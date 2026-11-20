@@ -1891,6 +1891,11 @@ def equationOptions (env : Environment) (decl : Name) : Array (String × String)
     opts := opts.insert key value
   return Meta.eqnAffectingOptions.map fun o => (o.name.toString, toString (o.get opts))
 
+/-- Mark the source definitions and their packed fixed point in the recursion extension. -/
+def markRecursivePreDefs : Command.CommandElab := fun names => Command.liftCoreM do
+  for id in names.getArgs do
+    Meta.markAsRecursive id.getId
+
 /-- Save equation-affecting options and enable the clique's realizations in elaboration order. -/
 def finishPreDefRealizations : Command.CommandElab := fun actions => Command.liftTermElabM do
   for action in actions.getArgs do

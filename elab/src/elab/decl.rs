@@ -58,9 +58,14 @@ pub struct Elaborated {
     pub groups: Vec<PreDefGroup>,
 }
 
+#[derive(Default)]
 pub struct PreDefGroup {
     pub members: Vec<(Name, Vec<Syntax>)>,
     pub realizations: Vec<PreDefRealization>,
+    /// Structural and fixed-point translations mark their source definitions as recursive.
+    pub recursive: bool,
+    /// The separate packed fixed point, when the source definitions wrap one.
+    pub packed: Option<Name>,
 }
 
 /// Operations on a predefinition's equation options and saved environment, in publication order.

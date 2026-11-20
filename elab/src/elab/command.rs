@@ -569,6 +569,7 @@ impl<C: Core> Elab<C> {
         let previous = std::mem::replace(&mut self.decl_attrs, true);
         let result = (|| {
             for group in el.groups {
+                self.begin_predef_group(&group)?;
                 for (name, attrs) in &group.members {
                     if let Some(cmd) = source(*name) {
                         self.decl_modifiers(cmd, *name)?;
@@ -874,6 +875,21 @@ impl<C: Core> Elab<C> {
             let applied = self.apply_decl_attrs_at(n, a, true);
             self.decl_attrs = false;
             applied?;
+        }
+        Ok(())
+    }
+
+    /// Publish `recExt` before a declaration's attributes or realization environment can observe it.
+    pub(super) fn begin_predef_group(&mut self, group: &super::decl::PreDefGroup) -> R<()> {
+        if !group.recursive { return Ok(()); }
+        if super::lean_meta::in_file_build() {
+            let names = group.packed.into_iter().chain(group.members.iter().map(|(n, _)| *n));
+            let args = Syntax::node(self.k.null, names.map(Syntax::ident).collect());
+            self.lean_builtin_command("Leap.markRecursivePreDefs", "mark recursive declarations", false, &args.to_stx())?;
+        }
+        if let Some(packed) = group.packed {
+            let attrs: Vec<_> = group.members[0].1.iter().filter(|a| self.attr_inst_name(a) != "implemented_by").cloned().collect();
+            self.apply_decl_attrs_at(packed, &attrs, false)?;
         }
         Ok(())
     }
