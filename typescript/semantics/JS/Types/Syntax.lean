@@ -23,7 +23,9 @@ def Expr.unnamed : Expr → Bool
 
 mutual
 
-/-- An expression of the fragment. -/
+/-- An expression of the fragment. The block stays structurally recursive, as proofs unfold it
+definitionally (`FragmentExpr (.unary op e)` as `FragmentExpr e`): a clause calling a helper on the
+same term makes it well-founded. -/
 def Expr.inFragment : Expr → Bool
   | .num _ | .str _ | .bool _ | .null | .undefined | .ident _ | .this => true
   | .template _ subs => Expr.listInFragment subs

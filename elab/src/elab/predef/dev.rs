@@ -838,7 +838,8 @@ fn deps_under_find<C: Core>(e: &mut Elab<C>, target: Name, es: &[Expr]) -> Vec<c
     deps.iter().map(|&c| e.m.find(c).cloned().unwrap()).collect()
 }
 
-/// Whether `a` and `b` are equal up to binder names and binder infos.
+/// Whether `a` and `b` are equal up to binder names and binder infos. The let/have flag is not compared: stock's
+/// environment exports have `nondep := false` on every let.
 fn alpha_eq(st: &crate::env::Store, a: Expr, b: Expr, seen: &mut rustc_hash::FxHashSet<(Expr, Expr)>) -> bool {
     if a == b || !seen.insert((a, b)) {
         return true;
