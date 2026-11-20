@@ -1139,6 +1139,21 @@ impl<C: Core> Elab<C> {
     /// abbreviation or has binders, a type, equations or `private` written `x := v`), else
     /// `expandStructInstExpectedType` (`{ … : T }` as `({ … } : T)`); `None` when neither applies.
     pub(in crate::elab) fn struct_inst_macro(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
+        if let Some(expanded) = self.expand_struct_inst_fields(stx)? {
+            return Ok(Some(expanded));
+        }
+        let ascr = stx.arg(4);
+        if ascr.nargs() == 0 {
+            return Ok(None);
+        }
+        let inner = stx.set_arg(4, Syntax::node(self.k.null, vec![]));
+        Ok(Some(self.stx(
+            r#"(Lean.Parser.Term.typeAscription (Lean.Parser.Term.hygienicLParen "(" (hygieneInfo `[anonymous])) $e ":" (null $t) ")")"#,
+            &[("e", super::stx_tmpl::Bind::One(inner)), ("t", super::stx_tmpl::Bind::One(ascr.arg(1)))],
+        )))
+    }
+
+    fn expand_struct_inst_fields(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
         let fields_stx = stx.arg(2);
         let list = fields_stx.arg(0);
         let mut changed = false;
@@ -1158,11 +1173,12 @@ impl<C: Core> Elab<C> {
                 // An abbreviation `{ x }`.
                 let id = f.arg(0).arg(0);
                 if !id.is_ident() || f.arg(0).arg(1).nargs() > 0 {
-                    return err("unsupported structure instance field abbreviation, expecting identifier");
+                    return self.with_ref(&f.arg(0), |_| err("unsupported structure instance field abbreviation, expecting identifier"));
                 }
                 id
             } else {
-                self.expand_struct_inst_field(&rest)?
+                let Some(val) = self.expand_struct_inst_field(&rest) else { return Ok(None) };
+                val
             };
             let null = |e: &Self, a: Vec<Syntax>| Syntax::node(e.k.null, a);
             let def = Syntax::node(self.k.struct_inst_field_def, vec![Syntax::atom(":="), null(self, vec![]), val]);
@@ -1176,26 +1192,18 @@ impl<C: Core> Elab<C> {
             let list = Syntax::sep(self.k.null, args, comma);
             return Ok(Some(stx.set_arg(2, fields_stx.set_arg(0, list))));
         }
-        let ascr = stx.arg(4);
-        if ascr.nargs() == 0 {
-            return Ok(None);
-        }
-        let inner = stx.set_arg(4, Syntax::node(self.k.null, vec![]));
-        Ok(Some(self.stx(
-            r#"(Lean.Parser.Term.typeAscription (Lean.Parser.Term.hygienicLParen "(" (hygieneInfo `[anonymous])) $e ":" (null $t) ")")"#,
-            &[("e", super::stx_tmpl::Bind::One(inner)), ("t", super::stx_tmpl::Bind::One(ascr.arg(1)))],
-        )))
+        Ok(None)
     }
 
     /// Lean's `expandStructInstField`: ascribe the body, apply its visibility, then add the field binders.
-    fn expand_struct_inst_field(&mut self, rest: &Syntax) -> R<Syntax> {
+    fn expand_struct_inst_field(&mut self, rest: &Syntax) -> Option<Syntax> {
         let decl = rest.arg(2);
         let (private, mut val) = if decl.kind() == self.k.struct_inst_field_def {
             (decl.arg(1).nargs() > 0, decl.arg(2))
         } else if decl.kind() == self.k.struct_inst_field_eqns {
             (decl.arg(0).nargs() > 0, self.expand_match_alts_into_match(&decl.arg(1), false))
         } else {
-            return err(format!("unsupported structure instance field {}", self.m.st_ref().names.display(decl.kind())));
+            return None;
         };
         let ty = rest.arg(1);
         if ty.nargs() > 0 {
@@ -1217,7 +1225,7 @@ impl<C: Core> Elab<C> {
             );
             val = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), bf]);
         }
-        Ok(val)
+        Some(val)
     }
 }
 
