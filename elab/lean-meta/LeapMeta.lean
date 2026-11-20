@@ -205,6 +205,25 @@ def throwInductiveParamMissing (parent e expected : Expr) : MetaM Unit := do
   let msg := m!"Missing parameter(s) in occurrence of inductive type: In the expression{indentExpr parent}\nfound{indentExpr e}\nbut expected all parameters to be specified:{indentExpr expected}"
   throwNamedError lean.inductiveParamMissing (msg ++ .note m!"All occurrences of an inductive type in the types of its constructors must specify its fixed parameters. Only indices can be omitted in a partial application of the type constructor.")
 
+private def throwUnassignedLevels (msg : MessageData) (e : Expr) : MetaM Unit := do
+  throwError "{msg}{indentExpr (← Term.exposeLevelMVars e)}"
+
+def throwBinderLevel (n : Name) (e : Expr) : MetaM Unit :=
+  throwUnassignedLevels (if n.hasMacroScopes then m!"Failed to infer universe levels in binder type"
+    else m!"Failed to infer universe levels in type of binder `{n}`") e
+
+def throwLetLevel (e : Expr) : MetaM Unit :=
+  throwUnassignedLevels "failed to infer universe levels in `let` declaration type" e
+
+def throwHaveLevel (e : Expr) : MetaM Unit :=
+  throwUnassignedLevels "failed to infer universe levels in `have` declaration type" e
+
+def throwFieldLevel (n : Name) (e : Expr) : MetaM Unit :=
+  throwUnassignedLevels m!"Failed to infer universe levels in type of field `{.ofConstName n}`" e
+
+def throwFieldDefaultLevel (n : Name) (e : Expr) : MetaM Unit :=
+  throwUnassignedLevels m!"Failed to infer universe levels in default value for field `{.ofConstName n}`" e
+
 def throwInductiveTypeLevel (name : Name) (e type : Expr) : MetaM Unit := do
   throwError "Inductive type declaration `{name}` contains universe level metavariables at the expression{indentExpr (← Term.exposeLevelMVars e)}\nin the type{indentExpr (← Term.exposeLevelMVars type)}"
 

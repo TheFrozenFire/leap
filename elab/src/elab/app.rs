@@ -41,6 +41,7 @@ pub struct ElabSaved<C: Core> {
     messages: super::log::MessageLog,
     env: EnvSaved,
     pending: super::Pending,
+    level_errors: super::level_errors::LevelErrors,
     synth: super::Synth,
     level_names: usize,
     next_param_idx: u32,
@@ -75,6 +76,7 @@ pub(super) struct EnvSaved {
 struct AppBranch<S> {
     meta: S,
     pending: super::Pending,
+    level_errors: super::level_errors::LevelErrors,
     synth: super::Synth,
     level_names: Vec<Name>,
     next_param_idx: u32,
@@ -128,6 +130,7 @@ impl<C: Core> Elab<C> {
             messages: self.messages.clone(),
             env: self.save_env(),
             pending: self.pending.clone(),
+            level_errors: self.level_errors.clone(),
             synth: self.synth.clone(),
             level_names: self.level_names.len(),
             next_param_idx: self.next_param_idx,
@@ -140,6 +143,7 @@ impl<C: Core> Elab<C> {
         self.m.restore(s.meta.clone());
         self.messages = s.messages.clone();
         self.pending = s.pending.clone();
+        self.level_errors = s.level_errors.clone();
         self.synth = s.synth.clone();
         self.level_names.truncate(s.level_names);
         self.next_param_idx = s.next_param_idx;
@@ -389,6 +393,7 @@ impl<C: Core> Elab<C> {
     fn goto_elab(&mut self, base: &ElabSaved<C>, s: &AppBranch<C::Snap>) {
         self.m.goto(&base.meta, &s.meta);
         self.pending = s.pending.clone();
+        self.level_errors = s.level_errors.clone();
         self.synth = s.synth.clone();
         self.level_names = s.level_names.clone();
         self.next_param_idx = s.next_param_idx;
@@ -422,6 +427,7 @@ impl<C: Core> Elab<C> {
             env,
             meta: self.m.snapshot(&base.meta),
             pending: self.pending.clone(),
+            level_errors: self.level_errors.clone(),
             synth: self.synth.clone(),
             level_names: self.level_names.clone(),
             next_param_idx: self.next_param_idx,

@@ -51,11 +51,18 @@ impl<C: Core> Elab<C> {
             let l = self.m.normalize_level(l);
             self.m.lassign_set(id, l);
         }
+        let mut pending = Vec::new();
+        let mut seen = Default::default();
+        for ty in headers.iter_mut().chain(ctors.iter_mut().flatten().map(|c| &mut c.ty)) {
+            *ty = self.m.instantiate_mvars(*ty);
+            self.collect_level_mvars(*ty, &mut pending, &mut seen);
+        }
+        if !pending.is_empty() && (self.log_unassigned_levels(&pending)? || self.has_errors()?) {
+            return Err(Ex::Abort);
+        }
         for ((view, h), cs) in views.iter().zip(headers).zip(ctors.iter_mut()) {
-            *h = self.m.instantiate_mvars(*h);
             self.check_inductive_level_mvars(*h, LeanThrow::InductiveTypeLevel(view.name), None)?;
             for c in cs {
-                c.ty = self.m.instantiate_mvars(c.ty);
                 if self.m.st_ref().ex.has_lmvar(c.ty) {
                     let ctx = self.m.lctx();
                     let (fields, result) = self.m.forall_telescope(c.ty);

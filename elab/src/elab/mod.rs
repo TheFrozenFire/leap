@@ -51,6 +51,7 @@ pub mod kinds;
 pub mod lean_meta;
 pub(crate) mod log;
 pub mod let_rec;
+mod level_errors;
 pub mod mutual_def;
 pub mod notation;
 pub mod omega;
@@ -258,6 +259,7 @@ pub struct Elab<C: Core> {
     /// The height of the declaration being elaborated once its definition is made, before the command adds it.
     pub target_height: Option<(Name, u32)>,
     pub pending: Pending,
+    level_errors: level_errors::LevelErrors,
     pub synth: Synth,
     /// Universe names usable in the declaration, in order.
     /// Universe names of the declaration, oldest first (Lean keeps them newest first).
@@ -508,6 +510,7 @@ impl<C: Core> Elab<C> {
             height_overrides: rustc_hash::FxHashMap::default(),
             target_height: None,
             pending: Pending::new(),
+            level_errors: Default::default(),
             synth: Synth::default(),
             level_names: Vec::new(),
             extra_level_names: Vec::new(),
@@ -641,6 +644,7 @@ impl<C: Core> Elab<C> {
         self.branch_realized.clear();
         self.realized_undo.clear();
         self.pending.clear();
+        self.level_errors.clear();
         self.synth.clear();
         self.level_names.clear();
         self.extra_level_names.clear();

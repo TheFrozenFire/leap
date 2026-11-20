@@ -39,14 +39,31 @@ impl Drop for Reducibility {
     fn drop(&mut self) { self.clear(); }
 }
 
-/// The pending synthetic metavariables of Lean's term states (`Term.State.pendingMVars`), as Lean keeps them
-/// apart: the engine's pending list is that of the term state of the Lean code calling it. The term state of a
-/// `runTerm` or `runTactic` (a root) shares the native caller's list; another one, which Lean code starts
-/// (`TermElabM.run'`), has its own, kept here between calls and gone with it. The references are held.
+/// Native fields paired with a Lean Term.State reference during callbacks and restores.
+#[derive(Clone, Default)]
+pub(super) struct NativeTermState {
+    pending: crate::elab::Pending,
+    level_errors: crate::elab::level_errors::LevelErrors,
+}
+
+impl NativeTermState {
+    pub(super) fn capture<C: Core>(el: &crate::elab::Elab<C>) -> Self {
+        Self { pending: el.pending.clone(), level_errors: el.level_errors.clone() }
+    }
+
+    pub(super) fn swap<C: Core>(mut self, el: &mut crate::elab::Elab<C>) -> Self {
+        std::mem::swap(&mut self.pending, &mut el.pending);
+        std::mem::swap(&mut self.level_errors, &mut el.level_errors);
+        self
+    }
+}
+
+/// A root `runTerm` or `runTactic` shares the native caller's term state. A nested
+/// `TermElabM.run'` gets its own state for the lifetime of its reference.
 #[derive(Default)]
 pub(super) struct TermStates {
     roots: Vec<O>,
-    own: rustc_hash::FxHashMap<usize, (O, crate::elab::Pending)>,
+    own: rustc_hash::FxHashMap<usize, (O, NativeTermState)>,
     /// The term state whose list the engine's is: a reference of Lean code's own, 0 for the native caller's.
     pub current: usize,
 }
@@ -84,7 +101,7 @@ fn term_state_root<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// Make the engine's pending list that of the term state `r` for a call from Lean code: what `leave_term_state`
 /// restores after it.
-fn enter_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) -> Option<(crate::elab::Pending, usize)> {
+fn enter_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) -> Option<(NativeTermState, usize)> {
     if rt.host.term_states.roots.contains(&r) {
         return None;
     }
@@ -96,13 +113,13 @@ fn enter_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) -> Option<(crate::elab::Pe
         None => Default::default(),
     };
     let current = std::mem::replace(&mut rt.host.term_states.current, r as usize);
-    Some((std::mem::replace(&mut rt.host.elab().pending, own), current))
+    Some((own.swap(rt.host.elab()), current))
 }
-fn leave_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O, outer: Option<(crate::elab::Pending, usize)>) {
+fn leave_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O, outer: Option<(NativeTermState, usize)>) {
     let Some((outer, current)) = outer else { return };
     rt.host.term_states.current = current;
-    let own = std::mem::replace(&mut rt.host.elab().pending, outer);
-    if !own.is_empty() {
+    let own = outer.swap(rt.host.elab());
+    if !own.pending.is_empty() || !own.level_errors.is_empty() {
         inc(r);
         rt.host.term_states.own.insert(r as usize, (r, own));
     }

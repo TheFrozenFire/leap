@@ -70,6 +70,7 @@ pub enum Msg {
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
+    UnassignedLevels(LevelErrorSite),
     InductiveParamMismatch,
     InductiveParamMissing,
     InductiveTypeLevel(Name),
@@ -77,16 +78,47 @@ pub enum LeanThrow {
     InductiveCtorLevel(Name),
 }
 
+/// Origin of an expression registered by Term.registerLevelMVarErrorExprInfo.
+#[derive(Clone, Copy, Debug)]
+pub enum LevelErrorSite {
+    Binder(Name),
+    Let,
+    Have,
+    Field(Name),
+    FieldDefault(Name),
+}
+
+impl LevelErrorSite {
+    pub fn label(self, names: &crate::name::Names) -> String {
+        match self {
+            Self::Binder(n) if names.has_macro_scopes(n) => "Failed to infer universe levels in binder type".into(),
+            Self::Binder(n) => format!("Failed to infer universe levels in type of binder `{}`", names.display(n)),
+            Self::Let => "failed to infer universe levels in `let` declaration type".into(),
+            Self::Have => "failed to infer universe levels in `have` declaration type".into(),
+            Self::Field(n) => format!("Failed to infer universe levels in type of field `{}`", names.display(n)),
+            Self::FieldDefault(n) => format!("Failed to infer universe levels in default value for field `{}`", names.display(n)),
+        }
+    }
+}
+
 impl LeanThrow {
     pub fn owner(self) -> Option<Name> {
         match self {
             Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) => Some(n),
+            Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => Some(n),
             _ => None,
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
+            LeanThrow::UnassignedLevels(site) => match site {
+                LevelErrorSite::Binder(_) => "Leap.throwBinderLevel",
+                LevelErrorSite::Let => "Leap.throwLetLevel",
+                LevelErrorSite::Have => "Leap.throwHaveLevel",
+                LevelErrorSite::Field(_) => "Leap.throwFieldLevel",
+                LevelErrorSite::FieldDefault(_) => "Leap.throwFieldDefaultLevel",
+            },
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
             LeanThrow::InductiveParamMismatch => "Leap.throwInductiveParamMismatch",
             LeanThrow::InductiveParamMissing => "Leap.throwInductiveParamMissing",
