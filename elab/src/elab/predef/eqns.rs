@@ -515,39 +515,11 @@ impl<C: Core> Elab<C> {
         let mut names = Vec::new();
         for (i, ty) in types.into_iter().enumerate() {
             let n = self.eq_like_name(c, &format!("eq_{}", i + 1));
-            let rfl = self.in_equation_view(c, |me| {
-                let saved = me.m.lctx();
-                let (_, body) = me.m.forall_telescope(ty);
-                let r = me.match_eq(body).is_some_and(|(_, l, r)| me.try_urefl(l, r));
-                me.m.set_lctx(saved);
-                r
-            });
-            if self.in_file && rfl {
-                self.add_rfl_eqn(c, n, lparams.clone(), ty)?;
-            } else if self.in_file
-                && let Some(value) = self.eqn_realization_value(|me| me.prove_eqn_from_unfold(c, ty))?
-            {
-                let (ty, value) = self.finish_eqn_proof(ty, value)?;
-                self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
-                // `mkEqns`' `doRealize`: `inferDefEqAttr`.
-                self.infer_eqn_defeq_attr(c, n, ty, value);
-            } else if self.in_file
-                && let Some(value) = self.eqn_realization_value(|me| me.prove_by_cases(ty, 0))?
-            {
-                let (ty, value) = self.finish_eqn_proof(ty, value)?;
-                self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
-                // `mkEqns`' `doRealize`: `inferDefEqAttr`.
-                self.infer_eqn_defeq_attr(c, n, ty, value);
-            } else if self.in_file
-                && let Some(value) = self.eqn_realization_value(|me| me.mk_eqn_proof_goal(c, ty))?
-            {
-                let (ty, value) = self.finish_eqn_proof(ty, value)?;
-                self.add_realized_const(c, Const { name: n, lparams: lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
-                // `mkEqns`' `doRealize`: `inferDefEqAttr`.
-                self.infer_eqn_defeq_attr(c, n, ty, value);
-            } else {
-                self.realize_eqn(n, lparams.clone(), ty, rfl);
-            }
+            let value = self.eqn_realization_value(|me| {
+                me.in_equation_view(c, |me| me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty)))
+            })?;
+            let (ty, value) = self.finish_eqn_proof(ty, value)?;
+            self.publish_equation(c, n, lparams.clone(), ty, value)?;
             names.push(n);
         }
         Ok(Some(names))
@@ -555,55 +527,41 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkEqnProof`: introduce the binders and try reflexivity, then unfold the
     /// left side with its unfolding theorem or by delta reduction and prove the new goal.
-    fn mk_eqn_proof_goal(&mut self, c: Name, ty: Expr) -> R<Option<Expr>> {
-        let base = self.m.lctx();
-        let mv = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
-        let saved = self.m.save();
-        let r = (|| -> R<bool> {
-            let mut n = 0;
-            let mut t = ty;
-            while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-                n += 1;
-                t = b;
+    fn mk_eqn_proof(&mut self, owner: Name, ty: Expr) -> R<Expr> {
+        let lctx = self.m.lctx();
+        let result = (|| {
+            let main = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
+            let g = self.intros(self.mvar_id(main))?;
+            if !self.eqn_goal_refl(g)? {
+                let target = self.goal_type(g);
+                let Some((_, lhs, rhs)) = self.match_eq(target) else { return err("unfoldLHS: expected an equality") };
+                let (head, args) = self.m.st_ref().app_args(lhs);
+                let E::Const(c, us) = self.m.st_ref().get(head) else { return err("unfoldLHS: expected a constant on the left") };
+                if c != owner { return err("unfoldLHS: unexpected left-hand side"); }
+                let next = if let Some(unfold) = self.unfold_eqn_for(c, false)? {
+                    let thm = self.m.st().cnst_l(unfold, us);
+                    let h = self.m.st().apps(thm, &args);
+                    let ht = self.m.infer(h)?;
+                    let Some((_, _, body)) = self.match_eq(ht) else { return err("unfoldLHS: expected an unfolding equality") };
+                    let new_target = self.mk_eq(body, rhs)?;
+                    let next = self.new_goal_of(g, new_target);
+                    let proof = self.mk_eq_trans(h, next)?;
+                    self.m.assign(g, proof);
+                    self.mvar_id(next)
+                } else {
+                    let Some(v) = self.m.instantiate_value(c, us) else { return err("deltaLHS: failed to delta reduce lhs") };
+                    let body = self.m.st().beta(v, &args);
+                    self.replace_eq_lhs(g, body, rhs)?
+                };
+                if let Some(failed) = self.eqn_proof_go(next)? {
+                    let goal = self.diagnostic_goals(&[failed]).map_err(crate::meta::Ex::error)?;
+                    return err(format!("failed to generate equational theorem for `{}`\n{goal}", self.m.st_ref().names.display(c)));
+                }
             }
-            let g = self.mvar_id(mv);
-            let (_, g) = self.intro_n(g, n, &[], false, true)?;
-            if self.eqn_goal_refl(g)? {
-                return Ok(true);
-            }
-            let target = self.goal_type(g);
-            let Some((_, lhs, rhs)) = self.match_eq(target) else { return Ok(false) };
-            let (f, args) = self.m.st_ref().app_args(lhs);
-            let E::Const(fc, us) = self.m.st_ref().get(f) else { return Ok(false) };
-            if fc != c {
-                return Ok(false);
-            }
-            let args = args.to_vec();
-            let g = if let Some(unfold) = self.unfold_eqn_for(c, false)? {
-                let thm = self.m.st().cnst_l(unfold, us);
-                let h = self.m.st().apps(thm, &args);
-                let ty = self.m.infer(h)?;
-                let Some((_, _, lhs2)) = self.match_eq(ty) else { return Ok(false) };
-                let target = self.mk_eq(lhs2, rhs)?;
-                let next = self.new_goal_of(g, target);
-                let proof = self.mk_eq_trans(h, next)?;
-                self.m.assign(g, proof);
-                self.mvar_id(next)
-            } else {
-                let Some(v) = self.m.instantiate_value(c, us) else { return Ok(false) };
-                let lhs2 = self.m.st().beta(v, &args);
-                self.replace_eq_lhs(g, lhs2, rhs)?
-            };
-            self.eqn_proof_go(g, 0)
+            Ok(self.m.instantiate_mvars(main))
         })();
-        self.m.set_lctx(base);
-        match r {
-            Ok(true) => Ok(Some(self.m.instantiate_mvars(mv))),
-            _ => {
-                self.m.restore(saved);
-                Ok(None)
-            }
-        }
+        self.m.set_lctx(lctx);
+        result
     }
 
     /// The goal `g : lhs = rhs` replaced by `lhs2 = rhs`, `lhs2` definitionally equal to `lhs`.
@@ -636,112 +594,79 @@ impl<C: Core> Elab<C> {
         Ok(true)
     }
 
-    /// `mkEqnProof.go`: `rfl`, `contradiction`, `whnfReducibleLHS?`, `simp` with the hypotheses (`simpTargetStar`),
-    /// then `casesOnStuckLHS?` or `splitTarget?`, each new goal again.
-    pub(in crate::elab) fn eqn_proof_go(&mut self, g: u32, depth: usize) -> R<bool> {
-        if depth > 32 {
-            return Ok(false);
-        }
-        if self.eqn_goal_refl(g)? {
-            return Ok(true);
-        }
-        let s = self.m.save();
-        if self.contradiction_core(g)? {
-            return Ok(true);
-        }
-        self.m.restore(s);
-        let target = self.goal_type(g);
-        let Some((_, lhs, rhs)) = self.match_eq(target) else { return Ok(false) };
-        // `whnfReducibleLHS?`.
-        let lhs_r = self.m.whnf_r(lhs);
-        if lhs_r != lhs {
-            let g2 = self.replace_eq_lhs(g, lhs_r, rhs)?;
-            return self.eqn_proof_go(g2, depth + 1);
-        }
-        // `simpTargetStar` with `dsimp := false` and no simprocs.
-        {
+    /// Solve the subgoals of Lean's `mkEqnProof.go` in source order. An open goal is
+    /// returned to the caller for the equational-theorem diagnostic.
+    pub(in crate::elab) fn eqn_proof_go(&mut self, root: u32) -> R<Option<u32>> {
+        let mut pending = vec![root];
+        while let Some(g) = pending.pop() {
+            if !self.m.tick() { return Err(self.m.limit_error("mkEqnProof")); }
+            if self.eqn_goal_refl(g)? || self.contradiction_with_gen_diseq(g, true)? { continue; }
+            let next = self.simp_match_target(g)?;
+            if next != g { pending.push(next); continue; }
+            let next = self.simp_if_goal(g, None, true, true)?;
+            if next != g { pending.push(next); continue; }
+            let target = self.goal_type(g);
+            let eq = self.match_eq(target);
+            if let Some((_, lhs, rhs)) = eq {
+                let lhs2 = self.whnf_equation_lhs(lhs);
+                if lhs2 != lhs {
+                    pending.push(self.replace_eq_lhs(g, lhs2, rhs)?);
+                    continue;
+                }
+            }
             let cfg = crate::elab::simp::SimpCfg { dsimp: false, fail_if_unchanged: false, ..Default::default() };
             let mut ctx = crate::elab::simp::SimpCtx::new(Vec::new(), cfg);
             ctx.simprocs = false;
-            self.goal_type(g);
+            ctx.user_congr = false;
             for x in self.m.ctx_fvars(self.m.lctx()) {
-                let t = self.m.fdecl(x).ty;
-                if self.m.is_prop(t) {
-                    let xe = self.m.st().fvar(x);
-                    self.add_hyp_thm_pub(&mut ctx, xe)?;
+                let ty = self.m.fdecl(x).ty;
+                if self.m.is_prop(ty) {
+                    let h = self.m.st().fvar(x);
+                    self.add_hyp_thm_pub(&mut ctx, h)?;
                 }
             }
-            let s = self.m.save();
-            match self.simp_target(&mut ctx, g) {
-                Ok(None) => return Ok(true),
-                Ok(Some(g2)) if g2 != g => return self.eqn_proof_go(g2, depth + 1),
-                _ => self.m.restore(s),
+            let saved = self.m.save();
+            let Some(next) = self.simp_target(&mut ctx, g)? else { continue };
+            if self.m.mdecl(next).ty != self.m.mdecl(g).ty {
+                pending.push(next);
+                continue;
             }
-        }
-        // `casesOnStuckLHS?`.
-        let w = self.m.whnf(lhs);
-        let (rf, rargs) = self.m.st_ref().app_args(w);
-        if let Some(Kind::Rec { nparams, nindices, nmotives, nminors, .. }) = self.m.st_ref().const_name(rf).and_then(|r| self.m.find(r).map(|k| k.kind.clone()))
-            && let Some(&major) = rargs.get((nparams + nmotives + nminors + nindices) as usize)
-            && let E::FVar(x) = self.m.st_ref().get(major)
-        {
-            let s = self.m.save();
-            if let Ok(sgs) = self.meta_cases(g, x, &[], false, None) {
-                let mut ok = true;
-                for sg in sgs {
-                    if !self.eqn_proof_go(sg.g, depth + 1)? {
-                        ok = false;
-                        break;
+            self.m.restore(saved);
+            self.goal_type(g);
+            if let Some(x) = eq.and_then(|(_, lhs, _)| self.stuck_rec_major(lhs)) {
+                let saved = self.save_elab();
+                match self.meta_cases(g, x, &[], false, None) {
+                    Ok(gs) => {
+                        pending.extend(gs.into_iter().rev().map(|s| s.g));
+                        continue;
                     }
-                }
-                if ok {
-                    return Ok(true);
+                    Err(_) => self.restore_elab(&saved),
                 }
             }
-            self.m.restore(s);
-        }
-        // `splitTarget?`.
-        let Some(gs) = self.split_target(g)? else { return Ok(false) };
-        for sg in gs {
-            if !self.eqn_proof_go(sg, depth + 1)? {
-                return Ok(false);
+            if let Some(gs) = self.split_target_with(g, true)? {
+                pending.extend(gs.into_iter().rev());
+            } else {
+                return Ok(Some(g));
             }
         }
-        Ok(true)
+        Ok(None)
     }
 
-    /// `mkEqnProof`'s `unfoldLHS`: specialize the unfolding theorem, then prove the resulting equation
-    /// by cases and compose the two equalities. Well-founded definitions need this instead of delta reduction.
-    fn prove_eqn_from_unfold(&mut self, c: Name, ty: Expr) -> R<Option<Expr>> {
-        let Some(unfold) = self.unfold_eqn_for(c, false)? else { return Ok(None) };
-        let saved = self.m.lctx();
-        let r = (|| {
-            let (xs, body) = self.m.forall_telescope(ty);
-            let Some((alpha, lhs, rhs)) = self.match_eq(body) else { return Ok(None) };
-            let (f, args) = self.m.st_ref().app_args(lhs);
-            let E::Const(n, us) = self.m.st_ref().get(f) else { return Ok(None) };
-            if n != c {
-                return Ok(None);
-            }
-            let args = args.to_vec();
-            let h = self.m.st().cnst_l(unfold, us);
-            let h = self.m.st().apps(h, &args);
-            let ht = self.m.infer(h)?;
-            let Some((_, unfolded_lhs, unfolded)) = self.match_eq(ht) else { return Ok(None) };
-            if !self.m.is_def_eq(lhs, unfolded_lhs)? {
-                return Ok(None);
-            }
-            // Proved over the equation's variables, which the cases split and whose hypotheses refute overlaps.
-            let target = self.mk_eq(unfolded, rhs)?;
-            let target = self.m.mk_forall(&xs, target)?;
-            let Some(h2) = self.prove_by_cases(target, 0)? else { return Ok(None) };
-            let h2 = self.m.st().beta(h2, &xs);
-            let u = self.m.get_level(alpha)?;
-            let proof = self.mk_const_app("Eq.trans", &[u], &[alpha, lhs, unfolded, rhs, h, h2]);
-            Ok(Some(self.m.mk_lambda(&xs, proof)?))
-        })();
-        self.m.set_lctx(saved);
-        r
+    /// `Eqns.whnfAux` also reduces the argument of a projection at the head of an application.
+    fn whnf_equation_lhs(&mut self, e: Expr) -> Expr {
+        let mut e = self.m.whnf_r(e);
+        let mut projections = Vec::new();
+        loop {
+            let (head, args) = self.m.st_ref().app_args(e);
+            let E::Proj(name, index, body) = self.m.st_ref().get(head) else { break };
+            projections.push((name, index, args));
+            e = self.m.whnf_r(body);
+        }
+        for (name, index, args) in projections.into_iter().rev() {
+            let proj = self.m.st().mk(E::Proj(name, index, e));
+            e = self.m.st().apps(proj, &args);
+        }
+        e
     }
 
 }

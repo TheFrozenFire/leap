@@ -129,6 +129,8 @@ pub enum UnfoldPre {
     Local(u32),
     /// `Split.simpMatch` visits every matcher in the target.
     Matchers,
+    /// SplitIf reduces a conditional before visiting its branches.
+    Conditionals { use_decide: bool },
     /// `split`'s `simpMatchCore`: an application of the matcher reduced, or else rewritten by its equation.
     Match { matcher: Name, eqn: Name, arity: usize },
 }
@@ -598,6 +600,7 @@ impl<C: Core> Elab<C> {
                     };
                     return Ok(Step::Done(SRes::same(r)));
                 }
+                UnfoldPre::Conditionals { use_decide } => return self.split_conditional_pre(ctx, e, use_decide),
                 UnfoldPre::Matchers => {
                     let Some(app) = self.match_matcher_app(e, false) else { return Ok(Step::Continue(None)) };
                     if let crate::meta::whnf::Matcher::Reduced(r) = self.m.reduce_matcher(e) {
