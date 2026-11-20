@@ -336,7 +336,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// A quotation's `(e)`.
-    fn core_macro_paren(&mut self, sc: u64, e: Syntax) -> Syntax {
+    pub(super) fn core_macro_paren(&mut self, sc: u64, e: Syntax) -> Syntax {
         let info = Syntax::node(self.k.hygiene_info, vec![Syntax::ident(self.add_scope(Name::ANON, sc))]);
         let lparen = Syntax::node(self.m.st().names.of("Lean.Parser.Term.hygienicLParen"), vec![Syntax::atom("("), info]);
         Syntax::node(self.k.paren, vec![lparen, e, Syntax::atom(")")])

@@ -162,7 +162,12 @@ impl<C: Core> Elab<C> {
         let lval = field.arg(0);
         let idx = lval.arg(0).arg(1);
         let rest = lval.arg(1);
-        let s = Syntax::ident(self.macro_scoped("s"));
+        let scope = self.fresh_macro_scope();
+        let quoted_ident = |me: &mut Self, text| {
+            let name = me.m.n(text);
+            Syntax::ident(me.add_scope(name, scope))
+        };
+        let s = quoted_ident(self, "s");
         let val = if rest.nargs() == 0 {
             field.arg(1).arg(2).arg(2)
         } else {
@@ -177,13 +182,14 @@ impl<C: Core> Elab<C> {
             }
             val
         };
-        let modify_op = self.m.n("modifyOp");
-        let fn_ = Syntax::node(self.k.proj, vec![srcs[0].stx.clone(), Syntax::atom("."), Syntax::ident(modify_op)]);
-        let idx_name = self.m.n("idx");
-        let named = Syntax::node(self.k.named_argument, vec![Syntax::atom("("), Syntax::ident(idx_name), Syntax::atom(":="), idx, Syntax::atom(")")]);
+        let modify_op = quoted_ident(self, "modifyOp");
+        let fn_ = Syntax::node(self.k.proj, vec![srcs[0].stx.clone(), Syntax::atom("."), modify_op]);
+        let idx_name = quoted_ident(self, "idx");
+        let named = Syntax::node(self.k.named_argument, vec![Syntax::atom("("), idx_name, Syntax::atom(":="), idx, Syntax::atom(")")]);
         let basic = Syntax::node(self.k.basic_fun, vec![Syntax::node(null, vec![s]), Syntax::node(null, vec![]), Syntax::atom("=>"), val]);
         let fun = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), basic]);
-        let app = Syntax::node(self.k.app, vec![fn_, Syntax::node(null, vec![named, fun])]);
+        let arg = self.core_macro_paren(scope, fun);
+        let app = Syntax::node(self.k.app, vec![fn_, Syntax::node(null, vec![named, arg])]);
         if self.m.opts().trace_modify_op {
             self.capture_trace("Elab.structInst.modifyOp", &[Part::Syntax(stx), Part::Text("\n===>\n"), Part::Syntax(&app)])?;
         }
