@@ -1161,11 +1161,8 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: O, memo: &mut FxHashMap<usize, Ex
         }
         tags::MDATA => {
             let x = to_expr_go(h, f(1), memo)?;
-            match kv_of(h, f(0)) {
-                Some(kv) => h.elab().m.st().mdata(kv, x),
-                // The store has no `ofSyntax` values: such an annotation is dropped.
-                None => x,
-            }
+            let kv = kv_of(h, f(0))?;
+            h.elab().m.st().mdata(kv, x)
         }
         tags::PROJ => {
             let s = native_name(h, f(0));
@@ -1185,9 +1182,8 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: O, memo: &mut FxHashMap<usize, Ex
     Ok(e)
 }
 
-/// A Lean `KVMap` (a list of `(Name × DataValue)` pairs, borrowed) as the store's, `None` when it has an
-/// `ofSyntax` value.
-fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: O) -> Option<KV> {
+/// A Lean `KVMap` (a borrowed list of `(Name × DataValue)` pairs) as the store's.
+fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: O) -> R<KV> {
     let mut es = Vec::new();
     while !is_scalar(l) {
         let (k, v) = unsafe {
@@ -1201,13 +1197,14 @@ fn kv_of<C: Core>(h: &mut MetaHost<C>, mut l: O) -> Option<KV> {
                 2 => KVal::Name(native_name(h, ctor_get(v, 0))),
                 3 => KVal::Nat(lean_rt::prims::num::big(ctor_get(v, 0)).to_biguint().unwrap()),
                 4 => KVal::Int(lean_rt::prims::num::int_big(ctor_get(v, 0))),
-                _ => return None,
+                5 => KVal::Syntax(super::syntax::metadata_syntax(h, ctor_get(v, 0)).into()),
+                t => return trap(format!("unknown DataValue tag {t}")),
             }
         };
         es.push((native_name(h, k), val));
         l = unsafe { ctor_get(l, 1) };
     }
-    Some(h.elab().m.st().kv(&es))
+    Ok(h.elab().m.st().kv(&es))
 }
 
 /// The store's metadata map as Lean's `KVMap`.
@@ -1226,6 +1223,7 @@ pub(super) fn kvmap<C: Core>(h: &mut MetaHost<C>, kv: KV) -> O {
                 KVal::Name(n) => mk1(2, lean_name(h, n)),
                 KVal::Nat(n) => mk1(3, lean_rt::prims::num::mk_nat(n.into())),
                 KVal::Int(i) => mk1(4, lean_rt::prims::num::mk_int(i)),
+                KVal::Syntax(s) => mk1(5, super::syntax::lean_metadata_syntax(h, &s)),
             };
             let p = alloc_ctor(0, 2, 0);
             ctor_set(p, 0, lean_name(h, k));
