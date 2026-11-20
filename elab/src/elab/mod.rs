@@ -28,6 +28,7 @@ pub mod do_elab;
 pub mod dep_rw;
 pub mod elim;
 pub mod eqn_proofs;
+mod match_cond_eq;
 pub mod ext;
 pub mod ext_attr;
 pub mod goal;
