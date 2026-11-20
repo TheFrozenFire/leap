@@ -10,8 +10,19 @@ use crate::parse::engine::Scope;
 use crate::parse::module::Kind;
 use crate::parse::parsers::AliasInfo;
 use crate::parse::stx::Stx;
+use crate::syntax::Syntax;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
+
+/// The declaration ranges of the definitions a syntax command makes, as Lean's elaboration of the `def`s its
+/// expansion makes gives them (the syntax's reference positions): the parser definitions', the category
+/// declaration's (with its name), and the other definitions', each a range and a selection, or none.
+#[derive(Clone, Default)]
+pub struct SyntaxRanges {
+    pub parser: Option<(Syntax, Syntax)>,
+    pub category: Option<(Name, Syntax, Syntax)>,
+    pub other: Option<(Syntax, Syntax)>,
+}
 
 /// What the elaborator sees of the parser while it elaborates a command: the parser state the command was
 /// parsed in, the parser aliases, and the file's text. The driver sets it before each command.
@@ -249,6 +260,48 @@ impl<C: Core> Elab<C> {
 
     /// A syntax-extending command, its effects added to the command's; `None` when `stx` is none of them.
     pub fn syntax_command(&mut self, stx: &Stx) -> Option<crate::meta::R<()>> {
+        let ranges = self.syntax_command_ranges(stx);
+        let outer = std::mem::replace(&mut self.syntax_ranges, ranges);
+        let r = self.syntax_command_with_ranges(stx);
+        self.syntax_ranges = outer;
+        r
+    }
+
+    /// `SyntaxRanges` of the syntax command `stx`. `syntax`: the parser definition's range is the command's, its
+    /// selection the `(name := n)` identifier, else the keyword; `macro_rules`: the auxiliary definition's both from
+    /// the keyword to the end (`withRef (mkNullNode #[tk, alts])`); `macro`, `notation`, `elab`, mixfix: what they
+    /// define, the command's (an `elab`'s rules and a mixfix's parser definition none); `declare_syntax_cat c`: the
+    /// category's the command's with `c` selected, its quotation parser's the command's; `elab_rules`: none.
+    fn syntax_command_ranges(&mut self, stx: &Stx) -> SyntaxRanges {
+        let whole = stx.to_syntax();
+        let both = || Some((whole.clone(), whole.clone()));
+        let kind = stx.node_kind().map(|k| self.m.st_ref().names.display(k)).unwrap_or_default();
+        match kind.as_str() {
+            "Lean.Parser.Command.syntax" => {
+                let named = super::arg(stx, 5);
+                let selection = if named.args().is_empty() { super::arg(stx, 3) } else { super::arg(&super::arg(&named, 0), 3) };
+                SyntaxRanges { parser: Some((whole.clone(), selection.to_syntax())), ..Default::default() }
+            }
+            "Lean.Parser.Command.syntaxAbbrev" => SyntaxRanges { parser: Some((whole.clone(), super::arg(stx, 3).to_syntax())), ..Default::default() },
+            "Lean.Parser.Command.macro_rules" => {
+                let null = self.k.null;
+                let span = Syntax::node(null, vec![super::arg(stx, 3).to_syntax(), super::arg(stx, 5).to_syntax()]);
+                SyntaxRanges { other: Some((span.clone(), span)), ..Default::default() }
+            }
+            "Lean.Parser.Command.macro" | "Lean.Parser.Command.notation" => SyntaxRanges { parser: both(), other: both(), ..Default::default() },
+            "Lean.Parser.Command.elab" => SyntaxRanges { parser: both(), ..Default::default() },
+            "Lean.Parser.Command.mixfix" => SyntaxRanges { other: both(), ..Default::default() },
+            "Lean.Parser.Command.syntaxCat" => {
+                let cat = super::ident(&super::arg(stx, 2)).unwrap_or(Name::ANON);
+                let category = self.m.st().names.of("Lean.Parser.Category");
+                let decl = self.m.st().names.append(category, cat);
+                SyntaxRanges { parser: both(), category: Some((decl, whole.clone(), super::arg(stx, 2).to_syntax())), other: both() }
+            }
+            _ => SyntaxRanges::default(),
+        }
+    }
+
+    fn syntax_command_with_ranges(&mut self, stx: &Stx) -> Option<crate::meta::R<()>> {
         let mut h = match self.host() {
             Ok(h) => h,
             Err(e) => return Some(Err(e)),
@@ -301,10 +354,23 @@ impl<C: Core> Elab<C> {
             // `addDecl`'s `registerNamePrefixes`.
             self.register_name_prefixes(name)?;
         }
-        // Each compiled as its `meta def` command is elaborated.
+        // Each compiled as its `meta def` command is elaborated, with its declaration ranges.
+        let parsers: Vec<Name> = out.parser.iter().filter_map(|(e, _)| match e {
+            crate::parse::state::Entry::Parser { decl, .. } => Some(*decl),
+            _ => None,
+        }).collect();
         for name in out.metas {
             self.mark_meta(name);
             self.compile_later(&[name]);
+            let r = &self.syntax_ranges;
+            let ranges = match &r.category {
+                Some((decl, range, selection)) if *decl == name => Some((range.clone(), selection.clone())),
+                _ if parsers.contains(&name) => r.parser.clone(),
+                _ => r.other.clone(),
+            };
+            if let Some((range, selection)) = ranges {
+                self.add_declaration_ranges(name, &range, &selection);
+            }
         }
         // Lean's parser extension takes them up for the rest of the command's Lean code: a parser once its
         // declaration is compiled (the parser attributes apply after compilation), the others at once.
