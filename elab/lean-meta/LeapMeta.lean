@@ -152,7 +152,8 @@ def logMessages (log : MessageLog) (env : Environment) (opts : Options) : IO Uni
   let msgs ← log.toList.mapM fun m => do
     let text := MessageData.ofFormat (← (MessageData.withContext { env, mctx := {}, lctx := {}, opts } m.data).format)
     -- A trace message keeps a root as `addTraceAsMessages` makes it, which makes it one (`MessageData.isTrace`).
-    let data := if m.data.isTrace then .tagged `trace (.trace { cls := .anonymous } .nil #[text]) else text
+    let data := if m.data.isTrace then .tagged m.kind (.trace { cls := .anonymous } .nil #[text])
+      else if m.kind.isAnonymous then text else .tagged m.kind text
     return { m with data }
   passMessages msgs.toArray
 
@@ -169,6 +170,16 @@ def messageParts (m : Message) : BaseIO (Nat × Nat × Nat × String) := do
     | .error e => toString e
   return (sev, m.pos.line, m.pos.column, text)
 
+private def messageSeverity (n : Nat) : MessageSeverity :=
+  match n with | 0 => .information | 1 => .warning | _ => .error
+
+/-- A plain native message in the file and options of its caller. -/
+def nativeTextMessage (pos stop : Nat) (sev : Nat) (text : String) (opts : Options) : BaseIO Message := do
+  let (fileName, map) ← fileRef.get
+  let sev := messageSeverity sev
+  let severity := if sev == .warning && warningAsError.get opts then .error else sev
+  return { fileName, pos := map.toPosition ⟨pos⟩, endPos := map.toPosition ⟨stop⟩, severity, data := text }
+
 /-- Start running a command for Lean code. -/
 def beginForward (_ : Unit) : BaseIO Unit :=
   forwardDepth.modify (· + 1)
@@ -178,21 +189,10 @@ def endForward (s : Command.State) (msgs : Array Message) : BaseIO Command.State
   forwardDepth.modify (· - 1)
   return { s with messages := msgs.foldl (·.add ·) s.messages }
 
-/-- Log `msg` as an error at `ref`, as `elabCommand`'s `withLogging` logs the error of a command it elaborates. -/
-def logCommandError (ref : Syntax) (msg : String) : Command.CommandElabM Unit :=
-  logErrorAt ref msg
-
 /-- `k` in local context `lctx` with local instances `insts`: a native error raised as Lean raises it, by the Lean
 function that raises it, at the error's local context. -/
 def throwAt (lctx : LocalContext) (insts : LocalInstances) (k : MetaM Unit) : MetaM Unit :=
   withLCtx lctx insts k
-
-/-- Log at `ref` the exception `k` raises in local context `lctx` with local instances `insts` (`throwAt`): a native
-command's structured error, logged as `elabCommand`'s `withLogging` logs Lean's. -/
-def logCommandThrow (ref : Syntax) (lctx : LocalContext) (insts : LocalInstances) (k : MetaM Unit) :
-    Command.CommandElabM Unit :=
-  withRef ref <| Command.liftTermElabM do
-    try throwAt lctx insts k catch ex => logException ex
 
 /-- Log at `ref` the error `addDecl` raises for a kernel exception (`throwKernelException`): the constructor of
 `Kernel.Exception` numbered `kind`, its name, terms (over the local context `lctx`) and message. A declaration type
@@ -462,6 +462,13 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
 
+/-- Log the structured message of a native operation using its captured context. -/
+def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (k : MetaM Unit) : IO (Out Unit) :=
+  runFrame s do
+    try k catch
+      | .error ref msg => logAt ref msg (messageSeverity severity)
+      | ex => logException ex
+
 /-- Lean's error for the goals a tactic block leaves (`Term.reportUnsolvedGoals`), as its message's text. -/
 def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
   runFrame s do
@@ -470,6 +477,25 @@ def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String)
     let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
       (← addMessageContext msg)
     msg.toString
+
+/-- The goals at the end of a tactic exception, in the active printing and naming context. -/
+def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
+  runFrame s do
+    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
+      (← addMessageContext (goalsToMessageData goals))
+    msg.toString
+
+/-- Print and log a native placeholder or implicit-argument diagnostic in its registration context. -/
+def logUnassignedMVar (s : FrameSpec) (lead : String) (goal : MVarId) (app? : Option Expr) (extra : String) :
+    IO (Out Unit) :=
+  runFrame s do
+    let mut msg : MessageData := lead
+    if let some app := app? then
+      msg := msg ++ indentExpr app.setAppPPExplicitForExposingMVars
+    msg := msg ++ Format.line ++ "context:" ++ Format.line ++ MessageData.ofGoal goal
+    if !extra.isEmpty then msg := msg.composePreservingKind extra
+    if app?.isNone then msg := .tagged `Elab.synthPlaceholder msg
+    logErrorAt s.ref msg
 
 /-- Goal diagnostics use Lean's delaborator and formatter, independently of the imported environment's printer. -/
 def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) := do

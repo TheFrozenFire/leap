@@ -244,12 +244,12 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         } else {
             recovery.enter(m, Phase::Build);
             // Messages Lean code logged outside a module's commands are not the module's.
-            drop(crate::elab::lean_meta::take_module_messages());
+            drop(cx.e.take_module_messages());
             let settings = settings.remove(m);
             let s = module(&mut cx, project, m, layout.stock[k], settings.as_deref().map(|raw| raw.get()), &mut stages);
             cx.e.leave_local_simp_scope(0);
             // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
-            let msgs = crate::elab::lean_meta::take_module_messages();
+            let msgs = cx.e.take_module_messages();
             if !msgs.is_empty() {
                 std::fs::write(cx.out.join(format!("{m}.messages")), msgs.join("\n") + "\n").expect("module messages");
             }
@@ -579,7 +579,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             // the command's whether or not it failed otherwise (an abort's message is made of them).
             let r = match r {
                 Err(crate::meta::Ex::Abort) => r,
-                r => match (r, crate::elab::lean_meta::command_logged_errors()) {
+                r => match (r, e.command_logged_errors()) {
                     (Ok(()), errs) if !errs.is_empty() => Err(crate::meta::Ex::Error(errs.join("\n").into())),
                     (r, _) => r,
                 },
@@ -868,7 +868,7 @@ fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: &mut crate:
 }
 
 /// An elaboration error as the board shows it.
-fn message(e: &crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> String {
+fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> String {
     use crate::meta::Ex;
     match x {
         _ if crate::stack::take_exceeded() => "declined: recursion depth".to_string(),
@@ -881,7 +881,7 @@ fn message(e: &crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> Stri
         Ex::Postpone => "postponed".to_string(),
         Ex::Stuck => "stuck".to_string(),
         Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st.names.display(n)),
-        Ex::Abort => crate::elab::lean_meta::logged_errors_message(),
+        Ex::Abort => e.logged_errors_message(),
     }
 }
 

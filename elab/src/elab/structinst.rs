@@ -854,6 +854,12 @@ impl<C: Core> Elab<C> {
             }
             if !progress {
                 if ellipsis {
+                    let reference = self.get_ref().clone();
+                    for (field, mv) in rest {
+                        self.register_custom_error_if_mvar(mv, &reference, |el| {
+                            format!("Cannot synthesize placeholder for field `{}`", el.m.st_ref().names.display(field)).into()
+                        });
+                    }
                     return Ok(());
                 }
                 let names: Vec<String> = rest.iter().map(|(f, _)| self.m.st().names.display(*f)).collect();

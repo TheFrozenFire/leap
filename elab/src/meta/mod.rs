@@ -52,6 +52,7 @@ pub struct ErrMsg(Box<ErrBody>);
 
 #[derive(Clone)]
 struct ErrBody {
+    reference: Option<crate::syntax::Syntax>,
     text: String,
     structure: Option<(Msg, Ctx)>,
 }
@@ -80,9 +81,15 @@ impl LeanThrow {
 }
 
 impl ErrMsg {
+    pub(crate) fn reference(&self) -> Option<&crate::syntax::Syntax> { self.0.reference.as_ref() }
+    pub(crate) fn set_ref(&mut self, reference: &crate::syntax::Syntax) {
+        if self.0.reference.is_none() && reference.head_pos().is_some() {
+            self.0.reference = Some(reference.clone());
+        }
+    }
     /// A message made of terms in local context `ctx`; `text` is how the engine shows it.
     pub fn structured(text: String, msg: Msg, ctx: Ctx) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { text, structure: Some((msg, ctx)) }))
+        ErrMsg(Box::new(ErrBody { reference: None, text, structure: Some((msg, ctx)) }))
     }
     pub fn structure(&self) -> Option<&(Msg, Ctx)> {
         self.0.structure.as_ref()
@@ -94,7 +101,7 @@ impl ErrMsg {
 
 impl From<String> for ErrMsg {
     fn from(text: String) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { text, structure: None }))
+        ErrMsg(Box::new(ErrBody { reference: None, text, structure: None }))
     }
 }
 
@@ -972,6 +979,18 @@ impl Meta {
     /// Add a local declaration to the current context; returns the fvar.
     pub fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         self.push_local_kind(name, ty, val, bi, nondep, false)
+    }
+    /// Add a declaration for the same Lean free variable to the current context.
+    /// The two engine declarations have independent types, values and instance indexes.
+    pub fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr {
+        let name = self.local_name(original, x);
+        let bi = self.local_bi(original, x);
+        let d = self.fdecl(x);
+        let alias = self.push_local_kind(name, ty, val, bi, d.nondep, d.impl_detail);
+        let root = self.st.fvar_root(x);
+        let id = self.fvar_id(alias);
+        self.st.fvar_alias.insert(id, root);
+        alias
     }
     /// A term binder's local kind comes from the first name component, including for macro-scoped names.
     pub fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {

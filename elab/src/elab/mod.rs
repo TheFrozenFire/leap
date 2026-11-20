@@ -49,8 +49,10 @@ pub mod norm_cast;
 pub mod norm_cast_attr;
 pub mod kinds;
 pub mod lean_meta;
+pub(crate) mod log;
 pub mod let_rec;
 pub mod mutual_def;
+mod mvar_errors;
 pub mod notation;
 pub mod omega;
 pub mod omega_tac;
@@ -209,6 +211,9 @@ pub struct Elab<C: Core> {
     /// The lifetime of native term and local-context indices, advanced by `reset`.
     reset_generation: u64,
     pub m: C,
+    reference: Syntax,
+    messages: log::MessageLog,
+    module_messages: Vec<String>,
     pub k: Kinds,
     pub scope: Scope,
     /// Command-line options used to import the environment.
@@ -280,6 +285,7 @@ pub struct Elab<C: Core> {
     /// Parameters made from level metavariables of the final declaration.
     pub extra_level_names: Vec<Name>,
     pub next_param_idx: u32,
+    mvar_errors: mvar_errors::MVarErrors,
     pub may_postpone: bool,
     /// Elaborate recursor applications using the expected motive (Lean's `heedElabAsElim`).
     pub heed_elab_as_elim: bool,
@@ -497,6 +503,9 @@ impl<C: Core> Elab<C> {
         Elab {
             reset_generation: 0,
             m,
+            reference: Syntax::missing(),
+            messages: Default::default(),
+            module_messages: Vec::new(),
             k,
             scope: Scope::default(),
             project_options: Vec::new(),
@@ -531,6 +540,7 @@ impl<C: Core> Elab<C> {
             level_names: Vec::new(),
             extra_level_names: Vec::new(),
             next_param_idx: 1,
+            mvar_errors: Default::default(),
             may_postpone: true,
             heed_elab_as_elim: true,
             run_tactics: false,
@@ -645,6 +655,7 @@ impl<C: Core> Elab<C> {
         self.level_names.clear();
         self.extra_level_names.clear();
         self.next_param_idx = 1;
+        self.mvar_errors = Default::default();
         self.may_postpone = true;
         self.errors.clear();
         self.expr_stx.clear();
@@ -1248,6 +1259,10 @@ impl<C: Core> Elab<C> {
 
     /// `elabTerm`, with postponement and implicit lambdas.
     pub fn elab_term(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
+        self.with_ref(stx, |me| me.elab_term_at(stx, expected, catch_postpone, implicit_lambda))
+    }
+
+    fn elab_term_at(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         self.elab_term_scopes(stx);
         // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
         if let Some(x) = self.term_macro_expansion(stx)? {
