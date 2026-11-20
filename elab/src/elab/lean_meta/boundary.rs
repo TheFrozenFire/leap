@@ -202,7 +202,12 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx
     let key = config_key(meta_ctx);
     let mark = rt.host.elab().m.lean_fresh();
     let scope = super::messages::enter(rt, super::messages::Caller::Core(cs_ref));
-    rt.host.fresh_marks.push((mark, cs_ref, scope));
+    // The caller's recursion depth (`Core.Context.currRecDepth`, after its cold part).
+    let depth = unsafe { ctor_get(core_ctx, 1) };
+    let depth = if is_scalar(depth) { unbx(depth) as u32 } else { u32::MAX };
+    let outer_depth = rt.host.elab().m.rec_depth();
+    rt.host.elab().m.set_rec_depth(depth);
+    rt.host.fresh_marks.push((mark, cs_ref, scope, outer_depth));
     Ok(Some(rt.host.elab().m.enter_meta_config(key, zeta_set, univ_approx, in_tc, track, can_unfold)))
 }
 
@@ -285,7 +290,8 @@ pub(super) fn exit_config<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Option<cra
     let Some(old) = old else { return Ok(()) };
     let tracked = rt.host.elab().m.exit_meta_config(old);
     // The names Lean's implementation would have drawn during the call.
-    let (mark, cs_ref, scope) = rt.host.fresh_marks.pop().expect("an engine call's entry mark");
+    let (mark, cs_ref, scope, outer_depth) = rt.host.fresh_marks.pop().expect("an engine call's entry mark");
+    rt.host.elab().m.set_rec_depth(outer_depth);
     super::messages::leave(rt, scope)?;
     let drawn = rt.host.elab().m.lean_fresh() - mark;
     advance_ngen(rt, cs_ref, drawn)?;
