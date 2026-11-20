@@ -1248,11 +1248,6 @@ pub(super) fn expr_quick_lt<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 pub(super) fn level_beq<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(terms::level_eq(rt, a[0] as O, a[1] as O)? as u64)
 }
-pub(super) fn dbg_to_string<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let e = to_expr(&mut rt.host, a[0] as O)?;
-    let s = rt.host.elab().show(e);
-    Ok(mk_string(&s) as u64)
-}
 /// `replaceImpl (f? : Expr → Option Expr) (e)`: replace subterms where `f?` gives a replacement, top-down.
 pub(super) fn replace<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let f = a[0] as O;

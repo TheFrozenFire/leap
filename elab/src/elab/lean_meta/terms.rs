@@ -20,6 +20,7 @@ pub(super) mod transform;
 mod classify;
 mod mark;
 mod apps;
+pub(super) mod debug;
 
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     levels::register(rt);
