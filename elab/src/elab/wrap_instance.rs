@@ -357,22 +357,36 @@ impl<C: Core> Elab<C> {
     pub(super) fn mk_projection(&mut self, s: Expr, field: Name) -> R<Expr> {
         let t = self.m.infer(s)?;
         let t = self.m.whnf(t);
-        let (h, params) = self.m.st().app_args(t);
-        let E::Const(sn, us) = self.m.st().get(h) else { return err("mkProjection: structure expected") };
-        let Some(si) = self.m.info().structures.get(&sn).cloned() else { return err("mkProjection: structure expected") };
-        if let Some(fi) = si.field(field) {
-            let f = self.m.st().cnst_l(fi.proj_fn, us);
+        let (head, params) = self.m.st_ref().app_args(t);
+        let structure = match self.m.st_ref().get(head) {
+            E::Const(sn, us) => self.m.info().structures.get(&sn).map(|info| (info, us)),
+            _ => None,
+        };
+        let Some((info, us)) = structure else {
+            return err(format!("AppBuilder for `mkProjection`, structure expected\n  {}\nhas type\n  {}", self.show(s), self.show(t)));
+        };
+        if let Some(projection) = info.field(field).map(|f| f.proj_fn) {
+            let f = self.m.st().cnst_l(projection, us);
             let f = self.m.st().apps(f, &params);
             return Ok(self.m.st().app(f, s));
         }
-        for fi in si.fields.iter().filter(|f| f.subobject.is_some()) {
-            let parent = self.mk_projection(s, fi.name)?;
+        // getStructureFields follows constructor order. The field metadata table follows name order.
+        let subobjects: smallvec::SmallVec<[Name; 4]> = info.field_names.iter()
+            .filter_map(|&name| info.field(name))
+            .filter(|f| f.subobject.is_some())
+            .map(|f| f.proj_fn)
+            .collect();
+        for proj in subobjects {
+            let f = self.m.st().cnst_l(proj, us);
+            let f = self.m.st().apps(f, &params);
+            let parent = self.m.st().app(f, s);
             let saved = self.m.save();
             match self.mk_projection(parent, field) {
                 Ok(r) => return Ok(r),
                 Err(_) => self.m.restore(saved),
             }
         }
-        err(format!("mkProjection: invalid field {}", self.m.st_ref().names.display(field)))
+        err(format!("AppBuilder for `mkProjection`, invalid field name '{}' for\n  {}\nhas type\n  {}",
+            self.m.st_ref().names.display(field), self.show(s), self.show(t)))
     }
 }
