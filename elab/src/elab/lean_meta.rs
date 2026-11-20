@@ -1218,8 +1218,8 @@ impl<C: Core> Meta<C> {
     }
 
     /// Run `LeapMeta.runCommand` or one like it (`run`) in the frame of the native elaborator's state, its arguments
-    /// `lead` after the frame, on the syntax `ref_stx` (consumed): what `run_command` gives. The errors it logged
-    /// (`Leap.takeLoggedErrors`) are its error, once its records are taken up.
+    /// `lead` after the frame, on the syntax `ref_stx` (consumed). Accepted commands return their
+    /// extension entries. Their diagnostics are already in the caller's message log.
     fn run_lean_command(&mut self, run: u32, lead: &[u64], ref_stx: O) -> Result<Option<Vec<LeanRecord>>, String> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
@@ -1238,7 +1238,6 @@ impl<C: Core> Meta<C> {
         args.push(bx(0) as u64);
         rt.host.command = true;
         let queued = rt.host.elab().aux_decls.len();
-        let messages0 = rt.host.elab().messages.len();
         let aux = std::mem::replace(&mut rt.host.command_aux, queued);
         let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
         let r = rt.call(run, &args);
@@ -1296,7 +1295,6 @@ impl<C: Core> Meta<C> {
             // The info trees the command recorded, the native elaborator's where it ran the code.
             let trees = info::lean_trees(trees);
             rt.host.elab().push_lean_info_trees(trees);
-            let errors = pending_errors(rt, messages0);
             drop(rt, env1)?;
             let completed = env::completed_environment(rt, env0, env1).map_err(tr)?;
             let env1 = completed.0;
@@ -1355,14 +1353,7 @@ impl<C: Core> Meta<C> {
                 LeanRecord { record: str_ref(ctor_get(pair, 0)).to_string(), entries: frame::Owned(entries) }
             }).collect();
             dec(out);
-            if errors.is_empty() {
-                return Ok(Some(recs));
-            }
-            // The state a command that logged or threw errors leaves is kept, as Lean's command loop keeps it: its
-            // records, and the auxiliary declarations made for its Lean code.
-            let e = rt.host.elab();
-            e.take_records(recs).and_then(|()| e.commit_aux_since(queued)).map_err(|x| format!("{x:?}"))?;
-            Err(errors.join("\n"))
+            Ok(Some(recs))
         }
     }
 
