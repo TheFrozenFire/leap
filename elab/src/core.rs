@@ -152,7 +152,6 @@ pub trait Core: 'static {
     /// Introduce a source binder with Lean’s `LocalDeclKind.ofBinderName`.
     fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr;
-    fn local_fvar(&self, ctx: Ctx, x: u32) -> Option<u32>;
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32>;
     /// Whether variable `x` is in context `c`, and how many variables `c` has.
     fn ctx_contains(&self, c: Ctx, x: u32) -> bool;
@@ -631,9 +630,6 @@ impl Core for Meta {
     }
     fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr {
         Meta::push_local_raw(self, name, ty, val, bi)
-    }
-    fn local_fvar(&self, ctx: Ctx, x: u32) -> Option<u32> {
-        Meta::local_fvar(self, ctx, x)
     }
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32> {
         Meta::ctx_fvars(self, c)
