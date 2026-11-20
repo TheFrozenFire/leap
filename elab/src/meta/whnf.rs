@@ -891,6 +891,7 @@ impl Meta {
             E::Let(n, t, v, b, nd) => {
                 let v = self.smart_unfolding_reduce(v)?;
                 let saved = self.lctx;
+                self.lean_fresh += 1;
                 let x = self.push_local(n, t, Some(v), crate::expr::BI::Default, nd);
                 let id = self.fvar_id(x);
                 let b = self.st.instantiate1(b, x);
@@ -905,6 +906,7 @@ impl Meta {
                 let mut b = e;
                 while let E::Lam(n, bi, t, body) = self.st.get(b) {
                     let t = self.st.instantiate_rev(t, &xs);
+                    self.lean_fresh += 1;
                     xs.push(self.push_local(n, t, None, bi, false));
                     b = body;
                 }
