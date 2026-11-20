@@ -46,6 +46,8 @@ pub trait Core: 'static {
     fn find(&self, n: Name) -> Option<&Const>;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
     fn is_hidden(&self, n: Name) -> bool;
+    /// Whether a constant named `n` is in the current module's import closure or the module itself.
+    fn sees_name(&self, n: Name) -> bool;
     /// Starts a computation whose result may be shared with later declarations, ended by `shared_end` with
     /// the mark returned (these nest).
     fn shared_begin(&mut self) -> bool;
@@ -424,6 +426,9 @@ impl Core for Meta {
     fn const_kind(&self, n: Name) -> Option<&Kind> {
         Meta::const_kind(self, n)
     }
+    fn sees_name(&self, n: Name) -> bool {
+        Meta::sees_name(self, n)
+    }
     fn is_hidden(&self, n: Name) -> bool {
         Meta::is_hidden(self, n)
     }
@@ -481,7 +486,7 @@ impl Core for Meta {
         if self.env.get(n).is_none() {
             return Ok(());
         }
-        if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, n)) {
+        if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, &self.env, n)) {
             return Err(format!("{} was dropped with its environment after the kernel declared it", self.st.names.display(n)));
         }
         self.kernel_pending.retain(|&x| x != n);
@@ -508,7 +513,7 @@ impl Core for Meta {
         let pending = self.kernel_pending.iter().map(|&n| {
             self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
         }).collect::<R<Vec<_>>>()?;
-        kernel.validate(&self.st, &pending, cs).map_err(crate::meta::Ex::error)
+        kernel.validate(&self.st, &self.env, &pending, cs).map_err(crate::meta::Ex::error)
     }
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())
