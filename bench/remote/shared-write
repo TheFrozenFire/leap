@@ -13,7 +13,7 @@ say "regenerating shared data (generation $(shared_generation) is current)"
 status=0
 REMOTE_SHARED_WRITER=1 REMOTE_PRIORITY=1 "$@" || status=$?
 if [ "$status" = 0 ]; then
-  shared_publish
+  shared_publish "$*"
   say "published shared data generation $(shared_generation)"
 else
   say "the regeneration failed (exit $status): generation $(shared_generation) stays current, and the working copy differs from it until a regeneration succeeds"

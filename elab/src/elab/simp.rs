@@ -1245,12 +1245,28 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Drop the unification failures, parameter information and constants' theorems found under other reducibility
+    /// statuses (as the
+    /// meta layer's reduction caches do, `Meta::sync_reducibility`).
+    fn sync_simp_reducibility(&mut self) {
+        let v = self.m.info().red.version();
+        if v != self.simp_red {
+            self.simp_red = v;
+            self.simp_unify_failed.clear();
+            self.simp_param_deps.clear();
+            // Their keys are discrimination tree paths at reducible transparency.
+            self.simp_const_thms.clear();
+            self.simp_const_thms_decl.clear();
+        }
+    }
+
     /// The parameters of `f` applied to `n` arguments (Lean's `FunInfo`).
     pub(super) fn param_deps(&mut self, f: Expr, n: usize) -> std::rc::Rc<Vec<ParamDeps>> {
         if self.m.st_ref().ex.has_any_mvar(f) {
             return self.param_deps_core(f, n).into();
         }
         let key = (f, n, self.m.transparency().max(T::Default));
+        self.sync_simp_reducibility();
         if let Some(r) = self.simp_param_deps.get(&key) {
             return r.clone();
         }
@@ -2348,6 +2364,7 @@ impl<C: Core> Elab<C> {
                     }
                     let key = (proof, extra, e);
                     let mvar_free = !ctx.cfg.neutral && ctx.cfg.iota && !ctx.cfg.zeta_delta && ctx.unfold_fvars.is_empty() && !self.m.st_ref().ex.has_any_mvar(e);
+                    self.sync_simp_reducibility();
                     if mvar_free && self.simp_unify_failed.contains(&key) {
                         continue;
                     }
@@ -3673,6 +3690,7 @@ impl<C: Core> Elab<C> {
     /// `simp_const_thms` and the auxiliary lemmas of their preprocessed forms are still the ones `mkAuxLemma` gives
     /// (the module's, in the same private or public context).
     pub(crate) fn add_local_thms(&mut self, ctx: &mut SimpCtx, decls: &[(Name, bool, bool, u32)]) -> R<()> {
+        self.sync_simp_reducibility();
         let fresh = ctx.local.is_empty();
         let private = !(self.module_file && self.exporting());
         let current = self.current_found();
@@ -3721,6 +3739,7 @@ impl<C: Core> Elab<C> {
 
     /// The theorems of constant `c` (in direction `inv`) this declaration may read: shared ones, or its own.
     fn cached_const_thms(&mut self, c: Name, inv: bool) -> Option<std::rc::Rc<Vec<ConstThm>>> {
+        self.sync_simp_reducibility();
         let current = self.current_found();
         match self.simp_const_thms.get(&(c, inv)) {
             Some((t, found)) if self.const_thms_readable(found, &current) => Some(t.clone()),
