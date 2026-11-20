@@ -199,7 +199,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Publish native metadata for constants the command has committed.
-    fn publish_pending_entries(&mut self) {
+    pub(super) fn publish_pending_entries(&mut self) {
         for rec in std::mem::take(&mut self.new_entries) {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);

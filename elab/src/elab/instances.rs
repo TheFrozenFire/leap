@@ -445,9 +445,22 @@ impl<C: Core> Elab<C> {
     pub(super) fn default_instance_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         let attr = inst.arg(1);
         let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
-        let (_, class) = self.instance_keys(decl)?;
-        let rec = crate::record::Record::DefaultInstance { name: decl, class, priority: prio };
-        self.new_entries.push(rec);
+        AttrKind::of(&inst.arg(0)).require_global("default_instance")?;
+        let name = self.m.st_ref().names.display(decl);
+        let Some(ty) = self.m.find(decl).map(|c| c.ty) else { return err(format!("Unknown constant `{name}`")); };
+        let saved = self.m.lctx();
+        let (_, target) = self.m.forall_telescope_reducing(ty);
+        let class = self.m.st_ref().head_const(target);
+        self.m.set_lctx(saved);
+        let Some(class) = class else {
+            return err(format!("invalid default instance `{name}`, type must be of the form `(C ...)` where `C` is a type class"));
+        };
+        if !self.m.info().classes.contains_key(&class) {
+            let class = self.m.st_ref().names.display(class);
+            return err(format!("invalid default instance `{name}`, it has type `({class} ...)`, but `{class}` is not a type class"));
+        }
+        self.new_entries.push(crate::record::Record::DefaultInstance { name: decl, class, priority: prio });
+        self.publish_pending_entries();
         Ok(())
     }
 
