@@ -6,7 +6,7 @@ use super::goal::FVarSubst;
 use crate::core::Core;
 use crate::env::Kind;
 use crate::expr::{BI, E, Expr};
-use crate::level::Level;
+use crate::level::{LNode, Level};
 use crate::meta::{MKind, R, err};
 use crate::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -2157,23 +2157,25 @@ impl<C: Core> Elab<C> {
         if !self.m.st_ref().lv.has_mvar(u) && !self.m.st_ref().lv.has_param(u) {
             return u;
         }
-        if let Some(&v) = cl.visited_level.get(&u) {
+        // A parameter may occur in both the declaration arena and the persistent segment.
+        let node = self.m.st_ref().lv.get(u);
+        if let Some(&v) = cl.visited_level.get(&node) {
             return v;
         }
-        let v = match self.m.st_ref().lv.get(u) {
-            crate::level::LNode::Succ(a) => {
+        let v = match node {
+            LNode::Succ(a) => {
                 let a = self.closure_level(cl, a);
                 self.m.st().lv.succ(a)
             }
-            crate::level::LNode::Max(a, b) => {
+            LNode::Max(a, b) => {
                 let (a, b) = (self.closure_level(cl, a), self.closure_level(cl, b));
                 self.m.st().lv.max(a, b)
             }
-            crate::level::LNode::IMax(a, b) => {
+            LNode::IMax(a, b) => {
                 let (a, b) = (self.closure_level(cl, a), self.closure_level(cl, b));
                 self.m.st().lv.imax(a, b)
             }
-            crate::level::LNode::Param(_) | crate::level::LNode::MVar(_) => {
+            LNode::Param(_) | LNode::MVar(_) => {
                 let p = self.m.n(&format!("u_{}", cl.next_level));
                 cl.next_level += 1;
                 cl.level_params.push(p);
@@ -2182,7 +2184,7 @@ impl<C: Core> Elab<C> {
             }
             _ => u,
         };
-        cl.visited_level.insert(u, v);
+        cl.visited_level.insert(node, v);
         v
     }
 
@@ -2407,7 +2409,7 @@ struct ClosureDecl {
 }
 
 struct ClosureState {
-    visited_level: FxHashMap<Level, Level>,
+    visited_level: FxHashMap<LNode, Level>,
     visited: FxHashMap<Expr, Expr>,
     level_params: Vec<Name>,
     next_level: usize,
