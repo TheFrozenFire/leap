@@ -248,6 +248,7 @@ impl<C: Core> Elab<C> {
             let ty = self.m.infer(d)?;
             let ty = self.m.instantiate_mvars(ty);
             let x = self.m.n("x");
+            let x = self.inaccessible(x);
             let h = self.m.push_local(x, ty, None, crate::expr::BI::Default, false);
             gen_goal.ctx.push(h);
             gen_goal.target = self.m.st().replace(gen_goal.target, &mut |_, y, _| (y == d).then_some(h));
