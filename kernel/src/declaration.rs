@@ -240,31 +240,40 @@ impl Input {
                 self.finish_package(result)
             }
             Declaration::MutualDefinitions { defs, safety } => {
-                if defs.is_empty() {
-                    return Err("invalid empty mutual definition".into());
-                }
-                let (unsafe_, partial) = match safety {
-                    Safety::Safe => {
-                        return Err("invalid mutual definition, declaration is not tagged as unsafe/partial".into());
-                    }
-                    Safety::Unsafe => (true, false),
-                    Safety::Partial => (false, true),
-                };
-                let mut decls = Vec::with_capacity(defs.len());
-                for def in defs {
-                    self.valid_expr(def.value)?;
-                    let value = def.value;
-                    let d = def.signature.into_decl(
-                        self,
-                        Kind::Definition { value, hints: def.hints },
-                        unsafe_,
-                        partial,
-                    )?;
-                    decls.push((d, value));
-                }
-                self.mutual_definitions(decls)
+                self.mutual_definition_block(defs, safety)
             }
         }
+    }
+    /// Install a new mutual definition block. The NDJSON reader declares
+    /// the cliques it reads through this entry point too.
+    pub(crate) fn mutual_definition_block(
+        &mut self,
+        defs: Vec<MutualDefinition>,
+        safety: Safety,
+    ) -> Result<()> {
+        if defs.is_empty() {
+            return Err("invalid empty mutual definition".into());
+        }
+        let (unsafe_, partial) = match safety {
+            Safety::Safe => {
+                return Err("invalid mutual definition, declaration is not tagged as unsafe/partial".into());
+            }
+            Safety::Unsafe => (true, false),
+            Safety::Partial => (false, true),
+        };
+        let mut decls = Vec::with_capacity(defs.len());
+        for def in defs {
+            self.valid_expr(def.value)?;
+            let value = def.value;
+            let d = def.signature.into_decl(
+                self,
+                Kind::Definition { value, hints: def.hints },
+                unsafe_,
+                partial,
+            )?;
+            decls.push((d, value));
+        }
+        self.mutual_definitions(decls)
     }
 }
 

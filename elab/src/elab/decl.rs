@@ -360,22 +360,19 @@ impl<C: Core> Elab<C> {
         let k = o.kind();
         if k == self.k.open_simple {
             for id in o.arg(0).args() {
-                let n = id.ident_name().unwrap_or(Name::ANON);
-                for ns in self.resolve_namespace(n)? {
+                for ns in self.resolve_namespace_id(id)? {
                     self.scope.opens.push(OpenDecl::Simple(ns, Vec::new()));
                     self.scope.active.push(ns);
                 }
             }
         } else if k == self.k.open_scoped {
             for id in o.arg(1).args() {
-                let n = id.ident_name().unwrap_or(Name::ANON);
-                for ns in self.resolve_namespace(n)? {
+                for ns in self.resolve_namespace_id(id)? {
                     self.scope.active.push(ns);
                 }
             }
         } else if k == self.k.open_only {
-            let n = o.arg(0).ident_name().unwrap_or(Name::ANON);
-            let nss = self.resolve_namespace(n)?;
+            let nss = self.resolve_namespace_id(&o.arg(0))?;
             for id in o.arg(2).args() {
                 if let Some(x) = id.ident_name() {
                     let full = self.resolve_name_using_namespaces(&nss, x)?;
@@ -383,14 +380,12 @@ impl<C: Core> Elab<C> {
                 }
             }
         } else if k == self.k.open_hiding {
-            let n = o.arg(0).ident_name().unwrap_or(Name::ANON);
-            let ns = self.resolve_namespace(n)?[0];
+            let ns = self.resolve_namespace_id(&o.arg(0))?[0];
             let hidden: Vec<Name> = o.arg(2).args().iter().filter_map(|i| i.ident_name()).collect();
             self.scope.opens.push(OpenDecl::Simple(ns, hidden));
             self.scope.active.push(ns);
         } else if k == self.k.open_renaming {
-            let n = o.arg(0).ident_name().unwrap_or(Name::ANON);
-            let ns = self.resolve_namespace(n)?[0];
+            let ns = self.resolve_namespace_id(&o.arg(0))?[0];
             for item in o.arg(2).args() {
                 if item.kind() == self.k.open_renaming_item {
                     let from = item.arg(0).ident_name().unwrap_or(Name::ANON);

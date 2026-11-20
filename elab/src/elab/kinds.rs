@@ -177,6 +177,7 @@ kinds! {
     match_expr = "Lean.Parser.Term.matchExpr",
     unreachable = "Lean.Parser.Term.unreachable",
     default_or_of_nonempty = "Lean.Parser.Term.defaultOrOfNonempty",
+    term_set_option = "Lean.Parser.Term.set_option",
     structure = "Lean.Parser.Command.structure",
     instance = "Lean.Parser.Command.instance",
     decl_val_simple = "Lean.Parser.Command.declValSimple",

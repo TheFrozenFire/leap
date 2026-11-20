@@ -591,7 +591,10 @@ impl<'a, H: Host> Q<'a, H> {
                     let v = self.str_lit(&val);
                     return Ok(self.capp("Lean.Syntax.atom", vec![from, v]));
                 }
-                if self.suffix_splice_kind(stx).is_some() || self.splice_kind(stx).is_some() {
+                // Splices belong in a `many` node; an escaped one (`$$x*` in a nested quotation) is quoted as syntax.
+                if self.suffix_splice_kind(stx).is_some() && !self.is_escaped(&self.canonical_antiquot(&arg(stx, 0)))
+                    || self.splice_kind(stx).is_some() && !self.is_escaped(stx)
+                {
                     return Err("unexpected antiquotation splice".into());
                 }
                 // `unescapeAntiquot`.
