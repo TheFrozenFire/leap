@@ -40,6 +40,7 @@ pub enum HandlerCommand {
     FinishInductive { docs: Vec<Syntax>, attributes: Vec<(Name, Vec<Syntax>)>, binders: Vec<InductiveBinder> },
 }
 
+#[derive(Clone)]
 pub struct InductiveBinder {
     name: Name,
     id: Syntax,
