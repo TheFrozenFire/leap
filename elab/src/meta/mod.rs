@@ -83,21 +83,27 @@ pub struct HintSuggestion {
     pub(crate) replacement: SuggestionReplacement,
     pub(crate) span: Option<std::ops::Range<u32>>,
     pub(crate) title: Option<String>,
+    pub(crate) preview: Option<crate::syntax::Syntax>,
     pub(crate) without_diff: bool,
 }
 
 impl HintSuggestion {
     pub fn text(text: impl Into<String>, span: std::ops::Range<u32>) -> Self {
-        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, preview: None, without_diff: false }
     }
 
     /// Use Lean's category printer for the replacement and the hint's reference for the edit.
     pub fn syntax(category: crate::name::Name, replacement: crate::syntax::Syntax) -> Self {
-        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, preview: None, without_diff: false }
     }
 
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    pub fn with_preview(mut self, preview: crate::syntax::Syntax) -> Self {
+        self.preview = Some(preview);
         self
     }
 
@@ -130,12 +136,75 @@ impl Msg {
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
+    SimpaMismatch,
+    SimpaOccurs,
+    SimpaClose,
+    IntroAnnotation,
+    SubstInvalidEq,
+    AssumptionFailed,
+    UnassignedLevels(LevelErrorSite),
+    InductiveParamMismatch,
+    InductiveParamMissing,
+    DeclarationValueLevel(Name),
+    InductiveTypeLevel(Name),
+    InductiveFieldLevel(Name),
+    InductiveCtorLevel(Name),
+}
+
+/// Origin of an expression registered by Term.registerLevelMVarErrorExprInfo.
+#[derive(Clone, Copy, Debug)]
+pub enum LevelErrorSite {
+    Binder(Name),
+    Let,
+    Have,
+    Field(Name),
+    FieldDefault(Name),
+}
+
+impl LevelErrorSite {
+    pub fn label(self, names: &crate::name::Names) -> String {
+        match self {
+            Self::Binder(n) if names.has_macro_scopes(n) => "Failed to infer universe levels in binder type".into(),
+            Self::Binder(n) => format!("Failed to infer universe levels in type of binder `{}`", names.display(n)),
+            Self::Let => "failed to infer universe levels in `let` declaration type".into(),
+            Self::Have => "failed to infer universe levels in `have` declaration type".into(),
+            Self::Field(n) => format!("Failed to infer universe levels in type of field `{}`", names.display(n)),
+            Self::FieldDefault(n) => format!("Failed to infer universe levels in default value for field `{}`", names.display(n)),
+        }
+    }
 }
 
 impl LeanThrow {
+    pub fn owner(self) -> Option<Name> {
+        match self {
+            Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) => Some(n),
+            Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => Some(n),
+            _ => None,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
+            LeanThrow::UnassignedLevels(site) => match site {
+                LevelErrorSite::Binder(_) => "Leap.throwBinderLevel",
+                LevelErrorSite::Let => "Leap.throwLetLevel",
+                LevelErrorSite::Have => "Leap.throwHaveLevel",
+                LevelErrorSite::Field(_) => "Leap.throwFieldLevel",
+                LevelErrorSite::FieldDefault(_) => "Leap.throwFieldDefaultLevel",
+            },
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
+            LeanThrow::InductiveParamMismatch => "Leap.throwInductiveParamMismatch",
+            LeanThrow::InductiveParamMissing => "Leap.throwInductiveParamMissing",
+            LeanThrow::DeclarationValueLevel(_) => "Leap.throwDeclarationValueLevel",
+            LeanThrow::InductiveTypeLevel(_) => "Leap.throwInductiveTypeLevel",
+            LeanThrow::InductiveFieldLevel(_) => "Leap.throwInductiveFieldLevel",
+            LeanThrow::InductiveCtorLevel(_) => "Leap.throwInductiveCtorLevel",
+            LeanThrow::SimpaMismatch => "Leap.throwSimpaMismatch",
+            LeanThrow::SimpaOccurs => "Leap.throwSimpaOccurs",
+            LeanThrow::SimpaClose => "Leap.throwSimpaClose",
+            LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
+            LeanThrow::AssumptionFailed => "Leap.throwAssumptionFailed",
+            LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
         }
     }
 }
@@ -217,6 +286,8 @@ pub enum Ex {
     AutoBound(crate::name::Name),
     /// Lean code stopped after logging its errors (Lean's abort exceptions), which fail the command at its end.
     Abort,
+    /// Stop the current tactic sequence after logging errors (Lean’s `throwAbortTactic`).
+    AbortTactic,
 }
 
 pub type R<T> = Result<T, Ex>;
@@ -364,6 +435,8 @@ pub struct Opts {
     pub synth_max_heartbeats: u64,
     /// `hygiene`
     pub hygiene: bool,
+    /// `tactic.hygienic`
+    pub tactic_hygienic: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
     /// `backward.proofsInPublic`
@@ -374,6 +447,13 @@ pub struct Opts {
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
+    /// `inductive.autoPromoteIndices`
+    pub inductive_auto_promote_indices: bool,
+    /// `bootstrap.inductiveCheckResultingUniverse`
+    pub inductive_check_resulting_universe: bool,
+    pub strict_resolution_order: bool,
+    pub trace_resolution_order: bool,
+    pub trace_instance_name: bool,
     /// `genCtorIdx`
     pub gen_ctor_idx: bool,
     /// `genSizeOf`
@@ -404,11 +484,17 @@ impl Default for Opts {
             max_heartbeats: 200000,
             synth_max_heartbeats: 20000,
             hygiene: true,
+            tactic_hygienic: true,
             cleanup_let_to_have: true,
             proofs_in_public: false,
             private_in_public: false,
             defeq_use_backward: false,
             max_rec_depth: 512,
+            inductive_auto_promote_indices: true,
+            inductive_check_resulting_universe: true,
+            strict_resolution_order: false,
+            trace_resolution_order: false,
+            trace_instance_name: false,
             gen_ctor_idx: true,
             gen_size_of: true,
             gen_injectivity: true,
@@ -434,6 +520,7 @@ impl Opts {
             "backward.inferInstanceAs.wrap.reuseSubInstances" => self.wrap_reuse_sub_instances = on,
             "Elab.async" => self.elab_async = on,
             "hygiene" => self.hygiene = on,
+            "tactic.hygienic" => self.tactic_hygienic = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
             "backward.privateInPublic" => self.private_in_public = on,
@@ -441,6 +528,11 @@ impl Opts {
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
+            "bootstrap.inductiveCheckResultingUniverse" => self.inductive_check_resulting_universe = on,
+            "inductive.autoPromoteIndices" => self.inductive_auto_promote_indices = on,
+            "structure.strictResolutionOrder" => self.strict_resolution_order = on,
+            "trace.Elab.instance.mkInstanceName" => self.trace_instance_name = on,
+            "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
             "genInjectivity" => self.gen_injectivity = on,
@@ -689,7 +781,7 @@ pub struct Meta {
     pub kernel: Option<crate::kernel::worker::BuildKernel>,
     /// The constants the current module added that the kernel has not declared yet (it checks them at the module's
     /// end, or before the module's next inductive block).
-    pub kernel_pending: Vec<Name>,
+    pub kernel_pending: crate::shared::Shared<Vec<Name>>,
     /// The records `add_entry` added since each open overlay (`Core::enter_entries`) began, innermost last: what the
     /// native run itself added, which stays when the overlay's entries go.
     pub overlay_entries: Vec<Vec<crate::record::Record>>,
@@ -846,7 +938,7 @@ impl Meta {
             checkpoint_tables: Default::default(),
             modules: None,
             kernel: None,
-            kernel_pending: Vec::new(),
+            kernel_pending: Default::default(),
             overlay_entries: Vec::new(),
             visible: None,
             import_all_modules: Vec::new(),
@@ -1053,6 +1145,18 @@ impl Meta {
     pub fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         self.push_local_kind(name, ty, val, bi, nondep, false)
     }
+    /// Add a declaration for the same Lean free variable to the current context.
+    /// The two engine declarations have independent types, values and instance indexes.
+    pub fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr {
+        let name = self.local_name(original, x);
+        let bi = self.local_bi(original, x);
+        let d = self.fdecl(x);
+        let alias = self.push_local_kind(name, ty, val, bi, d.nondep, d.impl_detail);
+        let root = self.st.fvar_root(x);
+        let id = self.fvar_id(alias);
+        self.st.fvar_alias.insert(id, root);
+        alias
+    }
     /// A term binder's local kind comes from the first name component, including for macro-scoped names.
     pub fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         let names = &self.st.names;
@@ -1152,6 +1256,43 @@ impl Meta {
         }
         false
     }
+    /// The immutable declaration representing this Lean FVarId in `ctx`.
+    pub fn local_fvar(&self, ctx: Ctx, x: u32) -> Option<u32> {
+        if ctx == UNDECLARED { return None; }
+        if self.ctx_contains(ctx, x) { return Some(x); }
+        if self.st.fvar_alias.is_empty() { return None; }
+        let root = self.st.fvar_root(x);
+        let mut c = ctx;
+        while c.0 != 0 {
+            let node = self.ctx_nodes[c.0 as usize];
+            if self.st.fvar_root(node.fvar) == root { return Some(node.fvar); }
+            c = node.prev;
+        }
+        None
+    }
+
+    /// Read an open term produced in another local context using this context's
+    /// declarations for the same Lean free variables. Unrelated variables stay free.
+    fn fvars_in_context(&mut self, ctx: Ctx, e: Expr) -> Expr {
+        if self.st.fvar_alias.is_empty() || !self.st.has_fvar(e) || ctx == UNDECLARED || ctx.0 == 0 {
+            return e;
+        }
+        let mut locals = FxHashMap::default();
+        let mut c = ctx;
+        while c.0 != 0 {
+            let node = self.ctx_nodes[c.0 as usize];
+            locals.entry(self.st.fvar_root(node.fvar)).or_insert(node.fvar);
+            c = node.prev;
+        }
+        self.st.replace(e, &mut |st, t, _| {
+            if !st.has_fvar(t) { return Some(t); }
+            if let E::FVar(x) = st.get(t) {
+                return Some(locals.get(&st.fvar_root(x)).map_or(t, |&local| st.fvar(local)));
+            }
+            None
+        })
+    }
+
     /// The newest declaration named `name`, indexed over persistent context prefixes.
     pub fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32> {
         if c.0 == 0 { return None; }

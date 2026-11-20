@@ -179,6 +179,7 @@ impl<C: Core> Elab<C> {
             let r = (|| {
                 let xs = self.elab_binders(&binders)?;
                 let t = self.elab_type(&ty_stx)?;
+                self.register_custom_error_if_mvar(t, &ty_stx, |_| "failed to infer 'let rec' declaration type".into());
                 Ok((self.m.mk_forall(&xs, t)?, xs.len()))
             })();
             self.m.set_lctx(saved);
@@ -365,7 +366,7 @@ impl<C: Core> Elab<C> {
                 });
             }
             p.lparams = lparams.clone();
-            if self.m.st_ref().ex.has_any_mvar(p.value) {
+            if self.m.st_ref().ex.has_mvar(p.value) {
                 return err(format!("don't know how to synthesize placeholder in value of {}", self.m.st_ref().names.display(p.name)));
             }
             if self.m.st_ref().has_fvar(p.ty) || self.m.st_ref().has_fvar(p.value) {

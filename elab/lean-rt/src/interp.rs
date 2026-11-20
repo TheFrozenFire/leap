@@ -316,6 +316,8 @@ pub enum Own {
     Borrow,
     /// As the declaration states: the primitive consumes the owned ones.
     Decl,
+    /// As its typed signature states, which registration checks against the declaration: it consumes the owned ones.
+    Typed(&'static crate::typed::Sig),
 }
 
 pub enum Kind<H: Host> {
@@ -709,6 +711,11 @@ impl<H: Host> Rt<H> {
         // Runtime primitives apply to externs; host replacements apply to both externs and IR.
         if !f.host && unsafe { tag(d) } == 0 { f.kind = Kind::Ir; }
         f.head = Some(unsafe { Head::new(d) });
+        if let Kind::Prim(_, Own::Typed(sig)) = f.kind
+            && let Err(e) = sig.check(f.head.as_ref().unwrap())
+        {
+            panic!("primitive {}: {e}", name_string(name));
+        }
         self.native_for_added(id, d);
     }
 
@@ -960,7 +967,15 @@ impl<H: Host> Rt<H> {
             return None;
         }
         let owned = h.params.iter().any(|p| p.ty.is_obj() && !p.borrow);
-        if bi.consumes() { (own == Own::Decl).then_some(bi) } else { (!owned).then_some(bi) }
+        if bi.consumes() { matches!(own, Own::Decl | Own::Typed(_)).then_some(bi) } else { (!owned).then_some(bi) }
+    }
+
+    /// The typed signature of primitive `f`, when it has one.
+    pub fn signature(&self, f: u32) -> Option<&'static crate::typed::Sig> {
+        match self.fns[f as usize].kind {
+            Kind::Prim(_, Own::Typed(sig)) => Some(sig),
+            _ => None,
+        }
     }
 
     pub fn arity(&self, f: u32) -> Option<usize> {
@@ -1709,7 +1724,8 @@ impl<H: Host> Rt<H> {
                     }
                     #[cfg(feature = "rc-check")]
                     let _ = (owned, usize);
-                    let value = self.invoke(g, fp, &[erased, array, index])?;
+                    // The proof argument is erased as the type argument is.
+                    let value = self.invoke(g, fp, &[erased, array, index, erased])?;
                     wr!(x, value);
                 }
                 Op::Bi { x, bi, a, n, f: g } => {
@@ -3545,10 +3561,10 @@ mod tests {
                     let mut rt = Rt::new(TestHost);
                     rt.trace = trace;
                     let prim = match (owned, usize) {
-                        (true, false) => crate::prims::array::a_fget::<TestHost>,
-                        (false, false) => crate::prims::array::a_fget_borrowed::<TestHost>,
-                        (true, true) => crate::prims::array::a_uget::<TestHost>,
-                        (false, true) => crate::prims::array::a_uget_borrowed::<TestHost>,
+                        (true, false) => crate::prims::array::a_fget::<TestHost>().imp,
+                        (false, false) => crate::prims::array::a_fget_borrowed::<TestHost>().imp,
+                        (true, true) => crate::prims::array::a_uget::<TestHost>().imp,
+                        (false, true) => crate::prims::array::a_uget_borrowed::<TestHost>().imp,
                     };
                     rt.prim("read", prim, Own::Borrow);
                     let get = named(&mut rt, "read");
@@ -3558,13 +3574,14 @@ mod tests {
                             Param { x: 0, borrow: true, ty: Ty::Erased },
                             Param { x: 1, borrow: true, ty: Ty::Object },
                             Param { x: 2, borrow: true, ty: if usize { Ty::USize } else { Ty::Object } },
+                            Param { x: 3, borrow: true, ty: Ty::Erased },
                         ], ret: Ty::Object, ext: None, body: bx(0),
                     }.into());
                     let f = named(&mut rt, "reader");
                     let code = Code {
                         params: vec![0, 1], nvars: 3, jps: vec![],
                         body: Block {
-                            instrs: vec![Instr::VDecl(2, Ty::Object, Expr::Fap(get, vec![Arg::Erased, Arg::Var(0), Arg::Var(1)]))],
+                            instrs: vec![Instr::VDecl(2, Ty::Object, Expr::Fap(get, vec![Arg::Erased, Arg::Var(0), Arg::Var(1), Arg::Erased]))],
                             term: Box::new(Term::Ret(Arg::Var(2))),
                         },
                     };

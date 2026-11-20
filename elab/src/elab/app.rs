@@ -41,7 +41,9 @@ pub struct ElabSaved<C: Core> {
     messages: super::log::MessageLog,
     env: EnvSaved,
     pending: super::Pending,
+    level_errors: super::level_errors::LevelErrors,
     synth: super::Synth,
+    mvar_errors: super::mvar_errors::MVarErrors,
     level_names: usize,
     next_param_idx: u32,
     auto_bound_sorries: Vec<String>,
@@ -68,17 +70,42 @@ pub(super) struct EnvSaved {
     eqn_thm_owner: im::HashMap<crate::name::Name, crate::name::Name>,
 }
 
+/// An overloaded alternative's state (Lean's `observing`): its metavariable assignments, pending problems, level
+/// names, and what it added to the environment, replayed onto the base state when it is chosen (`applyResult`).
 #[derive(Clone)]
 struct AppBranch<S> {
     meta: S,
     pending: super::Pending,
+    level_errors: super::level_errors::LevelErrors,
     synth: super::Synth,
     level_names: Vec<Name>,
     next_param_idx: u32,
     messages: super::log::MessageLog,
+    mvar_errors: super::mvar_errors::MVarErrors,
+    env: std::rc::Rc<EnvForward>,
 }
 
 type AppResults<S> = Vec<(R<Expr>, Option<AppBranch<S>>)>;
+
+/// What an elaboration added to the environment since a saved state: the state after it and the logs' entries since,
+/// with the realization marks and branch declarations as it left them.
+pub(super) struct EnvForward {
+    after: EnvSaved,
+    entries_since: crate::meta::realize::BranchEntries,
+    aux_decls: Vec<super::decl::AuxDecl>,
+    aux_lemmas: Vec<super::AuxLemma>,
+    aux_restore: Vec<super::decl::AuxRestore>,
+    matchers: Vec<super::matcher::ModuleMatcher>,
+    entries: Vec<crate::record::Record>,
+    compile_queue: Vec<(Vec<Name>, bool)>,
+    inline_marks: Vec<(Name, u8, bool)>,
+    implemented_by: Vec<(Name, Name)>,
+    effects: (Vec<crate::env::Const>, Vec<crate::record::Record>, Vec<super::command::ParserEffect>, Vec<(super::command::HandlerCommand, super::command::HandlerScope)>),
+    realized: Vec<(Name, bool, bool)>,
+    realized_now: Vec<(Name, bool, bool)>,
+    branch_decls: Vec<Name>,
+    registrations: Vec<super::decl::AuxRestore>,
+}
 
 struct AppState {
     f: Expr,
@@ -89,6 +116,7 @@ struct AppState {
     expected: Option<Expr>,
     eta_args: Vec<Expr>,
     inst_mvars: Vec<u32>,
+    implicit_errors: Vec<u32>,
     propagate_expected: bool,
     result_out_param: Option<u32>,
     explicit: bool,
@@ -104,7 +132,9 @@ impl<C: Core> Elab<C> {
             messages: self.messages.clone(),
             env: self.save_env(),
             pending: self.pending.clone(),
+            level_errors: self.level_errors.clone(),
             synth: self.synth.clone(),
+            mvar_errors: self.mvar_errors.clone(),
             level_names: self.level_names.len(),
             next_param_idx: self.next_param_idx,
             auto_bound_sorries: self.auto_bound_sorries.clone(),
@@ -114,15 +144,42 @@ impl<C: Core> Elab<C> {
     }
     pub fn restore_elab(&mut self, s: &ElabSaved<C>) {
         self.m.restore(s.meta.clone());
+        self.restore_term_state(s);
+        self.restore_env(&s.env);
+    }
+
+    fn restore_term_state(&mut self, s: &ElabSaved<C>) {
         self.messages = s.messages.clone();
         self.pending = s.pending.clone();
+        self.level_errors = s.level_errors.clone();
         self.synth = s.synth.clone();
+        self.mvar_errors = s.mvar_errors.clone();
         self.level_names.truncate(s.level_names);
         self.next_param_idx = s.next_param_idx;
         self.auto_bound_sorries = s.auto_bound_sorries.clone();
         self.unknown_dotted = s.unknown_dotted.clone();
         self.let_recs_to_lift.truncate(s.let_recs);
-        self.restore_env(&s.env);
+    }
+
+    /// Run a tactic in a saved ancestor and return to the current branch. Keep the info
+    /// trees from the replay as Lean's tactic-state restore does.
+    pub(super) fn with_saved_tactic_state<T>(&mut self, base: &ElabSaved<C>, f: impl FnOnce(&mut Self) -> T) -> T {
+        let current = self.save_elab();
+        let meta = self.m.snapshot(&base.meta);
+        let lctx = self.m.lctx();
+        let env = self.env_forward(&base.env);
+        let levels = self.level_names.split_off(base.level_names);
+        let recs = self.let_recs_to_lift.split_off(base.let_recs);
+        self.restore_elab(base);
+        let result = f(self);
+        self.restore_elab(base);
+        self.m.goto(&base.meta, &meta);
+        self.m.set_lctx(lctx);
+        self.replay_env(&env);
+        self.restore_term_state(&current);
+        self.level_names.extend(levels);
+        self.let_recs_to_lift.extend(recs);
+        result
     }
 
     pub(super) fn save_env(&self) -> EnvSaved {
@@ -142,6 +199,69 @@ impl<C: Core> Elab<C> {
             eqn_thm_owner: self.eqn_thm_owner.clone(),
         }
     }
+    /// What was added to the environment since `base`, to replay with [`Self::replay_env`].
+    pub(super) fn env_forward(&self, base: &EnvSaved) -> EnvForward {
+        let realized: Vec<(Name, bool, bool)> = self.realized_undo[base.realized.min(self.realized_undo.len())..].to_vec();
+        let realized_now = realized.iter().map(|&(n, _, _)| (n, self.branch_realized.contains(&n), self.async_realized.contains(&n))).collect();
+        let aux_decls: Vec<super::decl::AuxDecl> = self.aux_decls[base.aux_decls..].to_vec();
+        let branch_decls = aux_decls.iter().map(|d| d.name).filter(|n| self.branch_decls.contains(n)).collect();
+        EnvForward {
+            after: self.save_env(),
+            entries_since: self.m.branch_entries(&base.environment),
+            aux_decls,
+            aux_lemmas: self.module_aux_lemmas[base.aux_lemmas..].to_vec(),
+            aux_restore: self.aux_restore[base.aux_restore..].to_vec(),
+            matchers: self.module_matchers[base.matchers..].to_vec(),
+            entries: self.new_entries[base.entries..].to_vec(),
+            compile_queue: self.compile_queue[base.compiled_groups..].to_vec(),
+            inline_marks: self.inline_marks[base.inline_marks..].to_vec(),
+            implemented_by: self.implemented_by[base.implemented_by..].to_vec(),
+            effects: (
+                self.effects.consts[base.effects.0..].to_vec(),
+                self.effects.entries[base.effects.1..].to_vec(),
+                self.effects.parser[base.effects.2..].to_vec(),
+                self.effects.commands[base.effects.3..].to_vec(),
+            ),
+            realized,
+            realized_now,
+            branch_decls,
+            registrations: self.aux_registrations(base.aux_restore),
+        }
+    }
+    /// Replay `f` onto the state it was taken from (Lean's `SavedState.restore` of an observed alternative).
+    pub(super) fn replay_env(&mut self, f: &EnvForward) {
+        self.m.resume_branch_entries(&f.entries_since);
+        self.aux_decls.extend(f.aux_decls.iter().cloned());
+        self.module_aux_lemmas.extend(f.aux_lemmas.iter().copied());
+        self.aux_restore.extend(f.aux_restore.iter().cloned());
+        self.module_matchers.extend(f.matchers.iter().copied());
+        self.new_entries.extend(f.entries.iter().cloned());
+        self.compile_queue.extend(f.compile_queue.iter().cloned());
+        self.inline_marks.extend(f.inline_marks.iter().copied());
+        self.implemented_by.extend(f.implemented_by.iter().copied());
+        self.effects.consts.extend(f.effects.0.iter().cloned());
+        self.effects.entries.extend(f.effects.1.iter().cloned());
+        self.effects.parser.extend(f.effects.2.iter().cloned());
+        self.effects.commands.extend(f.effects.3.iter().cloned());
+        self.realized_undo.extend(f.realized.iter().copied());
+        for &(n, branch, asynchronous) in &f.realized_now {
+            if branch { self.branch_realized.insert(n); } else { self.branch_realized.remove(&n); }
+            if asynchronous { self.async_realized.insert(n); } else { self.async_realized.remove(&n); }
+        }
+        self.branch_decls.extend(f.branch_decls.iter().copied());
+        self.eqn_thm_owner = f.after.eqn_thm_owner.clone();
+        let aux = self.m.aux_len();
+        if self.m.restore_environment(&f.after.environment) {
+            self.simp_const_thms.clear();
+            self.simp_const_thms_decl.clear();
+            self.simp_param_deps.clear();
+            self.simp_unify_failed.clear();
+        }
+        self.restore_aux_registrations(f.registrations.clone());
+        super::lean_meta::restore_environment::<C>(&f.after.lean_environment, true);
+        debug_assert_eq!(aux, self.m.aux_len(), "the replayed auxiliary declarations are the state's");
+    }
+
     pub(super) fn restore_env(&mut self, s: &EnvSaved) {
         for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
             self.branch_decls.remove(&d.name);
@@ -297,12 +417,16 @@ impl<C: Core> Elab<C> {
     }
 
     fn goto_elab(&mut self, base: &ElabSaved<C>, s: &AppBranch<C::Snap>) {
+        self.restore_env(&base.env);
         self.m.goto(&base.meta, &s.meta);
         self.pending = s.pending.clone();
+        self.level_errors = s.level_errors.clone();
         self.synth = s.synth.clone();
         self.level_names = s.level_names.clone();
         self.next_param_idx = s.next_param_idx;
         self.messages = s.messages.clone();
+        self.mvar_errors = s.mvar_errors.clone();
+        self.replay_env(&s.env);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -319,20 +443,26 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         self.restore_elab(base);
+        let recover = std::mem::replace(&mut self.err_to_sorry, false);
         let r = f(self);
+        self.err_to_sorry = recover;
         // `observing` does not catch postponement: an alternative that postpones postpones the whole application,
         // the alternatives after it untried.
         if matches!(r, Err(Ex::Postpone)) {
             self.restore_elab(base);
             return Err(Ex::Postpone);
         }
+        let env = std::rc::Rc::new(self.env_forward(&base.env));
         let snap = AppBranch {
+            env,
             meta: self.m.snapshot(&base.meta),
             pending: self.pending.clone(),
+            level_errors: self.level_errors.clone(),
             synth: self.synth.clone(),
             level_names: self.level_names.clone(),
             next_param_idx: self.next_param_idx,
             messages: self.messages.clone(),
+            mvar_errors: self.mvar_errors.clone(),
         };
         results.push((r, Some(snap)));
         self.restore_elab(base);
@@ -627,16 +757,19 @@ impl<C: Core> Elab<C> {
 
     fn consume_implicits(&mut self, mut e: Expr, ety: Expr, has_args: bool) -> R<(Expr, Expr)> {
         let mut t = ety;
+        let reference = self.get_ref().clone();
         loop {
             t = self.m.whnf_core(t);
             let E::Pi(_, bi, d, b) = self.m.st().get(t) else { return Ok((e, t)) };
             if bi == BI::Implicit || (has_args && bi == BI::StrictImplicit) {
                 let mv = self.m.new_mvar(d, MKind::Natural);
+                self.register_hole_error(mv, &reference);
                 e = self.m.st().app(e, mv);
                 t = self.m.st().instantiate1(b, mv);
             } else if bi == BI::Inst {
                 let mv = self.mk_inst_mvar(d)?;
                 e = self.m.st().app(e, mv);
+                self.register_implicit_error(self.mvar_id(mv), &reference, e);
                 t = self.m.st().instantiate1(b, mv);
             } else if let Some(dv) = self.opt_param_default(d) {
                 e = self.m.st().app(e, dv);
@@ -954,6 +1087,7 @@ impl<C: Core> Elab<C> {
             expected,
             eta_args: Vec::new(),
             inst_mvars: Vec::new(),
+            implicit_errors: Vec::new(),
             propagate_expected: propagate,
             result_out_param: None,
             explicit,
@@ -990,8 +1124,9 @@ impl<C: Core> Elab<C> {
     fn add_new_arg(&mut self, s: &mut AppState, a: Expr) {
         s.f = self.m.st().app(s.f, a);
         s.fargs.push(a);
-        let E::Pi(_, _, _, b) = self.m.st().get(s.ftype) else { unreachable!() };
+        let E::Pi(name, _, _, b) = self.m.st().get(s.ftype) else { unreachable!() };
         s.ftype = b;
+        self.register_arg_name(a, name);
     }
 
     fn elab_and_add_arg(&mut self, s: &mut AppState, a: Arg) -> R<()> {
@@ -1114,11 +1249,14 @@ impl<C: Core> Elab<C> {
         s.inst_mvars = keep;
         Ok(())
     }
-    fn synth_app_inst_mvars(&mut self, s: &mut AppState) -> R<()> {
-        let ms = std::mem::take(&mut s.inst_mvars);
-        for m in ms {
-            if !self.synth_inst_core(m)? {
-                self.register(m, SynthKind::TypeClass);
+    /// Lean's `Term.synthesizeAppInstMVars` registers the application as the error context
+    /// for each instance left for synthesis.
+    pub(super) fn synth_app_inst_mvars(&mut self, mvars: &[u32], app: Expr) -> R<()> {
+        for &id in mvars {
+            if !self.synth_inst_core(id)? {
+                self.register(id, SynthKind::TypeClass);
+                let reference = self.get_ref().clone();
+                self.register_implicit_error(id, &reference, app);
             }
         }
         Ok(())
@@ -1126,12 +1264,16 @@ impl<C: Core> Elab<C> {
 
     fn finalize(&mut self, s: &mut AppState) -> R<Expr> {
         let mut e = s.f;
+        let reference = self.get_ref().clone();
+        for &id in &s.implicit_errors {
+            self.register_implicit_error(id, &reference, e);
+        }
         if !s.eta_args.is_empty() {
             e = self.m.mk_lambda(&s.eta_args.clone(), e)?;
         }
         let et = self.m.infer(e)?;
         if let Some(om) = s.result_out_param {
-            self.synth_app_inst_mvars(s)?;
+            self.synth_app_inst_mvars(&std::mem::take(&mut s.inst_mvars), s.f)?;
             let et2 = self.m.instantiate_mvars(et);
             if !self.m.is_assigned(om) && self.m.st().get(et2) == E::MVar(om) {
                 self.synthesize_with_defaults()?;
@@ -1144,7 +1286,7 @@ impl<C: Core> Elab<C> {
             // metavariables such as `?m Bool = MetaM Bool` before synthesizing `Pure ?m`.
             let _ = self.m.is_def_eq(ex, et);
         }
-        self.synth_app_inst_mvars(s)?;
+        self.synth_app_inst_mvars(&std::mem::take(&mut s.inst_mvars), s.f)?;
         Ok(e)
     }
 
@@ -1205,6 +1347,7 @@ impl<C: Core> Elab<C> {
         } else {
             self.m.new_mvar(at, MKind::Natural)
         };
+        s.implicit_errors.push(self.mvar_id(mv));
         self.add_new_arg(s, mv);
         Ok(())
     }
@@ -1282,12 +1425,12 @@ impl<C: Core> Elab<C> {
                 // Lean's `by $(evalSyntaxConstant tacticDecl)`, a tactic metavariable of the annotation-free type.
                 let tac = self.m.st_ref().app_args(pt).1[1];
                 let Some(c) = self.m.st_ref().const_name(tac) else {
-                    return err("autoParam's tactic is not a constant");
+                    return err(format!("Internal error when elaborating function application: autoParam `{}` is not a constant", self.m.st_ref().names.display(x)));
                 };
                 let code = self.eval_syntax_constant(c)?;
-                let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]);
                 let et = self.m.consume_type_annotations(pt);
-                let mv = self.mk_tactic_mvar(&by, et, false);
+                let reference = self.get_ref().clone();
+                let mv = self.auto_param_hole(code, &reference, et, super::TacticMVarKind::AutoParam(x))?;
                 self.add_new_arg(s, mv);
                 return Ok(true);
             }
@@ -1400,6 +1543,76 @@ impl<C: Core> Elab<C> {
             } else {
                 return self.finalize(s);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+    use crate::{
+        elab::{decl::{AuxDecl, AuxKind}, log::Severity}, env::{Env, Store}, info::Red,
+        meta::{MKind, Meta}, modules::Exported,
+    };
+
+    #[test]
+    fn validating_a_tactic_restores_proofs_auxiliaries_and_messages_on_both_exits() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let hole = el.m.new_mvar(prop, MKind::SyntheticOpaque);
+        let goal = el.mvar_id(hole);
+        let kept = el.m.n("kept");
+        let discarded = el.m.n("discarded");
+        let permanent = el.m.n("permanent");
+        let temporary = el.m.n("temporary");
+        let declare = |el: &mut Elab<Meta>, name| {
+            el.m.add_const(crate::env::Const { name, lparams: vec![], ty: prop,
+                kind: crate::env::Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        };
+        let add = |el: &mut Elab<Meta>, name| {
+            el.add_aux_decl(AuxDecl { name, lparams: vec![], ty: prop, value: prop, kind: AuxKind::Axiom,
+                exported: Exported::AsIs, unsafe_: false }, None, Some(Red::Reducible));
+        };
+        let stx = Syntax::missing();
+        let pending = el.m.n("checkBeforeTactic");
+        el.m.kernel_pending.push(pending);
+        let initial = el.save_elab();
+        el.m.kernel_pending.clear();
+        el.m.kernel_pending.push(permanent);
+        add(&mut el, kept);
+        declare(&mut el, permanent);
+        let queue = el.m.kernel_pending.clone();
+        let proof = el.m.st.cnst(kept, &[]);
+        el.m.assign(goal, proof);
+        el.log_at(&stx, Severity::Information, "current".into()).unwrap();
+        for success in [false, true] {
+            let result = el.with_saved_tactic_state(&initial, |el| {
+                assert!(el.m.aux.get(kept).is_none());
+                assert!(!el.m.is_assigned(goal));
+                assert_eq!(el.messages.len(), 0);
+                assert!(el.m.env.get(permanent).is_none());
+                assert_eq!(el.m.kernel_pending.as_slice(), &[pending]);
+                declare(el, temporary);
+                add(el, discarded);
+                el.m.kernel_pending.clear();
+                let temporary = el.m.st.cnst(discarded, &[]);
+                el.m.assign(goal, temporary);
+                el.log_at(&stx, Severity::Error, "replay".into())?;
+                if success { Ok(()) } else { err("replay failed") }
+            });
+            assert_eq!(result.is_ok(), success);
+            assert_eq!(el.m.instantiate_mvars(hole), proof);
+            assert!(el.m.aux.get(kept).is_some());
+            assert!(el.m.aux.get(discarded).is_none());
+            assert_eq!(el.aux_decls.len(), 1);
+            assert_eq!(el.aux_decls[0].name, kept);
+            assert!(!el.branch_decls.contains(&kept));
+            assert_eq!(el.m.info().red.get(&kept), Some(&Red::Reducible));
+            assert!(el.m.info().red.get(&discarded).is_none());
+            assert!(el.m.env.get(permanent).is_some());
+            assert!(el.m.env.get(temporary).is_none());
+            assert_eq!(el.m.kernel_pending, queue);
+            assert_eq!(el.messages.iter().map(|m| &*m.text).collect::<Vec<_>>(), ["current"]);
         }
     }
 }

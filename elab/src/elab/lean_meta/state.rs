@@ -89,7 +89,7 @@ pub struct Version<S> {
     pub renamed: usize,
     /// The elaborator's pending synthetic metavariables at this version and the term state they are of: Lean's
     /// `Term.State` goes back with the context it restores (`SavedState.restore`).
-    pub pending: (usize, crate::elab::Pending),
+    pub pending: (usize, super::boundary::NativeTermState),
 }
 
 pub struct Sync<C: Core> {
@@ -911,8 +911,8 @@ fn unrename<C: Core>(rt: &mut Rt<MetaHost<C>>, n: usize) {
 }
 
 /// The elaborator's pending synthetic metavariables and the term state they are of, for a version.
-fn pending_of<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, crate::elab::Pending) {
-    (rt.host.term_states.current, rt.host.elab().pending.clone())
+fn pending_of<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, super::boundary::NativeTermState) {
+    (rt.host.term_states.current, super::boundary::NativeTermState::capture(rt.host.elab()))
 }
 
 /// Restore a version's engine state, depth and names, including after an interrupted synchronization, and the
@@ -923,7 +923,7 @@ pub fn restore_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
     let (owner, pending) = v.pending.clone();
     rt.host.elab().m.restore(saved);
     if owner == rt.host.term_states.current {
-        rt.host.elab().pending = pending;
+        pending.swap(rt.host.elab());
     }
     set_depth(rt, depth);
     unrename(rt, renamed);

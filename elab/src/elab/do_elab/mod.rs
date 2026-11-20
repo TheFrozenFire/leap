@@ -123,7 +123,7 @@ impl<C: Core> Elab<C> {
         let ctx = ctx.clone();
         let i = self.fixed_elabs.len();
         self.fixed_elabs.push(Rc::new(move |me: &mut Self, ty: Option<Expr>| f(me, &ctx, ty)));
-        Syntax::node(self.k.elab_to_syntax, vec![Syntax::atom("elabToSyntax%"), Syntax::node(self.k.num, vec![Syntax::atom(&i.to_string())])])
+        Syntax::node(self.k.native_fixed_term, vec![Syntax::atom("elabToSyntax%"), Syntax::node(self.k.num, vec![Syntax::atom(&i.to_string())])])
     }
 
     /// `doElabToSyntax f (postponeElabTerm · (m γ))`: `f` postponed.
@@ -683,7 +683,7 @@ impl<C: Core> Elab<C> {
     fn expand_elem_terms(&mut self, stx: &Syntax) -> R<Syntax> {
         let Node::Node(k, args) = &*stx.0 else { return Ok(stx.clone()) };
         let kk = &self.k;
-        if [kk.do_seq_indent, kk.do_seq_bracketed, kk.term_do, kk.do_forward, kk.expr_stx, kk.elab_to_syntax].contains(k) {
+        if [kk.do_seq_indent, kk.do_seq_bracketed, kk.term_do, kk.do_forward, kk.expr_stx, kk.native_fixed_term].contains(k) {
             return Ok(stx.clone());
         }
         // Pattern positions (a `do` `match`'s alternatives, whose right-hand sides are sequences).

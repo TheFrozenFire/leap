@@ -24,25 +24,61 @@ impl<C: Core> Elab<C> {
         // A proof leaving the exporting context waits for a goal without metavariables, which could otherwise carry
         // private data back into it.
         let delay_on_mvars = self.module_file && self.exporting() && !self.m.opts().proofs_in_public;
-        Ok(self.mk_tactic_mvar(stx, et, delay_on_mvars))
+        self.mk_tactic_mvar(stx, et, super::TacticMVarKind::Term, delay_on_mvars)
     }
 
     /// Lean's `mkTacticMVar`: a metavariable of type `ty` solved by the `by` block `stx` later.
-    pub(super) fn mk_tactic_mvar(&mut self, stx: &Syntax, ty: Expr, delay_on_mvars: bool) -> Expr {
+    pub(super) fn mk_tactic_mvar(&mut self, stx: &Syntax, ty: Expr, kind: super::TacticMVarKind, delay_on_mvars: bool) -> R<Expr> {
+        if self.scope_option("debug.byAsSorry").as_deref() == Some("true") && self.m.is_prop(ty) {
+            return self.mk_labeled_sorry(stx, ty, false, true);
+        }
         let mv = self.m.new_mvar(ty, MKind::SyntheticOpaque);
         let id = self.mvar_id(mv);
-        self.register(id, SynthKind::Tactic { stx: stx.clone(), lctx: self.m.lctx(), decl_name: self.decl_name, delay_on_mvars });
-        mv
+        self.register(id, SynthKind::Tactic { stx: stx.clone(), lctx: self.m.lctx(), context: std::rc::Rc::new(self.save_term_context()), kind, delay_on_mvars });
+        Ok(mv)
+    }
+
+    pub(super) fn auto_param_hole(&mut self, code: Syntax, reference: &Syntax, ty: Expr, kind: super::TacticMVarKind) -> R<Expr> {
+        use crate::syntax::Info;
+        let info = match reference.head_info() {
+            Some(Info::Orig { pos, end, .. } | Info::Synth { pos, end, .. }) => Info::Synth { pos, end, canonical: false },
+            _ => Info::None,
+        };
+        let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]).with_source_info_recursive(info);
+        let value = self.mk_tactic_mvar(&by, ty, kind, false)?;
+        self.add_term_info(&by, value, None, None, super::info_tree::Elaborator::Anonymous, false);
+        Ok(value)
+    }
+
+    fn log_auto_param_error(&mut self, stx: &Syntax, kind: super::TacticMVarKind) -> R<()> {
+        let names = &self.m.st_ref().names;
+        let subject = match kind {
+            super::TacticMVarKind::Term => return Ok(()),
+            super::TacticMVarKind::AutoParam(n) => format!("parameter '{}'", names.display(n)),
+            super::TacticMVarKind::FieldAutoParam(f, s) => format!("field '{}' of '{}'", names.display(f), names.display(s)),
+        };
+        self.log_at(stx, super::log::Severity::Error, format!("could not synthesize default value for {subject} using tactics").into())
+    }
+
+    fn admit_tactic_goal(&mut self, goal: u32, stx: &Syntax) -> R<()> {
+        let d = self.m.mdecl(goal);
+        let (ctx, ty) = (d.lctx, d.ty);
+        let outer = self.m.lctx();
+        self.m.set_lctx(ctx);
+        let sorry = self.mk_labeled_sorry(stx, ty, true, true);
+        self.m.set_lctx(outer);
+        self.m.assign(goal, sorry?);
+        Ok(())
     }
 
     /// Lean's `runTactic`: run `code` on the goal `mvar`; every goal must be solved. A proof leaves a module's
     /// exporting context: the tactics run on a fresh goal, whose proof becomes an auxiliary theorem made back in the
     /// exporting context, so that the exported term mentions no private declaration.
-    pub(super) fn run_tactic(&mut self, mvar: u32, code: &Syntax) -> R<()> {
+    pub(super) fn run_tactic(&mut self, mvar: u32, stx: &Syntax, kind: super::TacticMVarKind) -> R<()> {
         let d = self.m.mdecl(mvar).clone();
         let was_exporting = self.module_file && self.exporting();
         if !was_exporting || self.m.opts().proofs_in_public || !self.m.is_prop(d.ty) {
-            return self.run_tactic_core(mvar, code);
+            return self.run_tactic_core(mvar, stx, kind);
         }
         let saved_lctx = self.m.lctx();
         self.m.set_lctx(d.lctx);
@@ -50,7 +86,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved_lctx);
         let goal = self.mvar_id(fresh);
         self.set_exporting(false);
-        let r = self.run_tactic_core(goal, code);
+        let r = self.run_tactic_core(goal, stx, kind);
         self.set_exporting(true);
         r?;
         let e = self.m.instantiate_mvars(fresh);
@@ -69,25 +105,44 @@ impl<C: Core> Elab<C> {
         self.m.assign(mvar, e);
         Ok(())
     }
-    fn run_tactic_core(&mut self, mvar: u32, code: &Syntax) -> R<()> {
+    fn run_tactic_core(&mut self, mvar: u32, stx: &Syntax, kind: super::TacticMVarKind) -> R<()> {
         let saved_lctx = self.m.lctx();
         let saved_pending = std::mem::take(&mut self.pending);
         // The enclosing synthesis step's permission to run tactic blocks is not the tactic's: its
         // own elaborations synthesize as their callers ask (Lean's `runTactics` argument).
         let saved_run = std::mem::replace(&mut self.run_tactics, false);
         let mut goals: Goals = vec![mvar];
+        let recover = self.err_to_sorry;
+        let tactic_recover = self.tactic_recover;
+        if !matches!(kind, super::TacticMVarKind::Term) {
+            self.err_to_sorry = false;
+            self.tactic_recover = false;
+        }
         let r = (|| {
-            self.eval_tactic(code, &mut goals)?;
+            self.eval_tactic(&stx.arg(1), &mut goals)?;
             self.synthesize(Postpone::No)
         })();
+        self.err_to_sorry = recover;
+        self.tactic_recover = tactic_recover;
         self.run_tactics = saved_run;
-        let new = std::mem::replace(&mut self.pending, saved_pending);
-        self.pending.extend(new);
+        self.pending = saved_pending;
         self.m.set_lctx(saved_lctx);
-        r?;
+        // A tactic abort preserves its diagnostics, assignments, and current goals.
+        if let Err(ex) = r && !matches!(ex, Ex::AbortTactic) {
+            self.log_auto_param_error(stx, kind)?;
+            if !recover || !matches!(ex, Ex::Error(_) | Ex::Abort) { return Err(ex); }
+            let root = self.m.st().mvar(mvar);
+            for goal in self.m.collect_mvars(root) {
+                if !self.m.is_assigned(goal) { self.admit_tactic_goal(goal, stx)?; }
+            }
+            return self.log_exception(&ex);
+        }
         self.prune(&mut goals);
         if !goals.is_empty() {
-            return Err(self.unsolved_goals_error(&goals));
+            self.log_auto_param_error(stx, kind)?;
+            let ex = self.unsolved_goals_error(&goals);
+            self.log_exception(&ex)?;
+            for goal in goals { self.admit_tactic_goal(goal, stx)?; }
         }
         Ok(())
     }
@@ -154,18 +209,20 @@ impl<C: Core> Elab<C> {
     /// `evalTactic`: the tactic `stx` on `goals`, under its info node (`withTacticInfoContext`) with the unsolved
     /// goals before and after it.
     pub(super) fn eval_tactic(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        self.with_ref(stx, |me| me.eval_tactic_at(stx, goals))
+        self.with_ref(stx, |me| me.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_tactic_core(stx, gs)))
     }
 
-    fn eval_tactic_at(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+    fn with_tactic_info(
+        &mut self, stx: &Syntax, kind: Name, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<()>,
+    ) -> R<()> {
         if stx.is_missing() || !self.info.enabled {
-            return self.eval_tactic_core(stx, goals);
+            return f(self, goals);
         }
         let before = self.unsolved_goals(goals);
         let dump_before = crate::tactic_dump::selected(stx).then(|| crate::tactic_dump::goals(self, &before));
-        let elaborator = super::info_tree::Elaborator::TacticKind(stx.kind());
+        let elaborator = super::info_tree::Elaborator::TacticKind(kind);
         self.push_info_frame();
-        let r = self.eval_tactic_core(stx, goals);
+        let r = f(self, goals);
         let after = self.unsolved_goals(goals);
         let children = self.pop_info_frame();
         let dump = dump_before.map(|before| (before, crate::tactic_dump::goals(self, &after)));
@@ -246,14 +303,17 @@ impl<C: Core> Elab<C> {
             let term = Syntax::node(self.k.calc, stx.args().to_vec());
             return self.tac_refine(&term, goals);
         }
-        if k == kk.tactic_refine {
-            return self.tac_refine(&stx.arg(1), goals);
+        if k == kk.tactic_refine || k == kk.tactic_refine_prime {
+            return self.refine_core(&stx.arg(1), goals, k == kk.tactic_refine_prime);
         }
         if k == kk.tactic_apply {
             return self.tac_apply(&stx.arg(1), goals);
         }
         if k == kk.tactic_intro {
-            return self.tac_intro(&stx.arg(1), goals);
+            return self.tac_intro(stx, goals);
+        }
+        if k == kk.tactic_intro_match {
+            return self.tac_intro_match(stx, goals);
         }
         if k == kk.tactic_rfl {
             return self.tac_rfl(goals);
@@ -427,7 +487,7 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_simp {
             return self.tac_simp(stx, goals);
         }
-        if k == kk.tactic_simpa {
+        if k == kk.tactic_simpa || k == kk.tactic_simpa_using_bang {
             return self.tac_simpa(stx, goals);
         }
         if k == kk.tactic_omega {
@@ -866,27 +926,9 @@ impl<C: Core> Elab<C> {
     pub(super) fn mvars_no_delayed_pub(&mut self, e: Expr) -> Vec<u32> {
         self.mvars_no_delayed(e)
     }
-    /// Lean's `getMVarsNoDelayed`: the metavariables of `e` (`collectMVars`, which collects a delayed-assigned
-    /// metavariable's pending one instantiated, before it), less the delayed-assigned ones.
+    /// Lean's `getMVarsNoDelayed`.
     fn mvars_no_delayed(&mut self, e: Expr) -> Vec<u32> {
-        let mut out = Vec::new();
-        self.collect_mvars_pending(e, &mut out);
-        out.into_iter().filter(|&m| self.m.delayed(m).is_none()).collect()
-    }
-    fn collect_mvars_pending(&mut self, e: Expr, out: &mut Vec<u32>) {
-        for m in self.m.collect_mvars(e) {
-            if out.contains(&m) {
-                continue;
-            }
-            if let Some(p) = self.m.delayed(m).map(|d| d.pending) {
-                let pm = self.m.st().mvar(p);
-                let pm = self.m.instantiate_mvars(pm);
-                self.collect_mvars_pending(pm, out);
-            }
-            if !out.contains(&m) {
-                out.push(m);
-            }
-        }
+        self.m.get_mvars(e).into_iter().filter(|&m| self.m.delayed(m).is_none()).collect()
     }
 
     fn tac_exact(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
@@ -894,10 +936,12 @@ impl<C: Core> Elab<C> {
         let target = self.enter_goal(g);
         let mark = self.m.num_mvars() as u32;
         let r = self.tac_elab_ensuring(stx, Some(target))?;
-        if self.mvars_no_delayed(r).iter().any(|&m| m >= mark) {
-            return err("exact: the term has unassigned metavariables");
+        let pending = self.fresh_term_mvars(r, mark);
+        self.log_unassigned_and_abort(&pending)?;
+        if !self.m.checked_assign(g, r)? {
+            let goal = self.render_goals(&[g], "Leap.tacticGoalsMessage").map_err(crate::meta::Ex::error)?;
+            return err(format!("Tactic `exact` failed: attempting to close the goal using\n  {}\nthis is often due to an occurs-check failure\n\n{goal}", self.show(r)));
         }
-        self.m.assign(g, r);
         goals.remove(0);
         Ok(())
     }
@@ -913,32 +957,68 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `refineCore` without natural holes: new goals are the synthetic holes left.
+    /// `filterOldMVars (← getMVars e) mvarCounterSaved`.
+    fn fresh_term_mvars(&mut self, e: Expr, mark: u32) -> Vec<u32> {
+        self.m.get_mvars(e).into_iter().filter(|&m| m >= mark).collect()
+    }
+
     pub(super) fn tac_refine(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        self.refine_core(stx, goals, false)
+    }
+
+    fn refine_core(&mut self, stx: &Syntax, goals: &mut Goals, allow_natural: bool) -> R<()> {
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
         let mark = self.m.num_mvars() as u32;
-        let val = self.tac_elab_ensuring(stx, Some(target))?;
-        let mut new = Vec::new();
-        for m in self.mvars_no_delayed(val) {
-            // `withCollectingNewGoalsFrom`: only the metavariables made during the elaboration (`collectFreshMVars`),
-            // less let-rec auxiliary variables, which are synthesized later.
-            if m < mark || self.is_let_rec_aux_mvar(m) {
-                continue;
-            }
-            if self.m.mdecl(m).kind == MKind::Natural {
-                let ty = self.m.mdecl(m).ty;
-                return err(format!("refine: the term has unassigned metavariables: ?{m} : {}", self.show(ty)));
-            }
-            new.push(m);
+        let elab = if allow_natural {
+            let holes = std::mem::replace(&mut self.holes_as_synthetic_opaque, true);
+            let assign = std::mem::replace(&mut self.m.cfg_mut().assign_synthetic_opaque, true);
+            let result = self.tac_elab_ensuring(stx, Some(target));
+            self.m.cfg_mut().assign_synthetic_opaque = assign;
+            self.holes_as_synthetic_opaque = holes;
+            result
+        } else {
+            self.tac_elab_ensuring(stx, Some(target))
+        };
+        let val = elab?;
+        let mut new = self.mvars_no_delayed(val);
+        new.retain(|&m| m >= mark && !self.is_let_rec_aux_mvar(m));
+        new.sort_unstable();
+        if !allow_natural {
+            let natural: Vec<_> = new.iter().copied().filter(|&m| self.m.mdecl(m).kind == MKind::Natural).collect();
+            self.log_unassigned_and_abort(&natural)?;
         }
-        let gm = self.m.st().mvar(g);
-        if val == gm {
-            return err("refine: the term is the goal itself");
+        let parent = self.m.mdecl(g).user_name;
+        let suffix = self.m.n(if allow_natural { "refine'" } else { "refine" });
+        self.tag_untagged_goals(parent, suffix, &new);
+        let val = self.m.instantiate_mvars(val);
+        if val == self.m.st().mvar(g) {
+            goals.splice(1..1, new);
+        } else {
+            if self.mentions_mvar_raw(val, g) {
+                let goal = self.m.st().mvar(g);
+                return err(format!("`refine` tactic failed, value\n  {}\ndepends on the main goal metavariable `{}`", self.show(val), self.show(goal)));
+            }
+            self.m.assign(g, val);
+            goals.splice(0..1, new);
         }
-        self.m.assign(g, val);
-        goals.splice(0..1, new);
         Ok(())
+    }
+
+    /// Lean's `tagUntaggedGoals` numbers only the anonymous children of a multi-goal refinement.
+    fn tag_untagged_goals(&mut self, parent: Name, suffix: Name, goals: &[u32]) {
+        let anonymous = goals.iter().filter(|&&g| self.m.mdecl(g).user_name.is_anon()).count();
+        let mut idx = 1;
+        for &g in goals {
+            if self.m.mdecl(g).user_name.is_anon() {
+                let tag = if anonymous == 1 { parent } else {
+                    let stem = self.append_index_after(suffix, idx);
+                    self.m.st().names.append(parent, stem)
+                };
+                self.m.set_mvar_user_name(g, tag);
+                idx += 1;
+            }
+        }
     }
 
     /// Lean's `isLetRecAuxMVar`: `m`'s delayed-assignment root (`getDelayedMVarRoot`) is a pending let-rec's variable.
@@ -1317,14 +1397,15 @@ impl<C: Core> Elab<C> {
 
     /// `intro x y …`: one binder per name (none or `_` makes an inaccessible name).
     /// Lean's `evalIntro`: `intro` alone introduces one anonymous binder, else each argument in turn.
-    pub(super) fn tac_intro(&mut self, args: &Syntax, goals: &mut Goals) -> R<()> {
-        if args.nargs() == 0 {
-            let g = self.main_goal(goals)?;
-            goals[0] = self.intro1(g, None)?;
-            return Ok(());
+    pub(super) fn tac_intro(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let args = stx.arg(1);
+        if args.args().is_empty() {
+            let underscore = self.m.n("_");
+            return self.intro_step(stx, underscore, None, goals);
         }
-        for t in args.args() {
-            self.intro_arg(t, goals)?;
+        for (index, arg) in args.args().iter().enumerate() {
+            let span = if index == 0 { Syntax::node(self.k.null, vec![stx.arg(0), arg.clone()]) } else { arg.clone() };
+            self.with_tactic_info(&span, self.k.tactic_intro, goals, |me, gs| me.with_ref(arg, |me| me.intro_arg(arg, gs)))?;
         }
         Ok(())
     }
@@ -1340,32 +1421,56 @@ impl<C: Core> Elab<C> {
             None if h.kind() == self.k.hole => underscore,
             None => return self.intro_pattern(t, goals),
         };
-        let rfl = self.m.n("rfl");
-        let subst = name == rfl;
+        self.intro_step(&h, name, ty.as_ref(), goals)
+    }
+
+    fn intro_step(&mut self, reference: &Syntax, name: Name, ty: Option<&Syntax>, goals: &mut Goals) -> R<()> {
+        let underscore = self.m.n("_");
+        let subst = name == self.m.n("rfl");
         let g = self.main_goal(goals)?;
         let (xs, mut ng) = self.intro_n(g, 1, &[if subst { underscore } else { name }], false, false)?;
+        goals[0] = ng;
         let mut x = xs[0];
+        self.enter_goal(ng);
         if let Some(ty) = ty {
-            let saved = self.m.num_mvars();
-            self.enter_goal(g);
-            let t = self.with_synthesize(|el| el.elab_type(&ty))?;
+            let first_mvar = self.m.num_mvars() as u32;
+            let original = self.m.fdecl(x).ty;
+            let annotated = self.with_synthesize(|me| {
+                me.enter_goal(g);
+                let annotated = me.elab_type(ty);
+                me.enter_goal(ng);
+                let annotated = annotated?;
+                me.synthesize(Postpone::Yes)?;
+                me.is_def_eq_guarded(annotated, original);
+                Ok(annotated)
+            })?;
+            if !self.is_def_eq_guarded(annotated, original) {
+                let fvar = self.m.st().fvar(x);
+                let text = format!("Type mismatch: Hypothesis `{}` has type\n  {}\nbut is expected to have type\n  {}\ndue to the provided type annotation",
+                    self.show(fvar), self.show(original), self.show(annotated));
+                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::IntroAnnotation, args: vec![fvar, original, annotated] };
+                return Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())));
+            }
+            let annotated = self.m.instantiate_mvars(annotated);
+            let mut holes = self.m.get_mvars(annotated);
+            holes.retain(|&m| m >= first_mvar);
+            self.log_unassigned_and_abort(&holes)?;
+            let (mapping, replaced) = self.replace_local_defeq(ng, x, annotated)?;
+            if let Some(&var) = mapping.get(&x) {
+                x = self.m.fvar_id(var);
+            }
+            ng = replaced;
+            goals[0] = ng;
             self.enter_goal(ng);
-            let xt = self.m.fdecl(x).ty;
-            if !self.m.is_def_eq(t, xt)? {
-                return err("intro: type mismatch with the provided type annotation");
-            }
-            let t = self.m.instantiate_mvars(t);
-            if self.m.collect_mvars(t).iter().any(|&m| m as usize >= saved) {
-                return err("intro: the type annotation has unassigned metavariables");
-            }
-            let (subst, g) = self.replace_local_defeq(ng, x, t)?;
-            x = self.m.fvar_id(subst[&x]);
-            ng = g;
         }
+        let fvar = self.m.st().fvar(x);
         if subst {
-            self.enter_goal(ng);
-            let (_, sg) = self.subst_eq(ng, x, Default::default())?;
-            ng = sg;
+            let empty = self.m.st().kv(&[]);
+            let wrapped = self.m.st().mdata(empty, fvar);
+            self.add_term_info(reference, wrapped, None, None, super::info_tree::Elaborator::Anonymous, false);
+            ng = self.subst_eq(ng, x, Default::default())?.1;
+        } else {
+            self.add_local_var_info(reference, fvar);
         }
         goals[0] = ng;
         Ok(())
@@ -1374,47 +1479,42 @@ impl<C: Core> Elab<C> {
     /// `evalArg`'s pattern case: `intro h; match @h with | t => ?_; try clear h`, `h` a fresh hygienic name, the
     /// tactic `match` as `refine no_implicit_lambda% (match …)` (`evalMatch`).
     fn intro_pattern(&mut self, t: &Syntax, goals: &mut Goals) -> R<()> {
-        let h = self.macro_scoped("h");
-        let g = self.main_goal(goals)?;
-        goals[0] = self.intro1(g, Some(h))?;
-        let d = Syntax::node(self.k.explicit, vec![Syntax::atom("@"), Syntax::ident(h)]);
+        let name = self.macro_scoped("h");
+        let h = Syntax::with_info(crate::syntax::Node::Ident(name, vec![]), t.synth_info());
+        let intro = self.ds_tac_intro(h.clone());
+        let discr = Syntax::node(self.k.explicit, vec![Syntax::atom("@"), h.clone()]);
         let hole = Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::node(self.k.hole, vec![Syntax::atom("_")])]);
-        let m = self.mk_match_one(d, t.clone(), hole);
-        let m = Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), m]);
-        self.tac_refine(&m, goals)?;
-        let clear = Syntax::node(self.k.tactic_clear, vec![Syntax::atom("clear"), Syntax::node(self.k.null, vec![Syntax::ident(h)])]);
-        let s = self.save_elab();
-        let mut gs = goals.clone();
-        match self.eval_tactic(&clear, &mut gs) {
-            Ok(()) => *goals = gs,
-            Err(_) => self.restore_elab(&s),
+        let m = self.mk_match_one(discr, t.clone(), hole);
+        let m = Syntax::node(self.k.tactic_match, m.args().to_vec());
+        let clear = Syntax::node(self.k.tactic_clear, vec![Syntax::atom("clear"), Syntax::node(self.k.null, vec![h])]);
+        let clear = Syntax::node(self.k.tactic_try, vec![Syntax::atom("try"), clear]);
+        let tactic = self.ds_tactic_seq(vec![intro, m, clear]);
+        self.eval_tactic(&tactic, goals)
+    }
+
+    /// `expandMatchAltsIntoMatchTactic` introduces each discriminant before matching all of them.
+    fn tac_intro_match(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        let alts = stx.arg(1);
+        let patterns = alts.arg(0).arg(0).arg(1).arg(0);
+        let mut intros = Vec::new();
+        let mut discrs = Vec::new();
+        for _ in patterns.args().iter().step_by(2) {
+            let x = Syntax::ident(self.macro_scoped("x"));
+            intros.push(self.ds_tac_intro(x.clone()));
+            let d = Syntax::node(self.k.explicit, vec![Syntax::atom("@"), x]);
+            if !discrs.is_empty() { discrs.push(Syntax::atom(",")); }
+            discrs.push(Syntax::node(self.k.match_discr, vec![Syntax::node(self.k.null, vec![]), d]));
         }
-        Ok(())
+        let empty = Syntax::node(self.k.null, vec![]);
+        intros.push(Syntax::node(self.k.tactic_match, vec![Syntax::atom("match"), empty.clone(), empty,
+            Syntax::node(self.k.null, discrs), Syntax::atom("with"), alts]));
+        let expanded = self.ds_tactic_seq(intros);
+        self.with_macro_expansion_info(stx, &expanded, |me| me.eval_tactic(&expanded, goals))
     }
 
     /// Lean's `MVarId.intro`: the goal becomes `fun x => ?g'` (or `let`).
     pub(super) fn intro1(&mut self, g: u32, name: Option<Name>) -> R<u32> {
-        let mut t = self.enter_goal(g);
-        if !matches!(self.m.st_ref().get(t), E::Pi(..) | E::Let(..)) {
-            t = self.m.whnf(t);
-        }
-        let (x, body) = match self.m.st_ref().get(t) {
-            E::Pi(n, bi, d, b) => {
-                let name = self.intro_name(name, n);
-                let x = self.m.push_local(name, d, None, bi, false);
-                (x, self.m.st().instantiate1(b, x))
-            }
-            E::Let(n, ty, v, b, _) => {
-                let name = self.intro_name(name, n);
-                let x = self.m.push_local(name, ty, Some(v), BI::Default, false);
-                (x, self.m.st().instantiate1(b, x))
-            }
-            _ => return err("intro: insufficient number of binders"),
-        };
-        let ng = self.new_goal_of(g, body);
-        let v = self.m.mk_lambda(&[x], ng)?;
-        self.m.assign(g, v);
-        Ok(self.mvar_id(ng))
+        Ok(self.intro_n(g, 1, name.as_slice(), false, false)?.1)
     }
 
     /// Lean's `elabRewriteConfig` (`declare_config_elab` for `Rewrite.Config`): the defaults, a whole
@@ -1978,16 +2078,32 @@ impl<C: Core> Elab<C> {
 
     fn tac_assumption(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
-        let t = self.enter_goal(g);
-        // Lean's `evalAssumption` lets unification assign goals introduced by a preceding tactic.
-        let old = self.m.cfg_mut().assign_synthetic_opaque;
-        self.m.cfg_mut().assign_synthetic_opaque = true;
-        let hyp = self.local_of_type(t);
+        // `evalAssumption` allows solving synthetic opaque goals introduced by a preceding tactic.
+        let old = std::mem::replace(&mut self.m.cfg_mut().assign_synthetic_opaque, true);
+        let result = self.assumption(g);
         self.m.cfg_mut().assign_synthetic_opaque = old;
-        let Some(hyp) = hyp? else { return err("assumption: no hypothesis of the target type") };
-        self.m.assign(g, hyp);
+        result?;
         goals.remove(0);
         Ok(())
+    }
+
+    /// `MVarId.assumption` uses the caller's unification configuration.
+    pub(super) fn assumption(&mut self, g: u32) -> R<()> {
+        let saved_ctx = self.m.lctx();
+        let decl = self.m.mdecl(g);
+        let (lctx, ty) = (decl.lctx, decl.ty);
+        self.m.set_lctx(lctx);
+        let result = (|| {
+            if !self.m.is_assigned(g) && let Some(hyp) = self.local_of_type(ty)? {
+                self.m.assign(g, hyp);
+                return Ok(());
+            }
+            let goal = self.m.st().mvar(g);
+            let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AssumptionFailed, args: vec![goal] };
+            Err(Ex::Error(crate::meta::ErrMsg::structured("Tactic `assumption` failed".into(), msg, lctx)))
+        })();
+        self.m.set_lctx(saved_ctx);
+        result
     }
 
     /// `· tacs`: run on the main goal alone, which must be solved.

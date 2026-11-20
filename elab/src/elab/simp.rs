@@ -4526,8 +4526,7 @@ impl<C: Core> Elab<C> {
             proof: Expr,
         }
         let fail = ctx.cfg.fail_if_unchanged;
-        let target = self.goal_type(g);
-        let xs = self.local_hyps();
+        let nondep: FxHashSet<u32> = self.nondep_prop_hyps(g).into_iter().collect();
         let id_base = self.m.n("_simp_all");
         let mut next_id = 0u64;
         let mut entries = Vec::new();
@@ -4542,11 +4541,7 @@ impl<C: Core> Elab<C> {
             let h = self.m.st().fvar(x);
             let id = super::simp_stats::Origin::Fvar(x);
             self.add_hyp_thm_as(ctx, h, false, false, id.clone(), DEFAULT_PRIO)?;
-            let dep = self.mentions(target, x) || xs.iter().any(|&y| y != x && {
-                let t = self.m.fdecl(y).ty;
-                self.mentions(t, x)
-            });
-            if !dep {
+            if nondep.contains(&x) {
                 let ty = self.m.instantiate_mvars(ty);
                 entries.push(Entry { fvar: x, name, id, orig: ty, ty, proof: h });
             }
@@ -4621,27 +4616,27 @@ impl<C: Core> Elab<C> {
                 changed = true;
             }
         }
-        if fail && cur == g && assert.is_empty() && clear.is_empty() {
-            return err("simp_all made no progress");
-        }
-        let t = self.goal_type(cur);
-        let saved = self.m.lctx();
-        let mut hs = Vec::new();
-        for &(n, ty, _) in &assert {
-            hs.push(self.m.push_local(n, ty, None, BI::Default, false));
-        }
-        let ng = self.m.new_mvar(t, crate::meta::MKind::SyntheticOpaque);
-        let lam = self.m.mk_lambda(&hs, ng)?;
-        self.m.set_lctx(saved);
-        let proofs: Vec<Expr> = assert.iter().map(|a| a.2).collect();
-        // `assertHypotheses` and `introNP`: the application beta-reduced as `instantiateMVars` does it.
-        let v = self.m.st().beta(lam, &proofs);
-        self.m.assign(cur, v);
-        let mut out = self.mvar_id(ng);
-        for x in clear.into_iter().rev() {
-            if let Ok(g2) = self.clear(out, x) {
-                out = g2;
+        if !assert.is_empty() {
+            let target = self.goal_type(cur);
+            let saved = self.m.lctx();
+            let mut hs = Vec::new();
+            for &(name, ty, _) in &assert {
+                hs.push(self.m.push_local(name, ty, None, BI::Default, false));
             }
+            let next = self.new_goal_of(cur, target);
+            let lam = self.m.mk_lambda(&hs, next);
+            self.m.set_lctx(saved);
+            let proofs: Vec<Expr> = assert.iter().map(|a| a.2).collect();
+            let value = self.m.st().beta(lam?, &proofs);
+            self.m.assign(cur, value);
+            cur = self.mvar_id(next);
+        }
+        let mut out = cur;
+        for x in clear.into_iter().rev() {
+            out = self.try_clear(out, x);
+        }
+        if fail && out == g {
+            return err("simp_all made no progress");
         }
         Ok(Some(out))
     }
@@ -4731,76 +4726,11 @@ impl<C: Core> Elab<C> {
     }
 
     /// The tactic of an optional `(disch := tac)`.
-    fn discharger(opt: &Syntax) -> Option<Syntax> {
+    pub(super) fn discharger(opt: &Syntax) -> Option<Syntax> {
         (opt.nargs() > 0).then(|| opt.arg(0).arg(3))
     }
 
-    /// `simpa [args] (using e)?`: simplify the target, and `e`'s type the same way, then close the
-    /// goal with it (or by assumption).
-    pub(super) fn tac_simpa(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
-        let rest = stx.arg(3);
-        let g = self.main_goal_pub(goals)?;
-        let only = rest.arg(2).nargs() > 0;
-        let args = if rest.arg(3).nargs() > 0 { rest.arg(3).arg(0) } else { Syntax::node(self.k.null, vec![]) };
-        let mut ctx = self.simp_ctx(only, &rest.arg(0), &args, g, false)?;
-        ctx.disch = Self::discharger(&rest.arg(1));
-        ctx.cfg.fail_if_unchanged = false;
-        let using = rest.arg(4);
-        let Some(ng) = self.simp_target(&mut ctx, g)? else {
-            goals.remove(0);
-            return Ok(());
-        };
-        goals[0] = ng;
-        let d = self.m.mdecl(ng);
-        let (t, lctx) = (d.ty, d.lctx);
-        self.m.set_lctx(lctx);
-        if using.nargs() == 0 {
-            let this = self.m.n("this");
-            if let Some(x) = self.m.ctx_find_name(lctx, this) {
-                let Some((_, g)) = self.simp_goal(&mut ctx, ng, false, &[x], Default::default())?.0 else {
-                    goals.remove(0);
-                    return Ok(());
-                };
-                goals[0] = g;
-            }
-            return self.tac_assumption_pub(goals);
-        }
-        let first_mvar = self.m.num_mvars();
-        let e = self.with_synthesize_partial(|el| el.elab_term(&using.arg(1), None, true, true))?;
-        let e = self.m.instantiate_mvars(e);
-        if self.m.collect_mvars(e).contains(&ng) {
-            return err("simpa: using term contains the goal");
-        }
-        // Elaborate the simplified hypothesis as an identifier against the goal. This also
-        // inserts implicit arguments and implicit lambdas when its type is a function.
-        let name = self.m.n("h");
-        let name = self.inaccessible(name);
-        let ty = self.m.infer(e)?;
-        let copy = self.new_goal_of(ng, t);
-        let noted = self.assert_hyp(self.mvar_id(copy), name, ty, e)?;
-        let (xs, noted) = self.intro_n(noted, 1, &[], false, true)?;
-        if let Some((_, g)) = self.simp_goal(&mut ctx, noted, false, &xs, Default::default())?.0 {
-            let target = self.goal_type(g);
-            let h = self.elab(&Syntax::ident(name), Some(target))?;
-            self.synthesize(super::Postpone::No)?;
-            let actual = self.m.infer(h)?;
-            let old = self.m.cfg_mut().assign_synthetic_opaque;
-            self.m.cfg_mut().assign_synthetic_opaque = true;
-            let ok = self.m.with_transparency(T::Reducible, |m| m.is_def_eq(target, actual));
-            self.m.cfg_mut().assign_synthetic_opaque = old;
-            if !ok? {
-                return err(format!("simpa: type mismatch: {} expected {}", self.show(actual), self.show(target)));
-            }
-            let e = self.m.instantiate_mvars(e);
-            if self.m.collect_mvars(e).iter().any(|&m| m as usize >= first_mvar) {
-                return err("simpa: using term has unassigned metavariables");
-            }
-            self.m.assign(g, h);
-        }
-        self.m.assign(ng, copy);
-        goals.remove(0);
-        Ok(())
-    }
+
 
     /// `dsimp (only)? [args] (at loc)?` on the target.
     /// Lean's `dsimpGoal` at a location: each hypothesis's type dsimplified, the goal closed when

@@ -210,7 +210,15 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
     if let Some(kernel_worker) = kernel_worker {
         cx.unloaded = match kernel_worker {
-            Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
+            Ok(mut kernel) => {
+                // The dependencies' import graph: the kernel's base modules, before any module of the build.
+                let ms = cx.e.m.modules.as_ref().expect("the build's modules");
+                let imports = (0..layout.deps as u32).map(|i| ms.import_indices(i)).collect();
+                match kernel.base_modules(imports) {
+                    Ok(()) => { cx.e.m.kernel = Some(kernel); None }
+                    Err(reason) => Some(reason),
+                }
+            }
             Err(reason) => Some(reason),
         };
     }
@@ -484,8 +492,11 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
         Err(e) => return Status::Failed { stage: "load", command: None, line: None, kind: None, reason: e.to_string() },
     };
     let i0 = crate::instr::count_with_workers();
+    let ms = cx.e.m.modules.as_ref().expect("the build's modules");
+    let index = ms.current.expect("the module entered");
+    let imports = ms.import_indices(index);
     if let Some(kernel) = &mut cx.e.m.kernel {
-        if let Err(reason) = kernel.begin_module() {
+        if let Err(reason) = kernel.begin_module(index, imports) {
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
@@ -578,7 +589,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             // Errors Lean code logged while the command ran fail it, as a command whose log has errors fails; they are
             // the command's whether or not it failed otherwise (an abort's message is made of them).
             let r = match r {
-                Err(crate::meta::Ex::Abort) => r,
+                Err(crate::meta::Ex::Abort | crate::meta::Ex::AbortTactic) => r,
                 r => match (r, e.command_logged_errors()) {
                     (Ok(()), errs) if !errs.is_empty() => Err(crate::meta::Ex::Error(errs.join("\n").into())),
                     (r, _) => r,
@@ -659,7 +670,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
         let i0 = crate::instr::count_with_workers();
         let m = &mut cx.e.m;
         let r = match (&mut m.kernel, &cx.unloaded) {
-            (Some(k), _) => k.submit(&m.st, &refs),
+            (Some(k), _) => k.submit(&m.st, &m.env, &refs),
             (None, e) => Err(e.clone().unwrap_or_else(|| "no kernel".into())),
         };
         stages.check += crate::instr::count_with_workers() - i0;
@@ -704,7 +715,7 @@ fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, sta
     let i0 = crate::instr::count_with_workers();
     let pending: Vec<_> = m.kernel_pending.iter().filter_map(|&n| m.env.get(n)).collect();
     let result = match &mut m.kernel {
-        Some(kernel) => kernel.submit(&m.st, &pending),
+        Some(kernel) => kernel.submit(&m.st, &m.env, &pending),
         None => Err(unloaded.clone().unwrap_or_else(|| "no kernel".into())),
     };
     stages.check += crate::instr::count_with_workers() - i0;
@@ -805,8 +816,13 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
     let (mut added, unsafe_defs): (Vec<_>, Vec<_>) = meta.env.since(first).partition(|c| !c.unsafe_);
     added.extend(unsafe_defs);
     let i0 = crate::instr::count_with_workers();
+    // The stand-in is a module of its own for the kernel, under its own index and the imports re-pointed to it.
+    let imports = meta.modules.as_ref().expect("the build's modules").import_indices(stand_in_mod);
     let checked = match (&mut meta.kernel, &cx.unloaded) {
-        (Some(k), _) => k.check(&meta.st, &added),
+        (Some(k), _) => k.begin_module(stand_in_mod, imports)
+            .and_then(|()| k.check(&meta.st, &meta.env, &added))
+            .and_then(|()| k.commit_module())
+            .inspect_err(|_| { let _ = k.rollback_module(); }),
         (None, e) => Err(e.clone().unwrap_or_else(|| "no kernel".into())),
     };
     stages.stand_in_check += crate::instr::count_with_workers() - i0;
@@ -881,7 +897,7 @@ fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> 
         Ex::Postpone => "postponed".to_string(),
         Ex::Stuck => "stuck".to_string(),
         Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st.names.display(n)),
-        Ex::Abort => e.logged_errors_message(),
+        Ex::Abort | Ex::AbortTactic => e.logged_errors_message(),
     }
 }
 

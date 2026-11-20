@@ -766,18 +766,8 @@ impl<C: Core> Elab<C> {
             } else if top.use_defaults && let Some(tac) = self.auto_param_tactic(raw) {
                 // Lean's `processNoField`: an absent auto-param field is its tactic's block.
                 let code = self.eval_syntax_constant(tac)?;
-                let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]);
                 let d = self.normalize_field_type(d, top)?;
-                let info = match top.stx.head_info() {
-                    Some(crate::syntax::Info::Orig { pos, end, .. } | crate::syntax::Info::Synth { pos, end, .. }) => {
-                        crate::syntax::Info::Synth { pos, end, canonical: false }
-                    }
-                    _ => crate::syntax::Info::None,
-                };
-                let by = by.with_source_info_recursive(info);
-                let value = self.mk_tactic_mvar(&by, d, false);
-                self.add_term_info(&by, value, None, None, super::info_tree::Elaborator::Anonymous, false);
-                value
+                self.auto_param_hole(code, &top.stx, d, super::TacticMVarKind::FieldAutoParam(fname, top.name))?
             } else {
                 let ty = self.normalize_field_type(d, top)?;
                 let mv = self.m.new_mvar(ty, MKind::Natural);
@@ -922,7 +912,17 @@ impl<C: Core> Elab<C> {
                 solved.push(field.name);
             }
             if solved.is_empty() {
-                if ellipsis { return Ok(()); }
+                if ellipsis {
+                    for p in &pending {
+                        if let Some(id) = self.field_mvar(p.field.value) {
+                            let mv = self.m.st().mvar(id);
+                            self.register_custom_error_if_mvar(mv, &top.stx, |el| {
+                                format!("Cannot synthesize placeholder for field `{}`", el.m.st_ref().names.display(p.field.name)).into()
+                            });
+                        }
+                    }
+                    return Ok(());
+                }
                 return self.missing_struct_fields(&top.stx, &pending, errors);
             }
             for n in solved { unresolved.remove(&n); }
@@ -952,7 +952,16 @@ impl<C: Core> Elab<C> {
             message.push_str("\n\n");
             message.push_str(&reason);
         }
-        Err(Ex::Error(self.missing_fields_hint(message.into(), stx, &missing)?))
+        let message = self.missing_fields_hint(message.into(), stx, &missing)?;
+        if !self.err_to_sorry { return Err(Ex::Error(message)); }
+        for p in pending {
+            if let Some(id) = self.field_mvar(p.field.value) {
+                let ty = self.m.mdecl(id).ty;
+                let sorry = self.mk_labeled_sorry(stx, ty, true, true)?;
+                self.m.assign(id, sorry);
+            }
+        }
+        self.log_at(stx, super::log::Severity::Error, message)
     }
 }
 

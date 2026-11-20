@@ -144,7 +144,8 @@ impl<C: Core> Elab<C> {
         let args = Syntax::node(null, vec![pattern.clone(), pattern]);
         let before = self.aux_decls.len();
         let mut goals = vec![g];
-        self.tac_intro(&args, &mut goals)?;
+        let intro = Syntax::node(self.k.tactic_intro, vec![Syntax::atom("intro"), args]);
+        self.tac_intro(&intro, &mut goals)?;
         for g in goals {
             let (_, g) = self.intro_n(g, num_hyps, &[], false, true)?;
             if let Some(g) = self.subst_eqs(g)? {
