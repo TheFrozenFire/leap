@@ -130,7 +130,7 @@ pub struct Scope {
     /// The `variable`s in scope, from `var_decls` and `var_uids`.
     pub vars: Vec<decl::Var>,
     /// The `set_option`s in force, in order, over the project's options (Lean's `Scope.opts`).
-    pub options: Vec<(String, String)>,
+    pub options: lean_meta::ScopeOptions,
 }
 
 /// The pending synthetic metavariables, oldest first, and their kinds: persistent, so that saving
@@ -189,7 +189,7 @@ pub enum SynthKind {
 pub struct SavedTermContext {
     err_to_sorry: bool,
     opens: Vec<OpenDecl>,
-    scope_options: Vec<(String, String)>,
+    scope_options: lean_meta::ScopeOptions,
     inherited_options: lean_meta::SavedOptions,
     reader: lean_meta::TermReader,
     options: crate::meta::Opts,
@@ -671,7 +671,7 @@ impl<C: Core> Elab<C> {
         }
         // A file's declaration elaborates with its scope's options.
         if self.in_file {
-            for (k, v) in &self.scope.options {
+            for (k, v) in self.scope.options.iter() {
                 self.m.opts_mut().set(k, v);
             }
         }

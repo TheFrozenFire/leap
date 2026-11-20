@@ -411,19 +411,21 @@ def optionLiteral? : DataValue → Option String
   | .ofString s => some s.quote
   | _ => none
 
-/-- A command scope's parts for the native elaborator, as `mkScope` takes them; its options as `set_option` literals of
-the values that differ from `base`'s. -/
-def scopeParts (base : Options) (s : Command.Scope) :
-    String × Array (String × String) × Name × List OpenDecl × List Name × Array Syntax × Array Name × List Name ×
-      List Name × Bool × Bool × Bool × Bool :=
-  let opts := Id.run do
-    let mut acc := #[]
-    for (k, v) in s.opts do
-      if base.find k != some v then
-        if let some l := optionLiteral? v then
-          acc := acc.push (k.toString, l)
-    return acc
-  (s.header, opts, s.currNamespace, s.openDecls, s.levelNames, s.varDecls.map (·.raw), s.varUIds, s.includedVars,
+/-- The scope carries its typed options across command callbacks. The literal projection is only for
+native option readers, which start at the project's settings. -/
+def scopeParts (base : Options) (s : Command.Scope) : IO
+    (String × (Options × Array (String × String)) × Name × List OpenDecl × List Name × Array Syntax × Array Name × List Name ×
+      List Name × Bool × Bool × Bool × Bool) := do
+  let mut changes := #[]
+  for (k, v) in s.opts do
+    if base.find? k != some v then
+      if let some literal := optionLiteral? v then
+        changes := changes.push (k.toString, literal)
+  for (k, _) in base do
+    unless s.opts.contains k do
+      if let some literal := optionLiteral? (← getOptionDecl k).defValue then
+        changes := changes.push (k.toString, literal)
+  return (s.header, (s.opts, changes), s.currNamespace, s.openDecls, s.levelNames, s.varDecls.map (·.raw), s.varUIds, s.includedVars,
     s.omittedVars, s.isNoncomputable, s.isPublic, s.isMeta,
     s.attrs.any fun a => a matches `(Parser.Term.attrInstance| expose))
 
