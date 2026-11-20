@@ -428,6 +428,7 @@ fn check_block(
         levels,
     } = header;
     check_block_closed(input, &inds, &ctors, &recursors)?;
+    check_block_literals(input, &inds, &ctors, &recursors)?;
     let mut used = match &recursors {
         BlockRecords::Generated => reserve_names(input, &inds, &ctors, &[])?,
         BlockRecords::Export(recs) => reserve_names(input, &inds, &ctors, recs)?,
@@ -469,6 +470,23 @@ fn check_block_closed(input: &Input, inds: &[Ind], ctors: &[Ctor], recursors: &B
             if let Kind::Recursor { rules, .. } = &r.d.kind {
                 for rule in rules {
                     input.check_closed(r.d.name, rule.rhs)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_block_literals(input: &mut Input, inds: &[Ind], ctors: &[Ctor], recursors: &BlockRecords) -> Result<()> {
+    for d in inds.iter().map(|i| &i.d).chain(ctors.iter().map(|c| &c.d)) {
+        input.check_string_literals(d.ty)?;
+    }
+    if let BlockRecords::Export(recs) = recursors {
+        for r in recs {
+            input.check_string_literals(r.d.ty)?;
+            if let Kind::Recursor { rules, .. } = &r.d.kind {
+                for rule in rules {
+                    input.check_string_literals(rule.rhs)?;
                 }
             }
         }

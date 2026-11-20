@@ -640,6 +640,12 @@ impl Store {
 
 mod string_schema;
 
+/// Whether `env` declares the string literal support names with the
+/// signatures string literal expansion requires.
+pub(crate) fn canonical_string_package(t: &Terms, env: &Environment) -> bool {
+    string_schema::supported(t, env, Known::new(env))
+}
+
 /// Names the engine treats specially, resolved once per engine.
 #[derive(Clone, Copy)]
 struct Known {
