@@ -56,22 +56,23 @@ pub struct NativeCtx {
     /// `call(ctx, fid, args, n)`: [`Rt::call`].
     pub call: unsafe extern "C" fn(*mut NativeCtx, u64, *const u64, u64) -> u64,
     /// `apply(ctx, closure, args, n)`: [`Rt::apply`], the closure and arguments owned.
-    pub apply: unsafe extern "C" fn(*mut NativeCtx, u64, *const u64, u64) -> u64,
+    pub apply: unsafe extern "C" fn(*mut NativeCtx, Obj, *const Obj, u64) -> u64,
     /// `constant(ctx, slot, name)`: the value of the nullary function of the slot (whose callee is `name`), cached there
     /// once it is the declaration's constant value.
     pub constant: unsafe extern "C" fn(*mut NativeCtx, *mut u64, *const u8) -> u64,
     /// `pap(ctx, slot, name, args, n)`: a closure of the slot's function with the `n` owned arguments.
-    pub pap: unsafe extern "C" fn(*mut NativeCtx, *mut u64, *const u8, *const u64, u64) -> u64,
-    /// `alloc_ctor(tag, objects, scalar bytes)`.
-    pub alloc_ctor: unsafe extern "C" fn(u64, u64, u64) -> u64,
-    /// `dec` of an object whose count is 1.
-    pub free: unsafe extern "C" fn(u64),
-    /// `del`: the cell alone.
+    pub pap: unsafe extern "C" fn(*mut NativeCtx, *mut u64, *const u8, *const Obj, u64) -> u64,
+    /// `alloc_ctor(tag, objects, scalar bytes)`: a new constructor object, owned.
+    pub alloc_ctor: unsafe extern "C" fn(u64, u64, u64) -> Obj,
+    /// `free(o)`: releases the owned `o` (native code calls it when the count is 1, checked code for every `dec`).
+    pub free: unsafe extern "C" fn(Obj),
+    /// `del`: the cell alone, whose fields native code took over, so no value.
     pub free_cell: unsafe extern "C" fn(u64),
-    /// `ext_tag(ctx, o)`, `ext_proj(ctx, o, i)`, `ext_sproj(ctx, o, n, off)`: the host's meaning of external objects.
-    pub ext_tag: unsafe extern "C" fn(*mut NativeCtx, u64) -> u64,
-    pub ext_proj: unsafe extern "C" fn(*mut NativeCtx, u64, u64) -> u64,
-    pub ext_sproj: unsafe extern "C" fn(*mut NativeCtx, u64, u64, u64) -> u64,
+    /// `ext_tag(ctx, o)`, `ext_proj(ctx, o, i)`, `ext_sproj(ctx, o, n, off)`: the host's meaning of the borrowed external
+    /// object `o`; `ext_proj`'s result is borrowed from `o`.
+    pub ext_tag: unsafe extern "C" fn(*mut NativeCtx, Ref<'_>) -> u64,
+    pub ext_proj: unsafe extern "C" fn(*mut NativeCtx, Ref<'_>, u64) -> u64,
+    pub ext_sproj: unsafe extern "C" fn(*mut NativeCtx, Ref<'_>, u64, u64) -> u64,
     /// `trap(ctx, message, length)`.
     pub trap: unsafe extern "C" fn(*mut NativeCtx, *const u8, u64),
     /// `first(ctx, slot, name)`: the stub of a slot runs for the first time: resolve the slot, record its callee among
@@ -81,19 +82,19 @@ pub struct NativeCtx {
     pub table: unsafe extern "C" fn(*mut NativeCtx, u64) -> *mut u64,
     /// The runtime's name and expression helpers of the host forms (`Bi::for_host`): `name_node(parent, component,
     /// kind)`, `name_cmp(a, b)` (`Name.quickCmp` as 0, 1, 2), `app_data(f, a)` (`Expr.mkAppData`).
-    pub name_node: unsafe extern "C" fn(u64, u64, u64) -> u64,
-    pub name_cmp: unsafe extern "C" fn(u64, u64) -> u64,
+    pub name_node: unsafe extern "C" fn(Obj, Obj, u64) -> Obj,
+    pub name_cmp: unsafe extern "C" fn(Ref<'_>, Ref<'_>) -> u64,
     pub app_data: unsafe extern "C" fn(u64, u64) -> u64,
     /// The runtime thread's small-object free lists and heartbeat count (`obj::small_lists`), which native code pops
     /// and counts as `alloc_ctor` does, calling it when a list is empty.
     pub heads: *mut *mut u8,
     pub beats: *mut u64,
     /// `expr_app(ctx, f, a)`: `Expr.app._override` on owned arguments ([`Rt::expr_app`]), for those of the host.
-    pub expr_app: unsafe extern "C" fn(*mut NativeCtx, u64, u64) -> u64,
+    pub expr_app: unsafe extern "C" fn(*mut NativeCtx, Obj, Obj) -> u64,
     /// `inc(o, n)` and `live(o)`: the runtime's `inc_n` and `check_live`, which [`CHECKED`] code calls for every
     /// reference count increment and before it reads or writes an object.
-    pub inc: unsafe extern "C" fn(u64, u32),
-    pub live: unsafe extern "C" fn(u64),
+    pub inc: unsafe extern "C" fn(Ref<'_>, u32),
+    pub live: unsafe extern "C" fn(Ref<'_>),
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the
@@ -462,10 +463,11 @@ unsafe extern "C" fn n_call<H: Host>(ctx: *mut NativeCtx, f: u64, args: *const u
     }
 }
 
-unsafe extern "C" fn n_apply<H: Host>(ctx: *mut NativeCtx, c: u64, args: *const u64, n: u64) -> u64 {
+unsafe extern "C" fn n_apply<H: Host>(ctx: *mut NativeCtx, c: Obj, args: *const Obj, n: u64) -> u64 {
     unsafe {
+        // Rt::apply takes the closure and the arguments over.
         let a = std::slice::from_raw_parts(args as *const O, n as usize);
-        let r = rt::<H>(ctx).apply(c as O, a).map(|v| v as u64);
+        let r = rt::<H>(ctx).apply(c.into_raw(), a).map(|v| v as u64);
         ok::<H>(ctx, r)
     }
 }
@@ -485,9 +487,10 @@ unsafe extern "C" fn n_constant<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, na
     }
 }
 
-unsafe extern "C" fn n_pap<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name: *const u8, args: *const u64, n: u64) -> u64 {
+unsafe extern "C" fn n_pap<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name: *const u8, args: *const Obj, n: u64) -> u64 {
     unsafe {
-        let a = std::slice::from_raw_parts(args, n as usize);
+        // The closure takes the arguments over.
+        let a = std::slice::from_raw_parts(args as *const u64, n as usize);
         let rt = rt::<H>(ctx);
         let f = rt.resolve_slot(slot, name);
         let r = rt.partial_application(f, a);
@@ -495,50 +498,52 @@ unsafe extern "C" fn n_pap<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name: *
     }
 }
 
-unsafe extern "C" fn n_alloc_ctor(tag: u64, objs: u64, scalars: u64) -> u64 {
-    unsafe { alloc_ctor(tag as u8, objs as usize, scalars as usize) as u64 }
+unsafe extern "C" fn n_alloc_ctor(tag: u64, objs: u64, scalars: u64) -> Obj {
+    unsafe { Obj::from_raw(alloc_ctor(tag as u8, objs as usize, scalars as usize)) }
 }
 
-unsafe extern "C" fn n_free(o: u64) {
-    dec(o as O)
+unsafe extern "C" fn n_free(o: Obj) {
+    drop(o)
 }
 
-unsafe extern "C" fn n_inc(o: u64, n: u32) {
-    inc_n(o as O, n)
+unsafe extern "C" fn n_inc(o: Ref<'_>, n: u32) {
+    // Native code takes `n` references of its own, which it releases as the IR says.
+    inc_n(o.raw(), n)
 }
 
-unsafe extern "C" fn n_live(o: u64) {
-    check_live(o as O, "native code's use")
+unsafe extern "C" fn n_live(o: Ref<'_>) {
+    check_live(o.raw(), "native code's use")
 }
 
 unsafe extern "C" fn n_free_cell(o: u64) {
     unsafe { free_cell(o as O) }
 }
 
-unsafe extern "C" fn n_ext_tag<H: Host>(ctx: *mut NativeCtx, o: u64) -> u64 {
+unsafe extern "C" fn n_ext_tag<H: Host>(ctx: *mut NativeCtx, o: Ref<'_>) -> u64 {
     unsafe {
-        let r = H::ext_tag(rt::<H>(ctx), o as O).map(|t| t as u64);
+        let r = H::ext_tag(rt::<H>(ctx), o.raw()).map(|t| t as u64);
         ok::<H>(ctx, r)
     }
 }
 
-unsafe extern "C" fn n_ext_proj<H: Host>(ctx: *mut NativeCtx, o: u64, i: u64) -> u64 {
+unsafe extern "C" fn n_ext_proj<H: Host>(ctx: *mut NativeCtx, o: Ref<'_>, i: u64) -> u64 {
     unsafe {
-        let r = H::ext_proj(rt::<H>(ctx), o as O, i as usize).map(|v| v as u64);
+        let r = H::ext_proj(rt::<H>(ctx), o.raw(), i as usize).map(|v| v as u64);
         ok::<H>(ctx, r)
     }
 }
 
-unsafe extern "C" fn n_expr_app<H: Host>(ctx: *mut NativeCtx, f: u64, a: u64) -> u64 {
+unsafe extern "C" fn n_expr_app<H: Host>(ctx: *mut NativeCtx, f: Obj, a: Obj) -> u64 {
     unsafe {
-        let r = rt::<H>(ctx).expr_app(f as O, a as O).map(|v| v as u64);
+        // Rt::expr_app takes both arguments over.
+        let r = rt::<H>(ctx).expr_app(f.into_raw(), a.into_raw()).map(|v| v as u64);
         ok::<H>(ctx, r)
     }
 }
 
-unsafe extern "C" fn n_ext_sproj<H: Host>(ctx: *mut NativeCtx, o: u64, n: u64, off: u64) -> u64 {
+unsafe extern "C" fn n_ext_sproj<H: Host>(ctx: *mut NativeCtx, o: Ref<'_>, n: u64, off: u64) -> u64 {
     unsafe {
-        let r = H::ext_sproj(rt::<H>(ctx), o as O, n as usize, off as usize);
+        let r = H::ext_sproj(rt::<H>(ctx), o.raw(), n as usize, off as usize);
         ok::<H>(ctx, r)
     }
 }
@@ -563,12 +568,13 @@ unsafe extern "C" fn n_first<H: Host>(ctx: *mut NativeCtx, slot: *mut u64, name:
     f as u64
 }
 
-unsafe extern "C" fn n_name_node(p: u64, c: u64, kind: u64) -> u64 {
-    crate::name::name_node(p as O, c as O, kind as u8) as u64
+unsafe extern "C" fn n_name_node(p: Obj, c: Obj, kind: u64) -> Obj {
+    // name_node takes the prefix and the component over.
+    unsafe { Obj::from_raw(crate::name::name_node(p.into_raw(), c.into_raw(), kind as u8)) }
 }
 
-unsafe extern "C" fn n_name_cmp(a: u64, b: u64) -> u64 {
-    match unsafe { crate::name::name_quick_cmp(a as O, b as O) } {
+unsafe extern "C" fn n_name_cmp(a: Ref<'_>, b: Ref<'_>) -> u64 {
+    match unsafe { crate::name::name_quick_cmp(a.raw(), b.raw()) } {
         std::cmp::Ordering::Less => 0,
         std::cmp::Ordering::Equal => 1,
         std::cmp::Ordering::Greater => 2,
@@ -747,6 +753,13 @@ impl<H: Host> Rt<H> {
         }
     }
 
+    /// The functions that ran from their IR in this run (the interpreter prepared their code), by name, with the address
+    /// of their declaration and whether they have native code now (installed after they ran).
+    pub fn ran_from_ir(&self) -> Vec<(String, usize, bool)> {
+        self.fns.iter().filter(|f| f.code.is_some() && matches!(f.kind, Kind::Ir) && !f.host)
+            .map(|f| (crate::name::name_string(f.name), f.head.as_ref().map_or(0, |h| h.source() as usize), f.native.is_some())).collect()
+    }
+
     /// The functions installed when their declaration was added, after their library loaded.
     pub fn native_installed_late(&self) -> usize {
         self.native.as_ref().map_or(0, |st| st.late)
@@ -794,13 +807,25 @@ impl<H: Host> Rt<H> {
                 }
                 continue;
             }
-            let Some(h) = &self.fns[f as usize].head else { continue };
+            // How the primitive takes its arguments: its typed signature, or, for one not typed yet, its declaration's.
+            use crate::typed::Pass;
+            let passes: Vec<Pass> = match self.signature(f) {
+                Some(sig) => sig.params.to_vec(),
+                None => {
+                    let Some(h) = &self.fns[f as usize].head else { continue };
+                    h.params.iter().map(|p| match (p.ty.is_obj(), p.borrow) {
+                        (true, true) => Pass::Borrowed,
+                        (true, false) => Pass::Owned,
+                        (false, _) => Pass::Scalar,
+                    }).collect()
+                }
+            };
             let ok = if rule == b"B" {
-                h.params.iter().all(|p| !p.ty.is_obj() || p.borrow)
+                passes.iter().all(|p| *p != Pass::Owned)
             } else {
-                rule.len() <= h.params.len() && rule.iter().zip(&h.params).all(|(r, p)| match r {
-                    b'b' => !p.ty.is_obj() || p.borrow,
-                    b'o' => p.ty.is_obj() && !p.borrow,
+                rule.len() <= passes.len() && rule.iter().zip(&passes).all(|(r, p)| match r {
+                    b'b' => *p != Pass::Owned,
+                    b'o' => *p == Pass::Owned,
                     _ => true,
                 })
             };

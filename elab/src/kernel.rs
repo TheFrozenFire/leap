@@ -62,6 +62,11 @@ pub struct ToKernel {
     rename: FxHashMap<Name, Name>,
     /// The structured exception of the last declaration the kernel refused.
     report: Option<report::Report>,
+    /// The kernel's resolution of repeated names (`Input::view_generation`) the lasting term memo was made under.
+    view: u64,
+    /// The declaration's terms that name a constant through the module's view (one modules outside each other's
+    /// import closures both declare): never lasting.
+    view_terms: rustc_hash::FxHashSet<Expr>,
 }
 
 /// Where a lasting memo stands: [`ToKernel::rollback`] returns to it.
@@ -78,16 +83,19 @@ impl ToKernel {
         crate::shared::clear_map(&mut self.local_exprs);
         crate::shared::clear_map(&mut self.local_levels);
         crate::shared::clear_map(&mut self.rename);
+        self.view_terms.clear();
     }
     /// Start a part of a gate block: its terms are converted afresh.
     pub fn part(&mut self) {
         self.local_exprs.clear();
         self.local_levels.clear();
+        self.view_terms.clear();
     }
     /// Declare `from` as `to` from now on. Terms converted before keep their handles.
     pub fn rename(&mut self, from: Name, to: Name) {
         self.rename.insert(from, to);
         self.local_exprs.clear();
+        self.view_terms.clear();
     }
 
     pub fn checkpoint(&self) -> Checkpoint {
@@ -148,10 +156,14 @@ impl ToKernel {
     }
 
     fn get(&self, st: &Store, e: Expr) -> Option<kt::Expr> {
-        if self.rename.is_empty() && st.ex.is_lasting(e) { self.exprs.get(e) } else { self.local_exprs.get(&e).copied() }
+        if self.rename.is_empty() && st.ex.is_lasting(e) {
+            self.exprs.get(e).or_else(|| self.local_exprs.get(&e).copied())
+        } else {
+            self.local_exprs.get(&e).copied()
+        }
     }
     fn put(&mut self, st: &Store, e: Expr, h: kt::Expr) {
-        if self.rename.is_empty() && st.ex.is_lasting(e) {
+        if self.rename.is_empty() && st.ex.is_lasting(e) && !self.view_terms.contains(&e) {
             self.exprs.insert(e, h);
             self.log.push(Logged::Expr(e));
         } else {
@@ -159,7 +171,21 @@ impl ToKernel {
         }
     }
 
+    /// The kernel's constant of our `c` (renamed) in the module's view, and whether the view decides it.
+    fn constant(&mut self, st: &Store, k: &mut Input, c: Name) -> (kt::Name, bool) {
+        let h = self.name(st, k, self.rename.get(&c).copied().unwrap_or(c));
+        (k.visible_constant(h), k.repeated(h))
+    }
+
     pub fn expr(&mut self, st: &Store, k: &mut Input, e: Expr) -> kt::Expr {
+        // Lasting terms resolved repeated names as the view did: another resolution converts them anew.
+        if k.view_generation() != self.view {
+            self.view = k.view_generation();
+            self.exprs = ExprMemo::default();
+            self.log.retain(|l| !matches!(l, Logged::Expr(_)));
+            self.local_exprs.clear();
+            self.view_terms.clear();
+        }
         if let Some(h) = self.get(st, e) {
             return h;
         }
@@ -188,11 +214,13 @@ impl ToKernel {
                 self.put(st, x, h);
                 continue;
             }
+            let mut view = kids.iter().flatten().any(|c| self.view_terms.contains(c));
             let n = match st.get(x) {
                 E::BVar(i) => Node::Bound(i),
                 E::Sort(l) => Node::Sort(self.level(st, k, l)),
                 E::Const(c, us) => {
-                    let c = self.name(st, k, self.rename.get(&c).copied().unwrap_or(c));
+                    let (c, repeated) = self.constant(st, k, c);
+                    view |= repeated;
                     let us: Vec<kt::Level> = st.lv.list_get(us).to_vec().into_iter().map(|l| self.level(st, k, l)).collect();
                     Node::Const(c, kt::universe_args(&us))
                 }
@@ -200,7 +228,11 @@ impl ToKernel {
                 E::Lam(_, _, t, b) => Node::Lam(at(self, t), at(self, b)),
                 E::Pi(_, _, t, b) => Node::Pi(at(self, t), at(self, b)),
                 E::Let(_, t, v, b, _) => Node::Let(at(self, t), at(self, v), at(self, b)),
-                E::Proj(s, i, y) => Node::Proj(self.name(st, k, s), i, at(self, y)),
+                E::Proj(s, i, y) => {
+                    let (s, repeated) = self.constant(st, k, s);
+                    view |= repeated;
+                    Node::Proj(s, i, at(self, y))
+                }
                 E::Nat(n) => Node::Nat(std::sync::Arc::new(n.into())),
                 E::BigNat(i) => Node::Nat(std::sync::Arc::new(st.ex.bignats[i as usize].clone())),
                 E::Str(i) => Node::Str(std::sync::Arc::new(st.ex.strs[i as usize].to_string())),
@@ -208,13 +240,18 @@ impl ToKernel {
                 E::MData(..) => unreachable!("metadata seen through"),
             };
             let h = k.t.node(n);
+            if view {
+                self.view_terms.insert(x);
+            }
             self.put(st, x, h);
         }
         self.get(st, e).expect("converted")
     }
 
     fn signature(&mut self, st: &Store, k: &mut Input, c: &Const) -> Signature {
+        // The name the module's view declares it under: its own copy when other modules declare one of its name.
         let name = self.name(st, k, self.rename.get(&c.name).copied().unwrap_or(c.name));
+        let name = k.declaration_name(name);
         let params = c.lparams.iter().map(|&p| self.name(st, k, p)).collect();
         Signature { name, params, ty: self.expr(st, k, c.ty) }
     }
@@ -404,8 +441,15 @@ pub struct FromKernel {
 }
 
 impl FromKernel {
-    pub fn name(&mut self, st: &mut Store, k: &Input, n: kt::Name) -> Name {
+    pub fn name(&mut self, st: &mut Store, k: &mut Input, n: kt::Name) -> Name {
         if let Some(&x) = self.names.get(&n) {
+            return x;
+        }
+        // A copy of a repeated name, or a name made from one (`T'.rec`), reads back as the name it displays.
+        let d = k.display_name(n);
+        if d != n {
+            let x = self.name(st, k, d);
+            self.names.insert(n, x);
             return x;
         }
         let x = match k.env.name_key(n).clone() {
@@ -423,11 +467,12 @@ impl FromKernel {
         x
     }
 
-    pub fn level(&mut self, st: &mut Store, k: &Input, l: kt::Level) -> Level {
+    pub fn level(&mut self, st: &mut Store, k: &mut Input, l: kt::Level) -> Level {
         if let Some(&x) = self.levels.get(&l) {
             return x;
         }
-        let x = match k.t.u.levels[l as usize] {
+        let lv = k.t.u.levels[l as usize].clone();
+        let x = match lv {
             Univ::Zero => crate::level::LevelStore::ZERO,
             Univ::Succ(a) => {
                 let a = self.level(st, k, a);
@@ -450,7 +495,7 @@ impl FromKernel {
         x
     }
 
-    pub fn expr(&mut self, st: &mut Store, k: &Input, e: kt::Expr) -> Expr {
+    pub fn expr(&mut self, st: &mut Store, k: &mut Input, e: kt::Expr) -> Expr {
         // Children first, iteratively, to bound the native stack.
         let mut stack = vec![(e, false)];
         while let Some((x, done)) = stack.pop() {
@@ -870,12 +915,12 @@ impl Kernel {
     /// Whether the kernel's environment has a constant named `n`.
     pub fn declared(&mut self, st: &Store, n: Name) -> bool {
         let h = self.to.name(st, &mut self.input, n);
-        self.input.env.get(h).is_ok()
+        self.input.declared(h)
     }
     /// The universe parameters of the environment's constant `n`, `None` when it has none of that name.
     pub fn params(&mut self, st: &Store, n: Name) -> Option<Vec<String>> {
         let h = self.to.name(st, &mut self.input, n);
-        let c = self.input.env.get(h).ok()?.clone();
+        let c = self.input.env.get(self.input.visible_constant(h)).ok()?.clone();
         Some(c.params.iter().map(|p| self.input.env.names[*p as usize].to_string()).collect())
     }
 
@@ -899,6 +944,7 @@ impl Kernel {
         let mut nested = 0;
         for t in &types {
             let h = self.to.name(st, &mut self.input, t.name);
+            let h = self.input.visible_constant(h);
             let d = self.input.env.get(h).map_err(|e| e.to_string())?;
             let leap_kernel::env::Kind::Inductive { recursive, reflexive, nested: n, .. } = d.kind else { unreachable!() };
             nested = n;
@@ -913,9 +959,10 @@ impl Kernel {
         // container and its parameters.
         let rec0 = st.names.str(types[0].name, "rec");
         let h = self.to.name(st, &mut self.input, rec0);
+        let h = self.input.visible_constant(h);
         let d0 = self.input.env.get(h).map_err(|e| e.to_string())?.clone();
         let leap_kernel::env::Kind::Recursor { params: np0, motives: nm0, .. } = d0.kind else { unreachable!() };
-        let ty0 = fk.expr(st, &self.input, d0.ty);
+        let ty0 = fk.expr(st, &mut self.input, d0.ty);
         let mut occurrences = nested_occurrences(st, ty0, np0, nm0, types.len(), env);
         // The minor premises in the motives' order: each type's constructors, then each auxiliary type's, which are its
         // container's with the occurrence's parameters.
@@ -958,6 +1005,7 @@ impl Kernel {
         }
         for (r, &rec) in recs.iter().enumerate() {
             let h = self.to.name(st, &mut self.input, rec);
+            let h = self.input.visible_constant(h);
             let d = self.input.env.get(h).map_err(|e| e.to_string())?.clone();
             let leap_kernel::env::Kind::Recursor { params, indices, motives, minors: nminors, rules, k, .. } = &d.kind else { unreachable!() };
             // The type the recursor is of, with its number of parameters: the block's, or a nested occurrence's container.
@@ -966,18 +1014,18 @@ impl Kernel {
                 None => occurrences.get(r - types.len()).and_then(Option::as_ref)
                     .map(|o| (o.ty, 0, o.params.as_slice())),
             };
-            let ty = fk.expr(st, &self.input, d.ty);
+            let ty = fk.expr(st, &mut self.input, d.ty);
             let ty = self.name_recursor(st, ty, &types, own, &minors, &occurrences, (*params, *motives, *nminors, *indices));
-            let rules = (rules.iter().enumerate())
-                .map(|(j, rule)| {
-                    let ctor = fk.name(st, &self.input, rule.ctor);
-                    let rhs = fk.expr(st, &self.input, rule.rhs);
-                    let minor = minor_ranges.get(r).and_then(|rg| rg.clone().nth(j));
-                    let rhs = self.name_rule(st, rhs, &types, minors.as_slice(), minor, &occurrences, (*params, *motives, *nminors));
-                    crate::env::RecRule { ctor, nfields: rule.nfields as u32, rhs }
-                })
-                .collect();
-            let lparams = d.params.iter().map(|&p| fk.name(st, &self.input, p)).collect();
+            let mut rule_out = Vec::with_capacity(rules.len());
+            for (j, rule) in rules.iter().enumerate() {
+                let ctor = fk.name(st, &mut self.input, rule.ctor);
+                let rhs = fk.expr(st, &mut self.input, rule.rhs);
+                let minor = minor_ranges.get(r).and_then(|rg| rg.clone().nth(j));
+                let rhs = self.name_rule(st, rhs, &types, minors.as_slice(), minor, &occurrences, (*params, *motives, *nminors));
+                rule_out.push(crate::env::RecRule { ctor, nfields: rule.nfields as u32, rhs });
+            }
+            let rules = rule_out;
+            let lparams = d.params.iter().map(|&p| fk.name(st, &mut self.input, p)).collect();
             let kind = Kind::Rec {
                 all: type_names.clone(),
                 nparams: *params as u32,
@@ -1331,7 +1379,7 @@ impl crate::meta::Meta {
                     return err("kernel check: pending declaration has free or meta variables");
                 }
             }
-            kernel.check(&self.st, &pending).map_err(Ex::error)?;
+            kernel.check(&self.st, &self.env, &pending).map_err(Ex::error)?;
             self.kernel_pending.clear();
             kernel.check_closed(&mut self.st, closed, closed_ty, &params, &aux).map_err(Ex::error)?;
             Ok(ty)
@@ -1591,9 +1639,9 @@ mod kernel_query_tests {
         candidate.kind = Kind::Thm { value: m.st.cnst(dependency.name, &[]) };
         m.validate_declarations(&[&candidate]).unwrap();
         let kernel = m.kernel.as_mut().unwrap();
-        assert!(!kernel.declared(&m.st, candidate.name));
-        assert!(!kernel.declared(&m.st, dependency.name));
-        kernel.check(&m.st, &[&dependency, &candidate]).unwrap();
+        assert!(!kernel.declared(&m.st, &m.env, candidate.name));
+        assert!(!kernel.declared(&m.st, &m.env, dependency.name));
+        kernel.check(&m.st, &m.env, &[&dependency, &candidate]).unwrap();
     }
 
     #[test]
@@ -1657,7 +1705,7 @@ mod kernel_query_tests {
     fn kernel_query_checks_current_auxiliary_proofs_and_rolls_back() {
         let mut m = meta();
         let c = identity(&mut m, "proof");
-        m.kernel.as_mut().unwrap().check(&m.st, &[&c]).unwrap();
+        m.kernel.as_mut().unwrap().check(&m.st, &m.env, &[&c]).unwrap();
         m.env.push(c.clone());
         let term = m.st.cnst(c.name, &[]);
         let base = {
@@ -1695,6 +1743,6 @@ mod kernel_query_tests {
         let result = m.check_with_kernel(term).unwrap();
         assert_eq!(result, ty);
         assert!(m.kernel_pending.is_empty());
-        assert!(m.kernel.as_mut().unwrap().declared(&m.st, name));
+        assert!(m.kernel.as_mut().unwrap().declared(&m.st, &m.env, name));
     }
 }

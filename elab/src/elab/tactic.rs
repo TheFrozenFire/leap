@@ -154,6 +154,10 @@ impl<C: Core> Elab<C> {
     /// `evalTactic`: the tactic `stx` on `goals`, under its info node (`withTacticInfoContext`) with the unsolved
     /// goals before and after it.
     pub(super) fn eval_tactic(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        self.with_ref(stx, |me| me.eval_tactic_at(stx, goals))
+    }
+
+    fn eval_tactic_at(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         if stx.is_missing() || !self.info.enabled {
             return self.eval_tactic_core(stx, goals);
         }

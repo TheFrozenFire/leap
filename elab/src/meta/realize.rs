@@ -47,6 +47,8 @@ pub struct Checkpoint {
     pending: usize,
     aux: usize,
     limit: usize,
+    /// How many records each open overlay had added (`Meta::overlay_entries`).
+    overlay: Vec<usize>,
 }
 
 /// The metadata and instance tables of a checkpoint. Checkpoints taken while the environment is unchanged
@@ -86,6 +88,7 @@ impl Meta {
             exporting: self.exporting, revision: self.env.revision(), generation: self.environment_generation, tables,
             active: self.active_ns.clone(), instances: self.local_insts.clone(), erased: self.erased_insts.clone(),
             pending: self.kernel_pending.len(), aux: self.aux.len(), limit: self.environment_limit,
+            overlay: self.overlay_entries.iter().map(Vec::len).collect(),
         }
     }
 
@@ -95,8 +98,21 @@ impl Meta {
         self.entries_version += 1;
     }
 
+    /// The declarations queued for the kernel since `saved`.
+    pub fn kernel_pending_since(&self, saved: &Checkpoint) -> Vec<Name> {
+        self.kernel_pending[saved.pending.min(self.kernel_pending.len())..].to_vec()
+    }
+    /// Queue `names` for the kernel again (a replayed elaboration's declarations).
+    pub fn requeue_kernel_pending(&mut self, names: &[Name]) {
+        self.kernel_pending.extend_from_slice(names);
+    }
+
     pub fn restore_environment(&mut self, saved: &Checkpoint) -> bool {
         self.aux.truncate(saved.aux);
+        // The records the native run added after the checkpoint are gone with it, also for the overlays they were in.
+        for (added, &n) in self.overlay_entries.iter_mut().zip(&saved.overlay) {
+            added.truncate(n);
+        }
         if self.env.revision() == saved.revision && self.environment_generation == saved.generation && self.exporting == saved.exporting {
             return false;
         }
