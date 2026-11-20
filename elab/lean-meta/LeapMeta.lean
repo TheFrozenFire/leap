@@ -169,6 +169,16 @@ def messageParts (m : Message) : BaseIO (Nat × Nat × Nat × String) := do
     | .error e => toString e
   return (sev, m.pos.line, m.pos.column, text)
 
+private def messageSeverity (n : Nat) : MessageSeverity :=
+  match n with | 0 => .information | 1 => .warning | _ => .error
+
+/-- A plain native message in the file and options of its caller. -/
+def nativeTextMessage (pos stop : Nat) (sev : Nat) (text : String) (opts : Options) : BaseIO Message := do
+  let (fileName, map) ← fileRef.get
+  let sev := messageSeverity sev
+  let severity := if sev == .warning && warningAsError.get opts then .error else sev
+  return { fileName, pos := map.toPosition ⟨pos⟩, endPos := map.toPosition ⟨stop⟩, severity, data := text }
+
 /-- Start running a command for Lean code. -/
 def beginForward (_ : Unit) : BaseIO Unit :=
   forwardDepth.modify (· + 1)
@@ -461,6 +471,13 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     if id == unsupportedSyntaxExceptionId then return (3, "")
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
+
+/-- Log the structured message of a native operation using its captured context. -/
+def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (k : MetaM Unit) : IO (Out Unit) :=
+  runFrame s do
+    try k catch
+      | .error ref msg => logAt ref msg (messageSeverity severity)
+      | ex => logException ex
 
 /-- Lean's error for the goals a tactic block leaves (`Term.reportUnsolvedGoals`), as its message's text. -/
 def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
@@ -1206,6 +1223,14 @@ unsafe def simpUnfoldEntries (set decl : Name) (withThms : Bool) (thms : Array N
     IO (Array RecordEntry) := do
   let e : SimpEntry := if withThms then .toUnfoldThms decl thms else .toUnfold decl
   return #[recordEntry (← simpSetExt set).ext.name (scopedEntry scope e)]
+
+/-- Install a prepared simp entry in the current local scope. -/
+unsafe def addLocalSimpEntry (env : Environment) (set : Name) (entries : Array RecordEntry) : IO (Environment × Nat) := do
+  let ext ← simpSetExt set
+  let #[r] := entries | throw <| IO.userError "expected one simp entry"
+  let .global e := (unsafeCast r.entry : ScopedEnvExtension.Entry SimpEntry)
+    | throw <| IO.userError "unexpected namespace on a local simp entry"
+  return (ext.addLocalEntry env e, ext.ext.toEnvExtension.idx)
 
 /-- A `grind` attribute `attr`'s entry: `cases decl eager` (0), `ext decl` (1), `funCC decl` (2), or the injectivity
 theorem `decl` (3) proved by `proof` about the functions `symbols`. -/

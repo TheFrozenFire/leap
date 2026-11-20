@@ -11,6 +11,18 @@ impl Drop for Project {
 
 #[test]
 fn scoped_simp_and_instance_survive_failed_branch() {
+    check_project(&[("CompPoly", include_str!("fixtures/scoped_rollback.lean"))]);
+}
+
+#[test]
+fn local_simp_entries_end_with_their_module() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/local_simp_producer.lean")),
+        ("CompPoly", include_str!("fixtures/local_simp_consumer.lean")),
+    ]);
+}
+
+fn check_project(files: &[(&str, &str)]) {
     let scratch = PathBuf::from(std::env::var_os("HOME").expect("home directory"))
         .join("code/leap-scratch");
     let dependencies = scratch.join("verif-elab/comppoly-env");
@@ -21,7 +33,11 @@ fn scoped_simp_and_instance_survive_failed_branch() {
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let project = Project(std::env::temp_dir().join(format!("leap-checkpoints-{}-{nonce}", std::process::id())));
     std::fs::create_dir(&project.0).unwrap();
-    std::fs::write(project.0.join("CompPoly.lean"), include_str!("fixtures/scoped_rollback.lean")).unwrap();
+    for &(name, source) in files {
+        let path = project.0.join(name.replace('.', "/")).with_extension("lean");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
     let out = project.0.join("out");
     let result = Command::new(env!("CARGO_BIN_EXE_leap-elab"))
         .arg("build")
@@ -39,8 +55,10 @@ fn scoped_simp_and_instance_survive_failed_branch() {
     assert!(result.status.success(), "fixture build aborted: {stderr}");
     let status = std::fs::read_to_string(out.join("status.jsonl")).unwrap();
     let rows: Vec<serde_json::Value> = status.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
-    assert_eq!(rows.len(), 1, "{status}\n{stderr}");
-    assert_eq!(rows[0]["module"], "CompPoly", "{status}\n{stderr}");
-    assert_eq!(rows[0]["status"], "built", "{status}\n{stderr}");
-    assert_eq!(rows[0]["onStandIns"], false, "{status}\n{stderr}");
+    assert_eq!(rows.len(), files.len(), "{status}\n{stderr}");
+    for (row, &(name, _)) in rows.iter().zip(files) {
+        assert_eq!(row["module"], name, "{status}\n{stderr}");
+        assert_eq!(row["status"], "built", "{status}\n{stderr}");
+        assert_eq!(row["onStandIns"], false, "{status}\n{stderr}");
+    }
 }

@@ -229,17 +229,12 @@ pub struct MetaHost<C: Core> {
     /// reference (borrowed), whose name generator the call advances and whose log takes the messages its runs logged,
     /// and how many messages were pending at its start.
     fresh_marks: Vec<(u64, O, usize)>,
-    /// The messages runs of Lean code logged (`Leap.passMessages`, formatted `Message`s, owned), until the Lean code
-    /// that called the native elaborator takes them into its log, or the module's messages do.
-    messages: Vec<O>,
     /// How many commands Lean code has the native elaborator running (`elabCommand`): their runs' messages are their
     /// Lean callers', whose errors do not fail the native command.
     forward_depth: usize,
     /// The parser entries the commands Lean code has the engine elaborate registered (`ParserExtension` entries with
     /// their scopes, owned), which Lean code's command state takes up when the command returns.
     forwarded_parser_entries: Vec<O>,
-    /// The module's messages so far, as `line:column: severity: text`.
-    module_messages: Vec<String>,
     /// Lake's module settings and raw import options, keyed by the resolved configuration.
     file_setup: Option<(String, env::State)>,
     /// The options of the project and a source scope's options (`options::memoized`), owned.
@@ -726,10 +721,8 @@ impl<C: Core> Meta<C> {
             term_states: Default::default(),
             unfold_failure: None,
             fresh_marks: Vec::new(),
-            messages: Vec::new(),
             forward_depth: 0,
             forwarded_parser_entries: Vec::new(),
-            module_messages: Vec::new(),
             file_setup: None,
             options_memo: FxHashMap::default(),
             built_native: Vec::new(),
@@ -1204,7 +1197,7 @@ impl<C: Core> Meta<C> {
         args.push(bx(0) as u64);
         rt.host.command = true;
         let queued = rt.host.elab().aux_decls.len();
-        let messages0 = rt.host.messages.len();
+        let messages0 = rt.host.elab().messages.len();
         let aux = std::mem::replace(&mut rt.host.command_aux, queued);
         let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
         let r = rt.call(run, &args);
@@ -1225,20 +1218,7 @@ impl<C: Core> Meta<C> {
         // drops what it restored away (`withoutModifyingEnv`).
         let drop = |rt: &mut Rt<MetaHost<C>>, env: O| -> Result<(), String> {
             env::end_forwarded(rt, forwarded0, env);
-            for n in env::dropped_constants(rt, epoch0, env) {
-                let e = rt.host.elab();
-                e.m.forget_const(n)?;
-                e.effects.consts.retain(|c| c.name != n);
-                e.aux_decls.retain(|a| a.name != n);
-                e.module_aux_lemmas.retain(|a| a.name != n);
-                e.module_matchers.retain(|a| a.name != n);
-                e.unregister_name_prefixes(n);
-                // Its records go with it (an `_eval`'s matcher's `Match.Extension` entry), as with the environment
-                // that had them.
-                let names = &e.m.st_ref().names;
-                e.effects.entries.retain(|r| !r.mentions(names, n));
-            }
-            Ok(())
+            forget_unseen(rt, epoch0, env)
         };
         let r = match r {
             Ok(r) => r as O,
@@ -1261,7 +1241,7 @@ impl<C: Core> Meta<C> {
             // The info trees the command recorded, the native elaborator's where it ran the code.
             let trees = info::lean_trees(ctor_get(tail, 1));
             rt.host.elab().push_lean_info_trees(trees);
-            let errors = pending_errors(rt, messages0).map_err(tr)?;
+            let errors = pending_errors(rt, messages0);
             drop(rt, env1)?;
             let completed = env::completed_environment(rt, env0, env1).map_err(tr)?;
             let env1 = completed.0;
@@ -1454,7 +1434,7 @@ fn thrown_message<C: Core>(rt: &mut Rt<MetaHost<C>>, t: frame::Thrown) -> String
         frame::Thrown::Stuck => "stuck".into(),
         frame::Thrown::Unsupported => "unsupported syntax".into(),
         frame::Thrown::Abort => {
-            let errs = pending_errors(rt, 0).unwrap_or_default();
+            let errs = pending_errors(rt, 0);
             if errs.is_empty() { "elaboration aborted".into() } else { errs.join("\n") }
         }
     }
@@ -1462,19 +1442,9 @@ fn thrown_message<C: Core>(rt: &mut Rt<MetaHost<C>>, t: frame::Thrown) -> String
 
 /// The texts of the errors among the messages pending from `from` on, unless they go to a Lean caller's command log:
 /// they fail the native command running (left pending, to be logged).
-fn pending_errors<C: Core>(rt: &mut Rt<MetaHost<C>>, from: usize) -> lean_rt::interp::R<Vec<String>> {
-    if rt.host.forward_depth > 0 {
-        return Ok(Vec::new());
-    }
-    let msgs: Vec<O> = rt.host.messages.get(from..).unwrap_or_default().to_vec();
-    let mut errs = Vec::new();
-    for m in msgs {
-        let (sev, _, _, text) = message_parts(rt, m)?;
-        if sev == 2 {
-            errs.push(text);
-        }
-    }
-    Ok(errs)
+fn pending_errors<C: Core>(rt: &mut Rt<MetaHost<C>>, from: usize) -> Vec<String> {
+    if rt.host.forward_depth > 0 { return Vec::new(); }
+    rt.host.elab().messages.errors_since(from)
 }
 
 /// A pending message's severity (0 information, 1 warning, 2 error), line, column and text (`Leap.messageParts`).
@@ -1490,51 +1460,69 @@ fn message_parts<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> lean_rt::interp::R<
     Ok(parts)
 }
 
-/// Log the pending messages in the module's messages: the texts of their errors, which fail the native command.
-fn take_module_messages_errors<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::R<Vec<String>> {
-    let msgs = std::mem::take(&mut rt.host.messages);
-    let mut errs = Vec::new();
-    for (i, &m) in msgs.iter().enumerate() {
-        match message_parts(rt, m) {
-            Ok((sev, line, col, text)) => {
-                let severity = ["info", "warning", "error"][sev.min(2)];
-                rt.host.module_messages.push(format!("{line}:{col}: {severity}: {text}"));
-                if sev == 2 {
-                    errs.push(text);
-                }
-            }
-            Err(e) => {
-                for &m in &msgs[i..] {
-                    dec(m);
-                }
-                return Err(e);
-            }
-        }
-        dec(m);
+/// A retained Lean message, including its full source span, trace and widget data.
+pub(super) struct LeanMessage(env::State);
+
+fn receive_message<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> lean_rt::interp::R<()> {
+    use super::log::{Message, Severity};
+    let (severity, line, column, text) = message_parts(rt, message)?;
+    let severity = match severity {
+        0 => Severity::Information, 1 => Severity::Warning, 2 => Severity::Error,
+        _ => return Err(Trap("invalid MessageSeverity".into())),
+    };
+    rt.host.elab().messages.push(Message {
+        severity, line, column, text, lean: Some(LeanMessage(env::State::retain(message))),
+    });
+    Ok(())
+}
+
+fn forward_messages<C: Core>(rt: &mut Rt<MetaHost<C>>, from: usize) -> O {
+    let objects: Vec<_> = rt.host.elab().messages.take_since(from).map(|m| {
+        let o = m.lean.as_ref().expect("message in Lean caller").0.0;
+        inc(o);
+        o
+    }).collect();
+    lean_rt::prims::array::mk_array(&objects)
+}
+
+#[cfg(test)]
+mod message_tests {
+    use super::*;
+    use crate::{elab::log::Severity, env::{Env, Store}, syntax::{Info, Syntax}};
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with LeapMeta"]
+    fn native_log_uses_lean_file_positions_options_and_forwarding() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            crate::elab::lean_meta::set_imports(&["Lean".into()]);
+            let mut el = Elab::new(crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            crate::elab::lean_meta::diagnostic_file(&mut el, "Diagnostic.lean", "α\nβγz").unwrap();
+            let r = Syntax::with_info(crate::syntax::Node::Atom("z".into()), Info::Synth { pos: 7, end: 8, canonical: true });
+            let err = el.with_ref(&r, |_| crate::meta::err::<()>("term failed")).unwrap_err();
+            el.scope.options.push(("warningAsError".into(), "true".into()));
+            el.with_ref(&r, |el| el.log_at(&Syntax::missing(), Severity::Warning, "warning".into())).unwrap();
+            // A Lean message received between the two native ones keeps its original object
+            // when the nested command returns its messages to its caller.
+            let layer = Meta::<crate::meta::Meta>::get().unwrap();
+            let rt = &mut layer.rt;
+            let previous = std::mem::replace(&mut rt.host.elab, &mut el);
+            let message = el.messages.clone();
+            let array = env::State(forward_messages(rt, 0));
+            let original = unsafe { array_get(array.0, 0) };
+            receive_message(rt, original).unwrap();
+            let forwarded = env::State(forward_messages(rt, 0));
+            assert_eq!(unsafe { array_get(forwarded.0, 0) }, original);
+            el.messages = message;
+            receive_message(rt, original).unwrap();
+            rt.host.elab = previous;
+            el.log_exception(&err).unwrap();
+            assert!(el.has_errors());
+            assert_eq!(el.command_logged_errors(), ["warning", "warning", "term failed"]);
+            assert_eq!(el.take_module_messages(), ["2:2: error: warning", "2:2: error: warning", "2:2: error: term failed"]);
+        }).unwrap().join().unwrap();
     }
-    Ok(errs)
 }
 
-/// The errors Lean code logged that fail the running native command (an abort's), as one message.
-pub fn logged_errors_message() -> String {
-    let Some(meta) = Meta::<crate::meta::Meta>::get() else { return "elaboration aborted".into() };
-    let errs = take_module_messages_errors(&mut meta.rt).unwrap_or_default();
-    if errs.is_empty() { "elaboration aborted".into() } else { errs.join("\n") }
-}
-
-/// The messages Lean code logged while the native elaborator ran the current top-level command, now the module's:
-/// the texts of their errors, which fail it.
-pub fn command_logged_errors() -> Vec<String> {
-    let Some(meta) = Meta::<crate::meta::Meta>::get() else { return Vec::new() };
-    take_module_messages_errors(&mut meta.rt).unwrap_or_default()
-}
-
-/// The module's messages (`line:column: severity: text`), those still pending included; the log starts empty again.
-pub fn take_module_messages() -> Vec<String> {
-    let Some(meta) = Meta::<crate::meta::Meta>::get() else { return Vec::new() };
-    let _ = take_module_messages_errors(&mut meta.rt);
-    std::mem::take(&mut meta.rt.host.module_messages)
-}
 
 /// Register the synthetic metavariables `pending` (an `Array PendingOut`, borrowed) as the engine's, those still
 /// unassigned.
@@ -1643,6 +1631,25 @@ pub fn prepare_environment<C: Core>(e: &mut Elab<C>) {
 pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item = u32>) {
     let Some(meta) = Meta::<crate::meta::Meta>::get() else { return };
     env::lifetimes::plan(&mut meta.rt, e, targets);
+}
+
+/// Forget the constants Lean code added after constants epoch `epoch0` that environment `env` (borrowed) does not see:
+/// Lean code went back to an environment before them (`withoutModifyingEnv`, as `#eval` does with its `_eval`), so
+/// they leave the module with their auxiliary declarations and records (an `_eval`'s matcher's `Match.Extension`
+/// entry), as with the environment that had them.
+pub(super) fn forget_unseen<C: Core>(rt: &mut Rt<MetaHost<C>>, epoch0: usize, env: O) -> Result<(), String> {
+    for n in env::dropped_constants(rt, epoch0, env) {
+        let e = rt.host.elab();
+        e.m.forget_const(n)?;
+        e.effects.consts.retain(|c| c.name != n);
+        e.aux_decls.retain(|a| a.name != n);
+        e.module_aux_lemmas.retain(|a| a.name != n);
+        e.module_matchers.retain(|a| a.name != n);
+        e.unregister_name_prefixes(n);
+        let names = &e.m.st_ref().names;
+        e.effects.entries.retain(|r| !r.mentions(names, n));
+    }
+    Ok(())
 }
 
 /// The end of a run: write the interpreter's code prepared in it to the prepared-code store (`cache_dir`), and with
@@ -2466,6 +2473,49 @@ impl<C: Core> Elab<C> {
         id
     }
 
+    /// Emit plain text directly. Structured errors go through the throwing Lean function
+    /// with the captured local context so the printer and synthetic-sorry filter see the terms.
+    pub(super) fn emit_message(&mut self, reference: &crate::syntax::Syntax, severity: super::log::Severity, msg: crate::meta::ErrMsg) -> R<()> {
+        use super::log::{Message, Severity};
+        let start = reference.head_pos().unwrap_or(0);
+        let stop = reference.tail_end().unwrap_or(start);
+        let Some(meta) = Meta::<C>::get() else {
+            let src = self.parser_view.as_ref().map_or("", |v| &v.src);
+            let pos = start as usize;
+            let prefix = &src[..src.floor_char_boundary(pos.min(src.len()))];
+            let line = 1 + prefix.bytes().filter(|&b| b == b'\n').count();
+            let column = if pos > src.len() { pos - src.len() } else { prefix.rsplit('\n').next().unwrap_or("").chars().count() };
+            let severity = if severity == Severity::Warning && self.scope_option("warningAsError").as_deref() == Some("true") {
+                Severity::Error
+            } else { severity };
+            self.messages.push(Message { line, column, severity, text: msg.into_text(), lean: None });
+            return Ok(());
+        };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = (|| {
+            let sev = bx(severity as usize) as u64;
+            if let Some((crate::meta::Msg::Throw { args, .. }, ctx)) = msg.structure() {
+                let stx = syntax::to_lean(&mut rt.host, reference);
+                let spec = frame::spec(rt, frame::FrameIn { lctx: *ctx, roots: args, ref_stx: stx, command: false })?;
+                let throw = boundary::throw_of(rt, &msg)?.expect("structured exception");
+                let f = rt.find_str("Leap.nativeStructuredMessage").expect("Leap.nativeStructuredMessage");
+                let out = rt.call(f, &[spec as u64, sev, throw.k.into_object() as u64, bx(0) as u64])? as O;
+                let ran = frame::finish(rt, out)?;
+                if let Err(ex) = ran.result { return Err(Trap(thrown_message(rt, ex))); }
+            } else {
+                let opts = options::caller(rt)?;
+                let text = mk_string(&msg);
+                let f = rt.find_str("Leap.nativeTextMessage").expect("Leap.nativeTextMessage");
+                let m = env::State(rt.call(f, &[bx(start as usize) as u64, bx(stop as usize) as u64, sev, text as u64, opts, bx(0) as u64])? as O);
+                receive_message(rt, m.0)?;
+            }
+            Ok(())
+        })();
+        rt.host.elab = caller;
+        result.map_err(|Trap(text)| crate::meta::Ex::error(text))
+    }
+
     /// Diagnostic goal rendering through the same Lean printer as unsolved-goal messages.
     pub(crate) fn diagnostic_goals(&mut self, goals: &[u32]) -> Result<String, String> {
         self.render_goals(goals, "Leap.diagnosticGoalsMessage")
@@ -2628,6 +2678,15 @@ impl<C: Core> Elab<C> {
         if let Some(state) = rt.host.core_state {
             env::added_constants(rt, &[n], state);
         }
+    }
+
+    pub(super) fn lean_meta_local_simp(&mut self, set: crate::name::Name, record: &crate::record::Record) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(()) };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Elab<C>;
+        let result = records::local_simp(&mut meta.rt, set, record);
+        meta.rt.host.elab = saved;
+        result.or_else(|Trap(t)| err(format!("local simp entry: {t}")))
     }
 
     /// A scope change mirrored on the scoped extensions of the current module's Lean environment.

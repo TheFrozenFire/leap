@@ -198,7 +198,8 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx
     });
     let key = config_key(meta_ctx);
     let mark = rt.host.elab().m.lean_fresh();
-    rt.host.fresh_marks.push((mark, cs_ref, rt.host.messages.len()));
+    let from = rt.host.elab().messages.len();
+    rt.host.fresh_marks.push((mark, cs_ref, from));
     Ok(Some(rt.host.elab().m.enter_meta_config(key, zeta_set, univ_approx, in_tc, track, can_unfold)))
 }
 
@@ -283,9 +284,8 @@ pub(super) fn exit_config<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Option<cra
     // The names Lean's implementation would have drawn during the call.
     let (mark, cs_ref, messages0) = rt.host.fresh_marks.pop().expect("an engine call's entry mark");
     // The messages the Lean code it ran logged, in the caller's log, as Lean's one `Core.State` has them.
-    if rt.host.messages.len() > messages0 {
-        let msgs = rt.host.messages.split_off(messages0);
-        let arr = lean_rt::prims::array::mk_array(&msgs);
+    if rt.host.elab().messages.len() > messages0 {
+        let arr = super::forward_messages(rt, messages0);
         let st = unsafe { *cell_val(cs_ref) };
         inc(st);
         let st2 = rt.call(rt.host.fns.add_core_messages, &[st as u64, arr as u64])? as O;
@@ -966,8 +966,7 @@ fn aux_decl_ngen<C: Core>(rt: &mut Rt<H<C>>, _: &[u64]) -> R<u64> {
 // elaborator takes them into its log, or the module's messages do.
 fn pass_messages<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     for &m in objs(a[0] as O).iter() {
-        inc(m);
-        rt.host.messages.push(m);
+        super::receive_message(rt, m)?;
     }
     Ok(bx(0) as u64)
 }
@@ -1460,14 +1459,14 @@ fn error_roots(r: &Result<Expr, crate::meta::Ex>) -> Vec<Expr> {
 
 /// A structured error `m` (`Msg::Throw`) as Lean raises it: the Lean function's name and, retained, its closure over
 /// the error's terms (`MetaM Unit`), the error's local context and local instances, which `Leap.throwAt` takes.
-struct Throw {
+pub(super) struct Throw {
     lean: &'static str,
-    k: super::env::State,
+    pub(super) k: super::env::State,
     lctx: super::env::State,
     insts: super::env::State,
 }
 
-fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R<Option<Throw>> {
+pub(super) fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R<Option<Throw>> {
     let Some((crate::meta::Msg::Throw { lean, args }, ctx)) = m.structure() else { return Ok(None) };
     let throw = rt.find_str(lean.name()).expect("a Lean function raising a native error");
     // Its explicit terms after the erased type arguments, before the Meta and Core contexts, references and world.
@@ -1546,7 +1545,7 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (outer_ns, outer_public, outer_expose) = (rt.host.elab().scope.ns, rt.host.elab().scope.public, rt.host.elab().scope.expose);
     let outer_parser_entries = std::mem::take(&mut rt.host.forwarded_parser_entries);
     let forward_depth = rt.host.forward_depth;
-    let messages0 = rt.host.messages.len();
+    let messages0 = rt.host.elab().messages.len();
     // The messages the command's runs log go to the Lean caller's log (`Leap.endForward`).
     let f = rt.host.fns.begin_forward;
     let begun = rt.call(f, &[bx(0) as u64, bx(0) as u64]).map(|_| ());
@@ -1583,15 +1582,14 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         *cell_val(s_ref) = st;
     }
     let st = unsafe { *cell_val(s_ref) };
-    let msgs = rt.host.messages.split_off(messages0.min(rt.host.messages.len()));
-    let arr = lean_rt::prims::array::mk_array(&msgs);
+    let arr = super::forward_messages(rt, messages0);
     let f = rt.host.fns.end_forward;
     let st = rt.call(f, &[st as u64, arr as u64, bx(0) as u64])? as O;
     unsafe { *cell_val(s_ref) = st };
     let (r, thrown) = r?;
     // `elabCommand`'s `withLogging`: the command's error is logged at it (`Leap.logCommandError`).
     match r {
-        Ok(()) => ok(bx(0)),
+        Ok(()) | Err(crate::meta::Ex::Abort) => ok(bx(0)),
         Err(crate::meta::Ex::Error(msg)) => {
             // A kernel refusal: Lean's message of the kernel's exception.
             if let Some(rep) = rt.host.elab().m.take_kernel_report() {
@@ -1616,6 +1614,9 @@ fn elab_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::stx::Stx) -> R<(crate::meta::R<()>, Option<Throw>)> {
     let s_ref = a[2] as O;
     let state = super::env::State::retain(unsafe { *cell_val(s_ref) });
+    // The command elaborates in the caller's environment: what Lean code added that it no longer sees is gone
+    // (`#eval` runs its action after dropping its `_eval`), and the command's later epoch does not bring it back.
+    super::forget_unseen(rt, 0, unsafe { ctor_get(state.0, 0) }).map_err(lean_rt::interp::Trap)?;
     // In the current namespace of Lean's innermost scope (`withWeakNamespace` changes it).
     let ns = unsafe { super::syntax::native_name(&mut rt.host, ctor_get(ctor_get(ctor_get(state.0, 2), 0), 2)) };
     let opts = rt.call_borrowing(rt.host.fns.command_options, &[state.0 as u64])? as O;
@@ -1685,6 +1686,14 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
 /// `implicitLambda`, `heedElabAsElim`, `isNoncomputableSection`, `isMetaSection`, `ignoreTCFailures`, `inPattern`,
 /// `saveRecAppSyntax`, `holesAsSyntheticOpaque`, `checkDeprecated`).
 const TERM_CTX_HOLES_AS_SYNTHETIC_OPAQUE: usize = 9;
+/// The offset of `Term.Context.ignoreTCFailures` among the same `Bool`s.
+const TERM_CTX_IGNORE_TC_FAILURES: usize = 6;
+
+/// The caller's `Term.Context.ignoreTCFailures` (`term_ctx` borrowed) in force natively; the native one, to restore.
+fn enter_ignore_tc_failures<C: Core>(rt: &mut Rt<H<C>>, term_ctx: O) -> bool {
+    let on = unsafe { *ctor_scalar(term_ctx, ctor_num_objs(term_ctx), TERM_CTX_IGNORE_TC_FAILURES) != 0 };
+    std::mem::replace(&mut rt.host.elab().ignore_tc_failures, on)
+}
 /// `Term.Context.autoBoundImplicitContext`, its third object field.
 const TERM_CTX_AUTO_BOUND: usize = 2;
 
@@ -1757,6 +1766,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     };
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
     let outer_holes = std::mem::replace(&mut rt.host.elab().holes_as_synthetic_opaque, holes_opaque);
+    let outer_ignore = enter_ignore_tc_failures(rt, a[4] as O);
     let outer_auto = enter_auto_bound(rt, a[4] as O)?;
     let aux0 = enter_aux_decls(rt, meta_ctx)?;
     let pending = enter_term_state(rt, a[5] as O);
@@ -1770,6 +1780,7 @@ fn elab_term<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     rt.host.exts.frames_epoch = frames0;
     rt.host.elab().may_postpone = outer;
     rt.host.elab().holes_as_synthetic_opaque = outer_holes;
+    rt.host.elab().ignore_tc_failures = outer_ignore;
     rt.host.elab().auto_bound = outer_auto;
     let r = r?;
     if rt.trace_frames {
@@ -1842,10 +1853,12 @@ fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::P
     }
     let old = enter(rt, c[2] as O, c[3] as O, c[4] as O, c[5] as O)?;
     let outer = enter_term_state(rt, c[1] as O);
+    let outer_ignore = enter_ignore_tc_failures(rt, c[0] as O);
     let r = super::register_pending(rt, unsafe { ctor_get(out, 0) });
     dec(out);
     let trees0 = rt.host.elab().info.trees.len();
     let r = r.and_then(|()| super::options::with_core(rt, c[4] as O, c[5] as O, |e| e.synthesize_stuck_tc(postpone, ignore_stuck_tc)));
+    rt.host.elab().ignore_tc_failures = outer_ignore;
     leave_term_state(rt, c[1] as O, outer);
     let r = r?;
     leave(rt, c[3] as O, old, &[])?;
