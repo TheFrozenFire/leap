@@ -2810,13 +2810,13 @@ impl<C: Core> Elab<C> {
         meta.rt.host.elab = saved_elab;
         let entries = entries.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?;
         let opts = *self.m.opts();
-        let scope_len = self.scope.options.len();
+        let outer_scope = self.scope.options.clone();
         for (key, value) in entries {
             self.m.opts_mut().set(&key, &value);
             self.scope.options.push((key, value));
         }
         let result = f(self);
-        self.scope.options.truncate(scope_len);
+        self.scope.options = outer_scope;
         *self.m.opts_mut() = opts;
         result
     }
