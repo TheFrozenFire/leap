@@ -7,6 +7,7 @@ use super::lex::{Kind, LexError, Lexer, Tok};
 use super::stx::{Info, Stx};
 use super::tokens::TokenTable;
 use crate::name::{Name, Names, Part};
+use crate::shared::Shared;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
@@ -503,9 +504,9 @@ pub enum Behavior {
 #[derive(Clone, Default)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Tables {
-    pub leading_table: im::HashMap<Rc<str>, Vec<(Pid, u32)>>,
+    pub leading_table: im::HashMap<Rc<str>, Rc<[(Pid, u32)]>>,
     pub leading_parsers: Vec<(Pid, u32)>,
-    pub trailing_table: im::HashMap<Rc<str>, Vec<(Pid, u32)>>,
+    pub trailing_table: im::HashMap<Rc<str>, Rc<[(Pid, u32)]>>,
     pub trailing_parsers: Vec<(Pid, u32)>,
 }
 
@@ -526,7 +527,7 @@ pub struct Category {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Scope {
     pub tokens: TokenTable,
-    pub cats: im::HashMap<Name, Category>,
+    pub cats: im::HashMap<Name, Shared<Category>>,
     /// The scoped entries of the visible modules by namespace, and the namespaces whose entries are active.
     pub scoped: im::HashMap<Name, im::Vector<Scoped>>,
     pub active: FxHashSet<Name>,
@@ -540,7 +541,7 @@ pub struct Scope {
 pub enum Scoped {
     Token(Rc<str>),
     Kind(Name),
-    Category(Name, Category),
+    Category(Name, Shared<Category>),
     Parser { cat: Name, decl: Name, leading: bool, p: Pid, prio: u32, first: First },
 }
 
@@ -589,7 +590,9 @@ impl Category {
                 for tk in tks {
                     if !seen.contains(&tk) {
                         seen.push(tk);
-                        table.entry(tk.clone()).or_default().insert(0, (p, prio));
+                        let previous = table.get(tk).map_or(&[][..], Rc::as_ref);
+                        let candidates = std::iter::once((p, prio)).chain(previous.iter().copied()).collect();
+                        table.insert(tk.clone(), candidates);
                     }
                 }
             }
@@ -1759,7 +1762,7 @@ impl<'a> Engine<'a> {
     }
 
     /// `indexed`: the parsers for the next token, or `None` with the error state when there is no token.
-    fn indexed(&mut self, map: &im::HashMap<Rc<str>, Vec<(Pid, u32)>>, b: Behavior, c: &Ctx, s: &mut St) -> Option<Vec<(Pid, u32)>> {
+    fn indexed(&mut self, map: &im::HashMap<Rc<str>, Rc<[(Pid, u32)]>>, b: Behavior, c: &Ctx, s: &mut St) -> Option<Vec<(Pid, u32)>> {
         let tk = if s.tk_cache.start == s.pos {
             s.tk_cache.token.clone()
         } else {
@@ -1772,7 +1775,7 @@ impl<'a> Engine<'a> {
             s.restore(ini, pos);
             t
         };
-        let find = |k: &str| map.get(k).cloned().unwrap_or_default();
+        let find = |k: &str| map.get(k).map_or_else(Vec::new, |ps| ps.to_vec());
         Some(match &tk {
             Stx::Atom(_, v) => find(v),
             Stx::Ident(_, _, val, _) => {
@@ -1780,12 +1783,12 @@ impl<'a> Engine<'a> {
                 let by_val = simple.and_then(|v| map.get(v));
                 match (b, by_val) {
                     (Behavior::Default, _) | (_, None) => find("ident"),
-                    (Behavior::Symbol, Some(ps)) => ps.clone(),
+                    (Behavior::Symbol, Some(ps)) => ps.to_vec(),
                     (Behavior::Both, Some(ps)) => {
                         if simple == Some("ident") {
-                            ps.clone()
+                            ps.to_vec()
                         } else {
-                            let mut v = ps.clone();
+                            let mut v = ps.to_vec();
                             v.extend(find("ident"));
                             v
                         }
