@@ -1373,23 +1373,26 @@ impl<C: Core> Meta<C> {
         Ok(TermOut::Term(e))
     }
 
-    /// Run the tactic elaborator `f` on `stx` (consumed) for `goals`: `Ok(Some(goals left))`, or `Ok(None)` when
-    /// it throws `unsupportedSyntax`.
-    /// Lean's message for the goals `goals` a tactic block leaves (`Term.reportUnsolvedGoals`).
-    fn goals_message(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
+    /// Render a string in a Lean frame with the supplied locals and metavariables.
+    fn render_string(&mut self, entry: &str, lctx: crate::meta::Ctx, roots: &[crate::expr::Expr],
+        argument: impl FnOnce(&mut MetaHost<C>) -> O) -> Result<String, String> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
-        let roots: Vec<crate::expr::Expr> = goals.iter().map(|&g| rt.host.elab().m.st().mvar(g)).collect();
-        let c = rt.host.elab().m.mdecl(goals[0]).lctx;
-        let spec = frame::spec(rt, frame::FrameIn { lctx: c, roots: &roots, ref_stx: bx(0), command: false }).map_err(tr)?;
-        let gl = lean_goals(&mut rt.host, goals);
-        let f = rt.find_str(entry).unwrap_or_else(|| panic!("missing goal renderer {entry}"));
-        let r = rt.call(f, &[spec as u64, gl as u64, bx(0) as u64]).map_err(tr)? as O;
+        let f = rt.find_str(entry).ok_or_else(|| format!("missing renderer {entry}"))?;
+        let spec = frame::spec(rt, frame::FrameIn { lctx, roots, ref_stx: bx(0), command: false }).map_err(tr)?;
+        let arg = argument(&mut rt.host);
+        let r = rt.call(f, &[spec as u64, arg as u64, bx(0) as u64]).map_err(tr)? as O;
         let ran = frame::finish(rt, r).map_err(tr)?;
         match ran.result {
             Ok(s) => Ok(unsafe { str_ref(s) }.to_string()),
             Err(t) => Err(thrown_message(rt, t)),
         }
+    }
+
+    fn goals_message(&mut self, goals: &[u32], entry: &str) -> Result<String, String> {
+        let roots: Vec<_> = goals.iter().map(|&g| self.rt.host.elab().m.st().mvar(g)).collect();
+        let lctx = self.rt.host.elab().m.mdecl(goals[0]).lctx;
+        self.render_string(entry, lctx, &roots, |host| lean_goals(host, goals))
     }
 
     fn run_tactic(&mut self, f: u32, stx: O, goals: &Goals) -> Result<Option<Goals>, String> {
@@ -2514,6 +2517,29 @@ impl<C: Core> Elab<C> {
     }
 
     /// Diagnostic goal rendering through the same Lean printer as unsolved-goal messages.
+    pub(super) fn instance_diagnostic(&mut self, diagnostic: super::instances::InstanceDiagnostic) -> R<String> {
+        use super::instances::InstanceDiagnostic as D;
+        let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::Error("instance diagnostics require the Lean meta layer".into()))?;
+        let outer = std::mem::replace(&mut meta.rt.host.elab, self);
+        let roots = diagnostic.roots();
+        let result = meta.render_string("Leap.instanceDiagnostic", self.m.lctx(), &roots, |host| {
+            fn terms<C: Core>(h: &mut MetaHost<C>, xs: &[crate::expr::Expr]) -> O {
+                let xs: Vec<_> = xs.iter().map(|&x| handles::expr(h, x)).collect();
+                lean_rt::prims::array::mk_array(&xs)
+            }
+            let indices = |xs: &[u32]| lean_rt::prims::array::mk_array(&xs.iter().map(|&x| bx(x as usize)).collect::<Vec<_>>());
+            match diagnostic {
+                D::NonClass(inst, target) => syntax::mk(0, &[syntax::lean_name(host, inst), handles::expr(host, target)]),
+                D::Impossible(pos, args) => syntax::mk(1, &[indices(&pos), terms(host, &args)]),
+                D::Stuck(inst, ty, args) => syntax::mk(2, &[syntax::lean_name(host, inst), handles::expr(host, ty), terms(host, &args)]),
+                D::OutParams(target) => syntax::mk(3, &[handles::expr(host, target)]),
+                D::SynthOrder(inst, order, tys) => syntax::mk(4, &[syntax::lean_name(host, inst), indices(&order), terms(host, &tys)]),
+            }
+        });
+        meta.rt.host.elab = outer;
+        result.map_err(|e| crate::meta::Ex::Error(e.into()))
+    }
+
     pub(crate) fn diagnostic_goals(&mut self, goals: &[u32]) -> Result<String, String> {
         let meta = Meta::<C>::get().ok_or("goal rendering requires the Lean meta layer")?;
         let saved = meta.rt.host.elab;

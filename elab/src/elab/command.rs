@@ -149,6 +149,7 @@ impl<C: Core> Elab<C> {
         if r.is_err() {
             self.compile_queue.clear();
             self.after_compile.clear();
+            self.class_def_checks.clear();
             self.after_compile_parsers.clear();
             self.inline_marks.clear();
             self.extern_decls.clear();
@@ -192,6 +193,9 @@ impl<C: Core> Elab<C> {
             (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) = saved;
             r?;
             self.publish_pending_entries();
+        }
+        for (decl, reference) in std::mem::take(&mut self.class_def_checks) {
+            self.with_ref(&reference, |me| me.check_class_definition(decl))?;
         }
         Ok(())
     }
@@ -490,9 +494,6 @@ impl<C: Core> Elab<C> {
                 me.scope = scope;
                 me.file_declaration_add(&cmds[0], names[0], privates[0], r)?;
                 for (i, d) in cmds.iter().enumerate().skip(1) {
-                    if d.arg(1).kind() == me.k.instance {
-                        me.instance_command(d, names[i])?;
-                    }
                     me.decl_finish(d, names[i], views[i].kind == super::decl::DeclKind::Abbrev)?;
                 }
                 for (i, d) in cmds.iter().enumerate() {
@@ -507,7 +508,6 @@ impl<C: Core> Elab<C> {
     /// attributes applied.
     fn file_declaration_add(&mut self, c: &Syntax, name: Name, private: bool, el: R<super::decl::Elaborated>) -> R<()> {
         let mods = c.arg(0);
-        let k = c.arg(1).kind();
         let el = el?;
         // `addDecl`'s view for importers that do not see the module's private part.
         let module_file = self.module_file;
@@ -559,9 +559,6 @@ impl<C: Core> Elab<C> {
         let applied = el.lifted_attrs.iter().try_for_each(|(name, attrs)| self.apply_decl_attrs(*name, attrs));
         self.decl_attrs = saved;
         applied?;
-        if k == self.k.instance {
-            self.instance_command(c, name)?;
-        }
         self.decl_finish(c, name, el.kind == super::decl::DeclKind::Abbrev)
     }
 
@@ -579,10 +576,16 @@ impl<C: Core> Elab<C> {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
+        if c.arg(1).kind() == self.k.definition && self.m.opts().warn_class_def_reducibility {
+            self.class_def_checks.push((name, c.arg(1)));
+        }
         self.implicit_defeq(c, name)?;
         self.publish_pending_entries();
         // The declaration's attributes, after `addDecl` (Lean's `applyAttributes`).
-        let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
+        let mut attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
+        if c.arg(1).kind() == self.k.instance {
+            attrs.push(self.instance_command_attr(c, name, &attrs)?);
+        }
         // `abbrev` adds `@[inline, reducible]` after them (`mkDefViewOfAbbrev`): the reducibility is in force from the
         // end of the type-checking attributes on, before those applied after compilation (`simp` among them).
         self.decl_attrs = true;
@@ -1164,6 +1167,7 @@ impl<C: Core> Elab<C> {
                 self.new_entries.push(rec);
             }
         }
+        self.publish_pending_entries();
         let class_parents: Vec<_> = direct.iter().filter(|p| self.m.info().classes.contains_key(&p.structure)).collect();
         let inst_parents: Vec<_> = class_parents.into_iter().map(|p| (self.m.st().names.append(s, p.field), p.structure)).collect();
         let orders: Vec<Vec<Name>> = inst_parents.iter().map(|&(_, p)| self.m.info().structures.get(&p).map(|si| si.resolution_order.clone()).unwrap_or_default()).collect();

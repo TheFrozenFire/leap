@@ -368,6 +368,9 @@ pub struct Opts {
     pub cleanup_let_to_have: bool,
     /// `backward.proofsInPublic`
     pub proofs_in_public: bool,
+    pub check_synth_order: bool,
+    pub trace_synth_order: bool,
+    pub warn_class_def_reducibility: bool,
     /// `backward.privateInPublic`
     pub private_in_public: bool,
     /// `backward.defeqAttrib.useBackward`: `dsimp` also uses `@[backward_defeq]` theorems.
@@ -406,6 +409,9 @@ impl Default for Opts {
             hygiene: true,
             cleanup_let_to_have: true,
             proofs_in_public: false,
+            check_synth_order: true,
+            trace_synth_order: false,
+            warn_class_def_reducibility: true,
             private_in_public: false,
             defeq_use_backward: false,
             max_rec_depth: 512,
@@ -436,6 +442,9 @@ impl Opts {
             "hygiene" => self.hygiene = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
+            "synthInstance.checkSynthOrder" => self.check_synth_order = on,
+            "trace.Meta.synthOrder" => self.trace_synth_order = on,
+            "warn.classDefReducibility" => self.warn_class_def_reducibility = on,
             "backward.privateInPublic" => self.private_in_public = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
