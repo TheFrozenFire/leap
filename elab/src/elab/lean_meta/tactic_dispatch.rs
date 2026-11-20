@@ -155,6 +155,30 @@ impl<C: Core> Elab<C> {
         })
     }
 
+    /// Query the active layer of the scoped reflexivity extension, including local entries.
+    pub(in crate::elab) fn matching_refl_lemmas(&mut self, rel: crate::expr::Expr) -> R<Vec<Name>> {
+        let Some(meta) = Meta::<C>::get() else {
+            // Standalone native elaboration gets the imported entries from its metadata.
+            let mut trie = crate::meta::discr::Trie::new();
+            for (i, (_, keys)) in self.m.info().refl_lemmas.iter().enumerate() {
+                trie.insert(keys, i as u32);
+            }
+            let hits = self.m.dt_get_match(&trie, rel)?;
+            return Ok(hits.into_iter().map(|i| self.m.info().refl_lemmas[i as usize].0).collect());
+        };
+        let rt = &mut meta.rt;
+        let outer = std::mem::replace(&mut rt.host.elab, self);
+        let result = messages::run_frame(rt, self.get_ref(), self.m.lctx(), &[rel], |rt, spec| {
+            let f = fun(rt, "Leap.matchingReflLemmas");
+            let expr = env::State(handles::expr(&mut rt.host, rel));
+            rt.call_borrowing(f, &[spec as u64, expr.0 as u64, bx(0) as u64])
+        }).map(|out| unsafe {
+            (0..array_size(out.0)).map(|i| syntax::native_name(&mut rt.host, array_get(out.0, i))).collect()
+        });
+        rt.host.elab = outer;
+        result.map_err(|Trap(t)| Ex::error(t))
+    }
+
     pub(in crate::elab) fn lean_builtin_tactic(&mut self, decl: &str, goals: &mut Goals) -> R<()> {
         let Some(meta) = Meta::<C>::get() else { return err(format!("{decl} needs the meta layer")) };
         let Some(f) = meta.rt.find_str(decl) else { return err(format!("meta layer: no IR for {decl}")) };

@@ -1322,12 +1322,12 @@ impl<C: Core> Elab<C> {
             let (ms, _, t) = me.meta_telescope(ety, n);
             if ms.len() != n {
                 let text = format!("Applied type takes fewer than {n} arguments:\n  {}", me.show(t));
-                return Err(me.apply_error(crate::meta::LeanThrow::ApplyArity(n), vec![t], text));
+                return Err(me.tactic_error(crate::meta::LeanThrow::ApplyArity(n), vec![t], text));
             }
             if !me.is_def_eq_apply(t, target, approx) {
                 let text = format!("Type mismatch: target is\n  {}\nbut applied expression has type\n  {}\nafter applying {n} arguments.",
                     me.show(target), me.show(t));
-                return Err(me.apply_error(crate::meta::LeanThrow::ApplyNMismatch(n), vec![target, t], text));
+                return Err(me.tactic_error(crate::meta::LeanThrow::ApplyNMismatch(n), vec![target, t], text));
             }
             let v = me.m.st().beta(e, &ms);
             me.m.assign(g, v);
@@ -1346,7 +1346,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(ctx);
         let result = if self.m.is_assigned(g) {
             let goal = self.m.st().mvar(g);
-            Err(self.apply_error(crate::meta::LeanThrow::ApplyAssigned, vec![goal], "the goal has already been assigned".into()))
+            Err(self.tactic_error(crate::meta::LeanThrow::ApplyAssigned, vec![goal], "the goal has already been assigned".into()))
         } else {
             f(self, target)
         };
@@ -1382,11 +1382,11 @@ impl<C: Core> Elab<C> {
             let goal = self.m.st().mvar(g);
             let diagnostic = crate::meta::LeanThrow::ApplyUnification { subject, conclusion: start != 0 };
             let text = format!("apply: could not unify {} with {}", self.show(conclusion), self.show(target));
-            return Err(self.apply_error(diagnostic, vec![goal, e, ety, conclusion, target], text));
+            return Err(self.tactic_error(diagnostic, vec![goal, e, ety, conclusion, target], text));
         };
         self.synth_app_instances(&ms, &bis, cfg.synth_assigned_instances, cfg.allow_synth_failures, |me| {
             let goal = me.m.st().mvar(g);
-            me.apply_error(crate::meta::LeanThrow::ApplyAssignInstance, vec![goal], "apply: failed to assign synthesized instance".into())
+            me.tactic_error(crate::meta::LeanThrow::ApplyAssignInstance, vec![goal], "apply: failed to assign synthesized instance".into())
         })?;
         let e = self.m.instantiate_mvars(e);
         let v = self.m.st().apps(e, &ms);
@@ -1407,7 +1407,7 @@ impl<C: Core> Elab<C> {
         Ok(goals)
     }
 
-    fn apply_error(&mut self, lean: crate::meta::LeanThrow, args: Vec<Expr>, text: String) -> Ex {
+    fn tactic_error(&mut self, lean: crate::meta::LeanThrow, args: Vec<Expr>, text: String) -> Ex {
         Ex::Error(self.structured_message(text, crate::meta::Msg::Throw { lean, args }))
     }
 
@@ -1486,7 +1486,7 @@ impl<C: Core> Elab<C> {
                 let ty = self.m.infer(mv)?;
                 let result = match self.m.synth_instance(ty) {
                     Ok(Some(value)) => Ok(value),
-                    Ok(None) | Err(Ex::Stuck) => Err(self.apply_error(crate::meta::LeanThrow::FailedToSynthesize,
+                    Ok(None) | Err(Ex::Stuck) => Err(self.tactic_error(crate::meta::LeanThrow::FailedToSynthesize,
                         vec![ty], format!("failed to synthesize {}", self.show(ty)))),
                     Err(ex) => Err(ex),
                 };
@@ -1886,52 +1886,6 @@ impl<C: Core> Elab<C> {
         vec![self.m.n("this")]
     }
 
-    /// `applyRfl` for `t = rel lhs rhs` other than equality: `lhs =?= rhs`, then the goal as
-    /// `rel lhs lhs` closed by `apply` with a `@[refl]` lemma keyed by `rel`.
-    fn apply_refl_lemma(&mut self, g: u32, t: Expr, goals: &mut Goals) -> R<()> {
-        let (f, args) = self.m.st_ref().app_args(t);
-        let n = args.len();
-        let (lhs, rhs) = (args[n - 2], args[n - 1]);
-        if !self.m.is_def_eq(lhs, rhs)? {
-            return err("rfl: the two sides are not definitionally equal");
-        }
-        let rel = self.m.st().apps(f, &args[..n - 2]);
-        let mut trie = crate::meta::discr::Trie::new();
-        for (i, (_, keys)) in self.m.info().refl_lemmas.iter().enumerate() {
-            trie.insert(keys, i as u32);
-        }
-        let cands: Vec<u32> = self.m.dt_get_match_with_extra(&trie, rel)?.into_iter().filter(|&(_, extra)| extra == 0).map(|(i, _)| i).collect();
-        if cands.is_empty() {
-            return err("rfl: no @[refl] lemma for the relation");
-        }
-        let s0 = self.save_elab();
-        let ty = self.m.st().app(rel, lhs);
-        let ty = self.m.st().app(ty, lhs);
-        let ng = self.m.new_mvar(ty, MKind::SyntheticOpaque);
-        self.m.assign(g, ng);
-        let ng = self.mvar_id(ng);
-        let mut first = None;
-        for i in cands {
-            let lem = self.m.info().refl_lemmas[i as usize].0;
-            let s = self.save_elab();
-            let c = self.const_fresh(lem);
-            match self.apply_core(ng, c) {
-                Ok(gs) if gs.iter().all(|&h| self.m.is_assigned(h)) => {
-                    goals.remove(0);
-                    return Ok(());
-                }
-                r => {
-                    if first.is_none() {
-                        first = Some(r.err().unwrap_or_else(|| crate::meta::Ex::Error("rfl: unsolved goals".into())));
-                    }
-                }
-            }
-            self.restore_elab(&s);
-        }
-        self.restore_elab(&s0);
-        Err(first.unwrap())
-    }
-
     /// The given name, or an inaccessible one for none or `_` (Lean's `mkAuxNameImp`).
     pub(super) fn intro_name(&mut self, given: Option<Name>, binder: Name) -> Name {
         let underscore = self.m.n("_");
@@ -1947,64 +1901,122 @@ impl<C: Core> Elab<C> {
         self.eval_tactic(&stx, goals)
     }
 
-    /// `eq_refl` (`MVarId.refl` under `withAssignableSyntheticOpaque`, as capable as `exact rfl`): the target in whnf
-    /// (`getType'`) an equation whose sides are definitionally equal, closed by `Eq.refl`.
+    /// Lean's `MVarId.refl`, in the goal's local context.
+    pub(in crate::elab) fn mvar_refl(&mut self, g: u32) -> R<()> {
+        use crate::meta::LeanThrow;
+        let outer = self.m.lctx();
+        let decl = self.m.mdecl(g);
+        let (ctx, target) = (decl.lctx, decl.ty);
+        self.m.set_lctx(ctx);
+        let result = (|| {
+            let goal = self.m.st().mvar(g);
+            if self.m.is_assigned(g) {
+                return Err(self.tactic_error(LeanThrow::ReflAssigned, vec![goal], "rfl: goal already assigned".into()));
+            }
+            let target = self.m.whnf(target);
+            let target = self.m.instantiate_mvars(target);
+            let (head, args) = self.m.st_ref().app_args(target);
+            if let E::Const(name, levels) = self.m.st_ref().get(head)
+                && name == self.m.k().eq && let [ty, lhs, rhs] = args[..]
+            {
+                let lhs = self.m.instantiate_mvars(lhs);
+                let rhs = self.m.instantiate_mvars(rhs);
+                if !self.m.is_def_eq(lhs, rhs)? {
+                    return Err(self.tactic_error(LeanThrow::ReflEqualityMismatch, vec![goal, lhs, rhs],
+                        "rfl: the sides are not definitionally equal".into()));
+                }
+                let refl = self.m.n("Eq.refl");
+                let proof = self.m.st().cnst_l(refl, levels);
+                let proof = self.m.st().apps(proof, &[ty, lhs]);
+                self.m.assign(g, proof);
+                return Ok(());
+            }
+            Err(self.tactic_error(LeanThrow::ReflExpectedEquality, vec![goal, target], "rfl: equality expected".into()))
+        })();
+        self.m.set_lctx(outer);
+        result
+    }
+
     pub(super) fn tac_eq_refl(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
-        let t = self.enter_goal(g);
-        let t = self.m.instantiate_mvars(t);
-        let t = self.m.whnf(t);
-        let (f, args) = self.m.st_ref().app_args(t);
-        let E::Const(c, us) = self.m.st_ref().get(f) else { return err("eq_refl: equality expected") };
-        if c != self.m.k().eq || args.len() != 3 {
-            return err("eq_refl: equality expected");
-        }
-        let (a, l, r) = (args[0], self.m.instantiate_mvars(args[1]), self.m.instantiate_mvars(args[2]));
         let old = self.m.cfg_mut().assign_synthetic_opaque;
         self.m.cfg_mut().assign_synthetic_opaque = true;
-        let ok = self.m.is_def_eq(l, r);
+        let result = self.mvar_refl(g);
         self.m.cfg_mut().assign_synthetic_opaque = old;
-        if !ok? {
-            return err("eq_refl: the two sides are not definitionally equal");
-        }
-        let refl = self.m.n("Eq.refl");
-        let refl = self.m.st().cnst_l(refl, us);
-        let v = self.m.st().apps(refl, &[a, l]);
-        self.m.assign(g, v);
+        result?;
         goals.remove(0);
         Ok(())
     }
 
-    /// `apply_rfl` (`MVarId.applyRfl`): the target at reducible transparency, `Eq`, `Iff`, `HEq` or a relation with
-    /// `@[refl]` lemmas.
+    /// Apply a reflexivity lemma and require it to discharge all of its premises.
+    fn finish_refl_lemma(&mut self, g: u32, lemma: Name, heq: bool) -> R<()> {
+        let proof = self.const_fresh(lemma);
+        let remaining = self.apply_core_cfg(g, proof, ApplyConfig::default(), crate::meta::ApplySubject::Constant)?;
+        if remaining.is_empty() { return Ok(()); }
+        let mut args = vec![self.m.st().mvar(g)];
+        args.extend(remaining.into_iter().map(|m| self.m.st().mvar(m)));
+        Err(self.tactic_error(crate::meta::LeanThrow::RflUnsolved { heq }, args, "unsolved goals".into()))
+    }
+
+    /// Lean's `MVarId.applyRfl` searches the scoped extension in its discrimination-tree order.
     fn tac_apply_rfl(&mut self, goals: &mut Goals) -> R<()> {
+        use crate::meta::LeanThrow;
         let g = self.main_goal(goals)?;
-        let t = self.enter_goal(g);
-        let t = self.m.whnf_r(t);
-        let (f, args) = self.m.st_ref().app_args(t);
-        let Some(c) = self.m.st_ref().const_name(f) else { return err("rfl: not a relation") };
-        let us = match self.m.st_ref().get(f) {
-            E::Const(_, us) => us,
-            _ => unreachable!(),
-        };
-        let cname = self.m.st_ref().names.display(c);
-        let (refl, a, b, pre): (&str, Expr, Expr, Vec<Expr>) = match (cname.as_str(), args.len()) {
-            ("Eq", 3) => ("Eq.refl", args[1], args[2], vec![args[0], args[1]]),
-            ("Iff", 2) => ("Iff.refl", args[0], args[1], vec![args[0]]),
-            ("HEq", 4) => ("HEq.refl", args[1], args[3], vec![args[0], args[1]]),
-            _ if args.len() >= 2 => return self.apply_refl_lemma(g, t, goals),
-            _ => return err(format!("rfl: no reflexivity lemma for {cname}")),
-        };
-        if cname == "HEq" && !self.m.is_def_eq(args[0], args[2])? {
-            return err("rfl: the types differ");
-        }
-        if !self.approx_def_eq(a, b)? {
-            return err("rfl: the two sides are not definitionally equal");
-        }
-        let r = self.m.n(refl);
-        let r = self.m.st().cnst_l(r, us);
-        let v = self.m.st().apps(r, &pre);
-        self.m.assign(g, v);
+        let outer = self.m.lctx();
+        let target = self.enter_goal(g);
+        let result = (|| {
+            let t = self.m.whnf_r(target);
+            let goal = self.m.st().mvar(g);
+            let binary = match self.m.st_ref().get(t) {
+                E::App(f, rhs) => match self.m.st_ref().get(f) {
+                    E::App(rel, lhs) => Some((f, rel, lhs, rhs)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            let Some((f, rel, lhs, rhs)) = binary else {
+                return Err(self.tactic_error(LeanThrow::RflExpectedRelation, vec![goal], "rfl: expected a binary relation".into()));
+            };
+            let heq = self.m.n("HEq");
+            if self.match_app(t, heq, 4).is_some() {
+                let lemma = self.m.n("HEq.refl");
+                return self.finish_refl_lemma(g, lemma, true);
+            }
+            if !self.approx_def_eq(lhs, rhs).unwrap_or(false) {
+                return Err(self.tactic_error(LeanThrow::RflMismatch, vec![goal, lhs, rhs],
+                    "rfl: the two sides are not definitionally equal".into()));
+            }
+            if let E::App(head, ty) = self.m.st_ref().get(rel)
+                && let E::Const(name, levels) = self.m.st_ref().get(head)
+                && name == self.m.k().eq
+            {
+                let refl = self.m.n("Eq.refl");
+                let proof = self.m.st().cnst_l(refl, levels);
+                let proof = self.m.st().apps(proof, &[ty, lhs]);
+                self.m.assign(g, proof);
+                return Ok(());
+            }
+            let ty = self.m.st().app(f, lhs);
+            let d = self.m.mdecl(g).clone();
+            self.m.redeclare_mvar(g, ty, d.lctx, d.kind, d.depth, d.user_name);
+            let base = self.save_elab();
+            let mut first = None;
+            for lemma in self.matching_refl_lemmas(rel)? {
+                match self.finish_refl_lemma(g, lemma, false) {
+                    Ok(()) => return Ok(()),
+                    Err(ex) if first.is_none() => first = Some((self.elab_branch(&base), ex)),
+                    Err(_) => {}
+                }
+                self.restore_elab(&base);
+            }
+            if let Some((state, ex)) = first {
+                self.goto_elab(&base, &state);
+                return Err(ex);
+            }
+            Err(self.tactic_error(LeanThrow::RflNoLemma, vec![goal, rel], "rfl: no reflexivity lemma for relation".into()))
+        })();
+        self.m.set_lctx(outer);
+        result?;
         goals.remove(0);
         Ok(())
     }

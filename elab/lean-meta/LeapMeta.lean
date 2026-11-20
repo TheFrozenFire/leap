@@ -697,6 +697,34 @@ def throwApplyUnification (subject : Nat) (hasConclusion : Bool) (goal term type
     | _ => some m!"'{.ofConstName term.constName!}'"
   Lean.Meta.throwApplyError goal.mvarId! type (if hasConclusion then some conclusion else none) target term?
 
+def throwReflAssigned (goal : Expr) : MetaM Unit := goal.mvarId!.checkNotAssigned `refl
+
+def throwReflExpectedEquality (goal target : Expr) : MetaM Unit :=
+  throwTacticEx `rfl goal.mvarId! m!"equality expected{indentExpr target}"
+
+def throwReflEqualityMismatch (goal lhs rhs : Expr) : MetaM Unit :=
+  throwTacticEx `rfl goal.mvarId! m!"equality lhs{indentExpr lhs}\nis not definitionally equal to rhs{indentExpr rhs}"
+
+def throwRflExpectedRelation (goal : Expr) : MetaM Unit :=
+  throwTacticEx `rfl goal.mvarId! <| m!"Expected the goal to be a binary relation"
+    ++ MessageData.hint' m!"Reflexivity tactics can only be used on goals of the form `x ~ x` or `R x x`"
+
+def throwRflMismatch (goal lhs rhs : Expr) : MetaM Unit :=
+  throwTacticEx `rfl goal.mvarId! <| MessageData.ofLazyM (es := #[lhs, rhs]) do
+    let (lhs, rhs) ← addPPExplicitToExposeDiff lhs rhs
+    return m!"The left-hand side{indentExpr lhs}\nis not definitionally equal to the right-hand side{indentExpr rhs}"
+
+def throwRflNoLemma (goal rel : Expr) : MetaM Unit :=
+  throwTacticEx `rfl goal.mvarId! <| m!"No `[refl]` lemma registered for relation{indentExpr rel}"
+    ++ MessageData.hint' m!"Add the `[refl]` attribute to reflexivity lemmas for{inlineExpr rel}to use this tactic"
+
+def throwRflUnsolved (heq : Bool) (goal : Expr) (remaining : Array Expr) : MetaM Unit := do
+  let msg := MessageData.tagged `Tactic.unsolvedGoals m!"unsolved goals\n{goalsToMessageData (remaining.toList.map (·.mvarId!))}"
+  if heq then throwTacticEx `rfl goal.mvarId! msg else throwError msg
+
+def matchingReflLemmas (s : FrameSpec) (rel : Expr) : IO (Out (Array Name)) :=
+  runFrame s do (Meta.Rfl.reflExt.getState (← getEnv)).getMatch rel
+
 def throwApplyArity (n : Nat) (type : Expr) : MetaM Unit :=
   throwError "Applied type takes fewer than {n} arguments:\n{indentExpr type}"
 
