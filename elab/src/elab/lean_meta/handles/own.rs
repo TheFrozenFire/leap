@@ -49,6 +49,20 @@ fn shell(o: O) -> O {
     }
 }
 
+/// A borrowed child retained through immutable edges of the previous state. A mutable cell
+/// can replace its contents during conversion, so its old children cannot serve as witnesses.
+fn previous_field(o: O, index: usize) -> O {
+    if is_scalar(o) || o.is_null() { return bx(0); }
+    unsafe {
+        match tag(o) {
+            t if t <= MAX_CTOR_TAG && index < ctor_num_objs(o) => ctor_get(o, index),
+            ARRAY if index < array_size(o) => array_get(o, index),
+            CLOSURE if index < closure_fixed(o) => *closure_args(o).add(index),
+            _ => bx(0),
+        }
+    }
+}
+
 impl Objects {
     fn clear_memo(&mut self) {
         for (input, output) in self.stable.drain() {
@@ -71,6 +85,12 @@ impl Objects {
 
     /// The converted value, and whether no mutable cell or extension version can introduce local handles.
     pub(crate) fn copy_immutable<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O) -> R<(O, bool)> {
+        self.copy_delta(rt, root, bx(0))
+    }
+
+    /// Convert a changed extension state. The previous state has already escaped the declaration,
+    /// so physically shared parts can be retained, including cells with the runtime's escape barrier.
+    pub(crate) fn copy_delta<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O, previous: O) -> R<(O, bool)> {
         let _meter = super::super::meters::enter(super::super::meters::Kind::Terms);
         if is_scalar(root) || root.is_null() { return Ok((root, true)); }
         // This memo owns both graphs. Its entries are only a conversion shortcut; live realization values
@@ -88,19 +108,25 @@ impl Objects {
         }
         let mut values: FxHashMap<usize, (O, bool)> = FxHashMap::default();
         let mut pending: Vec<(usize, Node)> = Vec::new();
-        let mut stack = vec![(root, false)];
+        let mut stack = vec![(root, previous, false)];
         let value = |o: O, values: &FxHashMap<usize, (O, bool)>| {
             // Immutable image and persistent subgraphs need no temporary ownership or value-table entry.
             if is_scalar(o) || o.is_null() { (o, true) } else { values.get(&(o as usize)).copied().unwrap_or((o, true)) }
         };
         let result = (|| {
-            while let Some((o, ready)) = stack.pop() {
+            while let Some((o, prior, ready)) = stack.pop() {
                 if is_scalar(o) || o.is_null() { continue; }
                 let key = o as usize;
                 if !ready {
                     if let Some((value, _)) = values.get_mut(&key) {
                         // A null value marks an ancestor whose immutable shell a cycle needs.
                         if value.is_null() { *value = shell(o); }
+                        continue;
+                    }
+                    if o == prior {
+                        // The subtree is owned. It may still contain mutable cells.
+                        inc(o);
+                        values.insert(key, (o, false));
                         continue;
                     }
                     if rt.host.hs.images.contains(key) {
@@ -175,8 +201,11 @@ impl Objects {
                         inc(o); values.insert(key, (o, true)); continue;
                     }
                     values.entry(key).or_insert((std::ptr::null_mut(), false));
-                    stack.push((o, true));
-                    stack.extend(node.children.iter().rev().map(|&c| (c, false)));
+                    stack.push((o, prior, true));
+                    for (i, &child) in node.children.iter().enumerate().rev() {
+                        let old = if child == prior { prior } else { previous_field(prior, i) };
+                        stack.push((child, old, false));
+                    }
                     pending.push((key, node));
                     continue;
                 }
