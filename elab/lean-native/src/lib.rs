@@ -14,12 +14,17 @@ use std::process::Command;
 pub const HOT: &str = include_str!("../hot.txt");
 
 /// The key of the library of an environment, the modules `modules` (names and image hashes, in load order): this
-/// compiler, the hot functions, whether the library profiles, and the modules.
-pub fn env_key<S: AsRef<str>>(modules: impl IntoIterator<Item = (S, [u8; 32])>, profile: bool) -> String {
+/// compiler, the hot functions, whether the library profiles, the functions the runtime does not run from their IR
+/// (`emit::Layout::indirect`, sorted), and the modules.
+pub fn env_key<S: AsRef<str>>(modules: impl IntoIterator<Item = (S, [u8; 32])>, profile: bool, indirect: &[String]) -> String {
     let mut h = blake3::Hasher::new();
     h.update(&compiler_id());
     h.update(blake3::hash(HOT.as_bytes()).as_bytes());
     h.update(&[profile as u8]);
+    for n in indirect {
+        h.update(n.as_bytes());
+        h.update(b"\n");
+    }
     for (name, image) in modules {
         h.update(name.as_ref().as_bytes());
         h.update(b"\n");
@@ -30,16 +35,17 @@ pub fn env_key<S: AsRef<str>>(modules: impl IntoIterator<Item = (S, [u8; 32])>, 
 
 /// Compile the IR of the modules of `images` to the library `lib`, each function marking that it ran with `profile`
 /// (`Rt::native_ran`), the hot functions ([`HOT`]) placed together otherwise. Each module's object file is kept in
-/// `dir/objects` by the hash of its image, of this compiler and of its hot functions, so a module is compiled again
-/// only when one of those changes. Says on stderr what it compiled.
-pub fn build_env(images: &Images, profile: bool, dir: &Path, lib: &Path) -> Result<(), String> {
+/// `dir/objects` by the hash of its image, of this compiler, of its hot functions and of those of its functions in
+/// `indirect` (`emit::Layout::indirect`), so a module is compiled again only when one of those changes. Says on stderr
+/// what it compiled.
+pub fn build_env(images: &Images, profile: bool, indirect: rustc_hash::FxHashSet<String>, dir: &Path, lib: &Path) -> Result<(), String> {
     let objects_dir = dir.join("objects");
     let work = dir.join("work");
     std::fs::create_dir_all(&objects_dir).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     let id = compiler_id();
     let bin = tools();
-    let layout = emit::Layout { profile, hot: if profile { Default::default() } else { HOT.lines().map(String::from).collect() } };
+    let layout = emit::Layout { profile, hot: if profile { Default::default() } else { HOT.lines().map(String::from).collect() }, indirect };
     let t = std::time::Instant::now();
     let mut objects = Vec::new();
     let mut symbols = Vec::new();
@@ -57,11 +63,15 @@ pub fn build_env(images: &Images, profile: bool, dir: &Path, lib: &Path) -> Resu
         h.update(&image);
         h.update(name.as_bytes());
         h.update(&[layout.profile as u8]);
-        let mut hot: Vec<String> = decls.iter().map(|&d| name_string(unsafe { ctor_get(d, 0) })).filter(|n| layout.hot.contains(n)).collect();
-        hot.sort();
-        for n in &hot {
-            h.update(n.as_bytes());
-            h.update(b"\n");
+        let names: Vec<String> = decls.iter().map(|&d| name_string(unsafe { ctor_get(d, 0) })).collect();
+        for set in [&layout.hot, &layout.indirect] {
+            let mut of: Vec<&String> = names.iter().filter(|n| set.contains(*n)).collect();
+            of.sort();
+            for n in of {
+                h.update(n.as_bytes());
+                h.update(b"\n");
+            }
+            h.update(b"\0");
         }
         let key = hex(&h.finalize().as_bytes()[..16]);
         let symbol = format!("leap_desc_{key}");
@@ -171,12 +181,19 @@ pub enum ModuleLibrary {
 }
 
 /// The library of a module the build made, whose IR `decls` are objects of the region at `image` (where they and
-/// their literals are), `image_hash` its content: in `dir`, by the hash of the content and of this compiler.
-pub fn module_library(dir: &Path, name: O, image_hash: &[u8; 32], image: (usize, usize), decls: &[O]) -> Result<ModuleLibrary, String> {
+/// their literals are), `image_hash` its content, `indirect` those of its functions the runtime does not run from their
+/// IR (`emit::Layout::indirect`): in `dir`, by the hash of the content, of `indirect` and of this compiler.
+pub fn module_library(dir: &Path, name: O, image_hash: &[u8; 32], image: (usize, usize), decls: &[O], indirect: rustc_hash::FxHashSet<String>) -> Result<ModuleLibrary, String> {
     let mut h = blake3::Hasher::new();
     h.update(&compiler_id());
     h.update(image_hash);
     h.update(lean_rt::name::name_string(name).as_bytes());
+    let mut of: Vec<&String> = indirect.iter().collect();
+    of.sort();
+    for n in of {
+        h.update(n.as_bytes());
+        h.update(b"\n");
+    }
     let key = hex(&h.finalize().as_bytes()[..16]);
     let lib = dir.join(format!("{key}.so"));
     if lib.exists() {
@@ -185,7 +202,7 @@ pub fn module_library(dir: &Path, name: O, image_hash: &[u8; 32], image: (usize,
     let work = dir.join("work");
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     let symbol = format!("leap_desc_{key}");
-    let layout = emit::Layout { profile: false, hot: Default::default() };
+    let layout = emit::Layout { profile: false, hot: Default::default(), indirect };
     let ll = work.join(format!("{key}-{}.ll", std::process::id()));
     std::fs::write(&ll, emit::emit_module(name, image_hash, image, decls, &symbol, &layout)).map_err(|e| e.to_string())?;
     Ok(ModuleLibrary::Pending { bin: tools(), obj: work.join(format!("{key}-{}.o", std::process::id())), ll, symbol, lib, work })
