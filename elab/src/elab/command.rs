@@ -705,12 +705,6 @@ impl<C: Core> Elab<C> {
         let unsafe_ = mods.arg(5).nargs() > 0;
         for c in cmds {
             let mods = c.arg(0);
-            if mods.arg(4).has_atom("noncomputable") {
-                return err("Invalid modifier: Inductive declarations cannot be marked as `noncomputable`");
-            }
-            if mods.arg(6).has_atom("partial") {
-                return err("Invalid modifier: Inductive declarations cannot be marked as `partial`");
-            }
             attrs.push(if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() });
             let name = self.file_decl_name(c)?;
             names.push(name);
@@ -721,6 +715,15 @@ impl<C: Core> Elab<C> {
         if let Some((first, second, msg)) = self.inductive_name_conflict(cmds, &names, coinductive) {
             self.log_command_error_at(&first, &msg)?;
             return self.log_command_error_at(&second, &msg);
+        }
+        for c in cmds {
+            let mods = c.arg(0);
+            if mods.arg(4).has_atom("noncomputable") {
+                return err("Invalid modifier: Inductive declarations cannot be marked as `noncomputable`");
+            }
+            if mods.arg(6).has_atom("partial") {
+                return err("Invalid modifier: Inductive declarations cannot be marked as `partial`");
+            }
         }
         let users = names.clone();
         if coinductive {
@@ -777,7 +780,33 @@ impl<C: Core> Elab<C> {
         }).collect::<R<_>>()?;
         let declaration_namespace = self.scope.ns;
         let before_aux = self.aux_decls.len();
-        let r = self.elab_inductives(&views, &vars, unsafe_ && !coinductive);
+        let r = (|| {
+            for ((&user, a), d) in users.iter().zip(&mut attrs).zip(&ds) {
+                if d.kind() == self.k.coinductive && self.m.st_ref().names.has_macro_scopes(user) {
+                    return err("Coinductive predicates are not allowed inside of macro scopes");
+                }
+                let mut later = Vec::new();
+                for stx in std::mem::take(a) {
+                    if stx.atom_val().is_some() { continue; }
+                    let inst = self.expand_attr_instance(&stx)?;
+                    let attr = self.attr_inst_name(&inst);
+                    let attr = self.m.n(&attr);
+                    if self.lean_attr_time(attr) == super::lean_meta::AttrTime::BeforeElaboration {
+                        let before = self.aux_decls.len();
+                        self.with_aux_name_base(user, |me| me.apply_attr(user, &inst))?;
+                        self.commit_aux_since(before)?;
+                        self.publish_pending_entries();
+                    } else {
+                        later.push(inst);
+                    }
+                }
+                *a = later;
+            }
+            if !coinductive && ds.iter().any(|d| d.arg(7).nargs() > 0) {
+                return err("`monotonicity_by` is only allowed on `coinductive` predicates, or on `inductive` predicates in a `mutual` block together with a `coinductive` predicate");
+            }
+            self.elab_inductives(&views, &vars, unsafe_ && !coinductive)
+        })();
         self.scope = scope;
         self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
         let super::inductive::InductiveBlock { constants: block, mut structures } = r?;
