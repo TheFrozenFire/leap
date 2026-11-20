@@ -603,6 +603,13 @@ def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :
       (← addMessageContext (goalsToMessageData goals))
     msg.toString
 
+/-- `Simp.reportDiag` of a native simp tactic's counters (`withSimpDiagnostics`). -/
+def reportSimpDiag (s : FrameSpec) (usedCounts triedCounts : Array (Meta.Origin × Nat)) (congrCounts : Array (Name × Nat)) :
+    IO (Out Unit) :=
+  runFrame s do
+    let toMap {α} [BEq α] [Hashable α] (ps : Array (α × Nat)) : PHashMap α Nat := ps.foldl (fun m p => m.insert p.1 p.2) {}
+    Simp.reportDiag { usedThmCounter := toMap usedCounts, triedThmCounter := toMap triedCounts, congrThmCounter := toMap congrCounts }
+
 /-- Print and log a native placeholder or implicit-argument diagnostic in its registration context. -/
 def logUnassignedMVar (s : FrameSpec) (lead : String) (goal : MVarId) (app? : Option Expr) (extra : String) :
     IO (Out Unit) :=
@@ -690,10 +697,17 @@ def simprocsArray (useDefault : Bool) (sets : Array Name) (listed : Array (Name 
       ss ← ss.add n post
     return ss) env opts
 
-/-- `s` with the theorems a native simp run used recorded after its own, in the order it used them
-(`recordSimpTheorem`'s `UsedSimps.insert`). -/
-def simpStateWithUsed (s : Simp.State) (used : Array Meta.Origin) : Simp.State :=
-  { s with usedTheorems := used.foldl (·.insert ·) s.usedTheorems }
+/-- `s` with what a native simp run recorded: the theorems it used, in the order it used them (`recordSimpTheorem`'s
+`UsedSimps.insert`), and its diagnostic counters (`Simp.Diagnostics`) added to `s`'s. -/
+def simpStateWith (s : Simp.State) (used : Array Meta.Origin) (usedCounts triedCounts : Array (Meta.Origin × Nat))
+    (congrCounts : Array (Name × Nat)) : Simp.State :=
+  let add {α} [BEq α] [Hashable α] (m : PHashMap α Nat) (p : α × Nat) := m.insert p.1 (m.findD p.1 0 + p.2)
+  { s with
+    usedTheorems := used.foldl (·.insert ·) s.usedTheorems
+    diag := { s.diag with
+      usedThmCounter := usedCounts.foldl add s.diag.usedThmCounter
+      triedThmCounter := triedCounts.foldl add s.diag.triedThmCounter
+      congrThmCounter := congrCounts.foldl add s.diag.congrThmCounter } }
 
 /-- Whether `n` is a simproc (`Simp.isSimproc`: its declaration has keys, or it is a builtin one). -/
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
