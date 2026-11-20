@@ -3335,6 +3335,22 @@ impl<C: Core> Elab<C> {
         if fs.is_empty() {
             return first.map(Err);
         }
+        Some(self.run_tactic_handlers(meta, kind, stx, goals, fs, first))
+    }
+
+    /// Invoke a Lean tactic library operation on native goals with the same frame as a registered tactic.
+    pub(super) fn lean_builtin_tactic(&mut self, decl: &str, goals: &mut Goals) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return err(format!("{decl} needs the meta layer")) };
+        let Some(f) = meta.rt.find_str(decl) else { return err(format!("meta layer: no IR for {decl}")) };
+        let saved = meta.rt.host.elab;
+        meta.rt.host.elab = self as *mut Self;
+        let result = self.run_tactic_handlers(meta, decl, &Stx::missing(), goals, [(f, true)], None);
+        meta.rt.host.elab = saved;
+        result
+    }
+
+    fn run_tactic_handlers(&mut self, meta: &mut Meta<C>, kind: &str, stx: &Stx, goals: &mut Goals,
+                           fs: impl IntoIterator<Item = (u32, bool)>, mut first: Option<crate::meta::Ex>) -> R<()> {
         // A Lean tactic the native elaborator runs on behalf of a Lean tactic: the outer run's metavariable
         // contexts wait, and the inner run takes macro scopes from where the outer Lean code is.
         let outer = std::mem::take(&mut meta.rt.host.sync.versions);
@@ -3388,7 +3404,7 @@ impl<C: Core> Elab<C> {
         }
         // The run's `MetaM` transparency is its own: the engine's is the caller's again.
         self.m.set_transparency(transparency);
-        let out = out.or_else(|| Some(Err(first.unwrap_or_else(|| crate::meta::Ex::Error(format!("unsupported syntax {kind}").into())))));
+        let out = out.unwrap_or_else(|| Err(first.unwrap_or_else(|| crate::meta::Ex::Error(format!("unsupported syntax {kind}").into()))));
         meta.rt.host.sync.versions = outer;
         meta.rt.host.sync.depth = outer_depth;
         if let Some(s) = core_state {
