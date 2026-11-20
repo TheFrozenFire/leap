@@ -2,6 +2,7 @@ module
 
 public import Lean
 import all Lean.Elab.MutualInductive
+import Lean.Meta.PPBinder
 public import Lean.Compiler.Options
 public import Lean.Elab.PreDefinition.Structural.Eqns
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
@@ -115,6 +116,13 @@ def msgString (env : Environment) (opts : Options) (m : MessageData) : IO String
 /-- The heartbeat count the running command's budget starts from (`Core.Context.initHeartbeats`), the engine's. -/
 @[extern "leap_init_heartbeats"] opaque initHeartbeats : BaseIO Nat
 
+/-- Whether the running command's elaboration errors are discarded (`suppressElabErrors`: it has a parse error and
+`showPartialSyntaxErrors` is unset), the engine's. -/
+@[extern "leap_suppress_elab_errors"] opaque suppressElabErrors : BaseIO Bool
+
+/-- `Command.Context.suppressElabErrors`. -/
+def commandSuppressElabErrors (ctx : @& Command.Context) : Bool := ctx.suppressElabErrors
+
 /-- The native elaborator's declaration name generator (`Core.State.auxDeclNGen`), which Lean code run on its behalf
 continues. -/
 @[extern "leap_aux_decl_ngen"] opaque auxDeclNGen : BaseIO DeclNameGenerator
@@ -153,30 +161,37 @@ def setCommandMessages (s : Command.State) (messages : MessageLog) : Command.Sta
 
 def allMessages (log : MessageLog) : Array Message := log.reportedPlusUnreported.toArray
 
-/-- A logged message's severity (0 information, 1 warning, 2 error), line, column and text. -/
-def messageParts (m : Message) : BaseIO (Nat × Nat × Nat × String) := do
+/-- Stock `lean`'s first step (`lean_init_search_path`): the search path of `LEAN_PATH` and the toolchain's library,
+which Lean code that finds or imports modules at runtime reads (`searchPathRef`, `findOLean`, `importModules`). -/
+def initSearchPath : IO Unit := do
+  Lean.initSearchPath (← getBuildDir)
+
+/-- A logged message's severity (0 information, 1 warning, 2 error), line, column, end position, error name
+(`errorNameOfKind?`) and text with its caption, as `SerialMessage.toString` prints them. -/
+def messageParts (m : Message) : BaseIO (Nat × Nat × Nat × Option (Nat × Nat) × Option String × String) := do
   let sev := match m.severity with | .information => 0 | .warning => 1 | .error => 2
   let r : Except IO.Error String ← EIO.toBaseIO (MessageData.toString m.data)
   let text := match r with
     | .ok t => t
     | .error e => toString e
-  return (sev, m.pos.line, m.pos.column, text)
+  let text := if m.caption == "" then text else m.caption ++ ":\n" ++ text
+  return (sev, m.pos.line, m.pos.column, m.endPos.map (fun p => (p.line, p.column)), (errorNameOfKind? m.kind).map toString, text)
 
 /-- Render a diagnostic while its environment still has the scope in which it was logged.
 The structured message itself remains in the command log. -/
 def scopedMessageParts (env : Environment) (opts : Options) (m : Message) :
-    BaseIO (Nat × Nat × Nat × String) :=
+    BaseIO (Nat × Nat × Nat × Option (Nat × Nat) × Option String × String) :=
   messageParts { m with data := .withContext { env, mctx := {}, lctx := {}, opts } m.data }
 
 private def messageSeverity (n : Nat) : MessageSeverity :=
   match n with | 0 => .information | 1 => .warning | _ => .error
 
 /-- A plain native message in the file and options of its caller. -/
-def nativeTextMessage (pos stop : Nat) (sev : Nat) (text : String) (opts : Options) : BaseIO Message := do
+def nativeTextMessage (pos : Nat) (stop : Option Nat) (sev : Nat) (text : String) (opts : Options) : BaseIO Message := do
   let (fileName, map) ← fileRef.get
   let sev := messageSeverity sev
   let severity := if sev == .warning && warningAsError.get opts then .error else sev
-  return { fileName, pos := map.toPosition ⟨pos⟩, endPos := map.toPosition ⟨stop⟩, severity, data := text }
+  return { fileName, pos := map.toPosition ⟨pos⟩, endPos := stop.map (map.toPosition ⟨·⟩), severity, data := text }
 
 /-- Start running a command for Lean code. -/
 def beginForward (_ : Unit) : BaseIO Unit :=
@@ -249,13 +264,21 @@ are the native caller's. The meta host implements it (the body reads `r` so that
 /-- `termStateRoot` on the term state running. -/
 def markTermStateRoot : TermElabM Unit := fun _ r => (termStateRoot r : MetaM Unit)
 
+/-- Invoke a native fixed term elaborator in the current term and meta contexts. -/
+@[extern "leap_run_fixed_term"]
+opaque runFixedTerm (id : Nat) : Term.FixedTermElab
+
+@[noinline] def nativeFixedTerm (id : Nat) : Term.FixedTermElabRef :=
+  (runFixedTerm id).toFixedTermElabRef
+
 /-- A synthetic metavariable the term elaborator left pending (`Term.State.syntheticMVars`), for the caller to take
 up as its own: the metavariable as an expression, and what its kind needs. -/
 inductive PendingOut where
   | typeClass (mvar : Expr)
   | coe (mvar : Expr) (expectedType e : Expr)
-  | tactic (mvar : Expr) (code : Syntax) (delayOnMVars : Bool)
-  | postponed (mvar : Expr) (stx : Syntax)
+  /-- `kind`: `TacticMVarKind`'s constructor index, with its names (`.anonymous` where it has fewer). -/
+  | tactic (mvar : Expr) (code : Syntax) (fixed : Array Term.FixedTermElabRef) (kind : Nat) (name₁ name₂ : Name) (delayOnMVars : Bool)
+  | postponed (mvar : Expr) (stx : Syntax) (fixed : Array Term.FixedTermElabRef)
 
 /-- The synthetic metavariables pending in `ts` (`Term.State.pendingMVars`), in registration order. -/
 def pendingOuts (ts : Term.State) : Array PendingOut :=
@@ -263,8 +286,12 @@ def pendingOuts (ts : Term.State) : Array PendingOut :=
     match d.kind with
     | .typeClass .. => .typeClass (.mvar m)
     | .coe _ expectedType e .. => .coe (.mvar m) expectedType e
-    | .tactic code _ _ delayOnMVars => .tactic (.mvar m) code delayOnMVars
-    | .postponed .. => .postponed (.mvar m) d.stx
+    | .tactic code ctx kind delayOnMVars =>
+      match kind with
+      | .term => .tactic (.mvar m) code ctx.fixedTermElabs 0 .anonymous .anonymous delayOnMVars
+      | .autoParam argName => .tactic (.mvar m) code ctx.fixedTermElabs 1 argName .anonymous delayOnMVars
+      | .fieldAutoParam fieldName structName => .tactic (.mvar m) code ctx.fixedTermElabs 2 fieldName structName delayOnMVars
+    | .postponed ctx => .postponed (.mvar m) d.stx ctx.fixedTermElabs
 
 /-- The synthetic metavariables pending in the term state, taken out of it for the native synthesis loop, which
 synthesizes them with its own. -/
@@ -324,6 +351,7 @@ structure FrameSpec where
   includedVars : List Name
   omittedVars : List Name
   outerScopes : List Command.Scope
+  fixedTermElabs : Array Term.FixedTermElabRef
 
 /-- A command scope from the native elaborator's parts. -/
 def mkScope (header : String) (opts : Options) (currNamespace : Name) (openDecls : List OpenDecl)
@@ -364,10 +392,10 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varDecls : Array Syntax) (varUIds : Array Name) (scopeHeader : String) (includedVars omittedVars : List Name)
-    (outerScopes : List Command.Scope) (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
+    (outerScopes : List Command.Scope) (fixedTermElabs : Array Term.FixedTermElabRef) (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, scopeHeader, includedVars, omittedVars, outerScopes }
+    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, scopeHeader, includedVars, omittedVars, outerScopes, fixedTermElabs }
 
 /-- A run's options with the limits `Core.Context` reads from them. -/
 structure FrameOptions where
@@ -399,7 +427,8 @@ def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
   let ctx : Core.Context := {
     fileName, fileMap, options := fo.options, currNamespace := s.currNamespace, openDecls := s.openDecls,
     maxRecDepth := fo.maxRecDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
-    initHeartbeats, quotContext := s.mainModule, currMacroScope := s.nextMacroScope }
+    initHeartbeats, quotContext := s.mainModule, currMacroScope := s.nextMacroScope,
+    suppressElabErrors := ← suppressElabErrors }
   return ctx
 
 def FrameSpec.coreState (s : FrameSpec) : BaseIO Core.State := do
@@ -428,7 +457,7 @@ def FrameSpec.termContext (s : FrameSpec) : Term.Context :=
   let sectionFVars := s.sectionFVars.foldl (init := {}) fun m (n, e) => m.insert n e
   { declName? := s.declName?, mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
     heedElabAsElim := s.heedElabAsElim, inPattern := s.inPattern, implicitLambda := !s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
-    isMetaSection := s.isMetaSection, sectionVars, sectionFVars
+    isMetaSection := s.isMetaSection, fixedTermElabs := s.fixedTermElabs, sectionVars, sectionFVars
     autoBoundImplicitContext := s.autoBoundVars?.map fun xs =>
       { autoImplicitEnabled := autoImplicit.get s.opts, boundVariables := xs.toPArray' } }
 
@@ -486,7 +515,8 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
       nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], infoTrees := #[] }
 
 /-- What exception `e` is, for the native caller: an error (0) with its message, a postponement (1), a stuck
-unification (2), a rejected syntax (3), an abort after logged errors (4), another internal exception (5), named, or a tactic abort (6). -/
+unification (2), a rejected syntax (3), a command abort after logged errors (4), another internal exception (5), named, a
+tactic abort (6) or a term abort (7). -/
 def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat × String) := do
   match e with
   | .error .. => return (0, ← msgString env opts e.toMessageData)
@@ -495,6 +525,7 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     if id == isDefEqStuckExceptionId then return (2, "")
     if id == unsupportedSyntaxExceptionId then return (3, "")
     if id == abortTacticExceptionId then return (6, "")
+    if id == abortTermExceptionId then return (7, "")
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
 
@@ -513,6 +544,35 @@ def nativeTacticSuggestion (s : FrameSpec) (original : Syntax) (replacement : TS
   runFrame s do
     Meta.Tactic.TryThis.addSuggestion (← getRef) replacement (origSpan? := original)
 
+/-- Terms from native instance registration, in the telescope where the diagnostic arose. -/
+inductive InstanceDiagnostic where
+  | nonClass (inst : Name) (target : Expr)
+  | impossible (positions : Array Nat) (args : Array Expr)
+  | stuck (inst : Name) (type : Expr) (remaining : Array Expr)
+  | outParams (target : Expr)
+  | synthOrder (inst : Name) (order : Array Nat) (types : Array Expr)
+
+def instanceDiagnostic (s : FrameSpec) (problem : InstanceDiagnostic) : IO (Out String) :=
+  runFrame s do
+    withOptions (fun _ => s.opts) do
+      let msg : MessageData ← match problem with
+        | .nonClass inst target => pure m!"The declaration `{← mkConstWithLevelParams inst}` should not be an instance as its return type `{target}` is not a type class."
+        | .impossible positions args => do
+          let mut lines := #[]
+          for pos in positions, arg in args do
+            if let some binder ← arg.fvarId!.ppAsBinder then
+              lines := lines.push <| indentD m!"argument {pos}: `{binder}`"
+          pure m!"This instance has {lines.size} argument{if lines.size = 1 then "" else "s"} that cannot be inferred using typeclass synthesis. Specifically\n{.joinSep lines.toList .nil}\n\nThese arguments are not instance-implicit and appear neither in another instance-implicit argument nor the return type, so they cannot be inferred using typeclass synthesis."
+        | .stuck inst type remaining =>
+          pure m!"cannot find synthesization order for instance {← mkConstWithLevelParams inst} with type{indentExpr type}\nall remaining arguments have metavariables:{.joinSep (remaining.map (fun t => indentExpr (t.setPPExplicit true))).toList .nil}"
+        | .outParams target => pure m!"instance does not provide concrete values for (semi-)out-params{indentExpr (target.setPPExplicit true)}"
+        | .synthOrder inst order types => do
+          trace[Meta.synthOrder] "synthesizing the arguments of {← mkConstWithLevelParams inst} in the order {order}:{.joinSep (types.map indentExpr).toList .nil}"
+          addTraceAsMessages
+          pure .nil
+      let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls } (← addMessageContext msg)
+      msg.toString
+
 /-- Lean's error for the goals a tactic block leaves (`Term.reportUnsolvedGoals`), as its message's text. -/
 def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
   runFrame s do
@@ -521,6 +581,12 @@ def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String)
     let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
       (← addMessageContext msg)
     msg.toString
+
+def throwMutualCodomain (first lhs other rhs : Expr) : MetaM Unit := do
+  withOptions (pp.sanitizeNames.set · false) do
+    throwError m!"invalid mutual definition, result types must be in the same universe level, resulting type " ++
+      m!"for `{first.constName!}` is{indentExpr lhs} : {← inferType lhs}\n" ++
+      m!"and for `{other.constName!}` is{indentExpr rhs} : {← inferType rhs}"
 
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
@@ -592,7 +658,13 @@ instantiated; the synthetic metavariables it leaves pending go back to the nativ
 def runTerm (s : FrameSpec) (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr) : IO (Out Expr) :=
   runFrame s do
     markTermStateRoot
-    instantiateMVars (← elabFn stx expectedType?)
+    -- `elabUsingElabFnsAux`: under `errToSorry`, an error or a term abort is logged and the term is a `sorry`.
+    let e ← try elabFn stx expectedType? catch ex => match ex with
+      | .error .. =>
+        if (← read).errToSorry then Term.exceptionToSorry ex expectedType? else throw ex
+      | .internal id _ =>
+        if (← read).errToSorry && id == abortTermExceptionId then Term.exceptionToSorry ex expectedType? else throw ex
+    instantiateMVars e
 
 /-! Simprocs of a native simp run: the sets a `simp` call uses, and what a simproc it calls back runs in. -/
 
@@ -617,6 +689,11 @@ def simprocsArray (useDefault : Bool) (sets : Array Name) (listed : Array (Name 
     for (n, post) in listed do
       ss ← ss.add n post
     return ss) env opts
+
+/-- `s` with the theorems a native simp run used recorded after its own, in the order it used them
+(`recordSimpTheorem`'s `UsedSimps.insert`). -/
+def simpStateWithUsed (s : Simp.State) (used : Array Meta.Origin) : Simp.State :=
+  { s with usedTheorems := used.foldl (·.insert ·) s.usedTheorems }
 
 /-- Whether `n` is a simproc (`Simp.isSimproc`: its declaration has keys, or it is a builtin one). -/
 def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := do
@@ -717,6 +794,14 @@ def mkPostponeException (_ : Unit) : Exception :=
 def mkAbortTacticException (_ : Unit) : Exception :=
   .internal abortTacticExceptionId
 
+/-- The internal exception that stops a term's elaboration after its errors have been logged. -/
+def mkAbortTermException (_ : Unit) : Exception :=
+  .internal abortTermExceptionId
+
+/-- The internal exception that stops a command after its errors have been logged. -/
+def mkAbortCommandException (_ : Unit) : Exception :=
+  .internal abortCommandExceptionId
+
 /-- The restart requested by an auto-bound identifier in a native term callback. -/
 def mkAutoBoundException (n : Name) : Exception :=
   .internal Elab.autoBoundImplicitExceptionId <| KVMap.empty.insert `localId n
@@ -793,7 +878,7 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
   let (fileName, fileMap) ← fileRef.get
   let ctx : Command.Context := {
     fileName, fileMap, quotContext? := s.mainModule, currMacroScope := s.nextMacroScope, ref := s.ref,
-    snap? := none, cancelTk? := none }
+    snap? := none, cancelTk? := none, suppressElabErrors := ← suppressElabErrors }
   let st : Command.State := { Command.mkState s.env {} opts with
     messages := ← currentMessages
     scopes := mkScope s.scopeHeader opts s.currNamespace s.openDecls s.levelNames s.varDecls s.varUIds s.includedVars s.omittedVars
@@ -1809,6 +1894,29 @@ def computedFieldsCommand : Command.CommandElab := fun block => do
         matchAlts := ⟨cf[4]⟩ : Command.ComputedFieldView }
     { (default : Command.InductiveView) with declName := type[0].getId, computedFields }
   Command.applyComputedFields views
+
+/-- Report the native C3 merge at the structure declaration. Names in warnings use the active naming context. -/
+def reportResolutionOrder : Command.CommandElab := fun stx => withRef stx[0] do
+  let order := stx[1].getArgs.map Syntax.getId
+  trace[Elab.structure.resolutionOrder] "computed resolution order: {order}"
+  let conflicts := stx[3].getArgs
+  unless conflicts.isEmpty do
+    let direct := stx[2].getArgs.map Syntax.getId
+    let parent (n : Name) := m!"{if direct.contains n then "parent" else "indirect parent"} `{MessageData.ofConstName n}`"
+    let defects := conflicts.map fun c =>
+      let before := c[1].getArgs.map fun id => parent id.getId
+      m!"- {parent c[0].getId} must come after {MessageData.andList before.toList}"
+    logWarning m!"Failed to compute strict resolution order:\n{MessageData.joinSep defects.toList "\n"}"
+  addTraceAsMessages
+
+/-- Trace the descriptive name computed for an anonymous or explicitly named instance. -/
+def traceInstanceName : Command.CommandElab := fun stx => withRef stx[0] do
+  let name := stx[1].getId
+  if let some declId := stx[2].getOptional? then
+    trace[Elab.instance.mkInstanceName] "generated {name} for {declId}"
+  else
+    trace[Elab.instance.mkInstanceName] "generated {name}"
+  addTraceAsMessages
 
 /-- Save the Markdown comment of a native declaration in the current module's documentation extension. -/
 def markdownDocCommand : Command.CommandElab := fun stx =>
