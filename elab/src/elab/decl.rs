@@ -839,7 +839,7 @@ impl<C: Core> Elab<C> {
         }
         let d = suffix.arg(1).arg(0);
         if !d.is_missing() {
-            h.decreasing_by = Some(d.arg(1));
+            h.decreasing_by = Some(d);
         }
         Ok(h)
     }

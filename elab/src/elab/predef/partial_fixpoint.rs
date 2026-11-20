@@ -35,7 +35,7 @@ pub struct EqnInfo {
 
 impl<C: Core> Elab<C> {
     /// The fixpoint kind and `monotonicity` term of a `partial_fixpoint` hint.
-    fn fixpoint_hint(&self, t: &Syntax) -> (FixpointType, Option<Syntax>) {
+    pub(super) fn fixpoint_hint(&self, t: &Syntax) -> (FixpointType, Option<Syntax>) {
         let k = self.m.st_ref().names.display(t.kind());
         let ty = if k.ends_with("coinductiveFixpoint") {
             FixpointType::Coinductive

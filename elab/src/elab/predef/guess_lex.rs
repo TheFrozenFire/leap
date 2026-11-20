@@ -537,7 +537,7 @@ impl<C: Core> Elab<C> {
         if mutual.len() == 1 {
             return self.to_termination_measures(preds, perms, &param_names, &measuress, &mutual);
         }
-        let decr: Vec<Option<Syntax>> = preds.iter().map(|p| p.termination.decreasing_by.clone()).collect();
+        let decr: Vec<Option<Syntax>> = preds.iter().map(|p| p.termination.decreasing_by.as_ref().map(|ref_| ref_.arg(1))).collect();
         let mut cache: Vec<rustc_hash::FxHashMap<(usize, usize), Rel>> = (0..rcs.len()).map(|_| Default::default()).collect();
         // Lean's `solve`: greedily the first measure under which some call decreases and none increases.
         let mut measures = mutual;

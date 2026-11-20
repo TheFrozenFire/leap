@@ -74,6 +74,87 @@ impl<C: Core> Elab<C> {
         ys.iter().position(|&y| y == e).ok_or_else(|| crate::meta::Ex::Error("structural measure: body not one of the parameters".into()))
     }
 
+    pub(super) fn warn_unused_termination_hints(&mut self, hints: &super::TerminationHints, reason: &str) -> R<()> {
+        use super::partial_fixpoint::FixpointType::*;
+        let (reference, what) = match (&hints.by_q, &hints.by, &hints.decreasing_by, &hints.partial_fixpoint) {
+            (None, None, None, None) => return Ok(()),
+            (Some(r), None, None, None) => (r, "`termination_by?`"),
+            (None, Some(by), None, None) => (&by.ref_, "`termination_by`"),
+            (None, None, Some(r), None) => (r, "`decreasing_by`"),
+            (None, None, None, Some(r)) => (r, match self.fixpoint_hint(r).0 {
+                Partial => "`partial_fixpoint`", Inductive => "`inductive_fixpoint`", Coinductive => "`coinductive_fixpoint`",
+            }),
+            _ => (&hints.ref_, "termination hints"),
+        };
+        self.log_at(reference, crate::elab::log::Severity::Warning, format!("unused {what}, function is {reason}").into())
+    }
+
+    /// Lean's `checkTerminationByHints`: the first annotated member sets the recursion
+    /// method. Least and greatest fixpoints can share a lattice-theoretic clique.
+    pub(super) fn check_termination_by_hints(&mut self, clique: &[super::PreDef]) -> R<()> {
+        use super::partial_fixpoint::FixpointType::*;
+        use crate::elab::log::Severity;
+        let Some(first) = clique.iter().find(|p| !p.termination.is_none()) else { return Ok(()) };
+        let first_name = self.m.st_ref().names.display(first.name);
+        let structural = first.termination.by.as_ref().is_some_and(|t| t.structural);
+        let kind = first.termination.partial_fixpoint.as_ref().map(|r| self.fixpoint_hint(r).0);
+        for p in clique {
+            let hints = &p.termination;
+            let fix = hints.partial_fixpoint.as_ref().map(|r| self.fixpoint_hint(r).0);
+            if let Some(by) = &hints.by {
+                if let (Some(r), Some(k)) = (&hints.partial_fixpoint, fix) {
+                    let desc = match k { Partial => "a partial", Inductive => "an inductive", Coinductive => "a coinductive" };
+                    return self.with_ref(r, |_| err(format!("conflicting annotations: this function cannot be both terminating and {desc} fixpoint")));
+                }
+                if !structural && kind.is_none() {
+                    let missing: Vec<_> = clique.iter().filter(|q| q.termination.by.is_none())
+                        .map(|q| self.m.st_ref().names.display(q.name)).collect();
+                    if let Some((last, others)) = missing.split_last() {
+                        let list = match others {
+                            [] => last.clone(),
+                            [one] => format!("{one} and {last}"),
+                            _ => format!("{}, and {last}", others.join(", ")),
+                        };
+                        let verb = if others.is_empty() { "does" } else { "do" };
+                        self.log_at(&by.ref_, Severity::Error, format!("incomplete set of termination hints:\nThis function is mutually recursive with {list}, which {verb} not have a termination hint.\nThe present clause is ignored.").into())?;
+                    }
+                }
+                if by.structural != structural {
+                    let why = if structural { "is marked as `termination_by structural` so this one also needs to be marked `structural`" }
+                        else { "is not marked as `structural` so this one cannot be `structural` either" };
+                    return self.with_ref(&by.ref_, |_| err(format!("Incompatible termination hint; this function is mutually recursive with {first_name}, which {why}.")));
+                }
+                if by.structural && let Some(r) = &hints.decreasing_by {
+                    self.log_at(r, Severity::Error, "Incompatible termination hint; this function is marked as structurally recursive, so no explicit termination proof is needed.".into())?;
+                }
+            }
+            let lattice = matches!(fix, Some(Inductive | Coinductive));
+            let first_lattice = matches!(kind, Some(Inductive | Coinductive));
+            if kind == Some(Partial) && fix != Some(Partial) {
+                return self.with_ref(&p.ref_, |_| err(format!("Incompatible termination hint; this function is mutually recursive with {first_name}, which is marked as `partial_fixpoint` so this one also needs to be marked `partial_fixpoint`.")));
+            }
+            if first_lattice && !lattice {
+                let kw = if kind == Some(Inductive) { "inductive_fixpoint" } else { "coinductive_fixpoint" };
+                return self.with_ref(&p.ref_, |_| err(format!("Incompatible termination hint; this function is mutually recursive with {first_name}, which is marked as `{kw}` so this one also needs to be marked `inductive_fixpoint` or `coinductive_fixpoint`.")));
+            }
+            if let Some(r) = &hints.decreasing_by {
+                // The two lattice diagnostics in Lean 4.35 both test isInductiveFixpoint.
+                let labels: &[&str] = match fix { Some(Partial) => &["partial_fixpoint"], Some(Inductive) => &["inductive_fixpoint", "coinductive_fixpoint"], _ => &[] };
+                for label in labels {
+                    self.log_at(r, Severity::Error, format!("Invalid `decreasing_by`; this function is marked as {label}, so no explicit termination proof is needed.").into())?;
+                }
+            }
+            let r = hints.partial_fixpoint.as_ref();
+            if kind != Some(Partial) && fix == Some(Partial) {
+                return self.with_ref(r.unwrap(), |_| err(format!("Incompatible termination hint; this function is mutually recursive with {first_name}, which is not also marked as `partial_fixpoint`, so this one cannot be either.")));
+            }
+            if !first_lattice && lattice {
+                return self.with_ref(r.unwrap(), |_| err(format!("Incompatible termination hint; this function is mutually recursive with {first_name}, which is not also marked as `inductive_fixpoint` or `coinductive_fixpoint`, so this one cannot be either.")));
+            }
+        }
+        Ok(())
+    }
+
     /// Lean's `elabTerminationByHints`: each function's measure, if it has a `termination_by`.
     pub(super) fn elab_termination_by_hints(&mut self, preds: &[super::PreDef]) -> R<Vec<Option<TerminationMeasure>>> {
         let mut out = Vec::new();

@@ -121,43 +121,36 @@ impl<C: Core> Elab<C> {
         let mut out = None;
         for clique in self.partition_pre_defs(&preds) {
             let clique: Vec<PreDef> = clique.into_iter().map(|i| preds[i].clone()).collect();
-            if clique.len() > 1 && !clique.iter().any(|p| p.modifiers.unsafe_ || p.modifiers.partial) {
-                self.check_codomains_level(&clique)?;
-            }
             if clique.len() == 1 && !self.mentions_any(clique[0].value, &[clique[0].name]) {
                 let p = clique.into_iter().next().unwrap();
-                if !p.termination.is_none() {
-                    return err(format!("unused termination hints, function {} is not recursive", self.m.st_ref().names.display(p.name)));
-                }
+                let hints = p.termination.clone();
                 if let Some(e) = self.add_non_rec(p, target, true, true, true)? {
                     out = Some(e);
                 }
+                self.warn_unused_termination_hints(&hints, "not recursive")?;
             } else if clique.iter().any(|p| p.modifiers.unsafe_) {
                 if let Some(e) = self.add_and_compile_unsafe(&clique, target)? {
                     out = Some(e);
                 }
+                for p in &clique { self.warn_unused_termination_hints(&p.termination, "unsafe")?; }
             } else if clique.iter().any(|p| p.modifiers.partial) {
-                if !clique.iter().all(|p| p.termination.is_none()) {
-                    return err("termination hints on a partial definition");
-                }
                 if let Some(e) = self.add_partial(&clique, target)? {
                     out = Some(e);
                 }
-            } else if clique.iter().any(|p| p.termination.partial_fixpoint.is_some()) {
-                if !clique.iter().all(|p| p.termination.partial_fixpoint.is_some()) {
-                    return err("partial_fixpoint: every function of the clique needs a fixpoint annotation");
-                }
-                if let Some(e) = self.partial_fixpoint(&clique, target)? {
-                    out = Some(e);
-                }
+                for p in &clique { self.warn_unused_termination_hints(&p.termination, "partial")?; }
             } else {
+                if clique.len() > 1 { self.check_codomains_level(&clique)?; }
+                self.check_termination_by_hints(&clique)?;
                 let measures = self.elab_termination_by_hints(&clique)?;
                 let structural = clique.iter().any(|p| matches!(&p.termination.by, Some(b) if b.structural));
                 let wf = clique.iter().any(|p| matches!(&p.termination.by, Some(b) if !b.structural) || p.termination.decreasing_by.is_some());
-                let r = if wf && !structural {
-                    self.wf_recursion(&clique, measures, target)?
-                } else if structural {
+                let r = if structural {
                     self.structural_recursion(&clique, &measures, target)?
+                } else if clique.iter().any(|p| p.termination.partial_fixpoint.is_some()) {
+                    if let Some(e) = self.partial_fixpoint(&clique, target)? { out = Some(e); }
+                    continue;
+                } else if wf {
+                    self.wf_recursion(&clique, measures, target)?
                 } else {
                     // Lean tries structural recursion, then well-founded recursion.
                     let s = self.m.save();
