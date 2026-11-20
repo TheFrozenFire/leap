@@ -578,25 +578,34 @@ pub(super) fn initialize<C: Core>(rt: &mut Rt<H<C>>, module: Name, env: O) -> R<
     Ok(copy)
 }
 
-pub(super) fn enabled<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (env, name) = (a[0] as O, a[1] as O);
-    if with_environment(rt, env, |rt| lean_module_idx(rt, name))?.is_some() { return Ok(1); }
-    let out = context_lookup(rt, unsafe { ctor_get(env, 6) }, name)?;
-    let enabled = !is_scalar(out);
-    dec(out);
-    Ok(enabled as u64)
+lean_rt::prim! {
+    /// `areRealizationsEnabledForConst (env : @&) (c : @&)`.
+    pub(super) fn enabled[C: Core](rt: H<C>, env: Ref, name: Ref) -> u8 {
+        let (env, name) = (env.raw(), name.raw());
+        if with_environment(rt, env, |rt| lean_module_idx(rt, name))?.is_some() { return Ok(1); }
+        let out = context_lookup(rt, unsafe { ctor_get(env, 6) }, name)?;
+        let enabled = !is_scalar(out);
+        dec(out);
+        Ok(enabled as u8)
+    }
 }
 
-pub(super) fn enable<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (env, name) = (a[0] as O, a[2] as O);
-    // Lean checks the declaration and async branch, and constructs the context and its map reference.
-    let f = rt.host.fns.realization_helpers[2];
-    for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("realization signature").params.iter().zip(a) {
-        if p.ty.is_obj() && !p.borrow { inc(arg as O); }
+lean_rt::prim! {
+    /// `enableRealizationsForConst (env) (opts) (c) (world)`.
+    pub(super) fn enable[C: Core](rt: H<C>, env_arg: Obj, opts: Obj, name_arg: Obj, _w: Erased) -> Obj {
+        let (env, name) = (env_arg.borrow().raw(), name_arg.borrow().raw());
+        // Lean checks the declaration and async branch, and constructs the context and its map reference.
+        let f = rt.host.fns.realization_helpers[2];
+        let result = rt.call_ir(f, &[env_arg.clone().into_raw() as u64, opts.into_raw() as u64, name_arg.clone().into_raw() as u64, bx(0) as u64])? as O;
+        enable_after(rt, env, name, result).map(|r| unsafe { Obj::from_raw(r) })
     }
-    let result = rt.call_ir(f, a)? as O;
+}
+
+/// The rest of `enable`: the declaration-time context of the realizations `result` (owned) enabled for `name` in
+/// `env` (both borrowed).
+fn enable_after<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, result: O) -> R<O> {
     let (before, after) = unsafe { (ctor_get(env, 6), ctor_get(result, 6)) };
-    if before == after { return Ok(result as u64); }
+    if before == after { return Ok(result); }
     let out = context_lookup(rt, after, name)?;
     let context = unsafe { ctor_get(out, 0) };
     let saved = freeze(rt, env, false)?;
@@ -611,7 +620,7 @@ pub(super) fn enable<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let map = helper(rt, f, &[after, name, context])?;
     let copy = unsafe { let c = copy_ctor(result); dec(ctor_get(c, 6)); ctor_set(c, 6, map); c };
     dec(result);
-    Ok(copy as u64)
+    Ok(copy)
 }
 
 pub(super) fn modules_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -650,13 +659,20 @@ pub(super) fn value<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     result
 }
 
-pub(super) fn isolated<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (env, opts) = (a[1] as O, a[2] as O);
+lean_rt::prim! {
+    /// `Leap.realizeValueIsolated (action) (env) (opts) (world)`.
+    pub(super) fn isolated[C: Core](rt: H<C>, action: Obj, env: Obj, opts: Obj, _w: Erased) -> Obj {
+        super::super::owned(isolated_in(rt, action.borrow().raw(), env.borrow().raw(), opts.borrow().raw()))
+    }
+}
+
+/// `realizeValueIsolated` of `action`, `env` and `opts` (borrowed).
+fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: O, env: O, opts: O) -> R<u64> {
     let id = scope(env);
     if id == 0 { return trap("a realization needs a declaration-time environment"); }
     // The cache retains the result, not the action. Copy captured local handles only on a miss, while
     // their caller's native name maps are still active.
-    let action = owned(rt, a[0] as O)?;
+    let action = owned(rt, action)?;
     let result = isolated_scope(rt, id, |rt| {
         let hygiene = rt.host.elab().m.opts().hygiene;
         *rt.host.elab().m.opts_mut() = native_options(rt, opts)?;
@@ -664,7 +680,7 @@ pub(super) fn isolated<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         inc(opts);
         super::super::options::with_inherited(rt, opts, |rt| {
             inc(action); inc(env); inc(opts);
-            let result = rt.apply(action, &[env, opts, a[3] as O])?;
+            let result = rt.apply(action, &[env, opts, bx(0)])?;
             let result_owned = owned(rt, result);
             dec(result);
             result_owned.map(|x| x as u64)

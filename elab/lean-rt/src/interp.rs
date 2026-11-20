@@ -725,6 +725,14 @@ impl<H: Host> Rt<H> {
         self.overrides.insert(name, f, own);
     }
 
+    /// Replace the function `name` by a typed primitive, whose signature [`Rt::add_decl`] checks against the IR
+    /// declaration, before the IR is added.
+    pub fn over_typed(&mut self, name: &str, f: crate::typed::Typed<H>) {
+        assert!(self.fns.is_empty(), "override {name} registered after the IR");
+        self.register_suffixes(name);
+        self.overrides.insert(name, f.imp, Own::Typed(f.sig));
+    }
+
     /// Replace the function `name` and each of its specializations by a primitive, before the IR is added. The
     /// primitive sees the arguments of whichever variant was called (its declaration's parameters) and runs that
     /// variant's IR through [`Rt::fallback`] for the arguments it does not serve.

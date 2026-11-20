@@ -1,7 +1,7 @@
 //! Lean core's E-matching argument dispatch, retaining its assignment and equality operations.
-use super::{MetaHost, terms};
+use super::{MetaHost, owned, terms};
 use crate::core::Core;
-use lean_rt::{interp::{Own, R, Rt}, obj::*};
+use lean_rt::{interp::{Own, R, Rt}, obj::*, typed::Erased};
 
 type H<C> = MetaHost<C>;
 
@@ -58,7 +58,14 @@ impl Simprocs {
     }
 }
 
-fn get_simprocs<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+lean_rt::prim! {
+    /// `getSimprocs._redArg (ctx) (coreRef) (world)`.
+    fn get_simprocs[C: Core](rt: H<C>, ctx: Ref, core_ref: Ref, _w: Erased) -> Obj {
+        owned(get_simprocs_in(rt, &[ctx.raw() as u64, core_ref.raw() as u64, bx(0) as u64]))
+    }
+}
+
+fn get_simprocs_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let helpers = match rt.host.grind_simprocs.helpers {
         Some(fs) => fs,
         None => {
@@ -218,7 +225,30 @@ fn after_source<C: Core>(rt: &mut Rt<H<C>>, c: O, a: &[u64]) -> R<u64> {
     out
 }
 
-fn match_arg<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+/// The arguments of `matchArg?` and `matchArgs?`: the choice, pattern and term (owned), ten borrowed context
+/// values and the world.
+macro_rules! ematch_args {
+    ($c:ident, $p:ident, $e:ident, $x:ident) => {
+        [$c.borrow().raw() as u64, $p.borrow().raw() as u64, $e.borrow().raw() as u64, $x[0].raw() as u64, $x[1].raw() as u64, $x[2].raw() as u64, $x[3].raw() as u64,
+            $x[4].raw() as u64, $x[5].raw() as u64, $x[6].raw() as u64, $x[7].raw() as u64, $x[8].raw() as u64, $x[9].raw() as u64, bx(0) as u64]
+    };
+}
+
+lean_rt::prim! {
+    fn match_arg[C: Core](rt: H<C>, c: Obj, p: Obj, e: Obj, x0: Ref, x1: Ref, x2: Ref, x3: Ref, x4: Ref, x5: Ref, x6: Ref, x7: Ref, x8: Ref, x9: Ref, _w: Erased) -> Obj {
+        let x = [x0, x1, x2, x3, x4, x5, x6, x7, x8, x9];
+        owned(match_arg_in(rt, &ematch_args!(c, p, e, x)))
+    }
+}
+
+lean_rt::prim! {
+    fn match_args[C: Core](rt: H<C>, c: Obj, p: Obj, e: Obj, x0: Ref, x1: Ref, x2: Ref, x3: Ref, x4: Ref, x5: Ref, x6: Ref, x7: Ref, x8: Ref, x9: Ref, _w: Erased) -> Obj {
+        let x = [x0, x1, x2, x3, x4, x5, x6, x7, x8, x9];
+        owned(match_args_in(rt, &ematch_args!(c, p, e, x)))
+    }
+}
+
+fn match_arg_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if rt.call_borrowing(rt.host.fns.ematch[0], &[a[1]])? != 0 { return Ok(some_choice(a[0] as O)); }
     let saved = call(rt, 4, &[a[0], a[2]], &a[3..])?;
     if unsafe { tag(saved) } != 0 { return Ok(saved as u64); }
@@ -228,7 +258,7 @@ fn match_arg<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 /// Lean matches the last argument first, carrying each choice to the next argument.
-fn match_args<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+fn match_args_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (mut pattern, mut term) = (a[1] as O, a[2] as O);
     let mut choice = a[0] as O;
     inc(choice);
@@ -288,18 +318,19 @@ unsafe fn unique(o: O) -> O {
     }
 }
 
-/// `GoalM`'s reduced argument form: parent, child, goal reference, world.
-fn register_parent<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+lean_rt::prim! {
+    /// `GoalM`'s reduced argument form: parent, child, goal reference, world.
+    fn register_parent[C: Core](rt: H<C>, parent: Obj, child: Obj, goal_ref: Ref, _w: Erased) -> Obj {
     unsafe {
-        let goal_ref = a[2] as O;
+        let goal_ref = goal_ref.raw();
         let goal = *cell_val(goal_ref);
-        let found = rt.call_borrowing(rt.host.fns.grind_root, &[goal as u64, a[1]])? as O;
-        let root = if is_scalar(found) { a[1] as O } else { ctor_get(found, 0) };
+        let found = rt.call_borrowing(rt.host.fns.grind_root, &[goal as u64, child.borrow().raw() as u64])? as O;
+        let root = if is_scalar(found) { child.borrow().raw() } else { ctor_get(found, 0) };
         let state = ctor_get(goal, 0);
         let map = ctor_get(state, 3);
         let hash = (root as usize >> 3) as u64;
         let parents = super::phm::phm_find(map, hash, |other| Ok::<_, lean_rt::interp::Trap>(root == other))?.map_or(bx(0), |(_, value)| value);
-        let parents = match parent_insert(rt, parents, a[0] as O) {
+        let parents = match parent_insert(rt, parents, parent.borrow().raw()) {
             Ok(value) => value,
             Err(err) => { dec(found); return Err(err); }
         };
@@ -313,20 +344,21 @@ fn register_parent<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         ctor_set(state, 3, map);
         *cell_val(goal_ref) = goal;
         dec(found);
-        Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
+        Ok(Obj::from_raw(lean_rt::prims::sys::io_ok(bx(0))))
+    }
     }
 }
 
 /// The grind annotations tested by its expression traversals are exact application spines; metadata
 /// is not transparent to `Expr.isAppOfArity`.
-fn annotation<C: Core, const KIND: u8, const BOXED: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+fn annotation_of<C: Core, const KIND: u8>(rt: &mut Rt<H<C>>, e: O) -> R<bool> {
     let (name, arity): (&[u8], _) = match KIND {
         0 => (b"simpMatchDiscrsOnly", 2),
         1 => (b"PreMatchCond", 1),
         2 => (b"MatchCond", 1),
         _ => unreachable!(),
     };
-    let mut head = a[0] as O;
+    let mut head = e;
     let mut matches = true;
     for _ in 0..arity {
         if terms::tag_of(rt, head)? != 5 { matches = false; break; }
@@ -338,7 +370,19 @@ fn annotation<C: Core, const KIND: u8, const BOXED: bool>(rt: &mut Rt<H<C>>, a: 
             matches = congruence::named(terms::field(rt, head, 0)?, &[name, b"Grind", b"Lean"]);
         }
     }
-    Ok(if BOXED { bx(usize::from(matches)) as u64 } else { u64::from(matches) })
+    Ok(matches)
+}
+
+lean_rt::prim! {
+    fn annotation[C: Core, const KIND: u8](rt: H<C>, e: Ref) -> bool {
+        annotation_of::<C, KIND>(rt, e.raw())
+    }
+}
+
+lean_rt::prim! {
+    fn annotation_boxed[C: Core, const KIND: u8](rt: H<C>, e: Obj) -> Obj {
+        Ok(Obj::scalar(usize::from(annotation_of::<C, KIND>(rt, e.borrow().raw())?)))
+    }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
@@ -346,16 +390,16 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     maps::register(rt);
     nodes::register(rt);
     timestamps::register(rt);
-    rt.over("Lean.Meta.Grind.isSimpMatchDiscrsOnly", annotation::<C, 0, false>, Own::Borrow);
-    rt.over("Lean.Meta.Grind.isSimpMatchDiscrsOnly._boxed", annotation::<C, 0, true>, Own::Borrow);
-    rt.over("Lean.Meta.Grind.isPreMatchCond", annotation::<C, 1, false>, Own::Borrow);
-    rt.over("Lean.Meta.Grind.isPreMatchCond._boxed", annotation::<C, 1, true>, Own::Borrow);
-    rt.over("Lean.Meta.Grind.isMatchCond", annotation::<C, 2, false>, Own::Borrow);
-    rt.over("Lean.Meta.Grind.isMatchCond._boxed", annotation::<C, 2, true>, Own::Borrow);
-    rt.over("Lean.Meta.Grind.getSimprocs._redArg", get_simprocs, Own::Borrow);
-    rt.over("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg?", match_arg, Own::Borrow);
-    rt.over("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArgs?", match_args, Own::Borrow);
-    rt.over("Lean.Meta.Grind.registerParent._redArg", register_parent, Own::Borrow);
+    rt.over_typed("Lean.Meta.Grind.isSimpMatchDiscrsOnly", annotation::<C, 0>());
+    rt.over_typed("Lean.Meta.Grind.isSimpMatchDiscrsOnly._boxed", annotation_boxed::<C, 0>());
+    rt.over_typed("Lean.Meta.Grind.isPreMatchCond", annotation::<C, 1>());
+    rt.over_typed("Lean.Meta.Grind.isPreMatchCond._boxed", annotation_boxed::<C, 1>());
+    rt.over_typed("Lean.Meta.Grind.isMatchCond", annotation::<C, 2>());
+    rt.over_typed("Lean.Meta.Grind.isMatchCond._boxed", annotation_boxed::<C, 2>());
+    rt.over_typed("Lean.Meta.Grind.getSimprocs._redArg", get_simprocs::<C>());
+    rt.over_typed("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArg?", match_arg::<C>());
+    rt.over_typed("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.matchArgs?", match_args::<C>());
+    rt.over_typed("Lean.Meta.Grind.registerParent._redArg", register_parent::<C>());
 }
 
 #[cfg(test)]
@@ -395,10 +439,10 @@ mod tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let rt = &mut layer.rt;
             let names = ["isSimpMatchDiscrsOnly", "isPreMatchCond", "isMatchCond"];
-            let callbacks: [[lean_rt::interp::Prim<H<Native>>; 2]; 3] = [
-                [annotation::<Native, 0, false>, annotation::<Native, 0, true>],
-                [annotation::<Native, 1, false>, annotation::<Native, 1, true>],
-                [annotation::<Native, 2, false>, annotation::<Native, 2, true>],
+            let callbacks: [[lean_rt::typed::Typed<H<Native>>; 2]; 3] = [
+                [annotation::<Native, 0>(), annotation_boxed::<Native, 0>()],
+                [annotation::<Native, 1>(), annotation_boxed::<Native, 1>()],
+                [annotation::<Native, 2>(), annotation_boxed::<Native, 2>()],
             ];
             let functions = names.map(|name| ["", "._boxed"].map(|suffix|
                 super::super::fun(rt, &format!("Lean.Meta.Grind.{name}{suffix}"))));
@@ -418,7 +462,9 @@ mod tests {
                             let f = functions[i][j];
                             if !rt.fns[f as usize].head.as_ref().unwrap().params[0].borrow { inc(input); }
                             let expected = rt.call_ir(f, &[input as u64]).unwrap();
-                            assert_eq!(callbacks[i][j](rt, &[input as u64]).unwrap(), expected, "{}", names[i]);
+                            let callback = callbacks[i][j];
+                            if callback.sig.params[0] == lean_rt::typed::Pass::Owned { inc(input); }
+                            assert_eq!((callback.imp)(rt, &[input as u64]).unwrap(), expected, "{}", names[i]);
                         } }
                     }
                 }
@@ -582,7 +628,8 @@ mod tests {
                     let child = pool[(i * 11 + i / 7) % pool.len()];
                     let result = rt.call_borrowing(f, &[parent as u64, child as u64, expected as u64, 0]).unwrap() as O;
                     dec(result);
-                    let result = register_parent(rt, &[parent as u64, child as u64, actual as u64, 0]).unwrap() as O;
+                    inc(parent); inc(child);
+                    let result = (register_parent::<Native>().imp)(rt, &[parent as u64, child as u64, actual as u64, 0]).unwrap() as O;
                     dec(result);
                     same(*cell_val(expected), *cell_val(actual));
                     if i % 31 == 0 {
