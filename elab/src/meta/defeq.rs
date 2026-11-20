@@ -192,7 +192,7 @@ impl Meta {
             return r;
         }
         // Lean's `isExprDefEq` resets the permanent cache on every call: a result without metavariables in `t` and
-        // `s` can still depend on metavariables in their free variables' types.
+        // `s` can still depend on metavariables in their free variables' types. Closed problems keep theirs.
         self.reset_defeq_perm_cache();
         self.checkpoint_defeq(true, |m| m.defeq(t, s))
     }
@@ -1651,7 +1651,15 @@ impl Meta {
         // Lean's `getDefEqCacheKind`.
         let perm = !self.st.ex.has_any_mvar(t) && !self.st.ex.has_any_mvar(s) && self.can_unfold_custom.is_none();
         let key = self.defeq_key(t, s);
-        let cached = if perm { self.caches.defeq.get(&key) } else { self.dq.transient.get(&key) };
+        let closed = perm && !self.st.ex.has_fvar(t) && !self.st.ex.has_fvar(s);
+        if closed {
+            let stamp = (self.environment_generation, self.exporting);
+            if self.caches.closed_stamp != stamp {
+                self.caches.closed_stamp = stamp;
+                self.caches.defeq_closed.clear();
+            }
+        }
+        let cached = if closed { self.caches.defeq_closed.get(&key) } else if perm { self.caches.defeq.get(&key) } else { self.dq.transient.get(&key) };
         if let Some(&r) = cached {
             return Ok(r);
         }
@@ -1672,7 +1680,9 @@ impl Meta {
         }
         let r = r?;
         if np == self.postponed.len() && !let_mvar {
-            if perm {
+            if closed {
+                self.caches.defeq_closed.insert(key, r);
+            } else if perm {
                 self.caches.defeq.insert(key, r);
             } else {
                 // Keyed by the terms with the assignments made meanwhile instantiated, so that the key stays valid
