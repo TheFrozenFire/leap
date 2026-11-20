@@ -201,21 +201,17 @@ impl<C: Core> Elab<C> {
         let null = self.k.null;
         let fields = val.arg(1);
         let source_fields = fields.arg(0);
-        let entries = Syntax::sep(null, source_fields.args().iter().step_by(2).cloned(), Syntax::atom(","));
-        let mut body = Syntax::node(self.k.struct_inst, vec![
-            Syntax::atom("{"),
-            Syntax::node(null, Vec::new()),
-            Syntax::node(self.k.struct_inst_fields, vec![entries]),
-            Syntax::node(self.k.opt_ellipsis, vec![Syntax::node(null, Vec::new())]),
-            Syntax::node(null, Vec::new()),
-            Syntax::atom("}"),
-        ]);
+        let info = val.synth_info();
+        let comma = Syntax::with_info(crate::syntax::Node::Atom(",".into()), info);
+        let entries = Syntax::sep(null, source_fields.args().iter().step_by(2).cloned(), comma);
+        let mut body = self.stx_with_info(info, r#"(Lean.Parser.Term.structInst "{" (null)
+            (Lean.Parser.Term.structInstFields (null $fields*)) (Lean.Parser.Term.optEllipsis (null)) (null) "}")"#,
+            &[("fields", super::stx_tmpl::Bind::Many(entries.args().to_vec()))]);
         let keyword = val.arg(0);
-        if let Some(pos) = keyword.head_pos()
-            && let Some(Info::Orig { trail, .. }) = fields.tail_info().or_else(|| keyword.tail_info())
-        {
-            body.1 = Info::Synth { pos, end: trail, canonical: true };
-        }
+        body.1 = match (keyword.head_pos(), fields.tail_info().or_else(|| keyword.tail_info())) {
+            (Some(pos), Some(Info::Orig { trail: end, .. })) => Info::Synth { pos, end, canonical: true },
+            _ => Info::None,
+        };
         Ok(if val.arg(2).nargs() > 0 {
             self.expand_where_decls(&val.arg(2).arg(0), body)
         } else {

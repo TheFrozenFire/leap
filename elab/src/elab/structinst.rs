@@ -3,12 +3,13 @@ mod hint;
 
 use crate::core::Core;
 use super::Elab;
+use super::stx_tmpl::Bind::{Many, One};
 use super::lean_meta::traces::{Field as TraceField, Node as TraceNode, Part};
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
 use crate::meta::{Ex, MKind, MessagePart, R, err};
 use crate::name::Name;
-use crate::syntax::Syntax;
+use crate::syntax::{Node, Syntax};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Clone)]
@@ -167,9 +168,10 @@ impl<C: Core> Elab<C> {
         let idx = lval.arg(0).arg(1);
         let rest = lval.arg(1);
         let scope = self.fresh_macro_scope();
+        let info = stx.synth_info();
         let quoted_ident = |me: &mut Self, text| {
             let name = me.m.n(text);
-            Syntax::ident(me.add_scope(name, scope))
+            Syntax::with_info(Node::Ident(me.add_scope(name, scope), Vec::new()), info)
         };
         let s = quoted_ident(self, "s");
         let val = if rest.nargs() == 0 {
@@ -178,7 +180,7 @@ impl<C: Core> Elab<C> {
             let comps = rest.args();
             let first = if comps[0].kind() == self.k.struct_inst_array_ref { comps[0].clone() } else { comps[0].arg(1) };
             let val_field = field.set_arg(0, Syntax::node(lval.kind(), vec![first, Syntax::node(null, comps[1..].to_vec())]));
-            let with = Syntax::node(null, vec![Syntax::node(null, vec![s.clone()]), Syntax::atom("with")]);
+            let with = Syntax::node(null, vec![Syntax::node(null, vec![s.clone()]), Syntax::with_info(Node::Atom("with ".into()), info)]);
             let fields = Syntax::node(stx.arg(2).kind(), vec![Syntax::node(null, vec![val_field])]);
             let val = stx.set_arg(1, with).set_arg(2, fields);
             if self.m.opts().trace_modify_op {
@@ -187,13 +189,15 @@ impl<C: Core> Elab<C> {
             val
         };
         let modify_op = quoted_ident(self, "modifyOp");
-        let fn_ = Syntax::node(self.k.proj, vec![srcs[0].stx.clone(), Syntax::atom("."), modify_op]);
         let idx_name = quoted_ident(self, "idx");
-        let named = Syntax::node(self.k.named_argument, vec![Syntax::atom("("), idx_name, Syntax::atom(":="), idx, Syntax::atom(")")]);
-        let basic = Syntax::node(self.k.basic_fun, vec![Syntax::node(null, vec![s]), Syntax::node(null, vec![]), Syntax::atom("=>"), val]);
-        let fun = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), basic]);
-        let arg = self.core_macro_paren(scope, fun);
-        let app = Syntax::node(self.k.app, vec![fn_, Syntax::node(null, vec![named, arg])]);
+        let hygiene = Syntax::with_info(Node::Ident(self.add_scope(Name::ANON, scope), Vec::new()), info);
+        let app = self.stx_with_info(info, r#"(Lean.Parser.Term.app
+            (Lean.Parser.Term.proj $source "." $modify)
+            (null (Lean.Parser.Term.namedArgument "(" $idxName ":=" $idx ")")
+                (Lean.Parser.Term.paren (Lean.Parser.Term.hygienicLParen "(" (hygieneInfo $hygiene))
+                    (Lean.Parser.Term.fun "fun" (Lean.Parser.Term.basicFun (null $s) (null) "=>" $val)) ")")))"#,
+            &[("source", One(srcs[0].stx.clone())), ("modify", One(modify_op)), ("idxName", One(idx_name)),
+              ("idx", One(idx)), ("hygiene", One(hygiene)), ("s", One(s)), ("val", One(val))]);
         if self.m.opts().trace_modify_op {
             self.capture_trace("Elab.structInst.modifyOp", &[Part::Syntax(stx), Part::Text("\n===>\n"), Part::Syntax(&app)])?;
         }
@@ -560,11 +564,22 @@ impl<C: Core> Elab<C> {
             let proj = Syntax::node(self.k.proj, vec![source.stx.clone(), atom("."), proj_name]);
             Syntax::node(self.k.explicit, vec![atom("@"), proj])
         }).collect::<Vec<_>>();
-        let with = if projected.is_empty() { Vec::new() } else {
-            vec![Syntax::sep(self.k.null, projected, Syntax::atom(",")), Syntax::atom("with")]
+        let info = ident.synth_info();
+        let comma = Syntax::with_info(Node::Atom(",".into()), info);
+        let sources = Syntax::sep(self.k.null, projected, comma.clone());
+        let fields = Syntax::sep(self.k.null, fields.iter().cloned(), comma);
+        let dots = if ellipsis.arg(0).nargs() == 0 { Vec::new() } else {
+            let info = match (ellipsis.head_pos_canonical(), ellipsis.tail_info()) {
+                (Some(pos), Some(crate::syntax::Info::Orig { end, .. } | crate::syntax::Info::Synth { end, canonical: true, .. })) =>
+                    crate::syntax::Info::Synth { pos, end, canonical: true },
+                _ => ellipsis.synth_info(),
+            };
+            vec![Syntax::with_info(Node::Atom("..".into()), info)]
         };
-        let fields = Syntax::node(self.k.struct_inst_fields, vec![Syntax::sep(self.k.null, fields.iter().cloned(), Syntax::atom(","))]);
-        Syntax::node(self.k.struct_inst, vec![Syntax::atom("{"), Syntax::node(self.k.null, with), fields, ellipsis.clone(), Syntax::node(self.k.null, vec![]), Syntax::atom("}")])
+        self.stx_with_info(info, r#"(Lean.Parser.Term.structInst "{"
+            (null (null $sources*) "with") (Lean.Parser.Term.structInstFields (null $fields*))
+            (Lean.Parser.Term.optEllipsis (null $dots*)) (null) "}")"#,
+            &[("sources", Many(sources.args().to_vec())), ("fields", Many(fields.args().to_vec())), ("dots", Many(dots))])
     }
 
     fn elab_flat_field(&mut self, top: &Top, name: Name, field: &Field, term: &Syntax, ty: Expr) -> R<Expr> {
@@ -631,25 +646,29 @@ impl<C: Core> Elab<C> {
         let locals: Vec<_> = sources.iter().map(|s| self.local_source(s)).collect();
         if locals.iter().all(Option::is_some) { return Ok(None); }
         if sources.iter().any(|s| s.is_missing()) { return Err(Ex::AbortTerm); }
-        let mut args = list.args().to_vec();
+        let info = stx.synth_info();
+        let mut new_sources = Vec::with_capacity(sources.len());
         let mut bindings = Vec::new();
-        for (i, (source, local)) in sources.into_iter().zip(locals).enumerate() {
+        for (source, local) in sources.into_iter().zip(locals) {
             if let Some(local) = local {
                 let ty = self.m.infer(local)?;
                 let ty = self.m.whnf(ty);
-                if !matches!(self.m.st_ref().get(ty), E::Pi(..)) { continue; }
+                if !matches!(self.m.st_ref().get(ty), E::Pi(..)) {
+                    new_sources.push(source.clone());
+                    continue;
+                }
             }
-            let name = Syntax::ident(self.macro_scoped("__src"));
-            args[2*i] = name.clone();
+            let name = Syntax::with_info(Node::Ident(self.macro_scoped("__src"), Vec::new()), info);
+            new_sources.push(name.clone());
             bindings.push((name, source));
         }
-        let mut body = stx.set_arg(1, with.set_arg(0, Syntax::node(list.kind(), args)));
+        let comma = Syntax::with_info(Node::Atom(", ".into()), info);
+        let list = Syntax::sep(self.k.null, new_sources, comma);
+        let mut body = stx.set_arg(1, with.set_arg(0, list));
         for (name, source) in bindings.into_iter().rev() {
-            let empty = || Syntax::node(self.k.null, Vec::new());
-            let id = Syntax::node(self.k.let_id, vec![name]);
-            let id_decl = Syntax::node(self.k.let_id_decl, vec![id, empty(), empty(), Syntax::atom(":="), source.clone()]);
-            let decl = Syntax::node(self.k.let_decl, vec![id_decl]);
-            body = Syntax::node(self.k.let_, vec![Syntax::atom("let"), empty(), decl, Syntax::atom(";"), body]);
+            body = self.stx_with_info(info, r#"(Lean.Parser.Term.let "let" (Lean.Parser.Term.letConfig (null))
+                (Lean.Parser.Term.letDecl (Lean.Parser.Term.letIdDecl (Lean.Parser.Term.letId $x) (null) (null) ":=" $v)) ";" $body)"#,
+                &[("x", One(name)), ("v", One(source.clone())), ("body", One(body))]);
         }
         Ok(Some(body))
     }
@@ -1143,7 +1162,7 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         let inner = stx.set_arg(4, Syntax::node(self.k.null, vec![]));
-        Ok(Some(self.stx(
+        Ok(Some(self.stx_with_info(stx.synth_info(),
             r#"(Lean.Parser.Term.typeAscription (Lean.Parser.Term.hygienicLParen "(" (hygieneInfo `[anonymous])) $e ":" (null $t) ")")"#,
             &[("e", super::stx_tmpl::Bind::One(inner)), ("t", super::stx_tmpl::Bind::One(ascr.arg(1)))],
         )))
@@ -1173,13 +1192,13 @@ impl<C: Core> Elab<C> {
                 }
                 id
             } else {
-                let Some(val) = self.expand_struct_inst_field(&rest) else { return Ok(None) };
+                let Some(val) = self.expand_struct_inst_field(f, &rest) else { return Ok(None) };
                 val
             };
-            let null = |e: &Self, a: Vec<Syntax>| Syntax::node(e.k.null, a);
-            let def = Syntax::node(self.k.struct_inst_field_def, vec![Syntax::atom(":="), null(self, vec![]), val]);
-            let decl = null(self, vec![null(self, vec![]), null(self, vec![]), def]);
-            args.push(Syntax::node(f.kind(), vec![f.arg(0), decl]));
+            let field = self.stx_with_info(f.synth_info(), r#"(Lean.Parser.Term.structInstField $lval
+                (null (null) (null) (Lean.Parser.Term.structInstFieldDef ":=" (null) $v)))"#,
+                &[("lval", One(f.arg(0))), ("v", One(val))]);
+            args.push(field);
             changed = true;
         }
         if changed {
@@ -1192,7 +1211,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `expandStructInstField`: ascribe the body, apply its visibility, then add the field binders.
-    fn expand_struct_inst_field(&mut self, rest: &Syntax) -> Option<Syntax> {
+    fn expand_struct_inst_field(&mut self, field: &Syntax, rest: &Syntax) -> Option<Syntax> {
         let decl = rest.arg(2);
         let (private, mut val) = if decl.kind() == self.k.struct_inst_field_def {
             (decl.arg(1).nargs() > 0, decl.arg(2))
@@ -1201,25 +1220,20 @@ impl<C: Core> Elab<C> {
         } else {
             return None;
         };
+        let info = field.synth_info();
         let ty = rest.arg(1);
         if ty.nargs() > 0 {
-            let null = |e: &Self, a| Syntax::node(e.k.null, a);
-            let t = ty.arg(0).arg(1);
-            val = Syntax::node(
-                self.k.type_ascription,
-                vec![Syntax::atom("("), val, Syntax::atom(":"), null(self, vec![t]), Syntax::atom(")")],
-            );
+            val = self.stx_with_info(info, r#"(Lean.Parser.Term.typeAscription
+                (Lean.Parser.Term.hygienicLParen "(" (hygieneInfo `[anonymous])) $v ":" (null $t) ")")"#,
+                &[("v", One(val)), ("t", One(ty.arg(0).arg(1)))]);
         }
         if private {
-            val = Syntax::node(self.k.private_decl, vec![Syntax::atom("private_decl%"), val]);
+            val = self.stx_with_info(info, r#"(Lean.Parser.Term.privateDecl "private_decl%" $v)"#, &[("v", One(val))]);
         }
         let binders = rest.arg(0);
         if binders.nargs() > 0 {
-            let bf = Syntax::node(
-                self.k.basic_fun,
-                vec![binders.clone(), Syntax::node(self.k.null, vec![]), Syntax::atom("=>"), val],
-            );
-            val = Syntax::node(self.k.fun_, vec![Syntax::atom("fun"), bf]);
+            val = self.stx_with_info(info, r#"(Lean.Parser.Term.fun "fun" (Lean.Parser.Term.basicFun (null $bs*) (null) "=>" $v))"#,
+                &[("bs", Many(binders.args().to_vec())), ("v", One(val))]);
         }
         Some(val)
     }
