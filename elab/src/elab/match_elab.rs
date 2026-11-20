@@ -1061,39 +1061,54 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
-    /// Lean's `elabPatterns`: each pattern elaborated in pattern mode against the match type's next domain.
+    fn with_pattern_elab_config<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let pattern = std::mem::replace(&mut self.in_pattern, true);
+        let recover = std::mem::replace(&mut self.err_to_sorry, false);
+        let result = f(self);
+        self.err_to_sorry = recover;
+        self.in_pattern = pattern;
+        result
+    }
+
+    /// Lean's `elabPatterns`: refine a discriminant only when the pattern elaborates
+    /// without errors against its type with the indices erased.
     pub(super) fn elab_patterns(&mut self, stxs: &[Syntax], num_discrs: usize, match_type: Expr) -> R<(Vec<Expr>, Expr)> {
         let mut stxs = stxs.to_vec();
-        if stxs.len() < num_discrs {
-            return err(format!("Not enough patterns in match alternative: expected {num_discrs}, found {}", stxs.len()));
-        }
-        if stxs.len() > num_discrs {
-            return err(format!("Too many patterns in match alternative: expected {num_discrs}, found {}", stxs.len()));
+        if stxs.len() != num_discrs {
+            let count = stxs.len();
+            let kind = if count < num_discrs { "Not enough" } else { "Too many" };
+            let patterns = stxs.iter().map(|p| p.text(&self.m.st_ref().names)).collect::<Vec<_>>().join(", ");
+            let message = format!("{kind} patterns in match alternative: Expected {num_discrs}, but found {count}:\n  {patterns}");
+            if count > num_discrs { return err(message); }
+            let reference = self.get_ref().clone();
+            self.log_at(&reference, super::log::Severity::Error, message.into())?;
+            stxs.resize_with(num_discrs, || Syntax::node(self.k.hole, vec![Syntax::atom("_")]));
         }
         let mut mt = match_type;
-        let mut out = Vec::new();
-        for (idx, p) in stxs.drain(..).enumerate() {
+        let mut out = Vec::with_capacity(num_discrs);
+        for (idx, p) in stxs.iter().enumerate() {
             mt = self.m.whnf(mt);
-            let E::Pi(_, _, d, b) = self.m.st_ref().get(mt) else { return err("Failed to elaborate match expression: more discriminants were found") };
-            let s = self.save_elab();
-            let saved_pattern = std::mem::replace(&mut self.in_pattern, true);
-            let r = self.with_synthesize(|me| me.elab_ensuring(&p, Some(d)));
-            self.in_pattern = saved_pattern;
+            let E::Pi(_, _, d, b) = self.m.st_ref().get(mt) else {
+                return err(format!("Failed to elaborate match expression: Inferred {idx} discriminants, but more were found"));
+            };
+            let saved = self.save_elab();
+            let r = self.with_synthesize(|me| me.with_pattern_elab_config(|me| me.elab_ensuring(p, Some(d))));
             let e = match r {
                 Ok(e) => e,
                 Err(ex) => {
-                    // The pattern against its discriminant's type with the indices erased: a type it has that differs
-                    // from the expected one at an index is a refinement (`PatternElabException`).
-                    self.restore_elab(&s);
-                    let saved_pattern = std::mem::replace(&mut self.in_pattern, true);
-                    let r = (|| {
-                        let d2 = self.erase_indices(d)?;
-                        let e = self.with_synthesize(|me| me.elab_ensuring(&p, Some(d2)))?;
-                        self.find_discr_refinement_path(e, d)
-                    })();
-                    self.in_pattern = saved_pattern;
-                    self.restore_elab(&s);
-                    if let Ok(Some(path)) = r {
+                    self.restore_elab(&saved);
+                    self.messages = Default::default();
+                    let retry = self.with_pattern_elab_config(|me| {
+                        let expected = me.erase_indices(d)?;
+                        let e = me.with_synthesize(|me| me.elab(p, Some(expected)))?;
+                        Ok(me.m.instantiate_mvars(e))
+                    });
+                    let path = match retry {
+                        Ok(e) => self.has_errors().and_then(|errors| if errors { Ok(None) } else { self.find_discr_refinement_path(e, d) }),
+                        _ => Ok(None),
+                    };
+                    self.restore_elab(&saved);
+                    if let Ok(Some(path)) = path {
                         self.pattern_refinement = Some((idx, path));
                     }
                     return Err(ex);
