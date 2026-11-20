@@ -32,6 +32,7 @@ impl<C: Core> Elab<C> {
             let replacement = self.simpa_only(stx, &only, using.as_ref().map(|(_, arg)| arg));
             self.add_tactic_suggestion(&stx.arg(0), stx, &replacement)?;
         }
+        self.prune(goals);
         goals.extend(tail);
         Ok(())
     }
@@ -46,7 +47,6 @@ impl<C: Core> Elab<C> {
         let initial_goal = g;
         let (target, stats) = self.simp_goal(ctx, g, true, &[], SimpStats::default())?;
         let Some((_, g)) = target else {
-            goals.clear();
             self.log_unnecessary_simpa(initial, initial_goal, stx, None)?;
             return Ok(SimpStats::default());
         };
@@ -69,15 +69,12 @@ impl<C: Core> Elab<C> {
             if let Some(h) = self.m.ctx_find_name(self.m.lctx(), this) {
                 let (result, hyp_stats) = self.simp_goal(ctx, g, false, &[h], stats.clone())?;
                 if let Some((_, next)) = result {
-                    goals[0] = next;
                     self.assumption(next)?;
-                    goals.clear();
                     return Ok(hyp_stats);
                 }
             } else {
                 self.assumption(g)?;
             }
-            goals.clear();
             return Ok(stats);
         };
 
@@ -115,12 +112,14 @@ impl<C: Core> Elab<C> {
             let mut pending = self.m.get_mvars(term);
             pending.retain(|&id| id >= mark);
             self.log_unassigned_and_abort(&pending)?;
+            goals.insert(0, next);
             if !self.m.checked_assign(next, proof)? {
                 let goal = self.render_goals(&[next], "Leap.tacticGoalsMessage").map_err(crate::meta::Ex::error)?;
                 let text = format!("Tactic `simpa` failed: attempting to close the goal using\n  {}\nthis is often due to an occurs-check failure\n\n{goal}", self.show(proof));
                 let msg = Msg::Throw { lean: LeanThrow::SimpaClose, args: vec![proof, self.m.st().mvar(next)] };
                 return Err(Ex::Error(ErrMsg::structured(text, msg, self.m.lctx())));
             }
+            goals.remove(0);
         } else if let E::FVar(h) = self.m.st_ref().get(term) {
             let lctx = self.m.mdecl(g).lctx;
             let name = self.m.local_name(lctx, h);
@@ -129,7 +128,6 @@ impl<C: Core> Elab<C> {
             }
         }
         self.m.assign(g, copy);
-        goals.clear();
         Ok(stats)
     }
 
