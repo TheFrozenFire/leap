@@ -11,6 +11,7 @@ use crate::name::Name;
 use crate::syntax::Syntax;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+#[derive(Clone)]
 struct ExplicitSource {
     stx: Syntax,
     local: Expr,
@@ -27,7 +28,7 @@ enum FieldVal {
     Term(Syntax),
     Proj(usize),
     Source(Expr),
-    Nested { fields: Vec<Syntax>, refs: Vec<Syntax>, sources: Vec<Syntax> },
+    Nested { fields: Vec<Syntax>, refs: Vec<Syntax>, sources: Vec<ExplicitSource> },
 }
 
 /// A parent given whole (`toP := e`): its term, elaborated once at the parent's type into `local`, `e` itself when a
@@ -253,7 +254,7 @@ impl<C: Core> Elab<C> {
                     }
                     FieldVal::Nested { fields, sources, .. } => {
                         let stx = self.nested_struct_syntax(&field.ident, fields, &[], &Syntax::node(self.k.null, vec![]));
-                        let locals = sources.iter().map(|s| self.local_source(s).expect("explicit structure source")).collect();
+                        let locals = sources.iter().map(|s| s.local).collect();
                         TraceField::Nested(stx, locals)
                     }
                 };
@@ -536,13 +537,18 @@ impl<C: Core> Elab<C> {
         field.set_arg(0, lval)
     }
 
-    fn nested_struct_syntax(&mut self, ident: &Syntax, fields: &[Syntax], sources: &[Syntax], ellipsis: &Syntax) -> Syntax {
+    fn nested_struct_syntax(&mut self, ident: &Syntax, fields: &[Syntax], sources: &[ExplicitSource], ellipsis: &Syntax) -> Syntax {
         let name = ident.ident_name().expect("a normalized field name");
         let projected = sources.iter().map(|source| {
             let mut proj_name = Syntax::ident(name);
-            proj_name.1 = source.synth_info();
-            let proj = Syntax::node(self.k.proj, vec![source.clone(), Syntax::atom("."), proj_name]);
-            Syntax::node(self.k.explicit, vec![Syntax::atom("@"), proj])
+            proj_name.1 = source.stx.synth_info();
+            let atom = |text| {
+                let mut token = Syntax::atom(text);
+                token.1 = source.stx.synth_info();
+                token
+            };
+            let proj = Syntax::node(self.k.proj, vec![source.stx.clone(), atom("."), proj_name]);
+            Syntax::node(self.k.explicit, vec![atom("@"), proj])
         }).collect::<Vec<_>>();
         let with = if projected.is_empty() { Vec::new() } else {
             vec![Syntax::sep(self.k.null, projected, Syntax::atom(",")), Syntax::atom("with")]
@@ -934,7 +940,7 @@ impl<C: Core> Elab<C> {
                     }
                     std::collections::hash_map::Entry::Occupied(mut entry) => {
                         if let FieldVal::Nested { sources, .. } = &mut entry.get_mut().val {
-                            sources.push(source.stx.clone());
+                            sources.push(source.clone());
                         }
                     }
                 }
