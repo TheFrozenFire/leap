@@ -185,7 +185,11 @@ impl BuildKernel {
             Self::Background(w) => {
                 w.finish()?;
                 let whnf = matches!(op, super::Op::Whnf);
-                let qs: Vec<Const> = queries.iter().map(|&value| Const { name: Name::ANON, lparams: params.to_vec(), ty: value, kind: Kind::Def { value, hints: Hints::Opaque }, unsafe_: false }).collect();
+                // The packet keeps one constant per name: each query has a name of its own, which no constant has.
+                let prefix = st.names.of("_leap_kernel_query");
+                let qs: Vec<Const> = queries.iter().enumerate().map(|(i, &value)| Const {
+                    name: st.names.num(prefix, i as u64), lparams: params.to_vec(), ty: value, kind: Kind::Def { value, hints: Hints::Opaque }, unsafe_: false,
+                }).collect();
                 let mut cs: Vec<&Const> = aux.iter().collect();
                 cs.extend(qs.iter());
                 w.request(&Request::KernelQuery(Writer::transport(st, &cs), nlocals as u32, whnf));
@@ -608,8 +612,11 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             Request::KernelQuery(bytes, nlocals, whnf) => {
                 let mut cs = decode(&mut store, &bytes);
                 drop(bytes);
-                let queries = cs.split_off(cs.len() - if whnf { 1 } else { 2 });
                 let st = store.as_mut().unwrap();
+                let Some(at) = cs.len().checked_sub(if whnf { 1 } else { 2 }) else {
+                    return Err("a kernel query without its query terms".into());
+                };
+                let queries = cs.split_off(at);
                 let params = queries[0].lparams.clone();
                 let terms: Vec<Expr> = queries.iter().map(|q| q.value().expect("a query definition")).collect();
                 let op = if whnf { super::Op::Whnf } else { super::Op::IsDefEq };
