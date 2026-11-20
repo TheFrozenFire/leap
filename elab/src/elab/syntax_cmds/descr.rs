@@ -268,33 +268,23 @@ impl<H: Host> Descr<'_, H> {
         }
     }
 
-    /// `resolveParserName` with `elabParserName`'s errors: a category, the parser declarations the name
-    /// resolves to (its quotation's preresolved declarations `pre` when it has some, as `resolveGlobalConst`
-    /// takes them), or an alias.
+    /// Lean's `resolveParserNameCore` with `elabParserName`'s errors: the first of the quotation's preresolved
+    /// declarations (`pre`) that is a parser, else a category, else the parser declarations the name resolves to in the
+    /// scope, else an alias.
     fn resolve(&mut self, id: Name, erased: Name, pre: &[crate::syntax::Pre]) -> R<Res> {
+        for p in pre {
+            if let crate::syntax::Pre::Decl(n, fields) = p
+                && fields.is_empty()
+                && let Some(r) = self.parser_decl(*n)
+            {
+                return Ok(r);
+            }
+        }
         if self.h.parser_scope().cats.contains_key(&erased) {
             return Ok(Res::Category);
         }
-        let preresolved: Vec<Name> = pre.iter().filter_map(|p| match p {
-            crate::syntax::Pre::Decl(n, fields) if fields.is_empty() => Some(*n),
-            _ => None,
-        }).collect();
-        let candidates: Vec<Name> = if preresolved.is_empty() {
-            self.h.resolve_global(id).into_iter().filter(|(_, fields)| fields.is_empty()).map(|(c, _)| c).collect()
-        } else {
-            preresolved
-        };
-        let mut found = Vec::new();
-        for c in candidates {
-            let Some(k) = self.h.find(c) else { continue };
-            let ty = self.h.st_ref().get(k.ty);
-            let crate::expr::E::Const(t, _) = ty else { continue };
-            match self.h.st_ref().names.display(t).as_str() {
-                "Lean.Parser.Parser" | "Lean.Parser.TrailingParser" => found.push(Res::Parser(c)),
-                "Lean.ParserDescr" | "Lean.TrailingParserDescr" => found.push(Res::Descr(c)),
-                _ => {}
-            }
-        }
+        let candidates: Vec<Name> = self.h.resolve_global(id).into_iter().filter(|(_, fields)| fields.is_empty()).map(|(c, _)| c).collect();
+        let mut found: Vec<Res> = candidates.into_iter().filter_map(|c| self.parser_decl(c)).collect();
         match found.len() {
             1 => return Ok(found.pop().unwrap()),
             0 => {}
@@ -304,6 +294,18 @@ impl<H: Host> Descr<'_, H> {
             return Ok(Res::Alias);
         }
         Err(format!("unknown parser declaration/category/alias `{}`", self.h.st_ref().names.display(erased)))
+    }
+
+    /// Lean's `isParser`: the declaration `c` as a parser (`Parser`, `TrailingParser`) or a parser description
+    /// (`ParserDescr`, `TrailingParserDescr`).
+    fn parser_decl(&mut self, c: Name) -> Option<Res> {
+        let k = self.h.find(c)?;
+        let crate::expr::E::Const(t, _) = self.h.st_ref().get(k.ty) else { return None };
+        match self.h.st_ref().names.display(t).as_str() {
+            "Lean.Parser.Parser" | "Lean.Parser.TrailingParser" => Some(Res::Parser(c)),
+            "Lean.ParserDescr" | "Lean.TrailingParserDescr" => Some(Res::Descr(c)),
+            _ => None,
+        }
     }
 
     fn sep_by(&mut self, stx: &Stx, ctx: Ctx, one: bool) -> R<(Expr, u32)> {
