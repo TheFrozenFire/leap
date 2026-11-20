@@ -1780,6 +1780,20 @@ def computedFieldsCommand : Command.CommandElab := fun block => do
     { (default : Command.InductiveView) with declName := type[0].getId, computedFields }
   Command.applyComputedFields views
 
+/-- Report the native C3 merge at the structure declaration. Names in warnings use the active naming context. -/
+def reportResolutionOrder : Command.CommandElab := fun stx => withRef stx[0] do
+  let order := stx[1].getArgs.map Syntax.getId
+  trace[Elab.structure.resolutionOrder] "computed resolution order: {order}"
+  let conflicts := stx[3].getArgs
+  unless conflicts.isEmpty do
+    let direct := stx[2].getArgs.map Syntax.getId
+    let parent (n : Name) := m!"{if direct.contains n then "parent" else "indirect parent"} `{MessageData.ofConstName n}`"
+    let defects := conflicts.map fun c =>
+      let before := c[1].getArgs.map fun id => parent id.getId
+      m!"- {parent c[0].getId} must come after {MessageData.andList before.toList}"
+    logWarning m!"Failed to compute strict resolution order:\n{MessageData.joinSep defects.toList "\n"}"
+  addTraceAsMessages
+
 /-- Save the Markdown comment of a native declaration in the current module's documentation extension. -/
 def markdownDocCommand : Command.CommandElab := fun stx =>
   addMarkdownDocString stx[0].getId ⟨stx[1]⟩
