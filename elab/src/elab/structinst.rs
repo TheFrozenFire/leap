@@ -748,7 +748,13 @@ impl<C: Core> Elab<C> {
                 let code = self.eval_syntax_constant(tac)?;
                 let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), code]);
                 let d = self.normalize_field_type(d, top)?;
-                let by = by.with_source_info_recursive(top.stx.synth_info());
+                let info = match top.stx.head_info() {
+                    Some(crate::syntax::Info::Orig { pos, end, .. } | crate::syntax::Info::Synth { pos, end, .. }) => {
+                        crate::syntax::Info::Synth { pos, end, canonical: false }
+                    }
+                    _ => crate::syntax::Info::None,
+                };
+                let by = by.with_source_info_recursive(info);
                 let value = self.mk_tactic_mvar(&by, d, false);
                 self.add_term_info(&by, value, None, None, super::info_tree::Elaborator::Anonymous, false);
                 value
@@ -1095,13 +1101,11 @@ impl<C: Core> Elab<C> {
         if !structs.contains(&induct) || nf == 0 || args.len() != np + nf {
             return Ok(None);
         }
-        let args = args.to_vec();
         let params = &args[..np];
         let Some(x) = self.projected_expr(ctor, induct, params, 0, args[np], None)? else { return Ok(None) };
         for i in 1..nf {
-            match self.projected_expr(ctor, induct, params, i, args[np + i], Some(x))? {
-                Some(y) if y == x => {}
-                _ => return Ok(None),
+            if self.projected_expr(ctor, induct, params, i, args[np + i], Some(x))?.is_none() {
+                return Ok(None);
             }
         }
         Ok(Some(x))
@@ -1111,10 +1115,10 @@ impl<C: Core> Elab<C> {
     /// (and `x`, when given).
     fn projected_expr(&mut self, ctor: Name, induct: Name, params: &[Expr], idx: usize, e: Expr, x: Option<Expr>) -> R<Option<Expr>> {
         if let E::Proj(s, i, y) = self.m.st_ref().get(e) {
-            if i as usize == idx && s == induct && x.is_none_or(|x| x == y) {
+            if i as usize == idx && s == induct && x.is_none_or(|x| self.alpha_eq(x, y)) {
                 let t = self.m.infer(e)?;
                 let t = self.m.whnf(t);
-                let ps = self.m.st_ref().app_args(t).1.to_vec();
+                let ps = self.m.st_ref().app_args(t).1;
                 if self.same_params(params, &ps) {
                     return Ok(Some(y));
                 }
@@ -1122,7 +1126,6 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         let (h, args) = self.m.st_ref().app_args(e);
-        let args = args.to_vec();
         if let E::Const(fname, _) = self.m.st_ref().get(h)
             && let Some(pi) = self.m.info().projections.get(&fname).copied()
             && pi.ctor == ctor
@@ -1130,7 +1133,7 @@ impl<C: Core> Elab<C> {
             && args.len() == pi.nparams as usize + 1
         {
             let y = *args.last().unwrap();
-            if x.is_none_or(|x| x == y) && self.same_params(params, &args[..args.len() - 1]) {
+            if x.is_none_or(|x| self.alpha_eq(x, y)) && self.same_params(params, &args[..args.len() - 1]) {
                 return Ok(Some(y));
             }
         }

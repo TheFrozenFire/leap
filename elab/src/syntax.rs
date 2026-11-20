@@ -52,6 +52,15 @@ impl Syntax {
         self.1.pos().or_else(|| self.args().iter().find_map(|a| a.head_pos()))
     }
 
+    /// Lean's `Syntax.getHeadInfo?`. A leaf with no source info still supplies the head.
+    pub fn head_info(&self) -> Option<Info> {
+        match &*self.0 {
+            Node::Missing => None,
+            Node::Node(_, children) if self.1 == Info::None => children.iter().find_map(Syntax::head_info),
+            _ => Some(self.1),
+        }
+    }
+
     /// Lean's `getTailInfo?`, including the trailing whitespace of an original token.
     pub fn tail_info(&self) -> Option<Info> {
         match &*self.0 {
