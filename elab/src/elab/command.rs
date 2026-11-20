@@ -548,7 +548,11 @@ impl<C: Core> Elab<C> {
             consts.push(main);
         }
         self.commit_aux_info();
+        // `addDecl` under `withRef preDef.ref`: the declaration's identifier.
+        let d = c.arg(1);
+        let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
         for (c, e) in consts {
+            self.with_ref(&decl_id, |me| me.warn_if_uses_sorry(&c))?;
             self.publish_decl(c, e)?;
         }
         // Attributes run on the main branch, without the realizations known only on the proof branch.
@@ -1344,7 +1348,9 @@ impl<C: Core> Elab<C> {
                 super::decl::AuxKind::Axiom => crate::env::Kind::Axiom,
             };
             let name = a.name;
-            self.publish_decl(crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ }, a.exported)?;
+            let c = crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ };
+            self.warn_if_uses_sorry(&c)?;
+            self.publish_decl(c, a.exported)?;
         }
         Ok(())
     }

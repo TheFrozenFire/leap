@@ -374,6 +374,8 @@ pub struct Opts {
     pub tactic_hygienic: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
+    /// `warn.sorry`
+    pub warn_sorry: bool,
     /// `backward.proofsInPublic`
     pub proofs_in_public: bool,
     /// `backward.privateInPublic`
@@ -417,6 +419,7 @@ impl Default for Opts {
             hygiene: true,
             tactic_hygienic: true,
             cleanup_let_to_have: true,
+            warn_sorry: true,
             proofs_in_public: false,
             private_in_public: false,
             defeq_use_backward: false,
@@ -465,6 +468,7 @@ impl Opts {
             "diagnostics" => self.diagnostics = on,
             "linter.unusedSimpArgs" => self.linter_unused_simp_args = Some(on),
             "linter.all" => self.linter_all = Some(on),
+            "warn.sorry" => self.warn_sorry = on,
             _ => {}
         }
     }

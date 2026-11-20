@@ -326,6 +326,19 @@ impl<C: Core> Elab<C> {
         self.add_term_info(&stx, e, None, Some(crate::meta::Ctx(0)), super::info_tree::Elaborator::Anonymous, false);
     }
 
+    /// Lean's `warnIfUsesSorry` as `addDecl` calls it: with `warn.sorry` and no error logged yet, a declaration that
+    /// mentions `sorry` gets the warning, at the current reference.
+    pub(super) fn warn_if_uses_sorry(&mut self, c: &crate::env::Const) -> R<()> {
+        if !self.m.opts().warn_sorry || self.has_errors()? {
+            return Ok(());
+        }
+        if !self.has_sorry(c.ty) && !c.value().is_some_and(|v| self.has_sorry(v)) {
+            return Ok(());
+        }
+        let reference = self.get_ref().clone();
+        self.log_at(&reference, super::log::Severity::Warning, "declaration uses `sorry`".into())
+    }
+
     /// Lean's `privateToUserName`: `n` without its `_private.M.0` prefix.
     fn private_to_user_name(&mut self, n: Name) -> Name {
         let parts = self.m.st().names.parts(n);
