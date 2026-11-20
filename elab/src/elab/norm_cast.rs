@@ -401,22 +401,27 @@ impl<C: Core> Elab<C> {
     /// declaration's type or visible value and not the target mention. Implementation details take no
     /// part, and a `have`'s value is not visible (`LocalDecl.value?` without `allowNondep`).
     pub(super) fn nondep_prop_hyps(&mut self, g: u32) -> Vec<u32> {
-        let t = self.goal_type(g);
-        let xs = self.m.ctx_fvars(self.m.lctx());
-        let mut candidates: Vec<u32> = Vec::new();
-        for &x in &xs {
-            if self.aux_rec_decls.iter().any(|&(y, _)| y == x) || self.m.fdecl(x).impl_detail {
-                continue;
+        let target = self.goal_type(g);
+        let locals = self.local_hyps();
+        let mut candidates = rustc_hash::FxHashSet::default();
+        let remove_deps = |el: &mut Self, expr, candidates: &mut rustc_hash::FxHashSet<u32>| {
+            if candidates.is_empty() { return; }
+            for id in el.fvars_of(expr) {
+                candidates.remove(&el.m.st_ref().fvar_root(id));
             }
+        };
+        for &x in &locals {
             let d = self.m.fdecl(x);
-            let (ty, val) = (d.ty, if d.nondep { None } else { d.val });
-            candidates.retain(|&c| !self.depends_on(ty, c) && !val.is_some_and(|v| self.depends_on(v, c)));
-            if val.is_none() && self.m.is_prop(ty) {
-                candidates.push(x);
+            let (ty, value) = (d.ty, if d.nondep { None } else { d.val });
+            remove_deps(self, ty, &mut candidates);
+            if let Some(value) = value {
+                remove_deps(self, value, &mut candidates);
+            } else if self.m.is_prop(ty) {
+                candidates.insert(self.m.st_ref().fvar_root(x));
             }
         }
-        candidates.retain(|&c| !self.depends_on(t, c));
-        candidates
+        remove_deps(self, target, &mut candidates);
+        locals.into_iter().filter(|&x| candidates.contains(&self.m.st_ref().fvar_root(x))).collect()
     }
 
     /// Lean's `applySimpResultToTarget`.

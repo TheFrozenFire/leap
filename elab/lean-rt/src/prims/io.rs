@@ -9,11 +9,14 @@ use super::string::{byte_array, mk_byte_array};
 use super::sys::{io_error_msg, io_ok};
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
+use crate::typed::Erased;
 use std::io::{BufRead, Read, Write};
 
 pub const K_HANDLE: usize = 200;
 
 pub enum Handle {
+    /// The process's own standard input, output or error (file descriptor 0, 1 or 2).
+    Std(i32),
     File(std::io::BufReader<std::fs::File>),
     Out(std::process::ChildStdout),
     Err(std::process::ChildStderr),
@@ -24,6 +27,9 @@ pub enum Handle {
 #[derive(Default)]
 pub struct Io {
     pub handles: Vec<Handle>,
+    /// The current standard input, output and error streams (`IO.FS.Stream`s), once Lean code has asked for or
+    /// replaced one (`IO.getStdout`, `IO.setStdout`, …).
+    streams: [Option<Obj>; 3],
     pub children: Vec<(u32, std::process::Child, Counter)>,
     /// The path `IO.appPath` reports: the `lean` executable of the toolchain, next to its `cadical`.
     pub app_path: String,
@@ -104,14 +110,13 @@ impl Counter {
     }
 }
 
-fn o(x: O) -> R<u64> {
-    Ok(x as u64)
+/// `EST.Out.ok v`.
+fn ok(v: O) -> R<Obj> {
+    Ok(unsafe { Obj::from_raw(io_ok(v)) })
 }
-fn ok(v: O) -> R<u64> {
-    o(io_ok(v))
-}
-fn err(e: impl std::fmt::Display) -> R<u64> {
-    o(io_error_msg(&e.to_string()))
+/// `EST.Out.error` of a user error with message `e`.
+fn err(e: impl std::fmt::Display) -> R<Obj> {
+    Ok(unsafe { Obj::from_raw(io_error_msg(&e.to_string())) })
 }
 fn handle_obj<H: Host>(rt: &mut Rt<H>, h: Handle) -> O {
     rt.io.handles.push(h);
@@ -122,31 +127,37 @@ fn handle<'a, H: Host>(rt: &'a mut Rt<H>, o: O) -> &'a mut Handle {
     &mut rt.io.handles[i]
 }
 
-pub(crate) fn app_path<H: Host>(rt: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    let p = rt.io.app_path.clone();
-    ok(mk_string(&p))
-}
-// `IO.FS.Handle.mk (path : @&) (mode : FS.Mode) (world)`.
-pub(crate) fn handle_mk<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let path = unsafe { str_ref(a[0] as O) }.to_string();
-    let mut oo = std::fs::OpenOptions::new();
-    match a[1] {
-        0 => oo.read(true),
-        1 => oo.write(true).create(true).truncate(true),
-        2 => oo.write(true).create_new(true),
-        3 => oo.read(true).write(true),
-        _ => oo.append(true).create(true),
-    };
-    match oo.open(&path) {
-        Ok(f) => {
-            let h = handle_obj(rt, Handle::File(std::io::BufReader::new(f)));
-            ok(h)
-        }
-        Err(e) => err(format!("{path}: {e}")),
+crate::prim! {
+    pub(crate) fn app_path(rt, _w: Erased) -> Obj {
+        let p = rt.io.app_path.clone();
+        ok(mk_string(&p))
     }
 }
-fn write_bytes<H: Host>(rt: &mut Rt<H>, h: O, b: &[u8]) -> R<u64> {
-    let r = match handle(rt, h) {
+crate::prim! {
+    /// `IO.FS.Handle.mk (path : @&) (mode : FS.Mode) (world)`.
+    pub(crate) fn handle_mk(rt, path: Ref, mode: u8, _w: Erased) -> Obj {
+        let path = path.str().to_string();
+        let mut oo = std::fs::OpenOptions::new();
+        match mode {
+            0 => oo.read(true),
+            1 => oo.write(true).create(true).truncate(true),
+            2 => oo.write(true).create_new(true),
+            3 => oo.read(true).write(true),
+            _ => oo.append(true).create(true),
+        };
+        match oo.open(&path) {
+            Ok(f) => {
+                let h = handle_obj(rt, Handle::File(std::io::BufReader::new(f)));
+                ok(h)
+            }
+            Err(e) => err(format!("{path}: {e}")),
+        }
+    }
+}
+fn write_bytes<H: Host>(rt: &mut Rt<H>, h: Ref, b: &[u8]) -> R<Obj> {
+    let r = match handle(rt, h.raw()) {
+        Handle::Std(1) => std::io::stdout().write_all(b),
+        Handle::Std(2) => std::io::stderr().write_all(b),
         Handle::File(f) => f.get_mut().write_all(b),
         Handle::In(f) => f.write_all(b),
         _ => return err("handle not open for writing"),
@@ -156,160 +167,246 @@ fn write_bytes<H: Host>(rt: &mut Rt<H>, h: O, b: &[u8]) -> R<u64> {
         Err(e) => err(e),
     }
 }
-pub(crate) fn put_str<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let b = unsafe { str_bytes(a[1] as O) }.to_vec();
-    write_bytes(rt, a[0] as O, &b)
-}
-pub(crate) fn write<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let b = unsafe { byte_array(a[1] as O) }.to_vec();
-    write_bytes(rt, a[0] as O, &b)
-}
-pub(crate) fn flush<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let r = match handle(rt, a[0] as O) {
-        Handle::File(f) => f.get_mut().flush(),
-        Handle::In(f) => f.flush(),
-        _ => Ok(()),
-    };
-    match r {
-        Ok(()) => ok(bx(0)),
-        Err(e) => err(e),
+crate::prim! {
+    pub(crate) fn put_str(rt, h: Ref, s: Ref, _w: Erased) -> Obj {
+        let b = unsafe { str_bytes(s.raw()) }.to_vec();
+        write_bytes(rt, h, &b)
     }
 }
-// `IO.FS.Handle.read (h : @&) (n : USize)`: at most `n` bytes, empty at the end.
-pub(crate) fn read<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let mut buf = vec![0u8; a[1] as usize];
-    let r = match handle(rt, a[0] as O) {
-        Handle::File(f) => f.read(&mut buf),
-        Handle::Out(f) => f.read(&mut buf),
-        Handle::Err(f) => f.read(&mut buf),
-        _ => Ok(0),
-    };
-    match r {
-        Ok(n) => ok(mk_byte_array(&buf[..n])),
-        Err(e) => err(e),
+crate::prim! {
+    pub(crate) fn write(rt, h: Ref, b: Ref, _w: Erased) -> Obj {
+        let b = unsafe { byte_array(b.raw()) }.to_vec();
+        write_bytes(rt, h, &b)
     }
 }
-pub(crate) fn get_line<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let mut s = Vec::new();
-    let r = match handle(rt, a[0] as O) {
-        Handle::File(f) => f.read_until(b'\n', &mut s),
-        Handle::Out(f) => std::io::BufReader::new(f).read_until(b'\n', &mut s),
-        _ => Ok(0),
-    };
-    match r {
-        Ok(_) => ok(super::string::mk_string_bytes(&s)),
-        Err(e) => err(e),
-    }
-}
-pub(crate) fn is_tty<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    Ok(0)
-}
-pub(crate) fn unit_ok<H: Host>(_: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    ok(bx(0))
-}
-pub(crate) fn create_temp_file<H: Host>(rt: &mut Rt<H>, _: &[u64]) -> R<u64> {
-    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = std::env::temp_dir();
-    for _ in 0..100 {
-        let k = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let p = dir.join(format!("leap-meta-{}-{k}", std::process::id()));
-        if let Ok(f) = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&p) {
-            let h = handle_obj(rt, Handle::File(std::io::BufReader::new(f)));
-            let pair = unsafe {
-                let pr = alloc_ctor(0, 2, 0);
-                ctor_set(pr, 0, h);
-                ctor_set(pr, 1, mk_string(&p.to_string_lossy()));
-                pr
-            };
-            return ok(pair);
+crate::prim! {
+    pub(crate) fn flush(rt, h: Ref, _w: Erased) -> Obj {
+        let r = match handle(rt, h.raw()) {
+            Handle::Std(1) => std::io::stdout().flush(),
+            Handle::Std(2) => std::io::stderr().flush(),
+            Handle::File(f) => f.get_mut().flush(),
+            Handle::In(f) => f.flush(),
+            _ => Ok(()),
+        };
+        match r {
+            Ok(()) => ok(bx(0)),
+            Err(e) => err(e),
         }
     }
-    err("could not create a temporary file")
 }
-pub(crate) fn remove_file<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    match std::fs::remove_file(unsafe { str_ref(a[0] as O) }) {
-        Ok(()) => ok(bx(0)),
-        Err(e) => err(e),
+crate::prim! {
+    /// `IO.FS.Handle.read (h : @&) (n : USize)`: at most `n` bytes, empty at the end.
+    pub(crate) fn read(rt, h: Ref, n: usize, _w: Erased) -> Obj {
+        let mut buf = vec![0u8; n];
+        let r = match handle(rt, h.raw()) {
+            Handle::Std(0) => std::io::stdin().read(&mut buf),
+            Handle::File(f) => f.read(&mut buf),
+            Handle::Out(f) => f.read(&mut buf),
+            Handle::Err(f) => f.read(&mut buf),
+            _ => Ok(0),
+        };
+        match r {
+            Ok(n) => ok(mk_byte_array(&buf[..n])),
+            Err(e) => err(e),
+        }
     }
 }
-/// `System.FilePath.metadata`: `IO.FS.Metadata` { accessed, modified; byteSize, numLinks, type }.
-pub(crate) fn metadata<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let p = unsafe { str_ref(a[0] as O) };
-    let m = match std::fs::metadata(p) {
-        Ok(m) => m,
-        Err(e) => return err(format!("{p}: {e}")),
-    };
-    let time = |t: std::io::Result<std::time::SystemTime>| unsafe {
-        let d = t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
-        let st = alloc_ctor(0, 1, 4);
-        ctor_set(st, 0, super::num::mk_int_i64(d.as_secs() as i64));
-        *(ctor_scalar(st, 1, 0) as *mut u32) = d.subsec_nanos();
-        st
-    };
-    unsafe {
-        let md = alloc_ctor(0, 2, 17);
-        ctor_set(md, 0, time(m.accessed()));
-        ctor_set(md, 1, time(m.modified()));
-        *(ctor_scalar(md, 2, 0) as *mut u64) = m.len();
-        *(ctor_scalar(md, 2, 8) as *mut u64) = 1;
-        *ctor_scalar(md, 2, 16) = if m.is_dir() { 0 } else if m.is_file() { 1 } else { 3 };
-        ok(md)
+crate::prim! {
+    pub(crate) fn get_line(rt, h: Ref, _w: Erased) -> Obj {
+        let mut s = Vec::new();
+        let r = match handle(rt, h.raw()) {
+            Handle::Std(0) => std::io::stdin().lock().read_until(b'\n', &mut s),
+            Handle::File(f) => f.read_until(b'\n', &mut s),
+            Handle::Out(f) => std::io::BufReader::new(f).read_until(b'\n', &mut s),
+            _ => Ok(0),
+        };
+        match r {
+            Ok(_) => ok(super::string::mk_string_bytes(&s)),
+            Err(e) => err(e),
+        }
+    }
+}
+crate::prim! {
+    pub(crate) fn is_tty(rt, h: Ref, _w: Erased) -> bool {
+        Ok(match handle(rt, h.raw()) {
+            Handle::Std(fd) => unsafe { libc::isatty(*fd) == 1 },
+            _ => false,
+        })
     }
 }
 
-/// `IO.Process.spawn (args)`: `SpawnArgs` { stdio config; cmd, args, cwd, env; inheritEnv, setsid }.
-pub(crate) fn spawn<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let sa = a[0] as O;
-    unsafe {
-        let cfg = ctor_get(sa, 0);
-        let mode = |i: usize| *ctor_scalar(cfg, 0, i);
-        let cmd = str_ref(ctor_get(sa, 1)).to_string();
-        let args_arr = ctor_get(sa, 2);
-        let args: Vec<String> = (0..array_size(args_arr)).map(|i| str_ref(array_get(args_arr, i)).to_string()).collect();
-        let mut c = std::process::Command::new(&cmd);
-        c.args(&args);
-        let cwd = ctor_get(sa, 3);
-        if !is_scalar(cwd) {
-            c.current_dir(str_ref(ctor_get(cwd, 0)));
-        }
-        let stdio = |m: u8| match m {
-            0 => std::process::Stdio::piped(),
-            1 => std::process::Stdio::inherit(),
-            _ => std::process::Stdio::null(),
-        };
-        c.stdin(stdio(mode(0))).stdout(stdio(mode(1))).stderr(stdio(mode(2)));
-        let counter = Counter::start();
-        let mut child = match c.spawn() {
-            Ok(ch) => ch,
-            Err(e) => {
-                counter.close();
-                return err(format!("{cmd}: {e}"));
-            }
-        };
-        let pid = child.id();
-        let h_in = match child.stdin.take() {
-            Some(s) => handle_obj(rt, Handle::In(s)),
-            None => bx(0),
-        };
-        let h_out = match child.stdout.take() {
-            Some(s) => handle_obj(rt, Handle::Out(s)),
-            None => bx(0),
-        };
-        let h_err = match child.stderr.take() {
-            Some(s) => handle_obj(rt, Handle::Err(s)),
-            None => bx(0),
-        };
-        rt.io.children.push((pid, child, counter));
-        let ch = alloc_ctor(0, 3, 4);
-        ctor_set(ch, 0, h_in);
-        ctor_set(ch, 1, h_out);
-        ctor_set(ch, 2, h_err);
-        *(ctor_scalar(ch, 3, 0) as *mut u32) = pid;
-        ok(ch)
+/// The current standard stream `fd` (0 input, 1 output, 2 error): at first Lean's `IO.FS.Stream.ofHandle` of the
+/// process's own, as the runtime's initial streams are.
+fn std_stream<H: Host>(rt: &mut Rt<H>, fd: i32) -> R<Obj> {
+    if let Some(s) = &rt.io.streams[fd as usize] {
+        return Ok(s.clone());
+    }
+    let h = handle_obj(rt, Handle::Std(fd));
+    let of_handle = rt.find_str("IO.FS.Stream.ofHandle").ok_or_else(|| crate::interp::Trap("IO.FS.Stream.ofHandle is not loaded".into()))?;
+    let s = unsafe { Obj::from_raw(rt.call(of_handle, &[h as u64])? as O) };
+    rt.io.streams[fd as usize] = Some(s.clone());
+    Ok(s)
+}
+
+/// Make `s` the standard stream `fd`; the one it replaces.
+fn set_std_stream<H: Host>(rt: &mut Rt<H>, fd: i32, s: Obj) -> R<Obj> {
+    let previous = std_stream(rt, fd)?;
+    rt.io.streams[fd as usize] = Some(s);
+    Ok(previous)
+}
+
+crate::prim! {
+    pub(crate) fn get_stdin(rt, _w: Erased) -> Obj {
+        std_stream(rt, 0)
     }
 }
-fn child_pid(ch: O) -> u32 {
-    unsafe { *(ctor_scalar(ch, 3, 0) as *const u32) }
+crate::prim! {
+    pub(crate) fn get_stdout(rt, _w: Erased) -> Obj {
+        std_stream(rt, 1)
+    }
+}
+crate::prim! {
+    pub(crate) fn get_stderr(rt, _w: Erased) -> Obj {
+        std_stream(rt, 2)
+    }
+}
+crate::prim! {
+    pub(crate) fn set_stdin(rt, s: Obj, _w: Erased) -> Obj {
+        set_std_stream(rt, 0, s)
+    }
+}
+crate::prim! {
+    pub(crate) fn set_stdout(rt, s: Obj, _w: Erased) -> Obj {
+        set_std_stream(rt, 1, s)
+    }
+}
+crate::prim! {
+    pub(crate) fn set_stderr(rt, s: Obj, _w: Erased) -> Obj {
+        set_std_stream(rt, 2, s)
+    }
+}
+crate::prim! {
+    /// `IO.FS.Handle.lock (h : @&) (exclusive)` and `tryLock`: no other process locks the files.
+    pub(crate) fn handle_lock(rt, _h: Ref, _exclusive: u8, _w: Erased) -> Obj {
+        ok(bx(0))
+    }
+}
+crate::prim! {
+    pub(crate) fn handle_unlock(rt, _h: Ref, _w: Erased) -> Obj {
+        ok(bx(0))
+    }
+}
+crate::prim! {
+    pub(crate) fn create_temp_file(rt, _w: Erased) -> Obj {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir();
+        for _ in 0..100 {
+            let k = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let p = dir.join(format!("leap-meta-{}-{k}", std::process::id()));
+            if let Ok(f) = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&p) {
+                let h = handle_obj(rt, Handle::File(std::io::BufReader::new(f)));
+                let pair = unsafe {
+                    let pr = alloc_ctor(0, 2, 0);
+                    ctor_set(pr, 0, h);
+                    ctor_set(pr, 1, mk_string(&p.to_string_lossy()));
+                    pr
+                };
+                return ok(pair);
+            }
+        }
+        err("could not create a temporary file")
+    }
+}
+crate::prim! {
+    pub(crate) fn remove_file(rt, path: Ref, _w: Erased) -> Obj {
+        match std::fs::remove_file(path.str()) {
+            Ok(()) => ok(bx(0)),
+            Err(e) => err(e),
+        }
+    }
+}
+crate::prim! {
+    /// `System.FilePath.metadata`: `IO.FS.Metadata` { accessed, modified; byteSize, numLinks, type }.
+    pub(crate) fn metadata(rt, path: Ref, _w: Erased) -> Obj {
+        let p = path.str();
+        let m = match std::fs::metadata(p) {
+            Ok(m) => m,
+            Err(e) => return err(format!("{p}: {e}")),
+        };
+        let time = |t: std::io::Result<std::time::SystemTime>| unsafe {
+            let d = t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).unwrap_or_default();
+            let st = alloc_ctor(0, 1, 4);
+            ctor_set(st, 0, super::num::mk_int_i64(d.as_secs() as i64));
+            *(ctor_scalar(st, 1, 0) as *mut u32) = d.subsec_nanos();
+            st
+        };
+        unsafe {
+            let md = alloc_ctor(0, 2, 17);
+            ctor_set(md, 0, time(m.accessed()));
+            ctor_set(md, 1, time(m.modified()));
+            *(ctor_scalar(md, 2, 0) as *mut u64) = m.len();
+            *(ctor_scalar(md, 2, 8) as *mut u64) = 1;
+            *ctor_scalar(md, 2, 16) = if m.is_dir() { 0 } else if m.is_file() { 1 } else { 3 };
+            ok(md)
+        }
+    }
+}
+
+crate::prim! {
+    /// `IO.Process.spawn (args)`: `SpawnArgs` { stdio config; cmd, args, cwd, env; inheritEnv, setsid }.
+    pub(crate) fn spawn(rt, spawn_args: Obj, _w: Erased) -> Obj {
+        let sa = spawn_args.borrow().raw();
+        unsafe {
+            let cfg = ctor_get(sa, 0);
+            let mode = |i: usize| *ctor_scalar(cfg, 0, i);
+            let cmd = str_ref(ctor_get(sa, 1)).to_string();
+            let args_arr = ctor_get(sa, 2);
+            let args: Vec<String> = (0..array_size(args_arr)).map(|i| str_ref(array_get(args_arr, i)).to_string()).collect();
+            let mut c = std::process::Command::new(&cmd);
+            c.args(&args);
+            let cwd = ctor_get(sa, 3);
+            if !is_scalar(cwd) {
+                c.current_dir(str_ref(ctor_get(cwd, 0)));
+            }
+            let stdio = |m: u8| match m {
+                0 => std::process::Stdio::piped(),
+                1 => std::process::Stdio::inherit(),
+                _ => std::process::Stdio::null(),
+            };
+            c.stdin(stdio(mode(0))).stdout(stdio(mode(1))).stderr(stdio(mode(2)));
+            let counter = Counter::start();
+            let mut child = match c.spawn() {
+                Ok(ch) => ch,
+                Err(e) => {
+                    counter.close();
+                    return err(format!("{cmd}: {e}"));
+                }
+            };
+            let pid = child.id();
+            let h_in = match child.stdin.take() {
+                Some(s) => handle_obj(rt, Handle::In(s)),
+                None => bx(0),
+            };
+            let h_out = match child.stdout.take() {
+                Some(s) => handle_obj(rt, Handle::Out(s)),
+                None => bx(0),
+            };
+            let h_err = match child.stderr.take() {
+                Some(s) => handle_obj(rt, Handle::Err(s)),
+                None => bx(0),
+            };
+            rt.io.children.push((pid, child, counter));
+            let ch = alloc_ctor(0, 3, 4);
+            ctor_set(ch, 0, h_in);
+            ctor_set(ch, 1, h_out);
+            ctor_set(ch, 2, h_err);
+            *(ctor_scalar(ch, 3, 0) as *mut u32) = pid;
+            ok(ch)
+        }
+    }
+}
+fn child_pid(ch: Ref) -> u32 {
+    unsafe { *(ctor_scalar(ch.raw(), 3, 0) as *const u32) }
 }
 /// The exit code Lean reports: the status, or 128 plus the signal.
 fn exit_code(s: std::process::ExitStatus) -> u32 {
@@ -321,55 +418,64 @@ fn finish<H: Host>(rt: &mut Rt<H>, i: usize) {
     rt.io.child_instructions += counter.close();
     rt.io.child_runs += 1;
 }
-// `Child.wait (cfg : @&) (child : @&)`.
-pub(crate) fn child_wait<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let pid = child_pid(a[1] as O);
-    let Some(i) = rt.io.children.iter().position(|c| c.0 == pid) else { return err("no such child process") };
-    let r = rt.io.children[i].1.wait();
-    finish(rt, i);
-    match r {
-        Ok(s) => ok(bx(exit_code(s) as usize)),
-        Err(e) => err(e),
-    }
-}
-// `Child.tryWait (cfg : @&) (child : @&)`: `Option UInt32`.
-pub(crate) fn child_try_wait<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let pid = child_pid(a[1] as O);
-    let Some(i) = rt.io.children.iter().position(|c| c.0 == pid) else { return err("no such child process") };
-    match rt.io.children[i].1.try_wait() {
-        Ok(Some(s)) => {
-            finish(rt, i);
-            let some = unsafe {
-                let o = alloc_ctor(1, 1, 0);
-                ctor_set(o, 0, bx(exit_code(s) as usize));
-                o
-            };
-            ok(some)
+crate::prim! {
+    /// `Child.wait (cfg : @&) (child : @&)`.
+    pub(crate) fn child_wait(rt, _cfg: Ref, child: Ref, _w: Erased) -> Obj {
+        let pid = child_pid(child);
+        let Some(i) = rt.io.children.iter().position(|c| c.0 == pid) else { return err("no such child process") };
+        let r = rt.io.children[i].1.wait();
+        finish(rt, i);
+        match r {
+            Ok(s) => ok(bx(exit_code(s) as usize)),
+            Err(e) => err(e),
         }
-        Ok(None) => ok(bx(0)),
-        Err(e) => err(e),
     }
 }
-pub(crate) fn child_kill<H: Host>(rt: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let pid = child_pid(a[1] as O);
-    if let Some(i) = rt.io.children.iter().position(|c| c.0 == pid) {
-        let _ = rt.io.children[i].1.kill();
+crate::prim! {
+    /// `Child.tryWait (cfg : @&) (child : @&)`: `Option UInt32`.
+    pub(crate) fn child_try_wait(rt, _cfg: Ref, child: Ref, _w: Erased) -> Obj {
+        let pid = child_pid(child);
+        let Some(i) = rt.io.children.iter().position(|c| c.0 == pid) else { return err("no such child process") };
+        match rt.io.children[i].1.try_wait() {
+            Ok(Some(s)) => {
+                finish(rt, i);
+                let some = unsafe {
+                    let o = alloc_ctor(1, 1, 0);
+                    ctor_set(o, 0, bx(exit_code(s) as usize));
+                    o
+                };
+                ok(some)
+            }
+            Ok(None) => ok(bx(0)),
+            Err(e) => err(e),
+        }
     }
-    ok(bx(0))
 }
-pub(crate) fn child_pid_prim<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    let pid = child_pid(a[1] as O);
-    dec(a[1] as O);
-    Ok(pid as u64)
+crate::prim! {
+    pub(crate) fn child_kill(rt, _cfg: Ref, child: Ref, _w: Erased) -> Obj {
+        let pid = child_pid(child);
+        if let Some(i) = rt.io.children.iter().position(|c| c.0 == pid) {
+            let _ = rt.io.children[i].1.kill();
+        }
+        ok(bx(0))
+    }
 }
-pub(crate) fn get_env<H: Host>(_: &mut Rt<H>, a: &[u64]) -> R<u64> {
-    match std::env::var(unsafe { str_ref(a[0] as O) }) {
-        Ok(v) => unsafe {
-            let s = alloc_ctor(1, 1, 0);
-            ctor_set(s, 0, mk_string(&v));
-            Ok(s as u64)
-        },
-        Err(_) => Ok(bx(0) as u64),
+crate::prim! {
+    /// `Child.pid (cfg : @&) (child)`.
+    pub(crate) fn child_pid_prim(rt, _cfg: Ref, child: Obj) -> u32 {
+        Ok(child_pid(child.borrow()))
+    }
+}
+crate::prim! {
+    pub(crate) fn get_env(rt, name: Ref, _w: Erased) -> Obj {
+        match std::env::var(name.str()) {
+            Ok(v) => unsafe {
+                let s = alloc_ctor(1, 1, 0);
+                ctor_set(s, 0, mk_string(&v));
+                Ok(Obj::from_raw(s))
+            },
+            Err(_) => Ok(Obj::scalar(0)),
+        }
     }
 }
 

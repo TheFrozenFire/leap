@@ -52,6 +52,10 @@
 + /projects/CompPoly/***
 + /projects/CompStark/***
 + /projects/lean4-core/***
++ /lean4-src/
++ /lean4-src/tests/***
++ /lean-tests/
++ /lean-tests/inputs/***
 + /aeneas-lib/
 + /aeneas-lib/.git/***
 + /aeneas-lib/backends/

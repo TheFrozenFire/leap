@@ -300,8 +300,15 @@ impl HashCache {
     }
 }
 
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
+/// `b` in lowercase hexadecimal.
+pub fn hex(b: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut s = Vec::with_capacity(2 * b.len());
+    for &x in b {
+        s.push(DIGITS[(x >> 4) as usize]);
+        s.push(DIGITS[(x & 15) as usize]);
+    }
+    String::from_utf8(s).unwrap()
 }
 
 fn unhex(s: &str) -> Option<[u8; 32]> {
@@ -641,10 +648,10 @@ impl<H: Host> Rt<H> {
     pub fn load_native(&mut self, lib: &std::path::Path, image: &mut dyn FnMut(O) -> Option<Image>) -> Result<Loaded, String> {
         if self.native.is_none() {
             let mut st = State::new::<H>();
-            st.by_decl = self.fns.iter().enumerate()
+            st.by_decl.reserve(self.fns.len());
+            st.by_decl.extend(self.fns.iter().enumerate()
                 .filter(|(_, fun)| matches!(fun.kind, Kind::Ir) && !fun.host && fun.native.is_none())
-                .filter_map(|(f, fun)| Some((fun.head.as_ref()?.source() as usize, f as u32)))
-                .collect();
+                .filter_map(|(f, fun)| Some((fun.head.as_ref()?.source() as usize, f as u32))));
             self.native = Some(st);
         }
         let path = std::ffi::CString::new(lib.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;

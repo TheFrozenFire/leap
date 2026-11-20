@@ -104,12 +104,6 @@ def coreOptions (ctx : Core.Context) : Options := ctx.options
 
 def commandOptions (s : Command.State) : Options := s.scopes.head!.opts
 
-/-- Whether the innermost scope of `s` is public (`applyDerivingHandlers` makes it private for a private type). -/
-def commandScopePublic (s : Command.State) : Bool := s.scopes.head!.isPublic
-
-def commandScopeExpose (s : Command.State) : Bool :=
-  s.scopes.head!.attrs.any (· matches `(Parser.Term.attrInstance| expose))
-
 /-- The text of message `m` in environment `env` with options `opts`, which its lazy parts read. -/
 def msgString (env : Environment) (opts : Options) (m : MessageData) : IO String :=
   (MessageData.withContext { env, mctx := {}, lctx := {}, opts } m).toString
@@ -317,40 +311,57 @@ structure FrameSpec where
   isMetaSection : Bool
   isPublic : Bool
   expose : Bool
-  /-- The scope's section variables (`variable`): names, types and kinds, as `sectionVarDecls` takes them. -/
-  varNames : Array Name
-  varTypes : Array Syntax
-  varKinds : Array Nat
+  /-- The scope's section variables: its `variable` binders as written (`Scope.varDecls`) and their unique names. -/
+  varDecls : Array Syntax
   varUIds : Array Name
+  /-- The header the scope was opened with (`Scope.header`) and, for a command's frame, the scopes around it,
+  innermost first. -/
+  scopeHeader : String
+  includedVars : List Name
+  omittedVars : List Name
+  outerScopes : List Command.Scope
 
-open Parser.Term in
-/-- One binder per section variable: its name, type and kind (binder info `0`…`3` times two, plus one for an anonymous
-instance binder `[C]`). -/
-def sectionVarDecls (names : Array Name) (types : Array Syntax) (kinds : Array Nat) :
-    Array (TSyntax ``Parser.Term.bracketedBinder) := Unhygienic.run do
-  let mut out := #[]
-  for h : i in [:names.size] do
-    let id := mkIdent names[i]
-    let t : Term := ⟨types[i]!⟩
-    let k := kinds[i]!
-    let b ← match k / 2 with
-      | 1 => `(bracketedBinderF| {$id : $t})
-      | 2 => `(bracketedBinderF| ⦃$id : $t⦄)
-      | 3 => if k % 2 == 1 then `(bracketedBinderF| [$t]) else `(bracketedBinderF| [$id : $t])
-      | _ => `(bracketedBinderF| ($id : $t))
-    out := out.push b
-  return out
+/-- A command scope from the native elaborator's parts. -/
+def mkScope (header : String) (opts : Options) (currNamespace : Name) (openDecls : List OpenDecl)
+    (levelNames : List Name) (varDecls : Array Syntax) (varUIds : Array Name) (includedVars omittedVars : List Name)
+    (isNoncomputable isPublic isMeta expose : Bool) : Command.Scope :=
+  { header, opts, currNamespace, openDecls, levelNames, varDecls := varDecls.map (⟨·⟩), varUIds, includedVars,
+    omittedVars, isNoncomputable, isPublic, isMeta,
+    attrs := if expose then [Unhygienic.run `(Parser.Term.attrInstance| expose)] else [] }
+
+/-- The literal `set_option` writes for option value `v`, of the kinds it takes. -/
+def optionLiteral? : DataValue → Option String
+  | .ofBool b => some (toString b)
+  | .ofNat n => some (toString n)
+  | .ofString s => some s.quote
+  | _ => none
+
+/-- A command scope's parts for the native elaborator, as `mkScope` takes them; its options as `set_option` literals of
+the values that differ from `base`'s. -/
+def scopeParts (base : Options) (s : Command.Scope) :
+    String × Array (String × String) × Name × List OpenDecl × List Name × Array Syntax × Array Name × List Name ×
+      List Name × Bool × Bool × Bool × Bool :=
+  let opts := Id.run do
+    let mut acc := #[]
+    for (k, v) in s.opts do
+      if base.find k != some v then
+        if let some l := optionLiteral? v then
+          acc := acc.push (k.toString, l)
+    return acc
+  (s.header, opts, s.currNamespace, s.openDecls, s.levelNames, s.varDecls.map (·.raw), s.varUIds, s.includedVars,
+    s.omittedVars, s.isNoncomputable, s.isPublic, s.isMeta,
+    s.attrs.any fun a => a matches `(Parser.Term.attrInstance| expose))
 
 /-- `FrameSpec`'s constructor, which the native elaborator calls. -/
 def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainModule currNamespace : Name)
     (openDecls : List OpenDecl) (nextMacroScope : Nat) (namePrefix : Name) (ref : Syntax) (lctx : LocalContext)
     (localInstances : LocalInstances) (mctx : MetavarContext) (configKey : UInt64) (declName? : Option Name)
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
-    (varNames : Array Name) (varTypes : Array Syntax) (varKinds : Array Nat) (varUIds : Array Name)
-    (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
+    (varDecls : Array Syntax) (varUIds : Array Name) (scopeHeader : String) (includedVars omittedVars : List Name)
+    (outerScopes : List Command.Scope) (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, expose, varNames, varTypes, varKinds, varUIds }
+    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, scopeHeader, includedVars, omittedVars, outerScopes }
 
 /-- A run's options with the limits `Core.Context` reads from them. -/
 structure FrameOptions where
@@ -469,7 +480,7 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
       nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], infoTrees := #[] }
 
 /-- What exception `e` is, for the native caller: an error (0) with its message, a postponement (1), a stuck
-unification (2), a rejected syntax (3), an abort after logged errors (4), or another internal exception (5), named. -/
+unification (2), a rejected syntax (3), an abort after logged errors (4), another internal exception (5), named, or a tactic abort (6). -/
 def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat × String) := do
   match e with
   | .error .. => return (0, ← msgString env opts e.toMessageData)
@@ -477,6 +488,7 @@ def exceptionInfo (env : Environment) (opts : Options) (e : Exception) : IO (Nat
     if id == postponeExceptionId then return (1, "")
     if id == isDefEqStuckExceptionId then return (2, "")
     if id == unsupportedSyntaxExceptionId then return (3, "")
+    if id == abortTacticExceptionId then return (6, "")
     if Lean.Elab.isAbortExceptionId id then return (4, "")
     return (5, s!"internal exception {← id.getName}")
 
@@ -504,6 +516,33 @@ def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String)
       (← addMessageContext msg)
     msg.toString
 
+def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
+  throwError m!"Type mismatch: Hypothesis `{fvar}` " ++
+    (← mkHasTypeButIsExpectedMsg actual annotated (trailing? := "due to the provided type annotation"))
+
+def throwSubstInvalidEq (goal type : Expr) : MetaM Unit :=
+  throwTacticEx `subst goal.mvarId!
+    m!"invalid equality proof, it is not of the form (x = t) or (t = x){indentExpr type}"
+
+/-- The goals at the end of a tactic exception, in the active printing and naming context. -/
+def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
+  runFrame s do
+    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
+      (← addMessageContext (goalsToMessageData goals))
+    msg.toString
+
+/-- Print and log a native placeholder or implicit-argument diagnostic in its registration context. -/
+def logUnassignedMVar (s : FrameSpec) (lead : String) (goal : MVarId) (app? : Option Expr) (extra : String) :
+    IO (Out Unit) :=
+  runFrame s do
+    let mut msg : MessageData := lead
+    if let some app := app? then
+      msg := msg ++ indentExpr app.setAppPPExplicitForExposingMVars
+    msg := msg ++ Format.line ++ "context:" ++ Format.line ++ MessageData.ofGoal goal
+    if !extra.isEmpty then msg := msg.composePreservingKind extra
+    if app?.isNone then msg := .tagged `Elab.synthPlaceholder msg
+    logErrorAt s.ref msg
+
 /-- Goal diagnostics use Lean's delaborator and formatter, independently of the imported environment's printer. -/
 def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) := do
   let fns : PPFns := {
@@ -519,16 +558,21 @@ def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out Strin
         (← addMessageContext m!"unsolved goals\n{goalsToMessageData goals}")
       msg.toString
 
-/-- The tactic elaborator `tac` (the declaration `elaborator`) on `stx` for `goals`, as `Tactic.run` runs a tactic: the
-goals it leaves, also after an abort. -/
-def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) :
-    IO (Out (List MVarId)) :=
+/-- Run one tactic elaborator. Both a tactic abort and normal completion carry the goals at exit. -/
+inductive TacticResult where
+  | done (goals : List MVarId)
+  | aborted (goals : List MVarId)
+
+def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) (recover : Bool) :
+    IO (Out TacticResult) :=
   runFrame s do
     markTermStateRoot
-    let run : Tactic.TacticM (List MVarId) :=
-      try tac stx; Tactic.getUnsolvedGoals
-      catch ex => if isAbortTacticException ex then Tactic.getUnsolvedGoals else throw ex
-    run.run { elaborator } |>.run' { goals }
+    let run : Tactic.TacticM TacticResult := Tactic.tryCatch
+      (do tac stx; return .done (← Tactic.getUnsolvedGoals))
+      fun ex => do
+        if isAbortTacticException ex then return .aborted (← Tactic.getGoals)
+        throw ex
+    run.run { elaborator, recover } |>.run' { goals }
 
 /-- The term elaborator `elabFn` on `stx` with expected type `expectedType?`: the term, its metavariables
 instantiated; the synthetic metavariables it leaves pending go back to the native caller (`Out.pending`). -/
@@ -656,6 +700,10 @@ def mkStuckException (_ : Unit) : Exception :=
 def mkPostponeException (_ : Unit) : Exception :=
   .internal postponeExceptionId
 
+/-- The internal exception that stops tactic execution after diagnostics have been logged. -/
+def mkAbortTacticException (_ : Unit) : Exception :=
+  .internal abortTacticExceptionId
+
 /-- The restart requested by an auto-bound identifier in a native term callback. -/
 def mkAutoBoundException (n : Name) : Exception :=
   .internal Elab.autoBoundImplicitExceptionId <| KVMap.empty.insert `localId n
@@ -735,24 +783,27 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     snap? := none, cancelTk? := none }
   let st : Command.State := { Command.mkState s.env {} opts with
     messages := ← currentMessages
-    scopes := [{
-      header := "", opts, currNamespace := s.currNamespace, openDecls := s.openDecls,
-      levelNames := s.levelNames, isPublic := s.isPublic, isMeta := s.isMetaSection,
-      attrs := if s.expose then [Unhygienic.run `(Parser.Term.attrInstance| expose)] else [],
-      isNoncomputable := s.isNoncomputableSection, varDecls := sectionVarDecls s.varNames s.varTypes s.varKinds,
-      varUIds := s.varUIds }]
+    scopes := mkScope s.scopeHeader opts s.currNamespace s.openDecls s.levelNames s.varDecls s.varUIds s.includedVars s.omittedVars
+      s.isNoncomputableSection s.isPublic s.isMetaSection s.expose :: s.outerScopes
     nextMacroScope := s.nextMacroScope + 1, ngen := { namePrefix := s.namePrefix } }
   return (ctx, st)
+
+unsafe def sameScopesUnsafe (a b : List Command.Scope) : Bool := ptrAddrUnsafe a == ptrAddrUnsafe b
+
+/-- Whether `a` is the list `b` itself (the scopes a command left unchanged). -/
+@[implemented_by sameScopesUnsafe] opaque sameScopes (a b : List Command.Scope) : Bool
 
 /-- Run the command elaborator `cmd` on `stx` in the frame `s`: the environment it leaves, the next macro scope and the
 info trees it recorded (holes filled in), or `none` when it rejects the syntax (`unsupportedSyntax`, whose state `elabCommandUsing` discards). A command that
 throws leaves the state it threw in, its exception logged, as Lean's command loop runs it (`withLogging`); its
 message log is returned to the caller. -/
 def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
-    IO (Option (Environment × Nat × Array Elab.InfoTree)) := do
+    IO (Option (Environment × Nat × Array Elab.InfoTree × Option (List Command.Scope))) := do
   let (ctx, st) ← s.command
+  let scopes0 := st.scopes
   let initial := st.messages
-  let run : Command.CommandElabM Bool := try cmd stx; pure true catch ex =>
+  -- `elabCommand`'s `addTraceAsMessages`: the command's traces become its messages, whatever it throws.
+  let run : Command.CommandElabM Bool := try (try cmd stx finally addTraceAsMessages); pure true catch ex =>
     if let .internal id _ := ex then
       if id == unsupportedSyntaxExceptionId then return false
     logException ex
@@ -761,11 +812,13 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
   | .ok (false, _) => return none
   | .ok (true, st) =>
     commitMessages initial st.messages st.env st.scopes.head!.opts
-    return some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment))
+    -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
+    let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes
+    return some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment), scopes)
   | .error e =>
     let msg : Message := { fileName := ctx.fileName, pos := ⟨1, 0⟩, severity := .error, data := e.toMessageData }
     commitMessages initial (initial.add msg) s.env st.scopes.head!.opts
-    return some (s.env, s.nextMacroScope, #[])
+    return some (s.env, s.nextMacroScope, #[], none)
 
 /-! Records of what a command adds to extensions, in the format of the term-elab exporter's `meta` records
 (`bench/term-elab/TermElab.lean`), which the engine takes up. -/
@@ -868,7 +921,7 @@ command and `applyAttributesCore` runs the handler: under `withExporting` unless
 private, naming auxiliary declarations with the declaration name generator `auxPrefix`, `auxIdx`, `auxParents`
 (`decl`'s, under `withDeclName decl`). -/
 def runAttribute (s : FrameSpec) (attrName decl : Name) (stx : Syntax) (kind : AttributeKind) (auxPrefix : Name)
-    (auxIdx : Nat) (auxParents : List Nat) : IO (Option (Environment × Nat × Array Elab.InfoTree)) :=
+    (auxIdx : Nat) (auxParents : List Nat) : IO (Option (Environment × Nat × Array Elab.InfoTree × Option (List Command.Scope))) :=
   runCommand s (fun _ => do
       let attr ← ofExcept (getAttributeImpl (← getEnv) attrName)
       Command.liftCoreM <| withExporting (isExporting := kind != .local && !isPrivateName decl) do
@@ -1868,7 +1921,8 @@ def realizationNativeOptions (opts : Options) : Array String := #[
   toString (maxSynthPendingDepth.get opts), toString (autoImplicit.get opts),
   toString (relaxedAutoImplicit.get opts), toString (Elab.Term.«match».ignoreUnusedAlts.get opts),
   toString (Elab.async.get opts), toString (maxHeartbeats.get opts),
-  toString (synthInstance.maxHeartbeats.get opts), toString (backward.inferInstanceAs.wrap.reuseSubInstances.get opts)]
+  toString (synthInstance.maxHeartbeats.get opts), toString (backward.inferInstanceAs.wrap.reuseSubInstances.get opts),
+  toString (Lean.Meta.tactic.hygienic.get opts)]
 
 /-- Run a realization callback with the native state belonging to its saved environment. -/
 @[extern "leap_realize_value_isolated"]

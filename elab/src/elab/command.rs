@@ -175,26 +175,24 @@ impl<C: Core> Elab<C> {
         self.lean_meta_compile()?;
         let parsers = std::mem::take(&mut self.after_compile_parsers);
         self.lean_meta_parser_entries(&parsers)?;
+        self.publish_pending_entries();
         // Each in the context it was applied in, a declaration's continuing its name generator.
         let mut last: Option<(Name, Vec<usize>, usize)> = None;
-        for (decl, inst, name, ctx) in std::mem::take(&mut self.after_compile) {
+        for (decl, inst, ctx) in std::mem::take(&mut self.after_compile) {
             let idx = match &last {
                 Some((b, p, i)) if *b == ctx.aux_name_base && *p == ctx.aux_name_parents => (*i).max(ctx.aux_name_idx),
                 _ => ctx.aux_name_idx,
             };
-            let saved = (self.decl_attrs, self.aux_name_base, self.aux_name_idx, std::mem::take(&mut self.aux_name_parents), self.exporting());
+            let saved = (self.decl_attrs, self.aux_name_base, self.aux_name_idx, std::mem::take(&mut self.aux_name_parents));
             (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) =
                 (ctx.decl_attrs, ctx.aux_name_base, idx, ctx.aux_name_parents.clone());
-            self.set_exporting(ctx.exporting);
             let before = self.aux_decls.len();
-            let r = self.lean_attribute(decl, &inst, &name).and_then(|()| self.commit_aux_since(before));
+            let r = self.apply_attr(decl, &inst).and_then(|()| self.commit_aux_since(before));
             last = Some((ctx.aux_name_base, ctx.aux_name_parents, self.aux_name_idx));
-            let exporting;
-            (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents, exporting) = saved;
-            self.set_exporting(exporting);
+            (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) = saved;
             r?;
+            self.publish_pending_entries();
         }
-        self.publish_pending_entries();
         Ok(())
     }
 
@@ -315,6 +313,7 @@ impl<C: Core> Elab<C> {
         self.module_file = module_file;
         self.scope = Scope::default();
         self.scopes.clear();
+        self.scope_generation += 1;
         self.equation_views.new_file(&self.m.info().red);
         self.async_realized.clear();
         self.branch_only_realized.clear();
@@ -1360,6 +1359,10 @@ impl<C: Core> Elab<C> {
             for a in attrs {
                 let a = me.expand_attr_instance(a)?;
                 if me.attr_after_compilation(&a) == after_compilation {
+                    if after_compilation {
+                        me.defer_attribute(decl, &a);
+                        continue;
+                    }
                     let before = me.aux_decls.len();
                     me.apply_attr(decl, &a)?;
                     me.commit_aux_since(before)?;
@@ -1473,7 +1476,7 @@ impl<C: Core> Elab<C> {
                     let attr = inst.arg(1);
                     let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
                     let entry = crate::parse::state::Entry::Parser { cat, decl, prio };
-                    self.after_compile_parsers.push((entry.clone(), kind));
+                    self.lean_meta_parser_entries(&[(entry.clone(), kind)])?;
                     self.effects.parser.push(ParserEffect::Register(entry, kind));
                     return Ok(());
                 }
@@ -1813,13 +1816,17 @@ impl<C: Core> Elab<C> {
                 self.scope_effect(ParserEffect::Activate(self.scope.active[i]));
             }
         } else if k == self.k.variable {
-            let first_new = self.scope.vars.len();
+            // Lean's `elabVariable`: the binders after `replaceBinderAnnotation`, which updates the scope's binders.
+            let mut binders = Vec::new();
             for b in c.arg(1).args() {
-                let mut vars = std::mem::take(&mut self.scope.vars);
-                let r = self.add_variable(&mut vars, b);
-                self.scope.vars = vars;
-                r?;
+                binders.extend(self.replace_binder_annotation(b)?);
             }
+            let mut decls = self.scope.var_decls.clone();
+            decls.extend(binders);
+            let uids = self.scope.var_uids.clone();
+            let first_new = uids.len();
+            self.scope.vars = self.vars_of_decls(&decls, &uids)?;
+            self.scope.var_decls = decls;
             // `elabVariable`'s `runTermElabM` elaborates every section variable as a sanity check, in a fresh state that
             // is then dropped but for the tactic defaults' syntax it declares anew and the macro scopes it took.
             let vars = self.scope.vars.clone();
@@ -1842,6 +1849,7 @@ impl<C: Core> Elab<C> {
             }
             let mut vars = std::mem::take(&mut self.scope.vars);
             self.variable_uids(&mut vars[first_new..]);
+            self.scope.var_uids.extend(vars[first_new..].iter().map(|v| v.uid));
             self.scope.vars = vars;
         } else if k == self.k.universe {
             for u in c.arg(1).args() {
@@ -1899,6 +1907,7 @@ impl<C: Core> Elab<C> {
         self.register_namespace(ns)?;
         let saved = self.scope.clone();
         self.scopes.push(OuterScope { header, saved });
+        self.scope_generation += 1;
         self.scope.simp_depth = self.scopes.len();
         self.scope.ns = ns;
         self.scope_effect(ParserEffect::PushScope);
@@ -1952,6 +1961,7 @@ impl<C: Core> Elab<C> {
         }
         for h in headers.iter().rev() {
             let Some(outer) = self.scopes.pop() else { unreachable!() };
+            self.scope_generation += 1;
             if outer.header != *h {
                 return err(match id {
                     None => "invalid 'end', name is missing".to_string(),
@@ -1972,6 +1982,7 @@ impl<C: Core> Elab<C> {
         self.in_file = false;
         self.scope = Scope::default();
         self.scopes.clear();
+        self.scope_generation += 1;
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();
