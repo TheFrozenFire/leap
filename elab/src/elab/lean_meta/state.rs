@@ -92,6 +92,12 @@ pub struct Version<S> {
     pub pending: (usize, super::boundary::NativeTermState),
 }
 
+/// The synchronized contexts of a suspended Lean caller.
+pub(super) struct FrameVersions<S> {
+    versions: Vec<Version<S>>,
+    depth: usize,
+}
+
 pub struct Sync<C: Core> {
     pub versions: Vec<Version<C::Saved>>,
     until_collection: usize,
@@ -159,6 +165,18 @@ impl<C: Core> Sync<C> {
             f,
         }
     }
+    pub(super) fn suspend(&mut self) -> FrameVersions<C::Saved> {
+        self.scanned_revision = None;
+        FrameVersions { versions: std::mem::take(&mut self.versions), depth: std::mem::take(&mut self.depth) }
+    }
+
+    pub(super) fn resume(&mut self, caller: FrameVersions<C::Saved>) {
+        for version in std::mem::replace(&mut self.versions, caller.versions) { dec(version.obj); }
+        self.depth = caller.depth;
+        // A nested frame scanned its own open metavariables. Recheck the caller's assignments.
+        self.scanned_revision = None;
+    }
+
     /// The reverse context map owns one reference per Lean context address.
     fn cache_context(&mut self, lctx: O, ctx: Ctx) {
         if self.ctx_of.insert(lctx as usize, ctx).is_none() { inc(lctx); }
