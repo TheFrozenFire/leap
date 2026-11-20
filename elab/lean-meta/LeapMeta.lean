@@ -2105,7 +2105,7 @@ private def StructureTracePart.message : StructureTracePart → TermElabM Messag
   | .expr e => return m!"{e}"
   | .nest e => return .nestD e
   | .inlineTrailing e => return inlineExprTrailing e
-  | .view stx sources => return indentD <| toMessageData (← traceStructView stx sources)
+  | .view ref sources => return indentD <| toMessageData (← traceStructView ref sources)
   | .expanded fs => do
     let fs : NameMap TraceField := fs.foldl (init := {}) fun m (k, f) => m.insert k f
     let msgs ← fs.toList.mapM fun (n, f) => do
