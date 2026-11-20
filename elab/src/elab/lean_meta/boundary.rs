@@ -633,6 +633,11 @@ pub(super) fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // be hash-consed in the caller's state (for example, in grind's E-graph).
     let e = a[0] as O;
     let tag = terms::tag_of(rt, e)?;
+    if tag == tags::CONST {
+        let name = terms::field(rt, e, 0)?;
+        let levels = terms::field(rt, e, 1)?;
+        return infer_const_type(rt, &[name as u64, levels as u64, a[1], a[2], a[3], a[4], a[5]]);
+    }
     if matches!(tag, tags::FVAR | tags::MVAR) {
         let id = terms::field(rt, e, 0)?;
         let ty = unsafe {
