@@ -171,10 +171,13 @@ impl<C: Core> Elab<C> {
         let s = stx.to_syntax();
         let el = super::info_tree::Elaborator::CommandKind(s.kind());
         let reference = s.clone();
+        let outer_traces = std::mem::take(&mut self.traces);
         let r = self.with_info_tree_context(
             |me| me.with_ref(&reference, |me| me.elab_command_core(stx).and_then(|()| me.finish_command())),
             |_, cs| super::info_tree::Tree::Context(super::info_tree::Context::Command, Box::new(super::info_tree::Tree::Node(super::info_tree::Info::Command { elaborator: el, stx: s }, cs))),
         );
+        let traces = std::mem::replace(&mut self.traces, outer_traces);
+        self.flush_traces(&reference, traces)?;
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
         if r.is_err() {
             self.compile_queue.clear();
@@ -1313,6 +1316,10 @@ impl<C: Core> Elab<C> {
             self.structure_resolution_order(s, &parent_names, self.m.opts().strict_resolution_order);
         self.with_exporting(!self.m.st_ref().names.is_private(ctor), |me| {
             let c = me.mk_flat_ctor(s, state, parameters)?;
+            if let crate::env::Kind::Def { value, .. } = c.kind {
+                use super::lean_meta::traces::Part;
+                me.structure_trace(&[Part::Text("created flat constructor:"), Part::Indent(value)])?;
+            }
             me.add_structure_derived(c, &[])?;
             me.fork_command_aux_names(1);
             // Lean's `addDefaults`: `S.x._default`, the default value as an abbreviation over the parameters and the
@@ -1323,6 +1330,8 @@ impl<C: Core> Elab<C> {
                 let entry = fields.iter_mut().find(|f| f.name == field);
                 let proj = entry.as_ref().map(|f| f.proj_fn).unwrap_or_else(|| me.m.st().names.append_scoped(s, field));
                 let name = me.m.st().names.str_scoped(proj, if default.inherited { "_inherited_default" } else { "_default" });
+                use super::lean_meta::traces::Part;
+                me.structure_trace(&[Part::Text("default value after abstraction:"), Part::Indent(value)])?;
                 let ty = me.m.infer(value)?;
                 let ty = me.m.instantiate_mvars(ty);
                 let unsafe_ = me.mentions_unsafe(ty) || me.mentions_unsafe(value);

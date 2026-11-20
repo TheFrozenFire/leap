@@ -22,6 +22,7 @@ mod instances;
 mod kernel_exception;
 mod meters;
 mod messages;
+pub(super) mod traces;
 pub(super) use options::SavedOptions;
 pub(super) use messages::{LeanMessage, LeanMessageLog, has_errors};
 mod options;
