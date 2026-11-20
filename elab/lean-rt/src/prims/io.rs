@@ -154,10 +154,17 @@ crate::prim! {
         }
     }
 }
+/// Write to the process's own standard output (`fd` 1) or error (2).
+pub fn write_process(fd: i32, b: &[u8]) -> std::io::Result<()> {
+    if fd == 1 { std::io::stdout().write_all(b) } else { std::io::stderr().write_all(b) }
+}
+
 fn write_bytes<H: Host>(rt: &mut Rt<H>, h: Ref, b: &[u8]) -> R<Obj> {
     let r = match handle(rt, h.raw()) {
-        Handle::Std(1) => std::io::stdout().write_all(b),
-        Handle::Std(2) => std::io::stderr().write_all(b),
+        Handle::Std(fd @ (1 | 2)) => {
+            let fd = *fd;
+            H::console(rt, fd, b)
+        }
         Handle::File(f) => f.get_mut().write_all(b),
         Handle::In(f) => f.write_all(b),
         _ => return err("handle not open for writing"),
@@ -246,6 +253,17 @@ fn std_stream<H: Host>(rt: &mut Rt<H>, fd: i32) -> R<Obj> {
     let s = unsafe { Obj::from_raw(rt.call(of_handle, &[h as u64])? as O) };
     rt.io.streams[fd as usize] = Some(s.clone());
     Ok(s)
+}
+
+/// `IO.eprintln s`: the runtime's own messages (panics, `dbgTrace`) go to the current standard error stream, as
+/// stock's `io_eprintln` sends them, so that `#eval` and `IO.FS.withIsolatedStreams` capture them.
+pub fn eprintln<H: Host>(rt: &mut Rt<H>, s: &str) -> R<()> {
+    let err = std_stream(rt, 2)?;
+    // `IO.FS.Stream.putStr`, the stream's field 4.
+    let put = err.borrow().field(4).to_owned();
+    let line = mk_string(&format!("{s}\n"));
+    drop(unsafe { Obj::from_raw(rt.apply(put.into_raw(), &[line, bx(0)])?) });
+    Ok(())
 }
 
 /// Make `s` the standard stream `fd`; the one it replaces.

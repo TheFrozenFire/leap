@@ -224,6 +224,8 @@ pub struct Elab<C: Core> {
     reference: Syntax,
     messages: log::MessageLog,
     module_messages: Vec<String>,
+    /// Whether the last of `module_messages` is a line the module printed without ending it (`print_console`).
+    console_open: bool,
     pub k: Kinds,
     pub scope: Scope,
     /// Command-line options used to import the environment.
@@ -534,6 +536,7 @@ impl<C: Core> Elab<C> {
             reference: Syntax::missing(),
             messages: Default::default(),
             module_messages: Vec::new(),
+            console_open: false,
             k,
             scope: Scope::default(),
             project_options: Vec::new(),

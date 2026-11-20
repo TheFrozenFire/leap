@@ -422,20 +422,23 @@ crate::prim! {
 crate::prim! {
     /// `panicCore [@& Inhabited α] (msg)`.
     pub(crate) fn panic_fn(rt, _t: Erased, default: Ref, msg: Obj) -> Obj {
-        eprintln!("PANIC: {}", msg.borrow().str());
+        super::io::eprintln(rt, msg.borrow().str())?;
         drop(msg);
         Ok(default.to_owned())
     }
 }
 crate::prim! {
     pub(crate) fn dbg_trace(rt, _t: Erased, msg: Obj, f: Obj) -> Obj {
-        eprintln!("{}", msg.borrow().str());
+        super::io::eprintln(rt, msg.borrow().str())?;
         drop(msg);
         o(rt.apply(f.into_raw(), &[bx(0)])?)
     }
 }
 crate::prim! {
-    pub(crate) fn dbg_trace_if_shared(rt, _t: Erased, _s: Ref, a: Obj) -> Obj {
+    pub(crate) fn dbg_trace_if_shared(rt, _t: Erased, s: Ref, a: Obj) -> Obj {
+        if !a.borrow().is_scalar() && !unsafe { is_exclusive(a.borrow().raw()) } {
+            super::io::eprintln(rt, &format!("shared RC {}", s.str()))?;
+        }
         Ok(a)
     }
 }
