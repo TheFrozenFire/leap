@@ -635,8 +635,11 @@ pub(super) fn infer_type<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let tag = terms::tag_of(rt, e)?;
     if tag == tags::CONST {
         let name = terms::field(rt, e, 0)?;
-        let levels = terms::field(rt, e, 1)?;
-        return infer_const_type(rt, &[name as u64, levels as u64, a[1], a[2], a[3], a[4], a[5]]);
+        let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
+        if !super::env::has_current_type_binding(rt, env, name) {
+            let levels = terms::field(rt, e, 1)?;
+            return infer_const_type(rt, &[name as u64, levels as u64, a[1], a[2], a[3], a[4], a[5]]);
+        }
     }
     if matches!(tag, tags::FVAR | tags::MVAR) {
         let id = terms::field(rt, e, 0)?;

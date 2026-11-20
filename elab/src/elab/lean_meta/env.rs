@@ -1248,6 +1248,18 @@ fn retired_constant<C: Core>(rt: &mut Rt<H<C>>, consts: O, n: Name, public: bool
     Some(forms[public as usize].as_ref().map(|s| s.0))
 }
 
+/// Whether native type inference can use the installed declaration in this Core environment.
+pub(super) fn has_current_type_binding<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> bool {
+    let scope = realize::scope(env);
+    if scope != 0 && scope != rt.host.exts.realizations.active() { return false; }
+    let n = native_name(&mut rt.host, name);
+    let consts = env_constants(env);
+    let public = exporting(env);
+    retired_constant(rt, consts, n, public).is_none()
+        && !rt.host.exts.hidden_at(consts, n)
+        && (!public || rt.host.elab().m.contains_public(n))
+}
+
 /// A retained constant, after this environment's visibility and hidden-target checks.
 pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<Constant>> {
     check_env(env)?;
