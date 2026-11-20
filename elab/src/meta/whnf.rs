@@ -1447,6 +1447,8 @@ mod tests {
         m.add_const(crate::env::Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value: seven, hints: Hints::Regular(1) }, unsafe_: false },
             crate::modules::Exported::AsIs);
         let target = m.st.cnst(name, &[]);
+        // The environment's copy of the value: `add_const` persists it.
+        let seven = m.find(name).and_then(|c| c.value()).expect("the definition's value");
         let saved = m.info.red.clone();
         let at_reducible = |m: &mut Meta| {
             let t = std::mem::replace(&mut m.transparency, T::Reducible);
@@ -1454,11 +1456,22 @@ mod tests {
             m.transparency = t;
             r
         };
-        assert_eq!(at_reducible(&mut m), (target, false));
+        let (w, d) = at_reducible(&mut m);
+        assert!(w == target && !d, "semireducible: whnf unfolded {}, defeq {d}", w != target);
         m.info.red.insert(name, crate::info::Red::Reducible);
-        assert_eq!(at_reducible(&mut m), (seven, true));
+        let (w, d) = at_reducible(&mut m);
+        let found = m.find(name).is_some();
+        let red = m.info.red(name);
+        let t = std::mem::replace(&mut m.transparency, T::Reducible);
+        let can = m.can_unfold_name(name);
+        let unfoldable = m.unfoldable_value(name).is_some();
+        m.transparency = T::Default;
+        let at_default = m.whnf(target) == seven;
+        m.transparency = t;
+        assert!(w == seven && d, "reducible: whnf unfolded {}, defeq {d}; found {found}, status {red:?}, can unfold {can}, unfoldable {unfoldable}, unfolds at default {at_default}", w == seven);
         m.info.red = saved;
-        assert_eq!(at_reducible(&mut m), (target, false));
+        let (w, d) = at_reducible(&mut m);
+        assert!(w == target && !d, "restored: whnf unfolded {}, defeq {d}", w != target);
     }
 
     #[test]
