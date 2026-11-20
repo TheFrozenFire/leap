@@ -12,7 +12,7 @@ use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::level::{Level, Levels};
 use crate::meta::discr::Trie;
-use crate::meta::{R, Transparency as T, err};
+use crate::meta::{Ex, R, Transparency as T, err};
 use crate::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -414,12 +414,35 @@ impl<C: Core> Elab<C> {
         ctx.steps = 0;
         ctx.cache.clear();
         ctx.dsimp_cache.clear();
-        self.simp(ctx, e)
+        // `withCatchingRuntimeEx`: a failure reports the diagnostics; a runtime one is nested in a `simp` error.
+        match self.simp(ctx, e) {
+            Err(ex) if !crate::stack::exceeded() => {
+                self.report_simp_diag(&ctx.stats.diag)?;
+                match &ex {
+                    Ex::Error(m) if ex.is_runtime() => err(format!("Tactic `simp` failed with a nested error:\n{}", m.as_str())),
+                    _ => Err(ex),
+                }
+            }
+            r => r,
+        }
+    }
+
+    /// Lean's `withIncRecDepth`.
+    pub(crate) fn with_inc_rec_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.m.inc_rec_depth()?;
+        let r = f(self);
+        self.m.dec_rec_depth();
+        r
     }
 
     /// Lean's `Simp.simp` within a run, under simp's `Meta` configuration (`withSimpContext`'s `mkMetaConfig`):
     /// reducible transparency, `zetaDelta` as configured, the let variables given as arguments unfolding regardless.
     pub fn simp(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
+        // `simpImpl`'s `withIncRecDepth`.
+        self.with_inc_rec_depth(|me| me.simp_impl(ctx, e))
+    }
+
+    fn simp_impl(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         if self.m.is_proof(e) {
             return Ok(SRes::same(e));
         }
@@ -433,7 +456,12 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Lean's `simpLoop`, under `withIncRecDepth`.
     fn simp_loop(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
+        self.with_inc_rec_depth(|me| me.simp_loop_core(ctx, e))
+    }
+
+    fn simp_loop_core(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         if self.trace_simp {
             eprintln!("simp {}", self.show(e));
         }
@@ -442,7 +470,7 @@ impl<C: Core> Elab<C> {
             return Ok(r);
         }
         if ctx.steps > ctx.cfg.max_steps {
-            return err("simp failed: maximum number of steps exceeded");
+            return err("`simp` failed: maximum number of steps exceeded");
         }
         if !self.m.tick() {
             return Err(self.m.limit_error("simp"));

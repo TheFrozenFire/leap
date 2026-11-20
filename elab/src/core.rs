@@ -225,6 +225,10 @@ pub trait Core: 'static {
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
     fn mctx_depth(&self) -> u32;
+    /// Enter `withIncRecDepth`: one level deeper, or the `maxRecDepth` error at the limit.
+    fn inc_rec_depth(&mut self) -> crate::meta::R<()>;
+    /// Leave a level `inc_rec_depth` entered.
+    fn dec_rec_depth(&mut self);
     fn enter_depth_scope(&mut self) -> crate::meta::DepthScope;
     fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope);
     /// Change the current depth without saving or restoring metavariable state.
@@ -790,6 +794,16 @@ impl Core for Meta {
     }
     fn mctx_depth(&self) -> u32 {
         self.depth
+    }
+    fn inc_rec_depth(&mut self) -> crate::meta::R<()> {
+        if self.rec_depth >= self.opts.max_rec_depth {
+            return Err(crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
+        }
+        self.rec_depth += 1;
+        Ok(())
+    }
+    fn dec_rec_depth(&mut self) {
+        self.rec_depth -= 1;
     }
     fn exit_depth(&mut self) {
         self.depth -= 1;
