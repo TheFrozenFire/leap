@@ -81,7 +81,7 @@ impl<C: Core> Elab<C> {
     fn mono_apply(&mut self, g: u32, c: &str) -> R<Vec<u32>> {
         let n = self.m.n(c);
         let e = self.const_fresh(n);
-        self.apply_core_cfg(g, e, false).map_err(|ex| match ex {
+        self.apply_core_cfg(g, e, false, None).map_err(|ex| match ex {
             Ex::Error(m) => Ex::Error(format!("Could not apply {c}:\n{m}").into()),
             ex => ex,
         })

@@ -91,7 +91,7 @@ impl<C: Core> Elab<C> {
         let text = format!("Application type mismatch: The argument\n  {}\nhas type\n  {}\nbut is expected to have type\n  {}\nin the application\n  {}",
             self.show(x), self.show(ty), self.show(dom), self.show(application));
         let args = vec![self.m.instantiate_mvars(fa), self.m.instantiate_mvars(x)];
-        let msg = Msg::Throw { lean: LeanThrow::AppTypeMismatch, args };
+        let msg = Msg::Throw { lean: LeanThrow::AppTypeMismatch, texts: Vec::new(), args };
         Err(Ex::Error(ErrMsg::structured(text, msg, self.m.lctx())))
     }
 

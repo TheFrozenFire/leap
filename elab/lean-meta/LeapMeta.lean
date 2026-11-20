@@ -201,6 +201,85 @@ def nativeHintSuggestion (replacement : Lean.Meta.Tactic.TryThis.SuggestionText)
 
 def throwText (text : String) : MetaM Unit := throwError text
 
+/-- A message the native elaborator makes, as `MessageData` (`MsgData` in `meta/msg_data.rs`). -/
+inductive NativeMsg where
+  | text (s : String)
+  | expr (e : Expr)
+  | goal (mvarId : MVarId)
+  | constName (n : Name)
+  | name (n : Name)
+  | line
+  | nest (n : Nat) (m : NativeMsg)
+  | compose (ms : Array NativeMsg)
+  | inlineExpr (e : Expr)
+  | note (m : NativeMsg)
+  | tagged (tag : Name) (m : NativeMsg)
+
+partial def NativeMsg.toMessageData : NativeMsg → MessageData
+  | .text s => .ofFormat (format s)
+  | .expr e => .ofExpr e
+  | .goal m => .ofGoal m
+  | .constName n => .ofConstName n
+  | .name n => .ofName n
+  | .line => .ofFormat .line
+  | .nest n m => .nest n m.toMessageData
+  | .compose ms => ms.foldl (fun acc m => acc ++ m.toMessageData) .nil
+  | .inlineExpr e => inlineExpr e
+  | .note m => .note m.toMessageData
+  | .tagged t m => .tagged t m.toMessageData
+
+/-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
+def throwTypeMismatch (header : String) (expectedType eType e : Expr) : MetaM Unit :=
+  Term.throwTypeMismatchError (if header.isEmpty then none else some (toMessageData header)) expectedType eType e
+
+/-- `reportStuckSyntheticMVar`'s error for the stuck instance problem `type`. -/
+def throwStuckTypeclass (type : Expr) : MetaM Unit := do
+  let some note ← (Term.explainStuckTypeclassProblem type).run'
+    | throwError "typeclass instance problem is stuck, it is often due to metavariables{indentExpr type}"
+  throwError m!"typeclass instance problem is stuck{indentExpr type}{note}"
+
+/-- `decide`'s error (`evalDecideCore.doElab`) when `dec`, `Decidable.decide expectedType`, reduces to `r`. -/
+def throwDecideFailed (expectedType dec r : Expr) : MetaM Unit :=
+  throwError MessageData.ofLazyM (es := #[expectedType]) do
+    Tactic.evalDecideCore.diagnose `decide expectedType dec r
+
+/-- `MVarId.apply`'s `throwApplyError`: the conclusion `conclusionType` only when `hasConclusion` is nonempty, the
+term `term` named only when `hasTerm` is. -/
+def throwApplyError (hasConclusion hasTerm : String) (goal eType conclusionType targetType term : Expr) : MetaM Unit := do
+  let term? : Option MessageData := if hasTerm.isEmpty then none else some m!"`{term}`"
+  throwTacticEx `apply goal.mvarId! <| MessageData.ofLazyM (es := #[eType, targetType]) do
+    let note := if hasConclusion.isEmpty then m!"" else .note m!"The full type of {term?.getD "the term"} is{indentExpr eType}"
+    let (conclusionType, targetType) ← addPPExplicitToExposeDiff conclusionType targetType
+    let conclusion := if hasConclusion.isEmpty then "type" else "conclusion"
+    return m!"could not unify the {conclusion} of {term?.getD "the term"}{indentExpr conclusionType}\n\
+      with the goal{indentExpr targetType}{note}{← mkUnfoldAxiomsNote conclusionType targetType}"
+
+/-- `synthesizeInstMVarCore`'s errors for the instance problem `type`: none `failed` to be found, the synthesized
+`val` failed to `assign`, or it is not the `inferred` value `oldVal`. -/
+def throwSynthInstError (kind : String) (type val oldVal : Expr) : MetaM Unit := do
+  match kind with
+  | "assign" => throwError "failed to assign synthesized type class instance{indentExpr val}"
+  | "inferred" =>
+    let oldValType ← inferType oldVal
+    let valType ← inferType val
+    unless (← isDefEq oldValType valType) do
+      let (oldValType, valType) ← addPPExplicitToExposeDiff oldValType valType
+      throwError "synthesized type class instance type is not definitionally equal to expected type, synthesized{indentExpr val}\nhas type{indentExpr valType}\nexpected{indentExpr oldValType}"
+    let (oldVal, val) ← addPPExplicitToExposeDiff oldVal val
+    throwError "synthesized type class instance is not definitionally equal to expression inferred by typing rules, synthesized{indentExpr val}\ninferred{indentExpr oldVal}"
+  | _ =>
+    let msg ← match type with
+      | .app (.const cls _) (.const typ _) =>
+        if ← Term.hasDerivingHandler cls then
+          pure <| MessageData.hint' m!"Adding the command `deriving instance {cls} for {typ}` may allow Lean to derive the missing instance."
+        else
+          pure Term.useTraceSynthMsg
+      | _ => pure Term.useTraceSynthMsg
+    throwNamedError lean.synthInstanceFailed "failed to synthesize instance of type class{indentExpr type}{msg}"
+
+/-- Raise the native message `m`. -/
+def throwData (m : NativeMsg) : MetaM Unit := throwError m.toMessageData
+
 /-- Add a hint to the original diagnostic while recording its edits in the caller's info state. -/
 def throwWithHint (base : MetaM Unit) (ref : Syntax) (hint : String)
     (suggestions : Array Hint.Suggestion) : MetaM Unit := do
@@ -517,15 +596,6 @@ def nativeStructuredMessage (s : FrameSpec) (severity : Nat) (linter? : Option N
 def nativeTacticSuggestion (s : FrameSpec) (original : Syntax) (replacement : TSyntax `tactic) : IO (Out Unit) :=
   runFrame s do
     Meta.Tactic.TryThis.addSuggestion (← getRef) replacement (origSpan? := original)
-
-/-- Lean's error for the goals a tactic block leaves (`Term.reportUnsolvedGoals`), as its message's text. -/
-def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
-  runFrame s do
-    let msg := MessageData.tagged `Tactic.unsolvedGoals m!"unsolved goals\n{goalsToMessageData goals}"
-    -- Named as a logged message is (`logMessage` adds the naming context).
-    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
-      (← addMessageContext msg)
-    msg.toString
 
 def throwIntroAnnotation (fvar actual annotated : Expr) : MetaM Unit := do
   throwError m!"Type mismatch: Hypothesis `{fvar}` " ++

@@ -1461,10 +1461,16 @@ pub(super) fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R
     let lean = match &s.base {
         Msg::Text => "Leap.throwText",
         Msg::Throw { lean, .. } => lean.name(),
+        Msg::Data { .. } => "Leap.throwData",
     };
     let mut args: Vec<State> = match &s.base {
         Msg::Text => vec![State(mk_string(m))],
-        Msg::Throw { args, .. } => args.iter().map(|&x| State(expr(&mut rt.host, x))).collect(),
+        Msg::Throw { texts, args, .. } => {
+            let mut v: Vec<State> = texts.iter().map(|t| State(mk_string(t))).collect();
+            v.extend(args.iter().map(|&x| State(expr(&mut rt.host, x))));
+            v
+        }
+        Msg::Data { data, .. } => vec![State(native_msg(rt, data))],
     };
     let mut k = meta_action(rt, lean, &mut args)?;
     for hint in &s.hints {
@@ -1492,6 +1498,53 @@ pub(super) fn throw_of<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::ErrMsg) -> R
     let lctx = State::retain(super::state::lean_lctx(rt, s.ctx)?);
     let insts = State::retain(super::state::lean_insts(rt, s.ctx)?);
     Ok(Some(Throw { lean, k, lctx, insts }))
+}
+
+/// `Leap.NativeMsg` of `m` (owned).
+fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) -> O {
+    use crate::meta::msg_data::MsgData;
+    let name = |rt: &mut Rt<H<C>>, n| {
+        let o = super::syntax::lean_name(&mut rt.host, n);
+        inc(o);
+        o
+    };
+    let mk = |tag: u8, fields: &[O]| unsafe {
+        let c = alloc_ctor(tag, fields.len(), 0);
+        for (i, &f) in fields.iter().enumerate() {
+            ctor_set(c, i, f);
+        }
+        c
+    };
+    match m {
+        MsgData::Text(s) => mk(0, &[mk_string(s)]),
+        MsgData::Expr(e) => mk(1, &[expr(&mut rt.host, *e)]),
+        MsgData::Goal(g) => {
+            let n = super::handles::mvar_name(&mut rt.host, *g);
+            inc(n);
+            mk(2, &[n])
+        }
+        MsgData::ConstName(n) => mk(3, &[name(rt, *n)]),
+        MsgData::Name(n) => mk(4, &[name(rt, *n)]),
+        MsgData::Line => bx(5),
+        MsgData::Nest(k, m) => {
+            let inner = native_msg(rt, m);
+            mk(6, &[bx(*k as usize), inner])
+        }
+        MsgData::Compose(ms) => {
+            let parts: Vec<O> = ms.iter().map(|m| native_msg(rt, m)).collect();
+            mk(7, &[lean_rt::prims::array::mk_array(&parts)])
+        }
+        MsgData::InlineExpr(e) => mk(8, &[expr(&mut rt.host, *e)]),
+        MsgData::Note(m) => {
+            let inner = native_msg(rt, m);
+            mk(9, &[inner])
+        }
+        MsgData::Tagged(t, m) => {
+            let t = name(rt, *t);
+            let inner = native_msg(rt, m);
+            mk(10, &[t, inner])
+        }
+    }
 }
 
 /// A partially applied MetaM function, including any erased type arguments before its fixed arguments.

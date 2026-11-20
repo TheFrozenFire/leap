@@ -169,6 +169,8 @@ impl Scope {
 
 pub type Pending = im::Vector<u32>;
 pub type Synth = im::HashMap<u32, SynthKind, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
+/// The reference each synthetic metavariable was registered at (`SyntheticMVarDecl.stx`).
+pub type SynthRefs = im::HashMap<u32, Syntax, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
 
 #[derive(Clone, Debug)]
 pub enum SynthKind {
@@ -288,6 +290,7 @@ pub struct Elab<C: Core> {
     pub target_height: Option<(Name, u32)>,
     pub pending: Pending,
     pub synth: Synth,
+    pub synth_refs: SynthRefs,
     /// Universe names usable in the declaration, in order.
     /// Universe names of the declaration, oldest first (Lean keeps them newest first).
     pub level_names: Vec<Name>,
@@ -553,6 +556,7 @@ impl<C: Core> Elab<C> {
             target_height: None,
             pending: Pending::new(),
             synth: Synth::default(),
+            synth_refs: SynthRefs::default(),
             level_names: Vec::new(),
             extra_level_names: Vec::new(),
             next_param_idx: 1,
@@ -686,6 +690,7 @@ impl<C: Core> Elab<C> {
         self.realized_undo.clear();
         self.pending.clear();
         self.synth.clear();
+        self.synth_refs.clear();
         self.level_names.clear();
         self.extra_level_names.clear();
         self.next_param_idx = 1;
@@ -732,6 +737,8 @@ impl<C: Core> Elab<C> {
     pub fn register(&mut self, m: u32, k: SynthKind) {
         self.pending.push_back(m);
         self.synth.insert(m, k);
+        let r = self.get_ref().clone();
+        self.synth_refs.insert(m, r);
     }
 
     /// A fresh instance metavariable, synthesized now if possible.
@@ -763,6 +770,15 @@ impl<C: Core> Elab<C> {
         true
     }
 
+    /// `synthesizeInstMVarCore`'s errors (`kind`: `failed` to find one, `assign` the synthesized instance `v`,
+    /// `v` not the `inferred` value `old`), raised by Lean.
+    fn throw_synth_inst_error<T>(&mut self, kind: &str, ty: Expr, v: Expr, old: Expr) -> R<T> {
+        let (ty, v, old) = (self.m.instantiate_mvars(ty), self.m.instantiate_mvars(v), self.m.instantiate_mvars(old));
+        let text = format!("failed to synthesize {}", self.show(ty));
+        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::SynthInstError, texts: vec![kind.into()], args: vec![ty, v, old] };
+        Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())))
+    }
+
     /// `synthesizeInstMVarCore`: true if solved, false to retry later.
     pub fn synth_inst_core(&mut self, id: u32) -> R<bool> {
         let ty = self.m.mdecl(id).ty;
@@ -777,23 +793,16 @@ impl<C: Core> Elab<C> {
                         if self.contains_pending_mvar(old) || self.contains_pending_mvar(v) {
                             return Ok(false);
                         }
-                        return err(format!("synthesized type class instance is not definitionally equal to expression inferred by typing rules: {} (synthesized {}, inferred {})", self.show(ty), self.show(v), self.show(old)));
+                        return self.throw_synth_inst_error("inferred", ty, v, old);
                     }
                 } else if !self.m.is_def_eq(mv, v)? {
-                    return err(format!("failed to assign synthesized instance for {}", self.show(ty)));
+                    return self.throw_synth_inst_error("assign", ty, v, v);
                 }
                 Ok(true)
             }
             Err(Ex::Stuck) => Ok(false),
             Ok(None) if self.ignore_tc_failures => Ok(false),
-            Ok(None) => {
-                if self.m.st().ex.has_any_mvar(ty) && self.has_assignable_mvar_in(ty) {
-                    // Lean reports failure here; a later assignment cannot help
-                    // when the search failed outright, but keep it pending.
-                    return err(format!("failed to synthesize {}", self.show(ty)));
-                }
-                err(format!("failed to synthesize {}", self.show(ty)))
-            }
+            Ok(None) => self.throw_synth_inst_error("failed", ty, ty, ty),
             Err(e) => Err(e),
         }
     }
@@ -967,6 +976,69 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
+    }
+
+    /// Lean's `reportStuckSyntheticMVars`: the pending problems taken and reported, the first error raised. Other
+    /// problems come first, then instance problems by the size and start of their syntax (those without a range
+    /// last), as the most informative report is the innermost.
+    fn report_stuck_synthetic_mvars(&mut self, ignore_stuck_tc: bool) -> R<()> {
+        // Lean's `pendingMVars` lists the latest first.
+        let mut problems: Vec<u32> = std::mem::take(&mut self.pending).into_iter().rev().filter(|id| self.synth.contains_key(id)).collect();
+        let range = |me: &Self, id: u32| {
+            let r = me.synth_refs.get(&id)?;
+            Some((r.tail_end()? - r.head_pos()?, r.head_pos()?))
+        };
+        let is_tc = |me: &Self, id: u32| matches!(me.synth.get(&id), Some(SynthKind::TypeClass));
+        // `mergeSort` (stable) with Lean's comparator.
+        problems.sort_by(|&a, &b| {
+            use std::cmp::Ordering::*;
+            match (is_tc(self, a), is_tc(self, b)) {
+                (true, true) => match (range(self, a), range(self, b)) {
+                    (Some(r1), Some(r2)) => r1.cmp(&r2),
+                    (None, Some(_)) => Greater,
+                    (Some(_), None) => Less,
+                    (None, None) => Equal,
+                },
+                (true, false) => Greater,
+                (false, true) => Less,
+                (false, false) => Equal,
+            }
+        });
+        for id in problems {
+            let r = self.synth_refs.get(&id).cloned().unwrap_or_else(Syntax::missing);
+            self.with_ref(&r, |me| me.report_stuck_synthetic_mvar(id, ignore_stuck_tc))?;
+        }
+        Ok(())
+    }
+
+    /// Lean's `reportStuckSyntheticMVar`.
+    fn report_stuck_synthetic_mvar(&mut self, id: u32, ignore_stuck_tc: bool) -> R<()> {
+        use crate::meta::msg_data::MsgData;
+        let d = self.m.mdecl(id).clone();
+        let saved = self.m.lctx();
+        self.m.set_lctx(d.lctx);
+        let r = (|| match self.synth.get(&id).cloned() {
+            Some(SynthKind::TypeClass) => {
+                if ignore_stuck_tc || self.has_errors()? {
+                    return Ok(());
+                }
+                let ty = self.m.instantiate_mvars(d.ty);
+                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::StuckTypeclass, texts: Vec::new(), args: vec![ty] };
+                Err(Ex::Error(crate::meta::ErrMsg::structured(format!("typeclass instance problem is stuck {}", self.show(ty)), msg, self.m.lctx())))
+            }
+            Some(SynthKind::Coe { e, expected }) => {
+                let e = self.m.instantiate_mvars(e);
+                let et = self.m.infer(e)?;
+                self.throw_type_mismatch("", expected, et, e)
+            }
+            Some(SynthKind::Tactic { delay_on_mvars: true, .. }) => {
+                let ty = self.m.instantiate_mvars(d.ty);
+                self.throw_msg(crate::md!["tactic execution is stuck, goal contains metavariables", MsgData::indent_expr(ty)])
+            }
+            _ => Ok(()),
+        })();
+        self.m.set_lctx(saved);
+        r
     }
 
     /// Lean's `synthesizePending` for the instance arguments of a default instance: instance
@@ -1176,36 +1248,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             if postpone == Postpone::No {
-                if ignore_stuck_tc {
-                    // Lean's `reportStuckSyntheticMVars (ignoreStuckTC := true)` removes these
-                    // from pending synthesis; their remaining metavariables are tactic goals.
-                    for id in std::mem::take(&mut self.pending) {
-                        if matches!(self.synth.get(&id), Some(SynthKind::TypeClass)) {
-                            self.synth.remove(&id);
-                        } else {
-                            self.pending.push_back(id);
-                        }
-                    }
-                    if self.pending.is_empty() {
-                        break;
-                    }
-                }
-                if self.trace {
-                    for &p in &self.pending.clone() {
-                        let ty = self.m.mdecl(p).ty;
-                        let ty = self.m.instantiate_mvars(ty);
-                        let a = self.m.is_assigned(p);
-                        eprintln!("stuck pending ?m{} assigned={} : {}", p, a, self.show(ty));
-                    }
-                }
-                // Lean's `reportStuckSyntheticMVars`: the latest pending problem first.
-                let id = *self.pending.last().expect("pending problems");
-                let ty = self.m.mdecl(id).ty;
-                let ty = self.m.instantiate_mvars(ty);
-                if matches!(self.synth.get(&id), Some(SynthKind::Tactic { delay_on_mvars: true, .. })) {
-                    return err(format!("tactic execution is stuck, goal contains metavariables {}", self.show(ty)));
-                }
-                return err(format!("typeclass instance problem is stuck: {}", self.show(ty)));
+                self.report_stuck_synthetic_mvars(ignore_stuck_tc)?;
             }
             break;
         }
@@ -1290,7 +1333,7 @@ impl<C: Core> Elab<C> {
             return Err(Ex::AbortTerm);
         }
         let t = self.m.instantiate_mvars(t);
-        err(format!("type expected, got\n  ({} : {})", self.show(e), self.show(t)))
+        self.throw_msg(crate::md!["type expected, got\n  (", e, " : ", t, ")"])
     }
 
     /// `elabTerm`, with postponement and implicit lambdas.
@@ -1541,6 +1584,15 @@ impl<C: Core> Elab<C> {
     /// Lean's `ensureHasType expectedType e none f?`: with `f?` the function `e` is an argument of, a mismatch is
     /// `throwAppTypeMismatch`'s.
     pub fn ensure_has_type_of(&mut self, expected: Option<Expr>, e: Expr, f: Option<Expr>) -> R<Expr> {
+        self.ensure_has_type_core(expected, e, f, "")
+    }
+
+    /// Lean's `ensureHasType expectedType e errorMsgHeader?`: a mismatch is reported under the header `header`.
+    pub fn ensure_has_type_with_header(&mut self, expected: Option<Expr>, e: Expr, header: &str) -> R<Expr> {
+        self.ensure_has_type_core(expected, e, None, header)
+    }
+
+    fn ensure_has_type_core(&mut self, expected: Option<Expr>, e: Expr, f: Option<Expr>, header: &str) -> R<Expr> {
         let Some(expected) = expected else { return Ok(e) };
         let et = self.m.infer(e)?;
         if self.m.is_def_eq(et, expected)? {
@@ -1551,21 +1603,29 @@ impl<C: Core> Elab<C> {
             let b = self.m.instantiate_mvars(expected);
             eprintln!("{:w$}ensure_has_type: {} =?= {} failed", "", self.show(a), self.show(b), w = self.depth * 2);
         }
-        self.mk_coe(expected, e, f)
+        self.mk_coe(expected, e, f, header)
     }
 
-    fn mk_coe(&mut self, expected: Expr, e: Expr, f: Option<Expr>) -> R<Expr> {
+    /// Lean's `throwTypeMismatchError header? expectedType eType e` (no header when `header` is empty).
+    pub(crate) fn throw_type_mismatch<T>(&mut self, header: &str, expected: Expr, et: Expr, e: Expr) -> R<T> {
+        let (ex, et, e) = (self.m.instantiate_mvars(expected), self.m.instantiate_mvars(et), self.m.instantiate_mvars(e));
+        let text = format!("type mismatch: {} : {} expected {}", self.show(e), self.show(et), self.show(ex));
+        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::TypeMismatch, texts: vec![header.into()], args: vec![ex, et, e] };
+        Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())))
+    }
+
+    fn mk_coe(&mut self, expected: Expr, e: Expr, f: Option<Expr>, header: &str) -> R<Expr> {
         match self.coerce(e, expected) {
             Ok(Some(c)) => Ok(c),
             Ok(None) => {
                 let et = self.m.infer(e)?;
+                // `throwTypeMismatchError` with `f?`.
+                let Some(f) = f else { return self.throw_type_mismatch(header, expected, et, e) };
                 let et = self.m.instantiate_mvars(et);
                 let ex = self.m.instantiate_mvars(expected);
                 let text = format!("type mismatch: {} : {} expected {}", self.show(e), self.show(et), self.show(ex));
-                // `throwTypeMismatchError` with `f?`.
-                let Some(f) = f else { return err(text) };
                 let args = vec![self.m.instantiate_mvars(f), self.m.instantiate_mvars(e)];
-                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
+                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, texts: Vec::new(), args };
                 Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())))
             }
             Err(Ex::Stuck) => {

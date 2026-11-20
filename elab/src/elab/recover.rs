@@ -4,6 +4,7 @@
 //! (`closeUsingOrAdmit`), and unsolved goals are reported and admitted (`reportUnsolvedGoals`).
 use super::Elab;
 use super::tactic::Goals;
+use crate::meta::msg_data::MsgData;
 use crate::core::Core;
 use crate::expr::Expr;
 use crate::meta::{Ex, R, err};
@@ -79,8 +80,18 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `Term.reportUnsolvedGoals`: an `unsolved goals` error listing `goals`, which are admitted.
     pub(crate) fn report_unsolved_goals(&mut self, goals: &[u32]) -> R<()> {
-        let ex = self.unsolved_goals_error(goals);
-        self.log_exception(&ex)?;
+        // `MessageData.tagged `Tactic.unsolvedGoals m!"unsolved goals\n{goalsToMessageData goals}"`.
+        let mut parts = vec![MsgData::from("unsolved goals\n")];
+        for (i, &g) in goals.iter().enumerate() {
+            if i > 0 {
+                parts.push(MsgData::from("\n\n"));
+            }
+            parts.push(MsgData::Goal(g));
+        }
+        let tag = self.m.n("Tactic.unsolvedGoals");
+        let msg = self.msg(MsgData::Tagged(tag, Box::new(MsgData::Compose(parts))));
+        let r = self.get_ref().clone();
+        self.log_at(&r, super::log::Severity::Error, msg)?;
         for &g in goals {
             self.admit_goal(g, true)?;
         }
@@ -136,5 +147,10 @@ impl<C: Core> Elab<C> {
         } else {
             self.with_ref(r, |_| err(msg))
         }
+    }
+
+    /// Lean's `throwTacticEx tactic g msg`: `Tactic `tactic` failed: msg` with the goal.
+    pub(crate) fn throw_tactic_ex<T>(&mut self, tactic: &str, g: u32, msg: MsgData) -> R<T> {
+        self.throw_msg(crate::md![format!("Tactic `{tactic}` failed: "), msg, "\n\n", MsgData::Goal(g)])
     }
 }

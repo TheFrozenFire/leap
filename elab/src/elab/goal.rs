@@ -260,12 +260,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn intro_error<A>(&mut self, g: u32, message: &str) -> R<A> {
-        let header = format!("Tactic `introN` failed: {message}");
-        if self.discarding_errors > 0 {
-            return err(header);
-        }
-        let goal = self.render_goals(&[g], "Leap.tacticGoalsMessage").unwrap_or_else(|_| self.show(self.m.mdecl(g).ty));
-        err(format!("{header}\n\n{goal}"))
+        self.throw_tactic_ex("introN", g, message.into())
     }
 
     /// Lean's `mkFreshBinderNameForTactic`: under `tactic.hygienic` an inaccessible name based on `n`, otherwise
@@ -486,7 +481,7 @@ impl<C: Core> Elab<C> {
     fn invalid_subst_eq(&mut self, g: u32, ty: Expr) -> crate::meta::Ex {
         let goal = self.m.st().mvar(g);
         let text = format!("Tactic `subst` failed: invalid equality proof, it is not of the form (x = t) or (t = x)\n  {}", self.show(ty));
-        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::SubstInvalidEq, args: vec![goal, ty] };
+        let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::SubstInvalidEq, texts: Vec::new(), args: vec![goal, ty] };
         crate::meta::Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx()))
     }
 

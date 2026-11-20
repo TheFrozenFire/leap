@@ -18,6 +18,7 @@ pub mod xcache;
 pub mod xcands;
 pub mod lasting;
 pub mod localinst;
+pub mod msg_data;
 mod ctx;
 mod termcache;
 mod visible;
@@ -111,9 +112,11 @@ impl HintSuggestion {
 #[derive(Clone)]
 pub enum Msg {
     Text,
-    /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
-    /// metavariables instantiated).
-    Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
+    /// The exception Lean's function `lean` throws on the strings `texts` and then the terms `args` (its explicit
+    /// arguments, in order; metavariables instantiated).
+    Throw { lean: LeanThrow, texts: Vec<std::rc::Rc<str>>, args: Vec<crate::expr::Expr> },
+    /// `throwError data`, with the terms `data` mentions.
+    Data { data: std::rc::Rc<msg_data::MsgData>, roots: Vec<crate::expr::Expr> },
 }
 
 impl Msg {
@@ -121,6 +124,7 @@ impl Msg {
         match self {
             Msg::Text => &[],
             Msg::Throw { args, .. } => args,
+            Msg::Data { roots, .. } => roots,
         }
     }
 }
@@ -130,6 +134,17 @@ impl Msg {
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
+    /// `throwTypeMismatchError header? expectedType eType e` (no header when it is empty).
+    TypeMismatch,
+    /// `reportStuckSyntheticMVar`'s error for a stuck instance problem of the type given.
+    StuckTypeclass,
+    /// `decide`'s error when `Decidable.decide p` (`dec`) reduces to `r`, not `true`.
+    DecideFailed,
+    /// `MVarId.apply`'s `throwApplyError` (texts: whether there is a conclusion, whether the term is named; terms:
+    /// goal, type, conclusion, target, term).
+    ApplyError,
+    /// `synthesizeInstMVarCore`'s errors (text: `failed`, `assign` or `inferred`; terms: type, synthesized, old).
+    SynthInstError,
     IntroAnnotation,
     SubstInvalidEq,
 }
@@ -138,6 +153,11 @@ impl LeanThrow {
     pub fn name(self) -> &'static str {
         match self {
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
+            LeanThrow::TypeMismatch => "Leap.throwTypeMismatch",
+            LeanThrow::StuckTypeclass => "Leap.throwStuckTypeclass",
+            LeanThrow::DecideFailed => "Leap.throwDecideFailed",
+            LeanThrow::ApplyError => "Leap.throwApplyError",
+            LeanThrow::SynthInstError => "Leap.throwSynthInstError",
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
         }

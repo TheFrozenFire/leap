@@ -1,0 +1,112 @@
+//! Lean's `MessageData` for messages the native elaborator makes: text, terms, goals and names composed as Lean
+//! composes them, rendered by Lean's pretty printer (`Leap.NativeMsg.toMessageData`) in the message's local context
+//! when the message is logged or raised.
+use crate::expr::Expr;
+use crate::name::Name;
+
+#[derive(Clone, Debug)]
+pub enum MsgData {
+    /// `MessageData.ofFormat` of a string.
+    Text(std::rc::Rc<str>),
+    /// `MessageData.ofExpr`.
+    Expr(Expr),
+    /// `MessageData.ofGoal` of a metavariable.
+    Goal(u32),
+    /// `MessageData.ofConstName`.
+    ConstName(Name),
+    /// `MessageData.ofName`.
+    Name(Name),
+    /// `Format.line`.
+    Line,
+    /// `MessageData.nest`.
+    Nest(u32, Box<MsgData>),
+    /// `++` of the parts in order.
+    Compose(Vec<MsgData>),
+    /// `inlineExpr`.
+    InlineExpr(Expr),
+    /// `MessageData.note`.
+    Note(Box<MsgData>),
+    /// `MessageData.tagged`.
+    Tagged(Name, Box<MsgData>),
+}
+
+impl From<&str> for MsgData {
+    fn from(s: &str) -> MsgData {
+        MsgData::Text(s.into())
+    }
+}
+
+impl From<String> for MsgData {
+    fn from(s: String) -> MsgData {
+        MsgData::Text(s.into())
+    }
+}
+
+impl From<Expr> for MsgData {
+    fn from(e: Expr) -> MsgData {
+        MsgData::Expr(e)
+    }
+}
+
+/// `m!"…"`: the parts composed in order, each converted with `MsgData::from`.
+#[macro_export]
+macro_rules! md {
+    ($($part:expr),* $(,)?) => {
+        $crate::meta::msg_data::MsgData::Compose(vec![$($crate::meta::msg_data::MsgData::from($part)),*])
+    };
+}
+
+impl MsgData {
+    /// `indentD m`: `m` on a new line, indented by 2.
+    pub fn indent_d(m: impl Into<MsgData>) -> MsgData {
+        MsgData::Nest(2, Box::new(MsgData::Compose(vec![MsgData::Line, m.into()])))
+    }
+
+    /// `indentExpr e`.
+    pub fn indent_expr(e: Expr) -> MsgData {
+        MsgData::indent_d(MsgData::Expr(e))
+    }
+
+    /// `MessageData.note m`.
+    pub fn note(m: impl Into<MsgData>) -> MsgData {
+        MsgData::Note(Box::new(m.into()))
+    }
+
+    /// The terms the message mentions (goals as their metavariables), which Lean's metavariable context must have.
+    pub fn roots(&self, st: &mut crate::env::Store, out: &mut Vec<Expr>) {
+        match self {
+            MsgData::Expr(e) | MsgData::InlineExpr(e) => out.push(*e),
+            MsgData::Goal(g) => out.push(st.mvar(*g)),
+            MsgData::Nest(_, m) | MsgData::Note(m) | MsgData::Tagged(_, m) => m.roots(st, out),
+            MsgData::Compose(ms) => ms.iter().for_each(|m| m.roots(st, out)),
+            MsgData::Text(_) | MsgData::ConstName(_) | MsgData::Name(_) | MsgData::Line => {}
+        }
+    }
+
+    /// The engine's rendering, for its own error matching and debugging: terms shown by `show`.
+    pub fn render(&self, show: &mut impl FnMut(Expr) -> String, names: &crate::name::Names, out: &mut String) {
+        match self {
+            MsgData::Text(s) => out.push_str(s),
+            MsgData::Expr(e) => out.push_str(&show(*e)),
+            MsgData::InlineExpr(e) => {
+                out.push_str(" `");
+                out.push_str(&show(*e));
+                out.push_str("` ");
+            }
+            MsgData::Goal(g) => out.push_str(&format!("?{g}")),
+            MsgData::ConstName(n) | MsgData::Name(n) => out.push_str(&names.display(*n)),
+            MsgData::Line => out.push('\n'),
+            MsgData::Nest(k, m) => {
+                let mut inner = String::new();
+                m.render(show, names, &mut inner);
+                out.push_str(&inner.replace('\n', &format!("\n{}", " ".repeat(*k as usize))));
+            }
+            MsgData::Compose(ms) => ms.iter().for_each(|m| m.render(show, names, out)),
+            MsgData::Note(m) => {
+                out.push_str("\n\nNote: ");
+                m.render(show, names, out);
+            }
+            MsgData::Tagged(_, m) => m.render(show, names, out),
+        }
+    }
+}

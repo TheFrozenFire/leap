@@ -10,6 +10,7 @@ use crate::expr::{BI, E, Expr};
 use crate::meta::{Ex, MKind, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
+use crate::meta::msg_data::MsgData;
 
 /// The goals of a tactic block, the main goal first.
 pub type Goals = Vec<u32>;
@@ -946,7 +947,7 @@ impl<C: Core> Elab<C> {
             let ok = self.m.is_def_eq(et, t);
             self.m.cfg_mut().assign_synthetic_opaque = old;
             if !ok? {
-                return err(format!("type mismatch: {} expected {}", self.show(et), self.show(t)));
+                return self.throw_type_mismatch("", t, et, e);
             }
         }
         Ok(e)
@@ -969,8 +970,8 @@ impl<C: Core> Elab<C> {
         let pending = self.fresh_term_mvars(r, mark);
         self.log_unassigned_and_abort(&pending)?;
         if !self.m.checked_assign(g, r)? {
-            let goal = self.render_goals(&[g], "Leap.tacticGoalsMessage").map_err(crate::meta::Ex::error)?;
-            return err(format!("Tactic `exact` failed: attempting to close the goal using\n  {}\nthis is often due to an occurs-check failure\n\n{goal}", self.show(r)));
+            let m = crate::md!["attempting to close the goal using", MsgData::indent_expr(r), "\nthis is often due to an occurs-check failure"];
+            return self.throw_tactic_ex("exact", g, m);
         }
         goals.remove(0);
         Ok(())
@@ -1027,7 +1028,7 @@ impl<C: Core> Elab<C> {
         } else {
             if self.mentions_mvar_raw(val, g) {
                 let goal = self.m.st().mvar(g);
-                return err(format!("`refine` tactic failed, value\n  {}\ndepends on the main goal metavariable `{}`", self.show(val), self.show(goal)));
+                return self.throw_msg(crate::md!["`refine` tactic failed, value", MsgData::indent_expr(val), "\ndepends on the main goal metavariable `", goal, "`"]);
             }
             self.m.assign(g, val);
             goals.splice(0..1, new);
@@ -1239,7 +1240,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `MVarId.apply`: the goal is `e` applied to new metavariables, as many as make its
     /// type unify with the target; the unassigned ones are the new goals, non-dependent first.
     pub(super) fn apply_core(&mut self, g: u32, e: Expr) -> R<Goals> {
-        self.apply_core_cfg(g, e, true)
+        self.apply_core_cfg(g, e, true, None)
     }
 
     /// `apply_core`, with `synthAssignedInstances` as `synth_assigned` (`ApplyConfig`).
@@ -1253,7 +1254,8 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    pub(in crate::elab) fn apply_core_cfg(&mut self, g: u32, e: Expr, synth_assigned: bool) -> R<Goals> {
+    /// `term`: the term the error names (`term?`), the `apply` tactic's argument.
+    pub(in crate::elab) fn apply_core_cfg(&mut self, g: u32, e: Expr, synth_assigned: bool, term: Option<Expr>) -> R<Goals> {
         let target = self.enter_goal(g);
         let ety = self.m.infer(e)?;
         let (num, mvar_head) = self.expected_num_args(ety);
@@ -1275,7 +1277,19 @@ impl<C: Core> Elab<C> {
             self.m.restore(s);
         }
         let Some((ms, bis)) = found else {
-            return err(format!("apply: failed to unify {} with {}", self.show(ety), self.show(target)));
+            // `throwApplyError`, with the conclusion after the arguments the target leaves room for.
+            let conclusion = if start == 0 {
+                None
+            } else {
+                let (_, _, t) = self.meta_telescope(ety, start);
+                Some(self.m.instantiate_mvars(t))
+            };
+            let text = format!("apply: failed to unify {} with {}", self.show(ety), self.show(target));
+            let goal = self.m.st().mvar(g);
+            let texts = vec![if conclusion.is_some() { "conclusion" } else { "" }.into(), if term.is_some() { "term" } else { "" }.into()];
+            let args = vec![goal, ety, conclusion.unwrap_or(ety), target, term.unwrap_or(ety)];
+            let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::ApplyError, texts, args };
+            return Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())));
         };
         self.synth_app_instances("apply", &ms, &bis, synth_assigned)?;
         let e = self.m.instantiate_mvars(e);
@@ -1408,7 +1422,8 @@ impl<C: Core> Elab<C> {
         let g = self.main_goal(goals)?;
         self.enter_goal(g);
         let e = self.elab_term_for_apply(stx, Postpone::Yes)?;
-        let new = self.apply_core(g, e)?;
+        // `g.apply e (term? := some m!"`{e}`")`.
+        let new = self.apply_core_cfg(g, e, true, Some(e))?;
         self.synthesize(Postpone::No)?;
         goals.splice(0..1, new);
         Ok(())
@@ -1478,7 +1493,7 @@ impl<C: Core> Elab<C> {
                 let fvar = self.m.st().fvar(x);
                 let text = format!("Type mismatch: Hypothesis `{}` has type\n  {}\nbut is expected to have type\n  {}\ndue to the provided type annotation",
                     self.show(fvar), self.show(original), self.show(annotated));
-                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::IntroAnnotation, args: vec![fvar, original, annotated] };
+                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::IntroAnnotation, texts: Vec::new(), args: vec![fvar, original, annotated] };
                 return Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())));
             }
             let annotated = self.m.instantiate_mvars(annotated);
