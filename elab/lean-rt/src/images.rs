@@ -99,7 +99,15 @@ impl Images {
     /// The path of module `n` without extension: where its `.olean` is.
     fn locate(&self, n: O) -> Option<PathBuf> {
         let rel = rel_path(n);
-        self.search.iter().map(|d| d.join(&rel)).find(|p| p.with_extension("olean").exists())
+        let olean = rel.with_extension("olean");
+        self.search.iter().find(|dir| dir.join(&olean).exists()).map(|dir| dir.join(&rel))
+    }
+
+    fn locate_text(&self, n: &str) -> Option<PathBuf> {
+        let name = mk_name(n);
+        let path = self.locate(name);
+        dec(name);
+        path
     }
 
     /// Load the IR of `roots` and everything they import, in import order (dependencies first).
@@ -110,20 +118,20 @@ impl Images {
         // Depth-first, post-order, with an explicit stack: (module, its image, next import index).
         let mut stack: Vec<(O, Option<(Region, Option<Region>, PathBuf)>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
         while let Some((n, img, next)) = stack.pop() {
-            let key = name_string(n);
-            if img.is_none() && !seen.insert(key.clone()) {
-                continue;
-            }
             let (ir, ir_sig, path) = match img {
                 Some(x) => x,
                 None => {
+                    if !seen.insert(NameKey(n)) {
+                        continue;
+                    }
                     let Some(path) = self.locate(n) else {
-                        return Err(region::Error::Format(format!("module {key} not found")));
+                        return Err(region::Error::Format(format!("module {} not found", name_string(n))));
                     };
                     // A module of the module system has its IR in `.ir`; others in their only `.olean`.
-                    let (ir, ir_sig) = if path.with_extension("ir").exists() {
+                    let ir_path = path.with_extension("ir");
+                    let (ir, ir_sig) = if ir_path.exists() {
                         let sig = region::read(&path.with_extension("ir.sig"), &[])?;
-                        (region::read(&path.with_extension("ir"), &[sig])?, Some(sig))
+                        (region::read(&ir_path, &[sig])?, Some(sig))
                     } else {
                         (region::read(&path.with_extension("olean"), &[])?, None)
                     };
@@ -131,19 +139,14 @@ impl Images {
                 }
             };
             let imports = unsafe { ctor_get(ir.root, module_data::IMPORTS) };
-            let mut i = next;
-            let mut pushed = false;
-            while i < unsafe { array_size(imports) } {
+            let next_import = (next..unsafe { array_size(imports) }).find_map(|i| {
                 let m = unsafe { ctor_get(array_get(imports, i), 0) };
-                i += 1;
-                if !seen.contains(&name_string(m)) {
-                    stack.push((n, Some((ir, ir_sig, path.clone())), i));
-                    stack.push((m, None, 0));
-                    pushed = true;
-                    break;
-                }
-            }
-            if !pushed {
+                (!seen.contains(&NameKey(m))).then_some((i + 1, m))
+            });
+            if let Some((next, m)) = next_import {
+                stack.push((n, Some((ir, ir_sig, path)), next));
+                stack.push((m, None, 0));
+            } else {
                 self.modules.push(Module { name: n, ir, ir_sig, olean: None, path });
                 self.generation += 1;
             }
@@ -170,7 +173,7 @@ impl Images {
         if let Some(r) = self.modules[i].olean {
             return Ok(r);
         }
-        let parts = if self.modules[i].path.with_extension("ir").exists() {
+        let parts = if self.modules[i].ir_sig.is_some() {
             module_parts(&self.modules[i].path)?
         } else {
             let r = self.modules[i].ir;
@@ -184,18 +187,19 @@ impl Images {
     /// Map the `.ir` (with its `.ir.sig`) of module `n` on the search path, which need not be among the loaded modules;
     /// `None` when it has none there.
     pub fn find_ir(&self, n: &str) -> Result<Option<Region>, region::Error> {
-        let Some(path) = self.locate(mk_name(n)) else { return Ok(None) };
-        if !path.with_extension("ir").exists() {
+        let Some(path) = self.locate_text(n) else { return Ok(None) };
+        let ir_path = path.with_extension("ir");
+        if !ir_path.exists() {
             return Ok(None);
         }
         let sig = region::read(&path.with_extension("ir.sig"), &[])?;
-        region::read(&path.with_extension("ir"), &[sig]).map(Some)
+        region::read(&ir_path, &[sig]).map(Some)
     }
 
     /// Map the `.olean` parts of module `n` on the search path, which need not be among the loaded modules; `None`
     /// when it is not on the path.
     pub fn find_olean(&self, n: &str) -> Result<Option<[Region; 3]>, region::Error> {
-        let Some(path) = self.locate(mk_name(n)) else { return Ok(None) };
+        let Some(path) = self.locate_text(n) else { return Ok(None) };
         if path.with_extension("ir").exists() {
             return module_parts(&path).map(Some);
         }
@@ -206,10 +210,9 @@ impl Images {
 
 /// The parts of the module-system module at `path` (without extension): `.olean`, `.olean.server`, `.olean.private`.
 fn module_parts(path: &std::path::Path) -> Result<[Region; 3], region::Error> {
-    let p = path.with_extension("olean");
-    let a = region::read(&p, &[])?;
-    let b = region::read(&PathBuf::from(format!("{}.server", p.display())), &[a])?;
-    let c = region::read(&PathBuf::from(format!("{}.private", p.display())), &[a, b])?;
+    let a = region::read(&path.with_extension("olean"), &[])?;
+    let b = region::read(&path.with_extension("olean.server"), &[a])?;
+    let c = region::read(&path.with_extension("olean.private"), &[a, b])?;
     Ok([a, b, c])
 }
 
