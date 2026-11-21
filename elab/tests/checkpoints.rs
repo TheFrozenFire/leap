@@ -54,6 +54,42 @@ fn ir_names(project: &Project, module: &str) -> Vec<String> {
         })
 }
 
+/// The fixture uses the pinned declaration data and supplies its own `import all` edges.
+fn fixture_export(project: &Project, stock: PathBuf, files: &[(&str, &str)]) -> PathBuf {
+    let private_imports: Vec<_> = files.iter().flat_map(|&(module, source)| {
+        source.lines().filter_map(move |line| line.strip_prefix("import all ").map(|name| (module, name)))
+    }).collect();
+    if private_imports.is_empty() {
+        return stock;
+    }
+    let stage = project.0.join("modules");
+    std::fs::create_dir(&stage).unwrap();
+    for entry in std::fs::read_dir(&stock).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name() != "imports.txt" {
+            std::os::unix::fs::symlink(entry.path(), stage.join(entry.file_name())).unwrap();
+        }
+    }
+    let modules = std::fs::read_to_string(stock.join("modules.txt")).unwrap();
+    let index = |name: &str| modules.lines().position(|line| line == name).unwrap();
+    let imports = std::fs::read_to_string(stock.join("imports.txt")).unwrap();
+    let mut rows: Vec<String> = imports.lines().map(str::to_owned).collect();
+    for (module, imported) in private_imports {
+        let row = &mut rows[index(module)];
+        let imported = index(imported).to_string();
+        assert!(row.split_whitespace().any(|edge| import_index(edge) == imported));
+        *row = row.split_whitespace().map(|edge| {
+            if import_index(edge) == imported { format!("{imported}a") } else { edge.to_owned() }
+        }).collect::<Vec<_>>().join(" ");
+    }
+    std::fs::write(stage.join("imports.txt"), rows.join("\n") + "\n").unwrap();
+    stage
+}
+
+fn import_index(edge: &str) -> &str {
+    edge.trim_end_matches(['p', 'a', 'm'])
+}
+
 fn check_project(files: &[(&str, &str)]) -> Project {
     let scratch = PathBuf::from(std::env::var_os("HOME").expect("home directory"))
         .join("code/leap-scratch");
@@ -71,10 +107,11 @@ fn check_project(files: &[(&str, &str)]) -> Project {
         std::fs::write(path, source).unwrap();
     }
     let out = project.0.join("out");
+    let export = fixture_export(&project, dependencies.join("modules"), files);
     let result = Command::new(env!("CARGO_BIN_EXE_leap-elab"))
         .arg("build")
         .arg(&project.0)
-        .arg(dependencies.join("modules"))
+        .arg(export)
         .arg(dependencies.join("meta"))
         .arg(scratch.join("parse/stock/comppoly/export.jsonl"))
         .arg(scratch.join("kernel-deps/comppoly.ndjson"))
