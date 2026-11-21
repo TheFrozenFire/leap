@@ -44,7 +44,8 @@ pub(crate) fn cell<H: Host>(rt: &mut Rt<H>, tag: u8, value: O, function: O) -> O
 
 /// Consume a value for storage in a cell that can outlive this native invocation.
 pub(crate) fn stored<H: Host>(rt: &mut Rt<H>, target: O, value: O) -> R<O> {
-    if unsafe { cell_context(target) } == H::cell_context(rt) { return Ok(value); }
+    // A cell reachable from a cached global constant outlives every native invocation.
+    if unsafe { !is_persistent(target) && cell_context(target) == H::cell_context(rt) } { return Ok(value); }
     let result = H::retain_value(rt, value);
     dec(value);
     unsafe { set_cell_context(target, ESCAPED_CONTEXT); }
