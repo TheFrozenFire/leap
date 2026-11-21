@@ -64,6 +64,18 @@ macro_rules! md {
 }
 
 impl MsgData {
+    /// Lean's `goalsToMessageData`.
+    pub fn goals(goals: &[u32]) -> MsgData {
+        let mut parts = Vec::new();
+        for (i, &goal) in goals.iter().enumerate() {
+            if i != 0 {
+                parts.push(MsgData::from("\n\n"));
+            }
+            parts.push(MsgData::Goal(goal));
+        }
+        MsgData::Compose(parts)
+    }
+
     /// `indentD m`: `m` on a new line, indented by 2.
     pub fn indent_d(m: impl Into<MsgData>) -> MsgData {
         MsgData::Nest(2, Box::new(MsgData::Compose(vec![MsgData::Line, m.into()])))

@@ -101,10 +101,9 @@ impl<C: Core> Elab<C> {
         }
         self.prune(&mut gs);
         self.m.set_lctx(lctx);
-        if let Some(&h) = gs.first() {
-            let ty = self.m.mdecl(h).ty;
-            let ty = self.m.instantiate_mvars(ty);
-            return err(format!("conv: unsolved goals: {}", self.show(ty)));
+        if !gs.is_empty() {
+            use crate::meta::msg_data::MsgData;
+            return self.throw_msg(crate::md!["Tactic `conv` failed: There are unsolved goals\n", MsgData::goals(&gs)]);
         }
         Ok((self.m.instantiate_mvars(rhs), self.m.instantiate_mvars(g)))
     }
@@ -261,6 +260,17 @@ impl<C: Core> Elab<C> {
             let (lhs, _) = self.conv_sides(g)?;
             let r = self.simp_main(&mut ctx, lhs)?;
             return self.conv_apply_simp(r, goals);
+        }
+        if k == kk.conv_change {
+            return self.with_ref(stx, |me| {
+                let g = me.main_goal(goals)?;
+                let (lhs, _) = me.conv_sides(g)?;
+                let mark = me.m.num_mvars() as u32;
+                let lhs = me.elab_change(&stx.arg(1), lhs, crate::meta::LeanThrow::ChangeDefEq)?;
+                let pending = me.fresh_term_mvars(lhs, mark);
+                me.log_unassigned_and_abort(&pending)?;
+                me.conv_change_lhs(lhs, goals)
+            });
         }
         if k == kk.conv_whnf {
             let g = self.main_goal(goals)?;

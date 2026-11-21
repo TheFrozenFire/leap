@@ -1003,6 +1003,19 @@ def throwSubstInvalidEq (goal type : Expr) : MetaM Unit :=
   throwTacticEx `subst goal.mvarId!
     m!"invalid equality proof, it is not of the form (x = t) or (t = x){indentExpr type}"
 
+def throwChangeDefEq (pattern target : Expr) : MetaM Unit :=
+  throwError (MessageData.ofLazyM (es := #[pattern, target]) do
+    let (pattern, target) ← addPPExplicitToExposeDiff pattern target
+    Elab.Tactic.elabChangeDefaultError pattern target)
+
+def throwShowDefEq (many : Bool) (pattern target : Expr) : MetaM Unit :=
+  throwError (MessageData.ofLazyM (es := #[pattern, target]) do
+    let (pattern, target) ← addPPExplicitToExposeDiff pattern target
+    if many then
+      return m!"'show' tactic failed, no goals unify with the given pattern.\n\nIn the first goal, the pattern{indentExpr pattern}\nis not definitionally equal to the target{indentExpr target}\n(Errors for other goals omitted)"
+    else
+      return m!"'show' tactic failed, pattern{indentExpr pattern}\nis not definitionally equal to target{indentExpr target}")
+
 /-- The goals at the end of a tactic exception, in the active printing and naming context. -/
 def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
   runFrame s do
