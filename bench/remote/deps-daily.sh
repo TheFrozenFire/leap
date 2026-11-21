@@ -11,7 +11,9 @@ pending=$R/deps-pending
 tree=$HOME/code/leap-deps
 
 git -C "$repo" fetch -q origin
+resume=false
 if [ "$#" = 0 ] && [ -s "$pending" ] && [ ! -e "$(cat "$pending")/finished" ]; then
+  resume=true
   out=$(cat "$pending")
   sha=$(cat "$out/revision")
   export REMOTE_SHARED_GENERATION=$(cat "$out/generation")
@@ -21,8 +23,16 @@ else
 fi
 shared_pin
 trap shared_unpin EXIT
+until shared_format_check "$sha"; do
+  if "$resume" || ! shared_regenerating; then
+    exit 1
+  fi
+  say "dependency validation is waiting for the shared export to publish"
+  shared_unpin
+  flock "$R/shared-write.lock" true
+  shared_pin
+done
 export REMOTE_SHARED_GENERATION=$SHARED_PINNED
-shared_format_check "$sha"
 
 [ -e "$tree/.git" ] || git -C "$repo" worktree add -q --detach "$tree" "$sha"
 git -C "$tree" checkout -q --detach -f "$sha"
