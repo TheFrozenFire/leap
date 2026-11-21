@@ -597,6 +597,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
         if Frontend::is_eoi(&cx.ps, &stx) {
             break;
         }
+        let terminal = Frontend::is_terminal(&cx.ps, &stx);
         // The command's first line, after the whitespace and comments before it.
         let cmd_line = {
             let pre = &text[..start];
@@ -687,6 +688,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
                 std::fs::write(cx.out.join("command.bin"), bin).expect("diagnostic command terms");
                 return Status::Probed;
             }
+            if terminal { break; }
             continue;
         }
         if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
@@ -702,6 +704,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             Ok(_) => {}
         }
         e.mark_kernel_batch();
+        if terminal { break; }
     }
     let meta0 = meta_instructions();
     let kernel0 = crate::instr::background();
