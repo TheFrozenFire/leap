@@ -64,15 +64,49 @@ struct Captured {
     mctx: env::State,
     config: u64,
     exporting: bool,
-    action: env::State,
+    action: Action,
+}
+
+pub(super) enum Action {
+    Throw(env::State),
+    Rewrite {
+        cause: StructuredMessage,
+        function: &'static str,
+        arguments: Vec<env::State>,
+    },
+}
+
+impl Action {
+    fn retain<C: Core>(self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<Self> {
+        let mut keep = |value: env::State| env::retain_value(rt, value.0).map(env::State);
+        Ok(match self {
+            Self::Throw(action) => Self::Throw(keep(action)?),
+            Self::Rewrite { cause, function, arguments } => Self::Rewrite {
+                cause, function, arguments: arguments.into_iter().map(keep).collect::<RuntimeResult<_>>()?,
+            },
+        })
+    }
+
+    fn prepare<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
+        match self {
+            Self::Throw(action) => Ok(action.clone()),
+            Self::Rewrite { cause, function, arguments } => {
+                let cause = cause.data(rt)?;
+                let action = boundary::meta_action(rt, "Leap.raiseDiagnostic", &mut vec![cause])?;
+                let mut fixed = vec![action];
+                fixed.extend(arguments.iter().cloned());
+                boundary::meta_action(rt, function, &mut fixed)
+            }
+        }
+    }
 }
 
 impl Captured {
-    fn force<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
+    fn force<C: Core>(&self, rt: &mut Rt<MetaHost<C>>, action: &env::State) -> RuntimeResult<env::State> {
         let args = [self.file.0 as u64, self.environment.0 as u64, self.options.0 as u64,
             self.traces.0 as u64, self.namespace.0 as u64, self.opens.0 as u64, self.reference.0 as u64,
             self.lctx.0 as u64, self.insts.0 as u64, self.mctx.0 as u64, self.config,
-            self.exporting as u64, self.action.0 as u64, bx(0) as u64];
+            self.exporting as u64, action.0 as u64, bx(0) as u64];
         let r = rt.call_borrowing(rt.host.fns.messages.force, &args)?;
         let out = env::State(env::est_value(rt, r as O, "a diagnostic")?);
         env::retain_value(rt, out.0).map(env::State)
@@ -94,7 +128,7 @@ impl StructuredMessage {
             let Diagnostic::Native(ctx, msg) = &*current else { return Ok(()) };
             let action = boundary::throw_action(rt, "", msg)?;
             let mctx = env::State(state::captured_context(rt, ctx)?);
-            Self::pending(rt, reference, ctx.local, ctx.config, mctx, action, &ctx.auxiliary)?
+            Self::pending(rt, reference, ctx.local, ctx.config, mctx, Action::Throw(action), &ctx.auxiliary)?
         };
         *self.0.borrow_mut() = Diagnostic::Pending(pending);
         Ok(())
@@ -110,7 +144,7 @@ impl StructuredMessage {
     }
 
     pub(super) fn capture<C: Core>(
-        rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, roots: &[Expr], action: env::State,
+        rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, roots: &[Expr], action: Action,
     ) -> RuntimeResult<Self> {
         let el = rt.host.elab();
         let lctx = el.m.lctx();
@@ -129,7 +163,7 @@ impl StructuredMessage {
 
     fn pending<C: Core>(
         rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, lctx: crate::meta::Ctx,
-        config: u64, mctx: env::State, action: env::State,
+        config: u64, mctx: env::State, action: Action,
         auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
     ) -> RuntimeResult<Rc<Captured>> {
         let el = rt.host.elab();
@@ -154,7 +188,7 @@ impl StructuredMessage {
             mctx: env::State(env::retain_value(rt, mctx.0)?),
             config,
             exporting,
-            action: env::State(env::retain_value(rt, action.0)?),
+            action: action.retain(rt)?,
         };
         Ok(Rc::new(pending))
     }
@@ -169,7 +203,9 @@ impl StructuredMessage {
             Diagnostic::Ready(data) => return Ok(data.clone()),
             Diagnostic::Pending(pending) => pending.clone(),
         };
-        let out = isolated(rt, |rt| pending.force(rt))?;
+        // A wrapped tactic error may be discarded before either reader runs.
+        let action = pending.action.prepare(rt)?;
+        let out = isolated(rt, |rt| pending.force(rt, &action))?;
         let (data, trees) = unsafe { (env::State::retain(ctor_get(out.0, 0)), info::lean_trees(ctor_get(out.0, 1))) };
         rt.host.elab().push_lean_info_trees(trees);
         *self.0.borrow_mut() = Diagnostic::Ready(data.clone());
@@ -500,6 +536,8 @@ mod tests {
             };
             let early = capture(&mut el);
             let across_reset = capture(&mut el);
+            let wrapped = el.with_rewrite_diagnostic(across_reset.clone(), "Leap.withInstancesNote", &[sort]);
+            assert!(matches!(&*across_reset.structure().unwrap().0.borrow(), Diagnostic::Pending(_)));
             let capture_before = capture(&mut el);
             let unassigned = record(&mut el, capture_before);
             let one = el.m.st.lv.succ(crate::level::Level(0));
@@ -521,6 +559,7 @@ mod tests {
             let crate::level::LNode::Succ(zero) = el.m.st.lv.get(assigned) else { panic!("expected universe one") };
             assert_eq!(el.m.st.lv.get(zero), crate::level::LNode::Zero);
             el.reset();
+            assert_eq!(record(&mut el, wrapped), unassigned);
             assert_eq!(record(&mut el, across_reset), unassigned);
             assert_eq!(record(&mut el, early), unassigned);
         }).unwrap().join().unwrap();
