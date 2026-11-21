@@ -50,13 +50,7 @@ impl Meta {
             }
             let Some((keys, class)) = self.local_instance_keys(n) else { continue };
             if self.env.get(n).is_none() { continue }
-            let saved = self.save();
-            let lctx = self.lctx;
-            self.enter_depth();
-            let order = self.compute_synth_order(n, false, false);
-            self.exit_depth();
-            self.lctx = lctx;
-            self.restore(saved);
+            let order = self.new_depth(|m| m.scoped(|m| m.compute_synth_order(n, false, false)));
             let Ok(super::synth_order::SynthOrder::Ready { order, .. }) = order else { continue };
             let synth_order = std::rc::Rc::new(order);
             let i = self.info.instances.len() as u32;
