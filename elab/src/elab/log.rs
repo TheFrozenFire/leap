@@ -65,8 +65,10 @@ impl<C: Core> Elab<C> {
 
     #[inline]
     pub(crate) fn with_ref<T>(&mut self, reference: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.retain_meta_traces()?;
         let outer = reference.head_pos().map(|_| std::mem::replace(&mut self.reference, reference.clone()));
         let mut result = f(self);
+        if let Err(error) = self.retain_meta_traces() { result = Err(error); }
         if let Err(Ex::Error(msg)) = &mut result {
             msg.set_ref(&self.reference);
             if let Err(error) = self.bind_meta_message(msg) { result = Err(error); }

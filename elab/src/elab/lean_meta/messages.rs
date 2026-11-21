@@ -246,7 +246,7 @@ pub(in crate::elab) struct LeanMessageLog(env::State);
 pub(super) enum Caller { Core(O), Command(O) }
 
 impl Caller {
-    fn cell(self) -> O { match self { Self::Core(cell) | Self::Command(cell) => cell } }
+    pub(super) fn cell(self) -> O { match self { Self::Core(cell) | Self::Command(cell) => cell } }
 
     fn get<C: Core>(self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
         let fns = &rt.host.fns.messages;
@@ -434,6 +434,16 @@ fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O) -> RuntimeResult<()> {
     updated.lean = Some(LeanMessageLog(log));
     rt.host.elab().messages = updated;
     Ok(())
+}
+
+lean_rt::prim! {
+    pub(super) fn render_captured_prim[C: Core](rt: MetaHost<C>, render: Obj, ctx: Obj, _w: lean_rt::typed::Erased) -> Obj {
+        isolated(rt, |rt| {
+            let result = rt.apply(render.into_raw(), &[ctx.into_raw(), bx(0)])?;
+            let result = env::State(result);
+            env::retain_value(rt, result.0).map(|retained| unsafe { Obj::from_raw(retained) })
+        })
+    }
 }
 
 lean_rt::prim! {

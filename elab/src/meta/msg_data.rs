@@ -32,6 +32,7 @@ pub enum MsgData {
     Note(Vec<MsgData>),
     /// `MessageData.hint'`.
     Hint(String),
+    ExprArray(Vec<Expr>),
     /// `MessageData.tagged`.
     Tagged(Name, Box<MsgData>),
 }
@@ -63,6 +64,18 @@ macro_rules! md {
 }
 
 impl MsgData {
+    /// Lean's `goalsToMessageData`.
+    pub fn goals(goals: &[u32]) -> MsgData {
+        let mut parts = Vec::new();
+        for (i, &goal) in goals.iter().enumerate() {
+            if i != 0 {
+                parts.push(MsgData::from("\n\n"));
+            }
+            parts.push(MsgData::Goal(goal));
+        }
+        MsgData::Compose(parts)
+    }
+
     /// `indentD m`: `m` on a new line, indented by 2.
     pub fn indent_d(m: impl Into<MsgData>) -> MsgData {
         MsgData::Nest(2, Box::new(MsgData::Compose(vec![MsgData::Line, m.into()])))
@@ -84,6 +97,7 @@ impl MsgData {
             MsgData::Expr(e) | MsgData::InlineExpr(e) | MsgData::Indent(e) => out.push(*e),
             MsgData::HasTypeButIsExpected(a, b) => out.extend([*a, *b]),
             MsgData::Goal(g) => out.push(st.mvar(*g)),
+            MsgData::ExprArray(es) => out.extend(es),
             MsgData::Nest(_, m) | MsgData::Tagged(_, m) => m.roots(st, out),
             MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().for_each(|m| m.roots(st, out)),
             MsgData::Text(_) | MsgData::ConstName(_) | MsgData::Name(_) | MsgData::Line | MsgData::Hint(_) => {}
@@ -125,6 +139,14 @@ impl MsgData {
                 out.push_str(s);
             }
             MsgData::Tagged(_, m) => m.render(show, names, out),
+            MsgData::ExprArray(es) => {
+                out.push_str("#[");
+                for (i, &e) in es.iter().enumerate() {
+                    if i > 0 { out.push_str(", "); }
+                    out.push_str(&show(e));
+                }
+                out.push(']');
+            }
         }
     }
 }

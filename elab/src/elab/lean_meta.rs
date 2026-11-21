@@ -6,6 +6,7 @@
 //! file listing the project's modules (`imports.txt` of a verification corpus). Without them the layer is off
 //! and every kind stays unsupported.
 mod boundary;
+mod diagnostics;
 mod do_handlers;
 mod env;
 mod frame;
@@ -1978,6 +1979,20 @@ fn compact_entries<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &std::
     let base = (1usize << 32) + (((u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes")) % (1 << 30)) << 16) as usize);
     lean_rt::region::write(path, root, base, &mut |o| handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw).map_err(|Trap(t)| t))
         .map_err(|e| format!("meta layer: writing the module's entries: {e}"))
+}
+
+/// Install an exported module's region as an import, when it has no live producer environment.
+pub(crate) fn restore_module_entries<C: Core>(e: &mut Elab<C>, module: &str, path: &std::path::Path) -> Result<bool, String> {
+    let meta = Meta::<C>::get().expect("the file build's meta layer");
+    let region = lean_rt::region::read(path, &[]).map_err(|err| err.to_string())?;
+    if env::has_pending_compilation(region.root) {
+        return Ok(false);
+    }
+    let saved = std::mem::replace(&mut meta.rt.host.elab, e);
+    env::add_module_entries(&mut meta.rt, module, region.root);
+    compile_built_native(&mut meta.rt, module, path, &region);
+    meta.rt.host.elab = saved;
+    Ok(true)
 }
 
 /// Finish the entries files of producers compiled on demand after their initial write.
