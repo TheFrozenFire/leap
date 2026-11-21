@@ -1802,12 +1802,18 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// The universes `u, v` of a type constructor `m : Type u → Type v`.
-    fn type_ctor_levels(&mut self, m: Expr) -> R<Option<(Level, Level)>> {
+    /// The domain and codomain sorts of a candidate monad constructor.
+    fn type_ctor_sorts(&mut self, m: Expr) -> R<Option<(Level, Level)>> {
         let t = self.m.infer(m)?;
         let t = self.m.whnf(t);
         let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { return Ok(None) };
         let (E::Sort(a), E::Sort(c)) = (self.m.st_ref().get(d), self.m.st_ref().get(b)) else { return Ok(None) };
+        Ok(Some((a, c)))
+    }
+
+    /// The universes `u, v` of a type constructor `m : Type u → Type v`.
+    fn type_ctor_levels(&mut self, m: Expr) -> R<Option<(Level, Level)>> {
+        let Some((a, c)) = self.type_ctor_sorts(m)? else { return Ok(None) };
         Ok(self.m.dec_level(a).zip(self.m.dec_level(c)))
     }
 
@@ -1861,8 +1867,15 @@ impl<C: Core> Elab<C> {
             };
         }
         self.restore_elab(&saved);
+        if !self.m.opts().auto_lift {
+            return Ok(None);
+        }
         // `liftM` through `MonadLiftT m n`, the domains of `m` and `n` at one universe.
-        let (Some((u, v)), Some((u2, w))) = (self.type_ctor_levels(m)?, self.type_ctor_levels(n)?) else { return Ok(None) };
+        // Check both constructor types before `decLevel` can assign a universe.
+        let Some((md, mc)) = self.type_ctor_sorts(m)? else { return Ok(None) };
+        let Some((nd, nc)) = self.type_ctor_sorts(n)? else { return Ok(None) };
+        let Some((u, v)) = self.m.dec_level(md).zip(self.m.dec_level(mc)) else { return Ok(None) };
+        let Some((u2, w)) = self.m.dec_level(nd).zip(self.m.dec_level(nc)) else { return Ok(None) };
         let (su, su2) = (self.m.st().sort(u), self.m.st().sort(u2));
         if !self.m.is_def_eq(su, su2)? {
             return Ok(None);
