@@ -225,9 +225,14 @@ impl Frontend {
         }
     }
 
-    /// Whether `stx` ends the file (Lean's `isTerminalCommand` for the end of input).
+    /// The end-of-input marker has no command body.
     pub fn is_eoi(ps: &Parsers, stx: &Stx) -> bool {
         stx.node_kind() == Some(ps.k.eoi)
+    }
+
+    /// Whether the frontend stops after elaborating this command (`Parser.isTerminalCommand`).
+    pub fn is_terminal(ps: &Parsers, stx: &Stx) -> bool {
+        stx.node_kind().is_some_and(|kind| kind == ps.k.eoi || kind == ps.k.exit || kind == ps.k.import)
     }
 
     /// Register an entry a command adds (`parserExtension.add`), as Lean's parser attribute does for a parser: its
