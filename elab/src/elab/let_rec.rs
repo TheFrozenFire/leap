@@ -551,3 +551,29 @@ impl<C: Core> Elab<C> {
         body
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{env::{Env, Store}, meta::Meta};
+
+    #[test]
+    fn let_rec_free_vars_use_declarations_from_the_saved_context() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let ty = el.m.st.prop();
+        let local = el.m.push_local_raw(Name::ANON, ty, None, BI::Default);
+        let root = el.m.fvar_id(local);
+        let ctx = el.m.lctx();
+        let decl = el.m.push_local_raw(Name::ANON, ty, None, BI::Default);
+        let fvar = el.m.fvar_id(decl);
+        el.m.set_lctx(Ctx(0));
+        let alias = el.m.push_local_alias(ctx, root, ty, None, false);
+        let lr = LetRecToLift {
+            ref_: Syntax::missing(), fvar, attrs: Vec::new(), decl_name: Name::ANON,
+            lctx: ctx, ty, parent_name: Name::ANON, val: alias, mvar: 0,
+            termination: TerminationHints::none(), binders: Syntax::missing(),
+        };
+        let used = el.let_rec_free_vars(&[], &[], &[fvar], &[lr]);
+        assert_eq!(used[&fvar], [root]);
+    }
+}
