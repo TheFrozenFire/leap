@@ -10,6 +10,8 @@ use smallvec::SmallVec;
 
 pub struct Caches {
     pub whnf: super::termcache::TermCache<Expr>,
+    /// WHNF under Lean's full configuration, scoped to the command for reduction diagnostics.
+    pub diagnostic_whnf: FxHashMap<(Expr, u64), Expr>,
     pub infer: FxHashMap<Expr, Expr>,
     pub const_type: FxHashMap<(Expr, Levels), Expr>,
     pub const_value: FxHashMap<(Name, Levels), Expr>,
@@ -49,6 +51,7 @@ impl Caches {
     /// Forget the declaration's entries, retaining ordinary scratch-table capacity.
     pub fn clear(&mut self) {
         self.whnf.clear();
+        crate::shared::clear_map(&mut self.diagnostic_whnf);
         crate::shared::clear_map(&mut self.infer);
         crate::shared::clear_map(&mut self.const_type);
         crate::shared::clear_map(&mut self.const_value);
@@ -74,6 +77,7 @@ impl Default for Caches {
     fn default() -> Self {
         Caches {
             whnf: Default::default(),
+            diagnostic_whnf: Default::default(),
             infer: FxHashMap::default(),
             const_type: FxHashMap::default(),
             const_value: FxHashMap::default(),

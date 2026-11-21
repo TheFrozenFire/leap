@@ -109,7 +109,7 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn is_node_kind(&self, n: Name) -> bool {
         self.view.scope.kinds.contains(&n)
     }
-    fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: Name, decl: Name, attrs: &Stx) -> R<Vec<(Const, crate::modules::Exported)>> {
+    fn elab_value(&mut self, v: &crate::syntax::Syntax, ty: Name, decl: Name, attrs: &Stx) -> R<super::Definition> {
         self.e.syntax_value(v, ty, decl, attrs)
     }
     fn decl_export(&self, c: &Const, attrs: &Stx) -> crate::modules::Exported {
@@ -131,7 +131,7 @@ impl<C: Core> Elab<C> {
     /// makes (matchers), then the definition, metavariables instantiated, with the regular hints Lean gives it.
     /// Term macros expand after quotation compilation, as in an ordinary definition. The elaboration's terms
     /// are discarded by the next elaboration unless persisted; auxiliary metadata stays as the command commits it.
-    pub fn syntax_value(&mut self, value: &crate::syntax::Syntax, ty: Name, decl: Name, attrs: &Stx) -> R<Vec<(Const, crate::modules::Exported)>> {
+    pub(super) fn syntax_value(&mut self, value: &crate::syntax::Syntax, ty: Name, decl: Name, attrs: &Stx) -> R<super::Definition> {
         self.reset();
         self.scope.sync(&mut self.m);
         // `elabMutualDef`'s context: the declaration name for auxiliary names, exported unless private or the body
@@ -159,6 +159,7 @@ impl<C: Core> Elab<C> {
             Err(_) => return Err("elaboration: postponed or out of fuel".into()),
         };
         let (mut lparams, mut ty, mut aux_before, mut custom_hints) = (Vec::new(), ty, None, None);
+        let mut groups = Vec::new();
         if !self.let_recs_to_lift.is_empty() {
             let main = crate::elab::let_rec::MainDef {
                 ref_: crate::syntax::Syntax::missing(),
@@ -185,6 +186,7 @@ impl<C: Core> Elab<C> {
             x = elab.value;
             aux_before = Some(elab.aux_before);
             custom_hints = elab.hints;
+            groups = elab.groups;
         }
         let mut out = Vec::new();
         let aux_all = std::mem::take(&mut self.aux_decls);
@@ -213,7 +215,7 @@ impl<C: Core> Elab<C> {
         for a in aux_iter {
             push_aux(self, a, &mut out)?;
         }
-        Ok(out)
+        Ok(super::Definition { consts: out, groups })
     }
 
     /// The generated `meta def`'s body exposure, including its explicit declaration attributes.
@@ -390,6 +392,20 @@ impl<C: Core> Elab<C> {
                 self.add_declaration_ranges(name, &range, &selection);
             }
         }
+        let previous = std::mem::replace(&mut self.decl_attrs, true);
+        let publication = out.groups.into_iter().try_for_each(|group| {
+            self.begin_predef_group(&group)?;
+            for (name, attrs) in &group.members {
+                self.apply_decl_attrs_at(*name, attrs, false)?;
+            }
+            self.finish_predef_realizations(&group.realizations)?;
+            for (name, attrs) in &group.members {
+                self.apply_decl_attrs_at(*name, attrs, true)?;
+            }
+            Ok(())
+        });
+        self.decl_attrs = previous;
+        publication?;
         // Lean's parser extension takes them up for the rest of the command's Lean code: a parser once its
         // declaration is compiled (the parser attributes apply after compilation), the others at once.
         let (parsers, now): (Vec<_>, Vec<_>) = out.parser.iter().cloned().partition(|(e, _)| matches!(e, crate::parse::state::Entry::Parser { .. }));
