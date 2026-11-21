@@ -431,6 +431,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn warn_expose_attributes(&mut self, modifiers: &super::predef::Modifiers, exposed: bool) -> R<()> {
+        if modifiers.attrs.is_empty() { return Ok(()); }
         let warn_private = self.scope_option("warn.exposeOnPrivate").as_deref() != Some("false");
         let warn_redundant = self.scope_option("warn.redundantExpose").as_deref() != Some("false");
         let has_expose = modifiers.attrs.iter().any(|a| self.attr_named(a, "expose"));
@@ -559,7 +560,9 @@ impl<C: Core> Elab<C> {
     }
 
     fn lint_open_namespace(&mut self, id: &Syntax, resolved: &[Name]) -> R<()> {
-        if self.scope.ns.is_anon() || !matches!(id.head_info(), Some(crate::syntax::Info::Orig { .. })) {
+        if !super::lean_meta::in_file_build() || self.scope.ns.is_anon()
+            || !matches!(id.head_info(), Some(crate::syntax::Info::Orig { .. }))
+        {
             return Ok(());
         }
         let names = Syntax::node(self.k.null, resolved.iter().copied().map(Syntax::ident).collect());
