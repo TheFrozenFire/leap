@@ -5,9 +5,9 @@ open Lean Lake
 
 /-- Resolve each build target's effective options in the same workspace Lake uses to build it. -/
 unsafe def main (args : List String) : IO Unit := do
-  let [targets, prefix] := args | throw <| IO.userError "expected the build module list and toolchain prefix"
-  let sysroot := System.FilePath.mk prefix
-  initSearchPath (System.FilePath.mk ((← IO.getEnv "LEAN_SYSROOT").getD prefix))
+  let [targets, installPath] := args | throw <| IO.userError "expected the build module list and toolchain prefix"
+  let sysroot := System.FilePath.mk installPath
+  initSearchPath (System.FilePath.mk ((← IO.getEnv "LEAN_SYSROOT").getD installPath))
   enableInitializersExecution
   let frontend ← getOptionDecls
   let elan? ← findElanInstall?
