@@ -1737,9 +1737,12 @@ impl<C: Core> Elab<C> {
     }
 
     fn coerce_with_info(&mut self, e: Expr, expected: Expr) -> R<Option<Expr>> {
+        if !self.info.enabled {
+            return self.coerce(e, expected);
+        }
         let mut names = Vec::new();
-        let result = self.coerce_collecting(e, expected, self.info.enabled.then_some(&mut names))?;
-        if result.is_some() && !names.is_empty() {
+        let result = self.coerce_collecting(e, expected, Some(&mut names))?;
+        if result.is_some() {
             names.reverse();
             self.push_info_leaf(info_tree::Info::CoeExpansion { stx: self.get_ref().clone(), declarations: names });
         }
