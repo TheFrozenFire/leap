@@ -110,7 +110,7 @@ pub fn behavior_of(v: &Value) -> Behavior {
 }
 
 /// An entry as `ParseExport.lean` writes it, with its namespace if scoped.
-fn entry_of(names: &mut Names, e: &Value) -> Option<(Option<Name>, Entry)> {
+pub(crate) fn entry_of(names: &mut Names, e: &Value) -> Option<(Option<Name>, Entry)> {
     let entry = if let Some(t) = e.get("token").and_then(Value::as_str) {
         Entry::Token(t.into())
     } else if let Some(k) = e.get("kind") {

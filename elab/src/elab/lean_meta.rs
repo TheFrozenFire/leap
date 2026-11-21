@@ -1980,6 +1980,20 @@ fn compact_entries<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &std::
         .map_err(|e| format!("meta layer: writing the module's entries: {e}"))
 }
 
+/// Install an exported module's region as an import, when it has no live producer environment.
+pub(crate) fn restore_module_entries<C: Core>(e: &mut Elab<C>, module: &str, path: &std::path::Path) -> Result<bool, String> {
+    let meta = Meta::<C>::get().expect("the file build's meta layer");
+    let region = lean_rt::region::read(path, &[]).map_err(|err| err.to_string())?;
+    if env::has_pending_compilation(region.root) {
+        return Ok(false);
+    }
+    let saved = std::mem::replace(&mut meta.rt.host.elab, e);
+    env::add_module_entries(&mut meta.rt, module, region.root);
+    compile_built_native(&mut meta.rt, module, path, &region);
+    meta.rt.host.elab = saved;
+    Ok(true)
+}
+
 /// Finish the entries files of producers compiled on demand after their initial write.
 pub fn flush_compiler_producers<C: Core>(e: &mut Elab<C>) -> Result<rustc_hash::FxHashSet<String>, String> {
     let Some(meta) = Meta::<C>::get() else { return Ok(Default::default()) };
@@ -2119,12 +2133,15 @@ pub fn native_env(args: &[String]) {
 }
 
 /// Take what stock's `.olean` of `module` exports to the persistent extensions without records, for a stand-in.
-pub fn stand_in_entries<C: Core>(module: &str) -> Result<(), String> {
+pub fn stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result<(), String> {
     let Some(meta) = Meta::<C>::get() else { return Ok(()) };
     if !file_build() {
         return Ok(());
     }
-    env::add_stand_in_entries(&mut meta.rt, module)
+    let saved = std::mem::replace(&mut meta.rt.host.elab, e);
+    let result = env::add_stand_in_entries(&mut meta.rt, module);
+    meta.rt.host.elab = saved;
+    result
 }
 
 /// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
@@ -2457,7 +2474,10 @@ impl<C: Core> Elab<C> {
             c
         };
         let run = meta.rt.host.fns.run_command;
-        let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], bx(0));
+        // At the deriving clause's class (`applyDerivingHandlers`' `withRef`), which the handler's quotations take
+        // their positions from.
+        let reference = syntax::to_lean(&mut meta.rt.host, &self.deriving_ref);
+        let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], reference);
         meta.rt.host.elab = saved;
         match r {
             Ok(Some(recs)) => self.take_records(recs),
