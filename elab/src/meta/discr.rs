@@ -892,19 +892,26 @@ impl Meta {
                 let (k, args) = m.dt_key_args(e, root)?;
                 root = false;
                 keys.push(k);
-                // `args` is last first; for an application key, the head's parameters decide.
-                let infos = match k {
-                    Key::Const(..) | Key::FVar(..) => {
-                        let r = m.dt_reduce(e, was_root);
-                        let (f, all) = m.st.app_args(r);
-                        Some(m.fun_info(f, all.len()))
+                let mut args = args.into_iter();
+                let nargs = match k {
+                    Key::Const(_, n) | Key::FVar(_, n) => n,
+                    Key::Proj(s, _, n) => {
+                        // The receiver is visited after the application arguments. Only class receivers are masked.
+                        todo.push((args.next().expect("projection receiver"), m.info.is_class(s)));
+                        n
                     }
-                    _ => None,
+                    _ => {
+                        todo.extend(args.map(|a| (a, false)));
+                        continue;
+                    }
                 };
-                let n = args.len();
-                for (j, a) in args.into_iter().enumerate() {
-                    let i = n - 1 - j;
-                    let ign = m.dt_ignore_arg(a, infos.as_ref().and_then(|fi| fi.get(i)).map(|p| p.bi));
+                if nargs == 0 {
+                    continue;
+                }
+                let r = m.dt_reduce(e, was_root);
+                let infos = m.fun_info(m.st.app_fn(r), nargs as usize);
+                for (i, a) in (0..nargs as usize).rev().zip(args) {
+                    let ign = m.dt_ignore_arg(a, infos.get(i).map(|p| p.bi));
                     todo.push((a, ign));
                 }
             }

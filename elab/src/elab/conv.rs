@@ -1,6 +1,6 @@
 //! The `conv` tactics (Lean's `Lean.Elab.Tactic.Conv`): a conversion goal `lhs = ?rhs` whose `lhs`
-//! the conv tactics rewrite, its `?rhs` the converted expression. Lean marks conversion goals with
-//! an annotation for display only; they are plain equations here.
+//! the conv tactics rewrite, its `?rhs` the converted expression. The LHS annotation marks
+//! these equations for the goal printer and interpreted conv tactics.
 use super::Elab;
 use super::simp::SRes;
 use super::tactic::Goals;
@@ -32,7 +32,7 @@ impl<C: Core> Elab<C> {
             let xty = self.m.fdecl(x).ty;
             let xty = self.m.instantiate_mvars(xty);
             let (t_new, prf) = self.conv_convert(xty, run)?;
-            return self.replace_hyp_eq(g, x, t_new, prf, Vec::new(), goals);
+            return self.replace_hyp_eq(g, x, t_new, prf, Vec::new(), goals).map(|_| ());
         }
         let (t_new, prf) = self.conv_convert(target, run)?;
         self.replace_target_eq(g, target, t_new, prf, Vec::new(), goals)?;
@@ -49,14 +49,18 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Lean's `mkLHSGoalRaw`: mark the equality as a conversion goal.
+    fn conv_eq(&mut self, lhs: Expr, rhs: Expr) -> R<Expr> {
+        let eq = self.mk_eq(lhs, rhs)?;
+        let kind = self.m.n("_lhsGoal");
+        Ok(self.mk_annotation(kind, eq))
+    }
+
     /// Lean's `mkConvGoalFor`: `?rhs` and the goal `?g : lhs = ?rhs`.
     fn conv_goal_for(&mut self, lhs: Expr) -> R<(Expr, Expr)> {
         let ty = self.m.infer(lhs)?;
         let rhs = self.m.new_mvar(ty, MKind::Natural);
-        let eq = self.mk_eq(lhs, rhs)?;
-        // Lean's `mkLHSGoal`: the annotation Lean conv tactics recognize the goal by.
-        let k = self.m.n("_lhsGoal");
-        let eq = self.mk_annotation(k, eq);
+        let eq = self.conv_eq(lhs, rhs)?;
         let g = self.m.new_mvar(eq, MKind::SyntheticOpaque);
         Ok((rhs, g))
     }
@@ -109,8 +113,8 @@ impl<C: Core> Elab<C> {
     fn conv_update_lhs(&mut self, lhs2: Expr, h: Expr, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let (_, rhs) = self.conv_sides(g)?;
-        let eq = self.mk_eq(lhs2, rhs)?;
-        let ng = self.m.new_mvar(eq, MKind::SyntheticOpaque);
+        let eq = self.conv_eq(lhs2, rhs)?;
+        let ng = self.new_goal_of(g, eq);
         let v = self.mk_eq_trans(h, ng)?;
         self.m.assign(g, v);
         goals[0] = self.mvar_id(ng);
@@ -121,8 +125,8 @@ impl<C: Core> Elab<C> {
     fn conv_change_lhs(&mut self, lhs2: Expr, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let (_, rhs) = self.conv_sides(g)?;
-        let eq = self.mk_eq(lhs2, rhs)?;
-        let ng = self.m.new_mvar(eq, MKind::SyntheticOpaque);
+        let eq = self.conv_eq(lhs2, rhs)?;
+        let ng = self.new_goal_of(g, eq);
         self.m.assign(g, ng);
         goals[0] = self.mvar_id(ng);
         Ok(())
@@ -227,20 +231,18 @@ impl<C: Core> Elab<C> {
             return self.conv_congr_tac(goals);
         }
         if k == kk.conv_rewrite || k == kk.conv_rw || k == kk.conv_erw {
-            // `erw` is `rw (transparency := .default)`.
-            if k == kk.conv_erw {
-                self.rw_transparency = T::Default;
-            }
-            let r = self.with_rw_rules(&stx.arg(2), goals, |me, rule, symm, gs| {
+            let erw = k == kk.conv_erw;
+            let mut cfg = self.rw_config(&stx.arg(1), goals)?;
+            if erw { cfg.transparency = T::Default; }
+            return self.with_rw_rules(stx, &stx.arg(2), goals, |me, rule, symm, gs| {
                 let g = me.main_goal(gs)?;
                 let (lhs, _) = me.conv_sides(g)?;
-                let (lhs2, prf, new) = me.with_synthesize(|el| el.rewrite_core(lhs, rule, symm))?;
+                let (lhs2, prf, new) = me.with_synthesize(|el| el.elab_rewrite(g, lhs, rule, symm, &cfg))?;
+                let new = me.finish_rewrite_goals(new);
                 me.conv_update_lhs(lhs2, prf, gs)?;
                 gs.splice(1..1, new);
                 Ok(())
             });
-            self.rw_transparency = T::Reducible;
-            return r;
         }
         if k == kk.conv_unfold {
             for id in stx.arg(1).args() {
@@ -334,8 +336,8 @@ impl<C: Core> Elab<C> {
                 let a = self.m.push_local(n, d, None, bi, false);
                 let lb = self.m.st().instantiate1(b, a);
                 let rb = self.m.st().instantiate1(rb, a);
-                let eq = self.mk_eq(lb, rb)?;
-                let ng = self.m.new_mvar(eq, MKind::SyntheticOpaque);
+                let eq = self.conv_eq(lb, rb)?;
+                let ng = self.new_goal_of(g, eq);
                 let h = self.m.mk_lambda(&[a], ng)?;
                 let u = self.m.get_level(d)?;
                 let ty = self.m.infer(lb)?;

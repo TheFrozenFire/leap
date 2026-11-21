@@ -19,6 +19,34 @@ pub fn mk_string_bytes(s: &[u8]) -> O {
     unsafe { alloc_string_cap(s, s.len() + 1, n) }
 }
 
+/// `lean_mk_string_from_bytes`: a string of `s`, each invalid UTF-8 sequence (a byte that starts no valid character,
+/// with the continuation bytes after it) replaced by U+FFFD.
+pub fn mk_string_from_bytes(s: &[u8]) -> O {
+    let (mut v, mut n, mut i) = (Vec::with_capacity(s.len()), 0, 0);
+    while i < s.len() {
+        match char_len(s, i) {
+            Some(k) => {
+                v.extend_from_slice(&s[i..i + k]);
+                i += k;
+            }
+            None => {
+                v.extend_from_slice("\u{fffd}".as_bytes());
+                i += 1;
+                while i < s.len() && s[i] & 0xc0 == 0x80 {
+                    i += 1;
+                }
+            }
+        }
+        n += 1;
+    }
+    unsafe { alloc_string_cap(&v, v.len() + 1, n) }
+}
+/// `validate_utf8_one`: the length of the valid character at byte `i` of `s`, if one starts there.
+fn char_len(s: &[u8], i: usize) -> Option<usize> {
+    let c = s[i];
+    let k = if c & 0x80 == 0 { 1 } else if c & 0xe0 == 0xc0 { 2 } else if c & 0xf0 == 0xe0 { 3 } else if c & 0xf8 == 0xf0 { 4 } else { return None };
+    if k == 1 { Some(1) } else if i + k <= s.len() && s[i + 1..i + k].iter().all(|b| b & 0xc0 == 0x80) && get_at(s, i).is_some() { Some(k) } else { None }
+}
 fn first_byte(c: u8) -> bool {
     c & 0x80 == 0 || c & 0xe0 == 0xc0 || c & 0xf0 == 0xe0 || c & 0xf8 == 0xf0
 }
@@ -60,25 +88,40 @@ fn push_char(v: &mut Vec<u8>, c: u32) {
 /// `s` with room for `extra` more bytes, unshared (consumes `s`).
 unsafe fn exclusive_with_room(s: O, extra: usize) -> O {
     unsafe {
-        let size = str_size(s);
-        if is_exclusive(s) && str_cap(s) >= size + extra {
-            return s;
+        let required = str_size(s) + extra;
+        if is_exclusive(s) {
+            let capacity = str_cap(s);
+            if capacity >= required {
+                return s;
+            }
+            copy_string(s, capacity + required)
+        } else {
+            // A copy of a shared string sizes its storage from its contents.
+            copy_shared_string(s, 2 * required)
         }
-        if !is_exclusive(s) {
-            check_linear(s, "string marked by `String.markLinear`");
-        }
-        let cap = (size + extra).max(2 * str_cap(s)).max(16);
-        let r = alloc_string_cap(str_bytes(s), cap, str_len(s));
+    }
+}
+
+unsafe fn copy_string(s: O, capacity: usize) -> O {
+    unsafe {
+        let r = alloc_string_cap(str_bytes(s), capacity, str_len(s));
         carry_linear_mark(s, r);
         dec(s);
         r
     }
 }
 
-/// Append `t`'s bytes (`n` characters) to `s` (consumed).
-unsafe fn append_bytes(s: O, t: &[u8], n: usize) -> O {
+unsafe fn copy_shared_string(s: O, capacity: usize) -> O {
     unsafe {
-        let r = exclusive_with_room(s, t.len());
+        check_linear(s, "string marked by `String.markLinear`");
+        copy_string(s, capacity)
+    }
+}
+
+/// Append `t`'s bytes (`n` characters) to `s` (consumed).
+unsafe fn append_bytes(s: O, t: &[u8], n: usize, reserve: usize) -> O {
+    unsafe {
+        let r = exclusive_with_room(s, reserve);
         let p = r as *mut u8;
         let size = str_size(r);
         ptr::copy_nonoverlapping(t.as_ptr(), p.add(32 + size - 1), t.len());
@@ -98,14 +141,14 @@ crate::prim! {
     pub(crate) fn s_push(rt, s: Obj, c: u32) -> Obj {
         let mut v = Vec::new();
         push_char(&mut v, c);
-        o(unsafe { append_bytes(s.into_raw(), &v, 1) })
+        o(unsafe { append_bytes(s.into_raw(), &v, 1, 5) })
     }
 }
 crate::prim! {
     /// `String.append (s) (t : @& String)`.
     pub(crate) fn s_append(rt, s: Obj, t: Ref) -> Obj {
         let (b, n) = (bytes(t).to_vec(), unsafe { str_len(t.raw()) });
-        o(unsafe { append_bytes(s.into_raw(), &b, n) })
+        o(unsafe { append_bytes(s.into_raw(), &b, n, b.len()) })
     }
 }
 crate::prim! {
@@ -116,7 +159,7 @@ crate::prim! {
         for _ in 0..n {
             push_char(&mut v, c);
         }
-        o(unsafe { append_bytes(s.into_raw(), &v, n) })
+        o(unsafe { append_bytes(s.into_raw(), &v, n, v.len()) })
     }
 }
 crate::prim! {
@@ -569,10 +612,13 @@ crate::prim! {
     pub(crate) fn s_get_bang(rt, s: Ref, i: Ref) -> u32 {
         let s = bytes(s);
         let c = if i.is_scalar() && i.unbox() < s.len() { get_at(s, i.unbox()) } else { None };
-        Ok(c.unwrap_or_else(|| {
-            eprintln!("PANIC: Error: invalid `String.Pos` at `String.get!`");
-            DEFAULT_CHAR
-        }))
+        match c {
+            Some(c) => Ok(c),
+            None => {
+                super::io::eprintln(rt, "Error: invalid `String.Pos` at `String.get!`")?;
+                Ok(DEFAULT_CHAR)
+            }
+        }
     }
 }
 crate::prim! {
@@ -584,7 +630,7 @@ crate::prim! {
 crate::prim! {
     /// `String.markLinear`.
     pub(crate) fn s_mark_linear(rt, s: Obj) -> Obj {
-        o(unsafe { mark_linear(s.into_raw(), exclusive_with_room) })
+        o(unsafe { mark_string_linear(s.into_raw()) })
     }
 }
 crate::prim! {
@@ -593,9 +639,18 @@ crate::prim! {
         if !unsafe { is_marked_linear(src.raw()) } {
             return Ok(dst);
         }
-        o(unsafe { mark_linear(dst.into_raw(), exclusive_with_room) })
+        o(unsafe { mark_string_linear(dst.into_raw()) })
     }
 }
+
+unsafe fn mark_string_linear(s: O) -> O {
+    unsafe {
+        let r = if is_exclusive(s) { s } else { copy_shared_string(s, str_cap(s)) };
+        set_linear_mark(r);
+        r
+    }
+}
+
 /// `x` (consumed) made exclusive by `exclusive` and marked linear.
 pub(crate) unsafe fn mark_linear(x: O, exclusive: unsafe fn(O, usize) -> O) -> O {
     unsafe {

@@ -25,6 +25,9 @@ impl<C: Core> Elab<C> {
     fn wrap_go(&mut self, inst: Expr, expected: Expr, is_eta: bool, expose_aux: bool) -> R<Option<Expr>> {
         let Some(class) = self.m.is_class(expected) else { return Ok(Some(inst)) };
         if self.m.is_prop(expected) {
+            if !self.m.opts().wrap_instance_definitions {
+                return Ok(Some(inst));
+            }
             let base = self.aux_name_base;
             return Ok(Some(self.mk_aux_theorem(expected, inst, base, true)?));
         }
@@ -41,6 +44,9 @@ impl<C: Core> Elab<C> {
                 && let Some(r) = self.wrap_go(e, expected, true, expose_aux)?
             {
                 return Ok(Some(r));
+            }
+            if !self.m.opts().wrap_instance_definitions {
+                return Ok(Some(inst));
             }
             let name = self.mk_aux_decl_name("_aux");
             let implicit = self.m.with_transparency(T::Implicit, |m| m.is_def_eq(expected, inst_ty))?;
@@ -121,7 +127,7 @@ impl<C: Core> Elab<C> {
             if reuse {
                 let (base_class, field) = self.field_origin(class, names[i])?;
                 if base_class != class
-                    && let Some(base_ty) = self.parent_struct_type(class, base_class, expected, |_, _, ty| Ok(ty))?
+                    && let Some((base_ty, _)) = self.parent_struct_type(class, base_class, expected, |_, _, ty| Ok(ty))?
                 {
                     let saved = self.m.save();
                     let reused = match self.m.synth_instance(base_ty) {
@@ -140,6 +146,10 @@ impl<C: Core> Elab<C> {
                         None => self.m.restore(saved),
                     }
                 }
+            }
+            if !self.m.opts().wrap_instance_data {
+                self.m.assign(m, arg);
+                continue;
             }
             let at = self.m.infer(arg)?;
             let v = if self.m.is_def_eq(arg_ty, at)? {
@@ -204,7 +214,7 @@ impl<C: Core> Elab<C> {
         let unsafe_ = self.mentions_unsafe(c.ty) || self.mentions_unsafe(c.value);
         let kind = AuxKind::Def(self.regular_hints(c.value));
         let exported = self.aux_export(name, kind);
-        self.add_aux_decl(AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind, exported, unsafe_ }, None, None);
+        self.add_aux_decl(AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind, exported, unsafe_, partial: false, all: crate::env::Block::Alone }, None, None);
         self.fork_on_add(kind, false);
         let impl_name = self.mk_aux_decl_name("unsafe_impl");
         if self.marked_meta.contains(&self.decl_name) {
@@ -225,7 +235,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.st().apps(f, &[c.ty, inst]);
         let impl_kind = AuxKind::Opaque;
         let exported = self.aux_export(impl_name, impl_kind);
-        self.add_aux_decl(AuxDecl { name: impl_name, lparams: c.level_params.clone(), ty: c.ty, value, kind: impl_kind, exported, unsafe_: false }, None, None);
+        self.add_aux_decl(AuxDecl { name: impl_name, lparams: c.level_params.clone(), ty: c.ty, value, kind: impl_kind, exported, unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None);
         self.fork_on_add(impl_kind, false);
         self.set_implemented_by(impl_name, name);
         let f = self.m.st().cnst(impl_name, &c.level_args);
@@ -265,7 +275,7 @@ impl<C: Core> Elab<C> {
         let exporting = self.exporting();
         self.set_exporting(self.exporting() && expose);
         let exported = self.aux_export(name, kind);
-        self.add_aux_decl(AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind, exported, unsafe_: false }, None, Some(red));
+        self.add_aux_decl(AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind, exported, unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, Some(red));
         // `wrapInstance` compiles it after (`compileDecls`).
         self.fork_on_add(kind, true);
         self.compile_later(&[name]);
@@ -327,7 +337,7 @@ impl<C: Core> Elab<C> {
     /// through the projections of `getPathToBaseStructure?`. A structure instance can resolve a dependency on
     /// `self` using its inferred fields. Return `None` if the parent type still depends on the instance.
     pub(super) fn parent_struct_type(&mut self, s: Name, parent: Name, ty: Expr,
-        reduce_self: impl FnOnce(&mut Self, Expr, Expr) -> R<Expr>) -> R<Option<Expr>> {
+        normalize: impl FnOnce(&mut Self, Expr, Expr) -> R<Expr>) -> R<Option<(Expr, Option<Name>)>> {
         let Some(path) = self.path_to_base_pub(parent, s) else { return Ok(None) };
         let lctx = self.m.lctx();
         let self_n = self.m.n("self");
@@ -335,7 +345,7 @@ impl<C: Core> Elab<C> {
         let xid = self.m.fvar_id(x);
         let r = (|| {
             let mut e = x;
-            for proj in path {
+            for &proj in &path {
                 let t = self.m.infer(e)?;
                 let t = self.m.whnf(t);
                 let (h, params) = self.m.st().app_args(t);
@@ -346,12 +356,8 @@ impl<C: Core> Elab<C> {
             }
             let pt = self.m.infer(e)?;
             let pt = self.m.whnf(pt);
-            let instantiated = self.m.instantiate_mvars(pt);
-            if !self.m.st().contains_fvar(instantiated, xid) {
-                return Ok(Some(pt));
-            }
-            let pt = reduce_self(self, x, instantiated)?;
-            Ok((!self.m.st().contains_fvar(pt, xid)).then_some(pt))
+            let pt = normalize(self, x, pt)?;
+            Ok((!self.m.st().contains_fvar(pt, xid)).then(|| (pt, path.last().copied())))
         })();
         self.m.set_lctx(lctx);
         r
@@ -361,22 +367,44 @@ impl<C: Core> Elab<C> {
     pub(super) fn mk_projection(&mut self, s: Expr, field: Name) -> R<Expr> {
         let t = self.m.infer(s)?;
         let t = self.m.whnf(t);
-        let (h, params) = self.m.st().app_args(t);
-        let E::Const(sn, us) = self.m.st().get(h) else { return err("mkProjection: structure expected") };
-        let Some(si) = self.m.info().structures.get(&sn).cloned() else { return err("mkProjection: structure expected") };
-        if let Some(fi) = si.field(field) {
-            let f = self.m.st().cnst_l(fi.proj_fn, us);
+        let (head, params) = self.m.st_ref().app_args(t);
+        let structure = match self.m.st_ref().get(head) {
+            E::Const(sn, us) => self.m.info().structures.get(&sn).map(|info| (info, us)),
+            _ => None,
+        };
+        let projection_error = |el: &mut Self, reason: String| {
+            use crate::meta::msg_data::MsgData;
+            let parts = vec![
+                MsgData::Text(format!("AppBuilder for `mkProjection`, {reason}")),
+                MsgData::Indent(s), MsgData::Text("\nhas type".into()), MsgData::Indent(t),
+            ];
+            Ex::Error(el.message_from_parts(parts))
+        };
+        let Some((info, us)) = structure else {
+            return Err(projection_error(self, "structure expected".into()));
+        };
+        if let Some(projection) = info.field(field).map(|f| f.proj_fn) {
+            let f = self.m.st().cnst_l(projection, us);
             let f = self.m.st().apps(f, &params);
             return Ok(self.m.st().app(f, s));
         }
-        for fi in si.fields.iter().filter(|f| f.subobject.is_some()) {
-            let parent = self.mk_projection(s, fi.name)?;
+        // getStructureFields follows constructor order. The field metadata table follows name order.
+        let mut subobjects: smallvec::SmallVec<[(usize, Name); 4]> = info.fields.iter()
+            .filter(|f| f.subobject.is_some())
+            .filter_map(|f| info.field_index(f.name).map(|i| (i, f.proj_fn)))
+            .collect();
+        subobjects.sort_unstable_by_key(|&(i, _)| i);
+        for (_, proj) in subobjects {
+            let f = self.m.st().cnst_l(proj, us);
+            let f = self.m.st().apps(f, &params);
+            let parent = self.m.st().app(f, s);
             let saved = self.m.save();
             match self.mk_projection(parent, field) {
                 Ok(r) => return Ok(r),
                 Err(_) => self.m.restore(saved),
             }
         }
-        err(format!("mkProjection: invalid field {}", self.m.st_ref().names.display(field)))
+        let reason = format!("invalid field name '{}' for", self.m.st_ref().names.display(field));
+        Err(projection_error(self, reason))
     }
 }

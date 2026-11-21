@@ -1,7 +1,7 @@
 //! References, thunks, tasks, `IO` and the rest of the runtime the meta code reaches.
 //!
-//! Ready tasks run eagerly; continuations of unresolved promises run when their result is forced. `IO` actions take the
-//! world token (an erased argument) and return `EST.Out.ok a` (tag 0) or `EST.Out.error e` (tag 1);
+//! `IO` actions take the world token (an erased argument) and return `EST.Out.ok a` (tag 0) or
+//! `EST.Out.error e` (tag 1);
 //! `BaseIO` actions, which cannot fail, return their value directly.
 use super::num::mk_nat_u64;
 use crate::interp::{Host, R, Rt};
@@ -33,7 +33,7 @@ pub fn io_error_msg(msg: &str) -> O {
 }
 
 /// Allocate a cell owned by this native invocation. Images and escaped cells have no owner.
-fn cell<H: Host>(rt: &mut Rt<H>, tag: u8, value: O, function: O) -> O {
+pub(crate) fn cell<H: Host>(rt: &mut Rt<H>, tag: u8, value: O, function: O) -> O {
     let context = H::cell_context(rt);
     unsafe {
         let result = alloc_cell(tag, value, function);
@@ -43,7 +43,7 @@ fn cell<H: Host>(rt: &mut Rt<H>, tag: u8, value: O, function: O) -> O {
 }
 
 /// Consume a value for storage in a cell that can outlive this native invocation.
-fn stored<H: Host>(rt: &mut Rt<H>, target: O, value: O) -> R<O> {
+pub(crate) fn stored<H: Host>(rt: &mut Rt<H>, target: O, value: O) -> R<O> {
     if unsafe { cell_context(target) } == H::cell_context(rt) { return Ok(value); }
     let result = H::retain_value(rt, value);
     dec(value);
@@ -145,206 +145,6 @@ crate::prim! {
     }
 }
 
-// Tasks, run eagerly.
-/// A scheduled task has its own thread-local heartbeat count. Synchronous continuations keep the caller's.
-pub(crate) fn with_task<H: Host, T>(rt: &mut Rt<H>, isolated: bool, action: impl FnOnce(&mut Rt<H>) -> R<T>) -> R<T> {
-    H::task_begin(rt, isolated);
-    let saved = isolated.then(|| {
-        let saved = crate::obj::heartbeats();
-        crate::obj::set_heartbeats(0);
-        saved
-    });
-    let result = action(rt);
-    H::task_end(rt);
-    if let Some(saved) = saved { crate::obj::set_heartbeats(saved); }
-    result
-}
-
-crate::prim! {
-    pub(crate) fn task_pure(rt, _t: Erased, v: Obj) -> Obj {
-        o(cell(rt, TASK, v.into_raw(), bx(0)))
-    }
-}
-crate::prim! {
-    /// `Task.get (t)`, consuming `t`.
-    pub(crate) fn task_get_own(rt, _t: Erased, t: Obj) -> Obj {
-        task_value(rt, t.into_raw()).and_then(o)
-    }
-}
-
-fn task_force<H: Host>(rt: &mut Rt<H>, t: O) -> R<O> {
-    unsafe {
-        if !(*cell_val(t)).is_null() { return Ok(*cell_val(t)); }
-        let continuation = *cell_fun(t);
-        if is_scalar(continuation) { return crate::interp::trap("waiting on an unresolved promise"); }
-        let source = ctor_get(continuation, 0);
-        let f = ctor_get(continuation, 1);
-        let kind = tag(continuation);
-        let value = task_force(rt, source)?;
-        inc(value); inc(f);
-        let result = with_task(rt, true, |rt| {
-            if kind >= 2 { rt.apply(f, &[value, bx(0)]) } else { rt.apply(f, &[value]) }
-        });
-        let mut result = result?;
-        if kind & 1 != 0 { result = task_value(rt, result)?; }
-        let result = stored(rt, t, result)?;
-        if is_persistent(t) { mark_persistent(result); }
-        if !(*cell_val(t)).is_null() { dec(*cell_val(t)); }
-        *cell_val(t) = result;
-        let continuation = *cell_fun(t);
-        *cell_fun(t) = bx(0);
-        dec(continuation);
-        Ok(result)
-    }
-}
-
-fn task_value<H: Host>(rt: &mut Rt<H>, t: O) -> R<O> {
-    let result = task_force(rt, t).map(|v| { inc(v); v });
-    dec(t);
-    result
-}
-
-fn pending(t: Ref) -> bool { unsafe { (*cell_val(t.raw())).is_null() } }
-
-/// A task waiting on `source` to run `f` (both consumed) as continuation kind `kind`.
-fn continuation<H: Host>(rt: &mut Rt<H>, source: Obj, f: Obj, kind: u8) -> R<Obj> {
-    unsafe {
-        let action = alloc_ctor(kind, 2, 0);
-        ctor_set(action, 0, source.into_raw());
-        ctor_set(action, 1, f.into_raw());
-        o(cell(rt, TASK, std::ptr::null_mut(), action))
-    }
-}
-
-crate::prim! {
-    /// `Task.map (f) (t) (prio) (sync)`.
-    pub(crate) fn task_map(rt, _a: Erased, _b: Erased, f: Obj, t: Obj, _prio: Obj, sync: u8) -> Obj {
-        if pending(t.borrow()) { return continuation(rt, t, f, 0); }
-        let v = task_value(rt, t.into_raw())?;
-        let r = if sync != 0 { rt.apply(f.into_raw(), &[v]) }
-            else { with_task(rt, true, |rt| rt.apply(f.into_raw(), &[v])) }?;
-        o(cell(rt, TASK, r, bx(0)))
-    }
-}
-crate::prim! {
-    /// `Task.bind (t) (f) (prio) (sync)`.
-    pub(crate) fn task_bind(rt, _a: Erased, _b: Erased, t: Obj, f: Obj, _prio: Obj, sync: u8) -> Obj {
-        if pending(t.borrow()) { return continuation(rt, t, f, 1); }
-        let v = task_value(rt, t.into_raw())?;
-        let r = if sync != 0 { rt.apply(f.into_raw(), &[v]) }
-            else { with_task(rt, true, |rt| rt.apply(f.into_raw(), &[v])) }?;
-        o(r)
-    }
-}
-crate::prim! {
-    /// `Task.spawn (fn) (prio)`: the task of `fn ()`, run now.
-    pub(crate) fn task_spawn(rt, _t: Erased, f: Obj, _prio: Obj) -> Obj {
-        let r = with_task(rt, true, |rt| rt.apply(f.into_raw(), &[bx(0)]))?;
-        o(cell(rt, TASK, r, bx(0)))
-    }
-}
-crate::prim! {
-    /// `BaseIO.asTask (act) (prio) (world)`: the task of `act`'s result (a `BaseIO` action returns its value).
-    pub(crate) fn io_as_task(rt, _t: Erased, act: Obj, _prio: Obj, _w: Erased) -> Obj {
-        let r = with_task(rt, true, |rt| rt.apply(act.into_raw(), &[bx(0)]))?;
-        o(cell(rt, TASK, r, bx(0)))
-    }
-}
-crate::prim! {
-    /// `BaseIO.mapTask (f) (t) (prio) (sync) (world)`.
-    pub(crate) fn io_map_task(rt, _a: Erased, _b: Erased, f: Obj, t: Obj, _prio: Obj, sync: u8, _w: Erased) -> Obj {
-        if pending(t.borrow()) { return continuation(rt, t, f, 2); }
-        let v = task_value(rt, t.into_raw())?;
-        let r = with_task(rt, sync == 0, |rt| rt.apply(f.into_raw(), &[v, bx(0)]))?;
-        o(cell(rt, TASK, r, bx(0)))
-    }
-}
-crate::prim! {
-    /// `BaseIO.bindTask (t) (f) (prio) (sync) (world)`: `f` returns the task.
-    pub(crate) fn io_bind_task(rt, _a: Erased, _b: Erased, t: Obj, f: Obj, _prio: Obj, sync: u8, _w: Erased) -> Obj {
-        if pending(t.borrow()) { return continuation(rt, t, f, 3); }
-        let v = task_value(rt, t.into_raw())?;
-        let r = with_task(rt, sync == 0, |rt| rt.apply(f.into_raw(), &[v, bx(0)]))?;
-        o(r)
-    }
-}
-crate::prim! {
-    pub(crate) fn io_wait(rt, _t: Erased, t: Obj, _w: Erased) -> Obj {
-        task_value(rt, t.into_raw()).and_then(o)
-    }
-}
-crate::prim! {
-    pub(crate) fn io_task_state(rt, _t: Erased, t: Ref, _w: Erased) -> u8 {
-        Ok(if pending(t) { 0 } else { 2 })
-    }
-}
-crate::prim! {
-    pub(crate) fn io_cancel(rt, _t: Erased, _task: Ref, _w: Erased) -> Obj {
-        Ok(Obj::scalar(0))
-    }
-}
-crate::prim! {
-    pub(crate) fn io_check_canceled(rt, _w: Erased) -> bool {
-        Ok(false)
-    }
-}
-crate::prim! {
-    /// A promise owns its pending result task. Dropping the promise resolves an unfulfilled result to `none`.
-    pub(crate) fn promise_new(rt, _t: Erased, _h: Erased, _w: Erased) -> Obj {
-        let task = cell(rt, TASK, std::ptr::null_mut(), bx(0));
-        o(cell(rt, PROMISE, task, bx(0)))
-    }
-}
-crate::prim! {
-    /// `IO.Promise.resolve (v) (p : @&) (world)`: the first resolution wins.
-    pub(crate) fn promise_resolve(rt, _t: Erased, v: Obj, p: Ref, _w: Erased) -> Obj {
-        unsafe {
-            let task = *cell_val(p.raw());
-            if !(*cell_val(task)).is_null() {
-                return Ok(Obj::scalar(0));
-            }
-            let r = alloc_ctor(1, 1, 0);
-            ctor_set(r, 0, v.into_raw());
-            *cell_val(task) = stored(rt, task, r)?;
-        }
-        Ok(Obj::scalar(0))
-    }
-}
-crate::prim! {
-    /// `IO.Promise.result? (p : @&)`.
-    pub(crate) fn promise_result_opt(rt, _t: Erased, p: Ref) -> Obj {
-        let task = unsafe { *cell_val(p.raw()) };
-        inc(task);
-        o(task)
-    }
-}
-
-crate::prim! {
-    /// `IO.Option.getOrBlock! [Nonempty α] (promise? : Option α)`.
-    pub(crate) fn option_get_or_block(rt, _t: Erased, _h: Erased, option: Obj) -> Obj {
-        let option = option.borrow();
-        if option.is_scalar() { return crate::interp::trap("waiting on a dropped promise"); }
-        Ok(option.field(0).to_owned())
-    }
-}
-
-// Mutexes: one thread runs, so a mutex is a placeholder that is always free.
-crate::prim! {
-    pub(crate) fn mutex_new(rt, _w: Erased) -> Obj {
-        Ok(Obj::scalar(0))
-    }
-}
-crate::prim! {
-    /// `Std.BaseMutex.lock` and `unlock`.
-    pub(crate) fn mutex_lock(rt, _m: Ref, _w: Erased) -> Obj {
-        Ok(Obj::scalar(0))
-    }
-}
-crate::prim! {
-    pub(crate) fn mutex_try_lock(rt, _m: Ref, _w: Erased) -> bool {
-        Ok(true)
-    }
-}
 crate::prim! {
     /// `IO.getRandomBytes (n)`: deterministic bytes (they seed `IO.stdGenRef`), so that runs repeat.
     pub(crate) fn random_bytes(rt, n: usize, _w: Erased) -> Obj {
@@ -399,7 +199,8 @@ crate::prim! {
         Ok(Obj::scalar(0))
     }
 }
-fn nanos() -> u64 {
+/// The clock shared with interpreted IO.monoNanosNow.
+pub fn nanos() -> u64 {
     use std::sync::OnceLock;
     static START: OnceLock<std::time::Instant> = OnceLock::new();
     START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
@@ -420,34 +221,35 @@ crate::prim! {
     }
 }
 crate::prim! {
-    /// `panicCore [@& Inhabited α] (msg)`.
+    /// `panicCore [@& Inhabited α] (msg)`: `msg` on the standard error stream, the default value; with
+    /// `setExitOnPanic`, `msg` on the process's standard error and the process ends.
     pub(crate) fn panic_fn(rt, _t: Erased, default: Ref, msg: Obj) -> Obj {
-        eprintln!("PANIC: {}", msg.borrow().str());
-        drop(msg);
+        if rt.io.exit_on_panic {
+            eprintln!("{}", msg.borrow().str());
+            std::process::exit(1);
+        }
+        super::io::eprintln(rt, msg.borrow().str())?;
         Ok(default.to_owned())
     }
 }
 crate::prim! {
+    /// `dbgTrace (msg) (f)`: `msg` on the standard error stream, then `f ()`.
     pub(crate) fn dbg_trace(rt, _t: Erased, msg: Obj, f: Obj) -> Obj {
-        eprintln!("{}", msg.borrow().str());
-        drop(msg);
+        super::io::eprintln(rt, msg.borrow().str())?;
         o(rt.apply(f.into_raw(), &[bx(0)])?)
     }
 }
 crate::prim! {
-    pub(crate) fn dbg_trace_if_shared(rt, _t: Erased, _s: Ref, a: Obj) -> Obj {
+    /// `dbgTraceIfShared (s : @&) (a)`: `a`, after a message when it is shared.
+    pub(crate) fn dbg_trace_if_shared(rt, _t: Erased, s: Ref, a: Obj) -> Obj {
+        if !a.borrow().is_scalar() && !unsafe { is_exclusive(a.borrow().raw()) } {
+            super::io::eprintln(rt, &format!("shared RC {}", s.str()))?;
+        }
         Ok(a)
     }
 }
 crate::prim! {
     pub(crate) fn dbg_stack_trace(rt, _t: Erased, f: Obj) -> Obj {
-        o(rt.apply(f.into_raw(), &[bx(0)])?)
-    }
-}
-crate::prim! {
-    /// `dbgSleep (ms) (f)`: `IO.sleep`'s implementation, which polling loops such as bv_decide's wait on a solver measure time by.
-    pub(crate) fn dbg_sleep(rt, _t: Erased, ms: u32, f: Obj) -> Obj {
-        std::thread::sleep(std::time::Duration::from_millis(ms as u64));
         o(rt.apply(f.into_raw(), &[bx(0)])?)
     }
 }
@@ -555,5 +357,192 @@ crate::prim! {
     /// `isScalarObj (a : α)`: whether `a` is a boxed scalar.
     pub(crate) fn is_scalar_obj(rt, _t: Erased, a: Obj) -> bool {
         Ok(a.borrow().is_scalar())
+    }
+}
+
+// `Runtime`: marks that tell Lean's runtime how a value is shared; one thread runs here.
+crate::prim! {
+    /// `Runtime.markMultiThreaded (a)`: `a`.
+    pub(crate) fn mark_multi_threaded(rt, _t: Erased, a: Obj, _w: Erased) -> Obj {
+        Ok(a)
+    }
+}
+crate::prim! {
+    /// `Runtime.markPersistent (a)`: `a`, never released.
+    pub(crate) fn runtime_mark_persistent(rt, _t: Erased, a: Obj, _w: Erased) -> Obj {
+        crate::obj::mark_persistent(a.borrow().raw());
+        Ok(a)
+    }
+}
+crate::prim! {
+    /// `Runtime.forget (a)`: `a` is never released.
+    pub(crate) fn forget(rt, _t: Erased, a: Obj, _w: Erased) -> Obj {
+        std::mem::forget(a);
+        Ok(Obj::scalar(0))
+    }
+}
+crate::prim! {
+    /// `Runtime.hold (a : @&)`: keeps `a` alive until here.
+    pub(crate) fn hold(rt, _t: Erased, _a: Ref, _w: Erased) -> Obj {
+        Ok(Obj::scalar(0))
+    }
+}
+
+// `Lean.Shell` and `System.Platform`: stock's build (Lean 4.35.0, release, x86-64 Linux, multi-threaded).
+crate::prim! {
+    pub(crate) fn konst_true(rt, _u: Obj) -> bool {
+        Ok(true)
+    }
+}
+crate::prim! {
+    /// `Lean.Internal.enableDebug (tag : @&)`: the C++ code's debug tags, which a release build ignores.
+    pub(crate) fn enable_debug(rt, _tag: Ref, _w: Erased) -> Obj {
+        Ok(Obj::scalar(0))
+    }
+}
+crate::prim! {
+    /// `Lean.Internal.setExitOnPanic (exit)`.
+    pub(crate) fn set_exit_on_panic(rt, exit: u8, _w: Erased) -> Obj {
+        rt.io.exit_on_panic = exit != 0;
+        Ok(Obj::scalar(0))
+    }
+}
+crate::prim! {
+    /// `Lean.Internal.setMaxHeartbeat`, `setMaxMemory` and `setThreadStackSize`: limits of stock's C++ kernel,
+    /// allocator and threads, none of which runs here.
+    pub(crate) fn set_runtime_limit(rt, _n: usize, _w: Erased) -> Obj {
+        Ok(Obj::scalar(0))
+    }
+}
+crate::prim! {
+    /// `Lean.Internal.getBelieverTrustLevel`.
+    pub(crate) fn believer_trust_level(rt, _u: Obj) -> u32 {
+        Ok(1024)
+    }
+}
+crate::prim! {
+    /// `Lean.Internal.getOptionOverrides`: the options given on the command line, none.
+    pub(crate) fn option_overrides(rt, _u: Obj) -> Obj {
+        let empty = rt.find_str("Lean.Options.empty").ok_or_else(|| crate::interp::Trap("Lean.Options.empty is not loaded".into()))?;
+        o(rt.call(empty, &[])? as O)
+    }
+}
+crate::prim! {
+    /// `System.Platform.Internal.getHardwareConcurrency`: the processors online.
+    pub(crate) fn hardware_concurrency(rt, _u: Obj) -> u32 {
+        Ok(unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }.max(1) as u32)
+    }
+}
+crate::prim! {
+    /// `Lean.libUVVersionFn`.
+    pub(crate) fn libuv_version(rt, _u: Obj) -> Obj {
+        o(mk_nat_u64(unsafe { super::uv::ffi::uv_version() } as u64))
+    }
+}
+crate::prim! {
+    /// `Lean.Shell.decodeLossyUTF8 (b : @&)`.
+    pub(crate) fn decode_lossy_utf8(rt, b: Ref) -> Obj {
+        o(super::string::mk_string_from_bytes(unsafe { super::string::byte_array(b.raw()) }))
+    }
+}
+crate::prim! {
+    /// `Lean.displayCumulativeProfilingTimes`: the times stock's C++ code accumulates, none here.
+    pub(crate) fn display_cumulative_profiling_times(rt, _w: Erased) -> Obj {
+        Ok(Obj::scalar(0))
+    }
+}
+crate::prim! {
+    /// `Lean.runModInitCore (sym : @&)`: whether the executable has module initializer `sym`, which runs; none here,
+    /// so the initializers are interpreted.
+    pub(crate) fn run_mod_init_core(rt, _sym: Ref, _w: Erased) -> Obj {
+        o(io_ok(bx(0)))
+    }
+}
+/// `f (u : Unit) : String`, a constant of stock's build.
+macro_rules! konst_str {
+    ($(#[$m:meta])* $name:ident, $s:expr) => {
+        crate::prim! {
+            $(#[$m])*
+            pub(crate) fn $name(rt, _u: Obj) -> Obj {
+                o(mk_string($s))
+            }
+        }
+    };
+}
+konst_str!(
+    /// `System.Platform.getTarget`.
+    platform_target, "x86_64-unknown-linux-gnu"
+);
+konst_str!(
+    /// `Lean.Internal.getBuildType`.
+    build_type, "Release"
+);
+konst_str!(
+    /// `Lean.Compiler.FFI.getLeancExtraFlags`.
+    leanc_extra_flags, " -fstack-clash-protection -ffp-contract=off -fdata-sections -ffunction-sections -fPIC -fvisibility=hidden"
+);
+konst_str!(
+    /// `Lean.Compiler.FFI.getLeancInternalFlags`.
+    leanc_internal_flags, "--sysroot ROOT -nostdinc -isystem ROOT/include/clang"
+);
+konst_str!(
+    /// `Lean.Compiler.FFI.getBuiltinInternalLinkerFlags`.
+    internal_linker_flags, "--sysroot ROOT -L ROOT/lib -L ROOT/lib/glibc -lc -lc_nonshared -Wl,--as-needed -l:ld.so -Wl,--no-as-needed -lpthread_nonshared -Wl,--as-needed -Wl,-Bstatic -lgmp -lunwind -luv -lssl -lcrypto -Wl,-Bdynamic -Wl,--no-as-needed -fuse-ld=lld"
+);
+crate::prim! {
+    /// `Lean.Compiler.FFI.getBuiltinLinkerFlags (linkStatic)`.
+    pub(crate) fn linker_flags(rt, link_static: u8) -> Obj {
+        o(mk_string(if link_static != 0 {
+            "  -Wl,--start-group -lleancpp -lLean -Wl,--end-group -lStd -Wl,--start-group -lInit -lleanrt -Wl,--end-group -Wl,-Bstatic -lc++ -lc++abi -Wl,-Bdynamic -lLake -lLeanExport -Wl,--as-needed -lgmp -luv -lssl -lcrypto -lpthread -ldl -lrt -Wl,--no-as-needed -Wl,--gc-sections -lm -ldl -pthread"
+        } else {
+            "  -Wl,-Bstatic -lc++ -lc++abi -Wl,-Bdynamic -Wl,--as-needed -lLake_shared -Wl,--no-as-needed -Wl,-Bsymbolic -Wl,--as-needed -lgmp -luv -lssl -lcrypto -lpthread -ldl -lrt -Wl,--no-as-needed -Wl,--gc-sections -lm -ldl -pthread"
+        }))
+    }
+}
+konst!(
+    /// `Lean.openSSLVersionFn`: OpenSSL 3.6.0's `OPENSSL_VERSION_NUMBER`.
+    openssl_version, 0x3060_0000
+);
+
+// `Lean.Dynlib`: shared libraries, loaded with `RTLD_GLOBAL` as stock loads them.
+pub const K_DYNLIB: usize = 206;
+pub const K_DYNLIB_SYMBOL: usize = 207;
+unsafe fn close_dynlib(h: usize) {
+    unsafe { libc::dlclose(h as *mut libc::c_void) };
+}
+unsafe fn forget_symbol(_: usize) {}
+crate::prim! {
+    /// `Dynlib.load (path : @&)`.
+    pub(crate) fn dynlib_load(rt, path: Ref, _w: Erased) -> Obj {
+        let p = std::ffi::CString::new(unsafe { str_bytes(path.raw()) }).unwrap_or_default();
+        let h = unsafe { libc::dlopen(p.as_ptr(), libc::RTLD_LAZY | libc::RTLD_GLOBAL) };
+        if h.is_null() {
+            let e = unsafe { std::ffi::CStr::from_ptr(libc::dlerror()) }.to_string_lossy().into_owned();
+            return o(io_error_msg(&format!("error loading library, {e}")));
+        }
+        o(io_ok(unsafe { alloc_external_owned(K_DYNLIB, h as usize, close_dynlib) }))
+    }
+}
+crate::prim! {
+    /// `Dynlib.get? (dynlib name : @&)`: the symbol, if the library has it.
+    pub(crate) fn dynlib_get(rt, lib: Ref, name: Ref) -> Obj {
+        let n = std::ffi::CString::new(unsafe { str_bytes(name.raw()) }).unwrap_or_default();
+        unsafe {
+            libc::dlerror();
+            let sym = libc::dlsym(external_data(lib.raw()) as *mut libc::c_void, n.as_ptr());
+            if !libc::dlerror().is_null() {
+                return o(bx(0));
+            }
+            let s = alloc_ctor(1, 1, 0);
+            ctor_set(s, 0, alloc_external_owned(K_DYNLIB_SYMBOL, sym as usize, forget_symbol));
+            o(s)
+        }
+    }
+}
+crate::prim! {
+    /// `Dynlib.Symbol.runAsInit (sym : @&)`: a module initializer compiled against stock's C runtime, whose objects
+    /// are not this runtime's.
+    pub(crate) fn dynlib_run_as_init(rt, _lib: Ref, _sym: Ref, _w: Erased) -> Obj {
+        crate::interp::trap("running a native module initializer of a shared library: it is compiled against stock Lean's C runtime")
     }
 }

@@ -1,6 +1,7 @@
 //! Dispatch on syntax kinds, and the builtin notations: literals, sorts,
 //! ascriptions, anonymous constructors, coercion arrows and the `binop%`
 //! family (Lean's `BuiltinNotation.lean` and `Extra.lean`).
+use crate::meta::kabstract::Occurrences;
 use crate::core::Core;
 use super::app::Arg;
 use super::{Elab, Postpone};
@@ -9,6 +10,7 @@ use crate::level::Level;
 use crate::meta::{Ex, MKind, R, Transparency as T, err};
 use crate::name::{Name, Part};
 use crate::syntax::Syntax;
+use crate::meta::msg_data::MsgData;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OpKind {
@@ -213,7 +215,8 @@ impl<C: Core> Elab<C> {
                 _ => None,
             }).collect();
             let mut cs: Vec<Name> = if pres.is_empty() {
-                self.resolve_global(n).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(c, _)| c).collect()
+                self.with_ref(&id, |me| me.resolve_global_logged(me.scope.ns, n))?
+                    .into_iter().filter(|(_, fs)| fs.is_empty()).map(|(c, _)| c).collect()
             } else {
                 pres
             };
@@ -254,11 +257,11 @@ impl<C: Core> Elab<C> {
             let saved = self.scope.clone();
             let r = (|| {
                 self.process_open(&stx.arg(1))?;
-                self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
+                self.scope.sync(&mut self.m);
                 self.elab_term(&stx.arg(3), expected, true, true)
             })();
             self.scope = saved;
-            self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
+            self.scope.sync(&mut self.m);
             return r;
         }
         if k == kk.term_clear {
@@ -313,14 +316,17 @@ impl<C: Core> Elab<C> {
             let i: usize = stx.arg(0).atom_val().unwrap().parse().unwrap();
             return Ok(self.expr_stx[i]);
         }
-        if k == kk.elab_to_syntax {
+        if k == kk.native_fixed_term {
             return self.elab_fixed(stx, expected);
         }
         if k == kk.term_do {
             return self.elab_do(stx, expected);
         }
         if k == kk.nested_action {
-            return err("Nested action must be nested inside a `do` expression.");
+            if self.m.opts().legacy_do {
+                return err("invalid use of `(<- ...)`, must be nested inside a 'do' expression");
+            }
+            return err(format!("Nested action `{}` must be nested inside a `do` expression.", self.text(stx)));
         }
         if k == kk.calc {
             return self.elab_calc(stx, expected);
@@ -332,7 +338,7 @@ impl<C: Core> Elab<C> {
             return self.elab_struct_inst(stx, expected);
         }
         if k == kk.struct_inst_default {
-            return self.elab_struct_inst_default(expected);
+            return self.elab_struct_inst_default(stx, expected);
         }
         if k == kk.let_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
@@ -345,11 +351,7 @@ impl<C: Core> Elab<C> {
             let mid = self.mvar_id(mv);
             self.m.assign(mid, v);
             let body = self.elab_term(&stx.arg(6), expected, true, true)?;
-            if matches!(self.m.st_ref().get(body), E::MVar(_)) {
-                let save_info = self.m.n("save_info");
-                return Ok(self.mk_annotation(save_info, body));
-            }
-            return Ok(body);
+            return Ok(self.mk_save_info_annotation(body));
         }
         if k == kk.wait_if_type_mvar || k == kk.wait_if_type_contains_mvar || k == kk.wait_if_contains_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
@@ -490,7 +492,13 @@ impl<C: Core> Elab<C> {
         let value = self.text(&stx.arg(3)).trim().to_string();
         let saved = *self.m.opts();
         self.m.opts_mut().set(&name, &value);
+        self.scope.options.push((name, value));
+        let mut depth = self.m.recursion_depth();
+        depth.limit = None;
+        let outer_depth = self.m.replace_recursion_depth(depth);
         let r = self.elab_term(&stx.arg(5), expected, true, true);
+        self.m.replace_recursion_depth(outer_depth);
+        self.scope.options.pop();
         *self.m.opts_mut() = saved;
         r
     }
@@ -651,135 +659,6 @@ impl<C: Core> Elab<C> {
         Syntax::of_node(crate::syntax::Node::Ident(n, vec![crate::syntax::Pre::Decl(n, Vec::new())]))
     }
 
-    /// `calc` chains (Lean's `Elab/Calc.lean`).
-    fn elab_calc(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let steps = stx.arg(1);
-        let first = steps.arg(0);
-        let mut views: Vec<(Syntax, Syntax)> = Vec::new();
-        if first.arg(1).nargs() > 0 {
-            views.push((first.arg(0), first.arg(1).arg(1)));
-        } else {
-            let eq = self.n("Eq");
-            let t = Syntax::node(self.k.binrel, vec![Syntax::atom("binrel%"), Syntax::ident(eq), first.arg(0), Syntax::node(self.k.hole, vec![Syntax::atom("_")])]);
-            let rfl = self.n("rfl");
-            views.push((t, Syntax::ident(rfl)));
-        }
-        for st in steps.arg(1).args() {
-            views.push((st.arg(0), st.arg(2)));
-        }
-        let mut result: Option<(Expr, Expr)> = None;
-        let mut prev_rhs: Option<Expr> = None;
-        for (term, proof) in views {
-            let term = match prev_rhs {
-                Some(r) => {
-                    let rt = self.m.infer(r)?;
-                    let mut done = false;
-                    self.annotate_first_hole(&term, rt, &mut done)
-                }
-                None => term,
-            };
-            let ty = self.elab_type(&term)?;
-            let ty = self.m.instantiate_mvars(ty);
-            let (_, targs) = self.m.st().app_args(ty);
-            if targs.len() < 2 {
-                return err("invalid 'calc' step, relation expected");
-            }
-            let (lhs, rhs) = (targs[targs.len() - 2], targs[targs.len() - 1]);
-            if let Some(p) = prev_rhs
-                && !self.m.is_def_eq(lhs, p)?
-            {
-                return err("invalid 'calc' step, left-hand side is not the previous right-hand side");
-            }
-            let pr = self.elab_ensuring(&proof, Some(ty))?;
-            result = Some(match result {
-                None => (pr, ty),
-                Some((r, rt)) => {
-                    self.synthesize_with_defaults()?;
-                    self.mk_calc_trans(r, rt, pr, ty)?
-                }
-            });
-            prev_rhs = Some(rhs);
-        }
-        self.synthesize_with_defaults()?;
-        let (r, _) = result.unwrap();
-        self.ensure_has_type(expected, r)
-    }
-
-    fn annotate_first_hole(&mut self, t: &Syntax, ty: Expr, done: &mut bool) -> Syntax {
-        if *done {
-            return t.clone();
-        }
-        if t.kind() == self.k.hole {
-            *done = true;
-            let ts = self.expr_syntax(ty);
-            return Syntax::node(
-                self.k.type_ascription,
-                vec![Syntax::atom("("), t.clone(), Syntax::atom(":"), Syntax::node(self.k.null, vec![ts]), Syntax::atom(")")],
-            );
-        }
-        match &*t.0 {
-            crate::syntax::Node::Node(k, args) => {
-                let k = *k;
-                let args: Vec<Syntax> = args.clone();
-                let mut out = Vec::with_capacity(args.len());
-                for a in &args {
-                    out.push(self.annotate_first_hole(a, ty, done));
-                }
-                Syntax::node(k, out)
-            }
-            _ => {
-                *done = true;
-                t.clone()
-            }
-        }
-    }
-
-    fn rel_univ(&mut self, r: Expr) -> R<Level> {
-        let rt = self.m.infer(r)?;
-        let saved = self.m.lctx();
-        let (_, s) = self.m.forall_telescope_reducing(rt);
-        let s = self.m.whnf(s);
-        self.m.set_lctx(saved);
-        match self.m.st().get(s) {
-            E::Sort(u) => Ok(u),
-            _ => err("unexpected relation type"),
-        }
-    }
-
-    fn mk_calc_trans(&mut self, result: Expr, rty: Expr, step: Expr, sty: Expr) -> R<(Expr, Expr)> {
-        let (rf, rargs) = self.m.st().app_args(rty);
-        let sty = self.m.instantiate_mvars(sty);
-        let (sf, sargs) = self.m.st().app_args(sty);
-        let n = rargs.len();
-        let r = self.m.st().apps(rf, &rargs[..n - 2]);
-        let (a, b) = (rargs[n - 2], rargs[n - 1]);
-        let m = sargs.len();
-        let s = self.m.st().apps(sf, &sargs[..m - 2]);
-        let c = sargs[m - 1];
-        let u = self.rel_univ(r)?;
-        let v = self.rel_univ(s)?;
-        let (al, be, ga) = (self.m.infer(a)?, self.m.infer(b)?, self.m.infer(c)?);
-        let (u1, u2, u3) = (self.m.get_level(al)?, self.m.get_level(be)?, self.m.get_level(ga)?);
-        let w = self.m.new_lmvar();
-        let sw = self.m.st().sort(w);
-        let g2 = self.m.st().pi(Name::ANON, crate::expr::BI::Default, ga, sw);
-        let tt = self.m.st().pi(Name::ANON, crate::expr::BI::Default, al, g2);
-        let t = self.m.new_mvar(tt, MKind::Natural);
-        let tn = self.n("Trans");
-        let tc = self.m.st().cnst(tn, &[u, v, w, u1, u2, u3]);
-        let self_ty = self.m.st().apps(tc, &[al, be, ga, r, s, t]);
-        let Some(inst) = self.m.synth_instance(self_ty).unwrap_or(None) else {
-            return err("invalid 'calc' step, failed to synthesize `Trans` instance");
-        };
-        let trn = self.n("Trans.trans");
-        let trc = self.m.st().cnst(trn, &[u, v, w, u1, u2, u3]);
-        let res = self.m.st().apps(trc, &[al, be, ga, r, s, t, inst, a, b, c, result, step]);
-        let rt = self.m.infer(res)?;
-        let rt = self.m.instantiate_mvars(rt);
-        let rt = self.m.st().head_beta(rt);
-        Ok((res, rt))
-    }
-
     /// `h ▸ e`: rewrite with the equation `h` (Lean's `elabSubst`).
     fn elab_subst(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         // `tryPostponeIfHasMVars?`: a later constraint can determine both the type of the
@@ -808,9 +687,9 @@ impl<C: Core> Elab<C> {
         let (alpha, mut lhs, mut rhs) = (args[0], args[1], args[2]);
         match expected {
             Some(et) => {
-                let mut abst = self.m.kabstract(et, rhs)?;
+                let mut abst = self.m.kabstract(et, rhs, &Occurrences::All)?;
                 if self.m.st().ex.lbr(abst) == 0 {
-                    abst = self.m.kabstract(et, lhs)?;
+                    abst = self.m.kabstract(et, lhs, &Occurrences::All)?;
                     if self.m.st().ex.lbr(abst) == 0 {
                         return err("invalid `▸` notation, the expected type does not mention either side of the equality");
                     }
@@ -825,7 +704,7 @@ impl<C: Core> Elab<C> {
                     // `rhs` in `h`'s own type: `heq` applied to `h` too.
                     Err(ex @ crate::meta::Ex::Error(_)) => {
                         let hty = self.m.infer(h0)?;
-                        let hta = self.m.kabstract(hty, rhs)?;
+                        let hta = self.m.kabstract(hty, rhs, &Occurrences::All)?;
                         if self.m.st().ex.lbr(hta) == 0 {
                             return Err(ex);
                         }
@@ -873,9 +752,9 @@ impl<C: Core> Elab<C> {
             None => {
                 let h = self.elab(&stx.arg(2), None)?;
                 let hty = self.m.infer(h)?;
-                let mut abst = self.m.kabstract(hty, lhs)?;
+                let mut abst = self.m.kabstract(hty, lhs, &Occurrences::All)?;
                 if self.m.st().ex.lbr(abst) == 0 {
-                    abst = self.m.kabstract(hty, rhs)?;
+                    abst = self.m.kabstract(hty, rhs, &Occurrences::All)?;
                     if self.m.st().ex.lbr(abst) == 0 {
                         return err("invalid `▸` notation, the equality is not mentioned in the type");
                     }
@@ -916,14 +795,24 @@ impl<C: Core> Elab<C> {
         Ok(self.m.st().app(r?, e))
     }
 
+    /// Lean's `mkEqSymm`, whose AppBuilder reduces the proof type at default transparency.
     pub(super) fn mk_eq_symm(&mut self, h: Expr) -> R<Expr> {
-        let t = self.m.infer(h)?;
-        let t = self.m.whnf_r(t);
-        let (_, args) = self.m.st().app_args(t);
-        let u = self.m.get_level(args[0])?;
-        let c = self.n("Eq.symm");
-        let c = self.m.st().cnst(c, &[u]);
-        Ok(self.m.st().apps(c, &[args[0], args[1], args[2], h]))
+        let refl = self.m.n("Eq.refl");
+        if self.m.st_ref().head_const(h) == Some(refl) {
+            return Ok(h);
+        }
+        let ty = self.m.infer(h)?;
+        let ty = self.whnf_d(ty);
+        let Some((alpha, lhs, rhs)) = self.eq_args(ty) else {
+            return self.throw_msg(crate::md![
+                "AppBuilder for `Eq.symm`, equality proof expected",
+                MsgData::indent_expr(h),
+                "\nhas type",
+                MsgData::indent_expr(ty),
+            ]);
+        };
+        let u = self.m.get_level(alpha)?;
+        Ok(self.mk_const_app("Eq.symm", &[u], &[alpha, lhs, rhs, h]))
     }
 
     /// `fun (x : α) (h : lhs = x) => t[x]` for `t` with a loose bound variable.
@@ -955,6 +844,12 @@ impl<C: Core> Elab<C> {
     /// instance-implicit arguments synthesized afresh, and the instance of the result adjusted to the expected type
     /// (`wrapInstance`).
     fn elab_infer_instance_as(&mut self, type_stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        if !self.m.opts().wrap_inferred_instances {
+            let head = self.quoted_global("inferInstanceAs");
+            let args = Syntax::node(self.k.null, vec![type_stx.clone()]);
+            let app = Syntax::node(self.k.app, vec![head, args]);
+            return self.elab_term(&app, expected, true, true);
+        }
         self.try_postpone_if_none_or_mvar(expected)?;
         let Some(et) = expected else { return err("`inferInstanceAs` failed, expected type is not known") };
         let et = self.m.instantiate_mvars(et);
@@ -988,11 +883,8 @@ impl<C: Core> Elab<C> {
             Ok(None) | Err(Ex::Stuck) => return err(format!("failed to synthesize {}", self.show(ty))),
             Err(e) => return Err(e),
         };
-        // `exposedDefEq`: whether the source and target types agree, which Lean decides in the exporting view
-        // (`withExporting`); Meta has no such view, so unfolding is not restricted to exposed bodies here.
-        let saved = self.m.save();
-        let exposed = self.m.is_def_eq(ty, et).unwrap_or(false);
-        self.m.restore(saved);
+        // The wrapper can expose its body only when the source and target types agree in the exported environment.
+        let exposed = self.m.is_def_eq_exported(ty, et).unwrap_or(false);
         let inst = self.wrap_instance(inst, et, exposed)?;
         self.ensure_has_type(Some(et), inst)
     }
@@ -1152,7 +1044,7 @@ impl<C: Core> Elab<C> {
     fn elab_anonymous_ctor(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         self.try_postpone_if_none_or_mvar(expected)?;
         const UNKNOWN: &str = "Invalid `⟨...⟩` notation: The expected type of this term could not be determined";
-        const NOTE: &str = "\n\nNote: This notation can only be used when the expected type is an inductive type with a single constructor";
+        let note = || MsgData::note("This notation can only be used when the expected type is an inductive type with a single constructor");
         let Some(et) = expected else { return err(UNKNOWN) };
         let et = self.m.whnf(et);
         let h = self.m.st().app_fn(et);
@@ -1167,18 +1059,15 @@ impl<C: Core> Elab<C> {
             _ => None,
         };
         let Some(ctors) = ctors else {
-            let t = self.inline_expr(et);
-            return err(format!("Invalid `⟨...⟩` notation: The expected type{t}is not an inductive type{NOTE}"));
+            return self.throw_msg(crate::md!["Invalid `⟨...⟩` notation: The expected type", MsgData::InlineExpr(et), "is not an inductive type", note()]);
         };
         let ctor = match ctors.as_slice() {
             [c] => *c,
             [] => {
-                let t = self.inline_expr(et);
-                return err(format!("Invalid `⟨...⟩` notation: The expected type{t}has no constructors"));
+                return self.throw_msg(crate::md!["Invalid `⟨...⟩` notation: The expected type", MsgData::InlineExpr(et), "has no constructors"]);
             }
             _ => {
-                let t = self.inline_expr(et);
-                return err(format!("Invalid `⟨...⟩` notation: The expected type{t}has more than one constructor{NOTE}"));
+                return self.throw_msg(crate::md!["Invalid `⟨...⟩` notation: The expected type", MsgData::InlineExpr(et), "has more than one constructor", note()]);
             }
         };
         let Some(crate::env::Kind::Ctor { nparams, .. }) = self.m.const_kind(ctor).cloned() else { return err("constructor expected") };
@@ -1240,16 +1129,6 @@ impl<C: Core> Elab<C> {
         self.with_macro_expansion_info(stx, &new_stx, |me| me.elab_term(&new_stx, expected, true, true))
     }
 
-    /// Lean's `inlineExpr`: ` `e` ` when short, else `e` indented on a line of its own.
-    pub(super) fn inline_expr(&mut self, e: Expr) -> String {
-        let e = self.m.instantiate_mvars(e);
-        let s = self.show(e);
-        if s.chars().count() > 30 || s.contains('\n') {
-            format!("\n  {}\n", s.replace('\n', "\n  "))
-        } else {
-            format!(" `{s}` ")
-        }
-    }
 
     // The `binop%` family.
 

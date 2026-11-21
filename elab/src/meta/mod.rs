@@ -12,12 +12,16 @@ pub mod inst;
 pub mod kabstract;
 pub mod levels;
 pub mod mpool;
+pub(crate) mod projection;
 pub mod synth;
+pub mod synth_order;
+pub(crate) mod unification_hint;
 pub mod whnf;
 pub mod xcache;
 pub mod xcands;
 pub mod lasting;
 pub mod localinst;
+pub mod msg_data;
 mod ctx;
 mod termcache;
 mod visible;
@@ -54,14 +58,7 @@ pub struct ErrMsg(Box<ErrBody>);
 struct ErrBody {
     reference: Option<crate::syntax::Syntax>,
     text: String,
-    structure: Option<Box<StructuredMessage>>,
-}
-
-#[derive(Clone)]
-pub(crate) struct StructuredMessage {
-    pub base: Msg,
-    pub ctx: Ctx,
-    pub hints: Vec<DiagnosticHint>,
+    structure: Option<crate::elab::lean_meta::StructuredMessage>,
 }
 
 #[derive(Clone)]
@@ -83,21 +80,37 @@ pub struct HintSuggestion {
     pub(crate) replacement: SuggestionReplacement,
     pub(crate) span: Option<std::ops::Range<u32>>,
     pub(crate) title: Option<String>,
+    pub(crate) preview: Option<crate::syntax::Syntax>,
+    pub(crate) constant_label: Option<Name>,
     pub(crate) without_diff: bool,
 }
 
 impl HintSuggestion {
     pub fn text(text: impl Into<String>, span: std::ops::Range<u32>) -> Self {
-        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, preview: None, constant_label: None, without_diff: false }
     }
 
     /// Use Lean's category printer for the replacement and the hint's reference for the edit.
     pub fn syntax(category: crate::name::Name, replacement: crate::syntax::Syntax) -> Self {
-        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, preview: None, constant_label: None, without_diff: false }
+    }
+
+    /// Replace a term with a qualified constant, displaying a link to its declaration.
+    pub fn constant(category: Name, name: Name) -> Self {
+        Self {
+            constant_label: Some(name),
+            without_diff: true,
+            ..Self::syntax(category, crate::syntax::Syntax::ident(name))
+        }
     }
 
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    pub fn with_preview(mut self, preview: crate::syntax::Syntax) -> Self {
+        self.preview = Some(preview);
         self
     }
 
@@ -107,22 +120,67 @@ impl HintSuggestion {
     }
 }
 
+/// Additional Lean message data supplied by the application that requested an instance.
+#[derive(Clone)]
+pub enum InstanceNote {
+    Text(&'static str),
+    Lean(lean_rt::obj::Obj),
+}
+
+impl std::fmt::Debug for InstanceNote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Text(s) => f.debug_tuple("Text").field(s).finish(),
+            Self::Lean(_) => f.write_str("MessageData"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum InstanceFailure { Missing, Assignment, Values, Types, Stuck }
+
+impl InstanceFailure {
+    pub(crate) fn function(self) -> &'static str {
+        match self {
+            Self::Missing => "Leap.throwMissingInstance",
+            Self::Assignment => "Leap.throwUnassignedInstance",
+            Self::Values => "Leap.throwDifferentInstances",
+            Self::Types => "Leap.throwDifferentInstanceTypes",
+            Self::Stuck => "Leap.throwStuckInstance",
+        }
+    }
+}
+
 /// A message's structure, for Lean code to raise the error as Lean does.
 #[derive(Clone)]
 pub enum Msg {
     Text,
+    Instance { kind: InstanceFailure, args: Vec<Expr>, note: Option<InstanceNote> },
+    ForwardHint { head: crate::syntax::Syntax, prefix: &'static str, ty: Option<crate::expr::Expr>, suffix: &'static str },
+    PatternCount { expected: usize, patterns: Vec<crate::syntax::Syntax> },
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
+    /// `throwError data`, with the terms `data` mentions.
+    Data { data: std::rc::Rc<msg_data::MsgData>, roots: Vec<crate::expr::Expr> },
 }
 
 impl Msg {
-    pub(crate) fn roots(&self) -> &[crate::expr::Expr] {
+    pub(crate) fn roots(&self) -> std::borrow::Cow<'_, [Expr]> {
         match self {
-            Msg::Text => &[],
-            Msg::Throw { args, .. } => args,
+            Msg::Text | Msg::PatternCount { .. } => std::borrow::Cow::Borrowed(&[]),
+            Msg::ForwardHint { ty, .. } => std::borrow::Cow::Borrowed(ty.as_slice()),
+            Msg::Throw { args, .. } | Msg::Instance { args, .. } => std::borrow::Cow::Borrowed(args),
+            Msg::Data { roots, .. } => std::borrow::Cow::Borrowed(roots),
         }
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum ApplySubject {
+    Term,
+    Expression,
+    Constant,
 }
 
 /// The Lean core `MetaM` functions that raise native errors as Lean raises them.
@@ -130,17 +188,153 @@ impl Msg {
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
+    DoDependentMatch,
+    DoRefinedResult,
+    /// `throwTypeMismatchError header? expectedType eType e`: the header as a one-component name, anonymous for none.
+    TypeMismatch(Name),
+    /// `decide`'s error on the goal given, whose proposition did not reduce to `true`.
+    DecideFailed,
+    ApplyUnification { subject: ApplySubject, conclusion: bool },
+    ApplyArity(usize),
+    ApplyNMismatch(usize),
+    ApplyAssigned,
+    ReflAssigned,
+    ReflExpectedEquality,
+    ReflEqualityMismatch,
+    RflExpectedRelation,
+    RflMismatch,
+    RflNoLemma,
+    RflUnsolved { heq: bool },
+    ApplyAssignInstance,
+    FailedToSynthesize,
+    SimpaMismatch,
+    SimpaOccurs,
+    SimpaClose,
+    CalcEndpoint { right: bool },
+    CalcTransInstance,
+    TacticOccurs,
+    RewriteAssigned,
+    RewriteAssignInstance,
+    RewriteInvalid,
+    RewriteMVar,
+    RewriteNoOccurrence,
+    RewriteDependent,
+    RewriteNoLocation,
+    LocationFVar,
+    RwaTypeMismatch,
+    RewriteEquations(Name, bool),
     IntroAnnotation,
     SubstInvalidEq,
     MutualCodomain,
+    /// `resolveLValAux e eType lval`'s exception (`Leap.throwResolveLVal`).
+    ResolveLVal,
+    AssumptionFailed,
+    UnassignedLevels(LevelErrorSite),
+    InductiveParamMismatch,
+    InductiveParamMissing,
+    ProjectedFieldType { field: Name, parent: Name },
+    InheritedFieldType { field: Name, parent: Name },
+    ParentTypeMismatch,
+    InferredFieldType(Name),
+    UnknownConstant(Name),
+    DeclarationValueLevel(Name),
+    InductiveTypeLevel(Name),
+    InductiveFieldLevel(Name),
+    InductiveCtorLevel(Name),
+}
+
+/// Origin of an expression registered by Term.registerLevelMVarErrorExprInfo.
+#[derive(Clone, Copy, Debug)]
+pub enum LevelErrorSite {
+    Binder(Name),
+    Let,
+    Have,
+    Field(Name),
+    FieldDefault(Name),
+}
+
+impl LevelErrorSite {
+    pub fn label(self, names: &crate::name::Names) -> String {
+        match self {
+            Self::Binder(n) if names.has_macro_scopes(n) => "Failed to infer universe levels in binder type".into(),
+            Self::Binder(n) => format!("Failed to infer universe levels in type of binder `{}`", names.display(n)),
+            Self::Let => "failed to infer universe levels in `let` declaration type".into(),
+            Self::Have => "failed to infer universe levels in `have` declaration type".into(),
+            Self::Field(n) => format!("Failed to infer universe levels in type of field `{}`", names.display(n)),
+            Self::FieldDefault(n) => format!("Failed to infer universe levels in default value for field `{}`", names.display(n)),
+        }
+    }
 }
 
 impl LeanThrow {
+    pub fn name_args(self) -> smallvec::SmallVec<[Name; 2]> {
+        match self {
+            Self::TypeMismatch(n) => smallvec::smallvec![n],
+            Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) | Self::InferredFieldType(n) | Self::UnknownConstant(n) => smallvec::smallvec![n],
+            Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => smallvec::smallvec![n],
+            Self::ProjectedFieldType { field, parent } | Self::InheritedFieldType { field, parent } => smallvec::smallvec![field, parent],
+            _ => smallvec::SmallVec::new(),
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
+            LeanThrow::DoDependentMatch => "Leap.throwDoDependentMatch",
+            LeanThrow::DoRefinedResult => "Leap.throwDoRefinedResult",
+            LeanThrow::ApplyUnification { .. } => "Leap.throwApplyUnification",
+            LeanThrow::ApplyArity(_) => "Leap.throwApplyArity",
+            LeanThrow::ApplyNMismatch(_) => "Leap.throwApplyNMismatch",
+            LeanThrow::ReflAssigned => "Leap.throwReflAssigned",
+            LeanThrow::ReflExpectedEquality => "Leap.throwReflExpectedEquality",
+            LeanThrow::ReflEqualityMismatch => "Leap.throwReflEqualityMismatch",
+            LeanThrow::RflExpectedRelation => "Leap.throwRflExpectedRelation",
+            LeanThrow::RflMismatch => "Leap.throwRflMismatch",
+            LeanThrow::RflNoLemma => "Leap.throwRflNoLemma",
+            LeanThrow::RflUnsolved { .. } => "Leap.throwRflUnsolved",
+            LeanThrow::ApplyAssigned => "Leap.throwApplyAssigned",
+            LeanThrow::ApplyAssignInstance => "Leap.throwApplyAssignInstance",
+            LeanThrow::FailedToSynthesize => "Lean.Meta.throwFailedToSynthesize",
+            LeanThrow::UnassignedLevels(site) => match site {
+                LevelErrorSite::Binder(_) => "Leap.throwBinderLevel",
+                LevelErrorSite::Let => "Leap.throwLetLevel",
+                LevelErrorSite::Have => "Leap.throwHaveLevel",
+                LevelErrorSite::Field(_) => "Leap.throwFieldLevel",
+                LevelErrorSite::FieldDefault(_) => "Leap.throwFieldDefaultLevel",
+            },
+            LeanThrow::ProjectedFieldType { .. } => "Leap.throwProjectedFieldType",
+            LeanThrow::InheritedFieldType { .. } => "Leap.throwInheritedFieldType",
+            LeanThrow::ParentTypeMismatch => "Leap.throwParentTypeMismatch",
+            LeanThrow::InferredFieldType(_) => "Leap.throwInferredFieldType",
+            LeanThrow::UnknownConstant(_) => "Leap.throwUnknownConstInTerm",
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
+            LeanThrow::TypeMismatch(_) => "Leap.throwTypeMismatch",
+            LeanThrow::DecideFailed => "Leap.throwDecideFailed",
+            LeanThrow::InductiveParamMismatch => "Leap.throwInductiveParamMismatch",
+            LeanThrow::InductiveParamMissing => "Leap.throwInductiveParamMissing",
+            LeanThrow::DeclarationValueLevel(_) => "Leap.throwDeclarationValueLevel",
+            LeanThrow::InductiveTypeLevel(_) => "Leap.throwInductiveTypeLevel",
+            LeanThrow::InductiveFieldLevel(_) => "Leap.throwInductiveFieldLevel",
+            LeanThrow::InductiveCtorLevel(_) => "Leap.throwInductiveCtorLevel",
+            LeanThrow::SimpaMismatch => "Leap.throwSimpaMismatch",
+            LeanThrow::SimpaOccurs => "Leap.throwSimpaOccurs",
+            LeanThrow::SimpaClose => "Leap.throwSimpaClose",
             LeanThrow::MutualCodomain => "Leap.throwMutualCodomain",
+            LeanThrow::ResolveLVal => "Leap.throwResolveLVal",
+            LeanThrow::CalcEndpoint { .. } => "Leap.throwCalcEndpoint",
+            LeanThrow::CalcTransInstance => "Leap.throwCalcTransInstance",
+            LeanThrow::TacticOccurs => "Leap.throwTacticOccurs",
+            LeanThrow::RewriteAssigned => "Leap.throwRewriteAssigned",
+            LeanThrow::RewriteAssignInstance => "Leap.throwRewriteAssignInstance",
+            LeanThrow::RewriteInvalid => "Leap.throwRewriteInvalid",
+            LeanThrow::RewriteMVar => "Leap.throwRewriteMVar",
+            LeanThrow::RewriteNoOccurrence => "Leap.throwRewriteNoOccurrence",
+            LeanThrow::RewriteDependent => "Leap.throwRewriteDependent",
+            LeanThrow::RewriteNoLocation => "Leap.throwRewriteNoLocation",
+            LeanThrow::RwaTypeMismatch => "Leap.throwRwaTypeMismatch",
+            LeanThrow::LocationFVar => "Leap.throwLocationFVar",
+            LeanThrow::RewriteEquations(..) => "Leap.throwRewriteEquations",
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
+            LeanThrow::AssumptionFailed => "Leap.throwAssumptionFailed",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
         }
     }
@@ -153,24 +347,18 @@ impl ErrMsg {
             self.0.reference = Some(reference.clone());
         }
     }
-    /// A message made of terms in local context `ctx`; `text` is how the engine shows it.
-    pub fn structured(text: String, msg: Msg, ctx: Ctx) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text, structure: Some(Box::new(StructuredMessage { base: msg, ctx, hints: Vec::new() })) }))
-    }
-    pub(crate) fn in_context(mut self, ctx: Ctx) -> Self {
-        self.0.structure.get_or_insert_with(|| Box::new(StructuredMessage { base: Msg::Text, ctx, hints: Vec::new() }));
+    pub(crate) fn with_structure(mut self, data: crate::elab::lean_meta::StructuredMessage) -> Self {
+        self.0.structure = Some(data);
         self
     }
-    pub fn with_hint(self, ctx: Ctx, reference: crate::syntax::Syntax, hint: impl Into<String>, suggestions: Vec<HintSuggestion>) -> Self {
-        let mut msg = self.in_context(ctx);
-        msg.0.structure.as_mut().unwrap().hints.push(DiagnosticHint { reference, text: hint.into(), suggestions });
-        msg
-    }
-    pub(crate) fn structure(&self) -> Option<&StructuredMessage> {
-        self.0.structure.as_deref()
+    pub(crate) fn structure(&self) -> Option<&crate::elab::lean_meta::StructuredMessage> {
+        self.0.structure.as_ref()
     }
     pub fn into_text(self) -> String {
         self.0.text
+    }
+    pub fn text(&self) -> &str {
+        &self.0.text
     }
 }
 
@@ -227,6 +415,7 @@ pub enum Ex {
     AbortTerm,
     /// Stop the current tactic sequence after logging errors (Lean’s `throwAbortTactic`).
     AbortTactic,
+    Internal(crate::elab::lean_meta::InternalException),
 }
 
 pub type R<T> = Result<T, Ex>;
@@ -287,6 +476,7 @@ impl FVarDecl {
 pub struct ZetaTrackSaved {
     outer: Option<FxHashSet<u32>>,
     caches: inst::Caches,
+    transient: FxHashMap<defeq::DefEqKey, bool>,
     memo: Box<[(u32, u32, u64, Transparency)]>,
     infer_memo: Box<[(u32, u32, u64)]>,
 }
@@ -307,7 +497,10 @@ pub struct ZetaSaved {
     on: bool,
     set: FxHashSet<u32>,
     keep: bool,
-    held: Option<(inst::Caches, Box<[(u32, u32, u64, Transparency)]>)>,
+    /// The enclosing frame's caches, owned by this restore point until it exits.
+    held: (inst::Caches, Box<[(u32, u32, u64, Transparency)]>),
+    /// The transient defeq cache, set aside while a nonempty `zetaDeltaSet` runs on fresh caches.
+    transient: Option<FxHashMap<defeq::DefEqKey, bool>>,
 }
 
 /// The caches of the other `eta_struct` setting, which `exit_eta_struct` brings back.
@@ -368,6 +561,8 @@ pub struct Opts {
     pub respect_transparency: bool,
     /// `backward.isDefEq.respectTransparency.types`
     pub respect_transparency_types: bool,
+    /// `backward.isDefEq.lazyWhnfCore`
+    pub lazy_whnf_core: bool,
     /// `maxSynthPendingDepth`
     pub max_synth_pending_depth: u32,
     /// `autoImplicit`
@@ -376,6 +571,12 @@ pub struct Opts {
     pub relaxed_auto_implicit: bool,
     /// `match.ignoreUnusedAlts`
     pub match_ignore_unused_alts: bool,
+    /// `backward.inferInstanceAs.wrap`
+    pub wrap_inferred_instances: bool,
+    /// `backward.inferInstanceAs.wrap.instances`
+    pub wrap_instance_definitions: bool,
+    /// `backward.inferInstanceAs.wrap.data`
+    pub wrap_instance_data: bool,
     /// `backward.inferInstanceAs.wrap.reuseSubInstances`
     pub wrap_reuse_sub_instances: bool,
     /// `Elab.async`
@@ -383,12 +584,21 @@ pub struct Opts {
     /// `maxHeartbeats` and `synthInstance.maxHeartbeats`, in thousands (0: no limit).
     pub max_heartbeats: u64,
     pub synth_max_heartbeats: u64,
+    /// `synthInstance.maxSize`: the largest answer instance search keeps, in instances.
+    pub synth_max_size: u32,
     /// `hygiene`
     pub hygiene: bool,
+    /// `tactic.skipAssignedInstances`
+    pub skip_assigned_instances: bool,
     /// `tactic.hygienic`
     pub tactic_hygienic: bool,
+    pub legacy_do: bool,
+    /// `tactic.simp.trace`
+    pub simp_trace: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
+    /// `warn.sorry`
+    pub warn_sorry: bool,
     /// `backward.proofsInPublic`
     pub proofs_in_public: bool,
     pub check_synth_order: bool,
@@ -397,11 +607,26 @@ pub struct Opts {
     /// `backward.privateInPublic`
     pub private_in_public: bool,
     /// `backward.defeqAttrib.useBackward`: `dsimp` also uses `@[backward_defeq]` theorems.
+    pub nonrecursive_eqns: bool,
+    pub deep_recursive_split: bool,
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
+    /// `maxUniverseOffset`
+    pub max_universe_offset: u64,
+    /// `inductive.autoPromoteIndices`
+    pub inductive_auto_promote_indices: bool,
+    /// `bootstrap.inductiveCheckResultingUniverse`
+    pub inductive_check_resulting_universe: bool,
     pub strict_resolution_order: bool,
     pub trace_resolution_order: bool,
+    pub trace_definition_body: bool,
+    pub trace_structure: bool,
+    pub trace_struct_inst: bool,
+    pub trace_modify_op: bool,
+    pub trace_profiler: bool,
+    pub trace_profiler_heartbeats: bool,
+    pub trace_profiler_threshold: u64,
     pub trace_instance_name: bool,
     /// `genCtorIdx`
     pub gen_ctor_idx: bool,
@@ -427,26 +652,47 @@ impl Default for Opts {
         Opts {
             respect_transparency: true,
             respect_transparency_types: true,
+            lazy_whnf_core: true,
             max_synth_pending_depth: 1,
             auto_implicit: true,
             relaxed_auto_implicit: true,
             match_ignore_unused_alts: false,
+            wrap_inferred_instances: true,
+            wrap_instance_definitions: true,
+            wrap_instance_data: true,
             wrap_reuse_sub_instances: true,
             elab_async: false,
             max_heartbeats: 200000,
             synth_max_heartbeats: 20000,
+            synth_max_size: 128,
             hygiene: true,
             tactic_hygienic: true,
+            legacy_do: false,
+            simp_trace: false,
+            skip_assigned_instances: true,
             cleanup_let_to_have: true,
+            warn_sorry: true,
             proofs_in_public: false,
             check_synth_order: true,
             trace_synth_order: false,
             warn_class_def_reducibility: true,
             private_in_public: false,
+            nonrecursive_eqns: true,
+            deep_recursive_split: true,
             defeq_use_backward: false,
             max_rec_depth: 512,
+            max_universe_offset: 32,
+            inductive_auto_promote_indices: true,
+            inductive_check_resulting_universe: true,
             strict_resolution_order: false,
             trace_resolution_order: false,
+            trace_definition_body: false,
+            trace_structure: false,
+            trace_struct_inst: false,
+            trace_modify_op: false,
+            trace_profiler: false,
+            trace_profiler_heartbeats: false,
+            trace_profiler_threshold: 10,
             trace_instance_name: false,
             gen_ctor_idx: true,
             gen_size_of: true,
@@ -468,26 +714,46 @@ impl Opts {
         match name {
             "backward.isDefEq.respectTransparency" => self.respect_transparency = on,
             "backward.isDefEq.respectTransparency.types" => self.respect_transparency_types = on,
+            "backward.isDefEq.lazyWhnfCore" => self.lazy_whnf_core = on,
             "maxSynthPendingDepth" => self.max_synth_pending_depth = value.parse().expect("maxSynthPendingDepth: number expected"),
             "autoImplicit" => self.auto_implicit = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
             "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
+            "backward.inferInstanceAs.wrap" => self.wrap_inferred_instances = on,
+            "backward.inferInstanceAs.wrap.instances" => self.wrap_instance_definitions = on,
+            "backward.inferInstanceAs.wrap.data" => self.wrap_instance_data = on,
             "backward.inferInstanceAs.wrap.reuseSubInstances" => self.wrap_reuse_sub_instances = on,
             "Elab.async" => self.elab_async = on,
             "hygiene" => self.hygiene = on,
+            "tactic.skipAssignedInstances" => self.skip_assigned_instances = on,
             "tactic.hygienic" => self.tactic_hygienic = on,
+            "backward.do.legacy" => self.legacy_do = on,
+            "tactic.simp.trace" => self.simp_trace = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
             "synthInstance.checkSynthOrder" => self.check_synth_order = on,
             "trace.Meta.synthOrder" => self.trace_synth_order = on,
             "warn.classDefReducibility" => self.warn_class_def_reducibility = on,
             "backward.privateInPublic" => self.private_in_public = on,
+            "backward.eqns.nonrecursive" => self.nonrecursive_eqns = on,
+            "backward.eqns.deepRecursiveSplit" => self.deep_recursive_split = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
+            "synthInstance.maxSize" => self.synth_max_size = value.parse().expect("synthInstance.maxSize: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
+            "maxUniverseOffset" => self.max_universe_offset = value.parse().expect("maxUniverseOffset: number expected"),
+            "bootstrap.inductiveCheckResultingUniverse" => self.inductive_check_resulting_universe = on,
+            "inductive.autoPromoteIndices" => self.inductive_auto_promote_indices = on,
             "structure.strictResolutionOrder" => self.strict_resolution_order = on,
             "trace.Elab.instance.mkInstanceName" => self.trace_instance_name = on,
+            "trace.profiler" => self.trace_profiler = on,
+            "trace.profiler.useHeartbeats" => self.trace_profiler_heartbeats = on,
+            "trace.profiler.threshold" => self.trace_profiler_threshold = value.parse().unwrap_or(u64::MAX),
+            "trace.Elab.structInst" => self.trace_struct_inst = on,
+            "trace.Elab.structInst.modifyOp" => self.trace_modify_op = on,
+            "trace.Elab.definition.body" => self.trace_definition_body = on,
+            "trace.Elab.structure" => self.trace_structure = on,
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
@@ -498,6 +764,7 @@ impl Opts {
             "diagnostics" => self.diagnostics = on,
             "linter.unusedSimpArgs" => self.linter_unused_simp_args = Some(on),
             "linter.all" => self.linter_all = Some(on),
+            "warn.sorry" => self.warn_sorry = on,
             _ => {}
         }
     }
@@ -539,7 +806,7 @@ pub struct LMVarDecl {
 enum Undo {
     Assign(u32),
     SetAssignment(u32, Expr),
-    LAssign(u32),
+    LAssign(u32, Option<Level>),
     Delayed(u32),
     Kind(u32, MKind),
     UserName(u32, Name),
@@ -547,6 +814,8 @@ enum Undo {
     LReassign(u32, Level),
     Redeclare(u32, Box<MVarDecl>),
     LRedeclare(u32, u32),
+    /// The let variable newly recorded by zeta-delta tracking.
+    Zeta(u32),
 }
 
 pub(crate) const IMV_MEMO_BITS: u32 = 14;
@@ -575,14 +844,14 @@ pub struct Snap {
 enum SnapEntry {
     Assign(u32, Expr),
     SetAssignment(u32, Expr),
-    LAssign(u32, Level),
+    LAssign(u32, Option<Level>),
     Delayed(u32, Delayed),
     Kind(u32, MKind),
     UserName(u32, Name),
     Reassign(u32, Expr),
-    LReassign(u32, Level),
     Redeclare(u32, Box<MVarDecl>),
     LRedeclare(u32, u32),
+    Zeta(u32),
 }
 
 #[derive(Clone, Debug)]
@@ -599,13 +868,28 @@ pub struct DepthScope {
     allow_level_assign: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone)]
 pub struct Postponed {
     pub lhs: Level,
     pub rhs: Level,
+    /// The source reference and defeq context of a constraint read from `Meta.State`.
+    pub(crate) origin: Option<Rc<PostponedOrigin>>,
+}
+
+pub(crate) struct PostponedOrigin {
+    pub reference: lean_rt::obj::Obj,
+    pub context: lean_rt::obj::Obj,
+}
+
+impl std::fmt::Debug for Postponed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Postponed").field("lhs", &self.lhs).field("rhs", &self.rhs).finish_non_exhaustive()
+    }
 }
 
 pub struct Meta {
+    /// Use the module's exported constant view for a scoped comparison.
+    exported_lookup: bool,
     pub st: Store,
     /// Empty stores used while a realization borrows the active term store, one per nesting depth.
     realization_stores: Vec<Store>,
@@ -695,6 +979,9 @@ pub struct Meta {
     pub synth: synth::State,
     /// Namespaces whose scoped instances are active.
     pub active_ns: Vec<Name>,
+    pub(crate) unification_hint_scope: crate::info::UnificationHintScopes,
+    hint_index: unification_hint::Index,
+    pub(crate) hint_overlay: Option<Rc<unification_hint::Overlay>>,
     /// `attribute [local instance]` constants, and erased instances.
     pub local_insts: Vec<(Name, u32)>,
     pub local: localinst::LocalInsts,
@@ -728,7 +1015,7 @@ pub struct Meta {
     pub trace_tc_stats: bool,
     pub defeq_depth: usize,
     /// Lean's `currRecDepth` of the engine's `isDefEq` and `inferType` (`withIncRecDepth`).
-    pub rec_depth: u32,
+    pub(crate) recursion_depth: crate::core::RecursionDepth,
     /// The query log being written, and the nesting of logged queries (only the outermost is logged).
     pub qlog: Option<Box<crate::qlog::QLog>>,
     pub qdepth: u32,
@@ -745,7 +1032,7 @@ pub struct Meta {
     pub kernel: Option<crate::kernel::worker::BuildKernel>,
     /// The constants the current module added that the kernel has not declared yet (it checks them at the module's
     /// end, or before the module's next inductive block).
-    pub kernel_pending: Vec<Name>,
+    pub kernel_pending: crate::shared::Shared<Vec<Name>>,
     /// The records `add_entry` added since each open overlay (`Core::enter_entries`) began, innermost last: what the
     /// native run itself added, which stays when the overlay's entries go.
     pub overlay_entries: Vec<Vec<crate::record::Record>>,
@@ -801,12 +1088,9 @@ impl Meta {
     /// Lean's `withIncRecDepth`: `f` one level deeper, or the `maxRecDepth` error at the limit.
     #[inline]
     pub fn with_inc_rec_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        if self.rec_depth >= self.opts.max_rec_depth {
-            return Err(Ex::Error(MAX_REC_DEPTH_MESSAGE.into()));
-        }
-        self.rec_depth += 1;
+        self.recursion_depth.enter(self.opts.max_rec_depth)?;
         let r = f(self);
-        self.rec_depth -= 1;
+        self.recursion_depth.current -= 1;
         r
     }
 
@@ -817,6 +1101,7 @@ impl Meta {
 
     fn with_known(st: Store, env: Env, info: Info, k: crate::known::Known) -> Meta {
         let mut m = Meta {
+            exported_lookup: false,
             st,
             realization_stores: Vec::new(),
             membership_pool: Vec::new(),
@@ -874,6 +1159,9 @@ impl Meta {
             hb: Heartbeats::default(),
             synth: synth::State::default(),
             active_ns: Vec::new(),
+            unification_hint_scope: Default::default(),
+            hint_index: Default::default(),
+            hint_overlay: None,
             local_insts: Vec::new(),
             local: localinst::LocalInsts::default(),
             erased_insts: Vec::new(),
@@ -891,7 +1179,7 @@ impl Meta {
             trace_defeq: std::env::var_os("LEAP_TRACE_DEFEQ").is_some(),
             trace_tc_stats: std::env::var_os("LEAP_TC_STATS").is_some(),
             defeq_depth: 0,
-            rec_depth: 0,
+            recursion_depth: Default::default(),
             qlog: None,
             qdepth: 0,
             track: false,
@@ -903,7 +1191,7 @@ impl Meta {
             checkpoint_tables: Default::default(),
             modules: None,
             kernel: None,
-            kernel_pending: Vec::new(),
+            kernel_pending: Default::default(),
             overlay_entries: Vec::new(),
             visible: None,
             import_all_modules: Vec::new(),
@@ -1010,9 +1298,9 @@ impl Meta {
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
         if !self.aux.is_empty()
-            && let Some(c) = self.find_aux(n)
+            && let Some(entry) = self.aux.entry(n)
         {
-            return Some(c);
+            return self.find_aux(entry);
         }
         if self.is_hidden(n) {
             if self.searching > 0 {
@@ -1035,28 +1323,32 @@ impl Meta {
     /// `find` of an auxiliary declaration of the current declaration; out of line, so that `find` stays small where
     /// every caller inlines it.
     #[inline(never)]
-    fn find_aux(&self, n: Name) -> Option<&crate::env::Const> {
-        let c = self.aux_const(n)?;
+    fn find_aux<'a>(&self, entry: &'a aux::Entry) -> Option<&'a crate::env::Const> {
         // A result that read it must not be shared: later declarations see the stock constant.
         if self.searching > 0 {
             self.searched_hidden.set(true);
         }
         self.found.borrow_mut().aux = true;
-        Some(c)
+        entry.get(self.exported_lookup)
     }
     /// The hidden constants: the target, then the constants its command added (`set_hidden`'s list).
     pub fn hidden_names(&self) -> impl Iterator<Item = Name> + '_ {
         self.hidden.into_iter().chain(self.hidden_added.iter().copied())
     }
     pub(crate) fn set_hidden_names(&mut self, hidden: &[Name]) {
-        self.hidden = hidden.first().copied();
-        self.hidden_added.clear();
-        self.hidden_added.extend_from_slice(hidden.get(1..).unwrap_or_default());
+        let head = hidden.first().copied();
+        let rest = hidden.get(1..).unwrap_or_default();
+        if self.hidden != head || self.hidden_added != rest {
+            self.environment_generation += 1;
+            self.hidden = head;
+            self.hidden_added.clear();
+            self.hidden_added.extend_from_slice(rest);
+        }
     }
     /// The auxiliary declaration of the current declaration named `n`, without `find`'s bookkeeping; a later one
     /// supersedes an earlier (the axiom a recursive function is while its definition is made).
     pub fn aux_const(&self, n: Name) -> Option<&crate::env::Const> {
-        self.aux.get(n)
+        self.aux.entry(n)?.get(self.exported_lookup)
     }
     /// Whether `n` is the declaration being elaborated or an auxiliary its elaboration creates
     /// (an internal name under it, a matcher, an abstracted proof, an equation lemma, ...).
@@ -1112,11 +1404,11 @@ impl Meta {
     }
     /// Add a declaration for the same Lean free variable to the current context.
     /// The two engine declarations have independent types, values and instance indexes.
-    pub fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr {
+    pub fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
         let name = self.local_name(original, x);
         let bi = self.local_bi(original, x);
         let d = self.fdecl(x);
-        let alias = self.push_local_kind(name, ty, val, bi, d.nondep, d.impl_detail);
+        let alias = self.push_local_kind(name, ty, val, bi, nondep, d.impl_detail);
         let root = self.st.fvar_root(x);
         let id = self.fvar_id(alias);
         self.st.fvar_alias.insert(id, root);
@@ -1242,7 +1534,7 @@ impl Meta {
 
     /// Read an open term produced in another local context using this context's
     /// declarations for the same Lean free variables. Unrelated variables stay free.
-    fn fvars_in_context(&mut self, ctx: Ctx, e: Expr) -> Expr {
+    pub(crate) fn fvars_in_context(&mut self, ctx: Ctx, e: Expr) -> Expr {
         if self.st.fvar_alias.is_empty() || !self.st.has_fvar(e) || ctx == UNDECLARED || ctx.0 == 0 {
             return e;
         }
@@ -1253,6 +1545,11 @@ impl Meta {
             locals.entry(self.st.fvar_root(node.fvar)).or_insert(node.fvar);
             c = node.prev;
         }
+        self.replace_local_versions(&locals, e)
+    }
+
+    fn replace_local_versions(&mut self, locals: &FxHashMap<u32, u32>, e: Expr) -> Expr {
+        if locals.is_empty() || !self.st.has_fvar(e) { return e; }
         self.st.replace(e, &mut |st, t, _| {
             if !st.has_fvar(t) { return Some(t); }
             if let E::FVar(x) = st.get(t) {
@@ -1260,6 +1557,55 @@ impl Meta {
             }
             None
         })
+    }
+
+    /// Lean's `instantiateLCtxMVars`. Share the original prefix and retain each Lean FVarId,
+    /// including its membership in the metavariable's local instances.
+    fn instantiate_lctx_mvars(&mut self, ctx: Ctx) -> (Ctx, FxHashMap<u32, u32>) {
+        let mut nodes = Vec::with_capacity(self.ctx_len(ctx) as usize);
+        let mut prefix = ctx;
+        while prefix.0 != 0 {
+            nodes.push(prefix);
+            prefix = self.ctx_nodes[prefix.0 as usize].prev;
+        }
+        let mut changed = FxHashMap::default();
+        for original in nodes.into_iter().rev() {
+            let node = self.ctx_nodes[original.0 as usize];
+            let decl = self.fvars[node.fvar as usize].clone();
+            let ty = self.instantiate_mvars_in(prefix, decl.ty);
+            let ty = self.replace_local_versions(&changed, ty);
+            let val = decl.val.map(|v| {
+                let v = self.instantiate_mvars_in(prefix, v);
+                self.replace_local_versions(&changed, v)
+            });
+            if prefix == node.prev && ty == decl.ty && val == decl.val {
+                prefix = original;
+                continue;
+            }
+            let bi = self.local_bi(original, node.fvar);
+            if ty == decl.ty && val == decl.val {
+                prefix = self.push_named_bi(prefix, node.fvar, node.name, bi);
+            } else {
+                let local = self.fvars.len() as u32;
+                self.fvars.push(FVarDecl { name: node.name, ty, val, bi, ..decl });
+                prefix = self.push_node(prefix, local);
+                self.fvars[local as usize].home = prefix;
+                let root = self.st.fvar_root(node.fvar);
+                self.st.fvar_alias.insert(local, root);
+                changed.insert(root, local);
+            }
+        }
+        (prefix, changed)
+    }
+
+    pub fn instantiate_mvar_decl_mvars(&mut self, m: u32) {
+        let d = self.mdecl(m).clone();
+        let (ctx, changes) = self.instantiate_lctx_mvars(d.lctx);
+        let ty = self.instantiate_mvars_in(ctx, d.ty);
+        let ty = self.replace_local_versions(&changes, ty);
+        if ctx != d.lctx || ty != d.ty {
+            self.redeclare_mvar(m, ty, ctx, d.kind, d.depth, d.user_name);
+        }
     }
 
     /// The newest declaration named `name`, indexed over persistent context prefixes.
@@ -1586,12 +1932,16 @@ impl Meta {
         self.lassign[m as usize]
     }
     pub fn lassign_set(&mut self, m: u32, l: Level) {
-        if self.lassign[m as usize].is_some() {
-            self.undo_epoch += 1;
-        }
+        self.set_level_assignment(m, Some(l));
+    }
+    /// Install the binding in a metavariable context, including an unassigned declaration.
+    pub fn set_level_assignment(&mut self, m: u32, value: Option<Level>) {
+        let old = self.lassign[m as usize];
+        if old == value { return; }
+        if old.is_some() { self.undo_epoch += 1; }
         self.assign_epoch += 1;
-        self.lassign[m as usize] = Some(l);
-        self.trail.push(Undo::LAssign(m));
+        self.lassign[m as usize] = value;
+        self.trail.push(Undo::LAssign(m, old));
         self.mark_l(m);
     }
     pub fn is_lassignable(&self, m: u32) -> bool {
@@ -1631,14 +1981,20 @@ impl Meta {
             while self.undo_floors.last().is_some_and(|&(_, t)| t >= s.trail) { self.undo_floors.pop(); }
             self.undo_floors.push((self.undo_epoch, s.trail));
         }
+        let mut zeta_undone = false;
         while self.trail.len() > s.trail {
             match self.trail.pop().unwrap() {
+                // Lean's `SavedState.restore` restores `zetaDeltaFVarIds`.
+                Undo::Zeta(x) => {
+                    if let Some(t) = &mut self.zeta_tracked { t.remove(&x); }
+                    zeta_undone = true;
+                }
                 Undo::Assign(m) => {
                     self.massign[m as usize] = None;
                     self.mark_m(m);
                 }
-                Undo::LAssign(m) => {
-                    self.lassign[m as usize] = None;
+                Undo::LAssign(m, old) => {
+                    self.lassign[m as usize] = old;
                     self.mark_l(m);
                 }
                 Undo::Delayed(m) => {
@@ -1672,6 +2028,14 @@ impl Meta {
             }
         }
         self.postponed = s.postponed;
+        // Lean's whnf caches no terms with free variables: a reduction that unfolded a let variable no longer
+        // recorded is computed again, and records it again.
+        if zeta_undone {
+            self.caches.whnf.clear();
+            self.caches.unfold.clear();
+            self.caches.matcher.clear();
+            self.whnf_memo = empty_whnf_memo();
+        }
         self.user_names = s.user_names;
     }
     fn snap_entries(&self, from: usize) -> Vec<SnapEntry> {
@@ -1680,14 +2044,14 @@ impl Meta {
             entries.push(match *u {
                 Undo::Assign(m) => SnapEntry::Assign(m, self.massign[m as usize].unwrap()),
                 Undo::SetAssignment(m, _) => SnapEntry::SetAssignment(m, self.massign[m as usize].unwrap()),
-                Undo::LAssign(m) => SnapEntry::LAssign(m, self.lassign[m as usize].unwrap()),
+                Undo::LAssign(m, _) | Undo::LReassign(m, _) => SnapEntry::LAssign(m, self.lassign[m as usize]),
                 Undo::Delayed(m) => SnapEntry::Delayed(m, self.dassign[&m].clone()),
                 Undo::UserName(m, _) => SnapEntry::UserName(m, self.mvars[m as usize].user_name),
                 Undo::Kind(m, _) => SnapEntry::Kind(m, self.mvars[m as usize].kind),
                 Undo::Reassign(m, _) => SnapEntry::Reassign(m, self.massign[m as usize].unwrap()),
-                Undo::LReassign(m, _) => SnapEntry::LReassign(m, self.lassign[m as usize].unwrap()),
                 Undo::Redeclare(m, _) => SnapEntry::Redeclare(m, Box::new(self.mvars[m as usize].clone())),
                 Undo::LRedeclare(m, _) => SnapEntry::LRedeclare(m, self.lmvars[m as usize].depth),
+                Undo::Zeta(x) => SnapEntry::Zeta(x),
             });
         }
         entries
@@ -1751,23 +2115,14 @@ impl Meta {
                 }
             }
             SnapEntry::SetAssignment(m, v) => self.set_assignment(*m, *v),
-            SnapEntry::LAssign(m, l) => {
-                if self.lassign[*m as usize].is_none() {
-                    self.lassign_set(*m, *l)
-                }
-            }
+            SnapEntry::LAssign(m, l) => self.set_level_assignment(*m, *l),
             SnapEntry::Delayed(m, d) => self.assign_delayed(*m, d.fvars.clone(), d.pending),
             SnapEntry::UserName(m, name) => self.set_mvar_user_name(*m, *name),
             SnapEntry::Kind(m, k) => self.set_kind(*m, *k),
             SnapEntry::Reassign(m, v) => self.reassign_pub(*m, *v),
-            SnapEntry::LReassign(m, l) => {
-                let old = self.lassign[*m as usize].unwrap();
-                self.lassign[*m as usize] = Some(*l);
-                self.trail.push(Undo::LReassign(*m, old));
-                self.mark_l(*m);
-            }
             SnapEntry::Redeclare(m, d) => self.redeclare_mvar(*m, d.ty, d.lctx, d.kind, d.depth, d.user_name),
             SnapEntry::LRedeclare(m, depth) => self.redeclare_lmvar(*m, *depth),
+            SnapEntry::Zeta(x) => self.note_zeta(*x),
         }
     }
     /// Drop what the reduction, defeq and instance caches hold when the reducibility statuses changed since they
@@ -1782,6 +2137,7 @@ impl Meta {
             self.caches.unfold.clear();
             self.caches.matcher.clear();
             self.caches.defeq.clear();
+            self.caches.defeq_closed.clear();
             self.caches.binding.clear();
             self.whnf_memo = empty_whnf_memo();
             self.dq.transient.clear();
@@ -1791,7 +2147,7 @@ impl Meta {
         }
     }
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {
-        self.postponed.push(Postponed { lhs, rhs });
+        self.postponed.push(Postponed { lhs, rhs, origin: None });
     }
     pub fn take_postponed(&mut self) -> Vec<Postponed> {
         std::mem::take(&mut self.postponed)
@@ -1940,24 +2296,20 @@ impl Meta {
         self.caches.ticks = ticks;
         let on = std::mem::replace(&mut self.zeta_delta, on);
         let set = std::mem::replace(&mut self.zeta_delta_set, set);
-        let held = if keep && set.is_empty() {
-            self.zeta_stash[on as usize] = Some(cur);
-            None
-        } else {
-            Some(cur)
-        };
-        ZetaSaved { on, set, keep, held }
+        // Lean's `withZetaDeltaSet` runs a nonempty set on fresh caches (`withFreshCache`), the transient one included.
+        let transient = (!self.zeta_delta_set.is_empty()).then(|| std::mem::take(&mut self.dq.transient));
+        ZetaSaved { on, set, keep, held: cur, transient }
     }
     pub fn exit_zeta_delta(&mut self, saved: ZetaSaved) {
-        let back = match saved.held {
-            Some(c) => c,
-            None => self.zeta_stash[saved.on as usize].take().expect("the stashed caches of the outer setting"),
-        };
+        let back = saved.held;
         let ticks = self.caches.ticks;
         let mine = (std::mem::replace(&mut self.caches, back.0), std::mem::replace(&mut self.whnf_memo, back.1));
         self.caches.ticks = ticks;
         if saved.keep && self.zeta_delta_set.is_empty() {
             self.zeta_stash[self.zeta_delta as usize] = Some(mine);
+        }
+        if let Some(t) = saved.transient {
+            self.dq.transient = t;
         }
         self.zeta_delta = saved.on;
         self.zeta_delta_set = saved.set;
@@ -1969,31 +2321,81 @@ impl Meta {
         let r = f(self);
         (r, self.exit_zeta_tracking(saved))
     }
+    /// Fresh reduction caches (whnf, inference, defeq), returning the ones in force.
+    fn reset_reduction_caches(&mut self) -> (inst::Caches, Box<[(u32, u32, u64, Transparency)]>, Box<[(u32, u32, u64)]>) {
+        let ticks = self.caches.ticks;
+        let caches = std::mem::take(&mut self.caches);
+        self.caches.ticks = ticks;
+        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
+        let infer_memo = std::mem::replace(&mut self.infer_memo, vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        (caches, memo, infer_memo)
+    }
+
+    /// Unify with only the declarations and bodies visible to Lean's `withExporting`.
+    pub fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool> {
+        if self.exported_lookup || !self.is_export_module() {
+            return self.is_def_eq(t, s);
+        }
+        let (caches, memo, infer_memo) = self.reset_reduction_caches();
+        let dq = std::mem::take(&mut self.dq);
+        let zeta_stash = std::mem::take(&mut self.zeta_stash);
+        let synth = std::mem::take(&mut self.synth);
+        self.synth.pending_depth = synth.pending_depth;
+        let xcache = self.xcache.environment();
+        let xcache = std::mem::replace(&mut self.xcache, xcache);
+        let xcands = self.xcands.environment(self.info.instances.len());
+        let xcands = std::mem::replace(&mut self.xcands, xcands);
+        // A replay log describes queries in the ordinary declaration view.
+        let qlog = self.qlog.take();
+        let exporting = std::mem::replace(&mut self.exporting, true);
+        self.exported_lookup = true;
+
+        let result = self.is_def_eq(t, s);
+
+        self.exported_lookup = false;
+        self.exporting = exporting;
+        self.qlog = qlog;
+        self.xcands = xcands;
+        self.xcache = xcache;
+        self.synth = synth;
+        self.zeta_stash = zeta_stash;
+        self.dq = dq;
+        let ticks = self.caches.ticks;
+        self.caches = caches;
+        self.caches.ticks = ticks;
+        self.whnf_memo = memo;
+        self.infer_memo = infer_memo;
+        result
+    }
+    /// Record that `whnf` unfolded the let variable `x`, when tracked (`trackZetaDelta`), undone by `restore`.
+    pub(crate) fn note_zeta(&mut self, x: u32) {
+        if let Some(t) = &mut self.zeta_tracked
+            && t.insert(x)
+        {
+            self.trail.push(Undo::Zeta(x));
+        }
+    }
     /// Whether the running zeta-delta tracking has seen `whnf` unfold the let variable `x`.
     pub fn zeta_tracked_contains(&self, x: u32) -> bool {
         self.zeta_tracked.as_ref().is_some_and(|t| t.contains(&x))
     }
     /// Track the let variables `whnf` unfolds until `exit_zeta_tracking`, on fresh caches.
     pub fn enter_zeta_tracking(&mut self) -> ZetaTrackSaved {
-        let ticks = self.caches.ticks;
-        let caches = std::mem::take(&mut self.caches);
-        self.caches.ticks = ticks;
-        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
-        let infer_memo = std::mem::replace(&mut self.infer_memo, vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        let (caches, memo, infer_memo) = self.reset_reduction_caches();
         let outer = self.zeta_tracked.replace(FxHashSet::default());
-        ZetaTrackSaved { outer, caches, memo, infer_memo }
+        let transient = std::mem::take(&mut self.dq.transient);
+        ZetaTrackSaved { outer, caches, transient, memo, infer_memo }
     }
-    /// The let variables `whnf` unfolded since `enter_zeta_tracking` (added to an enclosing tracking's too).
+    /// The let variables `whnf` unfolded since `enter_zeta_tracking`. An enclosing tracking's set is as it was
+    /// (`withResetZetaDeltaFVarIds`).
     pub fn exit_zeta_tracking(&mut self, saved: ZetaTrackSaved) -> FxHashSet<u32> {
         let set = std::mem::replace(&mut self.zeta_tracked, saved.outer).unwrap_or_default();
-        if let Some(o) = &mut self.zeta_tracked {
-            o.extend(set.iter().copied());
-        }
         let ticks = self.caches.ticks;
         self.caches = saved.caches;
         self.caches.ticks = ticks;
         self.whnf_memo = saved.memo;
         self.infer_memo = saved.infer_memo;
+        self.dq.transient = saved.transient;
         set
     }
     /// Run `f` with the current local context restored afterwards.

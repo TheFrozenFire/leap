@@ -186,7 +186,7 @@ impl<C: Core> Elab<C> {
     fn fun_macro(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
         let b = stx.arg(1);
         if b.kind() == self.k.match_alts {
-            return Ok(Some(self.expand_match_alts_into_match(&b, false)));
+            return Ok(Some(self.expand_match_alts_into_match(stx, &b, false)));
         }
         if b.kind() != self.k.basic_fun {
             return Ok(None);
@@ -197,10 +197,9 @@ impl<C: Core> Elab<C> {
             let bs = binders.iter().map(|x| self.simple_binder_with_type(&ty, x)).collect::<R<Vec<_>>>()?;
             (bs, b.arg(3))
         } else {
-            match self.expand_fun_binders(&binders, &b.arg(3))? {
-                Some(r) => r,
-                None => return Ok(None),
-            }
+            let (binders, body, is_pattern) = self.expand_fun_binders(&binders, &b.arg(3))?;
+            if !is_pattern { return Ok(None); }
+            (binders, body)
         };
         let null = self.k.null;
         let bf = Syntax::node(self.k.basic_fun, vec![Syntax::node(null, binders), Syntax::node(null, vec![]), Syntax::atom("=>"), body]);
@@ -279,7 +278,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `expandExplicitFun`: `@fun | alts` is `expandMatchAltsIntoMatch` with `@fun`s.
     pub(super) fn explicit_fun_macro(&mut self, stx: &Syntax) -> Option<Syntax> {
         let f = stx.arg(1);
-        (f.kind() == self.k.fun_ && f.arg(1).kind() == self.k.match_alts).then(|| self.expand_match_alts_into_match(&f.arg(1), true))
+        (f.kind() == self.k.fun_ && f.arg(1).kind() == self.k.match_alts).then(|| self.expand_match_alts_into_match(&f, &f.arg(1), true))
     }
 
     /// Lean's `expandForall`: `∀ xs* : T, b` is `∀ (x : T)*, b`.
@@ -336,7 +335,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// A quotation's `(e)`.
-    fn core_macro_paren(&mut self, sc: u64, e: Syntax) -> Syntax {
+    pub(super) fn core_macro_paren(&mut self, sc: u64, e: Syntax) -> Syntax {
         let info = Syntax::node(self.k.hygiene_info, vec![Syntax::ident(self.add_scope(Name::ANON, sc))]);
         let lparen = Syntax::node(self.m.st().names.of("Lean.Parser.Term.hygienicLParen"), vec![Syntax::atom("("), info]);
         Syntax::node(self.k.paren, vec![lparen, e, Syntax::atom(")")])

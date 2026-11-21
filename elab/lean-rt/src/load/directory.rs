@@ -2,7 +2,7 @@
 //! image-relative addresses. Only a name collision, a function call or a registered override
 //! needs the underlying Lean objects on a warm load.
 use crate::images::Images;
-use crate::interp::{Fun, Host, Kind, Rt};
+use crate::interp::{Fun, Functions, Host, Kind, Rt};
 use crate::ir::Head;
 use crate::name::{NameKey, name_eq};
 use crate::obj::*;
@@ -20,7 +20,7 @@ pub(crate) struct FunctionIndex {
 }
 
 impl FunctionIndex {
-    pub(crate) fn new<H: Host>(fns: &[Fun<H>]) -> Self {
+    pub(crate) fn new<H: Host>(fns: &Functions<H>) -> Self {
         let len = u32::try_from(fns.len()).expect("IR function count");
         let id_mask = u32::MAX >> len.leading_zeros().min(31);
         let capacity = (fns.len() + fns.len() / 2 + 1).next_power_of_two();
@@ -35,9 +35,14 @@ impl FunctionIndex {
     }
 
     #[inline]
-    pub(crate) fn find<H: Host>(&self, name: O, fns: &[Fun<H>]) -> Option<u32> {
-        if self.slots.is_empty() { return None; }
+    pub(crate) fn find<H: Host>(&self, name: O, fns: &Functions<H>) -> Option<u32> {
         let hash = FxBuildHasher.hash_one(NameKey(name));
+        self.find_hashed(hash, fns, |candidate| unsafe { name_eq(name, candidate) })
+    }
+
+    #[inline]
+    pub(crate) fn find_hashed<H: Host>(&self, hash: u64, fns: &Functions<H>, mut matches: impl FnMut(O) -> bool) -> Option<u32> {
+        if self.slots.is_empty() { return None; }
         let mask = self.slots.len() - 1;
         let mut i = hash as usize & mask;
         let fingerprint = (hash >> 32) as u32 & !self.id_mask;
@@ -46,7 +51,7 @@ impl FunctionIndex {
             if word == 0 { return None; }
             if word & !self.id_mask == fingerprint {
                 let id = (word & self.id_mask) - 1;
-                if unsafe { name_eq(name, fns[id as usize].name) } { return Some(id); }
+                if matches(fns[id as usize].name) { return Some(id); }
             }
             i = (i + 1) & mask;
         }
@@ -141,26 +146,23 @@ impl Cache {
             || dir.inits.iter().chain(&dir.reduced).any(|(a, b)| !valid(a) || !valid(b))
             || dir.names.slots.iter().any(|&word| word != 0 && !(1..=n).contains(&((word & dir.names.id_mask) as usize)))
         { return Ok(false); }
-        // Validate the complete directory before changing the interpreter.
-        let resolve = |row: Row| {
-            if matches!(&row.binding, Binding::Alias(g) | Binding::Expand(g) if !valid(g)) { return None; }
-            let source = regions.resolve(&row.declaration)?;
-            if is_scalar(source) { return None; }
-            Some((regions.resolve(&row.name)?, source, row.binding))
-        };
-        let Some(rows) = dir.rows.into_iter().map(resolve).collect::<Option<Vec<_>>>() else { return Ok(false) };
-        rt.fns.reserve_exact(n);
-        for (name, source, binding) in rows {
+        // Keep the linked directory private until all its rows have been validated.
+        let mut functions = Vec::with_capacity(n);
+        for Row { name, declaration, binding } in dir.rows {
+            let (Some(name), Some(source)) = (regions.resolve(&name), regions.resolve(&declaration)) else { return Ok(false) };
+            if is_scalar(source) { return Ok(false); }
             let (kind, host) = match binding {
                 Binding::Ir => (Kind::Ir, false),
                 Binding::Missing => (Kind::Missing, false),
-                Binding::Alias(g) => (Kind::Alias(g), false),
-                Binding::Expand(g) => (Kind::Expand(g), false),
+                Binding::Alias(g) if valid(&g) => (Kind::Alias(g), false),
+                Binding::Expand(g) if valid(&g) => (Kind::Expand(g), false),
                 Binding::Registered => rt.registered_kind(name),
+                Binding::Alias(_) | Binding::Expand(_) => return Ok(false),
             };
             // These immutable mappings outlive the interpreter.
-            rt.install_head(name, Some(unsafe { Head::from_image(source) }), kind, host);
+            functions.push(Fun::new(name, Some(unsafe { Head::from_image(source) }), kind, host));
         }
+        rt.install_imports(functions);
         rt.imported_names = dir.names;
         rt.inits = dir.inits;
         rt.init_order = dir.init_order;

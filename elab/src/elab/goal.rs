@@ -1,5 +1,6 @@
 //! Goal manipulation (Lean's `Meta/Tactic`): reverting and introducing variables, clearing,
 //! asserting, and substituting equations, on goals given by their metavariable.
+use crate::meta::kabstract::Occurrences;
 use super::Elab;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
@@ -17,18 +18,44 @@ impl<C: Core> Elab<C> {
         self.m.new_mvar_named(ty, MKind::SyntheticOpaque, tag)
     }
 
+    /// Lean's `MVarId.rename` changes one local declaration's display name and retains its identity.
+    pub(super) fn rename_goal_local(&mut self, goal: u32, fvar: u32, name: Name) -> R<u32> {
+        if self.m.is_assigned(goal) {
+            return err("Tactic `rename` failed: The metavariable below has already been assigned\n\nNote: This likely indicates an internal error in this tactic or a prior one");
+        }
+        let decl = self.m.mdecl(goal);
+        let (mut ctx, ty) = (decl.lctx, decl.ty);
+        let Some(local) = self.m.local_fvar(ctx, fvar) else {
+            return err("unknown free variable");
+        };
+        let mut tail = Vec::new();
+        while let Some((prev, x)) = self.m.ctx_tail(ctx) {
+            let old = self.m.local_name(ctx, x);
+            let bi = self.m.local_bi(ctx, x);
+            ctx = prev;
+            if x == local {
+                ctx = self.m.ctx_push_bi(ctx, x, name, bi);
+                break;
+            }
+            tail.push((x, old, bi));
+        }
+        for (x, old, bi) in tail.into_iter().rev() {
+            ctx = self.m.ctx_push_bi(ctx, x, old, bi);
+        }
+        let outer = self.m.lctx();
+        self.m.set_lctx(ctx);
+        let next = self.new_goal_of(goal, ty);
+        self.m.set_lctx(outer);
+        self.m.assign(goal, next);
+        Ok(self.mvar_id(next))
+    }
+
     /// The goal's instantiated type, with the local context set to the goal's.
     pub(super) fn goal_type(&mut self, g: u32) -> Expr {
         let d = self.m.mdecl(g);
         let (ty, lctx) = (d.ty, d.lctx);
         self.m.set_lctx(lctx);
         self.m.instantiate_mvars(ty)
-    }
-
-    /// Lean's `getLocalHyps`: the current context's variables less implementation details (a recursive declaration's
-    /// own auxiliary declaration among them).
-    pub(super) fn local_hyps(&self) -> Vec<u32> {
-        self.m.ctx_fvars(self.m.lctx()).into_iter().filter(|&x| !self.m.fdecl(x).impl_detail && !self.aux_rec_decls.iter().any(|&(y, _)| y == x)).collect()
     }
 
     /// Whether `e` mentions the free variable `x`.
@@ -84,7 +111,7 @@ impl<C: Core> Elab<C> {
     /// ordinary `let` values and every declaration's type contribute dependencies.
     pub(super) fn decl_depends_on(&mut self, y: u32, x: u32) -> bool {
         let d = self.m.fdecl(y);
-        let (t, v) = (d.ty, if d.nondep { None } else { d.val });
+        let (t, v) = (d.ty, d.visible_value());
         self.expr_depends_on(t, x) || v.is_some_and(|v| self.expr_depends_on(v, x))
     }
 
@@ -110,7 +137,7 @@ impl<C: Core> Elab<C> {
     /// goal `∀ xs, target`.
     pub(super) fn revert(&mut self, g: u32, xs: &[u32], preserve_order: bool) -> R<(Vec<u32>, u32)> {
         for &x in xs {
-            if self.aux_rec_decls.iter().any(|&(id, _)| id == x) {
+            if self.aux_rec_name(x).is_some() {
                 let name = self.m.local_name(self.m.mdecl(g).lctx, x);
                 return err(format!("Failed to revert `{}`: It is an auxiliary declaration created to represent a recursive reference to an in-progress definition", self.m.st_ref().names.display(name)));
             }
@@ -127,11 +154,11 @@ impl<C: Core> Elab<C> {
         let mut to_revert = self.collect_forward_deps(xs, preserve_order);
         if !self.aux_rec_decls.is_empty() {
             for &x in &to_revert {
-                if self.aux_rec_decls.iter().any(|&(id, _)| id == x) {
+                if self.aux_rec_name(x).is_some() {
                     g = self.clear(g, x)?;
                 }
             }
-            to_revert.retain(|x| !self.aux_rec_decls.iter().any(|(id, _)| id == x));
+            to_revert.retain(|x| self.aux_rec_name(*x).is_none());
         }
         let target = self.goal_type(g);
         let lctx = self.m.lctx();
@@ -260,12 +287,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn intro_error<A>(&mut self, g: u32, message: &str) -> R<A> {
-        let header = format!("Tactic `introN` failed: {message}");
-        if self.discarding_errors > 0 {
-            return err(header);
-        }
-        let goal = self.render_goals(&[g], "Leap.tacticGoalsMessage").unwrap_or_else(|_| self.show(self.m.mdecl(g).ty));
-        err(format!("{header}\n\n{goal}"))
+        self.throw_tactic_ex("introN", g, message.into())
     }
 
     /// Lean's `mkFreshBinderNameForTactic`: under `tactic.hygienic` an inaccessible name based on `n`, otherwise
@@ -374,11 +396,21 @@ impl<C: Core> Elab<C> {
         self.m.st().instantiate1(ab, v)
     }
 
-    /// `(_, lhs, rhs)` of an equality (up to instances transparency).
+    /// Lean's `Expr.eq?`: the type and sides of a direct equality application.
+    pub(super) fn eq_args(&self, t: Expr) -> Option<(Expr, Expr, Expr)> {
+        let st = self.m.st_ref();
+        let E::App(ab, rhs) = st.get(t) else { return None };
+        let E::App(a, lhs) = st.get(ab) else { return None };
+        let E::App(head, ty) = st.get(a) else { return None };
+        st.is_const_of(head, self.m.k().eq).then_some((ty, lhs, rhs))
+    }
+
+    /// Lean's `matchEq?`: recognize an equation directly, or reduce using the caller's transparency.
     pub(super) fn match_eq(&mut self, t: Expr) -> Option<(Expr, Expr, Expr)> {
-        let t = self.m.whnf_r(t);
-        let (f, args) = self.m.st_ref().app_args(t);
-        (self.m.st_ref().is_const_of(f, self.m.k().eq) && args.len() == 3).then(|| (args[0], args[1], args[2]))
+        self.eq_args(t).or_else(|| {
+            let t = self.m.whnf(t);
+            self.eq_args(t)
+        })
     }
 
     /// Lean's `substCore`: with `h : a = b` (`b = a` when `symm`) and `a` a free variable, replace
@@ -487,7 +519,7 @@ impl<C: Core> Elab<C> {
         let goal = self.m.st().mvar(g);
         let text = format!("Tactic `subst` failed: invalid equality proof, it is not of the form (x = t) or (t = x)\n  {}", self.show(ty));
         let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::SubstInvalidEq, args: vec![goal, ty] };
-        crate::meta::Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx()))
+        crate::meta::Ex::Error(self.structured_message(text, msg))
     }
 
     /// Lean's `substEq`: `h : a = b` (after `heqToEq`) with a free variable on either side (the right
@@ -647,7 +679,7 @@ impl<C: Core> Elab<C> {
             let e = self.m.instantiate_mvars(e);
             let ety = self.m.infer(e)?;
             let ety = self.m.instantiate_mvars(ety);
-            let abst = self.m.with_transparency(crate::meta::Transparency::Instances, |m| m.kabstract(t, e))?;
+            let abst = self.m.with_transparency(crate::meta::Transparency::Instances, |m| m.kabstract(t, e, &Occurrences::All))?;
             t = self.m.st().pi(x, BI::Default, ety, abst);
         }
         if !self.m.is_type_correct(t) {
@@ -964,6 +996,30 @@ mod intro_tests {
     }
 
     #[test]
+    fn rename_finds_the_current_declaration_of_a_simplified_hypothesis() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let name = el.m.n("h");
+        let new_name = el.m.n("simplified");
+        let hypothesis = el.m.push_local_raw(name, prop, None, BI::Default);
+        let original = el.m.lctx();
+        let id = el.m.fvar_id(hypothesis);
+        el.m.set_lctx(crate::meta::Ctx(0));
+        let alias = el.m.push_local_alias(original, id, prop, None, false);
+        let current = el.m.fvar_id(alias);
+        let old_goal = el.m.new_mvar(prop, MKind::SyntheticOpaque);
+        let goal = el.mvar_id(old_goal);
+        el.m.set_lctx(original);
+        let renamed = el.rename_goal_local(goal, id, new_name).unwrap();
+        let ctx = el.m.mdecl(renamed).lctx;
+        assert_eq!(el.m.ctx_find_name(ctx, new_name), Some(current));
+        assert_eq!(el.m.ctx_find_name(ctx, name), None);
+        assert_eq!(el.m.lctx(), original);
+        assert_eq!(el.m.ctx_find_name(original, name), Some(id));
+        assert_eq!(el.m.assignment(goal), Some(el.m.st.mvar(renamed)));
+    }
+
+    #[test]
     fn binding_an_open_goal_reverts_the_declaration_in_its_own_context() {
         let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
         let prop = el.m.st.prop();
@@ -973,7 +1029,7 @@ mod intro_tests {
         el.m.set_lctx(crate::meta::Ctx(0));
         let kv = el.m.st.kv(&[]);
         let annotated = el.m.st.mdata(kv, prop);
-        let alias = el.m.push_local_alias(original, root, annotated, None);
+        let alias = el.m.push_local_alias(original, root, annotated, None, false);
         let hole = el.m.new_mvar(prop, MKind::SyntheticOpaque);
         el.m.set_lctx(original);
         let body = el.m.mk_lambda(&[x], hole).unwrap();

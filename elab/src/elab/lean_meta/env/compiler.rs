@@ -44,6 +44,7 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
     let original = a;
     let a = &a[a.len() - 3..];
     let (env, ext, name) = (a[0] as O, a[1] as O, a[2] as O);
+    if !engine_environment(env) { return rt.fallback(original); }
     realize::with_environment(rt, env, |rt| {
         check_env(env)?;
         let ext = unsafe { ctor_get(ext, 0) };
@@ -54,13 +55,14 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
                 inc(entry); return Ok(some(entry) as u64);
             }
             let imported = state(rt, ext, exported)?;
+            let imported = refresh_imported_entries(rt, ext, env_exts(env)?, imported)?;
             if let Some(entry) = module_entry(rt, imported.0, module, name, sig) {
                 inc(entry); return Ok(some(entry) as u64);
             }
         }
         // `getState` uses the extension's async mode, unlike `getModuleEntries`.
         let mode = unsafe { ctor_get(ext, 2) };
-        if !is_scalar(mode) { return original_declaration_query(rt, original); }
+        if !is_scalar(mode) { return rt.fallback(original); }
         let version = if unbx(mode) == 0 {
             let checked = checked_exts(rt, env)?;
             let version = exts_version(checked)?;
@@ -95,7 +97,7 @@ mod tests {
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
             let env = environment(rt, Name::ANON).unwrap();
-            let attribute = State(rt.call(rt.host.fns.never_extract[0], &[]).unwrap() as O);
+            let attribute = State(rt.call(rt.host.fns.never_extract_attr, &[]).unwrap() as O);
             let ext = unsafe { ctor_get(ctor_get(attribute.0, 1), 0) };
             let s = state(rt, ext, exts_version(env_exts(env.0).unwrap()).unwrap()).unwrap();
             let tagged = State(lean_rt::images::mk_name("NeverExtractFixture.tagged"));
@@ -137,7 +139,7 @@ mod tests {
                         if p.ty.is_obj() && !p.borrow { inc(arg as O); }
                     }
                     let expected = rt.call_ir(visit, &args).unwrap();
-                    let actual = never_extract(rt, &args).unwrap();
+                    let actual = has_never_extract(rt, env, name.0).unwrap() as u64;
                     assert_eq!(actual, expected, "{text}");
                     assert_eq!(actual != 0, tagged && inherits, "{text}");
                 }
@@ -247,10 +249,16 @@ mod tests {
 fn declaration<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { lookup(rt, a, false) }
 fn signature<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { lookup(rt, a, true) }
 
-/// `hasNeverExtractAttribute` checks the name, then its prefixes while the name is internal.
-/// The first internal component bounds that walk, including its parent as the last candidate.
-fn never_extract<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (env, mut name) = (a[0] as O, a[1] as O);
+lean_rt::prim! {
+    /// `hasNeverExtractAttribute (env) (n)`, and its `visit`.
+    fn never_extract[C: Core](rt: H<C>, env: Obj, name: Obj) -> bool {
+        has_never_extract(rt, env.borrow().raw(), name.borrow().raw())
+    }
+}
+
+/// `hasNeverExtractAttribute` of `env` and `name` (both borrowed) checks the name, then its prefixes while the name
+/// is internal. The first internal component bounds that walk, including its parent as the last candidate.
+fn has_never_extract<C: Core>(rt: &mut Rt<H<C>>, env: O, mut name: O) -> R<bool> {
     let mut stop = name;
     let mut prefix = name;
     unsafe {
@@ -260,21 +268,194 @@ fn never_extract<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             prefix = parent;
         }
     }
-    let [attribute, has_tag] = rt.host.fns.never_extract;
+    let (attribute, has_tag) = (rt.host.fns.never_extract_attr, rt.host.fns.has_tag);
     let attribute = State(rt.call(attribute, &[])? as O);
     loop {
-        if rt.call_borrowing(has_tag, &[attribute.0 as u64, env as u64, name as u64])? != 0 { return Ok(1); }
-        if name == stop { return Ok(0); }
+        if rt.call_borrowing(has_tag, &[attribute.0 as u64, env as u64, name as u64])? != 0 { return Ok(true); }
+        if name == stop { return Ok(false); }
         name = unsafe { ctor_get(name, 0) };
     }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("Lean.hasNeverExtractAttribute", never_extract, Own::Borrow);
-    rt.over("_private.Lean.Compiler.NeverExtractAttr.0.Lean.hasNeverExtractAttribute.visit", never_extract, Own::Borrow);
+    rt.over("Lean.Compiler.LCNF.resumeCompilation", resume_compilation, Own::Borrow);
+    rt.over_typed("Lean.hasNeverExtractAttribute", never_extract::<C>());
+    rt.over_typed("_private.Lean.Compiler.NeverExtractAttr.0.Lean.hasNeverExtractAttribute.visit", never_extract::<C>());
+    // `declaration` and `signature` serve the full and the reduced arity.
     for (name, f) in [("Lean.Compiler.LCNF.getDeclCore?", declaration as Prim<H<C>>),
         ("Lean.Compiler.LCNF.getSigCore?", signature)] {
         rt.over(name, f, Own::Borrow);
         rt.over(&format!("{name}._redArg"), f, Own::Borrow);
     }
+}
+
+/// The producer's checked environment and last published entries. The pending names
+/// avoid opening its environment for dependencies whose code is already available.
+#[derive(Clone)]
+pub(super) struct Producer {
+    env: Option<State>,
+    root: State,
+    path: std::path::PathBuf,
+    pending: std::rc::Rc<FxHashSet<NameKey>>,
+}
+
+fn pending(root: O) -> FxHashSet<NameKey> {
+    let private = unsafe { ctor_get(root, 2) };
+    let entries = Images::index_entries(private);
+    let Some(&groups) = entries.get(POSTPONED) else { return FxHashSet::default() };
+    let mut names = FxHashSet::default();
+    for i in 0..unsafe { array_size(groups) } {
+        let group = unsafe { ctor_get(array_get(groups, i), 0) };
+        for j in 0..unsafe { array_size(group) } {
+            names.insert(NameKey(unsafe { array_get(group, j) }));
+        }
+    }
+    names
+}
+
+pub(in crate::elab::lean_meta) fn remember<C: Core>(rt: &mut Rt<H<C>>, path: &std::path::Path, root: O) -> R<()> {
+    let pending = pending(root);
+    if pending.is_empty() { return Ok(()); }
+    let module = rt.host.elab().module;
+    let env = environment(rt, module)?;
+    let env = State(realize::freeze(rt, env.0, false)?);
+    rt.host.exts.producers.insert(module, Producer {
+        env: Some(env), root: State::retain(root), path: path.to_owned(), pending: pending.into(),
+    });
+    Ok(())
+}
+
+/// Read the current imported compiler entries when a finished producer emitted more
+/// code. The local state still comes from the caller's environment version.
+pub(super) fn refresh_imported_entries<C: Core>(rt: &mut Rt<H<C>>, ext: O, exts: O, state: State) -> R<State> {
+    let i = ext_idx(ext);
+    if !rt.host.exts.revised_compiler_extensions.contains(&i)
+        || unsafe { matches!(external_kind(exts), K_IR_EXTS | K_SERVER_EXTS) }
+    {
+        return Ok(state);
+    }
+    let scope = realize::extension_scope(rt, exts_version(exts)?);
+    realize::with_scope(rt, scope, |rt| refresh_local_imports(rt, i, state))
+}
+
+fn refresh_local_imports<C: Core>(rt: &mut Rt<H<C>>, i: usize, state: State) -> R<State> {
+    let module = rt.host.elab().module;
+    let key = (module.0, i, EntrySource::Declarations);
+    let ordered = if let Some(entries) = rt.host.exts.ordered_entries.get(&key) {
+        entries.array.clone()
+    } else {
+        let p = persistent_ext(rt, i)?.expect("a published persistent extension");
+        let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+        let mut build = FxHashMap::default();
+        for (m, private) in imported_project(rt) {
+            let es = module_entries(rt, m, private, &name);
+            build.insert(rt.host.exts.module_name(m).to_string(), es);
+        }
+        let image_table = image_entry_table(rt, i, &name)?;
+        State(lean_entries(rt, module, i, EntrySource::Declarations, &name,
+            |rt, m| Ok(visible_image_entries(rt, m, &image_table)), &build)?)
+    };
+    let imported = unsafe { ctor_get(state.0, 0) };
+    if ordered.0 == imported { return Ok(state); }
+    let local = unsafe { ctor_get(state.0, 1) };
+    inc(local);
+    Ok(State(mk(0, &[ordered.into_object(), local], 0)))
+}
+
+fn revised_entries<C: Core>(rt: &mut Rt<H<C>>, original: O, env0: O, env: O) -> R<(State, Vec<usize>)> {
+    let changed = changed_extensions(rt, env0, env)?;
+    let mut parts = [Vec::new(), Vec::new(), Vec::new()];
+    for (level, entries) in parts.iter_mut().enumerate() {
+        let old = unsafe { ctor_get(original, level) };
+        for i in 0..unsafe { array_size(old) } {
+            let row = unsafe { array_get(old, i) };
+            let n = unsafe { ctor_get(row, 0) };
+            if !changed.iter().any(|(_, name, _)| unsafe { lean_rt::name::name_eq(n, *name) }) {
+                entries.push(State::retain(row));
+            }
+        }
+    }
+    let export = rt.find_str("Leap.exportEntriesUnsafe").expect("extension export");
+    for &(_, name, i) in &changed {
+        let ext = persistent_ext(rt, i)?.expect("a changed persistent extension");
+        let out = State(rt.call_borrowing(export, &[env as u64, ext as u64])? as O);
+        for (level, entries) in parts.iter_mut().enumerate() {
+            let payload = unsafe { ctor_get(out.0, level) };
+            if unsafe { array_size(payload) } > 0 {
+                inc(name);
+                inc(payload);
+                entries.push(State(mk(0, &[name, payload], 0)));
+            }
+        }
+    }
+    let [exported, server, private] = parts.map(|rows| {
+        let rows: Vec<_> = rows.into_iter().map(State::into_object).collect();
+        lean_rt::prims::array::mk_array(&rows)
+    });
+    let export_ir = rt.host.fns.export_ir_entries;
+    let ir = rt.call_borrowing(export_ir, &[env as u64])? as O;
+    Ok((State(mk(0, &[exported, server, private, ir], 0)), changed.into_iter().map(|(_, _, i)| i).collect()))
+}
+
+fn resume_compilation<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
+    let name = args[0] as O;
+    if rt.host.exts.producers.is_empty()
+        || !engine_environment(unsafe { ctor_get(*cell_val(args[3] as O), 0) })
+    {
+        return rt.fallback(args);
+    }
+    let native = native_name(&mut rt.host, name);
+    let Some(owner) = rt.host.elab().m.module_of(native) else { return rt.fallback(args) };
+    let Some(producer) = rt.host.exts.producers.get(&owner).filter(|p| p.pending.contains(&NameKey(name))).cloned() else {
+        return rt.fallback(args);
+    };
+    let start = producer.env.as_ref().expect("a pending producer").0;
+    let result = realize::with_environment(rt, start, |rt| {
+        let f = rt.find_str("Leap.resumeProducerCompilation").expect("producer compiler");
+        let result = State(rt.call_borrowing(f, &[start as u64, args[0], args[1], args[2], bx(0) as u64])? as O);
+        if unsafe { tag(result.0) } != 0 { return Ok(State(realize::owned(rt, result.0)?)); }
+        let pair = unsafe { ctor_get(result.0, 0) };
+        let output = unsafe { ctor_get(pair, 0) };
+        let diagnostics = State(realize::owned(rt, unsafe { ctor_get(pair, 1) })?);
+        if !is_scalar(output) {
+            let env = unsafe { ctor_get(output, 0) };
+            let (root, changed) = revised_entries(rt, producer.root.0, start, env)?;
+            let root = State(realize::updated_state(rt, root.0, producer.root.0)?.0);
+            let pending = pending(root.0);
+            let env = if pending.is_empty() { None } else { Some(State(realize::freeze(rt, env, false)?)) };
+            let module = rt.host.elab().m.st_ref().names.display(owner).to_string();
+            index_module_entries(rt, &module, root.0);
+            rt.host.exts.build_data.retain(|&(n, _), _| n != owner.0);
+            rt.host.exts.revised_producers.insert(owner, module);
+            rt.host.exts.revised_compiler_extensions.extend(changed.iter().copied());
+            rt.host.exts.ordered_entries.retain(|(_, i, _), _| !changed.contains(i));
+            rt.host.exts.ir_states.retain(|(_, i), _| !changed.contains(i));
+            rt.host.exts.server_states.retain(|(_, i, _), _| !changed.contains(i));
+            rt.host.exts.producers.insert(owner, Producer { env, root, path: producer.path, pending: pending.into() });
+        }
+        Ok(State(lean_rt::prims::sys::io_ok(diagnostics.into_object())))
+    })?;
+    if unsafe { tag(result.0) } != 0 { return Ok(result.into_object() as u64); }
+    let diagnostics = unsafe { ctor_get(result.0, 0) };
+    if !is_scalar(diagnostics) {
+        let merge = rt.find_str("Leap.mergeProducerDiagnostics").expect("compiler diagnostics");
+        let diagnostics = unsafe { ctor_get(diagnostics, 0) };
+        return rt.call_borrowing(merge, &[diagnostics as u64, args[2], args[3], bx(0) as u64]);
+    }
+    Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
+}
+
+
+/// Each producer is compacted once more at the end of a build, after all its
+/// importers' demands are known. Importers use the same roots in memory.
+pub(in crate::elab::lean_meta) fn flush<C: Core>(rt: &mut Rt<H<C>>) -> Result<FxHashSet<String>, String> {
+    let mut revised: Vec<_> = std::mem::take(&mut rt.host.exts.revised_producers).into_iter().collect();
+    revised.sort_unstable_by(|a, b| a.1.cmp(&b.1));
+    let mut modules = FxHashSet::default();
+    for (owner, module) in revised {
+        let producer = rt.host.exts.producers[&owner].clone();
+        super::super::compact_entries(rt, &module, &producer.path, producer.root.0)?;
+        modules.insert(module);
+    }
+    Ok(modules)
 }

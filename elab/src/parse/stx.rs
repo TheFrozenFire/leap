@@ -54,13 +54,19 @@ impl Stx {
             Stx::Node(i, k, a) => Syntax::with_info(Node::Node(*k, a.iter().map(Stx::to_syntax).collect()), *i),
         }
     }
-    /// The parser's tree of an elaborator's tree, with its source information; identifiers without source text.
+    /// The parser's tree of an elaborator's tree, with its source information.
     pub fn of_syntax(s: &crate::syntax::Syntax) -> Stx {
         use crate::syntax::Node;
         match &*s.0 {
             Node::Missing => Stx::Missing,
             Node::Atom(v) => Stx::Atom(s.1, v.clone()),
-            Node::Ident(n, pre) => Stx::Ident(s.1, (0, 0), *n, pre.clone()),
+            Node::Ident(n, pre) => {
+                let span = match s.1 {
+                    Info::Orig { pos, end, .. } => (pos, end),
+                    _ => (0, 0),
+                };
+                Stx::Ident(s.1, span, *n, pre.clone())
+            }
             Node::Node(k, a) => Stx::Node(s.1, *k, a.iter().map(Stx::of_syntax).collect::<Vec<_>>().into()),
         }
     }

@@ -2,7 +2,7 @@
 //! on demand with Lean's statements.
 use super::super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Kind};
+use crate::env::{Const, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::info::MatcherInfo;
 use crate::meta::{R, Transparency, err};
@@ -297,7 +297,7 @@ impl<C: Core> Elab<C> {
             return Ok(MatchEqns { eqn_names, splitter, splitter_info, splitter_type: c.ty });
         }
         let value = self.cnst(m, &us);
-        self.add_realized_const(m, Const { name: splitter, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false })?;
+        self.add_realized_const(m, Const { name: splitter, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false })?;
         // `setInlineAttribute`, and `compileDecl (logErrors := false)`.
         self.set_inline(splitter, 0);
         self.compile_queue.push((vec![splitter], true));
@@ -406,7 +406,7 @@ impl<C: Core> Elab<C> {
         for (n, (ty, heq_pos)) in names.iter().zip(r?) {
             if self.in_file {
                 let value = self.prove_cond_eq_thm(m, ty, heq_pos, mi.num_discrs as usize)?;
-                self.add_realized_const(m, Const { name: *n, lparams: c.lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })?;
+                self.add_realized_const(m, Const { name: *n, lparams: c.lparams.clone(), ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
             } else {
                 self.add_realized(Const { name: *n, lparams: c.lparams.clone(), ty, kind: Kind::Axiom, unsafe_: false });
             }

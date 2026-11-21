@@ -15,6 +15,7 @@
 {"elabAsElim":["Lean","ParserDescr","unary","elim"]}
 {"structure":["String","Pos","Raw"],"fieldNames":[["byteIdx"]],"fields":[{"autoParam":null,"binderInfo":"default","default":["String","Pos","Raw","byteIdx","_default"],"inheritedDefault":null,"name":["byteIdx"],"projFn":["String","Pos","Raw","byteIdx"],"subobject":null}],"parents":[],"resolutionOrder":[["String","Pos","Raw"]]}
 {"noConfusion":["Substring","Raw","noConfusion"],"arity":4,"lhs":1,"rhs":2}
+{"recursive":["List","lengthTRAux"]}
 {"structuralRec":["List","lengthTRAux"],"recArgPos":1}
 {"noncomputable":["Bool","and"]}
 {"matcher":["_private","Init","Prelude",0,"Nat","not_succ_le_self","match_1_1"],"numParams":0,"numDiscrs":1,"altNumParams":[1,1],"altInfos":[{"hasUnitThunk":true,"numFields":0,"numOverlaps":0},{"hasUnitThunk":false,"numFields":1,"numOverlaps":0}],"uElimPos":null,"discrInfos":[{"hName":null}],"overlaps":[]}
@@ -55,3 +56,4 @@
 {"deprecatedArg":["ExceptCpsT","runK"],"oldArg":["s"],"newArg":null}
 {"grind":["grind"],"ematch":["Int","min_def"],"proof":["Int","min_def"],"kind":"","minIndexable":false,"numParams":2,"patterns":[{"app":[{"app":[{"app":[{"app":[{"const":["Min","min"],"us":["zero"]},{"data":[[["grind","ground_pat"],{"bool":true}]],"mdata":{"const":["Int"],"us":[]}}]},{"data":[[["grind","ground_pat"],{"bool":true}]],"mdata":{"const":["Int","instMin"],"us":[]}}]},{"bvar":1}]},{"bvar":0}]}],"symbols":[{"const":["Min","min"]}],"levelParams":[],"cnstrs":[],"scope":["Lean","Meta","Grind","Lia"]}
 {"simproc":["reduceDIte"],"set":["simp"],"builtin":true,"post":false,"keys":["const:dite:5","*","*","*","*","*"],"scope":null}
+{"auxParentProjection":["E","toD"],"nparams":1,"fromClass":true}

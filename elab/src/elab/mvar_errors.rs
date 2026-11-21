@@ -35,7 +35,7 @@ impl<C: Core> Elab<C> {
         self.mvar_errors.infos.push_back(ErrorInfo { id, reference: reference.clone(), kind });
     }
 
-    pub(super) fn register_custom_error_if_mvar(&mut self, e: Expr, reference: &Syntax, message: impl FnOnce(&Self) -> ErrMsg) {
+    pub(super) fn register_custom_error_if_mvar(&mut self, e: Expr, reference: &Syntax, message: impl FnOnce(&mut Self) -> ErrMsg) {
         let head = self.m.st_ref().app_fn(e);
         if let E::MVar(id) = self.m.st_ref().get(head) {
             let kind = Kind::Custom(message(self));

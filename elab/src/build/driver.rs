@@ -348,6 +348,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         recovery.leave();
     }
     status.flush().expect("write status");
+    drop(status);
+    compare_revised_ir(&mut cx);
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
     let externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
@@ -361,6 +363,43 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     if profiling {
         let (reserved, live) = lean_rt::obj::small_object_memory();
         eprintln!("runtime small objects: {reserved} bytes reserved, {live} bytes live");
+    }
+}
+
+/// Refresh the comparisons of modules whose IR grew after their original status row.
+fn compare_revised_ir(cx: &mut Cx) {
+    let revised = crate::elab::lean_meta::flush_compiler_producers(&mut cx.e).expect("write deferred compiler entries");
+    if revised.is_empty() { return; }
+    let path = cx.out.join("status.jsonl");
+    let original = std::fs::read_to_string(&path).expect("read status");
+    let mut status = String::with_capacity(original.len());
+    for text in original.lines() {
+        let mut row: serde_json::Value = serde_json::from_str(text).expect("a module status");
+        let module = row["module"].as_str().expect("the module name");
+        if revised.contains(module) {
+            let path = cx.out.join(format!("{module}.diff.json"));
+            let mut diff: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).expect("read module differences"))
+                .expect("module differences");
+            let (summary, ir) = compare_ir(&mut cx.e, module);
+            diff["ir"] = ir;
+            std::fs::write(path, format!("{diff}\n")).expect("write the module's differences");
+            row["irDifference"] = json!(summary);
+            status.push_str(&row.to_string());
+        } else {
+            status.push_str(text);
+        }
+        status.push('\n');
+    }
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, status).expect("write revised status");
+    std::fs::rename(temporary, path).expect("publish revised status");
+}
+
+fn compare_ir(e: &mut crate::elab::Elab<crate::meta::Meta>, module: &str) -> (Option<String>, serde_json::Value) {
+    match crate::elab::lean_meta::module_ir_difference(e, module) {
+        None => (None, serde_json::Value::Null),
+        Some(Err(e)) => (Some(format!("IR: {e}")), serde_json::Value::Null),
+        Some(Ok(d)) => (d.summary(), serde_json::to_value(&d).expect("an IR difference")),
     }
 }
 
@@ -521,6 +560,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     stages.parse += crate::instr::raw() - i0;
     e.new_file(name, header.to_syntax().has_atom("module"));
     e.file_text = fe.file.src.clone();
+    e.file_lines.clone_from(&fe.file.lines);
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
@@ -528,7 +568,6 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     for (key, value) in &e.project_options { e.m.project_opts.set(key, value); }
     e.m.opts = e.m.project_opts;
     let (mut consts, mut entries, mut parser_entries) = (Vec::new(), Vec::new(), Vec::new());
-    let mut keyed_entries: rustc_hash::FxHashSet<String> = Default::default();
     let aliases = std::rc::Rc::new(cx.ps.alias_info.clone());
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     // Lean's frontend logs a command's parse and elaboration errors and goes on with the next command; a module whose
@@ -576,7 +615,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
         e.enter_top_level_command(&stx, &fe.file.src);
         e.suppress_elab_errors = stx.has_missing() && e.scope_option("showPartialSyntaxErrors").as_deref() != Some("true");
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
-        let cmd = crate::elab::command::HandlerCommand::Elaborate(stx);
+        let cmd = crate::elab::command::HandlerCommand::Elaborate(stx.clone());
         let mut todo = std::collections::VecDeque::from([(cmd, fe.file.src.clone(), None::<crate::elab::command::HandlerScope>)]);
         while let Some((cmd, text, hscope)) = todo.pop_front() {
             if profiling { profile_command(m, cmd_line, true); }
@@ -602,6 +641,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             // A deriving handler's command runs in the namespace and visibility that generated it.
             let r = e.run_handler_command(cmd, hscope);
             e.parser_frontend = None;
+            let r = if todo.is_empty() && e.effects.commands.is_empty() {
+                let uses = e.record_used_syntax_kinds(&stx, &cx.ps.builtin.kinds);
+                r.and(uses)
+            } else { r };
             stages.elaborated(i0, meta0, kernel0);
             if profiling { profile_command(m, cmd_line, false); }
             // `withLogging`: the command's exception is logged, and the next command elaborates.
@@ -634,27 +677,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
                 }
             }
             consts.extend(effects.consts);
-            // A declaration's entry of a map or tag extension (`MapDeclarationExtension`, `TagAttribute`) is one per
-            // declaration: a realization repeated on another branch adds none.
-            for rec in effects.entries {
-                use crate::record::{Record, Tag};
-                if let Record::Reducibility { name, status, scope: None } = &rec {
-                    let key = crate::run::name_json(&e.m.st.names, *name);
-                    entries.retain(|e: &serde_json::Value| {
-                        !(e.get("reducibility") == Some(&key) && e.get("scope") == Some(&serde_json::Value::Null))
-                    });
-                    if status != "semireducible" {
-                        entries.push(rec.to_json(&e.m.st.names));
-                    }
-                    continue;
-                }
-                let keyed = matches!(rec, Record::CongrKinds { .. } | Record::FunIndInfo { .. } | Record::Eqns { .. }
-                    | Record::Tag(Tag::Defeq | Tag::BackwardDefeq | Tag::MatchPattern, _));
-                let rec = rec.to_json(&e.m.st.names);
-                if !keyed || keyed_entries.insert(rec.to_string()) {
-                    entries.push(rec);
-                }
-            }
+            entries.extend(effects.entries);
             let handler: std::rc::Rc<str> = "".into();
             for (at, (c, scope)) in effects.commands.into_iter().enumerate() {
                 todo.insert(at, (c, handler.clone(), Some(scope)));
@@ -674,6 +697,16 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
         if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
             return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
         }
+        // A refused declaration is replaced (`addAsAxiom`) and the module goes on, failing at its end as Lean's
+        // logged kernel error fails it.
+        match kernel_refusals(e, &mut consts) {
+            Err(reason) => return Status::Failed { stage: "check", command: None, line: None, kind: None, reason },
+            Ok(refused) if first_error.is_none() && !refused.is_empty() => {
+                first_error = Some(Status::Failed { stage: "check", command: None, line: None, kind: None, reason: refused.join("\n") });
+            }
+            Ok(_) => {}
+        }
+        e.mark_kernel_batch();
     }
     let meta0 = meta_instructions();
     let kernel0 = crate::instr::background();
@@ -686,6 +719,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     if let Some(failed) = first_error {
         return failed;
     }
+    let entries = module_records(e, entries);
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
     if !refs.is_empty() {
         // The kernel checks while the caller writes the module's persistent-extension entries.
@@ -713,6 +747,18 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
+    drop(refs);
+    match kernel_refusals(&mut cx.e, &mut consts) {
+        Err(reason) => return Status::Failed { stage: "check", command: None, line: None, kind: None, reason },
+        Ok(refused) if !refused.is_empty() => {
+            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason: refused.join("\n") };
+        }
+        Ok(_) => {}
+    }
+    if let Err(reason) = crate::elab::lean_meta::finish_profile(&mut cx.e, m) {
+        return Status::Failed { stage: "write", command: None, line: None, kind: None, reason };
+    }
+    let refs: Vec<&crate::env::Const> = consts.iter().collect();
     let i0 = crate::instr::count_with_workers();
     if let Some(kernel) = &mut cx.e.m.kernel {
         if let Err(reason) = kernel.commit_module() {
@@ -728,6 +774,54 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     let s = finish(cx, m, stock, &refs, &entries, &parser, stages);
     cx.export.add(m.to_string(), parser);
     s
+}
+
+/// The declarations the kernel refused in the batches it answered since the last call: their messages and their
+/// replacements in the module's constants (`Elab::report_kernel_refusals`).
+fn kernel_refusals(e: &mut crate::elab::Elab<crate::meta::Meta>, consts: &mut Vec<crate::env::Const>) -> Result<Vec<String>, String> {
+    let Some(kernel) = &mut e.m.kernel else { return Ok(Vec::new()) };
+    let refusals = kernel.take_refusals();
+    e.report_kernel_refusals(refusals, consts).map_err(|x| message(e, x))
+}
+
+/// Serialize extension entries in registration order. Environment queries used by the stock exporter
+/// (including field defaults) see all declarations in the completed module.
+fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crate::record::Record>) -> Vec<serde_json::Value> {
+    use crate::record::{Record, Tag};
+    let mut last_reducibility = rustc_hash::FxHashMap::default();
+    for (i, rec) in records.iter().enumerate() {
+        if let Record::Reducibility { name, scope: None, .. } = rec {
+            last_reducibility.insert(*name, i);
+        }
+    }
+    let mut keyed_entries = rustc_hash::FxHashSet::default();
+    let mut entries = Vec::with_capacity(records.len());
+    for (i, mut rec) in records.into_iter().enumerate() {
+        match &mut rec {
+            Record::Reducibility { name, status, scope: None } if last_reducibility[name] != i || status == "semireducible" => continue,
+            Record::Structure { fields, .. } => {
+                // TermElab.emitConstant queries the completed module, including private constants.
+                let auxiliary = |projection, suffix| {
+                    let name = elab.m.st.names.find_str_scoped(projection, suffix)?;
+                    elab.m.find(name).map(|c| c.name)
+                };
+                for f in fields {
+                    f.default = auxiliary(f.proj_fn, "_default");
+                    f.inherited_default = if f.default.is_none() { auxiliary(f.proj_fn, "_inherited_default") } else { None };
+                    f.auto_param = auxiliary(f.proj_fn, "_autoParam");
+                }
+            }
+            _ => {}
+        }
+        // Map and tag extensions export one registration when separate branches realize the same declaration.
+        let keyed = matches!(rec, Record::CongrKinds { .. } | Record::FunIndInfo { .. } | Record::Eqns { .. }
+            | Record::Tag(Tag::Defeq | Tag::BackwardDefeq | Tag::MatchPattern, _));
+        let json = rec.to_json(&elab.m.st.names);
+        if !keyed || keyed_entries.insert(json.to_string()) {
+            entries.push(json);
+        }
+    }
+    entries
 }
 
 /// Send the completed command's declarations while the next command elaborates. The module transaction
@@ -966,6 +1060,7 @@ fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> 
         Ex::Error(s) => s.into_text(),
         Ex::Postpone => "postponed".to_string(),
         Ex::Stuck => "stuck".to_string(),
+        Ex::Internal(ex) => ex.name,
         Ex::AutoBound(n) => format!("Unknown identifier `{}`", e.m.st.names.display(n)),
         Ex::Abort | Ex::AbortTerm | Ex::AbortTactic => e.logged_errors_message(),
     }
@@ -1002,16 +1097,7 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     }
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
     // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.
-    let ir = crate::elab::lean_meta::module_ir_difference::<crate::meta::Meta>(m);
-    let ir_difference = match &ir {
-        None => None,
-        Some(Ok(d)) => d.summary(),
-        Some(Err(e)) => Some(format!("IR: {e}")),
-    };
-    let ir_json = match ir {
-        Some(Ok(d)) => serde_json::to_value(&d).expect("an IR difference"),
-        _ => serde_json::Value::Null,
-    };
+    let (ir_difference, ir_json) = compare_ir(&mut cx.e, m);
     let diff = json!({"missing": display(&r.missing), "extra": display(&r.extra), "ir": ir_json,
         "differ": r.differ.iter().map(|(n, f)| json!({"name": st.names.display(*n), "field": f})).collect::<Vec<_>>(),
         "missingRecords": r.missing_records, "extraRecords": r.extra_records,

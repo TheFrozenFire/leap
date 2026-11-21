@@ -20,7 +20,7 @@ impl<C: Core> Elab<C> {
         let arity = app.params.len() + 1 + app.discrs.len() + app.alts.len();
         let mut out = Vec::new();
         for (i, g) in gs.into_iter().enumerate() {
-            out.push(self.simp_match_target_core(g, app.matcher_name, eqns.eqn_names[i], arity)?);
+            out.push(self.simp_match_target_with(g, UnfoldPre::Match { matcher: app.matcher_name, eqn: eqns.eqn_names[i], arity })?);
         }
         Ok(out)
     }
@@ -60,7 +60,7 @@ impl<C: Core> Elab<C> {
         let splitter = self.m.st().app(splitter, motive);
         let splitter = self.m.st().apps(splitter, &discrs_new);
         self.m.check(splitter)?;
-        let gs = self.apply_n(g, splitter, eqns.eqn_names.len())?;
+        let gs = self.apply_n(g, splitter, eqns.eqn_names.len(), true)?;
         let num_discr_eqs = info.discr_hnames.iter().filter(|h| h.is_some()).count();
         let mut out = Vec::new();
         for (i, g) in gs.into_iter().enumerate() {
@@ -300,22 +300,28 @@ impl<C: Core> Elab<C> {
         Ok(g)
     }
 
-    /// Lean's `simpMatchTargetCore`: the target's applications of `matcher` reduced, or else rewritten by its
-    /// equation `eqn` at reducible transparency, nothing else simplified; an overlapping alternative's equation has its
-    /// conditions discharged by the goal's hypotheses (`SplitIf.mkDischarge?`).
-    fn simp_match_target_core(&mut self, g: u32, matcher: Name, eqn: Name, arity: usize) -> R<u32> {
+    pub(super) fn simp_match_target(&mut self, g: u32) -> R<u32> {
+        self.simp_match_target_with(g, UnfoldPre::Matchers)
+    }
+
+    /// Run Lean's split simplifier with the same congruence rules and local hypotheses
+    /// for an entire target or for the selected alternative of one matcher.
+    fn simp_match_target_with(&mut self, g: u32, pre: UnfoldPre) -> R<u32> {
         let cfg = SimpCfg { dsimp: false, fail_if_unchanged: false, ..SimpCfg::neutral() };
         let mut ctx = SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
-        ctx.unfold_pre = Some(UnfoldPre::Match { matcher, eqn, arity });
+        ctx.unfold_pre = Some(pre);
         let d = self.m.mdecl(g);
         let (t, lctx) = (d.ty, d.lctx);
         self.m.set_lctx(lctx);
         ctx.split_disch = Some((self.m.ctx_fvars(lctx), false));
         let t = self.m.instantiate_mvars(t);
         // `simpMatchCore` is a simp pass: the congruence theorems its visit realizes.
-        self.realize_simp_congrs(t, Some(matcher))?;
-        let r = self.simp_main(&mut ctx, t)?;
+        let only = match pre { UnfoldPre::Match { matcher, .. } => Some(matcher), _ => None };
+        let eta = self.m.enter_eta_struct(false);
+        let result = self.realize_simp_congrs(t, only).and_then(|()| self.simp_main(&mut ctx, t));
+        self.m.exit_eta_struct(eta);
+        let r = result?;
         if r.expr == t && r.proof.is_none() {
             return Ok(g);
         }

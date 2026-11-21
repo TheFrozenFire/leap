@@ -1,4 +1,5 @@
 //! `Array`: `lean.h`'s array functions. Updates are in place when the array is unshared.
+use crate::interp::{Host, R, Rt};
 use crate::obj::*;
 use crate::typed::{Erased, Lent};
 
@@ -42,6 +43,11 @@ pub unsafe fn exclusive(a: O, extra: usize) -> O {
         dec(a);
         r
     }
+}
+
+/// `a` unshared (consumed), as [`exclusive`] with no room added.
+pub fn unshared(a: Obj) -> Obj {
+    unsafe { Obj::from_raw(exclusive(a.into_raw(), 0)) }
 }
 
 pub fn mk_array(v: &[O]) -> O {
@@ -91,40 +97,46 @@ crate::prim! {
         Ok(Lent::of(a.array_get(i)))
     }
 }
+/// Stock's message of an `Array.get!`/`Array.set!` out of bounds (`lean_array_get_panic`, `lean_array_set_panic`).
+const OUT_OF_BOUNDS: &str = "Error: index out of bounds";
 /// `Array.get!Internal`'s element `i` of `arr`, or `default` out of bounds.
-fn get_or<'a>(default: Ref<'a>, arr: Ref<'a>, i: Ref<'_>) -> Ref<'a> {
+fn get_or<'a, H: Host>(rt: &mut Rt<H>, default: Ref<'a>, arr: Ref<'a>, i: Ref<'_>) -> R<Ref<'a>> {
     let i = i.index();
     if i < arr.array_size() {
-        arr.array_get(i)
+        Ok(arr.array_get(i))
     } else {
-        eprintln!("PANIC: index out of bounds");
-        default
+        super::io::eprintln(rt, OUT_OF_BOUNDS)?;
+        Ok(default)
     }
 }
 crate::prim! {
     /// `Array.get!Internal {α} [@& Inhabited α] (a : @& Array α) (i : @& Nat)`.
     pub(crate) fn a_get(rt, _t: Erased, default: Ref, arr: Ref, i: Ref) -> Obj {
-        Ok(get_or(default, arr, i).to_owned())
+        Ok(get_or(rt, default, arr, i)?.to_owned())
     }
 }
 crate::prim! {
     pub(crate) fn a_get_borrowed(rt, _t: Erased, default: Ref, arr: Ref, i: Ref) -> Lent {
-        Ok(Lent::of(get_or(default, arr, i)))
+        Ok(Lent::of(get_or(rt, default, arr, i)?))
     }
 }
 crate::prim! {
     pub(crate) fn a_push(rt, _t: Erased, a: Obj, v: Obj) -> Obj {
-        unsafe {
-            let r = exclusive(a.into_raw(), 1);
-            let n = array_size(r);
-            *array_data(r).add(n) = v.into_raw();
-            set_array_size(r, n + 1);
-            Ok(Obj::from_raw(r))
-        }
+        Ok(push(a, v))
+    }
+}
+/// `a` with `v` appended (both consumed).
+pub fn push(a: Obj, v: Obj) -> Obj {
+    unsafe {
+        let r = exclusive(a.into_raw(), 1);
+        let n = array_size(r);
+        *array_data(r).add(n) = v.into_raw();
+        set_array_size(r, n + 1);
+        Obj::from_raw(r)
     }
 }
 /// `arr` with element `i` replaced by `v` (all consumed), or as it is when out of bounds.
-fn set_core(arr: Obj, i: usize, v: Obj) -> Obj {
+pub fn set_core(arr: Obj, i: usize, v: Obj) -> Obj {
     if i >= arr.borrow().array_size() {
         return arr;
     }
@@ -145,6 +157,9 @@ crate::prim! {
 crate::prim! {
     /// `Array.set! (xs) (i : @& Nat) (v)`.
     pub(crate) fn a_set(rt, _t: Erased, arr: Obj, i: Ref, v: Obj) -> Obj {
+        if i.index() >= arr.borrow().array_size() {
+            super::io::eprintln(rt, OUT_OF_BOUNDS)?;
+        }
         Ok(set_core(arr, i.index(), v))
     }
 }

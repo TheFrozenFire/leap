@@ -146,6 +146,7 @@ impl<C: Core> Elab<C> {
             for v in self.binder_views(b)? {
                 let ty = self.binder_type(&v.ty, &v.tactic, &mut declared)?;
                 let t = self.elab_type(&ty)?;
+                self.register_level_error(t, &v.stx, crate::meta::LevelErrorSite::Binder(v.id));
                 self.register_binder_error(t, &v);
                 let x = self.m.push_binder(v.id, t, None, v.bi, false);
                 self.add_local_var_info(&v.stx, x);
@@ -208,7 +209,7 @@ impl<C: Core> Elab<C> {
     pub fn elab_fun(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let b = stx.arg(1);
         if b.kind() == self.k.match_alts {
-            let e = self.expand_match_alts_into_match(&b, false);
+            let e = self.expand_match_alts_into_match(stx, &b, false);
             return self.elab_term(&e, expected, true, true);
         }
         if b.kind() != self.k.basic_fun {
@@ -218,10 +219,21 @@ impl<C: Core> Elab<C> {
         let opt_ty = b.arg(1);
         let body = b.arg(3);
         // Elaborate the expanded patterns under this lambda's implicit-binder policy.
-        let (binders, body) = self.expand_fun_binders(&binders, &body)?.unwrap_or((binders, body));
+        let (binders, body, _) = self.expand_fun_binders(&binders, &body)?;
+        self.with_fun_binders(&binders, &opt_ty, expected, |me, xs, exp| {
+            let e = me.elab_ensuring(&body, exp)?;
+            me.m.mk_lambda(xs, e)
+        })
+    }
+
+    /// Elaborate function binders against successive expected domains, then run the body in their telescope.
+    pub(super) fn with_fun_binders(
+        &mut self, binders: &[Syntax], opt_ty: &Syntax, expected: Option<Expr>,
+        body: impl FnOnce(&mut Self, &[Expr], Option<Expr>) -> R<Expr>,
+    ) -> R<Expr> {
         // `fun x y : T => b`: the type applies to every binder.
         let mut views = Vec::new();
-        for bd in &binders {
+        for bd in binders {
             if bd.kind() == self.k.tuple {
                 return err("unsupported fun binder pattern");
             }
@@ -245,6 +257,7 @@ impl<C: Core> Elab<C> {
             let mut xs = Vec::new();
             for v in views {
                 let t = self.elab_type(&v.ty)?;
+                self.register_level_error(t, &v.stx, crate::meta::LevelErrorSite::Binder(v.id));
                 self.register_binder_error(t, &v);
                 // Unify with the expected domain before adding the variable, so
                 // that a class-typed binder becomes a local instance.
@@ -264,8 +277,7 @@ impl<C: Core> Elab<C> {
                 xs.push(x);
                 exp = body_ty.map(|b2| self.m.st().instantiate1(b2, x));
             }
-            let e = self.elab_ensuring(&body, exp)?;
-            self.m.mk_lambda(&xs, e)
+            body(self, &xs, exp)
         })();
         self.m.set_lctx(saved);
         r
@@ -321,6 +333,7 @@ impl<C: Core> Elab<C> {
             let r = (|| {
                 let xs = self.elab_binders(&binders)?;
                 let ty = self.with_synthesize_as(super::Postpone::Partial, |me| me.elab_type(&ty_stx))?;
+                self.register_level_error(ty, &ty_stx, if nondep { crate::meta::LevelErrorSite::Have } else { crate::meta::LevelErrorSite::Let });
                 self.register_let_type_error(ty, &ty_stx, nondep);
                 if postpone_value {
                     let ty = self.m.mk_forall(&xs, ty)?;
@@ -383,8 +396,8 @@ impl<C: Core> Elab<C> {
     /// whose values are destructured with `casesOn`.
     /// Lean's `expandFunBinders`: each binder that is not a variable binder (a pattern, or a parenthesized term
     /// that is not a sequence of fresh identifiers) becomes `(x✝ : _)`, the body then `match x✝ with | p => body`;
-    /// `None` when every binder is a variable binder.
-    pub(super) fn expand_fun_binders(&mut self, binders: &[Syntax], body: &Syntax) -> R<Option<(Vec<Syntax>, Syntax)>> {
+    /// The Boolean records whether the expanded body contains a pattern match.
+    pub(super) fn expand_fun_binders(&mut self, binders: &[Syntax], body: &Syntax) -> R<(Vec<Syntax>, Syntax, bool)> {
         let mut new_binders = Vec::new();
         let mut matches: Vec<(Syntax, Name)> = Vec::new();
         let hole = |me: &Self| Syntax::node(me.k.hole, vec![Syntax::atom("_")]);
@@ -429,14 +442,12 @@ impl<C: Core> Elab<C> {
             new_binders.push(explicit(self, Syntax::ident(x), h));
             matches.push((bd.clone(), x));
         }
-        if matches.is_empty() {
-            return Ok(None);
-        }
+        let is_pattern = !matches.is_empty();
         let mut body = body.clone();
         for (p, x) in matches.into_iter().rev() {
             body = self.mk_match_one(Syntax::ident(x), p, body);
         }
-        Ok(Some((new_binders, body)))
+        Ok((new_binders, body, is_pattern))
     }
 
     /// `match d with | p => rhs`.

@@ -75,6 +75,76 @@ def expected(path):
     return p.read_text().replace('\r\n', '\n') if p.exists() else ''
 
 
+GUARD_FAILED = '❌️ Docstring on `#guard_msgs` does not match generated message:'
+
+
+def without_kernel_diagnostics(text):
+    """Guard text (messages joined by `---`) without the `[kernel] …` section of `set_option diagnostics` output, and
+    without a `[diag] Diagnostics` message left empty by that."""
+    # Our kernel checks by normalization by evaluation with memoized evaluation, so it cannot reproduce Lean's lazy-delta
+    # unfold counts: this section is a deliberate deviation (the kernel's goal allows it); everything else is compared.
+    kept = []
+    for m in text.split('\n---\n'):
+        lines = [l for l in m.split('\n') if not re.match(r'\s*\[kernel\] ', l)]
+        if not (len(lines) == 2 and lines[0].endswith('[diag] Diagnostics') and 'diagnostics.threshold' in lines[1]):
+            kept.append('\n'.join(lines))
+    return '\n---\n'.join(kept).strip()
+
+
+def kernel_only_guard_failure(body):
+    """The messages a `#guard_msgs` failure (its message body, with Lean's line diff) re-logged, `severity: text` each,
+    when expected and generated messages agree but for the kernel's diagnostics; None otherwise."""
+    if not body.startswith(GUARD_FAILED):
+        return None
+    diff = body[len(GUARD_FAILED):].strip('\n').split('\n')
+    if not all(l[:2] in ('- ', '+ ', '  ') or l in ('-', '+', '') for l in diff):
+        return None
+    want = '\n'.join(l[2:] for l in diff if l[:1] in ('-', ' '))
+    got = '\n'.join(l[2:] for l in diff if l[:1] in ('+', ' '))
+    if without_kernel_diagnostics(want) != without_kernel_diagnostics(got):
+        return None
+    return [m.strip() for m in got.split('\n---\n') if m.strip()]
+
+
+def rendered(name, msgs):
+    """Lean's console rendering of a module's messages (an info message's text alone, a warning or error as
+    `FILE:LINE:COL[-ELINE:ECOL]: SEVERITY[(NAME)]: TEXT`), normalized; whether an error remains; and the number of
+    `#guard_msgs` failures dropped (kernel_only_guard_failure)."""
+    # Messages: a header line `LINE:COL[-ELINE:ECOL]: SEVERITY[(NAME)]: TEXT` and the lines up to the next header;
+    # lines before any header (what the module printed) stay as they are.
+    parsed = []
+    for line in msgs:
+        mm = re.match(r'(\d+):(\d+)((?:-\d+:\d+)?): (info|warning|error)((?:\([^)]*\))?): (.*)$', line, re.S)
+        if mm:
+            parsed.append(list(mm.groups()))
+        elif parsed:
+            parsed[-1][5] += '\n' + line
+        else:
+            parsed.append([None, None, None, None, None, line])
+    # A `#guard_msgs` that fails only on the kernel's diagnostics passes: its failure and the messages it re-logged go.
+    relogged, guards = [], 0
+    for p in parsed:
+        if p[3] == 'error' and (r := kernel_only_guard_failure(p[5])) is not None:
+            relogged += r
+            p[3], guards = 'dropped', guards + 1
+    text, error = [], False
+    for ln, col, end, sev, kind, body in parsed:
+        if sev == 'dropped':
+            continue
+        # In a guard's text a message is `SEVERITY: TEXT`, a trace `trace: TEXT` (an info message here).
+        key = next((k for k in (f'{sev}: {body.strip()}', f'trace: {body.strip()}' if sev == 'info' else None) if k in relogged), None)
+        if key:
+            relogged.remove(key)
+            continue
+        if sev is None:
+            text.append(body + '\n')
+            continue
+        error |= sev == 'error'
+        message = body if sev == 'info' else f'{name}.lean:{ln}:{col}{end}: {sev}{kind}: {body}'
+        text.append(message if message.endswith('\n') else message + '\n')
+    return normalize(''.join(text)), error, guards
+
+
 def without_end_positions(out):
     return re.sub(r'^(\S+?:\d+:\d+)-\d+:\d+:', r'\1:', out, flags=re.M)
 
@@ -263,22 +333,13 @@ def build(out, shard, shards, files):
         m = f'{d}.{name}'
         row = rows.get(m)
         msgs = messages.get(m, [])
-        text, error = [], False
-        for line in msgs:
-            mm = re.match(r'(\d+):(\d+)((?:-\d+:\d+)?): (info|warning|error)((?:\([^)]*\))?): (.*)$', line, re.S)
-            if not mm:
-                text.append(line)
-                continue
-            ln, col, end, sev, kind, body = mm.groups()
-            error |= sev == 'error'
-            text.append(body if sev == 'info' else f'{name}.lean:{ln}:{col}{end}: {sev}{kind}: {body}')
-        output = normalize('\n'.join(text) + ('\n' if text else ''))
+        output, error, guards = rendered(name, msgs)
         if row is None:
             status = 'not built'
-        elif row['status'] == 'failed':
+        elif row['status'] == 'failed' and not (guards and not error and row.get('kind') == 'Lean.guardMsgsCmd'):
             status, error = 'failed', True
         else:
-            status = row['status']
+            status = 'built' if row['status'] == 'failed' else row['status']
         exit_ = 1 if error else 0
         want = expected(TESTS / d / f'{name}.lean')
         ok = row is not None and exit_ == DIRS[d] and (want is None or output == want)

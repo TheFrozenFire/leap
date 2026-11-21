@@ -151,30 +151,41 @@ vm_up() {
   missing=$(vm_ssh "$id" "for f in $(seed_paths "$role" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
     { say "$id: no ssh for the seed check"; return 1; }
   [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
-  # A kernel VM's setup trims Lake's cache to the host's working set (rk-keep.py's list, at most an hour old).
-  if [ "$role" = kernel ]; then
-    [ -n "$(find "$R/rk-keep.txt" -mmin -60 2>/dev/null)" ] || python3 "$REMOTE_DIR/rk-keep.py" "$R/rk-keep.txt"
-    # A disk too full for the list first loses its least recently used kernel build.
-    vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep" 2> /dev/null ||
-      { vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' &&
-        vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep"; } || { say "$id: could not hand over the cache's keep list"; return 1; }
-  fi
-  vm_setup "$id" || return 1
+  vm_prepare_disk "$id" "$role" || return 1
   # What a job runs must run: the toolchains' commands, and for the roles with the shared data Mathlib's builds.
   missing=$(vm_ssh "$id" ". /home/agent/.remote-env && cd /home/agent/code/leap/elab/lean-meta && for c in lake lean cargo rustc; do \$c --version > /dev/null 2>&1 || echo \$c; done
     for f in $(ready_paths "$role" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") || { say "$id: no ssh for the check after setup"; return 1; }
   [ -z "$missing" ] || { say "$id is not ready after setup: $(echo $missing)"; return 1; }
 }
 
+# Supply the host's current kernel cache working set before setup trims the disk.
+vm_prepare_disk() {
+  local id=$1 role=$2
+  if [ "$role" = kernel ]; then
+    [ -n "$(find "$R/rk-keep.txt" -mmin -60 2>/dev/null)" ] || python3 "$REMOTE_DIR/rk-keep.py" "$R/rk-keep.txt" || return 1
+    # A disk too full for the list first loses its least recently used kernel build.
+    vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep" 2> /dev/null ||
+      { vm_ssh "$id" 'rm -rf "$(ls -td /home/agent/kp-wt/*/kernel/verification/aeneas/lean/.lake/build | tail -1)"' &&
+        vm_rsync "$id" -a "$R/rk-keep.txt" "$id:/home/agent/rk-lake/.keep"; } || { say "$id: could not hand over the cache's keep list"; return 1; }
+  fi
+  vm_setup "$id"
+}
+
 # vm_setup ID: run vm-setup.sh on VM ID (which also frees disk space by removing what can be made again), and fail,
 # saying so, when it has less than FREE_MIN_GB free after that.
 FREE_MIN_GB=35
 vm_setup() {
-  local id=$1 free
+  local id=$1
   vm_ssh "$id" "SHARED_ROOTS='$(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u | tr '\n' ' ')' CACHED_PACKAGES='$(sed -n 's|^- .lake/packages/\([^/]*\)/.lake/build$|\1|p' "$REMOTE_DIR/shared.filter" | tr '\n' ' ')' bash -s" < "$REMOTE_DIR/vm-setup.sh" >&2 ||
     { say "$id: vm-setup.sh failed"; return 1; }
+  vm_disk_has_room "$id"
+}
+
+vm_disk_has_room() {
+  local id=$1 free
   free=$(vm_ssh "$id" "df -BG --output=avail /home/agent | tail -1 | tr -dc 0-9") || { say "$id: no ssh for the disk check"; return 1; }
-  [ "$free" -ge "$FREE_MIN_GB" ] || { say "$id has $free GB of disk free after removing what can be made again, below $FREE_MIN_GB GB"; return 1; }
+  [[ $free =~ ^[0-9]+$ ]] || { say "$id: could not read its free disk space"; return 1; }
+  [ "$free" -ge "$FREE_MIN_GB" ] || { say "$id has $free GB of disk free, below the $FREE_MIN_GB GB lease minimum"; return 1; }
 }
 
 # The native code objects leap-elab compiles (~/.cache/leap/native/objects) are content-addressed and each written once
@@ -536,8 +547,7 @@ sync_kernel_data() {
   echo "$sig" > "$R/shared/$id-kernel-data"
 }
 
-# requalify: a VM quarantined because it did not come up in time (Boat's downloads of a disk can take far longer than
-# usual) returns to the pool once it is running with its disk up and seeded.
+# Requalify a running VM once its disk is hydrated, seeded and has room for a lease.
 requalify() {
   local id role ts reason
   while read -r id role ts reason; do
@@ -549,12 +559,13 @@ requalify() {
       # Its disk up, and its role's seed there (lib.sh's seed_paths).
       vm_ssh_for 60 "$id" "[ \"\$(stat -f -c %T /home/agent)\" = ext2/ext3 ] && for f in $(seed_paths "$role" | tr '\n' ' '); do [ -e \$f ] || exit 1; done" \
         > /dev/null 2>&1 || exit 0
+      vm_disk_has_room "$id" 2>/dev/null || vm_prepare_disk "$id" "$role" || exit 0
       (
         flock 8
         awk -v id="$id" '$1 != id' "$R/quarantine.tsv" > "$R/quarantine.tsv.tmp" && mv "$R/quarantine.tsv.tmp" "$R/quarantine.tsv"
         echo "$id $role" >> "$R/pool.tsv"
       ) 8>> "$R/pool.lock"
-      say "requalified $id ($role): its disk came up"
+      say "requalified $id ($role): its disk is ready for a lease"
     )
   done < <(cat "$R/quarantine.tsv" 2>/dev/null)
 }
@@ -592,6 +603,9 @@ shared_format_check() {
     { say "generation $SHARED_PINNED of the shared data has no export format"; return 1; }
   [ "$want" = "$have" ] || { say "${1:0:12}'s exporter writes $want; generation $SHARED_PINNED of the shared data has $have"; return 1; }
 }
+
+# shared_regenerating: whether a regeneration of the shared data runs (shared-write holds its lock).
+shared_regenerating() { ! flock -n "$R/shared-write.lock" true; }
 
 # shared_unpin: let go of this process's pin, and remove the generations no one needs any longer.
 shared_unpin() { rm -f "$R/pins/$$"; shared_gc; }

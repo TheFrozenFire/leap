@@ -1,11 +1,13 @@
 //! Definitions from elaborated bodies to kernel constants (Lean's `Elab/PreDefinition`): `addPreDefinitions`
 //! splits a command's pre-definitions into cliques of mutual recursion and adds each clique as Lean does.
-use super::decl::{AuxDecl, AuxKind, DeclKind, Elaborated};
+use super::decl::{AuxDecl, AuxKind, DeclKind, Elaborated, PreDefGroup};
+use super::decl::PreDefRealization::{Enable, SaveOptions};
 use super::Elab;
+use super::lean_meta::traces::Part;
 use crate::core::Core;
-use crate::env::Hints;
+use crate::env::{Block, Hints};
 use crate::expr::{E, Expr};
-use crate::meta::{R, err};
+use crate::meta::{Ctx, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -36,11 +38,19 @@ mod util;
 
 pub use matcher_app::MatcherApp;
 
+/// Lean's `ComputeKind` for a declaration.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ComputeKind {
+    #[default]
+    Regular,
+    Meta,
+    Noncomputable,
+}
+
 /// The modifiers of a definition that decide how it is added (Lean's `Modifiers`).
 #[derive(Clone, Debug, Default)]
 pub struct Modifiers {
-    pub meta: bool,
-    pub noncomputable: bool,
+    pub compute_kind: ComputeKind,
     pub unsafe_: bool,
     pub partial: bool,
     pub nonrec: bool,
@@ -103,83 +113,117 @@ impl<C: Core> Elab<C> {
     /// returned.
     pub fn add_pre_definitions(&mut self, preds: Vec<PreDef>) -> R<Elaborated> {
         let target = self.decl_name;
+        if self.m.opts().trace_definition_body {
+            let lctx = self.m.lctx();
+            self.m.set_lctx(Ctx(0));
+            let result = preds.iter().try_for_each(|p| {
+                self.capture_trace("Elab.definition.body", &[
+                    Part::Name(p.name), Part::Text(" : "), Part::Expr(p.ty),
+                    Part::Text(" :=\n"), Part::Expr(p.value),
+                ])
+            });
+            self.m.set_lctx(lctx);
+            result?;
+        }
         let mut preds = preds;
         for p in preds.iter_mut() {
             p.ty = self.m.instantiate_mvars(p.ty);
             p.value = self.m.instantiate_mvars(p.value);
-            if self.m.st_ref().ex.has_any_mvar(p.ty) || self.m.st_ref().ex.has_any_mvar(p.value) {
+            if self.m.st_ref().ex.has_any_mvar(p.ty) || self.m.st_ref().ex.has_mvar(p.value) {
                 return err(format!("declaration {} has unassigned metavariables", self.m.st_ref().names.display(p.name)));
             }
+            p.value = self.recover_predef_levels(p.name, p.value)?;
         }
         let preds = self.beta_reduce_let_rec_apps(preds);
         // Lifted declarations inherit the enclosing definition's compute kind.
         for p in &preds {
             if p.name != target {
-                self.mark_compute_kind(p.name, &p.modifiers);
+                self.mark_compute_kind(p.name, p.modifiers.compute_kind);
             }
         }
         let mut out = None;
+        let mut groups = Vec::new();
         for clique in self.partition_pre_defs(&preds) {
             let clique: Vec<PreDef> = clique.into_iter().map(|i| preds[i].clone()).collect();
+            let members = clique.iter().map(|p| (p.name, p.modifiers.attrs.clone())).collect();
+            let mut group = PreDefGroup { members, ..Default::default() };
             if clique.len() == 1 && !self.mentions_any(clique[0].value, &[clique[0].name]) {
                 let p = clique.into_iter().next().unwrap();
+                group.realizations.extend([SaveOptions(p.name), Enable(p.name)]);
                 let hints = p.termination.clone();
-                if let Some(e) = self.add_non_rec(p, target, true, true, true)? {
+                // `addNonRec` under `withRef preDef.ref`.
+                let reference = p.ref_.clone();
+                if let Some(e) = self.with_ref(&reference, |me| me.add_non_rec(p, target, Block::Alone, true, true, true))? {
                     out = Some(e);
                 }
                 self.warn_unused_termination_hints(&hints, "not recursive")?;
             } else if clique.iter().any(|p| p.modifiers.unsafe_) {
-                if let Some(e) = self.add_and_compile_unsafe(&clique, target)? {
+                // The clique's declarations under `withRef preDefs[0].ref`, as `addAndCompileUnsafe` and the recursion
+                // compilers add them.
+                let reference = clique[0].ref_.clone();
+                if let Some(e) = self.with_ref(&reference, |me| me.add_and_compile_unsafe(&clique, target))? {
                     out = Some(e);
                 }
                 for p in &clique { self.warn_unused_termination_hints(&p.termination, "unsafe")?; }
             } else if clique.iter().any(|p| p.modifiers.partial) {
-                if let Some(e) = self.add_partial(&clique, target)? {
+                for p in &clique {
+                    group.realizations.extend([SaveOptions(p.name), Enable(p.name)]);
+                }
+                let reference = clique[0].ref_.clone();
+                if let Some(e) = self.with_ref(&reference, |me| me.add_partial(&clique, target))? {
                     out = Some(e);
                 }
                 for p in &clique { self.warn_unused_termination_hints(&p.termination, "partial")?; }
             } else {
-                let result = match self.elab_recursive_clique(&clique, target) {
-                    Ok(result) => result,
+                let reference = clique[0].ref_.clone();
+                let result = match self.with_ref(&reference, |me| me.elab_recursive_clique(&clique, target, &mut group)) {
+                    Ok(result) => { group.recursive = true; result },
                     Err(ex) => {
+                        group.realizations.clear();
+                        group.packed = None;
                         self.log_exception(&ex)?;
                         self.recover_recursive_clique(&clique, target)?
                     }
                 };
                 if result.is_some() { out = result; }
             }
+            groups.push(group);
         }
         match out {
-            Some(e) => Ok(e),
+            Some(mut e) => { e.groups = groups; Ok(e) },
             None => err(format!("the command does not define {}", self.m.st_ref().names.display(target))),
         }
     }
 
-    fn elab_recursive_clique(&mut self, clique: &[PreDef], target: Name) -> R<Option<Elaborated>> {
+    fn elab_recursive_clique(&mut self, clique: &[PreDef], target: Name, group: &mut PreDefGroup) -> R<Option<Elaborated>> {
         if clique.len() > 1 { self.check_codomains_level(clique)?; }
         self.check_termination_by_hints(clique)?;
         let measures = self.elab_termination_by_hints(clique)?;
         let structural = clique.iter().any(|p| matches!(&p.termination.by, Some(b) if b.structural));
         let wf = clique.iter().any(|p| matches!(&p.termination.by, Some(b) if !b.structural) || p.termination.decreasing_by.is_some());
         let r = if structural {
-            self.structural_recursion(clique, &measures, target)?
+            self.structural_recursion(clique, &measures, target, group)?
         } else if clique.iter().any(|p| p.termination.partial_fixpoint.is_some()) {
-            return self.partial_fixpoint(clique, target);
+            group.realizations.extend(clique.iter().map(|p| SaveOptions(p.name)));
+            group.realizations.extend(clique.iter().rev().map(|p| Enable(p.name)));
+            return self.partial_fixpoint(clique, target, group);
         } else if wf {
-            self.wf_recursion(clique, measures, target)?
+            self.wf_recursion(clique, measures, target, group)?
         } else {
             // Lean tries structural recursion, then well-founded recursion.
             let s = self.m.save();
             let lctx = self.m.lctx();
             let (aux, matchers) = (self.aux_decls.len(), self.module_matchers.len());
-            match self.structural_recursion(clique, &measures, target) {
+            match self.structural_recursion(clique, &measures, target, group) {
                 Ok(r) => r,
                 Err(e1) => {
+                    group.realizations.clear();
+                    group.packed = None;
                     self.m.restore(s);
                     self.m.set_lctx(lctx);
                     self.aux_decls.truncate(aux);
                     self.module_matchers.truncate(matchers);
-                    self.wf_recursion(clique, measures, target).map_err(|e2| crate::meta::Ex::Error(format!("fail to show termination: structural recursion: {e1:?}; well-founded recursion: {e2:?}").into()))?
+                    self.wf_recursion(clique, measures, target, group).map_err(|e2| crate::meta::Ex::Error(format!("fail to show termination: structural recursion: {e1:?}; well-founded recursion: {e2:?}").into()))?
                 }
             }
         };
@@ -214,7 +258,7 @@ impl<C: Core> Elab<C> {
                 let value = self.mk_sorry(p.ty, true)?;
                 let kind = if p.kind == DeclKind::Theorem { DeclKind::Theorem } else { DeclKind::Abbrev };
                 let q = PreDef { value, kind, ..p.clone() };
-                if let Some(elab) = self.add_decl_non_rec(q, target, false)? { out = Some(elab); }
+                if let Some(elab) = self.add_decl_non_rec(q, target, Block::Alone, false)? { out = Some(elab); }
             }
             Ok(out)
         })();
@@ -257,7 +301,7 @@ impl<C: Core> Elab<C> {
                     let f = self.cnst(first.name, &[]);
                     let g = self.cnst(p.name, &[]);
                     let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::MutualCodomain, args: vec![f, lhs, g, rhs] };
-                    return Err(crate::meta::Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())));
+                    return Err(crate::meta::Ex::Error(self.structured_message(text, msg)));
                 }
                 self.m.set_lctx(outer);
             }
@@ -268,7 +312,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `structuralRecursion` without termination hints; returns the target if the clique defines it.
-    fn structural_recursion(&mut self, clique: &[PreDef], measures: &[Option<termination::TerminationMeasure>], target: Name) -> R<Option<Elaborated>> {
+    fn structural_recursion(&mut self, clique: &[PreDef], measures: &[Option<termination::TerminationMeasure>], target: Name, group: &mut PreDefGroup) -> R<Option<Elaborated>> {
         let mut out = None;
         let nr = self.structural_non_rec(clique, measures)?;
         let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
@@ -276,8 +320,9 @@ impl<C: Core> Elab<C> {
         for &n in &names {
             self.rec_eqn_infos.insert(n, info.clone());
         }
+        let all = Block::of(names[0], names.clone());
         for p in nr.preds {
-            if let Some(e) = self.add_non_rec(p, target, true, false, false)? {
+            if let Some(e) = self.add_non_rec(p, target, all.clone(), true, false, false)? {
                 out = Some(e);
             }
         }
@@ -297,13 +342,16 @@ impl<C: Core> Elab<C> {
             });
             self.new_entries.push(crate::record::Record::StructuralRec { name: p.name, rec_arg_pos: pos as u32 });
             let su = self.smart_unfolding_pre_def(&p, pos)?;
-            self.add_non_rec(su, target, true, false, false)?;
+            group.realizations.extend([SaveOptions(su.name), Enable(su.name)]);
+            self.add_non_rec(su, target, Block::Alone, true, false, false)?;
         }
+        group.realizations.extend(names.iter().copied().map(SaveOptions));
+        group.realizations.extend(names.into_iter().map(Enable));
         Ok(out)
     }
 
     /// Lean's `wfRecursion` without `wf_preprocess` and without the unfold lemmas it proves eagerly.
-    pub(super) fn wf_recursion(&mut self, clique: &[PreDef], measures: Vec<Option<termination::TerminationMeasure>>, target: Name) -> R<Option<Elaborated>> {
+    pub(super) fn wf_recursion(&mut self, clique: &[PreDef], measures: Vec<Option<termination::TerminationMeasure>>, target: Name, group: &mut PreDefGroup) -> R<Option<Elaborated>> {
         let mut nr = self.wf_non_rec(clique, measures)?;
         let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
         let info = std::rc::Rc::new(fun_ind::RecEqnInfo::Wf { decl_names: names.clone(), non_rec: nr.unary.name, ap: nr.ap.clone(), perms: nr.perms.clone() });
@@ -324,16 +372,14 @@ impl<C: Core> Elab<C> {
         }
         let (unary_name, unary_value) = (nr.unary.name, nr.unary.value);
         let values: Vec<Expr> = nr.preds.iter().map(|p| p.value).collect();
-        if let Some(e) = self.add_decl_non_rec(nr.unary, target, false)? {
+        if let Some(e) = self.add_decl_non_rec(nr.unary, target, Block::Alone, false)? {
             out = Some(e);
         }
         if !single {
-            // `addPreDefsFromUnary`: the unary function has the first function's attributes but `implemented_by`,
-            // applied after type checking.
-            let attrs: Vec<Syntax> = clique[0].modifiers.attrs.iter().filter(|a| self.attr_inst_name(a) != "implemented_by").cloned().collect();
-            self.apply_decl_attrs_at(unary_name, &attrs, false)?;
+            group.packed = Some(unary_name);
+            let all = Block::of(names[0], names.clone());
             for p in nr.preds {
-                if let Some(e) = self.add_decl_non_rec(p, target, false)? {
+                if let Some(e) = self.add_decl_non_rec(p, target, all.clone(), false)? {
                     out = Some(e);
                 }
             }
@@ -372,6 +418,9 @@ impl<C: Core> Elab<C> {
         if self.in_file {
             self.equation_views.enable(unary_name, &self.m.info().red);
         }
+        group.realizations.push(Enable(unary_name));
+        group.realizations.extend(names.iter().copied().map(SaveOptions));
+        group.realizations.extend(names.iter().rev().copied().map(Enable));
         for p in clique {
             let overridden = p.modifiers.attrs.iter().any(|a| {
                 matches!(a.arg(1).head_token(&self.m.st_ref().names).as_str(),
@@ -389,18 +438,18 @@ impl<C: Core> Elab<C> {
     /// `noncomputable`): the target is returned, any other definition becomes an auxiliary declaration. With
     /// `cleanup_value`, under `cleanup.letToHave`, a definition's value has its non-dependent `let`s as `have`s
     /// unless it is unsafe, a theorem, an opaque constant or a proof (`letToHaveValue`).
-    fn add_non_rec(&mut self, p: PreDef, target: Name, cache_proofs: bool, compile: bool, cleanup_value: bool) -> R<Option<Elaborated>> {
+    fn add_non_rec(&mut self, p: PreDef, target: Name, all: Block, cache_proofs: bool, compile: bool, cleanup_value: bool) -> R<Option<Elaborated>> {
         let mut p = p;
         p.value = self.abstract_nested_proofs_pre_def(&p, cache_proofs)?;
         if cleanup_value && self.m.opts().cleanup_let_to_have && !p.modifiers.unsafe_ && !matches!(p.kind, DeclKind::Theorem | DeclKind::Opaque) && !self.m.is_prop(p.ty) {
             p.value = self.let_to_have(p.value)?;
         }
-        self.add_decl_non_rec(p, target, compile)
+        self.add_decl_non_rec(p, target, all, compile)
     }
 
     /// `addNonRec` after `abstractNestedProofs`: under `cleanup.letToHave`, the type's non-dependent `let`s as
     /// `have`s (`letToHaveType`).
-    fn add_decl_non_rec(&mut self, p: PreDef, target: Name, compile: bool) -> R<Option<Elaborated>> {
+    fn add_decl_non_rec(&mut self, p: PreDef, target: Name, all: Block, compile: bool) -> R<Option<Elaborated>> {
         let mut p = p;
         if self.m.opts().cleanup_let_to_have {
             p.ty = self.let_to_have(p.ty)?;
@@ -412,7 +461,7 @@ impl<C: Core> Elab<C> {
             DeclKind::Instance if self.m.is_prop(p.ty) => AuxKind::Thm,
             DeclKind::Def | DeclKind::Instance => AuxKind::Def(Hints::Regular(self.max_height(p.value) + 1)),
         };
-        let compiled = compile && p.kind != DeclKind::Theorem && !p.modifiers.noncomputable;
+        let compiled = compile && p.kind != DeclKind::Theorem && p.modifiers.compute_kind != ComputeKind::Noncomputable;
         if compiled {
             self.compile_later(&[p.name]);
         }
@@ -428,12 +477,12 @@ impl<C: Core> Elab<C> {
                 }
                 _ => None,
             };
-            return Ok(Some(Elaborated { lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints, as_is: false, lifted_attrs: Vec::new() }));
+            return Ok(Some(Elaborated { all, lparams: p.lparams, ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints, exported: self.aux_export(p.name, kind), groups: Vec::new() }));
         }
-        let (name, modifiers) = (p.name, p.modifiers.clone());
-        self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_ }, None, None);
+        let (name, compute_kind) = (p.name, p.modifiers.compute_kind);
+        self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_, partial: false, all }, None, None);
         // `addNonRec`'s compute kind: a `meta` or `noncomputable` clique's auxiliary functions (`_unary`) are too.
-        self.mark_compute_kind(name, &modifiers);
+        self.mark_compute_kind(name, compute_kind);
         self.fork_on_add(kind, compiled);
         Ok(None)
     }
@@ -461,6 +510,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn publish_partial_clique(&mut self, clique: &[PreDef], target: Name, use_sorry: bool) -> R<Option<Elaborated>> {
+        let all = Block::of(clique[0].name, clique.iter().map(|p| p.name).collect());
         let mut out = None;
         for p in clique {
             let saved = self.m.lctx();
@@ -475,7 +525,7 @@ impl<C: Core> Elab<C> {
             })();
             self.m.set_lctx(saved);
             let q = PreDef { kind: DeclKind::Opaque, value: value?, ..p.clone() };
-            if let Some(e) = self.add_non_rec(q, target, true, false, false)? {
+            if let Some(e) = self.add_non_rec(q, target, all.clone(), true, false, false)? {
                 out = Some(e);
             }
         }
@@ -510,6 +560,19 @@ impl<C: Core> Elab<C> {
 
     /// Whether `e` mentions one of the constants `names`.
     pub(in crate::elab) fn mentions_any(&self, e: Expr, names: &[Name]) -> bool {
+        self.contains_expr(e, |node| matches!(node, E::Const(c, _) if names.contains(&c)))
+    }
+
+    /// Whether any subexpression is `sorryAx _ true`.
+    pub(crate) fn has_synthetic_sorry(&self, e: Expr) -> bool {
+        let sorry = self.m.k().sorry_ax;
+        let true_ = self.m.k().bool_true;
+        let st = self.m.st_ref();
+        self.contains_expr(e, |node| matches!(node, E::App(f, a) if st.is_const_of(a, true_)
+            && matches!(st.get(f), E::App(k, _) if st.is_const_of(k, sorry))))
+    }
+
+    fn contains_expr(&self, e: Expr, mut p: impl FnMut(E) -> bool) -> bool {
         let st = self.m.st_ref();
         let mut seen = rustc_hash::FxHashSet::default();
         let mut stack = vec![e];
@@ -517,8 +580,9 @@ impl<C: Core> Elab<C> {
             if !seen.insert(e) {
                 continue;
             }
-            match st.get(e) {
-                E::Const(c, _) if names.contains(&c) => return true,
+            let node = st.get(e);
+            if p(node) { return true; }
+            match node {
                 E::App(f, a) => stack.extend([f, a]),
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
                 E::Let(_, t, v, b, _) => stack.extend([t, v, b]),

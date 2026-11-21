@@ -1,6 +1,7 @@
 //! `induction` and `cases` (Lean's `Elab/Tactic/Induction.lean` with `Meta/Tactic/ElimInfo.lean`,
 //! `UnifyEq.lean` and `Injection.lean`): an eliminator application whose motive abstracts the
 //! targets in the goal, one goal per alternative, and for `cases` the index equations unified away.
+use crate::meta::kabstract::Occurrences;
 use super::Elab;
 use super::goal::FVarSubst;
 use super::meta_cases::CasesSubgoal;
@@ -222,7 +223,7 @@ impl<C: Core> Elab<C> {
             for (&arg, domain) in app.complex_args.iter().zip(domains).rev() {
                 let actual = self.m.infer(arg)?;
                 let domain = if self.m.is_def_eq(actual, domain)? {
-                    let body = self.m.kabstract(ty, arg)?;
+                    let body = self.m.kabstract(ty, arg, &Occurrences::All)?;
                     let name = self.fresh_size_of_name("x");
                     let candidate = self.m.st().lam(name, BI::Default, actual, body);
                     if self.m.is_type_correct(candidate) {
@@ -313,7 +314,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let d = self.m.fdecl(y);
-            if d.bi == BI::Inst || self.aux_rec_decls.iter().any(|&(x, _)| x == y) {
+            if d.bi == BI::Inst || self.aux_rec_name(y).is_some() {
                 continue;
             }
             let (t, v) = (d.ty, d.visible_value());
@@ -612,9 +613,8 @@ impl<C: Core> Elab<C> {
             hty = self.mk_eq(l, r)?;
         }
         let Some((_, a, b)) = self.match_eq(hty) else { return err("injection: equality expected") };
-        let a = self.m.whnf(a);
-        let b = self.m.whnf(b);
-        let (Some(ac), Some(bc)) = (self.constructor_app_of_lit(a), self.constructor_app_of_lit(b)) else {
+        // Recognize literals before WHNF can unfold their instance projections.
+        let (Some(ac), Some(bc)) = (self.ctor_app_pub(a), self.ctor_app_pub(b)) else {
             return err("injection: equality of constructor applications expected");
         };
         let (nparams, nfields) = match self.m.const_kind(ac) {

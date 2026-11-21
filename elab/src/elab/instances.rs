@@ -196,16 +196,22 @@ impl<C: Core> Elab<C> {
     /// Lean's `expandWhereStructInst`: the body `where f₁ := v₁; …` of a declaration as the structure instance
     /// `{ f₁ := v₁, … }`, with trailing helper declarations expanded as `let rec`.
     pub(super) fn expand_where_struct_inst(&mut self, val: &Syntax) -> R<Syntax> {
+        use crate::syntax::Info;
+
         let null = self.k.null;
-        let args = vec![
-            Syntax::atom("{"),
-            Syntax::node(null, Vec::new()),
-            val.arg(1),
-            Syntax::node(self.k.opt_ellipsis, vec![Syntax::node(null, Vec::new())]),
-            Syntax::node(null, Vec::new()),
-            Syntax::atom("}"),
-        ];
-        let body = Syntax::node(self.k.struct_inst, args);
+        let fields = val.arg(1);
+        let source_fields = fields.arg(0);
+        let info = val.synth_info();
+        let comma = Syntax::with_info(crate::syntax::Node::Atom(",".into()), info);
+        let entries = Syntax::sep(null, source_fields.args().iter().step_by(2).cloned(), comma);
+        let mut body = self.stx_with_info(info, r#"(Lean.Parser.Term.structInst "{" (null)
+            (Lean.Parser.Term.structInstFields (null $fields*)) (Lean.Parser.Term.optEllipsis (null)) (null) "}")"#,
+            &[("fields", super::stx_tmpl::Bind::Many(entries.args().to_vec()))]);
+        let keyword = val.arg(0);
+        body.1 = match (keyword.head_pos(), fields.tail_info().or_else(|| keyword.tail_info())) {
+            (Some(pos), Some(Info::Orig { trail: end, .. })) => Info::Synth { pos, end, canonical: true },
+            _ => Info::None,
+        };
         Ok(if val.arg(2).nargs() > 0 {
             self.expand_where_decls(&val.arg(2).arg(0), body)
         } else {
@@ -220,7 +226,7 @@ impl<C: Core> Elab<C> {
     fn mk_instance_name(&mut self, binders: &[Syntax], ty: &Syntax) -> R<Name> {
         // `runTermElabM`: a fresh elaboration, nothing of the command before it cached (its own names were hidden).
         self.reset();
-        self.m.set_scope(&self.scope.active, &self.scope.local_instances, &self.scope.erased_instances);
+        self.scope.sync(&mut self.m);
         let saved = self.save_elab();
         let info = std::mem::take(&mut self.info);
         self.info.enabled = info.enabled;
@@ -659,7 +665,7 @@ impl<C: Core> Elab<C> {
         let s = self.m.save();
         self.m.enter_depth();
         let r = (|| {
-            let (_, _, t) = self.meta_telescope_reducing(ty);
+            let (_, _, t) = self.m.meta_telescope_reducing(ty);
             let keys = self.m.with_transparency(crate::meta::Transparency::Reducible, |m| m.dt_path(t))?;
             let class = match keys.first() { Some(crate::meta::discr::Key::Const(n, _)) => Some(*n), _ => None };
             let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;
@@ -668,27 +674,6 @@ impl<C: Core> Elab<C> {
         self.m.exit_depth();
         self.m.restore(s);
         r
-    }
-
-    /// `forallMetaTelescopeReducing`: `t`'s binders as fresh metavariables, with their binder kinds, and the rest.
-    pub(super) fn meta_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Vec<BI>, Expr) {
-        let mut xs = Vec::new();
-        let mut bis = Vec::new();
-        let mut start = 0;
-        let mut body = t;
-        loop {
-            while let E::Pi(n, bi, d, b) = self.m.st_ref().get(body) {
-                let domain = self.m.st().instantiate_rev(d, &xs[start..]);
-                let kind = if bi == BI::Inst { crate::meta::MKind::Synthetic } else { crate::meta::MKind::Natural };
-                xs.push(self.m.new_mvar_named(domain, kind, n));
-                bis.push(bi);
-                body = b;
-            }
-            let target = self.m.st().instantiate_rev(body, &xs[start..]);
-            body = self.m.whnf(target);
-            if !matches!(self.m.st_ref().get(body), E::Pi(..)) { return (xs, bis, target); }
-            start = xs.len();
-        }
     }
 
     /// A discrimination tree key as `TermElab.lean`'s `keyToString` writes it.
@@ -712,127 +697,29 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    /// The out- and semi-out-parameter positions of the class application `t` (`getSemiOutParamPositionsOf`).
-    fn semi_out_params(&mut self, t: Expr) -> R<Vec<usize>> {
-        let f = self.m.st_ref().app_fn(t);
-        let E::Const(c, _) = self.m.st_ref().get(f) else { return Ok(Vec::new()) };
-        let mut pos: Vec<usize> = self.m.info().classes.get(&c).map(|ci| ci.out_params.iter().map(|&i| i as usize).collect()).unwrap_or_default();
-        let fty = self.m.infer(f)?;
-        let lctx = self.m.lctx();
-        let (args, _) = self.m.forall_telescope_reducing(fty);
-        let semi = self.m.k().semi_out_param;
-        for (i, &a) in args.iter().enumerate() {
-            let at = self.m.infer(a)?;
-            if self.m.st_ref().head_const(at) == Some(semi) {
-                pos.push(i);
-            }
-        }
-        self.m.set_lctx(lctx);
-        Ok(pos)
-    }
-
-    /// Lean's `computeSynthOrder`: the instance arguments in an order in which each one's non-out-parameters are
-    /// known when it is synthesized, left to right otherwise.
+    /// Compute and render Lean's synthesis order diagnostics in the same telescope.
     fn synth_order(&mut self, decl: Name) -> R<Vec<u32>> {
-        let ty = self.m.find(decl).map(|c| c.ty).ok_or_else(|| crate::meta::Ex::Error("unknown instance".into()))?;
-        let proj = self.m.info().projections.get(&decl).map(|p| p.nparams as usize);
-        let s = self.m.save();
+        use crate::meta::synth_order::SynthOrder;
+        let saved = self.m.save();
         let lctx = self.m.lctx();
+        let (strict, trace) = (self.m.opts().check_synth_order, self.m.opts().trace_synth_order);
         self.m.enter_depth();
-        let r = self.synth_order_core(decl, ty, proj);
+        let result = (|| match self.m.compute_synth_order(decl, strict, trace)? {
+            SynthOrder::Ready { order, types } => {
+                if trace {
+                    self.instance_diagnostic(InstanceDiagnostic::SynthOrder(decl, order.clone(), types))?;
+                }
+                Ok(order)
+            }
+            SynthOrder::Stuck(args) => {
+                let ty = self.m.find(decl).unwrap().ty;
+                err(self.instance_diagnostic(InstanceDiagnostic::Stuck(decl, ty, args))?)
+            }
+            SynthOrder::OutParams(result) => err(self.instance_diagnostic(InstanceDiagnostic::OutParams(result))?),
+        })();
         self.m.exit_depth();
         self.m.set_lctx(lctx);
-        self.m.restore(s);
-        r
-    }
-
-    fn synth_order_core(&mut self, decl: Name, ty: Expr, proj: Option<usize>) -> R<Vec<u32>> {
-        let saved = self.m.transparency();
-        self.m.set_transparency(crate::meta::Transparency::Reducible);
-        let r = (|| {
-            let (mvars, bis, t) = self.meta_telescope_reducing(ty);
-            let t = self.m.whnf(t);
-            let (vars, _) = self.m.forall_telescope_reducing(ty);
-            let ids: Vec<u32> = mvars.iter().map(|&x| match self.m.st_ref().get(x) {
-                E::MVar(m) => m,
-                _ => unreachable!("a fresh metavariable"),
-            }).collect();
-            let strict = self.m.opts().check_synth_order;
-            let outs = self.semi_out_params(t)?;
-            let (_, targs) = self.m.st_ref().app_args(t);
-            for (i, &a) in targs.iter().enumerate() {
-                if !outs.contains(&i) {
-                    self.assign_mvars_in(a, &ids, &vars)?;
-                }
-            }
-            let mut synthed = Vec::new();
-            let mut to_synth: Vec<usize> = (0..mvars.len()).filter(|&i| bis[i] == BI::Inst).collect();
-            while !to_synth.is_empty() {
-                let mut next = None;
-                for &i in &to_synth {
-                    let at = self.m.infer(mvars[i])?;
-                    let at = self.m.instantiate_mvars(at);
-                    if proj == Some(i) {
-                        self.assign_mvars_in(at, &ids, &vars)?;
-                        next = Some(i);
-                        break;
-                    }
-                    let lctx = self.m.lctx();
-                    let (_, b) = self.m.forall_telescope_reducing(at);
-                    let b = self.m.whnf(b);
-                    let outs = self.semi_out_params(b)?;
-                    let (_, bargs) = self.m.st_ref().app_args(b);
-                    let ready = bargs.iter().enumerate().all(|(j, &a)| outs.contains(&j) || !self.m.st_ref().has_mvar(a));
-                    self.m.set_lctx(lctx);
-                    if ready {
-                        next = Some(i);
-                        break;
-                    }
-                }
-                let next = match next {
-                    Some(next) => next,
-                    None if strict => {
-                        let mut remaining = Vec::with_capacity(to_synth.len());
-                        for &i in &to_synth {
-                            let arg = self.m.infer(mvars[i])?;
-                            remaining.push(self.m.instantiate_mvars(arg));
-                        }
-                        return err(self.instance_diagnostic(InstanceDiagnostic::Stuck(decl, ty, remaining))?);
-                    }
-                    None => to_synth[0],
-                };
-                synthed.push(next as u32);
-                to_synth.retain(|&i| i != next);
-                let nt = self.m.infer(mvars[next])?;
-                self.assign_mvars_in(nt, &ids, &vars)?;
-                self.assign_mvars_in(mvars[next], &ids, &vars)?;
-            }
-            if strict {
-                let result = self.m.instantiate_mvars(t);
-                if self.m.st_ref().has_mvar(result) {
-                    return err(self.instance_diagnostic(InstanceDiagnostic::OutParams(result))?);
-                }
-            }
-            if self.m.opts().trace_synth_order {
-                let types = synthed.iter().map(|&i| self.m.infer(vars[i as usize])).collect::<R<Vec<_>>>()?;
-                self.instance_diagnostic(InstanceDiagnostic::SynthOrder(decl, synthed.clone(), types))?;
-            }
-            Ok(synthed)
-        })();
-        self.m.set_transparency(saved);
-        r
-    }
-
-    /// `assignMVarsIn`: each of the telescope's metavariables in `e` (and in their types) assigned its free
-    /// variable.
-    fn assign_mvars_in(&mut self, e: Expr, ids: &[u32], vars: &[Expr]) -> R<()> {
-        for m in self.m.collect_mvars(e) {
-            if let Some(i) = ids.iter().position(|&x| x == m) {
-                self.m.assign(m, vars[i]);
-            }
-            let t = self.m.mdecl(m).ty;
-            self.assign_mvars_in(t, ids, vars)?;
-        }
-        Ok(())
+        self.m.restore(saved);
+        result
     }
 }

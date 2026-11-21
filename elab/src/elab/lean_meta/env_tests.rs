@@ -151,7 +151,8 @@ fn tag_attributes_match_lean_for_present_absent_and_local_names() {
                 rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
                 rt.fns[f as usize].host = false;
                 let expected = rt.call_borrowing(f, &args).unwrap();
-                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(attribute_has_tag, Own::Borrow);
+                let typed = attribute_has_tag::<Native>();
+                rt.fns[f as usize].kind = lean_rt::interp::Kind::Prim(typed.imp, Own::Typed(typed.sig));
                 rt.fns[f as usize].host = true;
                 assert_eq!(rt.call_borrowing(f, &args).unwrap(), expected, "{}", lean_rt::name::name_string(name));
             }
@@ -190,9 +191,9 @@ fn check_attribute_declarations() {
     let value = elab.m.st().lam(p, BI::Default, prop, body);
     let ty = elab.m.st().persist(ty).unwrap();
     let value = elab.m.st().persist(value).unwrap();
-    elab.m.add_const(Const { name: parent, lparams: vec![], ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false }, Exported::AsIs);
-    let cv = mk(0, &[lean_name(&mut rt.host, theorem), bx(0), expr(&mut rt.host, ty)], 0);
-    let val = mk(0, &[cv, expr(&mut rt.host, value), bx(0)], 0);
+    elab.m.add_const(Const { name: parent, lparams: vec![], ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false }, Exported::AsIs);
+    let cv = mk(0, &[lean_name(&mut rt.host, theorem), bx(0), expr(&mut rt.host, ty).into_raw()], 0);
+    let val = mk(0, &[cv, expr(&mut rt.host, value).into_raw(), bx(0)], 0);
     let decl = mk(2, &[val], 0);
     let env_root = environment(rt, Name(0)).unwrap();
     let env = env_root.0;
@@ -204,7 +205,7 @@ fn check_attribute_declarations() {
     // Neither an ordinary attribute addition nor a realization for a hidden current declaration is admitted.
     for context in [vec![], vec![None], vec![Some(parent), None]] {
         rt.host.realizing = context;
-        let result = add_decl(rt, &args).unwrap() as O;
+        let result = add_decl_in(rt, &args).unwrap() as O;
         assert_eq!(unsafe { tag(result) }, 1);
         dec(result);
         assert!(elab.m.find(theorem).is_none());
@@ -212,16 +213,16 @@ fn check_attribute_declarations() {
         assert_eq!(rt.host.exts.epoch, 0);
     }
     rt.host.realizing = vec![Some(parent)];
-    let result = add_decl(rt, &args).unwrap() as O;
+    let result = add_decl_in(rt, &args).unwrap() as O;
     assert_eq!(unsafe { tag(result) }, 0);
     dec(result);
-    assert!(matches!(elab.m.find(theorem).unwrap().kind, Kind::Thm { value: proof } if proof == value));
+    assert!(matches!(elab.m.find(theorem).unwrap().kind, Kind::Thm { value: proof, .. } if proof == value));
     assert_eq!(elab.effects.consts.len(), 1);
     assert_eq!(elab.effects.consts[0].name, theorem);
     assert_eq!(rt.host.exts.added_at.get(&theorem.0).map(|b| b.epoch), Some(1));
     let current = unsafe { ctor_get(*cell_val(state), 0) };
     let name = lean_name(&mut rt.host, theorem);
-    assert_eq!(contains(rt, &[current as u64, name as u64, 0]).unwrap(), 1);
+    assert_eq!(environment_contains(rt, current, name, false).unwrap(), 1);
     dec(state);
     dec(decl);
     rt.host.hs.end_declaration();
@@ -403,4 +404,29 @@ fn forwarding_an_installation_keeps_the_inner_snapshot_and_reuse_gets_a_new_bind
     assert!(!exts.hidden_at(outer.0, name));
     assert!(!exts.sees_epoch(reused, outer_epoch));
     assert!(!std::rc::Rc::ptr_eq(&inner_binding.retired, &exts.added_at[&name.0].retired));
+}
+
+#[test]
+fn discarding_realization_aliases_preserves_live_installations() {
+    let mut exts = Exts::default();
+    let module = Name(2);
+    let (native, earlier, speculative) = (Name(10), Name(11), Name(12));
+    let root = State(constants_object(&exts, 0, &exts.added_at));
+    let restored = unsafe { &*(external_data(root.0) as *const Constants) };
+    let prior = exts.enter_constants_epoch(module, 0, &[earlier]);
+    let fork = exts.enter_constants_epoch_with_ownership(
+        module, 0, [(native, false), (earlier, false), (speculative, true)],
+    );
+    let branch = State(constants_object(&exts, fork, &exts.added_at));
+    assert!(!exts.hidden_at(branch.0, native));
+    assert!(exts.hidden_at(root.0, native));
+    assert!(exts.retract_binding(native.0, prior, restored).is_none());
+    assert!(!exts.added_at.contains_key(&native.0));
+    assert!(!exts.hidden_at(root.0, native));
+
+    assert!(exts.retract_binding(earlier.0, prior, restored).is_none());
+    assert_eq!(exts.added_at[&earlier.0].epoch, prior);
+    assert!(exts.hidden_at(root.0, earlier));
+    assert!(exts.retract_binding(speculative.0, prior, restored).is_some());
+    assert!(!exts.added_at.contains_key(&speculative.0));
 }

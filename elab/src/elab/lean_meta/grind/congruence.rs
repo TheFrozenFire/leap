@@ -7,37 +7,40 @@ const CONST: usize = 4;
 const APP: usize = 5;
 const FORALL: usize = 7;
 
-enum Pattern {
-    Forall(O, O),
-    Proof(O),
-    Decidable(O),
-    Eq(O, O),
+enum Pattern<'a> {
+    Forall(Ref<'a>, Ref<'a>),
+    Proof(Ref<'a>),
+    Decidable(Ref<'a>),
+    Eq(Ref<'a>, Ref<'a>),
     Other,
 }
 
 /// Components in innermost-first order, as stored in Lean names.
-pub(super) fn named(mut name: O, parts: &[&[u8]]) -> bool {
-    unsafe {
-        for part in parts {
-            if is_scalar(name) || tag(name) != 1 || str_bytes(ctor_get(name, 1)) != *part { return false; }
-            name = ctor_get(name, 0);
-        }
-        name == bx(0)
+pub(super) fn named(mut name: Ref, parts: &[&[u8]]) -> bool {
+    for part in parts {
+        if name.is_scalar() || name.tag() != 1 || name.field(1).bytes() != *part { return false; }
+        name = name.field(0);
     }
+    name.same(Ref::scalar(0))
 }
 
-fn pattern<C: Core>(rt: &mut Rt<H<C>>, expr: O) -> R<Pattern> {
+/// `e` with its annotations removed (`cleanupAnnotations`), borrowed from `e`.
+fn cleanup<'a, C: Core>(rt: &mut Rt<H<C>>, e: Ref<'a>) -> R<Ref<'a>> {
+    rt.cleanup_annotations_borrowed(e.raw()).map(|o| unsafe { Ref::from_raw(o) })
+}
+
+fn pattern<'a, C: Core>(rt: &mut Rt<H<C>>, expr: Ref<'a>) -> R<Pattern<'a>> {
     if tag_of(rt, expr)? == FORALL {
         return Ok(Pattern::Forall(field(rt, expr, 1)?, field(rt, expr, 2)?));
     }
-    let mut cursor = rt.cleanup_annotations_borrowed(expr)?;
-    let mut args = [bx(0); 3];
+    let mut cursor = cleanup(rt, expr)?;
+    let mut args = [Ref::scalar(0); 3];
     let mut n = 0;
     while tag_of(rt, cursor)? == APP {
         if n == args.len() { return Ok(Pattern::Other); }
         args[n] = field(rt, cursor, 1)?;
         let f = field(rt, cursor, 0)?;
-        cursor = rt.cleanup_annotations_borrowed(f)?;
+        cursor = cleanup(rt, f)?;
         n += 1;
     }
     if tag_of(rt, cursor)? != CONST { return Ok(Pattern::Other); }
@@ -50,13 +53,18 @@ fn pattern<C: Core>(rt: &mut Rt<H<C>>, expr: O) -> R<Pattern> {
     Ok(Pattern::Other)
 }
 
-fn fun_cc(map: O, expr: O) -> bool {
-    nodes::entry(map, expr).is_some_and(|n| unsafe { *ctor_scalar(n, 12, 5) != 0 })
+fn fun_cc(map: Ref, expr: Ref) -> bool {
+    nodes::entry(map.raw(), expr.raw()).is_some_and(|n| unsafe { *ctor_scalar(n, 12, 5) != 0 })
 }
 
-fn congr_hash<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
-    let (map, expr) = (args[0] as O, args[1] as O);
-    let hash = |e| nodes::root_hash(map, e);
+lean_rt::prim! {
+    fn congr_hash[C: Core](rt: H<C>, map: Ref, expr: Obj) -> u64 {
+        congr_hash_of(rt, map, expr.borrow())
+    }
+}
+
+fn congr_hash_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref, expr: Ref) -> R<u64> {
+    let hash = |e: Ref| nodes::root_hash(map.raw(), e.raw());
     Ok(match pattern(rt, expr)? {
         Pattern::Forall(domain, body) => mix_hash(hash(domain), hash(body)),
         Pattern::Proof(p) => hash(p),
@@ -79,18 +87,23 @@ fn congr_hash<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     })
 }
 
-fn congr_eq<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
-    let (map, lhs, rhs) = (args[0] as O, args[1] as O, args[2] as O);
-    let same = |l, r| nodes::equal_roots(map, l, r);
+lean_rt::prim! {
+    fn congr_eq[C: Core](rt: H<C>, map: Ref, lhs: Obj, rhs: Obj) -> bool {
+        congr_eq_of(rt, map, lhs.borrow(), rhs.borrow())
+    }
+}
+
+fn congr_eq_of<C: Core>(rt: &mut Rt<H<C>>, map: Ref, lhs: Ref, rhs: Ref) -> R<bool> {
+    let same = |l: Ref, r: Ref| nodes::equal_roots(map.raw(), l.raw(), r.raw());
     let equal = match pattern(rt, lhs)? {
         Pattern::Forall(d, b) => tag_of(rt, rhs)? == FORALL && same(d, field(rt, rhs, 1)?) && same(b, field(rt, rhs, 2)?),
         Pattern::Eq(l, r) => matches!(pattern(rt, rhs)?, Pattern::Eq(a, b) if same(l, a) && same(r, b) || same(l, b) && same(r, a)),
         Pattern::Proof(p) => matches!(pattern(rt, rhs)?, Pattern::Proof(q) if same(p, q)),
         Pattern::Decidable(p) => matches!(pattern(rt, rhs)?, Pattern::Decidable(q) if same(p, q)),
         Pattern::Other => {
-            if tag_of(rt, lhs)? != APP || tag_of(rt, rhs)? != APP { return Ok(0); }
+            if tag_of(rt, lhs)? != APP || tag_of(rt, rhs)? != APP { return Ok(false); }
             let higher_order = fun_cc(map, lhs);
-            if higher_order != fun_cc(map, rhs) { return Ok(0); }
+            if higher_order != fun_cc(map, rhs) { return Ok(false); }
             let (mut l, mut r) = (lhs, rhs);
             loop {
                 if !same(field(rt, l, 1)?, field(rt, r, 1)?) { break false; }
@@ -105,12 +118,12 @@ fn congr_eq<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
             }
         }
     };
-    Ok(u64::from(equal))
+    Ok(equal)
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("_private.Lean.Meta.Tactic.Grind.Types.0.Lean.Meta.Grind.congrHash", congr_hash, Own::Borrow);
-    rt.over("_private.Lean.Meta.Tactic.Grind.Types.0.Lean.Meta.Grind.isCongruent", congr_eq, Own::Borrow);
+    rt.over_typed("_private.Lean.Meta.Tactic.Grind.Types.0.Lean.Meta.Grind.congrHash", congr_hash::<C>());
+    rt.over_typed("_private.Lean.Meta.Tactic.Grind.Types.0.Lean.Meta.Grind.isCongruent", congr_eq::<C>());
 }
 
 #[cfg(test)]
@@ -155,7 +168,7 @@ mod tests {
                     expressions.push(Owned(term));
                     term
                 });
-            let outer = boundary::handles::expr(&mut rt.host, outer);
+            let outer = boundary::handles::expr(&mut rt.host, outer).into_raw();
             expressions.push(Owned(outer));
             for head in [eq, proof, decidable, fun, outer] {
                 for args in [[a, b, c], [a, c, b], [b, b, a]] {
@@ -189,10 +202,11 @@ mod tests {
             let map = Owned(map);
             for (i, lhs) in expressions.iter().enumerate() {
                 let args = [map.0 as u64, lhs.0 as u64];
-                assert_eq!(congr_hash(rt, &args).unwrap(), rt.call_borrowing(hash, &args).unwrap(), "hash {i}");
+                assert_eq!(congr_hash_of(rt, unsafe { Ref::from_raw(map.0) }, unsafe { Ref::from_raw(lhs.0) }).unwrap(), rt.call_borrowing(hash, &args).unwrap(), "hash {i}");
                 for (j, rhs) in expressions.iter().enumerate() {
                     let args = [map.0 as u64, lhs.0 as u64, rhs.0 as u64];
-                    assert_eq!(congr_eq(rt, &args).unwrap(), rt.call_borrowing(equal, &args).unwrap(), "congruence {i} {j}");
+                    let r = |o: O| unsafe { Ref::from_raw(o) };
+                    assert_eq!(congr_eq_of(rt, r(map.0), r(lhs.0), r(rhs.0)).unwrap() as u64, rt.call_borrowing(equal, &args).unwrap(), "congruence {i} {j}");
                 }
             }
         }).unwrap().join().unwrap();

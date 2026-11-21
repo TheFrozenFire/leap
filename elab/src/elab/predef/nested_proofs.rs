@@ -223,7 +223,7 @@ impl<C: Core> Elab<C> {
             (Exported::Axiom, "_simp") => Exported::AsIs,
             (exported, _) => exported,
         };
-        self.add_aux_decl(AuxDecl { name: n, lparams, ty, value, kind: aux_kind, exported, unsafe_ }, None, None);
+        self.add_aux_decl(AuxDecl { name: n, lparams, ty, value, kind: aux_kind, exported, unsafe_, partial: false, all: crate::env::Block::Alone }, None, None);
         self.fork_on_add(aux_kind, false);
         if defeq {
             self.tag_defeq(n);
@@ -283,6 +283,23 @@ mod tests {
         let closure = e.mk_value_type_closure(ty, value, true).unwrap();
         assert_eq!(closure.level_args, [u]);
         assert_eq!(e.m.infer(closure.value).unwrap(), closure.ty);
+    }
+
+    #[test]
+    fn closure_reads_binder_dependencies_in_its_local_context() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+        let one = el.m.st.lv.of_nat(1);
+        let sort = el.m.st.sort(one);
+        let alpha = el.m.push_local_raw(Name::ANON, sort, None, BI::Default);
+        let original = el.m.lctx();
+        let id = el.m.fvar_id(alpha);
+        el.m.set_lctx(crate::meta::Ctx(0));
+        let current = el.m.push_local_alias(original, id, sort, None, false);
+        let x = el.m.push_local_raw(Name::ANON, alpha, None, BI::Default);
+
+        let closure = el.mk_value_type_closure(current, x, true).unwrap();
+        assert_eq!(closure.expr_args, [current, x]);
+        assert_eq!(el.m.infer(closure.value).unwrap(), closure.ty);
     }
 
     #[test]

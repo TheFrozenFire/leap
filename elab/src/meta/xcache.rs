@@ -176,6 +176,8 @@ impl Meta {
         }
         toks.push(u32::MAX - 1);
         toks.push(self.synth.pending_depth);
+        // Whether synthPending may nest further depends on the option as well as the depth.
+        toks.push(self.opts.max_synth_pending_depth as u32);
         toks.push(self.cfg.bits());
         toks.push(self.opts.respect_transparency as u32 | (self.opts.respect_transparency_types as u32) << 1);
         // Of the open namespaces only those with scoped instances change answers.
@@ -446,7 +448,7 @@ impl Meta {
             2 | 3 => {
                 let a = self.deser_level(t, p, lvars);
                 let b = self.deser_level(t, p, lvars);
-                if tag == 2 { self.st.lv.max(a, b) } else { self.st.lv.imax(a, b) }
+                if tag == 2 { self.st.lv.max_raw(a, b) } else { self.st.lv.imax_raw(a, b) }
             }
             4 => {
                 let n = Name(t[*p]);
@@ -494,5 +496,26 @@ mod tests {
         let fresh = m.xkey(fresh, &[]).unwrap();
         assert_ne!(forward.toks, reversed.toks);
         assert_eq!(forward.toks, fresh.toks);
+    }
+
+    #[test]
+    fn instance_cache_answer_preserves_universe_nodes() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let class = m.n("Class");
+        let instance = m.n("instance");
+        let name = m.n("u");
+        let u = m.st.lv.param(name);
+        let one = m.st.lv.one();
+        let succ_u = m.st.lv.succ(u);
+        let max = m.st.lv.max_raw(one, succ_u);
+        let imax = m.st.lv.imax_raw(one, succ_u);
+        let goal = m.st.cnst(class, &[u]);
+        let expr = m.st.cnst(instance, &[max, imax]);
+
+        let key = m.xkey(goal, &[]).unwrap();
+        m.xcache_put(key, &Some(Cached { expr, num_mvars: 0, lparams: Vec::new() }));
+        let key = m.xkey(goal, &[]).unwrap();
+
+        assert_eq!(m.xcache_get(&key).flatten().unwrap().expr, expr);
     }
 }

@@ -45,6 +45,14 @@ pub struct Typed<H: Host> {
     pub sig: &'static Sig,
 }
 
+impl<H: Host> Clone for Typed<H> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<H: Host> Copy for Typed<H> {}
+
 /// A primitive's parameter type.
 pub trait Param: Sized {
     const PASS: Pass;
@@ -66,6 +74,20 @@ impl Param for Obj {
     unsafe fn take(x: u64) -> Self {
         unsafe { Obj::from_raw(x as O) }
     }
+}
+
+/// Argument `i` of a raw primitive's argument words `args`, borrowed while they are. The caller asserts that it is an
+/// object the call lends: a borrowed parameter, or an owned one the interpreter releases after the call.
+#[inline(always)]
+pub unsafe fn arg(args: &[u64], i: usize) -> Ref<'_> {
+    unsafe { Ref::from_raw(args[i] as O) }
+}
+
+/// Argument `i` of a raw primitive's argument words `args`, taken over. The caller asserts that it is an object the call
+/// passes owned and that it takes it once.
+#[inline(always)]
+pub unsafe fn take(args: &[u64], i: usize) -> Obj {
+    unsafe { Obj::from_raw(args[i] as O) }
 }
 
 /// An erased parameter (a type or a proof), which the IR passes as a boxed zero.
@@ -176,8 +198,30 @@ impl Give for bool {
 
 /// Declare a primitive with typed parameters: `prim! { fn name(rt, x: Ref, y: Obj, n: usize) -> Obj { … } }` defines
 /// `name::<H>()`, the primitive's raw entry with its signature ([`Typed`]). The body runs with `rt: &mut Rt<H>`.
+///
+/// A primitive of one host type takes its generic parameters in brackets and names the host type:
+/// `prim! { fn name[C: Core](rt: MetaHost<C>, x: Ref) -> Obj { … } }` defines `name::<C>()`, its body running with
+/// `rt: &mut Rt<MetaHost<C>>`.
 #[macro_export]
 macro_rules! prim {
+    ($(#[$m:meta])* $vis:vis fn $name:ident[$($gen:tt)*]($rt:ident: $host:ty $(, $p:ident: $t:ty)* $(,)?) -> $ret:ty $body:block) => {
+        $(#[$m])*
+        $vis fn $name<$($gen)*>() -> $crate::typed::Typed<$host> {
+            #[allow(unused_variables, unused_mut, unused_assignments)]
+            let raw: $crate::interp::Prim<$host> = |__rt: &mut $crate::interp::Rt<$host>, __args: &[u64]| -> $crate::interp::R<u64> {
+                let mut __i = 0usize;
+                $(let $p: $t = unsafe { <$t as $crate::typed::Param>::take(__args[{ __i += 1; __i - 1 }]) };)*
+                let $rt = __rt;
+                let mut typed = move || -> $crate::interp::R<$ret> { $body };
+                typed().map($crate::typed::Give::give)
+            };
+            const SIG: $crate::typed::Sig = $crate::typed::Sig {
+                params: &[$(<$t as $crate::typed::Param>::PASS),*],
+                result: <$ret as $crate::typed::Give>::PASS,
+            };
+            $crate::typed::Typed { imp: raw, sig: &SIG }
+        }
+    };
     ($(#[$m:meta])* $vis:vis fn $name:ident($rt:ident $(, $p:ident: $t:ty)* $(,)?) -> $ret:ty $body:block) => {
         $(#[$m])*
         $vis fn $name<H: $crate::interp::Host>() -> $crate::typed::Typed<H> {

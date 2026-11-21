@@ -69,9 +69,25 @@ impl<C: Core> Elab<C> {
         let mut result = f(self);
         if let Err(Ex::Error(msg)) = &mut result {
             msg.set_ref(&self.reference);
+            if let Err(error) = self.bind_meta_message(msg) { result = Err(error); }
         }
         if let Some(r) = outer { self.reference = r; }
         result
+    }
+
+    /// A user-visible message: Lean's `MessageData` `data` in the current local context, which Lean renders.
+    pub(crate) fn msg(&mut self, data: crate::meta::msg_data::MsgData) -> MessageData {
+        let mut roots = Vec::new();
+        data.roots(self.m.st(), &mut roots);
+        let m = &self.m;
+        let mut text = String::new();
+        data.render(&mut |e| crate::pp::pp(m, e, 8), &m.st_ref().names, &mut text);
+        self.structured_message(text, crate::meta::Msg::Data { data: Rc::new(data), roots })
+    }
+
+    /// `throwError data`.
+    pub(crate) fn throw_msg<T>(&mut self, data: crate::meta::msg_data::MsgData) -> R<T> {
+        Err(Ex::Error(self.msg(data)))
     }
 
     pub(crate) fn has_errors(&self) -> R<bool> {
@@ -84,7 +100,8 @@ impl<C: Core> Elab<C> {
     }
 
     pub(crate) fn log_lint(&mut self, option: crate::name::Name, reference: &Syntax, msg: MessageData) -> R<()> {
-        self.emit_message(reference, Severity::Warning, msg.in_context(self.m.lctx()), Some(option))
+        let msg = if msg.structure().is_some() { msg } else { self.structured_message(msg.into_text(), crate::meta::Msg::Text) };
+        self.emit_message(reference, Severity::Warning, msg, Some(option))
     }
 
     pub(crate) fn log_exception(&mut self, ex: &Ex) -> R<()> {
@@ -93,6 +110,7 @@ impl<C: Core> Elab<C> {
             Ex::Error(msg) => msg.clone(),
             Ex::Postpone => "internal exception: postpone".into(),
             Ex::Stuck => "internal exception: isDefEqStuck".into(),
+            Ex::Internal(_) => return Err(ex.clone()),
             Ex::AutoBound(_) => "internal exception: autoBoundImplicit".into(),
         };
         let reference = msg.reference().unwrap_or(self.get_ref()).clone();
@@ -108,13 +126,100 @@ impl<C: Core> Elab<C> {
     pub(crate) fn command_logged_errors(&mut self) -> Vec<String> {
         let errors = self.messages.errors_since(0);
         let messages = std::mem::take(&mut self.messages);
-        // `line:column[-line:column]: severity[(name)]: text`, `SerialMessage.toString`'s parts.
-        self.module_messages.extend(messages.iter().map(|m| {
+        for line in Self::module_lines(&messages) {
+            self.module_line(line);
+        }
+        errors
+    }
+
+    /// Messages as the module's message list has them: `line:column[-line:column]: severity[(name)]: text`,
+    /// `SerialMessage.toString`'s parts.
+    fn module_lines(messages: &MessageLog) -> Vec<String> {
+        messages.iter().map(|m| {
             let end = m.end.map_or(String::new(), |(l, c)| format!("-{l}:{c}"));
             let name = m.name.as_ref().map_or(String::new(), |n| format!("({n})"));
             format!("{}:{}{end}: {}{name}: {}", m.line, m.column, m.severity.label(), m.text)
-        }));
-        errors
+        }).collect()
+    }
+
+    /// The kernel's refusals of declarations it checked after their commands (Lean's `addDeclCore` checking task):
+    /// each one's message after the messages of the command that added it, and in the module's constants the
+    /// replacement `addAsAxiom` gave it (a safe axiom at its type, `axiom n : sorryAx.{1} Prop true`, or none).
+    /// Elaboration keeps the declaration, as Lean's main environment keeps its preliminary constant.
+    pub(crate) fn report_kernel_refusals(&mut self, refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<Vec<String>> {
+        use crate::kernel::worker::Fallback;
+        let mut messages = Vec::with_capacity(refusals.len());
+        for r in refusals {
+            let name = r.name(self.m.st());
+            messages.push(format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message));
+            let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
+            let outer = std::mem::take(&mut self.messages);
+            let logged = match &r.report {
+                Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep),
+                None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into()),
+            };
+            let lines = Self::module_lines(&std::mem::replace(&mut self.messages, outer));
+            logged?;
+            let n = lines.len();
+            self.module_messages.splice(self.kernel_mark..self.kernel_mark, lines);
+            self.kernel_mark += n;
+            let Some(i) = consts.iter().position(|c| c.name == name) else { continue };
+            match r.fallback {
+                Fallback::AtType => {
+                    let c = &mut consts[i];
+                    c.kind = crate::env::Kind::Axiom;
+                    c.unsafe_ = false;
+                }
+                Fallback::Sorry => {
+                    let st = self.m.st();
+                    let sorry = st.names.of("sorryAx");
+                    let one = st.lv.succ(crate::level::LevelStore::ZERO);
+                    let f = st.cnst(sorry, &[one]);
+                    let prop = st.prop();
+                    let tt = st.names.of("Bool.true");
+                    let tt = st.cnst(tt, &[]);
+                    let ty = st.apps(f, &[prop, tt]);
+                    let ty = st.persist(ty).expect("the persistent segment is full");
+                    consts[i] = crate::env::Const { name, lparams: Vec::new(), ty, kind: crate::env::Kind::Axiom, unsafe_: false };
+                }
+                Fallback::None => drop(consts.remove(i)),
+            }
+        }
+        Ok(messages)
+    }
+
+    /// A batch of declarations went to the kernel: its refusals' messages follow the messages logged so far.
+    pub(crate) fn mark_kernel_batch(&mut self) {
+        self.kernel_mark = self.module_messages.len();
+    }
+
+    /// Where `addDecl` added the declaration `n`: the current reference.
+    pub(super) fn note_added(&mut self, n: crate::name::Name) {
+        let reference = self.get_ref().clone();
+        self.decl_refs.insert(n, reference);
+    }
+
+    /// What Lean code writes to the process's standard output or error while the module elaborates: `lean` prints it
+    /// where it is written, after the earlier commands' messages and before the current command's own, which it prints
+    /// when the command ends. The module's message lines take it verbatim.
+    pub(crate) fn print_console(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let (body, open) = match text.strip_suffix('\n') { Some(body) => (body, false), None => (text, true) };
+        for line in body.split('\n') {
+            self.module_line(line.to_string());
+        }
+        self.console_open = open;
+    }
+
+    /// Add `line` to the module's message lines, continuing a line the module printed without ending it.
+    fn module_line(&mut self, line: String) {
+        match self.module_messages.last_mut() {
+            Some(last) if self.console_open => last.push_str(&line),
+            _ => self.module_messages.push(line),
+        }
+        self.console_open = false;
     }
 
     pub(crate) fn logged_errors_message(&mut self) -> String {
@@ -124,6 +229,7 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn take_module_messages(&mut self) -> Vec<String> {
         self.command_logged_errors();
+        self.console_open = false;
         std::mem::take(&mut self.module_messages)
     }
 }
@@ -170,6 +276,19 @@ mod tests {
         el.log_exception(&Ex::Abort).unwrap();
         el.log_exception(&Ex::AbortTactic).unwrap();
         assert_eq!(el.take_module_messages(), ["1:0: info: first", "1:0: warning: keep"]);
+    }
+
+    #[test]
+    fn printed_output_precedes_the_command_messages_verbatim() {
+        let mut el = elab();
+        let r = Syntax::missing();
+        el.log_at(&r, Severity::Information, "first".into()).unwrap();
+        el.command_logged_errors();
+        el.log_at(&r, Severity::Warning, "own".into()).unwrap();
+        el.print_console("a\n\nb");
+        el.print_console("c\n");
+        el.print_console("d");
+        assert_eq!(el.take_module_messages(), ["1:0: info: first", "a", "", "bc", "d1:0: warning: own"]);
     }
 
 }

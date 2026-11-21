@@ -25,7 +25,21 @@ pub(super) struct FrameIn<'a> {
 /// `Leap.mkFrameSpec` for the current module and the native elaborator's scope, declaration and term settings.
 pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let f = rt.host.fns.mk_frame_spec;
-    let mctx = state::initial(rt, input.roots)?;
+    // Lean code can inspect a local's type or let value even when the expression it
+    // received contains only the free variable. Project assignments reachable there too.
+    let el = rt.host.elab();
+    let locals = el.m.ctx_fvars(input.lctx);
+    let mut roots = std::borrow::Cow::Borrowed(input.roots);
+    for &local in &locals {
+        let decl = el.m.fdecl(local);
+        for term in std::iter::once(decl.ty).chain(decl.val) {
+            if el.m.st_ref().ex.has_any_mvar(term) { roots.to_mut().push(term); }
+        }
+    }
+    if !input.command {
+        super::postponed::extend_roots(&mut rt.host.elab().m, &mut roots);
+    }
+    let mctx = state::initial(rt, &roots)?;
     let lctx = state::lean_lctx(rt, input.lctx)?;
     inc(lctx);
     // `Meta.Context.localInstances`: the context's instances, as Lean elaborates in it.
@@ -61,7 +75,7 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let autos = match rt.host.elab().auto_bound.clone() {
         None => bx(0),
         Some(xs) => unsafe {
-            let xs: Vec<_> = xs.into_iter().map(|x| handles::expr(&mut rt.host, x)).collect();
+            let xs: Vec<_> = xs.into_iter().map(|x| handles::expr(&mut rt.host, x).into_raw()).collect();
             let opt = alloc_ctor(1, 1, 0);
             ctor_set(opt, 0, lean_rt::prims::array::mk_array(&xs));
             opt
@@ -69,7 +83,7 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     };
     // `Term.Context.sectionFVars`: the section variables among the frame's locals (those of the declaration being
     // elaborated; the engine keeps the last declaration's after it ends).
-    let locals: rustc_hash::FxHashSet<u32> = rt.host.elab().m.ctx_fvars(input.lctx).into_iter().collect();
+    let locals: rustc_hash::FxHashSet<u32> = locals.into_iter().collect();
     let section: Vec<(crate::name::Name, Expr)> = {
         let e = rt.host.elab();
         e.section_fvars.iter().copied()
@@ -79,7 +93,7 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let section: Vec<O> = section.into_iter().map(|(n, e)| unsafe {
         let p = alloc_ctor(0, 2, 0);
         ctor_set(p, 0, syntax::lean_name(&mut rt.host, n));
-        ctor_set(p, 1, handles::expr(&mut rt.host, e));
+        ctor_set(p, 1, handles::expr(&mut rt.host, e).into_raw());
         p
     }).collect();
     let section = lean_rt::prims::array::mk_array(&section);
@@ -91,6 +105,9 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
         opens as u64, bx(scope) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
         config_key, decl_name as u64, levels as u64, autos as u64, section as u64];
     args.extend(var_arrays);
+    args.push(super::term_reader::macro_stack(rt) as u64);
+    let fixed = rt.host.elab().term_reader.fixed.clone();
+    args.push(fixed_array(rt, &fixed)? as u64);
     // `Scope.header`, `includedVars`, `omittedVars`, and for a command the scopes around this one.
     let header = super::scopes::current_header_string(rt);
     let (includes, omits) = { let s = &rt.host.elab().scope; (s.includes.clone(), s.omits.clone()) };
@@ -104,8 +121,12 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let omits = to_list(rt, &omits);
     let outer = if input.command { super::scopes::outer(rt)? } else { bx(0) };
     args.extend([mk_string(&header) as u64, includes as u64, omits as u64, outer as u64]);
-    let fixed = rt.host.elab().fixed_scope.clone();
-    args.push(fixed_array(rt, &fixed)? as u64);
+    let depth = rt.host.elab().m.recursion_depth();
+    args.push(bx(depth.current as usize) as u64);
+    args.push(depth.limit.map_or(bx(0), |n| syntax::mk(1, &[bx(n as usize)])) as u64);
+    let postponed = if input.command { Vec::new() } else { rt.host.elab().m.postponed_levels().to_vec() };
+    let reference = unsafe { Ref::from_raw(input.ref_stx) };
+    args.push(super::postponed::encode(rt, &postponed, reference, unsafe { Ref::from_raw(bx(0)) }).into_raw() as u64);
     args.extend(flags.iter().map(|&b| b as u64));
     Ok(rt.call(f, &args)? as O)
 }
@@ -210,11 +231,15 @@ impl Drop for Owned {
     }
 }
 
-/// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, infoTrees.
+/// `FrameSpec.env`, the environment a run starts in.
+pub(super) const SPEC_ENV: usize = 0;
+
+/// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, infoTrees, postponed.
 pub(super) const OUT_ENV: usize = 1;
 pub(super) const OUT_LEVEL_NAMES: usize = 4;
 pub(super) const OUT_PENDING: usize = 5;
 pub(super) const OUT_INFO_TREES: usize = 6;
+const OUT_POSTPONED: usize = 7;
 
 /// Share `Core.State.nextMacroScope` with the native elaborator across a callback.
 pub(super) fn take_macro_scope(state: O) {
@@ -239,17 +264,32 @@ pub(super) fn give_macro_scope(state: O) {
     }
 }
 
-/// Take up the `EST.Out.ok (Out α)` a runner returns (`r`, owned): the next macro scope, the metavariable context, the
-/// info trees, and the value (borrowed from `Ran.out`) or the exception classified.
-pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
+/// Take up the `EST.Out.ok (Out α)` a runner returns (`r`, owned) of a run that started in environment `env0` and at
+/// constants epoch `epoch0`: the next macro scope, the constants the run dropped, what the run's Lean code changed in the
+/// environment's extensions (in a file build, as a command's are taken up: Lean code shares one environment with the code
+/// it calls), the metavariable context, the info trees, and the value (borrowed from `Ran.out`) or the exception
+/// classified.
+pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, r: O, epoch0: usize) -> R<Ran> {
     let out = unsafe { ctor_get(r, 0) };
     inc(out);
     dec(r);
-    let ran = |result| Ran { out: Owned(out), result };
+    let owned_out = Owned(out);
+    let ran = |result| Ran { out: owned_out, result };
     unsafe {
         crate::elab::hygiene::advance_next_scope(unbx(ctor_get(out, 3)) as u64);
         super::env::frame_ended(rt, ctor_get(out, OUT_ENV));
+        // What the frame added and dropped with its environment (`withoutModifyingEnv`, as `nativeEqTrue` does with
+        // its auxiliary definition) leaves now, before a later kernel request makes it part of the module.
+        if rt.host.exts.epoch != epoch0 {
+            super::forget_unseen(rt, epoch0, ctor_get(out, OUT_ENV)).map_err(lean_rt::interp::Trap)?;
+        }
+        if super::file_build() && rt.host.realizing.is_empty() {
+            let recs = super::take_up_environment(rt, env0, ctor_get(out, OUT_ENV)).map_err(lean_rt::interp::Trap)?;
+            rt.host.elab().take_records(recs).map_err(|x| lean_rt::interp::Trap(format!("{x:?}")))?;
+        }
         state::sync(rt, ctor_get(out, 2))?;
+        let levels = super::postponed::decode(rt, Ref::from_raw(ctor_get(out, OUT_POSTPONED)))?;
+        rt.host.elab().m.replace_postponed_levels(levels);
         // The info trees the run recorded, the native elaborator's where it ran the code.
         let trees = super::info::lean_trees(ctor_get(out, OUT_INFO_TREES));
         rt.host.elab().push_lean_info_trees(trees);
@@ -258,12 +298,15 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
             return Ok(ran(Ok(ctor_get(result, 0))));
         }
         let ex = ctor_get(result, 0);
-        inc(ex);
-        let env = ctor_get(out, OUT_ENV);
-        inc(env);
-        let opts = super::options::caller(rt)?;
+        Ok(ran(Err(classify(rt, ex)?)))
+    }
+}
+
+/// Classify a borrowed Lean exception while its result still owns the source and data.
+pub(super) fn classify<C: Core>(rt: &mut Rt<H<C>>, ex: O) -> R<Thrown> {
+    unsafe {
         let f = rt.host.fns.exception_info;
-        let r = rt.call(f, &[env as u64, opts, ex as u64, bx(0) as u64])? as O;
+        let r = rt.call_borrowing(f, &[ex as u64, bx(0) as u64])? as O;
         let info = super::env::est_value(rt, r, "an exception")?;
         let (k, msg) = (unbx(ctor_get(info, 0)), str_ref(ctor_get(info, 1)).to_string());
         dec(info);
@@ -282,6 +325,6 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
                 else { Thrown::AutoBound(syntax::native_name(&mut rt.host, ctor_get(opt.0, 0))) }
             }
         };
-        Ok(ran(Err(thrown)))
+        Ok(thrown)
     }
 }

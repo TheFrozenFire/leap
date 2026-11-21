@@ -6,7 +6,7 @@ use super::fixed_params::{FixedParamPerms, pick_fixed, pick_varying};
 use super::{PreDef, DeclKind};
 use super::super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Kind};
+use crate::env::{Const, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::{Level, LevelStore};
 use crate::meta::{MKind, R, err};
@@ -251,7 +251,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `partialFixpoint`: the clique as one non-recursive definition, the fixpoint of the packed body, and each
     /// function as its component.
-    pub(in crate::elab) fn partial_fixpoint(&mut self, clique: &[PreDef], target: Name) -> R<Option<super::Elaborated>> {
+    pub(in crate::elab) fn partial_fixpoint(&mut self, clique: &[PreDef], target: Name, group: &mut super::PreDefGroup) -> R<Option<super::Elaborated>> {
         let hints: Vec<(FixpointType, Option<Syntax>)> = clique.iter().map(|p| self.fixpoint_hint(p.termination.partial_fixpoint.as_ref().expect("a fixpoint hint"))).collect();
         let lattice = |t: FixpointType| t != FixpointType::Partial;
         if hints.iter().any(|h| lattice(h.0)) && !hints.iter().all(|h| lattice(h.0)) {
@@ -392,11 +392,13 @@ impl<C: Core> Elab<C> {
         // `Mutual.addPreDefsFromUnary`.
         let mut out = None;
         if non_rec_name == clique[0].name {
-            out = self.add_non_rec(non_rec, target, true, false, false)?;
+            out = self.add_non_rec(non_rec, target, Block::Alone, true, false, false)?;
         } else {
-            self.add_non_rec(non_rec, target, true, false, false)?;
+            group.packed = Some(non_rec_name);
+            self.add_non_rec(non_rec, target, Block::Alone, true, false, false)?;
+            let all = Block::of(names[0], names.clone());
             for p in preds_non_rec {
-                if let Some(e) = self.add_non_rec(p, target, true, false, false)? {
+                if let Some(e) = self.add_non_rec(p, target, all.clone(), true, false, false)? {
                     out = Some(e);
                 }
             }
@@ -533,7 +535,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let (ty, value) = r?;
-        self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })?;
+        self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
         Ok(true)
     }
 

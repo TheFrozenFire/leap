@@ -148,8 +148,8 @@ fn keys<C: Core>(rt: &mut Rt<H<C>>, ks: &[String]) -> R<A> {
 }
 
 /// The records of a declaration in an extension whose entry is its name, in `Leap.tagEntries`'s order of kinds.
-const TAGS: [Tag; 12] = [Tag::Meta, Tag::Noncomputable, Tag::AuxRecursor, Tag::CtorElim, Tag::MatcherLike, Tag::Defeq, Tag::BackwardDefeq,
-    Tag::Protected, Tag::Namespace, Tag::ElabAsElim, Tag::MatchPattern, Tag::ElabWithoutExpectedType];
+const TAGS: [Tag; 13] = [Tag::Meta, Tag::Noncomputable, Tag::AuxRecursor, Tag::CtorElim, Tag::MatcherLike, Tag::Defeq, Tag::BackwardDefeq,
+    Tag::Protected, Tag::Namespace, Tag::ElabAsElim, Tag::MatchPattern, Tag::ElabWithoutExpectedType, Tag::Recursive];
 
 /// The `RecordEntry`s (an owned array) of native record `r`, made in `env` (borrowed), and whether they are final:
 /// those of a declaration `env` does not have yet are made again once it does. A build module's entries reach Lean's
@@ -244,11 +244,11 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
             };
             let args = vec![nm(rt, *name), names(rt, field_names),
                 field_objs(rt, &|f| Some(f.name)), field_objs(rt, &|f| Some(f.proj_fn)), field_objs(rt, &|f| f.subobject),
-                objs(fields.iter().map(|f| mk_string(&f.binder_info)).collect()), field_objs(rt, &|f| f.auto_param),
+                objs(fields.iter().map(|f| mk_string(&f.binder_info)).collect()),
                 names(rt, &parents.iter().map(|p| p.struct_name).collect::<Vec<_>>()),
                 objs(parents.iter().map(|p| bx(p.subobject as usize)).collect()),
                 names(rt, &parents.iter().map(|p| p.proj_fn).collect::<Vec<_>>())];
-            call(rt, "Leap.structureEntries", Some(env), args, true)?
+            call(rt, "Leap.structureEntries", None, args, true)?
         }
         Record::Matcher { name, num_params, num_discrs, alt_infos, u_elim_pos, discr_infos, overlaps, .. } => {
             let mi = crate::info::MatcherInfo {
@@ -267,6 +267,10 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
         Record::Class { name, out_params, out_level_params } => {
             let args = vec![nm(rt, *name), nats(out_params), nats(out_level_params)];
             call(rt, "Leap.classEntries", None, args, true)?
+        }
+        Record::AuxParentProjection { name, nparams, from_class } => {
+            let args = vec![nm(rt, *name), nat(*nparams), A::B(*from_class)];
+            call(rt, "Leap.auxParentProjectionEntries", None, args, true)?
         }
         Record::Projection { name, ctor, nparams, i, from_class } => {
             let args = vec![nm(rt, *name), nm(rt, *ctor), nat(*nparams), nat(*i), A::B(*from_class)];
@@ -311,8 +315,8 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
                 let xs: Vec<_> = ds.iter().map(|d| nat_array(d.iter().copied())).collect();
                 array(&xs)
             }).collect();
-            let args = vec![nm(rt, *name), names(rt, &info.lparams), A::O(super::handles::expr(&mut rt.host, info.ty)),
-                A::O(super::handles::expr(&mut rt.host, info.value)), nat(info.rec_arg_pos), names(rt, &info.decl_names),
+            let args = vec![nm(rt, *name), names(rt, &info.lparams), A::O(super::handles::expr(&mut rt.host, info.ty).into_raw()),
+                A::O(super::handles::expr(&mut rt.host, info.value).into_raw()), nat(info.rec_arg_pos), names(rt, &info.decl_names),
                 nat(info.num_fixed), objs(perms), objs(rev_deps)];
             call(rt, "Leap.structuralEqnEntries", None, args, true)?
         }
@@ -410,6 +414,7 @@ mod tests {
                     "altInfos": [{"numFields": 0, "numOverlaps": 0, "hasUnitThunk": true}, {"numFields": 1, "numOverlaps": 1, "hasUnitThunk": false}],
                     "uElimPos": 0, "discrInfos": [{"hName": null}], "overlaps": [[1, [0]]]}), 1),
                 (json!({"class": ["RecordTest", "C"], "outParams": [1], "outLevelParams": []}), 1),
+                (json!({"auxParentProjection": ["RecordTest", "S", "toParent"], "nparams": 0, "fromClass": true}), 1),
                 (json!({"projection": ["RecordTest", "S", "x"], "ctor": ["RecordTest", "S", "mk"], "nparams": 0, "i": 0, "fromClass": false}), 1),
                 (json!({"refl": ["RecordTest", "r"], "keys": ["const:Eq:3", "*", "*", "*"], "scope": null}), 1),
                 (json!({"partialFixpointMonotone": ["RecordTest", "m"], "keys": ["*"], "scope": ["RecordTest"]}), 1),

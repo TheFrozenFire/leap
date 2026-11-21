@@ -21,12 +21,29 @@ pub struct RecRule {
     pub rhs: Expr,
 }
 
+/// The mutual block of a definition, theorem or opaque constant (Lean's `all`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Block {
+    /// The constant alone: `all = [name]`.
+    Alone,
+    /// The names of the block in order, the constant's among them; more than one.
+    Mutual(Vec<Name>),
+}
+
+impl Block {
+    /// The block `all` of the constant `name`.
+    pub fn of(name: Name, all: Vec<Name>) -> Block {
+        if all.len() == 1 && all[0] == name { Block::Alone } else { Block::Mutual(all) }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Kind {
     Axiom,
-    Def { value: Expr, hints: Hints },
-    Thm { value: Expr },
-    Opaque { value: Expr },
+    /// `partial`: Lean's `DefinitionSafety.partial` (the constant is then not `unsafe_`).
+    Def { value: Expr, hints: Hints, all: Block, partial: bool },
+    Thm { value: Expr, all: Block },
+    Opaque { value: Expr, all: Block },
     /// 0 type, 1 ctor, 2 lift, 3 ind
     Quot(u8),
     Induct { nparams: u32, nindices: u32, all: Vec<Name>, ctors: Vec<Name>, is_rec: bool, reflexive: bool, nnested: u32 },
@@ -46,8 +63,16 @@ pub struct Const {
 impl Const {
     pub fn value(&self) -> Option<Expr> {
         match self.kind {
-            Kind::Def { value, .. } | Kind::Thm { value } | Kind::Opaque { value } => Some(value),
+            Kind::Def { value, .. } | Kind::Thm { value, .. } | Kind::Opaque { value, .. } => Some(value),
             _ => None,
+        }
+    }
+    /// Lean's `ConstantInfo.all`.
+    pub fn all(&self) -> &[Name] {
+        match &self.kind {
+            Kind::Def { all: Block::Mutual(all), .. } | Kind::Thm { all: Block::Mutual(all), .. } | Kind::Opaque { all: Block::Mutual(all), .. } => all,
+            Kind::Induct { all, .. } => all,
+            _ => std::slice::from_ref(&self.name),
         }
     }
     pub fn height(&self) -> u32 {
@@ -77,6 +102,11 @@ impl Store {
     pub fn fvar_root(&self, x: u32) -> u32 {
         self.fvar_alias.get(&x).copied().unwrap_or(x)
     }
+    #[inline]
+    pub fn same_fvar(&self, x: u32, y: u32) -> bool {
+        x == y || !self.fvar_alias.is_empty() && self.fvar_root(x) == self.fvar_root(y)
+    }
+
     /// The position in `xs` of the last free variable `x` is or stands for.
     #[inline]
     pub fn fvar_pos(&self, xs: &[u32], x: u32) -> Option<usize> {
@@ -179,6 +209,15 @@ pub struct StructuralEqnInfo {
     pub perms: Vec<Vec<Option<u32>>>,
     pub rev_deps: Vec<Vec<Vec<u32>>>,
     pub module: u32,
+}
+
+/// The constant records of the snapshot in `dir`, after its format word.
+fn const_records(dir: &Path) -> &'static [u8] {
+    let path = dir.join("consts.bin");
+    let bytes = map(&path);
+    let format = bytes.get(..4).map(|w| u32::from_le_bytes(w.try_into().unwrap()));
+    assert!(format == Some(crate::info::CONSTS_FORMAT), "{} has constant records of another layout than this elaborator's; rebuild the snapshot (build-env from a fresh directory)", path.display());
+    &bytes[4..]
 }
 
 /// Snapshot declarations retain their wire representation until a caller needs their kernel data.
@@ -389,6 +428,13 @@ impl W {
             self.u32(n.0);
         }
     }
+    /// A block's names, none for a constant alone.
+    fn block(&mut self, b: &Block) {
+        match b {
+            Block::Alone => self.u32(0),
+            Block::Mutual(all) => self.names(all),
+        }
+    }
 }
 
 struct R<'a>(&'a [u8], usize);
@@ -581,7 +627,7 @@ pub fn load_prefix(dir: &Path, bounds: &[u32; 8]) -> (Store, Vec<Const>) {
     let (info, table, properties) = index::load(dir, nodes);
     let mut ex = Exprs::new(Base { nodes: node_s, info, table, properties }, bignats, lit_strs, kvs);
     ex.base_limits = [names as u32, levels as u32, lists as u32, nbig as u32, nstr as u32];
-    let mut r = R(map(&dir.join("consts.bin")), 0);
+    let mut r = R(const_records(dir), 0);
     let consts = (0..nconsts).map(|_| read_const::<true>(&mut r)).collect();
     (Store { names: Names::map_prefix(dir, names, syms), lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, consts)
 }
@@ -690,13 +736,12 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
     for c in &env.consts {
         write_const(&mut w, c);
     }
-    replace_parts(&dir.join("consts.bin"), &[env.imported.bytes, &w.0])?;
+    replace_parts(&dir.join("consts.bin"), &[&crate::info::CONSTS_FORMAT.to_le_bytes(), env.imported.bytes, &w.0])?;
     replace(&dir.join("const_index.bin"), bytemuck::cast_slice(env.index.as_slice()))?;
 
     // Expression nodes, infos and their index.
-    let [i0, i1] = st.ex.info_parts();
     replace_with(&dir.join("nodes.bin"), |out| st.ex.write_nodes(out))?;
-    replace_parts(&dir.join("info.bin"), &[bytemuck::cast_slice(i0), bytemuck::cast_slice(i1)])?;
+    replace_with(&dir.join("info.bin"), |out| st.ex.write_info(out))?;
     replace(&dir.join("table.bin"), bytemuck::cast_slice(table))?;
     for f in ["modules.txt", "imports.txt", "visibility.jsonl"] {
         replace(&dir.join(f), &std::fs::read(export.join(f))?)?;
@@ -819,8 +864,7 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     // that may be there.
     ex.base_limits = [env_names, lv.len() as u32, lv.list_len() as u32, ex.bignats.len() as u32, ex.strs.len() as u32];
     let stamp = u64::from_le_bytes(std::fs::read(dir.join("stamp.bin")).expect("stamp.bin").try_into().expect("stamp"));
-    let src = map(&dir.join("consts.bin"));
-    let env = Env { imported: ImportedConstants::read(src), consts: Vec::new(), index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin").into(), structural: read_structural(dir).expect("structural.bin").into(), revisions: Vec::new(), revision: 0, repeated: Default::default() };
+    let env = Env { imported: ImportedConstants::read(const_records(dir)), consts: Vec::new(), index: crate::name::MapVec::of_file(&dir.join("const_index.bin")), wf: read_wf(dir).expect("wf.bin").into(), structural: read_structural(dir).expect("structural.bin").into(), revisions: Vec::new(), revision: 0, repeated: Default::default() };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
 }
 
@@ -829,7 +873,7 @@ pub fn rehash(dir: &Path) -> std::io::Result<()> {
     let nodes: &[Node] = bytemuck::cast_slice(map(&dir.join("nodes.bin")));
     let old: &[Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
     let info: Vec<Info> = nodes.iter().zip(old).map(|(n, i)| Info { hash: expr::hash_node(n), data: i.data }).collect();
-    let table = expr::build_table(&[&info]);
+    let table = expr::build_table(info.len(), info.iter().map(|inf| inf.hash));
     replace(&dir.join("info.bin"), bytemuck::cast_slice(&info))?;
     replace(&dir.join("table.bin"), bytemuck::cast_slice(&table))
 }
@@ -841,7 +885,7 @@ fn write_const(w: &mut W, c: &Const) {
     w.u32(c.unsafe_ as u32);
     match &c.kind {
         Kind::Axiom => w.u32(0),
-        Kind::Def { value, hints } => {
+        Kind::Def { value, hints, all, partial } => {
             w.u32(1);
             w.u32(value.0);
             match hints {
@@ -852,14 +896,18 @@ fn write_const(w: &mut W, c: &Const) {
                     w.u32(*h)
                 }
             }
+            w.u32(*partial as u32);
+            w.block(all);
         }
-        Kind::Thm { value } => {
+        Kind::Thm { value, all } => {
             w.u32(2);
             w.u32(value.0);
+            w.block(all);
         }
-        Kind::Opaque { value } => {
+        Kind::Opaque { value, all } => {
             w.u32(3);
             w.u32(value.0);
+            w.block(all);
         }
         Kind::Quot(k) => {
             w.u32(4);
@@ -909,6 +957,12 @@ fn record_array<const DECODE: bool, T>(r: &mut R, words: usize, read: impl Fn(&m
     Vec::new()
 }
 
+/// A block as `W::block` writes it.
+fn read_block<const DECODE: bool>(r: &mut R, name: Name) -> Block {
+    let all = record_array::<DECODE, _>(r, 1, |r| Name(r.u32()));
+    if all.is_empty() { Block::Alone } else { Block::of(name, all) }
+}
+
 fn read_const<const DECODE: bool>(r: &mut R) -> Const {
     let name = Name(r.u32());
     let lparams = record_array::<DECODE, _>(r, 1, |r| Name(r.u32()));
@@ -923,10 +977,11 @@ fn read_const<const DECODE: bool>(r: &mut R) -> Const {
                 1 => Hints::Abbrev,
                 _ => Hints::Regular(r.u32()),
             };
-            Kind::Def { value, hints }
+            let partial = r.u32() != 0;
+            Kind::Def { value, hints, all: read_block::<DECODE>(r, name), partial }
         }
-        2 => Kind::Thm { value: Expr(r.u32()) },
-        3 => Kind::Opaque { value: Expr(r.u32()) },
+        2 => Kind::Thm { value: Expr(r.u32()), all: read_block::<DECODE>(r, name) },
+        3 => Kind::Opaque { value: Expr(r.u32()), all: read_block::<DECODE>(r, name) },
         4 => Kind::Quot(r.u32() as u8),
         5 => Kind::Induct {
             nparams: r.u32(),
@@ -954,15 +1009,7 @@ fn read_const<const DECODE: bool>(r: &mut R) -> Const {
 
 /// Retain the metadata carried by module exports throughout the expression.
 pub fn strip_unexported_mdata(st: &mut Store, e: Expr) -> Expr {
-    st.replace(e, &mut |st, x, _| {
-        if st.ex.flags(x) & expr::F_MDATA == 0 {
-            return Some(x);
-        }
-        match st.get(x) {
-            expr::E::MData(kv, y) if !st.is_exported_mdata(kv) => Some(strip_unexported_mdata(st, y)),
-            _ => None,
-        }
-    })
+    st.strip_mdata_if(e, &|st, kv| !st.is_exported_mdata(kv))
 }
 
 #[cfg(test)]
@@ -978,7 +1025,10 @@ mod structural_source_tests {
                 rules: vec![RecRule { ctor: Name(7), nfields: 2, rhs: Expr(8) }], k: true }),
             c(2, Kind::Induct { nparams: 1, nindices: 0, all: vec![Name(5)], ctors: vec![Name(7), Name(8)],
                 is_rec: true, reflexive: false, nnested: 2 }),
-            c(3, Kind::Def { value: Expr(16), hints: Hints::Regular(9) }),
+            c(3, Kind::Def { value: Expr(16), hints: Hints::Regular(9), all: Block::Alone, partial: false }),
+            c(4, Kind::Def { value: Expr(17), hints: Hints::Opaque, all: Block::Mutual(vec![Name(4), Name(6)]), partial: true }),
+            c(5, Kind::Thm { value: Expr(18), all: Block::Mutual(vec![Name(9), Name(5)]) }),
+            c(6, Kind::Opaque { value: Expr(19), all: Block::Alone }),
         ];
         let mut wire = W(Vec::new());
         for decl in &cs { write_const(&mut wire, decl); }
@@ -992,7 +1042,11 @@ mod structural_source_tests {
             let end = base.starts.get(i + 1).copied().unwrap_or(base.bytes.len());
             assert_eq!(encoded.0, &base.bytes[base.starts[i]..end]);
             assert!(std::ptr::eq(base.get(i), base.get(i)));
+            assert_eq!(base.get(i).all(), cs[i].all());
         }
+        let at = |n: u32| cs.iter().position(|c| c.name == Name(n)).unwrap();
+        assert!(matches!(base.get(at(4)).kind, Kind::Def { partial: true, .. }));
+        assert_eq!(base.get(at(3)).all(), &[Name(3)]);
     }
 
     #[test]

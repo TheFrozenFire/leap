@@ -5,7 +5,7 @@
 //! stored value), all unsafe and opaque, implement `I.casesOn`, the constructors and the fields.
 use super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Hints, Kind};
+use crate::env::{Const, Hints, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
 use crate::meta::{R, err};
@@ -281,7 +281,7 @@ impl<C: Core> Elab<C> {
 
     /// An unsafe opaque definition, as `addDecl` adds it.
     fn add_unsafe_def(&mut self, cx: &Ctx, name: Name, ty: Expr, value: Expr) -> R<()> {
-        let c = Const { name, lparams: cx.lparam_names.clone(), ty, kind: Kind::Def { value, hints: Hints::Opaque }, unsafe_: true };
+        let c = Const { name, lparams: cx.lparam_names.clone(), ty, kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: true };
         self.add_derived(c, crate::modules::Exported::AsIs, &[])
     }
 
@@ -347,7 +347,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let value = value?;
         let name = self.suffixed(cases_name, &["_override"]);
-        let c = Const { name, lparams: cases_on.lparams.clone(), ty: cases_on.ty, kind: Kind::Def { value, hints: Hints::Opaque }, unsafe_: true };
+        let c = Const { name, lparams: cases_on.lparams.clone(), ty: cases_on.ty, kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: true };
         self.add_derived(c, crate::modules::Exported::AsIs, &[])?;
         self.set_inline(name, 0);
         self.set_implemented_by(cases_name, name);

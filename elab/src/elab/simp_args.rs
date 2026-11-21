@@ -160,7 +160,7 @@ impl<C: Core> Elab<C> {
                 return Ok(SimpArgResult::Erase(Origin::Fvar(self.m.fvar_id(x))));
             }
             // `realizeGlobalConstNoOverloadWithInfo`.
-            let cs = self.resolve_global(n);
+            let cs = self.with_ref(&id, |me| me.resolve_global_logged(me.scope.ns, n))?;
             if let [(c, fs)] = cs.as_slice()
                 && fs.is_empty()
             {
@@ -438,32 +438,5 @@ impl<C: Core> Elab<C> {
             self.log_at(r, super::log::Severity::Warning, format!("`{key}` does not have the `[simp]` attribute").into())?;
         }
         Ok(())
-    }
-
-    /// Lean's `Expr.hasSyntheticSorry`: `e` contains `sorryAx _ true`.
-    pub(crate) fn has_synthetic_sorry(&mut self, e: Expr) -> bool {
-        let (sorry, tt) = (self.m.k().sorry_ax, self.m.n("Bool.true"));
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut todo = vec![e];
-        while let Some(e) = todo.pop() {
-            if !seen.insert(e) {
-                continue;
-            }
-            let st = self.m.st_ref();
-            match st.get(e) {
-                E::App(f, a) => {
-                    let (h, args) = st.app_args(e);
-                    if args.len() == 2 && st.is_const_of(h, sorry) && st.is_const_of(args[1], tt) {
-                        return true;
-                    }
-                    todo.extend([f, a]);
-                }
-                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => todo.extend([d, b]),
-                E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
-                E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
-                _ => {}
-            }
-        }
-        false
     }
 }

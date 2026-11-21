@@ -187,7 +187,8 @@ impl<C: Core> Elab<C> {
             }
             let ty = self.args_uncurry_type(ap, &types)?;
             let ty = self.m.mk_forall(&ys, ty)?;
-            self.m.add_aux(Const { name: new_fn, lparams: preds[0].lparams.clone(), ty, kind: Kind::Axiom, unsafe_: false });
+            let exported = self.aux_export(new_fn, super::super::decl::AuxKind::Axiom);
+            self.m.add_aux(Const { name: new_fn, lparams: preds[0].lparams.clone(), ty, kind: Kind::Axiom, unsafe_: false }, exported);
             self.fork_on_add_axioms(1);
             let us: Vec<Level> = preds[0].lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
             let c = self.cnst(new_fn, &us);
@@ -853,7 +854,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let Some((ty, prf)) = r? else { return Ok(false) };
-        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false }, None, None);
+        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None);
         self.fork_on_add(super::super::decl::AuxKind::Thm, false);
         Ok(true)
     }
@@ -892,7 +893,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let Some((ty, prf)) = r? else { return Ok(false) };
-        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false }, None, None);
+        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None);
         self.fork_on_add(super::super::decl::AuxKind::Thm, false);
         Ok(true)
     }

@@ -13,6 +13,8 @@ pub struct Caches {
     pub infer: FxHashMap<Expr, Expr>,
     pub const_type: FxHashMap<(Expr, Levels), Expr>,
     pub const_value: FxHashMap<(Name, Levels), Expr>,
+    /// The inductive head of the major binder in a recursor telescope.
+    pub rec_major: FxHashMap<(Expr, usize), Name>,
     /// Recursor rules' right sides with the recursor's universe parameters instantiated, by right side and levels.
     pub rec_rhs: FxHashMap<(Expr, Levels), Expr>,
     pub unfold: super::termcache::TermCache<Option<Expr>>,
@@ -22,7 +24,13 @@ pub struct Caches {
     pub matcher: super::termcache::MatcherCache,
     pub is_class: FxHashMap<Expr, Option<Name>>,
     pub sunfold: FxHashMap<Name, Option<Name>>,
-    pub defeq: FxHashMap<(Expr, Expr, Transparency), bool>,
+    /// Lean's `defEqPerm`: results of problems without metavariables, reset by every top-level `is_def_eq`.
+    pub defeq: FxHashMap<super::defeq::DefEqKey, bool>,
+    /// Results of problems without free variables or metavariables, which no local context can change: kept across
+    /// `is_def_eq` calls while the environment, its auxiliary declarations, exporting view and reducibility statuses are those of
+    /// `closed_stamp`.
+    pub defeq_closed: FxHashMap<super::defeq::DefEqKey, bool>,
+    pub closed_stamp: (u64, u64, bool),
     /// Binder comparisons in their local context and configuration, valid while assignments are unchanged.
     pub binding: FxHashMap<(Expr, Expr, super::Ctx, Transparency, u32, u32, bool), (u64, bool, bool)>,
     /// Instantiated universe-level lists while assignments are unchanged.
@@ -44,6 +52,7 @@ impl Caches {
         crate::shared::clear_map(&mut self.infer);
         crate::shared::clear_map(&mut self.const_type);
         crate::shared::clear_map(&mut self.const_value);
+        crate::shared::clear_map(&mut self.rec_major);
         crate::shared::clear_map(&mut self.rec_rhs);
         self.unfold.clear();
         crate::shared::clear_map(&mut self.delta);
@@ -51,6 +60,7 @@ impl Caches {
         crate::shared::clear_map(&mut self.is_class);
         crate::shared::clear_map(&mut self.sunfold);
         crate::shared::clear_map(&mut self.defeq);
+        crate::shared::clear_map(&mut self.defeq_closed);
         crate::shared::clear_map(&mut self.binding);
         crate::shared::clear_map(&mut self.inst_pos);
         crate::shared::clear_map(&mut self.inst_levels);
@@ -67,6 +77,7 @@ impl Default for Caches {
             infer: FxHashMap::default(),
             const_type: FxHashMap::default(),
             const_value: FxHashMap::default(),
+            rec_major: FxHashMap::default(),
             rec_rhs: FxHashMap::default(),
             unfold: Default::default(),
             delta: FxHashMap::default(),
@@ -74,6 +85,8 @@ impl Default for Caches {
             is_class: FxHashMap::default(),
             sunfold: FxHashMap::default(),
             defeq: FxHashMap::default(),
+            defeq_closed: FxHashMap::default(),
+            closed_stamp: (0, 0, false),
             binding: FxHashMap::default(),
             inst_pos: FxHashMap::default(),
             inst_levels: FxHashMap::default(),
@@ -86,6 +99,17 @@ impl Default for Caches {
 
 impl Meta {
     pub fn instantiate_mvars(&mut self, e: Expr) -> Expr {
+        self.instantiate_mvars_in(self.lctx, e)
+    }
+
+    /// An assignment is stored in its goal's context. Substituting it into a term
+    /// reads its free variables in the receiving telescope, also on cache hits.
+    pub(super) fn instantiate_mvars_in(&mut self, ctx: super::Ctx, e: Expr) -> Expr {
+        let value = self.instantiate_raw(e);
+        if value == e { value } else { self.fvars_in_context(ctx, value) }
+    }
+
+    fn instantiate_raw(&mut self, e: Expr) -> Expr {
         if !self.st.ex.has_any_mvar(e) {
             return e;
         }

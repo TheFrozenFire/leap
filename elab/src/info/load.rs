@@ -61,6 +61,7 @@ impl Info {
         self.congr_thms.clear();
         self.refl_lemmas.clear();
         self.monotone_lemmas.clear();
+        self.unification_hints = UnificationHints::default();
         self.match_patterns.clear();
         self.coes.clear();
         self.aliases.clear();
@@ -98,6 +99,7 @@ impl Info {
             }
             Added::Refl(n, keys) => self.refl_lemmas.push_back((n, keys)),
             Added::Monotone(n, keys) => self.monotone_lemmas.push_back((n, keys)),
+            Added::UnificationHint(entry) => self.unification_hints.push(entry),
             Added::MatchPattern(n) => {
                 self.match_patterns.insert(n);
             }
@@ -305,11 +307,12 @@ impl Info {
                         "instImplicit" => BI::Inst,
                         _ => BI::Default,
                     },
-                    default: f.default,
-                    inherited_default: f.inherited_default,
                 }).collect();
                 let parents = parents.iter().map(|p| ParentInfo { struct_name: p.struct_name, subobject: p.subobject, proj_fn: p.proj_fn }).collect();
                 self.structures.insert(*name, StructInfo { field_names: field_names.clone(), fields, parents, resolution_order: resolution_order.clone() });
+            }
+            Record::AuxParentProjection { name, nparams, from_class } => {
+                self.aux_parent_projections.insert(*name, (*nparams, *from_class));
             }
             Record::Projection { name, ctor, nparams, i, from_class } => {
                 self.projections.insert(*name, ProjInfo { ctor: *ctor, nparams: *nparams, i: *i, from_class: *from_class });
@@ -357,6 +360,11 @@ impl Info {
                     self.added.push((module, Added::Monotone(*name, keys)));
                 }
             }
+            Record::UnificationHint { name, keys: ks, scope } => {
+                let keys = keys(names, &mut self.big_lits, ks);
+                let entry = UnificationHintEntry { name: *name, scope: *scope, keys };
+                self.added.push((module, Added::UnificationHint(entry)));
+            }
             Record::Eqns { name, thms } => self.added.push((module, Added::Eqns(*name, thms.clone()))),
             Record::NoIndex { name, inv, keys: kss } => {
                 let keys = kss.iter().map(|ks| keys(names, &mut self.big_lits, ks)).collect();
@@ -376,6 +384,7 @@ impl Info {
             Record::Tag(tag, name) => {
                 let name = *name;
                 match tag {
+                    Tag::Recursive => { self.recursive.insert(name); }
                     Tag::WfRec => { self.wf_rec.insert(name); }
                     Tag::PartialFixpoint => { self.partial_fixpoint.insert(name); }
                     Tag::Defeq => { self.defeq.insert(name); }
@@ -390,7 +399,7 @@ impl Info {
                     Tag::Meta | Tag::Noncomputable | Tag::CtorElim | Tag::MatcherLike => {}
                 }
             }
-            Record::FunIndInfo { .. } | Record::CongrKinds { .. } | Record::UnificationHint { .. } | Record::Macro { .. }
+            Record::FunIndInfo { .. } | Record::CongrKinds { .. } | Record::Macro { .. }
             | Record::TermElab { .. } | Record::DeprecatedArg { .. } | Record::GrindSymbolPrio { .. } | Record::GrindEmatch { .. }
             | Record::GrindExt { .. } | Record::GrindCases { .. } | Record::GrindInj { .. } | Record::GrindFunCC { .. }
             | Record::DeclRanges { .. } => {}
@@ -560,6 +569,7 @@ impl Clone for Info {
             default_instances: self.default_instances.clone(),
             classes: self.classes.clone(),
             structures: self.structures.clone(),
+            aux_parent_projections: self.aux_parent_projections.clone(),
             projections: self.projections.clone(),
             matchers: self.matchers.clone(),
             sparse_cases_on: self.sparse_cases_on.clone(),
@@ -573,11 +583,13 @@ impl Clone for Info {
             aliases: self.aliases.clone(),
             protected: self.protected.clone(),
             namespaces: self.namespaces.clone(),
+            recursive: self.recursive.clone(),
             structural_rec: self.structural_rec.clone(),
             custom_eliminators: self.custom_eliminators.clone(),
             ext_theorems: self.ext_theorems.clone(),
             refl_lemmas: self.refl_lemmas.clone(),
             monotone_lemmas: self.monotone_lemmas.clone(),
+            unification_hints: self.unification_hints.clone(),
             congr_thms: self.congr_thms.clone(),
             no_index_keys: self.no_index_keys.clone(),
             defeq: self.defeq.clone(),
