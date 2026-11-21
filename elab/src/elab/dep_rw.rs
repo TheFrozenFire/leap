@@ -4,7 +4,7 @@
 //! afterwards. Lean marks the casts it
 //! inserts with metadata; here their motives' first binder carries the name `_depRewriteCast`.
 use super::Elab;
-use super::tactic::{Goals, Rule};
+use super::tactic::Goals;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::meta::{MKind, R, Transparency as T, err};
@@ -50,7 +50,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_dep_rw(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let cast_mode = self.dep_rw_config(&stx.arg(1))?;
         let loc = stx.arg(3);
-        self.with_rw_rules(&stx.arg(2), goals, |me, rule, symm, gs| {
+        self.with_rw_rules(stx, &stx.arg(2), goals, |me, rule, symm, gs| {
             me.with_location(&me.expand_location(&loc), gs, |el, hyp, gs| match hyp {
                 Some(x) => el.dep_rw_hyp(rule, symm, cast_mode, x, gs),
                 None => el.dep_rw_target(rule, symm, cast_mode, gs),
@@ -82,7 +82,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `depRwTarget`.
-    fn dep_rw_target(&mut self, rule: Rule, symm: bool, cast_mode: CastMode, goals: &mut Goals) -> R<()> {
+    fn dep_rw_target(&mut self, rule: &Syntax, symm: bool, cast_mode: CastMode, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let target = self.enter_goal(g);
         let (e_new, prf, new) = self.with_synthesize(|el| el.dep_rewrite(target, rule, symm, cast_mode))?;
@@ -99,7 +99,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `depRwLocalDecl`.
-    fn dep_rw_hyp(&mut self, rule: Rule, symm: bool, cast_mode: CastMode, x: u32, goals: &mut Goals) -> R<()> {
+    fn dep_rw_hyp(&mut self, rule: &Syntax, symm: bool, cast_mode: CastMode, x: u32, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         self.enter_goal(g);
         let xty = self.m.fdecl(x).ty;
@@ -113,16 +113,13 @@ impl<C: Core> Elab<C> {
             let eq = self.mk_eq(xty, e_clean)?;
             self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[eq, prf])
         };
-        self.replace_hyp_eq(g, x, e_clean, prf, new, goals)
+        self.replace_hyp_eq(g, x, e_clean, prf, new, goals).map(|_| ())
     }
 
     /// `MVarId.depRewrite` on `e`: the new term, the proof of `e = eNew` and the new goals.
-    fn dep_rewrite(&mut self, e: Expr, rule: Rule, symm: bool, cast_mode: CastMode) -> R<(Expr, Expr, Goals)> {
+    fn dep_rewrite(&mut self, e: Expr, rule: &Syntax, symm: bool, cast_mode: CastMode) -> R<(Expr, Expr, Goals)> {
         let mark = self.m.num_mvars() as u32;
-        let heq_in = match rule {
-            Rule::Stx(stx) => self.with_synthesize_partial(|el| el.elab_term(stx, None, true, true))?,
-            Rule::Term(t) => t,
-        };
+        let heq_in = self.with_synthesize_partial(|el| el.elab_term(rule, None, true, true))?;
         let ht = self.m.infer(heq_in)?;
         let ht = self.m.instantiate_mvars(ht);
         let n = self.expected_num_args(ht).0;

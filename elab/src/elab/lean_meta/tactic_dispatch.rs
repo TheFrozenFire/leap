@@ -32,6 +32,22 @@ impl<C: Core> Meta<C> {
             .map(|v| v != 0).map_err(|Trap(t)| Ex::error(t))
     }
 
+    fn check_tactic_syntax_deprecation(&mut self, stx: &Stx, key: NameKey) -> R<()> {
+        let rt = &mut self.rt;
+        let module = rt.host.elab().module;
+        let env = env::environment(rt, module).map_err(|Trap(t)| Ex::error(t))?;
+        let lookup = fun(rt, "Leap.isDeprecatedSyntax");
+        let deprecated = rt.call_borrowing(lookup, &[env.0 as u64, key.0 as u64])
+            .map_err(|Trap(t)| Ex::error(t))?;
+        if deprecated == 0 { return Ok(()); }
+
+        let lctx = rt.host.elab().m.lctx();
+        messages::run_frame(rt, stx, lctx, &[], |rt, spec| {
+            let check = fun(rt, "Leap.checkTacticSyntaxDeprecation");
+            rt.call_borrowing(check, &[spec as u64, bx(0) as u64])
+        }).map(drop).map_err(|Trap(t)| Ex::error(t))
+    }
+
     fn tactic_handler(&mut self, kind: &str, f: u32, core: bool, stx: &Stx, goals: &mut Goals) -> Result<Option<R<()>>, String> {
         let caller = self.rt.host.sync.suspend();
         let core_state = self.rt.host.core_state;
@@ -78,7 +94,8 @@ impl<C: Core> Elab<C> {
         }
         meta.rt.host.tactics = table;
         if local_entries.is_empty() { return None; }
-        Some(self.eval_handlers(meta, kind, stx, goals, local_entries))
+        Some(meta.check_tactic_syntax_deprecation(stx, key)
+            .and_then(|()| self.eval_handlers(meta, kind, stx, goals, local_entries)))
     }
 
     fn eval_handlers(&mut self, meta: &mut Meta<C>, kind: &str, stx: &Stx, goals: &mut Goals, entries: Vec<(Name, Handler)>) -> R<()> {

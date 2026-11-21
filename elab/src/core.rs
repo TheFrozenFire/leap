@@ -239,6 +239,7 @@ pub trait Core: 'static {
 
     /// A metavariable with the user name (a goal's tag) `name`.
     fn new_mvar_named(&mut self, ty: Expr, kind: MKind, name: Name) -> Expr;
+    fn set_mvar_kind(&mut self, m: u32, kind: MKind);
     fn set_mvar_user_name(&mut self, m: u32, name: Name);
     fn find_user_mvar(&self, name: Name) -> Option<u32>;
     fn synthetic_hole(&mut self, name: Name, expected: Option<Expr>) -> R<Expr>;
@@ -389,9 +390,7 @@ pub trait Core: 'static {
     fn forall_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Expr);
     fn instantiate_beta_rev(&mut self, e: Expr, args: &[Expr]) -> Expr;
     fn consume_type_annotations(&mut self, e: Expr) -> Expr;
-    fn kabstract(&mut self, e: Expr, p: Expr) -> R<Expr>;
-    /// Lean's `toHeadIndex` and `headNumArgs` of `e`, through metadata and `let`s.
-    fn head_index_args(&mut self, e: Expr) -> ((u8, u32), usize);
+    fn kabstract(&mut self, e: Expr, p: Expr, occs: &crate::meta::kabstract::Occurrences) -> R<Expr>;
     fn mk_nat_big(&mut self, n: BigUint) -> Expr;
 
     // For tactics.
@@ -797,6 +796,7 @@ impl Core for Meta {
         let lctx = self.lctx;
         Meta::new_mvar_in(self, ty, lctx, kind, name)
     }
+    fn set_mvar_kind(&mut self, m: u32, kind: MKind) { self.set_kind(m, kind); }
     fn set_mvar_user_name(&mut self, m: u32, name: Name) {
         Meta::set_mvar_user_name(self, m, name)
     }
@@ -1189,11 +1189,8 @@ impl Core for Meta {
     fn consume_type_annotations(&mut self, e: Expr) -> Expr {
         Meta::consume_type_annotations(self, e)
     }
-    fn kabstract(&mut self, e: Expr, p: Expr) -> R<Expr> {
-        Meta::kabstract(self, e, p)
-    }
-    fn head_index_args(&mut self, e: Expr) -> ((u8, u32), usize) {
-        Meta::head_index_args(self, e)
+    fn kabstract(&mut self, e: Expr, p: Expr, occs: &crate::meta::kabstract::Occurrences) -> R<Expr> {
+        Meta::kabstract(self, e, p, occs)
     }
     fn mk_nat_big(&mut self, n: BigUint) -> Expr {
         Meta::mk_nat_big(self, n)
