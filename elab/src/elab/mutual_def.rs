@@ -23,7 +23,6 @@ pub(super) struct MutualView {
     decl_id: Syntax,
     val: Syntax,
     unsafe_: bool,
-    attr_expose: Option<bool>,
     modifiers: Modifiers,
     termination: TerminationHints,
 }
@@ -123,16 +122,8 @@ impl<C: Core> Elab<C> {
         let (decl_id, sig, val) = if kind == DeclKind::Instance { (d.arg(3).arg(0), d.arg(4), d.arg(5)) } else { (d.arg(1), d.arg(2), d.arg(3)) };
         let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
         let short = self.short_decl_name(id, false, mods.arg(3).has_atom("protected"))?;
-        let mut attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
+        let mut attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
         self.mark_defeq_syntax(&val, &mut attrs);
-        let has_attr = |me: &Self, n: &str| attrs.iter().any(|a| me.attr_named(a, n));
-        let attr_expose = if has_attr(self, "no_expose") {
-            Some(false)
-        } else if has_attr(self, "expose") {
-            Some(true)
-        } else {
-            None
-        };
         let termination = self.termination_hints(&val)?;
         let modifiers = Modifiers {
             compute_kind: self.decl_compute_kind(&mods, kind),
@@ -141,12 +132,12 @@ impl<C: Core> Elab<C> {
             nonrec: mods.has_atom("nonrec"),
             attrs,
         };
-        Ok(MutualView { name, private, kind, short, decl: d, sig, decl_id, val, unsafe_: modifiers.unsafe_, attr_expose, modifiers, termination })
+        Ok(MutualView { name, private, kind, short, decl: d, sig, decl_id, val, unsafe_: modifiers.unsafe_, modifiers, termination })
     }
 
     /// Lean's `elabMutualDef` on the views of a `mutual` block: the block's definitions, the first returned and the
     /// others added as auxiliary declarations in the order `addPreDefinitions` adds them.
-    pub(super) fn elab_mutual_defs(&mut self, views: &[MutualView], vars: &[Var]) -> R<Elaborated> {
+    pub(super) fn elab_mutual_defs(&mut self, views: &mut [MutualView], vars: &[Var]) -> R<Elaborated> {
         self.decl_short = Name::ANON;
         self.aux_rec_decls.clear();
         self.section_fvars.clear();
@@ -155,7 +146,7 @@ impl<C: Core> Elab<C> {
         let user_univs = self.scope.univs.clone();
         let undo = self.apply_scope_attrs();
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
-        for v in views {
+        for v in views.iter() {
             self.mark_compute_kind(v.name, v.modifiers.compute_kind);
         }
         let private_exports = (self.m.opts().private_in_public && views.iter().any(|v| v.kind == DeclKind::Theorem))
@@ -165,7 +156,7 @@ impl<C: Core> Elab<C> {
             self.scope.options = options;
             self.m.opts_mut().private_in_public = true;
         }
-        for v in views {
+        for v in views.iter() {
             if v.kind == DeclKind::Abbrev {
                 self.set_inline(v.name, 0);
             }
@@ -176,12 +167,12 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    fn elab_mutual_defs_core(&mut self, views: &[MutualView], vars: &[Var], scope_univs: Vec<Name>) -> R<Elaborated> {
+    fn elab_mutual_defs_core(&mut self, views: &mut [MutualView], vars: &[Var], scope_univs: Vec<Name>) -> R<Elaborated> {
         self.level_names = scope_univs;
         self.with_section_vars(vars, |me, var_fvars| me.elab_mutual_with_section_vars(views, vars, var_fvars))
     }
 
-    fn elab_mutual_with_section_vars(&mut self, views: &[MutualView], vars: &[Var], var_fvars: Vec<Expr>) -> R<Elaborated> {
+    fn elab_mutual_with_section_vars(&mut self, views: &mut [MutualView], vars: &[Var], var_fvars: Vec<Expr>) -> R<Elaborated> {
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
         // Headers (`elabHeaders`), each under its own name generator and from the scope's universe names, its binders'
@@ -191,7 +182,7 @@ impl<C: Core> Elab<C> {
         let mut binder_ids: Vec<Vec<Syntax>> = Vec::new();
         let scope_univs = self.level_names.clone();
         let mut header_univs: Option<Vec<Name>> = None;
-        for v in views {
+        for v in views.iter() {
             self.level_names = scope_univs.clone();
             self.add_decl_univs(&v.decl_id)?;
             let saved = self.m.lctx();
@@ -255,10 +246,8 @@ impl<C: Core> Elab<C> {
         // definition of the block is exposed (an `abbrev`, `@[expose]`, or a definition in an `@[expose] section`,
         // an explicit `meta def` only in a `meta section`).
         let mut exposed = false;
-        for (view, &(header, _)) in views.iter().zip(&headers) {
-            let default_exposure = self.default_decl_exposure(view.kind, header, &view.modifiers);
-            self.warn_expose_attributes(&view.modifiers, default_exposure)?;
-            exposed |= view.attr_expose.unwrap_or(default_exposure);
+        for (view, &(header, _)) in views.iter_mut().zip(&headers) {
+            exposed |= self.take_decl_exposure(view.kind, header, &mut view.modifiers)?;
         }
         self.set_exporting(self.exporting() && exposed);
         if views.iter().any(|v| v.kind == DeclKind::Theorem) {

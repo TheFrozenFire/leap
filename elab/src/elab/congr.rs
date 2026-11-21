@@ -4,7 +4,7 @@ use super::Elab;
 use super::tactic::Goals;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{MKind, R, Transparency as T, err};
+use crate::meta::{R, Transparency as T, err};
 use crate::syntax::Syntax;
 
 impl<C: Core> Elab<C> {
@@ -49,7 +49,7 @@ impl<C: Core> Elab<C> {
 
     /// `congrN.post`: `congrPre` again at the ambient transparency unless that is reducible.
     fn congr_post(&mut self, g: u32, out: &mut Goals) -> R<()> {
-        if self.m.transparency() != T::Reducible {
+        if !matches!(self.m.transparency(), T::Reducible | T::None) {
             if let Some(g) = self.congr_pre(g)? {
                 out.push(g);
             }
@@ -59,96 +59,99 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `congrPre`: `HEq` between terms of one type made an equation (`heqOfEq`), then the goal
-    /// closed by `Eq.refl`, `HEq.refl` or an assumption, else returned.
-    fn congr_pre(&mut self, g: u32) -> R<Option<u32>> {
-        let g = self.heq_of_eq(g)?;
-        let t = self.goal_type(g);
-        let t = self.m.whnf_r(t);
-        let (f, args) = self.m.st_ref().app_args(t);
-        let head = self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c));
-        let s = self.m.save();
-        match (head.as_deref(), args.len()) {
-            (Some("Eq"), 3) if self.m.is_def_eq(args[1], args[2])? => {
-                let r = self.mk_eq_refl(args[1])?;
-                self.m.assign(g, r);
-                return Ok(None);
-            }
-            (Some("HEq"), 4) if self.m.is_def_eq(args[0], args[2])? && self.m.is_def_eq(args[1], args[3])? => {
-                let u = self.m.get_level(args[0])?;
-                let r = self.mk_const_app("HEq.refl", &[u], &[args[0], args[1]]);
-                self.m.assign(g, r);
-                return Ok(None);
-            }
-            _ => self.m.restore(s),
-        }
-        let mut gs = vec![g];
-        if self.backtracking(&mut gs, |me, gs| me.tac_assumption_pub(gs)).is_ok() {
+    /// Lean's `MVarId.getType'`.
+    fn congr_target(&mut self, goal: u32) -> Expr {
+        let target = self.goal_type(goal);
+        let target = self.m.whnf(target);
+        self.m.instantiate_mvars(target)
+    }
+
+    /// `congrPre`: convert homogeneous `HEq`, then try `refl`, `hrefl`, and assumption.
+    fn congr_pre(&mut self, goal: u32) -> R<Option<u32>> {
+        let goal = self.heq_of_eq(goal);
+        let target = self.congr_target(goal);
+        let (head, args) = self.m.st_ref().app_args(target);
+        if self.m.st_ref().is_const_of(head, self.m.k().eq)
+            && let [ty, lhs, rhs] = args.as_slice()
+            && self.m.is_def_eq(*lhs, *rhs).unwrap_or(false)
+        {
+            let level = match self.m.st_ref().get(head) {
+                E::Const(_, levels) => self.m.st_ref().lv.list_get(levels)[0],
+                _ => unreachable!("the head is Eq"),
+            };
+            let proof = self.mk_const_app("Eq.refl", &[level], &[*ty, *lhs]);
+            self.m.assign(goal, proof);
             return Ok(None);
         }
-        Ok(Some(g))
-    }
-
-    /// Lean's `MVarId.eqOfHEq`: `eq_of_heq` applied to an equation `a = b`, the goal `HEq a b`; else `g`.
-    fn eq_of_heq(&mut self, g: u32) -> R<u32> {
-        let t = self.goal_type(g);
-        let Some((a, l, r)) = self.match_eq(t) else { return Ok(g) };
-        let u = self.m.get_level(a)?;
-        let heq = self.mk_const_app("HEq", &[u], &[a, l, a, r]);
-        let ng = self.m.new_mvar(heq, MKind::SyntheticOpaque);
-        let v = self.mk_const_app("eq_of_heq", &[u], &[a, l, r, ng]);
-        self.m.assign(g, v);
-        Ok(self.mvar_id(ng))
-    }
-
-    /// Lean's `MVarId.heqOfEq`: a goal `a ≍ b` with `a` and `b` of one type becomes `a = b`.
-    pub(super) fn heq_of_eq(&mut self, g: u32) -> R<u32> {
-        let t = self.goal_type(g);
-        let t = self.m.whnf_r(t);
-        let (f, args) = self.m.st_ref().app_args(t);
-        if self.m.st_ref().const_name(f).map(|c| self.m.st_ref().names.display(c)).as_deref() != Some("HEq") || args.len() != 4 {
-            return Ok(g);
+        if self.try_congr_const(goal, "HEq.refl", |goals| goals.is_empty()).is_some() {
+            return Ok(None);
         }
-        let s = self.m.save();
-        if !self.m.is_def_eq(args[0], args[2])? {
-            self.m.restore(s);
-            return Ok(g);
+        let mut goals = vec![goal];
+        if self.backtracking(&mut goals, |el, goals| el.tac_assumption_pub(goals)).is_ok() {
+            return Ok(None);
         }
-        let eq = self.mk_eq(args[1], args[3])?;
-        let ng = self.m.new_mvar(eq, MKind::SyntheticOpaque);
-        let u = self.m.get_level(args[0])?;
-        let v = self.mk_const_app("heq_of_eq", &[u], &[args[0], args[1], args[3], ng]);
-        self.m.assign(g, v);
-        Ok(self.mvar_id(ng))
+        Ok(Some(goal))
     }
 
-    /// `congrCore`: the congruence theorem of the left side's function, else `implies_congr`.
+    /// Apply a constant for a congruence step, committing only when it leaves
+    /// the expected number of subgoals.
+    fn try_congr_const(&mut self, goal: u32, name: &str, accept: impl FnOnce(&Goals) -> bool) -> Option<Goals> {
+        let saved = self.save_elab();
+        let ctx = self.m.lctx();
+        let constant = self.m.n(name);
+        let term = self.const_fresh(constant);
+        if let Ok(goals) = self.discarding(|el| el.apply_core(goal, term))
+            && accept(&goals)
+        {
+            return Some(goals);
+        }
+        self.restore_elab(&saved);
+        self.m.set_lctx(ctx);
+        None
+    }
+
+    /// Lean's `MVarId.eqOfHEq`: attempt `apply eq_of_heq`.
+    fn eq_of_heq(&mut self, goal: u32) -> u32 {
+        self.try_congr_const(goal, "eq_of_heq", |goals| goals.len() == 1)
+            .map_or(goal, |goals| goals[0])
+    }
+
+    /// Lean's `MVarId.heqOfEq`: attempt `apply heq_of_eq`.
+    pub(super) fn heq_of_eq(&mut self, goal: u32) -> u32 {
+        self.try_congr_const(goal, "heq_of_eq", |goals| goals.len() == 1)
+            .map_or(goal, |goals| goals[0])
+    }
+
+    /// `congrCore`: try `congr?`, `hcongr?`, then `implies_congr`.
     fn congr_core(&mut self, g: u32) -> R<Goals> {
-        let s = self.save_elab();
-        if let Ok(Some(gs)) = self.congr_simp_goals(g) {
-            return Ok(gs);
+        let saved = self.save_elab();
+        let ctx = self.m.lctx();
+        if let Ok(Some(goals)) = self.discarding(|el| el.congr_simp_goals(g)) {
+            return Ok(goals);
         }
-        self.restore_elab(&s);
-        if let Ok(Some(gs)) = self.hcongr_goals(g) {
-            return Ok(gs);
+        self.restore_elab(&saved);
+        self.m.set_lctx(ctx);
+        if let Ok(Some(goals)) = self.discarding(|el| el.hcongr_goals(g)) {
+            return Ok(goals);
         }
-        self.restore_elab(&s);
-        let ic = self.m.n("implies_congr");
-        let c = self.const_fresh(ic);
-        match self.apply_core(g, c) {
-            Ok(gs) if gs.len() >= 2 => Ok(gs[..2].to_vec()),
-            _ => {
-                self.restore_elab(&s);
-                err("congr: failed to apply congruence")
-            }
+        self.restore_elab(&saved);
+        self.m.set_lctx(ctx);
+        if let Some(mut goals) = self.try_congr_const(g, "implies_congr", |goals| goals.len() >= 2) {
+            goals.truncate(2);
+            return Ok(goals);
         }
+        err("congr: failed to apply congruence")
     }
 
     /// Lean's `MVarId.congr?`: apply the simplifier's congruence theorem at the arity of the left-hand side.
     fn congr_simp_goals(&mut self, g: u32) -> R<Option<Goals>> {
-        let target = self.goal_type(g);
-        let Some((_, lhs, _)) = self.match_eq(target) else { return Ok(None) };
-        let lhs = self.cleanup_annotations(lhs);
+        let target = self.congr_target(g);
+        let (head, args) = self.m.st_ref().app_args(target);
+        let [_, lhs, _] = args.as_slice() else { return Ok(None) };
+        if !self.m.st_ref().is_const_of(head, self.m.k().eq) {
+            return Ok(None);
+        }
+        let lhs = self.cleanup_annotations(*lhs);
         let (f, args) = self.m.st_ref().app_args(lhs);
         if args.is_empty() {
             return Ok(None);
@@ -178,9 +181,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `MVarId.hcongr?`: on `HEq (f xs) rhs`, the `hcongr` theorem of `f` at `xs`'s arity
     /// applied, its equations of the arguments the new goals. `None` when it does not apply.
     fn hcongr_goals(&mut self, g: u32) -> R<Option<Goals>> {
-        let g = self.eq_of_heq(g)?;
-        let t = self.goal_type(g);
-        let t = self.m.whnf(t);
+        let g = self.eq_of_heq(g);
+        let t = self.congr_target(g);
         let (h, args) = self.m.st_ref().app_args(t);
         if !self.m.st_ref().is_const_of(h, self.m.k().heq) || args.len() != 4 {
             return Ok(None);

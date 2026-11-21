@@ -318,6 +318,23 @@ inductive NativeMsg where
   | exprArray (es : Array Expr)
   | optionalExprArray (es : Array (Option Expr))
   | captured (data : MessageData)
+  | syntaxValue (stx : Syntax)
+  | autoImplicitFailure (name : Name) (expected : String)
+
+private def mkAutoImplicitFailureHint (name : Name) (expected : String) : MetaM MessageData := do
+  let message := m!"The identifier `{.ofName name}` is unknown, \
+    and Lean's `autoImplicit` option causes an unknown identifier to be treated as an implicitly \
+    bound variable with an unknown type. \
+    However, the unknown type cannot be {expected}, and {expected} is what Lean expects here. \
+    This is often the result of a typo or a missing `import` or `open` statement."
+  let suggestions : MessageData := match (← getSuggestions name).toList with
+    | [] => .nil
+    | [alt] =>
+      Format.line ++ Format.line ++ m!"Perhaps you meant `{.ofConstName alt}` in place of `{.ofName name}`?"
+    | alts =>
+      Format.line ++ Format.line ++ m!"Perhaps you meant one of these in place of `{.ofName name}`:" ++
+        .joinSep (alts.map (indentD m!"• `{.ofConstName ·}`")) .nil
+  return .hint' (message ++ suggestions)
 
 partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .text s => pure (.ofFormat (format s))
@@ -337,6 +354,8 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .exprArray es => pure (es : MessageData)
   | .optionalExprArray es => pure (Lean.toMessageData es)
   | .captured data => pure data
+  | .syntaxValue stx => pure (Lean.toMessageData stx)
+  | .autoImplicitFailure id expected => mkAutoImplicitFailureHint id expected
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -1253,6 +1272,13 @@ def rewriteConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover 
     let config ← run.run { elaborator := ``Tactic.evalRewriteSeq, recover } |>.run' { goals }
     return (config.transparency, config.offsetCnstrs, config.occs)
 
+def omegaConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
+    IO (Out (Bool × Bool × Bool × Bool)) :=
+  runFrame s do
+    let run := Tactic.Omega.elabOmegaConfig cfg
+    let config ← run.run { elaborator := ``Tactic.Omega.evalOmega, recover } |>.run' { goals }
+    return (config.splitDisjunctions, config.splitNatSub, config.splitNatAbs, config.splitMinMax)
+
 def elabSimpConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (kind : Tactic.SimpKind)
     (recover : Bool) : IO (Out (Simp.Config × Options)) :=
   runFrame s do
@@ -1792,6 +1818,18 @@ def attributeKind (env : Environment) (n : Name) : IO Nat := do
 /-- The declaration that registers attribute `n` (its `ref`), when `env`'s imports register it. -/
 def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
   return (getAttributeImpl env n).toOption.map (·.ref)
+
+/-- Validate attribute use in the private environment, independently of the handler's visibility. -/
+def attributeUseError (env : Environment) (name : Name) : Option String := Id.run do
+  let .ok impl := getAttributeImpl env name
+    | return some s!"Unknown attribute `[{name}]`"
+  if (regularInitAttr.getParam? env impl.ref).isSome then
+    if let some idx := env.getModuleIdxFor? impl.ref then
+      if let some mod := env.header.modules[idx]? then
+        if !mod.hasData then
+          return some s!"Cannot use attribute `[{name}]`: module `{mod.module}` is loaded for IR \
+            only (reached as a private `meta` dependency). Add an import of `{mod.module}`."
+  return none
 
 /-- The phase at which the registered handler runs, with the ordinary type-checking phase for unknown attributes. -/
 def attributeApplicationTime (env : Environment) (n : Name) : IO AttributeApplicationTime :=
@@ -3256,6 +3294,15 @@ def fieldCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (structNa
 
 def dotCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (expected : Expr) : Elab.Info :=
   .ofCompletionInfo (.dotId stx name lctx (some expected))
+
+def errorNameCompletion (stx partialId : Syntax) : Elab.Info :=
+  .ofCompletionInfo (.errorName stx partialId)
+
+def errorNameInfo (stx : Syntax) (name : Name) : Elab.Info :=
+  .ofErrorNameInfo { stx, errorName := name }
+
+def errorExplanationVersion (env : Environment) (name : Name) : Option (Option String) :=
+  (errorExplanationExt.getState env |>.find? name).map (·.metadata.removedVersion?)
 
 def fvarAliasInfo (userName : Name) (id baseId : FVarId) : Elab.Info := .ofFVarAliasInfo { userName, id, baseId }
 

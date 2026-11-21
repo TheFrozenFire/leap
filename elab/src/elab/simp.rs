@@ -1164,11 +1164,13 @@ impl<C: Core> Elab<C> {
                 return Ok(body);
             }
         }
-        if let E::Nat(n) = self.m.st_ref().get(e) {
-            let of_nat = self.m.k().of_nat;
-            if !ctx.unfold.contains(&of_nat) {
-                return Ok(self.mk_nat_lit_expr(n));
+        match self.m.st_ref().get(e) {
+            E::Nat(n) if !ctx.unfold.contains(&self.m.k().of_nat) => return Ok(self.mk_nat_lit_expr(n)),
+            E::BigNat(i) if !ctx.unfold.contains(&self.m.k().of_nat) => {
+                let n = self.m.st_ref().ex.bignats[i as usize].clone();
+                return Ok(self.nat_expr(n));
             }
+            _ => {}
         }
         Ok(e)
     }
@@ -1278,16 +1280,32 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn is_of_nat_lit(&self, e: Expr) -> bool {
+    /// Lean's literal applications whose raw numeric arguments are kept intact by simp.
+    fn simp_literal_head(&self, e: Expr) -> Option<Name> {
         let st = self.m.st_ref();
-        let (f, args) = st.app_args(e);
-        st.const_name(f) == Some(self.m.k().of_nat) && args.len() >= 3 && matches!(st.get(args[1]), E::Nat(_) | E::BigNat(_))
+        if !matches!(st.get(e), E::App(..)) {
+            return None;
+        }
+        let (head, args) = st.app_args(e);
+        let name = st.const_name(head)?;
+        let raw_nat = |expr| matches!(st.get(expr), E::Nat(_) | E::BigNat(_));
+        let known = self.m.k();
+        let literal = if name == known.of_nat {
+            args.len() >= 3 && raw_nat(args[1])
+        } else if name == known.of_scientific {
+            args.len() == 5 && raw_nat(args[2]) && raw_nat(args[4])
+        } else if name == known.char_of_nat {
+            args.len() == 1 && raw_nat(args[0])
+        } else {
+            false
+        };
+        literal.then_some(name)
     }
 
     fn simp_step(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         match self.m.st_ref().get(e) {
             E::App(..) => {
-                if self.is_of_nat_lit(e) {
+                if self.simp_literal_head(e).is_some() {
                     return Ok(SRes::same(e));
                 }
                 // Lean's `Simp.congr`: the user congruence theorems of the head first.
@@ -2001,7 +2019,11 @@ impl<C: Core> Elab<C> {
     fn subsingleton_eq_at(&mut self, ty: Expr, a: Expr, b: Expr) -> R<Expr> {
         let u = self.m.get_level(ty)?;
         let sub = self.mk_const_app("Subsingleton", &[u], &[ty]);
-        let Some(inst) = self.m.synth_instance(sub)? else { return err(format!("failed to synthesize {}", self.show(sub))) };
+        let inst = match self.m.synth_instance(sub) {
+            Ok(Some(inst)) => inst,
+            Ok(None) | Err(Ex::Stuck) => return self.throw_failed_to_synthesize(sub),
+            Err(ex) => return Err(ex),
+        };
         Ok(self.mk_const_app("Subsingleton.elim", &[u], &[ty, inst, a, b]))
     }
 
@@ -3069,7 +3091,8 @@ impl<C: Core> Elab<C> {
         }
         if let Some(tac) = ctx.disch.clone() {
             // Lean's `tacticToDischarge`: the tactic on a goal of the side condition.
-            let g = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
+            let tag = self.m.n("simp.discharger");
+            let g = self.m.new_mvar_named(ty, crate::meta::MKind::SyntheticOpaque, tag);
             let mut gs = vec![self.mvar_id(g)];
             let lctx = self.m.lctx();
             let ok = self.backtracking(&mut gs, |me, gs| {
@@ -3366,9 +3389,6 @@ impl<C: Core> Elab<C> {
         if depth > 512 || !self.m.tick() {
             return err("dsimp: maximum recursion depth");
         }
-        if self.is_of_nat_lit(e) || self.m.is_proof(e) {
-            return Ok(e);
-        }
         // pre (`dpreDefault`): `rfl` lemmas marked `↓`, then the pre `dsimproc`s.
         if let Some(r) = self.rewrite(ctx, e, false, true)? {
             return self.dsimp_go(ctx, r.expr, depth + 1, cache);
@@ -3380,6 +3400,20 @@ impl<C: Core> Elab<C> {
             Some(Step::Continue(None)) | None => e,
         };
         let e = if ctx.wf_param && let Some(x) = self.wf_param_pre(e)? { x } else { e };
+        // `doNotVisit` still runs the post procedures on the whole literal.
+        let e = if self.simp_literal_head(e).is_some_and(|head| !ctx.unfold.contains(&head)) {
+            match self.dsimp_post(ctx, e)? {
+                Step::Done(r) => return Ok(r.expr),
+                Step::Visit(r) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
+                Step::Continue(Some(r)) => r.expr,
+                Step::Continue(None) => return Ok(e),
+            }
+        } else {
+            e
+        };
+        if self.m.is_proof(e) {
+            return Ok(e);
+        }
         let e1 = match self.m.st_ref().get(e) {
             E::App(..) => {
                 let (f, args) = self.m.st_ref().app_args(e);
@@ -3456,32 +3490,39 @@ impl<C: Core> Elab<C> {
             }
             _ => e,
         };
-        // post: `rfl` lemmas, the literal `dsimprocs` (a `done` step), then reduction.
-        if let Some(r) = self.rewrite(ctx, e1, true, true)? {
-            return self.dsimp_go(ctx, r.expr, depth + 1, cache);
-        }
-        if let Some(v) = self.lit_dsimproc(ctx, e1) {
-            return Ok(v);
-        }
-        if let Some(v) = self.reduce_ctor_idx(ctx, e1) {
-            return Ok(v);
-        }
-        let e1 = match if ctx.wf_param { self.wf_param_post(e1)? } else { None } {
-            Some((x, true)) => return Ok(x),
-            Some((x, false)) => x,
-            None => e1,
-        };
-        let e1 = match self.lean_dsimproc(ctx, e1, true)? {
-            Some(Step::Done(r)) => return Ok(r.expr),
-            Some(Step::Visit(r)) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
-            Some(Step::Continue(Some(r))) => r.expr,
-            _ => e1,
+        let e1 = match self.dsimp_post(ctx, e1)? {
+            Step::Done(r) => return Ok(r.expr),
+            Step::Visit(r) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
+            Step::Continue(Some(r)) => r.expr,
+            Step::Continue(None) => e1,
         };
         let e2 = self.reduce_step(ctx, e1)?;
         if e2 != e1 {
             return self.dsimp_go(ctx, e2, depth + 1, cache);
         }
         Ok(e1)
+    }
+
+    /// `dpostDefault`: reflexive rewrites and post dsimprocs.
+    fn dsimp_post(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Step> {
+        if let Some(r) = self.rewrite(ctx, e, true, true)? {
+            return Ok(Step::Visit(r));
+        }
+        if let Some(v) = self.lit_dsimproc(ctx, e) {
+            return Ok(Step::Done(SRes::same(v)));
+        }
+        if let Some(v) = self.reduce_ctor_idx(ctx, e) {
+            return Ok(Step::Done(SRes::same(v)));
+        }
+        if ctx.wf_param
+            && let Some((x, done)) = self.wf_param_post(e)?
+        {
+            if done {
+                return Ok(Step::Done(SRes::same(x)));
+            }
+            return Ok(self.lean_dsimproc(ctx, x, true)?.unwrap_or_else(|| Step::Continue(Some(SRes::same(x)))));
+        }
+        Ok(self.lean_dsimproc(ctx, e, true)?.unwrap_or(Step::Continue(None)))
     }
 
     // Simprocs.
@@ -4379,10 +4420,8 @@ impl<C: Core> Elab<C> {
         let mut replaced = Vec::new();
         for &x in hyps {
             self.m.set_lctx(lctx);
-            let (name, ty) = {
-                let d = self.m.fdecl(x);
-                (d.name, d.ty)
-            };
+            let name = self.m.local_name(lctx, x);
+            let ty = self.m.fdecl(x).ty;
             let ty = self.m.instantiate_mvars(ty);
             // A hypothesis is simplified without itself as a theorem (`eraseTheorem (.fvar fvarId)`).
             let fresh = ctx.erased.insert(super::simp_stats::OriginId::Fvar(x));
@@ -4524,7 +4563,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn replace_hyp_simp_result(&mut self, g: u32, x: u32, new_ty: Expr, hv: Expr) -> R<u32> {
         let d = self.m.mdecl(g);
         let (target, lctx) = (d.ty, d.lctx);
-        let name = self.m.fdecl(x).name;
+        let name = self.m.local_name(lctx, x);
         let target = self.m.instantiate_mvars(target);
         // `tryClear` of the old hypothesis fails when the target, another hypothesis or the new type (a simp
         // argument's proof may mention it) depends on it.
@@ -4610,10 +4649,8 @@ impl<C: Core> Elab<C> {
         let mut next_id = 0u64;
         let mut entries = Vec::new();
         for x in self.local_hyps() {
-            let (ty, name) = {
-                let d = self.m.fdecl(x);
-                (d.ty, d.name)
-            };
+            let ty = self.m.fdecl(x).ty;
+            let name = self.m.local_name(self.m.lctx(), x);
             if ctx.erased.contains(&super::simp_stats::OriginId::Fvar(x)) || !self.m.is_prop(ty) {
                 continue;
             }
@@ -4834,10 +4871,6 @@ impl<C: Core> Elab<C> {
             let t = self.m.fdecl(x).ty;
             let t = self.m.instantiate_mvars(t);
             let t2 = self.dsimp(ctx, t)?;
-            if t2 == t {
-                continue;
-            }
-            progress = true;
             if self.is_false(t2) {
                 let target = self.goal_type(g);
                 let u = self.m.get_level(target)?;
@@ -4847,13 +4880,16 @@ impl<C: Core> Elab<C> {
                 goals.remove(0);
                 return Ok(());
             }
-            g = self.replace_local_defeq(g, x, t2)?.1;
+            if t2 != t {
+                progress = true;
+                g = self.replace_local_defeq(g, x, t2)?.1;
+            }
         }
         goals[0] = g;
         if target {
             progress |= self.dsimp_target(ctx, goals)?;
         }
-        if !progress {
+        if !progress && ctx.cfg.fail_if_unchanged {
             return err("`dsimp` made no progress");
         }
         Ok(())
@@ -4871,7 +4907,11 @@ impl<C: Core> Elab<C> {
             goals.remove(0);
             return Ok(true);
         }
-        let (f, args) = self.m.st_ref().app_args(t2);
+        let mut target = t2;
+        while let E::MData(_, inner) = self.m.st_ref().get(target) {
+            target = inner;
+        }
+        let (f, args) = self.m.st_ref().app_args(target);
         if self.m.st_ref().is_const_of(f, self.m.k().eq) && args.len() == 3 && self.m.with_transparency(T::Reducible, |m| m.is_def_eq(args[1], args[2]))? {
             let v = self.mk_eq_refl(args[1])?;
             self.m.assign(g, v);
@@ -4891,19 +4931,13 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn tac_dsimp(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
-        let g = self.main_goal_pub(goals)?;
+        self.main_goal_pub(goals)?;
         let only = stx.arg(3).nargs() > 0;
         if Self::discharger(&stx.arg(2)).is_some() {
             return err("Tactic `dsimp` does not support the `discharger` option");
         }
         let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), super::simp_args::SimpKind::DSimp, goals)?;
-        if stx.arg(5).nargs() > 0 {
-            return self.dsimp_at(&mut ctx, &stx.arg(5), goals);
-        }
-        if !self.dsimp_target(&mut ctx, goals)? {
-            return err("`dsimp` made no progress");
-        }
-        Ok(())
+        self.dsimp_at(&mut ctx, &stx.arg(5), goals)
     }
 }
 

@@ -26,7 +26,7 @@ impl<C: Core> Elab<C> {
             if self.backtracking(&mut gs, |me, gs| me.tac_eq_refl(gs)).is_err() {
                 let label = self.m.st_ref().names.display(matcher).to_string();
                 self.delta_target(&[matcher], &label, &mut gs)?;
-                let g = self.heq_of_eq(gs[0])?;
+                let g = self.heq_of_eq(gs[0]);
                 // An explicit stack visits subgoals in the same order as subgoals.forM.
                 let mut pending = vec![(g, 0u32)];
                 while let Some((g, depth)) = pending.pop() {

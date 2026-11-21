@@ -323,15 +323,29 @@ impl<C: Core> Elab<C> {
         let at = stx.nargs() == 3;
         let f = self.core_macro_global(sc, if at { "Lean.throwErrorAt" } else { "Lean.throwError" });
         let msg = stx.arg(stx.nargs() - 1);
-        let msg = if msg.kind() == self.m.st().names.of("interpolatedStrKind") {
+        let msg = self.message_term_macro(msg, sc);
+        let args = if at { vec![stx.arg(1), msg] } else { vec![msg] };
+        self.core_macro_app(f, args)
+    }
+
+    pub(super) fn expand_named_error(&mut self, stx: &Syntax, decl: &str, name: Name, explicit_ref: bool) -> Syntax {
+        let sc = self.fresh_macro_scope();
+        let msg = stx.arg(stx.nargs().saturating_sub(1));
+        let msg = self.message_term_macro(msg, sc);
+        let name = self.quote_name(name);
+        let args = if explicit_ref { vec![stx.arg(1), name, msg] } else { vec![name, msg] };
+        let f = self.core_macro_global(sc, decl);
+        self.core_macro_app(f, args)
+    }
+
+    fn message_term_macro(&mut self, msg: Syntax, sc: u64) -> Syntax {
+        if msg.kind() == self.m.st().names.of("interpolatedStrKind") {
             let m = self.m.st().names.of("Lean.termM!_");
             let m = Syntax::node(m, vec![Syntax::atom("m!"), msg]);
             self.core_macro_paren(sc, m)
         } else {
             msg
-        };
-        let args = if at { vec![stx.arg(1), msg] } else { vec![msg] };
-        self.core_macro_app(f, args)
+        }
     }
 
     /// A quotation's `(e)`.

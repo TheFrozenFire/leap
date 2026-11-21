@@ -128,7 +128,7 @@ impl<C: Core> Elab<C> {
     /// named by its user name.
     fn split_wildcard_hyp(&mut self, g: u32) -> Option<crate::name::Name> {
         for x in self.nondep_prop_hyps(g) {
-            let n = self.m.fdecl(x).name;
+            let n = self.m.local_name(self.m.mdecl(g).lctx, x);
             let t = self.m.fdecl(x).ty;
             let t = self.m.instantiate_mvars(t);
             if self.find_split(t).is_some() && self.resolve_local(n).is_some_and(|(e, _)| self.m.fvar_id(e) == x) {
