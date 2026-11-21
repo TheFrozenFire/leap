@@ -245,11 +245,13 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.conv_unfold {
             for id in stx.arg(1).args() {
-                let g = self.main_goal(goals)?;
-                let (lhs, _) = self.conv_sides(g)?;
-                let mut ctx = self.unfold_ctx(id)?;
-                let r = self.simp_main(&mut ctx, lhs)?;
-                self.conv_apply_simp(r, goals)?;
+                self.with_ref(id, |el| {
+                    let goal = el.main_goal(goals)?;
+                    let (lhs, _) = el.conv_sides(goal)?;
+                    let (_, mut ctx) = el.unfold_subject(id, None)?;
+                    let result = el.simp_main(&mut ctx, lhs)?;
+                    el.conv_apply_simp(result, goals)
+                })?;
             }
             return Ok(());
         }

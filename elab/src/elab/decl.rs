@@ -1315,8 +1315,8 @@ impl<C: Core> Elab<C> {
         let fval = self.m.instantiate_mvars(fval);
         if self.m.st().ex.has_any_mvar(fty) || self.m.st().ex.has_mvar(fval) {
             self.log_predef_mvar_errors(fty, fval)?;
-            let which = if self.m.st().ex.has_any_mvar(fty) { "type" } else { "value" };
-            return err(format!("don't know how to synthesize placeholder in {which}: {}", self.show(if which == "type" { fty } else { fval })));
+            let (which, expr) = if self.m.st().ex.has_any_mvar(fty) { ("type", fty) } else { ("value", fval) };
+            return self.throw_msg(crate::md![format!("don't know how to synthesize placeholder in {which}: "), expr]);
         }
         let lparams = self.sort_level_params(&user_univs, &[fty, fval]);
         // Lean's `MutualClosure`: the function's local replaced by its constant, applied to the section
@@ -1532,8 +1532,11 @@ impl<C: Core> Elab<C> {
             let t = self.m.fdecl(self.m.fvar_id(a)).ty;
             self.unassigned_binders(t, &mut seen, &mut order);
             let t = self.m.instantiate_mvars(t);
-            if self.fvars_of(t).iter().any(|f| ids.contains(f)) {
-                return err(format!("invalid auto implicit argument {}, it depends on an explicitly provided argument", self.show(a)));
+            let deps = self.fvars_of(t);
+            if let Some(&x) = xs.iter().zip(&ids).find_map(|(x, id)| deps.contains(id).then_some(x)) {
+                return self.throw_msg(crate::md![
+                    "invalid auto implicit argument `", a, "`, it depends on explicitly provided argument `", x, "`",
+                ]);
             }
             order.push(Binder::FVar(a));
         }
