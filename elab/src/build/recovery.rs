@@ -7,17 +7,18 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::ExitStatus;
+use std::time::{Duration, Instant};
 
 const RECOVERY: &str = "LEAP_BUILD_RECOVERY";
 type Failures = BTreeMap<String, Failure>;
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Phase {
     Build,
     StandIn,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
 struct Position {
     module: String,
     phase: Phase,
@@ -27,17 +28,19 @@ struct Position {
 pub(super) enum Cause {
     Panic(String),
     Signal(i32),
+    Timeout,
 }
 
 impl Cause {
     pub fn stage(&self) -> &'static str {
-        match self { Self::Panic(_) => "panic", Self::Signal(_) => "crash" }
+        match self { Self::Panic(_) => "panic", Self::Signal(_) => "crash", Self::Timeout => "timeout" }
     }
 
     pub fn reason(&self) -> String {
         match self {
             Self::Panic(message) => message.clone(),
             Self::Signal(sig) => format!("build worker terminated by {}", ExitStatus::from_raw(*sig)),
+            Self::Timeout => format!("module exceeded {} seconds", MODULE_TIMEOUT.as_secs()),
         }
     }
 }
@@ -77,6 +80,29 @@ impl Drop for WorkDir {
     }
 }
 
+const MODULE_TIMEOUT: Duration = Duration::from_secs(600);
+
+fn wait_for_worker(worker: &mut Command, active: &Path) -> std::io::Result<(ExitStatus, bool)> {
+    if std::env::var_os("LEAP_BUILD_STRIPE").is_none() {
+        return Ok((worker.status()?, false));
+    }
+    let mut child = worker.spawn()?;
+    let mut previous = None;
+    let mut start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? { return Ok((status, false)); }
+        let position = fs::read(active).ok().and_then(|bytes| serde_json::from_slice::<Position>(&bytes).ok());
+        if position != previous {
+            previous = position;
+            start = Instant::now();
+        } else if previous.is_some() && start.elapsed() >= MODULE_TIMEOUT {
+            child.kill()?;
+            return Ok((child.wait()?, true));
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
 fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
     let mut failures = Failures::new();
     let active_file = work.join("active.json");
@@ -96,11 +122,11 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
         remove_if_present(&active_file)?;
         remove_if_present(&panic_file)?;
         fs::write(work.join("skips.json"), serde_json::to_vec(&failures)?)?;
-        let result = worker.status()?;
+        let (result, timed_out) = wait_for_worker(&mut worker, &active_file)?;
         let code = result.code().unwrap_or_else(|| 128 + result.signal().unwrap_or(0));
         // The runtime's diagnostic SIGSEGV handler exits with 128 + SIGSEGV.
         // A cancellation or an external kill still terminates the entire build.
-        let cause = match (result.signal(), result.code()) {
+        let cause = if timed_out { Cause::Timeout } else { match (result.signal(), result.code()) {
             (Some(libc::SIGABRT), _) | (None, Some(101)) if panic_file.exists() => Cause::Panic(fs::read_to_string(&panic_file)?),
             (Some(sig @ (libc::SIGSEGV | libc::SIGBUS | libc::SIGABRT | libc::SIGFPE | libc::SIGILL)), _) => Cause::Signal(sig),
             (None, Some(n)) if n == 128 + libc::SIGSEGV => Cause::Signal(libc::SIGSEGV),
@@ -108,7 +134,7 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
                 if !result.success() { eprintln!("file build worker terminated: {result}"); }
                 return Ok(code);
             }
-        };
+        }};
         let bytes = match fs::read(&active_file) {
             Ok(bytes) => bytes,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {

@@ -1555,18 +1555,7 @@ impl Meta {
             locals.entry(self.st.fvar_root(node.fvar)).or_insert(node.fvar);
             c = node.prev;
         }
-        self.replace_local_versions(&locals, e)
-    }
-
-    fn replace_local_versions(&mut self, locals: &FxHashMap<u32, u32>, e: Expr) -> Expr {
-        if locals.is_empty() || !self.st.has_fvar(e) { return e; }
-        self.st.replace(e, &mut |st, t, _| {
-            if !st.has_fvar(t) { return Some(t); }
-            if let E::FVar(x) = st.get(t) {
-                return Some(locals.get(&st.fvar_root(x)).map_or(t, |&local| st.fvar(local)));
-            }
-            None
-        })
+        self.st.remap_fvars(e, &locals)
     }
 
     /// Lean's `instantiateLCtxMVars`. Share the original prefix and retain each Lean FVarId,
@@ -1583,10 +1572,10 @@ impl Meta {
             let node = self.ctx_nodes[original.0 as usize];
             let decl = self.fvars[node.fvar as usize].clone();
             let ty = self.instantiate_mvars_in(prefix, decl.ty);
-            let ty = self.replace_local_versions(&changed, ty);
+            let ty = self.st.remap_fvars(ty, &changed);
             let val = decl.val.map(|v| {
                 let v = self.instantiate_mvars_in(prefix, v);
-                self.replace_local_versions(&changed, v)
+                self.st.remap_fvars(v, &changed)
             });
             if prefix == node.prev && ty == decl.ty && val == decl.val {
                 prefix = original;
@@ -1612,7 +1601,7 @@ impl Meta {
         let d = self.mdecl(m).clone();
         let (ctx, changes) = self.instantiate_lctx_mvars(d.lctx);
         let ty = self.instantiate_mvars_in(ctx, d.ty);
-        let ty = self.replace_local_versions(&changes, ty);
+        let ty = self.st.remap_fvars(ty, &changes);
         if ctx != d.lctx || ty != d.ty {
             self.redeclare_mvar(m, ty, ctx, d.kind, d.depth, d.user_name);
         }
