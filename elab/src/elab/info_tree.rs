@@ -383,11 +383,13 @@ impl<C: Core> Elab<C> {
 
     /// `Term.mkBodyInfo`'s node around the elaboration of a definition's body `stx`.
     pub(crate) fn with_body_info(&mut self, stx: &Syntax, f: impl FnOnce(&mut Self) -> R<Expr>) -> R<Expr> {
-        self.with_info_context(
-            f,
-            |_, &e| Made::Node(Info::Body { stx: stx.clone(), value: Some(e) }),
-            |_| Info::Body { stx: stx.clone(), value: None },
-        )
+        self.with_save_parent_decl_info_context(self.decl_name, |me| {
+            me.with_info_context(
+                f,
+                |_, &e| Made::Node(Info::Body { stx: stx.clone(), value: Some(e) }),
+                |_| Info::Body { stx: stx.clone(), value: None },
+            )
+        })
     }
 
     /// `runTactic`'s `withTacticInfoContext tacticCode`: the info node of the `by` block `stx` solving goal `m`.
