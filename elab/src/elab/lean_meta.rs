@@ -2793,6 +2793,11 @@ impl<C: Core> Elab<C> {
         self.capture_message(text.into(), &msg.roots(), |rt, text| boundary::throw_action(rt, text, &msg))
     }
 
+    pub(super) fn app_ambiguity(&mut self, messages: &[crate::meta::ErrMsg]) -> crate::meta::ErrMsg {
+        let text = format!("Ambiguous term with {} possible interpretations", messages.len());
+        self.capture_message(text.into(), &[], |rt, _| boundary::ambiguity_action(rt, messages))
+    }
+
     pub(crate) fn with_message_hint(
         &mut self, msg: crate::meta::ErrMsg, reference: Stx, text: String, suggestions: Vec<crate::meta::HintSuggestion>,
     ) -> crate::meta::ErrMsg {

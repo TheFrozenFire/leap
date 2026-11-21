@@ -264,6 +264,10 @@ def throwInductiveCtorLevel (name : Name) (e type : Expr) : MetaM Unit := do
 def raiseDiagnostic (data : MessageData) : MetaM Unit := do
   throw <| .error (← getRef) data
 
+/-- Each interpretation carries the context of its successful elaboration branch. -/
+def throwAppAmbiguity (interpretations : Array MessageData) : MetaM Unit := do
+  throwError "Ambiguous term{indentD (← getRef)}\nPossible interpretations:{toMessageList interpretations}"
+
 /-- Construct a native edit using Lean's source ranges and pretty printer. -/
 def nativeHintSuggestion (replacement : Lean.Meta.Tactic.TryThis.SuggestionText) (span? : Option (Nat × Nat))
     (previewSpan? : Option Syntax) (title? : Option String) (label? : Option Name) (noDiff : Bool) : Hint.Suggestion := {

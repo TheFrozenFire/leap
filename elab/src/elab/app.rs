@@ -391,9 +391,13 @@ impl<C: Core> Elab<C> {
             // Prefer alternatives whose pending problems can all be solved.
             let mut good = Vec::new();
             for &i in &ok {
+                let e = *results[i].0.as_ref().unwrap();
+                if !matches!(self.m.st_ref().get(e), E::MVar(_)) {
+                    good.push(i);
+                    continue;
+                }
                 let snap = results[i].1.as_ref().unwrap().clone();
                 self.goto_elab(&base, &snap);
-                let e = *results[i].0.as_ref().unwrap();
                 let fine = self.synthesize(Postpone::Yes).is_ok() && {
                     let e2 = self.m.instantiate_mvars(e);
                     !(matches!(self.m.st().get(e2), E::MVar(m) if matches!(self.synth.get(&m), Some(SynthKind::Coe { .. }))))
@@ -408,13 +412,14 @@ impl<C: Core> Elab<C> {
                 self.goto_elab(&base, snap.as_ref().unwrap());
                 return r;
             }
-            let pick = if good.len() > 1 { good } else { ok };
             let mut fully = Vec::new();
-            for &i in &pick {
-                let snap = results[i].1.as_ref().unwrap().clone();
-                self.goto_elab(&base, &snap);
-                if self.synthesize(Postpone::No).is_ok() {
-                    fully.push(i);
+            if !good.is_empty() {
+                for &i in &ok {
+                    let snap = results[i].1.as_ref().unwrap().clone();
+                    self.goto_elab(&base, &snap);
+                    if self.synthesize(Postpone::No).is_ok() {
+                        fully.push(i);
+                    }
                 }
             }
             self.restore_elab(&base);
@@ -423,7 +428,18 @@ impl<C: Core> Elab<C> {
                 self.goto_elab(&base, snap.as_ref().unwrap());
                 return r;
             }
-            return err(format!("ambiguous, possible interpretations: {}", pick.len()));
+            let interpretations = if fully.is_empty() { &ok } else { &fully };
+            let mut messages = Vec::with_capacity(interpretations.len());
+            for &i in interpretations {
+                let (result, branch) = &results[i];
+                self.goto_elab(&base, branch.as_ref().unwrap());
+                let expr = *result.as_ref().unwrap();
+                let ty = self.m.infer(expr);
+                let message = ty.map(|ty| self.msg(crate::md![expr, " : ", ty]));
+                self.restore_elab(&base);
+                messages.push(message?);
+            }
+            return self.with_ref(f, |me| Err(Ex::Error(me.app_ambiguity(&messages))));
         }
         // All failed: report the first error.
         self.restore_elab(&base);
