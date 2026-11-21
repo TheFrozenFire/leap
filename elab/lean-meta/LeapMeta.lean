@@ -587,7 +587,7 @@ def FrameSpec.termContext (s : FrameSpec) : Term.Context :=
   let sectionFVars := s.sectionFVars.foldl (init := {}) fun m (n, e) => m.insert n e
   { declName? := s.declName?, macroStack := s.macroStack, fixedTermElabs := s.fixedTermElabs,
     mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
-    heedElabAsElim := s.heedElabAsElim, saveRecAppSyntax, inPattern := s.inPattern, implicitLambda := !s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
+    heedElabAsElim := s.heedElabAsElim, saveRecAppSyntax := s.saveRecAppSyntax, inPattern := s.inPattern, implicitLambda := !s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
     isMetaSection := s.isMetaSection, sectionVars, sectionFVars, checkDeprecated := s.checkDeprecated
     autoBoundImplicitContext := s.autoBoundVars?.map fun xs =>
       { autoImplicitEnabled := autoImplicit.get s.opts, boundVariables := xs.toPArray' } }
