@@ -1746,20 +1746,22 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     rt.host.elab().info_readers += 1;
     let r = super::env::with_forwarded_declarations(rt, consts0, |rt| {
         super::overlay::with(rt, unsafe { ctor_get(state.0, 0) }, |rt| {
-            super::options::with_native_from(rt, outer_options, opts, |rt| {
-                let el = rt.host.elab();
-                if let Err(ex) = el.elab_nested_command(stx) {
-                    if let crate::meta::Ex::Error(_) = ex && let Some(report) = el.m.take_kernel_report() {
-                        return Ok(Some(report));
+            super::env::with_forwarded_extensions(rt, unsafe { ctor_get(state.0, 0) }, |rt| {
+                super::options::with_native_from(rt, outer_options, opts, |rt| {
+                    let el = rt.host.elab();
+                    if let Err(ex) = el.elab_nested_command(stx) {
+                        if let crate::meta::Ex::Error(_) = ex && let Some(report) = el.m.take_kernel_report() {
+                            return Ok(Some(report));
+                        }
+                        el.with_ref(&stx.to_syntax(), |el| el.log_exception(&ex))?;
                     }
-                    el.with_ref(&stx.to_syntax(), |el| el.log_exception(&ex))?;
-                }
-                Ok(None)
+                    Ok(None)
+                })
             })
         })
     });
     rt.host.elab().info_readers -= 1;
-    let r = r?;
+    let (r, states) = r?;
     // The parser state changes as the command returns (`elabCommand`): what it registered is in force for the Lean
     // code's next commands and for the native elaborator's.
     let e = rt.host.elab();
@@ -1781,7 +1783,7 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
     // that goes back to an earlier environment drops it, as it drops what Lean code adds (`withoutModifyingEnv`, a
     // docstring's examples). Lean code's parser extension takes up the syntax it declared.
     let added: Vec<crate::name::Name> = rt.host.elab().effects.consts[consts0..].iter().map(|c| c.name).collect();
-    super::env::forwarded_constants(rt, before, &added, s_ref);
+    super::env::forwarded_effects(rt, before, &added, states, s_ref);
     if !rt.host.forwarded_parser_entries.is_empty() {
         let entries = rt.host.forwarded_parser_entries.clone();
         for &e in &entries {
