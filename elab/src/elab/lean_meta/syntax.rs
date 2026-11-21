@@ -143,9 +143,13 @@ pub fn to_lean<C: Core>(h: &mut MetaHost<C>, s: &Stx) -> O {
         Node::Atom(a) => mk(2, &[info_to_lean(h, s.1), mk_string(a)]),
         Node::Ident(n, pre) => {
             let val = lean_name(h, *n);
-            let raw_s = h.elab().m.st_ref().names.display(*n);
-            let len = raw_s.len();
-            let raw = mk(0, &[mk_string(&raw_s), bx(0), bx(len)]);
+            let raw = match s.1 {
+                Info::Orig { pos, end, .. } => super::parser::substring(h.source, pos, end),
+                _ => {
+                    let text = h.elab().m.st_ref().names.display(*n);
+                    mk(0, &[mk_string(&text), bx(0), bx(text.len())])
+                }
+            };
             let pres = pre
                 .iter()
                 .map(|p| match p {
