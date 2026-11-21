@@ -565,7 +565,8 @@ impl<C: Core> Elab<C> {
                 return Ok(());
             }
             self.restore_elab(&s);
-            return self.tac_omega(goals);
+            let config = self.omega_config(&stx.arg(1), goals)?;
+            return self.tac_omega(goals, config);
         }
         if k == kk.tactic_rcases {
             return self.tac_rcases(stx, goals);
@@ -2100,7 +2101,7 @@ impl<C: Core> Elab<C> {
         if self.backtracking(goals, simp_arith).is_ok() {
             return Ok(());
         }
-        self.backtracking(goals, |me, gs| me.tac_omega(gs))
+        self.backtracking(goals, |me, gs| me.tac_omega(gs, Default::default()))
     }
 
     /// `Init.Data.Range.Polymorphic.GetElemTactic`'s extension: range membership rewrites, `Vector.size`

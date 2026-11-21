@@ -1170,6 +1170,13 @@ def rewriteConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover 
     let config ← run.run { elaborator := ``Tactic.evalRewriteSeq, recover } |>.run' { goals }
     return (config.transparency, config.offsetCnstrs, config.occs)
 
+def omegaConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
+    IO (Out (Bool × Bool × Bool × Bool)) :=
+  runFrame s do
+    let run := Tactic.Omega.elabOmegaConfig cfg
+    let config ← run.run { elaborator := ``Tactic.Omega.evalOmega, recover } |>.run' { goals }
+    return (config.splitDisjunctions, config.splitNatSub, config.splitNatAbs, config.splitMinMax)
+
 def elabSimpConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (kind : Tactic.SimpKind)
     (recover : Bool) : IO (Out (Simp.Config × Options)) :=
   runFrame s do
