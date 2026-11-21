@@ -214,7 +214,8 @@ impl<C: Core> Elab<C> {
                 _ => None,
             }).collect();
             let mut cs: Vec<Name> = if pres.is_empty() {
-                self.resolve_global(n).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(c, _)| c).collect()
+                self.with_ref(&id, |me| me.resolve_global_logged(me.scope.ns, n))?
+                    .into_iter().filter(|(_, fs)| fs.is_empty()).map(|(c, _)| c).collect()
             } else {
                 pres
             };
@@ -255,11 +256,11 @@ impl<C: Core> Elab<C> {
             let saved = self.scope.clone();
             let r = (|| {
                 self.process_open(&stx.arg(1))?;
-                self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
+                self.scope.sync(&mut self.m);
                 self.elab_term(&stx.arg(3), expected, true, true)
             })();
             self.scope = saved;
-            self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
+            self.scope.sync(&mut self.m);
             return r;
         }
         if k == kk.term_clear {

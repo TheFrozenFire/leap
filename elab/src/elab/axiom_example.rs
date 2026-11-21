@@ -28,7 +28,7 @@ impl<C: Core> Elab<C> {
         }
         let saved_univs = std::mem::replace(&mut self.level_names, user_univs.clone());
         let scope = self.scope.clone();
-        self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
+        scope.sync(&mut self.m);
         let lctx = self.m.lctx();
         let before = self.aux_decls.len();
         let r = self.axiom_type(&d.arg(2), &user_univs);
@@ -134,7 +134,7 @@ impl<C: Core> Elab<C> {
         let namespaces = self.new_namespaces.len();
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
-        self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
+        scope.sync(&mut self.m);
         // An example's constants, metadata and native caches live in a discarded environment branch.
         let env = self.m.realization_environment(false);
         let inner = self.m.fork_realization(&env);

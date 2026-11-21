@@ -61,6 +61,7 @@ impl Info {
         self.congr_thms.clear();
         self.refl_lemmas.clear();
         self.monotone_lemmas.clear();
+        self.unification_hints = UnificationHints::default();
         self.match_patterns.clear();
         self.coes.clear();
         self.aliases.clear();
@@ -98,6 +99,7 @@ impl Info {
             }
             Added::Refl(n, keys) => self.refl_lemmas.push_back((n, keys)),
             Added::Monotone(n, keys) => self.monotone_lemmas.push_back((n, keys)),
+            Added::UnificationHint(entry) => self.unification_hints.push(entry),
             Added::MatchPattern(n) => {
                 self.match_patterns.insert(n);
             }
@@ -358,6 +360,11 @@ impl Info {
                     self.added.push((module, Added::Monotone(*name, keys)));
                 }
             }
+            Record::UnificationHint { name, keys: ks, scope } => {
+                let keys = keys(names, &mut self.big_lits, ks);
+                let entry = UnificationHintEntry { name: *name, scope: *scope, keys };
+                self.added.push((module, Added::UnificationHint(entry)));
+            }
             Record::Eqns { name, thms } => self.added.push((module, Added::Eqns(*name, thms.clone()))),
             Record::NoIndex { name, inv, keys: kss } => {
                 let keys = kss.iter().map(|ks| keys(names, &mut self.big_lits, ks)).collect();
@@ -392,7 +399,7 @@ impl Info {
                     Tag::Meta | Tag::Noncomputable | Tag::CtorElim | Tag::MatcherLike => {}
                 }
             }
-            Record::FunIndInfo { .. } | Record::CongrKinds { .. } | Record::UnificationHint { .. } | Record::Macro { .. }
+            Record::FunIndInfo { .. } | Record::CongrKinds { .. } | Record::Macro { .. }
             | Record::TermElab { .. } | Record::DeprecatedArg { .. } | Record::GrindSymbolPrio { .. } | Record::GrindEmatch { .. }
             | Record::GrindExt { .. } | Record::GrindCases { .. } | Record::GrindInj { .. } | Record::GrindFunCC { .. } => {}
         }
@@ -581,6 +588,7 @@ impl Clone for Info {
             ext_theorems: self.ext_theorems.clone(),
             refl_lemmas: self.refl_lemmas.clone(),
             monotone_lemmas: self.monotone_lemmas.clone(),
+            unification_hints: self.unification_hints.clone(),
             congr_thms: self.congr_thms.clone(),
             no_index_keys: self.no_index_keys.clone(),
             defeq: self.defeq.clone(),

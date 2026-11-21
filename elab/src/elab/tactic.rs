@@ -335,11 +335,11 @@ impl<C: Core> Elab<C> {
             let saved = self.scope.clone();
             let r = (|| {
                 self.process_open(&stx.arg(1))?;
-                self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
+                self.scope.sync(&mut self.m);
                 self.eval_tactic(&stx.arg(3), goals)
             })();
             self.scope = saved;
-            self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
+            self.scope.sync(&mut self.m);
             return r;
         }
         if k == kk.tactic_congr {
