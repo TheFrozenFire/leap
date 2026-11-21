@@ -818,10 +818,23 @@ pub struct DepthScope {
     allow_level_assign: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone)]
 pub struct Postponed {
     pub lhs: Level,
     pub rhs: Level,
+    /// The source reference and defeq context of a constraint read from `Meta.State`.
+    pub(crate) origin: Option<Rc<PostponedOrigin>>,
+}
+
+pub(crate) struct PostponedOrigin {
+    pub reference: lean_rt::obj::Obj,
+    pub context: lean_rt::obj::Obj,
+}
+
+impl std::fmt::Debug for Postponed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Postponed").field("lhs", &self.lhs).field("rhs", &self.rhs).finish_non_exhaustive()
+    }
 }
 
 pub struct Meta {
@@ -2076,7 +2089,7 @@ impl Meta {
         }
     }
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {
-        self.postponed.push(Postponed { lhs, rhs });
+        self.postponed.push(Postponed { lhs, rhs, origin: None });
     }
     pub fn take_postponed(&mut self) -> Vec<Postponed> {
         std::mem::take(&mut self.postponed)
