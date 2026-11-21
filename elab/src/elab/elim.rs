@@ -1,5 +1,6 @@
 //! Eliminator-like applications (Lean's `elabAsElim` / `ElabElim`): recursors, `casesOn`/`recOn`/`brecOn` and
 //! `@[elab_as_elim]` functions get their motive from the expected type by abstracting the discriminants.
+use crate::meta::kabstract::Occurrences;
 use crate::core::Core;
 use super::app::{Arg, NamedArg};
 use super::Elab;
@@ -272,7 +273,7 @@ impl<C: Core> Elab<C> {
                 }
                 for &v in vals.iter().rev() {
                     let v = self.m.instantiate_mvars(v);
-                    let body = self.m.kabstract(expected, v)?;
+                    let body = self.m.kabstract(expected, v, &Occurrences::All)?;
                     let vt = self.m.infer(v)?;
                     let vt = self.m.instantiate_mvars(vt);
                     let x = self.fresh_binder_name();
@@ -292,7 +293,7 @@ impl<C: Core> Elab<C> {
             let mut mval = expected;
             for &d in discrs.iter().rev() {
                 let d = self.m.instantiate_mvars(d);
-                let body = self.m.kabstract(mval, d)?;
+                let body = self.m.kabstract(mval, d, &Occurrences::All)?;
                 let dt = self.m.infer(d)?;
                 let dt = self.m.instantiate_mvars(dt);
                 let x = self.fresh_binder_name();

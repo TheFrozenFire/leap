@@ -18,10 +18,12 @@ impl<C: Core> Elab<C> {
         let all = crate::env::Block::of(names[0], names.clone());
         let mut out = None;
         for p in clique {
+            let kind = AuxKind::Def(Hints::Opaque);
+            let exported = self.clique_export(p.name, kind, clique.len());
             if p.name == target {
-                out = Some(Elaborated { all: all.clone(), lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints: Some(Hints::Opaque), as_is: clique.len() > 1, groups: Vec::new() });
+                out = Some(Elaborated { all: all.clone(), lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: p.kind, aux_before: self.aux_decls.len(), hints: Some(Hints::Opaque), exported, groups: Vec::new() });
             } else {
-                self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind: AuxKind::Def(Hints::Opaque), exported: self.clique_export(p.name, AuxKind::Def(Hints::Opaque), clique.len()), unsafe_: true, partial: false, all: all.clone() }, None, None);
+                self.add_aux_decl(AuxDecl { name: p.name, lparams: p.lparams.clone(), ty: p.ty, value: p.value, kind, exported, unsafe_: true, partial: false, all: all.clone() }, None, None);
             }
         }
         // One mutual declaration: one `addDecl`, one `compileDecl`.

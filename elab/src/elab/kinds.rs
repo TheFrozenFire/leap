@@ -89,6 +89,7 @@ kinds! {
     let_opt_used_only = "Lean.Parser.Term.letOptUsedOnly",
     let_opt_zeta = "Lean.Parser.Term.letOptZeta",
     let_opt_generalize = "Lean.Parser.Term.letOptGeneralize",
+    opt_config = "Lean.Parser.Tactic.optConfig",
     let_config = "Lean.Parser.Term.letConfig",
     let_mvar = "Lean.Parser.Term.letMVar",
     nomatch = "Lean.Parser.Term.nomatch",

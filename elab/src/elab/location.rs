@@ -33,7 +33,10 @@ impl<C: Core> Elab<C> {
             let e = el.without_recover(|el| el.elab_term_for_apply(hyp, Postpone::No))?;
             match el.m.st_ref().get(e) {
                 E::FVar(x) => Ok(x),
-                _ => err(format!("Unexpected term `{}`; expected single reference to variable", el.show(e))),
+                _ => {
+                    let text = format!("Unexpected term `{}`; expected single reference to variable", el.show(e));
+                    Err(el.rewrite_error(crate::meta::LeanThrow::LocationFVar, vec![e], text))
+                }
             }
         })
     }

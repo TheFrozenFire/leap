@@ -1,6 +1,7 @@
 //! Dispatch on syntax kinds, and the builtin notations: literals, sorts,
 //! ascriptions, anonymous constructors, coercion arrows and the `binop%`
 //! family (Lean's `BuiltinNotation.lean` and `Extra.lean`).
+use crate::meta::kabstract::Occurrences;
 use crate::core::Core;
 use super::app::Arg;
 use super::{Elab, Postpone};
@@ -815,9 +816,9 @@ impl<C: Core> Elab<C> {
         let (alpha, mut lhs, mut rhs) = (args[0], args[1], args[2]);
         match expected {
             Some(et) => {
-                let mut abst = self.m.kabstract(et, rhs)?;
+                let mut abst = self.m.kabstract(et, rhs, &Occurrences::All)?;
                 if self.m.st().ex.lbr(abst) == 0 {
-                    abst = self.m.kabstract(et, lhs)?;
+                    abst = self.m.kabstract(et, lhs, &Occurrences::All)?;
                     if self.m.st().ex.lbr(abst) == 0 {
                         return err("invalid `▸` notation, the expected type does not mention either side of the equality");
                     }
@@ -832,7 +833,7 @@ impl<C: Core> Elab<C> {
                     // `rhs` in `h`'s own type: `heq` applied to `h` too.
                     Err(ex @ crate::meta::Ex::Error(_)) => {
                         let hty = self.m.infer(h0)?;
-                        let hta = self.m.kabstract(hty, rhs)?;
+                        let hta = self.m.kabstract(hty, rhs, &Occurrences::All)?;
                         if self.m.st().ex.lbr(hta) == 0 {
                             return Err(ex);
                         }
@@ -880,9 +881,9 @@ impl<C: Core> Elab<C> {
             None => {
                 let h = self.elab(&stx.arg(2), None)?;
                 let hty = self.m.infer(h)?;
-                let mut abst = self.m.kabstract(hty, lhs)?;
+                let mut abst = self.m.kabstract(hty, lhs, &Occurrences::All)?;
                 if self.m.st().ex.lbr(abst) == 0 {
-                    abst = self.m.kabstract(hty, rhs)?;
+                    abst = self.m.kabstract(hty, rhs, &Occurrences::All)?;
                     if self.m.st().ex.lbr(abst) == 0 {
                         return err("invalid `▸` notation, the equality is not mentioned in the type");
                     }
