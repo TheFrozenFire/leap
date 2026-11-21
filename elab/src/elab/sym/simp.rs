@@ -538,14 +538,14 @@ impl<C: Core> Elab<C> {
         Ok(SymRes::step_cd(rhs, proof, cd).or_cd(any_cd))
     }
 
-    fn binding_body(&mut self, t: Expr) -> R<Expr> {
+    pub(in crate::elab) fn binding_body(&mut self, t: Expr) -> R<Expr> {
         match self.m.st_ref().get(t) {
             E::Pi(_, _, _, b) => Ok(b),
             _ => err("congruence theorem: binder expected"),
         }
     }
 
-    fn binding_domain(&mut self, t: Expr) -> R<Expr> {
+    pub(in crate::elab) fn binding_domain(&mut self, t: Expr) -> R<Expr> {
         match self.m.st_ref().get(t) {
             E::Pi(_, _, d, _) => Ok(d),
             _ => err("congruence theorem: binder expected"),
@@ -553,7 +553,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `Simp.removeUnnecessaryCasts`: arguments `Eq.rec a rfl` and `Eq.ndrec a rfl` replaced by `a`.
-    fn remove_unnecessary_casts(&mut self, e: Expr) -> Expr {
+    pub(in crate::elab) fn remove_unnecessary_casts(&mut self, e: Expr) -> Expr {
         let (f, args) = self.m.st_ref().app_args(e);
         let mut args = args.to_vec();
         let mut modified = false;
@@ -648,18 +648,8 @@ impl<C: Core> Elab<C> {
             }
             return Ok(CongrInfo::Interlaced(Rc::new(kinds.iter().map(|&k| k == Kind::Eq).collect())));
         }
-        if let E::Const(c, us) = self.m.st_ref().get(f) {
-            // `mkCongrSimpForConst?`: the realized `f.congr_simp`.
-            self.realize_congr_simp(f)?;
-            let name = self.m.st().names.str(c, "congr_simp");
-            if self.m.find(name).is_some()
-                && let Some((head, _)) = self.congr_simp_generic_head(c)
-                && Self::congr_kinds(&self.param_deps(head, usize::MAX)) == kinds
-            {
-                let proof = self.m.st().cnst_l(name, us);
-                let ty = self.m.infer(proof)?;
-                return Ok(CongrInfo::Theorem(proof, ty, Rc::new(kinds)));
-            }
+        if let Some((proof, ty)) = self.global_simp_congr(f, &kinds)? {
+            return Ok(CongrInfo::Theorem(proof, ty, Rc::new(kinds)));
         }
         let backs: Vec<Vec<usize>> = infos.iter().map(|p| p.back.clone()).collect();
         let saved = self.m.lctx();

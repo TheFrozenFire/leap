@@ -1938,13 +1938,7 @@ impl Meta {
         if self.eval_nat(e).is_some_and(|v| v == BigUint::default()) {
             return lit;
         }
-        let nat = self.st.cnst(self.k.nat, &[]);
-        let add = self.st.cnst(self.k.inst_add_nat, &[]);
-        let inst = self.st.cnst(self.k.inst_hadd, &[crate::level::LevelStore::ZERO]);
-        let inst = self.st.apps(inst, &[nat, add]);
-        let z = crate::level::LevelStore::ZERO;
-        let hadd = self.st.cnst(self.k.hadd, &[z, z, z]);
-        self.st.apps(hadd, &[nat, nat, nat, inst, e, lit])
+        crate::core::Core::mk_nat_add(self, e, lit)
     }
     fn defeq_offset(&mut self, s: Expr, t: Expr) -> R<LB> {
         if self.cfg.no_offset {

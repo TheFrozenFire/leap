@@ -467,14 +467,8 @@ impl Meta {
             let inner = if k == 1 {
                 a
             } else {
-                let zero = crate::level::LevelStore::ZERO;
-                let nat = self.st.cnst(self.k.nat, &[]);
-                let inst_add = self.st.cnst(self.k.inst_add_nat, &[]);
-                let inst_hadd = self.st.cnst(self.k.inst_hadd, &[zero]);
-                let inst = self.st.apps(inst_hadd, &[nat, inst_add]);
-                let add = self.st.cnst(self.k.hadd, &[zero; 3]);
-                let lit = self.st.nat_lit(k - 1);
-                self.st.apps(add, &[nat, nat, nat, inst, a, lit])
+                let lit = self.mk_nat_lit(BigUint::from(k - 1));
+                crate::core::Core::mk_nat_add(self, a, lit)
             };
             return self.st.app(s, inner);
         }

@@ -7,6 +7,7 @@
 //! then its parts are simplified (congruence), then the `post` procedures run (rewriting with
 //! lemmas and post simprocs), and the result is simplified again until nothing changes.
 use super::Elab;
+use super::congr_simp::SimpCongrTheorem;
 use super::lean_meta::traces::Part as TracePart;
 use crate::syntax::Syntax;
 use crate::core::Core;
@@ -311,6 +312,8 @@ pub struct SimpCtx {
     cache: FxHashMap<Expr, SRes>,
     /// `Simp.State.dsimpCache`: structural transformation results shared by this simp run.
     dsimp_cache: FxHashMap<Expr, Expr>,
+    /// Simp's automatically generated congruence theorems, keyed by their function.
+    congr_cache: FxHashMap<Expr, Option<std::rc::Rc<SimpCongrTheorem>>>,
     /// Each term's key in `cache`.
     alpha_keys: FxHashMap<Expr, Expr>,
     pub(super) steps: u32,
@@ -365,6 +368,7 @@ impl SimpCtx {
             in_dsimp: false,
             cache: FxHashMap::default(),
             dsimp_cache: FxHashMap::default(),
+            congr_cache: FxHashMap::default(),
             alpha_keys: FxHashMap::default(),
             steps: 0,
             stats: Default::default(),
@@ -483,12 +487,27 @@ impl<C: Core> Elab<C> {
         ctx.steps = 0;
         ctx.cache.clear();
         ctx.dsimp_cache.clear();
+        ctx.congr_cache.clear();
+        self.simp_catching_runtime(ctx, e)
+    }
+
+    pub(crate) fn simp_catching_runtime(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         // `withCatchingRuntimeEx`: a failure reports the diagnostics; a runtime one is nested in a `simp` error.
         match self.simp(ctx, e) {
             Err(ex) if ctx.cfg.catch_runtime && !crate::stack::exceeded() => {
                 self.report_simp_diag(&ctx.stats.diag)?;
                 match &ex {
-                    Ex::Error(m) if ex.is_runtime() => err(format!("Tactic `simp` failed with a nested error:\n{}", m.as_str())),
+                    Ex::Error(m) if ex.is_runtime() => {
+                        use crate::meta::msg_data::MsgData;
+                        let tag = if m.contains(crate::meta::MAX_REC_DEPTH_MESSAGE) {
+                            "nested.runtime.maxRecDepth"
+                        } else {
+                            "nested.runtime.maxHeartbeats"
+                        };
+                        let tag = self.m.n(tag);
+                        let message = crate::md!["Tactic `simp` failed with a nested error:\n", m.as_str()];
+                        self.throw_msg(MsgData::Tagged(tag, Box::new(message)))
+                    }
                     _ => Err(ex),
                 }
             }
@@ -1277,11 +1296,6 @@ impl<C: Core> Elab<C> {
                 {
                     return Ok(r);
                 }
-                // `congrDefault`'s `mkCongrSimp?`, through the global `f.congr_simp` under `congrConsts`.
-                if ctx.cfg.congr_consts {
-                    let f = self.m.st_ref().app_args(e).0;
-                    self.realize_congr_simp(f)?;
-                }
                 self.simp_app(ctx, e)
             }
             E::Lam(..) => self.with_parent(ctx, e, |me, ctx| me.simp_lambda(ctx, e)),
@@ -1607,16 +1621,32 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// `congr`: Lean's automatic congruence for applications (`simpAppUsingCongr`); arguments the
-    /// auto-generated congruence theorem would cast or resynthesize are not supported.
+    /// Lean's `congrDefault`: try an automatic congruence theorem, then simplify its
+    /// resulting application head. Without a theorem, simplify the application spine.
     fn simp_app(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         let (f, args) = self.m.st_ref().app_args(e);
-        let infos = self.param_deps(f, args.len());
-        let full = self.param_deps(f, usize::MAX);
-        let kinds = Self::congr_kinds(&full);
-        if !kinds.iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) {
-            return self.simp_app_auto(ctx, e, &args, &infos, &kinds);
+        let theorem = if let Some(thm) = ctx.congr_cache.get(&f) {
+            thm.clone()
+        } else {
+            let thm = self.simp_congr_theorem(f, ctx.cfg.congr_consts)?.map(std::rc::Rc::new);
+            ctx.congr_cache.insert(f, thm.clone());
+            thm
+        };
+        if let Some(thm) = theorem
+            && thm.kinds.len() == args.len()
+            && let Some(result) = self.simp_app_auto(ctx, e, f, &args, &thm)?
+        {
+            let (f, args) = self.m.st_ref().app_args(result.expr);
+            let mut head = self.simp(ctx, f)?;
+            if self.eqv(ctx, head.expr, f) {
+                return Ok(result);
+            }
+            for &arg in &args {
+                head = self.congr_fun_res(head, arg)?;
+            }
+            return self.trans(result, head);
         }
+        let infos = self.param_deps(f, args.len());
         self.with_parent(ctx, e, |me, ctx| me.simp_app_using_congr(ctx, f, &args, &infos))
     }
 
@@ -1697,92 +1727,103 @@ impl<C: Core> Elab<C> {
         Ok(SRes { expr: e2, proof: Some(proof) })
     }
 
-    /// Lean's `tryAutoCongrTheorem?`: fixed arguments `dsimp`ed, `eq` arguments simplified,
-    /// propositions kept, `Decidable` instances depending on changed arguments resynthesized. The
-    /// proof rewrites one argument at a time, by `congrArg`, or by `Eq.ndrec` with the dependent
-    /// instances quantified and equated by `Subsingleton.elim`.
-    fn simp_app_auto(&mut self, ctx: &mut SimpCtx, e: Expr, args: &[Expr], infos: &[ParamDeps], kinds: &[Kind]) -> R<SRes> {
-        let (f, _) = self.m.st_ref().app_args(e);
-        // `tryAutoCongrTheorem?` has no theorem for more arguments than the function's type shows (an over-applied
-        // `dite` of functions); `congrDefault` then simplifies by `congrArgs`.
-        if kinds.len() != args.len() {
-            return self.with_parent(ctx, e, |me, ctx| me.simp_app_using_congr(ctx, f, args, infos));
-        }
-        let mut cur = args.to_vec();
-        let mut changes: Vec<(usize, SRes)> = Vec::new();
+    /// Lean's `tryAutoCongrTheorem?`: simplify the arguments and instantiate the theorem's
+    /// right-hand side, including its casts and any resynthesized instances.
+    fn simp_app_auto(&mut self, ctx: &mut SimpCtx, e: Expr, f: Expr, args: &[Expr], thm: &SimpCongrTheorem) -> R<Option<SRes>> {
+        let mut results = Vec::with_capacity(args.len());
         let mut simplified = false;
-        for (i, &a) in args.iter().enumerate() {
-            match kinds[i] {
-                Kind::Fixed => {
-                    let a2 = self.dsimp(ctx, a)?;
-                    simplified |= !self.eqv(ctx, a2, a);
-                    cur[i] = a2;
-                }
-                Kind::Eq => {
-                    let r = self.simp(ctx, a)?;
-                    if !self.eqv(ctx, r.expr, a) {
-                        simplified = true;
-                        changes.push((i, r));
-                    }
-                }
-                Kind::Cast | Kind::Subsingleton => {}
+        let mut has_proof = false;
+        let mut has_cast = false;
+        let infos = ctx.cfg.ground.then(|| self.param_deps(f, args.len()));
+        for (i, (&arg, &kind)) in args.iter().zip(&thm.kinds).enumerate() {
+            if infos.as_ref().and_then(|infos| infos.get(i)).is_some_and(|info| info.inst) {
+                results.push(SRes::same(arg));
+                continue;
             }
+            let result = match kind {
+                Kind::Fixed => SRes::same(self.dsimp(ctx, arg)?),
+                Kind::Eq => self.simp(ctx, arg)?,
+                Kind::Cast => {
+                    has_cast = true;
+                    SRes::same(arg)
+                }
+                Kind::Subsingleton => SRes::same(arg),
+            };
+            simplified |= !self.eqv(ctx, result.expr, arg);
+            has_proof |= result.proof.is_some();
+            results.push(result);
         }
         if !simplified {
-            return Ok(SRes::same(e));
+            return Ok(Some(SRes::same(e)));
         }
-        if changes.is_empty() {
-            return Ok(SRes::same(self.m.st().apps(f, &cur)));
+        if !has_proof && !has_cast {
+            let new_args: Vec<_> = results.iter().map(|r| r.expr).collect();
+            return Ok(Some(SRes::same(self.m.st().apps(f, &new_args))));
         }
-        // Without a proof among the rewrites and without cast arguments, the application of the new arguments as is,
-        // the instances left as they were (no congruence theorem).
-        if changes.iter().all(|(_, r)| r.proof.is_none()) && !kinds.contains(&Kind::Cast) {
-            for (i, r) in &changes {
-                cur[*i] = r.expr;
+
+        let mut proof = thm.proof;
+        let mut ty = thm.ty;
+        let mut subst = Vec::new();
+        for ((&arg, &result), &kind) in args.iter().zip(&results).zip(&thm.kinds) {
+            proof = self.m.st().app(proof, arg);
+            ty = self.binding_body(ty)?;
+            match kind {
+                Kind::Fixed => subst.push(result.expr),
+                Kind::Cast => subst.push(arg),
+                Kind::Eq => {
+                    let eq = self.simp_argument_proof(arg, result)?;
+                    proof = self.m.st().apps(proof, &[result.expr, eq]);
+                    subst.extend([arg, result.expr, eq]);
+                    ty = self.binding_body(ty)?;
+                    ty = self.binding_body(ty)?;
+                }
+                Kind::Subsingleton => {
+                    subst.push(arg);
+                    let domain = self.binding_domain(ty)?;
+                    let cls = self.m.st().instantiate_rev(domain, &subst);
+                    let arg_ty = self.m.infer(arg)?;
+                    let instance = if self.m.is_def_eq(arg_ty, cls)? {
+                        arg
+                    } else {
+                        match self.m.synth_instance(cls) {
+                            Ok(Some(v)) => v,
+                            Ok(None) | Err(Ex::Stuck) => return Ok(None),
+                            Err(e) => return Err(e),
+                        }
+                    };
+                    proof = self.m.st().app(proof, instance);
+                    subst.push(instance);
+                    ty = self.binding_body(ty)?;
+                }
             }
-            return Ok(SRes::same(self.m.st().apps(f, &cur)));
         }
-        // Lean's `tryAutoCongrTheorem?` gives up where a dependent instance cannot be synthesized at the new
-        // arguments; `congrDefault` then simplifies by `congrArgs`.
-        match self.congr_steps(f, cur, infos, kinds, changes, None)? {
-            Some(r) => Ok(r),
-            None => self.with_parent(ctx, e, |me, ctx| me.simp_app_using_congr(ctx, f, args, infos)),
+        let eq = self.m.st().instantiate_rev(ty, &subst);
+        let Some((_, _, rhs, _)) = self.eq_parts(eq) else { return err("simp: congruence theorem must conclude an equality") };
+        let expr = if has_cast { self.remove_unnecessary_casts(rhs) } else { rhs };
+        Ok(Some(SRes { expr, proof: has_proof.then_some(proof) }))
+    }
+
+    /// Lean's `Result.getProof'`: preserve the expected type of a reflexivity
+    /// proof when the two expressions require stronger transparency to unify.
+    fn simp_argument_proof(&mut self, source: Expr, result: SRes) -> R<Expr> {
+        if let Some(proof) = result.proof {
+            return Ok(proof);
         }
+        let refl = self.mk_refl(result.expr)?;
+        if self.m.with_transparency(T::Reducible, |m| m.is_def_eq(source, result.expr))? {
+            return Ok(refl);
+        }
+        let ty = self.mk_eq(source, result.expr)?;
+        Ok(self.mk_const_app("id", &[crate::level::LevelStore::ZERO], &[ty, refl]))
     }
 
     /// `f cur = f next`, rewriting the arguments of `changes` one at a time, by `congrArg`, or by
-    /// `Eq.ndrec` with the dependent instances equated by `Subsingleton.elim` (resynthesized at the
-    /// new argument) and the dependent proofs cast along.
-    /// With `new_insts` (conv's congruence, Lean's `subsingletonInstImplicitRhs := false`), a dependent instance at a
-    /// new argument is a fresh metavariable pushed there, a goal after the argument's; otherwise it is kept when its
-    /// type still fits, else synthesized.
-    fn congr_steps(&mut self, f: Expr, mut cur: Vec<Expr>, infos: &[ParamDeps], kinds: &[Kind], changes: Vec<(usize, SRes)>, mut new_insts: Option<&mut Vec<Expr>>) -> R<Option<SRes>> {
+    /// `Eq.ndrec` with the dependent proofs cast along. Conv collects the right-hand
+    /// sides of dependent instances as additional goals.
+    fn congr_steps(&mut self, f: Expr, mut cur: Vec<Expr>, infos: &[ParamDeps], kinds: &[Kind], changes: Vec<(usize, SRes)>, new_insts: &mut Vec<Expr>) -> R<SRes> {
         let args = cur.clone();
         let mut proof: Option<Expr> = None;
-        let mut eq_proofs: FxHashMap<usize, Expr> = FxHashMap::default();
-        let mut changes = changes.into_iter().peekable();
-        for i in 0..args.len() {
-            let r = if let Some((_, r)) = changes.next_if(|(index, _)| *index == i) {
-                r
-            } else if kinds[i] == Kind::Subsingleton && new_insts.is_none() {
-                // tryAutoCongrTheorem? checks every subsingleton instance against the RHS
-                // binder. An earlier proofless rewrite may have kept an instance at its
-                // original type, even when this pass only changes a later argument.
-                let d = self.simp_param_type(f, &cur, i)?;
-                let at = self.m.infer(cur[i])?;
-                if self.m.is_def_eq(at, d)? {
-                    continue;
-                }
-                let v = match self.m.synth_instance(d) {
-                    Ok(Some(v)) => v,
-                    Ok(None) | Err(crate::meta::Ex::Stuck) => return Ok(None),
-                    Err(e) => return Err(e),
-                };
-                let h = self.subsingleton_eq_at(d, cur[i], v)?;
-                SRes { expr: v, proof: Some(h) }
-            } else {
-                continue;
-            };
+        for (i, r) in changes {
             let deps: Vec<usize> = (i + 1..args.len()).filter(|&k| infos[k].back.contains(&i)).collect();
             // A dependent proof is cast along the rewrite; its type may not depend on another
             // dependent argument.
@@ -1802,7 +1843,6 @@ impl<C: Core> Elab<C> {
             } else {
                 self.get_proof(r)?
             };
-            eq_proofs.insert(i, h);
             let mut next = cur.clone();
             next[i] = r.expr;
             for &k in &deps {
@@ -1811,21 +1851,9 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 let d = self.simp_param_type(f, &next, k)?;
-                if let Some(insts) = new_insts.as_deref_mut() {
-                    let v = self.m.new_mvar(d, crate::meta::MKind::Natural);
-                    insts.push(v);
-                    next[k] = v;
-                    continue;
-                }
-                let at = self.m.infer(cur[k])?;
-                next[k] = if self.m.is_def_eq(at, d)? {
-                    cur[k]
-                } else {
-                    match self.m.synth_instance(d)? {
-                        Some(v) => v,
-                        None => return Ok(None),
-                    }
-                };
+                let v = self.m.new_mvar(d, crate::meta::MKind::Natural);
+                new_insts.push(v);
+                next[k] = v;
             }
             let step = if deps.is_empty() {
                 let lam = self.abstract_arg(f, &cur, i)?;
@@ -1839,70 +1867,7 @@ impl<C: Core> Elab<C> {
             });
             cur = next;
         }
-        // simp's congruence (`tryAutoCongrTheorem?`) takes the theorem's right side as the result.
-        if new_insts.is_none() && kinds.contains(&Kind::Cast) {
-            self.congr_thm_casts(f, &args, &mut cur, infos, kinds, &eq_proofs)?;
-        }
-        Ok(Some(SRes { expr: self.m.st().apps(f, &cur), proof }))
-    }
-
-    /// The cast arguments of `f next` as Lean's congruence theorem gives them (`mkCast`, then
-    /// `removeUnnecessaryCasts`): proof `k` cast along the equation of every `eq` argument its type mentions, the
-    /// first outermost, `Eq.refl` for an argument kept; the outer casts along `Eq.refl` dropped. The step proofs
-    /// cast along the rewritten arguments only; the two agree by proof irrelevance. A cast argument whose type
-    /// mentions an instance keeps the step proofs' cast.
-    fn congr_thm_casts(&mut self, f: Expr, args: &[Expr], next: &mut [Expr], infos: &[ParamDeps], kinds: &[Kind], eq_proofs: &FxHashMap<usize, Expr>) -> R<()> {
-        for k in 0..args.len() {
-            if kinds[k] != Kind::Cast || infos[k].back.iter().any(|&d| kinds[d] == Kind::Subsingleton) {
-                continue;
-            }
-            let deps: Vec<usize> = infos[k].back.iter().copied().filter(|&d| kinds[d] == Kind::Eq).collect();
-            let mut t = args[k];
-            for (p, &d) in deps.iter().enumerate().rev() {
-                let h = match eq_proofs.get(&d) {
-                    Some(&h) => h,
-                    None => self.mk_refl(args[d])?,
-                };
-                let alpha = self.m.infer(args[d])?;
-                let xn = self.simp_param(f, next, d)?.0;
-                let saved = self.m.lctx();
-                let motive = (|| {
-                    let xv = self.m.push_local(xn, alpha, None, BI::Default, false);
-                    let mut a = next.to_vec();
-                    for &e in &deps[..p] {
-                        a[e] = args[e];
-                    }
-                    a[d] = xv;
-                    let ty = self.simp_param_type(f, &a, k)?;
-                    self.m.mk_lambda(&[xv], ty)
-                })();
-                self.m.set_lctx(saved);
-                let motive = motive?;
-                let u2 = self.m.get_level(alpha)?;
-                t = self.mk_const_app("Eq.ndrec", &[crate::level::LevelStore::ZERO, u2], &[alpha, args[d], motive, t, next[d], h]);
-            }
-            next[k] = t;
-        }
-        // `removeUnnecessaryCasts`.
-        for a in next.iter_mut() {
-            while let Some(m) = self.dummy_eq_rec(*a) {
-                *a = m;
-            }
-        }
-        Ok(())
-    }
-
-    /// The cast term of `Eq.rec`/`Eq.ndrec` along `Eq.refl` (Lean's `isDummyEqRec`).
-    fn dummy_eq_rec(&self, e: Expr) -> Option<Expr> {
-        let st = self.m.st_ref();
-        let (head, xs) = st.app_args(e);
-        let E::Const(n, _) = st.get(head) else { return None };
-        let n = st.names.display(n);
-        if (n != "Eq.rec" && n != "Eq.ndrec") || xs.len() != 6 {
-            return None;
-        }
-        let (h, _) = st.app_args(xs[5]);
-        matches!(st.get(h), E::Const(c, _) if st.names.display(c) == "Eq.refl").then_some(xs[3])
+        Ok(SRes { expr: self.m.st().apps(f, &cur), proof })
     }
 
     /// The congruence step of the conv tactics `arg` and `congr` (Lean's `mkCongrArgZeroThm` and
@@ -1972,7 +1937,7 @@ impl<C: Core> Elab<C> {
             changes.push((i, SRes { expr: r, proof: Some(h) }));
         }
         let mut insts = Vec::new();
-        let Some(r) = self.congr_steps(f, args.to_vec(), &infos, &kinds, changes, Some(&mut insts))? else { return err("congruence: failed to synthesize a dependent instance") };
+        let r = self.congr_steps(f, args.to_vec(), &infos, &kinds, changes, &mut insts)?;
         goals.extend(insts);
         Ok((r, goals))
     }
@@ -3781,6 +3746,10 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let t = self.m.instantiate_mvars(t);
         let r = self.simp_main(ctx, t)?;
+        self.apply_simp_to_target(ctx, g, t, r)
+    }
+
+    fn apply_simp_to_target(&mut self, ctx: &mut SimpCtx, g: u32, t: Expr, r: SRes) -> R<Option<u32>> {
         // `simpTargetCore`: a target simplified to `True` closes the goal, changed or not.
         if ctx.may_close_goal && self.is_true(r.expr) {
             let v = match r.proof {
@@ -4751,79 +4720,93 @@ impl<C: Core> Elab<C> {
         Ok(Some(out))
     }
 
-    /// `unfold ids (at loc)?` (Lean's `evalUnfold`): each declaration by `Meta.unfold`, each `let`
-    /// variable by its value.
+    /// Lean's `evalUnfold`: unfold each name at the selected locations.
     pub(super) fn tac_unfold(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
+        use crate::meta::msg_data::MsgData;
+        let location = self.expand_location(&stx.arg(2));
         for id in stx.arg(1).args() {
-            let g = self.main_goal_pub(goals)?;
-            let lctx = self.m.mdecl(g).lctx;
-            self.m.set_lctx(lctx);
-            let mut ctx = self.unfold_ctx(id)?;
-            ctx.may_close_goal = false;
-            self.with_location(&self.expand_location(&stx.arg(2)), goals, |el, hyp, gs| {
-                let g = el.main_goal_pub(gs)?;
-                if let Some(x) = hyp {
-                    gs[0] = el.unfold_local_decl(&mut ctx, g, x)?;
-                } else {
-                    let t = el.goal_type(g);
-                    match el.simp_target(&mut ctx, g)? {
-                        Some(ng) if ng == g && el.goal_type(ng) == t => return err("unfold: failed to unfold the target"),
-                        Some(ng) => gs[0] = ng,
-                        None => unreachable!("unfold leaves the goal open"),
+            self.with_ref(id, |el| {
+                let goal = el.main_goal_pub(goals)?;
+                el.enter_goal(goal);
+                let (expr, mut ctx) = el.unfold_subject(id, Some(goal))?;
+                let (subject, name) = match el.m.st_ref().get(expr) {
+                    E::Const(name, _) => (MsgData::ConstName(name), MsgData::Name(name)),
+                    _ => (MsgData::Expr(expr), MsgData::Expr(expr)),
+                };
+                el.with_location(&location, goals, |el, hyp, goals| {
+                    let goal = el.main_goal_pub(goals)?;
+                    let ty = match hyp {
+                        Some(hyp) => el.m.fdecl(hyp).ty,
+                        None => el.m.mdecl(goal).ty,
+                    };
+                    let instantiated = el.m.instantiate_mvars(ty);
+                    let result = el.simp_main(&mut ctx, instantiated)?;
+                    let unchanged = result.expr == if hyp.is_some() { ty } else { instantiated };
+                    if unchanged {
+                        return el.throw_msg(crate::md![
+                            "Tactic `unfold` failed to unfold `", subject.clone(), "` in",
+                            MsgData::indent_expr(instantiated),
+                        ]);
                     }
-                }
-                Ok(())
-            }, |el, _| err(format!("unfold: did not unfold '{}'", el.text(id))))?;
+                    goals[0] = match hyp {
+                        Some(hyp) if result.proof.is_none() => el.replace_local_defeq(goal, hyp, result.expr)?.1,
+                        Some(hyp) => {
+                            let universe = el.m.get_level(instantiated)?;
+                            let arg = el.m.st().fvar(hyp);
+                            let proof = el.mk_const_app("Eq.mp", &[universe], &[
+                                instantiated, result.expr, result.proof.expect("a non-reflexive rewrite"), arg,
+                            ]);
+                            el.replace_hyp_simp_result(goal, hyp, result.expr, proof)?
+                        }
+                        None => el.apply_simp_to_target(&mut ctx, goal, instantiated, result)?.expect("unfold leaves the goal open"),
+                    };
+                    Ok(())
+                }, |el, goal| el.throw_tactic_ex("unfold", goal, crate::md!["did not unfold '", name, "'"]))
+            })?;
         }
         Ok(())
     }
 
-    /// Lean's `unfoldLocalDecl`: the hypothesis `x` unfolded; without a proof, its type replaced by the
-    /// definitionally equal one (`replaceLocalDeclDefEq`), the hypotheses depending on it following it.
-    fn unfold_local_decl(&mut self, ctx: &mut SimpCtx, g: u32, x: u32) -> R<u32> {
-        let ty = self.m.fdecl(x).ty;
-        let ty = self.m.instantiate_mvars(ty);
-        let r = self.simp_main(ctx, ty)?;
-        if r.expr == ty && r.proof.is_none() {
-            return err("unfold: failed to unfold the hypothesis");
-        }
-        if r.proof.is_none() {
-            return Ok(self.replace_local_defeq(g, x, r.expr)?.1);
-        }
-        // With a proof (`applySimpResultToLocalDeclCore`): the hypothesis asserted anew, simp's cache answering again.
-        Ok(self.simp_hyp_open(ctx, g, x)?.expect("a goal left open"))
-    }
-
-    /// The simp context of `unfold id` in the current local context.
-    pub(super) fn unfold_ctx(&mut self, id: &Syntax) -> R<SimpCtx> {
-        let Some(n) = id.ident_name() else { return err("unfold: identifier expected") };
-        let pre = if let Some((x, fs)) = self.resolve_local(n) {
-            if !fs.is_empty() {
-                return err("unfold: unknown declaration");
-            }
-            UnfoldPre::Local(self.m.fvar_id(x))
-        } else {
-            let cs = self.resolve_name(n, id.pre(), &[])?;
-            let [(c, fs)] = cs.as_slice() else { return err("unfold: ambiguous declaration") };
-            let Some(c) = self.m.st_ref().const_name(*c).filter(|_| fs.is_empty()) else { return err("unfold: unknown declaration") };
-            // `Meta.unfold`: `getUnfoldEqnFor?`, the unfolding equation of a recursive definition.
-            if let Some(eq_def) = self.unfold_eqn_for(c, false)? {
-                let mut arity = 0;
-                let mut t = self.m.find(eq_def).expect("an unfolding equation").ty;
-                while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-                    arity += 1;
-                    t = b;
+    /// Resolve an unfold subject and select its equation, delta expansion, or local definition.
+    pub(super) fn unfold_subject(&mut self, id: &Syntax, goal: Option<u32>) -> R<(Expr, SimpCtx)> {
+        use crate::meta::msg_data::MsgData;
+        let expr = self.without_recover(|el| el.elab_term_for_apply(id, super::Postpone::No))?;
+        let pre = match self.m.st_ref().get(expr) {
+            E::FVar(local) => {
+                let decl = self.m.fdecl(local);
+                if decl.val.is_none() || decl.nondep {
+                    let prefix = if goal.is_some() { "Tactic `unfold` failed: Local" } else { "conv tactic `unfold` failed, local" };
+                    return self.throw_msg(crate::md![prefix, " variable `", expr, "` has no definition"]);
                 }
-                UnfoldPre::EqDef { decl: c, eq_def, arity }
-            } else {
-                UnfoldPre::Delta(c)
+                UnfoldPre::Local(local)
+            }
+            E::Const(decl, _) => {
+                if let Some(eq_def) = self.unfold_eqn_for(decl, false)? {
+                    let mut arity = 0;
+                    let mut ty = self.m.find(eq_def).expect("an unfolding equation").ty;
+                    while let E::Pi(_, _, _, body) = self.m.st_ref().get(ty) {
+                        arity += 1;
+                        ty = body;
+                    }
+                    UnfoldPre::EqDef { decl, eq_def, arity }
+                } else {
+                    UnfoldPre::Delta(decl)
+                }
+            }
+            _ => {
+                let msg = crate::md!["expression ", MsgData::Expr(expr), " is not a global or local constant"];
+                if let Some(goal) = goal {
+                    return self.throw_tactic_ex("unfold", goal, msg);
+                }
+                return self.throw_msg(crate::md!["conv tactic `unfold` failed, ", msg]);
             }
         };
         let cfg = SimpCfg { let_to_have: true, ..SimpCfg::neutral() };
         let mut ctx = SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
+        ctx.may_close_goal = false;
         ctx.unfold_pre = Some(pre);
-        Ok(ctx)
+        Ok((expr, ctx))
     }
 
     /// The tactic of an optional `(disch := tac)`.

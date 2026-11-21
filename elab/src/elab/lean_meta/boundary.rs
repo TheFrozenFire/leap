@@ -1584,6 +1584,7 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::Instance { kind, .. } => kind.function(),
         Msg::ForwardHint { .. } => "Leap.throwForwardHint",
         Msg::PatternCount { .. } => "Leap.throwMatchPatternCount",
+        Msg::ResolveLVal { .. } => "Leap.throwResolveLVal",
         Msg::Throw { lean, .. } => lean.name(),
         Msg::Data { .. } => "Leap.throwData",
     };
@@ -1609,6 +1610,13 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::PatternCount { expected, patterns } => {
             let pats = patterns.iter().map(|p| super::syntax::to_lean(&mut rt.host, p)).collect::<Vec<_>>();
             vec![State(bx(*expected)), State(lean_rt::prims::array::mk_array(&pats))]
+        }
+        Msg::ResolveLVal { args, field_ref, full_ref } => {
+            let field_ref = State(super::syntax::to_lean(&mut rt.host, field_ref));
+            let full_ref = State(super::syntax::to_lean(&mut rt.host, full_ref));
+            [field_ref, full_ref].into_iter()
+                .chain(args.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())))
+                .collect()
         }
         Msg::Throw { lean: crate::meta::LeanThrow::RflUnsolved { heq }, args } => {
             let (goal, rest) = args.split_first().expect("rfl goal");
@@ -1639,6 +1647,18 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::Data { data, .. } => vec![State(native_msg(rt, data)?.into_raw())],
     };
     meta_action(rt, lean, &mut args)
+}
+
+pub(super) fn ambiguity_action<C: Core>(rt: &mut Rt<H<C>>, messages: &[crate::meta::ErrMsg]) -> R<super::env::State> {
+    use super::env::State;
+    let mut data = Vec::with_capacity(messages.len());
+    for msg in messages {
+        let message = msg.structure().ok_or_else(|| lean_rt::interp::Trap(msg.to_string()))?;
+        data.push(message.data(rt)?);
+    }
+    let data = data.into_iter().map(State::into_object).collect::<Vec<_>>();
+    let mut args = vec![State(lean_rt::prims::array::mk_array(&data))];
+    meta_action(rt, "Leap.throwAppAmbiguity", &mut args)
 }
 
 pub(super) fn wrap_diagnostic<C: Core>(rt: &mut Rt<H<C>>, msg: &crate::meta::ErrMsg, function: &'static str,
@@ -1712,8 +1732,12 @@ fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) ->
         MsgData::HasTypeButIsExpected(a, b) => Obj::ctor(12, [expr(&mut rt.host, *a), expr(&mut rt.host, *b)], 0),
         MsgData::Hint(s) => Obj::ctor(13, [Obj::string(s)], 0),
         MsgData::ExprArray(es) => Obj::ctor(14, [Obj::array(es.iter().map(|&e| expr(&mut rt.host, e)))], 0),
+        MsgData::OptionalExprArray(es) => Obj::ctor(15, [Obj::array(es.iter().map(|e| match e {
+            Some(e) => Obj::ctor(1, [expr(&mut rt.host, *e)], 0),
+            None => Obj::scalar(0),
+        }))], 0),
         MsgData::Captured(msg) => match msg.structure() {
-            Some(data) => Obj::ctor(15, [unsafe { Obj::from_raw(data.data(rt)?.into_object()) }], 0),
+            Some(data) => Obj::ctor(16, [unsafe { Obj::from_raw(data.data(rt)?.into_object()) }], 0),
             None => Obj::ctor(0, [Obj::string(msg)], 0),
         },
     })
@@ -2220,7 +2244,7 @@ fn get_match_equations_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter_independent(rt, a[1] as O, a[2] as O, a[3] as O)?;
     let n = super::syntax::native_name(&mut rt.host, a[0] as O);
     // `match_eqns` is the `realizeConst` keyed on the splitter.
-    let r = entered_try!(rt, a[2] as O, old, super::options::with_core(rt, a[3] as O, a[4] as O, |e| e.match_eqns(n)));
+    let r = entered_try!(rt, a[2] as O, old, super::reserved::realize(rt, a[3] as O, a[4] as O, |e| e.match_eqns(n)));
     leave(rt, a[2] as O, old, &[])?;
     let eqns = match r {
         Ok(x) => x,

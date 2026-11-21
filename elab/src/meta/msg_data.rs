@@ -37,6 +37,8 @@ pub enum MsgData {
     Captured(super::ErrMsg),
     /// `MessageData.tagged`.
     Tagged(Name, Box<MsgData>),
+    /// An array of optional expression arguments.
+    OptionalExprArray(Vec<Option<Expr>>),
 }
 
 impl From<&str> for MsgData {
@@ -100,6 +102,7 @@ impl MsgData {
             MsgData::HasTypeButIsExpected(a, b) => out.extend([*a, *b]),
             MsgData::Goal(g) => out.push(st.mvar(*g)),
             MsgData::ExprArray(es) => out.extend(es),
+            MsgData::OptionalExprArray(es) => out.extend(es.iter().flatten()),
             MsgData::Nest(_, m) | MsgData::Tagged(_, m) => m.roots(st, out),
             MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().for_each(|m| m.roots(st, out)),
             MsgData::Text(_) | MsgData::ConstName(_) | MsgData::Name(_) | MsgData::Line | MsgData::Hint(_) | MsgData::Captured(_) => {}
@@ -143,13 +146,22 @@ impl MsgData {
             }
             MsgData::Tagged(_, m) => m.render(show, names, out),
             MsgData::ExprArray(es) => {
-                out.push_str("#[");
-                for (i, &e) in es.iter().enumerate() {
-                    if i > 0 { out.push_str(", "); }
-                    out.push_str(&show(e));
-                }
-                out.push(']');
+                out.push('#');
+                render_array(es.iter().map(|&e| Some(e)), show, out);
             }
+            MsgData::OptionalExprArray(es) => render_array(es.iter().copied(), show, out),
         }
     }
+}
+
+fn render_array(es: impl Iterator<Item = Option<Expr>>, show: &mut impl FnMut(Expr) -> String, out: &mut String) {
+    out.push('[');
+    for (i, e) in es.enumerate() {
+        if i != 0 { out.push_str(", "); }
+        match e {
+            Some(e) => out.push_str(&show(e)),
+            None => out.push_str("<not-available>"),
+        }
+    }
+    out.push(']');
 }

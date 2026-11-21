@@ -32,6 +32,7 @@ pub struct Fns {
     field_info: u32,
     field_redecl_info: u32,
     field_completion: u32,
+    dot_completion: u32,
     fvar_alias_info: u32,
     body_info: u32,
     unused_simp_args_info: u32,
@@ -66,6 +67,7 @@ impl Fns {
             field_info: f("Leap.fieldInfo"),
             field_redecl_info: f("Leap.fieldRedeclInfo"),
             field_completion: f("Leap.fieldCompletion"),
+            dot_completion: f("Leap.dotCompletion"),
             fvar_alias_info: f("Leap.fvarAliasInfo"),
             body_info: f("Leap.bodyInfo"),
             unused_simp_args_info: f("Leap.unusedSimpArgsInfo"),
@@ -487,6 +489,13 @@ impl Conv {
                 let lctx = self.lctx(rt, *lctx)?;
                 let structure = syntax::lean_name(&mut rt.host, *structure);
                 call(rt, f.field_completion, &[stx as u64, name as u64, lctx as u64, structure as u64])
+            }
+            Info::DotCompletion { stx, name, lctx, expected } => {
+                let stx = self.syntax(rt, stx);
+                let name = syntax::lean_name(&mut rt.host, *name);
+                let lctx = self.lctx(rt, *lctx)?;
+                let expected = self.term(rt, *expected)?;
+                call(rt, f.dot_completion, &[stx as u64, name as u64, lctx as u64, expected as u64])
             }
             Info::Field { proj, field, lctx, val, stx } => {
                 let (proj, field) = (syntax::lean_name(&mut rt.host, *proj), syntax::lean_name(&mut rt.host, *field));
