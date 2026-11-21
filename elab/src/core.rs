@@ -294,7 +294,8 @@ pub trait Core: 'static {
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
     fn process_postponed(&mut self, may_postpone: bool) -> bool;
     /// The postponed level constraints, `lhs =?= rhs`.
-    fn postponed_levels(&self) -> Vec<(crate::level::Level, crate::level::Level)>;
+    fn postponed_levels(&self) -> &[crate::meta::Postponed];
+    fn replace_postponed_levels(&mut self, levels: Vec<crate::meta::Postponed>) -> Vec<crate::meta::Postponed>;
 
     // Queries.
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T;
@@ -339,6 +340,7 @@ pub trait Core: 'static {
     /// Bring back the engine's settings; the let variables `whnf` unfolded under `trackZetaDelta`.
     fn exit_meta_config(&mut self, saved: MetaConfigSaved) -> rustc_hash::FxHashSet<u32>;
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
+    fn is_level_def_eq(&mut self, lhs: crate::level::Level, rhs: crate::level::Level) -> R<bool>;
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn whnf(&mut self, e: Expr) -> Expr;
     fn whnf_r(&mut self, e: Expr) -> Expr;
@@ -909,8 +911,11 @@ impl Core for Meta {
         // Outside instance synthesis level constraints cannot be stuck (`isDefEqStuckEx` is off).
         self.process_postponed_cfg(may_postpone).unwrap_or(false)
     }
-    fn postponed_levels(&self) -> Vec<(crate::level::Level, crate::level::Level)> {
-        self.postponed.iter().map(|p| (p.lhs, p.rhs)).collect()
+    fn postponed_levels(&self) -> &[crate::meta::Postponed] {
+        &self.postponed
+    }
+    fn replace_postponed_levels(&mut self, levels: Vec<crate::meta::Postponed>) -> Vec<crate::meta::Postponed> {
+        std::mem::replace(&mut self.postponed, levels)
     }
 
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -1047,6 +1052,10 @@ impl Core for Meta {
         self.transparency = saved.transparency;
         tracked
     }
+    fn is_level_def_eq(&mut self, lhs: crate::level::Level, rhs: crate::level::Level) -> R<bool> {
+        self.is_level_defeq(lhs, rhs)
+    }
+
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
         Meta::is_def_eq(self, t, s)
     }

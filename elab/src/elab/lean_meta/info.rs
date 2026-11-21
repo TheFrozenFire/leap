@@ -167,6 +167,14 @@ impl Conv {
         lean_rt::name::mk_name_num(prefix, i as usize)
     }
 
+    /// Every version of a local declaration has the same Lean free-variable ID.
+    fn fvar<C: Core>(&self, rt: &mut Rt<H<C>>, i: u32) -> O {
+        if self.live {
+            return handles::fvar_name(&mut rt.host, i).into_raw();
+        }
+        Self::var(self.fvar_prefix, rt.host.elab().m.st_ref().fvar_root(i))
+    }
+
     /// The conversion's name for metavariable `m`, which its context declares.
     fn mvar<C: Core>(&mut self, rt: &mut Rt<H<C>>, m: u32) -> O {
         if self.live {
@@ -264,7 +272,10 @@ impl Conv {
             };
             let o = match n {
                 E::BVar(j) => call(rt, ctor[tags::BVAR], &[bx(j as usize) as u64])?,
-                E::FVar(i) => call(rt, ctor[tags::FVAR], &[Self::var(self.fvar_prefix, i) as u64])?,
+                E::FVar(i) => {
+                    let name = self.fvar(rt, i);
+                    call(rt, ctor[tags::FVAR], &[name as u64])?
+                }
                 E::MVar(m) => {
                     let n = self.mvar(rt, m);
                     call(rt, ctor[tags::MVAR], &[n as u64])?
@@ -347,7 +358,7 @@ impl Conv {
         };
         for (ctx, x) in suffix.into_iter().rev() {
             let d = rt.host.elab().m.fdecl(x).clone();
-            let id = Self::var(self.fvar_prefix, x);
+            let id = self.fvar(rt, x);
             let un = syntax::lean_name(&mut rt.host, d.name);
             let ty = self.term(rt, d.ty)?;
             l = match d.val {
@@ -488,12 +499,7 @@ impl Conv {
             }
             Info::FVarAlias { user_name, id, base } => {
                 let un = syntax::lean_name(&mut rt.host, *user_name);
-                let fvar = |s: &Self, rt: &mut Rt<H<C>>, x: u32| if s.live {
-                    handles::fvar_name(&mut rt.host, x).into_raw()
-                } else {
-                    Self::var(s.fvar_prefix, x)
-                };
-                let (id, base) = (fvar(self, rt, *id), fvar(self, rt, *base));
+                let (id, base) = (self.fvar(rt, *id), self.fvar(rt, *base));
                 call(rt, f.fvar_alias_info, &[un as u64, id as u64, base as u64])
             }
             Info::Body { stx, value } => {
@@ -547,7 +553,7 @@ impl Conv {
         let known = if mvar { hs.mvar_of.get(&NameKey(n)) } else { hs.fvar_of.get(&NameKey(n)) };
         match known {
             Some(&i) if mvar => self.mvar(rt, i),
-            Some(&i) => Self::var(self.fvar_prefix, i),
+            Some(&i) => self.fvar(rt, i),
             None => {
                 inc(n);
                 n
