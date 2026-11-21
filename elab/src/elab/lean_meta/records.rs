@@ -315,8 +315,8 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
                 let xs: Vec<_> = ds.iter().map(|d| nat_array(d.iter().copied())).collect();
                 array(&xs)
             }).collect();
-            let args = vec![nm(rt, *name), names(rt, &info.lparams), A::O(super::handles::expr(&mut rt.host, info.ty)),
-                A::O(super::handles::expr(&mut rt.host, info.value)), nat(info.rec_arg_pos), names(rt, &info.decl_names),
+            let args = vec![nm(rt, *name), names(rt, &info.lparams), A::O(super::handles::expr(&mut rt.host, info.ty).into_raw()),
+                A::O(super::handles::expr(&mut rt.host, info.value).into_raw()), nat(info.rec_arg_pos), names(rt, &info.decl_names),
                 nat(info.num_fixed), objs(perms), objs(rev_deps)];
             call(rt, "Leap.structuralEqnEntries", None, args, true)?
         }

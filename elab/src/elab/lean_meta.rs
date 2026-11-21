@@ -301,7 +301,9 @@ impl<C: Core> Host for MetaHost<C> {
         Ok(())
     }
     fn retain_value(rt: &mut Rt<Self>, value: O) -> lean_rt::interp::R<O> { env::retain_value(rt, value) }
-    fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> { handles::native_term(rt, o) }
+    fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
+        handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw)
+    }
     /// A task runs on its own copy of Lean's state (`Core.wrapAsync`): the auxiliary declarations it adds and the
     /// lemmas and matchers it caches are the copy's, which the task's caller does not get, and it names them from a child of the
     /// declaration name generator (`DeclNameGenerator.mkChild`), the parent moving past one index.
@@ -353,34 +355,34 @@ impl<C: Core> Host for MetaHost<C> {
         Ok(true)
     }
     fn ext_tag(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<usize> {
-        let t = handles::case_tag(rt, o);
+        let t = handles::case_tag(rt, unsafe { Ref::from_raw(o) });
         if rt.trace {
             eprintln!("[hook] case {o:?} = {t:?}");
         }
         t
     }
     fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> lean_rt::interp::R<O> {
-        let r = handles::proj(rt, o, i);
+        let r = handles::proj(rt, unsafe { Ref::from_raw(o) }, i).map(Ref::raw);
         if rt.trace {
             eprintln!("[hook] proj {o:?}.{i} = {r:?}");
         }
         r
     }
     fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> lean_rt::interp::R<u64> {
-        handles::sproj(rt, o, n, off)
+        handles::sproj(rt, unsafe { Ref::from_raw(o) }, n, off)
     }
     fn ext_expr_flags(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<u64> {
-        handles::expr_flags(rt, o)
+        handles::expr_flags(rt, unsafe { Ref::from_raw(o) })
     }
     fn ext_expr_app(rt: &mut Rt<Self>, f: O, a: O) -> lean_rt::interp::R<O> {
-        handles::app(rt, f, a)
+        handles::app(rt, unsafe { Obj::from_raw(f) }, unsafe { Obj::from_raw(a) }).map(Obj::into_raw)
     }
     fn ext_expr_app_fn(rt: &mut Rt<Self>, o: O, mdata: bool) -> lean_rt::interp::R<O> {
-        let (head, _) = handles::app_spine(rt, o, mdata)?;
-        Ok(handles::expr(&mut rt.host, head))
+        let (head, _) = handles::app_spine(rt, unsafe { Ref::from_raw(o) }, mdata)?;
+        Ok(handles::expr(&mut rt.host, head).into_raw())
     }
     fn ext_expr_app_num_args(rt: &mut Rt<Self>, o: O, mdata: bool) -> lean_rt::interp::R<usize> {
-        handles::app_spine(rt, o, mdata).map(|(_, n)| n)
+        handles::app_spine(rt, unsafe { Ref::from_raw(o) }, mdata).map(|(_, n)| n)
     }
 }
 
@@ -1442,7 +1444,7 @@ impl<C: Core> Meta<C> {
             None => bx(0),
             Some(t) => unsafe {
                 let o = alloc_ctor(1, 1, 0);
-                ctor_set(o, 0, handles::expr(&mut rt.host, t));
+                ctor_set(o, 0, handles::expr(&mut rt.host, t).into_raw());
                 o
             },
         };
@@ -1469,7 +1471,7 @@ impl<C: Core> Meta<C> {
             // The synthetic metavariables it left pending become the caller's, as in Lean's one term state.
             register_pending(rt, ctor_get(ran.out.0, frame::OUT_PENDING)).map_err(tr)?;
         }
-        let e = handles::to_expr(&mut rt.host, term).map_err(tr)?;
+        let e = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(term) }).map_err(tr)?;
         Ok(TermOut::Term(e))
     }
 
@@ -1593,7 +1595,7 @@ fn pending_errors<C: Core>(rt: &mut Rt<MetaHost<C>>, from: usize) -> Vec<String>
 /// unassigned.
 pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) -> lean_rt::interp::R<()> {
     for &p in boundary::objs(pending).iter() {
-        let mv = handles::to_expr(&mut rt.host, unsafe { ctor_get(p, 0) })?;
+        let mv = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(0))?;
         let e = rt.host.elab();
         let crate::expr::E::MVar(id) = e.m.st_ref().get(mv) else { continue };
         if e.m.is_assigned(id) {
@@ -1603,8 +1605,8 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
         let kind = match unsafe { tag(p) } {
             0 => crate::elab::SynthKind::TypeClass,
             1 => {
-                let expected = handles::to_expr(&mut rt.host, unsafe { ctor_get(p, 1) })?;
-                let v = handles::to_expr(&mut rt.host, unsafe { ctor_get(p, 2) })?;
+                let expected = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(1))?;
+                let v = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(2))?;
                 crate::elab::SynthKind::Coe { e: v, expected }
             }
             2 => {
@@ -1653,8 +1655,7 @@ fn trace_classes() -> O {
 pub fn lean_goals<C: Core>(h: &mut MetaHost<C>, goals: &[u32]) -> O {
     let mut l = bx(0);
     for &g in goals.iter().rev() {
-        let n = handles::mvar_name(h, g);
-        inc(n);
+        let n = handles::mvar_name(h, g).into_raw();
         unsafe {
             let c = alloc_ctor(1, 2, 0);
             ctor_set(c, 0, n);
@@ -1886,7 +1887,7 @@ pub fn write_module_entries<C: Core>(e: &mut Elab<C>, path: &std::path::Path, co
         let hash = blake3::hash(module.as_bytes());
         // Keep preferred mappings below the 47-bit user-address ceiling, away from low executable mappings.
         let base = (1usize << 32) + (((u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("8 bytes")) % (1 << 30)) << 16) as usize);
-        let written = lean_rt::region::write(path, root, base, &mut |o| handles::native_term(rt, o).map_err(|Trap(t)| t));
+        let written = lean_rt::region::write(path, root, base, &mut |o| handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw).map_err(|Trap(t)| t));
         dec(root);
         let written = written.map_err(|e| format!("meta layer: writing the module's entries: {e}"))?;
         let region = written.map(path).map_err(|e| format!("meta layer: reading the module's entries: {e}"))?;
@@ -2341,10 +2342,9 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let caller = std::mem::replace(&mut rt.host.elab, self);
         let result = messages::run_frame(rt, src, self.m.lctx(), &roots, |rt, spec| {
-            let args: Vec<_> = levels.iter().map(|&l| handles::level(&mut rt.host, l)).collect();
-            let args = env::State(lean_rt::prims::array::mk_array(&args));
+            let args = Obj::array(levels.iter().map(|&l| handles::level(&mut rt.host, l)));
             let f = rt.find_str("Leap.inductiveUniverseWarning").expect("Leap.inductiveUniverseWarning");
-            rt.call_borrowing(f, &[spec as u64, args.0 as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec as u64, args.borrow().raw() as u64, bx(0) as u64])
         });
         rt.host.elab = caller;
         result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
@@ -2633,7 +2633,7 @@ impl<C: Core> Elab<C> {
         let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::error("term rendering requires the Lean meta layer"))?;
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let r = meta.render_string("Leap.hintTerm", self.m.lctx(), &[value], |host| handles::expr(host, value));
+        let r = meta.render_string("Leap.hintTerm", self.m.lctx(), &[value], |host| handles::expr(host, value).into_raw());
         meta.rt.host.elab = saved;
         r.map_err(crate::meta::Ex::error)
     }
@@ -2813,15 +2813,15 @@ impl<C: Core> Elab<C> {
         let roots = diagnostic.roots();
         let result = meta.render_string("Leap.instanceDiagnostic", self.m.lctx(), &roots, |host| {
             fn terms<C: Core>(h: &mut MetaHost<C>, xs: &[crate::expr::Expr]) -> O {
-                let xs: Vec<_> = xs.iter().map(|&x| handles::expr(h, x)).collect();
+                let xs: Vec<_> = xs.iter().map(|&x| handles::expr(h, x).into_raw()).collect();
                 lean_rt::prims::array::mk_array(&xs)
             }
             let indices = |xs: &[u32]| lean_rt::prims::array::mk_array(&xs.iter().map(|&x| bx(x as usize)).collect::<Vec<_>>());
             match diagnostic {
-                D::NonClass(inst, target) => syntax::mk(0, &[syntax::lean_name(host, inst), handles::expr(host, target)]),
+                D::NonClass(inst, target) => syntax::mk(0, &[syntax::lean_name(host, inst), handles::expr(host, target).into_raw()]),
                 D::Impossible(pos, args) => syntax::mk(1, &[indices(&pos), terms(host, &args)]),
-                D::Stuck(inst, ty, args) => syntax::mk(2, &[syntax::lean_name(host, inst), handles::expr(host, ty), terms(host, &args)]),
-                D::OutParams(target) => syntax::mk(3, &[handles::expr(host, target)]),
+                D::Stuck(inst, ty, args) => syntax::mk(2, &[syntax::lean_name(host, inst), handles::expr(host, ty).into_raw(), terms(host, &args)]),
+                D::OutParams(target) => syntax::mk(3, &[handles::expr(host, target).into_raw()]),
                 D::SynthOrder(inst, order, tys) => syntax::mk(4, &[syntax::lean_name(host, inst), indices(&order), terms(host, &tys)]),
             }
         });
@@ -2895,11 +2895,11 @@ impl<C: Core> Elab<C> {
         let roots: Vec<_> = std::iter::once(self.m.st().mvar(goal)).chain(app).collect();
         let result = messages::run_frame(rt, reference, ctx, &roots, |rt, spec| {
             let f = rt.find_str("Leap.logUnassignedMVar").expect("Leap.logUnassignedMVar");
-            let app = env::State(app.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e))));
+            let app = env::State(app.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e).into_raw())));
             let lead = env::State(mk_string(lead));
             let extra = env::State(mk_string(extra));
             let goal = handles::mvar_name(&mut rt.host, goal);
-            rt.call_borrowing(f, &[spec as u64, lead.0 as u64, goal as u64, app.0 as u64, extra.0 as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec as u64, lead.0 as u64, goal.borrow().raw() as u64, app.0 as u64, extra.0 as u64, bx(0) as u64])
         });
         rt.host.elab = saved;
         result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))
@@ -3683,8 +3683,7 @@ fn native_origin<C: Core>(rt: &mut Rt<MetaHost<C>>, o: &super::simp_stats::Origi
                 c
             }
             Origin::Fvar(x) => {
-                let n = handles::fvar_name(&mut rt.host, *x);
-                inc(n);
+                let n = handles::fvar_name(&mut rt.host, *x).into_raw();
                 let c = alloc_ctor(1, 1, 0);
                 ctor_set(c, 0, n);
                 c

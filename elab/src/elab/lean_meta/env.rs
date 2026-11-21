@@ -913,7 +913,7 @@ fn definition_val<C: Core>(h: &mut H<C>, cv: O, value: crate::expr::Expr, hints:
             o
         }
     };
-    let v = mk(0, &[cv, expr(h, value), hints, all], 1);
+    let v = mk(0, &[cv, expr(h, value).into_raw(), hints, all], 1);
     unsafe { *ctor_scalar(v, 4, 0) = safety };
     v
 }
@@ -949,7 +949,7 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     let c = h.elab().m.find(n)?.clone();
     let name = lean_name(h, c.name);
     let lps = names(h, &c.lparams);
-    let ty = expr(h, c.ty);
+    let ty = expr(h, c.ty).into_raw();
     let cv = mk(0, &[name, lps, ty], 0);
     let all1 = |h: &mut H<C>| names(h, c.all());
     let (tag, val) = match &c.kind {
@@ -962,9 +962,9 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
             let all = all1(h);
             (1, definition_val(h, cv, *value, *hints, all, definition_safety(&c)))
         }
-        Kind::Thm { value, .. } => (2, mk(0, &[cv, expr(h, *value), all1(h)], 0)),
+        Kind::Thm { value, .. } => (2, mk(0, &[cv, expr(h, *value).into_raw(), all1(h)], 0)),
         Kind::Opaque { value, .. } => {
-            let v = mk(0, &[cv, expr(h, *value), all1(h)], 1);
+            let v = mk(0, &[cv, expr(h, *value).into_raw(), all1(h)], 1);
             unsafe { *ctor_scalar(v, 3, 0) = c.unsafe_ as u8 };
             (3, v)
         }
@@ -990,7 +990,7 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
         Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k } => {
             let mut rl = bx(0);
             for r in rules.iter().rev() {
-                let rr = mk(0, &[lean_name(h, r.ctor), nat(r.nfields), expr(h, r.rhs)], 0);
+                let rr = mk(0, &[lean_name(h, r.ctor), nat(r.nfields), expr(h, r.rhs).into_raw()], 0);
                 rl = mk(1, &[rr, rl], 0);
             }
             let v = mk(0, &[cv, names(h, all), nat(*nparams), nat(*nindices), nat(*nmotives), nat(*nminors), rl], 2);
@@ -1280,8 +1280,8 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R
         if std::rc::Rc::strong_count(&binding.retired) > 1 && binding.retired.get().is_none() {
             let private = constant_info(&mut rt.host, Name(n)).map(State::retain);
             let public = public_constant(&mut rt.host, Name(n)).map(State::retain);
-            if let Some(ci) = &private { super::handles::make_lasting(&mut rt.host, ci.0, bx(0))?; }
-            if let Some(ci) = &public { super::handles::make_lasting(&mut rt.host, ci.0, private.as_ref().map_or(bx(0), |p| p.0))?; }
+            if let Some(ci) = &private { super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(ci.0) }, Ref::scalar(0))?; }
+            if let Some(ci) = &public { super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(ci.0) }, private.as_ref().map_or(Ref::scalar(0), |p| unsafe { Ref::from_raw(p.0) }))?; }
             let _ = binding.retired.set([private, public]);
         }
         if let Some(o) = rt.host.exts.public_axioms.remove(&n) { dec(o); }
@@ -1629,7 +1629,7 @@ fn public_constant<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     let c = h.elab().m.find(n)?.clone();
     // `ConstantInfo.isUnsafe`: a definition's is its `safety == .unsafe`, a theorem's false.
     let unsafe_ = c.unsafe_ && !matches!(c.kind, Kind::Thm { .. });
-    let (name, lps, ty) = (lean_name(h, c.name), names(h, &c.lparams), expr(h, c.ty));
+    let (name, lps, ty) = (lean_name(h, c.name), names(h, &c.lparams), expr(h, c.ty).into_raw());
     let v = mk(0, &[mk(0, &[name, lps, ty], 0)], 1);
     unsafe { *ctor_scalar(v, 1, 0) = unsafe_ as u8 };
     let o = mk(0, &[v], 0);
@@ -2142,12 +2142,12 @@ fn kernel_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], op: crate::kernel::Op) ->
     let result = (|| {
         let ctx = super::state::to_ctx(rt, a[1] as O)?;
         rt.host.elab().m.set_lctx(ctx);
-        let terms = (0..n).map(|i| super::handles::to_expr(&mut rt.host, a[2 + i] as O)).collect::<R<Vec<_>>>()?;
+        let terms = (0..n).map(|i| super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(a[2 + i] as O) })).collect::<R<Vec<_>>>()?;
         Ok(rt.host.elab().m.kernel_query(&terms, op))
     })();
     rt.host.elab().m.set_lctx(saved);
     Ok(match result? {
-        Ok(crate::kernel::Answer::Whnf(e)) => mk(1, &[expr(&mut rt.host, e)], 0) as u64,
+        Ok(crate::kernel::Answer::Whnf(e)) => mk(1, &[expr(&mut rt.host, e).into_raw()], 0) as u64,
         Ok(crate::kernel::Answer::IsDefEq(b)) => mk(1, &[bx(usize::from(b))], 0) as u64,
         Err(e) => {
             let text = match e {
@@ -2173,7 +2173,7 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u6
     let result = (|| {
         let ctx = super::state::to_ctx(rt, lctx)?;
         rt.host.elab().m.set_lctx(ctx);
-        let e = super::handles::to_expr(&mut rt.host, term)?;
+        let e = super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(term) })?;
         let xs = rt.host.elab().m.ctx_fvars(ctx);
         let mut roots = vec![e];
         let mut seen = rustc_hash::FxHashSet::default();
@@ -2201,7 +2201,7 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, lctx: O, term: O) -> R<u6
         eprintln!("[kernel] check {}", if result.is_ok() { "passed" } else { "rejected" });
     }
     Ok(match result {
-        Ok(ty) => mk(1, &[expr(&mut rt.host, ty)], 0) as u64,
+        Ok(ty) => mk(1, &[expr(&mut rt.host, ty).into_raw()], 0) as u64,
         Err(e) => {
             // `Kernel.Exception.other` preserves the native diagnostic without inventing Lean expressions for it.
             let ex = mk(12, &[mk_string(&e.0)], 0);
@@ -2284,7 +2284,7 @@ impl<C: Core> crate::elab::Elab<C> {
             let module = rt.host.elab().module;
             let env = environment(rt, module)?;
             let Some(state) = built_state(rt, ext.0, env.0)? else { return Ok(None) };
-            let ty = State(expr(&mut rt.host, ty));
+            let ty = State(expr(&mut rt.host, ty).into_raw());
             let name = State(rt.call_borrowing(lookup, &[state.0 as u64, ty.0 as u64, private as u64, defeq as u64])? as O);
             let n = native_name(&mut rt.host, name.0);
             Ok((n != Name::ANON).then_some(n))
@@ -2410,7 +2410,7 @@ fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, rec: &super::Logged) -> R<
 /// Cache the `RecordEntry`s Lean code gave with the logged record `id`, their terms outliving the declaration (the
 /// module's later declarations and its export read them).
 pub(super) fn cache_record_entries<C: Core>(rt: &mut Rt<H<C>>, id: u64, entries: super::frame::Owned) -> R<()> {
-    super::handles::make_lasting(&mut rt.host, entries.0, bx(0))?;
+    super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(entries.0) }, Ref::scalar(0))?;
     inc(entries.0);
     if let Some(old) = rt.host.exts.record_entries.insert(id, entries.0) {
         dec(old);
@@ -2861,7 +2861,7 @@ pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
     for &i in idxs {
         let s = rt.host.exts.versions[v - 1][&i].0;
         let previous = if rt.host.exts.carried.contains(&i) { rt.host.exts.base.get(&i).map(|s| s.0).unwrap_or(bx(0)) } else { bx(0) };
-        super::handles::make_lasting(&mut rt.host, s, previous)?;
+        super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(s) }, unsafe { Ref::from_raw(previous) })?;
         install_state(rt, i, State::retain(s))?;
         rt.host.exts.carried.insert(i);
     }
@@ -3552,8 +3552,8 @@ pub(crate) fn own_extension_version<C: Core>(rt: &mut Rt<H<C>>, objects: &mut su
     let mut states = rt.host.exts.versions[version - 1].clone();
     let result = (|| {
         for (index, state) in rt.host.exts.versions[version - 1].clone() {
-            let state = objects.copy(rt, state.0)?;
-            states.insert(index, State(state));
+            let state = objects.copy(rt, unsafe { Ref::from_raw(state.0) })?;
+            states.insert(index, State(state.into_raw()));
         }
         rt.host.exts.versions[version - 1] = states;
         Ok(())
@@ -4099,11 +4099,11 @@ fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Option<InductDecl>> {
     let mut types = Vec::new();
     for t in list(unsafe { ctor_get(d, 2) }) {
         let name = native_name(&mut rt.host, unsafe { ctor_get(t, 0) });
-        let ty = super::handles::to_expr(&mut rt.host, unsafe { ctor_get(t, 1) })?;
+        let ty = super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(t) }.field(1))?;
         let mut ctors = Vec::new();
         for k in list(unsafe { ctor_get(t, 2) }) {
             let cn = native_name(&mut rt.host, unsafe { ctor_get(k, 0) });
-            ctors.push((cn, super::handles::to_expr(&mut rt.host, unsafe { ctor_get(k, 1) })?));
+            ctors.push((cn, super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(k) }.field(1))?));
         }
         types.push((name, ty, ctors));
     }
@@ -4234,7 +4234,7 @@ fn mk_cases_on<C: Core>(rt: &mut Rt<H<C>>, decl_name: O) -> R<u64> {
             let h = &mut rt.host;
             let name = lean_name(h, c.name);
             let lps = names(h, &c.lparams);
-            let ty = expr(h, c.ty);
+            let ty = expr(h, c.ty).into_raw();
             let cv = mk(0, &[name, lps, ty], 0);
             let all = names(h, c.all());
             let v = definition_val(h, cv, value, hints, all, definition_safety(&c));
@@ -4296,9 +4296,9 @@ fn decode_decls<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Vec<crate::elab::decl::Au
         let cv = unsafe { ctor_get(v, 0) };
         let name = native_name(&mut rt.host, unsafe { ctor_get(cv, 0) });
         let lparams = super::scopes::names_of(&mut rt.host, unsafe { ctor_get(cv, 1) });
-        let ty = super::handles::to_expr(&mut rt.host, unsafe { ctor_get(cv, 2) })?;
+        let ty = super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(cv) }.field(2))?;
         // `AxiomVal`: object toConstantVal, scalar isUnsafe; an axiom has no value.
-        let value = if t == 0 { ty } else { super::handles::to_expr(&mut rt.host, unsafe { ctor_get(v, 1) })? };
+        let value = if t == 0 { ty } else { super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(v) }.field(1))? };
         let mut unsafe_ = false;
         let mut partial = false;
         // `all`: field 3 of a `DefinitionVal`, field 2 of a `TheoremVal` or `OpaqueVal`.
@@ -4827,7 +4827,7 @@ mod import_tests {
             let replacement = constant_info(&mut rt.host, name).unwrap();
             assert_eq!(unsafe { tag(replacement) }, 0);
             let replacement_ty = unsafe { ctor_get(ctor_get(ctor_get(replacement, 0), 0), 2) };
-            assert_eq!(super::super::handles::to_expr(&mut rt.host, replacement_ty).unwrap(), e.m.st.persist(prop).unwrap());
+            assert_eq!(super::super::handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(replacement_ty) }).unwrap(), e.m.st.persist(prop).unwrap());
             rt.host.elab = std::ptr::null_mut();
         }).unwrap().join().unwrap();
     }
