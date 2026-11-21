@@ -208,6 +208,44 @@ private def throwUnassignedLevels (msg : MessageData) (e : Expr) : MetaM Unit :=
 
 def throwUnknownConstInTerm (name : Name) : MetaM Unit := throwUnknownConstant name
 
+def throwDottedAtomic (id : Name) : MetaM Unit :=
+  throwError "Invalid dotted identifier notation: The name `{id}` must be atomic"
+
+def throwDottedNoExpectedType (id : Name) : MetaM Unit := do
+  let env ← getEnv
+  let suggestions := env.constants.fold (init := #[]) (fun names name _ =>
+    match name with
+    | .str _ s => if s == id.getString! && !name.isInternal then names.push name else names
+    | _ => names) |>.qsort Name.lt
+  let hint ← if suggestions.isEmpty then pure MessageData.nil else do
+    let choice := if suggestions.size == 1 then m!"`{.ofConstName suggestions[0]!}`" else m!"one of these"
+    m!"Using {choice} would be unambiguous:".hint (suggestions.map fun name => {
+      suggestion := mkIdent name
+      toCodeActionTitle? := some (s!"Change to {·}")
+      messageData? := some m!"`{.ofConstName name}`"
+    })
+  throwNamedError lean.invalidDottedIdent
+    (m!"Invalid dotted identifier notation: The expected type of `.{id}` could not be determined" ++ hint)
+
+def throwDottedInvalidType (id : Name) (expected : Expr) : MetaM Unit :=
+  throwNamedError lean.invalidDottedIdent
+    "Invalid dotted identifier notation: The expected type of `.{id}`{indentExpr expected}\n\
+    is not of the form `C ...` or `... → C ...` where C is a constant"
+
+def throwDottedUnknown (id full : Name) (expected : Expr) : MetaM Unit := do
+  throwUnknownIdentifierAt (← getRef) (declHint := full) <|
+    m!"Unknown constant `{.ofConstName full}`" ++
+    .note m!"Inferred this name from the expected resulting type of `.{id}`:{indentExpr expected}"
+
+def throwDottedUniverse (sort : Expr) : MetaM Unit :=
+  throwNamedError lean.invalidDottedIdent "Invalid dotted identifier notation: Not supported on type universe{indentExpr sort}"
+
+def throwDottedPrivate (decl : Name) : MetaM Unit :=
+  throwError "The private declaration `{.ofConstName decl}` is not accessible in the current context"
+
+def throwDottedLocalUniverses (e : Expr) : MetaM Unit :=
+  throwError "invalid use of explicit universe parameters, `{e}` is a local variable"
+
 def throwBinderLevel (n : Name) (e : Expr) : MetaM Unit :=
   throwUnassignedLevels (if n.hasMacroScopes then m!"Failed to infer universe levels in binder type"
     else m!"Failed to infer universe levels in type of binder `{n}`") e
@@ -239,6 +277,10 @@ def throwInductiveCtorLevel (name : Name) (e type : Expr) : MetaM Unit := do
 /-- Raise an exception whose data already carries the context of its construction. -/
 def raiseDiagnostic (data : MessageData) : MetaM Unit := do
   throw <| .error (← getRef) data
+
+/-- Each interpretation carries the context of its successful elaboration branch. -/
+def throwAppAmbiguity (interpretations : Array MessageData) : MetaM Unit := do
+  throwError "Ambiguous term{indentD (← getRef)}\nPossible interpretations:{toMessageList interpretations}"
 
 /-- Construct a native edit using Lean's source ranges and pretty printer. -/
 def nativeHintSuggestion (replacement : Lean.Meta.Tactic.TryThis.SuggestionText) (span? : Option (Nat × Nat))
@@ -3069,6 +3111,9 @@ def fieldRedeclInfo (stx : Syntax) : Elab.Info := .ofFieldRedeclInfo { stx }
 
 def fieldCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (structName : Name) : Elab.Info :=
   .ofCompletionInfo (.fieldId stx (some name) lctx structName)
+
+def dotCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (expected : Expr) : Elab.Info :=
+  .ofCompletionInfo (.dotId stx name lctx (some expected))
 
 def fvarAliasInfo (userName : Name) (id baseId : FVarId) : Elab.Info := .ofFVarAliasInfo { userName, id, baseId }
 

@@ -1639,6 +1639,18 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
     meta_action(rt, lean, &mut args)
 }
 
+pub(super) fn ambiguity_action<C: Core>(rt: &mut Rt<H<C>>, messages: &[crate::meta::ErrMsg]) -> R<super::env::State> {
+    use super::env::State;
+    let mut data = Vec::with_capacity(messages.len());
+    for msg in messages {
+        let message = msg.structure().ok_or_else(|| lean_rt::interp::Trap(msg.to_string()))?;
+        data.push(message.data(rt)?);
+    }
+    let data = data.into_iter().map(State::into_object).collect::<Vec<_>>();
+    let mut args = vec![State(lean_rt::prims::array::mk_array(&data))];
+    meta_action(rt, "Leap.throwAppAmbiguity", &mut args)
+}
+
 pub(super) fn wrap_diagnostic<C: Core>(rt: &mut Rt<H<C>>, msg: &crate::meta::ErrMsg, function: &'static str,
     roots: &[Expr],
 ) -> R<super::messages::Action> {
