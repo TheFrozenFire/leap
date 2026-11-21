@@ -22,6 +22,7 @@ mod instances;
 mod kernel_exception;
 pub(in crate::elab) use kernel_exception::log_refusal as log_kernel_refusal;
 mod meters;
+mod match_message;
 mod messages;
 pub(super) mod traces;
 pub(super) use options::SavedOptions;
@@ -245,7 +246,7 @@ pub struct MetaHost<C: Core> {
     /// and the native message scope to resume when it returns.
     /// Per engine call from Lean code: the name generator mark, Core state, message scope and the engine's own
     /// recursion depth, restored on exit.
-    fresh_marks: Vec<(u64, O, messages::SavedScope, u32)>,
+    fresh_marks: Vec<(u64, O, messages::SavedScope, crate::core::RecursionDepth)>,
     message_scope: Option<messages::Caller>,
     /// How many commands Lean code has the native elaborator running (`elabCommand`): their runs' messages are their
     /// Lean callers', whose errors do not fail the native command.
@@ -3236,7 +3237,8 @@ impl<C: Core> Elab<C> {
     /// Expand term macros while preserving the original syntax for elaborators that inspect it.
     pub(crate) fn expand_term_macros(&mut self, stx: &Stx) -> Result<Stx, String> {
         let names = &mut self.m.st().names;
-        let unexpanded = ["Lean.Parser.Term.byTactic", "Lean.Parser.Term.byTactic'", "Lean.Parser.Term.do", "Lean.Parser.Term.precheckedQuot"].map(|s| names.of(s));
+        let unexpanded = ["Lean.Parser.Term.byTactic", "Lean.Parser.Term.byTactic'", "Lean.Parser.Term.do",
+            "Lean.Parser.Term.precheckedQuot", "Lean.Parser.Tactic.quotSeq"].map(|s| names.of(s));
         expand_go(self, &unexpanded, stx)
     }
 
@@ -3645,7 +3647,8 @@ fn m_resolve_global_name<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_r
 fn expand_go<C: Core>(e: &mut Elab<C>, unexpanded: &[crate::name::Name], s: &Stx) -> Result<Stx, String> {
     use crate::syntax::{Node, Syntax};
     let Node::Node(k, args) = &*s.0 else { return Ok(s.clone()) };
-    if unexpanded.contains(k) {
+    // A quotation elaborates its own antiquotations. Its quoted syntax retains command and term macros as data.
+    if unexpanded.contains(k) || super::syntax_cmds::quot::is_quotation_kind(&e.m.st_ref().names, *k) {
         return Ok(s.clone());
     }
     match e.lean_meta_expand_macro(s) {

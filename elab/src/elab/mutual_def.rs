@@ -8,7 +8,7 @@ use super::{Elab, Postpone};
 use crate::core::Core;
 use crate::expr::{E, Expr};
 use crate::level::Level;
-use crate::meta::{R, err};
+use crate::meta::{Ex, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -29,6 +29,32 @@ pub(super) struct MutualView {
 }
 
 impl<C: Core> Elab<C> {
+    /// Lean's `expandMutualElement`: expand non-declaration commands in place, splicing command
+    /// sequences back into the block. The block's declaration namespace expansion handles declarations.
+    pub(super) fn expand_mutual_element(&mut self, block: &Syntax) -> R<Option<Syntax>> {
+        let members = block.arg(1);
+        let mut elements = Vec::with_capacity(members.nargs());
+        let mut changed = false;
+        for member in members.args() {
+            let expansion = if member.kind() == self.k.declaration {
+                None
+            } else {
+                self.with_ref(member, |el| el.lean_meta_expand_macro(member).transpose().map_err(Ex::error))?
+            };
+            if let Some(expansion) = expansion {
+                changed = true;
+                if expansion.kind() == self.k.null {
+                    elements.extend_from_slice(expansion.args());
+                } else {
+                    elements.push(expansion);
+                }
+            } else {
+                elements.push(member.clone());
+            }
+        }
+        Ok(changed.then(|| block.set_arg(1, Syntax::node(self.k.null, elements))))
+    }
+
     /// Lean's `expandMutualNamespace`: move a common declaration-name prefix to an enclosing
     /// namespace. Each member keeps the rest of its name and its own macro scopes.
     pub(super) fn expand_mutual_namespace(&mut self, block: &Syntax) -> R<Option<(Name, Syntax)>> {
