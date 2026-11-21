@@ -152,7 +152,7 @@ pub trait Core: 'static {
     fn fvar_id(&self, e: Expr) -> u32;
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     /// Extend the current context with a replacement declaration of `x` from `original`.
-    fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr;
+    fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr;
     /// Introduce a source binder with Lean’s `LocalDeclKind.ofBinderName`.
     fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     /// Introduce an implementation-detail local (`LocalDeclKind.implDetail`).
@@ -655,8 +655,8 @@ impl Core for Meta {
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         Meta::push_local(self, name, ty, val, bi, nondep)
     }
-    fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr {
-        Meta::push_local_alias(self, original, x, ty, val)
+    fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
+        Meta::push_local_alias(self, original, x, ty, val, nondep)
     }
     fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         Meta::push_binder(self, name, ty, val, bi, nondep)

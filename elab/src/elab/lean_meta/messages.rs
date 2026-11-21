@@ -286,6 +286,50 @@ pub(super) fn run_frame<C: Core>(
     result
 }
 
+impl<C: Core> Elab<C> {
+    /// Start the empty log of a speculative computation, including inside a Lean callback.
+    pub(in crate::elab) fn isolate_messages(&mut self) -> R<()> {
+        let mut log = MessageLog::default();
+        let ptr = META.get();
+        if !ptr.is_null() {
+            let rt = unsafe { &mut (*(ptr as *mut Meta<C>)).rt };
+            if std::ptr::eq(rt.host.elab, self) && rt.host.message_scope.is_some() {
+                let empty = rt.call(rt.host.fns.messages.empty, &[]).map_err(|Trap(t)| crate::meta::Ex::error(t))?;
+                log.lean = Some(LeanMessageLog(env::State(empty as O)));
+            }
+        }
+        self.messages = log;
+        Ok(())
+    }
+
+    /// Append the unreported warnings from an isolated log to the restored caller's log.
+    pub(in crate::elab) fn append_warning_messages(&mut self, branch: MessageLog) -> R<()> {
+        if !branch.iter().any(|m| m.severity == Severity::Warning) {
+            return Ok(());
+        }
+        if let Some(log) = &branch.lean {
+            let meta = Meta::<C>::get().expect("a Lean message log belongs to a live runtime");
+            let rt = &mut meta.rt;
+            let caller = std::mem::replace(&mut rt.host.elab, self);
+            let appended = (|| {
+                let original = current(rt)?;
+                let filter = fun(rt, "Lean.MessageLog.getWarningMessages");
+                let warnings = env::State(rt.call_borrowing(filter, &[log.0.0 as u64])? as O);
+                let append = fun(rt, "Lean.MessageLog.append");
+                let merged = env::State(rt.call_borrowing(append, &[original.0 as u64, warnings.0 as u64])? as O);
+                install(rt, merged.0)
+            })();
+            rt.host.elab = caller;
+            appended.map_err(|Trap(t)| crate::meta::Ex::error(t))
+        } else {
+            for m in branch.iter().filter(|m| m.severity == Severity::Warning) {
+                self.messages.push_shared(m.clone());
+            }
+            Ok(())
+        }
+    }
+}
+
 lean_rt::prim! {
     /// `Leap.currentMessages : BaseIO MessageLog`.
     pub(super) fn current_prim[C: Core](rt: MetaHost<C>, _w: lean_rt::typed::Erased) -> Obj {

@@ -193,6 +193,15 @@ impl Syntax {
             _ => Name::ANON,
         }
     }
+    /// Lean's `Syntax.getKind`, including the pseudo-kinds of leaves.
+    pub fn kind_in(&self, names: &mut Names) -> Name {
+        match &*self.0 {
+            Node::Node(k, _) => *k,
+            Node::Ident(..) => names.of("ident"),
+            Node::Atom(value) => names.str(Name::ANON, value),
+            Node::Missing => names.of("missing"),
+        }
+    }
     pub fn args(&self) -> &[Syntax] {
         match &*self.0 {
             Node::Node(_, a) => a,
@@ -211,8 +220,28 @@ impl Syntax {
     pub fn arg(&self, i: usize) -> Syntax {
         self.args().get(i).cloned().unwrap_or_else(Syntax::missing)
     }
+    /// Lean's `Syntax.setArg`: retain the enclosing node's source range.
+    pub fn set_arg(&self, i: usize, value: Syntax) -> Syntax {
+        if i >= self.nargs() {
+            return self.clone();
+        }
+        let mut args = self.args().to_vec();
+        args[i] = value;
+        Syntax::with_info(Node::Node(self.kind(), args), self.1)
+    }
     pub fn nargs(&self) -> usize {
         self.args().len()
+    }
+    /// Compare the represented syntax modulo source positions, as Lean does for macro alternatives.
+    pub fn struct_eq(&self, other: &Self) -> bool {
+        if Rc::ptr_eq(&self.0, &other.0) { return true; }
+        match (&*self.0, &*other.0) {
+            (Node::Missing, Node::Missing) => true,
+            (Node::Ident(a, p), Node::Ident(b, q)) => a == b && p == q,
+            (Node::Atom(a), Node::Atom(b)) => a == b,
+            (Node::Node(k, xs), Node::Node(l, ys)) => k == l && xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| x.struct_eq(y)),
+            _ => false,
+        }
     }
     pub fn is_missing(&self) -> bool {
         matches!(&*self.0, Node::Missing)

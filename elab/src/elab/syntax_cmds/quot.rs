@@ -36,6 +36,39 @@ fn s_ident(n: Name) -> Syntax {
     Syntax::ident(n)
 }
 
+/// Lean's `Quotation.getAntiquotationIds`. Choices expose their first interpretation.
+pub(in crate::elab) fn antiquotation_ids(names: &mut crate::name::Names, stx: &Stx) -> R<Vec<Syntax>> {
+    let choice = names.of("choice");
+    let token = names.of("token_antiquot");
+    let hole = names.of("Lean.Parser.Term.hole");
+    let mut ids = Vec::new();
+    let mut stack = vec![stx];
+    while let Some(node) = stack.pop() {
+        let Stx::Node(_, kind, args) = node else { continue };
+        let ordinary = names.last_str(*kind) == Some("antiquot");
+        if (ordinary || *kind == token) && args.get(1).is_none_or(|a| a.args().is_empty()) {
+            let payload = args.get(if ordinary { 2 } else { 3 });
+            let term = match payload {
+                Some(Stx::Atom(..)) => None, // `$_`
+                Some(id @ Stx::Ident(..)) => Some(id),
+                Some(nested) => Some(nested.args().get(1).ok_or("complex antiquotation not allowed here")?),
+                None => return Err("complex antiquotation not allowed here".into()),
+            };
+            match term {
+                Some(id @ Stx::Ident(..)) => ids.push(id.to_syntax()),
+                Some(t) if t.node_kind() != Some(hole) => return Err("complex antiquotation not allowed here".into()),
+                _ => {}
+            }
+        }
+        if *kind == choice {
+            stack.extend(args.first());
+        } else {
+            stack.extend(args.iter().rev());
+        }
+    }
+    Ok(ids)
+}
+
 impl<'a, H: Host> Q<'a, H> {
     pub fn new(h: &'a mut H) -> Self {
         Q { h, qvars: [Name::ANON; 3] }
@@ -183,8 +216,8 @@ impl<'a, H: Host> Q<'a, H> {
             Stx::Ident(i, _, n, pre) => Ok(Syntax::with_info(Node::Ident(*n, pre.clone()), *i)),
             Stx::Node(i, k, args) => {
                 let kind = self.kind(stx);
-                // Eager prechecking reads the original quotation syntax before expanding it.
-                if kind == "Lean.Parser.Term.precheckedQuot" {
+                // Quotation prechecking and nested-action lifting inspect the original syntax.
+                if matches!(kind.as_str(), "Lean.Parser.Term.precheckedQuot" | "Lean.Parser.Term.doSeqIndent" | "Lean.Parser.Term.doSeqBracketed") {
                     return Ok(stx.to_syntax());
                 }
                 if self.is_quot(stx) || kind == "Lean.Parser.Tactic.quotSeq" {
@@ -800,23 +833,22 @@ impl<'a, H: Host> Q<'a, H> {
     fn quote_splice(&mut self, sk: Name, splice: &Stx) -> R<Syntax> {
         let mut lets = Vec::new();
         let splice = self.float_out_antiquot_terms(splice, &mut lets)?;
-        let ids = self.antiquotation_ids(&splice)?;
+        let ids = antiquotation_ids(&mut self.h.st().names, &splice)?;
         if ids.is_empty() {
             return Err("antiquotation splice must contain at least one antiquotation".into());
         }
         let inner = arg(&splice, 3).args().iter().map(|c| self.quote_syntax(c)).collect::<R<Vec<_>>>()?;
-        let id_terms: Vec<Syntax> = ids.iter().map(|x| s_ident(*x)).collect();
         let kind = self.h.st_ref().names.display(sk);
         let arr = if kind == "optional" {
-            let somes = id_terms.iter().map(|x| self.capp("Option.some", vec![x.clone()])).collect();
+            let somes = ids.iter().map(|x| self.capp("Option.some", vec![x.clone()])).collect();
             let holes = ids.iter().map(|_| self.hole()).collect();
             let yes = self.q_array(inner);
             let empty = self.cid("Array.empty");
-            self.mk_match(id_terms, vec![(somes, yes), (holes, empty)])
+            self.mk_match(ids, vec![(somes, yes), (holes, empty)])
         } else {
-            let last = id_terms.last().unwrap().clone();
-            let zipped = id_terms[..id_terms.len() - 1].iter().rev().fold(last, |acc, x| self.capp("Array.zip", vec![x.clone(), acc]));
-            let tuple = self.mk_tuple(&id_terms);
+            let last = ids.last().unwrap().clone();
+            let zipped = ids[..ids.len() - 1].iter().rev().fold(last, |acc, x| self.capp("Array.zip", vec![x.clone(), acc]));
+            let tuple = self.mk_tuple(&ids);
             let body = inner.into_iter().next().ok_or("unsupported syntax")?;
             let f = self.fun_pat(tuple, body);
             self.capp("Array.map", vec![f, zipped])
@@ -838,25 +870,6 @@ impl<'a, H: Host> Q<'a, H> {
             arr = self.binding("let", s_ident(a), e, arr);
         }
         Ok(arr)
-    }
-
-    /// `getAntiquotationIds`: the identifiers of the antiquotations in `stx`, the first interpretation of a choice.
-    fn antiquotation_ids(&mut self, stx: &Stx) -> R<Vec<Name>> {
-        let mut out = Vec::new();
-        let mut stack = vec![stx.clone()];
-        while let Some(x) = stack.pop() {
-            if (self.is_antiquot(&x) || self.is_token_antiquot(&x)) && !self.is_escaped(&x) {
-                let t = self.antiquot_term(&x);
-                match &t {
-                    Stx::Ident(_, _, n, _) => out.push(*n),
-                    _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => {}
-                    _ => return Err("antiquotation splice with a term other than an identifier".into()),
-                }
-            }
-            let args = if kind_is(self.h, &x, "choice") { x.args().first().cloned().into_iter().collect() } else { x.args().to_vec() };
-            stack.extend(args.into_iter().rev());
-        }
-        Ok(out)
     }
 
     /// `mkTuple`: `Unit.unit`, `e`, or `Prod.mk e₀ (mkTuple es)`.
@@ -1119,7 +1132,7 @@ impl<H: Host> Q<'_, H> {
                     let k = self.h.st_ref().names.display(k).to_string();
                     let splice = arg(quoted, 0);
                     let contents = arg(&splice, 3).args().to_vec();
-                    let ids = self.antiquotation_ids(&splice)?;
+                    let ids = antiquotation_ids(&mut self.h.st().names, &splice)?.into_iter().filter_map(|id| id.ident_name()).collect();
                     return Ok(if k == "optional" {
                         Head::OptSplice { quoted: quoted.clone(), contents, ids }
                     } else {
@@ -1288,7 +1301,7 @@ impl<H: Host> Q<'_, H> {
     fn pattern_vars(&mut self, pat: &Pat, vars: &mut Vec<Syntax>) -> R<()> {
         match pat {
             Pat::Hole => {}
-            Pat::Quot(q) => vars.extend(self.antiquotation_ids(q)?.into_iter().map(Syntax::ident)),
+            Pat::Quot(q) => vars.extend(antiquotation_ids(&mut self.h.st().names, q)?),
             Pat::Var(n) => vars.push(Syntax::ident(*n)),
             Pat::At(n, p) => {
                 self.pattern_vars(p, vars)?;

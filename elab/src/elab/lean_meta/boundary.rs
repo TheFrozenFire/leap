@@ -1454,11 +1454,35 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
     let lean = match msg {
         Msg::Text => "Leap.throwText",
         Msg::Parts(_) => "Leap.throwMessageParts",
+        Msg::Instance { kind, .. } => kind.function(),
+        Msg::ForwardHint { .. } => "Leap.throwForwardHint",
+        Msg::PatternCount { .. } => "Leap.throwMatchPatternCount",
         Msg::Throw { lean, .. } => lean.name(),
     };
     let mut args: Vec<State> = match msg {
         Msg::Text => vec![State(mk_string(text))],
         Msg::Parts(parts) => vec![State(message_parts(&mut rt.host, parts))],
+        Msg::Instance { args, note, .. } => {
+            let mut args: Vec<State> = args.iter().map(|&e| State(expr(&mut rt.host, e))).collect();
+            let extra = match note {
+                None => bx(0),
+                Some(crate::meta::InstanceNote::Text(s)) => {
+                    let f = super::fun(rt, "Leap.instanceNoteOfString");
+                    super::env::some(rt.call(f, &[mk_string(s) as u64])? as O)
+                }
+                Some(crate::meta::InstanceNote::Lean(m)) => super::env::some(m.clone().into_raw()),
+            };
+            args.push(State(extra));
+            args
+        }
+        Msg::ForwardHint { head, prefix, ty, suffix } => {
+            let arg = ty.map_or(bx(0), |e| super::env::some(expr(&mut rt.host, e)));
+            vec![State(super::syntax::to_lean(&mut rt.host, head)), State(mk_string(prefix)), State(arg), State(mk_string(suffix))]
+        }
+        Msg::PatternCount { expected, patterns } => {
+            let pats = patterns.iter().map(|p| super::syntax::to_lean(&mut rt.host, p)).collect::<Vec<_>>();
+            vec![State(bx(*expected)), State(lean_rt::prims::array::mk_array(&pats))]
+        }
         Msg::Throw { lean, args } => {
             let mut fixed: Vec<_> = lean.name_args().into_iter().map(|n| State(super::syntax::lean_name(&mut rt.host, n))).collect();
             if let crate::meta::LeanThrow::ApplyUnification { subject, conclusion } = lean {

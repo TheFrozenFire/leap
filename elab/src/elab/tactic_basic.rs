@@ -818,7 +818,7 @@ impl<C: Core> Elab<C> {
                 let ctx = self.m.ctx_push_bi(self.m.lctx(), x, name, bi);
                 self.m.set_lctx(ctx);
             } else {
-                let var = self.m.push_local_alias(node, x, domain, value);
+                let var = self.m.push_local_alias(node, x, domain, value, decl.nondep);
                 subst.insert(x, var);
             }
         }

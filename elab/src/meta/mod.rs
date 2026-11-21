@@ -107,11 +107,45 @@ impl HintSuggestion {
     }
 }
 
+/// Additional Lean message data supplied by the application that requested an instance.
+#[derive(Clone)]
+pub enum InstanceNote {
+    Text(&'static str),
+    Lean(lean_rt::obj::Obj),
+}
+
+impl std::fmt::Debug for InstanceNote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Text(s) => f.debug_tuple("Text").field(s).finish(),
+            Self::Lean(_) => f.write_str("MessageData"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum InstanceFailure { Missing, Assignment, Values, Types, Stuck }
+
+impl InstanceFailure {
+    pub(crate) fn function(self) -> &'static str {
+        match self {
+            Self::Missing => "Leap.throwMissingInstance",
+            Self::Assignment => "Leap.throwUnassignedInstance",
+            Self::Values => "Leap.throwDifferentInstances",
+            Self::Types => "Leap.throwDifferentInstanceTypes",
+            Self::Stuck => "Leap.throwStuckInstance",
+        }
+    }
+}
+
 /// A message's structure, for Lean code to raise the error as Lean does.
 #[derive(Clone)]
 pub enum Msg {
     Text,
+    Instance { kind: InstanceFailure, args: Vec<Expr>, note: Option<InstanceNote> },
     Parts(Vec<MessagePart>),
+    ForwardHint { head: crate::syntax::Syntax, prefix: &'static str, ty: Option<crate::expr::Expr>, suffix: &'static str },
+    PatternCount { expected: usize, patterns: Vec<crate::syntax::Syntax> },
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
@@ -154,8 +188,9 @@ impl MessagePart {
 impl Msg {
     pub(crate) fn roots(&self) -> std::borrow::Cow<'_, [Expr]> {
         match self {
-            Msg::Text => std::borrow::Cow::Borrowed(&[]),
-            Msg::Throw { args, .. } => std::borrow::Cow::Borrowed(args),
+            Msg::Text | Msg::PatternCount { .. } => std::borrow::Cow::Borrowed(&[]),
+            Msg::ForwardHint { ty, .. } => std::borrow::Cow::Borrowed(ty.as_slice()),
+            Msg::Throw { args, .. } | Msg::Instance { args, .. } => std::borrow::Cow::Borrowed(args),
             Msg::Parts(parts) => {
                 let mut roots = Vec::new();
                 fn collect(parts: &[MessagePart], roots: &mut Vec<Expr>) {
@@ -187,6 +222,9 @@ pub enum ApplySubject {
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
+    DoResultTypeMismatch,
+    DoDependentMatch,
+    DoRefinedResult,
     ApplyUnification { subject: ApplySubject, conclusion: bool },
     ApplyArity(usize),
     ApplyNMismatch(usize),
@@ -249,6 +287,9 @@ impl LeanThrow {
 
     pub fn name(self) -> &'static str {
         match self {
+            LeanThrow::DoResultTypeMismatch => "Leap.throwDoResultTypeMismatch",
+            LeanThrow::DoDependentMatch => "Leap.throwDoDependentMatch",
+            LeanThrow::DoRefinedResult => "Leap.throwDoRefinedResult",
             LeanThrow::ApplyUnification { .. } => "Leap.throwApplyUnification",
             LeanThrow::ApplyArity(_) => "Leap.throwApplyArity",
             LeanThrow::ApplyNMismatch(_) => "Leap.throwApplyNMismatch",
@@ -1285,11 +1326,11 @@ impl Meta {
     }
     /// Add a declaration for the same Lean free variable to the current context.
     /// The two engine declarations have independent types, values and instance indexes.
-    pub fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr {
+    pub fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
         let name = self.local_name(original, x);
         let bi = self.local_bi(original, x);
         let d = self.fdecl(x);
-        let alias = self.push_local_kind(name, ty, val, bi, d.nondep, d.impl_detail);
+        let alias = self.push_local_kind(name, ty, val, bi, nondep, d.impl_detail);
         let root = self.st.fvar_root(x);
         let id = self.fvar_id(alias);
         self.st.fvar_alias.insert(id, root);

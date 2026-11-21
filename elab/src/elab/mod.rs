@@ -174,7 +174,7 @@ pub type Synth = im::HashMap<u32, SynthKind, std::hash::BuildHasherDefault<rustc
 
 #[derive(Clone, Debug)]
 pub enum SynthKind {
-    TypeClass,
+    TypeClass { reference: Syntax, note: Option<crate::meta::InstanceNote> },
     Coe { e: Expr, expected: Expr },
     Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext> },
     /// A tactic's saved term reader and the conditions under which it is ready to run.
@@ -747,12 +747,20 @@ impl<C: Core> Elab<C> {
         self.synth.insert(m, k);
     }
 
-    /// A fresh instance metavariable, synthesized now if possible.
+    pub(super) fn register_instance_mvar(&mut self, id: u32, note: Option<crate::meta::InstanceNote>) {
+        self.register(id, SynthKind::TypeClass { reference: self.get_ref().clone(), note });
+    }
+
+    /// `Term.mkInstMVar`: try synthesis before adding the request to the pending queue.
     pub fn mk_inst_mvar(&mut self, ty: Expr) -> R<Expr> {
+        self.mk_inst_mvar_with_note(ty, None)
+    }
+
+    pub(super) fn mk_inst_mvar_with_note(&mut self, ty: Expr, note: Option<crate::meta::InstanceNote>) -> R<Expr> {
         let mv = self.m.new_mvar(ty, MKind::Synthetic);
         let id = self.mvar_id(mv);
-        if !self.synth_inst_core(id)? {
-            self.register(id, SynthKind::TypeClass);
+        if !self.synth_inst_core_with_note(id, note.as_ref())? {
+            self.register_instance_mvar(id, note);
         }
         Ok(mv)
     }
@@ -778,6 +786,20 @@ impl<C: Core> Elab<C> {
 
     /// `synthesizeInstMVarCore`: true if solved, false to retry later.
     pub fn synth_inst_core(&mut self, id: u32) -> R<bool> {
+        self.synth_inst_core_with_note(id, None)
+    }
+
+    fn inst_error(&mut self, kind: crate::meta::InstanceFailure, args: Vec<Expr>, note: Option<&crate::meta::InstanceNote>, mut text: String) -> Ex {
+        if let Some(crate::meta::InstanceNote::Text(s)) = note {
+            text.push('\n');
+            text.push_str(s);
+        }
+        let msg = crate::meta::Msg::Instance { kind, args, note: note.cloned() };
+        Ex::Error(self.structured_message(text, msg))
+    }
+
+    fn synth_inst_core_with_note(&mut self, id: u32, note: Option<&crate::meta::InstanceNote>) -> R<bool> {
+        use crate::meta::InstanceFailure;
         let ty = self.m.mdecl(id).ty;
         let ty = self.m.instantiate_mvars(ty);
         let r = self.m.synth_instance(ty);
@@ -790,23 +812,23 @@ impl<C: Core> Elab<C> {
                         if self.contains_pending_mvar(old) || self.contains_pending_mvar(v) {
                             return Ok(false);
                         }
-                        return err(format!("synthesized type class instance is not definitionally equal to expression inferred by typing rules: {} (synthesized {}, inferred {})", self.show(ty), self.show(v), self.show(old)));
+                        let old_ty = self.m.infer(old)?;
+                        let val_ty = self.m.infer(v)?;
+                        if !self.m.is_def_eq(old_ty, val_ty)? {
+                            return Err(self.inst_error(InstanceFailure::Types, vec![v, old_ty, val_ty], note,
+                                format!("synthesized instance {} has type {}, expected {}", self.show(v), self.show(val_ty), self.show(old_ty))));
+                        }
+                        return Err(self.inst_error(InstanceFailure::Values, vec![old, v], note,
+                            format!("synthesized instance {} differs from inferred instance {}", self.show(v), self.show(old))));
                     }
                 } else if !self.m.is_def_eq(mv, v)? {
-                    return err(format!("failed to assign synthesized instance for {}", self.show(ty)));
+                    return Err(self.inst_error(InstanceFailure::Assignment, vec![v], note, format!("failed to assign synthesized type class instance {}", self.show(v))));
                 }
                 Ok(true)
             }
             Err(Ex::Stuck) => Ok(false),
             Ok(None) if self.ignore_tc_failures => Ok(false),
-            Ok(None) => {
-                if self.m.st().ex.has_any_mvar(ty) && self.has_assignable_mvar_in(ty) {
-                    // Lean reports failure here; a later assignment cannot help
-                    // when the search failed outright, but keep it pending.
-                    return err(format!("failed to synthesize {}", self.show(ty)));
-                }
-                err(format!("failed to synthesize {}", self.show(ty)))
-            }
+            Ok(None) => Err(self.inst_error(InstanceFailure::Missing, vec![ty], note, format!("failed to synthesize {}", self.show(ty)))),
             Err(e) => Err(e),
         }
     }
@@ -880,11 +902,11 @@ impl<C: Core> Elab<C> {
             return Err(self.m.limit_error("elaborator"));
         }
         let Some(k) = self.synth.get(&id).cloned() else { return Ok(true) };
-        if self.m.is_assigned(id) && !matches!(k, SynthKind::TypeClass) {
+        if self.m.is_assigned(id) && !matches!(k, SynthKind::TypeClass { .. }) {
             return Ok(true);
         }
         match k {
-            SynthKind::TypeClass => {
+            SynthKind::TypeClass { reference, note } => {
                 // `synthesizePendingInstMVar`: both synthesis and assignment use the instance's context.
                 let saved = self.m.lctx();
                 self.m.set_lctx(self.m.mdecl(id).lctx);
@@ -1044,7 +1066,7 @@ impl<C: Core> Elab<C> {
         let pending = self.pending.clone();
         for prio in self.default_prios() {
             for &id in &pending {
-                if !matches!(self.synth.get(&id), Some(SynthKind::TypeClass)) {
+                if !matches!(self.synth.get(&id), Some(SynthKind::TypeClass { .. })) {
                     continue;
                 }
                 if self.try_default_instance(id, prio)? {
@@ -1181,7 +1203,7 @@ impl<C: Core> Elab<C> {
                     // Lean's `reportStuckSyntheticMVars (ignoreStuckTC := true)` removes these
                     // from pending synthesis; their remaining metavariables are tactic goals.
                     for id in std::mem::take(&mut self.pending) {
-                        if matches!(self.synth.get(&id), Some(SynthKind::TypeClass)) {
+                        if matches!(self.synth.get(&id), Some(SynthKind::TypeClass { .. })) {
                             self.synth.remove(&id);
                         } else {
                             self.pending.push_back(id);
@@ -1205,6 +1227,17 @@ impl<C: Core> Elab<C> {
                 let ty = self.m.instantiate_mvars(ty);
                 if matches!(self.synth.get(&id), Some(SynthKind::Tactic { delay_on_mvars: true, .. })) {
                     return err(format!("tactic execution is stuck, goal contains metavariables {}", self.show(ty)));
+                }
+                if let Some(SynthKind::TypeClass { reference, note }) = self.synth.get(&id).cloned() {
+                    return self.with_ref(&reference, |me| {
+                        let outer = me.m.lctx();
+                        me.m.set_lctx(me.m.mdecl(id).lctx);
+                        let ty = me.m.instantiate_mvars(ty);
+                        let ex = me.inst_error(crate::meta::InstanceFailure::Stuck, vec![ty], note.as_ref(),
+                            format!("typeclass instance problem is stuck: {}", me.show(ty)));
+                        me.m.set_lctx(outer);
+                        Err(ex)
+                    });
                 }
                 return err(format!("typeclass instance problem is stuck: {}", self.show(ty)));
             }

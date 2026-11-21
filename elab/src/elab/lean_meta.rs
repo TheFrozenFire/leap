@@ -6,6 +6,7 @@
 //! file listing the project's modules (`imports.txt` of a verification corpus). Without them the layer is off
 //! and every kind stays unsupported.
 mod boundary;
+mod do_handlers;
 mod env;
 mod frame;
 mod image_index;
@@ -1549,12 +1550,17 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
         let mv = handles::to_expr(&mut rt.host, unsafe { ctor_get(p, 0) })?;
         let e = rt.host.elab();
         let crate::expr::E::MVar(id) = e.m.st_ref().get(mv) else { continue };
-        if e.m.is_assigned(id) {
+        if e.m.is_assigned(id) && unsafe { tag(p) } != 0 {
             continue;
         }
         let lctx = e.m.mdecl(id).lctx;
         let kind = match unsafe { tag(p) } {
-            0 => crate::elab::SynthKind::TypeClass,
+            0 => {
+                let reference = syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) });
+                let opt = unsafe { Ref::from_raw(ctor_get(p, 2)) };
+                let note = (!is_scalar(opt.raw())).then(|| crate::meta::InstanceNote::Lean(opt.field(0).to_owned()));
+                crate::elab::SynthKind::TypeClass { reference, note }
+            }
             1 => {
                 let expected = handles::to_expr(&mut rt.host, unsafe { ctor_get(p, 1) })?;
                 let v = handles::to_expr(&mut rt.host, unsafe { ctor_get(p, 2) })?;
@@ -2360,7 +2366,7 @@ impl<C: Core> Elab<C> {
 
     /// The current declaration's info trees `ts` as Lean's (`info::convert`), which outlive it, with the holes
     /// `holes` assigns filled in; `None` without the meta layer.
-    pub(crate) fn lean_meta_info_trees(&mut self, ts: &[crate::elab::info_tree::Tree], holes: &FxHashMap<u32, crate::elab::info_tree::Tree>) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {
+    pub(crate) fn lean_meta_info_trees(&mut self, ts: &[crate::elab::info_tree::Tree], holes: &crate::elab::info_tree::InfoAssignment) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {
         let meta = Meta::<C>::get()?;
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
@@ -3198,6 +3204,21 @@ impl<C: Core> Elab<C> {
         let names = &mut self.m.st().names;
         let unexpanded = ["Lean.Parser.Term.byTactic", "Lean.Parser.Term.byTactic'", "Lean.Parser.Term.do", "Lean.Parser.Term.precheckedQuot"].map(|s| names.of(s));
         expand_go(self, &unexpanded, stx)
+    }
+
+    /// Pre-parsed declarations use their imported module's parser environment.
+    pub(super) fn imported_parser_category_contains(&mut self, category: Name, kind: Name) -> R<bool> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(false) };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = env::environment(rt, self.module).and_then(|env| {
+            let category = syntax::lean_name(&mut rt.host, category);
+            let kind = syntax::lean_name(&mut rt.host, kind);
+            let f = fun(rt, "Leap.parserCategoryContains");
+            rt.call_borrowing(f, &[env.0 as u64, category as u64, kind as u64])
+        });
+        rt.host.elab = caller;
+        result.map(|v| v != 0).map_err(|Trap(t)| crate::meta::Ex::error(t))
     }
 
     /// Lean's `expandMacro?` on `stx`: the expansion by the latest macro of its kind that does not reject it as

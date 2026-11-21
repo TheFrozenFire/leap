@@ -294,7 +294,7 @@ mod tests {
         let original = el.m.lctx();
         let id = el.m.fvar_id(alpha);
         el.m.set_lctx(crate::meta::Ctx(0));
-        let current = el.m.push_local_alias(original, id, sort, None);
+        let current = el.m.push_local_alias(original, id, sort, None, false);
         let x = el.m.push_local_raw(Name::ANON, alpha, None, BI::Default);
 
         let closure = el.mk_value_type_closure(current, x, true).unwrap();

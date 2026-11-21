@@ -20,6 +20,8 @@ pub(super) struct Discr {
 /// Lean's `MatchAltView`: the patterns and right-hand side of one alternative.
 #[derive(Clone)]
 pub(super) struct AltView {
+    pub(super) reference: Syntax,
+    pub(super) lhs: Syntax,
     pub(super) patterns: Vec<Syntax>,
     pub(super) rhs: Syntax,
 }
@@ -35,7 +37,7 @@ struct DepElim {
 impl<C: Core> Elab<C> {
     /// `match` (Lean's `elabMatch`).
     pub(super) fn elab_match(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let alts = self.match_alt_views(stx);
+        let alts = self.match_alt_views(&stx.arg(5));
         // `elabMatchSyntax`: a match with quotation patterns is a syntax match (`match_syntax.expand`).
         if alts.iter().any(|a| a.patterns.iter().any(|p| self.is_quot(p) || p.kind() == self.k.named_pattern && self.is_quot(&p.arg(3)))) {
             let term = self.expand_syntax_match(stx)?;
@@ -159,16 +161,16 @@ impl<C: Core> Elab<C> {
 
     /// The alternatives of a `match`, `| p₁ | p₂ => rhs` as one alternative per pattern sequence (Lean's
     /// `expandMatchAlts?`).
-    pub(super) fn match_alt_views(&self, stx: &Syntax) -> Vec<AltView> {
+    pub(super) fn match_alt_views(&self, alts: &Syntax) -> Vec<AltView> {
         let mut out = Vec::new();
-        for alt in stx.arg(5).arg(0).args() {
+        for alt in alts.arg(0).args() {
             let rhs = alt.arg(3);
             for group in alt.arg(1).args() {
                 if group.atom_val() == Some("|") {
                     continue;
                 }
                 let patterns: Vec<Syntax> = group.args().iter().filter(|p| p.atom_val() != Some(",")).cloned().collect();
-                out.push(AltView { patterns, rhs: rhs.clone() });
+                out.push(AltView { reference: alt.clone(), lhs: group.clone(), patterns, rhs: rhs.clone() });
             }
         }
         out
@@ -516,18 +518,41 @@ impl<C: Core> Elab<C> {
     }
 
     /// `transform (usedLetOnly := true)`: `let`s whose variable is unused dropped.
-    fn drop_unused_lets(&mut self, e: Expr) -> Expr {
-        match self.m.st_ref().get(e) {
-            E::Let(n, t, v, b, nd) => {
-                let b2 = self.drop_unused_lets(b);
-                if !self.m.st_ref().has_loose_bvar(b2, 0) {
-                    self.m.st().lower_loose(b2, 1, 1)
-                } else {
-                    self.m.st().mk(E::Let(n, t, v, b2, nd))
-                }
+    pub(super) fn drop_unused_lets(&mut self, e: Expr) -> Expr {
+        use crate::env::{Store, TCache};
+
+        fn visit(st: &mut Store, e: Expr, cache: &mut TCache) -> Expr {
+            if let Some(result) = cache.get(e, 0) {
+                return result;
             }
-            _ => e,
+            let node = st.get(e);
+            let updated = match node {
+                E::App(f, a) => E::App(visit(st, f, cache), visit(st, a, cache)),
+                E::Lam(n, bi, t, b) => E::Lam(n, bi, visit(st, t, cache), visit(st, b, cache)),
+                E::Pi(n, bi, t, b) => E::Pi(n, bi, visit(st, t, cache), visit(st, b, cache)),
+                E::Proj(n, i, x) => E::Proj(n, i, visit(st, x, cache)),
+                E::MData(kv, x) => E::MData(kv, visit(st, x, cache)),
+                E::Let(n, t, v, b, nd) => {
+                    let body = visit(st, b, cache);
+                    if !st.has_loose_bvar(body, 0) {
+                        let result = st.lower_loose(body, 1, 1);
+                        cache.put(e, 0, result);
+                        return result;
+                    }
+                    E::Let(n, visit(st, t, cache), visit(st, v, cache), body, nd)
+                }
+                _ => return e,
+            };
+            let result = if updated == node { e } else { st.mk(updated) };
+            cache.put(e, 0, result);
+            result
         }
+
+        let st = self.m.st();
+        let mut cache = st.pool.take();
+        let result = visit(st, e, &mut cache);
+        st.pool.give(cache);
+        result
     }
 
     /// Lean's `elabMatchAltViews`: each alternative elaborated against the match type, after generalizing the
@@ -604,7 +629,7 @@ impl<C: Core> Elab<C> {
                 .map(|a| {
                     let mut patterns = wildcards.clone();
                     patterns.extend(a.patterns);
-                    AltView { patterns, rhs: a.rhs }
+                    AltView { patterns, ..a }
                 })
                 .collect();
             let mut new_discrs = Vec::new();
@@ -858,7 +883,7 @@ impl<C: Core> Elab<C> {
             names.reverse();
             let mut pats = a.patterns.clone();
             pats.extend(names.into_iter().map(Syntax::ident));
-            new_alts.push(AltView { patterns: pats, rhs: a.rhs });
+            new_alts.push(AltView { patterns: pats, ..a });
         }
         Ok((discrs, ys, mt2, new_alts, true))
     }
@@ -1005,7 +1030,7 @@ impl<C: Core> Elab<C> {
             explicit.push(id);
         }
         // `elabPatterns`.
-        let (ps, mt) = self.with_synthesize(|me| me.elab_patterns(&patterns, discrs.len(), match_type))?;
+        let (ps, mt) = self.with_ref(&alt.lhs, |me| me.with_synthesize(|me| me.elab_patterns(&patterns, discrs.len(), match_type)))?;
         let (decls, pats, mt) = self.to_dep_elim_patterns(&explicit, &ps, mt)?;
         let eqs = self.alt_eqs(discrs, &pats)?;
         let mt = self.m.instantiate_mvars(mt);
@@ -1060,7 +1085,28 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
-    fn with_pattern_elab_config<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    /// Lean's `checkNumPatterns`: a missing pattern becomes a hole after the diagnostic.
+    pub(super) fn check_num_patterns(&mut self, pats: &[Syntax], expected: usize) -> R<Vec<Syntax>> {
+        let actual = pats.len();
+        if actual == expected {
+            return Ok(pats.to_vec());
+        }
+        let kind = if actual < expected { "Not enough" } else { "Too many" };
+        let shown = pats.iter().map(|p| p.text(&self.m.st_ref().names)).collect::<Vec<_>>().join(", ");
+        let text = format!("{kind} patterns in match alternative: Expected {expected}, but found {actual}:\n  {shown}");
+        let base = crate::meta::Msg::PatternCount { expected, patterns: pats.to_vec() };
+        let message = self.structured_message(text, base);
+        let reference = self.get_ref().clone();
+        if actual > expected {
+            return Err(crate::meta::Ex::Error(message));
+        }
+        self.log_at(&reference, super::log::Severity::Error, message)?;
+        let mut pats = pats.to_vec();
+        pats.resize(expected, self.hole());
+        Ok(pats)
+    }
+
+    pub(super) fn with_pattern_elab_config<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let pattern = std::mem::replace(&mut self.in_pattern, true);
         let recover = std::mem::replace(&mut self.err_to_sorry, false);
         let result = f(self);
@@ -1069,20 +1115,9 @@ impl<C: Core> Elab<C> {
         result
     }
 
-    /// Lean's `elabPatterns`: refine a discriminant only when the pattern elaborates
-    /// without errors against its type with the indices erased.
+    /// Lean's `elabPatterns`: each pattern elaborated in pattern mode against the match type's next domain.
     pub(super) fn elab_patterns(&mut self, stxs: &[Syntax], num_discrs: usize, match_type: Expr) -> R<(Vec<Expr>, Expr)> {
-        let mut stxs = stxs.to_vec();
-        if stxs.len() != num_discrs {
-            let count = stxs.len();
-            let kind = if count < num_discrs { "Not enough" } else { "Too many" };
-            let patterns = stxs.iter().map(|p| p.text(&self.m.st_ref().names)).collect::<Vec<_>>().join(", ");
-            let message = format!("{kind} patterns in match alternative: Expected {num_discrs}, but found {count}:\n  {patterns}");
-            if count > num_discrs { return err(message); }
-            let reference = self.get_ref().clone();
-            self.log_at(&reference, super::log::Severity::Error, message.into())?;
-            stxs.resize_with(num_discrs, || Syntax::node(self.k.hole, vec![Syntax::atom("_")]));
-        }
+        let mut stxs = self.check_num_patterns(stxs, num_discrs)?;
         let mut mt = match_type;
         let mut out = Vec::with_capacity(num_discrs);
         for (idx, p) in stxs.iter().enumerate() {
