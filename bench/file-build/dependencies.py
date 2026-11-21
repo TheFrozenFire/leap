@@ -94,7 +94,8 @@ def main():
     parser.add_argument('out', type=Path, help='new output directory')
     parser.add_argument('project', choices=['core', *CORE, 'small', *LIBRARIES, *PROJECTS])
     parser.add_argument('modules', nargs='*', help='focused modules; mathlib defaults to the three projects\' union import closure')
-    args = parser.parse_args()
+    parser.add_argument('--compile-targets', action='store_true', help='emit complete IR for the requested modules')
+    args = parser.parse_intermixed_args()
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     inputs = out / 'inputs'
@@ -179,6 +180,8 @@ def main():
         build_cmd.extend(['--parser-bootstrap', parser_bootstrap])
     if not is_core:
         build_cmd.extend(['--lake-workspace', PROJECTS.get(args.project, PROJECTS['comppoly'])])
+    if args.compile_targets:
+        build_cmd.append('--compile-targets')
     build_cmd.extend(targets)
     try:
         run(build_cmd, env)

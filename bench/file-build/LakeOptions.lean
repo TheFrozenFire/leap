@@ -22,5 +22,7 @@ unsafe def main (args : List String) : IO Unit := do
       entries := entries.push <| Json.mkObj [
         ("name", key.toString), ("value", toJson value),
         ("frontend", frontend.contains (key.replacePrefix `weak .anonymous))]
-    unless entries.isEmpty do rows := rows.push (name, Json.arr entries)
+    rows := rows.push (name, Json.mkObj [
+      ("settings", Json.arr entries),
+      ("package", toJson mod.pkg.id?)])
   IO.println (Json.mkObj rows.toList).compress

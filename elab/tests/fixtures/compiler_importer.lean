@@ -9,3 +9,17 @@ def compilerFixtureImporter (x : Nat) : Nat := compilerFixtureProducer x
 /-- info: 24 -/
 #guard_msgs in
 #eval compilerFixtureImporter 8
+
+@[noinline] def compilerFixtureLocal (x : Nat) : Nat := x + 3
+
+run_cmd do
+  let imported ← unsafe Lean.evalConst (Nat → Nat) `compilerFixtureDirect (checkMeta := false)
+  let localFn ← unsafe Lean.evalConst (Nat → Nat) `compilerFixtureLocal (checkMeta := false)
+  unless imported 8 == 13 && localFn 8 == 11 do
+    throwError "unexpected deferred evaluation result"
+
+@[noinline] def compilerFixtureEvaluated (x : Nat) : Nat := x + 7
+
+/-- info: 15 -/
+#guard_msgs in
+#eval compilerFixtureEvaluated 8

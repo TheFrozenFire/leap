@@ -48,7 +48,7 @@ pub(super) fn restore_checkpoint(exts: &mut Exts, saved: Option<&Checkpoint>) {
     view.swap(exts);
 }
 mod compiler;
-pub(super) use compiler::{flush as flush_compiler_producers, remember as remember_compiler_producer};
+pub(super) use compiler::{demanded_names, flush as flush_compiler_producers, remember as remember_compiler_producer};
 pub(super) mod lifetimes;
 mod maps;
 pub(super) use realize::{cell_context, owned as retain_value};
@@ -255,6 +255,7 @@ fn constants_data(o: O) -> usize {
 #[derive(Default)]
 pub struct Exts {
     compiler_entries: compiler::Entries,
+    demanded_compilations: FxHashMap<usize, State>,
     persistent_registry: Option<PersistentRegistry>,
     pub base: ExtensionStates,
     realizations: realize::Scopes,
@@ -2876,6 +2877,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
 /// temporary constants belong to this view.
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)]) {
     rt.host.exts.diagnostic_env = None;
+    rt.host.exts.demanded_compilations.clear();
     module_indices(rt);
     let mut visible = FxHashMap::default();
     let mut missing = None;
@@ -3259,8 +3261,23 @@ impl IrDifference {
     }
 }
 
+/// Generated IR names extend their declaration's name. A declaration nested under
+/// another declaration has its own compilation group.
+fn deferred_ir<C: Core>(rt: &mut Rt<H<C>>, mut name: O, pending: &FxHashSet<NameKey>) -> bool {
+    if pending.is_empty() { return false; }
+    while !is_scalar(name) {
+        if pending.contains(&NameKey(name)) { return true; }
+        let native = native_name(&mut rt.host, name);
+        if rt.host.elab().m.find(native).is_some() { return false; }
+        name = unsafe { ctor_get(name, 0) };
+    }
+    false
+}
+
 pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDifference, String> {
     let ours = rt.host.exts.module_ir_entries.get(module).ok_or_else(|| format!("no IR entries of {module}"))?.clone();
+    let pending = compiler::pending_names(rt.host.exts.module_entries.get(module)
+        .and_then(|parts| parts[2].get(POSTPONED)).copied());
     let stock_root = match rt.host.im.find_ir(module).map_err(|e| format!("{e}"))? {
         Some(ir) => ir.root,
         None => rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
@@ -3311,7 +3328,10 @@ pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDiffe
                     Some(_) => {}
                 }
             }
-            out.missing = b.iter().map(|&d| name(d)).filter(|n| !ours_names.contains(n)).collect();
+            out.missing = b.iter().filter_map(|&decl| {
+                let n = name(decl);
+                (!ours_names.contains(&n) && !deferred_ir(rt, unsafe { ctor_get(decl, 0) }, &pending)).then_some(n)
+            }).collect();
         } else if a.len() != b.len() || a.iter().zip(&b).any(|(&x, &y)| !cx.same(x, y)) {
             // PhaseExt exports sorted arrays of typed LCNF declarations or signatures. Their
             // bound variable IDs come from a file-wide generator private to the producer.
@@ -3930,37 +3950,45 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `evalConstCore (α) (env : @&) (opts : @&) (constName : @&)`: `Except String α`, the value of a nullary
     /// declaration or the closure of a function, from its IR.
-    pub(super) fn eval_const[C: Core](rt: H<C>, _alpha: Erased, env: Ref, _opts: Ref, name: Ref) -> Obj {
-        owned(eval_const_at(rt, env.raw(), name.raw()))
+    pub(super) fn eval_const[C: Core](rt: H<C>, _alpha: Erased, env: Ref, opts: Ref, name: Ref) -> Obj {
+        owned(eval_const_at(rt, env.raw(), opts.raw(), name.raw()))
     }
 }
 
-/// `evalConstCore` of `n` in `env` (both borrowed).
-pub(super) fn eval_const_at<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
+/// `evalConstCore` of `n` in `env`, using `opts` (all borrowed).
+pub(super) fn eval_const_at<C: Core>(rt: &mut Rt<H<C>>, env: O, opts: O, n: O) -> R<u64> {
+    let env = match compiler::demand_runtime(rt, env, opts, n)? {
+        Ok(env) => env,
+        Err(message) => return Ok(mk(0, &[message.into_object()], 0) as u64),
+    };
     // The functions it runs take their IR from `env` when the runtime lacks it (`Host::resolve`).
-    rt.host.eval_envs.push(env);
-    let r = eval_const_in(rt, env, n);
+    rt.host.eval_envs.push(env.0);
+    let r = eval_const_in(rt, env.0, n);
     rt.host.eval_envs.pop();
     r
 }
 
 lean_rt::prim! {
     /// Run the environment's `main` with the shell arguments and return its process exit code.
-    pub(super) fn run_main[C: Core](rt: H<C>, env: Ref, _opts: Ref, args: Ref, _w: Erased) -> u32 {
-        rt.host.eval_envs.push(env.raw());
-        let result = run_main_in(rt, env, args);
+    pub(super) fn run_main[C: Core](rt: H<C>, env: Ref, opts: Ref, args: Ref, _w: Erased) -> u32 {
+        let main = unsafe { Obj::from_raw(lean_rt::images::mk_name("main")) };
+        let env = match compiler::demand_runtime(rt, env.raw(), opts.raw(), main.borrow().raw())? {
+            Ok(env) => unsafe { Obj::from_raw(env.into_object()) },
+            Err(message) => return trap(unsafe { str_ref(message.0) }),
+        };
+        rt.host.eval_envs.push(env.borrow().raw());
+        let result = run_main_in(rt, env.borrow(), main.borrow(), args);
         rt.host.eval_envs.pop();
         result
     }
 }
 
-fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, args: Ref<'_>) -> R<u32> {
-    let main = unsafe { Obj::from_raw(lean_rt::images::mk_name("main")) };
-    let value = owned(eval_const_in(rt, env.raw(), main.borrow().raw()))?;
+fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_>, args: Ref<'_>) -> R<u32> {
+    let value = owned(eval_const_in(rt, env.raw(), main.raw()))?;
     if value.borrow().tag() == 0 {
         return trap("(interpreter) unknown declaration 'main'");
     }
-    let f = rt.fun_id(main.borrow().raw());
+    let f = rt.fun_id(main.raw());
     let arity = rt.arity(f).expect("main's loaded IR");
     let action = value.borrow().field(0).to_owned();
     let world = bx(0);

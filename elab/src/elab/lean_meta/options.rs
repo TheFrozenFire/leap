@@ -208,6 +208,17 @@ pub(super) fn apply_module<C: Core>(rt: &mut Rt<MetaHost<C>>, environment: &env:
     Ok(())
 }
 
+/// Set the package supplied by Lake in the current module's environment.
+pub(super) fn install_package<C: Core>(rt: &mut Rt<MetaHost<C>>, environment: env::State) -> R<env::State> {
+    let f = super::fun(rt, "Leap.installModulePackage");
+    let setup = rt.host.file_setup.as_ref().expect("prepared file setup").1.0;
+    let output = env::State(rt.call_borrowing(f, &[environment.0 as u64, setup as u64])? as O);
+    let changed = env::changed_extensions(rt, environment.0, output.0)?;
+    let indices: Vec<_> = changed.into_iter().map(|(_, _, index)| index).collect();
+    env::carry(rt, output.0, &indices)?;
+    Ok(output)
+}
+
 /// Options used when importing the module, before any source command changes them.
 pub(super) fn imported<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
     if rt.host.file_setup.is_some() { return header(rt); }

@@ -299,10 +299,8 @@ pub(super) struct Producer {
     pending: std::rc::Rc<FxHashSet<NameKey>>,
 }
 
-fn pending(root: O) -> FxHashSet<NameKey> {
-    let private = unsafe { ctor_get(root, 2) };
-    let entries = Images::index_entries(private);
-    let Some(&groups) = entries.get(POSTPONED) else { return FxHashSet::default() };
+pub(super) fn pending_names(groups: Option<O>) -> FxHashSet<NameKey> {
+    let Some(groups) = groups else { return FxHashSet::default() };
     let mut names = FxHashSet::default();
     for i in 0..unsafe { array_size(groups) } {
         let group = unsafe { ctor_get(array_get(groups, i), 0) };
@@ -311,6 +309,11 @@ fn pending(root: O) -> FxHashSet<NameKey> {
         }
     }
     names
+}
+
+fn pending(root: O) -> FxHashSet<NameKey> {
+    let private = unsafe { ctor_get(root, 2) };
+    pending_names(Images::index_entries(private).get(POSTPONED).copied())
 }
 
 pub(in crate::elab::lean_meta) fn remember<C: Core>(rt: &mut Rt<H<C>>, path: &std::path::Path, root: O) -> R<()> {
@@ -397,17 +400,83 @@ fn revised_entries<C: Core>(rt: &mut Rt<H<C>>, original: O, env0: O, env: O) -> 
     Ok((State(mk(0, &[exported, server, private, ir], 0)), changed.into_iter().map(|(_, _, i)| i).collect()))
 }
 
+fn pending_producer<C: Core>(rt: &mut Rt<H<C>>, name: O) -> Option<(Name, Producer)> {
+    if rt.host.exts.producers.is_empty() { return None; }
+    let native = native_name(&mut rt.host, name);
+    let owner = rt.host.elab().m.module_of(native)?;
+    let producer = rt.host.exts.producers.get(&owner)?;
+    producer.pending.contains(&NameKey(name)).then(|| (owner, producer.clone()))
+}
+
+fn pending_group<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<State>> {
+    let f = super::super::fun(rt, "Leap.pendingCompilation");
+    let found = State(rt.call_borrowing(f, &[env as u64, name as u64])? as O);
+    Ok((!is_scalar(found.0)).then(|| State::retain(unsafe { ctor_get(found.0, 0) })))
+}
+
+/// A successful resume in a temporary environment still requests code for its
+/// persistent declarations. Match the original group objects against the final
+/// environment, so rolled-back registrations (including ones that reuse a name)
+/// cannot request compilation for an unrelated declaration.
+pub(in crate::elab::lean_meta) fn demanded_names<C: Core>(rt: &mut Rt<H<C>>) -> R<O> {
+    let demands = std::mem::take(&mut rt.host.exts.demanded_compilations);
+    let mut names = Vec::new();
+    if !demands.is_empty() {
+        let module = rt.host.elab().module;
+        let env = environment(rt, module)?;
+        let f = super::super::fun(rt, "Leap.pendingCompilations");
+        let pending = State(rt.call_borrowing(f, &[env.0 as u64])? as O);
+        for i in 0..unsafe { array_size(pending.0) } {
+            let group = unsafe { array_get(pending.0, i) };
+            if !demands.contains_key(&(group as usize)) { continue; }
+            let decls = unsafe { ctor_get(group, 0) };
+            names.extend((0..unsafe { array_size(decls) }).map(|k| unsafe {
+                State::retain(array_get(decls, k)).into_object()
+            }));
+        }
+    }
+    Ok(lean_rt::prims::array::mk_array(&names))
+}
+
+/// Resolve a code request against the exact environment from which it was made.
+pub(super) fn demand_runtime<C: Core>(rt: &mut Rt<H<C>>, env: O, opts: O, name: O)
+    -> R<Result<State, State>>
+{
+    if rt.host.elab.is_null() || !engine_environment(env) || !super::super::file_build() {
+        return Ok(Ok(State::retain(env)));
+    }
+    realize::with_environment(rt, env, |rt| {
+        let native = native_name(&mut rt.host, name);
+        let pending = if rt.host.elab().m.module_of(native).is_none() {
+            pending_group(rt, env, name)?.is_some()
+        } else {
+            pending_producer(rt, name).is_some()
+        };
+        if !pending { return Ok(Ok(State::retain(env))); }
+        let resume = super::super::fun(rt, "Leap.resumeRuntimeCompilation");
+        let args = [env as u64, name as u64, opts as u64, bx(0) as u64];
+        let result = rt.call_borrowing(resume, &args)? as O;
+        let result = State(est_value(rt, result, "demanded compilation")?);
+        let payload = State::retain(unsafe { ctor_get(result.0, 0) });
+        Ok(if unsafe { tag(result.0) } == 0 { Err(payload) } else { Ok(payload) })
+    })
+}
+
 fn resume_compilation<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     let name = args[0] as O;
-    if rt.host.exts.producers.is_empty()
-        || !engine_environment(unsafe { ctor_get(*cell_val(args[3] as O), 0) })
-    {
-        return rt.fallback(args);
-    }
-    let native = native_name(&mut rt.host, name);
-    let Some(owner) = rt.host.elab().m.module_of(native) else { return rt.fallback(args) };
-    let Some(producer) = rt.host.exts.producers.get(&owner).filter(|p| p.pending.contains(&NameKey(name))).cloned() else {
-        return rt.fallback(args);
+    let get_env = || unsafe { ctor_get(*cell_val(args[3] as O), 0) };
+    let env = get_env();
+    if !engine_environment(env) { return rt.fallback(args); }
+    let Some((owner, producer)) = pending_producer(rt, name) else {
+        if !rt.host.command { return rt.fallback(args); }
+        let env = State::retain(env);
+        let result = State(rt.fallback(args)? as O);
+        if unsafe { tag(result.0) } == 0 && env.0 != get_env()
+            && let Some(group) = pending_group(rt, env.0, name)?
+        {
+            rt.host.exts.demanded_compilations.insert(group.0 as usize, group);
+        }
+        return Ok(result.into_object() as u64);
     };
     let start = producer.env.as_ref().expect("a pending producer").0;
     let result = realize::with_environment(rt, start, |rt| {
