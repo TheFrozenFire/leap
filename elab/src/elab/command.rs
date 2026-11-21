@@ -35,8 +35,9 @@ pub struct CommandEffects {
 #[derive(Clone)]
 pub enum HandlerCommand {
     Elaborate(Stx),
-    /// Resume the handler after the preceding target's declarations have entered the environment.
-    Derive { class: Name, targets: std::vec::IntoIter<Name> },
+    /// Resume the handler after the preceding target's declarations have entered the environment, for the deriving
+    /// clause's class `reference`.
+    Derive { class: Name, targets: std::vec::IntoIter<Name>, reference: Syntax },
     FinishInductive { docs: Vec<Syntax>, attributes: Vec<(Name, Vec<Syntax>)>, binders: Vec<InductiveBinder> },
 }
 
@@ -106,8 +107,11 @@ impl<C: Core> Elab<C> {
             HandlerCommand::FinishInductive { docs, attributes, binders } => {
                 self.finish_inductive(&docs, &attributes, &binders).and_then(|()| self.finish_command())
             }
-            HandlerCommand::Derive { class, targets } => {
-                self.derive_targets(class, targets).and_then(|()| self.finish_command())
+            HandlerCommand::Derive { class, targets, reference } => {
+                let outer = std::mem::replace(&mut self.deriving_ref, reference);
+                let r = self.derive_targets(class, targets).and_then(|()| self.finish_command());
+                self.deriving_ref = outer;
+                r
             }
         };
         if scope.is_some() {
@@ -135,6 +139,16 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn queue_handler_command(&mut self, cmd: HandlerCommand) {
+        // The handler's quotations: the syntax has its reference's information where it has none of its own.
+        let cmd = match cmd {
+            HandlerCommand::Elaborate(stx) => match self.deriving_ref.synth_info() {
+                crate::syntax::Info::Synth { pos, end, canonical } => {
+                    HandlerCommand::Elaborate(stx.with_ref_info(crate::parse::stx::Info::Synth { pos, end, canonical }))
+                }
+                _ => HandlerCommand::Elaborate(stx),
+            },
+            cmd => cmd,
+        };
         let scope = HandlerScope { namespace: self.scope.ns, meta: self.scope.meta, public: self.scope.public, expose: self.scope.expose, exporting: self.exporting() };
         self.effects.commands.push((cmd, scope));
     }
@@ -381,6 +395,7 @@ impl<C: Core> Elab<C> {
     /// as `mkDeclName` does (the current namespace, `_root_`, `private`), elaborated, and its constants added as
     /// `addDecl` adds them, the auxiliary ones in their order around it.
     pub(super) fn file_declaration(&mut self, c: &Syntax) -> R<()> {
+        let source = c;
         let c = &self.instance_decl(c)?;
         let d = c.arg(1);
         let k = d.kind();
@@ -403,8 +418,8 @@ impl<C: Core> Elab<C> {
             id(&d).map(|n| super::hygiene::names_hash(names, &[n]))
         };
         match hint {
-            Some(h) => self.with_decl_quot_context(h, |me| me.file_declaration_in_context(c)),
-            None => self.file_declaration_in_context(c),
+            Some(h) => self.with_decl_quot_context(h, |me| me.file_declaration_in_context(c, source)),
+            None => self.file_declaration_in_context(c, source),
         }
     }
 
@@ -415,7 +430,8 @@ impl<C: Core> Elab<C> {
         self.m.set_hidden(&existing);
     }
 
-    fn file_declaration_in_context(&mut self, c: &Syntax) -> R<()> {
+    /// `c`, the declaration command `source` with an instance's attribute and name made explicit.
+    fn file_declaration_in_context(&mut self, c: &Syntax, source: &Syntax) -> R<()> {
         let mods = c.arg(0);
         let d = c.arg(1);
         let k = d.kind();
@@ -436,6 +452,7 @@ impl<C: Core> Elab<C> {
         self.reset();
         self.hide_existing_file_targets(&[name]);
         self.decl_name = name;
+        self.add_builtin_declaration_ranges(name, source);
         self.set_exporting(!private);
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
@@ -519,6 +536,7 @@ impl<C: Core> Elab<C> {
             }
             return err("invalid use of 'nonrec' modifier in 'mutual' block");
         }
+        let sources = cmds.clone();
         let cmds = cmds.iter().map(|c| self.instance_decl(c)).collect::<R<Vec<_>>>()?;
         let ids: Vec<_> = cmds.iter().map(|c| {
             let d = c.arg(1);
@@ -535,6 +553,9 @@ impl<C: Core> Elab<C> {
             }
             me.reset();
             me.hide_existing_file_targets(&names);
+            for (c, &n) in sources.iter().zip(&names) {
+                me.add_builtin_declaration_ranges(n, c);
+            }
             let mut views = Vec::new();
             for (i, d) in cmds.iter().enumerate() {
                 views.push(me.mutual_view(d, names[i], privates[i])?);
@@ -646,6 +667,67 @@ impl<C: Core> Elab<C> {
         })();
         self.decl_attrs = previous;
         result
+    }
+
+    /// `addDeclarationRangesFromSyntax`: `decl`'s range is `range`'s and its selection range `selection`'s (`range`'s
+    /// when `selection` has none); nothing when `range` has no position or `decl` is anonymous.
+    pub(super) fn add_declaration_ranges(&mut self, decl: Name, range: &Syntax, selection: &Syntax) {
+        if decl == Name::ANON {
+            return;
+        }
+        let Some(r) = self.declaration_range(range) else { return };
+        let selection = self.declaration_range(selection).unwrap_or(r);
+        let rec = crate::record::Record::DeclRanges { name: decl, range: r, selection };
+        self.m.add_entry(&rec);
+        self.effects.entries.push(rec);
+    }
+
+    /// `addDeclarationRangesForBuiltin`: the range of the declaration command `c` (modifiers and declaration), its
+    /// selection the declaration's name (`getDeclarationSelectionRef`); none for an `example`.
+    ///
+    /// A declaration named `A.b` is elaborated as `b` in namespace `A` (`expandDeclNamespace?`), whose identifier
+    /// `setDeclIdName` makes with the head information of the declaration's `declId` (for syntax a quotation made, the
+    /// quotation's).
+    pub(super) fn add_builtin_declaration_ranges(&mut self, decl: Name, c: &Syntax) {
+        let d = c.arg(1);
+        if d.kind() == self.k.example {
+            return;
+        }
+        let selection = self.declaration_selection_ref(&d);
+        let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
+        let id = if decl_id.is_ident() { decl_id.ident_name() } else { decl_id.arg(0).ident_name() };
+        let namespaced = id.is_some_and(|n| self.expands_decl_namespace(n));
+        let selection = match (namespaced, decl_id.head_info()) {
+            (false, _) => selection,
+            (true, Some(info)) => Syntax::with_info(crate::syntax::Node::Atom("".into()), info),
+            (true, None) => Syntax::missing(),
+        };
+        self.add_declaration_ranges(decl, c, &selection);
+    }
+
+    /// Whether `expandDeclNamespace?` rewrites the declaration identifier.
+    pub(super) fn expands_decl_namespace(&mut self, name: Name) -> bool {
+        let root = self.m.k().root_prefix;
+        let names = &mut self.m.st().names;
+        if names.strip_prefix(root, name).is_some() {
+            return false;
+        }
+        let name = names.erase_macro_scopes(name);
+        names.prefix(name) != Name::ANON && names.last_str(name).is_some()
+    }
+
+    /// `getDeclarationRange?` (`DeclarationRange.ofStringPositions`): the line, column and UTF-16 column of the start
+    /// and the end of `stx` in the file.
+    fn declaration_range(&self, stx: &Syntax) -> Option<[u32; 6]> {
+        let (start, stop) = (stx.head_pos()?, stx.tail_end()?);
+        let src = &self.file_text;
+        let at = |i: u32| -> Option<[u32; 3]> {
+            let line = self.file_lines.partition_point(|&start| start <= i).checked_sub(1)?;
+            let text = src.get(self.file_lines[line] as usize..i as usize)?;
+            Some([line as u32 + 1, text.chars().count() as u32, text.encode_utf16().count() as u32])
+        };
+        let (a, b) = (at(start)?, at(stop)?);
+        Some([a[0], a[1], a[2], b[0], b[1], b[2]])
     }
 
     fn decl_modifiers(&mut self, c: &Syntax, name: Name) -> R<()> {

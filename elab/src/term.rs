@@ -561,6 +561,42 @@ impl Store {
         let mut cache = FxHashMap::default();
         self.replace_go(e, 0, f, &mut cache)
     }
+
+    /// Read free variables using the declarations for their Lean IDs in another local context.
+    pub(crate) fn remap_fvars(&mut self, e: Expr, locals: &FxHashMap<u32, u32>) -> Expr {
+        if locals.is_empty() || !self.has_fvar(e) {
+            return e;
+        }
+        let mut cache = self.pool.take();
+        let result = self.remap_fvars_go(e, locals, &mut cache);
+        self.pool.give(cache);
+        result
+    }
+
+    fn remap_fvars_go(&mut self, e: Expr, locals: &FxHashMap<u32, u32>, cache: &mut TCache) -> Expr {
+        if !self.has_fvar(e) {
+            return e;
+        }
+        if let Some(result) = cache.get(e, 0) {
+            return result;
+        }
+        let node = self.get(e);
+        let mut visit = |child| self.remap_fvars_go(child, locals, cache);
+        let updated = match node {
+            E::FVar(x) => E::FVar(locals.get(&self.fvar_root(x)).copied().unwrap_or(x)),
+            E::App(f, a) => E::App(visit(f), visit(a)),
+            E::Lam(n, bi, t, b) => E::Lam(n, bi, visit(t), visit(b)),
+            E::Pi(n, bi, t, b) => E::Pi(n, bi, visit(t), visit(b)),
+            E::Let(n, t, v, b, nd) => E::Let(n, visit(t), visit(v), visit(b), nd),
+            E::Proj(n, i, a) => E::Proj(n, i, visit(a)),
+            E::MData(kv, a) => E::MData(kv, visit(a)),
+            _ => node,
+        };
+        let result = if updated == node { e } else { self.mk(updated) };
+        cache.put(e, 0, result);
+        result
+    }
+
     fn replace_go(
         &mut self,
         e: Expr,
