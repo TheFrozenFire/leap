@@ -598,6 +598,13 @@ def auxDecls (lctx : LocalContext) : Array (FVarId × Name) :=
   (lctx.auxDeclToFullName : Std.TreeMap FVarId Name _).foldl (init := #[]) fun acc x n => acc.push (x, n)
 
 /-- What a run leaves: its value, or the exception it threw with the states it threw in, and those states. -/
+structure NativeDiagnostics where
+  unfolded : Array (Name × Nat)
+  axioms : Array (Name × Nat)
+  heuristics : Array (Name × Nat)
+  instances : Array (Name × Nat)
+  pending : Array (Expr × MessageData)
+
 structure Out (α : Type) where
   result : Except Exception α
   env : Environment
@@ -609,7 +616,7 @@ structure Out (α : Type) where
   own where it ran the code. -/
   infoTrees : Array Elab.InfoTree
   postponed : Array Meta.PostponedEntry
-  reduction? : Option (Array (Name × Nat) × Array (Name × Nat)) := none
+  diagnostics? : Option NativeDiagnostics := none
 
 private structure FrontendProfile where
   startTime : Float
@@ -684,13 +691,18 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
     let collect (counters : PHashMap Name Nat) :=
       counters.foldl (fun acc name count => acc.push (name, count)) #[]
     let diag := ms.diag
-    let reduction? := if diag.unfoldCounter.isEmpty && diag.unfoldAxiomCounter.isEmpty then none
-      else some (collect diag.unfoldCounter, collect diag.unfoldAxiomCounter)
+    let diagnostics? :=
+      if diag.unfoldCounter.isEmpty && diag.unfoldAxiomCounter.isEmpty && diag.heuristicCounter.isEmpty &&
+         diag.instanceCounter.isEmpty && diag.synthPendingFailures.isEmpty then none
+      else some {
+        unfolded := collect diag.unfoldCounter, axioms := collect diag.unfoldAxiomCounter
+        heuristics := collect diag.heuristicCounter, instances := collect diag.instanceCounter
+        pending := diag.synthPendingFailures.foldl (fun acc type msg => acc.push (type, msg)) #[] }
     return {
       result, env := cs.env, mctx := ms.mctx, nextMacroScope := cs.nextMacroScope, levelNames := ts.levelNames,
       pending := pendingOuts ts,
       infoTrees := cs.infoState.trees.toArray.map (·.substitute cs.infoState.assignment),
-      postponed := ms.postponed.toArray, reduction? }
+      postponed := ms.postponed.toArray, diagnostics? }
   | .error e =>
     return {
       result := .error (.error .missing (toString e)), env := s.env, mctx := s.mctx,
@@ -987,6 +999,23 @@ def hintTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
     let stx ← withOptions (pp.mvars.set · false) <| PrettyPrinter.delab value
     pure (← PrettyPrinter.ppCategory `term stx).pretty
 
+def throwDefEqAttr (privateCheck : Bool) (lhs rhs : Expr) : MetaM Unit := do
+  let explanation := MessageData.ofLazyM (es := #[lhs, rhs]) do
+    let (lhs, rhs) ← addPPExplicitToExposeDiff lhs rhs
+    let msg := m!"Not a definitional equality: the left-hand side{indentExpr lhs}\nis \
+      not definitionally equal to the right-hand side{indentExpr rhs}"
+    if privateCheck then
+      return msg ++ .note m!"This theorem is exported from the current module. \
+        This requires that all definitions that need to be unfolded to prove the theorem must be exposed."
+    return msg
+  throwError explanation
+
+def throwInferredDefEqAttr (cause : MetaM Unit) (decl : Expr) : MetaM Unit := do
+  try cause
+  catch e =>
+    throwError m!"Theorem {decl.constName!} has a `rfl`-proof but could not be validated \
+      as a definitional equality:{indentD e.toMessageData}"
+
 def throwMutualCodomain (first lhs other rhs : Expr) : MetaM Unit := do
   withOptions (pp.sanitizeNames.set · false) do
     throwError m!"invalid mutual definition, result types must be in the same universe level, resulting type " ++
@@ -1037,20 +1066,22 @@ def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :
       (← addMessageContext (goalsToMessageData goals))
     msg.toString
 
-/-- Add a native Meta call's reduction events to the diagnostics of its Lean caller. -/
-def addNativeReductionDiagnostics (s : Meta.State) (unfolded axioms : Array (Name × Nat)) : Meta.State :=
+/-- Add native inference events to the diagnostics of its Lean caller. -/
+def addNativeDiagnostics (s : Meta.State) (events : NativeDiagnostics) : Meta.State :=
   let addCounts (m : PHashMap Name Nat) (counts : Array (Name × Nat)) :=
     counts.foldl (fun m (name, count) => m.insert name (count + (m.find? name).getD 0)) m
   { s with diag := {
-      s.diag with
-      unfoldCounter := addCounts s.diag.unfoldCounter unfolded
-      unfoldAxiomCounter := addCounts s.diag.unfoldAxiomCounter axioms } }
+      unfoldCounter := addCounts s.diag.unfoldCounter events.unfolded
+      unfoldAxiomCounter := addCounts s.diag.unfoldAxiomCounter events.axioms
+      heuristicCounter := addCounts s.diag.heuristicCounter events.heuristics
+      instanceCounter := addCounts s.diag.instanceCounter events.instances
+      synthPendingFailures := events.pending.foldl (fun m (type, msg) =>
+        if m.contains type then m else m.insert type msg) s.diag.synthPendingFailures } }
 
 /-- Report the native Meta state at the end of an elaboration scope with diagnostics enabled. -/
-def reportNativeReductionDiagnostics (s : FrameSpec) (unfolded axioms : Array (Name × Nat)) :
-    IO (Out Unit) :=
+def reportNativeDiagnostics (s : FrameSpec) (events : NativeDiagnostics) : IO (Out Unit) :=
   runFrame s do
-    modifyThe Meta.State fun state => addNativeReductionDiagnostics state unfolded axioms
+    modifyThe Meta.State fun state => addNativeDiagnostics state events
     Meta.reportDiag
 
 /-- `Simp.reportDiag` of a native simp tactic's counters (`withSimpDiagnostics`). -/
@@ -2876,6 +2907,14 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
 def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool))
     (postpone : Bool) : Command.CommandElab := fun _ =>
   Command.liftCoreM <| compileDeclarations inlines impls groups postpone
+
+/-- Synchronous compilation in a recursive recovery attempt. A compilation error
+returns the discarded command result to the caller so it can restore the attempt. -/
+def compileRecoveryCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
+    (groups : Array (Array Name × Bool)) (postpone : Bool) : Command.CommandElab := fun _ =>
+  Command.liftCoreM do
+    try compileDeclarations inlines impls groups postpone
+    catch _ => throwUnsupportedSyntax
 
 /-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
 scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `addParserCategory` and the parser attributes add them;

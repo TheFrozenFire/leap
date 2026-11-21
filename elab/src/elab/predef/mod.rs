@@ -240,11 +240,15 @@ impl<C: Core> Elab<C> {
         let saved = self.save_elab();
         let lctx = self.m.lctx();
         if definitions {
+            let compiled_groups = self.compile_queue.len();
             let scope = self.scope.options.clone();
             let async_ = self.m.opts().elab_async;
             self.scope.options.push(("Elab.async".into(), "false".into()));
             self.m.opts_mut().elab_async = false;
-            let attempt = self.publish_partial_clique(clique, target, true);
+            let attempt = self.publish_partial_clique(clique, target, true).and_then(|result| {
+                self.compile_recovery(compiled_groups)?;
+                Ok(result)
+            });
             self.m.opts_mut().elab_async = async_;
             self.scope.options = scope;
             if let Ok(r) = attempt { return Ok(r); }

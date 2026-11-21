@@ -48,12 +48,8 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn infer_eqn_defeq_attr(&mut self, owner: Name, name: Name, ty: Expr, value: Expr) {
-        if !self.is_rfl_proof(ty, value, true) { return; }
-        if self.in_equation_view(owner, |me| me.strict_defeq(ty)).unwrap_or(false) {
-            self.tag_defeq(name);
-        }
-        self.tag_backward_defeq(name);
+    fn infer_eqn_defeq_attr(&mut self, owner: Name, name: Name, ty: Expr, value: Expr) -> R<()> {
+        self.in_equation_view(owner, |me| me.infer_defeq_attr(name, ty, value))
     }
 
     /// Equation statement and proof construction run in their own realization branch. Nested reserved helpers use that
@@ -153,7 +149,7 @@ impl<C: Core> Elab<C> {
                     Ok((ty, value))
                 }))?;
                 me.add_realized_const(c, Const { name, lparams: info.lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
-                me.infer_eqn_defeq_attr(c, name, ty, value);
+                me.infer_eqn_defeq_attr(c, name, ty, value)?;
                 Ok(())
             })?;
         }
@@ -394,8 +390,7 @@ impl<C: Core> Elab<C> {
         let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
         let kind = if unsafe_ { Kind::Def { value, hints: crate::env::Hints::Opaque, partial: false, all: Block::Alone } } else { Kind::Thm { value, all: Block::Alone } };
         self.add_realized_const(owner, Const { name, lparams, ty, kind, unsafe_ })?;
-        self.infer_eqn_defeq_attr(owner, name, ty, value);
-        Ok(())
+        self.infer_eqn_defeq_attr(owner, name, ty, value)
     }
 
     /// `mkEqnProof` introduces accessible binder names. `removeUnusedEqnHypotheses` keeps the original

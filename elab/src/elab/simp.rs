@@ -3877,7 +3877,7 @@ impl<C: Core> Elab<C> {
         let mut out = Vec::new();
         for (p, t) in self.preprocess(val, inv)? {
             let t = self.m.instantiate_mvars(t);
-            out.push(self.mk_aux_lemma_kind(lparams.clone(), t, p, "_simp", true, true, inv && tagged));
+            out.push(self.mk_aux_lemma_kind(lparams.clone(), t, p, "_simp", true, true, inv && tagged)?);
         }
         Ok(out)
     }
@@ -4630,7 +4630,7 @@ impl<C: Core> Elab<C> {
             progress |= self.dsimp_target(ctx, goals)?;
         }
         if !progress {
-            return err("dsimp made no progress");
+            return err("`dsimp` made no progress");
         }
         Ok(())
     }
@@ -4674,7 +4674,7 @@ impl<C: Core> Elab<C> {
             return self.dsimp_at(&mut ctx, &stx.arg(5), goals);
         }
         if !self.dsimp_target(&mut ctx, goals)? {
-            return err("dsimp made no progress");
+            return err("`dsimp` made no progress");
         }
         Ok(())
     }

@@ -2084,6 +2084,7 @@ impl Meta {
         if !self.is_non_trivial_regular(c) && !self.info.matchers.contains_key(&c) && !self.st.has_mvar(t) && !self.st.has_mvar(s) {
             return Ok(false);
         }
+        self.record_defeq_heuristic(c);
         let a1 = self.st.app_args(t).1;
         let a2 = self.st.app_args(s).1;
         let us = self.st.lv.list_get(us).to_vec();
