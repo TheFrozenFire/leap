@@ -207,6 +207,49 @@ impl Store {
             }
         })
     }
+    /// Move a recursive application annotation across arguments subsequently supplied to the call.
+    /// The recursion compiler can then inspect the entire call, including applications made by tactics.
+    pub(crate) fn hoist_app_annotation(&mut self, e: Expr, marker: Name) -> Expr {
+        fn visit(st: &mut Store, e: Expr, marker: Name, cache: &mut TCache) -> Expr {
+            if st.ex.flags(e) & F_MDATA == 0 {
+                return e;
+            }
+            if let Some(result) = cache.get(e, 0) {
+                return result;
+            }
+            let node = st.get(e);
+            let result = match node {
+                E::App(f, a) => {
+                    let f = visit(st, f, marker, cache);
+                    let a = visit(st, a, marker, cache);
+                    if let E::MData(kv, head) = st.get(f)
+                        && st.kv_get(kv, marker).is_some()
+                    {
+                        let app = st.app(head, a);
+                        let result = st.mdata(kv, app);
+                        cache.put(e, 0, result);
+                        return result;
+                    }
+                    E::App(f, a)
+                }
+                E::Lam(n, bi, t, b) => E::Lam(n, bi, visit(st, t, marker, cache), visit(st, b, marker, cache)),
+                E::Pi(n, bi, t, b) => E::Pi(n, bi, visit(st, t, marker, cache), visit(st, b, marker, cache)),
+                E::Let(n, t, v, b, nd) => E::Let(n, visit(st, t, marker, cache), visit(st, v, marker, cache),
+                    visit(st, b, marker, cache), nd),
+                E::Proj(n, i, a) => E::Proj(n, i, visit(st, a, marker, cache)),
+                E::MData(kv, a) => E::MData(kv, visit(st, a, marker, cache)),
+                _ => node,
+            };
+            let result = if result == node { e } else { st.mk(result) };
+            cache.put(e, 0, result);
+            result
+        }
+        let mut cache = self.pool.take();
+        let result = visit(self, e, marker, &mut cache);
+        self.pool.give(cache);
+        result
+    }
+
     /// Compare expression leaves by their Lean values, independently of storage promotion.
     pub(crate) fn same_leaf(&self, a: E, b: E) -> bool {
         match (a, b) {

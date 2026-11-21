@@ -232,6 +232,9 @@ pub enum LeanThrow {
     ChangeDefEq,
     ShowDefEq { many: bool },
     MutualCodomain,
+    DefEqAttr { private: bool },
+    /// `resolveLValAux e eType lval`'s exception (`Leap.throwResolveLVal`).
+    ResolveLVal,
     DottedAtomic(Name),
     DottedNoExpectedType(Name),
     DottedInvalidType(Name),
@@ -332,6 +335,8 @@ impl LeanThrow {
             LeanThrow::SimpaOccurs => "Leap.throwSimpaOccurs",
             LeanThrow::SimpaClose => "Leap.throwSimpaClose",
             LeanThrow::MutualCodomain => "Leap.throwMutualCodomain",
+            LeanThrow::DefEqAttr { .. } => "Leap.throwDefEqAttr",
+            LeanThrow::ResolveLVal => "Leap.throwResolveLVal",
             LeanThrow::DottedAtomic(_) => "Leap.throwDottedAtomic",
             LeanThrow::DottedNoExpectedType(_) => "Leap.throwDottedNoExpectedType",
             LeanThrow::DottedInvalidType(_) => "Leap.throwDottedInvalidType",
@@ -2387,10 +2392,10 @@ impl Meta {
         (caches, memo, infer_memo)
     }
 
-    /// Unify with only the declarations and bodies visible to Lean's `withExporting`.
-    pub fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool> {
+    /// Run Meta operations with the exported constants and their exposed bodies.
+    pub fn with_exported_lookup<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
         if self.exported_lookup || !self.is_export_module() {
-            return self.is_def_eq(t, s);
+            return run(self);
         }
         let (caches, memo, infer_memo) = self.reset_reduction_caches();
         let dq = std::mem::take(&mut self.dq);
@@ -2406,7 +2411,7 @@ impl Meta {
         let exporting = std::mem::replace(&mut self.exporting, true);
         self.exported_lookup = true;
 
-        let result = self.is_def_eq(t, s);
+        let result = run(self);
 
         self.exported_lookup = false;
         self.exporting = exporting;

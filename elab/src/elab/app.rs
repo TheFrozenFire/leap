@@ -352,7 +352,8 @@ impl<C: Core> Elab<C> {
     pub fn elab_app_stx(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let f = stx.arg(0);
         let (named, args, ellipsis) = self.expand_app_args(stx.arg(1).args());
-        self.elab_app_aux(&f, named, args, ellipsis, expected)
+        let value = self.elab_app_aux(&f, named, args, ellipsis, expected)?;
+        Ok(self.annotate_rec_app(stx, value))
     }
 
     /// Lean's `expandArgs`: named arguments, positional arguments, and the ellipsis flag.
@@ -374,7 +375,29 @@ impl<C: Core> Elab<C> {
         (named, args, ellipsis)
     }
     pub fn elab_atom(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        self.elab_app_aux(stx, Vec::new(), Vec::new(), false, expected)
+        let value = self.elab_app_aux(stx, Vec::new(), Vec::new(), false, expected)?;
+        Ok(self.annotate_rec_app(stx, value))
+    }
+
+    /// `annotateIfRec`: preserve the reference while a recursive call is elaborated,
+    /// including distinct occurrences of identical terms.
+    fn annotate_rec_app(&mut self, stx: &Syntax, value: Expr) -> Expr {
+        if !self.save_rec_app_syntax || self.aux_rec_decls.is_empty() {
+            return value;
+        }
+        let E::FVar(f) = self.m.st_ref().get(self.m.st_ref().app_fn(value)) else { return value };
+        if self.aux_rec_name(f).is_none() {
+            return value;
+        }
+        let source = self.parser_view.as_ref().map_or_else(|| "".into(), |view| view.src.clone());
+        let syntax = crate::expr::syntax_value::SyntaxValue::capture(stx, &self.m.st_ref().names, &source);
+        let key = self.m.n("_recApp");
+        let mut fields = vec![(key, crate::expr::KVal::Syntax(syntax.into()))];
+        if let Some(pos) = stx.head_pos() {
+            fields.push((self.m.n("_recAppPos"), crate::expr::KVal::Nat(pos.into())));
+        }
+        let kv = self.m.st().kv(&fields);
+        self.m.st().mdata(kv, value)
     }
 
     fn elab_app_aux(&mut self, f: &Syntax, named: Vec<NamedArg>, args: Vec<Arg>, ellipsis: bool, expected: Option<Expr>) -> R<Expr> {

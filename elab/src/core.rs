@@ -345,7 +345,8 @@ pub trait Core: 'static {
     /// Bring back the engine's settings; the let variables `whnf` unfolded under `trackZetaDelta`.
     fn exit_meta_config(&mut self, saved: MetaConfigSaved) -> rustc_hash::FxHashSet<u32>;
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
-    /// Unify in the module's exported constant view.
+    /// Run in the module's exported constant view.
+    fn with_exported_lookup<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T;
     fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn is_level_def_eq(&mut self, lhs: crate::level::Level, rhs: crate::level::Level) -> R<bool>;
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
@@ -1115,8 +1116,11 @@ impl Core for Meta {
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
         Meta::is_def_eq(self, t, s)
     }
+    fn with_exported_lookup<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
+        Meta::with_exported_lookup(self, run)
+    }
     fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool> {
-        Meta::is_def_eq_exported(self, t, s)
+        self.with_exported_lookup(|m| m.is_def_eq(t, s))
     }
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
         Meta::full_approx_def_eq(self, t, s)
