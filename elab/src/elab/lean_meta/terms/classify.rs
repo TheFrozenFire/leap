@@ -1,21 +1,23 @@
 //! Lean's approximate proposition and proof classifiers, on immutable expression spines.
 use super::*;
 use lean_rt::interp::Own;
+use lean_rt::typed::arg;
 
 fn answer(value: usize) -> R<u64> {
-    Ok(lean_rt::prims::sys::io_ok(bx(value)) as u64)
+    done(io_ok(Obj::scalar(value)))
 }
 
-fn original<C: Core>(rt: &mut Rt<H<C>>, f: u32, args: &[u64]) -> R<u64> {
-    for (p, &a) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(args) {
-        if p.ty.is_obj() && !p.borrow { inc(a as O); }
-    }
-    rt.call_ir(f, args)
+/// Whether `n` is the name `parent.leaf` with an anonymous root, for one of the pairs `names`.
+fn is_name2(n: Ref, names: &[(&[u8], &[u8])]) -> bool {
+    if n.is_scalar() || n.tag() != 1 { return false; }
+    let parent = n.field(0);
+    !parent.is_scalar() && parent.tag() == 1 && parent.field(0).same(Ref::scalar(0))
+        && names.contains(&(parent.field(1).bytes(), n.field(1).bytes()))
 }
 
 /// `litToCtor` instantiates metavariables, then recognizes raw naturals, `OfNat.ofNat` and `Neg.neg`.
 fn lit_to_ctor<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let e = a[0] as O;
+    let e = unsafe { arg(a, 0) };
     if super::super::handles::expr_flags(rt, e)? & (3 << 41) == 0 {
         let mut head = e;
         loop {
@@ -28,112 +30,96 @@ fn lit_to_ctor<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let mut literal = tag_of(rt, head)? == 9;
         if tag_of(rt, head)? == CONST {
             let n = field(rt, head, 0)?;
-            unsafe {
-                if !is_scalar(n) && tag(n) == 1 {
-                    let parent = ctor_get(n, 0);
-                    if !is_scalar(parent) && tag(parent) == 1 && ctor_get(parent, 0) == bx(0) {
-                        let root = str_bytes(ctor_get(parent, 1));
-                        let leaf = str_bytes(ctor_get(n, 1));
-                        literal = (root == b"OfNat" && leaf == b"ofNat") || (root == b"Neg" && leaf == b"neg");
-                    }
+            if !n.is_scalar() && n.tag() == 1 {
+                let parent = n.field(0);
+                if !parent.is_scalar() && parent.tag() == 1 && parent.field(0).same(Ref::scalar(0)) {
+                    literal = is_name2(n, &[(b"OfNat", b"ofNat"), (b"Neg", b"neg")]);
                 }
             }
         }
-        if !literal { inc(e); return Ok(lean_rt::prims::sys::io_ok(e) as u64); }
+        if !literal { return done(io_ok(e.to_owned())); }
     }
     rt.fallback(a)
 }
 
 /// `Match.Extension.getMatcherInfo?` first erases macro scopes and requires a final `match_` string.
-fn matcher_name(mut name: O) -> bool {
-    unsafe {
-        let mut last = name;
-        while !is_scalar(last) && tag(last) == 2 { last = ctor_get(last, 0); }
-        if !is_scalar(last) && tag(last) == 1 && str_bytes(ctor_get(last, 1)) == b"_hyg" {
-            while !is_scalar(name) {
-                let parent = ctor_get(name, 0);
-                if tag(name) == 1 && str_bytes(ctor_get(name, 1)) == b"_@" {
-                    name = parent;
-                    break;
-                }
+fn matcher_name(mut name: Ref) -> bool {
+    let mut last = name;
+    while !last.is_scalar() && last.tag() == 2 { last = last.field(0); }
+    if !last.is_scalar() && last.tag() == 1 && last.field(1).bytes() == b"_hyg" {
+        while !name.is_scalar() {
+            let parent = name.field(0);
+            if name.tag() == 1 && name.field(1).bytes() == b"_@" {
                 name = parent;
+                break;
             }
+            name = parent;
         }
-        !is_scalar(name) && tag(name) == 1 && str_bytes(ctor_get(name, 1)).starts_with(b"match_")
     }
+    !name.is_scalar() && name.tag() == 1 && name.field(1).bytes().starts_with(b"match_")
 }
 
 /// Matcher queries inspect the application spine, then consult the caller's environment before testing arity.
 fn matcher_app<C: Core, const BOOLEAN: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    use super::super::env::State;
-    let (mut head, mut count) = (a[1] as O, 0usize);
+    let none = if BOOLEAN { 0 } else { bx(0) as u64 };
+    let (mut head, mut count) = (unsafe { arg(a, 1) }, 0usize);
     while tag_of(rt, head)? == APP { head = field(rt, head, 0)?; count += 1; }
-    if tag_of(rt, head)? != CONST { return Ok(if BOOLEAN { 0 } else { bx(0) as u64 }); }
+    if tag_of(rt, head)? != CONST { return Ok(none); }
     let name = field(rt, head, 0)?;
-    if !matcher_name(name) { return Ok(if BOOLEAN { 0 } else { bx(0) as u64 }); }
-    let info = State(rt.call_borrowing(rt.host.fns.matcher_info_core, &[a[0], name as u64])? as O);
-    if is_scalar(info.0) { return Ok(if BOOLEAN { 0 } else { bx(0) as u64 }); }
-    let matcher = unsafe { ctor_get(info.0, 0) };
-    let parameters = unsafe { ctor_get(matcher, 0) };
-    let discriminants = unsafe { ctor_get(matcher, 1) };
-    let alternatives = unsafe { array_size(ctor_get(matcher, 2)) };
+    if !matcher_name(name) { return Ok(none); }
+    let info = owned(rt.call_borrowing(rt.host.fns.matcher_info_core, &[a[0], name.raw() as u64]))?;
+    if info.borrow().is_scalar() { return Ok(none); }
+    let matcher = info.borrow().field(0);
+    let (parameters, discriminants) = (matcher.field(0), matcher.field(1));
+    let alternatives = matcher.field(2).array_size();
     // Non-scalar naturals exceed any application spine; subtraction avoids overflow of Lean's arity sum.
-    let enough = is_scalar(parameters) && is_scalar(discriminants)
-        && count.checked_sub(unbx(parameters)).and_then(|n| n.checked_sub(1))
-            .and_then(|n| n.checked_sub(unbx(discriminants))).is_some_and(|n| n >= alternatives);
+    let enough = parameters.is_scalar() && discriminants.is_scalar()
+        && count.checked_sub(parameters.unbox()).and_then(|n| n.checked_sub(1))
+            .and_then(|n| n.checked_sub(discriminants.unbox())).is_some_and(|n| n >= alternatives);
     if BOOLEAN { Ok(u64::from(enough)) }
-    else if enough { inc(info.0); Ok(info.0 as u64) }
-    else { Ok(bx(0) as u64) }
+    else if enough { done(info) }
+    else { Ok(none) }
 }
 
-fn constructor_result<C: Core>(rt: &mut Rt<H<C>>, e: O, state: O, arguments: bool) -> R<u64> {
+fn constructor_result<C: Core>(rt: &mut Rt<H<C>>, e: Ref, state: Ref, arguments: bool) -> R<u64> {
     let (mut head, mut n) = (e, 0usize);
     while tag_of(rt, head)? == APP { head = field(rt, head, 0)?; n += 1; }
     if tag_of(rt, head)? != CONST { return answer(0); }
-    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    let env = state.cell().field(0);
     let name = field(rt, head, 0)?;
-    let Some(constant) = super::super::env::lookup_constant(rt, env, name)? else { return answer(0); };
-    let info = constant.0;
-    unsafe {
-        if tag(info) != 6 { return answer(0); }
-        let val = ctor_get(info, 0);
-        let params = ctor_get(val, 3);
-        let fields = ctor_get(val, 4);
-        if unbx(params) + unbx(fields) != n { return answer(0); }
-        let result = if arguments {
-            let args = alloc_array(n, n);
-            let mut cursor = e;
-            for i in (0..n).rev() {
-                let arg = field(rt, cursor, 1)?;
-                inc(arg); *array_data(args).add(i) = arg;
-                cursor = field(rt, cursor, 0)?;
-            }
-            let pair = alloc_ctor(0, 2, 0);
-            inc(val); ctor_set(pair, 0, val); ctor_set(pair, 1, args);
-            pair
-        } else { inc(val); val };
-        let some = alloc_ctor(1, 1, 0);
-        ctor_set(some, 0, result);
-        Ok(lean_rt::prims::sys::io_ok(some) as u64)
-    }
+    let Some(constant) = super::super::env::lookup_constant(rt, env.raw(), name.raw())? else { return answer(0); };
+    let info = unsafe { Ref::from_raw(constant.0) };
+    if info.tag() != 6 { return answer(0); }
+    let val = info.field(0);
+    let (params, fields) = (val.field(3), val.field(4));
+    if params.unbox() + fields.unbox() != n { return answer(0); }
+    let result = if arguments {
+        let mut args = Vec::with_capacity(n);
+        let mut cursor = e;
+        for _ in 0..n {
+            args.push(field(rt, cursor, 1)?.to_owned());
+            cursor = field(rt, cursor, 0)?;
+        }
+        args.reverse();
+        Obj::ctor(0, [val.to_owned(), Obj::array(args.into_iter())], 0)
+    } else { val.to_owned() };
+    done(io_ok(Obj::ctor(1, [result], 0)))
 }
 
 fn is_constructor_app_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    constructor_result(rt, a[0] as O, a[a.len() - 2] as O, false)
+    constructor_result(rt, unsafe { arg(a, 0) }, unsafe { arg(a, a.len() - 2) }, false)
 }
 
 fn constructor_app<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let converted = rt.call_borrowing(rt.host.fns.lit_to_ctor, a)? as O;
-    if unsafe { tag(converted) } != 0 { return Ok(converted as u64); }
-    let out = constructor_result(rt, unsafe { ctor_get(converted, 0) }, a[4] as O, true);
-    dec(converted);
-    out
+    let converted = owned(rt.call_borrowing(rt.host.fns.lit_to_ctor, a))?;
+    if converted.borrow().tag() != 0 { return done(converted); }
+    constructor_result(rt, converted.borrow().field(0), unsafe { arg(a, 4) }, true)
 }
 
 /// `isOffset?` matches only successor and addition applications. Annotation heads use Lean's
 /// `match_expr` cleanup before matching, and recognized offsets retain its evaluation and instance checks.
 fn offset<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (mut head, mut arity) = (a[0] as O, 0usize);
+    let (mut head, mut arity) = (unsafe { arg(a, 0) }, 0usize);
     loop {
         match tag_of(rt, head)? {
             APP => { head = field(rt, head, 0)?; arity += 1; }
@@ -143,19 +129,17 @@ fn offset<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     let candidate = if tag_of(rt, head)? == CONST {
         let name = field(rt, head, 0)?;
-        unsafe {
-            if !is_scalar(name) && tag(name) == 1 {
-                let parent = ctor_get(name, 0);
-                let leaf = str_bytes(ctor_get(name, 1));
-                if is_scalar(parent) {
-                    matches!(leaf, b"outParam" | b"semiOutParam" | b"optParam" | b"autoParam")
-                } else if tag(parent) == 1 && ctor_get(parent, 0) == bx(0) {
-                    matches!((str_bytes(ctor_get(parent, 1)), leaf, arity),
-                        (b"Nat", b"succ", 1) | (b"Nat", b"add", 2) |
-                        (b"Add", b"add", 4) | (b"HAdd", b"hAdd", 6))
-                } else { false }
+        if !name.is_scalar() && name.tag() == 1 {
+            let parent = name.field(0);
+            let leaf = name.field(1).bytes();
+            if parent.is_scalar() {
+                matches!(leaf, b"outParam" | b"semiOutParam" | b"optParam" | b"autoParam")
+            } else if parent.tag() == 1 && parent.field(0).same(Ref::scalar(0)) {
+                matches!((parent.field(1).bytes(), leaf, arity),
+                    (b"Nat", b"succ", 1) | (b"Nat", b"add", 2) |
+                    (b"Add", b"add", 4) | (b"HAdd", b"hAdd", 6))
             } else { false }
-        }
+        } else { false }
     } else { false };
     if candidate { rt.fallback(a) } else { answer(0) }
 }
@@ -163,83 +147,70 @@ fn offset<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// `constructorApp'?` and `isConstructorApp'?` try offsets before literals and WHNF. Every reduction and
 /// instance comparison uses the caller's MetaM callbacks, including the exception boundary around WHNF.
 fn constructor_prime<C: Core, const ARGUMENTS: bool>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    use super::super::env::State;
     let [offset_fn, whnf, mk_nat_lit, mk_nat_add] = rt.host.fns.constructor_prime;
-    let keep = |o: O| { inc(o); Ok(o as u64) };
-    let offset = State(rt.call_borrowing(offset_fn, a)? as O);
-    unsafe {
-        if tag(offset.0) != 0 { return keep(offset.0); }
-        let option = ctor_get(offset.0, 0);
-        if !is_scalar(option) {
-            let pair = ctor_get(option, 0);
-            let (base, k) = (ctor_get(pair, 0), ctor_get(pair, 1));
-            if k == bx(0) { return answer(0); }
-            let name = State(lean_rt::images::mk_name("Nat.succ"));
-            let mut query = [0; 6]; query.copy_from_slice(a); query[0] = name.0 as u64;
-            let get_const = rt.host.fns.grind_classify[0];
-            let info = State(rt.call_borrowing(get_const, &query)? as O);
-            if tag(info.0) != 0 { return keep(info.0); }
-            let info = ctor_get(info.0, 0);
-            if tag(info) != 6 { return answer(0); }
-            let value = ctor_get(info, 0);
-            let result = if ARGUMENTS {
-                let argument = if k == bx(1) { inc(base); base } else {
-                    let previous = State(if is_scalar(k) { bx(unbx(k) - 1) }
-                        else { lean_rt::prims::num::mk_nat(lean_rt::prims::num::big(k) - 1) });
-                    let literal = State(rt.call_borrowing(mk_nat_lit, &[previous.0 as u64])? as O);
-                    rt.call_borrowing(mk_nat_add, &[base as u64, literal.0 as u64])? as O
-                };
-                let pair = alloc_ctor(0, 2, 0);
-                inc(value); ctor_set(pair, 0, value);
-                ctor_set(pair, 1, lean_rt::prims::array::mk_array(&[argument]));
-                pair
-            } else { inc(value); value };
-            let some = alloc_ctor(1, 1, 0);
-            ctor_set(some, 0, result);
-            return Ok(lean_rt::prims::sys::io_ok(some) as u64);
-        }
+    let offset = owned(rt.call_borrowing(offset_fn, a))?;
+    if offset.borrow().tag() != 0 { return done(offset); }
+    let option = offset.borrow().field(0);
+    if !option.is_scalar() {
+        let pair = option.field(0);
+        let (base, k) = (pair.field(0), pair.field(1));
+        if k.same(Ref::scalar(0)) { return answer(0); }
+        let name = unsafe { Obj::from_raw(lean_rt::images::mk_name("Nat.succ")) };
+        let mut query = [0; 6]; query.copy_from_slice(a); query[0] = name.borrow().raw() as u64;
+        let get_const = rt.host.fns.grind_classify[0];
+        let info = owned(rt.call_borrowing(get_const, &query))?;
+        if info.borrow().tag() != 0 { return done(info); }
+        let info = info.borrow().field(0);
+        if info.tag() != 6 { return answer(0); }
+        let value = info.field(0);
+        let result = if ARGUMENTS {
+            let argument = if k.same(Ref::scalar(1)) { base.to_owned() } else {
+                let previous = if k.is_scalar() { Obj::scalar(k.unbox() - 1) }
+                    else { unsafe { Obj::from_raw(lean_rt::prims::num::mk_nat(lean_rt::prims::num::big(k.raw()) - 1)) } };
+                let literal = owned(rt.call_borrowing(mk_nat_lit, &[previous.borrow().raw() as u64]))?;
+                owned(rt.call_borrowing(mk_nat_add, &[base.raw() as u64, literal.borrow().raw() as u64]))?
+            };
+            Obj::ctor(0, [value.to_owned(), Obj::array([argument].into_iter())], 0)
+        } else { value.to_owned() };
+        return done(io_ok(Obj::ctor(1, [result], 0)));
     }
-    let converted = State(rt.call_borrowing(rt.host.fns.lit_to_ctor, a)? as O);
-    if unsafe { tag(converted.0) } != 0 { return keep(converted.0); }
-    let direct = State(constructor_result(rt, unsafe { ctor_get(converted.0, 0) }, a[4] as O, ARGUMENTS)? as O);
-    unsafe {
-        if tag(direct.0) != 0 || !is_scalar(ctor_get(direct.0, 0)) { return keep(direct.0); }
-    }
-    let normalized = State(rt.call_borrowing(whnf, a)? as O);
-    if unsafe { tag(normalized.0) } != 0 { return answer(0); }
+    let converted = owned(rt.call_borrowing(rt.host.fns.lit_to_ctor, a))?;
+    if converted.borrow().tag() != 0 { return done(converted); }
+    let direct = owned(constructor_result(rt, converted.borrow().field(0), unsafe { arg(a, 4) }, ARGUMENTS))?;
+    if direct.borrow().tag() != 0 || !direct.borrow().field(0).is_scalar() { return done(direct); }
+    let normalized = owned(rt.call_borrowing(whnf, a))?;
+    if normalized.borrow().tag() != 0 { return answer(0); }
     let mut query = [0; 6]; query.copy_from_slice(a);
-    query[0] = unsafe { ctor_get(normalized.0, 0) } as u64;
-    let converted = State(rt.call_borrowing(rt.host.fns.lit_to_ctor, &query)? as O);
-    if unsafe { tag(converted.0) } != 0 { return answer(0); }
-    constructor_result(rt, unsafe { ctor_get(converted.0, 0) }, a[4] as O, ARGUMENTS)
+    query[0] = normalized.borrow().field(0).raw() as u64;
+    let converted = owned(rt.call_borrowing(rt.host.fns.lit_to_ctor, &query))?;
+    if converted.borrow().tag() != 0 { return answer(0); }
+    constructor_result(rt, converted.borrow().field(0), unsafe { arg(a, 4) }, ARGUMENTS)
 }
 
-fn atom<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, e: O, n: O, ctx: &[u64]) -> R<u64> {
+fn atom<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, e: Ref, n: usize, ctx: &[u64]) -> R<u64> {
     let t = tag_of(rt, e)?;
     let mut a = [0; 7];
-    a[0] = field(rt, e, 0)? as u64;
+    a[0] = field(rt, e, 0)?.raw() as u64;
     let (f, len) = if t == CONST {
-        a[1] = field(rt, e, 1)? as u64;
+        a[1] = field(rt, e, 1)?.raw() as u64;
         a[2..].copy_from_slice(ctx);
         (rt.host.fns.classify[0], 7)
     } else {
         a[1..6].copy_from_slice(ctx);
         (rt.host.fns.classify[if t == FVAR { 1 } else { 2 }], 6)
     };
-    let ty = rt.call_borrowing(f, &a[..len])? as O;
-    if unsafe { tag(ty) } != 0 { return Ok(ty as u64); }
-    a[0] = unsafe { ctor_get(ty, 0) } as u64;
-    a[1] = n as u64;
+    let ty = owned(rt.call_borrowing(f, &a[..len]))?;
+    if ty.borrow().tag() != 0 { return done(ty); }
+    a[0] = ty.borrow().field(0).raw() as u64;
+    a[1] = Ref::scalar(n).raw() as u64;
     a[2..].copy_from_slice(ctx);
     let f = rt.host.fns.classify[if PROOF { 3 } else { 4 }];
-    let out = rt.call_borrowing(f, &a);
-    dec(ty);
-    out
+    rt.call_borrowing(f, &a)
 }
 
 fn quick<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     let f = rt.current();
-    let mut e = args[0] as O;
+    let mut e = unsafe { arg(args, 0) };
     loop {
         match tag_of(rt, e)? {
             BVAR | PROJ => return answer(2),
@@ -249,11 +220,11 @@ fn quick<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> 
             LAM | FORALL => e = field(rt, e, 2)?,
             LET => e = field(rt, e, 3)?,
             MDATA => e = field(rt, e, 1)?,
-            CONST | FVAR | MVAR => return atom::<C, PROOF>(rt, e, bx(0), &args[1..]),
+            CONST | FVAR | MVAR => return atom::<C, PROOF>(rt, e, 0, &args[1..]),
             _ => {
                 let mut a = [0; 6];
                 a.copy_from_slice(args);
-                a[0] = e as u64;
+                a[0] = e.raw() as u64;
                 return original(rt, f, &a);
             }
         }
@@ -262,8 +233,9 @@ fn quick<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> 
 
 fn quick_app<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     let f = rt.current();
-    if !is_scalar(args[1] as O) { return original(rt, f, args); }
-    let (mut e, mut n) = (args[0] as O, unbx(args[1] as O));
+    let (mut e, n) = unsafe { (arg(args, 0), arg(args, 1)) };
+    if !n.is_scalar() { return original(rt, f, args); }
+    let mut n = n.unbox();
     loop {
         match tag_of(rt, e)? {
             APP if n < usize::MAX >> 1 => { e = field(rt, e, 0)?; n += 1; }
@@ -271,12 +243,12 @@ fn quick_app<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u
             LET => e = field(rt, e, 3)?,
             LAM if n != 0 => { e = field(rt, e, 2)?; n -= 1; }
             LAM if !PROOF => return answer(0),
-            CONST | FVAR | MVAR => return atom::<C, PROOF>(rt, e, bx(n), &args[2..]),
+            CONST | FVAR | MVAR => return atom::<C, PROOF>(rt, e, n, &args[2..]),
             LAM | APP => {
                 let mut a = [0; 7];
                 a.copy_from_slice(args);
-                a[0] = e as u64;
-                a[1] = bx(n) as u64;
+                a[0] = e.raw() as u64;
+                a[1] = Ref::scalar(n).raw() as u64;
                 return original(rt, f, &a);
             }
             _ => return answer(2),
@@ -284,8 +256,8 @@ fn quick_app<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u
     }
 }
 
-fn always_zero<C: Core>(rt: &mut Rt<H<C>>, u: O) -> R<bool> {
-    if is_scalar(u) { return Ok(true); }
+fn always_zero<C: Core>(rt: &mut Rt<H<C>>, u: Ref) -> R<bool> {
+    if u.is_scalar() { return Ok(true); }
     Ok(match tag_of(rt, u)? {
         0 => true,
         2 => {
@@ -300,69 +272,60 @@ fn always_zero<C: Core>(rt: &mut Rt<H<C>>, u: O) -> R<bool> {
 
 /// `isProp` uses the approximate classifier first, then infers and reduces the type only for `undef`.
 fn is_prop<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    use super::super::env::State;
-    let quick = State(rt.call_borrowing(rt.host.fns.grind_classify[3], a)? as O);
-    unsafe {
-        if tag(quick.0) != 0 { inc(quick.0); return Ok(quick.0 as u64); }
-        match unbx(ctor_get(quick.0, 0)) {
-            0 => return answer(0),
-            1 => return answer(1),
-            _ => {}
-        }
+    let quick = owned(rt.call_borrowing(rt.host.fns.grind_classify[3], a))?;
+    if quick.borrow().tag() != 0 { return done(quick); }
+    match quick.borrow().field(0).unbox() {
+        0 => return answer(0),
+        1 => return answer(1),
+        _ => {}
     }
-    let ty = State(rt.call_borrowing(rt.host.fns.grind_proof[0], a)? as O);
-    unsafe {
-        if tag(ty.0) != 0 { inc(ty.0); return Ok(ty.0 as u64); }
-        let mut args = [0; 6]; args.copy_from_slice(a);
-        args[0] = ctor_get(ty.0, 0) as u64;
-        let normalized = State(rt.call_borrowing(rt.host.fns.proposition_whnf, &args)? as O);
-        if tag(normalized.0) != 0 { inc(normalized.0); return Ok(normalized.0 as u64); }
-        let ty = ctor_get(normalized.0, 0);
-        if tag_of(rt, ty)? != SORT { return answer(0); }
-        // On a sort, `isArrowProp type 0` performs the same universe instantiation and zero test.
-        let mut sort_args = [0; 7];
-        sort_args[0] = ty as u64; sort_args[1] = bx(0) as u64;
-        sort_args[2..].copy_from_slice(&a[1..]);
-        rt.call_borrowing(rt.host.fns.classify[4], &sort_args)
-    }
+    let ty = owned(rt.call_borrowing(rt.host.fns.grind_proof[0], a))?;
+    if ty.borrow().tag() != 0 { return done(ty); }
+    let mut args = [0; 6]; args.copy_from_slice(a);
+    args[0] = ty.borrow().field(0).raw() as u64;
+    let normalized = owned(rt.call_borrowing(rt.host.fns.proposition_whnf, &args))?;
+    if normalized.borrow().tag() != 0 { return done(normalized); }
+    let ty = normalized.borrow().field(0);
+    if tag_of(rt, ty)? != SORT { return answer(0); }
+    // On a sort, `isArrowProp type 0` performs the same universe instantiation and zero test.
+    let mut sort_args = [0; 7];
+    sort_args[0] = ty.raw() as u64; sort_args[1] = bx(0) as u64;
+    sort_args[2..].copy_from_slice(&a[1..]);
+    rt.call_borrowing(rt.host.fns.classify[4], &sort_args)
 }
 
 /// `isProof` asks its approximate classifier before inferring the type and testing whether it is a proposition.
 fn is_proof<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    use super::super::env::State;
-    let quick = State(rt.call_borrowing(rt.host.fns.grind_classify[4], a)? as O);
-    unsafe {
-        if tag(quick.0) != 0 { inc(quick.0); return Ok(quick.0 as u64); }
-        match unbx(ctor_get(quick.0, 0)) {
-            0 => return answer(0),
-            1 => return answer(1),
-            _ => {}
-        }
+    let quick = owned(rt.call_borrowing(rt.host.fns.grind_classify[4], a))?;
+    if quick.borrow().tag() != 0 { return done(quick); }
+    match quick.borrow().field(0).unbox() {
+        0 => return answer(0),
+        1 => return answer(1),
+        _ => {}
     }
-    let ty = State(rt.call_borrowing(rt.host.fns.grind_proof[0], a)? as O);
-    unsafe {
-        if tag(ty.0) != 0 { inc(ty.0); return Ok(ty.0 as u64); }
-        let mut args = [0; 6]; args.copy_from_slice(a);
-        args[0] = ctor_get(ty.0, 0) as u64;
-        rt.call_borrowing(rt.host.fns.grind_proof[1], &args)
-    }
+    let ty = owned(rt.call_borrowing(rt.host.fns.grind_proof[0], a))?;
+    if ty.borrow().tag() != 0 { return done(ty); }
+    let mut args = [0; 6]; args.copy_from_slice(a);
+    args[0] = ty.borrow().field(0).raw() as u64;
+    rt.call_borrowing(rt.host.fns.grind_proof[1], &args)
 }
 
 fn arrow_prop<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     let f = rt.current();
-    if !is_scalar(args[1] as O) { return original(rt, f, args); }
-    let (mut e, mut n) = (args[0] as O, unbx(args[1] as O));
+    let (mut e, n) = unsafe { (arg(args, 0), arg(args, 1)) };
+    if !n.is_scalar() { return original(rt, f, args); }
+    let mut n = n.unbox();
     loop {
         match tag_of(rt, e)? {
             SORT if n == 0 => {
                 let u = field(rt, e, 0)?;
-                let data = if is_scalar(u) { 0 }
-                    else if unsafe { tag(u) } == EXTERNAL { super::super::handles::level_data(rt, u)? }
-                    else { unsafe { *(ctor_scalar(u, ctor_num_objs(u), 0) as *const u64) } };
+                let data = if u.is_scalar() { 0 }
+                    else if u.is_external() { super::super::handles::level_data(rt, u)? }
+                    else { u.scalar_field::<u64>(u.num_objs(), 0) };
                 if data & (1 << 32) == 0 { return answer(usize::from(always_zero(rt, u)?)); }
                 let mut a = [0; 7];
                 a.copy_from_slice(args);
-                a[0] = e as u64; a[1] = bx(0) as u64;
+                a[0] = e.raw() as u64; a[1] = bx(0) as u64;
                 return original(rt, f, &a);
             }
             FORALL if n == 0 => return answer(0),
@@ -374,8 +337,8 @@ fn arrow_prop<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     }
 }
 
-fn never_zero<C: Core>(rt: &mut Rt<H<C>>, u: O) -> R<bool> {
-    if is_scalar(u) { return Ok(false); }
+fn never_zero<C: Core>(rt: &mut Rt<H<C>>, u: Ref) -> R<bool> {
+    if u.is_scalar() { return Ok(false); }
     Ok(match tag_of(rt, u)? {
         1 => true,
         2 => {
@@ -388,16 +351,16 @@ fn never_zero<C: Core>(rt: &mut Rt<H<C>>, u: O) -> R<bool> {
     })
 }
 
-fn root_name(n: O, text: &[u8]) -> bool {
-    unsafe { !is_scalar(n) && tag(n) == 1 && ctor_get(n, 0) == bx(0) && str_bytes(ctor_get(n, 1)) == text }
+fn root_name(n: Ref, text: &[u8]) -> bool {
+    !n.is_scalar() && n.tag() == 1 && n.field(0).same(Ref::scalar(0)) && n.field(1).bytes() == text
 }
 
-fn check_prop<C: Core>(rt: &mut Rt<H<C>>, mut e: O) -> R<usize> {
+fn check_prop<C: Core>(rt: &mut Rt<H<C>>, mut e: Ref) -> R<usize> {
     loop {
         match tag_of(rt, e)? {
             SORT => {
                 let u = field(rt, e, 0)?;
-                return Ok(if never_zero(rt, u)? { 0 } else if is_scalar(u) || tag_of(rt, u)? == 0 { 1 } else { 2 });
+                return Ok(if never_zero(rt, u)? { 0 } else if u.is_scalar() || tag_of(rt, u)? == 0 { 1 } else { 2 });
             }
             APP => {
                 let f = field(rt, e, 0)?;
@@ -411,8 +374,9 @@ fn check_prop<C: Core>(rt: &mut Rt<H<C>>, mut e: O) -> R<usize> {
 
 /// `isArrowProposition'` resolves a result bound variable through the peeled binders' types.
 fn arrow_proposition<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
-    if !is_scalar(args[1] as O) { return original(rt, rt.current(), args); }
-    let (mut e, mut n) = (args[0] as O, unbx(args[1] as O));
+    let (mut e, n) = unsafe { (arg(args, 0), arg(args, 1)) };
+    if !n.is_scalar() { let f = rt.current(); return original(rt, f, args); }
+    let mut n = n.unbox();
     let mut binders = Vec::new();
     loop {
         match tag_of(rt, e)? {
@@ -421,8 +385,8 @@ fn arrow_proposition<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
             MDATA => e = field(rt, e, 1)?,
             BVAR if n == 0 => {
                 let idx = field(rt, e, 0)?;
-                if !is_scalar(idx) { return answer(2); }
-                let idx = unbx(idx);
+                if !idx.is_scalar() { return answer(2); }
+                let idx = idx.unbox();
                 return match binders.len().checked_sub(idx + 1) {
                     Some(i) => answer(check_prop(rt, binders[i])?),
                     None => answer(2),
@@ -430,7 +394,7 @@ fn arrow_proposition<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
             }
             _ if n == 0 => {
                 let mut a = [0; 6];
-                a[0] = e as u64; a[1..].copy_from_slice(&args[2..]);
+                a[0] = e.raw() as u64; a[1..].copy_from_slice(&args[2..]);
                 return rt.call_borrowing(rt.host.fns.grind_classify[3], &a);
             }
             _ => return answer(2),
@@ -438,28 +402,29 @@ fn arrow_proposition<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
     }
 }
 
-fn result_type<C: Core>(rt: &mut Rt<H<C>>, ty: O, ctx: &[u64]) -> R<u64> {
+fn result_type<C: Core>(rt: &mut Rt<H<C>>, ty: Ref, ctx: &[u64]) -> R<u64> {
     let mut head = ty;
     while tag_of(rt, head)? == APP { head = field(rt, head, 0)?; }
     if tag_of(rt, head)? == CONST && root_name(field(rt, head, 0)?, b"Decidable") { return answer(2); }
-    let mut a = [0; 6]; a[0] = ty as u64; a[1..].copy_from_slice(ctx);
-    let out = rt.call_borrowing(rt.host.fns.grind_classify[3], &a)? as O;
-    if unsafe { tag(out) } != 0 { return Ok(out as u64); }
-    let prop = unsafe { unbx(ctor_get(out, 0)) }; dec(out);
+    let mut a = [0; 6]; a[0] = ty.raw() as u64; a[1..].copy_from_slice(ctx);
+    let out = owned(rt.call_borrowing(rt.host.fns.grind_classify[3], &a))?;
+    if out.borrow().tag() != 0 { return done(out); }
+    let prop = out.borrow().field(0).unbox();
+    drop(out);
     if prop != 0 { return answer(if prop == 1 { 1 } else { 3 }); }
     if matches!(tag_of(rt, ty)?, SORT | FORALL) { return answer(0); }
     if tag_of(rt, head)? != CONST { return answer(3); }
     let name = field(rt, head, 0)?;
-    a[0] = name as u64;
-    let out = rt.call_borrowing(rt.host.fns.grind_classify[0], &a)? as O;
-    if unsafe { tag(out) } != 0 { return Ok(out as u64); }
-    let inductive = unsafe { tag(ctor_get(out, 0)) } == 5;
-    dec(out);
+    a[0] = name.raw() as u64;
+    let out = owned(rt.call_borrowing(rt.host.fns.grind_classify[0], &a))?;
+    if out.borrow().tag() != 0 { return done(out); }
+    let inductive = out.borrow().field(0).tag() == 5;
+    drop(out);
     answer(if inductive { 0 } else { 3 })
 }
 
 fn grind_quick<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
-    let mut e = args[0] as O;
+    let mut e = unsafe { arg(args, 0) };
     let mut lambda = false;
     let result = loop {
         match tag_of(rt, e)? {
@@ -475,20 +440,20 @@ fn grind_quick<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
                 let t = tag_of(rt, head)?;
                 let typed = if t == CONST {
                     let name = field(rt, head, 0)?;
-                    let mut a = [0; 6]; a[0] = name as u64; a[1..].copy_from_slice(&args[1..]);
-                    let info = rt.call_borrowing(rt.host.fns.grind_classify[0], &a)? as O;
-                    if unsafe { tag(info) } != 0 { return Ok(info as u64); }
-                    let value = unsafe { ctor_get(info, 0) };
+                    let mut a = [0; 6]; a[0] = name.raw() as u64; a[1..].copy_from_slice(&args[1..]);
+                    let info = owned(rt.call_borrowing(rt.host.fns.grind_classify[0], &a))?;
+                    if info.borrow().tag() != 0 { return done(info); }
+                    let value = info.borrow().field(0);
                     let levels = field(rt, head, 1)?;
-                    let ty = rt.call_borrowing(rt.host.fns.grind_classify[1], &[value as u64, levels as u64])? as O;
-                    dec(info);
-                    lean_rt::prims::sys::io_ok(ty)
+                    let ty = owned(rt.call_borrowing(rt.host.fns.grind_classify[1], &[value.raw() as u64, levels.raw() as u64]))?;
+                    drop(info);
+                    io_ok(ty)
                 } else if t == FVAR {
-                    let mut a = [0; 6]; a[0] = field(rt, head, 0)? as u64; a[1..].copy_from_slice(&args[1..]);
-                    rt.call_borrowing(rt.host.fns.grind_classify[2], &a)? as O
+                    let mut a = [0; 6]; a[0] = field(rt, head, 0)?.raw() as u64; a[1..].copy_from_slice(&args[1..]);
+                    owned(rt.call_borrowing(rt.host.fns.grind_classify[2], &a))?
                 } else { break answer(3); };
-                if unsafe { tag(typed) } != 0 { return Ok(typed as u64); }
-                let mut ty = unsafe { ctor_get(typed, 0) };
+                if typed.borrow().tag() != 0 { return done(typed); }
+                let mut ty = typed.borrow().field(0);
                 let mut i = 0;
                 while i < rev.len() {
                     match tag_of(rt, ty)? {
@@ -500,60 +465,46 @@ fn grind_quick<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
                 let out = if i != rev.len() { answer(3) }
                     else if !rev.is_empty() && tag_of(rt, ty)? == BVAR {
                         let idx = field(rt, ty, 0)?;
-                        if is_scalar(idx) && unbx(idx) < i { result_type(rt, rev[unbx(idx)], &args[1..]) } else { answer(3) }
+                        if idx.is_scalar() && idx.unbox() < i { result_type(rt, rev[idx.unbox()], &args[1..]) } else { answer(3) }
                     } else { result_type(rt, ty, &args[1..]) };
-                dec(typed);
                 break out;
             }
             _ => unreachable!("expression constructor"),
         }
-    }? as O;
-    if !lambda || unsafe { tag(result) } != 0 { return Ok(result as u64); }
-    let value = unsafe { unbx(ctor_get(result, 0)) };
-    dec(result);
+    };
+    let result = owned(result)?;
+    if !lambda || result.borrow().tag() != 0 { return done(result); }
+    let value = result.borrow().field(0).unbox();
+    drop(result);
     answer(if matches!(value, 1 | 3) { value } else { 0 })
 }
 
 /// Lean's proof/decidable dispatch, retaining its type inference, proposition test and WHNF query.
 fn grind_proof<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
-    let quick = grind_quick(rt, args)? as O;
-    if unsafe { tag(quick) } != 0 { return Ok(quick as u64); }
-    let kind = unsafe { unbx(ctor_get(quick, 0)) };
-    dec(quick);
+    let quick = owned(grind_quick(rt, args))?;
+    if quick.borrow().tag() != 0 { return done(quick); }
+    let kind = quick.borrow().field(0).unbox();
+    drop(quick);
     if kind == 0 { return answer(0); }
     let helpers = rt.host.fns.grind_proof;
-    let typed = rt.call_borrowing(helpers[0], args)? as O;
-    if unsafe { tag(typed) } != 0 { return Ok(typed as u64); }
-    let result = (|| {
-        let ty = unsafe { ctor_get(typed, 0) };
-        let proof = |ty: O| unsafe {
-            let result = alloc_ctor(1, 1, 0);
-            inc(ty); ctor_set(result, 0, ty);
-            lean_rt::prims::sys::io_ok(result) as u64
-        };
-        if kind == 1 { return Ok(proof(ty)); }
-        let mut call_args = [0; 6];
-        call_args.copy_from_slice(args);
-        call_args[0] = ty as u64;
-        let prop = rt.call_borrowing(helpers[1], &call_args)? as O;
-        if unsafe { tag(prop) } != 0 { return Ok(prop as u64); }
-        let is_prop = unsafe { unbx(ctor_get(prop, 0)) } != 0;
-        dec(prop);
-        if is_prop { return Ok(proof(ty)); }
-        let decidable = rt.call_borrowing(helpers[2], &call_args)? as O;
-        if unsafe { tag(decidable) } != 0 { return Ok(decidable as u64); }
-        let option = unsafe { ctor_get(decidable, 0) };
-        let result = if is_scalar(option) { answer(0) } else { unsafe {
-            let p = ctor_get(option, 0);
-            let result = alloc_ctor(2, 1, 0);
-            inc(p); ctor_set(result, 0, p);
-            Ok(lean_rt::prims::sys::io_ok(result) as u64)
-        } };
-        dec(decidable);
-        result
-    })();
-    dec(typed);
-    result
+    let typed = owned(rt.call_borrowing(helpers[0], args))?;
+    if typed.borrow().tag() != 0 { return done(typed); }
+    let ty = typed.borrow().field(0);
+    let proof = |ty: Ref| done(io_ok(Obj::ctor(1, [ty.to_owned()], 0)));
+    if kind == 1 { return proof(ty); }
+    let mut call_args = [0; 6];
+    call_args.copy_from_slice(args);
+    call_args[0] = ty.raw() as u64;
+    let prop = owned(rt.call_borrowing(helpers[1], &call_args))?;
+    if prop.borrow().tag() != 0 { return done(prop); }
+    let is_prop = prop.borrow().field(0).unbox() != 0;
+    drop(prop);
+    if is_prop { return proof(ty); }
+    let decidable = owned(rt.call_borrowing(helpers[2], &call_args))?;
+    if decidable.borrow().tag() != 0 { return done(decidable); }
+    let option = decidable.borrow().field(0);
+    if option.is_scalar() { answer(0) }
+    else { done(io_ok(Obj::ctor(2, [option.field(0).to_owned()], 0))) }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
@@ -581,6 +532,15 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lean's constructor of tag `t` on the owned raw `fields`.
+    fn raw_build<C: Core>(rt: &mut Rt<H<C>>, t: usize, fields: &[O]) -> O {
+        build(rt, t, fields.iter().map(|&o| unsafe { Obj::from_raw(o) }).collect::<Vec<_>>(), &[]).unwrap().into_raw()
+    }
+
+    fn eq_raw<C: Core>(rt: &mut Rt<H<C>>, a: O, b: O, binders: bool) -> R<bool> {
+        eq(rt, unsafe { Ref::from_raw(a) }, unsafe { Ref::from_raw(b) }, binders)
+    }
     use lean_rt::interp::{Kind, Prim};
 
     #[test]
@@ -626,8 +586,8 @@ mod tests {
                     }
                     pool.push(e);
                     inc(e);
-                    let argument = mk_bvar(rt, 0).unwrap();
-                    e = build(rt, APP, &[e as u64, argument as u64]).unwrap();
+                    let argument = mk_bvar(rt, 0).unwrap().into_raw();
+                    e = raw_build(rt, APP, &[e, argument]);
                 }
                 dec(e); dec(updated);
             }
@@ -733,12 +693,12 @@ mod tests {
                     }
                 }
             }
-            let mut pool = vec![mk_bvar(rt, 0).unwrap(), mk_bvar(rt, 1).unwrap()];
+            let mut pool = vec![mk_bvar(rt, 0).unwrap().into_raw(), mk_bvar(rt, 1).unwrap().into_raw()];
             for &u in &levels {
                 pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[SORT], &[u as u64]).unwrap() as O);
             }
             for u in [crate::level::LevelStore::ZERO] {
-                let handle = super::super::super::handles::level(&mut rt.host, u);
+                let handle = super::super::super::handles::level(&mut rt.host, u).into_raw();
                 pool.push(rt.call_borrowing(rt.host.hs.expr_ctor[SORT], &[handle as u64]).unwrap() as O);
             }
             for name in atom_names {
@@ -800,7 +760,7 @@ mod tests {
                 ("Lean.Meta.isProof", is_proof::<Native>)] {
                 let prop_fn = super::super::super::fun(rt, name);
                 for &e in &proof_terms {
-                    let e = super::super::super::handles::expr(&mut rt.host, e);
+                    let e = super::super::super::handles::expr(&mut rt.host, e).into_raw();
                     let args = [e as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0];
                     let expected = original(rt, prop_fn, &args).unwrap() as O;
                     let actual = native(rt, &args).unwrap() as O;
@@ -814,7 +774,7 @@ mod tests {
             }
             let proof_fn = super::super::super::fun(rt, "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProofOrDecidable");
             for &e in &proof_terms {
-                let e = super::super::super::handles::expr(&mut rt.host, e);
+                let e = super::super::super::handles::expr(&mut rt.host, e).into_raw();
                 let args = [e as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0];
                 rt.fns[proof_fn as usize].kind = Kind::Ir;
                 rt.fns[proof_fn as usize].host = false;
@@ -827,16 +787,16 @@ mod tests {
                     assert_eq!(tag(actual), 0);
                     let (x, y) = (ctor_get(actual, 0), ctor_get(expected, 0));
                     assert_eq!(obj_tag(x), obj_tag(y));
-                    if !is_scalar(x) { assert!(eq(rt, ctor_get(x, 0), ctor_get(y, 0), true).unwrap()); }
+                    if !is_scalar(x) { assert!(eq_raw(rt, ctor_get(x, 0), ctor_get(y, 0), true).unwrap()); }
                 }
                 dec(actual); dec(expected);
             }
             let mark_fn = super::super::super::fun(rt, "_private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visit");
             let mut mark_terms = Vec::new();
             for &e in &proof_terms {
-                mark_terms.push(super::super::super::handles::expr(&mut rt.host, e));
+                mark_terms.push(super::super::super::handles::expr(&mut rt.host, e).into_raw());
             }
-            mark_terms.push(super::super::super::handles::expr(&mut rt.host, repeated_proof));
+            mark_terms.push(super::super::super::handles::expr(&mut rt.host, repeated_proof).into_raw());
             for &e in &mark_terms.clone() {
                 let mdata = rt.call_borrowing(rt.host.hs.expr_ctor[MDATA], &[bx(0) as u64, e as u64]).unwrap() as O;
                 mark_terms.push(mdata);
@@ -860,12 +820,12 @@ mod tests {
                 unsafe {
                     assert_eq!(tag(expected), 0);
                     assert_eq!(tag(actual), 0);
-                    assert!(eq(rt, ctor_get(actual, 0), ctor_get(expected, 0), true).unwrap());
-                    let x = super::super::sharing::pointer_find(*cell_val(expected_cache), e);
-                    let y = super::super::sharing::pointer_find(*cell_val(actual_cache), e);
+                    assert!(eq_raw(rt, ctor_get(actual, 0), ctor_get(expected, 0), true).unwrap());
+                    let x = super::super::sharing::pointer_find(Ref::from_raw(expected_cache).cell(), Ref::from_raw(e)).map(Ref::raw);
+                    let y = super::super::sharing::pointer_find(Ref::from_raw(actual_cache).cell(), Ref::from_raw(e)).map(Ref::raw);
                     assert_eq!(ctor_get(*cell_val(expected_cache), 0), ctor_get(*cell_val(actual_cache), 0));
                     assert_eq!(x.is_some(), y.is_some());
-                    if let (Some(x), Some(y)) = (x, y) { assert!(eq(rt, x, y, true).unwrap()); }
+                    if let (Some(x), Some(y)) = (x, y) { assert!(eq_raw(rt, x, y, true).unwrap()); }
                 }
                 // A second visit must return the cached object itself.
                 let again = rt.call_borrowing(mark_fn, &args).unwrap() as O;
@@ -896,9 +856,9 @@ mod tests {
             let Kind::Prim(native, ownership) = rt.fns[whnf as usize].kind else { panic!("native WHNF handler"); };
             let native_host = rt.fns[whnf as usize].host;
             for &e in &pool {
-                if tag_of(rt, e).unwrap() != CONST { continue; }
+                if tag_of(rt, unsafe { Ref::from_raw(e) }).unwrap() != CONST { continue; }
                 inc(e); inc(ty);
-                let app = build(rt, APP, &[e as u64, ty as u64]).unwrap();
+                let app = raw_build(rt, APP, &[e, ty]);
                 let args = [app as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0];
                 rt.fns[whnf as usize].kind = Kind::Ir;
                 rt.fns[whnf as usize].host = false;
@@ -908,7 +868,7 @@ mod tests {
                 let actual = rt.call_borrowing(whnf, &args).unwrap() as O;
                 unsafe {
                     assert_eq!(tag(actual), 0);
-                    assert!(eq(rt, ctor_get(actual, 0), ctor_get(expected, 0), false).unwrap());
+                    assert!(eq_raw(rt, ctor_get(actual, 0), ctor_get(expected, 0), false).unwrap());
                 }
                 dec(expected); dec(actual); dec(app);
             }
@@ -919,25 +879,25 @@ mod tests {
                 let literal = unsafe { alloc_ctor(0, 1, 0) };
                 inc(value);
                 unsafe { ctor_set(literal, 0, value); }
-                literals.push(build(rt, 9, &[literal as u64]).unwrap());
+                literals.push(raw_build(rt, 9, &[literal]));
             }
             for text in ["Nat", "Nat.zero", "Nat.succ", "Nat.add", "outParam", "optParam", "semiOutParam", "autoParam", "OfNat.ofNat", "Neg.neg", "Other.OfNat.ofNat", "OfNat.other", "Int.ofNat", "ClassifierTest.c3", "ClassifierTest.c4", "ClassifierTest.c5", "ClassifierTest.c6"] {
                 let n = lean_rt::images::mk_name(text);
-                let mut e = build(rt, CONST, &[n as u64, bx(0) as u64]).unwrap();
+                let mut e = raw_build(rt, CONST, &[n, bx(0)]);
                 literals.push(e);
                 for &arg in [ty, literals[0], ty].iter() {
                     inc(e); inc(arg);
-                    e = build(rt, APP, &[e as u64, arg as u64]).unwrap();
+                    e = raw_build(rt, APP, &[e, arg]);
                     literals.push(e);
                 }
             }
             for kind in [FVAR, MVAR] {
                 inc(name);
-                literals.push(build(rt, kind, &[name as u64]).unwrap());
+                literals.push(raw_build(rt, kind, &[name]));
             }
             for e in literals.clone() {
                 inc(e);
-                literals.push(build(rt, MDATA, &[bx(0) as u64, e as u64]).unwrap());
+                literals.push(raw_build(rt, MDATA, &[bx(0), e]));
             }
             for &e in pool.iter().chain(&literals) {
                 let args = [e as u64, meta_ctx as u64, meta_state as u64, core_ctx as u64, core_state as u64, 0];
@@ -950,7 +910,7 @@ mod tests {
                 unsafe {
                     assert_eq!(tag(actual), tag(expected));
                     assert_eq!(tag(actual), 0);
-                    assert!(eq(rt, ctor_get(actual, 0), ctor_get(expected, 0), false).unwrap());
+                    assert!(eq_raw(rt, ctor_get(actual, 0), ctor_get(expected, 0), false).unwrap());
                 }
                 dec(expected); dec(actual);
             }
@@ -966,7 +926,7 @@ mod tests {
                         assert_eq!(is_scalar(a), is_scalar(b));
                         if !is_scalar(a) {
                             let (a, b) = (ctor_get(a, 0), ctor_get(b, 0));
-                            assert!(eq(rt, ctor_get(a, 0), ctor_get(b, 0), false).unwrap());
+                            assert!(eq_raw(rt, ctor_get(a, 0), ctor_get(b, 0), false).unwrap());
                             assert_eq!(lean_rt::prims::num::big(ctor_get(a, 1)), lean_rt::prims::num::big(ctor_get(b, 1)));
                         }
                     }
@@ -1002,7 +962,7 @@ mod tests {
                                 assert_eq!(ctor_get(a, 0), ctor_get(b, 0));
                                 let (a, b) = (ctor_get(a, 1), ctor_get(b, 1));
                                 assert_eq!(array_size(a), array_size(b));
-                                for i in 0..array_size(a) { assert!(eq(rt, array_get(a, i), array_get(b, i), false).unwrap()); }
+                                for i in 0..array_size(a) { assert!(eq_raw(rt, array_get(a, i), array_get(b, i), false).unwrap()); }
                             } else { assert_eq!(a, b); }
                         }
                     }

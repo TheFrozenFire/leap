@@ -76,6 +76,20 @@ impl Param for Obj {
     }
 }
 
+/// Argument `i` of a raw primitive's argument words `args`, borrowed while they are. The caller asserts that it is an
+/// object the call lends: a borrowed parameter, or an owned one the interpreter releases after the call.
+#[inline(always)]
+pub unsafe fn arg(args: &[u64], i: usize) -> Ref<'_> {
+    unsafe { Ref::from_raw(args[i] as O) }
+}
+
+/// Argument `i` of a raw primitive's argument words `args`, taken over. The caller asserts that it is an object the call
+/// passes owned and that it takes it once.
+#[inline(always)]
+pub unsafe fn take(args: &[u64], i: usize) -> Obj {
+    unsafe { Obj::from_raw(args[i] as O) }
+}
+
 /// An erased parameter (a type or a proof), which the IR passes as a boxed zero.
 pub struct Erased;
 

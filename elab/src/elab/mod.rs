@@ -32,6 +32,7 @@ mod match_cond_eq;
 pub mod ext;
 pub mod ext_attr;
 pub mod goal;
+mod location;
 pub mod grind_attr;
 pub mod hygiene;
 pub mod induction;

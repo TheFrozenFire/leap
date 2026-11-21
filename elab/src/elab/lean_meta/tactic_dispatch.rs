@@ -170,7 +170,7 @@ impl<C: Core> Elab<C> {
         let outer = std::mem::replace(&mut rt.host.elab, self);
         let result = messages::run_frame(rt, self.get_ref(), self.m.lctx(), &[rel], |rt, spec| {
             let f = fun(rt, "Leap.matchingReflLemmas");
-            let expr = env::State(handles::expr(&mut rt.host, rel));
+            let expr = env::State(handles::expr(&mut rt.host, rel).into_raw());
             rt.call_borrowing(f, &[spec as u64, expr.0 as u64, bx(0) as u64])
         }).map(|out| unsafe {
             (0..array_size(out.0)).map(|i| syntax::native_name(&mut rt.host, array_get(out.0, i))).collect()

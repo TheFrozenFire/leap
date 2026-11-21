@@ -609,7 +609,7 @@ impl<C: Core> Elab<C> {
             None => {
                 let c = self.const_fresh(parent);
                 let ty = self.m.infer(c)?;
-                let (params, _, _) = self.meta_telescope_reducing(ty);
+                let (params, _, _) = self.m.meta_telescope_reducing(ty);
                 (self.m.st().apps(c, &params), None)
             }
         };

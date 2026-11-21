@@ -14,6 +14,7 @@ pub mod levels;
 pub mod mpool;
 pub(crate) mod projection;
 pub mod synth;
+pub mod synth_order;
 pub mod whnf;
 pub mod xcache;
 pub mod xcands;
@@ -283,6 +284,9 @@ impl ErrMsg {
     pub fn into_text(self) -> String {
         self.0.text
     }
+    pub fn text(&self) -> &str {
+        &self.0.text
+    }
 }
 
 impl From<String> for ErrMsg {
@@ -399,6 +403,7 @@ impl FVarDecl {
 pub struct ZetaTrackSaved {
     outer: Option<FxHashSet<u32>>,
     caches: inst::Caches,
+    transient: FxHashMap<defeq::DefEqKey, bool>,
     memo: Box<[(u32, u32, u64, Transparency)]>,
     infer_memo: Box<[(u32, u32, u64)]>,
 }
@@ -420,6 +425,8 @@ pub struct ZetaSaved {
     set: FxHashSet<u32>,
     keep: bool,
     held: Option<(inst::Caches, Box<[(u32, u32, u64, Transparency)]>)>,
+    /// The transient defeq cache, set aside while a nonempty `zetaDeltaSet` runs on fresh caches.
+    transient: Option<FxHashMap<defeq::DefEqKey, bool>>,
 }
 
 /// The caches of the other `eta_struct` setting, which `exit_eta_struct` brings back.
@@ -480,6 +487,8 @@ pub struct Opts {
     pub respect_transparency: bool,
     /// `backward.isDefEq.respectTransparency.types`
     pub respect_transparency_types: bool,
+    /// `backward.isDefEq.lazyWhnfCore`
+    pub lazy_whnf_core: bool,
     /// `maxSynthPendingDepth`
     pub max_synth_pending_depth: u32,
     /// `autoImplicit`
@@ -495,6 +504,8 @@ pub struct Opts {
     /// `maxHeartbeats` and `synthInstance.maxHeartbeats`, in thousands (0: no limit).
     pub max_heartbeats: u64,
     pub synth_max_heartbeats: u64,
+    /// `synthInstance.maxSize`: the largest answer instance search keeps, in instances.
+    pub synth_max_size: u32,
     /// `hygiene`
     pub hygiene: bool,
     /// `tactic.hygienic`
@@ -557,6 +568,7 @@ impl Default for Opts {
         Opts {
             respect_transparency: true,
             respect_transparency_types: true,
+            lazy_whnf_core: true,
             max_synth_pending_depth: 1,
             auto_implicit: true,
             relaxed_auto_implicit: true,
@@ -565,6 +577,7 @@ impl Default for Opts {
             elab_async: false,
             max_heartbeats: 200000,
             synth_max_heartbeats: 20000,
+            synth_max_size: 128,
             hygiene: true,
             tactic_hygienic: true,
             simp_trace: false,
@@ -611,6 +624,7 @@ impl Opts {
         match name {
             "backward.isDefEq.respectTransparency" => self.respect_transparency = on,
             "backward.isDefEq.respectTransparency.types" => self.respect_transparency_types = on,
+            "backward.isDefEq.lazyWhnfCore" => self.lazy_whnf_core = on,
             "maxSynthPendingDepth" => self.max_synth_pending_depth = value.parse().expect("maxSynthPendingDepth: number expected"),
             "autoImplicit" => self.auto_implicit = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
@@ -631,6 +645,7 @@ impl Opts {
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
+            "synthInstance.maxSize" => self.synth_max_size = value.parse().expect("synthInstance.maxSize: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
             "maxUniverseOffset" => self.max_universe_offset = value.parse().expect("maxUniverseOffset: number expected"),
             "bootstrap.inductiveCheckResultingUniverse" => self.inductive_check_resulting_universe = on,
@@ -703,6 +718,8 @@ enum Undo {
     LReassign(u32, Level),
     Redeclare(u32, Box<MVarDecl>),
     LRedeclare(u32, u32),
+    /// The let variable newly recorded by zeta-delta tracking.
+    Zeta(u32),
 }
 
 pub(crate) const IMV_MEMO_BITS: u32 = 14;
@@ -738,6 +755,7 @@ enum SnapEntry {
     Reassign(u32, Expr),
     Redeclare(u32, Box<MVarDecl>),
     LRedeclare(u32, u32),
+    Zeta(u32),
 }
 
 #[derive(Clone, Debug)]
@@ -1204,9 +1222,14 @@ impl Meta {
         self.hidden.into_iter().chain(self.hidden_added.iter().copied())
     }
     pub(crate) fn set_hidden_names(&mut self, hidden: &[Name]) {
-        self.hidden = hidden.first().copied();
-        self.hidden_added.clear();
-        self.hidden_added.extend_from_slice(hidden.get(1..).unwrap_or_default());
+        let head = hidden.first().copied();
+        let rest = hidden.get(1..).unwrap_or_default();
+        if self.hidden != head || self.hidden_added != rest {
+            self.environment_generation += 1;
+            self.hidden = head;
+            self.hidden_added.clear();
+            self.hidden_added.extend_from_slice(rest);
+        }
     }
     /// The auxiliary declaration of the current declaration named `n`, without `find`'s bookkeeping; a later one
     /// supersedes an earlier (the axiom a recursive function is while its definition is made).
@@ -1844,8 +1867,14 @@ impl Meta {
             while self.undo_floors.last().is_some_and(|&(_, t)| t >= s.trail) { self.undo_floors.pop(); }
             self.undo_floors.push((self.undo_epoch, s.trail));
         }
+        let mut zeta_undone = false;
         while self.trail.len() > s.trail {
             match self.trail.pop().unwrap() {
+                // Lean's `SavedState.restore` restores `zetaDeltaFVarIds`.
+                Undo::Zeta(x) => {
+                    if let Some(t) = &mut self.zeta_tracked { t.remove(&x); }
+                    zeta_undone = true;
+                }
                 Undo::Assign(m) => {
                     self.massign[m as usize] = None;
                     self.mark_m(m);
@@ -1885,6 +1914,14 @@ impl Meta {
             }
         }
         self.postponed = s.postponed;
+        // Lean's whnf caches no terms with free variables: a reduction that unfolded a let variable no longer
+        // recorded is computed again, and records it again.
+        if zeta_undone {
+            self.caches.whnf.clear();
+            self.caches.unfold.clear();
+            self.caches.matcher.clear();
+            self.whnf_memo = empty_whnf_memo();
+        }
         self.user_names = s.user_names;
     }
     fn snap_entries(&self, from: usize) -> Vec<SnapEntry> {
@@ -1900,6 +1937,7 @@ impl Meta {
                 Undo::Reassign(m, _) => SnapEntry::Reassign(m, self.massign[m as usize].unwrap()),
                 Undo::Redeclare(m, _) => SnapEntry::Redeclare(m, Box::new(self.mvars[m as usize].clone())),
                 Undo::LRedeclare(m, _) => SnapEntry::LRedeclare(m, self.lmvars[m as usize].depth),
+                Undo::Zeta(x) => SnapEntry::Zeta(x),
             });
         }
         entries
@@ -1970,6 +2008,7 @@ impl Meta {
             SnapEntry::Reassign(m, v) => self.reassign_pub(*m, *v),
             SnapEntry::Redeclare(m, d) => self.redeclare_mvar(*m, d.ty, d.lctx, d.kind, d.depth, d.user_name),
             SnapEntry::LRedeclare(m, depth) => self.redeclare_lmvar(*m, *depth),
+            SnapEntry::Zeta(x) => self.note_zeta(*x),
         }
     }
     /// Drop what the reduction, defeq and instance caches hold when the reducibility statuses changed since they
@@ -1984,6 +2023,7 @@ impl Meta {
             self.caches.unfold.clear();
             self.caches.matcher.clear();
             self.caches.defeq.clear();
+            self.caches.defeq_closed.clear();
             self.caches.binding.clear();
             self.whnf_memo = empty_whnf_memo();
             self.dq.transient.clear();
@@ -2148,7 +2188,9 @@ impl Meta {
         } else {
             Some(cur)
         };
-        ZetaSaved { on, set, keep, held }
+        // Lean's `withZetaDeltaSet` runs a nonempty set on fresh caches (`withFreshCache`), the transient one included.
+        let transient = (!self.zeta_delta_set.is_empty()).then(|| std::mem::take(&mut self.dq.transient));
+        ZetaSaved { on, set, keep, held, transient }
     }
     pub fn exit_zeta_delta(&mut self, saved: ZetaSaved) {
         let back = match saved.held {
@@ -2161,6 +2203,9 @@ impl Meta {
         if saved.keep && self.zeta_delta_set.is_empty() {
             self.zeta_stash[self.zeta_delta as usize] = Some(mine);
         }
+        if let Some(t) = saved.transient {
+            self.dq.transient = t;
+        }
         self.zeta_delta = saved.on;
         self.zeta_delta_set = saved.set;
     }
@@ -2171,31 +2216,44 @@ impl Meta {
         let r = f(self);
         (r, self.exit_zeta_tracking(saved))
     }
+    /// Fresh reduction caches (whnf, inference, defeq), returning the ones in force.
+    fn reset_reduction_caches(&mut self) -> (inst::Caches, Box<[(u32, u32, u64, Transparency)]>, Box<[(u32, u32, u64)]>) {
+        let ticks = self.caches.ticks;
+        let caches = std::mem::take(&mut self.caches);
+        self.caches.ticks = ticks;
+        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
+        let infer_memo = std::mem::replace(&mut self.infer_memo, vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        (caches, memo, infer_memo)
+    }
+    /// Record that `whnf` unfolded the let variable `x`, when tracked (`trackZetaDelta`), undone by `restore`.
+    pub(crate) fn note_zeta(&mut self, x: u32) {
+        if let Some(t) = &mut self.zeta_tracked
+            && t.insert(x)
+        {
+            self.trail.push(Undo::Zeta(x));
+        }
+    }
     /// Whether the running zeta-delta tracking has seen `whnf` unfold the let variable `x`.
     pub fn zeta_tracked_contains(&self, x: u32) -> bool {
         self.zeta_tracked.as_ref().is_some_and(|t| t.contains(&x))
     }
     /// Track the let variables `whnf` unfolds until `exit_zeta_tracking`, on fresh caches.
     pub fn enter_zeta_tracking(&mut self) -> ZetaTrackSaved {
-        let ticks = self.caches.ticks;
-        let caches = std::mem::take(&mut self.caches);
-        self.caches.ticks = ticks;
-        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
-        let infer_memo = std::mem::replace(&mut self.infer_memo, vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        let (caches, memo, infer_memo) = self.reset_reduction_caches();
         let outer = self.zeta_tracked.replace(FxHashSet::default());
-        ZetaTrackSaved { outer, caches, memo, infer_memo }
+        let transient = std::mem::take(&mut self.dq.transient);
+        ZetaTrackSaved { outer, caches, transient, memo, infer_memo }
     }
-    /// The let variables `whnf` unfolded since `enter_zeta_tracking` (added to an enclosing tracking's too).
+    /// The let variables `whnf` unfolded since `enter_zeta_tracking`. An enclosing tracking's set is as it was
+    /// (`withResetZetaDeltaFVarIds`).
     pub fn exit_zeta_tracking(&mut self, saved: ZetaTrackSaved) -> FxHashSet<u32> {
         let set = std::mem::replace(&mut self.zeta_tracked, saved.outer).unwrap_or_default();
-        if let Some(o) = &mut self.zeta_tracked {
-            o.extend(set.iter().copied());
-        }
         let ticks = self.caches.ticks;
         self.caches = saved.caches;
         self.caches.ticks = ticks;
         self.whnf_memo = saved.memo;
         self.infer_memo = saved.infer_memo;
+        self.dq.transient = saved.transient;
         set
     }
     /// Run `f` with the current local context restored afterwards.
