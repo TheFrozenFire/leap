@@ -151,6 +151,11 @@ impl Handles {
         self.images.insert_export(region.begin, region.size);
     }
 
+    pub(super) fn immutable_image_contains(&mut self, images: &lean_rt::images::Images, object: O) -> bool {
+        self.images.update(images);
+        self.images.contains(object as usize)
+    }
+
     pub(super) fn memory_counts(&self) -> serde_json::Value {
         serde_json::json!({"lastingTerms": self.lasting.len(), "localTerms": self.local.len(),
             "lastingLevels": self.lasting_lv.len(), "localLevels": self.local_lv.len(),
