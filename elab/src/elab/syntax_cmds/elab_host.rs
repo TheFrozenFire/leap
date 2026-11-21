@@ -160,7 +160,10 @@ impl<C: Core> Elab<C> {
                 var_ids: Vec::new(),
                 used: None,
                 user_univs: Vec::new(),
-                modifiers: crate::elab::predef::Modifiers { meta: true, ..Default::default() },
+                modifiers: crate::elab::predef::Modifiers {
+                    compute_kind: crate::elab::predef::ComputeKind::Meta,
+                    ..Default::default()
+                },
                 termination: crate::elab::predef::TerminationHints::none(),
             };
             let elab = self.let_rec_closure(vec![main]).map_err(|e| match e {

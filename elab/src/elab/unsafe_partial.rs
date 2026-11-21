@@ -3,7 +3,7 @@
 //! one by structural or well-founded recursion, the clique's recursive calls renamed to their `_unsafe_rec`.
 use super::Elab;
 use super::decl::{AuxDecl, AuxKind, DeclKind, Elaborated};
-use super::predef::PreDef;
+use super::predef::{ComputeKind, PreDef};
 use crate::core::Core;
 use crate::env::Hints;
 use crate::expr::E;
@@ -34,7 +34,7 @@ impl<C: Core> Elab<C> {
     /// `noncomputable`), `f._unsafe_rec` for each, its value the pre-definition's with the clique's constants renamed
     /// to their `_unsafe_rec`.
     pub(super) fn add_and_compile_partial_rec(&mut self, clique: &[PreDef]) -> R<()> {
-        if !clique.iter().all(|p| p.kind != DeclKind::Theorem && !p.modifiers.noncomputable) {
+        if !clique.iter().all(|p| p.kind != DeclKind::Theorem && p.modifiers.compute_kind != ComputeKind::Noncomputable) {
             return Ok(());
         }
         let names: Vec<Name> = clique.iter().map(|p| p.name).collect();

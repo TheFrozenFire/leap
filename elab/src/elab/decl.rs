@@ -1,6 +1,7 @@
 //! Scope commands and declarations (Lean's `Command.lean`, `MutualDef.lean`).
 use crate::core::Core;
 use super::{Elab, OpenDecl, Postpone};
+use super::predef::ComputeKind;
 use crate::expr::{E, Expr, BI};
 use crate::info::Red;
 use crate::level::{LNode, Level};
@@ -906,17 +907,15 @@ impl<C: Core> Elab<C> {
         };
         let undo = self.apply_scope_attrs();
         let termination = self.termination_hints(&val)?;
-        let mods = stx.arg(0);
         let modifiers = super::predef::Modifiers {
-            meta: mods.has_atom("meta") || self.meta_by_scope(kind),
-            noncomputable: mods.has_atom("noncomputable"),
+            compute_kind: self.decl_compute_kind(&mods, kind),
             unsafe_,
             partial: mods.has_atom("partial"),
             nonrec: mods.has_atom("nonrec"),
             attrs,
         };
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
-        self.mark_compute_kind(self.decl_name, &modifiers);
+        self.mark_compute_kind(self.decl_name, modifiers.compute_kind);
         let abbrev = matches!(kind, DeclKind::Abbrev);
         let r = self.elab_decl_core(kind, &d, &sig, &val, unsafe_, vars, &decl_id, attr_expose, termination, modifiers);
         // `mkDefViewOfAbbrev`'s `@[inline]`, an attribute after the declaration's own.
@@ -1107,7 +1106,7 @@ impl<C: Core> Elab<C> {
             None => match kind {
                 DeclKind::Abbrev => true,
                 DeclKind::Instance => !self.m.is_prop(ty),
-                DeclKind::Def => self.scope.expose && (!modifiers.meta || self.scope.meta),
+                DeclKind::Def => self.scope.expose && (modifiers.compute_kind != ComputeKind::Meta || self.scope.meta),
                 DeclKind::Theorem | DeclKind::Opaque => false,
             },
         };
@@ -1304,18 +1303,27 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `mkDefView`: in a `meta` section, a declaration other than a theorem or an example is `meta`.
-    pub(super) fn meta_by_scope(&self, kind: DeclKind) -> bool {
-        self.scope.meta && !matches!(kind, DeclKind::Theorem) && !self.in_example
+    /// Lean's `elabModifiers` and `mkDefView`: a meta section supplies the kind for regular definitions.
+    pub(super) fn decl_compute_kind(&self, modifiers: &Syntax, kind: DeclKind) -> ComputeKind {
+        let stx = modifiers.arg(4);
+        if stx.has_atom("noncomputable") {
+            ComputeKind::Noncomputable
+        } else if stx.has_atom("meta") || self.scope.meta && kind != DeclKind::Theorem && !self.in_example {
+            ComputeKind::Meta
+        } else {
+            ComputeKind::Regular
+        }
     }
 
-    pub(super) fn mark_compute_kind(&mut self, name: Name, modifiers: &super::predef::Modifiers) {
-        if modifiers.meta {
-            self.mark_meta(name);
-        } else if modifiers.noncomputable {
-            let tag = crate::record::Record::Tag(crate::record::Tag::Noncomputable, name);
-            if !self.new_entries.contains(&tag) {
-                self.new_entries.push(tag);
+    pub(super) fn mark_compute_kind(&mut self, name: Name, kind: ComputeKind) {
+        match kind {
+            ComputeKind::Regular => (),
+            ComputeKind::Meta => self.mark_meta(name),
+            ComputeKind::Noncomputable => {
+                let tag = crate::record::Record::Tag(crate::record::Tag::Noncomputable, name);
+                if !self.new_entries.contains(&tag) {
+                    self.new_entries.push(tag);
+                }
             }
         }
     }
