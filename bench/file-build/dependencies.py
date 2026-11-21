@@ -120,27 +120,43 @@ def parallel_build(cmd, env, build, names, owners):
     while True:
         print(f'Building {len(modules)} modules with {workers} workers', flush=True)
         jobs = []
+        restarted = set()
         pressure = False
         available = proc_value('meminfo', 'MemAvailable:')
-        oom_kills = proc_value('vmstat', 'oom_kill')
+        low_samples = 0
+
+        def launch(index):
+            command = list(map(str, cmd))
+            command[7] = str(build / f'worker-{index}')
+            return subprocess.Popen(command, env=dict(env, LEAP_BUILD_STRIPE=f'{index}/{workers}'))
+
         try:
             for index in range(workers):
-                command = list(map(str, cmd))
-                command[7] = str(build / f'worker-{index}')
-                worker_env = dict(env, LEAP_BUILD_STRIPE=f'{index}/{workers}')
-                jobs.append(subprocess.Popen(command, env=worker_env))
+                jobs.append(launch(index))
             completed = -1
             report = 0
             while True:
-                running = [job.poll() for job in jobs]
-                available = min(available, proc_value('meminfo', 'MemAvailable:'))
-                if workers > 1 and (available < 2 * gib or proc_value('vmstat', 'oom_kill') > oom_kills):
-                    pressure = True
+                running = False
+                for index, job in enumerate(jobs):
+                    code = job.poll()
+                    if code is None:
+                        running = True
+                    elif code != 0:
+                        # Native supervisors report active module faults themselves. A lost
+                        # supervisor can be restarted in place while its peers keep building.
+                        if index in restarted:
+                            raise RuntimeError(f'build supervisor {index} exited {code} after restart')
+                        print(f'Build supervisor {index} exited {code}; restarting from checkpoints', flush=True)
+                        restarted.add(index)
+                        jobs[index] = launch(index)
+                        running = True
+                if not running:
                     break
-                failed = next((job for job in jobs if job.returncode not in (None, 0)), None)
-                if failed:
-                    raise subprocess.CalledProcessError(failed.returncode, failed.args)
-                if None not in running:
+                memory_now = proc_value('meminfo', 'MemAvailable:')
+                available = min(available, memory_now)
+                low_samples = low_samples + 1 if memory_now < 2 * gib else 0
+                if workers > 1 and low_samples >= 3:
+                    pressure = True
                     break
                 if time.monotonic() >= report:
                     count = sum(entry.name.isdecimal() for entry in checkpoints.iterdir())
@@ -164,9 +180,6 @@ def parallel_build(cmd, env, build, names, owners):
         workers -= 1
         print('Reducing worker count to fit available memory', flush=True)
 
-    for job in jobs:
-        if job.returncode:
-            raise subprocess.CalledProcessError(job.returncode, job.args)
     with (build / 'status.jsonl').open('w') as status:
         for index, module in enumerate(modules, first):
             row = (checkpoints / str(index) / 'status.json').read_text()

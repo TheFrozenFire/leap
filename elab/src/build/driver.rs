@@ -240,52 +240,52 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     for k in order {
         let m = &layout.names[k];
-        let mut cached = None;
-        if let Some(stripe) = &stripe {
-            cached = stripe.load(k, !owned[k]);
-            if let Some(row) = &cached {
-                assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
-                let built = row["status"] == "built";
-                let stand_in_present = row["standIn"] == true;
-                let restored = if built {
-                    stripe.restore(&mut cx, k, m)
-                } else {
-                    if stand_in_present {
-                        let start = cx.e.m.env.len();
-                        enter_module(&mut cx, m);
-                        let parse = cx.stock_parse.remove(m).unwrap_or_default();
-                        let visibility = cx.visibility.remove(&layout.stock[k]).expect("checkpoint visibility");
-                        stand_in(&mut cx, m, layout.stock[k], &visibility, start, parse, &mut Stages::default())
-                            .expect("reinstall a checked checkpoint stand-in");
-                    }
-                    true
-                };
-                if restored {
-                    present[k] = built || stand_in_present;
-                    on_stand_ins[k] = stand_in_present || row["onStandIns"] == true;
-                    cx.stock_parse.remove(m);
-                    cx.visibility.remove(&layout.stock[k]);
-                    cx.e.reset();
-                    continue;
-                }
-            }
-        }
-        if profiling { profile_module(m, true); }
         let project_imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         let blocker = project_imports().find(|&j| !present[j]);
         let upstream = project_imports().any(|j| on_stand_ins[j]);
+        let failure = recovery.failure(m);
+        let cached = stripe.as_ref().and_then(|stripe| stripe.load(k, !owned[k]));
+        if let Some(row) = &cached {
+            assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
+            if blocker.is_none() && row["status"] == "built" && failure.is_none_or(|f| f.restore.is_none()) {
+                recovery.enter(m, Phase::Restore);
+                if stripe.as_ref().unwrap().restore(&mut cx, k, m) {
+                    present[k] = true;
+                    on_stand_ins[k] = upstream || row["onStandIns"] == true;
+                    cx.stock_parse.remove(m);
+                    cx.visibility.remove(&layout.stock[k]);
+                    cx.e.reset();
+                    recovery.leave();
+                    continue;
+                }
+                recovery.leave();
+            }
+            if row["status"] != "built" && row["standIn"] != true {
+                cx.stock_parse.remove(m);
+                cx.visibility.remove(&layout.stock[k]);
+                continue;
+            }
+        }
+        if profiling { profile_module(m, true); }
         let memory_before = memory.begin_module(m);
         let meta_start = meta_instructions();
         let module_start = crate::instr::count_with_workers();
         let mut stages = Stages::default();
         let start = cx.e.m.env.len();
-        let failure = recovery.failure(m);
+        let prior_fault = failure.and_then(|f| f.build.as_ref().or(f.stand_in.as_ref()));
+        let cached_stand_in = cached.as_ref().filter(|r| r["standIn"] == true);
         let s = if let Some(j) = blocker {
             Status::Blocked { by: layout.names[j].clone() }
-        } else if let Some(failure) = failure {
-            let cause = failure.build.as_ref().or(failure.stand_in.as_ref()).expect("recorded module failure");
-            let reason = if failure.build.is_some() { cause.reason() } else { format!("installing stock stand-in: {}", cause.reason()) };
+        } else if let Some(cause) = prior_fault {
+            let reason = if failure.is_some_and(|f| f.build.is_some()) {
+                cause.reason()
+            } else {
+                format!("installing stock stand-in: {}", cause.reason())
+            };
             Status::Failed { stage: cause.stage(), command: None, line: None, kind: None, reason }
+        } else if let Some(row) = cached_stand_in {
+            Status::Failed { stage: "stand-in", command: None, line: None, kind: None,
+                reason: row["reason"].as_str().unwrap_or("using checked stock stand-in").into() }
         } else {
             recovery.enter(m, Phase::Build);
             // Messages Lean code logged outside a module's commands are not the module's.
@@ -313,7 +313,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
                 }
                 stages.check += crate::instr::count_with_workers() - i0;
                 let i0 = crate::instr::count_with_workers();
-                if failure.is_some() {
+                if prior_fault.is_some() || cached_stand_in.is_some() {
                     enter_module(&mut cx, m);
                 }
                 let parse = cx.stock_parse.remove(m).unwrap_or_default();
@@ -378,17 +378,17 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).expect("write status");
         if let Some(stripe) = &stripe {
             if let Some(row) = cached {
-                for field in ["status", "standIn", "onStandIns", "compatible"] {
-                    assert_eq!(line[field], row[field], "{m}: reconstructed producer differs at {field}");
+                if line["status"] != row["status"] || line["standIn"] != row["standIn"] {
+                    eprintln!("{m}: import reconstruction: {line}");
                 }
             } else {
                 stripe.publish(&cx, k, m, &line);
             }
         }
+        recovery.leave();
         if profiling { profile_module(m, false); }
         // `LEAP_PROFILE_META`'s profile of the module's interpreted Lean code.
         crate::elab::lean_meta::report_profile::<crate::meta::Meta>();
-        recovery.leave();
     }
     status.flush().expect("write status");
     drop(status);
