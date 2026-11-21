@@ -149,11 +149,12 @@ pub fn prune(dir: &Path) {
     }
 }
 
+/// Identify the emitter and the runtime interface its generated code uses.
 pub fn compiler_id() -> [u8; 32] {
     let mut h = blake3::Hasher::new();
     h.update(include_bytes!("emit.rs"));
     h.update(include_bytes!("lib.rs"));
-    h.update(include_bytes!("../../lean-rt/src/native.rs"));
+    h.update(include_bytes!("../../lean-rt/src/native/abi.rs"));
     h.update(include_bytes!("../../lean-rt/src/prog.rs"));
     h.update(&lean_rt::native::VERSION.to_le_bytes());
     h.update(&[lean_rt::native::CHECKED as u8]);
