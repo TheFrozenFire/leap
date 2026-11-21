@@ -1710,11 +1710,7 @@ private unsafe def instanceLeafChanges (keys : Array DiscrTree.Key)
       changes := instanceLeafChanges (keys.push key) (some oldChild) none changes
   return changes
 
-/-- Replay the affected discrimination-tree leaves of the caller's instance extension in their actual order. -/
-unsafe def instanceViewChange (env₀ env : Environment) : Option InstanceViewChange := do
-  let top (env : Environment) := (instanceExtension.ext.getState env).stateStack.head?
-  let before ← top env₀
-  let after ← top env
+private unsafe def changedInstanceView (before after : ScopedEnvExtension.State Instances) : Option InstanceViewChange := do
   let oldRoot := before.state.discrTree.root
   let root := after.state.discrTree.root
   let mut leaves := #[]
@@ -1730,6 +1726,23 @@ unsafe def instanceViewChange (env₀ env : Environment) : Option InstanceViewCh
   if leaves.isEmpty && opened.isEmpty && closed.isEmpty && erased.isEmpty && restored.isEmpty then
     failure
   return ⟨leaves, opened.toArray, closed.toArray, erased.toArray, restored.toArray⟩
+
+/-- Replay the affected discrimination-tree leaves of the caller's instance extension in their actual order. -/
+unsafe def instanceViewChange (env₀ env : Environment) : Option InstanceViewChange := do
+  let top (env : Environment) := (instanceExtension.ext.getState env).stateStack.head?
+  changedInstanceView (← top env₀) (← top env)
+
+/-- The instance changes in each layer of the returned command scope. -/
+unsafe def instanceScopeChanges (env₀ env : Environment) : Array (Nat × InstanceViewChange) := Id.run do
+  let stack (env : Environment) := (instanceExtension.ext.getState env).stateStack.reverse.toArray
+  let before := stack env₀
+  let after := stack env
+  let mut changes := #[]
+  for h : i in [:after.size] do
+    let some old := before[i]? <|> after[i-1]? | continue
+    if let some change := changedInstanceView old after[i] then
+      changes := changes.push (i, change)
+  return changes
 
 def scopeOf {α} : ScopedEnvExtension.Entry α → Json × α
   | .global a => (Json.null, a)

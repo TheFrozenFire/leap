@@ -4,6 +4,7 @@ use crate::core::Core;
 use lean_rt::{interp::{R, Rt}, obj::*};
 
 type H<C> = MetaHost<C>;
+pub(super) const EXTENSION: &str = "Lean.Meta.instanceExtension";
 
 fn added_names(top: O, below: O) -> O {
     let mut changes = Vec::new();
@@ -48,14 +49,28 @@ fn added_instances_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 
 /// The changed instance leaves and scope sets of Lean's caller environment.
 pub(super) fn view_change<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Option<crate::info::InstanceViewChange>> {
-    use crate::info::{InstanceLeafChange, InstanceViewChange};
     let function = super::fun(rt, "Leap.instanceViewChange");
     let change = State(rt.call_borrowing(function, &[env0 as u64, env as u64])? as O);
     if is_scalar(change.0) {
         return Ok(None);
     }
+    Ok(Some(decode_view_change(rt, unsafe { ctor_get(change.0, 0) })))
+}
+
+/// Changes to the enclosing scopes a forwarded command returned, outermost first.
+pub(super) fn scope_changes<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(usize, crate::info::InstanceViewChange)>> {
+    let function = super::fun(rt, "Leap.instanceScopeChanges");
+    let changes = State(rt.call_borrowing(function, &[env0 as u64, env as u64])? as O);
+    Ok((0..unsafe { array_size(changes.0) }).map(|i| {
+        let change = unsafe { array_get(changes.0, i) };
+        let depth = unsafe { unbx(ctor_get(change, 0)) };
+        (depth, decode_view_change(rt, unsafe { ctor_get(change, 1) }))
+    }).collect())
+}
+
+fn decode_view_change<C: Core>(rt: &mut Rt<H<C>>, change: O) -> crate::info::InstanceViewChange {
+    use crate::info::{InstanceLeafChange, InstanceViewChange};
     unsafe {
-        let change = ctor_get(change.0, 0);
         let leaves = ctor_get(change, 0);
         let mut decode_names = |array| (0..array_size(array)).map(|i| {
             super::syntax::native_name(&mut rt.host, array_get(array, i))
@@ -81,7 +96,7 @@ pub(super) fn view_change<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Opti
             }).collect();
             decoded.push(InstanceLeafChange { keys, values });
         }
-        Ok(Some(InstanceViewChange { leaves: decoded, opened, closed, erased, restored }))
+        InstanceViewChange { leaves: decoded, opened, closed, erased, restored }
     }
 }
 

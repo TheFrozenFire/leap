@@ -88,7 +88,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
     dec(names);
     let out = State(super::env::est_value(rt, out? as O, "Leap.envOverlay")?);
     let records = decode_records(rt, out.0)?;
-    let instances = if changed.iter().any(|(name, _, _)| name == "Lean.Meta.instanceExtension") {
+    let instances = if changed.iter().any(|(name, _, _)| name == super::instances::EXTENSION) {
         super::instances::view_change(rt, env0.0, env)?.map(Rc::new)
     } else {
         None

@@ -573,6 +573,7 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
         // the module's records (`env::catch_up`), whose entries come back that way. Those with records give the
         // native elaborator theirs first (`newRecords`, which reads the entries `env0` had).
         let hints = taken.iter().any(|(n, _, _)| n == overlay::UNIFICATION_HINT_EXTENSION);
+        let instances = taken.iter().any(|(n, _, _)| n == instances::EXTENSION);
         let mut replayed = Vec::new();
         let mut carried = if file_build() {
             let mut idxs: Vec<usize> = rest.iter().map(|c| c.2).collect();
@@ -600,12 +601,14 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
         // A local attribute changes the scoped state without producing a persistent entry. No
         // record will replay that change. Keep the state until the corresponding scope pops.
         let mut registered_hints = 0;
+        let mut registered_instances = 0;
         for i in 0..array_size(arr) {
             let entries = ctor_get(array_get(arr, i), 1);
             for j in 0..array_size(entries) {
                 let ext = name_string(ctor_get(array_get(entries, j), 0));
                 replayed.retain(|(name, _)| *name != ext);
                 registered_hints += usize::from(ext == overlay::UNIFICATION_HINT_EXTENSION);
+                registered_instances += usize::from(ext == instances::EXTENSION);
             }
         }
         if hints {
@@ -624,6 +627,23 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
                 }]);
             }
             e.m.set_unification_hint_scope(&e.scope.unification_hint_scope);
+        }
+        if instances {
+            use crate::info::{InstanceScopeAction, InstanceScopeEvent};
+            let changes = instances::scope_changes(rt, env0, env1).map_err(tr)?;
+            let e = rt.host.elab();
+            let after = e.m.info().instance_record_count() + registered_instances;
+            let depth = e.scopes.len();
+            for (i, change) in changes {
+                let scope = if i == depth { &mut e.scope } else if let Some(outer) = e.scopes.get_mut(i) {
+                    &mut outer.saved
+                } else {
+                    continue;
+                };
+                std::rc::Rc::make_mut(&mut scope.instance_scope).push(InstanceScopeEvent {
+                    after, action: InstanceScopeAction::View(std::rc::Rc::new(change)),
+                });
+            }
         }
         carried.extend(replayed.into_iter().map(|(_, idx)| idx));
         env::carry(rt, env1, &carried).map_err(tr)?;
