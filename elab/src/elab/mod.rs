@@ -1412,13 +1412,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// The expansion of the term `stx` by the latest macro of its kind that applies when the module or a dependency
-    /// declares one for it (Lean's own macros of a kind are the native elaborator's fallback); `None` for `by` and
-    /// `do` blocks and the kinds the native elaborator takes as written (parentheses, type ascriptions, tuples).
+    /// declares one for it (Lean's own macros of a kind are the native elaborator's fallback); `None` for `by`
+    /// blocks and the kinds the native elaborator takes as written (parentheses, type ascriptions, tuples).
     fn term_macro_expansion(&mut self, stx: &Syntax) -> R<Option<Syntax>> {
         let k = stx.kind();
         let kk = &self.k;
         if !matches!(&*stx.0, crate::syntax::Node::Node(..))
-            || [kk.by_tactic, kk.by_tactic_, kk.term_do, kk.paren, kk.type_ascription, kk.tuple].contains(&k)
+            || [kk.by_tactic, kk.by_tactic_, kk.paren, kk.type_ascription, kk.tuple].contains(&k)
         {
             return Ok(None);
         }
