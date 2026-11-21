@@ -1636,7 +1636,7 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
             fixed.extend(args.iter().map(|&x| State(expr(&mut rt.host, x).into_raw())));
             fixed
         }
-        Msg::Data { data, .. } => vec![State(native_msg(rt, data).into_raw())],
+        Msg::Data { data, .. } => vec![State(native_msg(rt, data)?.into_raw())],
     };
     meta_action(rt, lean, &mut args)
 }
@@ -1691,28 +1691,32 @@ pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::Err
 }
 
 /// `Leap.NativeMsg` of `m` (owned).
-fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) -> Obj {
+fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) -> R<Obj> {
     use crate::meta::msg_data::MsgData;
     let name = |rt: &mut Rt<H<C>>, n| {
         unsafe { Ref::from_raw(super::syntax::lean_name(&mut rt.host, n)) }.to_owned()
     };
-    match m {
+    Ok(match m {
         MsgData::Text(s) => Obj::ctor(0, [Obj::string(s)], 0),
         MsgData::Expr(e) => Obj::ctor(1, [expr(&mut rt.host, *e)], 0),
         MsgData::Goal(g) => Obj::ctor(2, [super::handles::mvar_name(&mut rt.host, *g)], 0),
         MsgData::ConstName(n) => Obj::ctor(3, [name(rt, *n)], 0),
         MsgData::Name(n) => Obj::ctor(4, [name(rt, *n)], 0),
         MsgData::Line => Obj::scalar(5),
-        MsgData::Nest(k, m) => Obj::ctor(6, [Obj::scalar(*k as usize), native_msg(rt, m)], 0),
-        MsgData::Compose(ms) => Obj::ctor(7, [Obj::array(ms.iter().map(|m| native_msg(rt, m)))], 0),
+        MsgData::Nest(k, m) => Obj::ctor(6, [Obj::scalar(*k as usize), native_msg(rt, m)?], 0),
+        MsgData::Compose(ms) => Obj::ctor(7, [Obj::array(ms.iter().map(|m| native_msg(rt, m)).collect::<R<Vec<_>>>()?.into_iter())], 0),
         MsgData::InlineExpr(e) => Obj::ctor(8, [expr(&mut rt.host, *e)], 0),
-        MsgData::Note(ms) => Obj::ctor(9, [Obj::array(ms.iter().map(|m| native_msg(rt, m)))], 0),
-        MsgData::Tagged(t, m) => Obj::ctor(10, [name(rt, *t), native_msg(rt, m)], 0),
+        MsgData::Note(ms) => Obj::ctor(9, [Obj::array(ms.iter().map(|m| native_msg(rt, m)).collect::<R<Vec<_>>>()?.into_iter())], 0),
+        MsgData::Tagged(t, m) => Obj::ctor(10, [name(rt, *t), native_msg(rt, m)?], 0),
         MsgData::Indent(e) => Obj::ctor(11, [expr(&mut rt.host, *e)], 0),
         MsgData::HasTypeButIsExpected(a, b) => Obj::ctor(12, [expr(&mut rt.host, *a), expr(&mut rt.host, *b)], 0),
         MsgData::Hint(s) => Obj::ctor(13, [Obj::string(s)], 0),
         MsgData::ExprArray(es) => Obj::ctor(14, [Obj::array(es.iter().map(|&e| expr(&mut rt.host, e)))], 0),
-    }
+        MsgData::Captured(msg) => match msg.structure() {
+            Some(data) => Obj::ctor(15, [unsafe { Obj::from_raw(data.data(rt)?.into_object()) }], 0),
+            None => Obj::ctor(0, [Obj::string(msg)], 0),
+        },
+    })
 }
 
 /// A partially applied MetaM function, including any erased type arguments before its fixed arguments.

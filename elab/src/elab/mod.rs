@@ -472,6 +472,7 @@ pub struct Elab<C: Core> {
     pub holes_as_synthetic_opaque: bool,
     /// Lean's `ignoreTCFailures` (Lean code's `elabPattern`): a failed instance search leaves its metavariable.
     pub ignore_tc_failures: bool,
+    pub save_rec_app_syntax: bool,
     /// Lean's `suppressElabErrors`: the command being elaborated has a parse error (it has `missing` syntax) and
     /// `showPartialSyntaxErrors` is unset; its elaboration errors are discarded.
     pub suppress_elab_errors: bool,
@@ -654,6 +655,7 @@ impl<C: Core> Elab<C> {
             in_pattern: false,
             holes_as_synthetic_opaque: false,
             ignore_tc_failures: false,
+            save_rec_app_syntax: true,
             suppress_elab_errors: false,
             method_specs: Default::default(),
             pattern_refinement: None,

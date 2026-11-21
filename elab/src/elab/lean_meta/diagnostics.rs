@@ -27,7 +27,7 @@ fn encode<C: Core>(rt: &mut Rt<MetaHost<C>>, events: Reduction) -> lean_rt::inte
     Ok(Obj::ctor(0, [
         counters(rt, events.unfolded), counters(rt, events.axioms),
         counters(rt, events.heuristics), counters(rt, events.instances),
-        Obj::array(pending),
+        Obj::array(pending.into_iter()),
     ], 0))
 }
 

@@ -12,16 +12,18 @@ use crate::name::Name;
 use crate::syntax::Syntax;
 
 impl<C: Core> Elab<C> {
-    /// Lean's `elabMutualDef`: a declaration other than an `example` whose value is `:= rfl` gets `@[defeq]`
-    /// before its attributes (hook in `file_declaration`).
-    pub(super) fn implicit_defeq(&mut self, c: &Syntax, decl: Name) -> R<()> {
-        let d = c.arg(1);
-        let val = if d.kind() == self.k.instance { d.arg(5) } else { d.arg(3) };
-        let rfl = val.kind() == self.k.decl_val_simple
-            && val.arg(1).ident_name().is_some_and(|n| self.m.st_ref().names.display(n) == "rfl")
-            && val.arg(2).args().iter().all(|a| a.nargs() == 0)
-            && val.arg(3).nargs() == 0;
-        if rfl { self.defeq_attr(decl) } else { Ok(()) }
+    /// Lean's `DefView.markDefEq`: a bare `:= rfl` prepends the global attribute, replacing explicit copies.
+    pub(super) fn mark_defeq_syntax(&mut self, value: &Syntax, attrs: &mut Vec<Syntax>) {
+        let rfl = value.kind() == self.k.decl_val_simple
+            && value.arg(1).ident_name().is_some_and(|n| self.m.st_ref().names.display(n) == "rfl")
+            && value.arg(2).args().iter().all(|a| a.nargs() == 0)
+            && value.arg(3).nargs() == 0;
+        if rfl {
+            attrs.retain(|a| !self.attr_named(a, "defeq"));
+            let name = Syntax::ident(self.m.n("defeq"));
+            let attr = Syntax::node(self.m.n("Lean.Parser.Attr.simple"), vec![name, Syntax::missing()]);
+            attrs.insert(0, Syntax::node(self.k.attr_instance, vec![Syntax::missing(), attr]));
+        }
     }
 
     /// The `defeq` attribute on `decl` (hook in `apply_attr`): `validateDefEqAttr`, then the tag.

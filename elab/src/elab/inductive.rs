@@ -229,6 +229,15 @@ impl<C: Core> Elab<C> {
             Ok(xs)
         })?;
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
+        let save_rec_app_syntax = std::mem::replace(&mut self.save_rec_app_syntax, false);
+        let result = self.elab_inductive_headers_and_constructors(views, vars, var_fvars, unsafe_);
+        self.save_rec_app_syntax = save_rec_app_syntax;
+        result
+    }
+
+    fn elab_inductive_headers_and_constructors(
+        &mut self, views: &[IndView], vars: &[Var], var_fvars: Vec<Expr>, unsafe_: bool,
+    ) -> R<InductiveBlock> {
         let scope_level_count = self.level_names.len();
         let mut member_levels = Vec::with_capacity(views.len());
         for view in views {
