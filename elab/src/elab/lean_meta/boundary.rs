@@ -1442,7 +1442,7 @@ fn message_parts<C: Core>(host: &mut H<C>, parts: &[crate::meta::MessagePart]) -
         ConstName(n) => super::syntax::mk(3, &[super::syntax::lean_name(host, *n)]),
         Note(parts) => super::syntax::mk(4, &[message_parts(host, parts)]),
         Hint(s) => super::syntax::mk(5, &[mk_string(s)]),
-        Goal(e) => super::syntax::mk(6, &[expr(host, *e)]),
+        Goal(e) => super::syntax::mk(6, &[expr(host, *e).into_raw()]),
     }).collect::<Vec<_>>();
     lean_rt::prims::array::mk_array(&parts)
 }
@@ -1461,8 +1461,8 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::Parts(parts) => vec![State(message_parts(&mut rt.host, parts))],
         Msg::Throw { lean: crate::meta::LeanThrow::RflUnsolved { heq }, args } => {
             let (goal, rest) = args.split_first().expect("rfl goal");
-            let rest: Vec<_> = rest.iter().map(|&e| expr(&mut rt.host, e)).collect();
-            vec![State(bx(usize::from(*heq))), State(expr(&mut rt.host, *goal)), State(lean_rt::prims::array::mk_array(&rest))]
+            let rest = Obj::array(rest.iter().map(|&e| expr(&mut rt.host, e)));
+            vec![State(bx(usize::from(*heq))), State(expr(&mut rt.host, *goal).into_raw()), State(rest.into_raw())]
         }
         Msg::Throw { lean, args } => {
             let mut fixed: Vec<_> = lean.name_args().into_iter().map(|n| State(super::syntax::lean_name(&mut rt.host, n))).collect();
