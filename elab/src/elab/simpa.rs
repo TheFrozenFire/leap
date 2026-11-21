@@ -70,11 +70,11 @@ impl<C: Core> Elab<C> {
         let Some((_, arg)) = using else {
             let this = self.m.n("this");
             if let Some(h) = self.m.ctx_find_name(self.m.lctx(), this) {
-                let (result, hyp_stats) = self.simp_goal(ctx, g, false, &[h], stats.clone())?;
+                let (result, stats) = self.simp_goal(ctx, g, false, &[h], stats)?;
                 if let Some((_, next)) = result {
                     self.assumption(next)?;
-                    return Ok(hyp_stats);
                 }
+                return Ok(stats);
             } else {
                 self.assumption(g)?;
             }
