@@ -107,9 +107,20 @@ impl Reader<'_> {
     }
 }
 
-/// Log the kernel exception `rep` at the command `a[0]` (with the command context and state reference `a[1]`,
-/// `a[2]`, borrowed): Lean's message of it, its terms in the local context of its locals.
-pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64> {
+/// The report as `kernelException`'s arguments, its terms read into the engine in the local context of its locals
+/// (current while it is held), the constants the kernel installed provisionally added as auxiliary declarations.
+struct Read {
+    kind: usize,
+    name: Option<Name>,
+    exprs: Vec<Expr>,
+    msg: String,
+    /// The local context before.
+    saved: crate::meta::Ctx,
+    aux: usize,
+    provisional: Vec<Name>,
+}
+
+fn read<C: Core>(rt: &mut Rt<H<C>>, rep: &Report) -> Read {
     let e = rt.host.elab();
     let saved = e.m.lctx();
     // The exception's local context is its own locals only.
@@ -186,24 +197,107 @@ pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64>
         provisional.push(c.name);
         e.m.add_aux(c);
     }
-    let lctx_native = rt.host.elab().m.lctx();
-    let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
-    let lean_exprs: Vec<O> = exprs.iter().map(|&x| handles::expr(&mut rt.host, x)).collect();
-    let lean_names: Vec<O> = name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
-    rt.host.elab().m.set_lctx(saved);
-    let module = rt.host.elab().module;
-    let env_root = env::environment(rt, module)?;
-    let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));
-    let msg = env::State(mk_string(msg));
-    let f = rt.host.fns.log_kernel_exception;
-    let out = rt.call_borrowing(f, &[a[0], env_root.0 as u64, lctx.0 as u64, bx(kind) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64, a[1], a[2], bx(0) as u64]);
-    rt.host.elab().m.truncate_aux(aux);
-    for n in provisional {
+    Read { kind, name, exprs, msg: msg.to_string(), saved, aux, provisional }
+}
+
+/// Drop what `read` added and restore the local context.
+fn release<C: Core>(rt: &mut Rt<H<C>>, r: Read) {
+    rt.host.elab().m.set_lctx(r.saved);
+    rt.host.elab().m.truncate_aux(r.aux);
+    for n in r.provisional {
         if let Some(o) = rt.host.exts.consts.remove(&n.0) {
             dec(o);
         }
     }
+}
+
+/// Log the kernel exception `rep` at the command `a[0]` (with the command context and state reference `a[1]`,
+/// `a[2]`, borrowed): Lean's message of it, its terms in the local context of its locals.
+pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64> {
+    let r = read(rt, rep);
+    let lctx_native = rt.host.elab().m.lctx();
+    let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
+    let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x)).collect();
+    let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
+    let module = rt.host.elab().module;
+    let env_root = env::environment(rt, module)?;
+    let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));
+    let msg = env::State(mk_string(&r.msg));
+    let kind = r.kind;
+    rt.host.elab().m.set_lctx(r.saved);
+    let f = rt.host.fns.log_kernel_exception;
+    let out = rt.call_borrowing(f, &[a[0], env_root.0 as u64, lctx.0 as u64, bx(kind) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64, a[1], a[2], bx(0) as u64]);
+    release(rt, r);
     out
+}
+
+/// The Lean `Kernel.Exception` of `rep` (`Leap.kernelException`), or of the kernel's message `text` when it has no
+/// structured exception (`Kernel.Exception.other`).
+pub(super) fn exception_object<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>, text: &str) -> R<O> {
+    let module = rt.host.elab().module;
+    let env_root = env::environment(rt, module)?;
+    let f = super::fun(rt, "Leap.kernelException");
+    let Some(rep) = rep else {
+        let lctx = env::State::retain(state::lean_lctx(rt, crate::meta::Ctx::default())?);
+        let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&[])), env::State(lean_rt::prims::array::mk_array(&[])));
+        let msg = env::State(mk_string(text));
+        return rt.call_borrowing(f, &[env_root.0 as u64, lctx.0 as u64, bx(12) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64]).map(|o| o as O);
+    };
+    let r = read(rt, rep);
+    let out = (|| {
+        let lctx_native = rt.host.elab().m.lctx();
+        let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
+        let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x)).collect();
+        let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
+        let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));
+        let msg = env::State(mk_string(&r.msg));
+        rt.call_borrowing(f, &[env_root.0 as u64, lctx.0 as u64, bx(r.kind) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64]).map(|o| o as O)
+    })();
+    release(rt, r);
+    out
+}
+
+/// The error result of Lean's `addDecl` for the kernel's refusal `rep` (or its message `text`) under the options
+/// `opts` (borrowed): `throwKernelException`'s error, `Leap.kernelError`.
+pub(super) fn kernel_error<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>, text: &str, opts: O) -> R<u64> {
+    let ex = exception_object(rt, rep, text)?;
+    let f = super::fun(rt, "Leap.kernelError");
+    inc(opts);
+    let e = rt.call(f, &[ex as u64, opts as u64])? as O;
+    unsafe {
+        let r = alloc_ctor(1, 1, 0);
+        ctor_set(r, 0, e);
+        Ok(r as u64)
+    }
+}
+
+/// Log the kernel's refusal `rep` of a declaration checked after its command, at `reference` (Lean's message of the
+/// exception, `Leap.nativeKernelMessage`).
+pub(in crate::elab) fn log_refusal<C: Core>(e: &mut crate::elab::Elab<C>, reference: &crate::syntax::Syntax, rep: &Report) -> crate::meta::R<()> {
+    let rt = &mut super::Meta::<C>::get().expect("a file build's meta layer").rt;
+    let caller = std::mem::replace(&mut rt.host.elab, e);
+    let result = (|| -> R<()> {
+        let r = read(rt, rep);
+        let lctx_native = rt.host.elab().m.lctx();
+        let out = (|| {
+            let module = rt.host.elab().module;
+            let env_root = env::environment(rt, module)?;
+            let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
+            let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x)).collect();
+            let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
+            let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));
+            let msg = env::State(mk_string(&r.msg));
+            let kind = r.kind;
+            super::messages::run_frame(rt, reference, lctx_native, &r.exprs, |rt, spec| {
+                let f = super::fun(rt, "Leap.nativeKernelMessage");
+                rt.call_borrowing(f, &[spec as u64, env_root.0 as u64, lctx.0 as u64, bx(kind) as u64, names.0 as u64, exprs.0 as u64, msg.0 as u64, bx(0) as u64])
+            }).map(drop)
+        })();
+        release(rt, r);
+        out
+    })();
+    rt.host.elab = caller;
+    result.map_err(|lean_rt::interp::Trap(text)| crate::meta::Ex::error(text))
 }
 
 #[cfg(test)]
@@ -254,8 +348,7 @@ mod tests {
             let environment = env::environment(rt, crate::name::Name::ANON).unwrap();
             for name in ["Leap.commandOptions", "Lean.Name.isAnonymous"] {
                 let name = env::State(lean_rt::images::mk_name(name));
-                let result = env::State(env::eval_const(rt, &[bx(0) as u64, environment.0 as u64,
-                    bx(0) as u64, name.0 as u64]).unwrap() as O);
+                let result = env::State(env::eval_const_at(rt, environment.0, name.0).unwrap() as O);
                 assert_eq!(unsafe { tag(result.0) }, 1);
                 let closure = unsafe { ctor_get(result.0, 0) };
                 inc(closure);

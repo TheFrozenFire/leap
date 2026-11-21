@@ -769,46 +769,48 @@ impl Meta {
         }
     }
 
-    fn occurs_mvar(&mut self, m: u32, e: Expr) -> bool {
-        if !self.st.has_mvar(e) {
+    /// Lean's `occursCheck` with the result expressed as occurrence. Follow assignments
+    /// in the original expression, including arguments a beta reduction would discard.
+    pub fn occurs_mvar(&mut self, needle: u32, root: Expr) -> bool {
+        if !self.st.has_mvar(root) {
             return false;
         }
-        let e = self.instantiate_mvars(e);
         let mut seen = self.take_set();
-        let r = self.occurs_go(m, e, &mut seen);
-        self.give_set(seen);
-        r
-    }
-    fn occurs_go(&mut self, m: u32, e: Expr, seen: &mut rustc_hash::FxHashSet<Expr>) -> bool {
-        if !self.st.has_mvar(e) || !seen.insert(e) {
-            return false;
-        }
-        match self.st.get(e) {
-            E::MVar(n) => {
-                if n == m {
-                    return true;
-                }
-                if let Some(d) = self.dassign.get(&n) {
-                    let p = d.pending;
-                    if p == m {
-                        return true;
+        let mut pending = vec![root];
+        let mut found = false;
+        while let Some(e) = pending.pop() {
+            if !self.st.has_mvar(e) || !seen.insert(e) {
+                continue;
+            }
+            match self.st.get(e) {
+                E::MVar(id) => {
+                    if id == needle {
+                        found = true;
+                        break;
+                    }
+                    if let Some(value) = self.assignment(id) {
+                        pending.push(value);
+                    } else if let Some(delayed) = self.dassign.get(&id) {
+                        pending.push(self.st.mvar(delayed.pending));
                     }
                 }
-                false
+                E::App(f, a) => pending.extend([a, f]),
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => pending.extend([b, t]),
+                E::Let(_, t, v, b, _) => pending.extend([b, v, t]),
+                E::Proj(_, _, x) | E::MData(_, x) => pending.push(x),
+                _ => {}
             }
-            E::App(f, a) => self.occurs_go(m, f, seen) || self.occurs_go(m, a, seen),
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.occurs_go(m, t, seen) || self.occurs_go(m, b, seen),
-            E::Let(_, t, v, b, _) => self.occurs_go(m, t, seen) || self.occurs_go(m, v, seen) || self.occurs_go(m, b, seen),
-            E::Proj(_, _, x) | E::MData(_, x) => self.occurs_go(m, x, seen),
-            _ => false,
         }
+        self.give_set(seen);
+        found
     }
+
     /// Whether `m` occurs in the type of a metavariable of `v`.
     fn type_occurs(&mut self, m: u32, v: Expr) -> bool {
         if !self.st.has_mvar(v) {
             return false;
         }
-        let ms = self.collect_mvars_shallow(v);
+        let ms = self.st.expr_mvars([v]);
         for n in ms {
             let t = self.mvars[n as usize].ty;
             if self.occurs_mvar(m, t) {
@@ -817,36 +819,6 @@ impl Meta {
         }
         false
     }
-    fn collect_mvars_shallow(&self, e: Expr) -> Vec<u32> {
-        let mut out = Vec::new();
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut todo = vec![e];
-        while let Some(e) = todo.pop() {
-            if !self.st.has_mvar(e) || !seen.insert(e) {
-                continue;
-            }
-            match self.st.get(e) {
-                E::MVar(n) => out.push(n),
-                E::App(f, a) => {
-                    todo.push(f);
-                    todo.push(a)
-                }
-                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
-                    todo.push(t);
-                    todo.push(b)
-                }
-                E::Let(_, t, v, b, _) => {
-                    todo.push(t);
-                    todo.push(v);
-                    todo.push(b)
-                }
-                E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
-                _ => {}
-            }
-        }
-        out
-    }
-
     /// `CheckAssignmentQuick`: whether `ca_check` would return `e` itself without assigning, by checks alone.
     /// A let-bound free variable outside the context, a metavariable with a delayed assignment and
     /// one whose context needs restricting are left to `ca_check`.
@@ -1230,13 +1202,10 @@ impl Meta {
     pub fn is_type_correct(&mut self, e: Expr) -> bool {
         self.check(e).is_ok()
     }
-    /// Lean's `Meta.check` at its default `.all` transparency: applications, `let` values, binder types (sorts),
-    /// constants' universe arity and projections out of propositions.
+    /// Type-check `e` (Lean's `Meta.check`, at its default transparency `all`).
     pub fn check(&mut self, e: Expr) -> R<()> {
-        self.with_transparency(T::All, |m| {
-            let mut seen = rustc_hash::FxHashSet::default();
-            m.check_go(e, &mut seen)
-        })
+        let mut seen = rustc_hash::FxHashSet::default();
+        self.with_transparency(super::Transparency::All, |m| m.check_go(e, &mut seen))
     }
     fn check_go(&mut self, e: Expr, seen: &mut rustc_hash::FxHashSet<Expr>) -> R<()> {
         if !seen.insert(e) {
@@ -2058,7 +2027,7 @@ impl Meta {
 
     pub(crate) fn is_non_trivial_regular(&mut self, c: Name) -> bool {
         let Some(ci) = self.find(c) else { return false };
-        let Kind::Def { value, hints } = ci.kind else { return false };
+        let Kind::Def { value, hints, .. } = ci.kind else { return false };
         match hints {
             Hints::Regular(d) => {
                 if d > 2 {
@@ -2584,7 +2553,8 @@ mod tests {
         let ty = m.st.sort(one);
         let b0 = m.st.bvar(0);
         let b1 = m.st.bvar(1);
-        let body = m.st.mk(E::Let(Name::ANON, b1, b0, b0, false));
+        let b2 = m.st.bvar(2);
+        let body = m.st.mk(E::Let(Name::ANON, b1, b0, b2, false));
         let body = m.st.pi(Name::ANON, BI::Default, b0, body);
         let body = m.st.lam(Name::ANON, BI::Default, ty, body);
         let context = m.lctx;
@@ -2632,12 +2602,12 @@ mod tests {
         let ty = m.st.pi(Name::ANON, BI::Default, nat, nat);
         let zero = m.st.nat_lit(0);
         let value = m.st.lam(Name::ANON, BI::Default, nat, zero);
-        m.env.push(Const { name: f, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: Hints::Regular(1) }, unsafe_: false });
+        m.env.push(Const { name: f, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: Hints::Regular(1), all: crate::env::Block::Alone, partial: false }, unsafe_: false });
         let f = m.st.cnst(f, &[]);
         let arg = m.st.bvar(0);
         let body = m.st.app(f, arg);
         let value = m.st.lam(Name::ANON, BI::Default, nat, body);
-        m.env.push(Const { name: g, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: Hints::Regular(2) }, unsafe_: false });
+        m.env.push(Const { name: g, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: Hints::Regular(2), all: crate::env::Block::Alone, partial: false }, unsafe_: false });
         let g = m.st.cnst(g, &[]);
         let arg = m.push_local(Name::ANON, nat, None, BI::Default, false);
         let fa = m.st.app(f, arg);

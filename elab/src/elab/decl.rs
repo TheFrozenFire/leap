@@ -43,6 +43,7 @@ pub enum DeclKind {
 }
 
 pub struct Elaborated {
+    pub all: crate::env::Block,
     pub lparams: Vec<Name>,
     pub ty: Expr,
     pub value: Expr,
@@ -54,8 +55,24 @@ pub struct Elaborated {
     pub hints: Option<crate::env::Hints>,
     /// Added by an `addDecl` with no export rule (a mutual declaration of several definitions): exported as it is.
     pub as_is: bool,
-    /// Attributes of lifted `let rec` and `where` declarations, in the order the declarations were added.
-    pub lifted_attrs: Vec<(Name, Vec<Syntax>)>,
+    /// Predefinition cliques in dependency order, including lifted definitions.
+    pub groups: Vec<PreDefGroup>,
+}
+
+#[derive(Default)]
+pub struct PreDefGroup {
+    pub members: Vec<(Name, Vec<Syntax>)>,
+    pub realizations: Vec<PreDefRealization>,
+    /// Structural and fixed-point translations mark their source definitions as recursive.
+    pub recursive: bool,
+    /// The separate packed fixed point, when the source definitions wrap one.
+    pub packed: Option<Name>,
+}
+
+/// Operations on a predefinition's equation options and saved environment, in publication order.
+pub enum PreDefRealization {
+    SaveOptions(Name),
+    Enable(Name),
 }
 
 /// An entry of the elaboration data an auxiliary declaration replaced.
@@ -77,8 +94,26 @@ pub struct AuxDecl {
     pub kind: AuxKind,
     /// The exported view fixed in the context that added the declaration, including reserved-name realizations.
     pub exported: crate::modules::Exported,
-    /// Unsafe (a `partial` definition's `_unsafe_rec`, a member of an `unsafe` clique).
+    /// Unsafe (a member of an `unsafe` clique).
     pub unsafe_: bool,
+    /// A definition of Lean's `DefinitionSafety.partial` (a `partial` definition's `_unsafe_rec`).
+    pub partial: bool,
+    /// The mutual block (Lean's `all`).
+    pub all: crate::env::Block,
+}
+
+impl AuxDecl {
+    /// The kind of the constant the declaration adds, with the value `value`.
+    pub fn const_kind(&self, value: Expr) -> crate::env::Kind {
+        use crate::env::Kind;
+        let all = self.all.clone();
+        match self.kind {
+            AuxKind::Thm | AuxKind::ExposedThm => Kind::Thm { value, all },
+            AuxKind::Def(hints) => Kind::Def { value, hints, all, partial: self.partial },
+            AuxKind::Opaque => Kind::Opaque { value, all },
+            AuxKind::Axiom => Kind::Axiom,
+        }
+    }
 }
 
 /// What an auxiliary declaration is.
@@ -156,12 +191,9 @@ impl<C: Core> Elab<C> {
     /// reducibility `red`): later elaboration sees it in place of the hidden stock constant of the same name, and
     /// the gate checks it.
     pub fn add_aux_decl(&mut self, d: AuxDecl, matcher: Option<crate::info::MatcherInfo>, red: Option<Red>) {
-        let kind = match d.kind {
-            AuxKind::Thm | AuxKind::ExposedThm => crate::env::Kind::Thm { value: d.value },
-            AuxKind::Def(hints) => crate::env::Kind::Def { value: d.value, hints },
-            AuxKind::Opaque => crate::env::Kind::Opaque { value: d.value },
-            AuxKind::Axiom => crate::env::Kind::Axiom,
-        };
+        // Lean's `addDecl` of it happens here, at the current reference.
+        self.note_added(d.name);
+        let kind = d.const_kind(d.value);
         if self.async_proof {
             self.branch_decls.insert(d.name);
         }
@@ -284,6 +316,105 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean's `checkNotAlreadyDeclared`: `n` names no constant of the environment, private ones included, is not a
+    /// reserved name, and neither its private nor its public form is taken. The constant found gets an info leaf
+    /// at the current reference, as Lean adds one.
+    pub(super) fn check_not_already_declared(&mut self, n: Name) -> R<()> {
+        let names = &self.m.st_ref().names;
+        let private = names.is_private(n);
+        let shown = |me: &Self, n: Name| me.m.st_ref().names.display(n).to_string();
+        if self.m.sees_name(n) {
+            self.add_declared_info(n);
+            let user = self.private_to_user_name(n);
+            return err(if private {
+                format!("private declaration `{}` has already been declared", shown(self, user))
+            } else {
+                format!("`{}` has already been declared", shown(self, n))
+            });
+        }
+        let user = self.private_to_user_name(n);
+        let as_private = if private { n } else { self.mk_private_name(n) };
+        if self.reserved_name(user).is_some() || self.reserved_name(as_private).is_some() {
+            return err(format!("`{}` is a reserved name", shown(self, n)));
+        }
+        if !private && self.m.sees_name(as_private) {
+            self.add_declared_info(as_private);
+            return err(format!("a private declaration `{}` has already been declared", shown(self, n)));
+        }
+        if private && self.m.sees_name(user) {
+            self.add_declared_info(user);
+            return err(format!("a non-private declaration `{}` has already been declared", shown(self, user)));
+        }
+        Ok(())
+    }
+
+    /// `checkNotAlreadyDeclared`'s info leaf: the constant `n` with its universe parameters, at the current
+    /// reference, in an empty local context.
+    fn add_declared_info(&mut self, n: Name) {
+        let Some(lparams) = self.m.find(n).map(|c| c.lparams.clone()) else { return };
+        let us: Vec<crate::level::Level> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let e = self.m.st().cnst(n, &us);
+        let stx = self.get_ref().clone();
+        self.add_term_info(&stx, e, None, Some(crate::meta::Ctx(0)), super::info_tree::Elaborator::Anonymous, false);
+    }
+
+    /// Lean's `addAsAxiom` after the kernel refused a declaration: for a single definition or theorem a safe axiom at
+    /// its type (`at_type`), else `axiom n : sorryAx.{1} Prop true` for the first of its names (`Declaration.getNames`)
+    /// the kernel accepts one for. The accepted axiom, checked as a tentative layer.
+    pub(crate) fn add_as_axiom(&mut self, names: &[Name], at_type: Option<crate::env::Const>) -> Option<crate::env::Const> {
+        use crate::env::{Const, Kind};
+        if let Some(a) = at_type.filter(|a| self.m.check_declarations(&[a]).is_ok()) {
+            return Some(a);
+        }
+        let st = self.m.st();
+        let sorry = st.names.of("sorryAx");
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let f = st.cnst(sorry, &[one]);
+        let prop = st.prop();
+        let tt = st.names.of("Bool.true");
+        let tt = st.cnst(tt, &[]);
+        let ty = st.apps(f, &[prop, tt]);
+        names.iter().map(|&name| Const { name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false })
+            .find(|a| self.m.check_declarations(&[a]).is_ok())
+    }
+
+    /// Lean code's synchronous `addDecl` of `decls` that the kernel refused: `addAsAxiom`'s axiom published. A single
+    /// declaration stays for elaboration (Lean's main environment has its preliminary constant), the module's constant
+    /// being the axiom; a mutual block's only constant is the axiom.
+    pub(crate) fn publish_refused(&mut self, decls: Vec<(crate::env::Const, crate::modules::Exported)>) -> R<()> {
+        use crate::env::{Const, Kind};
+        let names: Vec<Name> = decls.iter().map(|(c, _)| c.name).collect();
+        let at_type = match &decls[..] {
+            [(c, _)] if matches!(c.kind, Kind::Def { .. } | Kind::Thm { .. }) =>
+                Some(Const { name: c.name, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Axiom, unsafe_: false }),
+            _ => None,
+        };
+        let Some(axiom) = self.add_as_axiom(&names, at_type) else { return Ok(()) };
+        if decls.len() == 1 {
+            let (c, export) = decls.into_iter().next().expect("one declaration");
+            self.publish_lean_const(c, export)?;
+            let ty = self.m.st().persist(axiom.ty).expect("the persistent segment is full");
+            let last = self.effects.consts.iter().rposition(|c| c.name == axiom.name).expect("the published declaration's entry");
+            self.effects.consts[last] = Const { ty, ..axiom };
+        } else {
+            self.publish_lean_const(axiom, crate::modules::Exported::AsIs)?;
+        }
+        Ok(())
+    }
+
+    /// Lean's `warnIfUsesSorry` as `addDecl` calls it: with `warn.sorry` and no error logged yet, a declaration that
+    /// mentions `sorry` gets the warning, at the current reference.
+    pub(super) fn warn_if_uses_sorry(&mut self, c: &crate::env::Const) -> R<()> {
+        if !self.m.opts().warn_sorry || self.has_errors()? {
+            return Ok(());
+        }
+        if !self.has_sorry(c.ty) && !c.value().is_some_and(|v| self.has_sorry(v)) {
+            return Ok(());
+        }
+        let reference = self.get_ref().clone();
+        self.log_at(&reference, super::log::Severity::Warning, "declaration uses `sorry`".into())
+    }
+
     /// Lean's `privateToUserName`: `n` without its `_private.M.0` prefix.
     fn private_to_user_name(&mut self, n: Name) -> Name {
         let parts = self.m.st().names.parts(n);
@@ -403,8 +534,10 @@ impl<C: Core> Elab<C> {
     pub(super) fn process_attribute(&mut self, c: &Syntax) -> R<()> {
         // Lean's `realizeGlobalConstWithInfos`: an identifier's preresolved constants, else its resolution.
         let mut targets: Vec<Vec<Name>> = Vec::new();
+        let mut idents = Vec::new();
         for i in c.arg(4).args() {
             let Some(n) = i.ident_name() else { continue };
+            idents.push(i.clone());
             let pre: Vec<Name> = i.pre().iter().filter_map(|p| match p {
                 crate::syntax::Pre::Decl(d, fs) if fs.is_empty() => Some(*d),
                 _ => None,
@@ -423,6 +556,15 @@ impl<C: Core> Elab<C> {
                 if what.contains("instance") {
                     for &n in targets.iter().flatten() {
                         self.scope.erased_instances.push(n);
+                    }
+                }
+                // Every other attribute's erasure is Lean's (`Attribute.erase`).
+                let attr = a.arg(1).ident_name().map(|n| self.m.st().names.erase_macro_scopes(n));
+                if self.in_file && let Some(attr) = attr && !matches!(self.m.st_ref().names.display(attr).to_string().as_str(), "simp" | "instance") {
+                    for (i, decls) in idents.iter().zip(&targets) {
+                        for &n in decls {
+                            self.with_ref(i, |me| me.lean_meta_erase_attribute(n, attr, i))?;
+                        }
                     }
                 }
                 continue;
@@ -726,7 +868,6 @@ impl<C: Core> Elab<C> {
         };
         let unsafe_ = stx.arg(0).arg(5).nargs() > 0;
         // `def A.b` elaborates inside namespace `A`.
-        let mut decl_univs: Vec<Name> = Vec::new();
         if !decl_id.is_missing() {
             let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
             let base = self.m.st().names.erase_macro_scopes(id);
@@ -743,14 +884,11 @@ impl<C: Core> Elab<C> {
                 }
             }
             self.decl_short = self.short_decl_name(id, namespaced, stx.arg(0).arg(3).has_atom("protected"))?;
-            let us = decl_id.arg(1);
-            if us.nargs() > 0 {
-                for u in us.arg(1).args() {
-                    if let Some(n) = u.ident_name() {
-                        decl_univs.push(n);
-                    }
-                }
-            }
+        }
+        // The corpus supplies the expanded target name for an anonymous instance.
+        if self.decl_short.is_anon() {
+            let user = self.private_to_user_name(self.decl_name);
+            self.decl_short = self.short_decl_name(user, true, false)?;
         }
         self.level_names = self.scope.univs.clone();
 
@@ -779,7 +917,7 @@ impl<C: Core> Elab<C> {
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
         self.mark_compute_kind(self.decl_name, &modifiers);
         let abbrev = matches!(kind, DeclKind::Abbrev);
-        let r = self.elab_decl_core(kind, &d, &sig, &val, unsafe_, vars, &decl_univs, attr_expose, termination, modifiers);
+        let r = self.elab_decl_core(kind, &d, &sig, &val, unsafe_, vars, &decl_id, attr_expose, termination, modifiers);
         // `mkDefViewOfAbbrev`'s `@[inline]`, an attribute after the declaration's own.
         if abbrev {
             self.set_inline_attr(self.decl_name, 0);
@@ -790,29 +928,12 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Whether `stx` has an identifier naming `x`: `x` ends it or a prefix of it (macro scopes erased).
-    fn mentions_ident(&mut self, stx: &Syntax, x: Name) -> bool {
-        // `.n`, which the expected type can resolve to the function `T.n` itself.
-        if stx.kind() == self.k.dot_ident
-            && let Some(n) = stx.arg(1).ident_name()
-        {
-            let n = self.m.st().names.erase_macro_scopes(n);
-            let last = self.m.st_ref().names.last_str(x).map(str::to_string);
-            if last.is_some() && self.m.st_ref().names.last_str(n).map(str::to_string) == last {
-                return true;
-            }
-        }
-        if let Some(n) = stx.ident_name() {
-            let mut n = self.m.st().names.erase_macro_scopes(n);
-            while !n.is_anon() {
-                if self.name_is_suffix_of(x, n) {
-                    return true;
-                }
-                n = self.m.st().names.prefix(n);
-            }
-            return false;
-        }
-        stx.args().to_vec().iter().any(|a| self.mentions_ident(a, x))
+    /// Lean's `withAuxDecl` binds the function without registering it as a local instance.
+    pub(super) fn push_fun_local(&mut self, short: Name, full: Name, ty: Expr) -> u32 {
+        let f = self.m.push_local_raw(short, ty, None, BI::Default);
+        let id = self.m.fvar_id(f);
+        self.aux_rec_decls.push((id, full));
+        id
     }
 
     /// Lean's `declValToTerminationHint` and `elabTerminationHints`: the `termination_by` and `decreasing_by` of a
@@ -851,7 +972,7 @@ impl<C: Core> Elab<C> {
         }
         let d = suffix.arg(1).arg(0);
         if !d.is_missing() {
-            h.decreasing_by = Some(d.arg(1));
+            h.decreasing_by = Some(d);
         }
         Ok(h)
     }
@@ -894,21 +1015,24 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    fn elab_decl_core(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_univs: &[Name], attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
+    fn elab_decl_core(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_id: &Syntax, attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
         let (var_fvars, var_autos) = self.elab_section_vars(vars)?;
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
         // `expandDeclId` inside `runTermElabM`: the declaration's own universes after the scope's and those the section
         // variables bound.
-        self.add_decl_univs(decl_univs)?;
+        self.add_decl_univs(decl_id)?;
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         let var_names: Vec<Name> = var_fvars.iter().map(|&x| self.m.fdecl(self.m.fvar_id(x)).name).collect();
         let n_autos = var_fvars.len() - vars.len();
         // `omit [T]`, resolved against the variables as Lean's `elabOmit` does.
         let mut omitted: Vec<u32> = Vec::new();
         for (stx, n) in self.scope.omit_types.clone() {
-            let t = self.elab_type(&stx)?;
-            self.synthesize(Postpone::No)?;
+            let t = self.without_err_to_sorry(|me| {
+                let t = me.elab_type(&stx)?;
+                me.synthesize(Postpone::No)?;
+                Ok(t)
+            })?;
             for &x in &var_fvars[..n_autos + n] {
                 let xt = self.m.fdecl(self.m.fvar_id(x)).ty;
                 let s = self.m.save();
@@ -961,6 +1085,7 @@ impl<C: Core> Elab<C> {
         if ty_stx.is_some() {
             self.log_header_errors(header, kind == DeclKind::Theorem, kind == DeclKind::Opaque, &binders)?;
         }
+        self.instance_header_reducibility(kind, decl_name, header, &modifiers.attrs);
         // Lean's `allUserLevelNames`: the universe names once the header is elaborated.
         let user_univs = self.level_names.clone();
         // Section variables of the declaration.
@@ -988,8 +1113,7 @@ impl<C: Core> Elab<C> {
         self.set_exporting(self.exporting() && exposed);
         // Lean's `withFunLocalDecls`: the function as a local under its short name, for recursive calls: an
         // auxiliary declaration, no local instance, that tactics do not use as a hypothesis and Lean code sees as
-        // `.auxDecl` (a tactic may apply it to a recursive goal); made when the body names it or termination hints
-        // make the declaration recursive. The parameters come after it, introduced again from the header (Lean's
+        // `.auxDecl` (a tactic may apply it to a recursive goal). The parameters come after it, introduced again from the header (Lean's
         // `forallBoundedTelescope` with `cleanupAnnotations`), so that a parameter of the same name shadows it and
         // the value's binders have no `optParam`/`autoParam` annotations.
         let fun_local = {
@@ -998,15 +1122,7 @@ impl<C: Core> Elab<C> {
             let ids: Vec<u32> = bfvars.iter().map(|&x| self.m.fvar_id(x)).collect();
             let c = self.m.ctx_erase(self.m.lctx(), &ids);
             self.m.set_lctx(c);
-            let short_base = self.m.st_ref().names.erase_macro_scopes(short);
-            let last = self.m.st_ref().names.part(short_base);
-            let field = self.m.st().names.mk(Name::ANON, last);
-            let recursive = self.mentions_ident(val, field) || !termination.is_none();
-            let f = (short != Name::ANON && recursive && !modifiers.nonrec).then(|| self.m.push_local_raw(short, t, None, BI::Default));
-            if let Some(f) = f {
-                let id = self.m.fvar_id(f);
-                self.aux_rec_decls.push((id, self.decl_name));
-            }
+            let f = (!modifiers.nonrec).then(|| self.push_fun_local(short, self.decl_name, t));
             let mut xs = Vec::with_capacity(bfvars.len());
             let mut rest = t;
             for _ in 0..bfvars.len() {
@@ -1023,7 +1139,7 @@ impl<C: Core> Elab<C> {
                 self.add_local_var_info(id, x);
             }
             bfvars = xs;
-            f.map(|f| self.m.fvar_id(f))
+            f
         };
         // Lean's `elabAsync`: with `Elab.async`, a theorem's proof is elaborated on a branch, the declaration
         // name generator forked (`mkChild`) when the header has no metavariables.
@@ -1080,7 +1196,7 @@ impl<C: Core> Elab<C> {
         };
         // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
         if !self.let_recs_to_lift.is_empty() {
-            let main = super::let_rec::MainDef { name: self.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
+            let main = super::let_rec::MainDef { ref_: self.declaration_selection_ref(decl), name: self.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
             return self.add_on_branch(branch, |me| me.let_rec_closure(vec![main]));
         }
         let used: Vec<u32> = match used_for_thm {
@@ -1093,7 +1209,7 @@ impl<C: Core> Elab<C> {
         let fty = self.level_mvar_to_param(fty, false);
         let fty = self.m.instantiate_mvars(fty);
         let fval = self.m.instantiate_mvars(fval);
-        if self.m.st().ex.has_any_mvar(fty) || self.m.st().ex.has_any_mvar(fval) {
+        if self.m.st().ex.has_any_mvar(fty) || self.m.st().ex.has_mvar(fval) {
             self.log_predef_mvar_errors(fty, fval)?;
             let which = if self.m.st().ex.has_any_mvar(fty) { "type" } else { "value" };
             return err(format!("don't know how to synthesize placeholder in {which}: {}", self.show(if which == "type" { fty } else { fval })));
@@ -1136,7 +1252,7 @@ impl<C: Core> Elab<C> {
         }
         // The pre-definition added (`addNonRec`, or structural or well-founded recursion).
         let pd = super::predef::PreDef {
-            ref_: Syntax::missing(),
+            ref_: self.declaration_selection_ref(decl),
             kind,
             lparams,
             modifiers,
@@ -1249,19 +1365,21 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `withAutoBoundImplicit`: run `k`; when it meets an unbound name that may be bound
     /// implicitly, restore the state, add the name as an implicit local of a fresh type, and run `k`
-    /// again. An unknown dotted identifier on the way is elaborated as `sorry`, as a later name may be bound
-    /// and resolve it; a pass that ends without that fails with its error. Returns `k`'s result with the
-    /// locals bound, oldest first.
+    /// again. Returns `k`'s result with the locals bound, oldest first.
     pub(super) fn with_auto_bound<T>(&mut self, mut k: impl FnMut(&mut Self) -> R<T>) -> R<(T, Vec<Expr>)> {
         if !self.m.opts().auto_implicit {
             return Ok((k(self)?, Vec::new()));
         }
         let outer = self.auto_bound.replace(Vec::new());
-        let outer_sorries = std::mem::take(&mut self.auto_bound_sorries);
+        // Lean's `loop` recurses under `withIncRecDepth`: each pass one level deeper.
+        let mut depth = 0;
         let r = loop {
+            if let Err(e) = self.m.inc_rec_depth() {
+                break Err(e);
+            }
+            depth += 1;
             let s = self.save_elab();
             let lctx = self.m.lctx();
-            self.auto_bound_sorries.clear();
             match k(self) {
                 Err(Ex::AutoBound(n)) => {
                     self.restore_elab(&s);
@@ -1270,12 +1388,12 @@ impl<C: Core> Elab<C> {
                     let x = self.m.push_local(n, t, None, BI::Implicit, false);
                     self.auto_bound.as_mut().unwrap().push(x);
                 }
-                // An identifier elaborated as `sorry` that no restart resolved is the pass's error.
-                Ok(_) if !self.auto_bound_sorries.is_empty() => break err(self.auto_bound_sorries[0].clone()),
                 r => break r,
             }
         };
-        self.auto_bound_sorries = outer_sorries;
+        for _ in 0..depth {
+            self.m.dec_rec_depth();
+        }
         let autos = std::mem::replace(&mut self.auto_bound, outer).unwrap();
         Ok((r?, autos))
     }
@@ -1373,6 +1491,9 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `checkValidAutoBoundImplicitName` with `autoImplicit` on.
     pub fn auto_bound_name_ok(&self, n: Name) -> bool {
+        if self.auto_bound_forbidden.contains(&n) {
+            return false;
+        }
         let names = &self.m.st_ref().names;
         if !names.prefix(n).is_anon() {
             return false;
@@ -1496,10 +1617,11 @@ impl<C: Core> Elab<C> {
     }
 
     /// `expandDeclId`'s universes, after those of the scope and the section variables.
-    pub(super) fn add_decl_univs(&mut self, us: &[Name]) -> R<()> {
-        for &u in us {
+    pub(super) fn add_decl_univs(&mut self, decl_id: &Syntax) -> R<()> {
+        for id in decl_id.arg(1).arg(1).args().iter().step_by(2) {
+            let u = id.ident_name().unwrap_or(Name::ANON);
             if self.level_names.contains(&u) {
-                return err(format!("a universe level named `{}` has already been declared", self.m.st_ref().names.display(u)));
+                return self.with_ref(id, |me| err(format!("a universe level named `{}` has already been declared", me.m.st_ref().names.display(u))));
             }
             self.level_names.push(u);
         }

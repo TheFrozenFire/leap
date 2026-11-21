@@ -5,7 +5,7 @@
 //! `noConfusion` (`mkNoConfusionCtors`), and `below`/`brecOn` (`mkBelow`, `mkBRecOn`).
 use super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Hints, Kind};
+use crate::env::{Const, Hints, Block, Kind};
 use crate::expr::{E, Expr};
 use crate::level::Level;
 use crate::meta::{R, err};
@@ -26,6 +26,24 @@ impl<C: Core> Elab<C> {
         (xs, t)
     }
 
+    /// Lean's `typeFormerTypeLevel` first inspects explicit binders, opening a reducing
+    /// telescope only when a definition hides the result sort or more indices.
+    fn type_former_level(&mut self, ty: Expr) -> Option<Level> {
+        let mut t = ty;
+        while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) { t = b; }
+        if let E::Sort(u) = self.m.st_ref().get(t) { return Some(u); }
+        let ctx = self.m.lctx();
+        let body = self.m.with_transparency(crate::meta::Transparency::Default, |m| {
+            let (_, body) = m.forall_telescope_reducing(ty);
+            m.whnf(body)
+        });
+        self.m.set_lctx(ctx);
+        match self.m.st_ref().get(body) {
+            E::Sort(u) => Some(u),
+            _ => None,
+        }
+    }
+
     /// The recursor of `ind` with its counts: parameters, motives, minor premises and indices.
     fn recursor(&mut self, ind: Name) -> R<(Const, usize, usize, usize, usize)> {
         let rec_name = self.m.st().names.str(ind, "rec");
@@ -44,11 +62,7 @@ impl<C: Core> Elab<C> {
         if ctors.len() != 1 || nindices != 0 || is_rec {
             return false;
         }
-        let mut t = c.ty;
-        while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-            t = b;
-        }
-        if !matches!(self.m.st_ref().get(t), E::Sort(l) if l == crate::level::LevelStore::ZERO) {
+        if self.type_former_level(c.ty) != Some(crate::level::LevelStore::ZERO) {
             return false;
         }
         // Large elimination: the recursor has a universe of its own for the motive.
@@ -84,7 +98,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&ys, app)?;
         self.m.set_lctx(lctx);
         let name = self.m.st().names.str(ind, "casesOn");
-        Ok(Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: rec.unsafe_ })
+        Ok(Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: rec.unsafe_ })
     }
 
     /// Lean's `mkCasesOn`: `I.casesOn`, the recursor of `ind` on one motive with its minor premises' inductive
@@ -188,7 +202,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&bs, value)?;
         self.m.set_lctx(lctx);
         let name = self.m.st().names.str(ind, "casesOn");
-        Ok(Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: rec.unsafe_ })
+        Ok(Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: rec.unsafe_ })
     }
 
     /// Lean's `mkRecOn`: `I.recOn`, the recursor of `ind` with its minor premises after its major premise; for a
@@ -199,7 +213,7 @@ impl<C: Core> Elab<C> {
             let us: Vec<Level> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
             let value = self.m.st().cnst(c.name, &us);
             let name = self.m.st().names.str(ind, "recOn");
-            return Ok(Const { name, lparams: c.lparams, ty: c.ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: c.unsafe_ });
+            return Ok(Const { name, lparams: c.lparams, ty: c.ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: c.unsafe_ });
         }
         let (rec, np, nmotives, nminors, nindices) = self.recursor(ind)?;
         let lctx = self.m.lctx();
@@ -217,7 +231,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&bs, value)?;
         self.m.set_lctx(lctx);
         let name = self.m.st().names.str(ind, "recOn");
-        Ok(Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: rec.unsafe_ })
+        Ok(Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: rec.unsafe_ })
     }
 }
 
@@ -228,11 +242,7 @@ impl<C: Core> Elab<C> {
     pub fn mk_ctor_idx(&mut self, ind: Name) -> R<Option<Const>> {
         let Some(c) = self.m.env().get(ind).cloned() else { return err("not an inductive type") };
         let Kind::Induct { nparams, nindices, ctors, .. } = c.kind.clone() else { return err("not an inductive type") };
-        let mut t = c.ty;
-        while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-            t = b;
-        }
-        if matches!(self.m.st_ref().get(t), E::Sort(l) if l == crate::level::LevelStore::ZERO) {
+        if self.type_former_level(c.ty) == Some(crate::level::LevelStore::ZERO) {
             return Ok(None);
         }
         let cases_on = self.m.st().names.str(ind, "casesOn");
@@ -247,7 +257,8 @@ impl<C: Core> Elab<C> {
         let mut xs = Vec::new();
         let mut t = c.ty;
         for _ in 0..np + ni {
-            let E::Pi(x, _, d, b) = self.m.st_ref().get(t) else { unreachable!("the type's binders") };
+            if !matches!(self.m.st_ref().get(t), E::Pi(..)) { t = self.m.whnf(t); }
+            let E::Pi(x, _, d, b) = self.m.st_ref().get(t) else { return err("invalid inductive parameter or index count") };
             let h = self.m.push_local(x, d, None, crate::expr::BI::Implicit, false);
             xs.push(h);
             t = self.m.st().instantiate1(b, h);
@@ -276,18 +287,8 @@ impl<C: Core> Elab<C> {
                 let cty = self.m.env().get(ctor).map(|k| k.ty).expect("a constructor");
                 let cty = self.m.st().instantiate_lparams(cty, &c.lparams, &us);
                 let inner = self.m.lctx();
-                let mut cty = cty;
-                for &p in &xs[..np] {
-                    let E::Pi(_, _, _, b) = self.m.st_ref().get(cty) else { unreachable!("the constructor's parameters") };
-                    cty = self.m.st().instantiate1(b, p);
-                }
-                let mut ys = Vec::new();
-                for _ in 0..nfields {
-                    let E::Pi(y, bi, d, b) = self.m.st_ref().get(cty) else { unreachable!("the constructor's fields") };
-                    let h = self.m.push_local(y, d, None, bi, false);
-                    ys.push(h);
-                    cty = self.m.st().instantiate1(b, h);
-                }
+                let cty = self.instantiate_forall(cty, &xs[..np])?;
+                let (ys, _) = self.telescope_n(cty, nfields as usize, false)?;
                 let lit = self.m.st().nat_lit(cidx as u64);
                 let alt = self.m.mk_lambda(&ys, lit)?;
                 self.m.set_lctx(inner);
@@ -305,7 +306,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let hints = self.regular_hints(value);
         let name = self.m.st().names.str(ind, "ctorIdx");
-        Ok(Some(Const { name, lparams: c.lparams.clone(), ty, kind: Kind::Def { value, hints }, unsafe_: c.unsafe_ }))
+        Ok(Some(Const { name, lparams: c.lparams.clone(), ty, kind: Kind::Def { value, hints, all: Block::Alone, partial: false }, unsafe_: c.unsafe_ }))
     }
 }
 
@@ -468,7 +469,7 @@ impl<C: Core> Elab<C> {
             let value = self.m.mk_lambda(&bs, table)?;
             let ty = self.m.infer(value)?;
             self.m.set_lctx(lctx);
-            let c = Const { name: ty_name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: cases.unsafe_ };
+            let c = Const { name: ty_name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: cases.unsafe_ };
             self.m.add_aux(c.clone());
             out.push(c);
         }
@@ -535,7 +536,7 @@ impl<C: Core> Elab<C> {
             let value = self.m.mk_lambda(&bs, body)?;
             let ty = self.m.infer(value)?;
             self.m.set_lctx(lctx);
-            let c = Const { name: elim_name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: cases.unsafe_ };
+            let c = Const { name: elim_name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: cases.unsafe_ };
             self.m.add_aux(c.clone());
             out.push(c);
         }
@@ -579,7 +580,7 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(lctx);
             let elim = self.m.st().names.str(ctor, "elim");
             let name = self.as_private_as(elim, ind);
-            out.push(Const { name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: cases.unsafe_ });
+            out.push(Const { name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: cases.unsafe_ });
         }
         Ok(out)
     }
@@ -872,7 +873,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.infer(value)?;
         self.m.set_lctx(lctx);
         let name = self.m.st().names.str(ind, "noConfusionType");
-        Ok(Const { name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: info.unsafe_ })
+        Ok(Const { name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: info.unsafe_ })
     }
 }
 
@@ -929,7 +930,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&[p, x, y], body)?;
         self.m.set_lctx(lctx);
         let nct = self.m.st().names.str(ind, "noConfusionType");
-        let nct_c = Const { name: nct, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false };
+        let nct_c = Const { name: nct, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false };
         // `noConfusion`.
         let vn = self.macro_scoped("v");
         let v = self.m.st().lv.param(vn);
@@ -958,7 +959,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&[p, x, y, h], body)?;
         self.m.set_lctx(lctx);
         let nc = self.m.st().names.str(ind, "noConfusion");
-        let nc_c = Const { name: nc, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false };
+        let nc_c = Const { name: nc, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false };
         Ok((nct_c, nc_c))
     }
 }
@@ -1120,7 +1121,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.infer(value)?;
         self.m.set_lctx(lctx);
         let name = self.m.st().names.str(ind, "noConfusion");
-        Ok(Const { name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: info.unsafe_ })
+        Ok(Const { name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: info.unsafe_ })
     }
 }
 
@@ -1270,7 +1271,7 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(lctx);
             let name = self.m.st().names.str(ctor, "noConfusion");
             let arity = nparams + 1 + 2 * nfields + eqvs.len() as u32;
-            out.push((Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: info.unsafe_ }, arity, heads));
+            out.push((Const { name, lparams: rec.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: info.unsafe_ }, arity, heads));
         }
         Ok(out)
     }
@@ -1487,8 +1488,8 @@ fn rename_first_lparam<C: Core>(e: &mut Elab<C>, mut c: Const, to: Name) -> Cons
     let from = c.lparams[0];
     let p = e.m.st().lv.param(to);
     c.ty = e.m.st().instantiate_lparams(c.ty, &[from], &[p]);
-    if let Kind::Def { value, hints } = c.kind {
-        c.kind = Kind::Def { value: e.m.st().instantiate_lparams(value, &[from], &[p]), hints };
+    if let Kind::Def { value, .. } = &mut c.kind {
+        *value = e.m.st().instantiate_lparams(*value, &[from], &[p]);
     }
     c.lparams[0] = to;
     c

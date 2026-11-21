@@ -19,6 +19,34 @@ pub fn mk_string_bytes(s: &[u8]) -> O {
     unsafe { alloc_string_cap(s, s.len() + 1, n) }
 }
 
+/// `lean_mk_string_from_bytes`: a string of `s`, each invalid UTF-8 sequence (a byte that starts no valid character,
+/// with the continuation bytes after it) replaced by U+FFFD.
+pub fn mk_string_from_bytes(s: &[u8]) -> O {
+    let (mut v, mut n, mut i) = (Vec::with_capacity(s.len()), 0, 0);
+    while i < s.len() {
+        match char_len(s, i) {
+            Some(k) => {
+                v.extend_from_slice(&s[i..i + k]);
+                i += k;
+            }
+            None => {
+                v.extend_from_slice("\u{fffd}".as_bytes());
+                i += 1;
+                while i < s.len() && s[i] & 0xc0 == 0x80 {
+                    i += 1;
+                }
+            }
+        }
+        n += 1;
+    }
+    unsafe { alloc_string_cap(&v, v.len() + 1, n) }
+}
+/// `validate_utf8_one`: the length of the valid character at byte `i` of `s`, if one starts there.
+fn char_len(s: &[u8], i: usize) -> Option<usize> {
+    let c = s[i];
+    let k = if c & 0x80 == 0 { 1 } else if c & 0xe0 == 0xc0 { 2 } else if c & 0xf0 == 0xe0 { 3 } else if c & 0xf8 == 0xf0 { 4 } else { return None };
+    if k == 1 { Some(1) } else if i + k <= s.len() && s[i + 1..i + k].iter().all(|b| b & 0xc0 == 0x80) && get_at(s, i).is_some() { Some(k) } else { None }
+}
 fn first_byte(c: u8) -> bool {
     c & 0x80 == 0 || c & 0xe0 == 0xc0 || c & 0xf0 == 0xe0 || c & 0xf8 == 0xf0
 }
@@ -64,8 +92,12 @@ unsafe fn exclusive_with_room(s: O, extra: usize) -> O {
         if is_exclusive(s) && str_cap(s) >= size + extra {
             return s;
         }
+        if !is_exclusive(s) {
+            check_linear(s, "string marked by `String.markLinear`");
+        }
         let cap = (size + extra).max(2 * str_cap(s)).max(16);
         let r = alloc_string_cap(str_bytes(s), cap, str_len(s));
+        carry_linear_mark(s, r);
         dec(s);
         r
     }
@@ -263,7 +295,16 @@ fn set(s: Obj, p: Ref, c: u32) -> R<Obj> {
     let mut v = b[..i].to_vec();
     push_char(&mut v, c);
     v.extend_from_slice(&b[(i + k).min(b.len())..]);
-    o(mk_string_bytes(&v))
+    let s = s.into_raw();
+    unsafe {
+        if !is_exclusive(s) {
+            check_linear(s, "string marked by `String.markLinear`");
+        }
+        let r = mk_string_bytes(&v);
+        carry_linear_mark(s, r);
+        dec(s);
+        o(r)
+    }
 }
 crate::prim! {
     /// `String.Pos.Raw.set (s) (p : @& Pos.Raw) (c)`.
@@ -382,17 +423,28 @@ pub fn mk_byte_array(s: &[u8]) -> O {
 pub unsafe fn byte_array<'a>(o: O) -> &'a [u8] {
     unsafe { std::slice::from_raw_parts(sarray_data(o), array_size(o)) }
 }
-unsafe fn ba_exclusive(o: O, extra: usize) -> O {
+/// A copy of the scalar array `o` (consumed) with capacity `cap`, carrying its linearity mark.
+unsafe fn sarray_copy(o: O, cap: usize) -> O {
     unsafe {
-        let n = array_size(o);
-        if is_exclusive(o) && array_cap(o) >= n + extra {
-            return o;
+        if !is_exclusive(o) {
+            check_linear(o, "scalar array marked by `markLinear`");
         }
-        let cap = (n + extra).max(2 * array_cap(o)).max(8);
-        let r = alloc_sarray(1, n, cap);
-        ptr::copy_nonoverlapping(sarray_data(o), sarray_data(r), n);
+        let (n, elem) = (array_size(o), sarray_elem(o));
+        let r = alloc_sarray(elem, n, cap.max(n));
+        carry_linear_mark(o, r);
+        ptr::copy_nonoverlapping(sarray_data(o), sarray_data(r), elem * n);
         dec(o);
         r
+    }
+}
+/// The scalar array `o` unshared with room for `extra` more elements (consumes `o`).
+unsafe fn sarray_exclusive(o: O, extra: usize) -> O {
+    unsafe {
+        let (n, cap) = (array_size(o), array_cap(o));
+        if is_exclusive(o) && cap >= n + extra {
+            return o;
+        }
+        sarray_copy(o, if cap >= n + extra { cap } else { (n + extra).max(2 * cap).max(8) })
     }
 }
 crate::prim! {
@@ -437,7 +489,7 @@ crate::prim! {
 crate::prim! {
     pub(crate) fn ba_push(rt, b: Obj, v: u8) -> Obj {
         unsafe {
-            let r = ba_exclusive(b.into_raw(), 1);
+            let r = sarray_exclusive(b.into_raw(), 1);
             let n = array_size(r);
             *sarray_data(r).add(n) = v;
             set_array_size(r, n + 1);
@@ -452,7 +504,7 @@ fn set_byte(b: Obj, i: Ref, v: u8) -> R<Obj> {
         return Ok(b);
     }
     unsafe {
-        let r = ba_exclusive(b.into_raw(), 0);
+        let r = sarray_exclusive(b.into_raw(), 0);
         *sarray_data(r).add(i) = v;
         o(r)
     }
@@ -472,26 +524,33 @@ crate::prim! {
 crate::prim! {
     pub(crate) fn ba_uset(rt, b: Obj, i: usize, v: u8, _h: Erased) -> Obj {
         unsafe {
-            let r = ba_exclusive(b.into_raw(), 0);
+            let r = sarray_exclusive(b.into_raw(), 0);
             *sarray_data(r).add(i) = v;
             o(r)
         }
     }
 }
 crate::prim! {
-    /// `ByteArray.copySlice (src : @& ByteArray) (srcOff) (dest) (destOff) (len) (exact)`.
-    pub(crate) fn ba_copy_slice(rt, src: Ref, src_off: Obj, dest: Obj, dest_off: Obj, len: Obj, _exact: u8) -> Obj {
-        let src = unsafe { byte_array(src.raw()) }.to_vec();
-        let so = src_off.borrow().index().min(src.len());
-        let d = unsafe { byte_array(dest.borrow().raw()) }.to_vec();
-        let doff = dest_off.borrow().index().min(d.len());
-        let len = len.borrow().index().min(src.len() - so);
-        let mut v = d[..doff].to_vec();
-        v.extend_from_slice(&src[so..so + len]);
-        if doff + len < d.len() {
-            v.extend_from_slice(&d[doff + len..]);
+    /// `ByteArray.copySlice (src : @& ByteArray) (srcOff) (dest) (destOff) (len) (exact)`: `dest` with `len` bytes of
+    /// `src` from `srcOff` on written at `destOff`, both clamped to the arrays; `exact` asks for no spare capacity
+    /// when `dest` grows.
+    pub(crate) fn ba_copy_slice(rt, src: Ref, src_off: Obj, dest: Obj, dest_off: Obj, len: Obj, exact: u8) -> Obj {
+        let ssz = src.array_size();
+        let so = src_off.borrow().index();
+        if so > ssz {
+            return Ok(dest);
         }
-        o(mk_byte_array(&v))
+        let len = len.borrow().index().min(ssz - so);
+        let dsz = dest.borrow().array_size();
+        let doff = dest_off.borrow().index().min(dsz);
+        let n = dsz.max(doff + len);
+        unsafe {
+            let d = dest.into_raw();
+            let r = if array_cap(d) < n { sarray_copy(d, if exact != 0 { n } else { 2 * n }) } else { sarray_exclusive(d, 0) };
+            ptr::copy(sarray_data(src.raw()).add(so), sarray_data(r).add(doff), len);
+            set_array_size(r, n);
+            o(r)
+        }
     }
 }
 crate::prim! {
@@ -518,5 +577,222 @@ crate::prim! {
             }
             o(r)
         }
+    }
+}
+crate::prim! {
+    /// `String.getUtf8Byte (s) (p) (h)` consumes the string.
+    pub(crate) fn s_get_byte_own(rt, s: Obj, p: Obj, _h: Erased) -> u8 {
+        Ok(bytes(s.borrow())[p.borrow().unbox()])
+    }
+}
+crate::prim! {
+    /// `String.Internal.ugetUTF8Byte (s : @& String) (i : USize) (h)`.
+    pub(crate) fn s_uget_byte(rt, s: Ref, i: usize, _h: Erased) -> u8 {
+        Ok(bytes(s)[i])
+    }
+}
+crate::prim! {
+    /// `String.get!`: the character at byte `i`, or a panic and the default character when `i` is no character's
+    /// start.
+    pub(crate) fn s_get_bang(rt, s: Ref, i: Ref) -> u32 {
+        let s = bytes(s);
+        let c = if i.is_scalar() && i.unbox() < s.len() { get_at(s, i.unbox()) } else { None };
+        match c {
+            Some(c) => Ok(c),
+            None => {
+                super::io::eprintln(rt, "Error: invalid `String.Pos` at `String.get!`")?;
+                Ok(DEFAULT_CHAR)
+            }
+        }
+    }
+}
+crate::prim! {
+    /// `String.toByteArray` consumes the string.
+    pub(crate) fn s_to_utf8_own(rt, s: Obj) -> Obj {
+        o(mk_byte_array(bytes(s.borrow())))
+    }
+}
+crate::prim! {
+    /// `String.markLinear`.
+    pub(crate) fn s_mark_linear(rt, s: Obj) -> Obj {
+        o(unsafe { mark_linear(s.into_raw(), exclusive_with_room) })
+    }
+}
+crate::prim! {
+    /// `String.propagateMark (src : @& String) (dst)`: `dst`, marked linear when `src` is.
+    pub(crate) fn s_propagate_mark(rt, src: Ref, dst: Obj) -> Obj {
+        if !unsafe { is_marked_linear(src.raw()) } {
+            return Ok(dst);
+        }
+        o(unsafe { mark_linear(dst.into_raw(), exclusive_with_room) })
+    }
+}
+/// `x` (consumed) made exclusive by `exclusive` and marked linear.
+pub(crate) unsafe fn mark_linear(x: O, exclusive: unsafe fn(O, usize) -> O) -> O {
+    unsafe {
+        let r = exclusive(x, 0);
+        set_linear_mark(r);
+        r
+    }
+}
+/// A `String.Slice`'s bytes: fields `str`, `startInclusive` and `endExclusive`.
+fn slice_bytes<'a>(s: Ref<'a>) -> &'a [u8] {
+    &bytes(s.field(0))[s.field(1).unbox()..s.field(2).unbox()]
+}
+crate::prim! {
+    /// `String.Slice.hash (s : @& Slice)`.
+    pub(crate) fn slice_hash(rt, s: Ref) -> u64 {
+        Ok(string_hash(slice_bytes(s)))
+    }
+}
+crate::prim! {
+    /// `String.Slice.instDecidableLt (s t : @& Slice)`: lexicographic order of the bytes.
+    pub(crate) fn slice_lt(rt, s: Ref, t: Ref) -> bool {
+        Ok(slice_bytes(s) < slice_bytes(t))
+    }
+}
+
+crate::prim! {
+    /// `ByteArray.beq (a b : @& ByteArray)` and `ByteArray.decEq`.
+    pub(crate) fn ba_eq(rt, a: Ref, b: Ref) -> bool {
+        Ok(unsafe { byte_array(a.raw()) == byte_array(b.raw()) })
+    }
+}
+/// A `ByteSlice`'s bytes: fields `byteArray`, `start` and `stop`.
+fn byteslice_bytes<'a>(s: Ref<'a>) -> &'a [u8] {
+    let b = unsafe { byte_array(s.field(0).raw()) };
+    &b[s.field(1).unbox()..s.field(2).unbox()]
+}
+crate::prim! {
+    /// `ByteSlice.beq (a b : @& ByteSlice)`.
+    pub(crate) fn byteslice_eq(rt, a: Ref, b: Ref) -> bool {
+        Ok(a.raw() == b.raw() || byteslice_bytes(a) == byteslice_bytes(b))
+    }
+}
+crate::prim! {
+    /// `ByteArray.markLinear` and `FloatArray.markLinear`.
+    pub(crate) fn sarray_mark_linear(rt, a: Obj) -> Obj {
+        o(unsafe { mark_linear(a.into_raw(), sarray_exclusive) })
+    }
+}
+crate::prim! {
+    /// `ByteArray.propagateMark (src : @& ByteArray) (dst)` and `FloatArray.propagateMark`.
+    pub(crate) fn sarray_propagate_mark(rt, src: Ref, dst: Obj) -> Obj {
+        if !unsafe { is_marked_linear(src.raw()) } {
+            return Ok(dst);
+        }
+        o(unsafe { mark_linear(dst.into_raw(), sarray_exclusive) })
+    }
+}
+
+/// A `FloatArray`'s elements.
+unsafe fn floats<'a>(a: O) -> &'a mut [f64] {
+    unsafe { std::slice::from_raw_parts_mut(sarray_data(a) as *mut f64, array_size(a)) }
+}
+fn box_float(x: f64) -> O {
+    unsafe {
+        let o = alloc_ctor(0, 0, 8);
+        *(ctor_scalar(o, 0, 0) as *mut f64) = x;
+        o
+    }
+}
+crate::prim! {
+    /// `FloatArray.emptyWithCapacity (c : @& Nat)`.
+    pub(crate) fn fa_empty(rt, c: Ref) -> Obj {
+        let cap = c.index().min(1 << 27);
+        o(unsafe { alloc_sarray(8, 0, cap) })
+    }
+}
+crate::prim! {
+    /// `FloatArray.mk` consumes an `Array Float`.
+    pub(crate) fn fa_mk(rt, a: Obj) -> Obj {
+        let a = a.borrow();
+        let n = a.array_size();
+        unsafe {
+            let r = alloc_sarray(8, n, n);
+            for (i, x) in floats(r).iter_mut().enumerate() {
+                *x = *(ctor_scalar(a.array_get(i).raw(), 0, 0) as *const f64);
+            }
+            o(r)
+        }
+    }
+}
+crate::prim! {
+    /// `FloatArray.data` consumes the float array.
+    pub(crate) fn fa_data(rt, a: Obj) -> Obj {
+        unsafe {
+            let s = floats(a.borrow().raw());
+            let r = alloc_array(s.len(), s.len());
+            for (i, x) in s.iter().enumerate() {
+                *array_data(r).add(i) = box_float(*x);
+            }
+            o(r)
+        }
+    }
+}
+crate::prim! {
+    pub(crate) fn fa_size(rt, a: Ref) -> Obj {
+        o(bx(a.array_size()))
+    }
+}
+/// Element `i` of `a`, or `0` out of bounds.
+fn get_float(a: Ref, i: Ref) -> R<f64> {
+    let s = unsafe { floats(a.raw()) };
+    Ok(s.get(i.index()).copied().unwrap_or(0.0))
+}
+crate::prim! {
+    /// `FloatArray.get! (a : @& FloatArray) (i : @& Nat)`.
+    pub(crate) fn fa_get(rt, a: Ref, i: Ref) -> f64 {
+        get_float(a, i)
+    }
+}
+crate::prim! {
+    /// `FloatArray.get (a : @& FloatArray) (i : @& Nat) (h)`.
+    pub(crate) fn fa_fget(rt, a: Ref, i: Ref, _h: Erased) -> f64 {
+        get_float(a, i)
+    }
+}
+crate::prim! {
+    pub(crate) fn fa_uget(rt, a: Ref, i: usize, _h: Erased) -> f64 {
+        Ok(unsafe { floats(a.raw()) }[i])
+    }
+}
+crate::prim! {
+    pub(crate) fn fa_push(rt, a: Obj, x: f64) -> Obj {
+        unsafe {
+            let r = sarray_exclusive(a.into_raw(), 1);
+            let n = array_size(r);
+            *(sarray_data(r) as *mut f64).add(n) = x;
+            set_array_size(r, n + 1);
+            o(r)
+        }
+    }
+}
+/// `a` with element `i` replaced by `x` (`a` consumed), or as it is out of bounds.
+fn set_float(a: Obj, i: usize, x: f64) -> R<Obj> {
+    if i >= a.borrow().array_size() {
+        return Ok(a);
+    }
+    unsafe {
+        let r = sarray_exclusive(a.into_raw(), 0);
+        floats(r)[i] = x;
+        o(r)
+    }
+}
+crate::prim! {
+    /// `FloatArray.set! (a) (i : @& Nat) (x)`.
+    pub(crate) fn fa_set(rt, a: Obj, i: Ref, x: f64) -> Obj {
+        set_float(a, i.index(), x)
+    }
+}
+crate::prim! {
+    /// `FloatArray.set (a) (i : @& Nat) (x) (h)`.
+    pub(crate) fn fa_fset(rt, a: Obj, i: Ref, x: f64, _h: Erased) -> Obj {
+        set_float(a, i.index(), x)
+    }
+}
+crate::prim! {
+    pub(crate) fn fa_uset(rt, a: Obj, i: usize, x: f64, _h: Erased) -> Obj {
+        set_float(a, i, x)
     }
 }

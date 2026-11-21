@@ -1,0 +1,211 @@
+//! Lean's builtin term elaborators of `Lean/Elab/BuiltinTerm.lean`, `BuiltinNotation.lean` and their neighbours that are
+//! not elaborated elsewhere: `sorry` (with `mkLabeledSorry`), `type_of%`, `value_of%`, `ensure_type_of%`,
+//! `ensure_expected_type%`, `⋯`, `with_annotate_term` and `no_error_if_unused%`.
+use super::Elab;
+use super::log::Severity;
+use crate::core::Core;
+use crate::expr::{BI, E, Expr};
+use crate::meta::{Ex, R, err};
+use crate::name::Name;
+use crate::syntax::Syntax;
+
+impl<C: Core> Elab<C> {
+    /// The builtin term elaborator of `stx`'s kind, if this module has it.
+    pub(super) fn elab_builtin_term(&mut self, stx: &Syntax, expected: Option<Expr>) -> Option<R<Expr>> {
+        let k = stx.kind();
+        let kk = &self.k;
+        Some(if k == kk.sorry {
+            self.elab_sorry(expected)
+        } else if k == kk.type_of {
+            self.elab_type_of(stx)
+        } else if k == kk.value_of {
+            self.elab_value_of(stx)
+        } else if k == kk.ensure_type_of {
+            self.elab_ensure_type_of(stx)
+        } else if k == kk.ensure_expected_type {
+            self.elab_ensure_expected_type(stx, expected)
+        } else if k == kk.omission {
+            self.elab_omission(stx, expected)
+        } else if k == kk.with_annotate_term {
+            self.elab_with_annotate_term(stx, expected)
+        } else if k == kk.no_error_if_unused {
+            self.elab_term(&stx.arg(1), expected, true, true)
+        } else {
+            return None;
+        })
+    }
+
+    /// Lean's `elabSorry`: a unique labeled `sorry` of the expected type, else of a fresh type.
+    fn elab_sorry(&mut self, expected: Option<Expr>) -> R<Expr> {
+        let ty = match expected {
+            Some(t) => t,
+            None => self.m.new_type_mvar(),
+        };
+        self.mk_labeled_sorry(ty, false, true)
+    }
+
+    /// Lean's `mkSorry`: `sorryAx type synthetic`.
+    pub(crate) fn mk_sorry(&mut self, ty: Expr, synthetic: bool) -> R<Expr> {
+        let sorry = self.m.k().sorry_ax;
+        if self.m.find(sorry).is_none() {
+            return Err(Ex::Abort);
+        }
+        let u = self.m.get_level(ty)?;
+        let b = self.mk_const_app(if synthetic { "Bool.true" } else { "Bool.false" }, &[], &[]);
+        let f = self.m.st().cnst(sorry, &[u]);
+        Ok(self.m.st().apps(f, &[ty, b]))
+    }
+
+    /// Lean's `mkLabeledSorry`: a `sorry` of `ty` labeled with the current reference's source range
+    /// (`SorryLabelView.encode`, a fresh macro-scoped name); unique ones take the label as a `Lean.Name` argument, the
+    /// others under `Function.const` so that they are defeq.
+    pub(crate) fn mk_labeled_sorry(&mut self, ty: Expr, synthetic: bool, unique: bool) -> R<Expr> {
+        let lean_name = self.m.n("Lean.Name");
+        if self.m.find(lean_name).is_none() {
+            return Err(Ex::Abort);
+        }
+        let tag = self.sorry_label();
+        let tag_e = self.name_to_expr(tag);
+        let tag_n = self.m.n("tag");
+        if unique {
+            let name_t = self.m.st().cnst(lean_name, &[]);
+            let pi = self.m.st().pi(tag_n, BI::Default, name_t, ty);
+            let e = self.mk_sorry(pi, synthetic)?;
+            return Ok(self.m.st().app(e, tag_e));
+        }
+        let unit = self.m.n("Unit");
+        let unit_t = self.m.st().cnst(unit, &[]);
+        let pi = self.m.st().pi(tag_n, BI::Default, unit_t, ty);
+        let e = self.mk_sorry(pi, synthetic)?;
+        let one = self.m.st().lv.succ(crate::level::LevelStore::ZERO);
+        let name_t = self.m.st().cnst(lean_name, &[]);
+        let unit_v = self.mk_const_app("Unit.unit", &[], &[]);
+        let tag2 = self.mk_const_app("Function.const", &[one, one], &[unit_t, name_t, unit_v, tag_e]);
+        Ok(self.m.st().app(e, tag2))
+    }
+
+    /// `SorryLabelView.encode`: `module.line.col.endLine.endCol.utf16.endUtf16._sorry` with a fresh macro scope
+    /// (`mkFreshUserName`), the range the current reference's; `_sorry` alone without a position.
+    fn sorry_label(&mut self) -> Name {
+        let r = self.get_ref().clone();
+        let range = match (r.head_pos(), r.tail_end(), self.parser_view.as_ref()) {
+            (Some(p), Some(e), Some(v)) => Some((source_position(&v.src, p as usize), source_position(&v.src, e as usize))),
+            _ => None,
+        };
+        let mut base = Name::ANON;
+        if let Some(((pl, pc, pu), (el, ec, eu))) = range {
+            base = self.module;
+            for k in [pl, pc, el, ec, pu, eu] {
+                base = self.m.st().names.num(base, k as u64);
+            }
+        }
+        let n = self.m.st().names.str(base, "_sorry");
+        let scope = self.fresh_macro_scope();
+        self.add_scope(n, scope)
+    }
+
+    /// Lean's `elabTypeOf`.
+    fn elab_type_of(&mut self, stx: &Syntax) -> R<Expr> {
+        let e = self.elab_term(&stx.arg(1), None, true, true)?;
+        self.m.infer(e)
+    }
+
+    /// Lean's `elabValueOf`: the value of the constant or let variable `stx[1]`.
+    fn elab_value_of(&mut self, stx: &Syntax) -> R<Expr> {
+        let id = stx.arg(1);
+        let n = id.ident_name().unwrap_or(Name::ANON);
+        if let Some((x, fs)) = self.resolve_local(n)
+            && fs.is_empty()
+        {
+            let x = self.m.fvar_id(x);
+            return match self.m.fdecl(x).val {
+                Some(v) => Ok(v),
+                None => err("Local declaration has no value."),
+            };
+        }
+        let cs = self.resolve_name(n, id.pre(), &[]).ok().filter(|cs| cs.len() == 1 && cs[0].1.is_empty());
+        let Some(cs) = cs else {
+            return err(format!("Unknown constant `{}`", self.m.st_ref().names.display(n)));
+        };
+        let E::Const(c, us) = self.m.st_ref().get(cs[0].0) else { return err("resolveId? returned an unexpected expression") };
+        let ci = self.m.find(c).expect("a resolved constant").clone();
+        let value = match ci.kind {
+            crate::env::Kind::Def { value, .. } | crate::env::Kind::Thm { value, .. } => value,
+            _ => return err("Constant has no value."),
+        };
+        let us: Vec<crate::level::Level> = self.m.st_ref().lv.list_get(us).to_vec();
+        Ok(self.m.st().instantiate_lparams(value, &ci.lparams, &us))
+    }
+
+    /// Lean's `elabEnsureTypeOf`: `stx[3]` at the type of `stx[1]`, a mismatch reported under the header `stx[2]`.
+    fn elab_ensure_type_of(&mut self, stx: &Syntax) -> R<Expr> {
+        let Some(msg) = self.str_lit_of(&stx.arg(2)) else { return err("ill-formed syntax") };
+        let r = self.elab_term(&stx.arg(1), None, true, true)?;
+        let t = self.m.infer(r)?;
+        let e = self.elab_term_ensuring_type_with_header(&stx.arg(3), Some(t), &msg)?;
+        Ok(self.mk_silent_annotation_if_hole(e))
+    }
+
+    /// Lean's `elabEnsureExpectedType`.
+    fn elab_ensure_expected_type(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let Some(msg) = self.str_lit_of(&stx.arg(1)) else { return err("ill-formed syntax") };
+        self.elab_term_ensuring_type_with_header(&stx.arg(2), expected, &msg)
+    }
+
+    /// `elabTermEnsuringType stx expectedType? (errorMsgHeader? := header)`.
+    fn elab_term_ensuring_type_with_header(&mut self, stx: &Syntax, expected: Option<Expr>, header: &str) -> R<Expr> {
+        let e = self.elab_term(stx, expected, true, true)?;
+        let r = self.with_ref(stx, |me| match me.ensure_has_type(expected, e) {
+            Err(Ex::Error(m)) if m.starts_with("type mismatch") => err(format!("{header}{}", &m["type mismatch".len()..])),
+            r => r,
+        });
+        self.recover_ensuring(stx, r, expected)
+    }
+
+    /// Lean's `mkSilentAnnotationIfHole`: a tactic block or postponed term marked `_silent`.
+    fn mk_silent_annotation_if_hole(&mut self, e: Expr) -> Expr {
+        if let E::MVar(m) = self.m.st_ref().get(e)
+            && matches!(self.synth.get(&m), Some(super::SynthKind::Tactic { .. } | super::SynthKind::Postponed { .. }))
+        {
+            let k = self.m.n("_silent");
+            return self.mk_annotation(k, e);
+        }
+        e
+    }
+
+    /// The value of the string literal `stx` (`isStrLit?`).
+    fn str_lit_of(&mut self, stx: &Syntax) -> Option<String> {
+        if stx.kind() != self.k.str {
+            return None;
+        }
+        super::syntax_cmds::decode_str(stx.arg(0).atom_val()?)
+    }
+
+    /// Lean's `elabOmission`: a warning, then a hole.
+    fn elab_omission(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        self.log_at(stx, Severity::Warning, "The '⋯' token is used by the pretty printer to indicate omitted terms, and it should not be used directly. It logs this warning and then elaborates like '_'.\n\nThe presence of '⋯' in pretty printing output is controlled by the 'pp.maxSteps', 'pp.deepTerms' and 'pp.proofs' options. These options can be further adjusted using 'pp.deepTerms.threshold' and 'pp.proofs.threshold'. If this '⋯' was copied from the Infoview, the hover there for the original '⋯' explains which of these options led to the omission.".into())?;
+        self.elab_hole(stx, expected)
+    }
+
+    /// Lean's `elabWithAnnotateTerm`: `stx[2]` elaborated under a term info node for the syntax `stx[1]`.
+    fn elab_with_annotate_term(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let (s, e) = (stx.arg(1), stx.arg(2));
+        let el = super::info_tree::Elaborator::Anonymous;
+        self.with_info_context(
+            |me| me.elab_term(&e, expected, true, true),
+            |me, &x| me.mk_term_info(el, &s, x, expected, None, false),
+            |me| me.mk_partial_term_info(el, &s, expected, None),
+        )
+    }
+
+}
+
+/// Lean's `FileMap.toPosition` and `utf8PosToLspPos` at byte `pos` of `src`: the line (from 1), the column in code
+/// points and in UTF-16 code units.
+fn source_position(src: &str, pos: usize) -> (usize, usize, usize) {
+    let pos = src.floor_char_boundary(pos.min(src.len()));
+    let prefix = &src[..pos];
+    let line = 1 + prefix.bytes().filter(|&b| b == b'\n').count();
+    let line_text = prefix.rsplit('\n').next().unwrap_or("");
+    (line, line_text.chars().count(), line_text.encode_utf16().count())
+}

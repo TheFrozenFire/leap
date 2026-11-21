@@ -4,7 +4,7 @@
 //! unfolding equation of a function by well-founded recursion needs (`WF.mkUnfoldProof`).
 use super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Kind};
+use crate::env::{Const, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::{Level, LevelStore};
 use crate::meta::{R, Transparency, err};
@@ -33,14 +33,14 @@ impl<C: Core> Elab<C> {
         let value = c.value();
         if self.mentions_any(c.ty, &pending) || value.is_some_and(|v| self.mentions_any(v, &pending)) {
             let (value, kind) = match c.kind {
-                Kind::Thm { value } => (value, super::decl::AuxKind::Thm),
-                Kind::Def { value, hints } => (value, super::decl::AuxKind::Def(hints)),
+                Kind::Thm { value, .. } => (value, super::decl::AuxKind::Thm),
+                Kind::Def { value, hints, .. } => (value, super::decl::AuxKind::Def(hints)),
                 _ => return err("a realized constant is a theorem or a definition"),
             };
             // `realizeConst` adds it in a context of its own: the declaration's name generator does not move.
             let idx = self.aux_name_idx;
             self.branch_decls.insert(name);
-            self.add_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported, unsafe_: c.unsafe_ }, None, None);
+            self.add_aux_decl(super::decl::AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported, unsafe_: c.unsafe_, partial: false, all: crate::env::Block::Alone }, None, None);
             self.aux_name_idx = idx;
             return Ok(());
         }
@@ -159,23 +159,14 @@ impl<C: Core> Elab<C> {
     }
 
     /// A matcher's equation `name : ty` (`∀ xs, hs → m … = alt …`): in a file build a constant of the module proved as
-    /// `proveCondEqThm` proves it (`prove_by_cases`), otherwise realized as its statement.
+    /// `proveCondEqThm` proves it, otherwise realized as its statement.
     pub(in crate::elab) fn add_match_eqn(&mut self, for_const: Name, name: Name, lparams: Vec<Name>, ty: Expr) -> R<()> {
         if !self.in_file {
             self.add_realized(Const { name, lparams, ty, kind: Kind::Axiom, unsafe_: false });
             return Ok(());
         }
-        let saved = self.m.lctx();
-        self.m.set_lctx(crate::meta::Ctx::default());
-        let r = self.prove_by_cases(ty, 0);
-        self.m.set_lctx(saved);
-        match r? {
-            Some(value) => self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false }),
-            None => {
-                self.add_realized(Const { name, lparams, ty, kind: Kind::Axiom, unsafe_: false });
-                Ok(())
-            }
-        }
+        let value = self.prove_cond_eq_thm(for_const, ty, 0, 0)?;
+        self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
     }
 
     /// `mkArrow`: its binder named by `mkFreshUserName`.
@@ -185,38 +176,11 @@ impl<C: Core> Elab<C> {
         self.m.st().pi(x, BI::Default, a, b)
     }
 
-    /// A matcher's or a `casesOn`'s information as `splitMatchOrCasesOn` reads it, and what splits on it: the
-    /// matcher's splitter (`splitMatch` realizes it and the matcher's equations) or the `casesOn` itself.
-    fn split_info(&mut self, m: Name) -> R<(crate::info::MatcherInfo, Name)> {
-        if let Some(mi) = self.m.info().matchers.get(&m).cloned() {
-            let splitter = self.match_eqns(m)?.splitter;
-            return Ok((mi, splitter));
-        }
-        let ind = self.m.st_ref().names.prefix(m);
-        let (Some(c), Some(k)) = (self.m.find(ind).cloned(), self.m.find(m).cloned()) else { return err("arg pusher: neither a matcher nor a casesOn") };
-        let Kind::Induct { nparams, nindices, ctors, .. } = c.kind else { return err("arg pusher: neither a matcher nor a casesOn") };
-        let mut alt_num_params = Vec::new();
-        for ctor in &ctors {
-            let Some(Kind::Ctor { nfields, .. }) = self.m.find(*ctor).map(|c| c.kind.clone()) else { return err("arg pusher: a constructor expected") };
-            alt_num_params.push(nfields);
-        }
-        let nd = nindices + 1;
-        let mi = crate::info::MatcherInfo {
-            num_params: nparams,
-            num_discrs: nd,
-            alt_infos: alt_num_params.iter().map(|&k| crate::info::AltInfo { num_fields: k, num_overlaps: 0, has_unit_thunk: false }).collect(),
-            alt_num_params,
-            uelim_pos: (k.lparams.len() > c.lparams.len()).then_some(0),
-            discr_hnames: vec![None; nd as usize],
-            overlaps: Vec::new(),
-        };
-        Ok((mi, m))
-    }
-
     /// Lean's `mkMatchArgPusher`: `_private.….m._arg_pusher : ∀ params motive α β f rel discrs alts, m params (fun xs
     /// => ((y : α) → rel xs y → β y) → motive xs) discrs alts (fun y _ => f y) = m params motive discrs (fun zs => alt
     /// zs (fun y _ => f y)) …` for a matcher or a `casesOn` `m`, realized when missing.
-    pub(in crate::elab) fn mk_match_arg_pusher(&mut self, m: Name) -> R<Name> {
+    fn mk_match_arg_pusher(&mut self, matcher: &super::predef::MatcherApp) -> R<Name> {
+        let m = matcher.matcher_name;
         let base = self.mk_private_name(m);
         let name = self.m.st().names.str(base, "_arg_pusher");
         if self.m.find(name).is_some() {
@@ -226,15 +190,15 @@ impl<C: Core> Elab<C> {
         // escape through `allRealizations`, including when the enclosing definition is synchronous.
         let saved = self.async_branch;
         self.async_branch = true;
-        let r = self.realize_const(name, |me| me.mk_match_arg_pusher_core(m, name));
+        let r = self.realize_const(name, |me| me.mk_match_arg_pusher_core(matcher, name));
         self.async_branch = saved;
         r
     }
 
-    fn mk_match_arg_pusher_core(&mut self, m: Name, name: Name) -> R<Name> {
-        let (mi, splitter) = self.split_info(m)?;
+    fn mk_match_arg_pusher_core(&mut self, matcher: &super::predef::MatcherApp, name: Name) -> R<Name> {
+        let m = matcher.matcher_name;
         let Some(c) = self.m.find(m).cloned() else { return err("arg pusher: unknown matcher") };
-        let (np, nd, na) = (mi.num_params as usize, mi.num_discrs as usize, mi.alt_num_params.len());
+        let (np, nd, na) = (matcher.num_params, matcher.num_discrs, matcher.alts.len());
         let saved = self.m.lctx();
         let r = (|| {
             let (xs, _) = self.forall_bounded(c.ty, np + 1);
@@ -294,12 +258,8 @@ impl<C: Core> Elab<C> {
             };
             let ms: Vec<Level> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
             let mut lhs_levels = ms.clone();
-            let mut split_levels = ms.clone();
-            match mi.uelim_pos {
-                Some(pos) => {
-                    lhs_levels[pos as usize] = u_elim;
-                    split_levels[pos as usize] = LevelStore::ZERO;
-                }
+            match matcher.uelim_pos {
+                Some(pos) => lhs_levels[pos] = u_elim,
                 None if u_elim != LevelStore::ZERO => return err("arg pusher: the matcher's motive is not a proposition"),
                 None => {}
             }
@@ -316,11 +276,11 @@ impl<C: Core> Elab<C> {
             let lt = self.m.infer(lhs)?;
             let (alts, _) = self.forall_bounded(lt, na);
             let lhs = self.m.st().apps(lhs, &alts);
-            for (&alt, &anp) in alts.iter().zip(&mi.alt_num_params) {
+            for (&alt, &anp) in alts.iter().zip(&matcher.alt_num_params) {
                 let s = self.m.lctx();
                 let alt2 = (|| {
                     let at = self.m.infer(alt)?;
-                    let (ys, body_ty) = self.forall_bounded(at, anp as usize);
+                    let (ys, body_ty) = self.forall_bounded(at, anp);
                     let body_ty = self.m.whnf(body_ty);
                     let E::Pi(_, _, dom, _) = self.m.st_ref().get(body_ty) else { return err("arg pusher: an alternative without the extra argument") };
                     let s2 = self.m.lctx();
@@ -347,41 +307,20 @@ impl<C: Core> Elab<C> {
             let extra = self.m.st().lam(yn, BI::Default, alpha, inner);
             let lhs = self.m.st().app(lhs, extra);
             let goal = self.mk_eq(lhs, rhs)?;
-            let proof = if mi.overlaps.is_empty() {
-                // On disjoint patterns both matcher applications reduce definitionally in every splitter case.
-                let split_motive = self.m.mk_lambda(&discrs, goal)?;
-                let sp = self.m.st().cnst(splitter, &split_levels);
-                let mut proof = self.m.st().apps(sp, &params);
-                proof = self.m.st().app(proof, split_motive);
-                proof = self.m.st().apps(proof, &discrs);
-                for &anp in &mi.alt_num_params {
-                    let pt = self.m.infer(proof)?;
-                    let pt = self.m.whnf(pt);
-                    let E::Pi(_, _, alt_ty, _) = self.m.st_ref().get(pt) else { return err("arg pusher: the splitter's type") };
-                    let s = self.m.lctx();
-                    let alt_proof = (|| {
-                        let (ws, case) = self.forall_bounded(alt_ty, anp as usize);
-                        let case_goal = self.m.st().head_beta(case);
-                        let Some((alpha, _, r)) = self.match_eq(case_goal) else { return err("arg pusher: a case is not an equation") };
-                        let u = self.m.get_level(alpha)?;
-                        let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, r]);
-                        self.m.mk_lambda(&ws, refl)
-                    })();
-                    self.m.set_lctx(s);
-                    proof = self.m.st().app(proof, alt_proof?);
-                }
-                proof
+            let ctx = self.m.lctx();
+            let root = self.m.new_mvar(goal, crate::meta::MKind::SyntheticOpaque);
+            let g = self.mvar_id(root);
+            let mut cases = if self.m.info().matchers.contains_key(&m) {
+                self.split_match(g, rhs)?
             } else {
-                // The conditional matcher equations use the splitter's hypotheses excluding earlier alternatives.
-                let ctx = self.m.lctx();
-                let root = self.m.new_mvar(goal, crate::meta::MKind::SyntheticOpaque);
-                let mut cases = self.split_match(self.mvar_id(root), rhs)?;
-                while !cases.is_empty() {
-                    self.tac_eq_refl(&mut cases)?;
-                }
-                self.m.set_lctx(ctx);
-                self.m.instantiate_mvars(root)
+                let major = self.m.fvar_id(*discrs.last().expect("casesOn has a major premise"));
+                self.meta_cases(g, major, &[], false, None)?.into_iter().map(|c| c.g).collect()
             };
+            while !cases.is_empty() {
+                self.tac_eq_refl(&mut cases)?;
+            }
+            self.m.set_lctx(ctx);
+            let proof = self.m.instantiate_mvars(root);
             let mut bs = params.clone();
             bs.extend([motive_p, alpha, beta, f, rel]);
             bs.extend(&discrs);
@@ -390,7 +329,7 @@ impl<C: Core> Elab<C> {
             let value = self.m.mk_lambda(&bs, proof)?;
             let mut lparams = c.lparams.clone();
             lparams.extend([u, v]);
-            Ok(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false })
+            Ok(Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
         })();
         self.m.set_lctx(saved);
         self.add_realized_const(m, r?)?;
@@ -514,7 +453,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(s);
         let Some((motive2, rel, u_elim)) = shapes? else { return Ok(None) };
-        let pusher = self.mk_match_arg_pusher(ma.matcher_name)?;
+        let pusher = self.mk_match_arg_pusher(&ma)?;
         let mut levels = ma.matcher_levels.clone();
         if let Some(pos) = ma.uelim_pos {
             levels[pos] = u_elim;
@@ -599,7 +538,7 @@ impl<C: Core> Elab<C> {
     /// has indices.
     /// Lean's structural `mkProof` of `c`'s unfolding equation `ty` (`∀ xs, c xs = body`): reflexivity, or `c`
     /// unfolded on the left, its `.brecOn` application rewritten once by `brecOn.eq`, and the goal that leaves proved
-    /// by cases (`prove_by_cases`).
+    /// by cases on the recursive argument.
     pub(in crate::elab) fn structural_unfold_proof(&mut self, c: Name, ty: Expr) -> R<Option<Expr>> {
         let saved = self.m.lctx();
         let exporting = self.replace_exporting(false);
@@ -661,7 +600,7 @@ impl<C: Core> Elab<C> {
         let saved = self.save_elab();
         let mv = self.m.new_mvar(goal, crate::meta::MKind::SyntheticOpaque);
         let g = self.mvar_id(mv);
-        if !self.eqn_proof_go(g, 0)? {
+        if self.eqn_proof_go(g)?.is_some() {
             self.restore_elab(&saved);
             return Ok(None);
         }
@@ -722,392 +661,12 @@ impl<C: Core> Elab<C> {
     }
 }
 
-impl<C: Core> Elab<C> {
-    /// A proof of the closed statement `ty` (`∀ xs, a = b`) as Lean's `proveCondEqThm` makes one: `Eq.refl` when the
-    /// sides are definitionally equal, a hypothesis that an overlapping alternative does not match applied to
-    /// reflexivity where it does (`contradiction`), else `casesOn` of the local the left side's reduction is stuck on,
-    /// each case proved again. `None` when no step applies.
-    pub(in crate::elab) fn prove_by_cases(&mut self, ty: Expr, depth: usize) -> R<Option<Expr>> {
-        let saved = self.m.lctx();
-        let r = self.prove_by_cases_core(ty, depth);
-        self.m.set_lctx(saved);
-        r
-    }
-
-    fn prove_by_cases_core(&mut self, ty: Expr, depth: usize) -> R<Option<Expr>> {
-        let base = self.m.lctx();
-        let (xs, body) = self.m.forall_telescope(ty);
-        let Some((alpha, lhs, rhs)) = self.match_eq(body) else { return Ok(None) };
-        // `tryURefl`.
-        if self.m.with_smart_unfolding(false, |m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(lhs, rhs)))? {
-            let u = self.m.get_level(alpha)?;
-            let refl = self.mk_const_app("Eq.refl", &[u], &[alpha, lhs]);
-            return Ok(Some(self.m.mk_lambda(&xs, refl)?));
-        }
-        for x in self.local_hyps().into_iter().rev() {
-            let h = self.m.st().fvar(x);
-            if let Some(f) = self.refute(h)? {
-                let p = self.mk_const_app("False.elim", &[LevelStore::ZERO], &[body, f]);
-                return Ok(Some(self.m.mk_lambda(&xs, p)?));
-            }
-        }
-        if depth >= 16 {
-            return Ok(None);
-        }
-        // The local the left side's reduction is stuck on: the major premise of the recursor it reaches, through the
-        // matchers it is stuck at.
-        let mut w = self.m.whnf_core(lhs);
-        loop {
-            let (h, args) = self.m.st_ref().app_args(w);
-            let E::Const(c, us) = self.m.st_ref().get(h) else { break };
-            if self.m.info().matchers.contains_key(&c) {
-                let Some(v) = self.m.instantiate_value(c, us) else { break };
-                let b = self.m.st().beta(v, &args);
-                w = self.m.whnf_core(b);
-            } else if self.m.info().sparse_cases_on.contains_key(&c) {
-                break;
-            } else {
-                let next = self.m.whnf(w);
-                if next == w { break }
-                w = next;
-            }
-        }
-        if let Some(sparse) = self.m.st_ref().head_const(w).and_then(|n| self.m.info().sparse_cases_on.get(&n)).cloned() {
-            let proof = self.prove_sparse_equation(w, rhs, &sparse, depth)?;
-            return proof.map(|p| self.m.mk_lambda(&xs, p)).transpose();
-        }
-        let (rf, rargs) = self.m.st_ref().app_args(w);
-        let rec_kind = self.m.st_ref().const_name(rf).and_then(|rec| self.m.find(rec).map(|k| k.kind.clone()));
-        let Some(Kind::Rec { nparams, nindices, nmotives, nminors, .. }) = rec_kind else {
-            // Not stuck on a recursor: `splitIfTarget?` on the left side's `if`.
-            self.m.set_lctx(base);
-            return self.prove_by_split_if(ty, depth);
-        };
-        let major_pos = (nparams + nmotives + nminors + nindices) as usize;
-        let Some(&major) = rargs.get(major_pos) else { return Ok(None) };
-        let Some(i) = xs.iter().position(|&x| x == major) else {
-            // A variable of the context (a field of an earlier case): `cases` on it, as `casesOnStuckLHS` does.
-            self.m.set_lctx(base);
-            if let E::FVar(m) = self.m.st_ref().get(major) {
-                return self.prove_by_context_cases(ty, m, depth);
-            }
-            // Stuck on a term (a decision procedure's result): `splitIfTarget?`.
-            return self.prove_by_split_if(ty, depth);
-        };
-        let x = xs[i];
-        let xt = self.m.infer(x)?;
-        let xt = self.m.whnf(xt);
-        let (ih, iargs) = self.m.st_ref().app_args(xt);
-        let E::Const(ind, ius) = self.m.st_ref().get(ih) else { return Ok(None) };
-        let Some(Kind::Induct { nparams: inp, nindices: ini, ctors, .. }) = self.m.find(ind).map(|k| k.kind.clone()) else { return Ok(None) };
-        if ini != 0 {
-            // An indexed family: `cases` on the argument, its indices unified in each case.
-            return self.prove_by_indexed_cases(&xs, i, body, depth);
-        }
-        if iargs.len() != inp as usize {
-            return Ok(None);
-        }
-        let ius = self.m.st_ref().lv.list_get(ius).to_vec();
-        let cases_on = self.m.st().names.str(ind, "casesOn");
-        let Some(co) = self.m.find(cases_on).cloned() else { return Ok(None) };
-        let mut levels = Vec::new();
-        if co.lparams.len() > ius.len() {
-            levels.push(LevelStore::ZERO);
-        }
-        levels.extend(&ius);
-        let later = xs[i + 1..].to_vec();
-        let rest = self.m.mk_forall(&later, body)?;
-        let motive = self.m.mk_lambda(&[x], rest)?;
-        let xid = self.m.fvar_id(x);
-        let rest_abs = self.m.st().abstract_fvars(rest, &[xid]);
-        let co_c = self.m.st().cnst(cases_on, &levels);
-        let mut proof = self.m.st().apps(co_c, &iargs);
-        proof = self.m.st().apps(proof, &[motive, x]);
-        for ctor in ctors {
-            let Some(ck) = self.m.find(ctor).cloned() else { return Ok(None) };
-            let s = self.m.lctx();
-            let minor = (|| {
-                let mut t = self.m.st().instantiate_lparams(ck.ty, &ck.lparams, &ius);
-                for &p in &iargs {
-                    let tw = self.m.whnf(t);
-                    let E::Pi(_, _, _, b) = self.m.st_ref().get(tw) else { return Ok(None) };
-                    t = self.m.st().instantiate1(b, p);
-                }
-                let (fields, _) = self.m.forall_telescope(t);
-                let cc = self.m.st().cnst(ctor, &ius);
-                let mut e = self.m.st().apps(cc, &iargs);
-                e = self.m.st().apps(e, &fields);
-                let case = self.m.st().instantiate1(rest_abs, e);
-                let Some(p) = self.prove_by_cases(case, depth + 1)? else { return Ok(None) };
-                Ok(Some(self.m.mk_lambda(&fields, p)?))
-            })();
-            self.m.set_lctx(s);
-            let Some(minor) = minor? else { return Ok(None) };
-            proof = self.m.st().app(proof, minor);
-        }
-        proof = self.m.st().apps(proof, &later);
-        Ok(Some(self.m.mk_lambda(&xs, proof)?))
-    }
-
-    /// Reduce a sparse casesOn at a constructor or split its variable major into the selected constructors
-    /// and the catch-all. The catch-all's hypothesis supplies the last argument of `else_eq`.
-    fn prove_sparse_equation(&mut self, lhs: Expr, rhs: Expr, info: &crate::info::SparseCasesOnInfo, depth: usize) -> R<Option<Expr>> {
-        let (head, args) = self.m.st_ref().app_args(lhs);
-        let arity = info.arity as usize;
-        if args.len() < arity { return Ok(None) }
-        let major = args[info.major_pos as usize];
-        let normalized = self.m.whnf(major);
-        if let Some(ctor) = self.m.st_ref().head_const(normalized)
-            && let Some(Kind::Ctor { cidx, .. }) = self.m.const_kind(ctor)
-        {
-            let cidx = *cidx;
-            if info.ctors.contains(&ctor) {
-                let Some(unfolded) = self.m.unfold_definition(lhs) else { return Ok(None) };
-                let target = self.mk_eq(unfolded, rhs)?;
-                return self.prove_by_cases(target, depth + 1);
-            }
-            let mut indices = Vec::with_capacity(info.ctors.len());
-            for &ctor in &info.ctors {
-                let Some(Kind::Ctor { cidx, .. }) = self.m.const_kind(ctor) else { return Ok(None) };
-                indices.push(*cidx as usize);
-            }
-            let lit = self.m.st().nat_lit(cidx as u64);
-            let h = self.mk_has_not_bit_proof(lit, &indices)?;
-            return self.prove_sparse_else(head, &args, arity, h, rhs, depth);
-        }
-        let E::FVar(x) = self.m.st_ref().get(major) else { return Ok(None) };
-        let target = self.mk_eq(lhs, rhs)?;
-        let mv = self.m.new_mvar(target, crate::meta::MKind::SyntheticOpaque);
-        let g = self.mvar_id(mv);
-        let lctx = self.m.lctx();
-        let saved = self.m.save();
-        let result = (|| {
-            for sg in self.meta_cases(g, x, &[], false, Some(&info.ctors))? {
-                let target = self.goal_type(sg.g);
-                let proof = if sg.ctor.is_some() {
-                    self.prove_by_cases(target, depth + 1)?
-                } else {
-                    let Some((_, lhs, rhs)) = self.match_eq(target) else { return Ok(None) };
-                    let (f, args) = self.m.st_ref().app_args(lhs);
-                    let [h] = sg.fields[..] else { return Ok(None) };
-                    if f != head || args.len() < arity { return Ok(None) }
-                    self.prove_sparse_else(f, &args, arity, h, rhs, depth)?
-                };
-                let Some(p) = proof else { return Ok(None) };
-                self.m.assign(sg.g, p);
-            }
-            Ok(Some(self.m.instantiate_mvars(mv)))
-        })();
-        self.m.set_lctx(lctx);
-        if !matches!(result, Ok(Some(_))) { self.m.restore(saved); }
-        result
-    }
-
-    fn prove_sparse_else(&mut self, head: Expr, args: &[Expr], arity: usize, h: Expr, rhs: Expr, depth: usize) -> R<Option<Expr>> {
-        let E::Const(s, us) = self.m.st_ref().get(head) else { return Ok(None) };
-        let eq = self.m.st().names.str(s, "else_eq");
-        self.realize_reserved(eq)?;
-        let us = self.m.st_ref().lv.list_get(us).to_vec();
-        let c = self.m.st().cnst(eq, &us);
-        let p = self.m.st().apps(c, &args[..arity]);
-        let mut step = self.m.st().app(p, h);
-        for &arg in &args[arity..] {
-            step = self.mk_congr_fun(step, arg)?;
-        }
-        let t = self.m.infer(step)?;
-        let Some((_, _, reduced)) = self.match_eq(t) else { return Ok(None) };
-        let target = self.mk_eq(reduced, rhs)?;
-        let Some(rest) = self.prove_by_cases(target, depth + 1)? else { return Ok(None) };
-        Ok(Some(self.mk_eq_trans(step, rest)?))
-    }
-
-    /// `ty` by `splitIfTarget?` (Lean's `proveCondEqThm` step): its binders introduced, `by_cases` on the condition of
-    /// the first `if` of the equation's left side and the `if`s simplified by it (`simpIf`), the new hypothesis
-    /// substituted where it is an equation with a variable side (`trySubst`), each case proved by `prove_by_cases`.
-    fn prove_by_split_if(&mut self, ty: Expr, depth: usize) -> R<Option<Expr>> {
-        let base = self.m.lctx();
-        let mv = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
-        let g = self.mvar_id(mv);
-        let saved = self.m.save();
-        let r = (|| {
-            let mut n = 0;
-            let mut t = ty;
-            while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-                n += 1;
-                t = b;
-            }
-            let (_, g) = self.intro_n(g, n, &[], false, true)?;
-            let target = self.goal_type(g);
-            let target = self.m.instantiate_mvars(target);
-            let Some((_, lhs, rhs)) = self.match_eq(target) else { return Ok(false) };
-            // `deltaTarget` of the matchers and `modifyTargetEqLHS whnfCore`: the goal over the unfolded left side.
-            let mut lhs = self.m.whnf_core(lhs);
-            loop {
-                let (f, args) = self.m.st_ref().app_args(lhs);
-                let E::Const(c, us) = self.m.st_ref().get(f) else { break };
-                if !self.m.info().matchers.contains_key(&c) {
-                    // `reduceSparseCasesOn`: an explicit constructor arm can expose an if on one of its fields.
-                    let Some(si) = self.m.info().sparse_cases_on.get(&c) else { break };
-                    let Some(&major) = args.get(si.major_pos as usize) else { break };
-                    let Some(ctor) = self.m.is_constructor_app(major) else { break };
-                    if !self.m.info().sparse_cases_on[&c].ctors.contains(&ctor) { break; }
-                }
-                let Some(v) = self.m.instantiate_value(c, us) else { break };
-                let b = self.m.st().beta(v, &args);
-                lhs = self.m.whnf_core(b);
-            }
-            let unfolded = self.mk_eq(lhs, rhs)?;
-            let ng = self.new_goal_of(g, unfolded);
-            self.m.assign(g, ng);
-            let g = self.mvar_id(ng);
-            let Some(c) = self.find_ite_cond(lhs) else { return Ok(false) };
-            let h = self.m.n("h");
-            let h = self.inaccessible(h);
-            let tags = self.by_cases_dec_tags(g);
-            let (gp, gn) = self.by_cases_core(g, c, h, tags)?;
-            for (k, sg) in [gp, gn].into_iter().enumerate() {
-                let mut gs = vec![sg];
-                self.simp_if(None, &mut gs)?;
-                let mut sg = gs[0];
-                if k == 0 {
-                    self.goal_type(sg);
-                    if let Some(&hx) = self.m.ctx_fvars(self.m.lctx()).last() {
-                        let s = self.save_elab();
-                        match self.subst(sg, hx) {
-                            Ok(g2) => sg = g2,
-                            Err(_) => self.restore_elab(&s),
-                        }
-                    }
-                }
-                // Substitution can remove an outer local and reintroduce its dependents with new IDs.
-                // Revert the case hypotheses still present, in the context that survives substitution.
-                self.goal_type(sg);
-                let locals: Vec<_> = self.m.ctx_fvars(self.m.lctx()).into_iter().filter(|&x| !self.m.ctx_contains(base, x)).collect();
-                let (_, sg) = self.revert(sg, &locals, true)?;
-                let target = self.goal_type(sg);
-                let target = self.m.instantiate_mvars(target);
-                let Some(p) = self.prove_by_cases(target, depth + 1)? else { return Ok(false) };
-                self.m.assign(sg, p);
-            }
-            Ok(true)
-        })();
-        self.m.set_lctx(base);
-        if !matches!(r, Ok(true)) {
-            self.m.restore(saved);
-            return r.map(|_| None);
-        }
-        Ok(Some(self.m.instantiate_mvars(mv)))
-    }
-
-    /// `ty` by `cases` on the context variable `x` (a goal of `ty` in the current context), each case proved by
-    /// `prove_by_cases` on its goal.
-    fn prove_by_context_cases(&mut self, ty: Expr, x: u32, depth: usize) -> R<Option<Expr>> {
-        let mv = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
-        let g = self.mvar_id(mv);
-        let saved = self.m.save();
-        let lctx = self.m.lctx();
-        let r = (|| {
-            for sg in self.meta_cases(g, x, &[], false, None)? {
-                let t = self.goal_type(sg.g);
-                let t = self.m.instantiate_mvars(t);
-                let Some(p) = self.prove_by_cases(t, depth + 1)? else { return Ok(false) };
-                self.m.assign(sg.g, p);
-            }
-            Ok(true)
-        })();
-        self.m.set_lctx(lctx);
-        if !matches!(r, Ok(true)) {
-            self.m.restore(saved);
-            return r.map(|_| None);
-        }
-        Ok(Some(self.m.instantiate_mvars(mv)))
-    }
-
-    /// `∀ xs, lhs = rhs` by `cases` on `xs[i]` of an indexed family (the goal `∀ xs[i+1..], body` in the context of
-    /// `xs`), each case proved by `prove_by_cases` on its goal.
-    fn prove_by_indexed_cases(&mut self, xs: &[Expr], i: usize, body: Expr, depth: usize) -> R<Option<Expr>> {
-        let later = xs[i + 1..].to_vec();
-        let rest = self.m.mk_forall(&later, body)?;
-        let mv = self.m.new_mvar(rest, crate::meta::MKind::SyntheticOpaque);
-        let g = self.mvar_id(mv);
-        let x = self.m.fvar_id(xs[i]);
-        let saved = self.m.save();
-        let lctx = self.m.lctx();
-        let r = (|| {
-            for sg in self.meta_cases(g, x, &[], false, None)? {
-                let t = self.goal_type(sg.g);
-                let t = self.m.instantiate_mvars(t);
-                let Some(p) = self.prove_by_cases(t, depth + 1)? else { return Ok(false) };
-                self.m.assign(sg.g, p);
-            }
-            Ok(true)
-        })();
-        self.m.set_lctx(lctx);
-        if !matches!(r, Ok(true)) {
-            self.m.restore(saved);
-            return r.map(|_| None);
-        }
-        let proof = self.m.instantiate_mvars(mv);
-        let proof = self.m.st().apps(proof, &later);
-        Ok(Some(self.m.mk_lambda(xs, proof)?))
-    }
-
-    /// A proof of `False` from the local `h : ∀ ys, a₁ = b₁ → … → False` (or `¬ a = b`) whose equations hold by
-    /// reflexivity for some `ys`.
-    fn refute(&mut self, h: Expr) -> R<Option<Expr>> {
-        let t = self.m.fdecl(self.m.fvar_id(h)).ty;
-        let s = self.m.save();
-        let r = (|| {
-            let mut t = self.m.whnf(t);
-            let mut e = h;
-            loop {
-                let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { break };
-                let d = self.m.instantiate_mvars(d);
-                let dw = self.m.whnf(d);
-                let (ef, eargs) = self.m.st_ref().app_args(dw);
-                let refl = match self.m.st_ref().const_name(ef).map(|n| self.m.st_ref().names.display(n)) {
-                    Some(n) if n == "Eq" && eargs.len() == 3 => {
-                        if !self.m.is_def_eq(eargs[1], eargs[2])? {
-                            return Ok(None);
-                        }
-                        let u = self.m.get_level(eargs[0])?;
-                        self.mk_const_app("Eq.refl", &[u], &[eargs[0], eargs[1]])
-                    }
-                    Some(n) if n == "HEq" && eargs.len() == 4 => {
-                        if !self.m.is_def_eq(eargs[0], eargs[2])? || !self.m.is_def_eq(eargs[1], eargs[3])? {
-                            return Ok(None);
-                        }
-                        let u = self.m.get_level(eargs[0])?;
-                        self.mk_const_app("HEq.refl", &[u], &[eargs[0], eargs[1]])
-                    }
-                    _ => self.m.new_mvar(d, crate::meta::MKind::Natural),
-                };
-                e = self.m.st().app(e, refl);
-                t = self.m.st().instantiate1(b, refl);
-                t = self.m.whnf(t);
-            }
-            let fls = self.m.n("False");
-            if !self.m.st_ref().is_const_of(t, fls) {
-                return Ok(None);
-            }
-            let e = self.m.instantiate_mvars(e);
-            if self.m.st_ref().ex.has_any_mvar(e) {
-                return Ok(None);
-            }
-            Ok(Some(e))
-        })();
-        if !matches!(r, Ok(Some(_))) {
-            self.m.restore(s);
-        }
-        r
-    }
-}
-
 /// Lean's reserved names: definition equations, matcher equations and splitters, and functional principles.
 #[derive(Clone, Copy)]
 pub(in crate::elab) enum Reserved {
     Eqn(Name),
     UnfoldEqn(Name),
+    ConstUnfoldEqn(Name),
     MatchEqn(Name),
     MatchCongrEq(Name),
     FunInd(Name, bool),
@@ -1142,31 +701,27 @@ impl<C: Core> Elab<C> {
         if s.strip_prefix("congr_eq_").is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())) {
             return self.m.info().matchers.contains_key(&p).then_some(Reserved::MatchCongrEq(p));
         }
-        let eqn = s.strip_prefix("eq_").is_some_and(|k| k.parse::<u32>().is_ok_and(|k| k > 0) && !k.starts_with('0'));
-        if !eqn && s != "eq_def" && s != "splitter" {
+        let eqn = s.strip_prefix("eq_").is_some_and(|idx| !idx.is_empty() && idx.bytes().all(|b| b.is_ascii_digit()));
+        if !eqn && !matches!(s.as_str(), "eq_def" | "eq_unfold" | "splitter") {
             return None;
         }
-        // The declaration: `p`, or the user name of a private `p` (an equation lemma of a definition whose body is
-        // not exposed is private).
         let user = self.private_to_user(p);
+        if (eqn || s == "splitter") && p != user && self.m.info().matchers.contains_key(&user) {
+            return Some(Reserved::MatchEqn(user));
+        }
+        if s == "splitter" { return None; }
         for d in [p, user] {
-            if self.m.info().matchers.contains_key(&d) {
-                // `isMatchEqName?` checks matcher info only after stripping the private prefix.
-                // A private matcher has no such public matcher; its helper names are not reserved.
-                if d != user {
-                    continue;
-                }
-                if s == "eq_def" {
-                    return None;
-                }
-                let base = self.mk_private_name(d);
-                return (self.m.st().names.str(base, &s) == n).then_some(Reserved::MatchEqn(d));
-            }
-            if s == "splitter" || !matches!(self.m.find(d).map(|k| &k.kind), Some(Kind::Def { .. })) {
-                continue;
-            }
-            if self.eq_like_name(d, &s) == n {
-                return Some(if s == "eq_def" { Reserved::UnfoldEqn(d) } else { Reserved::Eqn(d) });
+            // The body of an unexposed public definition is visible to the predicate.
+            // Its equation theorem belongs to the module requesting it.
+            let saved = self.replace_exporting(false);
+            let safe = self.m.find(d).is_some_and(|k| !k.unsafe_ && matches!(k.kind, Kind::Def { .. }));
+            self.set_exporting(saved);
+            if safe && !self.m.info().matchers.contains_key(&d) && self.eq_like_name(d, &s) == n {
+                return Some(match s.as_str() {
+                    "eq_unfold" => Reserved::ConstUnfoldEqn(d),
+                    "eq_def" => Reserved::UnfoldEqn(d),
+                    _ => Reserved::Eqn(d),
+                });
             }
         }
         None
@@ -1183,6 +738,9 @@ impl<C: Core> Elab<C> {
             }
             Some(Reserved::UnfoldEqn(d)) => {
                 self.unfold_eqn_for(d, true)?;
+            }
+            Some(Reserved::ConstUnfoldEqn(d)) => {
+                self.const_unfold_eqn_for(d)?;
             }
             Some(Reserved::MatchEqn(m)) => {
                 self.match_eqns(m)?;

@@ -120,6 +120,43 @@ pub struct InstEntry {
     pub module: u32,
 }
 
+/// The first dependency registration of each name is immutable. A module view selects from
+/// that directory by instance slot and records later or project registrations in its own map.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct InstanceIndex {
+    directory: crate::shared::Shared<FxHashMap<Name, u32>>,
+    visible: crate::shared::Shared<Vec<u64>>,
+    entries: SharedMap<Name, u32>,
+}
+
+impl InstanceIndex {
+    pub fn get(&self, name: &Name) -> Option<u32> {
+        if let Some(&slot) = self.entries.get(name) { return Some(slot); }
+        self.visible_slot(*self.directory.get(name)?)
+    }
+
+    fn visible_slot(&self, slot: u32) -> Option<u32> {
+        self.visible.get(slot as usize / 64)
+            .is_some_and(|word| word & (1 << (slot % 64)) != 0).then_some(slot)
+    }
+
+    pub fn insert(&mut self, name: Name, slot: u32) -> Option<u32> {
+        let canonical = self.directory.get(&name).copied();
+        if canonical == Some(slot) {
+            let word = slot as usize / 64;
+            if self.visible.len() <= word { self.visible.resize(word + 1, 0); }
+            let bit = 1 << (slot % 64);
+            let previous = self.visible[word] & bit != 0;
+            self.visible[word] |= bit;
+            if self.entries.contains_key(&name) { return self.entries.remove(&name); }
+            return previous.then_some(slot);
+        }
+        self.entries.insert(name, slot).or_else(|| canonical.and_then(|i| self.visible_slot(i)))
+    }
+
+    fn clear(&mut self) { *self = Self::default(); }
+}
+
 /// The module of entries every declaration sees (Lean's builtin ones).
 pub const ALWAYS: u32 = u32::MAX;
 
@@ -137,8 +174,6 @@ pub struct FieldInfo {
     pub proj_fn: Name,
     pub subobject: Option<Name>,
     pub bi: BI,
-    pub default: Option<Name>,
-    pub inherited_default: Option<Name>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -268,6 +303,11 @@ pub struct SimpSet {
     /// `insertVal`): the replacement's index among `thms`, which is not in the trees.
     pub replaced: FxHashMap<u32, u32>,
 }
+
+/// The first word of a snapshot's `consts.bin`: the layout of the constant records `env::write_const` writes, changed
+/// with it. Defined here, it is part of [`SCHEMA`], so that elaborators of another layout refuse the snapshot.
+/// Constant records start with a name id, which stays far below it.
+pub const CONSTS_FORMAT: u32 = 0xC057_0002;
 
 /// A fingerprint of the sources of the types `Info` is written as, which `elab.bin` records: data written by an
 /// elaborator whose types differ is refused rather than misread.
@@ -665,10 +705,11 @@ pub struct Info {
     source_order: crate::shared::Shared<Vec<u32>>,
     /// The instance index: the discrimination tree of `instances` by their keys.
     pub inst_trie: crate::meta::discr::Trie,
-    pub inst_index: SharedMap<Name, u32>,
+    pub inst_index: InstanceIndex,
     pub default_instances: SharedMap<Name, Vec<(Name, u32)>>,
     pub classes: crate::shared::LayeredMap<Name, ClassInfo>,
     pub structures: crate::shared::LayeredMap<Name, StructInfo>,
+    pub aux_parent_projections: crate::shared::LayeredMap<Name, (u32, bool)>,
     pub projections: crate::shared::LayeredMap<Name, ProjInfo>,
     pub matchers: SharedMap<Name, MatcherInfo>,
     pub sparse_cases_on: crate::shared::LayeredMap<Name, SparseCasesOnInfo>,
@@ -785,7 +826,7 @@ impl Info {
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct View {
     red: Reducibility,
-    inst_index: SharedMap<Name, u32>,
+    inst_index: InstanceIndex,
     default_instances: SharedMap<Name, Vec<(Name, u32)>>,
     custom_eliminators: SharedMap<(bool, Vec<Name>), Name>,
     ext_theorems: im::Vector<ExtEntry>,
@@ -809,6 +850,7 @@ struct Views {
     instances: usize,
     sources: std::collections::BTreeMap<u32, (Vec<usize>, Vec<usize>)>,
     source_positions: FxHashMap<u32, u32>,
+    instance_directory: crate::shared::Shared<FxHashMap<Name, u32>>,
     red: RedIndex,
     layers: Vec<Option<Box<View>>>,
     prefixes: FxHashMap<(usize, u32, bool, usize, usize), usize>,
@@ -997,7 +1039,9 @@ impl Info {
             views.advance_project(modules, &self.source_order);
         }
         if views.layers.is_empty() {
-            views.layers.push(Some(Box::default()));
+            let mut root = View::default();
+            root.inst_index.directory = views.instance_directory.clone();
+            views.layers.push(Some(Box::new(root)));
         }
         let sources = self.source_order.clone();
         let split = views.base_sources.min(sources.len());
@@ -1023,6 +1067,7 @@ impl Info {
             let mut view: View = bincode::deserialize(&bytes).expect("dependency view");
             // Dependency entries are immutable; every resident view can share their source index.
             view.red.set_imported(views.red.clone());
+            view.inst_index.directory = views.instance_directory.clone();
             layer = views.layers.len();
             views.layers.push(Some(Box::new(view)));
             views.bases.insert(key, layer);
@@ -1047,6 +1092,7 @@ impl Info {
                 if let Some(disk) = &views.disk {
                     let mut saved = views.layers[layer].as_ref().expect("live import view").clone();
                     saved.red.set_imported(RedIndex::default());
+                    saved.inst_index.directory = Default::default();
                     let bytes = bincode::serialize(&saved).expect("serialize dependency view");
                     crate::env::replace(&disk.join(format!("{key:016x}.bin")), &bytes).expect("save dependency view");
                     views.disk_keys.insert(key);
@@ -1098,6 +1144,11 @@ impl Info {
         let disk = snapshot.join("views");
         std::fs::create_dir_all(&disk).expect("create dependency view cache");
         self.views.base_sources = self.source_order.len();
+        let mut directory = FxHashMap::default();
+        for (slot, instance) in self.instances.iter().take(self.inst_keys.len()).enumerate() {
+            directory.entry(instance.name).or_insert(slot as u32);
+        }
+        self.views.instance_directory = directory.into();
         self.views.disk_keys = std::fs::read_dir(&disk).expect("dependency view cache").filter_map(|entry| {
             let path = entry.expect("dependency view checkpoint").path();
             (path.extension()?.to_str()? == "bin").then_some(())?;
@@ -1146,15 +1197,14 @@ impl Info {
             let e = &self.instances[i];
             if !private && names.is_private(e.name) { continue; }
             let n = e.name;
-            let slot = match self.inst_index.get(&n) {
-                Some(&previous) => *first.entry(n).or_insert(previous),
+            let slot = match self.inst_index.insert(n, i as u32) {
+                Some(previous) => *first.entry(n).or_insert(previous),
                 None => {
                     self.inst_trie.insert(&self.inst_keys[i], i as u32);
                     i as u32
                 }
             };
             self.set_instance_priority(slot, self.inst_prio[i]);
-            self.inst_index.insert(n, i as u32);
         }
     }
 }
@@ -1163,6 +1213,22 @@ impl Info {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn instance_views_select_their_own_registration() {
+        let name = Name(42);
+        let mut imported = InstanceIndex::default();
+        imported.directory = FxHashMap::from_iter([(name, 64)]).into();
+        let mut late = imported.clone();
+        assert_eq!(late.insert(name, 207), None);
+        assert_eq!(imported.get(&name), None);
+        assert_eq!(imported.insert(name, 64), None);
+        assert_eq!(late.get(&name), Some(207));
+        assert_eq!(late.insert(name, 64), Some(207));
+        assert_eq!(imported.insert(name, 207), Some(64));
+        assert_eq!(late.get(&name), Some(64));
+        assert_eq!(imported.get(&name), Some(207));
+    }
 
     #[test]
     fn namespace_index_retains_order_and_isolates_environment_branches() {

@@ -1,6 +1,7 @@
 //! Lean objects that can outlive a native context. Lasting native handles remain shared; handles for local
 //! variables become ordinary Lean constructors, preserving their Lean names after the native context is gone.
 use super::*;
+use super::super::env::State;
 
 #[derive(Default)]
 pub(crate) struct Objects {
@@ -8,11 +9,84 @@ pub(crate) struct Objects {
     stable: FxHashMap<usize, O>,
     /// Converted immutable graphs made persistent by their owners; their addresses cannot be recycled.
     persistent: super::persistent::Persistent,
+    published: Published,
     pub(crate) versions: rustc_hash::FxHashSet<usize>,
 }
 
 impl Drop for Objects {
     fn drop(&mut self) { self.clear_memo(); }
+}
+
+/// Immutable compound values reachable from published extension states. Each indexed address has
+/// an owning reference, preventing pointer recycling and exclusive updates while it is recognized.
+#[derive(Default)]
+struct Published {
+    nodes: rustc_hash::FxHashSet<State>,
+    live_after_sweep: usize,
+}
+
+impl Published {
+    fn retain(&mut self, o: O) {
+        if !self.nodes.contains(&o) { self.nodes.insert(State::retain(o)); }
+    }
+
+    /// Certify a graph of immutable Lean values without allocating conversion nodes. Newly checked
+    /// children are shared by later imports and updates even if a persistent map moves them.
+    fn immutable(&mut self, root: O, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
+        let mut pending = vec![(root, false)];
+        let mut path = rustc_hash::FxHashSet::default();
+        let mut fields = Vec::new();
+        while let Some((o, visited)) = pending.pop() {
+            if is_scalar(o) || o.is_null() { continue; }
+            if visited {
+                path.remove(&o);
+                if unsafe { is_persistent(o) } { persistent.insert(o as usize); } else { self.retain(o); }
+                continue;
+            }
+            if images.contains(o as usize) || persistent.contains(o as usize) || self.nodes.contains(&o) { continue; }
+            match unsafe { tag(o) } {
+                t if t <= MAX_CTOR_TAG || matches!(t, ARRAY | CLOSURE) => {
+                    fields.clear();
+                    unsafe { children(o, &mut fields); }
+                    if fields.is_empty() { continue; }
+                    if !path.insert(o) { return false; }
+                    pending.push((o, true));
+                    pending.extend(fields.iter().rev().map(|&p| (p, false)));
+                }
+                PROMISE | REF | THUNK | TASK => return false,
+                EXTERNAL => unsafe {
+                    let k = external_kind(o);
+                    if k == super::super::env::K_EXTS || (matches!(k, K_EXPR | K_LEVEL) && external_data(o) & LOCAL != 0) {
+                        return false;
+                    }
+                },
+                _ => {}
+            }
+        }
+        true
+    }
+
+    /// Release dead roots and then children whose last parent was such a root. Scan after the
+    /// index doubles, so a long-lived environment is not rescanned on every declaration.
+    fn collect(&mut self, persistent: &mut super::persistent::Persistent) {
+        if self.nodes.len() < self.live_after_sweep.saturating_mul(2).max(4096) { return; }
+        self.nodes.retain(|s| {
+            if unsafe { is_persistent(s.0) } { persistent.insert(s.0 as usize); false } else { true }
+        });
+        let mut dead: Vec<O> = self.nodes.iter().filter(|s| unsafe { (*s.0).rc == 1 }).map(|s| s.0).collect();
+        let mut fields = Vec::new();
+        while let Some(o) = dead.pop() {
+            if let Some(root) = self.nodes.take(&o) {
+                fields.clear();
+                unsafe { children(root.0, &mut fields); }
+                // Only indexed children remain alive after the parent is dropped.
+                fields.retain(|p| self.nodes.contains(p));
+                drop(root);
+                dead.extend(fields.iter().copied().filter(|&p| unsafe { (*p).rc == 1 }));
+            }
+        }
+        self.live_after_sweep = self.nodes.len();
+    }
 }
 
 enum Shape {
@@ -49,6 +123,20 @@ fn shell(o: O) -> O {
     }
 }
 
+/// A borrowed child retained through immutable edges of the previous state. A mutable cell
+/// can replace its contents during conversion, so its old children cannot serve as witnesses.
+fn previous_field(o: O, index: usize) -> O {
+    if is_scalar(o) || o.is_null() { return bx(0); }
+    unsafe {
+        match tag(o) {
+            t if t <= MAX_CTOR_TAG && index < ctor_num_objs(o) => ctor_get(o, index),
+            ARRAY if index < array_size(o) => array_get(o, index),
+            CLOSURE if index < closure_fixed(o) => *closure_args(o).add(index),
+            _ => bx(0),
+        }
+    }
+}
+
 impl Objects {
     fn clear_memo(&mut self) {
         for (input, output) in self.stable.drain() {
@@ -62,6 +150,7 @@ impl Objects {
 
     pub(crate) fn end_declaration(&mut self) {
         self.clear_memo();
+        self.published.collect(&mut self.persistent);
         crate::shared::clear_map(&mut self.stable);
     }
 
@@ -71,6 +160,16 @@ impl Objects {
 
     /// The converted value, and whether no mutable cell or extension version can introduce local handles.
     pub(crate) fn copy_immutable<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O) -> R<(O, bool)> {
+        self.copy_graph::<_, false>(rt, root, bx(0))
+    }
+
+    /// Convert a changed extension state. The previous state has already escaped the declaration,
+    /// so physically shared parts can be retained, including cells with the runtime's escape barrier.
+    pub(crate) fn copy_delta<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O, previous: O) -> R<(O, bool)> {
+        self.copy_graph::<_, true>(rt, root, previous)
+    }
+
+    fn copy_graph<C: Core, const PUBLISH: bool>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O, previous: O) -> R<(O, bool)> {
         let _meter = super::super::meters::enter(super::super::meters::Kind::Terms);
         if is_scalar(root) || root.is_null() { return Ok((root, true)); }
         // This memo owns both graphs. Its entries are only a conversion shortcut; live realization values
@@ -78,7 +177,7 @@ impl Objects {
         if self.stable.len() >= 65536 { self.clear_memo(); }
         rt.host.hs.images.update(&rt.host.im);
         let key = root as usize;
-        if rt.host.hs.images.contains(key) || self.persistent.contains(key) {
+        if rt.host.hs.images.contains(key) || self.persistent.contains(key) || self.published.nodes.contains(&root) {
             inc(root);
             return Ok((root, true));
         }
@@ -86,32 +185,41 @@ impl Objects {
             inc(output);
             return Ok((output, true));
         }
-        let mut values: FxHashMap<usize, (O, bool)> = FxHashMap::default();
+        if PUBLISH && self.published.immutable(root, &mut rt.host.hs.images, &mut self.persistent) {
+            inc(root);
+            return Ok((root, true));
+        }
+        // Replacing a cell or an extension state can drop its old graph during this walk.
+        // Each memo key keeps that input alive while its address identifies the conversion.
+        let mut values: FxHashMap<State, (O, bool)> = FxHashMap::default();
         let mut pending: Vec<(usize, Node)> = Vec::new();
-        let mut stack = vec![(root, false)];
-        let value = |o: O, values: &FxHashMap<usize, (O, bool)>| {
+        let mut stack = vec![(root, previous, false)];
+        let value = |o: O, values: &FxHashMap<State, (O, bool)>| {
             // Immutable image and persistent subgraphs need no temporary ownership or value-table entry.
-            if is_scalar(o) || o.is_null() { (o, true) } else { values.get(&(o as usize)).copied().unwrap_or((o, true)) }
+            if is_scalar(o) || o.is_null() { (o, true) } else { values.get(&o).copied().unwrap_or((o, true)) }
         };
         let result = (|| {
-            while let Some((o, ready)) = stack.pop() {
+            while let Some((o, prior, ready)) = stack.pop() {
                 if is_scalar(o) || o.is_null() { continue; }
                 let key = o as usize;
                 if !ready {
-                    if let Some((value, _)) = values.get_mut(&key) {
+                    if let Some((value, _)) = values.get_mut(&o) {
                         // A null value marks an ancestor whose immutable shell a cycle needs.
                         if value.is_null() { *value = shell(o); }
                         continue;
                     }
-                    if rt.host.hs.images.contains(key) {
+                    if rt.host.hs.images.contains(key) || self.persistent.contains(key) || self.published.nodes.contains(&o) {
                         continue;
                     }
-                    if self.persistent.contains(key) {
+                    if o == prior {
+                        // A shared published subtree may still contain mutable cells.
+                        inc(o);
+                        values.insert(State::retain(o), (o, false));
                         continue;
                     }
                     if let Some(&output) = self.stable.get(&key) {
                         inc(output);
-                        values.insert(key, (output, true));
+                        values.insert(State::retain(o), (output, true));
                         continue;
                     }
                     let node = unsafe {
@@ -125,17 +233,16 @@ impl Objects {
                                     !st.ex.has_fvar(Expr(slot.id)) && !st.ex.has_any_mvar(Expr(slot.id))
                                 } else { !st.lv.has_mvar(Level(slot.id)) };
                                 if closed {
-                                    // Closed native terms can retain their handle in the shared persistent store.
-                                    // Only terms with context-dependent names need ordinary Lean constructors.
-                                    let id = if kind == K_EXPR { st.persist(Expr(slot.id)).expect("a realization's closed term").0 }
-                                        else { st.lv.persist(Level(slot.id)).expect("a realization's closed level").0 };
-                                    let lasting = rt.host.hs.new_slot(true, id, slot.tag as usize);
-                                    inc(o);
-                                    // The old slot's fields go with it; the new one has none yet.
-                                    unsafe { clear_external_fields(o) };
-                                    *((o as *mut u8).add(16) as *mut usize) = lasting;
-                                    rt.host.hs.cache_lasting(kind, id, lasting, o);
-                                    inc(o); values.insert(key, (o, true)); continue;
+                                    // Publication owns a persistent handle. The live handle keeps its slot and projected fields.
+                                    let output = if kind == K_EXPR {
+                                        let e = st.persist(Expr(slot.id)).expect("a closed expression");
+                                        expr(&mut rt.host, e)
+                                    } else {
+                                        let l = st.lv.persist(Level(slot.id)).expect("a closed level");
+                                        level(&mut rt.host, l)
+                                    };
+                                    values.insert(State::retain(o), (output, true));
+                                    continue;
                                 }
                                 let t = case_tag(rt, o)?;
                                 let n = if kind == K_EXPR { [1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t] }
@@ -163,7 +270,7 @@ impl Objects {
                                 // Mutable cells keep their identity, including cycles through environments and
                                 // promise maps. They and their ancestors are visited on every copy.
                                 inc(o);
-                                values.insert(key, (o, false));
+                                values.insert(State::retain(o), (o, false));
                                 Shape::Cell
                             }
                             EXTERNAL if external_kind(o) == super::super::env::K_EXTS => Shape::Extensions,
@@ -172,17 +279,20 @@ impl Objects {
                         Node { shape, children, shell: std::ptr::null_mut() }
                     };
                     if matches!(node.shape, Shape::Plain) {
-                        inc(o); values.insert(key, (o, true)); continue;
+                        inc(o); values.insert(State::retain(o), (o, true)); continue;
                     }
-                    values.entry(key).or_insert((std::ptr::null_mut(), false));
-                    stack.push((o, true));
-                    stack.extend(node.children.iter().rev().map(|&c| (c, false)));
+                    values.entry(State::retain(o)).or_insert((std::ptr::null_mut(), false));
+                    stack.push((o, prior, true));
+                    for (i, &child) in node.children.iter().enumerate().rev() {
+                        let old = if child == prior { prior } else { previous_field(prior, i) };
+                        stack.push((child, old, false));
+                    }
                     pending.push((key, node));
                     continue;
                 }
                 let (pending_key, mut node) = pending.pop().expect("an object's children were visited");
                 debug_assert_eq!(key, pending_key);
-                node.shell = values[&key].0;
+                node.shell = values[&o].0;
                 // Mutable cells already have their identity in the value table.
                 if matches!(node.shape, Shape::Cell) { node.shell = std::ptr::null_mut(); }
                 let mut stable = !matches!(node.shape, Shape::Cell | Shape::Extensions);
@@ -198,8 +308,9 @@ impl Objects {
                 if node.shell.is_null() && !(unchanged && stable)
                     && matches!(node.shape, Shape::Ctor | Shape::Array | Shape::Closure) {
                     node.shell = shell(o);
-                    values.insert(key, (node.shell, false));
+                    *values.get_mut(&o).unwrap() = (node.shell, false);
                 }
+                let compound = matches!(node.shape, Shape::Ctor | Shape::Array | Shape::Closure);
                 let output = unsafe {
                     match node.shape {
                         Shape::Native { function, scalar } => {
@@ -247,9 +358,12 @@ impl Objects {
                         Shape::Plain => unreachable!("an atomic object has no changed children"),
                     }
                 };
-                if let Some((old, _)) = values.insert(key, (output, stable)) { if !old.is_null() { dec(old); } }
+                let previous = std::mem::replace(values.get_mut(&o).unwrap(), (output, stable));
+                if !previous.0.is_null() { dec(previous.0); }
                 if stable && o == output && unsafe { (*o).rc } == 0 {
                     self.persistent.insert(key);
+                } else if stable && PUBLISH && compound {
+                    self.published.retain(output);
                 } else if stable {
                     inc(o); inc(output);
                     self.stable.insert(key, output);
@@ -342,6 +456,22 @@ mod tests {
                 assert!(!objects.persistent.contains(first as usize));
                 let ty = rt.host.elab().m.st().prop();
                 let term = rt.host.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
+                // Replacing the ref's contents releases the original record. Projecting the application
+                // then allocates its metavariable handle in the same size class as that record.
+                let record = alloc_ctor(0, 7, 0);
+                ctor_set(record, 0, alloc_cell(REF, bx(0), bx(0)));
+                for i in 1..7 { ctor_set(record, i, bx(0)); }
+                let argument = rt.host.elab().m.st().persist(ty).unwrap();
+                let app = rt.host.elab().m.st().app(term, argument);
+                let roots = alloc_ctor(0, 2, 0);
+                ctor_set(roots, 0, alloc_cell(REF, record, bx(0)));
+                ctor_set(roots, 1, expr(&mut rt.host, app));
+                let saved = objects.copy(rt, roots).unwrap();
+                let saved_app = ctor_get(saved, 1);
+                assert_eq!(tag(ctor_get(saved_app, 0)), tags::MVAR as u8);
+                assert_eq!(to_expr(&mut rt.host, saved_app).unwrap(), app);
+                dec(saved); dec(roots);
+
                 *cell_val(cell) = expr(&mut rt.host, term);
                 set_cell_context(cell, 17);
                 let second = objects.copy(rt, first).unwrap();

@@ -1,4 +1,5 @@
 //! `Array`: `lean.h`'s array functions. Updates are in place when the array is unshared.
+use crate::interp::{Host, R, Rt};
 use crate::obj::*;
 use crate::typed::{Erased, Lent};
 
@@ -31,11 +32,13 @@ pub unsafe fn exclusive(a: O, extra: usize) -> O {
             }
             // Move the elements into a larger cell.
             let r = alloc_array(n, (n + extra).max(2 * n + 1));
+            carry_linear_mark(a, r);
             std::ptr::copy_nonoverlapping(array_data(a), array_data(r), n);
             set_array_size(a, 0);
             free_cell(a);
             return r;
         }
+        check_linear(a, "array marked by `Array.markLinear`");
         let r = copy_array(a, if extra == 0 { n } else { (n + extra).max(2 * n + 1) });
         dec(a);
         r
@@ -89,25 +92,27 @@ crate::prim! {
         Ok(Lent::of(a.array_get(i)))
     }
 }
+/// Stock's message of an `Array.get!`/`Array.set!` out of bounds (`lean_array_get_panic`, `lean_array_set_panic`).
+const OUT_OF_BOUNDS: &str = "Error: index out of bounds";
 /// `Array.get!Internal`'s element `i` of `arr`, or `default` out of bounds.
-fn get_or<'a>(default: Ref<'a>, arr: Ref<'a>, i: Ref<'_>) -> Ref<'a> {
+fn get_or<'a, H: Host>(rt: &mut Rt<H>, default: Ref<'a>, arr: Ref<'a>, i: Ref<'_>) -> R<Ref<'a>> {
     let i = i.index();
     if i < arr.array_size() {
-        arr.array_get(i)
+        Ok(arr.array_get(i))
     } else {
-        eprintln!("PANIC: index out of bounds");
-        default
+        super::io::eprintln(rt, OUT_OF_BOUNDS)?;
+        Ok(default)
     }
 }
 crate::prim! {
     /// `Array.get!Internal {α} [@& Inhabited α] (a : @& Array α) (i : @& Nat)`.
     pub(crate) fn a_get(rt, _t: Erased, default: Ref, arr: Ref, i: Ref) -> Obj {
-        Ok(get_or(default, arr, i).to_owned())
+        Ok(get_or(rt, default, arr, i)?.to_owned())
     }
 }
 crate::prim! {
     pub(crate) fn a_get_borrowed(rt, _t: Erased, default: Ref, arr: Ref, i: Ref) -> Lent {
-        Ok(Lent::of(get_or(default, arr, i)))
+        Ok(Lent::of(get_or(rt, default, arr, i)?))
     }
 }
 crate::prim! {
@@ -143,6 +148,9 @@ crate::prim! {
 crate::prim! {
     /// `Array.set! (xs) (i : @& Nat) (v)`.
     pub(crate) fn a_set(rt, _t: Erased, arr: Obj, i: Ref, v: Obj) -> Obj {
+        if i.index() >= arr.borrow().array_size() {
+            super::io::eprintln(rt, OUT_OF_BOUNDS)?;
+        }
         Ok(set_core(arr, i.index(), v))
     }
 }
@@ -230,8 +238,17 @@ crate::prim! {
     }
 }
 crate::prim! {
-    /// `Array.propagateMark (xs : @& Array α) (ys : Array β)`: `ys`.
-    pub(crate) fn a_propagate_mark(rt, _a: Erased, _b: Erased, _xs: Ref, ys: Obj) -> Obj {
-        Ok(ys)
+    /// `Array.propagateMark (xs : @& Array α) (ys : Array β)`: `ys`, marked linear when `xs` is.
+    pub(crate) fn a_propagate_mark(rt, _a: Erased, _b: Erased, xs: Ref, ys: Obj) -> Obj {
+        if !unsafe { is_marked_linear(xs.raw()) } {
+            return Ok(ys);
+        }
+        Ok(unsafe { Obj::from_raw(super::string::mark_linear(ys.into_raw(), exclusive)) })
+    }
+}
+crate::prim! {
+    /// `Array.markLinear (xs : Array α)`.
+    pub(crate) fn a_mark_linear(rt, _a: Erased, xs: Obj) -> Obj {
+        Ok(unsafe { Obj::from_raw(super::string::mark_linear(xs.into_raw(), exclusive)) })
     }
 }

@@ -187,12 +187,19 @@ impl Store {
     }
     /// `e` with every metadata node replaced by the term it annotates, as lean4export writes terms.
     pub fn strip_mdata(&mut self, e: Expr) -> Expr {
+        self.strip_mdata_if(e, &|_, _| true)
+    }
+    /// Remove matching metadata wrappers while preserving every other annotation.
+    pub fn strip_mdata_if(&mut self, e: Expr, remove: &impl Fn(&Store, KV) -> bool) -> Expr {
+        if self.ex.flags(e) & F_MDATA == 0 {
+            return e;
+        }
         self.replace(e, &mut |st, x, _| {
             if st.ex.flags(x) & F_MDATA == 0 {
                 return Some(x);
             }
             match st.get(x) {
-                E::MData(_, y) => Some(st.strip_mdata(y)),
+                E::MData(kv, y) if remove(st, kv) => Some(st.strip_mdata_if(y, remove)),
                 _ => None,
             }
         })
@@ -811,6 +818,30 @@ impl Store {
         let (f, args) = self.app_args(e);
         self.beta(f, &args)
     }
+    /// Lean's `Expr.collectMVars`. A shared subtree contributes its expression
+    /// metavariables once, in source traversal order.
+    pub fn expr_mvars(&self, roots: impl IntoIterator<Item = Expr>) -> Vec<u32> {
+        let mut ids = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut stack = Vec::new();
+        for root in roots {
+            if !self.has_mvar(root) { continue; }
+            stack.push(root);
+            while let Some(e) = stack.pop() {
+                if !self.has_mvar(e) || !seen.insert(e) { continue; }
+                match self.get(e) {
+                    E::MVar(id) => ids.push(id),
+                    E::App(f, a) => stack.extend([a, f]),
+                    E::Pi(_, _, t, b) | E::Lam(_, _, t, b) => stack.extend([b, t]),
+                    E::Let(_, t, v, b, _) => stack.extend([b, v, t]),
+                    E::MData(_, e) | E::Proj(_, _, e) => stack.push(e),
+                    _ => {}
+                }
+            }
+        }
+        ids
+    }
+
     /// Whether `e` mentions an expression metavariable (and so might change).
     pub fn has_mvar(&self, e: Expr) -> bool {
         self.ex.flags(e) & F_MVAR != 0

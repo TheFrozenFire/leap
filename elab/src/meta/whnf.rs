@@ -7,6 +7,7 @@ use crate::level::Level;
 use crate::name::Name;
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
+use rustc_hash::FxHashSet;
 
 pub enum Matcher {
     Reduced(Expr),
@@ -370,13 +371,13 @@ impl Meta {
 
     fn reduce_rec(&mut self, rec: Name, us: crate::level::Levels, args: &[Expr]) -> Option<Expr> {
         let ci = self.find(rec)?;
-        let Kind::Rec { nparams, nindices, nmotives, nminors, k, ref all, .. } = ci.kind else { return None };
+        let Kind::Rec { nparams, nindices, nmotives, nminors, k, .. } = ci.kind else { return None };
         let nlp = ci.lparams.len();
         let major_idx = (nparams + nmotives + nminors + nindices) as usize;
         if major_idx >= args.len() || self.st.lv.list_get(us).len() != nlp {
             return None;
         }
-        let induct = self.rec_major_induct(rec, all);
+        let induct = self.rec_major_induct(ci.ty, major_idx);
         let mut major = args[major_idx];
         let wf = rec == self.k.acc_rec || rec == self.k.wf_rec;
         major = if wf && self.transparency == T::Default {
@@ -424,10 +425,21 @@ impl Meta {
         })
     }
 
-    pub(crate) fn rec_major_induct(&self, rec: Name, all: &[Name]) -> Option<Name> {
-        // The major premise's inductive type is the recursor's prefix.
-        let p = self.st.names.prefix(rec);
-        if all.contains(&p) { Some(p) } else { all.first().copied() }
+    /// Lean's `RecursorVal.getMajorInduct`. Nested recursors can eliminate a type
+    /// outside the mutual block named by the recursor.
+    fn rec_major_induct(&mut self, ty: Expr, major_idx: usize) -> Option<Name> {
+        if let Some(&name) = self.caches.rec_major.get(&(ty, major_idx)) {
+            return Some(name);
+        }
+        let mut t = ty;
+        for _ in 0..major_idx {
+            let E::Pi(_, _, _, body) = self.st.get(t) else { return None };
+            t = body;
+        }
+        let E::Pi(_, _, domain, _) = self.st.get(t) else { return None };
+        let name = self.st.head_const(domain)?;
+        self.caches.rec_major.insert((ty, major_idx), name);
+        Some(name)
     }
 
     /// Lean's `cleanupNatOffsetMajor`: `n + k` becomes `Nat.succ (n + (k-1))`, and `n + 0` its base `n`.
@@ -536,17 +548,16 @@ impl Meta {
     /// no indices, not recursive (Lean's `isStructureLike`).
     pub fn is_structure_like(&self, n: Name) -> Option<(Name, u32, u32)> {
         let c = self.find(n)?;
-        if !matches!(c.kind, Kind::Induct { is_rec: false, .. }) {
+        if !matches!(c.kind, Kind::Induct { is_rec: false, nindices: 0, .. }) {
             return None;
         }
         self.one_ctor_induct(n)
     }
 
-    /// The constructor, parameter and field counts of an inductive type with one constructor and no indices, recursive
-    /// or not, which `Expr.proj` projects from (Lean's `matchConstStructure`).
+    /// Lean's `matchConstStructure`: primitive projections apply to any one-constructor inductive family.
     pub fn one_ctor_induct(&self, n: Name) -> Option<(Name, u32, u32)> {
         let c = self.find(n)?;
-        let Kind::Induct { nindices: 0, ref ctors, nparams, .. } = c.kind else { return None };
+        let Kind::Induct { ref ctors, nparams, .. } = c.kind else { return None };
         if ctors.len() != 1 {
             return None;
         }
@@ -912,6 +923,13 @@ impl Meta {
     /// Lean's `smartUnfoldingReduce?` visits the term under binders and reduces just the matches
     /// marked by the structural recursion compiler.
     fn smart_unfolding_reduce(&mut self, e: Expr) -> Option<Expr> {
+        self.smart_unfolding_visit(e, &mut FxHashSet::default()).map(|(r, _)| r)
+    }
+
+    /// The boolean records whether this visit left both the expression and the meta state untouched.
+    /// Such subterms can be reused throughout this input DAG. Binders allocate fresh
+    /// names on each occurrence, and a marked matcher can synthesize a pending instance.
+    fn smart_unfolding_visit(&mut self, e: Expr, inert: &mut FxHashSet<Expr>) -> Option<(Expr, bool)> {
         match self.st.get(e) {
             E::Let(n, t, v, b, nd) => {
                 let v = self.smart_unfolding_reduce(v)?;
@@ -923,7 +941,7 @@ impl Meta {
                 let r = self.smart_unfolding_reduce(b)
                     .and_then(|b| self.mk_binding_ext(true, &[id], b, false, true, false).ok());
                 self.lctx = saved;
-                r
+                r.map(|r| (r, false))
             }
             E::Lam(..) => {
                 let saved = self.lctx;
@@ -938,27 +956,44 @@ impl Meta {
                 let b = self.st.instantiate_rev(b, &xs);
                 let r = self.smart_unfolding_reduce(b).and_then(|b| self.mk_lambda(&xs, b).ok());
                 self.lctx = saved;
-                r
+                r.map(|r| (r, false))
             }
             E::App(..) => {
-                let (head, args) = self.st.app_args(e);
-                let mut r = self.smart_unfolding_reduce(head)?;
-                for a in args {
-                    let a = self.smart_unfolding_reduce(a)?;
-                    r = self.st.app(r, a);
+                let mut spine = smallvec::SmallVec::<[(Expr, Expr); 8]>::new();
+                let mut head = e;
+                let (mut result, mut pure) = loop {
+                    let E::App(f, a) = self.st.get(head) else { break self.smart_unfolding_visit(head, inert)? };
+                    if inert.contains(&head) { break (head, true); }
+                    spine.push((head, a));
+                    head = f;
+                };
+                for (app, arg) in spine.into_iter().rev() {
+                    let (value, arg_pure) = self.smart_unfolding_visit(arg, inert)?;
+                    pure &= arg_pure;
+                    result = if pure {
+                        inert.insert(app);
+                        app
+                    } else {
+                        self.st.app(result, value)
+                    };
                 }
-                Some(r)
+                Some((result, pure))
             }
+            E::Proj(..) | E::MData(..) if inert.contains(&e) => Some((e, true)),
             E::Proj(s, i, x) => {
-                let x = self.smart_unfolding_reduce(x)?;
-                Some(self.st.mk(E::Proj(s, i, x)))
+                let (value, pure) = self.smart_unfolding_visit(x, inert)?;
+                if pure { inert.insert(e); }
+                Some((if x == value { e } else { self.st.mk(E::Proj(s, i, value)) }, pure))
             }
-            E::MData(kv, x) if self.st.annotation_key(kv) == Some("sunfoldMatch") => self.sunfold_match(x),
+            E::MData(kv, x) if self.st.annotation_key(kv) == Some("sunfoldMatch") => {
+                self.sunfold_match(x).map(|r| (r, false))
+            }
             E::MData(kv, x) => {
-                let x = self.smart_unfolding_reduce(x)?;
-                Some(self.st.mdata(kv, x))
+                let (value, pure) = self.smart_unfolding_visit(x, inert)?;
+                if pure { inert.insert(e); }
+                Some((if x == value { e } else { self.st.mdata(kv, value) }, pure))
             }
-            _ => Some(e),
+            _ => Some((e, true)),
         }
     }
 
@@ -1272,10 +1307,7 @@ impl Meta {
     /// Lean's `getAuxParentProjectionInfo?`: for the projection `S.toP` to a parent `P` that is not a subobject of
     /// the structure `S`, the number of parameters of `S` and whether `S` and `P` are classes (`fromClass`).
     pub fn aux_parent_projection(&self, c: Name) -> Option<(u32, bool)> {
-        let s = self.st.names.prefix(c);
-        let p = self.info.structures.get(&s)?.parents.iter().find(|p| !p.subobject && p.proj_fn == c)?;
-        let Some(Kind::Induct { nparams, .. }) = self.find(s).map(|ci| &ci.kind) else { return None };
-        Some((*nparams, self.info.classes.contains_key(&s) && self.info.classes.contains_key(&p.struct_name)))
+        self.info.aux_parent_projections.get(&c).copied()
     }
 
     /// Binder infos of the first `n` binders of a function type.
@@ -1464,6 +1496,29 @@ mod tests {
     }
 
     #[test]
+    fn smart_unfolding_shares_inert_applications_and_visits_each_binder_occurrence() {
+        let (mut m, x) = nat_variable();
+        let projected = m.st.mk(E::Proj(m.k.nat, 0, x));
+        let mut dag = mark(&mut m, "noindex", projected);
+        for _ in 0..64 {
+            dag = m.st.app(dag, dag);
+        }
+        let mut inert = FxHashSet::default();
+        assert_eq!(m.smart_unfolding_visit(dag, &mut inert), Some((dag, true)));
+        assert_eq!(inert.len(), 66);
+
+        let ty = m.st.cnst(m.k.nat, &[]);
+        let b = m.st.bvar(0);
+        let name = m.n("arg");
+        let lam = m.st.lam(name, BI::Default, ty, b);
+        let applied = m.st.app(x, lam);
+        let repeated = m.st.app(applied, applied);
+        let fresh = m.lean_fresh;
+        assert_eq!(m.smart_unfolding_reduce(repeated), Some(repeated));
+        assert_eq!(m.lean_fresh - fresh, 2);
+    }
+
+    #[test]
     fn smart_unfolding_restores_context_on_failure_and_drops_unused_lets() {
         let (mut m, x) = nat_variable();
         let saved = m.lctx;
@@ -1487,7 +1542,7 @@ mod tests {
         let name = m.n("redTarget");
         let ty = m.st.cnst(m.k.nat, &[]);
         let seven = m.st.nat_lit(7);
-        m.add_const(crate::env::Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value: seven, hints: Hints::Regular(1) }, unsafe_: false },
+        m.add_const(crate::env::Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value: seven, hints: Hints::Regular(1), all: crate::env::Block::Alone, partial: false }, unsafe_: false },
             crate::modules::Exported::AsIs);
         let target = m.st.cnst(name, &[]);
         // The environment's copy of the value: `add_const` persists it.

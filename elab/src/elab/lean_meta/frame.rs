@@ -25,7 +25,18 @@ pub(super) struct FrameIn<'a> {
 /// `Leap.mkFrameSpec` for the current module and the native elaborator's scope, declaration and term settings.
 pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let f = rt.host.fns.mk_frame_spec;
-    let mctx = state::initial(rt, input.roots)?;
+    // Lean code can inspect a local's type or let value even when the expression it
+    // received contains only the free variable. Project assignments reachable there too.
+    let el = rt.host.elab();
+    let locals = el.m.ctx_fvars(input.lctx);
+    let mut roots = std::borrow::Cow::Borrowed(input.roots);
+    for &local in &locals {
+        let decl = el.m.fdecl(local);
+        for term in std::iter::once(decl.ty).chain(decl.val) {
+            if el.m.st_ref().ex.has_any_mvar(term) { roots.to_mut().push(term); }
+        }
+    }
+    let mctx = state::initial(rt, &roots)?;
     let lctx = state::lean_lctx(rt, input.lctx)?;
     inc(lctx);
     // `Meta.Context.localInstances`: the context's instances, as Lean elaborates in it.
@@ -69,7 +80,7 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     };
     // `Term.Context.sectionFVars`: the section variables among the frame's locals (those of the declaration being
     // elaborated; the engine keeps the last declaration's after it ends).
-    let locals: rustc_hash::FxHashSet<u32> = rt.host.elab().m.ctx_fvars(input.lctx).into_iter().collect();
+    let locals: rustc_hash::FxHashSet<u32> = locals.into_iter().collect();
     let section: Vec<(crate::name::Name, Expr)> = {
         let e = rt.host.elab();
         e.section_fvars.iter().copied()
@@ -91,6 +102,9 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
         opens as u64, bx(scope) as u64, prefix as u64, input.ref_stx as u64, lctx as u64, insts as u64, mctx as u64,
         config_key, decl_name as u64, levels as u64, autos as u64, section as u64];
     args.extend(var_arrays);
+    args.push(super::term_reader::macro_stack(rt) as u64);
+    let fixed = rt.host.elab().term_reader.fixed.clone();
+    args.push(fixed_array(rt, &fixed)? as u64);
     // `Scope.header`, `includedVars`, `omittedVars`, and for a command the scopes around this one.
     let header = super::scopes::current_header_string(rt);
     let (includes, omits) = { let s = &rt.host.elab().scope; (s.includes.clone(), s.omits.clone()) };
@@ -104,8 +118,29 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let omits = to_list(rt, &omits);
     let outer = if input.command { super::scopes::outer(rt)? } else { bx(0) };
     args.extend([mk_string(&header) as u64, includes as u64, omits as u64, outer as u64]);
+    args.push(bx(rt.host.elab().m.rec_depth() as usize) as u64);
     args.extend(flags.iter().map(|&b| b as u64));
     Ok(rt.call(f, &args)? as O)
+}
+
+/// Export the lexical callback array to the term reader without copying an interpreted prefix
+/// when the native elaborator has not extended it.
+fn fixed_array<C: Core>(rt: &mut Rt<H<C>>, scope: &crate::elab::do_elab::FixedScope) -> R<O> {
+    if scope.native_ids().is_empty() && let Some(prefix) = &scope.interpreted {
+        return Ok(prefix.clone().into_raw());
+    }
+    let mut entries = Vec::new();
+    if let Some(prefix) = &scope.interpreted {
+        entries.extend(super::boundary::objs(prefix.borrow().raw()).iter().map(|&f| {
+            inc(f);
+            f
+        }));
+    }
+    for &id in scope.native_ids() {
+        let f = rt.host.fns.native_fixed_term;
+        entries.push(rt.call(f, &[bx(id) as u64])? as O);
+    }
+    Ok(lean_rt::prims::array::mk_array(&entries))
 }
 
 /// Universe names, oldest first, as Lean lists them (`Term.State.levelNames`, `Command.Scope.levelNames`): newest first.
@@ -162,8 +197,10 @@ pub(super) enum Thrown {
     Stuck,
     /// The elaborator rejects the syntax (`unsupportedSyntax`).
     Unsupported,
-    /// An abort after logged errors.
+    /// A command abort after logged errors.
     Abort,
+    /// A term abort after logged errors.
+    AbortTerm,
     AbortTactic,
     AutoBound(crate::name::Name),
     Internal(String),
@@ -185,6 +222,9 @@ impl Drop for Owned {
         dec(self.0);
     }
 }
+
+/// `FrameSpec.env`, the environment a run starts in.
+pub(super) const SPEC_ENV: usize = 0;
 
 /// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, infoTrees.
 pub(super) const OUT_ENV: usize = 1;
@@ -215,9 +255,12 @@ pub(super) fn give_macro_scope(state: O) {
     }
 }
 
-/// Take up the `EST.Out.ok (Out α)` a runner returns (`r`, owned): the next macro scope, the metavariable context, the
-/// info trees, and the value (borrowed from `Ran.out`) or the exception classified.
-pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
+/// Take up the `EST.Out.ok (Out α)` a runner returns (`r`, owned) of a run that started in environment `env0` and at
+/// constants epoch `epoch0`: the next macro scope, the constants the run dropped, what the run's Lean code changed in the
+/// environment's extensions (in a file build, as a command's are taken up: Lean code shares one environment with the code
+/// it calls), the metavariable context, the info trees, and the value (borrowed from `Ran.out`) or the exception
+/// classified.
+pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, r: O, epoch0: usize) -> R<Ran> {
     let out = unsafe { ctor_get(r, 0) };
     inc(out);
     dec(r);
@@ -225,6 +268,15 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
     unsafe {
         crate::elab::hygiene::advance_next_scope(unbx(ctor_get(out, 3)) as u64);
         super::env::frame_ended(rt, ctor_get(out, OUT_ENV));
+        // What the frame added and dropped with its environment (`withoutModifyingEnv`, as `nativeEqTrue` does with
+        // its auxiliary definition) leaves now, before a later kernel request makes it part of the module.
+        if rt.host.exts.epoch != epoch0 {
+            super::forget_unseen(rt, epoch0, ctor_get(out, OUT_ENV)).map_err(lean_rt::interp::Trap)?;
+        }
+        if super::file_build() && rt.host.realizing.is_empty() {
+            let recs = super::take_up_environment(rt, env0, ctor_get(out, OUT_ENV)).map_err(lean_rt::interp::Trap)?;
+            rt.host.elab().take_records(recs).map_err(|x| lean_rt::interp::Trap(format!("{x:?}")))?;
+        }
         state::sync(rt, ctor_get(out, 2))?;
         // The info trees the run recorded, the native elaborator's where it ran the code.
         let trees = super::info::lean_trees(ctor_get(out, OUT_INFO_TREES));
@@ -235,11 +287,8 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
         }
         let ex = ctor_get(result, 0);
         inc(ex);
-        let env = ctor_get(out, OUT_ENV);
-        inc(env);
-        let opts = super::options::caller(rt)?;
         let f = rt.host.fns.exception_info;
-        let r = rt.call(f, &[env as u64, opts, ex as u64, bx(0) as u64])? as O;
+        let r = rt.call(f, &[ex as u64, bx(0) as u64])? as O;
         let info = super::env::est_value(rt, r, "an exception")?;
         let (k, msg) = (unbx(ctor_get(info, 0)), str_ref(ctor_get(info, 1)).to_string());
         dec(info);
@@ -250,6 +299,7 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, r: O) -> R<Ran> {
             3 => Thrown::Unsupported,
             4 => Thrown::Abort,
             6 => Thrown::AbortTactic,
+            7 => Thrown::AbortTerm,
             _ => {
                 let f = rt.find_str("Lean.Elab.isAutoBoundImplicitLocalException?").expect("auto-bound exception predicate");
                 let opt = Owned(rt.call_borrowing(f, &[ex as u64])? as O);

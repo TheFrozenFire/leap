@@ -6,7 +6,7 @@ use super::decl::{DeclKind, Elaborated, Var};
 use super::predef::{Modifiers, PreDef, TerminationHints};
 use super::{Elab, Postpone};
 use crate::core::Core;
-use crate::expr::{BI, E, Expr};
+use crate::expr::{E, Expr};
 use crate::level::Level;
 use crate::meta::{R, err};
 use crate::name::Name;
@@ -20,6 +20,7 @@ pub(super) struct MutualView {
     short: Name,
     decl: Syntax,
     sig: Syntax,
+    decl_id: Syntax,
     val: Syntax,
     unsafe_: bool,
     attr_expose: Option<bool>,
@@ -28,6 +29,54 @@ pub(super) struct MutualView {
 }
 
 impl<C: Core> Elab<C> {
+    /// Lean's `expandMutualNamespace`: move a common declaration-name prefix to an enclosing
+    /// namespace. Each member keeps the rest of its name and its own macro scopes.
+    pub(super) fn expand_mutual_namespace(&mut self, block: &Syntax) -> R<Option<(Name, Syntax)>> {
+        let named = [self.k.abbrev, self.k.definition, self.k.theorem, self.k.opaque, self.k.axiom, self.k.inductive, self.k.class_inductive, self.k.structure];
+        let mut members = Vec::new();
+        let mut common = None;
+        for cmd in block.arg(1).args() {
+            let decl = cmd.arg(1);
+            let instance = decl.kind() == self.k.instance;
+            if cmd.kind() != self.k.declaration || !(instance || named.contains(&decl.kind())) {
+                return Ok(None);
+            }
+            let id = if instance { decl.arg(3).arg(0) } else { decl.arg(1) };
+            let ident = if id.ident_name().is_some() { id.clone() } else { id.arg(0) };
+            let Some(name) = ident.ident_name() else { return Ok(None) };
+            let root = self.m.k().root_prefix;
+            let (base, scopes) = self.split_macro_scopes(name);
+            let names = &mut self.m.st().names;
+            if let Some(rest) = names.strip_prefix(root, name) {
+                for part in names.parts(rest).into_iter().rev() {
+                    match part {
+                        crate::name::Part::Str(s) if names.sym_str(s) == "_root_" => return err(format!("invalid namespace `{}`, `_root_` is a reserved namespace", names.display(rest))),
+                        crate::name::Part::Num(_) => return err(format!("invalid namespace `{}`, it must not contain numeric parts", names.display(rest))),
+                        _ => {}
+                    }
+                }
+                return Ok(None);
+            }
+            let prefix = names.prefix(base);
+            if prefix.is_anon() || names.last_str(base).is_none() { return Ok(None); }
+            let mut shared = common.unwrap_or(prefix);
+            while !names.is_prefix_of(shared, prefix) { shared = names.prefix(shared); }
+            common = Some(shared);
+            members.push((cmd.clone(), decl, instance, id, ident, base, scopes));
+        }
+        let Some(prefix) = common.filter(|n| !n.is_anon()) else { return Ok(None) };
+        let mut commands = Vec::with_capacity(members.len());
+        for (cmd, decl, instance, id, ident, base, scopes) in members {
+            let short = self.m.st().names.strip_prefix(prefix, base).expect("common namespace prefix");
+            let mut new_ident = Syntax::ident(self.review(short, scopes));
+            new_ident.1 = ident.1;
+            let id = if id.ident_name().is_some() { new_ident } else { id.set_arg(0, new_ident) };
+            let decl = if instance { decl.set_arg(3, decl.arg(3).set_arg(0, id)) } else { decl.set_arg(1, id) };
+            commands.push(cmd.set_arg(1, decl));
+        }
+        Ok(Some((prefix, block.set_arg(1, Syntax::node(self.k.null, commands)))))
+    }
+
     /// The view of the declaration command `c` of a `mutual` block, named `name`.
     pub(super) fn mutual_view(&mut self, c: &Syntax, name: Name, private: bool) -> R<MutualView> {
         let mods = c.arg(0);
@@ -46,27 +95,8 @@ impl<C: Core> Elab<C> {
         };
         // `instance attrKind prio? declId? sig val`.
         let (decl_id, sig, val) = if kind == DeclKind::Instance { (d.arg(3).arg(0), d.arg(4), d.arg(5)) } else { (d.arg(1), d.arg(2), d.arg(3)) };
-        if !decl_id.is_missing() && decl_id.arg(1).nargs() > 0 {
-            return err("mutual: explicit universe parameters are not supported yet");
-        }
-        // An anonymous instance's identifier is the name `mkInstanceName` gave it (`mkDefViewOfInstance`).
-        let id = if decl_id.is_missing() {
-            let last = self.m.st_ref().names.last_str(name).unwrap_or_default().to_string();
-            self.m.n(&last)
-        } else {
-            decl_id.arg(0).ident_name().unwrap_or(Name::ANON)
-        };
-        let id = self.m.st().names.erase_macro_scopes(id);
-        // The local function's name (`expandDeclId`'s short name): the identifier as written, a protected one's
-        // last component under the namespace's last.
-        let last = self.m.st_ref().names.last_str(id).unwrap_or_default().to_string();
-        let short = match self.m.st_ref().names.last_str(self.scope.ns).map(|s| s.to_string()) {
-            Some(ns) if mods.has_atom("protected") => {
-                let q = self.m.n(&ns);
-                self.m.st().names.str(q, &last)
-            }
-            _ => id,
-        };
+        let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
+        let short = self.short_decl_name(id, false, mods.arg(3).has_atom("protected"))?;
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
         let has_attr = |me: &Self, n: &str| attrs.iter().any(|a| me.attr_named(a, n));
         let attr_expose = if has_attr(self, "no_expose") {
@@ -85,7 +115,7 @@ impl<C: Core> Elab<C> {
             nonrec: mods.has_atom("nonrec"),
             attrs,
         };
-        Ok(MutualView { name, private, kind, short, decl: d, sig, val, unsafe_: modifiers.unsafe_, attr_expose, modifiers, termination })
+        Ok(MutualView { name, private, kind, short, decl: d, sig, decl_id, val, unsafe_: modifiers.unsafe_, attr_expose, modifiers, termination })
     }
 
     /// Lean's `elabMutualDef` on the views of a `mutual` block: the block's definitions, the first returned and the
@@ -115,7 +145,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_mutual_defs_core(&mut self, views: &[MutualView], vars: &[Var], scope_univs: Vec<Name>) -> R<Elaborated> {
-        self.level_names = scope_univs.clone();
+        self.level_names = scope_univs;
         let (var_fvars, var_autos) = self.elab_section_vars(vars)?;
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
@@ -125,9 +155,11 @@ impl<C: Core> Elab<C> {
         let mut headers: Vec<(Expr, usize)> = Vec::new();
         // Each header's binders, which its parameters' info nodes are recorded at (`binderIds`).
         let mut binder_ids: Vec<Vec<Syntax>> = Vec::new();
+        let scope_univs = self.level_names.clone();
         let mut header_univs: Option<Vec<Name>> = None;
         for v in views {
             self.level_names = scope_univs.clone();
+            self.add_decl_univs(&v.decl_id)?;
             let saved = self.m.lctx();
             let binders: Vec<Syntax> = v.sig.arg(0).args().to_vec();
             let ty_spec = v.sig.arg(1);
@@ -164,11 +196,14 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(saved);
             match &header_univs {
                 Some(us) if *us != self.level_names => {
-                    return err("invalid mutual definition, all declarations must have the same universe parameters");
+                    return err("invalid mutually recursive definitions, universe parameters mismatch");
                 }
                 Some(_) => {}
                 None => header_univs = Some(self.level_names.clone()),
             }
+        }
+        for (v, &(header, _)) in views.iter().zip(&headers) {
+            self.instance_header_reducibility(v.kind, v.name, header, &v.modifiers.attrs);
         }
         // Lean's `allUserLevelNames`: the headers' universe names.
         let user_univs = header_univs.unwrap_or(scope_univs);
@@ -178,11 +213,7 @@ impl<C: Core> Elab<C> {
         let mut fun_locals = Vec::new();
         for (v, &(header, _)) in views.iter().zip(&headers) {
             let t = self.m.instantiate_mvars(header);
-            // An auxiliary declaration, no local instance (`withAuxDecl`).
-            let f = self.m.push_local_raw(v.short, t, None, BI::Default);
-            let id = self.m.fvar_id(f);
-            self.aux_rec_decls.push((id, v.name));
-            fun_locals.push(id);
+            fun_locals.push(self.push_fun_local(v.short, v.name, t));
         }
         let funs_lctx = self.m.lctx();
         // The bodies (`elabFunValues`), each against its header with the parameters introduced again from it.
@@ -251,6 +282,7 @@ impl<C: Core> Elab<C> {
                     n - headers[i].1
                 };
                 mains.push(super::let_rec::MainDef {
+                    ref_: self.declaration_selection_ref(&v.decl),
                     name: v.name,
                     kind: v.kind,
                     header: headers[i].0,
@@ -301,7 +333,7 @@ impl<C: Core> Elab<C> {
                 n - headers[i].1
             };
             preds.push(PreDef {
-                ref_: Syntax::missing(),
+                ref_: self.declaration_selection_ref(&v.decl),
                 kind: v.kind,
                 lparams: Vec::new(),
                 modifiers: v.modifiers.clone(),
@@ -334,7 +366,7 @@ impl<C: Core> Elab<C> {
                 });
             }
             p.lparams = lparams.clone();
-            if self.m.st().ex.has_any_mvar(p.ty) || self.m.st().ex.has_any_mvar(p.value) {
+            if self.m.st().ex.has_any_mvar(p.ty) || self.m.st().ex.has_mvar(p.value) {
                 self.log_predef_mvar_errors(p.ty, p.value)?;
                 let which = if self.m.st().ex.has_any_mvar(p.ty) { "type" } else { "value" };
                 return err(format!("don't know how to synthesize placeholder in {which} of {}", self.m.st_ref().names.display(p.name)));

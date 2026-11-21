@@ -1,6 +1,6 @@
 //! Building the environment snapshot from the binary lean4export streams of its modules (`leapexport --modules`,
 //! see `bench/term-elab/export/LeapExport/Binary.lean`): their records in order, each a tag byte and its fields.
-use crate::env::{Const, Env, Hints, Kind, ModuleRec, RecRule, Store};
+use crate::env::{Block, Const, Env, Hints, Kind, ModuleRec, RecRule, Store};
 use crate::expr::{self, E, Expr, Node, BI};
 use crate::level::{LNode, Level, LevelStore};
 use crate::name::Name;
@@ -163,21 +163,22 @@ impl Builder {
                     1 => Hints::Abbrev,
                     _ => Hints::Regular(r.u32()),
                 };
-                let unsafe_ = r.byte() != 1;
-                self.names_of(r);
-                self.add(Const { name, lparams, ty, kind: Kind::Def { value, hints }, unsafe_ });
+                // `DefinitionSafety`: unsafe, safe, partial.
+                let safety = r.byte();
+                let all = Block::of(name, self.names_of(r));
+                self.add(Const { name, lparams, ty, kind: Kind::Def { value, hints, all, partial: safety == 2 }, unsafe_: safety == 0 });
             }
             32 => {
                 let (name, lparams, ty) = self.common(r);
                 let value = self.expr(r);
-                self.names_of(r);
-                self.add(Const { name, lparams, ty, kind: Kind::Opaque { value }, unsafe_: r.bool() });
+                let all = Block::of(name, self.names_of(r));
+                self.add(Const { name, lparams, ty, kind: Kind::Opaque { value, all }, unsafe_: r.bool() });
             }
             33 => {
                 let (name, lparams, ty) = self.common(r);
                 let value = self.expr(r);
-                self.names_of(r);
-                self.add(Const { name, lparams, ty, kind: Kind::Thm { value }, unsafe_: false });
+                let all = Block::of(name, self.names_of(r));
+                self.add(Const { name, lparams, ty, kind: Kind::Thm { value, all }, unsafe_: false });
             }
             34 => {
                 let (name, lparams, ty) = self.common(r);
@@ -320,7 +321,11 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
         Some(unsafe { memmap2::Mmap::map(&file) }.expect("map module export"))
     };
     let hashes: Vec<u64> = (0..n).map(|i| hash(export(i).as_deref().unwrap_or(&[]))).collect();
-    let mut recs = crate::env::read_modules(snap);
+    let mut recs = if crate::env::export_format(dir).expect("export format") == crate::env::export_format(snap).expect("snapshot export format") {
+        crate::env::read_modules(snap)
+    } else {
+        Vec::new()
+    };
     // Recursion metadata and constants share the same retained module prefix.
     let old_wf = crate::env::read_wf(snap);
     let old_structural = crate::env::read_structural(snap);

@@ -1,9 +1,8 @@
 //! The modules of a snapshot's environment: the module each constant comes from, the modules each module imports and
 //! how, and what each module's exported part shows, so that a declaration of module M can see what a build of M sees.
 //!
-//! A build of M imports `import all M` at Lean's exported level (`importModulesCore`): a module's data is loaded when
-//! it is reached along imports that are each public or under `import all`, and its private part (the bodies of the
-//! definitions it does not expose, its private declarations) when every import on the way is `import all`.
+//! `importModulesCore` loads private data throughout the import graph of a legacy file. A module-system file
+//! sees an import's private declarations only through an uninterrupted chain of `import all` edges.
 use crate::env::{Const, Env, Kind};
 use crate::name::{Name, Names, NameDelta};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -25,7 +24,7 @@ mod tests {
     use crate::env::Store;
 
     #[test]
-    fn exported_reachability_matches_effective_imports_on_branched_graphs() {
+    fn declaration_visibility_matches_effective_imports_on_branched_graphs() {
         for seed in 0..64u64 {
             let mut random = seed + 1;
             let mut next = || {
@@ -44,10 +43,14 @@ mod tests {
             }
             let check = |modules: &Modules| {
                 for m in 0..modules.names.len() as u32 {
-                    let expected: FxHashSet<_> = modules.effective_imports(m).into_iter().filter(|e| e.is_exported).map(|e| e.module).collect();
+                    let expected: FxHashMap<_, _> = modules.effective_imports(m).into_iter().map(|e| (e.module, e)).collect();
                     let visible = modules.visible(m);
                     for dep in 0..modules.names.len() as u32 {
-                        assert_eq!(modules.is_module(m) && dep != m && visible.exports(dep), expected.contains(&dep), "seed {seed}, root {m}, import {dep}");
+                        let entry = expected.get(&dep);
+                        let flags = (visible.contains(dep), visible.private(dep), visible.exports(dep));
+                        let header = (entry.is_some_and(|e| e.has_data), entry.is_some_and(|e| e.has_data && e.import_all),
+                            entry.is_some_and(|e| e.is_exported));
+                        assert_eq!(flags, if dep == m { (true, true, true) } else { header }, "seed {seed}, root {m}, import {dep}");
                     }
                 }
             };
@@ -131,7 +134,7 @@ mod tests {
     #[test]
     fn unread_dependency_axiom_views_are_shared_by_saved_branches() {
         let original = Const { name: Name(7), lparams: vec![Name(8)], ty: crate::expr::Expr(9),
-            kind: Kind::Thm { value: crate::expr::Expr(10) }, unsafe_: true };
+            kind: Kind::Thm { value: crate::expr::Expr(10), all: crate::env::Block::Alone }, unsafe_: true };
         let mut current = Axioms::from_indices([0]);
         let saved = current.clone();
         assert!(current.contains_key(&0));
@@ -154,7 +157,7 @@ mod tests {
         let mut st = Store::empty();
         let mut env = Env::new(vec![]);
         env.push(Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
-            kind: Kind::Thm { value: st.prop() }, unsafe_: false });
+            kind: Kind::Thm { value: st.prop(), all: crate::env::Block::Alone }, unsafe_: false });
         std::fs::write(dir.join("modules.txt"), "Origin\nRealizing\nPublic\nAll\n").unwrap();
         std::fs::write(dir.join("imports.txt"), "\n0p\n1p\n0pa\n").unwrap();
         let recs = [1, 1, 1, 1].map(|n| crate::env::ModuleRec { hash: 0, bounds: [0, 0, 0, 0, 0, 0, 0, n] });
@@ -230,9 +233,9 @@ mod tests {
         assert_eq!(replacement, 64);
         {
             let cached = modules.closures.borrow();
-            assert_eq!(cached.get(&(dependency, true, true)), Some(&dependency_view));
-            assert_eq!(cached.get(&(unrelated, true, true)), Some(&unrelated_view));
-            assert!(!cached.contains_key(&(importer, true, true)));
+            assert_eq!(cached.get(&(dependency, ImportAccess::All, true)), Some(&dependency_view));
+            assert_eq!(cached.get(&(unrelated, ImportAccess::All, true)), Some(&unrelated_view));
+            assert!(!cached.contains_key(&(importer, ImportAccess::All, true)));
         }
         let actual = [dependency, importer, unrelated, replacement].map(|m| modules.visible(m));
         assert!(actual[1].contains(replacement));
@@ -390,18 +393,21 @@ mod tests {
                 for (m, v) in &records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); replay.add_record(&mut st.names, &r, *m); }
                 replay.view(&st.names, |m, private| m == ALWAYS || modules.sees_entry(&visible, m, || private));
                 assert_eq!(info.aliases, replay.aliases);
-                assert_eq!(info.inst_index, replay.inst_index);
                 assert_eq!(info.namespaces, replay.namespaces);
                 let red = st.names.of("red");
                 assert_eq!(info.red.get(&red), replay.red.get(&red));
                 assert!(info.red.get(&red).is_some());
-                for &i in info.inst_index.values() {
-                    assert_eq!(info.instance_priority(i), replay.instances[i as usize].prio);
+                for entry in info.instances.iter() {
+                    let slot = info.inst_index.get(&entry.name);
+                    assert_eq!(slot, replay.inst_index.get(&entry.name));
+                    if let Some(i) = slot {
+                        assert_eq!(info.instance_priority(i), replay.instances[i as usize].prio);
+                    }
                 }
                 let first_public = info.instances.iter().position(|e| e.name == public).unwrap();
                 assert_eq!(info.instance_priority(first_public as u32), replay.instances[first_public].prio);
-                assert_eq!(info.inst_index.contains_key(&private), m != b);
-                assert!(info.inst_index.contains_key(&public));
+                assert_eq!(info.inst_index.get(&private).is_some(), m != b);
+                assert!(info.inst_index.get(&public).is_some());
             }
         }
         // Project sources arrive as the build proceeds; retiring cached prefixes must preserve their replay.
@@ -428,7 +434,9 @@ mod tests {
             for (source, v) in &built_records { let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record"); replay.add_record(&mut st.names, &r, *source); }
             replay.view(&st.names, |source, private| source == ALWAYS || modules.sees_entry(&visible, source, || private));
             assert_eq!(project.aliases, replay.aliases);
-            assert_eq!(project.inst_index, replay.inst_index);
+            for entry in project.instances.iter() {
+                assert_eq!(project.inst_index.get(&entry.name), replay.inst_index.get(&entry.name));
+            }
             let first_public = project.instances.iter().position(|e| e.name == public).unwrap();
             assert_eq!(project.instance_priority(first_public as u32), replay.instances[first_public].prio);
         }
@@ -454,7 +462,7 @@ mod tests {
         let only_origin = st.names.of("OnlyOrigin");
         let all_origin = st.names.of("AllOrigin");
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
-            kind: Kind::Thm { value: st.prop() }, unsafe_: false };
+            kind: Kind::Thm { value: st.prop(), all: crate::env::Block::Alone }, unsafe_: false };
         let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let a = modules.add_module(origin, &[], true);
@@ -483,7 +491,7 @@ mod tests {
     fn realization_replay_replaces_only_its_owners_public_view() {
         let mut st = Store::empty();
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty: st.prop(),
-            kind: Kind::Thm { value: st.prop() }, unsafe_: false };
+            kind: Kind::Thm { value: st.prop(), all: crate::env::Block::Alone }, unsafe_: false };
         let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let origin = modules.add_module(st.names.of("Origin"), &[], true);
@@ -510,7 +518,7 @@ mod tests {
         let nat = st.names.of("Nat");
         let ty = st.cnst(nat, &[]);
         let c = Const { name: st.names.of("Origin.realized"), lparams: vec![], ty,
-            kind: Kind::Def { value: st.nat_lit(0), hints: crate::env::Hints::Abbrev }, unsafe_: false };
+            kind: Kind::Def { value: st.nat_lit(0), hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false };
         let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
             is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
         let origin = modules.add_module(st.names.of("Origin"), &[], true);
@@ -579,6 +587,21 @@ impl ModuleSet {
     #[inline]
     pub fn exports(&self, m: u32) -> bool {
         has(&self.exported, m)
+    }
+}
+
+/// Access to declarations along an import path. The root's private import level applies transitively.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ImportAccess { Exported, All, Legacy }
+
+impl ImportAccess {
+    fn through(self, edge: &Import) -> Option<Self> {
+        match self {
+            Self::Legacy => Some(Self::Legacy),
+            Self::All if edge.all => Some(Self::All),
+            Self::All => Some(Self::Exported),
+            Self::Exported => edge.public.then_some(Self::Exported),
+        }
     }
 }
 
@@ -714,7 +737,7 @@ impl Axioms {
 pub struct Modules {
     /// The module the current declarations are of (`Meta::enter_module`).
     pub current: Option<u32>,
-    closures: std::rc::Rc<std::cell::RefCell<im::HashMap<(u32, bool, bool), ModuleSet, rustc_hash::FxBuildHasher>>>,
+    closures: std::rc::Rc<std::cell::RefCell<im::HashMap<(u32, ImportAccess, bool), ModuleSet, rustc_hash::FxBuildHasher>>>,
     names: crate::shared::Shared<Vec<Name>>,
     by_name: crate::shared::Shared<FxHashMap<Name, u32>>,
     imports: crate::shared::Shared<Vec<crate::shared::Shared<Vec<Import>>>>,
@@ -747,8 +770,28 @@ struct SavedModules {
 impl Modules {
     /// Dependency visibility cached inside the build's binary- and input-keyed snapshot lease.
     pub(crate) fn load_cached(dir: &Path, names: &mut Names, env: &Env) -> Modules {
-        let path = dir.join("module-visibility.bin");
-        match std::fs::read(&path) {
+        Self::cached(&dir.join("module-visibility.bin"), dir, names, env)
+    }
+    /// The modules of the snapshot in `dir` (`modules.txt`, `imports.txt` and `visibility.jsonl` from the export,
+    /// `modules.bin` from build-env), whose environment is `env`: read once per snapshot and binary on a machine and
+    /// kept in its cache (`startup/`, by the identities of the snapshot's files and the binary).
+    pub fn load(dir: &Path, names: &mut Names, env: &Env) -> Modules {
+        let mut files: Vec<_> = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .filter_map(|e| e.ok()).filter(|e| e.file_type().is_ok_and(|t| t.is_file())).collect();
+        files.sort_by_key(|e| e.file_name());
+        let mut h = blake3::Hasher::new();
+        h.update(env!("LEAP_BUILD_ID").as_bytes());
+        for f in files {
+            let m = f.metadata().unwrap_or_else(|e| panic!("{}: {e}", f.path().display()));
+            h.update(f.file_name().as_encoded_bytes());
+            h.update(&lean_rt::region::file_identity(&m));
+        }
+        let cache = crate::elab::lean_meta::cache_dir().join("startup").join(lean_rt::native::hex(&h.finalize().as_bytes()[..16]));
+        std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
+        Self::cached(&cache.join("module-visibility.bin"), dir, names, env)
+    }
+    fn cached(path: &Path, dir: &Path, names: &mut Names, env: &Env) -> Modules {
+        match std::fs::read(path) {
             Ok(bytes) => {
                 let saved: SavedModules = bincode::deserialize(&bytes).expect("dependency module visibility");
                 saved.added_names.restore(names);
@@ -760,25 +803,19 @@ impl Modules {
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let first = names.len();
-                let modules = Self::read::<true>(dir, names, env);
+                let modules = Self::read(dir, names, env);
                 let saved = SavedModules { added_names: NameDelta::capture(names, first), names: modules.names, imports: modules.imports,
                     is_module: modules.is_module, of_const: modules.of_const, form: modules.form,
                     axioms: modules.axioms.keys().collect(), adopted: modules.adopted };
-                crate::env::replace(&path, &bincode::serialize(&saved).expect("serialize dependency visibility")).expect("save dependency visibility");
+                crate::env::replace(path, &bincode::serialize(&saved).expect("serialize dependency visibility")).expect("save dependency visibility");
                 Modules { names: saved.names, imports: saved.imports, is_module: saved.is_module, of_const: saved.of_const,
                     form: saved.form, adopted: saved.adopted, ..modules }
             }
             Err(e) => panic!("{}: {e}", path.display()),
         }
     }
-    /// The modules of the snapshot in `dir` (`modules.txt`, `imports.txt` and `visibility.jsonl` from the export,
-    /// `modules.bin` from build-env), whose environment is `env`.
-    pub fn load(dir: &Path, names: &mut Names, env: &Env) -> Modules {
-        Self::read::<false>(dir, names, env)
-    }
-    /// A declaration replay imports its entire snapshot; a file build materializes dependency axiom
-    /// views only as the selected modules read them.
-    fn read<const LAZY_AXIOMS: bool>(dir: &Path, names: &mut Names, env: &Env) -> Modules {
+    /// Dependency axiom views are made only as the modules read them.
+    fn read(dir: &Path, names: &mut Names, env: &Env) -> Modules {
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
         let module_names: Vec<Name> = read("modules.txt").lines().map(|m| names.of(m)).collect();
         let by_name = module_names.iter().enumerate().map(|(i, &m)| (m, i as u32)).collect();
@@ -807,7 +844,6 @@ impl Modules {
         }
         let mut is_module = Vec::new();
         let mut form = vec![Exported::AsIs; of_const.len()];
-        let mut axioms = FxHashMap::default();
         let mut deferred_axioms = rustc_hash::FxHashSet::default();
         // The constants several modules have: each later module's, exported as its visibility says.
         let mut adopted: FxHashMap<u32, Vec<(u32, Exported)>> = FxHashMap::default();
@@ -829,15 +865,14 @@ impl Modules {
                         continue;
                     }
                     if f == Exported::Axiom {
-                        if LAZY_AXIOMS { deferred_axioms.insert(i as u32); }
-                        else { axioms.entry(i as u32).or_insert_with(|| Const { kind: Kind::Axiom, ..env.at(i).clone() }); }
+                        deferred_axioms.insert(i as u32);
                     }
                 }
             }
         }
         assert_eq!(is_module.len(), imports.len(), "visibility.jsonl and imports.txt of different exports");
         let by_module = Self::index_constants(of_const.iter().copied());
-        Modules { current: None, closures: Default::default(), names: module_names.into(), by_name, imports: imports.into(), is_module: is_module.into(), of_const: of_const.into(), by_module, form: form.into(), axioms: if LAZY_AXIOMS { Axioms::from_indices(deferred_axioms) } else { axioms.into() }, adopted: adopted.into() }
+        Modules { current: None, closures: Default::default(), names: module_names.into(), by_name, imports: imports.into(), is_module: is_module.into(), of_const: of_const.into(), by_module, form: form.into(), axioms: Axioms::from_indices(deferred_axioms), adopted: adopted.into() }
     }
     fn index_constants(owners: impl Iterator<Item = u32>) -> im::HashMap<u32, crate::shared::AppendVec<u32>, rustc_hash::FxBuildHasher> {
         let mut by_module = FxHashMap::<u32, Vec<u32>>::default();
@@ -1150,16 +1185,16 @@ impl Modules {
             Exported::Absent => None,
         }
     }
-    /// What a build of module `m` sees: `importModulesCore` at the exported level from `import all m`, with a module
-    /// reached again visited again when it is reached with more.
+    /// The declaration view of a file, including the declarations added by the file itself.
     pub fn visible(&self, m: u32) -> ModuleSet {
-        self.import_closure(m, true, true)
+        let access = if self.is_module(m) { ImportAccess::All } else { ImportAccess::Legacy };
+        self.import_closure(m, access, true)
     }
-    fn import_closure(&self, m: u32, all: bool, exported: bool) -> ModuleSet {
-        let key = (m, all, exported);
+    fn import_closure(&self, m: u32, level: ImportAccess, exported: bool) -> ModuleSet {
+        let key = (m, level, exported);
         if let Some(s) = self.closures.borrow().get(&key) { return s.clone(); }
         let mut access = vec![0; m as usize / 32 + 1];
-        access[m as usize / 32] = (if all { 3 } else { 1 }) << (2 * (m % 32));
+        access[m as usize / 32] = (if level == ImportAccess::Exported { 1 } else { 3 }) << (2 * (m % 32));
         let mut public = Vec::new();
         if exported {
             public.resize(m as usize / 64 + 1, 0);
@@ -1167,8 +1202,8 @@ impl Modules {
         }
         let mut s = ModuleSet { access: access.into(), exported: public.into() };
         for i in &self.imports[m as usize] {
-            if !i.public && !all { continue; }
-            let child = self.import_closure(i.module, all && i.all, exported && i.public);
+            let Some(child_level) = level.through(i) else { continue };
+            let child = self.import_closure(i.module, child_level, exported && level != ImportAccess::Legacy && i.public);
             for (dest, src) in [(&mut s.access, &child.access), (&mut s.exported, &child.exported)] {
                 if dest.len() < src.len() { dest.resize(src.len(), 0); }
                 for (a, b) in dest.iter_mut().zip(src) { *a |= b; }

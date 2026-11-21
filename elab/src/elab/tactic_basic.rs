@@ -217,15 +217,13 @@ impl<C: Core> Elab<C> {
                 self.m.set_mvar_user_name(g, Name::ANON);
             }
             let mut gs = vec![g];
-            self.eval_tactic(&tac, &mut gs)?;
-            self.prune(&mut gs);
             if closed {
-                if let Some(&g) = gs.first() {
-                    let ty = self.m.mdecl(g).ty;
-                    let ty = self.m.instantiate_mvars(ty);
-                    return err(format!("unsolved goals: {}", self.show(ty)));
-                }
+                // `withCaseRef arr tac <| closeUsingOrAdmit (evalTactic tac)`.
+                let r = Syntax::node(self.k.null, vec![stx.arg(2), tac.clone()]);
+                self.with_ref(&r, |me| me.close_using_or_admit(&mut gs, |me, gs| me.eval_tactic(&tac, gs)))?;
             } else {
+                self.eval_tactic(&tac, &mut gs)?;
+                self.prune(&mut gs);
                 if let [remaining] = gs.as_slice() {
                     self.m.set_mvar_user_name(*remaining, original_tag);
                 }
@@ -478,7 +476,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `deltaTarget`: the main target delta-expanded (`replaceTargetDefEq`), or an error if unchanged.
-    fn delta_target(&mut self, cs: &[Name], names: &str, goals: &mut Goals) -> R<()> {
+    pub(super) fn delta_target(&mut self, cs: &[Name], names: &str, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let target = self.goal_type(g);
         let new = self.delta_expand(target, cs, &mut Default::default());
@@ -874,12 +872,17 @@ impl<C: Core> Elab<C> {
     /// The goals `name : p ⊢ target` and `name : ¬p ⊢ target` of goal `g`, by `dite p` at `p`'s
     /// `Decidable` instance, else `Classical.propDecidable`.
     pub(super) fn by_cases_core(&mut self, g: u32, p: Expr, name: Name, tags: (Name, Name)) -> R<(u32, u32)> {
-        let target = self.goal_type(g);
+        self.goal_type(g);
         let dec = self.mk_const_app("Decidable", &[], &[p]);
         let inst = match self.m.synth_instance(dec)? {
             Some(i) => i,
             None => self.mk_const_app("Classical.propDecidable", &[], &[p]),
         };
+        self.by_cases_dec(g, p, inst, name, tags)
+    }
+
+    pub(super) fn by_cases_dec(&mut self, g: u32, p: Expr, inst: Expr, name: Name, tags: (Name, Name)) -> R<(u32, u32)> {
+        let target = self.goal_type(g);
         let u = self.m.get_level(target)?;
         let lctx = self.m.lctx();
         let branch = |me: &mut Self, ty: Expr, tag: Name| -> R<(Expr, u32)> {
@@ -1116,6 +1119,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `MVarId.contradictionCore` with the default configuration: whether `g` was closed.
     pub(super) fn contradiction_core(&mut self, g: u32) -> R<bool> {
+        self.contradiction_with_gen_diseq(g, false)
+    }
+
+    pub(super) fn contradiction_with_gen_diseq(&mut self, g: u32, gen_diseq: bool) -> R<bool> {
         let target = self.goal_type(g);
         let u = self.m.get_level(target)?;
         if let Some(p) = self.nested_false_elim(target) {
@@ -1203,6 +1210,13 @@ impl<C: Core> Elab<C> {
                 }
                 self.m.restore(s);
             }
+            if gen_diseq && self.is_eqn_thm_hypothesis(t)
+                && let Some(proof) = self.with_new_mctx_depth(|me| me.process_gen_diseq(h, t))?
+            {
+                let v = self.mk_const_app("False.elim", &[u], &[target, proof]);
+                self.m.assign(g, v);
+                return Ok(true);
+            }
             // `(h : T)` for an inductive `T` without constructors or with indices.
             if !is_eq && !is_heq && self.elim_empty_candidate(t) {
                 let s = self.save_elab();
@@ -1216,6 +1230,31 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(false)
+    }
+
+    /// Instantiate a generalized disequality, using reflexivity only for equalities without forward dependencies.
+    fn process_gen_diseq(&mut self, h: Expr, ty: Expr) -> R<Option<Expr>> {
+        let (args, _) = self.forall_meta_telescope(ty);
+        let mut ty = ty;
+        for &arg in &args {
+            let E::Pi(_, _, _, body) = self.m.st_ref().get(ty) else { unreachable!() };
+            if !self.m.st_ref().has_loose_bvar(body, 0) {
+                let domain = self.m.infer(arg)?;
+                let refl = if let Some((_, lhs, _)) = self.match_eq(domain) {
+                    self.mk_eq_refl(lhs)?
+                } else if let Some((_, lhs, _, _)) = self.match_heq(domain) {
+                    self.mk_heq_refl(lhs)?
+                } else {
+                    ty = body;
+                    continue;
+                };
+                if !self.m.is_def_eq(arg, refl)? { return Ok(None); }
+            }
+            ty = body;
+        }
+        let proof = self.m.st().apps(h, &args);
+        let proof = self.m.instantiate_mvars(proof);
+        Ok((!self.has_assignable_mvar_in(proof)).then_some(proof))
     }
 
     /// Lean's `ElimEmptyInductive.elim`: `cases` on `x` leaves only goals with a field that is itself eliminated.

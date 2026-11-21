@@ -50,8 +50,15 @@ impl Meta {
             }
             let Some((keys, class)) = self.local_instance_keys(n) else { continue };
             if self.env.get(n).is_none() { continue }
-            // The attribute computed this order when it was applied (`Elab::add_instance`).
-            let synth_order = std::rc::Rc::new(self.compute_synth_order(n).expect("a local instance's synthesis order").order);
+            let saved = self.save();
+            let lctx = self.lctx;
+            self.enter_depth();
+            let order = self.compute_synth_order(n, false, false);
+            self.exit_depth();
+            self.lctx = lctx;
+            self.restore(saved);
+            let Ok(super::synth_order::SynthOrder::Ready { order, .. }) = order else { continue };
+            let synth_order = std::rc::Rc::new(order);
             let i = self.info.instances.len() as u32;
             self.info.instances.push(crate::info::InstEntry { name: n, class, prio, synth_order, scope: None, module: crate::info::ALWAYS });
             self.push_instance_lparams(n);

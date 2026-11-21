@@ -345,6 +345,50 @@ pub struct Fun<H: Host> {
     pub native: Option<crate::native::NativeFn>,
 }
 
+/// IR function IDs address the imported directory followed by declarations linked during execution.
+/// Adding a declaration leaves the much larger imported table in place.
+pub struct Functions<H: Host> {
+    imported: Box<[Fun<H>]>,
+    added: Vec<Fun<H>>,
+}
+
+impl<H: Host> Functions<H> {
+    fn new() -> Self { Self { imported: Box::default(), added: Vec::new() } }
+
+    pub(crate) fn reserve_imports(&mut self, count: usize) {
+        debug_assert!(self.is_empty());
+        self.added.reserve_exact(count);
+    }
+
+    pub(crate) fn finish_imports(&mut self) {
+        debug_assert!(self.imported.is_empty());
+        self.imported = std::mem::take(&mut self.added).into_boxed_slice();
+    }
+
+    pub fn len(&self) -> usize { self.imported.len() + self.added.len() }
+    pub fn is_empty(&self) -> bool { self.imported.is_empty() && self.added.is_empty() }
+    pub fn iter(&self) -> impl Iterator<Item = &Fun<H>> {
+        self.imported.iter().chain(&self.added)
+    }
+}
+
+impl<H: Host> std::ops::Index<usize> for Functions<H> {
+    type Output = Fun<H>;
+    #[inline]
+    fn index(&self, id: usize) -> &Fun<H> {
+        let n = self.imported.len();
+        if id < n { &self.imported[id] } else { &self.added[id - n] }
+    }
+}
+
+impl<H: Host> std::ops::IndexMut<usize> for Functions<H> {
+    #[inline]
+    fn index_mut(&mut self, id: usize) -> &mut Fun<H> {
+        let n = self.imported.len();
+        if id < n { &mut self.imported[id] } else { &mut self.added[id - n] }
+    }
+}
+
 /// What the interpreter asks of its host: the meaning of external objects (store handles).
 pub trait Host: Sized {
     /// Native context in which newly allocated mutable cells may retain external handles.
@@ -356,6 +400,8 @@ pub trait Host: Sized {
     fn ext_proj(rt: &mut Rt<Self>, o: O, i: usize) -> R<O>;
     /// The scalar at `sproj[n, off]` of an external object.
     fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> R<u64>;
+    /// The plain Lean value (owned) external object `o` stands for, as a compacted region stores it.
+    fn ext_value(_: &mut Rt<Self>, _o: O) -> R<O> { trap("an external object has no plain value") }
     /// The IR of function `f`, which the runtime does not have, added with [`Rt::add_decl`]: whether it was.
     fn resolve(_: &mut Rt<Self>, _f: u32) -> R<bool> {
         Ok(false)
@@ -393,6 +439,10 @@ pub trait Host: Sized {
     fn task_begin(_: &mut Rt<Self>, _isolated: bool) {}
     /// The task's action has ended.
     fn task_end(_: &mut Rt<Self>) {}
+    /// What Lean code writes to the process's standard output (`fd` 1) or error (2).
+    fn console(_: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
+        crate::prims::io::write_process(fd, b)
+    }
 }
 
 /// Primitives by the text of their name, as `name_string` prints it, found from a name object without building the
@@ -574,7 +624,7 @@ fn core_builtin(mut n: O) -> Option<Bi> {
 }
 
 pub struct Rt<H: Host> {
-    pub fns: Vec<Fun<H>>,
+    pub fns: Functions<H>,
     /// Typed primitives whose signatures disagree with the declarations added since [`Rt::refuse_signature_errors`].
     signature_errors: Vec<String>,
     by_name: FxHashMap<NameKey, u32>,
@@ -619,6 +669,8 @@ pub struct Rt<H: Host> {
     pub init_order: Vec<u32>,
     /// Open files and child processes.
     pub io: crate::prims::io::Io,
+    /// The pending tasks' dependents.
+    pub tasks: crate::prims::sys::Tasks,
     /// Native code, once loaded.
     pub(crate) native: Option<Box<crate::native::State>>,
     /// Prepared code kept across runs ([`Rt::open_prepared`]).
@@ -627,7 +679,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Vec::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), native: None, prepared: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: FxHashMap::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None }
     }
 
     #[inline]
@@ -679,6 +731,14 @@ impl<H: Host> Rt<H> {
         assert!(self.fns.is_empty(), "override {name} registered after the IR");
         self.register_suffixes(name);
         self.overrides.insert(name, f, own);
+    }
+
+    /// Replace the function `name` by a typed primitive, whose signature [`Rt::add_decl`] checks against the IR
+    /// declaration, before the IR is added.
+    pub fn over_typed(&mut self, name: &str, f: crate::typed::Typed<H>) {
+        assert!(self.fns.is_empty(), "override {name} registered after the IR");
+        self.register_suffixes(name);
+        self.overrides.insert(name, f.imp, Own::Typed(f.sig));
     }
 
     /// Replace the function `name` and each of its specializations by a primitive, before the IR is added. The
@@ -874,7 +934,7 @@ impl<H: Host> Rt<H> {
     }
 
     pub(crate) fn install_head(&mut self, name: O, head: Option<Head>, kind: Kind<H>, host: bool) {
-        self.fns.push(Fun { name, primitive_builtin: Default::default(), head, kind, code: None, host, native: None });
+        self.fns.added.push(Fun { name, primitive_builtin: Default::default(), head, kind, code: None, host, native: None });
         self.entry.push(Entry::Slow);
     }
 
@@ -1219,6 +1279,11 @@ impl<H: Host> Rt<H> {
                 r
             }
             Kind::Missing => {
+                // A declaration with an initializer (`[init]`, as `initialize` makes) is its initializer's value,
+                // whatever its IR: the compiler makes it an `extern` without entries.
+                if args.is_empty() && self.inits.contains_key(&f) {
+                    return self.constant(f);
+                }
                 if fun.head.is_none() && H::resolve(self, f)? {
                     return self.call_checked(f, args);
                 }
@@ -2524,12 +2589,16 @@ mod tests {
         assert_ne!(first, second);
         let mut linked = Rt::new(TestHost);
         for name in [a, b] { linked.install_head(name, None, Kind::Ir, false); }
-        linked.imported_names = crate::load::FunctionIndex::new(&rt.fns);
+        linked.fns.finish_imports();
+        let imported = &linked.fns[first as usize] as *const _;
+        linked.imported_names = crate::load::FunctionIndex::new(&linked.fns);
         assert_eq!(linked.fun_id(a), first);
         assert_eq!(linked.fun_id(b), second);
         let c = mk_name("Cache.third");
         assert_eq!(linked.fun_id(c), 2);
         assert_eq!(linked.find(c), Some(2));
+        assert!(std::ptr::eq(imported, &linked.fns[first as usize]));
+        assert_eq!(linked.fns[2].name, c);
         drop(linked);
         drop(rt);
         for name in [a, b, c] { dec(name); }

@@ -98,6 +98,40 @@ pub fn check_live(o: O, what: &str) {
 pub unsafe fn other(o: O) -> u8 {
     unsafe { (*o).other }
 }
+/// The top bit of `m_other` on an array, scalar array or string: the linearity mark `markLinear` sets. Every copy of
+/// a marked value is marked; copying a shared marked value is an error under `LEAN_ABORT_ON_NONLINEAR`.
+pub const LINEAR_MARK: u8 = 0x80;
+#[inline(always)]
+pub unsafe fn is_marked_linear(o: O) -> bool {
+    unsafe { (*o).other & LINEAR_MARK != 0 }
+}
+/// Mark `o`, which must be exclusive, linear.
+#[inline(always)]
+pub unsafe fn set_linear_mark(o: O) {
+    unsafe { (*o).other |= LINEAR_MARK }
+}
+/// Give `copy`, a fresh copy of `src`, `src`'s linearity mark.
+#[inline(always)]
+pub unsafe fn carry_linear_mark(src: O, copy: O) {
+    unsafe {
+        if is_marked_linear(src) {
+            set_linear_mark(copy);
+        }
+    }
+}
+/// Check that `src`, about to be copied because it is shared, is not marked linear (`what` names its kind), when
+/// `LEAN_ABORT_ON_NONLINEAR` asks for the check.
+pub unsafe fn check_linear(src: O, what: &str) {
+    if unsafe { is_marked_linear(src) } && std::env::var_os("LEAN_ABORT_ON_NONLINEAR").is_some() {
+        eprintln!("INTERNAL PANIC: {what} was used non-linearly");
+        std::process::exit(1);
+    }
+}
+/// The element size of a scalar array.
+#[inline(always)]
+pub unsafe fn sarray_elem(o: O) -> usize {
+    unsafe { ((*o).other & !LINEAR_MARK) as usize }
+}
 /// `lean_obj_tag`: the constructor index of a boxed scalar or an object.
 #[inline(always)]
 pub fn obj_tag(o: O) -> usize {
@@ -895,38 +929,21 @@ pub fn dec(o: O) {
         check_live(o, "dec");
         watch(o, "dec");
         unsafe {
-            if (*o).rc > 1 {
-                (*o).rc -= 1;
-            } else if (*o).rc == 1 {
-                free_unique(o);
+            if release_ref(o) {
+                destroy(o);
             }
         }
     }
 }
 
-/// Free `o` (reference count 1): directly when it is a small constructor whose fields all outlive it, the common case,
-/// else through [`free_rec`].
-#[inline(never)]
-unsafe fn free_unique(o: O) {
-    #[cfg(not(feature = "rc-check"))]
+/// Release one edge to a heap object and report whether its final owner released it.
+#[inline(always)]
+unsafe fn release_ref(o: O) -> bool {
     unsafe {
-        let sz = (*o).cs_sz as usize;
-        if (*o).tag <= MAX_CTOR_TAG && sz <= SMALL {
-            let n = ctor_num_objs(o);
-            let last = |c: O| !is_scalar(c) && !c.is_null() && (*c).rc == 1;
-            if !(0..n).any(|i| last(ctor_get(o, i))) {
-                for i in 0..n {
-                    let c = ctor_get(o, i);
-                    if !is_scalar(c) && !c.is_null() && (*c).rc > 1 {
-                        (*c).rc -= 1;
-                    }
-                }
-                raw_free(o, sz);
-                return;
-            }
-        }
+        if (*o).rc <= 0 { return false; }
+        (*o).rc -= 1;
+        (*o).rc == 0
     }
-    unsafe { free_rec(o) }
 }
 /// `lean_is_exclusive`: the only reference, so that it may be updated in place.
 #[inline(always)]
@@ -996,7 +1013,7 @@ unsafe fn byte_size(o: O) -> usize {
         }
         match t {
             ARRAY => 24 + 8 * array_cap(o),
-            SCALAR_ARRAY => 24 + (*o).other as usize * array_cap(o),
+            SCALAR_ARRAY => 24 + sarray_elem(o) * array_cap(o),
             STRING => 32 + str_cap(o),
             CLOSURE => 24 + 8 * closure_fixed(o),
             PROMISE | REF | THUNK | TASK => if (*o).other == CELL_CONTEXT { 32 } else { 24 },
@@ -1007,9 +1024,9 @@ unsafe fn byte_size(o: O) -> usize {
     }
 }
 
-/// Free `o` (reference count 1) and release what it references.
-#[cold]
-unsafe fn free_rec(mut o: O) {
+/// Drain objects whose final reference has been released, including work added by finalizers.
+#[inline(never)]
+unsafe fn destroy(mut o: O) {
     struct Releases {
         pending: Vec<O>,
         draining: bool,
@@ -1044,14 +1061,8 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
     fn rel(c: O, todo: &mut Vec<O>) {
         check_live(c, "release of a field");
         watch(c, "release as a field");
-        if !is_scalar(c) && !c.is_null() {
-            unsafe {
-                if (*c).rc > 1 {
-                    (*c).rc -= 1;
-                } else if (*c).rc == 1 {
-                    todo.push(c);
-                }
-            }
+        if !is_scalar(c) && !c.is_null() && unsafe { release_ref(c) } {
+            todo.push(c);
         }
     }
     unsafe {
@@ -1075,7 +1086,10 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
                 PROMISE | REF | THUNK | TASK => {
                     if t == PROMISE {
                         let task = *cell_val(o);
-                        if (*cell_val(task)).is_null() { *cell_val(task) = bx(0); }
+                        if (*cell_val(task)).is_null() {
+                            *cell_val(task) = bx(0);
+                            DROPPED_PROMISES.with(|d| d.borrow_mut().push(task as usize));
+                        }
                     }
                     rel(*cell_val(o), todo);
                     rel(*cell_fun(o), todo);
@@ -1086,7 +1100,17 @@ unsafe fn release_children(o: O, todo: &mut Vec<O>) {
     }
 }
 
-/// Free the memory of `o` alone (the IR's `del`, and after `free_rec` released its children).
+thread_local! {
+    /// The tasks of promises dropped unresolved (resolved to `none`) since [`take_dropped_promises`], whose dependents
+    /// can run. An address is a key only: the task may be gone.
+    static DROPPED_PROMISES: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// The tasks of promises dropped since the last call.
+pub fn take_dropped_promises() -> Vec<usize> {
+    DROPPED_PROMISES.with(|d| std::mem::take(&mut *d.borrow_mut()))
+}
+
+/// Free the memory of `o` alone (the IR's `del`, and after `destroy` released its children).
 pub unsafe fn free_cell(o: O) {
     unsafe {
         if (*o).tag == MPZ {
@@ -1132,6 +1156,7 @@ pub unsafe fn copy_array(o: O, cap: usize) -> O {
     unsafe {
         let n = array_size(o);
         let r = alloc_array(n, cap.max(n));
+        carry_linear_mark(o, r);
         for i in 0..n {
             let x = array_get(o, i);
             inc(x);
@@ -1154,7 +1179,7 @@ mod tests {
 
     #[cfg(not(feature = "rc-check"))]
     #[test]
-    fn a_unique_constructor_frees_directly_or_with_its_last_children() {
+    fn a_constructor_releases_fields_and_recycles_its_cell() {
         unsafe {
             let shared = alloc_ctor(0, 0, 8);
             inc(shared);
@@ -1175,6 +1200,49 @@ mod tests {
             assert_eq!(*heads.add(2), shared_cell);
             assert_eq!(*heads.add(1), leaf_cell);
             assert_eq!(*heads.add(3), parent_cell);
+        }
+    }
+
+    #[test]
+    fn aliased_fields_release_each_reference_to_the_child() {
+        unsafe {
+            for n in [2, 7] {
+                for keep_child in [false, true] {
+                    for parent_tag in [0, CLOSURE, ARRAY] {
+                        let witness = alloc_ctor(0, 0, 0);
+                        inc(witness);
+                        let child = alloc_closure(0, 2, 1);
+                        *closure_args(child) = witness;
+                        inc_n(child, (n - 1) as u32 + u32::from(keep_child));
+
+                        let parent = match parent_tag {
+                            CLOSURE => {
+                                let p = alloc_closure(0, n as u16 + 1, n as u16);
+                                for i in 0..n { *closure_args(p).add(i) = child; }
+                                p
+                            }
+                            ARRAY => {
+                                let p = alloc_array(n, n);
+                                for i in 0..n { *array_data(p).add(i) = child; }
+                                p
+                            }
+                            _ => {
+                                let p = alloc_ctor(0, n, 0);
+                                for i in 0..n { ctor_set(p, i, child); }
+                                p
+                            }
+                        };
+                        dec(parent);
+                        if keep_child {
+                            assert_eq!((*child).rc, 1);
+                            assert_eq!((*witness).rc, 2);
+                            dec(child);
+                        }
+                        assert_eq!((*witness).rc, 1);
+                        dec(witness);
+                    }
+                }
+            }
         }
     }
 

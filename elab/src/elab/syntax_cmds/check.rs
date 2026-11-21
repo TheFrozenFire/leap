@@ -199,7 +199,7 @@ fn same(e: &Elab<crate::meta::Meta>, ours: &Const) -> Result<(), String> {
         return Err("universe parameters".into());
     }
     match (&stock.kind, &ours.kind) {
-        (crate::env::Kind::Def { value: a, hints: ha }, crate::env::Kind::Def { value: b, hints: hb }) => {
+        (crate::env::Kind::Def { value: a, hints: ha, .. }, crate::env::Kind::Def { value: b, hints: hb, .. }) => {
             if !alpha_eq(&e.m.st, *a, *b, &mut FxHashSet::default()) {
                 let (x, y) = first_diff(&e.m.st, *a, *b);
                 let show = |t| crate::pp::pp(&e.m, t, 6).chars().take(300).collect::<String>();

@@ -40,8 +40,12 @@ pub enum Info {
     Tactic { elaborator: Elaborator, stx: Syntax, goals_before: Vec<u32>, goals_after: Vec<u32> },
     /// `MacroExpansionInfo`.
     MacroExpansion { lctx: Ctx, stx: Syntax, output: Syntax },
+    /// `CompletionInfo.fieldId` for a structure literal field.
+    FieldCompletion { stx: Syntax, name: Name, lctx: Ctx, structure: Name },
     /// `FieldInfo`.
     Field { proj: Name, field: Name, lctx: Ctx, val: Expr, stx: Syntax },
+    /// An inherited field whose default is redeclared.
+    FieldRedecl { stx: Syntax },
     /// `FVarAliasInfo`: free variable `id` stands for `base`.
     FVarAlias { user_name: Name, id: u32, base: u32 },
     /// `Term.BodyInfo` (a `CustomInfo`): a definition's body, `None` when it failed to elaborate.
@@ -248,7 +252,10 @@ impl<C: Core> Elab<C> {
     /// `withMacroExpansionInfo`.
     pub(crate) fn with_macro_expansion_info<T>(&mut self, stx: &Syntax, output: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let (stx, output) = (stx.clone(), output.clone());
-        self.with_info_tree_context(f, |me, cs| Tree::Node(Info::MacroExpansion { lctx: me.m.lctx(), stx, output }, cs))
+        self.term_reader.expansions.push_back((stx.clone(), output.clone()));
+        let r = self.with_info_tree_context(f, |me, cs| Tree::Node(Info::MacroExpansion { lctx: me.m.lctx(), stx, output }, cs));
+        self.term_reader.expansions.pop_back();
+        r
     }
 
     /// `isTacticOrPostponedHole?`: the metavariable `e` is when a tactic block or a postponed term fills it later.
@@ -323,6 +330,35 @@ impl<C: Core> Elab<C> {
             Made::Node(i) => Tree::Node(i, Vec::new()),
             Made::Hole(m) => Tree::Hole(m),
         });
+    }
+
+    /// `addPreDefInfo` and the other `addTermInfo' ref (← mkConstWithLevelParams decl) (isBinder := true)`: `stx`
+    /// binds the constant `decl`, in a saved context (`withSaveInfoContext`) when `save`.
+    pub(crate) fn add_decl_binder_info(&mut self, stx: &Syntax, decl: Name, save: bool) -> R<()> {
+        let Some(c) = self.m.find(decl) else { return Ok(()) };
+        let lparams = c.lparams.clone();
+        let us: Vec<_> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let e = self.m.st().cnst(decl, &us);
+        let add = |me: &mut Self| {
+            me.add_term_info(stx, e, None, None, Elaborator::Anonymous, true);
+            Ok(())
+        };
+        if save { self.with_save_info_context(add) } else { add(self) }
+    }
+
+    /// `getDeclarationSelectionRef`: a declaration's name (`declId`, an instance's name when it has one), else its
+    /// keyword.
+    pub(crate) fn declaration_selection_ref(&self, d: &Syntax) -> Syntax {
+        if d.kind() == self.k.instance {
+            return if d.arg(3).nargs() > 0 { d.arg(3).arg(0) } else { d.arg(1) };
+        }
+        if d.arg(1).arg(0).is_ident() {
+            d.arg(1).arg(0)
+        } else if d.arg(1).is_ident() {
+            d.arg(1)
+        } else {
+            d.arg(0)
+        }
     }
 
     /// `Term.addLocalVarInfo`: `stx` binds the free variable `x`.

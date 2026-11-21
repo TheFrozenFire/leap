@@ -5,7 +5,7 @@
 //! entries, local macros) stay the native scope's of the same depth, or are the enclosing scope's for a new one.
 use super::{syntax, MetaHost};
 use crate::core::Core;
-use crate::elab::{OpenDecl, Scope, command::OuterScope};
+use crate::elab::{Elab, OpenDecl, Scope, command::OuterScope};
 use crate::name::Name;
 use lean_rt::{interp::{R, Rt}, obj::*};
 
@@ -50,7 +50,8 @@ pub(super) fn open_decls<C: Core>(h: &mut H<C>, opens: &[OpenDecl]) -> O {
     l
 }
 
-fn names_of<C: Core>(h: &mut H<C>, mut l: O) -> Vec<Name> {
+/// The names of the Lean `List Name` `l` (borrowed).
+pub(super) fn names_of<C: Core>(h: &mut H<C>, mut l: O) -> Vec<Name> {
     let mut out = Vec::new();
     while !is_scalar(l) {
         out.push(syntax::native_name(h, unsafe { ctor_get(l, 0) }));
@@ -68,7 +69,7 @@ fn header_string<C: Core>(h: &mut H<C>, header: Name) -> String {
 fn to_lean<C: Core>(rt: &mut Rt<H<C>>, header: Name, scope: &Scope) -> R<O> {
     let f = rt.find_str("Leap.mkScope").expect("Leap.mkScope");
     let h = header_string(&mut rt.host, header);
-    let opts = super::options::of_scope(rt, scope.options.clone())?;
+    let opts = super::options::of_scope(rt, &scope.options)?;
     let ns = syntax::lean_name(&mut rt.host, scope.ns);
     let opens = open_decls(&mut rt.host, &scope.opens);
     let levels = super::frame::encode_levels(rt, &scope.univs);
@@ -137,10 +138,27 @@ fn tuple(mut o: O, n: usize) -> Vec<O> {
     out
 }
 
+/// The native scope stack at a command frame's entry. A forwarded command may replace it
+/// temporarily, for example when a Verso code block uses its own `Command.State`.
+#[derive(Default)]
+pub(super) struct CommandFrame {
+    original: Option<(Scope, Vec<OuterScope>)>,
+}
+
+impl CommandFrame {
+    pub(super) fn restore<C: Core>(self, elab: &mut Elab<C>) {
+        if let Some((current, outer)) = self.original {
+            elab.scope = current;
+            elab.scopes = outer;
+            elab.scope_generation += 1;
+        }
+    }
+}
+
 /// The native stack of Lean's `scopes` (`list`, borrowed, innermost first).
 pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::R<()>> {
     let f = rt.find_str("Leap.scopeParts").expect("Leap.scopeParts");
-    let base = super::options::of_scope(rt, Vec::new())?;
+    let base = super::env::State(super::options::of_scope(rt, &Default::default())?);
     let mut lean = Vec::new();
     let mut l = list;
     while !is_scalar(l) {
@@ -154,10 +172,9 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::
     };
     let mut stack: Vec<(Name, Scope)> = Vec::new();
     for (d, &s) in lean.iter().enumerate() {
-        inc(base);
-        inc(s);
-        let t = rt.call(f, &[base as u64, s as u64])? as O;
-        let p = tuple(t, 13);
+        let out = rt.call_borrowing(f, &[base.0 as u64, s as u64, bx(0) as u64])? as O;
+        let t = super::env::State(super::env::est_value(rt, out, "command scope")?);
+        let p = tuple(t.0, 13);
         let h = &mut rt.host;
         let header = unsafe { str_ref(p[0]) }.to_string();
         let header = if header.is_empty() { Name::ANON } else { h.elab().m.st().names.str(Name::ANON, &header) };
@@ -169,10 +186,13 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::
                 s
             }
         };
-        scope.options = (0..unsafe { array_size(p[1]) }).map(|i| unsafe {
-            let kv = array_get(p[1], i);
+        let opts = unsafe { ctor_get(p[1], 0) };
+        let changes = unsafe { ctor_get(p[1], 1) };
+        let entries = (0..unsafe { array_size(changes) }).map(|i| unsafe {
+            let kv = array_get(changes, i);
             (str_ref(ctor_get(kv, 0)).to_string(), str_ref(ctor_get(kv, 1)).to_string())
         }).collect();
+        scope.options = super::ScopeOptions::forwarded(opts, entries);
         scope.ns = syntax::native_name(h, p[2]);
         let mut opens = Vec::new();
         let mut o = p[3];
@@ -200,18 +220,13 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::
         scope.public = unbx(p[10]) != 0;
         scope.meta = unbx(p[11]) != 0;
         scope.expose = unbx(p[12]) != 0;
-        dec(t);
         let (decls, uids) = (scope.var_decls.clone(), scope.var_uids.clone());
         scope.vars = match h.elab().vars_of_decls(&decls, &uids) {
             Ok(v) => v,
-            Err(e) => {
-                dec(base);
-                return Ok(Err(e));
-            }
+            Err(e) => return Ok(Err(e)),
         };
         stack.push((header, scope));
     }
-    dec(base);
     let e = rt.host.elab();
     let mut stack = stack.into_iter();
     let (_, mut current) = stack.next().expect("a scope");
@@ -219,8 +234,10 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::
     for (header, scope) in stack {
         outer.push(OuterScope { header, saved: std::mem::replace(&mut current, scope) });
     }
-    e.scopes = outer;
-    e.scope = current;
+    let previous = (std::mem::replace(&mut e.scope, current), std::mem::replace(&mut e.scopes, outer));
     e.scope_generation += 1;
+    if let Some(frame) = &mut rt.host.scope_frame {
+        frame.original.get_or_insert(previous);
+    }
     Ok(Ok(()))
 }

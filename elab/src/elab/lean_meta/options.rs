@@ -2,14 +2,75 @@
 use super::{MetaHost, env};
 use crate::core::Core;
 use crate::elab::Elab;
-use lean_rt::interp::{Own, R, Rt};
+use lean_rt::interp::{R, Rt};
 use lean_rt::obj::*;
+use lean_rt::typed::Erased;
 use std::cell::Cell;
 
 thread_local! {
     // Native elaboration re-enters the interpreter through its thread-local pointer. Keep this snapshot
     // outside the borrowed runtime so its installation remains observable across native calls.
     static INHERITED: Cell<Option<(O, usize)>> = const { Cell::new(None) };
+}
+
+/// The Lean option reader inherited by a native term and the extent of its source option scope.
+pub(in crate::elab) struct SavedOptions(Option<(env::State, usize)>);
+
+impl std::fmt::Debug for SavedOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SavedOptions").field(&self.0.as_ref().map(|(_, from)| from)).finish()
+    }
+}
+
+impl SavedOptions {
+    pub(in crate::elab) fn capture() -> Self {
+        Self(INHERITED.get().map(|(opts, from)| (env::State::retain(opts), from)))
+    }
+
+    pub(in crate::elab) fn with<T>(&self, f: impl FnOnce() -> T) -> T {
+        let outer = INHERITED.replace(self.0.as_ref().map(|(opts, from)| (opts.0, *from)));
+        let r = f();
+        INHERITED.set(outer);
+        r
+    }
+}
+
+/// A command scope's native settings and the immutable Lean Options they project.
+#[derive(Clone, Default)]
+pub struct ScopeOptions {
+    entries: Vec<(String, String)>,
+    snapshot: Option<(env::State, usize)>,
+}
+
+impl std::fmt::Debug for ScopeOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.entries.fmt(f)
+    }
+}
+
+impl ScopeOptions {
+    pub(super) fn forwarded(options: O, entries: Vec<(String, String)>) -> Self {
+        let snapshot = Some((env::State::retain(options), entries.len()));
+        Self { entries, snapshot }
+    }
+
+    fn source(&self) -> &[(String, String)] {
+        let start = self.snapshot.as_ref().map_or(0, |(_, prefix)| *prefix);
+        &self.entries[start..]
+    }
+
+    pub(in crate::elab) fn iter(&self) -> std::slice::Iter<'_, (String, String)> {
+        self.entries.iter()
+    }
+
+    pub(in crate::elab) fn push(&mut self, setting: (String, String)) {
+        self.entries.push(setting);
+    }
+
+    #[cfg(test)]
+    pub(super) fn pop(&mut self) {
+        self.entries.pop();
+    }
 }
 
 /// `NameMap` lookup in the immutable tree selected by the caller.
@@ -27,7 +88,7 @@ fn find(mut tree: O, key: O) -> Option<O> {
 }
 
 /// `OptionDecls` uses a name tree ordered by `Name.quickCmp`; read its current root on every query.
-fn declaration<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> R<u64> {
+fn declaration_in<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -> R<u64> {
     let registry = env::State(rt.call(rt.host.fns.option_registry[0], &[args[1]])? as O);
     unsafe {
         if tag(registry.0) != 0 { inc(registry.0); return Ok(registry.0 as u64); }
@@ -49,11 +110,11 @@ pub(super) fn bool_value(opts: O, name: O, default: u64) -> u64 {
     }
 }
 
-fn bool_option<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+fn bool_option_in<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     unsafe { Ok(bool_value(a[0] as O, ctor_get(a[1] as O, 0), unbx(ctor_get(a[1] as O, 1)) as u64)) }
 }
 
-fn nat_option<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+fn nat_option_in<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     unsafe {
         let option = a[1] as O;
         let value = match find(ctor_get(a[0] as O, 0), ctor_get(option, 0)) {
@@ -65,12 +126,40 @@ fn nat_option<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
+lean_rt::prim! {
+    /// `getOptionDecl (name) : IO OptionDecl`.
+    fn declaration[C: Core](rt: MetaHost<C>, name: Obj, _w: Erased) -> Obj {
+        super::owned(declaration_in(rt, &[name.borrow().raw() as u64, bx(0) as u64]))
+    }
+}
+
+lean_rt::prim! {
+    /// `Option.get (opts : @&) (opt : @&)` of a `Bool` option.
+    fn bool_option[C: Core](rt: MetaHost<C>, opts: Ref, opt: Ref) -> u8 {
+        bool_option_in(rt, &[opts.raw() as u64, opt.raw() as u64]).map(|r| r as u8)
+    }
+}
+
+lean_rt::prim! {
+    /// `Option.get (opts : @&) (opt : @&)` of a `Nat` option.
+    fn nat_option[C: Core](rt: MetaHost<C>, opts: Ref, opt: Ref) -> Obj {
+        super::owned(nat_option_in(rt, &[opts.raw() as u64, opt.raw() as u64]))
+    }
+}
+
+lean_rt::prim! {
+    /// `Options.getBool (opts : @&) (k : @&) (defVal)`.
+    fn get_bool[C: Core](rt: MetaHost<C>, opts: Ref, name: Ref, default: u8) -> u8 {
+        Ok(bool_value(opts.raw(), name.raw(), default as u64) as u8)
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
-    rt.over("Lean.getOptionDecl", declaration, Own::Borrow);
-    rt.over("Lean.Options.getBool", |_, a| Ok(bool_value(a[0] as O, a[1] as O, a[2])), Own::Borrow);
+    rt.over_typed("Lean.getOptionDecl", declaration::<C>());
+    rt.over_typed("Lean.Options.getBool", get_bool::<C>());
     // This core specialization fixes `KVMap.Value Bool` to Lean's built-in dictionary.
-    rt.over("Lean.Option.get._at_.Lean.Meta.Simp.userPreSimprocs.spec_0", bool_option, Own::Borrow);
-    rt.over("Lean.Option.get._at_.Lean.Core.getMaxHeartbeats.spec_0", nat_option, Own::Borrow);
+    rt.over_typed("Lean.Option.get._at_.Lean.Meta.Simp.userPreSimprocs.spec_0", bool_option::<C>());
+    rt.over_typed("Lean.Option.get._at_.Lean.Core.getMaxHeartbeats.spec_0", nat_option::<C>());
 }
 
 /// Keep the raw setup snapshot for import initializers, extension states and imported realizations.
@@ -85,6 +174,12 @@ pub(super) fn prepare_import<C: Core>(rt: &mut Rt<MetaHost<C>>, settings: Option
         Some((json.to_owned(), env::State(env::est_value(rt, out as O, "Lake setup options")?)))
     } else { None };
     Ok(())
+}
+
+pub(super) fn in_server<C: Core>(rt: &Rt<MetaHost<C>>) -> bool {
+    let Some((_, setup)) = &rt.host.file_setup else { return false };
+    let key = env::State(lean_rt::images::mk_name("Elab.inServer"));
+    bool_value(unsafe { ctor_get(setup.0, 1) }, key.0, 0) != 0
 }
 
 pub(super) fn header<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
@@ -118,16 +213,21 @@ pub(super) fn imported<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
 pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
     let Some((base, from)) = INHERITED.get() else {
         let scope = rt.host.elab().scope.options.clone();
-        return memoized(rt, scope).map(|o| o as u64);
+        return of_scope(rt, &scope).map(|o| o as u64);
     };
     inc(base);
-    let entries: Vec<_> = rt.host.elab().scope.options.iter().skip(from).cloned().collect();
+    let entries: Vec<_> = rt.host.elab().scope.options.source().iter().skip(from).cloned().collect();
     extend(rt, base, &entries).map(|o| o as u64)
 }
 
-/// The project's options extended with a source scope's `set_option`s (`entries`, owned).
-pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, entries: Vec<(String, String)>) -> R<O> {
-    memoized(rt, entries)
+/// Extend the typed caller scope or the project setup with its subsequent source settings.
+pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) -> R<O> {
+    if let Some((base, _)) = &scope.snapshot {
+        inc(base.0);
+        extend(rt, base.0, scope.source())
+    } else {
+        memoized(rt, scope.entries.clone())
+    }
 }
 
 /// The project's options extended with the source scope's `scope` (owned): Lean's `Options` are values, so each
@@ -162,7 +262,7 @@ fn extend<C: Core>(rt: &mut Rt<MetaHost<C>>, base: O, entries: &[(String, String
 
 /// Execute native work with an owned option snapshot; restore the enclosing snapshot on every result.
 pub(super) fn with_inherited<C: Core, T>(rt: &mut Rt<MetaHost<C>>, opts: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> T {
-    let from = rt.host.elab().scope.options.len();
+    let from = rt.host.elab().scope.options.source().len();
     with_snapshot(opts, from, || f(rt))
 }
 
@@ -170,6 +270,10 @@ pub(super) fn with_inherited<C: Core, T>(rt: &mut Rt<MetaHost<C>>, opts: O, f: i
 pub(super) fn with_native<C: Core, T>(rt: &mut Rt<MetaHost<C>>, opts: O, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> R<T> {
     let opts = env::State(opts);
     let base = env::State(caller(rt)? as O);
+    with_native_from(rt, base, opts, f)
+}
+
+pub(super) fn with_native_from<C: Core, T>(rt: &mut Rt<MetaHost<C>>, base: env::State, opts: env::State, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> R<T> {
     let outer = *rt.host.elab().m.opts();
     if base.0 != opts.0 {
         let result = rt.call_borrowing(rt.host.fns.changed_native_options, &[base.0 as u64, opts.0 as u64, bx(0) as u64])? as O;
@@ -265,10 +369,10 @@ mod tests {
                             option
                         });
                         let args = [opts.0 as u64, option.0 as u64];
-                        assert_eq!(rt.call_ir(option_get, &args).unwrap(), bool_option(rt, &args).unwrap());
+                        assert_eq!(rt.call_ir(option_get, &args).unwrap(), bool_option_in(rt, &args).unwrap());
                         unsafe { ctor_set(option.0, 1, lean_rt::prims::num::mk_nat(num_bigint::BigInt::from(default + 1) << 90)); }
                         let expected = env::State(rt.call_ir(nat_get, &args).unwrap() as O);
-                        let actual = env::State(nat_option(rt, &args).unwrap() as O);
+                        let actual = env::State(nat_option_in(rt, &args).unwrap() as O);
                         assert_eq!(lean_rt::prims::num::big(actual.0), lean_rt::prims::num::big(expected.0));
                     }
                 }
@@ -303,7 +407,7 @@ mod tests {
                     if p.ty.is_obj() && !p.borrow { inc(arg as O); }
                 }
                 let expected = env::State(rt.call_ir(function, &args).unwrap() as O);
-                let actual = env::State(declaration(rt, &args).unwrap() as O);
+                let actual = env::State(declaration_in(rt, &args).unwrap() as O);
                 unsafe {
                     assert_eq!(tag(expected.0), tag(actual.0));
                     let (a, b) = (ctor_get(expected.0, 0), ctor_get(actual.0, 0));
@@ -343,6 +447,39 @@ mod tests {
             }).unwrap();
             assert!(rt.host.elab().m.opts().respect_transparency);
             assert!(rt.host.elab().m.opts().elab_async);
+            rt.host.elab = std::ptr::null_mut();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn forwarded_command_options_keep_unregistered_values_and_project_resets() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), Default::default()));
+            let rt = &mut layer.rt;
+            rt.host.elab = &mut elab;
+            rt.host.elab().project_options.push(("maxSynthPendingDepth".into(), "1".into()));
+            let name = env::State(lean_rt::images::mk_name("elaboratingComputedFields"));
+            let empty = env::State(rt.call(rt.host.fns.options_empty, &[]).unwrap() as O);
+            let set_bool = super::super::fun(rt, "Lean.Options.setBool");
+            let options = env::State(rt.call_borrowing(set_bool, &[empty.0 as u64, name.0 as u64, 1]).unwrap() as O);
+            rt.host.elab().scope.options = ScopeOptions::forwarded(options.0, Vec::new());
+            let scopes = env::State(super::super::scopes::all(rt).unwrap());
+            super::super::scopes::set_native(rt, scopes.0).unwrap().unwrap();
+            let roundtrip = env::State(caller(rt).unwrap() as O);
+            assert_eq!(roundtrip.0, options.0);
+            let mut native = crate::meta::Opts::default();
+            native.max_synth_pending_depth = 1;
+            for (key, value) in rt.host.elab().scope.options.iter() { native.set(key, value); }
+            assert_eq!(native.max_synth_pending_depth, crate::meta::Opts::default().max_synth_pending_depth);
+            rt.host.elab().scope.options.push(("autoImplicit".into(), "false".into()));
+            let extended = env::State(caller(rt).unwrap() as O);
+            assert_eq!(bool_value(extended.0, name.0, 0), 1);
+            let auto = env::State(lean_rt::images::mk_name("autoImplicit"));
+            assert_eq!(bool_value(extended.0, auto.0, 1), 0);
             rt.host.elab = std::ptr::null_mut();
         }).unwrap().join().unwrap();
     }

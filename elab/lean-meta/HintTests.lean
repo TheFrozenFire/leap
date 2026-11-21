@@ -6,8 +6,8 @@ run_meta do
   let source := "🙂{ }"
   let whole := Syntax.ofRange ⟨⟨4⟩, ⟨7⟩⟩
   let replacement : TSyntax `tactic ← `(tactic| simp)
-  let insert := Leap.nativeHintSuggestion (.string " x := 0") (some (5, 5)) (some "Add missing fields") false
-  let tactic := Leap.nativeHintSuggestion (.tsyntax replacement) none none true
+  let insert := Leap.nativeHintSuggestion (.string " x := 0") (some (5, 5)) none (some "Add missing fields") false
+  let tactic := Leap.nativeHintSuggestion (.tsyntax replacement) none none none true
   withTheReader Core.Context (fun ctx => { ctx with fileMap := FileMap.ofString source, ref := whole }) do
     modifyInfoState fun s => { s with enabled := true, trees := {} }
     let base : MetaM Unit := throw <| .error whole (.tagged `testBase "missing fields")

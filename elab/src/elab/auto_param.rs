@@ -195,11 +195,11 @@ impl<C: Core> Elab<C> {
     pub(super) fn declare_tactic_syntax(&mut self, tactic: &Syntax, name: Name, exported: crate::modules::Exported) -> R<()> {
         let value = self.quote_auto_tactic(tactic)?;
         let ty = self.cnst_named("Lean.Syntax", &[]);
-        let c = crate::env::Const { name, lparams: Vec::new(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Opaque }, unsafe_: false };
+        let c = crate::env::Const { name, lparams: Vec::new(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Opaque, all: crate::env::Block::Alone, partial: false }, unsafe_: false };
         self.add_derived(c, exported, &[])?;
         // `declareTacticSyntax`: the tactic's syntax is `meta`.
         self.mark_meta(name);
-        self.compile_published(name)
+        self.compile_published(&[name])
     }
 
     /// `declareTacticSyntax` of a binder's tactic (under a fresh macro scope, named by `mkAuxDeclName `_auto`), an
@@ -217,7 +217,7 @@ impl<C: Core> Elab<C> {
         let ty = self.cnst_named("Lean.Syntax", &[]);
         let kind = super::decl::AuxKind::Def(crate::env::Hints::Opaque);
         let exported = self.aux_export(name, kind);
-        self.add_aux_decl(super::decl::AuxDecl { name, lparams: Vec::new(), ty, value, kind, exported, unsafe_: false }, None, None);
+        self.add_aux_decl(super::decl::AuxDecl { name, lparams: Vec::new(), ty, value, kind, exported, unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None);
         // `declareTacticSyntax`: the tactic's syntax is `meta`.
         self.mark_meta(name);
         self.fork_on_add(kind, true);

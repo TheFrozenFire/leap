@@ -1,7 +1,7 @@
 //! Discrimination-tree root reduction, with Lean's normalization and unfolding callbacks.
-use super::{MetaHost, terms};
+use super::{MetaHost, owned, terms};
 use crate::core::Core;
-use lean_rt::{interp::{Own, R, Rt}, obj::*};
+use lean_rt::{interp::{R, Rt}, obj::*, typed::Erased};
 
 type H<C> = MetaHost<C>;
 
@@ -31,9 +31,17 @@ fn append(result: Held, values: O) -> Held {
     }
 }
 
+lean_rt::prim! {
+    /// `getMatchLoop (todo) (c) (result)` in `MetaM`.
+    fn match_loop[C: Core](rt: H<C>, _a: Erased, todo: Obj, node: Obj, result: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        let a = [todo.borrow().raw(), node.borrow().raw(), result.borrow().raw(), ctx.raw(), sref.raw(), cctx.raw(), csref.raw(), bx(0)].map(|x| x as u64);
+        owned(match_loop_in(rt, &a))
+    }
+}
+
 /// Depth-first retrieval visits wildcard edges before the exact edge. Key reduction still runs in MetaM.
-fn match_loop<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let a = &a[a.len() - 8..];
+/// `getMatchLoop`'s arguments after the erased one, which it borrows.
+fn match_loop_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let todo: Vec<_> = unsafe { (0..array_size(a[0] as O)).map(|i| Held::borrowed(array_get(a[0] as O, i))).collect() };
     let mut work = vec![(todo, a[1] as O)];
     let mut result = Held::borrowed(a[2] as O);
@@ -76,9 +84,17 @@ fn match_loop<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(lean_rt::prims::sys::io_ok(result.into_object()) as u64)
 }
 
+lean_rt::prim! {
+    /// `getMatchCore (d) (e)` in `MetaM`.
+    fn match_core[C: Core](rt: H<C>, _a: Erased, root: Ref, e: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        let a = [root.raw(), e.borrow().raw(), ctx.raw(), sref.raw(), cctx.raw(), csref.raw(), bx(0)].map(|x| x as u64);
+        owned(match_core_in(rt, &a))
+    }
+}
+
 /// Root retrieval under `withReducible`, retaining Lean's key reduction and wildcard-first order.
-fn match_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let a = &a[a.len() - 7..];
+/// `getMatchCore`'s arguments after the erased one, which it borrows.
+fn match_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (root, input, context) = (a[0] as O, a[1] as O, a[2] as O);
     let context = unsafe {
         let config = ctor_get(context, 0);
@@ -102,7 +118,7 @@ fn match_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let key = ctor_get(pair, 0);
         if key != bx(0) && let Some(node) = super::simp::trie::map::find(root, key) {
             args[..3].copy_from_slice(&[ctor_get(pair, 1) as u64, node as u64, result.0 as u64]);
-            let matched = Held(match_loop(rt, &args)? as O);
+            let matched = Held(match_loop_in(rt, &args)? as O);
             if tag(matched.0) != 0 { return Ok(matched.result()); }
             result = Held::borrowed(ctor_get(matched.0, 0));
         }
@@ -112,7 +128,30 @@ fn match_core<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
-fn reduce_step<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+/// The arguments of a `MetaM` function of one expression, borrowed: `e` and the contexts and state references.
+fn meta_args(e: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref) -> [u64; 6] {
+    [e.raw(), ctx.raw(), sref.raw(), cctx.raw(), csref.raw(), bx(0)].map(|x| x as u64)
+}
+
+lean_rt::prim! {
+    fn reduce_step[C: Core](rt: H<C>, e: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        owned(reduce_step_in(rt, &meta_args(e.borrow(), ctx, sref, cctx, csref)))
+    }
+}
+
+lean_rt::prim! {
+    fn reduce_root[C: Core](rt: H<C>, e: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        owned(reduce_root_in(rt, &meta_args(e.borrow(), ctx, sref, cctx, csref)))
+    }
+}
+
+lean_rt::prim! {
+    fn reduce_nested[C: Core](rt: H<C>, e: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        owned(reduce_nested_in(rt, &meta_args(e.borrow(), ctx, sref, cctx, csref)))
+    }
+}
+
+fn reduce_step_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut e = Held::borrowed(a[0] as O);
     let [whnf, unfold, _, _] = rt.host.fns.discr_tree;
     let mut args = [0; 7];
@@ -148,12 +187,12 @@ fn reduce_step<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
-fn reduce_root<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+fn reduce_root_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut e = Held::borrowed(a[0] as O);
     let mut args = a.to_vec();
     loop {
         args[0] = e.0 as u64;
-        let reduced = Held(reduce_step(rt, &args)? as O);
+        let reduced = Held(reduce_step_in(rt, &args)? as O);
         unsafe {
             if tag(reduced.0) != 0 { return Ok(reduced.result()); }
             let value = ctor_get(reduced.0, 0);
@@ -165,7 +204,7 @@ fn reduce_root<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
-fn reduce_nested<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+fn reduce_nested_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut e = Held::borrowed(a[0] as O);
     let [whnf, unfold, _, eta] = rt.host.fns.discr_tree;
     let mut args = [0; 7];
@@ -193,12 +232,12 @@ fn reduce_nested<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchCore", match_core, Own::Borrow);
-    rt.over("Lean.Meta.DiscrTree.reduce", reduce_nested, Own::Borrow);
-    rt.over("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getKeyArgs", keys::key_args, Own::Borrow);
-    rt.over("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey", reduce_root, Own::Borrow);
-    rt.over("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey.step", reduce_step, Own::Borrow);
-    rt.over("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop", match_loop, Own::Borrow);
+    rt.over_typed("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchCore", match_core::<C>());
+    rt.over_typed("Lean.Meta.DiscrTree.reduce", reduce_nested::<C>());
+    rt.over_typed("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getKeyArgs", keys::key_args::<C>());
+    rt.over_typed("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey", reduce_root::<C>());
+    rt.over_typed("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey.step", reduce_step::<C>());
+    rt.over_typed("_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop", match_loop::<C>());
 }
 
 #[cfg(test)]
@@ -214,7 +253,7 @@ mod tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            use crate::{env::{Const, Kind, Hints}, expr::BI, level::LevelStore};
+            use crate::{env::{Block, Const, Kind, Hints}, expr::BI, level::LevelStore};
             let prop = elab.m.st.prop();
             let name = elab.m.st.names.of("RootReduction.atom");
             elab.m.env.push(Const { name, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false });
@@ -238,15 +277,15 @@ mod tests {
                 let name = elab.m.st.names.of(&format!("RootReduction.alias{i}"));
                 let value = elab.m.st.persist(body).unwrap();
                 elab.m.env.push(Const { name, lparams: vec![], ty: prop,
-                    kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false });
+                    kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false });
                 terms.push(elab.m.st.cnst(name, &[]));
             }
             layer.rt.host.elab = &mut elab;
             let rt = &mut layer.rt;
             let reductions = [
-                (super::super::fun(rt, "Lean.Meta.DiscrTree.reduce"), reduce_nested::<Native> as fn(&mut Rt<H<Native>>, &[u64]) -> R<u64>),
-                (super::super::fun(rt, "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey.step"), reduce_step::<Native> as fn(&mut Rt<H<Native>>, &[u64]) -> R<u64>),
-                (super::super::fun(rt, "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey"), reduce_root::<Native>),
+                (super::super::fun(rt, "Lean.Meta.DiscrTree.reduce"), reduce_nested_in::<Native> as fn(&mut Rt<H<Native>>, &[u64]) -> R<u64>),
+                (super::super::fun(rt, "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey.step"), reduce_step_in::<Native> as fn(&mut Rt<H<Native>>, &[u64]) -> R<u64>),
+                (super::super::fun(rt, "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey"), reduce_root_in::<Native>),
             ];
             let context = super::super::fun(rt, "Lean.Meta.instInhabitedContext");
             let context = Held(rt.call(context, &[]).unwrap() as O);
@@ -363,7 +402,7 @@ mod tests {
                             let mut key_args = vec![input.0 as u64, is_match, root];
                             key_args.extend_from_slice(&args[1..]);
                             key_args[3] = context as u64;
-                            let out = if native { super::keys::key_args(rt, &key_args) } else {
+                            let out = if native { super::keys::key_args_in(rt, &key_args) } else {
                                 for (p, &arg) in rt.fns[key_function as usize].head.as_ref().unwrap().params.iter().zip(&key_args) {
                                     if p.ty.is_obj() && !p.borrow { inc(arg as O); }
                                 }
@@ -379,7 +418,7 @@ mod tests {
                         let start = args.len() - 8;
                         args[start..].copy_from_slice(&[todo.0 as u64, tree.0 as u64, initial.0 as u64,
                             context.0 as u64, state as u64, core_context.0 as u64, core as u64, 0]);
-                        let found = Held(if native { match_loop(rt, &args) }
+                        let found = Held(if native { match_loop_in(rt, &args[start..]) }
                             else { rt.call_borrowing(matching, &args) }.unwrap() as O);
                         unsafe {
                             assert_eq!(tag(found.0), 0);
@@ -390,7 +429,7 @@ mod tests {
                         let start = args.len() - 7;
                         args[start..].copy_from_slice(&[root.0 as u64, input.0 as u64,
                             context.0 as u64, state as u64, core_context.0 as u64, core as u64, 0]);
-                        let found = Held(if native { match_core(rt, &args) }
+                        let found = Held(if native { match_core_in(rt, &args[start..]) }
                             else { rt.call_borrowing(core_matching, &args) }.unwrap() as O);
                         unsafe {
                             assert_eq!(tag(found.0), 0);

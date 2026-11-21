@@ -12,6 +12,7 @@ pub mod inst;
 pub mod kabstract;
 pub mod levels;
 pub mod mpool;
+pub(crate) mod projection;
 pub mod synth;
 pub mod synth_order;
 pub mod whnf;
@@ -55,14 +56,7 @@ pub struct ErrMsg(Box<ErrBody>);
 struct ErrBody {
     reference: Option<crate::syntax::Syntax>,
     text: String,
-    structure: Option<Box<StructuredMessage>>,
-}
-
-#[derive(Clone)]
-pub(crate) struct StructuredMessage {
-    pub base: Msg,
-    pub ctx: Ctx,
-    pub hints: Vec<DiagnosticHint>,
+    structure: Option<crate::elab::lean_meta::StructuredMessage>,
 }
 
 #[derive(Clone)]
@@ -84,21 +78,27 @@ pub struct HintSuggestion {
     pub(crate) replacement: SuggestionReplacement,
     pub(crate) span: Option<std::ops::Range<u32>>,
     pub(crate) title: Option<String>,
+    pub(crate) preview: Option<crate::syntax::Syntax>,
     pub(crate) without_diff: bool,
 }
 
 impl HintSuggestion {
     pub fn text(text: impl Into<String>, span: std::ops::Range<u32>) -> Self {
-        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, preview: None, without_diff: false }
     }
 
     /// Use Lean's category printer for the replacement and the hint's reference for the edit.
     pub fn syntax(category: crate::name::Name, replacement: crate::syntax::Syntax) -> Self {
-        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, preview: None, without_diff: false }
     }
 
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    pub fn with_preview(mut self, preview: crate::syntax::Syntax) -> Self {
+        self.preview = Some(preview);
         self
     }
 
@@ -112,16 +112,66 @@ impl HintSuggestion {
 #[derive(Clone)]
 pub enum Msg {
     Text,
+    Parts(Vec<MessagePart>),
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
 }
 
+/// Pieces of a diagnostic whose expressions need the user's pretty-printing context.
+#[derive(Clone)]
+pub enum MessagePart {
+    Text(String),
+    Indent(Expr),
+    TypeMismatch(Expr, Expr),
+    ConstName(Name),
+    Note(Vec<MessagePart>),
+    Hint(String),
+}
+
+impl MessagePart {
+    pub(crate) fn render<C: crate::core::Core>(parts: &[MessagePart], m: &C) -> String {
+        let mut text = String::new();
+        for part in parts {
+            match part {
+                MessagePart::Text(s) => text.push_str(s),
+                MessagePart::ConstName(n) => text.push_str(&m.st_ref().names.display(*n)),
+                MessagePart::Note(parts) => {
+                    text.push_str("\n\nNote: ");
+                    text.push_str(&Self::render(parts, m));
+                }
+                MessagePart::Hint(s) => {
+                    text.push_str("\n\nHint: ");
+                    text.push_str(s);
+                }
+                MessagePart::Indent(e) => text.push_str(&format!("\n  {}", crate::pp::pp(m, *e, 8))),
+                MessagePart::TypeMismatch(a, b) => text.push_str(&format!("has type\n  {}\nbut is expected to have type\n  {}", crate::pp::pp(m, *a, 8), crate::pp::pp(m, *b, 8))),
+            }
+        }
+        text
+    }
+}
+
 impl Msg {
-    pub(crate) fn roots(&self) -> &[crate::expr::Expr] {
+    pub(crate) fn roots(&self) -> std::borrow::Cow<'_, [Expr]> {
         match self {
-            Msg::Text => &[],
-            Msg::Throw { args, .. } => args,
+            Msg::Text => std::borrow::Cow::Borrowed(&[]),
+            Msg::Throw { args, .. } => std::borrow::Cow::Borrowed(args),
+            Msg::Parts(parts) => {
+                let mut roots = Vec::new();
+                fn collect(parts: &[MessagePart], roots: &mut Vec<Expr>) {
+                    for part in parts {
+                        match part {
+                            MessagePart::Text(_) | MessagePart::ConstName(_) | MessagePart::Hint(_) => (),
+                            MessagePart::Note(parts) => collect(parts, roots),
+                            MessagePart::Indent(e) => roots.push(*e),
+                            MessagePart::TypeMismatch(a, b) => roots.extend([*a, *b]),
+                        }
+                    }
+                }
+                collect(parts, &mut roots);
+                std::borrow::Cow::Owned(roots)
+            }
         }
     }
 }
@@ -131,15 +181,87 @@ impl Msg {
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
+    SimpaMismatch,
+    SimpaOccurs,
+    SimpaClose,
     IntroAnnotation,
     SubstInvalidEq,
+    MutualCodomain,
+    AssumptionFailed,
+    UnassignedLevels(LevelErrorSite),
+    InductiveParamMismatch,
+    InductiveParamMissing,
+    ProjectedFieldType { field: Name, parent: Name },
+    InheritedFieldType { field: Name, parent: Name },
+    ParentTypeMismatch,
+    InferredFieldType(Name),
+    UnknownConstant(Name),
+    DeclarationValueLevel(Name),
+    InductiveTypeLevel(Name),
+    InductiveFieldLevel(Name),
+    InductiveCtorLevel(Name),
+}
+
+/// Origin of an expression registered by Term.registerLevelMVarErrorExprInfo.
+#[derive(Clone, Copy, Debug)]
+pub enum LevelErrorSite {
+    Binder(Name),
+    Let,
+    Have,
+    Field(Name),
+    FieldDefault(Name),
+}
+
+impl LevelErrorSite {
+    pub fn label(self, names: &crate::name::Names) -> String {
+        match self {
+            Self::Binder(n) if names.has_macro_scopes(n) => "Failed to infer universe levels in binder type".into(),
+            Self::Binder(n) => format!("Failed to infer universe levels in type of binder `{}`", names.display(n)),
+            Self::Let => "failed to infer universe levels in `let` declaration type".into(),
+            Self::Have => "failed to infer universe levels in `have` declaration type".into(),
+            Self::Field(n) => format!("Failed to infer universe levels in type of field `{}`", names.display(n)),
+            Self::FieldDefault(n) => format!("Failed to infer universe levels in default value for field `{}`", names.display(n)),
+        }
+    }
 }
 
 impl LeanThrow {
+    pub fn name_args(self) -> smallvec::SmallVec<[Name; 2]> {
+        match self {
+            Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) | Self::InferredFieldType(n) | Self::UnknownConstant(n) => smallvec::smallvec![n],
+            Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => smallvec::smallvec![n],
+            Self::ProjectedFieldType { field, parent } | Self::InheritedFieldType { field, parent } => smallvec::smallvec![field, parent],
+            _ => smallvec::SmallVec::new(),
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
+            LeanThrow::UnassignedLevels(site) => match site {
+                LevelErrorSite::Binder(_) => "Leap.throwBinderLevel",
+                LevelErrorSite::Let => "Leap.throwLetLevel",
+                LevelErrorSite::Have => "Leap.throwHaveLevel",
+                LevelErrorSite::Field(_) => "Leap.throwFieldLevel",
+                LevelErrorSite::FieldDefault(_) => "Leap.throwFieldDefaultLevel",
+            },
+            LeanThrow::ProjectedFieldType { .. } => "Leap.throwProjectedFieldType",
+            LeanThrow::InheritedFieldType { .. } => "Leap.throwInheritedFieldType",
+            LeanThrow::ParentTypeMismatch => "Leap.throwParentTypeMismatch",
+            LeanThrow::InferredFieldType(_) => "Leap.throwInferredFieldType",
+            LeanThrow::UnknownConstant(_) => "Leap.throwUnknownConstInTerm",
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
+            LeanThrow::InductiveParamMismatch => "Leap.throwInductiveParamMismatch",
+            LeanThrow::InductiveParamMissing => "Leap.throwInductiveParamMissing",
+            LeanThrow::DeclarationValueLevel(_) => "Leap.throwDeclarationValueLevel",
+            LeanThrow::InductiveTypeLevel(_) => "Leap.throwInductiveTypeLevel",
+            LeanThrow::InductiveFieldLevel(_) => "Leap.throwInductiveFieldLevel",
+            LeanThrow::InductiveCtorLevel(_) => "Leap.throwInductiveCtorLevel",
+            LeanThrow::SimpaMismatch => "Leap.throwSimpaMismatch",
+            LeanThrow::SimpaOccurs => "Leap.throwSimpaOccurs",
+            LeanThrow::SimpaClose => "Leap.throwSimpaClose",
+            LeanThrow::MutualCodomain => "Leap.throwMutualCodomain",
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
+            LeanThrow::AssumptionFailed => "Leap.throwAssumptionFailed",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
         }
     }
@@ -152,21 +274,12 @@ impl ErrMsg {
             self.0.reference = Some(reference.clone());
         }
     }
-    /// A message made of terms in local context `ctx`; `text` is how the engine shows it.
-    pub fn structured(text: String, msg: Msg, ctx: Ctx) -> ErrMsg {
-        ErrMsg(Box::new(ErrBody { reference: None, text, structure: Some(Box::new(StructuredMessage { base: msg, ctx, hints: Vec::new() })) }))
-    }
-    pub(crate) fn in_context(mut self, ctx: Ctx) -> Self {
-        self.0.structure.get_or_insert_with(|| Box::new(StructuredMessage { base: Msg::Text, ctx, hints: Vec::new() }));
+    pub(crate) fn with_structure(mut self, data: crate::elab::lean_meta::StructuredMessage) -> Self {
+        self.0.structure = Some(data);
         self
     }
-    pub fn with_hint(self, ctx: Ctx, reference: crate::syntax::Syntax, hint: impl Into<String>, suggestions: Vec<HintSuggestion>) -> Self {
-        let mut msg = self.in_context(ctx);
-        msg.0.structure.as_mut().unwrap().hints.push(DiagnosticHint { reference, text: hint.into(), suggestions });
-        msg
-    }
-    pub(crate) fn structure(&self) -> Option<&StructuredMessage> {
-        self.0.structure.as_deref()
+    pub(crate) fn structure(&self) -> Option<&crate::elab::lean_meta::StructuredMessage> {
+        self.0.structure.as_ref()
     }
     pub fn into_text(self) -> String {
         self.0.text
@@ -223,13 +336,26 @@ pub enum Ex {
     Stuck,
     /// An unbound identifier to bind as an implicit argument (Lean's `autoBoundImplicitLocal`).
     AutoBound(crate::name::Name),
-    /// Lean code stopped after logging its errors (Lean's abort exceptions), which fail the command at its end.
+    /// The command stopped after logging its errors (Lean's `throwAbortCommand`), which fail it at its end.
     Abort,
+    /// A term's elaboration stopped after logging its errors (Lean's `throwAbortTerm`): `sorry` under `errToSorry`.
+    AbortTerm,
     /// Stop the current tactic sequence after logging errors (Lean’s `throwAbortTactic`).
     AbortTactic,
 }
 
 pub type R<T> = Result<T, Ex>;
+
+impl Ex {
+    /// Lean's `Exception.isRuntime`: a heartbeat or recursion-depth error (the native stack guard's too), which
+    /// `try … catch` lets through.
+    pub fn is_runtime(&self) -> bool {
+        match self {
+            Ex::Error(m) => m.starts_with("(deterministic) timeout") || m.contains("maximum recursion depth") || crate::stack::exceeded(),
+            _ => false,
+        }
+    }
+}
 
 /// Lean's `maxRecDepthErrorMessage`.
 pub const MAX_REC_DEPTH_MESSAGE: &str = "maximum recursion depth has been reached\nuse `set_option maxRecDepth <num>` to increase limit\nuse `set_option diagnostics true` to get diagnostic information";
@@ -383,16 +509,40 @@ pub struct Opts {
     pub hygiene: bool,
     /// `tactic.hygienic`
     pub tactic_hygienic: bool,
+    /// `tactic.simp.trace`
+    pub simp_trace: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
+    /// `warn.sorry`
+    pub warn_sorry: bool,
     /// `backward.proofsInPublic`
     pub proofs_in_public: bool,
+    pub check_synth_order: bool,
+    pub trace_synth_order: bool,
+    pub warn_class_def_reducibility: bool,
     /// `backward.privateInPublic`
     pub private_in_public: bool,
     /// `backward.defeqAttrib.useBackward`: `dsimp` also uses `@[backward_defeq]` theorems.
+    pub nonrecursive_eqns: bool,
+    pub deep_recursive_split: bool,
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
+    /// `maxUniverseOffset`
+    pub max_universe_offset: u64,
+    /// `inductive.autoPromoteIndices`
+    pub inductive_auto_promote_indices: bool,
+    /// `bootstrap.inductiveCheckResultingUniverse`
+    pub inductive_check_resulting_universe: bool,
+    pub strict_resolution_order: bool,
+    pub trace_resolution_order: bool,
+    pub trace_structure: bool,
+    pub trace_struct_inst: bool,
+    pub trace_modify_op: bool,
+    pub trace_profiler: bool,
+    pub trace_profiler_heartbeats: bool,
+    pub trace_profiler_threshold: u64,
+    pub trace_instance_name: bool,
     /// `genCtorIdx`
     pub gen_ctor_idx: bool,
     /// `genSizeOf`
@@ -429,11 +579,30 @@ impl Default for Opts {
             check_synth_order: true,
             hygiene: true,
             tactic_hygienic: true,
+            simp_trace: false,
             cleanup_let_to_have: true,
+            warn_sorry: true,
             proofs_in_public: false,
+            check_synth_order: true,
+            trace_synth_order: false,
+            warn_class_def_reducibility: true,
             private_in_public: false,
+            nonrecursive_eqns: true,
+            deep_recursive_split: true,
             defeq_use_backward: false,
             max_rec_depth: 512,
+            max_universe_offset: 32,
+            inductive_auto_promote_indices: true,
+            inductive_check_resulting_universe: true,
+            strict_resolution_order: false,
+            trace_resolution_order: false,
+            trace_structure: false,
+            trace_struct_inst: false,
+            trace_modify_op: false,
+            trace_profiler: false,
+            trace_profiler_heartbeats: false,
+            trace_profiler_threshold: 10,
+            trace_instance_name: false,
             gen_ctor_idx: true,
             gen_size_of: true,
             gen_injectivity: true,
@@ -462,15 +631,33 @@ impl Opts {
             "Elab.async" => self.elab_async = on,
             "hygiene" => self.hygiene = on,
             "tactic.hygienic" => self.tactic_hygienic = on,
+            "tactic.simp.trace" => self.simp_trace = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
+            "synthInstance.checkSynthOrder" => self.check_synth_order = on,
+            "trace.Meta.synthOrder" => self.trace_synth_order = on,
+            "warn.classDefReducibility" => self.warn_class_def_reducibility = on,
             "backward.privateInPublic" => self.private_in_public = on,
+            "backward.eqns.nonrecursive" => self.nonrecursive_eqns = on,
+            "backward.eqns.deepRecursiveSplit" => self.deep_recursive_split = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "synthInstance.maxSize" => self.synth_max_size = value.parse().expect("synthInstance.maxSize: number expected"),
             "synthInstance.checkSynthOrder" => self.check_synth_order = on,
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
+            "maxUniverseOffset" => self.max_universe_offset = value.parse().expect("maxUniverseOffset: number expected"),
+            "bootstrap.inductiveCheckResultingUniverse" => self.inductive_check_resulting_universe = on,
+            "inductive.autoPromoteIndices" => self.inductive_auto_promote_indices = on,
+            "structure.strictResolutionOrder" => self.strict_resolution_order = on,
+            "trace.Elab.instance.mkInstanceName" => self.trace_instance_name = on,
+            "trace.profiler" => self.trace_profiler = on,
+            "trace.profiler.useHeartbeats" => self.trace_profiler_heartbeats = on,
+            "trace.profiler.threshold" => self.trace_profiler_threshold = value.parse().unwrap_or(u64::MAX),
+            "trace.Elab.structInst" => self.trace_struct_inst = on,
+            "trace.Elab.structInst.modifyOp" => self.trace_modify_op = on,
+            "trace.Elab.structure" => self.trace_structure = on,
+            "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
             "genInjectivity" => self.gen_injectivity = on,
@@ -480,6 +667,7 @@ impl Opts {
             "diagnostics" => self.diagnostics = on,
             "linter.unusedSimpArgs" => self.linter_unused_simp_args = Some(on),
             "linter.all" => self.linter_all = Some(on),
+            "warn.sorry" => self.warn_sorry = on,
             _ => {}
         }
     }
@@ -521,7 +709,7 @@ pub struct LMVarDecl {
 enum Undo {
     Assign(u32),
     SetAssignment(u32, Expr),
-    LAssign(u32),
+    LAssign(u32, Option<Level>),
     Delayed(u32),
     Kind(u32, MKind),
     UserName(u32, Name),
@@ -559,12 +747,11 @@ pub struct Snap {
 enum SnapEntry {
     Assign(u32, Expr),
     SetAssignment(u32, Expr),
-    LAssign(u32, Level),
+    LAssign(u32, Option<Level>),
     Delayed(u32, Delayed),
     Kind(u32, MKind),
     UserName(u32, Name),
     Reassign(u32, Expr),
-    LReassign(u32, Level),
     Redeclare(u32, Box<MVarDecl>),
     LRedeclare(u32, u32),
     Zeta(u32),
@@ -730,7 +917,7 @@ pub struct Meta {
     pub kernel: Option<crate::kernel::worker::BuildKernel>,
     /// The constants the current module added that the kernel has not declared yet (it checks them at the module's
     /// end, or before the module's next inductive block).
-    pub kernel_pending: Vec<Name>,
+    pub kernel_pending: crate::shared::Shared<Vec<Name>>,
     /// The records `add_entry` added since each open overlay (`Core::enter_entries`) began, innermost last: what the
     /// native run itself added, which stays when the overlay's entries go.
     pub overlay_entries: Vec<Vec<crate::record::Record>>,
@@ -888,7 +1075,7 @@ impl Meta {
             checkpoint_tables: Default::default(),
             modules: None,
             kernel: None,
-            kernel_pending: Vec::new(),
+            kernel_pending: Default::default(),
             overlay_entries: Vec::new(),
             visible: None,
             import_all_modules: Vec::new(),
@@ -1112,6 +1299,10 @@ impl Meta {
         let names = &self.st.names;
         let detail = names.last_str(names.root(name)).is_some_and(|s| s.starts_with("__"));
         self.push_local_kind(name, ty, val, bi, nondep, detail)
+    }
+    /// Add an implementation-detail local (`LocalDeclKind.implDetail`) to the current context.
+    pub fn push_impl_detail(&mut self, name: Name, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
+        self.push_local_kind(name, ty, val, BI::Default, nondep, true)
     }
     fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, impl_detail: bool) -> Expr {
         let inst = !impl_detail && self.is_class(ty).is_some();
@@ -1567,12 +1758,16 @@ impl Meta {
         self.lassign[m as usize]
     }
     pub fn lassign_set(&mut self, m: u32, l: Level) {
-        if self.lassign[m as usize].is_some() {
-            self.undo_epoch += 1;
-        }
+        self.set_level_assignment(m, Some(l));
+    }
+    /// Install the binding in a metavariable context, including an unassigned declaration.
+    pub fn set_level_assignment(&mut self, m: u32, value: Option<Level>) {
+        let old = self.lassign[m as usize];
+        if old == value { return; }
+        if old.is_some() { self.undo_epoch += 1; }
         self.assign_epoch += 1;
-        self.lassign[m as usize] = Some(l);
-        self.trail.push(Undo::LAssign(m));
+        self.lassign[m as usize] = value;
+        self.trail.push(Undo::LAssign(m, old));
         self.mark_l(m);
     }
     pub fn is_lassignable(&self, m: u32) -> bool {
@@ -1624,8 +1819,8 @@ impl Meta {
                     self.massign[m as usize] = None;
                     self.mark_m(m);
                 }
-                Undo::LAssign(m) => {
-                    self.lassign[m as usize] = None;
+                Undo::LAssign(m, old) => {
+                    self.lassign[m as usize] = old;
                     self.mark_l(m);
                 }
                 Undo::Delayed(m) => {
@@ -1675,12 +1870,11 @@ impl Meta {
             entries.push(match *u {
                 Undo::Assign(m) => SnapEntry::Assign(m, self.massign[m as usize].unwrap()),
                 Undo::SetAssignment(m, _) => SnapEntry::SetAssignment(m, self.massign[m as usize].unwrap()),
-                Undo::LAssign(m) => SnapEntry::LAssign(m, self.lassign[m as usize].unwrap()),
+                Undo::LAssign(m, _) | Undo::LReassign(m, _) => SnapEntry::LAssign(m, self.lassign[m as usize]),
                 Undo::Delayed(m) => SnapEntry::Delayed(m, self.dassign[&m].clone()),
                 Undo::UserName(m, _) => SnapEntry::UserName(m, self.mvars[m as usize].user_name),
                 Undo::Kind(m, _) => SnapEntry::Kind(m, self.mvars[m as usize].kind),
                 Undo::Reassign(m, _) => SnapEntry::Reassign(m, self.massign[m as usize].unwrap()),
-                Undo::LReassign(m, _) => SnapEntry::LReassign(m, self.lassign[m as usize].unwrap()),
                 Undo::Redeclare(m, _) => SnapEntry::Redeclare(m, Box::new(self.mvars[m as usize].clone())),
                 Undo::LRedeclare(m, _) => SnapEntry::LRedeclare(m, self.lmvars[m as usize].depth),
                 Undo::Zeta(x) => SnapEntry::Zeta(x),
@@ -1747,21 +1941,11 @@ impl Meta {
                 }
             }
             SnapEntry::SetAssignment(m, v) => self.set_assignment(*m, *v),
-            SnapEntry::LAssign(m, l) => {
-                if self.lassign[*m as usize].is_none() {
-                    self.lassign_set(*m, *l)
-                }
-            }
+            SnapEntry::LAssign(m, l) => self.set_level_assignment(*m, *l),
             SnapEntry::Delayed(m, d) => self.assign_delayed(*m, d.fvars.clone(), d.pending),
             SnapEntry::UserName(m, name) => self.set_mvar_user_name(*m, *name),
             SnapEntry::Kind(m, k) => self.set_kind(*m, *k),
             SnapEntry::Reassign(m, v) => self.reassign_pub(*m, *v),
-            SnapEntry::LReassign(m, l) => {
-                let old = self.lassign[*m as usize].unwrap();
-                self.lassign[*m as usize] = Some(*l);
-                self.trail.push(Undo::LReassign(*m, old));
-                self.mark_l(*m);
-            }
             SnapEntry::Redeclare(m, d) => self.redeclare_mvar(*m, d.ty, d.lctx, d.kind, d.depth, d.user_name),
             SnapEntry::LRedeclare(m, depth) => self.redeclare_lmvar(*m, *depth),
             SnapEntry::Zeta(x) => self.note_zeta(*x),

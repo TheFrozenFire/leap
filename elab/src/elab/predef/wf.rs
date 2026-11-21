@@ -687,7 +687,7 @@ impl<C: Core> Elab<C> {
         self.fork_on_add_axioms(1);
         let preprocessed = self.wf_preprocess(&unary)?;
         let processed = PreDef { value: preprocessed.0, ..unary.clone() };
-        let decr: Vec<Option<Syntax>> = preds.iter().map(|p| p.termination.decreasing_by.clone()).collect();
+        let decr: Vec<Option<Syntax>> = preds.iter().map(|p| p.termination.decreasing_by.as_ref().map(|ref_| ref_.arg(1))).collect();
         let saved = self.m.lctx();
         let value = (|| {
             let (fixed, t) = self.forall_bounded(unary.ty, perms.num_fixed);
@@ -853,7 +853,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let Some((ty, prf)) = r? else { return Ok(false) };
-        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false }, None, None);
+        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None);
         self.fork_on_add(super::super::decl::AuxKind::Thm, false);
         Ok(true)
     }
@@ -892,7 +892,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let Some((ty, prf)) = r? else { return Ok(false) };
-        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false }, None, None);
+        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None);
         self.fork_on_add(super::super::decl::AuxKind::Thm, false);
         Ok(true)
     }

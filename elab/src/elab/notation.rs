@@ -99,6 +99,18 @@ impl<C: Core> Elab<C> {
         self.elab_dispatch_nonapp(stx, expected)
     }
 
+    /// Lean's `elabHole`: a metavariable of the expected type (else a fresh type), synthetic opaque where holes are.
+    pub(super) fn elab_hole(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let ty = match expected {
+            Some(t) => t,
+            None => self.m.new_type_mvar(),
+        };
+        let kind = if self.in_pattern || !self.holes_as_synthetic_opaque { MKind::Natural } else { MKind::SyntheticOpaque };
+        let var = self.m.new_mvar(ty, kind);
+        self.register_hole_error(var, stx);
+        Ok(var)
+    }
+
     /// Elaborators for everything but identifiers and applications.
     pub fn elab_dispatch_nonapp(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let k = stx.kind();
@@ -110,14 +122,7 @@ impl<C: Core> Elab<C> {
             return self.elab_term(&stx.arg(1), expected, true, false);
         }
         if k == kk.hole {
-            let ty = match expected {
-                Some(t) => t,
-                None => self.m.new_type_mvar(),
-            };
-            let kind = if self.in_pattern || !self.holes_as_synthetic_opaque { MKind::Natural } else { MKind::SyntheticOpaque };
-            let var = self.m.new_mvar(ty, kind);
-            self.register_hole_error(var, stx);
-            return Ok(var);
+            return self.elab_hole(stx, expected);
         }
         if k == kk.synthetic_hole {
             let name = stx.arg(1).ident_name().unwrap_or(Name::ANON);
@@ -308,7 +313,7 @@ impl<C: Core> Elab<C> {
             let i: usize = stx.arg(0).atom_val().unwrap().parse().unwrap();
             return Ok(self.expr_stx[i]);
         }
-        if k == kk.elab_to_syntax {
+        if k == kk.native_fixed_term {
             return self.elab_fixed(stx, expected);
         }
         if k == kk.term_do {
@@ -327,7 +332,7 @@ impl<C: Core> Elab<C> {
             return self.elab_struct_inst(stx, expected);
         }
         if k == kk.struct_inst_default {
-            return self.elab_struct_inst_default(expected);
+            return self.elab_struct_inst_default(stx, expected);
         }
         if k == kk.let_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
@@ -455,6 +460,10 @@ impl<C: Core> Elab<C> {
                 let x = self.command_syntax(&stx.to_stx())?;
                 return self.elab_term(&x, expected, true, true);
             }
+        }
+        // Lean's builtin term elaborators of the kind (`termElabAttribute`'s builtin table), before its macros.
+        if let Some(r) = self.elab_builtin_term(stx, expected) {
+            return r;
         }
         // `elabTermAux`'s `expandMacroImpl?`: a macro the command's expansion did not reach (syntax Lean code
         // elaborates), expanded with the fresh scope its try takes and its expansion elaborated.
@@ -1013,18 +1022,32 @@ impl<C: Core> Elab<C> {
         Ok(app)
     }
 
-    fn parse_nat_lit(&mut self, stx: &Syntax) -> Expr {
-        let s = stx.arg(0).atom_val().unwrap_or("0").replace('_', "");
-        let v: num_bigint::BigUint = if let Some(h) = s.strip_prefix("0x").or(s.strip_prefix("0X")) {
-            num_bigint::BigUint::parse_bytes(h.as_bytes(), 16).unwrap_or_default()
-        } else if let Some(b) = s.strip_prefix("0b").or(s.strip_prefix("0B")) {
-            num_bigint::BigUint::parse_bytes(b.as_bytes(), 2).unwrap_or_default()
-        } else if let Some(o) = s.strip_prefix("0o").or(s.strip_prefix("0O")) {
-            num_bigint::BigUint::parse_bytes(o.as_bytes(), 8).unwrap_or_default()
-        } else {
-            s.parse().unwrap_or_default()
+    /// Lean's `Syntax.isNatLit?`, including prefixed and separated numerals.
+    pub(super) fn syntax_nat_lit(&self, stx: &Syntax) -> Option<num_bigint::BigUint> {
+        if stx.kind() != self.k.num || stx.nargs() != 1 { return None; }
+        let atom = stx.arg(0);
+        let s = atom.atom_val()?;
+        let (radix, digits) = match s.as_bytes() {
+            [b'0', b'x' | b'X', ..] => (16, &s[2..]),
+            [b'0', b'b' | b'B', ..] => (2, &s[2..]),
+            [b'0', b'o' | b'O', ..] => (8, &s[2..]),
+            [b'0', c, ..] if !c.is_ascii_digit() => return None,
+            [c, ..] if c.is_ascii_digit() => (10, s),
+            _ => return None,
         };
-        self.m.mk_nat_big(v)
+        let digits = digits.trim_start_matches('_');
+        if digits.is_empty() {
+            Some(num_bigint::BigUint::default())
+        } else if digits.as_bytes()[0] == b'+' {
+            None
+        } else {
+            num_bigint::BigUint::parse_bytes(digits.as_bytes(), radix)
+        }
+    }
+
+    fn parse_nat_lit(&mut self, stx: &Syntax) -> Expr {
+        let value = self.syntax_nat_lit(stx).unwrap_or_default();
+        self.m.mk_nat_big(value)
     }
 
     fn elab_num(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
@@ -1123,71 +1146,109 @@ impl<C: Core> Elab<C> {
         Ok(v)
     }
 
+    /// Lean's `elabAnonymousCtor`: `⟨args,*⟩` as the application of the expected type's only constructor to `args`,
+    /// the arguments past its explicit fields nested in the last one; missing fields are logged and `sorry` under
+    /// `errToSorry`.
     fn elab_anonymous_ctor(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         self.try_postpone_if_none_or_mvar(expected)?;
-        let Some(et) = expected else { return err("invalid constructor ⟨...⟩, expected type must be known") };
-        let et = self.m.instantiate_mvars(et);
+        const UNKNOWN: &str = "Invalid `⟨...⟩` notation: The expected type of this term could not be determined";
+        const NOTE: &str = "\n\nNote: This notation can only be used when the expected type is an inductive type with a single constructor";
+        let Some(et) = expected else { return err(UNKNOWN) };
         let et = self.m.whnf(et);
-        let (h, _) = self.m.st().app_args(et);
-        let E::Const(ind, _) = self.m.st().get(h) else {
-            if matches!(self.m.st().get(h), E::MVar(_)) {
-                self.try_postpone()?;
-            }
-            return err(format!("invalid constructor ⟨...⟩, expected type must be an inductive type {}", self.show(et)));
-        };
-        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.const_kind(ind).cloned() else {
-            return err("invalid constructor ⟨...⟩, expected type must be an inductive type");
-        };
-        if ctors.len() != 1 {
-            return err("invalid constructor ⟨...⟩, the expected type must be an inductive type with only one constructor");
+        let h = self.m.st().app_fn(et);
+        if matches!(self.m.st().get(h), E::MVar(_)) {
+            return err(UNKNOWN);
         }
-        let ctor = ctors[0];
-        let Some(crate::env::Kind::Ctor { nfields, .. }) = self.m.const_kind(ctor).cloned() else { return err("ctor") };
-        // Arguments (commas are atoms).
-        let args: Vec<Syntax> = stx.arg(1).args().iter().filter(|a| a.atom_val() != Some(",")).cloned().collect();
-        // Explicit fields of the constructor.
-        let ct = self.m.find(ctor).unwrap().ty;
-        let nexplicit = {
-            let mut t = ct;
-            let mut n = 0;
-            let mut i = 0;
-            let np = match self.m.const_kind(ctor) {
-                Some(crate::env::Kind::Ctor { nparams, .. }) => *nparams,
-                _ => 0,
-            };
-            while let E::Pi(_, bi, _, b) = self.m.st().get(t) {
-                if i >= np && bi.is_explicit() {
-                    n += 1;
-                }
-                i += 1;
-                t = b;
-            }
-            let _ = nfields;
-            n
+        let ctors = match self.m.st().get(h) {
+            E::Const(ind, _) => match self.m.const_kind(ind) {
+                Some(crate::env::Kind::Induct { ctors, .. }) => Some(ctors.clone()),
+                _ => None,
+            },
+            _ => None,
         };
-        let args = if args.len() > nexplicit && nexplicit > 0 {
-            // Nest the trailing arguments: `⟨a, b, c⟩` as `⟨a, ⟨b, c⟩⟩`.
-            let mut head: Vec<Syntax> = args[..nexplicit - 1].to_vec();
-            let rest: Vec<Syntax> = args[nexplicit - 1..].to_vec();
+        let Some(ctors) = ctors else {
+            let t = self.inline_expr(et);
+            return err(format!("Invalid `⟨...⟩` notation: The expected type{t}is not an inductive type{NOTE}"));
+        };
+        let ctor = match ctors.as_slice() {
+            [c] => *c,
+            [] => {
+                let t = self.inline_expr(et);
+                return err(format!("Invalid `⟨...⟩` notation: The expected type{t}has no constructors"));
+            }
+            _ => {
+                let t = self.inline_expr(et);
+                return err(format!("Invalid `⟨...⟩` notation: The expected type{t}has more than one constructor{NOTE}"));
+            }
+        };
+        let Some(crate::env::Kind::Ctor { nparams, .. }) = self.m.const_kind(ctor).cloned() else { return err("constructor expected") };
+        let ct = self.m.find(ctor).expect("a constructor").ty;
+        let saved = self.m.lctx();
+        let (xs, _) = self.m.forall_telescope_reducing(ct);
+        let num_explicit = xs.iter().skip(nparams as usize).filter(|&&x| self.m.fdecl(self.m.fvar_id(x)).bi.is_explicit()).count();
+        self.m.set_lctx(saved);
+        let mut args: Vec<Syntax> = stx.arg(1).args().iter().step_by(2).cloned().collect();
+        let names = &self.m.st_ref().names;
+        let cname = names.display(ctor);
+        if args.len() < num_explicit {
+            let fields = if num_explicit == 1 { "fields" } else { "field" };
+            let provided = match args.len() {
+                0 => "none were".to_string(),
+                1 => "only 1 was".to_string(),
+                n => format!("only {n} were"),
+            };
+            let msg = format!("Insufficient number of fields for `⟨...⟩` constructor: Constructor `{cname}` has {num_explicit} explicit {fields}, but {provided} provided");
+            if !self.err_to_sorry {
+                return err(msg);
+            }
+            let r = self.get_ref().clone();
+            self.log_at(&r, super::log::Severity::Error, msg.into())?;
+            while args.len() < num_explicit {
+                let t = self.m.new_type_mvar();
+                let s = self.mk_labeled_sorry(t, true, false)?;
+                args.push(self.expr_syntax(s));
+            }
+        }
+        let args = if args.len() == num_explicit {
+            args
+        } else if num_explicit == 0 {
+            let n = args.len();
+            return err(format!(
+                "Insufficient number of fields for `⟨...⟩` constructor: Constructor `{cname}` does not have explicit fields, but {n} {} provided",
+                if n == 1 { "was" } else { "were" }
+            ));
+        } else {
+            let extra = args.split_off(num_explicit - 1);
             let mut inner = Vec::new();
-            for (i, r) in rest.iter().enumerate() {
+            for (i, a) in extra.into_iter().enumerate() {
                 if i > 0 {
                     inner.push(Syntax::atom(","));
                 }
-                inner.push(r.clone());
+                inner.push(a);
             }
-            let nested = Syntax::node(
-                self.k.anonymous_ctor,
-                vec![Syntax::atom("⟨"), Syntax::node(self.k.null, inner), Syntax::atom("⟩")],
-            );
-            head.push(nested);
-            head
-        } else {
+            args.push(Syntax::node(self.k.anonymous_ctor, vec![Syntax::atom("⟨"), Syntax::node(self.k.null, inner), Syntax::atom("⟩")]));
             args
         };
-        let f = self.mk_const(ctor, &[])?;
-        let args: Vec<Arg> = args.into_iter().map(Arg::Stx).collect();
-        self.elab_app_args(f, Vec::new(), args, expected, false, false, true)
+        // `mkCIdentFrom stx ctor (canonical := true)`.
+        let id = self.ds_cident(ctor);
+        let info = match stx.synth_info() {
+            crate::syntax::Info::Synth { pos, end, .. } => crate::syntax::Info::Synth { pos, end, canonical: true },
+            i => i,
+        };
+        let id = Syntax(id.0, info);
+        let new_stx = Syntax::node(self.k.app, vec![id, Syntax::node(self.k.null, args)]);
+        self.with_macro_expansion_info(stx, &new_stx, |me| me.elab_term(&new_stx, expected, true, true))
+    }
+
+    /// Lean's `inlineExpr`: ` `e` ` when short, else `e` indented on a line of its own.
+    pub(super) fn inline_expr(&mut self, e: Expr) -> String {
+        let e = self.m.instantiate_mvars(e);
+        let s = self.show(e);
+        if s.chars().count() > 30 || s.contains('\n') {
+            format!("\n  {}\n", s.replace('\n', "\n  "))
+        } else {
+            format!(" `{s}` ")
+        }
     }
 
     // The `binop%` family.

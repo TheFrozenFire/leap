@@ -82,7 +82,16 @@ impl<C: Core> Elab<C> {
         let mut star = false;
         let mut args = Vec::with_capacity(items.len());
         for it in items {
-            let r = self.elab_simp_arg(ctx, it, erase_local || star, kind)?;
+            // `elabSimpArg`: at the argument, an error logged and the argument dropped under `recover`.
+            let el = erase_local || star;
+            let r = self.with_ref(it, |me| match me.elab_simp_arg(ctx, it, el, kind) {
+                Ok(r) => Ok(r),
+                Err(ex) if me.tactic_recover => {
+                    me.log_exception(&ex)?;
+                    Ok(SimpArgResult::None)
+                }
+                Err(ex) => Err(ex),
+            })?;
             star = !ignore_star && (star || matches!(r, SimpArgResult::Star));
             args.push((it.clone(), r));
         }
@@ -221,12 +230,15 @@ impl<C: Core> Elab<C> {
                 }
                 return Ok(ResolveSimpId::Expr(e));
             }
-            Ok(cs) if cs.is_empty() => {
+            // Several constants: `resolveId?` throws, and the name is tried as a simp set (`resolveExt`).
+            Ok(cs) if cs.len() > 1 => {}
+            // No constant (`resolveId?` gives `none`, which the native resolution reports as an error): a builtin
+            // simproc by the name, else a simp set.
+            _ => {
                 if self.is_simproc_decl(plain)? {
                     return Ok(ResolveSimpId::Simproc(plain));
                 }
             }
-            _ => {}
         }
         // `resolveExt`.
         if self.m.info().simp_set(plain).is_some() || self.lean_meta_simp_ext_registered(plain)? {
@@ -426,32 +438,5 @@ impl<C: Core> Elab<C> {
             self.log_at(r, super::log::Severity::Warning, format!("`{key}` does not have the `[simp]` attribute").into())?;
         }
         Ok(())
-    }
-
-    /// Lean's `Expr.hasSyntheticSorry`: `e` contains `sorryAx _ true`.
-    pub(crate) fn has_synthetic_sorry(&mut self, e: Expr) -> bool {
-        let (sorry, tt) = (self.m.k().sorry_ax, self.m.n("Bool.true"));
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut todo = vec![e];
-        while let Some(e) = todo.pop() {
-            if !seen.insert(e) {
-                continue;
-            }
-            let st = self.m.st_ref();
-            match st.get(e) {
-                E::App(f, a) => {
-                    let (h, args) = st.app_args(e);
-                    if args.len() == 2 && st.is_const_of(h, sorry) && st.is_const_of(args[1], tt) {
-                        return true;
-                    }
-                    todo.extend([f, a]);
-                }
-                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => todo.extend([d, b]),
-                E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
-                E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
-                _ => {}
-            }
-        }
-        false
     }
 }

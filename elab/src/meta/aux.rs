@@ -61,6 +61,9 @@ impl AuxDecls {
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Const> {
         self.inherited.declarations.iter().chain(self.declarations.iter())
     }
+    pub(super) fn since(&self, len: usize) -> &[Const] {
+        &self.declarations[len - self.inherited.declarations.len()..]
+    }
     pub fn get(&self, name: Name) -> Option<&Const> {
         self.by_name.get(&name).map(|&i| &self.declarations[i])
             .or_else(|| self.inherited.by_name.get(&name).map(|&i| &self.inherited.declarations[i]))
@@ -73,7 +76,7 @@ impl AuxDecls {
             let mut persist = |e| store.persist(e).expect("a realization environment's closed constant");
             c.ty = persist(c.ty);
             match &mut c.kind {
-                Kind::Def { value, .. } | Kind::Thm { value } | Kind::Opaque { value } => *value = persist(*value),
+                Kind::Def { value, .. } | Kind::Thm { value, .. } | Kind::Opaque { value, .. } => *value = persist(*value),
                 Kind::Rec { rules, .. } => for r in rules { r.rhs = persist(r.rhs); },
                 _ => {}
             }
@@ -113,9 +116,7 @@ mod tests {
         let ty = store.sort(level);
         for i in 0..193 {
             let name = store.names.of(&format!("aux{i}"));
-            aux.push(Const { name, lparams: Vec::new(), ty, kind: Kind::Def {
-                value, hints: crate::env::Hints::Opaque,
-            }, unsafe_: false });
+            aux.push(Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value, hints: crate::env::Hints::Opaque, all: crate::env::Block::Alone, partial: false }, unsafe_: false });
         }
         let first = aux.snapshot(&mut store);
         let name = first.declarations[0].name;

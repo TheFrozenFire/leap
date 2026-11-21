@@ -119,9 +119,11 @@ impl<C: Core> Elab<C> {
         if let Some((tk, kw)) = term_kind {
             let mg = self.monad_app(ctx, ctx.block_ty);
             let dec = self.ensure_unit(ctx, dec)?;
-            let body = self.do_elab_to_syntax(ctx, move |me, ctx, _| me.continue_with_unit(ctx, dec.clone()));
-            let term = Syntax::with_info(crate::syntax::Node::Node(tk, vec![Syntax::atom(kw), stx.arg(1), Syntax::atom(";"), body]), stx.synth_info());
-            return self.elab_ensuring(&term, Some(mg));
+            return self.with_fixed_scope(|me| {
+                let body = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.continue_with_unit(ctx, dec.clone()));
+                let term = Syntax::with_info(crate::syntax::Node::Node(tk, vec![Syntax::atom(kw), stx.arg(1), Syntax::atom(";"), body]), stx.synth_info());
+                me.elab_ensuring(&term, Some(mg))
+            });
         }
         err(format!("elaboration function for `{}` has not been implemented", self.m.st_ref().names.display(k)))
     }
@@ -217,21 +219,23 @@ impl<C: Core> Elab<C> {
             // `let_mvar% ?m := rhs; wait_if_type_mvar% ?m; match (motive := ∀ _, m γ) ?m with | pattern => body`.
             let rhs = if d.arg(2).nargs() > 0 { self.type_ascription(d.arg(4), d.arg(2).arg(0).arg(1)) } else { d.arg(4) };
             let (vars2, ctx2) = (vars.clone(), ctx.clone());
-            let body = self.do_elab_to_syntax(ctx, move |me, _, _| me.continue_with_reassignments(&ctx2, kind, &vars2, dec.clone()));
-            let mgs = self.expr_syntax(mg);
-            let hole = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
-            let motive_ty = Syntax::node(self.k.forall, vec![Syntax::atom("∀"), self.null(vec![hole]), self.null(vec![]), Syntax::atom(","), mgs]);
-            let motive = Syntax::node(self.k.motive, vec![Syntax::atom("("), Syntax::atom("motive"), Syntax::atom(":="), motive_ty, Syntax::atom(")")]);
-            let pat = d.arg(0);
-            let term = self.let_mvar_wait(rhs, |me, m| {
-                let mut s = me.mk_match_one(m, pat, body);
-                let mut args = s.args().to_vec();
-                args[2] = me.null(vec![motive]);
-                s = Syntax::node(s.kind(), args);
-                s
+            return self.with_fixed_scope(|me| {
+                let body = me.do_elab_to_syntax(ctx, move |me, _, _| me.continue_with_reassignments(&ctx2, kind, &vars2, dec.clone()));
+                let mgs = me.expr_syntax(mg);
+                let hole = Syntax::node(me.k.hole, vec![Syntax::atom("_")]);
+                let motive_ty = Syntax::node(me.k.forall, vec![Syntax::atom("∀"), me.null(vec![hole]), me.null(vec![]), Syntax::atom(","), mgs]);
+                let motive = Syntax::node(me.k.motive, vec![Syntax::atom("("), Syntax::atom("motive"), Syntax::atom(":="), motive_ty, Syntax::atom(")")]);
+                let pat = d.arg(0);
+                let term = me.let_mvar_wait(rhs, |me, m| {
+                    let mut s = me.mk_match_one(m, pat, body);
+                    let mut args = s.args().to_vec();
+                    args[2] = me.null(vec![motive]);
+                    s = Syntax::node(s.kind(), args);
+                    s
+                });
+                let term = me.expand_term_macros(&term).map_err(crate::meta::Ex::error)?;
+                me.elab_ensuring(&term, Some(mg))
             });
-            let term = self.expand_term_macros(&term).map_err(crate::meta::Ex::error)?;
-            return self.elab_ensuring(&term, Some(mg));
         }
         if d.kind() != self.k.let_id_decl {
             return err("`let` with equations in `do` blocks not supported yet");
@@ -250,6 +254,7 @@ impl<C: Core> Elab<C> {
         let tv = (|| {
             let xs = self.elab_binders(&binders)?;
             let ty = self.with_synthesize_as(super::super::Postpone::Partial, |me| me.elab_type(&ty_stx))?;
+            self.register_level_error(ty, &ty_stx, if nondep { crate::meta::LevelErrorSite::Have } else { crate::meta::LevelErrorSite::Let });
             self.register_let_type_error(ty, &ty_stx, nondep);
             let val = self.elab_ensuring(&val_stx, Some(ty))?;
             let val = self.m.mk_lambda(&xs, val)?;
@@ -415,9 +420,11 @@ impl<C: Core> Elab<C> {
     fn elab_do_let_rec(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let dec = self.ensure_unit(ctx, dec)?;
         let mg = self.monad_app(ctx, ctx.block_ty);
-        let body = self.do_elab_to_syntax(ctx, move |me, ctx, _| me.continue_with_unit(ctx, dec.clone()));
-        let t = Syntax::node(self.k.letrec, vec![stx.arg(0), stx.arg(1), Syntax::atom(";"), body]);
-        self.elab(&t, Some(mg))
+        self.with_fixed_scope(|me| {
+            let body = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.continue_with_unit(ctx, dec.clone()));
+            let t = Syntax::node(me.k.letrec, vec![stx.arg(0), stx.arg(1), Syntax::atom(";"), body]);
+            me.elab(&t, Some(mg))
+        })
     }
 
     /// `elabDoIf`: `if cond then t else e` with both branches continued by the shared continuation.
@@ -432,29 +439,31 @@ impl<C: Core> Elab<C> {
         let caller = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>, dec: DoCont<C>| {
             let (dt, de) = (dec.clone(), dec);
             let (then2, els2) = (then.clone(), els.clone());
-            let t = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &then2, dt.clone(), true));
-            let e = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &els2, de.clone(), true));
-            let mg = me.monad_app(ctx, ctx.block_ty);
-            let h = cond.arg(0);
-            let c = cond.arg(1);
-            let term = if h.nargs() == 0 {
-                me.let_mvar_wait(c, |me, m| {
-                    let ite = me.do_global("ite");
-                    Syntax::node(me.k.app, vec![ite, me.null(vec![m, t, e])])
-                })
-            } else {
-                let h = h.arg(0);
-                me.let_mvar_wait(c, |me, m| {
-                    let dite = me.do_global("dite");
-                    let f = |me: &Self, b: Syntax| {
-                        let bf = Syntax::node(me.k.basic_fun, vec![me.null(vec![h.clone()]), me.null(vec![]), Syntax::atom("=>"), b]);
-                        Syntax::node(me.k.fun_, vec![Syntax::atom("fun"), bf])
-                    };
-                    let (ft, fe) = (f(me, t), f(me, e));
-                    Syntax::node(me.k.app, vec![dite, me.null(vec![m, ft, fe])])
-                })
-            };
-            me.elab_ensuring(&term, Some(mg))
+            me.with_fixed_scope(|me| {
+                let t = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &then2, dt.clone(), true));
+                let e = me.do_elab_to_syntax(ctx, move |me, ctx, _| me.elab_do_seq(ctx, &els2, de.clone(), true));
+                let mg = me.monad_app(ctx, ctx.block_ty);
+                let h = cond.arg(0);
+                let c = cond.arg(1);
+                let term = if h.nargs() == 0 {
+                    me.let_mvar_wait(c, |me, m| {
+                        let ite = me.do_global("ite");
+                        Syntax::node(me.k.app, vec![ite, me.null(vec![m, t, e])])
+                    })
+                } else {
+                    let h = h.arg(0);
+                    me.let_mvar_wait(c, |me, m| {
+                        let dite = me.do_global("dite");
+                        let f = |me: &Self, b: Syntax| {
+                            let bf = Syntax::node(me.k.basic_fun, vec![me.null(vec![h.clone()]), me.null(vec![]), Syntax::atom("=>"), b]);
+                            Syntax::node(me.k.fun_, vec![Syntax::atom("fun"), bf])
+                        };
+                        let (ft, fe) = (f(me, t), f(me, e));
+                        Syntax::node(me.k.app, vec![dite, me.null(vec![m, ft, fe])])
+                    })
+                };
+                me.elab_ensuring(&term, Some(mg))
+            })
         });
         self.with_duplicable_cont(ctx, dec, &info, caller)
     }

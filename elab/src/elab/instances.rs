@@ -8,7 +8,7 @@ use crate::expr::{BI, E, Expr};
 use crate::meta::{R, err};
 use crate::name::{Name, Part};
 use crate::syntax::Syntax;
-use std::rc::Rc;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// An attribute's kind (Lean's `AttributeKind`).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -19,6 +19,15 @@ pub(super) enum AttrKind {
 }
 
 impl AttrKind {
+    pub(super) fn require_global(self, attr: &str) -> R<()> {
+        let scope = match self {
+            Self::Global => return Ok(()),
+            Self::Local => "local",
+            Self::Scoped => "scoped",
+        };
+        err(format!("Invalid attribute scope: Attribute `[{attr}]` must be global, not `{scope}`"))
+    }
+
     /// The kind `Term.attrKind` syntax gives.
     pub(super) fn of(stx: &Syntax) -> AttrKind {
         if stx.has_atom("local") {
@@ -31,21 +40,29 @@ impl AttrKind {
     }
 }
 
-/// A term as `winnowExpr` leaves it for naming: compared up to binder names and kinds, as Lean's `ExprSet` does.
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum W {
-    Hole,
-    Const(Name),
-    App(Rc<W>, Rc<W>),
-    Forall(Rc<W>, Rc<W>),
-    /// `Prop`, `Type` or another sort.
-    Sort(u8),
+pub(super) enum InstanceDiagnostic {
+    NonClass(Name, Expr),
+    Impossible(Vec<u32>, Vec<Expr>),
+    Stuck(Name, Expr, Vec<Expr>),
+    OutParams(Expr),
+    SynthOrder(Name, Vec<u32>, Vec<Expr>),
 }
 
-/// `mkBaseNameCore`'s and `mkBaseNameAux`'s state: the terms already named and the constants the name mentions.
+impl InstanceDiagnostic {
+    pub(super) fn roots(&self) -> Vec<Expr> {
+        match self {
+            Self::NonClass(_, target) | Self::OutParams(target) => vec![*target],
+            Self::Impossible(_, args) | Self::SynthOrder(_, _, args) => args.clone(),
+            Self::Stuck(_, ty, args) => std::iter::once(*ty).chain(args.iter().copied()).collect(),
+        }
+    }
+}
+
+/// The winnowed expressions already printed and the constants contributing to the name.
+/// Winnowing interns terms with canonical binders, so one expression index suffices as a key.
 #[derive(Default)]
 struct NameState {
-    seen: rustc_hash::FxHashSet<Rc<W>>,
+    seen: FxHashSet<Expr>,
     consts: Vec<Name>,
 }
 
@@ -59,55 +76,61 @@ fn recase(s: &str, upper: bool) -> String {
 }
 
 impl NameState {
-    fn visit(&mut self, names: &crate::name::Names, w: &Rc<W>, omit_top_forall: bool) -> String {
-        if self.seen.contains(w) {
-            return String::new();
+    fn visit(&mut self, store: &crate::env::Store, e: Expr, omit_top_forall: bool, out: &mut String) {
+        if !self.seen.insert(e) {
+            return;
         }
-        let s = match &**w {
-            W::Const(n) => {
-                if !self.consts.contains(n) {
-                    self.consts.push(*n);
-                }
-                match names.part(names.erase_macro_scopes(*n)) {
-                    Part::Str(s) if !n.is_anon() => recase(names.sym_str(s), true),
-                    _ => String::new(),
+        match store.get(e) {
+            E::Const(n, _) => {
+                self.consts.push(n);
+                if let Some(part) = store.names.last_str(store.names.erase_macro_scopes(n)) {
+                    out.push_str(&recase(part, true));
                 }
             }
-            W::App(f, x) => {
-                let a = self.visit(names, f, false);
-                a + &self.visit(names, x, false)
+            E::App(f, x) => {
+                self.visit(store, f, false, out);
+                self.visit(store, x, false, out);
             }
-            W::Forall(ty, body) => {
-                let sty = self.visit(names, ty, false);
-                if omit_top_forall && sty.is_empty() { self.visit(names, body, true) } else { "Forall".to_string() + &sty + &self.visit(names, body, false) }
+            E::Pi(_, _, ty, body) => {
+                let at = out.len();
+                out.push_str("Forall");
+                self.visit(store, ty, false, out);
+                let omit = omit_top_forall && out.len() == at + "Forall".len();
+                if omit {
+                    out.truncate(at);
+                }
+                self.visit(store, body, omit, out);
             }
-            W::Sort(0) => "Prop".into(),
-            W::Sort(1) => "Type".into(),
-            W::Sort(_) => "Sort".into(),
-            W::Hole => String::new(),
-        };
-        self.seen.insert(w.clone());
-        s
+            E::Sort(l) => out.push_str(match store.lv.get(l) {
+                crate::level::LNode::Zero => "Prop",
+                crate::level::LNode::Succ(_) => "Type",
+                _ => "Sort",
+            }),
+            _ => {}
+        }
     }
     /// `mkBaseNameAux`: the top-level foralls named with `Of`, after the body.
-    fn base(&mut self, names: &crate::name::Names, w: &Rc<W>) -> String {
-        let mut foralls = Vec::new();
+    fn base(&mut self, store: &crate::env::Store, mut e: Expr) -> String {
         let mut binders = Vec::new();
-        let mut e = w.clone();
-        while let W::Forall(ty, body) = &*e {
-            binders.push(ty.clone());
-            let next = body.clone();
-            e = next;
+        while let E::Pi(_, _, ty, body) = store.get(e) {
+            binders.push(ty);
+            e = body;
         }
-        let sb = self.visit(names, &e, false);
-        for ty in binders.iter().rev() {
-            let st = self.visit(names, ty, true);
-            if !st.is_empty() {
-                foralls.push(format!("Of{st}"));
+        let mut out = String::new();
+        self.visit(store, e, false, &mut out);
+        let mut suffixes = Vec::new();
+        for ty in binders.into_iter().rev() {
+            let mut suffix = String::new();
+            self.visit(store, ty, true, &mut suffix);
+            if !suffix.is_empty() {
+                suffixes.push(suffix);
             }
         }
-        foralls.reverse();
-        sb + &foralls.concat()
+        for suffix in suffixes.into_iter().rev() {
+            out.push_str("Of");
+            out.push_str(&suffix);
+        }
+        out
     }
 }
 
@@ -133,39 +156,62 @@ pub(super) fn eta_expanded_strict(st: &crate::env::Store, e: Expr) -> Option<Exp
 }
 
 impl<C: Core> Elab<C> {
-    /// Lean's `mkDefViewOfInstance`'s declaration identifier: the `instance` declaration `c` as it is when named,
-    /// otherwise with the identifier `mkInstanceName` gives it.
+    /// Build the instance view before elaborating its header: resolve its attribute priority
+    /// in the enclosing scope and give anonymous declarations their hygienic name.
     pub(super) fn instance_decl(&mut self, c: &Syntax) -> R<Syntax> {
         let d = c.arg(1);
-        if d.arg(3).nargs() > 0 {
-            return Ok(c.clone());
-        }
+        if d.kind() != self.k.instance { return Ok(c.clone()); }
+        let priority = if d.arg(2).nargs() > 0 { self.priority(&d.arg(2).arg(0).arg(3))? } else { 1000 };
+        let numeral = Syntax::node(self.k.num, vec![Syntax::atom(&priority.to_string())]);
+        let param = Syntax::node(self.k.null, vec![numeral]);
+        let kind = self.m.n("Lean.Parser.Attr.instance");
+        let attr = Syntax::node(kind, vec![Syntax::atom("instance"), param]);
+        let attr = Syntax::node(self.k.attr_instance, vec![d.arg(0), attr]);
+        let mods = c.arg(0);
+        let mut attrs: Vec<_> = mods.arg(1).arg(0).arg(1).args().iter().step_by(2).cloned().collect();
+        attrs.push(attr);
+        let c = c.set_arg(0, mods.set_arg(1, self.attributes(attrs)));
+        let declared = d.arg(3);
+        let tracing = self.m.opts().trace_instance_name;
+        if declared.nargs() > 0 && !tracing { return Ok(c.clone()); }
         let sig = d.arg(4);
         // The previous declaration's name is hidden until the next one sets its own.
         self.m.set_hidden(&[]);
-        let name = self.mk_instance_name(sig.arg(0).args(), &sig.arg(1).arg(1))?;
+        let name = self.without_modifying_quot(|me| me.mk_instance_name(sig.arg(0).args(), &sig.arg(1).arg(1)))?;
+        if tracing {
+            let full = self.m.st().names.append(self.scope.ns, name);
+            let input = Syntax::node(self.k.null, vec![d.arg(1), Syntax::ident(full), declared.clone()]);
+            self.lean_builtin_command("Leap.traceInstanceName", "instance name", false, &input.to_stx())?;
+        }
+        if declared.nargs() > 0 { return Ok(c.clone()); }
         let (null, decl_id) = (self.k.null, self.m.n("Lean.Parser.Command.declId"));
-        let id = Syntax::node(null, vec![Syntax::node(decl_id, vec![Syntax::ident(name), Syntax::node(null, Vec::new())])]);
-        let mut args = d.args().to_vec();
-        args[3] = id;
-        let mut cargs = c.args().to_vec();
-        cargs[1] = Syntax::node(d.kind(), args);
-        Ok(Syntax::node(c.kind(), cargs))
+        let mut ident = Syntax::ident(name);
+        if let crate::syntax::Info::Synth { pos, end, .. } = d.arg(1).synth_info() {
+            ident.1 = crate::syntax::Info::Synth { pos, end, canonical: true };
+        }
+        let id = Syntax::node(null, vec![Syntax::node(decl_id, vec![ident, Syntax::node(null, Vec::new())])]);
+        Ok(c.set_arg(1, d.set_arg(3, id)))
     }
 
     /// Lean's `expandWhereStructInst`: the body `where f₁ := v₁; …` of a declaration as the structure instance
     /// `{ f₁ := v₁, … }`, with trailing helper declarations expanded as `let rec`.
     pub(super) fn expand_where_struct_inst(&mut self, val: &Syntax) -> R<Syntax> {
+        use crate::syntax::Info;
+
         let null = self.k.null;
-        let args = vec![
-            Syntax::atom("{"),
-            Syntax::node(null, Vec::new()),
-            val.arg(1),
-            Syntax::node(self.k.opt_ellipsis, vec![Syntax::node(null, Vec::new())]),
-            Syntax::node(null, Vec::new()),
-            Syntax::atom("}"),
-        ];
-        let body = Syntax::node(self.k.struct_inst, args);
+        let fields = val.arg(1);
+        let source_fields = fields.arg(0);
+        let info = val.synth_info();
+        let comma = Syntax::with_info(crate::syntax::Node::Atom(",".into()), info);
+        let entries = Syntax::sep(null, source_fields.args().iter().step_by(2).cloned(), comma);
+        let mut body = self.stx_with_info(info, r#"(Lean.Parser.Term.structInst "{" (null)
+            (Lean.Parser.Term.structInstFields (null $fields*)) (Lean.Parser.Term.optEllipsis (null)) (null) "}")"#,
+            &[("fields", super::stx_tmpl::Bind::Many(entries.args().to_vec()))]);
+        let keyword = val.arg(0);
+        body.1 = match (keyword.head_pos(), fields.tail_info().or_else(|| keyword.tail_info())) {
+            (Some(pos), Some(Info::Orig { trail: end, .. })) => Info::Synth { pos, end, canonical: true },
+            _ => Info::None,
+        };
         Ok(if val.arg(2).nargs() > 0 {
             self.expand_where_decls(&val.arg(2).arg(0), body)
         } else {
@@ -182,6 +228,10 @@ impl<C: Core> Elab<C> {
         self.reset();
         self.m.set_scope(&self.scope.active, &self.scope.local_instances, &self.scope.erased_instances);
         let saved = self.save_elab();
+        let info = std::mem::take(&mut self.info);
+        self.info.enabled = info.enabled;
+        let aux_gen = (self.aux_name_base, self.aux_name_idx, self.command_aux_name_idx, std::mem::take(&mut self.aux_name_parents));
+        let saved_errors = std::mem::take(&mut self.errors);
         let lctx = self.m.lctx();
         let univs = std::mem::replace(&mut self.level_names, self.scope.univs.clone());
         let vars = self.scope.vars.clone();
@@ -195,19 +245,15 @@ impl<C: Core> Elab<C> {
             self.section_fvars.extend(vars.iter().map(|v| v.uid).zip(declared.iter().copied()));
             let (name, _) = self.with_auto_bound(|me| {
                 let xs = me.elab_binders(binders)?;
-                let t = me.elab_type(ty)?;
-                let t = me.m.instantiate_mvars(t);
-                let t = me.m.mk_forall(&xs, t)?;
-                me.base_name_with_suffix("inst", t)
+                me.without_err_to_sorry(|me| {
+                    let t = me.elab_type(ty)?;
+                    let t = me.m.instantiate_mvars(t);
+                    let t = me.m.mk_forall(&xs, t)?;
+                    me.base_name_with_suffix("inst", t)
+                })
             })?;
             Ok(name)
         })();
-        self.m.set_lctx(lctx);
-        self.level_names = univs;
-        self.section_fvars = section_fvars;
-        self.reset();
-        self.restore_elab(&saved);
-        // `mkBaseNameWithSuffix'`: when the binders or type do not elaborate on their own, `mkFreshUserName `inst`.
         let name = match name {
             Ok(n) => n,
             Err(_) => {
@@ -216,7 +262,15 @@ impl<C: Core> Elab<C> {
                 self.add_scope(inst, k)
             }
         };
-        self.unused_base_name(name)
+        let result = self.unused_base_name(name);
+        self.restore_elab(&saved);
+        self.m.set_lctx(lctx);
+        self.level_names = univs;
+        self.section_fvars = section_fvars;
+        self.info = info;
+        self.errors = saved_errors;
+        (self.aux_name_base, self.aux_name_idx, self.command_aux_name_idx, self.aux_name_parents) = aux_gen;
+        result
     }
 
     /// `mkUnusedBaseName`: `name`, or `name_i` for the first `i` from 1 on, whichever the current namespace does not
@@ -224,16 +278,19 @@ impl<C: Core> Elab<C> {
     pub(super) fn unused_base_name(&mut self, name: Name) -> R<Name> {
         let ns = self.scope.ns;
         let taken = |me: &mut Self, n: Name| {
-            let full = me.m.st().names.append(ns, n);
+            let full = me.m.st().names.append_scoped(ns, n);
             let private = me.mk_private_name(full);
-            me.m.find(full).is_some() || me.m.find(private).is_some()
+            let public = me.private_to_user(full);
+            let exporting = me.replace_exporting(false);
+            let used = me.m.find(private).is_some() || me.m.find(public).is_some();
+            me.set_exporting(exporting);
+            used
         };
         if !taken(self, name) {
             return Ok(name);
         }
-        let base = self.m.st_ref().names.display(name);
         for i in 1.. {
-            let n = self.m.st().names.str(Name::ANON, &format!("{base}_{i}"));
+            let n = self.m.st().names.append_after(name, &format!("_{i}"));
             if !taken(self, n) {
                 return Ok(n);
             }
@@ -244,28 +301,24 @@ impl<C: Core> Elab<C> {
     /// `mkBaseNameWithSuffix pre type`: the winnowed type named, with the project's module suffix when the name
     /// mentions nothing of the current module or project.
     pub(super) fn base_name_with_suffix(&mut self, pre: &str, ty: Expr) -> R<Name> {
+        let original_type = ty;
         let ty = self.m.instantiate_mvars(ty);
-        if self.has_hygienic_const(ty) {
-            return err("instance name: the type mentions a constant with macro scopes (mkFreshUserName)");
-        }
         let mut st = NameState::default();
         // `visitNamespace`: each prefix of the namespace that is a constant counts as seen.
         let mut ns = self.scope.ns;
         while !ns.is_anon() {
             if matches!(self.m.st_ref().names.part(ns), Part::Str(_)) && self.m.find(ns).is_some() {
-                st.seen.insert(Rc::new(W::Const(ns)));
+                st.seen.insert(self.m.st().cnst(ns, &[]));
                 st.consts.push(ns);
             }
             ns = self.m.st_ref().names.prefix(ns);
         }
         let mut cache = rustc_hash::FxHashMap::default();
         let w = self.winnow(ty, &mut cache)?;
-        let body = st.base(&self.m.st_ref().names, &w);
+        let body = st.base(self.m.st_ref(), w);
         let name = format!("{pre}{body}");
         let project = self.m.st_ref().names.root(self.module);
-        let modules: Vec<Option<Name>> = st.consts.iter().map(|&c| self.m.module_of(c)).collect();
-        let module_local = modules.iter().any(|m| m.is_none());
-        let project_local = module_local || modules.iter().any(|m| m.is_some_and(|m| self.m.st_ref().names.root(m) == project));
+        let project_local = st.consts.iter().any(|&c| self.m.module_of(c).is_none_or(|m| self.m.st_ref().names.root(m) == project));
         let name = if project_local {
             name
         } else {
@@ -279,7 +332,13 @@ impl<C: Core> Elab<C> {
             }
             name + &suffix
         };
-        Ok(self.m.st().names.str(Name::ANON, &name))
+        let name = self.m.st().names.str(Name::ANON, &name);
+        Ok(if self.has_hygienic_const(original_type) {
+            let scope = self.fresh_macro_scope();
+            self.add_scope(name, scope)
+        } else {
+            name
+        })
     }
 
     /// Whether `e` mentions a constant whose name has macro scopes.
@@ -307,43 +366,59 @@ impl<C: Core> Elab<C> {
     fn parent_proj_arg(&mut self, e: Expr) -> Option<Expr> {
         let (f, args) = self.m.st_ref().app_args(e);
         let E::Const(c, _) = self.m.st_ref().get(f) else { return None };
-        let field = match self.m.st_ref().names.part(c) {
-            Part::Str(s) => self.m.st_ref().names.sym_str(s).to_string(),
-            Part::Num(_) => return None,
-        };
+        let part @ Part::Str(_) = self.m.st_ref().names.part(c) else { return None };
         let info = *self.m.info().projections.get(&c)?;
         if args.len() != info.nparams as usize + 1 {
             return None;
         }
         let crate::env::Kind::Ctor { induct, .. } = self.m.find(info.ctor)?.kind else { return None };
-        let field = self.m.n(&field);
+        let field = self.m.st().names.mk(Name::ANON, part);
         self.m.info().structures.get(&induct)?.field(field)?.subobject?;
         args.last().copied()
     }
 
     /// `isTypeFormer`: whether `e`'s type is a sort after its binders.
     fn is_type_former(&mut self, e: Expr) -> R<bool> {
-        let t = self.m.infer(e)?;
-        let lctx = self.m.lctx();
-        let (_, b) = self.m.forall_telescope_reducing(t);
-        let b = self.m.whnf(b);
-        self.m.set_lctx(lctx);
-        Ok(matches!(self.m.st_ref().get(b), E::Sort(_)))
+        let mut ty = self.m.infer(e)?;
+        let mut result = ty;
+        while let E::Pi(_, _, _, body) = self.m.st_ref().get(result) {
+            result = body;
+        }
+        if matches!(self.m.st_ref().get(result), E::Sort(_)) { return Ok(true); }
+
+        // Only open the telescope when reducing a dependent result actually needs its locals.
+        let saved = self.m.lctx();
+        let mut locals = Vec::new();
+        let is_former = loop {
+            while let E::Pi(name, bi, domain, body) = self.m.st_ref().get(ty) {
+                let domain = self.m.st().instantiate_rev(domain, &locals);
+                locals.push(self.m.push_local_raw(name, domain, None, bi));
+                ty = body;
+            }
+            ty = self.m.st().instantiate_rev(ty, &locals);
+            locals.clear();
+            ty = self.whnf_d(ty);
+            if !matches!(self.m.st_ref().get(ty), E::Pi(..)) {
+                break matches!(self.m.st_ref().get(ty), E::Sort(_));
+            }
+        };
+        self.m.set_lctx(saved);
+        Ok(is_former)
     }
 
     /// `winnowExpr`: the parts of `e` that name it, proofs and implicit arguments other than types left out.
-    fn winnow(&mut self, e: Expr, cache: &mut rustc_hash::FxHashMap<Expr, Rc<W>>) -> R<Rc<W>> {
-        if let Some(w) = cache.get(&e) {
-            return Ok(w.clone());
+    fn winnow(&mut self, e: Expr, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
+        if let Some(&w) = cache.get(&e) {
+            return Ok(w);
         }
         let w = self.winnow_core(e, cache)?;
-        cache.insert(e, w.clone());
+        cache.insert(e, w);
         Ok(w)
     }
 
-    fn winnow_core(&mut self, e: Expr, cache: &mut rustc_hash::FxHashMap<Expr, Rc<W>>) -> R<Rc<W>> {
+    fn winnow_core(&mut self, e: Expr, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
         if self.m.is_proof(e) {
-            return Ok(Rc::new(W::Hole));
+            return Ok(self.m.st().bvar(0));
         }
         Ok(match self.m.st_ref().get(e) {
             E::App(..) => {
@@ -367,61 +442,79 @@ impl<C: Core> Elab<C> {
                     let is_sort = matches!(self.m.st_ref().get(arg), E::Sort(_));
                     if (bi == BI::Default || (!is_sort && self.is_type_former(arg)?)) && !self.m.is_proof(arg) {
                         let a = self.winnow(arg, cache)?;
-                        w = Rc::new(W::App(w, a));
+                        w = self.m.st().app(w, a);
                     }
                 }
                 w
             }
             E::Pi(n, bi, ty, body) => {
+                let saved = self.m.lctx();
                 let x = self.m.push_local(n, ty, None, bi, false);
-                let ty_w = if self.m.st_ref().ex.lbr(body) > 0 { Rc::new(W::Hole) } else { self.winnow(ty, cache)? };
-                let b = self.m.st().instantiate1(body, x);
-                let body_w = self.winnow(b, cache)?;
-                Rc::new(W::Forall(ty_w, body_w))
+                let result = (|| {
+                    let ty_w = if self.m.st_ref().ex.lbr(body) > 0 { self.m.st().bvar(0) } else { self.winnow(ty, cache)? };
+                    let b = self.m.st().instantiate1(body, x);
+                    let body_w = self.winnow(b, cache)?;
+                    Ok(self.m.st().pi(Name::ANON, BI::Default, ty_w, body_w))
+                })();
+                self.m.set_lctx(saved);
+                return result;
             }
             E::Lam(n, bi, ty, body) => {
                 if let Some(f) = eta_expanded_strict(self.m.st_ref(), e) {
                     return self.winnow(f, cache);
                 }
+                let saved = self.m.lctx();
                 let x = self.m.push_local(n, ty, None, bi, false);
                 let b = self.m.st().instantiate1(body, x);
-                self.winnow(b, cache)?
+                let result = self.winnow(b, cache);
+                self.m.set_lctx(saved);
+                return result;
             }
             E::Let(_, _, v, b, _) => {
                 let b = self.m.st().instantiate1(b, v);
                 self.winnow(b, cache)?
             }
             E::Sort(l) => {
-                let l = self.m.st_ref().lv.get(l);
-                let k = match l {
-                    crate::level::LNode::Zero => 0,
-                    crate::level::LNode::Succ(_) => 1,
-                    _ => 2,
+                use crate::level::{LevelStore, LNode};
+                let l = match self.m.st_ref().lv.get(l) {
+                    LNode::Zero => LevelStore::ZERO,
+                    LNode::Succ(_) => self.m.st().lv.succ(LevelStore::ZERO),
+                    _ => {
+                        let u = self.m.n("u");
+                        self.m.st().lv.param(u)
+                    }
                 };
-                Rc::new(W::Sort(k))
+                self.m.st().sort(l)
             }
-            E::Const(c, _) => Rc::new(W::Const(c)),
+            E::Const(c, _) => self.m.st().cnst(c, &[]),
             E::MData(_, x) => self.winnow(x, cache)?,
-            _ => Rc::new(W::Hole),
+            _ => self.m.st().bvar(0),
         })
     }
 
-    /// Lean's instance declaration after `addDecl` (hook in `file_declaration`): `elabMutualDef`'s default of
-    /// `@[instance_reducible]` for an instance of a type that is no proposition without a reducibility attribute,
-    /// then the `instance` attribute of `mkDefViewOfInstance`, with the declaration's attribute kind and priority.
-    pub(super) fn instance_command(&mut self, c: &Syntax, name: Name) -> R<()> {
-        let d = c.arg(1);
-        let attrs: Vec<String> = c.arg(0).arg(1).args().iter().flat_map(|a| a.arg(1).args().to_vec()).map(|a| a.arg(1).head_token(&self.m.st().names)).collect();
-        let reducibility = attrs.iter().any(|a| matches!(a.as_str(), "reducible" | "instance_reducible" | "implicit_reducible" | "irreducible"));
-        let ty = self.m.find(name).map(|c| c.ty).ok_or_else(|| crate::meta::Ex::Error(format!("unknown constant {}", self.m.st_ref().names.display(name)).into()))?;
-        if !reducibility && !self.m.is_prop(ty) {
-            // In force for the declaration's attributes, which come after.
+    /// `elabMutualDef` establishes the default transparency of data instances after checking
+    /// the headers, before any member's body or declaration attributes run.
+    pub(super) fn instance_header_reducibility(&mut self, kind: super::decl::DeclKind, name: Name, header: Expr, attrs: &[Syntax]) {
+        if kind == super::decl::DeclKind::Instance && !self.m.is_prop(header)
+            && !attrs.iter().any(|a| matches!(self.attr_inst_name(a).as_str(),
+                "reducible" | "instance_reducible" | "implicit_reducible" | "irreducible"))
+        {
+            self.set_instance_reducible(name);
+        }
+    }
+
+    pub(super) fn set_instance_reducible(&mut self, name: Name) {
+        if self.m.info().red(name) != crate::info::Red::InstanceReducible {
             let rec = crate::record::Record::Reducibility { name, status: "instanceReducible".into(), scope: None };
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
-        let prio = if d.arg(2).nargs() > 0 { self.priority(&d.arg(2).arg(0).arg(3))? } else { 1000 };
-        self.add_instance(name, AttrKind::of(&d.arg(0)), prio)
+    }
+
+    /// Lean.Meta.registerInstance sets the transparency before validating and registering the instance.
+    pub(super) fn register_instance(&mut self, name: Name, kind: AttrKind, priority: u32) -> R<()> {
+        self.set_instance_reducible(name);
+        self.add_instance(name, kind, priority)
     }
 
     /// The `instance` attribute `inst` (an `attrInstance`) on the constant `decl` (hook in `apply_attr`).
@@ -436,22 +529,33 @@ impl<C: Core> Elab<C> {
     pub(super) fn default_instance_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         let attr = inst.arg(1);
         let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
-        let (_, class) = self.instance_keys(decl)?;
-        let rec = crate::record::Record::DefaultInstance { name: decl, class, priority: prio };
-        self.new_entries.push(rec);
+        AttrKind::of(&inst.arg(0)).require_global("default_instance")?;
+        let name = self.m.st_ref().names.display(decl);
+        let Some(ty) = self.m.find(decl).map(|c| c.ty) else { return err(format!("Unknown constant `{name}`")); };
+        let saved = self.m.lctx();
+        let (_, target) = self.m.forall_telescope_reducing(ty);
+        let class = self.m.st_ref().head_const(target);
+        self.m.set_lctx(saved);
+        let Some(class) = class else {
+            return err(format!("invalid default instance `{name}`, type must be of the form `(C ...)` where `C` is a type class"));
+        };
+        if !self.m.info().classes.contains_key(&class) {
+            let class = self.m.st_ref().names.display(class);
+            return err(format!("invalid default instance `{name}`, it has type `({class} ...)`, but `{class}` is not a type class"));
+        }
+        self.new_entries.push(crate::record::Record::DefaultInstance { name: decl, class, priority: prio });
+        self.publish_pending_entries();
         Ok(())
     }
 
     /// Lean's `addInstance`: a local instance in the scope, or the instance record (`instanceExtension`'s entry),
     /// global or scoped to the current namespace.
     fn add_instance(&mut self, decl: Name, kind: AttrKind, prio: u32) -> R<()> {
+        let mut rec = self.instance_record(decl, prio)?;
         if kind == AttrKind::Local {
-            // Lean's `addInstance` computes the order of a local instance too, and refuses one without.
-            self.synth_order(decl)?;
             self.scope.local_instances.push((decl, prio));
             return Ok(());
         }
-        let mut rec = self.instance_record(decl, prio)?;
         if kind == AttrKind::Scoped && let crate::record::Record::Instance { scope, .. } = &mut rec {
             *scope = Some(self.scope.ns);
         }
@@ -461,21 +565,109 @@ impl<C: Core> Elab<C> {
 
     /// The record of `decl` as a global instance of priority `prio`.
     pub(super) fn instance_record(&mut self, decl: Name, prio: u32) -> R<crate::record::Record> {
-        let (keys, class) = self.instance_keys(decl)?;
+        let Some(ty) = self.m.find(decl).map(|c| c.ty) else { return err(format!("Unknown constant `{}`", self.m.st_ref().names.display(decl))); };
+        if !self.has_sorry(ty) {
+            self.check_instance_type(decl, ty)?;
+        }
+        let (keys, class) = self.instance_keys(ty)?;
+        self.check_instance_reducibility(decl)?;
         let synth_order = self.synth_order(decl)?;
-        Ok(crate::record::Record::Instance { name: decl, class: Some(class), priority: prio, synth_order, scope: None, keys })
+        Ok(crate::record::Record::Instance { name: decl, class, priority: prio, synth_order, scope: None, keys })
+    }
+
+    /// `checkNonClassInstance` followed by `checkImpossibleInstance`, both in the declaration's telescope.
+    fn check_instance_type(&mut self, decl: Name, ty: Expr) -> R<()> {
+        let outer = self.m.lctx();
+        let (_, result) = self.m.forall_telescope_reducing(ty);
+        let check = if self.m.is_class(result).is_none() {
+            self.instance_diagnostic(InstanceDiagnostic::NonClass(decl, result)).and_then(err)
+        } else { Ok(()) };
+        self.m.set_lctx(outer);
+        check?;
+
+        // Every inferable non-instance binder occurs later in the telescope. Only an unused
+        // binder requires opening it to classify all transitively unreachable parameters.
+        let mut body = ty;
+        loop {
+            body = self.m.consume_type_annotations(body);
+            match self.m.st_ref().get(body) {
+                E::MData(_, inner) => body = inner,
+                E::Pi(_, bi, _, b) => {
+                    if bi != BI::Inst && !self.m.st_ref().has_loose_bvar(b, 0) { break; }
+                    body = b;
+                }
+                E::Let(_, _, _, b, _) => body = b,
+                _ => return Ok(()),
+            }
+        }
+        let (vars, result) = self.m.forall_telescope(ty);
+        let mut possible = rustc_hash::FxHashSet::default();
+        self.collect_fvars(result, &mut possible);
+        let mut missing = Vec::new();
+        for (i, &var) in vars.iter().enumerate().rev() {
+            let id = self.m.fvar_id(var);
+            let local = self.m.fdecl(id);
+            if local.bi == BI::Inst || possible.contains(&id) {
+                self.collect_fvars(local.ty, &mut possible);
+            } else {
+                missing.push((i as u32 + 1, var));
+            }
+        }
+        let check = if missing.is_empty() { Ok(()) } else {
+            let (positions, args) = missing.into_iter().rev().unzip();
+            self.instance_diagnostic(InstanceDiagnostic::Impossible(positions, args)).and_then(err)
+        };
+        self.m.set_lctx(outer);
+        check
+    }
+
+    fn check_instance_reducibility(&mut self, decl: Name) -> R<()> {
+        use crate::{env::Kind, info::Red};
+        let status = self.scope.local_red.iter().rev().find(|(n, _)| *n == decl)
+            .map_or_else(|| self.m.info().red(decl), |(_, r)| *r);
+        if status != Red::Semireducible { return Ok(()); }
+        let name = self.m.st_ref().names.display(decl);
+        let definition = self.m.find(decl).is_some_and(|c| matches!(c.kind, Kind::Def { .. }));
+        let body_visible = !self.module_file || !self.exporting() || self.has_exposed_body(decl);
+        let msg = if definition && body_visible {
+            return self.warn_class_def_reducibility(decl);
+        } else if self.m.env().get(decl).is_some_and(|c| matches!(c.kind, Kind::Def { .. })) {
+            format!("instance `{name}` must be marked with `@[expose]`")
+        } else { return Ok(()); };
+        self.log_at(&self.get_ref().clone(), super::log::Severity::Warning, msg.into())
+    }
+
+    fn warn_class_def_reducibility(&mut self, decl: Name) -> R<()> {
+        if !self.m.opts().warn_class_def_reducibility { return Ok(()); }
+        let name = self.m.st_ref().names.display(decl);
+        let message = format!("Definition `{name}` of class type is semireducible. Most type class instances should be instance-reducible, so consider marking this\ndefinition with `@[instance_reducible]`. If it is intentionally semireducible, this warning can be disabled with `set_option warn.classDefReducibility false`.");
+        self.log_at(&self.get_ref().clone(), super::log::Severity::Warning, message.into())
+    }
+
+    /// `elabMutualDef` checks class-typed definitions after their attributes, including attributes applied by handlers.
+    pub(super) fn check_class_definition(&mut self, decl: Name) -> R<()> {
+        if !self.m.opts().warn_class_def_reducibility || self.m.info().red(decl) != crate::info::Red::Semireducible {
+            return Ok(());
+        }
+        let Some(ty) = self.m.find(decl).map(|c| c.ty) else { return Ok(()); };
+        if self.m.is_class(ty).is_none() { return Ok(()); }
+        let mut body = ty;
+        while let E::Pi(_, _, _, b) = self.m.st_ref().get(body) { body = b; }
+        if let Some(head) = self.m.st_ref().head_const(body) {
+            if [self.m.k().decidable, self.m.n("DecidableEq"), self.m.n("Setoid")].contains(&head) { return Ok(()); }
+        }
+        self.warn_class_def_reducibility(decl)
     }
 
     /// `mkInstanceKey`: the discrimination tree keys of `decl`'s type after its binders, as stock writes them,
     /// and its class.
-    fn instance_keys(&mut self, decl: Name) -> R<(Vec<String>, Name)> {
-        let ty = self.m.find(decl).map(|c| c.ty).ok_or_else(|| crate::meta::Ex::Error("unknown instance".into()))?;
+    fn instance_keys(&mut self, ty: Expr) -> R<(Vec<String>, Option<Name>)> {
         let s = self.m.save();
         self.m.enter_depth();
         let r = (|| {
             let (_, _, t) = self.meta_telescope_reducing(ty);
-            let class = self.m.is_class(t).ok_or_else(|| crate::meta::Ex::Error(format!("instance {} of no class", self.m.st_ref().names.display(decl)).into()))?;
             let keys = self.m.with_transparency(crate::meta::Transparency::Reducible, |m| m.dt_path(t))?;
+            let class = match keys.first() { Some(crate::meta::discr::Key::Const(n, _)) => Some(*n), _ => None };
             let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;
             Ok((keys, class))
         })();
@@ -486,18 +678,23 @@ impl<C: Core> Elab<C> {
 
     /// `forallMetaTelescopeReducing`: `t`'s binders as fresh metavariables, with their binder kinds, and the rest.
     pub(super) fn meta_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Vec<BI>, Expr) {
-        let (mut xs, mut bis, mut t) = (Vec::new(), Vec::new(), t);
+        let mut xs = Vec::new();
+        let mut bis = Vec::new();
+        let mut start = 0;
+        let mut body = t;
         loop {
-            if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                t = self.m.whnf(t);
+            while let E::Pi(n, bi, d, b) = self.m.st_ref().get(body) {
+                let domain = self.m.st().instantiate_rev(d, &xs[start..]);
+                let kind = if bi == BI::Inst { crate::meta::MKind::Synthetic } else { crate::meta::MKind::Natural };
+                xs.push(self.m.new_mvar_named(domain, kind, n));
+                bis.push(bi);
+                body = b;
             }
-            let E::Pi(_, bi, d, b) = self.m.st_ref().get(t) else { break };
-            let x = self.m.new_mvar(d, crate::meta::MKind::Natural);
-            xs.push(x);
-            bis.push(bi);
-            t = self.m.st().instantiate1(b, x);
+            let target = self.m.st().instantiate_rev(body, &xs[start..]);
+            body = self.m.whnf(target);
+            if !matches!(self.m.st_ref().get(body), E::Pi(..)) { return (xs, bis, target); }
+            start = xs.len();
         }
-        (xs, bis, t)
     }
 
     /// A discrimination tree key as `TermElab.lean`'s `keyToString` writes it.
@@ -521,15 +718,29 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    /// Lean's `computeSynthOrder`, with its `synthInstance.checkSynthOrder` error.
+    /// Compute and render Lean's synthesis order diagnostics in the same telescope.
     fn synth_order(&mut self, decl: Name) -> R<Vec<u32>> {
-        let so = self.m.compute_synth_order(decl)?;
-        if !so.stuck.is_empty() && self.m.opts().check_synth_order {
-            let ty = self.m.find(decl).map(|c| c.ty).expect("an instance's constant");
-            let lines: String = so.stuck.iter().map(|&t| format!("\n  {}", self.show(t))).collect();
-            return err(format!("cannot find synthesization order for instance {} with type\n  {}\nall remaining arguments have metavariables:{lines}",
-                self.m.st_ref().names.display(decl), self.show(ty)));
-        }
-        Ok(so.order)
+        use crate::meta::synth_order::SynthOrder;
+        let saved = self.m.save();
+        let lctx = self.m.lctx();
+        let (strict, trace) = (self.m.opts().check_synth_order, self.m.opts().trace_synth_order);
+        self.m.enter_depth();
+        let result = (|| match self.m.compute_synth_order(decl, strict, trace)? {
+            SynthOrder::Ready { order, types } => {
+                if trace {
+                    self.instance_diagnostic(InstanceDiagnostic::SynthOrder(decl, order.clone(), types))?;
+                }
+                Ok(order)
+            }
+            SynthOrder::Stuck(args) => {
+                let ty = self.m.find(decl).unwrap().ty;
+                err(self.instance_diagnostic(InstanceDiagnostic::Stuck(decl, ty, args))?)
+            }
+            SynthOrder::OutParams(result) => err(self.instance_diagnostic(InstanceDiagnostic::OutParams(result))?),
+        })();
+        self.m.exit_depth();
+        self.m.set_lctx(lctx);
+        self.m.restore(saved);
+        result
     }
 }

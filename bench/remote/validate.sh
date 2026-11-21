@@ -32,6 +32,8 @@ shared_pin
 echo "shared data generation $SHARED_PINNED" >> "$out/timing.txt"
 products=$(mktemp -d)
 trap 'rm -rf "$products"; shared_unpin' EXIT
+# A revision whose exporter writes another format than the generation has is not compared with that data.
+shared_format_check "$sha" 2>> "$out/timing.txt" || { say "$(tail -1 "$out/timing.txt")"; exit 1; }
 elapsed() { echo "$(( $(date +%s) - $1 )) s"; }
 
 # up ID: prepare the leased VM: SHA checked out at $tree, the shared data synced and OUT cleared. Fails at the first

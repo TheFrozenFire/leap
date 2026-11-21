@@ -5,7 +5,7 @@
 //! and at each part of a gate block ([`ToKernel::part`]). The kernel's terms leave out binder names and kinds and
 //! `let`'s non-dependence flag; metadata, free and meta variables never reach it. Lasting entries are logged, so
 //! that a rollback of the kernel's input to a checkpoint drops the ones made after it, whose handles it voids.
-use crate::env::{Const, Hints, Kind, Store};
+use crate::env::{Const, Hints, Block, Kind, Store};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
 use crate::name::{Name, Part};
@@ -262,7 +262,11 @@ impl ToKernel {
     pub fn constants(&mut self, st: &Store, k: &mut Input, cs: &[&Const]) -> Result<(), String> {
         let cp = k.checkpoint().map_err(|e| e.to_string())?;
         let memo = self.checkpoint();
-        let r = self.declare(st, k, cs).and_then(|()| k.commit_checkpoint(&cp).map_err(|e| e.to_string()));
+        // Committing finishes the checks: a typing failure found then has its structured exception too.
+        let r = self.declare(st, k, cs).and_then(|()| k.commit_checkpoint(&cp).map_err(|e| {
+            self.report = Some(self.report_of(st, k, &e));
+            e.to_string()
+        }));
         if r.is_err() {
             k.rollback(cp).expect("rollback to the checkpoint");
             self.rollback(memo);
@@ -273,8 +277,9 @@ impl ToKernel {
     /// Declare the constants `cs` in order: an inductive type with its block (its types and constructors, by name
     /// among `cs`; the kernel makes the recursors), where its first type is; an unsafe definition with the unsafe
     /// definitions among `cs` not declared yet that its value reaches through them (Lean's mutual `unsafe` or
-    /// `_unsafe_rec` clique, one `addDecl`) as one mutual block. Other definitions, theorems and opaques are declared
-    /// as themselves alone.
+    /// `_unsafe_rec` clique, one `addDecl`) as one mutual block; a partial definition with the members of its block
+    /// (`all`) among `cs` as one mutual block, as `addAndCompileUnsafe` adds them. Other definitions, theorems and
+    /// opaques are declared as themselves alone.
     pub fn declare(&mut self, st: &Store, k: &mut Input, cs: &[&Const]) -> Result<(), String> {
         let by_name: FxHashMap<Name, &Const> = cs.iter().map(|c| (c.name, *c)).collect();
         let mut done = rustc_hash::FxHashSet::default();
@@ -284,24 +289,30 @@ impl ToKernel {
             }
             let d = match &c.kind {
                 Kind::Axiom => Declaration::Axiom { signature: self.signature(st, k, c), unsafe_: c.unsafe_ },
-                Kind::Def { value, hints } => {
-                    let clique = if c.unsafe_ { unsafe_clique(st, c, &by_name, &done) } else { Vec::new() };
-                    if !clique.is_empty() {
+                Kind::Def { value, hints, partial, .. } => {
+                    let clique = if c.unsafe_ {
+                        unsafe_clique(st, c, &by_name, &done)
+                    } else if *partial {
+                        c.all().iter().filter(|&&n| n != c.name && !done.contains(&n)).filter_map(|n| by_name.get(n).copied()).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    if !clique.is_empty() || *partial {
                         let mut defs = Vec::new();
                         for m in std::iter::once(*c).chain(clique.iter().copied()) {
                             done.insert(m.name);
-                            let Kind::Def { value, hints } = &m.kind else { unreachable!("a clique of definitions") };
+                            let Kind::Def { value, hints, .. } = &m.kind else { unreachable!("a clique of definitions") };
                             defs.push(MutualDefinition { signature: self.signature(st, k, m), value: self.expr(st, k, *value), hints: kernel_hints(hints) });
                         }
-                        Declaration::MutualDefinitions { defs, safety: Safety::Unsafe }
+                        Declaration::MutualDefinitions { defs, safety: if *partial { Safety::Partial } else { Safety::Unsafe } }
                     } else {
                         let signature = self.signature(st, k, c);
                         let safety = if c.unsafe_ { Safety::Unsafe } else { Safety::Safe };
                         Declaration::Definition { signature, value: self.expr(st, k, *value), hints: kernel_hints(hints), safety }
                     }
                 }
-                Kind::Thm { value } => Declaration::Theorem { signature: self.signature(st, k, c), value: self.expr(st, k, *value) },
-                Kind::Opaque { value } => {
+                Kind::Thm { value, .. } => Declaration::Theorem { signature: self.signature(st, k, c), value: self.expr(st, k, *value) },
+                Kind::Opaque { value, .. } => {
                     Declaration::Opaque { signature: self.signature(st, k, c), value: self.expr(st, k, *value), unsafe_: c.unsafe_ }
                 }
                 Kind::Quot(q) => {
@@ -311,7 +322,9 @@ impl ToKernel {
                 Kind::Induct { all, .. } | Kind::Rec { all, .. } => {
                     let mut params = 0;
                     let mut types = Vec::new();
-                    for x in all {
+                    // The types first: the view names them before the constructors' types refer to them.
+                    let signatures: Vec<Signature> = all.iter().map(|x| self.signature(st, k, by_name[x])).collect();
+                    for (x, signature) in all.iter().zip(signatures) {
                         let t = by_name[x];
                         let Kind::Induct { nparams, nindices, ctors, .. } = &t.kind else { unreachable!() };
                         params = *nparams;
@@ -324,12 +337,7 @@ impl ToKernel {
                             })
                             .collect();
                         done.insert(*x);
-                        types.push(Inductive {
-                            signature: self.signature(st, k, t),
-                            indices: *nindices,
-                            constructors,
-                            unsafe_: t.unsafe_,
-                        });
+                        types.push(Inductive { signature, indices: *nindices, constructors, unsafe_: t.unsafe_ });
                     }
                     // The block's recursors are the kernel's.
                     for r in cs.iter().filter(|r| matches!(&r.kind, Kind::Rec { all: a, .. } if a == all)) {
@@ -429,6 +437,20 @@ fn unsafe_clique<'a>(st: &Store, c: &Const, by_name: &FxHashMap<Name, &'a Const>
         }
     }
     out
+}
+
+/// What [`Kernel::query`] asks of its terms.
+#[derive(Clone, Copy, Debug)]
+pub enum Op {
+    Whnf,
+    IsDefEq,
+}
+
+/// [`Kernel::query`]'s answer: a reduct closed over the query's local binders, or whether the terms convert.
+#[derive(Debug)]
+pub enum Answer {
+    Whnf(Expr),
+    IsDefEq(bool),
 }
 
 /// Our names, levels and terms from the kernel's handles: names by their keys, levels and terms by their nodes. The
@@ -846,6 +868,20 @@ impl Kernel {
         r
     }
 
+    /// `check` with the checks it started finished: a refusal found while finishing them (a typing failure) has its
+    /// structured exception for `take_report` too, made while the translation still knows the declarations.
+    pub fn check_finished(&mut self, st: &Store, cs: &[&Const]) -> Result<(), String> {
+        let r = self.to.constants(st, &mut self.input, cs).and_then(|()| match self.input.flush() {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                self.to.report = Some(self.to.report_of(st, &self.input, &e));
+                Err(e.to_string())
+            }
+        });
+        self.to.reset();
+        r
+    }
+
     /// The structured exception of the last declaration the kernel refused, once.
     pub fn take_report(&mut self) -> Option<report::Report> {
         self.to.take_report()
@@ -875,12 +911,53 @@ impl Kernel {
                 if self.input.env.get(key).is_err() { break name }
             };
             let query = Const { name: query_name, lparams: params.to_vec(), ty,
-                kind: Kind::Def { value, hints: Hints::Opaque }, unsafe_: false };
+                kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: false };
             let mut declarations: Vec<&Const> = aux.iter().collect();
             declarations.push(&query);
             self.to.declare(st, &mut self.input, &declarations)?;
             // No candidate auxiliary may be trusted without its original proof passing full checking.
             self.input.flush().map_err(|e| e.to_string())
+        })();
+        let back = self.input.rollback(cp).map_err(|e| e.to_string());
+        self.to.rollback(memo);
+        back.and(result)
+    }
+
+    /// Lean's `Kernel.whnf` (one query) or `Kernel.isDefEq` (two) on `queries`, closed terms whose first `nlocals`
+    /// λ/let binders stand for the local context, with universe parameters `params` and the auxiliary constants
+    /// `aux` declared under fresh names and checked, in a transaction rolled back either way. A reduct comes back
+    /// closed over the same binders as λs, naming the auxiliary constants as `aux` does.
+    pub fn query(&mut self, st: &mut Store, params: &[Name], aux: &[Const], queries: &[Expr], nlocals: usize, op: Op) -> Result<Answer, String> {
+        let cp = self.input.checkpoint().map_err(|e| e.to_string())?;
+        let memo = self.to.checkpoint();
+        let result = (|| {
+            let mut fk = FromKernel::default();
+            let prefix = st.names.of("_leap_kernel_check");
+            let mut serial = self.input.env.names.len() as u64;
+            for c in aux {
+                let (name, key) = loop {
+                    let name = st.names.num(prefix, serial);
+                    serial += 1;
+                    let key = self.to.name(st, &mut self.input, name);
+                    if self.input.env.get(key).is_err() { break (name, key) }
+                };
+                self.to.rename(c.name, name);
+                fk.names.insert(key, c.name);
+            }
+            self.to.declare(st, &mut self.input, &aux.iter().collect::<Vec<_>>())?;
+            let params: Vec<kt::Name> = params.iter().map(|&p| self.to.name(st, &mut self.input, p)).collect();
+            let terms: Vec<kt::Expr> = queries.iter().map(|&q| self.to.expr(st, &mut self.input, q)).collect();
+            match (op, terms.as_slice()) {
+                (Op::Whnf, &[e]) => {
+                    let w = self.input.whnf_under(params, e, nlocals).map_err(|e| e.to_string())?;
+                    // Read back before the rollback invalidates the reduct's handles.
+                    Ok(Answer::Whnf(fk.expr(st, &mut self.input, w)))
+                }
+                (Op::IsDefEq, &[a, b]) => {
+                    self.input.is_def_eq_under(params, a, b, nlocals).map(Answer::IsDefEq).map_err(|e| e.to_string())
+                }
+                _ => Err(format!("a kernel query of {} terms for {op:?}", terms.len())),
+            }
         })();
         let back = self.input.rollback(cp).map_err(|e| e.to_string());
         self.to.rollback(memo);
@@ -1341,11 +1418,14 @@ fn instantiate_params(st: &mut Store, mut ty: Expr, params: &[Expr]) -> Expr {
 
 impl crate::meta::Meta {
     /// Check in the engine's current environment and local context, independently of its unifier.
-    pub fn check_with_kernel(&mut self, e: Expr) -> crate::meta::R<Expr> {
+    /// What a kernel query of the terms `roots` needs: the local variables of the current context they reach (in
+    /// context order), the universe parameters, and the current declaration's auxiliary declarations they reach;
+    /// with `infer`, that term's type, whose reach counts too.
+    fn kernel_inputs(&mut self, roots: &[Expr], infer: Option<Expr>) -> crate::meta::R<(Vec<u32>, Vec<Name>, Vec<Const>, Option<Expr>)> {
         use crate::meta::{Ex, err};
         let mut xs = self.ctx_fvars(self.lctx);
         let mut locals = rustc_hash::FxHashSet::default();
-        let mut roots = vec![e];
+        let mut roots = roots.to_vec();
         let mut seen = rustc_hash::FxHashSet::default();
         let mut aux_names = rustc_hash::FxHashSet::default();
         let mut params = Vec::new();
@@ -1354,13 +1434,15 @@ impl crate::meta::Meta {
         let mut inferred = None;
         loop {
             let Some(x) = roots.pop() else {
-                if inferred.is_some() { break }
+                let Some(e) = infer.filter(|_| inferred.is_none()) else { break };
                 let ty = self.infer(e)?;
                 inferred = Some(ty);
                 roots.push(ty);
                 continue;
             };
             if !seen.insert(x) { continue }
+            // Locals' types and values may mention assigned metavariables.
+            let x = if self.st.ex.has_any_mvar(x) { self.instantiate_mvars(x) } else { x };
             if self.st.ex.has_any_mvar(x) { return err("kernel check: metavariables are not allowed") }
             let mut name = None;
             match self.st.get(x) {
@@ -1407,22 +1489,13 @@ impl crate::meta::Meta {
         // Only declarations reached from the expression, its type and their dependencies belong to the query.
         // Other locals can contain unresolved metavariables, as Lean's kernel local context permits.
         xs.retain(|x| locals.contains(x));
-        // Keep let values rather than turning them into arbitrary assumptions.
-        let ty = inferred.expect("inferred after validating the input");
-        let closed = self.mk_binding_ext(true, &xs, e, false, true, false)?;
-        let closed_ty = self.mk_binding_ext(false, &xs, ty, false, true, false)?;
-        let closed = self.st.strip_mdata(closed);
-        let closed_ty = self.st.strip_mdata(closed_ty);
-        if [closed, closed_ty].into_iter().any(|x| self.st.ex.has_fvar(x) || self.st.ex.has_any_mvar(x)) {
-            return err("kernel check: expression is not closed over its context");
-        }
         let mut aux = Vec::new();
         for c in self.aux.iter().rev() {
             if aux_names.remove(&c.name) {
                 let mut c = c.clone();
                 c.ty = self.st.strip_mdata(c.ty);
                 match &mut c.kind {
-                    Kind::Def { value, .. } | Kind::Thm { value } | Kind::Opaque { value } => *value = self.st.strip_mdata(*value),
+                    Kind::Def { value, .. } | Kind::Thm { value, .. } | Kind::Opaque { value, .. } => *value = self.st.strip_mdata(*value),
                     _ => {}
                 }
                 if self.st.ex.has_fvar(c.ty) || c.value().is_some_and(|v| self.st.ex.has_fvar(v)) {
@@ -1432,23 +1505,87 @@ impl crate::meta::Meta {
             }
         }
         aux.reverse();
+        Ok((xs, params, aux, inferred))
+    }
+
+    pub fn check_with_kernel(&mut self, e: Expr) -> crate::meta::R<Expr> {
+        use crate::meta::{Ex, err};
+        let (xs, params, aux, inferred) = self.kernel_inputs(&[e], Some(e))?;
+        // Keep let values rather than turning them into arbitrary assumptions.
+        let ty = inferred.expect("inferred after validating the input");
+        let closed = self.mk_binding_ext(true, &xs, e, false, true, false)?;
+        let closed_ty = self.mk_binding_ext(false, &xs, ty, false, true, false)?;
+        let closed = self.st.strip_mdata(closed);
+        let closed_ty = self.st.strip_mdata(closed_ty);
+        if [closed, closed_ty].into_iter().any(|x| self.st.ex.has_fvar(x) || self.st.ex.has_any_mvar(x)) {
+            return err("kernel check: expression is not closed over its context");
+        }
         let Some(mut kernel) = self.kernel.take() else { return err("kernel check: no kernel environment") };
         let result = (|| {
-            let pending: Vec<&Const> = self.kernel_pending.iter().map(|&n| {
-                self.env.get(n).ok_or_else(|| Ex::Error("kernel check: pending declaration is absent".into()))
-            }).collect::<Result<_, _>>()?;
-            for c in &pending {
-                if std::iter::once(c.ty).chain(c.value()).any(|x| self.st.ex.has_fvar(x) || self.st.ex.has_any_mvar(x)) {
-                    return err("kernel check: pending declaration has free or meta variables");
-                }
-            }
-            kernel.check(&self.st, &self.env, &pending).map_err(Ex::error)?;
-            self.kernel_pending.clear();
+            self.check_pending(&mut kernel)?;
             kernel.check_closed(&mut self.st, closed, closed_ty, &params, &aux).map_err(Ex::error)?;
             Ok(ty)
         })();
         self.kernel = Some(kernel);
         result
+    }
+
+    /// The module's pending declarations checked before a kernel query, which may mention them.
+    fn check_pending(&mut self, kernel: &mut crate::kernel::worker::BuildKernel) -> crate::meta::R<()> {
+        use crate::meta::{Ex, err};
+        let pending: Vec<&Const> = self.kernel_pending.iter().map(|&n| {
+            self.env.get(n).ok_or_else(|| Ex::Error("kernel check: pending declaration is absent".into()))
+        }).collect::<Result<_, _>>()?;
+        for c in &pending {
+            if std::iter::once(c.ty).chain(c.value()).any(|x| self.st.ex.has_fvar(x) || self.st.ex.has_any_mvar(x)) {
+                return err("kernel check: pending declaration has free or meta variables");
+            }
+        }
+        kernel.check(&self.st, &self.env, &pending).map_err(Ex::error)?;
+        self.kernel_pending.clear();
+        Ok(())
+    }
+
+    /// Lean's `Kernel.whnf` (`Op::Whnf`, one term) or `Kernel.isDefEq` (`Op::IsDefEq`, two terms) in the current local
+    /// context: the terms closed over the locals they reach, let values kept, and a reduct opened over them again.
+    pub fn kernel_query(&mut self, terms: &[Expr], op: Op) -> crate::meta::R<Answer> {
+        use crate::meta::{Ex, err};
+        let terms: Vec<Expr> = terms.iter().map(|&t| self.instantiate_mvars(t)).collect();
+        let (xs, params, aux, _) = self.kernel_inputs(&terms, None)?;
+        let mut closed = Vec::with_capacity(terms.len());
+        for &t in &terms {
+            let c = self.mk_binding_ext(true, &xs, t, false, true, false)?;
+            let c = self.instantiate_mvars(c);
+            let c = self.st.strip_mdata(c);
+            if self.st.ex.has_fvar(c) || self.st.ex.has_any_mvar(c) {
+                return err("kernel query: expression is not closed over its context");
+            }
+            closed.push(c);
+        }
+        let Some(mut kernel) = self.kernel.take() else { return err("kernel query: no kernel environment") };
+        // The environment's pending declarations are checked as a tentative layer, as `addDecl` checks them: an
+        // environment Lean code drops after the query (`#eval`'s `withoutModifyingEnv`) takes them back.
+        let result = (|| {
+            let pending = self.kernel_pending.iter().map(|&n| self.env.get(n).ok_or_else(|| Ex::error("kernel check: pending declaration is absent"))).collect::<crate::meta::R<Vec<_>>>()?;
+            if !pending.is_empty() {
+                kernel.check_tentative(&self.st, &self.env, &pending, &[]).map_err(Ex::error)?;
+            }
+            kernel.query(&mut self.st, &params, &aux, &closed, xs.len(), op).map_err(Ex::error)
+        })();
+        self.kernel = Some(kernel);
+        match result? {
+            Answer::Whnf(mut e) => {
+                for _ in 0..xs.len() {
+                    e = match self.st.get(e) {
+                        E::Lam(_, _, _, b) | E::Let(_, _, _, b, _) => b,
+                        _ => return err("kernel query: the reduct is not closed over the query's locals"),
+                    };
+                }
+                let fvars: Vec<Expr> = xs.iter().map(|&x| self.st.fvar(x)).collect();
+                Ok(Answer::Whnf(self.st.instantiate_rev(e, &fvars)))
+            }
+            answer => Ok(answer),
+        }
     }
 }
 
@@ -1674,7 +1811,7 @@ mod kernel_query_tests {
         let ty = m.st.pi(Name::ANON, BI::Default, p, body_ty);
         let body = m.st.lam(Name::ANON, BI::Default, x, x);
         let value = m.st.lam(Name::ANON, BI::Default, p, body);
-        Const { name, lparams: vec![], ty, kind: Kind::Thm { value }, unsafe_: false }
+        Const { name, lparams: vec![], ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false }
     }
 
     #[test]
@@ -1709,9 +1846,9 @@ mod kernel_query_tests {
         let dependency = identity(&mut m, "dependency");
         let mut candidate = identity(&mut m, "candidate");
         m.add_const(dependency.clone(), crate::modules::Exported::AsIs);
-        candidate.kind = Kind::Thm { value: m.st.prop() };
+        candidate.kind = Kind::Thm { value: m.st.prop(), all: Block::Alone };
         assert!(m.check_declarations(&[&candidate]).is_err());
-        candidate.kind = Kind::Thm { value: m.st.cnst(dependency.name, &[]) };
+        candidate.kind = Kind::Thm { value: m.st.cnst(dependency.name, &[]), all: Block::Alone };
         m.check_declarations(&[&candidate]).unwrap();
         let kernel = m.kernel.as_mut().unwrap();
         assert!(!kernel.declared(&m.st, &m.env, candidate.name));
@@ -1788,7 +1925,7 @@ mod kernel_query_tests {
             (k.input.t.checkpoint(), k.input.env.names.len(), k.input.count)
         };
         let mut bad = c.clone();
-        bad.kind = Kind::Thm { value: m.st.prop() };
+        bad.kind = Kind::Thm { value: m.st.prop(), all: Block::Alone };
         m.add_aux(bad);
         // The valid stock declaration of the same name cannot conceal the invalid current proof.
         assert!(m.check_with_kernel(term).is_err());
@@ -1812,7 +1949,7 @@ mod kernel_query_tests {
         let sort = m.st.sort(level);
         let next = m.st.lv.succ(level);
         let ty = m.st.sort(next);
-        m.env.push(Const { name, lparams: vec![u], ty, kind: Kind::Def { value: sort, hints: Hints::Abbrev }, unsafe_: false });
+        m.env.push(Const { name, lparams: vec![u], ty, kind: Kind::Def { value: sort, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false });
         m.kernel_pending.push(name);
         let term = m.st.cnst(name, &[level]);
         let result = m.check_with_kernel(term).unwrap();

@@ -137,7 +137,7 @@ mod tests {
                         if p.ty.is_obj() && !p.borrow { inc(arg as O); }
                     }
                     let expected = rt.call_ir(visit, &args).unwrap();
-                    let actual = never_extract(rt, &args).unwrap();
+                    let actual = has_never_extract(rt, env, name.0).unwrap() as u64;
                     assert_eq!(actual, expected, "{text}");
                     assert_eq!(actual != 0, tagged && inherits, "{text}");
                 }
@@ -247,10 +247,16 @@ mod tests {
 fn declaration<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { lookup(rt, a, false) }
 fn signature<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> { lookup(rt, a, true) }
 
-/// `hasNeverExtractAttribute` checks the name, then its prefixes while the name is internal.
-/// The first internal component bounds that walk, including its parent as the last candidate.
-fn never_extract<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (env, mut name) = (a[0] as O, a[1] as O);
+lean_rt::prim! {
+    /// `hasNeverExtractAttribute (env) (n)`, and its `visit`.
+    fn never_extract[C: Core](rt: H<C>, env: Obj, name: Obj) -> bool {
+        has_never_extract(rt, env.borrow().raw(), name.borrow().raw())
+    }
+}
+
+/// `hasNeverExtractAttribute` of `env` and `name` (both borrowed) checks the name, then its prefixes while the name
+/// is internal. The first internal component bounds that walk, including its parent as the last candidate.
+fn has_never_extract<C: Core>(rt: &mut Rt<H<C>>, env: O, mut name: O) -> R<bool> {
     let mut stop = name;
     let mut prefix = name;
     unsafe {
@@ -263,15 +269,16 @@ fn never_extract<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let [attribute, has_tag] = rt.host.fns.never_extract;
     let attribute = State(rt.call(attribute, &[])? as O);
     loop {
-        if rt.call_borrowing(has_tag, &[attribute.0 as u64, env as u64, name as u64])? != 0 { return Ok(1); }
-        if name == stop { return Ok(0); }
+        if rt.call_borrowing(has_tag, &[attribute.0 as u64, env as u64, name as u64])? != 0 { return Ok(true); }
+        if name == stop { return Ok(false); }
         name = unsafe { ctor_get(name, 0) };
     }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("Lean.hasNeverExtractAttribute", never_extract, Own::Borrow);
-    rt.over("_private.Lean.Compiler.NeverExtractAttr.0.Lean.hasNeverExtractAttribute.visit", never_extract, Own::Borrow);
+    rt.over_typed("Lean.hasNeverExtractAttribute", never_extract::<C>());
+    rt.over_typed("_private.Lean.Compiler.NeverExtractAttr.0.Lean.hasNeverExtractAttribute.visit", never_extract::<C>());
+    // `declaration` and `signature` serve the full and the reduced arity.
     for (name, f) in [("Lean.Compiler.LCNF.getDeclCore?", declaration as Prim<H<C>>),
         ("Lean.Compiler.LCNF.getSigCore?", signature)] {
         rt.over(name, f, Own::Borrow);
