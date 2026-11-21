@@ -205,36 +205,12 @@ impl StructuredMessage {
         };
         // A wrapped tactic error may be discarded before either reader runs.
         let action = pending.action.prepare(rt)?;
-        let out = isolated(rt, |rt| pending.force(rt, &action))?;
+        let out = state::isolated(rt, |rt| pending.force(rt, &action))?;
         let (data, trees) = unsafe { (env::State::retain(ctor_get(out.0, 0)), info::lean_trees(ctor_get(out.0, 1))) };
         rt.host.elab().push_lean_info_trees(trees);
         *self.0.borrow_mut() = Diagnostic::Ready(data.clone());
         Ok(data)
     }
-}
-
-/// Resolve the names in an owned diagnostic against its own metavariable declarations. Lean's PPContext
-/// runs a fresh MetaM in IO, including when the native caller is already inside another MetaM.
-fn isolated<C: Core, T>(rt: &mut Rt<MetaHost<C>>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> RuntimeResult<T>) -> RuntimeResult<T> {
-    let el = rt.host.elab();
-    let (saved, lctx, depth) = (el.m.save(), el.m.lctx(), el.m.mctx_depth());
-    let pending = el.pending.clone();
-    let mut names = handles::Handles::default();
-    rt.host.hs.swap_context(&mut names);
-    let fresh = state::Sync::new(rt.host.sync.f);
-    let outer = std::mem::replace(&mut rt.host.sync, fresh);
-    let result = state::initial(rt, &[]).and_then(|base| { dec(base); f(rt) });
-    rt.host.sync.end_declaration();
-    rt.host.sync = outer;
-    rt.host.hs.swap_context(&mut names);
-    names.end_declaration();
-    let el = rt.host.elab();
-    el.m.restore(saved);
-    while el.m.mctx_depth() < depth { el.m.enter_depth(); }
-    while el.m.mctx_depth() > depth { el.m.exit_depth(); }
-    el.m.set_lctx(lctx);
-    el.pending = pending;
-    result
 }
 
 pub(in crate::elab) struct LeanMessage(env::State);
@@ -395,7 +371,7 @@ pub(in crate::elab) fn has_errors<C: Core>(el: &Elab<C>) -> R<bool> {
 
 fn render<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeResult<Rc<Message>> {
     let world = bx(0) as u64;
-    let parts = isolated(rt, |rt| rt.call_borrowing(rt.host.fns.messages.parts, &[message as u64, world]))?;
+    let parts = state::isolated(rt, |rt| rt.call_borrowing(rt.host.fns.messages.parts, &[message as u64, world]))?;
     let result = env::State(parts as O);
     // `(severity, line, column, end position?, error name?, text)`.
     let (severity, line, column, end, name, text) = unsafe {
@@ -438,7 +414,7 @@ fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: O) -> RuntimeResult<()> {
 
 lean_rt::prim! {
     pub(super) fn render_captured_prim[C: Core](rt: MetaHost<C>, render: Obj, ctx: Obj, _w: lean_rt::typed::Erased) -> Obj {
-        isolated(rt, |rt| {
+        state::isolated(rt, |rt| {
             let result = rt.apply(render.into_raw(), &[ctx.into_raw(), bx(0)])?;
             let result = env::State(result);
             env::retain_value(rt, result.0).map(|retained| unsafe { Obj::from_raw(retained) })
