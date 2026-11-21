@@ -285,7 +285,7 @@ pub struct Exts {
     checked_extensions: rustc_hash::FxHashSet<usize>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, State>,
-    /// The most recently retained diagnostic base and its live identity, when available.
+    /// The latest owned diagnostic base in this module and its declaration-local identity.
     diagnostic_env: Option<DiagnosticEnvironment>,
     /// The current module's scope changes in order (`section`, `namespace`, `end`, `open`, `in`), and how many of
     /// them each scoped extension's state has had applied: a state takes them when it is read.
@@ -525,13 +525,11 @@ impl Exts {
 
     /// File commands keep their extension states and release their term-conversion roots.
     pub fn forget_file_terms(&mut self) {
-        self.diagnostic_env = None;
         self.realizations.end_declaration();
         self.forget_terms();
     }
 
     pub fn end_declaration(&mut self) {
-        self.diagnostic_env = None;
         self.forget_terms();
         self.realizations.end_declaration();
         self.collect_versions();
@@ -2891,6 +2889,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
 /// Imported extension states and constants share their import layers; declaration-local extension versions and
 /// temporary constants belong to this view.
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)]) {
+    rt.host.exts.diagnostic_env = None;
     module_indices(rt);
     let mut visible = FxHashMap::default();
     let mut missing = None;
