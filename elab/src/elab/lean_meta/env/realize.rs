@@ -45,6 +45,7 @@ struct Context {
     module_file: bool,
     native: crate::meta::realize::Environment,
     records: super::super::Records,
+    realization_barriers: Vec<Rc<Vec<Name>>>,
     view: View,
     epoch: usize,
     template: State,
@@ -430,7 +431,8 @@ pub(super) fn freeze<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool) -> R<O>
     let id = rt.host.exts.realizations.free_contexts.pop()
         .unwrap_or(rt.host.exts.realizations.contexts.len() + 1);
     let epoch = env_epoch(env);
-    let context = Rc::new(Context { module, module_file, native, records, view,
+    let realization_barriers = if imported { Vec::new() } else { rt.host.elab().realization_barriers.clone() };
+    let context = Rc::new(Context { module, module_file, native, records, view, realization_barriers,
         epoch, template: environment_template(env),
         _slot: ContextSlot { id, expired: rt.host.exts.realizations.expired.clone() } });
     if id <= rt.host.exts.realizations.contexts.len() {
@@ -500,6 +502,7 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
     let mut elab = crate::elab::Elab::with_kinds(core, kinds);
     elab.module = ctx.module;
     elab.module_file = ctx.module_file;
+    elab.realization_barriers.clone_from(&ctx.realization_barriers);
     let outer = std::mem::replace(&mut rt.host.elab, &mut elab);
     let mut view = ctx.view.clone();
     view.swap(&mut rt.host.exts);
@@ -519,12 +522,10 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, f: impl FnOnce(&mut 
     let core_state = rt.host.core_state.take();
     let realizing = std::mem::take(&mut rt.host.realizing);
     let adds_native = rt.host.adds_native.take();
-    let off = std::mem::take(&mut rt.host.realizations_off);
     let result = super::super::state::initial(rt, &[]).and_then(|initial| {
         dec(initial);
         f(rt)
     });
-    rt.host.realizations_off = off;
     rt.host.adds_native = adds_native;
     rt.host.realizing = realizing;
     rt.host.core_state = core_state;

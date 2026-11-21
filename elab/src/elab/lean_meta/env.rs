@@ -4623,9 +4623,8 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     let for_const = native_name(&mut rt.host, a[0] as O);
-    if rt.host.realizations_off.contains(&for_const) {
-        let s = format!("trying to realize `Lean.ConstantInfo` value but `enableRealizationsForConst` must be called for '{}' first", rt.host.elab().m.st_ref().names.display(for_const));
-        return super::boundary::meta_error(rt, &s);
+    if let Err(error) = rt.host.elab().check_realization_owner(for_const) {
+        return super::boundary::ex_error(rt, error);
     }
     let fresh = rt.find_str("Leap.freshMetaContext").expect("Leap.freshMetaContext");
     let meta_ctx = rt.call(fresh, &[bx(0) as u64])? as O;
