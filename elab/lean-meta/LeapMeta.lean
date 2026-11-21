@@ -2742,32 +2742,34 @@ def defDerivingCommand (declName : Name) (classes : Array Syntax) : Command.Comm
 
 /-- The inline attributes `inlines` (kinds numbered as `InlineAttributeKind`; an attribute application runs the
 attribute's `add`, Lean's own marks `setInlineAttribute`) and the
-implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group of `groups` in turn, as a
-command (run by `runCommand`): a group in a `noncomputable section` logs no error unless one of its definitions is
-`meta` (`PreDefinition.compileDecl`). -/
+implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group of `groups` in turn.
+A group in a `noncomputable section` logs no error unless one of its definitions is `meta` (`PreDefinition.compileDecl`). -/
+def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool))
+    (postpone : Bool) : CoreM Unit := do
+  for (n, k, attr) in inlines do
+    let kind : Compiler.InlineAttributeKind := match k with
+      | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
+    if attr then
+      let attrName := #[`inline, `noinline, `macro_inline, `inline_if_reduce, `always_inline][k]!
+      let impl ← ofExcept (getAttributeImpl (← getEnv) attrName)
+      impl.add n .missing .global
+    else
+      setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
+  for (n, i) in impls do
+    Lean.setImplementedBy n i
+  -- With `postpone`, Lean's checks run now and code is generated when something needs it
+  -- (`compiler.postponeCompile`): `meta` definitions at once, others when a compilation that runs code reaches them
+  -- (`resumeCompilation`). A module whose code other modules run at compile time is compiled at once. A file that
+  -- sets `compiler.postponeCompile` itself has it as set.
+  let opts ← getOptions
+  let postpone := if opts.contains `compiler.postponeCompile then Compiler.compiler.postponeCompile.get opts else postpone
+  withOptions (Compiler.compiler.postponeCompile.set · postpone) do
+    for (names, noncomputableSection) in groups do
+      compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
+
 def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool))
     (postpone : Bool) : Command.CommandElab := fun _ =>
-  Command.liftCoreM do
-    for (n, k, attr) in inlines do
-      let kind : Compiler.InlineAttributeKind := match k with
-        | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
-      if attr then
-        let attrName := #[`inline, `noinline, `macro_inline, `inline_if_reduce, `always_inline][k]!
-        let impl ← ofExcept (getAttributeImpl (← getEnv) attrName)
-        impl.add n .missing .global
-      else
-        setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
-    for (n, i) in impls do
-      Lean.setImplementedBy n i
-    -- With `postpone`, Lean's checks run now and code is generated when something needs it
-    -- (`compiler.postponeCompile`): `meta` definitions at once, others when a compilation that runs code reaches them
-    -- (`resumeCompilation`). A module whose code other modules run at compile time is compiled at once. A file that
-    -- sets `compiler.postponeCompile` itself has it as set.
-    let opts ← getOptions
-    let postpone := if opts.contains `compiler.postponeCompile then Compiler.compiler.postponeCompile.get opts else postpone
-    withOptions (Compiler.compiler.postponeCompile.set · postpone) do
-      for (names, noncomputableSection) in groups do
-        compileDecls names (logErrors := !noncomputableSection || names.any (isMarkedMeta (← getEnv)))
+  Command.liftCoreM <| compileDeclarations inlines impls groups postpone
 
 /-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
 scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `addParserCategory` and the parser attributes add them;

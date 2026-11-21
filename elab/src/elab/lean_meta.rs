@@ -2336,6 +2336,40 @@ pub fn end_declaration<C: Core>() {
     }
 }
 
+fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[(Vec<Name>, bool)],
+    inlines: &[(Name, u8, bool)], impls: &[(Name, Name)],
+) -> [O; 3] {
+    let arr: Vec<O> = groups.iter().map(|(g, noncomputable)| {
+        let g: Vec<O> = g.iter().map(|&n| syntax::lean_name(&mut rt.host, n)).collect();
+        let g = lean_rt::prims::array::mk_array(&g);
+        unsafe {
+            let pair = alloc_ctor(0, 2, 0);
+            ctor_set(pair, 0, g);
+            ctor_set(pair, 1, bx(*noncomputable as usize));
+            pair
+        }
+    }).collect();
+    let arr = lean_rt::prims::array::mk_array(&arr);
+    let inlines: Vec<O> = inlines.iter().map(|&(n, k, attr)| unsafe {
+        let rest = alloc_ctor(0, 2, 0);
+        ctor_set(rest, 0, bx(k as usize));
+        ctor_set(rest, 1, bx(attr as usize));
+        let pair = alloc_ctor(0, 2, 0);
+        ctor_set(pair, 0, syntax::lean_name(&mut rt.host, n));
+        ctor_set(pair, 1, rest);
+        pair
+    }).collect();
+    let inlines = lean_rt::prims::array::mk_array(&inlines);
+    let impls: Vec<O> = impls.iter().map(|&(n, i)| unsafe {
+        let pair = alloc_ctor(0, 2, 0);
+        ctor_set(pair, 0, syntax::lean_name(&mut rt.host, n));
+        ctor_set(pair, 1, syntax::lean_name(&mut rt.host, i));
+        pair
+    }).collect();
+    let impls = lean_rt::prims::array::mk_array(&impls);
+    [inlines, impls, arr]
+}
+
 impl<C: Core> Elab<C> {
     /// Lean's `compileDecls` on the definitions the command compiles (`compile_queue`), now in the environment: in a
     /// file build, which runs their code; a corpus run gates declarations without it.
@@ -2376,34 +2410,7 @@ impl<C: Core> Elab<C> {
         let Some(meta) = Meta::<C>::get() else { return err("compileDecls without the meta layer") };
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
-        let arr: Vec<O> = groups.iter().map(|(g, noncomputable)| {
-            let g: Vec<O> = g.iter().map(|&n| syntax::lean_name(&mut meta.rt.host, n)).collect();
-            let g = lean_rt::prims::array::mk_array(&g);
-            unsafe {
-                let pair = alloc_ctor(0, 2, 0);
-                ctor_set(pair, 0, g);
-                ctor_set(pair, 1, bx(*noncomputable as usize));
-                pair
-            }
-        }).collect();
-        let arr = lean_rt::prims::array::mk_array(&arr);
-        let inlines: Vec<O> = inlines.iter().map(|&(n, k, attr)| unsafe {
-            let rest = alloc_ctor(0, 2, 0);
-            ctor_set(rest, 0, bx(k as usize));
-            ctor_set(rest, 1, bx(attr as usize));
-            let pair = alloc_ctor(0, 2, 0);
-            ctor_set(pair, 0, syntax::lean_name(&mut meta.rt.host, n));
-            ctor_set(pair, 1, rest);
-            pair
-        }).collect();
-        let inlines = lean_rt::prims::array::mk_array(&inlines);
-        let impls: Vec<O> = impls.iter().map(|&(n, i)| unsafe {
-            let pair = alloc_ctor(0, 2, 0);
-            ctor_set(pair, 0, syntax::lean_name(&mut meta.rt.host, n));
-            ctor_set(pair, 1, syntax::lean_name(&mut meta.rt.host, i));
-            pair
-        }).collect();
-        let impls = lean_rt::prims::array::mk_array(&impls);
+        let [inlines, impls, arr] = compile_arguments(&mut meta.rt, groups, inlines, impls);
         // A closure's arguments are boxed: the closure is of `compileCommand`'s `_boxed` variant, which unboxes `postpone`.
         let postpone = !self.compiled_at_once.contains(&self.module);
         let f = meta.rt.host.fns.compile_command;

@@ -4324,7 +4324,7 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let Some((lparams, nparams, types, unsafe_)) = decode_inductive(rt, a[0] as O)? else {
         return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type's parameter count");
     };
-    if let Err(e) = super::boundary::commit_command_aux(rt, a[3] as O)? {
+    if let Err(e) = super::boundary::commit_command_aux(rt, a[2] as O, a[3] as O)? {
         return super::boundary::meta_error(rt, &format!("{e:?}"));
     }
     match rt.host.elab().add_lean_inductive(lparams, nparams, types, unsafe_) {
@@ -4490,7 +4490,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
         // The auxiliary declarations the native elaborator made for the command's Lean code so far are in Lean's
         // environment already, as Lean's `addDecl` of an auxiliary lemma or matcher puts them there.
-        if let Err(e) = super::boundary::commit_command_aux(rt, state)? {
+        if let Err(e) = super::boundary::commit_command_aux(rt, a[2] as O, state)? {
             return super::boundary::meta_error(rt, &format!("{e:?}"));
         }
         let force = a[1] & 1 != 0;
