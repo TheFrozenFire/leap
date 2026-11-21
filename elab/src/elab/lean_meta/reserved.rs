@@ -57,6 +57,19 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
         added
     };
     super::env::added_constants(rt, &added, state);
+    if super::file_build() && !added.is_empty() {
+        use crate::record::{Record, Tag};
+        let (mut strict, mut backward) = (Vec::new(), Vec::new());
+        // Move only these declarations' pending tags into the frame where they were realized.
+        rt.host.elab().new_entries.retain(|record| match *record {
+            Record::Tag(tag @ (Tag::Defeq | Tag::BackwardDefeq), name) if added.contains(&name) => {
+                if tag == Tag::Defeq { strict.push(name); } else { backward.push(name); }
+                false
+            }
+            _ => true,
+        });
+        super::env::publish_equation_tags(rt, state, &strict, &backward)?;
+    }
     Ok(r)
 }
 
