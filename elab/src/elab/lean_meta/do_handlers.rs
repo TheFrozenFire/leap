@@ -168,7 +168,8 @@ impl<C: Core> Elab<C> {
                     (0, env::some(handler.clone().into_object()), false, false),
             };
             let selected = frame::Owned(selected);
-            rt.call_borrowing(f, &[spec as u64, reader as u64, name.0 as u64,
+            let builtins = rt.host.do_builtins.as_ref().expect("builtin do elaborators").0;
+            rt.call_borrowing(f, &[spec as u64, reader as u64, builtins as u64, name.0 as u64,
                 ty.borrow().raw() as u64, action as u64, bx(index) as u64, selected.0 as u64,
                 cont.dup as u64, native_builtin as u64, catch_postpone as u64, bx(0) as u64])
         }, |rt, value| {
@@ -229,7 +230,8 @@ fn do_elem_overrides_builtin<C: Core>(rt: &mut Rt<MetaHost<C>>, kind: Name) -> R
     let env = env::environment(rt, module)?;
     let f = super::fun(rt, "Leap.doElemOverridesBuiltin");
     let name = frame::Owned(syntax::lean_name(&mut rt.host, kind));
-    rt.call_borrowing(f, &[env.0 as u64, name.0 as u64]).map(|r| r != 0)
+    let builtins = rt.host.do_builtins.as_ref().expect("builtin do elaborators").0;
+    rt.call_borrowing(f, &[builtins as u64, env.0 as u64, name.0 as u64]).map(|r| r != 0)
 }
 
 fn decode_expr<C: Core>(rt: &mut Rt<MetaHost<C>>, value: O) -> RuntimeResult<Expr> {

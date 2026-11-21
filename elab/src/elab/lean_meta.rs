@@ -182,6 +182,7 @@ pub struct MetaHost<C: Core> {
     /// The macro attribute's environment extension and the state used for negative lookups.
     macro_extension: Option<env::State>,
     macro_state: Option<env::State>,
+    do_builtins: Option<env::State>,
     /// Syntax kinds without a build macro in this state or a non-core macro in the images.
     core_macro_kinds: rustc_hash::FxHashSet<crate::name::Name>,
     tactics: FxHashMap<NameKey, Vec<Entry>>,
@@ -849,6 +850,7 @@ impl<C: Core> Meta<C> {
             macros: FxHashMap::default(),
             macro_extension: None,
             macro_state: None,
+            do_builtins: None,
             core_macro_kinds: rustc_hash::FxHashSet::default(),
             tactics: FxHashMap::default(),
             commands: FxHashMap::default(),
@@ -1070,6 +1072,10 @@ impl<C: Core> Meta<C> {
             // KeyedDeclsAttribute.ext.ext.toEnvExtension.
             rt.host.macro_extension = Some(env::State::retain(unsafe { ctor_get(ctor_get(ctor_get(attr.0, 2), 1), 0) }));
         }
+        let f = fun(&mut rt, "Leap.doElemBuiltinTable");
+        let builtins = rt.call_borrowing(f, &[bx(0) as u64]).expect("builtin do elaborator table") as O;
+        rt.host.do_builtins = Some(env::State(env::est_value(&mut rt, builtins, "builtin do elaborators")
+            .expect("builtin do elaborators")));
         for (attr, table) in [("Lean.Elab.macroAttribute", 0), ("Lean.Elab.Tactic.tacticElabAttribute", 1), ("Lean.Elab.Command.commandElabAttribute", 2)] {
             let es = builtin_entries(&mut rt, attr);
             let t = match table {

@@ -1072,11 +1072,18 @@ def runDoBind (s : FrameSpec) (reader : Do.Context) (a b value cont : Expr) : IO
 def doIsPure (ops : Do.DoOpsRef) (value : Expr) : Option Expr :=
   ops.toDoOps.isPureApp? value
 
+abbrev DoBuiltinTable := KeyedDeclsAttribute.Table Do.DoElab
+
+def doElemBuiltinTable : BaseIO DoBuiltinTable := Do.doElemElabAttribute.tableRef.get
+
+private def isDoBuiltin (builtins : DoBuiltinTable) (kind decl : Name) : Bool :=
+  (builtins.findD kind []).any (·.declName == decl)
+
 /-- Whether the first visible registered handler takes precedence over a native builtin. -/
-def doElemOverridesBuiltin (env : Environment) (kind : SyntaxNodeKind) : Bool :=
-  let state := Do.doElemElabAttribute.ext.getState env
-  let entries := state.table.findD kind []
-  !entries.isEmpty && !(entries.find? fun entry => !state.erased.contains entry.declName).any (·.isBuiltin)
+def doElemOverridesBuiltin (builtins : DoBuiltinTable) (env : Environment) (kind : SyntaxNodeKind) : Bool :=
+  match Do.doElemElabAttribute.getEntries env kind with
+  | entry :: _ => !isDoBuiltin builtins kind entry.declName
+  | [] => (builtins.find? kind).isSome
 
 inductive DoElemResult where
   | declined
@@ -1086,7 +1093,7 @@ inductive DoElemResult where
 
 /-- Run one registered elaborator. A declined alternative also rolls back the native
 caller, since the continuation can have elaborated native code before it declines. -/
-def runDoElem (s : FrameSpec) (reader : Do.Context) (resultName : Name) (resultType : Expr)
+def runDoElem (s : FrameSpec) (reader : Do.Context) (builtins : DoBuiltinTable) (resultName : Name) (resultType : Expr)
     (continuation index : Nat) (selected : Option (KeyedDeclsAttribute.AttributeEntry Do.DoElab))
     (duplicable nativeBuiltin catchPostpone : Bool) : IO (Out DoElemResult) :=
   runFrame s do
@@ -1100,7 +1107,7 @@ def runDoElem (s : FrameSpec) (reader : Do.Context) (resultName : Name) (resultT
           throwError "elaboration function for `{kind}` has not been implemented{indentD s.ref}"
         let some fn := entries[index]? | throwError "unexpected `do` element syntax{indentD s.ref}"
         pure fn
-    if nativeBuiltin && fn.isBuiltin then return .builtin
+    if nativeBuiltin && isDoBuiltin builtins kind fn.declName then return .builtin
     let cont : Do.DoElemCont := {
       resultName, resultType
       k := fun ctx => runNativeDoAction continuation ctx none
