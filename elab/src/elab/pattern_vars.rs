@@ -305,43 +305,27 @@ impl<C: Core> Elab<C> {
 
     /// `{ x := p, .. }` in a pattern: the field values collected.
     fn pattern_struct_inst(&mut self, stx: &Syntax, vars: &mut Vec<Syntax>) -> R<Syntax> {
-        if stx.arg(1).nargs() > 0 {
-            return err("Invalid struct instance pattern: `with` is not allowed in patterns");
+        if let Some(expansion) = self.struct_inst_macro(stx)? {
+            return self.collect_pattern(&expansion, vars);
         }
-        // `structInstFields`: the fields and separators.
+        let sources = stx.arg(1);
+        if sources.nargs() > 0 {
+            return self.with_ref(&sources.arg(0), |_| err("Invalid struct instance pattern: `with` is not allowed in patterns"));
+        }
         let fields = stx.arg(2);
         let list = fields.arg(0);
         let mut out = Vec::new();
-        for f in list.args() {
-            if f.atom_val() == Some(",") || f.kind() != self.k.struct_inst_field {
-                out.push(f.clone());
-                continue;
-            }
-            // `structInstField`: the field, then binders, type and `structInstFieldDef` (`:=`, the value), or nothing
-            // for an abbreviation `{ x }`, whose field name is the pattern.
+        for f in list.args().iter().step_by(2) {
             let rest = f.arg(1);
-            if rest.nargs() == 0 {
-                self.collect_pattern(&f.arg(0).arg(0), vars)?;
-                out.push(f.clone());
-                continue;
-            }
-            let decl = rest.arg(2);
-            if decl.kind() != self.k.struct_inst_field_def {
-                return err("Invalid struct instance pattern: a field must be `x := p`");
-            }
-            let v2 = self.collect_pattern(&decl.arg(2), vars)?;
-            let mut dargs = decl.args().to_vec();
-            dargs[2] = v2;
-            let mut rargs = rest.args().to_vec();
-            rargs[2] = Syntax::node(decl.kind(), dargs);
-            let mut fargs = f.args().to_vec();
-            fargs[1] = Syntax::node(rest.kind(), rargs);
-            out.push(Syntax::node(f.kind(), fargs));
+            let def = rest.arg(2);
+            if def.kind() != self.k.struct_inst_field_def { return err("Invalid pattern"); }
+            let value = self.collect_pattern(&def.arg(2), vars)?;
+            out.push(f.set_arg(1, rest.set_arg(2, def.set_arg(2, value))));
         }
-        let mut fargs = fields.args().to_vec();
-        fargs[0] = Syntax::node(list.kind(), out);
-        let mut args = stx.args().to_vec();
-        args[2] = Syntax::node(fields.kind(), fargs);
-        Ok(Syntax::node(stx.kind(), args))
+        let fields = fields.set_arg(0, Syntax::sep(list.kind(), out, Syntax::atom(",")));
+        let mut pattern = stx.set_arg(2, fields);
+        // CollectPatternVars quotes a new structure pattern around the collected fields.
+        pattern.1 = stx.synth_info();
+        Ok(pattern)
     }
 }

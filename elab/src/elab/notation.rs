@@ -313,7 +313,7 @@ impl<C: Core> Elab<C> {
             let i: usize = stx.arg(0).atom_val().unwrap().parse().unwrap();
             return Ok(self.expr_stx[i]);
         }
-        if k == kk.elab_to_syntax {
+        if k == kk.native_fixed_term {
             return self.elab_fixed(stx, expected);
         }
         if k == kk.term_do {
@@ -332,7 +332,7 @@ impl<C: Core> Elab<C> {
             return self.elab_struct_inst(stx, expected);
         }
         if k == kk.struct_inst_default {
-            return self.elab_struct_inst_default(expected);
+            return self.elab_struct_inst_default(stx, expected);
         }
         if k == kk.let_mvar {
             let id = stx.arg(2).ident_name().unwrap_or(Name::ANON);
