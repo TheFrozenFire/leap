@@ -612,13 +612,15 @@ shared_unpin() { rm -f "$R/pins/$$"; shared_gc; }
 
 # shared_gc: remove the generations older than the current one that no live process pins (and dead processes' pins).
 shared_gc() {
-  local fd f pid cur keep d n
+  local fd f pid cur keep d n pending
   mkdir -p "$R/pins" "$GENERATIONS"
   exec {fd}>> "$R/generations.lock"
   flock "$fd"
   # Only generations older than the current one go: a newer one is being published.
   cur=$(shared_generation)
   keep=" "
+  pending=$(cat "$R/deps-pending" 2>/dev/null || true)
+  if [ -n "$pending" ] && [ -f "$pending/generation" ]; then keep+="$(cat "$pending/generation") "; fi
   for f in "$R"/pins/*; do
     [ -e "$f" ] || continue
     pid=${f##*/}

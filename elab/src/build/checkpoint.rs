@@ -1,0 +1,178 @@
+//! Immutable module results shared by the workers of a dependency build.
+use super::driver::Cx;
+use super::layout::Layout;
+use crate::modules::Exported;
+use crate::parse::state::{Import, Module};
+use rustc_hash::FxHashMap;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{fs, path::{Path, PathBuf}, time::Duration};
+
+pub(super) struct Stripe {
+    dir: PathBuf,
+    index: usize,
+    count: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Output {
+    imports: Vec<Import>,
+    parser: Value,
+    visibility: Value,
+    renames: Vec<(Value, Value)>,
+}
+
+impl Stripe {
+    pub(super) fn from_env() -> Option<Self> {
+        let text = std::env::var("LEAP_BUILD_STRIPE").ok()?;
+        let (index, count) = text.split_once('/').expect("stripe INDEX/COUNT");
+        let index = index.parse().expect("stripe index");
+        let count = count.parse().expect("stripe count");
+        assert!(index < count, "stripe index must be below count");
+        let dir = std::env::var_os("LEAP_BUILD_CHECKPOINTS").expect("shared module checkpoint directory").into();
+        Some(Self { dir, index, count })
+    }
+
+    /// Distribute modules of similar import depth across workers. Within a worker, load
+    /// only the unfinished module's imports before advancing to its next assigned module.
+    pub(super) fn plan(&self, layout: &Layout, selected: &[bool]) -> (Vec<usize>, Vec<bool>) {
+        fn visit(layout: &Layout, k: usize, seen: &mut [bool], order: &mut Vec<usize>) {
+            if std::mem::replace(&mut seen[k], true) { return; }
+            for &(j, _) in &layout.imports[k] {
+                if j >= layout.deps { visit(layout, j, seen, order); }
+            }
+            order.push(k);
+        }
+        let mut depth = vec![0; layout.names.len()];
+        let mut roots = Vec::new();
+        for k in layout.deps..layout.names.len() {
+            if selected[k] {
+                depth[k] = 1 + layout.imports[k].iter().map(|&(j, _)| depth[j]).max().unwrap_or(0);
+                roots.push(k);
+            }
+        }
+        roots.sort_by_key(|&k| (depth[k], k));
+        let mut owned = vec![false; layout.names.len()];
+        let mut seen = vec![false; layout.names.len()];
+        let mut order = Vec::new();
+        for &k in roots.iter().skip(self.index).step_by(self.count) {
+            owned[k] = true;
+            if !self.dir.join(k.to_string()).join("status.json").is_file() {
+                visit(layout, k, &mut seen, &mut order);
+            }
+        }
+        (order, owned)
+    }
+
+    pub(super) fn load(&self, k: usize, wait: bool) -> Option<Value> {
+        loop {
+            match fs::read(self.dir.join(k.to_string()).join("status.json")) {
+                Ok(bytes) => return Some(serde_json::from_slice(&bytes).expect("checkpoint status")),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound && wait => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+                Err(err) => panic!("read module checkpoint: {err}"),
+            }
+        }
+    }
+
+    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str) -> bool {
+        let dir = self.dir.join(k.to_string());
+        let output: Output = serde_json::from_slice(&read(&dir, "output.json")).expect("module checkpoint");
+        if output.visibility["unknown"].as_array().is_some_and(|names| !names.is_empty()) {
+            return false;
+        }
+        super::driver::enter_module(cx, module);
+        let path = dir.join("module.entries");
+        if !crate::elab::lean_meta::restore_module_entries(&mut cx.e, module, &path).expect("read module entries") {
+            // Postponed compilation uses the producer's live environment. Reconstruct it by
+            // elaborating this import in this worker, keeping its recorded result.
+            return false;
+        }
+        let meta = &mut cx.e.m;
+        let ms = meta.modules.as_ref().expect("the build's modules");
+        let index = ms.current.expect("the module entered");
+        let imports = ms.import_indices(index);
+        let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
+        let (st, consts, wf, structural) = crate::ingest::read_module_rec(st, index, &read(&dir, "module.bin"), FxHashMap::default());
+        meta.st = st;
+        for (n, mut w) in wf {
+            w.ty = meta.st.persist(w.ty).expect("persist well-founded type");
+            w.value = meta.st.persist(w.value).expect("persist well-founded value");
+            meta.env.wf.insert(n, w);
+        }
+        for (n, mut s) in structural {
+            s.ty = meta.st.persist(s.ty).expect("persist structural type");
+            s.value = meta.st.persist(s.value).expect("persist structural value");
+            meta.env.structural.insert(n, s);
+        }
+        let mut forms = FxHashMap::default();
+        for (key, form) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
+            for n in output.visibility[key].as_array().into_iter().flatten() {
+                forms.insert(crate::info::name(&mut meta.st.names, n), form);
+            }
+        }
+        let first = meta.env.len();
+        for c in consts {
+            let form = forms.get(&c.name).copied().unwrap_or(Exported::AsIs);
+            if !meta.adopt_const(&c, form) {
+                meta.add_const(c, form);
+            }
+        }
+        let (mut checked, unsafe_defs): (Vec<_>, Vec<_>) = meta.env.since(first).partition(|c| !c.unsafe_);
+        checked.extend(unsafe_defs);
+        let kernel = meta.kernel.as_mut().expect("checkpoint imports use the kernel");
+        kernel.begin_module(index, imports).expect("enter checkpoint module in kernel");
+        kernel.check(&meta.st, &meta.env, &checked).expect("check checkpoint module");
+        let refusals = kernel.take_refusals();
+        assert!(refusals.is_empty(), "{module}: kernel refused {} checkpoint declarations", refusals.len());
+        kernel.commit_module().expect("commit checkpoint module");
+        meta.kernel_pending.clear();
+        for line in std::str::from_utf8(&read(&dir, "module.jsonl")).expect("UTF-8 records").lines() {
+            let record = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(line)).expect("checkpoint record");
+            meta.add_held_entry(&record);
+        }
+        crate::elab::lean_meta::drop_records(module);
+        meta.entries_changed();
+        let entries = output.parser.as_array().expect("parser entries").iter()
+            .map(|entry| crate::parse::state::entry_of(&mut meta.st.names, entry).expect("parser entry")).collect();
+        cx.export.add(module.into(), Module { imports: output.imports, entries });
+        cx.renamed.insert(index, output.renames.iter().map(|(stock, ours)| {
+            (crate::info::name(&mut meta.st.names, stock), crate::info::name(&mut meta.st.names, ours))
+        }).collect());
+        true
+    }
+
+    pub(super) fn publish(&self, cx: &Cx, k: usize, module: &str, row: &Value) {
+        let staging = self.dir.join(format!(".{k}"));
+        if staging.exists() { fs::remove_dir_all(&staging).expect("discard an incomplete checkpoint"); }
+        fs::create_dir(&staging).expect("stage module checkpoint");
+        if row["status"] == "built" {
+            for (src, dst) in [("checkpoint.bin", "bin"), ("jsonl", "jsonl"), ("entries", "entries")] {
+                let file = cx.out.join(format!("{module}.{src}"));
+                fs::copy(file, staging.join(format!("module.{dst}"))).expect("copy module output");
+            }
+            let diff: Value = serde_json::from_slice(&fs::read(cx.out.join(format!("{module}.diff.json"))).unwrap()).unwrap();
+            let meta = &cx.e.m;
+            let names = &meta.st.names;
+            let index = k as u32;
+            let name = |n| crate::record::name_json(names, n);
+            let renames = cx.renamed.get(&index).into_iter().flatten().map(|&(stock, ours)| (name(stock), name(ours))).collect();
+            let exported = &cx.export.modules[module];
+            let output = Output {
+                imports: exported.imports.clone(),
+                parser: super::equiv::parser_entries(names, exported),
+                visibility: diff["visibility"].clone(),
+                renames,
+            };
+            fs::write(staging.join("output.json"), serde_json::to_vec(&output).unwrap()).expect("write module checkpoint");
+        }
+        fs::write(staging.join("status.json"), format!("{row}\n")).expect("write checkpoint status");
+        fs::rename(staging, self.dir.join(k.to_string())).expect("publish module checkpoint");
+    }
+}
+
+fn read(dir: &Path, file: &str) -> Vec<u8> {
+    fs::read(dir.join(file)).unwrap_or_else(|err| panic!("{}/{file}: {err}", dir.display()))
+}
