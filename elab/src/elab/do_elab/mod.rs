@@ -696,8 +696,14 @@ impl<C: Core> Elab<C> {
             })();
             self.m.set_lctx(saved);
             let rhs = rhs?;
-            if !self.assign_checked(rhs_id, rhs) {
-                return err("Bug in a `do` elaborator. Failed to assign join point RHS");
+            if !self.m.checked_assign(rhs_id, rhs)? {
+                self.m.set_lctx(mctx);
+                return self.throw_msg(crate::md![
+                    "Bug in a `do` elaborator. Failed to assign join point RHS",
+                    MsgData::indent_expr(rhs),
+                    "\nto metavariable\n",
+                    MsgData::Goal(rhs_id),
+                ]);
             }
             let body = match body {
                 Some(b) => b,
