@@ -10,35 +10,38 @@
 //! fixed-width and `Array` primitives; everything else is a call into the runtime.
 use lean_rt::ir::*;
 use lean_rt::name::{NameKey, name_string};
-use lean_rt::native::{SLOT_WORDS, encode_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT, EXTERNAL_FIELDS_OFFSET, EXTERNAL_TAG_OFFSET};
+use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT, EXTERNAL_FIELDS_OFFSET, EXTERNAL_TAG_OFFSET};
 use lean_rt::obj::*;
 use lean_rt::prog::{Bi, builtin};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt::Write;
 
-// Offsets of `NativeCtx`'s fields (`trapped` is at 0).
-const TABLES: u32 = 16;
-const CALL: u32 = 24;
-const APPLY: u32 = 32;
-const CONSTANT: u32 = 40;
-const PAP: u32 = 48;
-const ALLOC_CTOR: u32 = 56;
-const FREE: u32 = 64;
-const FREE_CELL: u32 = 72;
-const EXT_TAG: u32 = 80;
-const EXT_PROJ: u32 = 88;
-const EXT_SPROJ: u32 = 96;
-const TRAP: u32 = 104;
-const FIRST: u32 = 112;
-const TABLE: u32 = 120;
-const NAME_NODE: u32 = 128;
-const NAME_CMP: u32 = 136;
-const APP_DATA: u32 = 144;
-const HEADS: u32 = 152;
-const BEATS: u32 = 160;
-const EXPR_APP: u32 = 168;
-const INC: u32 = 176;
-const LIVE: u32 = 184;
+// Generated code tests the trap word through the context pointer itself.
+const _: () = assert!(std::mem::offset_of!(NativeCtx, trapped) == 0);
+
+// Offsets of `NativeCtx`'s other fields.
+const TABLES: u32 = std::mem::offset_of!(NativeCtx, tables) as u32;
+const CALL: u32 = std::mem::offset_of!(NativeCtx, call) as u32;
+const APPLY: u32 = std::mem::offset_of!(NativeCtx, apply) as u32;
+const CONSTANT: u32 = std::mem::offset_of!(NativeCtx, constant) as u32;
+const PAP: u32 = std::mem::offset_of!(NativeCtx, pap) as u32;
+const ALLOC_CTOR: u32 = std::mem::offset_of!(NativeCtx, alloc_ctor) as u32;
+const FREE: u32 = std::mem::offset_of!(NativeCtx, free) as u32;
+const FREE_CELL: u32 = std::mem::offset_of!(NativeCtx, free_cell) as u32;
+const EXT_TAG: u32 = std::mem::offset_of!(NativeCtx, ext_tag) as u32;
+const EXT_PROJ: u32 = std::mem::offset_of!(NativeCtx, ext_proj) as u32;
+const EXT_SPROJ: u32 = std::mem::offset_of!(NativeCtx, ext_sproj) as u32;
+const TRAP: u32 = std::mem::offset_of!(NativeCtx, trap) as u32;
+const FIRST: u32 = std::mem::offset_of!(NativeCtx, first) as u32;
+const TABLE: u32 = std::mem::offset_of!(NativeCtx, table) as u32;
+const NAME_NODE: u32 = std::mem::offset_of!(NativeCtx, name_node) as u32;
+const NAME_CMP: u32 = std::mem::offset_of!(NativeCtx, name_cmp) as u32;
+const APP_DATA: u32 = std::mem::offset_of!(NativeCtx, app_data) as u32;
+const HEADS: u32 = std::mem::offset_of!(NativeCtx, heads) as u32;
+const BEATS: u32 = std::mem::offset_of!(NativeCtx, beats) as u32;
+const EXPR_APP: u32 = std::mem::offset_of!(NativeCtx, expr_app) as u32;
+const INC: u32 = std::mem::offset_of!(NativeCtx, inc) as u32;
+const LIVE: u32 = std::mem::offset_of!(NativeCtx, live) as u32;
 
 /// Code for a runtime that checks reference counts (`rc-check`, [`lean_rt::native::CHECKED`]): every reference count
 /// operation and allocation goes to the runtime's, an object's liveness is checked before native code reads or writes
