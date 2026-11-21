@@ -559,6 +559,8 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     };
     stages.parse += crate::instr::raw() - i0;
     e.new_file(name, header.to_syntax().has_atom("module"));
+    e.file_text = fe.file.src.clone();
+    e.file_lines.clone_from(&fe.file.lines);
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
@@ -802,9 +804,12 @@ fn kernel_refusals(e: &mut crate::elab::Elab<crate::meta::Meta>, consts: &mut Ve
 fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crate::record::Record>) -> Vec<serde_json::Value> {
     use crate::record::{Record, Tag};
     let mut last_reducibility = rustc_hash::FxHashMap::default();
+    let mut last_decl_range = rustc_hash::FxHashMap::default();
     for (i, rec) in records.iter().enumerate() {
-        if let Record::Reducibility { name, scope: None, .. } = rec {
-            last_reducibility.insert(*name, i);
+        match rec {
+            Record::Reducibility { name, scope: None, .. } => { last_reducibility.insert(*name, i); }
+            Record::DeclRanges { name, .. } => { last_decl_range.insert(*name, i); }
+            _ => {}
         }
     }
     let mut keyed_entries = rustc_hash::FxHashSet::default();
@@ -812,6 +817,7 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
     for (i, mut rec) in records.into_iter().enumerate() {
         match &mut rec {
             Record::Reducibility { name, status, scope: None } if last_reducibility[name] != i || status == "semireducible" => continue,
+            Record::DeclRanges { name, .. } if last_decl_range[name] != i => continue,
             Record::Structure { fields, .. } => {
                 // TermElab.emitConstant queries the completed module, including private constants.
                 let auxiliary = |projection, suffix| {
