@@ -170,7 +170,8 @@ impl<C: Core> Elab<C> {
         let (xs, g) = self.intro_n(g, 1, &[], false, true)?;
         let h = xs[0];
         let local = self.m.st().fvar(h);
-        let goals = self.apply_core_cfg(g, local, false)?;
+        let cfg = crate::elab::tactic::ApplyConfig { synth_assigned_instances: false, ..Default::default() };
+        let goals = self.apply_core_cfg(g, local, cfg, crate::meta::ApplySubject::Term)?;
         Ok(goals.into_iter().map(|g| self.try_clear(g, h)).collect())
     }
 
