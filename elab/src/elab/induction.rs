@@ -313,7 +313,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let d = self.m.fdecl(y);
-            if d.bi == BI::Inst || self.aux_rec_decls.iter().any(|&(x, _)| x == y) {
+            if d.bi == BI::Inst || self.aux_rec_name(y).is_some() {
                 continue;
             }
             let (t, v) = (d.ty, d.visible_value());

@@ -90,6 +90,17 @@ impl Default for Caches {
 
 impl Meta {
     pub fn instantiate_mvars(&mut self, e: Expr) -> Expr {
+        self.instantiate_mvars_in(self.lctx, e)
+    }
+
+    /// An assignment is stored in its goal's context. Substituting it into a term
+    /// reads its free variables in the receiving telescope, also on cache hits.
+    pub(super) fn instantiate_mvars_in(&mut self, ctx: super::Ctx, e: Expr) -> Expr {
+        let value = self.instantiate_raw(e);
+        if value == e { value } else { self.fvars_in_context(ctx, value) }
+    }
+
+    fn instantiate_raw(&mut self, e: Expr) -> Expr {
         if !self.st.ex.has_any_mvar(e) {
             return e;
         }
