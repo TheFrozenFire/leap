@@ -883,6 +883,8 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
     };
     let t = crate::instr::count();
+    m.ctx.steps = nat_value(unsafe { ctor_get(a[2] as O, 4) })
+        .and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
     // What the native simp adds for Lean code (`mkAuxLemma`) goes to the caller's environment.
     let outer_core = rt.host.core_state.replace(a[7] as O);
     // In the caller's options (`diagnostics` decides what the run counts).
@@ -924,9 +926,9 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let ro = lean_result(rt, res);
             // The state with what the run recorded (`recordSimpTheorem` and the diagnostic counters).
             inc(a[2] as O);
-            let [u, uc, tc, cc, bk] = rec.expect("a successful run's records");
+            let [u, uc, tc, cc, bk, steps] = rec.expect("a successful run's records");
             let f = rt.find_str("Leap.simpStateWith").expect("Leap.simpStateWith");
-            let state = rt.call(f, &[a[2], u as u64, uc as u64, tc as u64, cc as u64, bk as u64])? as O;
+            let state = rt.call(f, &[a[2], u as u64, uc as u64, tc as u64, cc as u64, bk as u64, steps as u64])? as O;
             let pair = alloc_ctor(0, 2, 0);
             ctor_set(pair, 0, ro);
             ctor_set(pair, 1, state);
@@ -1025,7 +1027,7 @@ fn pair_nat(a: O, n: u32) -> O {
 
 /// What the native run `m` recorded, as `Leap.simpStateWith`'s arguments after the state (owned): the theorems it
 /// used in order, and its used, tried and congruence counters.
-fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 5] {
+fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 6] {
     use lean_rt::prims::array::mk_array;
     let st = &m.ctx.stats;
     let used: Vec<O> = st.used.to_array().iter().map(|o| lean_origin(rt, m, o)).collect();
@@ -1040,7 +1042,7 @@ fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 5] {
         inc(ln);
         pair_nat(ln, k)
     }).collect();
-    [mk_array(&used), used_counts, tried_counts, mk_array(&congr), bad_key_entries(rt, &st.diag, |rt, o| lean_origin(rt, m, o))]
+    [mk_array(&used), used_counts, tried_counts, mk_array(&congr), bad_key_entries(rt, &st.diag, |rt, o| lean_origin(rt, m, o)), bx(m.ctx.steps as usize)]
 }
 
 /// The native simp of `e` (borrowed) with the theorems `m` adds.

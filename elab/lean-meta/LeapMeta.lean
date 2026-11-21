@@ -1273,9 +1273,10 @@ def simprocsArray (useDefault : Bool) (sets : Array Name) (listed : Array (Name 
 /-- `s` with what a native simp run recorded: the theorems it used, in the order it used them (`recordSimpTheorem`'s
 `UsedSimps.insert`), and its diagnostic counters (`Simp.Diagnostics`) added to `s`'s. -/
 def simpStateWith (s : Simp.State) (used : Array Meta.Origin) (usedCounts triedCounts : Array (Meta.Origin × Nat))
-    (congrCounts : Array (Name × Nat)) (badKeys : Array (Meta.Origin × Array DiscrTree.Key × Expr)) : Simp.State :=
+    (congrCounts : Array (Name × Nat)) (badKeys : Array (Meta.Origin × Array DiscrTree.Key × Expr)) (steps : Nat) : Simp.State :=
   let add {α} [BEq α] [Hashable α] (m : PHashMap α Nat) (p : α × Nat) := m.insert p.1 (m.findD p.1 0 + p.2)
   { s with
+    numSteps := steps
     usedTheorems := used.foldl (·.insert ·) s.usedTheorems
     diag := { s.diag with
       usedThmCounter := usedCounts.foldl add s.diag.usedThmCounter

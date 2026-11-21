@@ -301,7 +301,7 @@ pub struct SimpCtx {
     dsimp_cache: FxHashMap<Expr, Expr>,
     /// Each term's key in `cache`.
     alpha_keys: FxHashMap<Expr, Expr>,
-    steps: u32,
+    pub(super) steps: u32,
     /// The run's statistics (Lean's `Simp.State.usedTheorems` and `diag`), handed in and out by the entry points.
     pub stats: super::simp_stats::SimpStats,
 }
@@ -2559,7 +2559,7 @@ impl<C: Core> Elab<C> {
                     if self.m.find(proof).is_none() {
                         continue;
                     }
-                    let key = (proof, extra, e);
+                    let key = (proof, args, e);
                     let mvar_free = ctx.cfg.index && ctx.cfg.default_defeq_reductions() && ctx.unfold_fvars.is_empty() && !self.m.st_ref().ex.has_any_mvar(e);
                     self.sync_simp_reducibility();
                     if mvar_free && self.simp_unify_failed.contains(&key) {
