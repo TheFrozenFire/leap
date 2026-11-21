@@ -157,12 +157,13 @@ impl<C: Core> Elab<C> {
                 if !self.err_to_sorry {
                     return Err(ex);
                 }
+                self.log_exception(&ex)?;
                 let g = self.m.st().mvar(goal);
                 let g = self.m.instantiate_mvars(g);
                 for m in self.m.get_mvars(g) {
                     self.admit_goal(m, true)?;
                 }
-                self.log_exception(&ex)
+                Ok(())
             })(),
             r => r,
         };
