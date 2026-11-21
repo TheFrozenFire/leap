@@ -5,7 +5,6 @@ use crate::expr::{E, Expr, BI};
 use crate::level::Level;
 use crate::name::Name;
 use num_bigint::BigUint;
-use num_traits::ToPrimitive;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -1468,7 +1467,7 @@ impl Meta {
         }
         let v2 = self.whnf(v);
         if v2 != v {
-            if mvar_app == v2 {
+            if self.st.expr_eqv(mvar_app, v2) {
                 return Ok(true);
             }
             return self.process_assignment(mvar_app, v2);
@@ -1491,13 +1490,9 @@ impl Meta {
         let t = self.consume_let(t);
         let s = self.consume_let(s);
         match (self.st.get(t), self.st.get(s)) {
-            (E::Nat(a), E::Nat(b)) => Ok(lb(a == b)),
-            (E::BigNat(a), E::BigNat(b)) => Ok(lb(self.st.ex.bignats[a as usize] == self.st.ex.bignats[b as usize])),
-            (E::Nat(a), E::BigNat(b)) | (E::BigNat(b), E::Nat(a)) => {
-                Ok(lb(self.st.ex.bignats[b as usize].to_u64() == Some(a)))
+            (a @ (E::Nat(_) | E::BigNat(_) | E::Str(_)), b @ (E::Nat(_) | E::BigNat(_) | E::Str(_))) => {
+                Ok(lb(self.st.same_leaf(a, b)))
             }
-            (E::Str(a), E::Str(b)) => Ok(lb(self.st.ex.strs[a as usize] == self.st.ex.strs[b as usize])),
-            (E::Nat(_) | E::BigNat(_) | E::Str(_), E::Nat(_) | E::BigNat(_) | E::Str(_)) => Ok(LB::False),
             (E::Sort(u), E::Sort(v)) => Ok(lb(self.is_level_defeq(u, v)?)),
             (E::Lam(..), E::Lam(..)) | (E::Pi(..), E::Pi(..)) => {
                 if t == s {
@@ -1520,7 +1515,8 @@ impl Meta {
     }
 
     fn eta_eq(&mut self, t: Expr, s: Expr) -> bool {
-        matches!(self.st.get(t), E::Lam(..)) && self.eta_expanded(t) == Some(s)
+        matches!(self.st.get(t), E::Lam(..))
+            && self.eta_expanded(t).is_some_and(|t| self.st.expr_eqv(t, s))
     }
 
     fn expand_delayed(&mut self, t: Expr) -> Option<Expr> {
@@ -2574,6 +2570,49 @@ mod tests {
         }
         let other = m.st.nat_lit(500);
         assert!(!m.is_def_eq(numeral, other).unwrap());
+    }
+
+    #[test]
+    fn eta_equality_of_read_only_metavariable_survives_persistence() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let nat_name = m.k.nat;
+        let type_level = m.st.lv.succ(Level(0));
+        let nat_type = m.st.sort(type_level);
+        m.env.push(Const { name: nat_name, ty: nat_type, lparams: vec![], kind: Kind::Axiom, unsafe_: false });
+        let nat = m.st.cnst(nat_name, &[]);
+        let output = m.st.pi(Name::ANON, BI::Default, nat, nat);
+        let ty = m.st.pi(Name::ANON, BI::Default, nat, output);
+        let f = m.new_mvar(ty, MKind::SyntheticOpaque);
+        let numeral = m.st.nat_lit(499);
+        let persisted = m.st.persist(numeral).unwrap();
+        assert_ne!(numeral, persisted);
+        let bvar = m.st.bvar(0);
+        let body = m.st.apps(f, &[numeral, bvar]);
+        let eta = m.st.lam(Name::ANON, BI::Default, nat, body);
+        let app = m.st.app(f, persisted);
+        assert!(m.is_def_eq(eta, app).unwrap());
+        let E::MVar(id) = m.st.get(f) else { unreachable!() };
+        assert!(!m.is_assigned(id));
+    }
+
+    #[test]
+    fn assignment_retry_recognizes_the_same_application_after_persistence() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        m.cfg.fo_approx = false;
+        m.cfg.const_approx = false;
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let ty = m.st.pi(Name::ANON, BI::Default, nat, nat);
+        let f = m.new_mvar(ty, MKind::Natural);
+        let numeral = m.st.nat_lit(499);
+        let original = m.st.app(f, numeral);
+        let persisted = m.st.persist(numeral).unwrap();
+        let rhs = m.st.app(f, persisted);
+        assert_ne!(original, rhs);
+        let redex = m.st.lam(Name::ANON, BI::Default, nat, rhs);
+        let redex = m.st.app(redex, numeral);
+        assert!(m.process_assignment2(original, redex).unwrap());
+        let E::MVar(id) = m.st.get(f) else { unreachable!() };
+        assert!(!m.is_assigned(id));
     }
 
     #[test]

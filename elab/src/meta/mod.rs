@@ -2070,7 +2070,7 @@ impl Meta {
         // recorded is computed again, and records it again.
         if zeta_undone {
             self.caches.whnf.clear();
-            crate::shared::clear_map(&mut self.caches.diagnostic_whnf);
+            self.caches.diagnostic_whnf.clear();
             self.caches.unfold.clear();
             self.caches.matcher.clear();
             self.whnf_memo = empty_whnf_memo();

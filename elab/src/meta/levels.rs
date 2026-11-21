@@ -15,7 +15,7 @@ fn lb(b: bool) -> LB {
 
 impl Meta {
     fn level_occurs(&self, m: Level, l: Level) -> bool {
-        if m == l {
+        if self.st.lv.same_level(m, l) {
             return true;
         }
         match self.st.lv.get(l) {
@@ -28,7 +28,7 @@ impl Meta {
         fn visit(me: &Meta, m: Level, l: Level) -> bool {
             match me.st.lv.get(l) {
                 LNode::Max(a, b) => visit(me, m, a) || visit(me, m, b),
-                _ => l != m && me.level_occurs(m, l),
+                _ => !me.st.lv.same_level(l, m) && me.level_occurs(m, l),
             }
         }
         match self.st.lv.get(l) {
@@ -138,7 +138,7 @@ impl Meta {
             (_, LNode::MVar(m)) => (v2, m),
             _ => return false,
         };
-        if u != other {
+        if !self.st.lv.same_level(u, other) {
             return false;
         }
         self.lassign_set(m, u);
@@ -153,9 +153,9 @@ impl Meta {
             (_, LNode::MVar(m)) => (v2, m),
             _ => return false,
         };
-        if u1 == other {
+        if self.st.lv.same_level(u1, other) {
             self.lassign_set(m, u2);
-        } else if u2 == other {
+        } else if self.st.lv.same_level(u2, other) {
             self.lassign_set(m, u1);
         } else {
             return false;
@@ -176,7 +176,7 @@ impl Meta {
     /// Lean's `isLevelDefEqAuxImpl`. With `isDefEqStuckEx`, a constraint on a metavariable that cannot be assigned
     /// here is stuck.
     pub fn is_level_defeq(&mut self, lhs: Level, rhs: Level) -> R<bool> {
-        if lhs == rhs {
+        if self.st.lv.same_level(lhs, rhs) {
             return Ok(true);
         }
         if let (LNode::Succ(a), LNode::Succ(b)) = (self.st.lv.get(lhs), self.st.lv.get(rhs)) {
@@ -184,12 +184,12 @@ impl Meta {
         }
         let (lb, lk) = self.st.lv.offset(lhs);
         let (rb, rk) = self.st.lv.offset(rhs);
-        if lb == rb {
+        if self.st.lv.same_level(lb, rb) {
             return Ok(lk == rk);
         }
         let l2 = self.normalize_level(lhs);
         let r2 = self.normalize_level(rhs);
-        if l2 != lhs || r2 != rhs {
+        if !self.st.lv.same_level(l2, lhs) || !self.st.lv.same_level(r2, rhs) {
             return self.is_level_defeq(l2, r2);
         }
         match self.lsolve(lhs, rhs)? {
@@ -252,6 +252,65 @@ impl Meta {
                 // only with `univApprox`; report failure.
                 return Ok(false);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Env, Store};
+
+    #[test]
+    fn level_comparisons_survive_persistence() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let u_name = m.n("u");
+        let v_name = m.n("v");
+        let u = m.st.lv.mk(LNode::Param(u_name));
+        let v = m.st.lv.mk(LNode::Param(v_name));
+        let promoted = m.st.lv.persist(u).unwrap();
+        assert_ne!(u, promoted);
+        assert!(m.is_level_defeq(u, promoted).unwrap());
+        let next = m.st.lv.succ(promoted);
+        assert!(!m.is_level_defeq(u, next).unwrap());
+        let max = m.st.lv.max_raw(u, next);
+        assert!(m.is_level_defeq(max, next).unwrap());
+        assert!(m.st.lv.geq(&m.st.names, next, u));
+        assert!(m.st.lv.is_equiv(&m.st.names, u, promoted));
+
+        m.cfg.univ_approx = true;
+        let hole = m.new_lmvar();
+        let rhs = m.st.lv.max_raw(promoted, hole);
+        assert!(m.is_level_defeq(u, rhs).unwrap());
+        assert_eq!(m.instantiate_level(hole), u);
+
+        let hole = m.new_lmvar();
+        let lhs = m.st.lv.max_raw(u, v);
+        let rhs = m.st.lv.max_raw(promoted, hole);
+        assert!(m.is_level_defeq(lhs, rhs).unwrap());
+        assert_eq!(m.instantiate_level(hole), v);
+    }
+
+    #[test]
+    fn level_instantiation_simplifies_equal_levels_across_persistence() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let name = m.n("u");
+        let u = m.st.lv.mk(LNode::Param(name));
+        let promoted = m.st.lv.persist(u).unwrap();
+        let v_name = m.n("v");
+        let v = m.st.lv.mk(LNode::Param(v_name));
+
+        let hole = m.new_lmvar();
+        let LNode::MVar(id) = m.st.lv.get(hole) else { unreachable!() };
+        m.lassign_set(id, promoted);
+        assert_ne!(u, promoted);
+        for term in [m.st.lv.max_raw(u, hole), m.st.lv.imax_raw(u, hole)] {
+            let result = m.instantiate_level(term);
+            assert_eq!(m.st.lv.get(result), LNode::Param(name));
+        }
+        for term in [m.st.lv.max_raw(u, v), m.st.lv.imax_raw(u, v)] {
+            let result = m.st.lv.instantiate(term, &[v_name], &[promoted]);
+            assert_eq!(m.st.lv.get(result), LNode::Param(name));
         }
     }
 }
