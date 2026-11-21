@@ -711,6 +711,10 @@ impl<C: Core> Elab<C> {
                     let Some(fi) = self.m.info().structures.get(&base_s).and_then(|si| si.field(field)).cloned() else {
                         return err("field not found");
                     };
+                    if self.is_inaccessible_private(fi.proj_fn)? {
+                        let prefix = format!("Field `{}` from structure `", self.m.st_ref().names.display(field));
+                        return Err(Ex::Error(self.message_with_const(prefix, s, "` is private")));
+                    }
                     let pf = self.mk_const(fi.proj_fn, &levels)?;
                     let np = match self.m.const_kind(base_s) {
                         Some(crate::env::Kind::Induct { nparams, .. }) => *nparams,
