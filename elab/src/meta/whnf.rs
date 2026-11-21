@@ -1188,8 +1188,14 @@ impl Meta {
             };
         }
         // Keyed by the configuration, as Lean's `whnf` cache is; under a custom unfolding predicate, not cached.
-        let bits = self.cfg.whnf_bits();
-        let variant = bits != 0 || self.can_unfold_custom.is_some() || self.opts.diagnostics;
+        // Reduction diagnostics observe when Lean would compute a whnf. Its cache
+        // distinguishes the entire Meta configuration, even flags immaterial to the result.
+        let bits = if self.opts.diagnostics {
+            (1 << 31) | crate::core::Core::meta_config_key(self) as u32
+        } else {
+            self.cfg.whnf_bits()
+        };
+        let variant = bits != 0 || self.can_unfold_custom.is_some();
         let use_cache = if self.opts.diagnostics {
             !self.st.ex.has_mvar(e) && !self.st.ex.has_fvar(e) && self.can_unfold_custom.is_none()
         } else {

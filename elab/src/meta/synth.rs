@@ -1,7 +1,7 @@
 //! Type class instance synthesis by tabled resolution (Lean's `SynthInstance.lean`).
 use super::{Ex, MKind, Meta, R, Saved, Snap, Transparency as T, msg_data::MsgData, trace::Class};
-use crate::expr::{E, Expr, BI};
-use crate::level::Level;
+use crate::expr::{E, Expr, BI, KVal, KV, Node};
+use crate::level::{LNode, Level, Levels};
 use crate::name::Name;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
@@ -20,6 +20,14 @@ pub struct State {
     pub pending_depth: u32,
     /// Lean's Expr equality for cache keys ignores binder names and binder annotations.
     alpha_keys: FxHashMap<Expr, Expr>,
+    /// Canonical children identify a term even if it was copied to persistent storage.
+    alpha_nodes: FxHashMap<Node, Expr>,
+    level_keys: FxHashMap<Level, Level>,
+    level_nodes: FxHashMap<LNode, Level>,
+    level_lists: FxHashMap<smallvec::SmallVec<[Level; 4]>, Levels>,
+    numeric_literals: FxHashMap<num_bigint::BigUint, u32>,
+    string_literals: FxHashMap<Box<str>, u32>,
+    metadata_maps: FxHashMap<Box<[(Name, KVal)]>, KV>,
     /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
     /// trying order), by class and number of arguments; valid for one instance scope.
     pub(crate) star_insts: FxHashMap<(Name, usize), Rc<(Vec<Cand>, bool)>>,
@@ -415,7 +423,6 @@ impl Meta {
         self.abst_level_go(l, lmap, lparams, &mut cache)
     }
     fn abst_level_go(&mut self, l: Level, lmap: &mut FxHashMap<u32, Level>, lparams: &mut Vec<Name>, c: &mut FxHashMap<Level, Level>) -> Level {
-        use crate::level::LNode;
         if !self.st.lv.has_mvar(l) {
             return l;
         }
@@ -534,39 +541,54 @@ impl Meta {
         Ok(r)
     }
 
-    /// Canonical representatives for Lean's `Expr.eqv`, retaining metadata and the let dependency flag.
+    /// Choose the first current representative of each structural shape. The store may
+    /// promote a closed term to persistent storage while this cache is live.
     fn synth_alpha_key(&mut self, e: Expr) -> Expr {
-        if let Some(&r) = self.synth.alpha_keys.get(&e) { return r; }
-        let r = match self.st.get(e) {
-            E::App(f, a) => {
-                let f = self.synth_alpha_key(f);
-                let a = self.synth_alpha_key(a);
-                self.st.app(f, a)
+        if let Some(&key) = self.synth.alpha_keys.get(&e) { return key; }
+        let shape = match self.st.get(e) {
+            E::App(f, a) => E::App(self.synth_alpha_key(f), self.synth_alpha_key(a)),
+            E::Lam(_, _, t, b) => E::Lam(Name::ANON, BI::Default, self.synth_alpha_key(t), self.synth_alpha_key(b)),
+            E::Pi(_, _, t, b) => E::Pi(Name::ANON, BI::Default, self.synth_alpha_key(t), self.synth_alpha_key(b)),
+            E::Let(_, t, v, b, nd) => E::Let(Name::ANON, self.synth_alpha_key(t), self.synth_alpha_key(v), self.synth_alpha_key(b), nd),
+            E::Proj(name, index, arg) => E::Proj(name, index, self.synth_alpha_key(arg)),
+            E::Const(name, levels) => {
+                let ls: smallvec::SmallVec<[Level; 4]> = self.st.lv.list_get(levels).into();
+                let keys = ls.into_iter().map(|l| self.synth_level_key(l)).collect();
+                E::Const(name, *self.synth.level_lists.entry(keys).or_insert(levels))
             }
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
-                let t = self.synth_alpha_key(t);
-                let b = self.synth_alpha_key(b);
-                if matches!(self.st.get(e), E::Lam(..)) { self.st.lam(Name::ANON, BI::Default, t, b) }
-                else { self.st.pi(Name::ANON, BI::Default, t, b) }
+            E::Sort(level) => E::Sort(self.synth_level_key(level)),
+            E::BigNat(id) => {
+                let value = &self.st.ex.bignats[id as usize];
+                let key = *self.synth.numeric_literals.entry(value.clone()).or_insert(id);
+                E::BigNat(key)
             }
-            E::Let(_, t, v, b, nd) => {
-                let t = self.synth_alpha_key(t);
-                let v = self.synth_alpha_key(v);
-                let b = self.synth_alpha_key(b);
-                self.st.mk(E::Let(Name::ANON, t, v, b, nd))
+            E::Str(id) => {
+                let value = &self.st.ex.strs[id as usize];
+                let key = *self.synth.string_literals.entry(value.clone()).or_insert(id);
+                E::Str(key)
             }
-            E::Proj(s, i, x) => {
-                let x = self.synth_alpha_key(x);
-                self.st.mk(E::Proj(s, i, x))
+            E::MData(kv, arg) => {
+                let kv = *self.synth.metadata_maps.entry(self.st.kv_entries(kv).into()).or_insert(kv);
+                E::MData(kv, self.synth_alpha_key(arg))
             }
-            E::MData(kv, x) => {
-                let x = self.synth_alpha_key(x);
-                self.st.mdata(kv, x)
-            }
-            _ => e,
+            node => node,
         };
-        self.synth.alpha_keys.insert(e, r);
-        r
+        let key = *self.synth.alpha_nodes.entry(Node::of(shape)).or_insert(e);
+        self.synth.alpha_keys.insert(e, key);
+        key
+    }
+
+    fn synth_level_key(&mut self, level: Level) -> Level {
+        if let Some(&key) = self.synth.level_keys.get(&level) { return key; }
+        let shape = match self.st.lv.get(level) {
+            LNode::Succ(l) => LNode::Succ(self.synth_level_key(l)),
+            LNode::Max(l, r) => LNode::Max(self.synth_level_key(l), self.synth_level_key(r)),
+            LNode::IMax(l, r) => LNode::IMax(self.synth_level_key(l), self.synth_level_key(r)),
+            node => node,
+        };
+        let key = *self.synth.level_nodes.entry(shape).or_insert(level);
+        self.synth.level_keys.insert(level, key);
+        key
     }
 
     /// `mkTableKey`: assignable metavariables become `_tc` placeholders.
@@ -590,7 +612,6 @@ impl Meta {
         r
     }
     fn tk_level(&mut self, l: Level, next: &mut u32, lmap: &mut FxHashMap<u32, Level>) -> Level {
-        use crate::level::LNode;
         if !self.st.lv.has_mvar(l) {
             return l;
         }
@@ -1340,6 +1361,22 @@ impl Meta {
 mod tests {
     use super::*;
     use crate::env::{Env, Store};
+
+    #[test]
+    fn synthesis_key_survives_persisting_the_type() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let class = m.st.names.of("PersistentClass");
+        let level = m.st.lv.param(m.st.names.of("u"));
+        let class = m.st.cnst(class, &[level]);
+        let value = m.st.nat_lit(37);
+        let ty = m.st.app(class, value);
+        let before = m.synth_alpha_key(ty);
+        let persisted = m.st.persist(ty).unwrap();
+        assert_ne!(ty, persisted);
+        assert_eq!(before, m.synth_alpha_key(persisted));
+        let rebuilt = m.st.app(class, value);
+        assert_eq!(before, m.synth_alpha_key(rebuilt));
+    }
 
     #[test]
     fn cached_instance_retains_the_first_alpha_equivalent_type() {
