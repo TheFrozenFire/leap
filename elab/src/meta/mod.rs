@@ -2273,17 +2273,23 @@ impl Meta {
     }
 
     pub fn enter_smart_unfolding(&mut self, enabled: bool) -> Option<Box<SmartUnfoldingSaved>> {
-        (self.smart_unfolding != enabled).then(|| Box::new(SmartUnfoldingSaved {
-            enabled: std::mem::replace(&mut self.smart_unfolding, enabled),
-            caches: std::mem::take(&mut self.caches),
-            memo: std::mem::replace(&mut self.whnf_memo, empty_whnf_memo()),
-        }))
+        (self.smart_unfolding != enabled).then(|| {
+            let caches = std::mem::take(&mut self.caches);
+            self.caches.ticks = caches.ticks;
+            Box::new(SmartUnfoldingSaved {
+                enabled: std::mem::replace(&mut self.smart_unfolding, enabled),
+                caches,
+                memo: std::mem::replace(&mut self.whnf_memo, empty_whnf_memo()),
+            })
+        })
     }
 
     pub fn exit_smart_unfolding(&mut self, saved: Option<Box<SmartUnfoldingSaved>>) {
         if let Some(saved) = saved {
             self.smart_unfolding = saved.enabled;
+            let ticks = self.caches.ticks;
             self.caches = saved.caches;
+            self.caches.ticks = ticks;
             self.whnf_memo = saved.memo;
         }
     }
