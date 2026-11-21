@@ -228,8 +228,9 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx
     let diagnostics = unsafe { *ctor_scalar(core_ctx, 3, 0) != 0 };
     let outer_diagnostics = std::mem::replace(&mut engine.opts_mut().diagnostics, diagnostics);
     let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
+    let smart_unfolding = engine.enter_smart_unfolding(super::options::smart_unfolding(core_ctx));
     Ok(EnteredMeta { config: Some(config), pending, core_ctx, meta_ctx, reduction,
-        outer_diagnostics })
+        outer_diagnostics, smart_unfolding })
 }
 
 /// The recursion reader of a Lean call, including changes made directly to `Core.Context`.
@@ -304,6 +305,7 @@ pub(super) struct EnteredMeta {
     meta_ctx: O,
     reduction: Option<crate::meta::diagnostics::Reduction>,
     outer_diagnostics: bool,
+    smart_unfolding: Option<Box<crate::meta::SmartUnfoldingSaved>>,
 }
 
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
@@ -312,7 +314,7 @@ fn enter_independent<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ct
     let pending = super::postponed::read_state(rt, ms_ref)?;
     let pending = rt.host.elab().m.replace_postponed_levels(pending);
     Ok(EnteredMeta { config: None, pending, core_ctx, meta_ctx, reduction: None,
-        outer_diagnostics: rt.host.elab().m.opts().diagnostics })
+        outer_diagnostics: rt.host.elab().m.opts().diagnostics, smart_unfolding: None })
 }
 
 /// After the call: write what the engine added that Lean reaches from `roots` (the call's results) into
@@ -383,6 +385,7 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, publish: b
     let written = if publish { super::postponed::write_state(rt, ms_ref, &pending, old.core_ctx, old.meta_ctx) } else { Ok(()) };
     let Some(config) = old.config else { return written };
     let engine = &mut rt.host.elab().m;
+    engine.exit_smart_unfolding(old.smart_unfolding);
     engine.opts_mut().diagnostics = old.outer_diagnostics;
     let reduction = old.reduction.map(|outer| std::mem::replace(engine.reduction_diagnostics(), outer));
     let tracked = engine.exit_meta_config(config);

@@ -894,6 +894,12 @@ impl std::fmt::Debug for Postponed {
     }
 }
 
+pub struct SmartUnfoldingSaved {
+    enabled: bool,
+    caches: inst::Caches,
+    memo: Box<[(u32, u32, u64, Transparency)]>,
+}
+
 pub struct Meta {
     /// Use the module's exported constant view for a scoped comparison.
     exported_lookup: bool,
@@ -2260,17 +2266,26 @@ impl Meta {
     /// Run `f` with Lean's `smartUnfolding` as `on`, on fresh caches under a setting other than the current one (as
     /// `with_eta_struct`).
     pub fn with_smart_unfolding<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
-        if self.smart_unfolding == on {
-            return f(self);
+        let saved = self.enter_smart_unfolding(on);
+        let result = f(self);
+        self.exit_smart_unfolding(saved);
+        result
+    }
+
+    pub fn enter_smart_unfolding(&mut self, enabled: bool) -> Option<Box<SmartUnfoldingSaved>> {
+        (self.smart_unfolding != enabled).then(|| Box::new(SmartUnfoldingSaved {
+            enabled: std::mem::replace(&mut self.smart_unfolding, enabled),
+            caches: std::mem::take(&mut self.caches),
+            memo: std::mem::replace(&mut self.whnf_memo, empty_whnf_memo()),
+        }))
+    }
+
+    pub fn exit_smart_unfolding(&mut self, saved: Option<Box<SmartUnfoldingSaved>>) {
+        if let Some(saved) = saved {
+            self.smart_unfolding = saved.enabled;
+            self.caches = saved.caches;
+            self.whnf_memo = saved.memo;
         }
-        let caches = std::mem::take(&mut self.caches);
-        let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
-        self.smart_unfolding = on;
-        let r = f(self);
-        self.smart_unfolding = !on;
-        self.caches = caches;
-        self.whnf_memo = memo;
-        r
     }
     /// Run `f` with Lean's `zetaDelta` as `on` and `zetaDeltaSet` as `set`.
     pub fn with_zeta_delta<T>(&mut self, on: bool, set: FxHashSet<u32>, f: impl FnOnce(&mut Self) -> T) -> T {

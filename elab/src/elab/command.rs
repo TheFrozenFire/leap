@@ -179,6 +179,8 @@ impl<C: Core> Elab<C> {
         // declarations enter them (`elabDeclaration`).
         self.set_exporting(false);
         self.decl_name = Name::ANON;
+        // Each command lifts term elaboration into a fresh Meta.State, even when it declares no constants.
+        self.m.reset_synth_instance_cache();
         // The section variables' locals are the declaration's (`runTermElabM`'s `sectionFVars`).
         self.section_fvars.clear();
         // `elabCommandUsing`'s `withInfoTreeContext`: the command's trees under its node, in its context.
