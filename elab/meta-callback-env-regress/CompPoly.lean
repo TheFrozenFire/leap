@@ -1,7 +1,8 @@
 module
 
-public import Lean.Elab.Tactic.Basic
-meta import Lean.Meta.Closure
+public meta import Lean.Elab.Tactic.Basic
+public meta import Lean.Elab.Term.TermElabM
+public meta import Lean.Meta.Closure
 
 public section
 
