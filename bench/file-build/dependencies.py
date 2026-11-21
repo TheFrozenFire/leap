@@ -5,8 +5,10 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -87,6 +89,88 @@ def filter_inputs(export, meta, destination, targets, include_core_bootstrap=Tru
     (modules / 'imports.txt').write_text(''.join(' '.join(str(index[j]) + flags for j, flags in imports[i]) + '\n' for i in order))
     (modules / 'visibility.jsonl').write_text(''.join(visibility[i] + '\n' for i in order))
     return [names[i] for i in order], [[(index[j], flags) for j, flags in imports[i]] for i in order]
+
+
+def parallel_build(cmd, env, build, names, owners):
+    """Run the native build's import-ordered workers against one module checkpoint store."""
+    checkpoints = Path(env['LEAP_BUILD_CHECKPOINTS'])
+    checkpoints.mkdir(parents=True, exist_ok=True)
+    for entry in checkpoints.iterdir():
+        if not entry.name.isdecimal():
+            continue
+        status = entry / 'status.json'
+        if not status.is_file() or (json.loads(status.read_text())['status'] == 'built'
+                                   and any(not (entry / file).is_file() for file in
+                                           ('module.bin', 'module.jsonl', 'module.entries', 'output.json'))):
+            shutil.rmtree(entry)
+    modules = [name for name in names if name in owners]
+    first = len(names) - len(modules)
+
+    # Reserve room for the VM and concurrent compiler processes. When pressure grows,
+    # keep committed modules and restart with fewer workers.
+    def meminfo(field):
+        with open('/proc/meminfo') as info:
+            return next(int(row.split()[1]) for row in info if row.startswith(field + ':'))
+
+    gib = 1024 * 1024  # /proc/meminfo is in KiB
+    workers = max(1, min(len(os.sched_getaffinity(0)), (meminfo('MemTotal') - 4 * gib) // (10 * gib)))
+    build.mkdir()
+    start = time.monotonic()
+    available = meminfo('MemAvailable')
+    while True:
+        print(f'Building {len(modules)} modules with {workers} workers', flush=True)
+        jobs = []
+        pressure = False
+        try:
+            for index in range(workers):
+                command = list(map(str, cmd))
+                command[7] = str(build / f'worker-{index}')
+                worker_env = dict(env, LEAP_BUILD_STRIPE=f'{index}/{workers}')
+                jobs.append(subprocess.Popen(command, env=worker_env))
+            completed = -1
+            report = 0
+            while any(job.poll() is None for job in jobs):
+                failed = next((job for job in jobs if job.returncode not in (None, 0)), None)
+                if failed:
+                    raise subprocess.CalledProcessError(failed.returncode, failed.args)
+                available = min(available, meminfo('MemAvailable'))
+                if workers > 1 and available < 2 * gib:
+                    pressure = True
+                    break
+                if time.monotonic() >= report:
+                    count = sum(entry.name.isdecimal() for entry in checkpoints.iterdir())
+                    if count != completed:
+                        print(f'{count}/{len(modules)} modules checkpointed after {time.monotonic() - start:.0f}s', flush=True)
+                        completed = count
+                    report = time.monotonic() + 30
+                time.sleep(1)
+        finally:
+            for job in jobs:
+                if job.poll() is None:
+                    job.terminate()
+            for job in jobs:
+                try:
+                    job.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    job.kill()
+                    job.wait()
+        if not pressure:
+            break
+        workers -= 1
+        available = meminfo('MemAvailable')
+        print('Reducing worker count to fit available memory', flush=True)
+
+    for job in jobs:
+        if job.returncode:
+            raise subprocess.CalledProcessError(job.returncode, job.args)
+    with (build / 'status.jsonl').open('w') as status:
+        for index, module in enumerate(modules, first):
+            row = (checkpoints / str(index) / 'status.json').read_text()
+            if json.loads(row)['module'] != module:
+                raise ValueError(f'checkpoint {index} does not match {module}')
+            status.write(row)
+    print(f'{len(modules)}/{len(modules)} modules checkpointed after {time.monotonic() - start:.0f}s'
+          f', minimum available memory {available / gib:.1f} GiB', flush=True)
 
 
 def main():
@@ -181,7 +265,10 @@ def main():
         build_cmd.extend(['--lake-workspace', PROJECTS.get(args.project, PROJECTS['comppoly'])])
     build_cmd.extend(targets)
     try:
-        run(build_cmd, env)
+        if 'LEAP_BUILD_CHECKPOINTS' in env:
+            parallel_build(build_cmd, env, build, names, owners)
+        else:
+            run(build_cmd, env)
     finally:
         if (build / 'status.jsonl').exists():
             by_package = {}

@@ -1,16 +1,37 @@
 #!/usr/bin/env bash
-# deps-daily.sh [SHA]: one dependency validation (validate-deps.service, daily by validate-deps.timer): SHA (by
-# default origin/main's head) checked out in ~/code/leap-deps, whose deps-lane.sh runs into
-# ~/code/leap-scratch/validate-deps/MMDD-HHMM-SHORT. The checkout's path stays the same across runs, so that its
-# builds on the pool's slots stay warm.
+# deps-daily.sh [SHA]: run or resume the daily dependency validation.
 set -euo pipefail
 repo=$HOME/code/leap
 d=$HOME/code/leap-scratch/validate-deps
-git -C "$repo" fetch -q origin
-sha=$(git -C "$repo" rev-parse --verify "${1:-origin/main}^{commit}")
-tree=$HOME/code/leap-deps
+source "$repo/bench/remote/lib.sh"
 mkdir -p "$d"
+exec 9>"$d/daily.lock"
+flock -n 9
+pending=$R/deps-pending
+tree=$HOME/code/leap-deps
+
+git -C "$repo" fetch -q origin
+if [ "$#" = 0 ] && [ -s "$pending" ] && [ ! -e "$(cat "$pending")/finished" ]; then
+  out=$(cat "$pending")
+  sha=$(cat "$out/revision")
+  export REMOTE_SHARED_GENERATION=$(cat "$out/generation")
+else
+  sha=$(git -C "$repo" rev-parse --verify "${1:-origin/main}^{commit}")
+  out=$d/$(date +%m%d-%H%M)-${sha:0:9}
+fi
+shared_pin
+trap shared_unpin EXIT
+export REMOTE_SHARED_GENERATION=$SHARED_PINNED
+shared_format_check "$sha"
+
 [ -e "$tree/.git" ] || git -C "$repo" worktree add -q --detach "$tree" "$sha"
 git -C "$tree" checkout -q --detach -f "$sha"
 git -C "$tree" clean -fdq
-exec "$tree/bench/remote/deps-lane.sh" "$d/$(date +%m%d-%H%M)-${sha:0:9}"
+mkdir -p "$out"
+printf '%s\n' "$sha" > "$out/revision"
+printf '%s\n' "$SHARED_PINNED" > "$out/generation"
+printf '%s\n' "$out" > "$pending.tmp"
+mv "$pending.tmp" "$pending"
+
+"$tree/bench/remote/deps-lane.sh" "$out"
+unlink "$pending"
