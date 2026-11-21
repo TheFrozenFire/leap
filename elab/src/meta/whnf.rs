@@ -1481,6 +1481,7 @@ mod tests {
         });
         let f = m.st.cnst(matcher, &[]);
         let prefix = m.st.apps(f, &[x, x]);
+        m.sync_reducibility();
         m.caches.matcher.insert((prefix, m.transparency, m.cfg.whnf_bits()), Ok((0, &[])));
         let app = m.st.app(prefix, alt);
         let wrapped = mark(&mut m, "noindex", app);
