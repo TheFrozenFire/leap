@@ -71,6 +71,12 @@ pub(crate) fn reachable<C: Core>(
     (out, universe)
 }
 
+pub(crate) struct DiagnosticAuxiliary {
+    pub constant: crate::env::Const,
+    pub export: crate::modules::Exported,
+    pub matcher: Option<crate::info::MatcherInfo>,
+}
+
 /// A pure Meta exception leaves the inference telescope before the elaborator can capture
 /// its Lean reader. Keep the exception's local context and the bindings it could observe.
 pub(crate) struct DiagnosticContext {
@@ -79,10 +85,7 @@ pub(crate) struct DiagnosticContext {
     pub config: u64,
     pub exprs: Vec<(u32, MVarDecl, Option<Expr>, Option<Delayed>)>,
     pub levels: Vec<(u32, u32, Option<Level>)>,
-    pub auxiliary: Vec<(crate::env::Const, crate::modules::Exported)>,
-    /// The native matchers at the exception: the declaration in progress's join Lean's matcher extension only as the
-    /// command ends.
-    pub matchers: crate::info::SharedMap<crate::name::Name, crate::info::MatcherInfo>,
+    pub auxiliary: Vec<DiagnosticAuxiliary>,
 }
 
 impl DiagnosticContext {
@@ -101,9 +104,9 @@ impl DiagnosticContext {
         let mut levels = levels.into_iter().map(|i| (i, m.lmvar_depth(i), m.lassignment(i))).collect::<Vec<_>>();
         exprs.sort_unstable_by_key(|d| d.0);
         levels.sort_unstable_by_key(|d| d.0);
-        Self { local, depth: m.mctx_depth(), config: m.meta_config_key(), exprs, levels, auxiliary: Self::auxiliary_constants(m), matchers: m.info().matchers.clone() }
+        Self { local, depth: m.mctx_depth(), config: m.meta_config_key(), exprs, levels, auxiliary: Self::auxiliary_constants(m) }
     }
-    pub(crate) fn auxiliary_constants<C: Core>(m: &C) -> Vec<(crate::env::Const, crate::modules::Exported)> {
+    pub(crate) fn auxiliary_constants<C: Core>(m: &C) -> Vec<DiagnosticAuxiliary> {
         use crate::modules::Exported;
         let mut seen = rustc_hash::FxHashSet::default();
         m.aux_constants().rev().filter(|c| seen.insert(c.name)).filter_map(|c| {
@@ -115,7 +118,11 @@ impl DiagnosticContext {
             } else {
                 Exported::Axiom
             };
-            Some((c.clone(), public))
+            Some(DiagnosticAuxiliary {
+                constant: c.clone(),
+                export: public,
+                matcher: m.info().matchers.get(&c.name).cloned(),
+            })
         }).collect()
     }
 }

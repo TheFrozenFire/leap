@@ -94,7 +94,7 @@ impl StructuredMessage {
             let Diagnostic::Native(ctx, msg) = &*current else { return Ok(()) };
             let action = boundary::throw_action(rt, "", msg)?;
             let mctx = env::State(state::captured_context(rt, ctx)?);
-            Self::pending(rt, reference, ctx.local, ctx.config, mctx, action, &ctx.auxiliary, &ctx.matchers)?
+            Self::pending(rt, reference, ctx.local, ctx.config, mctx, action, &ctx.auxiliary)?
         };
         *self.0.borrow_mut() = Diagnostic::Pending(pending);
         Ok(())
@@ -111,7 +111,6 @@ impl StructuredMessage {
         let lctx = el.m.lctx();
         let config = el.m.meta_config_key();
         let auxiliary = crate::meta::projection::DiagnosticContext::auxiliary_constants(&el.m);
-        let matchers = el.m.info().matchers.clone();
         let mut roots = roots.to_vec();
         for x in el.m.ctx_fvars(lctx) {
             let decl = el.m.fdecl(x);
@@ -119,19 +118,18 @@ impl StructuredMessage {
             roots.extend(decl.val);
         }
         let mctx = env::State(state::capture(rt, &roots)?);
-        let pending = Self::pending(rt, reference, lctx, config, mctx, action, &auxiliary, &matchers)?;
+        let pending = Self::pending(rt, reference, lctx, config, mctx, action, &auxiliary)?;
         Ok(Self(Rc::new(std::cell::RefCell::new(Diagnostic::Pending(pending)))))
     }
 
     fn pending<C: Core>(
         rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, lctx: crate::meta::Ctx,
         config: u64, mctx: env::State, action: env::State,
-        auxiliary: &[(crate::env::Const, crate::modules::Exported)],
-        matchers: &crate::info::SharedMap<crate::name::Name, crate::info::MatcherInfo>,
+        auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
     ) -> RuntimeResult<Rc<Captured>> {
         let el = rt.host.elab();
         let (module, ns, exporting) = (el.module, el.scope.ns, el.exporting());
-        let environment = env::diagnostic_environment(rt, module, auxiliary, matchers)?;
+        let environment = env::diagnostic_environment(rt, module, auxiliary)?;
         let options = env::State(options::caller(rt)? as O);
         let ns = env::State(syntax::lean_name(&mut rt.host, ns));
         let opens = env::State(open_decls(&mut rt.host));

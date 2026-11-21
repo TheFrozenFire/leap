@@ -595,12 +595,11 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
 /// and writes to its escaped cells retain their contents. Further messages can share its owned
 /// representation while the environment has the same identity.
 pub(super) fn diagnostic_environment<C: Core>(
-    rt: &mut Rt<H<C>>, module: Name, auxiliary: &[(Const, crate::modules::Exported)],
-    matchers: &crate::info::SharedMap<Name, crate::info::MatcherInfo>,
+    rt: &mut Rt<H<C>>, module: Name, auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
 ) -> R<State> {
     let current = environment(rt, module)?;
     if !auxiliary.is_empty() {
-        return diagnostic_auxiliary_environment(rt, current.0, module, auxiliary, matchers);
+        return diagnostic_auxiliary_environment(rt, current.0, module, auxiliary);
     }
     if let Some((key, owned)) = &rt.host.exts.diagnostic_env
         && *key == current
@@ -614,17 +613,17 @@ pub(super) fn diagnostic_environment<C: Core>(
 
 /// Preserve the temporary declarations and match metadata a delayed diagnostic can still query.
 fn diagnostic_auxiliary_environment<C: Core>(
-    rt: &mut Rt<H<C>>, env: O, module: Name, auxiliary: &[(Const, crate::modules::Exported)],
-    matchers: &crate::info::SharedMap<Name, crate::info::MatcherInfo>,
+    rt: &mut Rt<H<C>>, env: O, module: Name, auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
 ) -> R<State> {
     use crate::modules::Exported;
     let constants = unsafe { &*(external_data(env_constants(env)) as *const Constants) };
     let epoch = realize::epoch(constants.epoch_scope);
     let mut bindings = constants.bindings.clone();
-    for (c, export) in auxiliary {
+    for aux in auxiliary {
+        let c = &aux.constant;
         let raw = State(encode_constant_info(&mut rt.host, c));
         let private = State(retain_value(rt, raw.0)?);
-        let public = match export {
+        let public = match aux.export {
             Exported::Absent => None,
             Exported::AsIs => Some(private.clone()),
             Exported::Axiom => {
@@ -641,9 +640,9 @@ fn diagnostic_auxiliary_environment<C: Core>(
     let consts = constants_object(&rt.host.exts, constants.epoch_scope, &bindings);
     let mut env = State(with_env_constants(env, consts));
     let f = rt.find_str("Leap.addDiagnosticMatcher").expect("Leap.addDiagnosticMatcher");
-    for (c, _) in auxiliary {
-        if let Some(info) = matchers.get(&c.name) {
-            let name = lean_name(&mut rt.host, c.name);
+    for aux in auxiliary {
+        if let Some(info) = &aux.matcher {
+            let name = lean_name(&mut rt.host, aux.constant.name);
             let info = State(super::records::matcher_info(rt, info)?);
             env = State(rt.call_borrowing(f, &[env.0 as u64, name as u64, info.0 as u64])? as O);
         }
