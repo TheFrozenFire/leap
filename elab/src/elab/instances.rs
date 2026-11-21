@@ -665,7 +665,7 @@ impl<C: Core> Elab<C> {
         let s = self.m.save();
         self.m.enter_depth();
         let r = (|| {
-            let (_, _, t) = self.meta_telescope_reducing(ty);
+            let (_, _, t) = self.m.meta_telescope_reducing(ty);
             let keys = self.m.with_transparency(crate::meta::Transparency::Reducible, |m| m.dt_path(t))?;
             let class = match keys.first() { Some(crate::meta::discr::Key::Const(n, _)) => Some(*n), _ => None };
             let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;
@@ -674,27 +674,6 @@ impl<C: Core> Elab<C> {
         self.m.exit_depth();
         self.m.restore(s);
         r
-    }
-
-    /// `forallMetaTelescopeReducing`: `t`'s binders as fresh metavariables, with their binder kinds, and the rest.
-    pub(super) fn meta_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Vec<BI>, Expr) {
-        let mut xs = Vec::new();
-        let mut bis = Vec::new();
-        let mut start = 0;
-        let mut body = t;
-        loop {
-            while let E::Pi(n, bi, d, b) = self.m.st_ref().get(body) {
-                let domain = self.m.st().instantiate_rev(d, &xs[start..]);
-                let kind = if bi == BI::Inst { crate::meta::MKind::Synthetic } else { crate::meta::MKind::Natural };
-                xs.push(self.m.new_mvar_named(domain, kind, n));
-                bis.push(bi);
-                body = b;
-            }
-            let target = self.m.st().instantiate_rev(body, &xs[start..]);
-            body = self.m.whnf(target);
-            if !matches!(self.m.st_ref().get(body), E::Pi(..)) { return (xs, bis, target); }
-            start = xs.len();
-        }
     }
 
     /// A discrimination tree key as `TermElab.lean`'s `keyToString` writes it.

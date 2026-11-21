@@ -1,6 +1,6 @@
 //! Lean's `computeSynthOrder`: the order in which instance resolution synthesizes an instance's instance arguments.
 
-use super::{Meta, MKind, R, Transparency};
+use super::{Meta, R, Transparency};
 use crate::core::Core;
 use crate::expr::{E, Expr, BI};
 use crate::name::Name;
@@ -21,19 +21,7 @@ impl Meta {
     }
 
     fn synth_order_core(&mut self, ty: Expr, proj: Option<usize>, strict: bool, trace: bool) -> R<SynthOrder> {
-        // `forallMetaTelescopeReducing`.
-        let (mut mvars, mut bis, mut t) = (Vec::new(), Vec::new(), ty);
-        loop {
-            if !matches!(self.st.get(t), E::Pi(..)) {
-                t = self.whnf(t);
-            }
-            let E::Pi(n, bi, d, b) = self.st.get(t) else { break };
-            let kind = if bi == BI::Inst { MKind::Synthetic } else { MKind::Natural };
-            let x = self.new_mvar_named(d, kind, n);
-            mvars.push(x);
-            bis.push(bi);
-            t = self.st.instantiate1(b, x);
-        }
+        let (mvars, bis, t) = self.meta_telescope_reducing(ty);
         let t = self.whnf(t);
         let (vars, _) = self.forall_telescope_reducing(ty);
         let ids: Vec<u32> = mvars.iter().map(|&x| match self.st.get(x) {

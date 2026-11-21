@@ -192,6 +192,27 @@ pub trait Core: 'static {
     // Metavariables.
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
     /// A metavariable with the user name (a goal's tag) `name`.
+    /// `forallMetaTelescopeReducing`: `t`'s binders as fresh metavariables, with their binder kinds, and the rest.
+    fn meta_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Vec<BI>, Expr) {
+        let mut xs = Vec::new();
+        let mut bis = Vec::new();
+        let mut start = 0;
+        let mut body = t;
+        loop {
+            while let crate::expr::E::Pi(n, bi, d, b) = self.st_ref().get(body) {
+                let domain = self.st().instantiate_rev(d, &xs[start..]);
+                let kind = if bi == BI::Inst { MKind::Synthetic } else { MKind::Natural };
+                xs.push(self.new_mvar_named(domain, kind, n));
+                bis.push(bi);
+                body = b;
+            }
+            let target = self.st().instantiate_rev(body, &xs[start..]);
+            body = self.whnf(target);
+            if !matches!(self.st_ref().get(body), crate::expr::E::Pi(..)) { return (xs, bis, target); }
+            start = xs.len();
+        }
+    }
+
     fn new_mvar_named(&mut self, ty: Expr, kind: MKind, name: Name) -> Expr;
     fn set_mvar_user_name(&mut self, m: u32, name: Name);
     fn find_user_mvar(&self, name: Name) -> Option<u32>;

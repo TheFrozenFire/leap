@@ -25,7 +25,7 @@ impl<C: Core> Elab<C> {
             // `withReducible <| forallMetaTelescopeReducing`.
             let old = self.m.transparency();
             self.m.set_transparency(Transparency::Reducible);
-            let (_, _, t) = self.meta_telescope_reducing(ty);
+            let (_, _, t) = self.m.meta_telescope_reducing(ty);
             self.m.set_transparency(old);
             let Some([_, _, _, _, f]) = self.monotone_args(t) else {
                 return err("`[partial_fixpoint_monotone]` attribute only applies to lemmas proving `Lean.Order.monotone`");
