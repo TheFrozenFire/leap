@@ -703,7 +703,7 @@ impl Core for Meta {
     }
     fn reset_command_caches(&mut self) {
         self.synth.cache.clear();
-        crate::shared::clear_map(&mut self.caches.diagnostic_whnf);
+        self.caches.diagnostic_whnf.clear();
     }
     fn enter_smart_unfolding(&mut self, enabled: bool) -> Option<Box<crate::meta::SmartUnfoldingSaved>> {
         Meta::enter_smart_unfolding(self, enabled)

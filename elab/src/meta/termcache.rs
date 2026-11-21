@@ -1,7 +1,10 @@
 //! Declaration-local term caches, keyed by term, transparency and whnf configuration (Lean's `configKey`), with packed
 //! matcher argument lists.
 use super::Transparency;
-use crate::expr::Expr;
+use crate::env::Store;
+use crate::expr::{E, Expr, BI, KV, KVal, Node};
+use crate::level::{LNode, Level, Levels};
+use crate::name::Name;
 use rustc_hash::FxHashMap;
 
 /// A key: the term, the transparency and the whnf configuration's bits (`Cfg::whnf_bits`, 0 for the default one).
@@ -75,6 +78,107 @@ impl MatcherCache {
     pub fn clear(&mut self) {
         self.choices.clear();
         crate::shared::clear_vec(&mut self.args);
+    }
+}
+
+/// Intern structural cache keys within one declaration. `ALPHA` ignores binder
+/// names and annotations, as Lean's synthesis caches do.
+#[derive(Default)]
+pub(super) struct ShapeKeys<const ALPHA: bool> {
+    expr_keys: FxHashMap<Expr, Expr>,
+    /// Canonical children identify a term even if it was copied to persistent storage.
+    expr_nodes: FxHashMap<Node, Expr>,
+    level_keys: FxHashMap<Level, Level>,
+    level_nodes: FxHashMap<LNode, Level>,
+    level_lists: FxHashMap<smallvec::SmallVec<[Level; 4]>, Levels>,
+    numeric_literals: FxHashMap<num_bigint::BigUint, u32>,
+    string_literals: FxHashMap<Box<str>, u32>,
+    metadata_maps: FxHashMap<Box<[(Name, KVal)]>, KV>,
+}
+
+impl<const ALPHA: bool> ShapeKeys<ALPHA> {
+    /// Choose the first current representative of each structural shape. The store may
+    /// promote a closed term to persistent storage while this cache is live.
+    pub(super) fn key(&mut self, st: &Store, e: Expr) -> Expr {
+        if let Some(&key) = self.expr_keys.get(&e) { return key; }
+        let shape = match st.get(e) {
+            E::App(f, a) => E::App(self.key(st, f), self.key(st, a)),
+            E::Lam(name, bi, t, b) => {
+                let (name, bi) = if ALPHA { (Name::ANON, BI::Default) } else { (name, bi) };
+                E::Lam(name, bi, self.key(st, t), self.key(st, b))
+            }
+            E::Pi(name, bi, t, b) => {
+                let (name, bi) = if ALPHA { (Name::ANON, BI::Default) } else { (name, bi) };
+                E::Pi(name, bi, self.key(st, t), self.key(st, b))
+            }
+            E::Let(name, t, v, b, nd) => {
+                let name = if ALPHA { Name::ANON } else { name };
+                E::Let(name, self.key(st, t), self.key(st, v), self.key(st, b), nd)
+            }
+            E::Proj(name, index, arg) => E::Proj(name, index, self.key(st, arg)),
+            E::Const(name, levels) => {
+                let ls: smallvec::SmallVec<[Level; 4]> = st.lv.list_get(levels).into();
+                let keys = ls.into_iter().map(|l| self.level_key(st, l)).collect();
+                E::Const(name, *self.level_lists.entry(keys).or_insert(levels))
+            }
+            E::Sort(level) => E::Sort(self.level_key(st, level)),
+            E::BigNat(id) => {
+                let value = &st.ex.bignats[id as usize];
+                let key = *self.numeric_literals.entry(value.clone()).or_insert(id);
+                E::BigNat(key)
+            }
+            E::Str(id) => {
+                let value = &st.ex.strs[id as usize];
+                let key = *self.string_literals.entry(value.clone()).or_insert(id);
+                E::Str(key)
+            }
+            E::MData(kv, arg) => {
+                let kv = *self.metadata_maps.entry(st.kv_entries(kv).into()).or_insert(kv);
+                E::MData(kv, self.key(st, arg))
+            }
+            node => node,
+        };
+        let key = *self.expr_nodes.entry(Node::of(shape)).or_insert(e);
+        self.expr_keys.insert(e, key);
+        key
+    }
+
+    fn level_key(&mut self, st: &Store, level: Level) -> Level {
+        if let Some(&key) = self.level_keys.get(&level) { return key; }
+        let shape = match st.lv.get(level) {
+            LNode::Succ(l) => LNode::Succ(self.level_key(st, l)),
+            LNode::Max(l, r) => LNode::Max(self.level_key(st, l), self.level_key(st, r)),
+            LNode::IMax(l, r) => LNode::IMax(self.level_key(st, l), self.level_key(st, r)),
+            node => node,
+        };
+        let key = *self.level_nodes.entry(shape).or_insert(level);
+        self.level_keys.insert(level, key);
+        key
+    }
+}
+
+/// WHNF under Lean's full configuration, scoped to the command for reduction diagnostics.
+#[derive(Default)]
+pub struct DiagnosticWhnf {
+    keys: ShapeKeys<false>,
+    values: FxHashMap<(Expr, u64), Expr>,
+}
+
+impl DiagnosticWhnf {
+    pub(super) fn key(&mut self, st: &Store, e: Expr, config: u64) -> (Expr, u64) {
+        (self.keys.key(st, e), config)
+    }
+
+    pub(super) fn get(&self, key: &(Expr, u64)) -> Option<&Expr> {
+        self.values.get(key)
+    }
+
+    pub(super) fn insert(&mut self, key: (Expr, u64), value: Expr) {
+        self.values.insert(key, value);
+    }
+
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
     }
 }
 
