@@ -8,6 +8,7 @@ use crate::expr::{BI, E, Expr};
 use crate::meta::{MKind, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
+use crate::meta::msg_data::MsgData;
 
 /// Lean's `Elab.Tactic.GuardExpr.MatchKind`.
 #[derive(Clone, Copy)]
@@ -376,7 +377,7 @@ impl<C: Core> Elab<C> {
         let r = self.guard_elab(&stx.arg(2), Some(tt))?;
         let kind = Self::guard_match_kind(&stx.arg(1))?;
         if !self.guard_is_eq(kind, r, t) {
-            return err(format!("The main goal is\n  {}\nbut was expected to be\n  {}", self.show(t), self.show(r)));
+            return self.throw_msg(crate::md!["The main goal is", MsgData::indent_expr(t), "\nbut was expected to be", MsgData::indent_expr(r)]);
         }
         Ok(())
     }
@@ -396,7 +397,7 @@ impl<C: Core> Elab<C> {
             let e = self.guard_elab(&ty_part.arg(1), None)?;
             let hty = self.m.instantiate_mvars(ty);
             if !self.guard_is_eq(kind, e, hty) {
-                return err(format!("Hypothesis `{hname}` has type\n  {}\nbut was expected to have type\n  {}", self.show(hty), self.show(e)));
+                return self.throw_msg(crate::md![format!("Hypothesis `{hname}` has type"), MsgData::indent_expr(hty), "\nbut was expected to have type", MsgData::indent_expr(e)]);
             }
         }
         let val_part = stx.arg(3);
@@ -408,7 +409,7 @@ impl<C: Core> Elab<C> {
                 let e = self.guard_elab(&val_part.arg(1), Some(ty))?;
                 let hval = self.m.instantiate_mvars(hval);
                 if !self.guard_is_eq(kind, e, hval) {
-                    return err(format!("Hypothesis `{hname}` has value\n  {}\nbut was expected to have value\n  {}", self.show(hval), self.show(e)));
+                    return self.throw_msg(crate::md![format!("Hypothesis `{hname}` has value"), MsgData::indent_expr(hval), "\nbut was expected to have value", MsgData::indent_expr(e)]);
                 }
             }
             (None, false) => {}
@@ -502,16 +503,15 @@ impl<C: Core> Elab<C> {
             Some(lit) => super::syntax_cmds::decode_str(lit).ok_or_else(|| crate::meta::Ex::Error(format!("invalid string literal {lit}").into()))?,
             None => "Failed: `fail` tactic was invoked".to_string(),
         };
-        use crate::meta::{MessagePart, Msg};
-        let mut parts = vec![MessagePart::Text(format!("{msg}\n"))];
+        use crate::meta::msg_data::MsgData;
+        let mut parts = vec![MsgData::Text(format!("{msg}\n"))];
         for (i, &goal) in goals.iter().enumerate() {
             if i != 0 {
-                parts.push(MessagePart::Text("\n\n".into()));
+                parts.push(MsgData::Text("\n\n".into()));
             }
-            parts.push(MessagePart::Goal(self.m.st().mvar(goal)));
+            parts.push(MsgData::Goal(goal));
         }
-        let text = MessagePart::render(&parts, &self.m);
-        Err(crate::meta::Ex::Error(self.structured_message(text, Msg::Parts(parts))))
+        self.throw_msg(MsgData::Compose(parts))
     }
 
     /// `revert xs*`.
@@ -908,7 +908,11 @@ impl<C: Core> Elab<C> {
             let t = if self.m.transparency() == T::All { T::All } else { T::Default };
             let r = self.m.with_transparency(t, |m| m.whnf(d));
             if r != tru {
-                return err(format!("decide: the proposition did not reduce to true: {}", self.show(p)));
+                // `doElab`'s lazily diagnosed failure.
+                let text = format!("decide: the proposition did not reduce to true: {}", self.show(p));
+                let goal = self.m.st().mvar(g);
+                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::DecideFailed, args: vec![goal] };
+                return Err(crate::meta::Ex::Error(self.structured_message(text, msg)));
             }
         }
         let one = self.m.st().lv.one();

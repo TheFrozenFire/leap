@@ -231,7 +231,7 @@ pub struct MetaHost<C: Core> {
     realizations_off: std::rc::Rc<Vec<crate::name::Name>>,
     /// The tasks running (`Host::task_begin`), each with the declaration's auxiliary declarations, cached lemmas and
     /// name generator as it began, and the parent's heartbeat budgets for scheduled tasks.
-    tasks: Vec<(usize, usize, usize, usize, Vec<usize>, Option<crate::meta::Heartbeats>)>,
+    tasks: Vec<TaskMark>,
     /// The environments of the `evalConst`s running, innermost last: where the IR of a function the runtime lacks
     /// is found (`Host::resolve`).
     eval_envs: Vec<O>,
@@ -290,12 +290,16 @@ impl<C: Core> MetaHost<C> {
     }
 }
 
+/// What a task began with ([`Host::task_begin`]): the lengths of the auxiliary declarations, lemmas and matchers, the
+/// name generator's index and parents, and the heartbeats it replaced.
+type TaskMark = (usize, usize, usize, usize, Vec<usize>, Option<crate::meta::Heartbeats>);
+
 impl<C: Core> Host for MetaHost<C> {
     fn cell_context(rt: &mut Rt<Self>) -> usize { env::cell_context(rt) }
     /// Printed output goes into the message lines of the module elaborating.
     fn console(rt: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
         if rt.host.elab.is_null() {
-            return lean_rt::prims::io::write_process(fd, b);
+            return lean_rt::prims::io::write_process(rt, fd, b);
         }
         rt.host.elab().print_console(&String::from_utf8_lossy(b));
         Ok(())
@@ -303,6 +307,12 @@ impl<C: Core> Host for MetaHost<C> {
     fn retain_value(rt: &mut Rt<Self>, value: O) -> lean_rt::interp::R<O> { env::retain_value(rt, value) }
     fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
         handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw)
+    }
+    /// Each task keeps its own marks of the state it began with, and the stack limit counts from its own stack.
+    fn switch_task(rt: &mut Rt<Self>, state: &mut lean_rt::tasks::HostState, stack_top: Option<usize>) {
+        let theirs = state.0.take().map(|b| *b.downcast::<Vec<TaskMark>>().expect("the meta layer's task marks")).unwrap_or_default();
+        state.0 = Some(Box::new(std::mem::replace(&mut rt.host.tasks, theirs)));
+        crate::stack::switch(stack_top);
     }
     /// A task runs on its own copy of Lean's state (`Core.wrapAsync`): the auxiliary declarations it adds and the
     /// lemmas and matchers it caches are the copy's, which the task's caller does not get, and it names them from a child of the
@@ -2671,13 +2681,13 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn message_with_const(&mut self, before: impl Into<String>, name: crate::name::Name, after: impl Into<String>) -> crate::meta::ErrMsg {
-        use crate::meta::MessagePart::{ConstName, Text};
+        use crate::meta::msg_data::MsgData::{ConstName, Text};
         self.message_from_parts(vec![Text(before.into()), ConstName(name), Text(after.into())])
     }
 
-    pub(crate) fn message_from_parts(&mut self, parts: Vec<crate::meta::MessagePart>) -> crate::meta::ErrMsg {
-        let text = crate::meta::MessagePart::render(&parts, &self.m);
-        self.structured_message(text, crate::meta::Msg::Parts(parts))
+    /// The message composed of `parts`.
+    pub(crate) fn message_from_parts(&mut self, parts: Vec<crate::meta::msg_data::MsgData>) -> crate::meta::ErrMsg {
+        self.msg(crate::meta::msg_data::MsgData::Compose(parts))
     }
 
     /// Lean's throwError captures the diagnostic before speculative elaboration can restore its state.
@@ -2903,26 +2913,6 @@ impl<C: Core> Elab<C> {
         });
         rt.host.elab = saved;
         result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))
-    }
-
-    /// The error for the goals `goals` a tactic block leaves: Lean's message (`Term.reportUnsolvedGoals`), which the
-    /// meta layer renders; the first goal's type without it.
-    pub(super) fn unsolved_goals_error(&mut self, goals: &[u32]) -> crate::meta::Ex {
-        if self.discarding_errors > 0 {
-            return crate::meta::Ex::Error("unsolved goals".into());
-        }
-        let Some(meta) = Meta::<C>::get() else {
-            let ty = self.m.mdecl(goals[0]).ty;
-            let ty = self.m.instantiate_mvars(ty);
-            return crate::meta::Ex::Error(format!("unsolved goals: {}", self.show(ty)).into());
-        };
-        let saved = meta.rt.host.elab;
-        meta.rt.host.elab = self as *mut Elab<C>;
-        let r = meta.goals_message(goals, "Leap.unsolvedGoalsMessage");
-        meta.rt.host.elab = saved;
-        match r {
-            Ok(s) | Err(s) => crate::meta::Ex::Error(s.into()),
-        }
     }
 
     /// Lean's handler of the attribute `name`, whichever module registers it, applied to `decl` (`inst`, an

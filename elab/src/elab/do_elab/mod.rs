@@ -402,17 +402,18 @@ impl<C: Core> Elab<C> {
         if self.do_def_eq_guarded(dec.ty, ty) {
             return Ok(dec);
         }
-        let (a, b) = (self.m.instantiate_mvars(ty), self.m.instantiate_mvars(dec.ty));
-        let msg = format!(
-            "Type mismatch. The `do` element has monadic result type {}\nbut the rest of the `do` block has monadic result type {}",
-            self.show(a),
-            self.show(b)
-        );
+        use crate::meta::msg_data::MsgData;
+        let msg = self.msg(crate::md![
+            "Type mismatch. The `do` element has monadic result type",
+            MsgData::indent_expr(ty),
+            "\nbut the rest of the `do` block has monadic result type",
+            MsgData::indent_expr(dec.ty)
+        ]);
         if !self.err_to_sorry {
-            return err(msg);
+            return Err(Ex::Error(msg));
         }
         let r = self.get_ref().clone();
-        self.log_at(&r, super::log::Severity::Error, msg.into())?;
+        self.log_at(&r, super::log::Severity::Error, msg)?;
         let name = self.fresh_user_name("__r");
         let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| {
             let v = me.mk_sorry(dec.ty, true)?;

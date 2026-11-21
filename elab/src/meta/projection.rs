@@ -71,6 +71,12 @@ pub(crate) fn reachable<C: Core>(
     (out, universe)
 }
 
+pub(crate) struct DiagnosticAuxiliary {
+    pub constant: crate::env::Const,
+    pub export: crate::modules::Exported,
+    pub matcher: Option<crate::info::MatcherInfo>,
+}
+
 /// A pure Meta exception leaves the inference telescope before the elaborator can capture
 /// its Lean reader. Keep the exception's local context and the bindings it could observe.
 pub(crate) struct DiagnosticContext {
@@ -79,6 +85,7 @@ pub(crate) struct DiagnosticContext {
     pub config: u64,
     pub exprs: Vec<(u32, MVarDecl, Option<Expr>, Option<Delayed>)>,
     pub levels: Vec<(u32, u32, Option<Level>)>,
+    pub auxiliary: Vec<DiagnosticAuxiliary>,
 }
 
 impl DiagnosticContext {
@@ -97,15 +104,39 @@ impl DiagnosticContext {
         let mut levels = levels.into_iter().map(|i| (i, m.lmvar_depth(i), m.lassignment(i))).collect::<Vec<_>>();
         exprs.sort_unstable_by_key(|d| d.0);
         levels.sort_unstable_by_key(|d| d.0);
-        Self { local, depth: m.mctx_depth(), config: m.meta_config_key(), exprs, levels }
+        Self { local, depth: m.mctx_depth(), config: m.meta_config_key(), exprs, levels, auxiliary: Self::auxiliary_constants(m) }
+    }
+    pub(crate) fn auxiliary_constants<C: Core>(m: &C) -> Vec<DiagnosticAuxiliary> {
+        use crate::modules::Exported;
+        let mut seen = rustc_hash::FxHashSet::default();
+        m.aux_constants().rev().filter(|c| seen.insert(c.name)).filter_map(|c| {
+            let c = m.find(c.name)?;
+            let public = if !m.contains_public(c.name) {
+                Exported::Absent
+            } else if c.value().is_none() || m.has_exposed_body(c.name) {
+                Exported::AsIs
+            } else {
+                Exported::Axiom
+            };
+            Some(DiagnosticAuxiliary {
+                constant: c.clone(),
+                export: public,
+                matcher: m.info().matchers.get(&c.name).cloned(),
+            })
+        }).collect()
     }
 }
 
 
 impl super::Meta {
-    pub(crate) fn message_from_parts(&mut self, parts: Vec<super::MessagePart>) -> super::ErrMsg {
-        let text = super::MessagePart::render(&parts, self);
-        let msg = super::Msg::Parts(parts);
+    /// The message composed of `parts`, captured at the exception for the elaborator to render.
+    pub(crate) fn message_from_parts(&mut self, parts: Vec<super::msg_data::MsgData>) -> super::ErrMsg {
+        let data = super::msg_data::MsgData::Compose(parts);
+        let mut text = String::new();
+        data.render(&mut |e| crate::pp::pp(&*self, e, 8), &self.st.names, &mut text);
+        let mut roots = Vec::new();
+        data.roots(&mut self.st, &mut roots);
+        let msg = super::Msg::Data { data: std::rc::Rc::new(data), roots };
         let ctx = DiagnosticContext::capture(self, &msg.roots());
         let data = crate::elab::lean_meta::StructuredMessage::native(ctx, msg);
         super::ErrMsg::from(text).with_structure(data)

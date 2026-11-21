@@ -7,7 +7,8 @@ use super::stx_tmpl::Bind::{Many, One};
 use super::lean_meta::traces::{Field as TraceField, Node as TraceNode, Part};
 use crate::expr::{E, Expr, BI};
 use crate::level::Level;
-use crate::meta::{Ex, MKind, MessagePart, R, err};
+use crate::meta::{Ex, MKind, R, err};
+use crate::meta::msg_data::MsgData;
 use crate::name::Name;
 use crate::syntax::{Node, Syntax};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -128,10 +129,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's getStructureName reads the head of an already weak-head-normalized type.
-    pub(super) fn structure_name(&self, ty: Expr) -> Result<Name, Vec<MessagePart>> {
-        let Some(name) = self.m.st_ref().head_const(ty) else { return Err(vec![MessagePart::Text("expected structure".into())]); };
+    pub(super) fn structure_name(&self, ty: Expr) -> Result<Name, Vec<MsgData>> {
+        let Some(name) = self.m.st_ref().head_const(ty) else { return Err(vec![MsgData::Text("expected structure".into())]); };
         if self.m.info().structures.contains_key(&name) { return Ok(name); }
-        Err(vec![MessagePart::Text("`".into()), MessagePart::ConstName(name), MessagePart::Text("` is not a structure".into())])
+        Err(vec![MsgData::Text("`".into()), MsgData::ConstName(name), MsgData::Text("` is not a structure".into())])
     }
 
     fn modify_op_field<'a>(&mut self, fields: &'a Syntax) -> R<Option<&'a Syntax>> {
@@ -208,7 +209,7 @@ impl<C: Core> Elab<C> {
     /// (`Some` of it in whnf), else that of the first source (`useSource`).
     fn struct_inst_name(&mut self, expected: Option<Expr>, srcs: &[ExplicitSource]) -> R<(Name, Option<Expr>)> {
         let type_error = |me: &mut Self, message: &str, ty: Expr| {
-            let parts = vec![MessagePart::Text(message.into()), MessagePart::Indent(ty)];
+            let parts = vec![MsgData::Text(message.into()), MsgData::Indent(ty)];
             Ex::Error(me.message_from_parts(parts))
         };
         let expected = expected.map(|t| self.m.instantiate_mvars(t));
@@ -803,13 +804,13 @@ impl<C: Core> Elab<C> {
                         let proj_ty = self.m.infer(proj)?;
                         let existing_ty = self.m.infer(existing)?;
                         let mismatch = if !self.m.is_def_eq(proj_ty, existing_ty)? {
-                            Some(vec![MessagePart::TypeMismatch(proj, existing_ty)])
+                            Some(vec![MsgData::HasTypeButIsExpected(proj, existing_ty)])
                         } else if !self.m.is_def_eq(proj, existing)? {
-                            Some(vec![MessagePart::Indent(proj), MessagePart::Text("\nis not definitionally equal to overlapping field".into()), MessagePart::Indent(existing)])
+                            Some(vec![MsgData::Indent(proj), MsgData::Text("\nis not definitionally equal to overlapping field".into()), MsgData::Indent(existing)])
                         } else { None };
                         if let Some(mut msg) = mismatch {
                             let label = format!("parent field `{}`", self.m.st_ref().names.display(name));
-                            msg.insert(0, MessagePart::Text(if matches!(msg.first(), Some(MessagePart::TypeMismatch(..))) { label + " " } else { label }));
+                            msg.insert(0, MsgData::Text(if matches!(msg.first(), Some(MsgData::HasTypeButIsExpected(..))) { label + " " } else { label }));
                             return Err(Ex::Error(self.message_from_parts(msg)));
                         }
                         self.inst_trace(&[Part::Text("field `"), Part::Name(name), Part::Text("` from parent `"), Part::Expr(ty),
@@ -1080,15 +1081,15 @@ impl<C: Core> Elab<C> {
                 if let Some(id) = self.field_mvar(field.value) {
                     let ty = self.m.infer(default.value)?;
                     if !self.m.is_def_eq(field.ty, ty)? {
-                        errors.push(MessagePart::Text(format!("\n\ndefault value for field `{}` ", self.m.st_ref().names.display(field.name))));
-                        errors.push(MessagePart::TypeMismatch(ty, field.ty));
+                        errors.push(MsgData::Text(format!("\n\ndefault value for field `{}` ", self.m.st_ref().names.display(field.name))));
+                        errors.push(MsgData::HasTypeButIsExpected(ty, field.ty));
                         continue;
                     }
                     if !self.m.checked_assign(id, default.value)? {
-                        errors.push(MessagePart::Text(format!("\n\nOccurs check failed: Field `{}` of type", self.m.st_ref().names.display(field.name))));
-                        errors.push(MessagePart::Indent(field.ty));
-                        errors.push(MessagePart::Text("\ncannot be assigned the default value".into()));
-                        errors.push(MessagePart::Indent(default.value));
+                        errors.push(MsgData::Text(format!("\n\nOccurs check failed: Field `{}` of type", self.m.st_ref().names.display(field.name))));
+                        errors.push(MsgData::Indent(field.ty));
+                        errors.push(MsgData::Text("\ncannot be assigned the default value".into()));
+                        errors.push(MsgData::Indent(default.value));
                         continue;
                     }
                 } else if field.required {
@@ -1116,7 +1117,7 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    fn missing_struct_fields(&mut self, stx: &Syntax, pending: &[PendingField], mut reasons: Vec<MessagePart>) -> R<()> {
+    fn missing_struct_fields(&mut self, stx: &Syntax, pending: &[PendingField], mut reasons: Vec<MsgData>) -> R<()> {
         let all_have_defaults = pending.iter().all(|p| p.default.is_some());
         let mut missing = Vec::new();
         for p in pending {
@@ -1125,8 +1126,8 @@ impl<C: Core> Elab<C> {
             let value = self.m.instantiate_mvars(field.value);
             let inferred = !matches!(self.m.st_ref().get(value), E::MVar(_));
             if inferred {
-                reasons.push(MessagePart::Text(format!("\n\nField `{name}` must be explicitly provided; its synthesized value is")));
-                reasons.push(MessagePart::Indent(value));
+                reasons.push(MsgData::Text(format!("\n\nField `{name}` must be explicitly provided; its synthesized value is")));
+                reasons.push(MsgData::Indent(value));
             }
             if p.default.is_none() || all_have_defaults {
                 missing.push((name, inferred.then_some(value)));
@@ -1134,7 +1135,7 @@ impl<C: Core> Elab<C> {
         }
         let names: Vec<_> = missing.iter().map(|(name, _)| format!("`{name}`")).collect();
         let header = format!("Fields missing: {}", names.join(", "));
-        reasons.insert(0, MessagePart::Text(header));
+        reasons.insert(0, MsgData::Text(header));
         let message = self.message_from_parts(reasons);
         let message = self.missing_fields_hint(message, stx, &missing)?;
         if !self.err_to_sorry { return Err(Ex::Error(message)); }
