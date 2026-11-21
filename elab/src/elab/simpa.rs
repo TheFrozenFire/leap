@@ -85,7 +85,7 @@ impl<C: Core> Elab<C> {
         let term = self.elab_tactic_term(arg, None, Postpone::Yes)?;
         if self.m.occurs_mvar(g, term) {
             let goal = self.m.st().mvar(g);
-            let text = format!("Occurs check failed: Expression\n  {}\ncontains the goal {}", self.show(term), self.show(goal));
+            let text = "Occurs check failed: Expression contains the goal".into();
             return Err(Ex::Error(self.structured_message(text, Msg::Throw { lean: LeanThrow::SimpaOccurs, args: vec![term, goal] })));
         }
         let copy = self.new_goal_of(g, target);
@@ -108,7 +108,7 @@ impl<C: Core> Elab<C> {
             } else { self.m.is_def_eq(target, actual) };
             self.m.cfg_mut().assign_synthetic_opaque = assign;
             if !compatible? {
-                let text = format!("Type mismatch: After simplification, term\n  {}\nhas type\n  {}\nbut is expected to have type\n  {}", self.show(term), self.show(actual), self.show(target));
+                let text = "Type mismatch after simplification".into();
                 let msg = Msg::Throw { lean: LeanThrow::SimpaMismatch, args: vec![term, target, actual, proof] };
                 return Err(Ex::Error(self.structured_message(text, msg)));
             }
@@ -117,8 +117,7 @@ impl<C: Core> Elab<C> {
             self.log_unassigned_and_abort(&pending)?;
             goals.insert(0, next);
             if !self.m.checked_assign(next, proof)? {
-                let goal = self.render_goals(&[next], "Leap.tacticGoalsMessage").map_err(crate::meta::Ex::error)?;
-                let text = format!("Tactic `simpa` failed: attempting to close the goal using\n  {}\nthis is often due to an occurs-check failure\n\n{goal}", self.show(proof));
+                let text = "Tactic `simpa` failed: occurs check".into();
                 let msg = Msg::Throw { lean: LeanThrow::SimpaClose, args: vec![proof, self.m.st().mvar(next)] };
                 return Err(Ex::Error(self.structured_message(text, msg)));
             }

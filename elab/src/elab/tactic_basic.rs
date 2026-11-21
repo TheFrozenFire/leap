@@ -878,9 +878,9 @@ impl<C: Core> Elab<C> {
             }
             let mut gs: Goals = vec![sg];
             self.eval_tactic(&branch, &mut gs)?;
-            if let Some(&u) = gs.iter().find(|&&u| !self.m.is_assigned(u)) {
-                let ty = self.goal_type(u);
-                return err(format!("unsolved goals: {}", self.show(ty)));
+            self.prune(&mut gs);
+            if !gs.is_empty() {
+                return self.throw_msg(crate::md!["unsolved goals\n", crate::meta::msg_data::MsgData::goals(&gs)]);
             }
         }
         goals.splice(0..1, out);

@@ -815,6 +815,8 @@ impl<C: Core> Elab<C> {
             if stx.arg(1).nargs() > 0 {
                 self.tac_rename_i(stx, goals)?;
             }
+            let goal = self.main_goal(goals)?;
+            self.m.set_mvar_user_name(goal, Name::ANON);
             let r = Syntax::node(self.k.null, vec![stx.arg(2), seq.clone()]);
             return self.with_ref(&r, |me| me.tac_focus(&seq, goals));
         }
@@ -861,10 +863,8 @@ impl<C: Core> Elab<C> {
                 let mut gs = vec![main.remove(i)];
                 self.eval_tactic(&decl.arg(4).arg(1), &mut gs)?;
                 self.prune(&mut gs);
-                if let Some(&g) = gs.first() {
-                    let ty = self.m.mdecl(g).ty;
-                    let ty = self.m.instantiate_mvars(ty);
-                    return err(format!("unsolved goals: {}", self.show(ty)));
+                if !gs.is_empty() {
+                    return self.throw_msg(crate::md!["unsolved goals\n", MsgData::goals(&gs)]);
                 }
                 // `refine_lift`'s `rotate_right`: the main goal first.
                 if !main.is_empty() { main.rotate_right(1); }
@@ -1358,12 +1358,11 @@ impl<C: Core> Elab<C> {
             let ety = me.m.infer(e)?;
             let (ms, _, t) = me.meta_telescope(ety, n);
             if ms.len() != n {
-                let text = format!("Applied type takes fewer than {n} arguments:\n  {}", me.show(t));
+                let text = format!("Applied type takes fewer than {n} arguments");
                 return Err(me.tactic_error(crate::meta::LeanThrow::ApplyArity(n), vec![t], text));
             }
             if !me.is_def_eq_apply(t, target, approx) {
-                let text = format!("Type mismatch: target is\n  {}\nbut applied expression has type\n  {}\nafter applying {n} arguments.",
-                    me.show(target), me.show(t));
+                let text = format!("Type mismatch after applying {n} arguments");
                 return Err(me.tactic_error(crate::meta::LeanThrow::ApplyNMismatch(n), vec![target, t], text));
             }
             let v = me.m.st().beta(e, &ms);
@@ -1418,7 +1417,7 @@ impl<C: Core> Elab<C> {
             let conclusion = if start == 0 { ety } else { self.meta_telescope(ety, start).2 };
             let goal = self.m.st().mvar(g);
             let diagnostic = crate::meta::LeanThrow::ApplyUnification { subject, conclusion: start != 0 };
-            let text = format!("apply: could not unify {} with {}", self.show(conclusion), self.show(target));
+            let text = "apply: could not unify the conclusion with the target".into();
             return Err(self.tactic_error(diagnostic, vec![goal, e, ety, conclusion, target], text));
         };
         self.synth_app_instances(&ms, &bis, cfg.synth_assigned_instances, cfg.allow_synth_failures, |me| {
@@ -1524,7 +1523,7 @@ impl<C: Core> Elab<C> {
                 let result = match self.m.synth_instance(ty) {
                     Ok(Some(value)) => Ok(value),
                     Ok(None) | Err(Ex::Stuck) => Err(self.tactic_error(crate::meta::LeanThrow::FailedToSynthesize,
-                        vec![ty], format!("failed to synthesize {}", self.show(ty)))),
+                        vec![ty], "failed to synthesize an instance".into())),
                     Err(ex) => Err(ex),
                 };
                 match result {
@@ -1645,8 +1644,7 @@ impl<C: Core> Elab<C> {
             })?;
             if !self.is_def_eq_guarded(annotated, original) {
                 let fvar = self.m.st().fvar(x);
-                let text = format!("Type mismatch: Hypothesis `{}` has type\n  {}\nbut is expected to have type\n  {}\ndue to the provided type annotation",
-                    self.show(fvar), self.show(original), self.show(annotated));
+                let text = "Type mismatch in the hypothesis annotation".into();
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::IntroAnnotation, args: vec![fvar, original, annotated] };
                 return Err(Ex::Error(self.structured_message(text, msg)));
             }
@@ -1978,7 +1976,7 @@ impl<C: Core> Elab<C> {
                 me.m.cfg_mut().assign_synthetic_opaque = old;
                 if !compatible? {
                     return Err(me.rewrite_error(crate::meta::LeanThrow::RwaTypeMismatch, vec![x, xt, target],
-                        format!("Type mismatch: The rewritten hypothesis {} has type {} but is expected to have type {}", me.show(x), me.show(xt), me.show(target))));
+                        "Type mismatch in the rewritten hypothesis".into()));
                 }
                 if !me.m.checked_assign(g, x)? {
                     return me.throw_tactic_ex("rwa", g, crate::md![
@@ -2256,7 +2254,7 @@ impl<C: Core> Elab<C> {
         if self.m.occurs_mvar(g, term) {
             return self.with_ref(rule, |me| {
                 let goal = me.m.st().mvar(g);
-                let text = format!("Occurs check failed: Expression\n  {}\ncontains the goal {}", me.show(term), me.show(goal));
+                let text = "Occurs check failed: Expression contains the goal".into();
                 Err(me.rewrite_error(crate::meta::LeanThrow::TacticOccurs, vec![term, goal], text))
             });
         }
@@ -2292,7 +2290,7 @@ impl<C: Core> Elab<C> {
             ht = self.mk_eq(a, b)?;
         }
         let Some((alpha, mut lhs, mut rhs)) = self.match_eq(ht) else {
-            return Err(self.rewrite_error(LeanThrow::RewriteInvalid, vec![heq, ht], format!("Invalid rewrite argument: equality or iff proof expected, got {}", self.show(ht))));
+            return Err(self.rewrite_error(LeanThrow::RewriteInvalid, vec![heq, ht], "Invalid rewrite argument: equality or iff proof expected".into()));
         };
         if symm {
             // `mkEqSymm` on the equation as matched (its type may be one whose `whnf` is the equation).
@@ -2313,7 +2311,7 @@ impl<C: Core> Elab<C> {
             r
         })?;
         if self.m.st_ref().ex.lbr(abst) == 0 {
-            return Err(self.rewrite_error(LeanThrow::RewriteNoOccurrence, vec![goal, e, lhs], format!("Did not find an occurrence of {} in {}", self.show(lhs), self.show(e))));
+            return Err(self.rewrite_error(LeanThrow::RewriteNoOccurrence, vec![goal, e, lhs], "Did not find an occurrence of the rewrite pattern".into()));
         }
         let e_new = self.m.st().instantiate1(abst, rhs);
         let e_new = self.m.instantiate_mvars(e_new);

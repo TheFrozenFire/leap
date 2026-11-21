@@ -1281,77 +1281,6 @@ pub(super) fn has_loose_bvar_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64>
         None => Ok(terms::has_loose_bvar(rt, unsafe { arg(a, 0) }, i as u32)? as u64),
     }
 }
-/// Structural equality: ignoring binder names and infos (`eqv`, Lean's `==`) or not (`equal`).
-fn eq_terms<C: Core>(rt: &mut Rt<H<C>>, x: Expr, y: Expr, binders: bool) -> bool {
-    if x == y {
-        return true;
-    }
-    let st = rt.host.elab().m.st_ref();
-    let mut todo = vec![(x, y)];
-    while let Some((x, y)) = todo.pop() {
-        if x == y {
-            continue;
-        }
-        match (st.get(x), st.get(y)) {
-            (E::FVar(a), E::FVar(b)) => {
-                if !st.same_fvar(a, b) { return false; }
-            }
-            (E::App(f, a), E::App(g, b)) => todo.extend([(f, g), (a, b)]),
-            (E::Lam(n, bi, t, b), E::Lam(m, bj, u, c)) | (E::Pi(n, bi, t, b), E::Pi(m, bj, u, c)) => {
-                if binders && (n != m || bi != bj) {
-                    return false;
-                }
-                todo.extend([(t, u), (b, c)]);
-            }
-            (E::Let(n, t, v, b, nd), E::Let(m, u, w, c, ne)) => {
-                if nd != ne || (binders && n != m) {
-                    return false;
-                }
-                todo.extend([(t, u), (v, w), (b, c)]);
-            }
-            (E::Proj(s, i, e), E::Proj(t, j, f)) => {
-                if s != t || i != j {
-                    return false;
-                }
-                todo.push((e, f));
-            }
-            (E::MData(k, e), E::MData(l, f)) => {
-                if k != l {
-                    return false;
-                }
-                todo.push((e, f));
-            }
-            (E::Str(i), E::Str(j)) => {
-                if st.ex.strs[i as usize] != st.ex.strs[j as usize] {
-                    return false;
-                }
-            }
-            (E::BigNat(i), E::BigNat(j)) => {
-                if st.ex.bignats[i as usize] != st.ex.bignats[j as usize] {
-                    return false;
-                }
-            }
-            // A term or level of the lasting segment and an equal one of the declaration's have different ids.
-            (E::Const(n, us), E::Const(m, vs)) => {
-                if n != m || !st.lv.same_levels(us, vs) {
-                    return false;
-                }
-            }
-            (E::Sort(u), E::Sort(v)) => {
-                if !st.lv.same_level(u, v) {
-                    return false;
-                }
-            }
-            (a, b) => {
-                if a != b {
-                    return false;
-                }
-            }
-        }
-    }
-    true
-}
-
 pub(super) fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u64> {
     if a[0] == a[1] {
         return Ok(1);
@@ -1369,7 +1298,7 @@ pub(super) fn eq_go<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], binders: bool) -> R<u
         None => None,
     };
     match (x, y) {
-        (Some(x), Some(y)) => Ok(eq_terms(rt, x, y, binders) as u64),
+        (Some(x), Some(y)) => Ok(rt.host.elab().m.st_ref().expr_equal(x, y, binders) as u64),
         _ => Ok(terms::eq(rt, unsafe { arg(a, 0) }, unsafe { arg(a, 1) }, binders)? as u64),
     }
 }
@@ -1584,6 +1513,7 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::Instance { kind, .. } => kind.function(),
         Msg::ForwardHint { .. } => "Leap.throwForwardHint",
         Msg::PatternCount { .. } => "Leap.throwMatchPatternCount",
+        Msg::ResolveLVal { .. } => "Leap.throwResolveLVal",
         Msg::Throw { lean, .. } => lean.name(),
         Msg::Data { .. } => "Leap.throwData",
     };
@@ -1609,6 +1539,13 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::PatternCount { expected, patterns } => {
             let pats = patterns.iter().map(|p| super::syntax::to_lean(&mut rt.host, p)).collect::<Vec<_>>();
             vec![State(bx(*expected)), State(lean_rt::prims::array::mk_array(&pats))]
+        }
+        Msg::ResolveLVal { args, field_ref, full_ref } => {
+            let field_ref = State(super::syntax::to_lean(&mut rt.host, field_ref));
+            let full_ref = State(super::syntax::to_lean(&mut rt.host, full_ref));
+            [field_ref, full_ref].into_iter()
+                .chain(args.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())))
+                .collect()
         }
         Msg::Throw { lean: crate::meta::LeanThrow::RflUnsolved { heq }, args } => {
             let (goal, rest) = args.split_first().expect("rfl goal");
@@ -1637,6 +1574,18 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::Data { data, .. } => vec![State(native_msg(rt, data).into_raw())],
     };
     meta_action(rt, lean, &mut args)
+}
+
+pub(super) fn ambiguity_action<C: Core>(rt: &mut Rt<H<C>>, messages: &[crate::meta::ErrMsg]) -> R<super::env::State> {
+    use super::env::State;
+    let mut data = Vec::with_capacity(messages.len());
+    for msg in messages {
+        let message = msg.structure().ok_or_else(|| lean_rt::interp::Trap(msg.to_string()))?;
+        data.push(message.data(rt)?);
+    }
+    let data = data.into_iter().map(State::into_object).collect::<Vec<_>>();
+    let mut args = vec![State(lean_rt::prims::array::mk_array(&data))];
+    meta_action(rt, "Leap.throwAppAmbiguity", &mut args)
 }
 
 pub(super) fn wrap_diagnostic<C: Core>(rt: &mut Rt<H<C>>, msg: &crate::meta::ErrMsg, function: &'static str,
@@ -1710,6 +1659,10 @@ fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) ->
         MsgData::HasTypeButIsExpected(a, b) => Obj::ctor(12, [expr(&mut rt.host, *a), expr(&mut rt.host, *b)], 0),
         MsgData::Hint(s) => Obj::ctor(13, [Obj::string(s)], 0),
         MsgData::ExprArray(es) => Obj::ctor(14, [Obj::array(es.iter().map(|&e| expr(&mut rt.host, e)))], 0),
+        MsgData::OptionalExprArray(es) => Obj::ctor(15, [Obj::array(es.iter().map(|e| match e {
+            Some(e) => Obj::ctor(1, [expr(&mut rt.host, *e)], 0),
+            None => Obj::scalar(0),
+        }))], 0),
     }
 }
 

@@ -41,7 +41,7 @@ impl<C: Core> Elab<C> {
                 if !suppress {
                     let outer = self.m.lctx();
                     self.m.set_lctx(entry.ctx);
-                    let text = format!("{}\n  {}", entry.site.label(&self.m.st_ref().names), self.show(expr));
+                    let text = entry.site.label(&self.m.st_ref().names);
                     let msg = Msg::Throw { lean: LeanThrow::UnassignedLevels(entry.site), args: vec![expr] };
                     let message = self.with_ref(&entry.reference, |me| Ok(me.structured_message(text, msg)));
                     self.m.set_lctx(outer);
@@ -96,13 +96,12 @@ impl<C: Core> Elab<C> {
         };
         let name = self.m.st_ref().names.display(diagnostic.name_args()[0]);
         let subject = match field {
-            Some(x) => format!("Constructor field `{}` of `{name}`", self.show(x)),
+            Some(_) => format!("Constructor field of `{name}`"),
             None if matches!(diagnostic, LeanThrow::InductiveTypeLevel(_)) => format!("Inductive type declaration `{name}`"),
             None if matches!(diagnostic, LeanThrow::DeclarationValueLevel(_)) => format!("declaration `{name}`"),
             None => format!("Constructor `{name}`"),
         };
-        let location = if matches!(diagnostic, LeanThrow::DeclarationValueLevel(_)) { "in the declaration body" } else if field.is_some() { "in its type" } else { "in the type" };
-        let text = format!("{subject} contains universe level metavariables at the expression\n  {}\n{location}\n  {}", self.show(offending), self.show(ty));
+        let text = format!("{subject} contains universe level metavariables");
         let args = field.into_iter().chain([offending, ty]).collect();
         let msg = self.structured_message(text, Msg::Throw { lean: diagnostic, args });
         self.m.set_lctx(outer);

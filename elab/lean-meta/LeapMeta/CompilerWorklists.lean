@@ -191,8 +191,12 @@ def infer : InterpM Unit := do
       match decl.value with
       | .code code => interpCode code
       | .extern .. => updateCurrFnSummary .top
-    if (← getFunVal i) != current then
-      dirty := (dirty.insert i).insertMany callers[i]!
+    let updated ← getFunVal i
+    if updated != current then
+      dirty := dirty.insertMany callers[i]!
+      -- A constructor summary can still change when its returns are replayed. Top absorbs every return.
+      if updated != .top then
+        dirty := dirty.insert i
 
 end Leap.BranchWorklist
 

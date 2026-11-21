@@ -2087,31 +2087,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `Expr.eqv`: equality up to binder names and binder annotations.
     pub(super) fn alpha_eq(&self, a: Expr, b: Expr) -> bool {
-        if a == b {
-            return true;
-        }
-        let st = self.m.st_ref();
-        match (st.get(a), st.get(b)) {
-            (E::App(f1, a1), E::App(f2, a2)) => self.alpha_eq(f1, f2) && self.alpha_eq(a1, a2),
-            (E::Lam(_, _, t1, b1), E::Lam(_, _, t2, b2)) | (E::Pi(_, _, t1, b1), E::Pi(_, _, t2, b2)) => self.alpha_eq(t1, t2) && self.alpha_eq(b1, b2),
-            (E::Let(_, t1, v1, b1, n1), E::Let(_, t2, v2, b2, n2)) => n1 == n2 && self.alpha_eq(t1, t2) && self.alpha_eq(v1, v2) && self.alpha_eq(b1, b2),
-            (E::MData(k1, x1), E::MData(k2, x2)) => {
-                // Lean's KVMap.eqv compares lookup in both directions. Syntax values use Syntax.structEq.
-                let subset = |from, to| st.kv_entries(from).iter().all(|(key, v)| {
-                    st.kv_get(to, *key).is_some_and(|w| match (v, w) {
-                        (crate::expr::KVal::Syntax(s), crate::expr::KVal::Syntax(t)) => s.equiv(t),
-                        _ => v == w,
-                    })
-                });
-                (k1 == k2 || subset(k1, k2) && subset(k2, k1)) && self.alpha_eq(x1, x2)
-            }
-            (E::Proj(s1, i1, x1), E::Proj(s2, i2, x2)) => s1 == s2 && i1 == i2 && self.alpha_eq(x1, x2),
-            (E::Sort(u), E::Sort(v)) => st.lv.same_level(u, v),
-            (E::Const(n, us), E::Const(m, vs)) => n == m && st.lv.same_levels(us, vs),
-            (E::BigNat(i), E::BigNat(j)) => st.ex.bignats[i as usize] == st.ex.bignats[j as usize],
-            (E::Str(i), E::Str(j)) => st.ex.strs[i as usize] == st.ex.strs[j as usize],
-            (x, y) => x == y,
-        }
+        self.m.st_ref().expr_eqv(a, b)
     }
 
     /// Lean's `Closure.mkValueTypeClosure`: `type` and `value` abstracted over the variables and metavariables they

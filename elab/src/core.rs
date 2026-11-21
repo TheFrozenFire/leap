@@ -399,6 +399,20 @@ pub trait Core: 'static {
     fn kabstract(&mut self, e: Expr, p: Expr, occs: &crate::meta::kabstract::Occurrences) -> R<Expr>;
     fn mk_nat_big(&mut self, n: BigUint) -> Expr;
 
+    /// Lean's `mkNatAdd`: the canonical heterogeneous addition application at `Nat`.
+    fn mk_nat_add(&mut self, a: Expr, b: Expr) -> Expr {
+        let k = self.k();
+        let (nat, add, inst, hadd) = (k.nat, k.inst_add_nat, k.inst_hadd, k.hadd);
+        let st = self.st();
+        let z = crate::level::LevelStore::ZERO;
+        let nat = st.cnst(nat, &[]);
+        let add = st.cnst(add, &[]);
+        let inst = st.cnst(inst, &[z]);
+        let inst = st.apps(inst, &[nat, add]);
+        let hadd = st.cnst(hadd, &[z, z, z]);
+        st.apps(hadd, &[nat, nat, nat, inst, a, b])
+    }
+
     // For tactics.
     fn is_prop(&mut self, e: Expr) -> bool;
     /// Lean's `evalNat`.
@@ -688,7 +702,7 @@ impl Core for Meta {
     }
     fn reset_command_caches(&mut self) {
         self.synth.cache.clear();
-        crate::shared::clear_map(&mut self.caches.diagnostic_whnf);
+        self.caches.diagnostic_whnf.clear();
     }
     fn enter_smart_unfolding(&mut self, enabled: bool) -> Option<Box<crate::meta::SmartUnfoldingSaved>> {
         Meta::enter_smart_unfolding(self, enabled)
