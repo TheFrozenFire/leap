@@ -3,70 +3,109 @@ use super::{Meta, R};
 use crate::env::TCache;
 use crate::expr::{E, Expr};
 
+use crate::name::Name;
+
+/// Lean's `Occurrences`. Indices are one-based and count successful matches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Occurrences {
+    All,
+    Pos(Vec<u64>),
+    Neg(Vec<u64>),
+}
+
+impl Occurrences {
+    fn contains(&self, i: u64) -> bool {
+        match self {
+            Self::All => true,
+            Self::Pos(indices) => indices.contains(&i),
+            Self::Neg(indices) => !indices.contains(&i),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeadIndex {
+    FVar(u32),
+    MVar(u32),
+    Const(Name),
+    Projection(Name, u32),
+    Literal(Expr),
+    Sort,
+    Lambda,
+    Forall,
+}
+
 impl Meta {
-    /// Lean's `toHeadIndex`, through metadata and `let` bodies (`toHeadIndexQuick?`), a `let` whose body's head is
-    /// its variable with the value substituted (`toHeadIndexSlow`).
-    fn head_index(&mut self, e: Expr) -> (u8, u32) {
-        let f = self.st.app_fn(e);
-        match self.st.get(f) {
-            E::MData(_, x) => self.head_index(x),
-            E::Let(_, _, v, b, _) => {
-                if matches!(self.st.get(self.st.app_fn(b)), E::BVar(_)) {
-                    let b = self.st.instantiate1(b, v);
-                    self.head_index(b)
-                } else {
-                    self.head_index(b)
+    /// Look through the application spine, annotations and let bodies. A let-bound
+    /// head needs substitution only if the quick scan reaches a bound variable.
+    fn head_index(&mut self, e: Expr) -> Option<HeadIndex> {
+        let mut current = e;
+        let mut expand_lets = false;
+        loop {
+            let head = self.st.app_fn(current);
+            match self.st.get(head) {
+                E::MData(_, b) => current = b,
+                E::Let(_, _, v, b, _) => {
+                    current = if expand_lets { self.st.instantiate1(b, v) } else { b };
                 }
+                E::BVar(_) if !expand_lets => {
+                    current = e;
+                    expand_lets = true;
+                }
+                E::BVar(_) => return None,
+                E::FVar(x) => return Some(HeadIndex::FVar(self.st.fvar_root(x))),
+                E::MVar(m) => return Some(HeadIndex::MVar(m)),
+                E::Const(c, _) => return Some(HeadIndex::Const(c)),
+                E::Proj(n, i, _) => return Some(HeadIndex::Projection(n, i)),
+                E::Sort(_) => return Some(HeadIndex::Sort),
+                E::Lam(..) => return Some(HeadIndex::Lambda),
+                E::Pi(..) => return Some(HeadIndex::Forall),
+                E::Nat(_) | E::BigNat(_) | E::Str(_) => return Some(HeadIndex::Literal(head)),
+                E::App(..) => unreachable!("app_fn is an application head"),
             }
-            E::Const(c, _) => (1, c.0),
-            E::FVar(x) => (2, x),
-            E::MVar(m) => (3, m),
-            E::Proj(s, i, _) => (4, s.0 ^ (i << 24)),
-            E::Sort(_) => (5, 0),
-            E::Lam(..) => (6, 0),
-            E::Pi(..) => (7, 0),
-            E::Nat(k) => (8, k as u32),
-            E::BigNat(_) | E::Str(_) => (9, 0),
-            _ => (0, 0),
         }
     }
 
-    /// Lean's `headNumArgs`, through metadata and `let` bodies.
-    fn head_num_args(&self, e: Expr) -> usize {
-        let (f, n) = (self.st.app_fn(e), self.st.app_nargs(e));
-        match self.st.get(f) {
-            E::MData(_, x) | E::Let(_, _, _, x, _) => n + self.head_num_args(x),
-            _ => n,
+    fn head_num_args(&self, mut e: Expr) -> usize {
+        let mut n = 0;
+        loop {
+            n += self.st.app_nargs(e);
+            match self.st.get(self.st.app_fn(e)) {
+                E::MData(_, b) | E::Let(_, _, _, b, _) => e = b,
+                _ => return n,
+            }
         }
     }
 
-    /// `head_index` and `head_num_args` of `e`.
-    pub fn head_index_args(&mut self, e: Expr) -> ((u8, u32), usize) {
-        (self.head_index(e), self.head_num_args(e))
-    }
-
-    /// `e` with the subterms definitionally equal to `p` (with the same head)
-    /// replaced by a loose bound variable.
-    pub fn kabstract(&mut self, e: Expr, p: Expr) -> R<Expr> {
+    pub fn kabstract(&mut self, e: Expr, p: Expr, occs: &Occurrences) -> R<Expr> {
         let e = self.instantiate_mvars(e);
-        let p = self.instantiate_mvars(p);
-        if let E::FVar(x) = self.st.get(p) {
+        if *occs == Occurrences::All && let E::FVar(x) = self.st.get(p) {
             return Ok(self.st.abstract_fvars(e, &[x]));
         }
-        let mut k = Kabs { p, ph: self.head_index(p), pn: self.head_num_args(p), tries: 0, plain: self.st.pool.take() };
+        let mut k = Kabs {
+            p, ph: self.head_index(p), pn: self.head_num_args(p), occs,
+            next_match: 1, tries: 0, plain: self.st.pool.take(),
+        };
         let r = self.kabs_go(e, 0, &mut k);
         self.st.pool.give(k.plain);
         r
     }
-    fn kabs_go(&mut self, e: Expr, off: u32, k: &mut Kabs) -> R<Expr> {
+
+    fn kabs_go(&mut self, e: Expr, off: u32, k: &mut Kabs<'_>) -> R<Expr> {
         if k.plain.get(e, 0).is_some() {
             return Ok(e);
         }
         let tries = k.tries;
         if self.st.ex.lbr(e) == 0 && self.head_num_args(e) == k.pn && self.head_index(e) == k.ph {
             k.tries += 1;
+            let selected = k.occs.contains(k.next_match);
+            let before = (!selected).then(|| self.save());
             if self.is_def_eq(e, k.p)? {
-                return Ok(self.st.bvar(off));
+                k.next_match += 1;
+                match before {
+                    None => return Ok(self.st.bvar(off)),
+                    Some(s) => self.restore(s),
+                }
             }
         }
         let r = match self.st.get(e) {
@@ -110,10 +149,61 @@ impl Meta {
 
 /// One abstraction: the pattern, its head and number of arguments, the unifications tried so far, and the
 /// subterms visited without trying one, which are left as they are with no effect.
-struct Kabs {
+struct Kabs<'a> {
     p: Expr,
-    ph: (u8, u32),
+    ph: Option<HeadIndex>,
+    occs: &'a Occurrences,
+    next_match: u64,
     pn: usize,
     tries: u64,
     plain: Box<TCache>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{env::{Env, Store}, expr::BI, meta::MKind};
+
+    fn meta() -> Meta {
+        Meta::new(Store::empty(), Env::new(Vec::new()), Default::default())
+    }
+
+    #[test]
+    fn nested_let_heads_expand_only_to_identify_the_key() {
+        let mut m = meta();
+        let p = m.st.prop();
+        let f = m.push_local(Name::ANON, p, None, BI::Default, false);
+        let bvar = m.st.bvar(0);
+        let inner = m.st.mk(E::Let(Name::ANON, p, bvar, bvar, false));
+        let outer = m.st.mk(E::Let(Name::ANON, p, f, inner, false));
+        assert_eq!(m.head_index(outer), m.head_index(f));
+        assert_eq!(m.head_num_args(outer), 0);
+
+        let low = m.st.nat_lit(2);
+        let high = m.st.nat_lit((1 << 32) + 2);
+        assert_ne!(m.head_index(low), m.head_index(high));
+    }
+
+    #[test]
+    fn skipped_occurrence_restores_assignments_before_the_next_match() {
+        let mut m = meta();
+        let p = m.st.prop();
+        let unary = m.st.pi(Name::ANON, BI::Default, p, p);
+        let binary = m.st.pi(Name::ANON, BI::Default, p, unary);
+        let op = m.push_local(Name::ANON, binary, None, BI::Default, false);
+        let f = m.push_local(Name::ANON, unary, None, BI::Default, false);
+        let x = m.push_local(Name::ANON, p, None, BI::Default, false);
+        let y = m.push_local(Name::ANON, p, None, BI::Default, false);
+        let hole = m.new_mvar(p, MKind::Natural);
+        let pattern = m.st.app(f, hole);
+        let a = m.st.app(f, x);
+        let b = m.st.app(f, y);
+        let target = m.st.apps(op, &[a, b]);
+        let selected = m.kabstract(target, pattern, &Occurrences::Pos(vec![2])).unwrap();
+        let var = m.st.bvar(0);
+        assert_eq!(selected, m.st.apps(op, &[a, var]));
+        assert_eq!(m.instantiate_mvars(hole), y);
+        // The pattern's head is taken as supplied, even when it has an assignment.
+        assert_eq!(m.kabstract(y, hole, &Occurrences::All).unwrap(), y);
+    }
 }

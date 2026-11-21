@@ -1,6 +1,7 @@
 //! `induction` and `cases` (Lean's `Elab/Tactic/Induction.lean` with `Meta/Tactic/ElimInfo.lean`,
 //! `UnifyEq.lean` and `Injection.lean`): an eliminator application whose motive abstracts the
 //! targets in the goal, one goal per alternative, and for `cases` the index equations unified away.
+use crate::meta::kabstract::Occurrences;
 use super::Elab;
 use super::goal::FVarSubst;
 use super::meta_cases::CasesSubgoal;
@@ -222,7 +223,7 @@ impl<C: Core> Elab<C> {
             for (&arg, domain) in app.complex_args.iter().zip(domains).rev() {
                 let actual = self.m.infer(arg)?;
                 let domain = if self.m.is_def_eq(actual, domain)? {
-                    let body = self.m.kabstract(ty, arg)?;
+                    let body = self.m.kabstract(ty, arg, &Occurrences::All)?;
                     let name = self.fresh_size_of_name("x");
                     let candidate = self.m.st().lam(name, BI::Default, actual, body);
                     if self.m.is_type_correct(candidate) {

@@ -1554,12 +1554,32 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
             } else if let crate::meta::LeanThrow::CalcEndpoint { right } = lean {
                 fixed.push(State(bx(usize::from(*right))));
             }
+            if let crate::meta::LeanThrow::RewriteEquations(decl, hint) = lean {
+                fixed.push(State(super::syntax::lean_name(&mut rt.host, *decl)));
+                fixed.push(State(bx(usize::from(*hint))));
+            }
             fixed.extend(args.iter().map(|&x| State(expr(&mut rt.host, x).into_raw())));
             fixed
         }
         Msg::Data { data, .. } => vec![State(native_msg(rt, data).into_raw())],
     };
     meta_action(rt, lean, &mut args)
+}
+
+pub(super) fn wrap_diagnostic<C: Core>(rt: &mut Rt<H<C>>, msg: &crate::meta::ErrMsg, function: &str,
+    roots: &[Expr],
+) -> R<super::env::State> {
+    use super::env::State;
+    let action = match msg.structure() {
+        Some(message) => {
+            let data = message.data(rt)?;
+            meta_action(rt, "Leap.raiseDiagnostic", &mut vec![data])?
+        }
+        None => throw_action(rt, msg, &crate::meta::Msg::Text)?,
+    };
+    let mut args = vec![action];
+    args.extend(roots.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())));
+    meta_action(rt, function, &mut args)
 }
 
 pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::ErrMsg, hint: &crate::meta::DiagnosticHint) -> R<super::env::State> {

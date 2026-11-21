@@ -1,6 +1,6 @@
 //! Conditional and generalized equations for a match alternative (Lean's `Match.proveCondEqThm`).
 use super::Elab;
-use super::tactic::{Goals, Rule};
+use super::tactic::Goals;
 use crate::core::Core;
 use crate::env::Kind;
 use crate::expr::{E, Expr};
@@ -166,7 +166,9 @@ impl<C: Core> Elab<C> {
         let h_eq = self.m.st().apps(c, &args[..info.arity as usize]);
         let h_eq = self.m.st().app(h_eq, h);
         let mut gs = vec![g];
-        self.rewrite_target(Rule::Term(h_eq), false, &mut gs)?;
+        let (next, proof, holes) = self.rewrite_core(g, target, h_eq, false, &Default::default())?;
+        let holes = self.finish_rewrite_goals(holes);
+        self.replace_target_eq(g, target, next, proof, holes, &mut gs)?;
         Ok(gs)
     }
 }

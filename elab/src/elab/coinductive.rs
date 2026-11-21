@@ -7,7 +7,6 @@
 use super::Elab;
 use super::decl::DeclKind;
 use super::predef::{Modifiers, PreDef, TerminationHints};
-use super::tactic::Rule;
 use crate::core::Core;
 use crate::env::{Const, Hints, Block, Kind};
 use crate::expr::{BI, E, Expr};
@@ -24,6 +23,12 @@ struct Shape {
 }
 
 impl<C: Core> Elab<C> {
+    fn rewrite_coinductive_type(&mut self, ty: Expr, eq: Expr, symm: bool) -> R<(Expr, Expr, super::tactic::Goals)> {
+        let hole = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
+        self.rewrite_core(self.mvar_id(hole), ty, eq, symm, &Default::default())
+    }
+
+
     /// Lean's `mkFlatInductive` on the elaborated block `block` (its types, then their constructors): each type
     /// takes the block's types as parameters after its own (`T._functor.call`), and the constructors' recursive
     /// occurrences of the block's types become those parameters.
@@ -255,7 +260,7 @@ impl<C: Core> Elab<C> {
                 }
                 let equiv = self.m.st().names.str(info.name, "existential_equiv");
                 let equiv = self.m.st().cnst(equiv, us);
-                let (e_new, prf, _) = self.rewrite_core(goal, Rule::Term(equiv), false)?;
+                let (e_new, prf, _) = self.rewrite_coinductive_type(goal, equiv, false)?;
                 let v = self.eq_mpr_hinted(goal, e_new, prf, fix_eq)?;
                 let mut xs = params.clone();
                 xs.extend(&idx);
@@ -298,7 +303,7 @@ impl<C: Core> Elab<C> {
             let unfold = self.m.st().names.str(users[i], "functor_unfold");
             let unfold = self.m.st().cnst(unfold, us);
             let unfold = self.m.st().apps(unfold, &params);
-            let (e_new, prf, _) = self.rewrite_core(goal, Rule::Term(unfold), false)?;
+            let (e_new, prf, _) = self.rewrite_coinductive_type(goal, unfold, false)?;
             let ctor = self.m.st().cnst(c, us);
             let ctor = self.m.st().apps(ctor, &params);
             let ctor = self.m.st().apps(ctor, &preds);
@@ -389,7 +394,7 @@ impl<C: Core> Elab<C> {
                     }
                     let h = *xs.last().unwrap();
                     let hty = self.m.fdecl(self.m.fvar_id(h)).ty;
-                    let (h_new, prf, _) = self.rewrite_core(hty, Rule::Term(eq_proof), true)?;
+                    let (h_new, prf, _) = self.rewrite_coinductive_type(hty, eq_proof, true)?;
                     let mp = self.mk_const_app("Eq.mp", &[LevelStore::ZERO], &[hty, h_new, prf, h]);
                     let mut margs = xs[..xs.len() - 1].to_vec();
                     margs.push(mp);
@@ -408,7 +413,7 @@ impl<C: Core> Elab<C> {
             let oty = self.m.infer(original)?;
             let oty = self.m.whnf(oty);
             let E::Pi(_, _, major_ty, _) = self.m.st_ref().get(oty) else { return err("casesOn: a major premise expected") };
-            let (e_new, prf, _) = self.rewrite_core(major_ty, Rule::Term(eq_proof), true)?;
+            let (e_new, prf, _) = self.rewrite_coinductive_type(major_ty, eq_proof, true)?;
             let major = self.eq_mpr_hinted(major_ty, e_new, prf, target)?;
             original = self.m.st().app(original, major);
             let mut xs = params.clone();
