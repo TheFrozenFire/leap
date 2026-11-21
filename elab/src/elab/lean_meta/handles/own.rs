@@ -30,37 +30,45 @@ impl Published {
         if !self.nodes.contains(&o) { self.nodes.insert(State::retain(o)); }
     }
 
-    /// Certify a graph of immutable Lean values without allocating conversion nodes. Newly checked
-    /// children are shared by later imports and updates even if a persistent map moves them.
+    /// Certify the root and shared subtrees. A compound with only one owner is reached by only one
+    /// edge, so it needs no path entry and its parent keeps it alive. A cycle reachable from the
+    /// root has a node with an incoming edge from within and from outside the cycle.
     fn immutable(&mut self, root: O, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
         let mut pending = vec![(root, false)];
         let mut path = rustc_hash::FxHashSet::default();
-        let mut fields = Vec::new();
         while let Some((o, visited)) = pending.pop() {
-            if is_scalar(o) || o.is_null() { continue; }
             if visited {
                 path.remove(&o);
-                if unsafe { is_persistent(o) } { persistent.insert(o as usize); } else { self.retain(o); }
+                if unsafe { is_persistent(o) } {
+                    persistent.insert(o as usize);
+                } else {
+                    self.nodes.insert(State::retain(o));
+                }
                 continue;
             }
-            if images.contains(o as usize) || persistent.contains(o as usize) || self.nodes.contains(&o) { continue; }
-            match unsafe { tag(o) } {
-                t if t <= MAX_CTOR_TAG || matches!(t, ARRAY | CLOSURE) => {
-                    fields.clear();
-                    unsafe { children(o, &mut fields); }
-                    if fields.is_empty() { continue; }
-                    if !path.insert(o) { return false; }
-                    pending.push((o, true));
-                    pending.extend(fields.iter().rev().map(|&p| (p, false)));
+            let rc = unsafe { (*o).rc };
+            if rc == 0 && (images.contains(o as usize) || persistent.contains(o as usize)) { continue; }
+            if rc > 1 && self.nodes.contains(&o) { continue; }
+            // Only the certification walk reads these slices. The root owns every visited edge.
+            let (fields, count) = unsafe {
+                match tag(o) {
+                    t if t <= MAX_CTOR_TAG => (ctor_objs(o), ctor_num_objs(o)),
+                    ARRAY => (array_data(o), array_size(o)),
+                    CLOSURE => (closure_args(o), closure_fixed(o)),
+                    PROMISE | REF | THUNK | TASK => return false,
+                    EXTERNAL if external_kind(o) == super::super::env::K_EXTS
+                        || (matches!(external_kind(o), K_EXPR | K_LEVEL) && external_data(o) & LOCAL != 0) => return false,
+                    _ => continue,
                 }
-                PROMISE | REF | THUNK | TASK => return false,
-                EXTERNAL => unsafe {
-                    let k = external_kind(o);
-                    if k == super::super::env::K_EXTS || (matches!(k, K_EXPR | K_LEVEL) && external_data(o) & LOCAL != 0) {
-                        return false;
-                    }
-                },
-                _ => {}
+            };
+            if count == 0 { continue; }
+            if o == root || rc != 1 {
+                if !path.insert(o) { return false; }
+                pending.push((o, true));
+            }
+            let fields = unsafe { std::slice::from_raw_parts(fields, count) };
+            for &field in fields.iter().rev() {
+                if !is_scalar(field) && !field.is_null() { pending.push((field, false)); }
             }
         }
         true
@@ -381,6 +389,36 @@ impl Objects {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn publication_indexes_roots_and_shared_subtrees() {
+        let mut published = Published::default();
+        let mut images = super::super::ImageRanges::default();
+        let mut persistent = super::super::persistent::Persistent::default();
+        unsafe {
+            let unique = alloc_ctor(0, 1, 0);
+            ctor_set(unique, 0, bx(0));
+            let shared = alloc_ctor(0, 1, 0);
+            ctor_set(shared, 0, unique);
+            inc(shared);
+            let root = alloc_ctor(0, 1, 0);
+            ctor_set(root, 0, shared);
+
+            assert!(published.immutable(root, &mut images, &mut persistent));
+            assert!(published.nodes.contains(&root));
+            assert!(published.nodes.contains(&shared));
+            assert!(!published.nodes.contains(&unique));
+            assert_eq!((*unique).rc, 1);
+
+            let mutable = alloc_ctor(0, 1, 0);
+            ctor_set(mutable, 0, alloc_cell(REF, bx(0), bx(0)));
+            assert!(!published.immutable(mutable, &mut images, &mut persistent));
+            assert!(!published.nodes.contains(&mutable));
+            dec(mutable);
+            dec(root);
+            dec(shared);
+        }
+    }
 
     #[test]
     fn dropping_conversion_memos_preserves_live_values_and_extension_traversals() {
