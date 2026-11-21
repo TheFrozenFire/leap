@@ -7,6 +7,7 @@ use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
 use crate::meta::{Ex, LeanThrow, MKind, Msg, R, Transparency, err};
+use crate::meta::msg_data::MsgData;
 use crate::name::Name;
 
 /// What `mkAppM` builds, `instantiateMVars (mkAppN head args)`: the head and the arguments, metavariables
@@ -61,13 +62,16 @@ impl<C: Core> Elab<C> {
                     ty = me.whnf_d(ty);
                 }
                 let E::Pi(n, bi, dom, body) = me.m.st_ref().get(ty) else {
-                    return err(format!("AppBuilder for `mkAppOptM`, too many arguments provided to\n  {}\narguments#[{}]",
-                        me.show(f), xs.iter().flatten().map(|&x| me.show(x)).collect::<Vec<_>>().join(", ")));
+                    return me.throw_msg(crate::md![
+                        "AppBuilder for `mkAppOptM`, too many arguments provided to",
+                        MsgData::indent_expr(f), MsgData::Line, "arguments",
+                        MsgData::OptionalExprArray(xs.to_vec()),
+                    ]);
                 };
                 let arg = if let Some(x) = x {
                     let xt = me.m.infer(x)?;
                     if !me.m.is_def_eq(dom, xt)? {
-                        return me.app_builder_mismatch(f, &args, x, xt, dom);
+                        return me.app_builder_mismatch(f, &args, x);
                     }
                     x
                 } else {
@@ -85,14 +89,11 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    fn app_builder_mismatch<T>(&mut self, f: Expr, args: &[Expr], x: Expr, ty: Expr, dom: Expr) -> R<T> {
+    fn app_builder_mismatch<T>(&mut self, f: Expr, args: &[Expr], x: Expr) -> R<T> {
         let fa = self.m.st().apps(f, args);
-        let application = self.m.st().app(fa, x);
-        let text = format!("Application type mismatch: The argument\n  {}\nhas type\n  {}\nbut is expected to have type\n  {}\nin the application\n  {}",
-            self.show(x), self.show(ty), self.show(dom), self.show(application));
         let args = vec![self.m.instantiate_mvars(fa), self.m.instantiate_mvars(x)];
         let msg = Msg::Throw { lean: LeanThrow::AppTypeMismatch, args };
-        Err(Ex::Error(self.structured_message(text, msg)))
+        Err(Ex::Error(self.structured_message("Application type mismatch".into(), msg)))
     }
 
     /// Lean's `mkAppM' f xs` in parts: `mkAppM` of the term `f`, whose type is inferred before the new depth.
@@ -112,8 +113,10 @@ impl<C: Core> Elab<C> {
             if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
                 let w = self.whnf_d(t);
                 if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
-                    return err(format!("AppBuilder for `mkAppM`, too many explicit arguments provided to\n  {}\narguments\n  {}",
-                        self.show(f), xs.iter().map(|&x| self.show(x)).collect::<Vec<_>>().join("\n  ")));
+                    return self.throw_msg(crate::md![
+                        "AppBuilder for `mkAppM`, too many explicit arguments provided to", MsgData::indent_expr(f),
+                        MsgData::Line, "arguments", MsgData::indent_d(MsgData::ExprArray(xs.to_vec())),
+                    ]);
                 }
                 t = w;
             }
@@ -133,7 +136,7 @@ impl<C: Core> Elab<C> {
                     let xt = self.m.infer(x)?;
                     let at_least = self.m.transparency().max(Transparency::Default);
                     if !self.m.with_transparency(at_least, |m| m.is_def_eq(d, xt))? {
-                        return self.app_builder_mismatch(f, &args, x, xt, d);
+                        return self.app_builder_mismatch(f, &args, x);
                     }
                     i += 1;
                     x
@@ -154,7 +157,10 @@ impl<C: Core> Elab<C> {
             let ty = self.m.instantiate_mvars(ty);
             match self.m.synth_instance(ty)? {
                 Some(v) => self.m.assign(id, v),
-                None => return err(format!("failed to synthesize\n  {}", self.show(ty))),
+                None => {
+                    let msg = Msg::Throw { lean: LeanThrow::FailedToSynthesize, args: vec![ty] };
+                    return Err(Ex::Error(self.structured_message("failed to synthesize an instance".into(), msg)));
+                }
             }
         }
         let head = self.m.instantiate_mvars(f);
@@ -165,7 +171,9 @@ impl<C: Core> Elab<C> {
         let assignable = self.m.collect_mvars(r).iter().any(|&m| self.m.is_assignable(m))
             || lmvars.iter().any(|&l| self.m.is_lassignable(l));
         if assignable {
-            return err(format!("AppBuilder for `{method}`, result contains metavariables\n  {}", self.show(r)));
+            return self.throw_msg(crate::md![
+                format!("AppBuilder for `{method}`, result contains metavariables"), MsgData::indent_expr(r),
+            ]);
         }
         Ok((head, args))
     }
