@@ -413,6 +413,7 @@ pub trait Core: 'static {
     /// Lean's `DiscrTree.getMatch`: the values whose keys match `e`.
     fn dt_get_match<T: crate::meta::discr::TrieRead + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<u32>>;
     fn dt_get_match_with_extra<T: crate::meta::discr::MatchTree + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(T::Value, u32)>>;
+    fn dt_get_match_liberal<T: crate::meta::discr::MatchTree + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(T::Value, u32)>>;
     /// The discrimination tree path of a pattern.
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>>;
     /// Whether the current declaration sees entries module `m` added (see `Meta::visible_module`).
@@ -1254,6 +1255,9 @@ impl Core for Meta {
     }
     fn dt_get_match_with_extra<T: crate::meta::discr::MatchTree + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(T::Value, u32)>> {
         Meta::dt_get_match_with_extra(self, trie, e)
+    }
+    fn dt_get_match_liberal<T: crate::meta::discr::MatchTree + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(T::Value, u32)>> {
+        Meta::dt_get_match_liberal(self, trie, e)
     }
     fn visible_module(&self, m: u32) -> bool {
         Meta::visible_module(self, m)

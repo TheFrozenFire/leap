@@ -651,6 +651,8 @@ pub struct Opts {
     pub backward_linear_no_confusion_type: bool,
     /// `simprocs`
     pub simprocs: bool,
+    pub dsimp_instances: bool,
+    pub exponentiation_threshold: u64,
     /// `diagnostics`
     pub diagnostics: bool,
     /// `linter.unusedSimpArgs` and `linter.all`, when set (`Linter.getLinterValue`).
@@ -713,6 +715,8 @@ impl Default for Opts {
             bootstrap_gen_matcher_code: true,
             backward_linear_no_confusion_type: true,
             simprocs: true,
+            dsimp_instances: false,
+            exponentiation_threshold: 256,
             diagnostics: false,
             linter_unused_simp_args: None,
             linter_all: None,
@@ -732,6 +736,8 @@ impl Opts {
             "backward.isDefEq.respectTransparency.types" => self.respect_transparency_types = on,
             "backward.isDefEq.lazyWhnfCore" => self.lazy_whnf_core = on,
             "maxSynthPendingDepth" => self.max_synth_pending_depth = value.parse().expect("maxSynthPendingDepth: number expected"),
+            "backward.dsimp.instances" => self.dsimp_instances = on,
+            "exponentiation.threshold" => self.exponentiation_threshold = value.parse().unwrap_or(u64::MAX),
             "autoImplicit" => self.auto_implicit = on,
             "autoLift" => self.auto_lift = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
