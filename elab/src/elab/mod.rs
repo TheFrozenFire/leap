@@ -952,7 +952,8 @@ impl<C: Core> Elab<C> {
                     if self.m.with_transparency(T::Default, |m| m.is_def_eq(et, expected))? {
                         return Ok(self.assign_checked(id, e));
                     }
-                    match self.coerce(e, expected)? {
+                    let reference = self.synth_refs.get(&id).cloned().unwrap_or_else(Syntax::missing);
+                    match self.with_ref(&reference, |me| me.coerce_with_info(e, expected))? {
                         Some(c) => Ok(self.assign_checked(id, c)),
                         None => Ok(false),
                     }
@@ -1705,7 +1706,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn mk_coe(&mut self, expected: Expr, e: Expr, f: Option<Expr>, header: &str) -> R<Expr> {
-        match self.coerce(e, expected) {
+        match self.coerce_with_info(e, expected) {
             Ok(Some(c)) => Ok(c),
             Ok(None) => {
                 let et = self.m.infer(e)?;
@@ -1732,6 +1733,20 @@ impl<C: Core> Elab<C> {
 
     /// `coerce?`: `Ok(None)` if no coercion exists, `Err(Stuck)` if it cannot be decided yet.
     pub fn coerce(&mut self, e: Expr, expected: Expr) -> R<Option<Expr>> {
+        self.coerce_collecting(e, expected, None)
+    }
+
+    fn coerce_with_info(&mut self, e: Expr, expected: Expr) -> R<Option<Expr>> {
+        let mut names = Vec::new();
+        let result = self.coerce_collecting(e, expected, self.info.enabled.then_some(&mut names))?;
+        if result.is_some() && !names.is_empty() {
+            names.reverse();
+            self.push_info_leaf(info_tree::Info::CoeExpansion { stx: self.get_ref().clone(), declarations: names });
+        }
+        Ok(result)
+    }
+
+    fn coerce_collecting(&mut self, e: Expr, expected: Expr, names: Option<&mut Vec<Name>>) -> R<Option<Expr>> {
         if let Some(r) = self.coerce_monad_lift(e, expected)? {
             return Ok(Some(r));
         }
@@ -1744,7 +1759,7 @@ impl<C: Core> Elab<C> {
                 return Ok(Some(f));
             }
         }
-        self.coerce_simple(e, expected)
+        self.coerce_simple_collecting(e, expected, names)
     }
 
     /// Lean's `isTypeApp?`: `m α` of `t` at reducible transparency.
@@ -1856,6 +1871,10 @@ impl<C: Core> Elab<C> {
     }
 
     fn coerce_simple(&mut self, e: Expr, expected: Expr) -> R<Option<Expr>> {
+        self.coerce_simple_collecting(e, expected, None)
+    }
+
+    fn coerce_simple_collecting(&mut self, e: Expr, expected: Expr, mut names: Option<&mut Vec<Name>>) -> R<Option<Expr>> {
         let coe_t = self.m.k().coe_t;
         if self.m.find(coe_t).is_none() {
             return Ok(None);
@@ -1870,7 +1889,7 @@ impl<C: Core> Elab<C> {
                 let f = self.n("CoeT.coe");
                 let f = self.m.st().cnst(f, &[u, v]);
                 let r = self.m.st().apps(f, &[et, e, expected, inst]);
-                let r = self.expand_coe(r);
+                let r = self.expand_coe_collecting(r, &mut names);
                 let rt = self.m.infer(r)?;
                 if !self.m.is_def_eq(rt, expected)? {
                     return err("coerced expression has wrong type");
@@ -1933,8 +1952,13 @@ impl<C: Core> Elab<C> {
 
     /// `expandCoe`: unfold `@[coe_decl]` definitions (at instances transparency).
     pub fn expand_coe(&mut self, e: Expr) -> Expr {
+        self.expand_coe_collecting(e, &mut None)
+    }
+
+    fn expand_coe_collecting(&mut self, e: Expr, names: &mut Option<&mut Vec<Name>>) -> Expr {
         let e = self.m.instantiate_mvars(e);
-        self.m.with_transparency(T::Instances, |m| expand_coe_go(m, e, 0))
+        let coe = self.n("Coe.coe");
+        self.m.with_transparency(T::Instances, |m| expand_coe_go(m, e, 0, coe, names))
     }
 
     // Universe levels.
@@ -2177,7 +2201,7 @@ impl<C: Core> Elab<C> {
     }
 }
 
-fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32) -> Expr {
+fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut Option<&mut Vec<Name>>) -> Expr {
     if depth > 64 {
         return e;
     }
@@ -2186,43 +2210,49 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32) -> Expr {
         && m.info().coe_decls.contains(&c)
         && let Some(e2) = m.unfold_definition(e)
     {
+        if c == coe && let Some(names) = names.as_deref_mut() {
+            let (_, args) = m.st().app_args(e);
+            if let Some(&inst) = args.get(2) && let Some(name) = m.st().head_const(inst) {
+                names.push(name);
+            }
+        }
         let e2 = m.st().head_beta(e2);
-        return expand_coe_go(m, e2, depth + 1);
+        return expand_coe_go(m, e2, depth + 1, coe, names);
     }
     // `Meta.transform`: an application is rebuilt as it is (`mkAppN`); binders are rebuilt by `mkLambdaFVars`,
     // `mkForallFVars` and `mkLetFVars`, which head-beta-reduce the binder types.
     match m.st().get(e) {
         E::App(..) => {
             let (f, args) = m.st().app_args(e);
-            let f2 = expand_coe_go(m, f, depth + 1);
-            let args2: Vec<Expr> = args.iter().map(|&a| expand_coe_go(m, a, depth + 1)).collect();
+            let f2 = expand_coe_go(m, f, depth + 1, coe, names);
+            let args2: Vec<Expr> = args.iter().map(|&a| expand_coe_go(m, a, depth + 1, coe, names)).collect();
             m.st().apps(f2, &args2)
         }
         E::Lam(x, bi, t, b) => {
-            let t2 = expand_coe_go(m, t, depth + 1);
+            let t2 = expand_coe_go(m, t, depth + 1, coe, names);
             let t2 = m.st().head_beta(t2);
-            let b2 = expand_coe_go(m, b, depth + 1);
+            let b2 = expand_coe_go(m, b, depth + 1, coe, names);
             m.st().lam(x, bi, t2, b2)
         }
         E::Pi(x, bi, t, b) => {
-            let t2 = expand_coe_go(m, t, depth + 1);
+            let t2 = expand_coe_go(m, t, depth + 1, coe, names);
             let t2 = m.st().head_beta(t2);
-            let b2 = expand_coe_go(m, b, depth + 1);
+            let b2 = expand_coe_go(m, b, depth + 1, coe, names);
             m.st().pi(x, bi, t2, b2)
         }
         E::Let(x, t, v, b, nd) => {
-            let t2 = expand_coe_go(m, t, depth + 1);
+            let t2 = expand_coe_go(m, t, depth + 1, coe, names);
             let t2 = m.st().head_beta(t2);
-            let v2 = expand_coe_go(m, v, depth + 1);
-            let b2 = expand_coe_go(m, b, depth + 1);
+            let v2 = expand_coe_go(m, v, depth + 1, coe, names);
+            let b2 = expand_coe_go(m, b, depth + 1, coe, names);
             m.st().mk(E::Let(x, t2, v2, b2, nd))
         }
         E::MData(kv, x) => {
-            let x2 = expand_coe_go(m, x, depth + 1);
+            let x2 = expand_coe_go(m, x, depth + 1, coe, names);
             m.st().mdata(kv, x2)
         }
         E::Proj(s, i, x) => {
-            let x2 = expand_coe_go(m, x, depth + 1);
+            let x2 = expand_coe_go(m, x, depth + 1, coe, names);
             m.st().mk(E::Proj(s, i, x2))
         }
         _ => e,

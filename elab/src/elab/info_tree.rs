@@ -52,6 +52,8 @@ pub enum Info {
     Body { stx: Syntax, value: Option<Expr> },
     /// `Tactic.UnusedSimpArgsInfo` (a `CustomInfo`): which arguments of the `simp` call `stx` a run used.
     UnusedSimpArgs { stx: Syntax, mask: Vec<bool> },
+    /// `Term.CoeExpansionTrace`: the instances unfolded when elaborating a coercion.
+    CoeExpansion { stx: Syntax, declarations: Vec<Name> },
 }
 
 /// `PartialContextInfo`.

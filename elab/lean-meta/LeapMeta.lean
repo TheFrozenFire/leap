@@ -2915,6 +2915,9 @@ def fvarAliasInfo (userName : Name) (id baseId : FVarId) : Elab.Info := .ofFVarA
 
 def bodyInfo (stx : Syntax) (value? : Option Expr) : Elab.Info := Term.mkBodyInfo stx value?
 
+def coeExpansionInfo (stx : Syntax) (decls : Array Name) : Elab.Info :=
+  .ofCustomInfo { stx, value := Dynamic.mk (Term.CoeExpansionTrace.mk decls.toList) }
+
 def unusedSimpArgsInfo (stx : Syntax) (mask : Array Bool) : Elab.Info :=
   .ofCustomInfo { stx, value := .mk ({ mask } : Tactic.UnusedSimpArgsInfo) }
 
