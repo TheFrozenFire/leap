@@ -131,6 +131,7 @@ pub struct uv_rusage_t {
 
 pub type uv_close_cb = extern "C" fn(*mut uv_handle_t);
 pub type uv_timer_cb = extern "C" fn(*mut uv_handle_t);
+pub type uv_async_cb = extern "C" fn(*mut uv_handle_t);
 pub type uv_signal_cb = extern "C" fn(*mut uv_handle_t, c_int);
 pub type uv_getaddrinfo_cb = extern "C" fn(*mut uv_req_t, c_int, *mut addrinfo);
 pub type uv_getnameinfo_cb = extern "C" fn(*mut uv_req_t, c_int, *const c_char, *const c_char);
@@ -153,6 +154,10 @@ unsafe extern "C" {
     pub fn uv_handle_size(t: c_int) -> size_t;
     pub fn uv_req_size(t: c_int) -> size_t;
     pub fn uv_close(h: *mut uv_handle_t, cb: Option<uv_close_cb>);
+    pub fn uv_ref(h: *mut uv_handle_t);
+    pub fn uv_unref(h: *mut uv_handle_t);
+    pub fn uv_async_init(l: *mut uv_loop_t, h: *mut uv_handle_t, cb: uv_async_cb) -> c_int;
+    pub fn uv_async_send(h: *mut uv_handle_t) -> c_int;
     pub fn uv_is_closing(h: *const uv_handle_t) -> c_int;
     pub fn uv_handle_get_data(h: *const uv_handle_t) -> *mut c_void;
     pub fn uv_handle_set_data(h: *mut uv_handle_t, data: *mut c_void);

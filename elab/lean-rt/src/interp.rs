@@ -164,8 +164,9 @@ unsafe fn val(fp: *mut u64, a: u32) -> u64 {
     unsafe { *fp.add(a as usize) }
 }
 
-/// The frames of the functions running from IR: a reserved region, so that frames stay in place.
-struct Stack {
+/// The frames of the functions running from IR: a reserved region, so that frames stay in place. Each task's fiber
+/// has one ([`crate::tasks`]).
+pub(crate) struct Stack {
     base: *mut u64,
     /// Words in use, and reserved.
     top: usize,
@@ -173,11 +174,22 @@ struct Stack {
 }
 
 impl Stack {
-    fn new() -> Stack {
+    pub(crate) fn new() -> Stack {
         let cap = 1usize << 27;
         let base = unsafe { libc::mmap(std::ptr::null_mut(), cap * 8, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0) };
         assert!(base != libc::MAP_FAILED, "reserving the interpreter's stack");
         Stack { base: base as *mut u64, top: 0, cap }
+    }
+    /// A stack with no room, the place of one a fiber took.
+    pub(crate) fn none() -> Stack {
+        Stack { base: std::ptr::null_mut(), top: 0, cap: 0 }
+    }
+    /// Release the frames and the pages they touched, keeping the reservation.
+    pub(crate) fn release(&mut self) {
+        self.top = 0;
+        if !self.base.is_null() {
+            unsafe { libc::madvise(self.base as *mut libc::c_void, self.cap * 8, libc::MADV_DONTNEED) };
+        }
     }
     /// A frame of `n` variables.
     #[inline(always)]
@@ -207,7 +219,9 @@ impl Stack {
 
 impl Drop for Stack {
     fn drop(&mut self) {
-        unsafe { libc::munmap(self.base as *mut libc::c_void, self.cap * 8) };
+        if !self.base.is_null() {
+            unsafe { libc::munmap(self.base as *mut libc::c_void, self.cap * 8) };
+        }
     }
 }
 
@@ -402,6 +416,9 @@ pub trait Host: Sized {
     fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> R<u64>;
     /// The plain Lean value (owned) external object `o` stands for, as a compacted region stores it.
     fn ext_value(_: &mut Rt<Self>, _o: O) -> R<O> { trap("an external object has no plain value") }
+    /// Exchange the host's state of the running task with `state`, the state of the task to run next (empty for a task
+    /// that has not run), which runs on the stack whose highest address is `stack_top` (`None`: the thread's own).
+    fn switch_task(_: &mut Rt<Self>, _state: &mut crate::tasks::HostState, _stack_top: Option<usize>) {}
     /// The IR of function `f`, which the runtime does not have, added with [`Rt::add_decl`]: whether it was.
     fn resolve(_: &mut Rt<Self>, _f: u32) -> R<bool> {
         Ok(false)
@@ -642,7 +659,7 @@ pub struct Rt<H: Host> {
     pub(crate) reduced_original: FxHashMap<u32, u32>,
     /// Initializers: a nullary declaration's value is computed by the `IO` action of its `[init]` function.
     pub inits: FxHashMap<u32, u32>,
-    stack: Stack,
+    pub(crate) stack: Stack,
     /// By function id, how a call from IR runs it, once known.
     entry: Vec<Entry<H>>,
     pub host: H,
@@ -669,8 +686,8 @@ pub struct Rt<H: Host> {
     pub init_order: Vec<u32>,
     /// Open files and child processes.
     pub io: crate::prims::io::Io,
-    /// The pending tasks' dependents.
-    pub tasks: crate::prims::sys::Tasks,
+    /// The task manager.
+    pub tasks: crate::tasks::Tasks,
     /// Native code, once loaded.
     pub(crate) native: Option<Box<crate::native::State>>,
     /// Prepared code kept across runs ([`Rt::open_prepared`]).
@@ -2244,7 +2261,7 @@ mod tests {
 
     #[test]
     fn task_heartbeats_are_isolated_and_restored_on_errors() {
-        use crate::prims::sys::with_task;
+        use crate::tasks::with_task;
         let original = crate::obj::heartbeats();
         crate::obj::set_heartbeats(123);
         let mut rt = Rt::new(TestHost);

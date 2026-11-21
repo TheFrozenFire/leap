@@ -378,8 +378,12 @@ fn write_bytes<H: Host>(rt: &mut Rt<H>, h: Ref, b: &[u8]) -> R<Obj> {
             }
         }
         Handle::File(fp) => {
-            let m = unsafe { libc::fwrite(b.as_ptr() as *const libc::c_void, 1, b.len(), *fp) };
-            if m == b.len() { unit() } else { os_fail(None) }
+            let (fp, b) = (*fp as usize, b.to_vec());
+            let (m, n, e) = crate::tasks::blocking(rt, move || {
+                let m = unsafe { libc::fwrite(b.as_ptr() as *const libc::c_void, 1, b.len(), fp as *mut libc::FILE) };
+                (m, b.len(), errno())
+            })?;
+            if m == n { unit() } else { fail(io_error(e, None)) }
         }
     }
 }
@@ -409,7 +413,11 @@ crate::prim! {
                     Err(e) => fail(io_error(e.raw_os_error().unwrap_or(libc::EIO), None)),
                 }
             }
-            Handle::File(fp) => status(unsafe { libc::fflush(*fp) }, None),
+            Handle::File(fp) => {
+                let fp = *fp as usize;
+                let (r, e) = crate::tasks::blocking(rt, move || (unsafe { libc::fflush(fp as *mut libc::FILE) }, errno()))?;
+                if r == 0 { unit() } else { fail(io_error(e, None)) }
+            }
         }
     }
 }
@@ -420,32 +428,43 @@ crate::prim! {
         if n == 0 {
             return ok(mk_byte_array(&[]));
         }
-        let mut buf = vec![0u8; n];
-        let m = unsafe { libc::fread(buf.as_mut_ptr() as *mut libc::c_void, 1, n, fp) };
-        if m > 0 {
-            return ok(mk_byte_array(&buf[..m]));
+        let fp = fp as usize;
+        let (buf, eof, e) = crate::tasks::blocking(rt, move || {
+            let fp = fp as *mut libc::FILE;
+            let mut buf = vec![0u8; n];
+            let m = unsafe { libc::fread(buf.as_mut_ptr() as *mut libc::c_void, 1, n, fp) };
+            buf.truncate(m);
+            let eof = m == 0 && unsafe { libc::feof(fp) } != 0;
+            if eof {
+                unsafe { libc::clearerr(fp) };
+            }
+            (buf, eof, errno())
+        })?;
+        if !buf.is_empty() || eof {
+            return ok(mk_byte_array(&buf));
         }
-        if unsafe { libc::feof(fp) } != 0 {
-            unsafe { libc::clearerr(fp) };
-            return ok(mk_byte_array(&[]));
-        }
-        os_fail(None)
+        fail(io_error(e, None))
     }
 }
 crate::prim! {
     /// `IO.FS.Handle.getLine (h : @&)`: the next line with its newline, empty at the end.
     pub(crate) fn get_line(rt, h: Ref, _w: Erased) -> Obj {
-        let fp = stream!(h);
-        let mut line: *mut libc::c_char = std::ptr::null_mut();
-        let mut cap = 0usize;
-        let n = unsafe { libc::getline(&mut line, &mut cap, fp) };
-        let bytes = if n > 0 { unsafe { std::slice::from_raw_parts(line as *const u8, n as usize) }.to_vec() } else { Vec::new() };
-        unsafe { libc::free(line as *mut libc::c_void) };
-        if unsafe { libc::ferror(fp) } != 0 {
-            return os_fail(None);
-        }
-        if unsafe { libc::feof(fp) } != 0 {
-            unsafe { libc::clearerr(fp) };
+        let fp = stream!(h) as usize;
+        let (bytes, failed) = crate::tasks::blocking(rt, move || {
+            let fp = fp as *mut libc::FILE;
+            let mut line: *mut libc::c_char = std::ptr::null_mut();
+            let mut cap = 0usize;
+            let n = unsafe { libc::getline(&mut line, &mut cap, fp) };
+            let bytes = if n > 0 { unsafe { std::slice::from_raw_parts(line as *const u8, n as usize) }.to_vec() } else { Vec::new() };
+            unsafe { libc::free(line as *mut libc::c_void) };
+            let failed = (unsafe { libc::ferror(fp) } != 0).then(errno);
+            if failed.is_none() && unsafe { libc::feof(fp) } != 0 {
+                unsafe { libc::clearerr(fp) };
+            }
+            (bytes, failed)
+        })?;
+        if let Some(e) = failed {
+            return fail(io_error(e, None));
         }
         ok(mk_string_from_bytes(&bytes))
     }
@@ -473,16 +492,21 @@ crate::prim! {
         status(unsafe { libc::ftruncate(libc::fileno(fp), libc::ftello(fp)) }, None)
     }
 }
-/// `flock` of handle `h`'s file with operation `op`.
-fn flock(h: Ref, op: i32) -> Result<i32, R<Obj>> {
-    let fp = stream(h)?;
-    Ok(unsafe { libc::flock(libc::fileno(fp), op) })
+/// `flock` of handle `h`'s file with operation `op`: its result and `errno`.
+fn flock<H: Host>(rt: &mut Rt<H>, h: Ref, op: i32) -> Result<(i32, i32), R<Obj>> {
+    let fd = unsafe { libc::fileno(stream(h)?) };
+    if op & libc::LOCK_NB != 0 || op == libc::LOCK_UN {
+        let r = unsafe { libc::flock(fd, op) };
+        return Ok((r, errno()));
+    }
+    crate::tasks::blocking(rt, move || (unsafe { libc::flock(fd, op) }, errno())).map_err(Err)
 }
 crate::prim! {
     /// `IO.FS.Handle.lock (h : @&) (exclusive)`.
     pub(crate) fn handle_lock(rt, h: Ref, exclusive: u8, _w: Erased) -> Obj {
-        match flock(h, if exclusive != 0 { libc::LOCK_EX } else { libc::LOCK_SH }) {
-            Ok(r) => status(r, None),
+        match flock(rt, h, if exclusive != 0 { libc::LOCK_EX } else { libc::LOCK_SH }) {
+            Ok((0, _)) => unit(),
+            Ok((_, e)) => fail(io_error(e, None)),
             Err(e) => e,
         }
     }
@@ -490,18 +514,19 @@ crate::prim! {
 crate::prim! {
     /// `IO.FS.Handle.tryLock (h : @&) (exclusive)`: whether the lock was taken.
     pub(crate) fn handle_try_lock(rt, h: Ref, exclusive: u8, _w: Erased) -> Obj {
-        match flock(h, (if exclusive != 0 { libc::LOCK_EX } else { libc::LOCK_SH }) | libc::LOCK_NB) {
-            Ok(0) => ok(bx(1)),
-            Ok(_) if errno() == libc::EWOULDBLOCK => ok(bx(0)),
-            Ok(_) => os_fail(None),
+        match flock(rt, h, (if exclusive != 0 { libc::LOCK_EX } else { libc::LOCK_SH }) | libc::LOCK_NB) {
+            Ok((0, _)) => ok(bx(1)),
+            Ok((_, e)) if e == libc::EWOULDBLOCK => ok(bx(0)),
+            Ok((_, e)) => fail(io_error(e, None)),
             Err(e) => e,
         }
     }
 }
 crate::prim! {
     pub(crate) fn handle_unlock(rt, h: Ref, _w: Erased) -> Obj {
-        match flock(h, libc::LOCK_UN) {
-            Ok(r) => status(r, None),
+        match flock(rt, h, libc::LOCK_UN) {
+            Ok((0, _)) => unit(),
+            Ok((_, e)) => fail(io_error(e, None)),
             Err(e) => e,
         }
     }
@@ -1003,9 +1028,13 @@ crate::prim! {
     /// `Child.wait (cfg : @&) (child : @&)`.
     pub(crate) fn child_wait(rt, _cfg: Ref, child: Ref, _w: Erased) -> Obj {
         let pid = child_pid(child);
-        let mut s = 0;
-        if unsafe { libc::waitpid(pid as i32, &mut s, 0) } == -1 {
-            return os_fail(None);
+        let (r, s, e) = crate::tasks::blocking(rt, move || {
+            let mut s = 0;
+            let r = unsafe { libc::waitpid(pid as i32, &mut s, 0) };
+            (r, s, errno())
+        })?;
+        if r == -1 {
+            return fail(io_error(e, None));
         }
         reaped(rt, pid);
         ok(bx(exit_code(s) as usize))

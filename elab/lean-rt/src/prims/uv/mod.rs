@@ -40,6 +40,10 @@ pub fn run_once<H: Host>(rt: &mut Rt<H>) -> R<bool> {
     if !USED.with(|u| u.get()) || unsafe { uv_loop_alive(uv_loop()) } == 0 {
         return Ok(false);
     }
+    if !CURRENT.with(|c| c.get()).is_null() {
+        // libuv's loop does not run inside its own callbacks.
+        return crate::interp::trap("a task blocked inside an event callback");
+    }
     let previous = CURRENT.with(|c| c.replace(rt as *mut Rt<H> as *mut c_void));
     unsafe { uv_run(uv_loop(), UV_RUN_ONCE) };
     CURRENT.with(|c| c.set(previous));
@@ -109,7 +113,7 @@ pub(crate) fn uv_status(code: i32) -> R<crate::obj::Obj> {
 /// `lean_promise_resolve_with_code`: resolve `promise` with `Except.ok ()` for status `0`, else with the error.
 pub(crate) fn resolve_with_code<H: Host>(rt: &mut Rt<H>, promise: O, status: i32) -> R<()> {
     let v = if status == 0 { except_ok(bx(0)) } else { except_error(uv_error(status)) };
-    super::sys::resolve(rt, promise, v)
+    crate::tasks::resolve(rt, promise, v)
 }
 
 crate::prim! {
