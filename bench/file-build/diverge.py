@@ -443,7 +443,8 @@ def run(args):
             resolver = image.parents[1] / 'bin/leap-lake-options'
             resolved = subprocess.check_output([resolver, target_list.resolve(), prefix],
                                                cwd=workspace, env=env)
-            settings = {entry['name']: entry['value'] for entry in json.loads(resolved).get(args.module, [])}
+            module_settings = json.loads(resolved)[args.module]['settings']
+            settings = {entry['name']: entry['value'] for entry in module_settings}
         (out / 'lake-options.json').write_text(json.dumps(settings))
         with (out / 'stock.log').open('w') as log:
             subprocess.run([str(LEAN), '--run', str(HERE / 'TacticDump.lean'), args.module,
