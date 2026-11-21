@@ -63,7 +63,7 @@ impl<C: Core> Elab<C> {
         self.realize_const(name, |me| {
             me.add_realized_const(c, Const { name, lparams, ty, kind: CKind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false })?;
             // The entry belongs to the realization; an `example` discards it with its environment.
-            if me.in_file && !me.in_example {
+            if me.in_file {
                 let kinds: Vec<String> = kinds.iter().map(|k| match k {
                     Kind::Fixed => "fixed",
                     Kind::Eq => "eq",

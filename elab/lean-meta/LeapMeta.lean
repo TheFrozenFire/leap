@@ -458,6 +458,8 @@ structure FrameSpec where
   outerScopes : List Command.Scope
   /-- The caller's recursion depth (`Core.Context.currRecDepth`). -/
   recDepth : Nat
+  /-- The active reader limit, if the caller inherited a Lean reader. -/
+  maxRecDepth? : Option Nat
 
 /-- A command scope from the native elaborator's parts. -/
 def mkScope (header : String) (opts : Options) (currNamespace : Name) (openDecls : List OpenDecl)
@@ -499,10 +501,11 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varDecls : Array Syntax) (varUIds : Array Name)
     (macroStack : MacroStack) (fixedTermElabs : Array Term.FixedTermElabRef) (scopeHeader : String) (includedVars omittedVars : List Name)
-    (outerScopes : List Command.Scope) (recDepth : Nat) (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
+    (outerScopes : List Command.Scope) (recDepth : Nat) (maxRecDepth? : Option Nat)
+    (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth }
+    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth? }
 
 /-- A run's options with the limits `Core.Context` reads from them. -/
 structure FrameOptions where
@@ -531,7 +534,7 @@ def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
   let initHeartbeats ← initHeartbeats
   let ctx : Core.Context := {
     fileName, fileMap, options := fo.options, currNamespace := s.currNamespace, openDecls := s.openDecls,
-    maxRecDepth := fo.maxRecDepth, currRecDepth := s.recDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
+    maxRecDepth := s.maxRecDepth?.getD fo.maxRecDepth, currRecDepth := s.recDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
     initHeartbeats, quotContext := s.mainModule, currMacroScope := s.nextMacroScope,
     suppressElabErrors := ← suppressElabErrors }
   return ctx
@@ -862,6 +865,14 @@ def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out Strin
       let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
         (← addMessageContext m!"unsolved goals\n{goalsToMessageData goals}")
       msg.toString
+
+/-- Render a native match problem in the contexts of its goal and alternatives. -/
+def stuckMatchMessage (s : FrameSpec) (p : Meta.Match.Problem) : IO (Out String) :=
+  runFrame s do
+    let problem ← p.toMessageData
+    let msg ← addMessageContext m!"Failed to compile pattern matching: Stuck at{indentD problem}"
+    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls } msg
+    msg.toString
 
 /-- The conditional-equation prover's two SplitIf operations, using the goal's decidable instance. -/
 def simplifyOrSplitMatcherIf : Tactic.Tactic := fun _ => Tactic.liftMetaTactic fun g => do
@@ -1596,7 +1607,7 @@ def decodedExtensions : IO (Array Name) := do
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
-      aliasExtension.name, Structural.eqnInfoExt.name]
+      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -1777,7 +1788,8 @@ unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
     | 8 => namespacesExtName
     | 9 => Elab.Term.elabAsElim.ext.name
     | 10 => matchPatternAttr.ext.name
-    | _ => Elab.Term.elabWithoutExpectedTypeAttr.ext.name
+    | 11 => Elab.Term.elabWithoutExpectedTypeAttr.ext.name
+    | _ => Meta.recExt.name
   return #[recordEntry ext n]
 
 /-- A coercion's type as a record names it. -/
@@ -1909,7 +1921,7 @@ def recordExtensions : IO (Array Name) := do
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
-      defaultInstanceExtension.name, aliasExtension.name, Structural.eqnInfoExt.name] ++
+      defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -2116,15 +2128,14 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
     for e in ← newModuleEntries env₀ env Meta.Match.Extension.extension.name do
       let m : Meta.Match.Extension.Entry := unsafeCast e
       out := out.push (matcherRecord m.name m.info, #[⟨Meta.Match.Extension.extension.name, e⟩])
-  for (attr, key) in [(Elab.Term.elabAsElim, "elabAsElim"),
-      (Elab.Term.elabWithoutExpectedTypeAttr, "elabWithoutExpectedType")] do
-    let ext := attr.ext
+  for (ext, key) in [(Elab.Term.elabAsElim.ext, "elabAsElim"),
+      (Elab.Term.elabWithoutExpectedTypeAttr.ext, "elabWithoutExpectedType")] do
     if changed.contains ext.name then
       let old := ext.getState env₀
       for n in (ext.getState env).toList do
         unless old.contains n do
           out := out.push (record [(key, nameToJson n)], #[recordEntry ext.name n])
-  for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable")] do
+  for (ext, key) in [(metaExtName, "meta"), (noncomputableExt.name, "noncomputable"), (Meta.recExt.name, "recursive")] do
     if changed.contains ext then
       let old ← tagState ext env₀
       for n in (← tagState ext env).toList do
@@ -2228,11 +2239,6 @@ def equationOptions (env : Environment) (decl : Name) : Array (String × String)
   for (key, value) in (Meta.eqnOptionsExt.find? env decl).getD #[] do
     opts := opts.insert key value
   return Meta.eqnAffectingOptions.map fun o => (o.name.toString, toString (o.get opts))
-
-/-- Mark the source definitions and their packed fixed point in the recursion extension. -/
-def markRecursivePreDefs : Command.CommandElab := fun names => Command.liftCoreM do
-  for id in names.getArgs do
-    Meta.markAsRecursive id.getId
 
 /-- Save equation-affecting options and enable the clique's realizations in elaboration order. -/
 def finishPreDefRealizations : Command.CommandElab := fun actions => Command.liftTermElabM do

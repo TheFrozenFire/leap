@@ -6,7 +6,7 @@ use super::{alloc_handle, alloc_req, except_error, except_ok, free_handle, handl
 use crate::interp::{Host, R};
 use crate::obj::*;
 use crate::prims::io::{fail, ok, some, unit};
-use crate::prims::sys::{new_promise, resolve};
+use crate::tasks::{new_promise, resolve};
 use crate::typed::Erased;
 use libc::{sockaddr, sockaddr_storage};
 
