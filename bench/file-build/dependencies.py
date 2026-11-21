@@ -108,19 +108,21 @@ def parallel_build(cmd, env, build, names, owners):
 
     # Reserve room for the VM and concurrent compiler processes. When pressure grows,
     # keep committed modules and restart with fewer workers.
-    def meminfo(field):
-        with open('/proc/meminfo') as info:
-            return next(int(row.split()[1]) for row in info if row.startswith(field + ':'))
+    def proc_value(table, field):
+        with open('/proc/' + table) as info:
+            return next(int(row.split()[1]) for row in info if row.split()[0] == field)
 
     gib = 1024 * 1024  # /proc/meminfo is in KiB
-    workers = max(1, min(len(os.sched_getaffinity(0)), (meminfo('MemTotal') - 4 * gib) // (10 * gib)))
+    memory = proc_value('meminfo', 'MemTotal:')
+    workers = max(1, min(len(os.sched_getaffinity(0)), (memory - 4 * gib) // (10 * gib)))
     build.mkdir()
     start = time.monotonic()
-    available = meminfo('MemAvailable')
     while True:
         print(f'Building {len(modules)} modules with {workers} workers', flush=True)
         jobs = []
         pressure = False
+        available = proc_value('meminfo', 'MemAvailable:')
+        oom_kills = proc_value('vmstat', 'oom_kill')
         try:
             for index in range(workers):
                 command = list(map(str, cmd))
@@ -129,13 +131,16 @@ def parallel_build(cmd, env, build, names, owners):
                 jobs.append(subprocess.Popen(command, env=worker_env))
             completed = -1
             report = 0
-            while any(job.poll() is None for job in jobs):
+            while True:
+                running = [job.poll() for job in jobs]
+                available = min(available, proc_value('meminfo', 'MemAvailable:'))
+                if workers > 1 and (available < 2 * gib or proc_value('vmstat', 'oom_kill') > oom_kills):
+                    pressure = True
+                    break
                 failed = next((job for job in jobs if job.returncode not in (None, 0)), None)
                 if failed:
                     raise subprocess.CalledProcessError(failed.returncode, failed.args)
-                available = min(available, meminfo('MemAvailable'))
-                if workers > 1 and available < 2 * gib:
-                    pressure = True
+                if None not in running:
                     break
                 if time.monotonic() >= report:
                     count = sum(entry.name.isdecimal() for entry in checkpoints.iterdir())
@@ -157,7 +162,6 @@ def parallel_build(cmd, env, build, names, owners):
         if not pressure:
             break
         workers -= 1
-        available = meminfo('MemAvailable')
         print('Reducing worker count to fit available memory', flush=True)
 
     for job in jobs:
