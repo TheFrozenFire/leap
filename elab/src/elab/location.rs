@@ -35,7 +35,7 @@ impl<C: Core> Elab<C> {
                 E::FVar(x) => Ok(x),
                 _ => {
                     let text = format!("Unexpected term `{}`; expected single reference to variable", el.show(e));
-                    Err(el.apply_error(crate::meta::LeanThrow::LocationFVar, vec![e], text))
+                    Err(el.rewrite_error(crate::meta::LeanThrow::LocationFVar, vec![e], text))
                 }
             }
         })

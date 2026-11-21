@@ -1952,7 +1952,7 @@ impl<C: Core> Elab<C> {
                 let compatible = me.m.is_def_eq(xt, target);
                 me.m.cfg_mut().assign_synthetic_opaque = old;
                 if !compatible? {
-                    return Err(me.apply_error(crate::meta::LeanThrow::RwaTypeMismatch, vec![x, xt, target],
+                    return Err(me.rewrite_error(crate::meta::LeanThrow::RwaTypeMismatch, vec![x, xt, target],
                         format!("Type mismatch: The rewritten hypothesis {} has type {} but is expected to have type {}", me.show(x), me.show(xt), me.show(target))));
                 }
                 if !me.m.checked_assign(g, x)? {
@@ -2191,7 +2191,7 @@ impl<C: Core> Elab<C> {
                     }
                 }
                 let msg = format!("Failed to rewrite using equation theorems for `{}`", me.m.st_ref().names.display(decl));
-                Err(me.apply_error(crate::meta::LeanThrow::RewriteEquations(decl, eqns.len() != 1), vec![], msg))
+                Err(me.rewrite_error(crate::meta::LeanThrow::RewriteEquations(decl, eqns.len() != 1), vec![], msg))
             }))?;
         }
         Ok(())
@@ -2214,9 +2214,13 @@ impl<C: Core> Elab<C> {
             None => el.rewrite_target(rule, symm, cfg, gs),
         }, |el, g| {
             let goal = el.m.st().mvar(g);
-            Err(el.apply_error(crate::meta::LeanThrow::RewriteNoLocation, vec![goal],
+            Err(el.rewrite_error(crate::meta::LeanThrow::RewriteNoLocation, vec![goal],
                 "Did not find an occurrence of the pattern in the current goal".into()))
         })
+    }
+
+    pub(super) fn rewrite_error(&mut self, lean: crate::meta::LeanThrow, args: Vec<Expr>, text: String) -> Ex {
+        Ex::Error(self.structured_message(text, crate::meta::Msg::Throw { lean, args }))
     }
 
     /// Elaborate the rule in the target's context. Only holes created while elaborating this rule become goals.
@@ -2229,7 +2233,7 @@ impl<C: Core> Elab<C> {
             return self.with_ref(rule, |me| {
                 let goal = me.m.st().mvar(g);
                 let text = format!("Occurs check failed: Expression\n  {}\ncontains the goal {}", me.show(term), me.show(goal));
-                Err(me.apply_error(crate::meta::LeanThrow::TacticOccurs, vec![term, goal], text))
+                Err(me.rewrite_error(crate::meta::LeanThrow::TacticOccurs, vec![term, goal], text))
             });
         }
         let (next, proof, mut goals) = self.rewrite_core(g, e, term, symm, cfg).map_err(|ex| match ex {
@@ -2246,7 +2250,7 @@ impl<C: Core> Elab<C> {
         let goal = self.m.st().mvar(g);
         use crate::meta::LeanThrow;
         if self.m.is_assigned(g) {
-            return Err(self.apply_error(LeanThrow::RewriteAssigned, vec![goal], "Tactic `rewrite` failed: goal is already assigned".into()));
+            return Err(self.rewrite_error(LeanThrow::RewriteAssigned, vec![goal], "Tactic `rewrite` failed: goal is already assigned".into()));
         }
         let ht = self.m.infer(heq_in)?;
         let ht = self.m.instantiate_mvars(ht);
@@ -2272,7 +2276,7 @@ impl<C: Core> Elab<C> {
         let ht_w = if is_eq(self, ht) { ht } else { self.m.whnf(ht) };
         let (f, args) = self.m.st_ref().app_args(ht_w);
         if !self.m.st_ref().is_const_of(f, eqn) || args.len() != 3 {
-            return Err(self.apply_error(LeanThrow::RewriteInvalid, vec![heq, ht], format!("Invalid rewrite argument: equality or iff proof expected, got {}", self.show(ht))));
+            return Err(self.rewrite_error(LeanThrow::RewriteInvalid, vec![heq, ht], format!("Invalid rewrite argument: equality or iff proof expected, got {}", self.show(ht))));
         }
         let (alpha, mut lhs, mut rhs) = (args[0], args[1], args[2]);
         if symm {
@@ -2284,7 +2288,7 @@ impl<C: Core> Elab<C> {
         }
         let lf = self.m.st_ref().app_fn(lhs);
         if matches!(self.m.st_ref().get(lf), E::MVar(_)) {
-            return Err(self.apply_error(LeanThrow::RewriteMVar, vec![lhs, ht], "Invalid rewrite argument: the pattern is a metavariable".into()));
+            return Err(self.rewrite_error(LeanThrow::RewriteMVar, vec![lhs, ht], "Invalid rewrite argument: the pattern is a metavariable".into()));
         }
         let e = self.m.instantiate_mvars(e);
         let abst = self.m.with_transparency(cfg.transparency, |m| {
@@ -2294,7 +2298,7 @@ impl<C: Core> Elab<C> {
             r
         })?;
         if self.m.st_ref().ex.lbr(abst) == 0 {
-            return Err(self.apply_error(LeanThrow::RewriteNoOccurrence, vec![goal, e, lhs], format!("Did not find an occurrence of {} in {}", self.show(lhs), self.show(e))));
+            return Err(self.rewrite_error(LeanThrow::RewriteNoOccurrence, vec![goal, e, lhs], format!("Did not find an occurrence of {} in {}", self.show(lhs), self.show(e))));
         }
         let e_new = self.m.st().instantiate1(abst, rhs);
         let e_new = self.m.instantiate_mvars(e_new);
@@ -2314,7 +2318,7 @@ impl<C: Core> Elab<C> {
         let dep_ok = bt.and_then(|bt| self.m.is_def_eq(bt, ety));
         self.m.set_lctx(saved);
         if !dep_ok? {
-            return Err(self.apply_error(LeanThrow::RewriteDependent, vec![goal, motive, e, lhs], "Tactic `rewrite` failed: Motive is dependent".into()));
+            return Err(self.rewrite_error(LeanThrow::RewriteDependent, vec![goal, motive, e, lhs], "Tactic `rewrite` failed: Motive is dependent".into()));
         }
         let u1 = self.m.get_level(alpha)?;
         let u2 = self.m.get_level(ety)?;
@@ -2324,7 +2328,7 @@ impl<C: Core> Elab<C> {
         // `postprocessAppMVars`: instance arguments unification left unassigned are synthesized
         // (`tactic.skipAssignedInstances`).
         self.synth_app_instances(&ms, &bis, !self.m.opts().skip_assigned_instances, false, |me|
-            me.apply_error(LeanThrow::RewriteAssignInstance, vec![goal], "Tactic `rewrite` failed: failed to assign synthesized instance".into()))?;
+            me.rewrite_error(LeanThrow::RewriteAssignInstance, vec![goal], "Tactic `rewrite` failed: failed to assign synthesized instance".into()))?;
         let mut new: Goals = ms.iter().map(|&m| self.mvar_id(m)).filter(|&m| !self.m.is_assigned(m)).collect();
         self.append_parent_tag(g, &ms, &bis);
         for m in self.mvars_no_delayed(heq_in) {
