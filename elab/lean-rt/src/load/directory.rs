@@ -36,8 +36,13 @@ impl FunctionIndex {
 
     #[inline]
     pub(crate) fn find<H: Host>(&self, name: O, fns: &Functions<H>) -> Option<u32> {
-        if self.slots.is_empty() { return None; }
         let hash = FxBuildHasher.hash_one(NameKey(name));
+        self.find_hashed(hash, fns, |candidate| unsafe { name_eq(name, candidate) })
+    }
+
+    #[inline]
+    pub(crate) fn find_hashed<H: Host>(&self, hash: u64, fns: &Functions<H>, mut matches: impl FnMut(O) -> bool) -> Option<u32> {
+        if self.slots.is_empty() { return None; }
         let mask = self.slots.len() - 1;
         let mut i = hash as usize & mask;
         let fingerprint = (hash >> 32) as u32 & !self.id_mask;
@@ -46,7 +51,7 @@ impl FunctionIndex {
             if word == 0 { return None; }
             if word & !self.id_mask == fingerprint {
                 let id = (word & self.id_mask) - 1;
-                if unsafe { name_eq(name, fns[id as usize].name) } { return Some(id); }
+                if matches(fns[id as usize].name) { return Some(id); }
             }
             i = (i + 1) & mask;
         }

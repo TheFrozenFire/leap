@@ -740,9 +740,8 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
     replace(&dir.join("const_index.bin"), bytemuck::cast_slice(env.index.as_slice()))?;
 
     // Expression nodes, infos and their index.
-    let [i0, i1] = st.ex.info_parts();
     replace_with(&dir.join("nodes.bin"), |out| st.ex.write_nodes(out))?;
-    replace_parts(&dir.join("info.bin"), &[bytemuck::cast_slice(i0), bytemuck::cast_slice(i1)])?;
+    replace_with(&dir.join("info.bin"), |out| st.ex.write_info(out))?;
     replace(&dir.join("table.bin"), bytemuck::cast_slice(table))?;
     for f in ["modules.txt", "imports.txt", "visibility.jsonl"] {
         replace(&dir.join(f), &std::fs::read(export.join(f))?)?;
@@ -874,7 +873,7 @@ pub fn rehash(dir: &Path) -> std::io::Result<()> {
     let nodes: &[Node] = bytemuck::cast_slice(map(&dir.join("nodes.bin")));
     let old: &[Info] = bytemuck::cast_slice(map(&dir.join("info.bin")));
     let info: Vec<Info> = nodes.iter().zip(old).map(|(n, i)| Info { hash: expr::hash_node(n), data: i.data }).collect();
-    let table = expr::build_table(&[&info]);
+    let table = expr::build_table(info.len(), info.iter().map(|inf| inf.hash));
     replace(&dir.join("info.bin"), bytemuck::cast_slice(&info))?;
     replace(&dir.join("table.bin"), bytemuck::cast_slice(&table))
 }
