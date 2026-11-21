@@ -151,10 +151,10 @@ def setCommandMessages (s : Command.State) (messages : MessageLog) : Command.Sta
 
 def allMessages (log : MessageLog) : Array Message := log.reportedPlusUnreported.toArray
 
-/-- Stock `lean`'s first step (`lean_init_search_path`): the search path of `LEAN_PATH` and the toolchain's library,
-which Lean code that finds or imports modules at runtime reads (`searchPathRef`, `findOLean`, `importModules`). -/
-def initSearchPath : IO Unit := do
+/-- Start runtime imports with the toolchain search path and the modules whose image initializers have run. -/
+def initRuntime (initializedModules : Array Name) : IO Unit := do
   Lean.initSearchPath (← getBuildDir)
+  interpretedModInits.modify fun s => initializedModules.foldl (·.insert ·) s
 
 /-- A logged message's severity (0 information, 1 warning, 2 error), line, column, end position, error name
 (`errorNameOfKind?`) and text with its caption, as `SerialMessage.toString` prints them. -/
@@ -2420,6 +2420,14 @@ def irUses (env : Environment) (n : Name) : Array Name :=
   match IR.findEnvDecl env n with
   | some d => IR.collectUsedDecls env [d]
   | none => #[]
+
+/-- The shell returns a successful `main`'s result as an exit code when its `IO` result type is `UInt32`. -/
+def mainReturnsUInt32 (env : Environment) : Bool :=
+  match env.find? `main with
+  | none => false
+  | some info =>
+    let type := if info.type.isForall then info.type.bindingBody! else info.type
+    type.appArg!.isConstOf ``UInt32
 
 def emptyRealizationContexts (_ : Unit) : NameMap NonScalar := {}
 
