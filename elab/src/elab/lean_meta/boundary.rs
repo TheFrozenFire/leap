@@ -152,7 +152,7 @@ fn with_term_state<C: Core, T>(rt: &mut Rt<H<C>>, r: O, f: impl FnOnce(&mut Rt<H
 /// elaborator made for it so far: constants of the module and of the environment in the `Core.State` reference
 /// `core_ref`, with their records, as Lean's `addDecl` of an auxiliary lemma or matcher has them there at once (the
 /// compiler finds a matcher it inlines through them).
-pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ref: O) -> R<crate::meta::R<()>> {
+pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: O, core_ref: O) -> R<crate::meta::R<()>> {
     if !rt.host.command || !rt.host.realizing.is_empty() {
         return Ok(Ok(()));
     }
@@ -172,7 +172,23 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ref: O) -> R<c
         e.effects.entries.push(rec);
     }
     super::env::added_constants(rt, &names, core_ref);
-    Ok(Ok(()))
+    if !super::file_build() { return Ok(Ok(())); }
+    // A Lean caller can compile code using these constants before the command ends.
+    let e = rt.host.elab();
+    let groups: Vec<_> = e.compile_queue.extract_if(.., |(group, _)| group.iter().all(|n| names.contains(n))).collect();
+    let inlines: Vec<_> = e.inline_marks.extract_if(.., |(n, _, _)| names.contains(n)).collect();
+    let impls: Vec<_> = e.implemented_by.extract_if(.., |(n, _)| names.contains(n)).collect();
+    if groups.is_empty() && inlines.is_empty() && impls.is_empty() { return Ok(Ok(())); }
+    let postpone = !e.compiled_at_once.contains(&e.module);
+    let [inlines, impls, groups] = super::compile_arguments(rt, &groups, &inlines, &impls).map(super::env::State);
+    let f = rt.find_str("Leap.compileDeclarations").expect("compiler declarations entry point");
+    let args = [inlines.0 as u64, impls.0 as u64, groups.0 as u64, postpone as u64,
+        core_ctx as u64, core_ref as u64, bx(0) as u64];
+    let result = super::env::State(rt.call_borrowing(f, &args)? as O);
+    if unsafe { tag(result.0) } == 0 { return Ok(Ok(())); }
+    let ex = unsafe { ctor_get(result.0, 0) };
+    let thrown = super::frame::classify(rt, ex)?;
+    Ok(Err(crate::meta::Ex::error(super::thrown_message(rt, thrown))))
 }
 
 /// `Meta.Context`'s fields.
@@ -2017,7 +2033,7 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         with_error_recovery(rt, a[4] as O, |rt| with_term_levels(rt, a[5] as O, |rt|
             super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0))))).and_then(|r| r);
     rt.host.elab().aux_rec_decls.truncate(aux0);
-    let r = r.and_then(|r| commit_command_aux(rt, a[9] as O).map(|c| r.and_then(|x| c.map(|()| x))));
+    let r = r.and_then(|r| commit_command_aux(rt, a[8] as O, a[9] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.host.elab().may_postpone = outer;
     rt.host.elab().holes_as_synthetic_opaque = outer_holes;
     rt.host.elab().err_to_sorry = outer_sorry;
@@ -2075,7 +2091,7 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
     let r = super::term_reader::with_caller(rt, a[2] as O, a[6] as O, |rt| with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
         super::options::with_core_rt(rt, a[6] as O, a[7] as O, |rt| call(rt, expected))))).and_then(|r| r);
     rt.host.elab().aux_rec_decls.truncate(aux0);
-    let r = r.and_then(|r| commit_command_aux(rt, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
+    let r = r.and_then(|r| commit_command_aux(rt, a[6] as O, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.host.elab().may_postpone = outer;
     rt.host.elab().auto_bound = outer_auto;
     let r = entered_try!(rt, ms_ref, old, r);
@@ -2285,7 +2301,7 @@ fn set_computed_fields_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return meta_error(rt, "setComputedFields from Lean code outside a command elaborator");
     }
     let old = enter(rt, a[1] as O, a[2] as O, a[3] as O, a[4] as O)?;
-    if let Err(e) = entered_try!(rt, a[2] as O, old, commit_command_aux(rt, a[4] as O)) {
+    if let Err(e) = entered_try!(rt, a[2] as O, old, commit_command_aux(rt, a[3] as O, a[4] as O)) {
         leave(rt, a[2] as O, old, &[])?;
         return meta_error(rt, &format!("{e:?}"));
     }
