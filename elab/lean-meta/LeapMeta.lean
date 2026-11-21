@@ -458,6 +458,8 @@ structure FrameSpec where
   outerScopes : List Command.Scope
   /-- The caller's recursion depth (`Core.Context.currRecDepth`). -/
   recDepth : Nat
+  /-- The active reader limit, if the caller inherited a Lean reader. -/
+  maxRecDepth? : Option Nat
 
 /-- A command scope from the native elaborator's parts. -/
 def mkScope (header : String) (opts : Options) (currNamespace : Name) (openDecls : List OpenDecl)
@@ -499,10 +501,11 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (levelNames : List Name) (autoBoundVars? : Option (Array Expr)) (sectionFVars : Array (Name × Expr))
     (varDecls : Array Syntax) (varUIds : Array Name)
     (macroStack : MacroStack) (fixedTermElabs : Array Term.FixedTermElabRef) (scopeHeader : String) (includedVars omittedVars : List Name)
-    (outerScopes : List Command.Scope) (recDepth : Nat) (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
+    (outerScopes : List Command.Scope) (recDepth : Nat) (maxRecDepth? : Option Nat)
+    (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth }
+    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth? }
 
 /-- A run's options with the limits `Core.Context` reads from them. -/
 structure FrameOptions where
@@ -531,7 +534,7 @@ def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
   let initHeartbeats ← initHeartbeats
   let ctx : Core.Context := {
     fileName, fileMap, options := fo.options, currNamespace := s.currNamespace, openDecls := s.openDecls,
-    maxRecDepth := fo.maxRecDepth, currRecDepth := s.recDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
+    maxRecDepth := s.maxRecDepth?.getD fo.maxRecDepth, currRecDepth := s.recDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
     initHeartbeats, quotContext := s.mainModule, currMacroScope := s.nextMacroScope,
     suppressElabErrors := ← suppressElabErrors }
   return ctx
