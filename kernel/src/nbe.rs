@@ -194,23 +194,22 @@ enum Val {
     Unused,
 }
 
-/// A value with what is known about it: its weak head normal form, its head
-/// reduct (`STUCK` if none) and, for a binder, its domain; `NONE` until known.
+/// A value and its cached observations. Only a neutral can reduce, and only
+/// a binder has a domain. Its immutable kind determines which cache is in use.
 #[derive(Clone, Copy)]
 struct Slot {
     val: Val,
-    whnf: u32,
+    whnf_or_domain: u32,
+    /// A neutral's head reduct, `STUCK` if none and `NONE` until known.
     red: u32,
-    dom: u32,
 }
 
 impl Slot {
     fn new(val: Val) -> Self {
         Slot {
             val,
-            whnf: NONE,
+            whnf_or_domain: NONE,
             red: NONE,
-            dom: NONE,
         }
     }
 }
@@ -218,9 +217,30 @@ impl Slot {
 #[derive(Clone, Copy)]
 struct SpineNode {
     prev: u32,
-    elim: Elim,
+    end: SpineEnd,
     len: u32,
-    projections: u32,
+}
+
+/// A projection anywhere in the prefix disables argument-only shortcuts.
+/// Remember it in the elimination tag so each spine link needs no counter.
+#[derive(Clone, Copy)]
+enum SpineEnd {
+    Argument(V),
+    ArgumentAfterProjection(V),
+    Projection(Name, u32),
+}
+
+impl SpineEnd {
+    fn has_projections(self) -> bool {
+        !matches!(self, Self::Argument(_))
+    }
+
+    fn elim(self) -> Elim {
+        match self {
+            Self::Argument(a) | Self::ArgumentAfterProjection(a) => Elim::App(a),
+            Self::Projection(n, i) => Elim::Proj(n, i),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -561,9 +581,8 @@ impl Store {
         self.vals.push(Slot::new(Val::Unused));
         self.spines.push(SpineNode {
             prev: 0,
-            elim: Elim::Proj(0, 0),
+            end: SpineEnd::Argument(UNUSED),
             len: 0,
-            projections: 0,
         });
         self.envs.push(EnvNode {
             parent: ROOT,
@@ -863,7 +882,7 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     fn has_projections(self, sp: u32) -> bool {
-        self.s.spines[sp as usize].projections > 0
+        self.s.spines[sp as usize].end.has_projections()
     }
 
     fn identity_levels(self, params: &[Name], levels: List) -> bool {
@@ -884,7 +903,7 @@ impl<'v, 'a> View<'v, 'a> {
         let mut out = Elims::new();
         while sp != 0 {
             let node = self.s.spines[sp as usize];
-            out.push(node.elim);
+            out.push(node.end.elim());
             sp = node.prev;
         }
         out.reverse();
@@ -1103,7 +1122,7 @@ impl<'v, 'a> View<'v, 'a> {
     fn push_spine_args(self, mut sp: u32, todo: &mut Vec<(V, bool)>) {
         while sp != 0 {
             let node = self.s.spines[sp as usize];
-            if let Elim::App(a) = node.elim {
+            if let Elim::App(a) = node.end.elim() {
                 todo.push((a, false));
             }
             sp = node.prev;
@@ -1391,9 +1410,12 @@ impl<'a> Engine<'a> {
         let sp = id(self.s.spines.len());
         self.s.spines.push(SpineNode {
             prev,
-            elim,
+            end: match elim {
+                Elim::App(a) if node.end.has_projections() => SpineEnd::ArgumentAfterProjection(a),
+                Elim::App(a) => SpineEnd::Argument(a),
+                Elim::Proj(n, i) => SpineEnd::Projection(n, i),
+            },
             len: node.len + 1,
-            projections: node.projections + u32::from(matches!(elim, Elim::Proj(..))),
         });
         self.push(Val::Neutral(head, sp))
     }
@@ -2224,15 +2246,17 @@ impl<'a> Engine<'a> {
     }
 
     fn lam_domain(&mut self, v: V) -> Result<V> {
-        if self.s.vals[v.0 as usize].dom != NONE {
-            return Ok(V(self.s.vals[v.0 as usize].dom));
-        }
-        let d = match self.view().val(v) {
-            Val::Lam(d, env, _) | Val::Pi(d, env, _) => self.eval(env, d)?,
-            Val::LamType(d, ..) => d,
+        let slot = &self.s.vals[v.0 as usize];
+        let (d, env) = match slot.val {
+            Val::Lam(d, env, _) | Val::Pi(d, env, _) => (d, env),
+            Val::LamType(d, ..) => return Ok(d),
             _ => unreachable!("domain of a non-binder"),
         };
-        self.s.vals[v.0 as usize].dom = d.0;
+        if slot.whnf_or_domain != NONE {
+            return Ok(V(slot.whnf_or_domain));
+        }
+        let d = self.eval(env, d)?;
+        self.s.vals[v.0 as usize].whnf_or_domain = d.0;
         Ok(d)
     }
 
@@ -2449,13 +2473,13 @@ impl<'a> Engine<'a> {
         if !matches!(self.view().val(v), Val::Neutral(..)) {
             return Ok(v);
         }
-        if self.s.vals[v.0 as usize].whnf != NONE {
-            return Ok(V(self.s.vals[v.0 as usize].whnf));
+        if self.s.vals[v.0 as usize].whnf_or_domain != NONE {
+            return Ok(V(self.s.vals[v.0 as usize].whnf_or_domain));
         }
         let mut cur = v;
         loop {
-            if self.s.vals[cur.0 as usize].whnf != NONE {
-                cur = V(self.s.vals[cur.0 as usize].whnf);
+            if self.s.vals[cur.0 as usize].whnf_or_domain != NONE {
+                cur = V(self.s.vals[cur.0 as usize].whnf_or_domain);
                 break;
             }
             match self.step(cur)? {
@@ -2467,7 +2491,7 @@ impl<'a> Engine<'a> {
                 None => break,
             }
         }
-        self.s.vals[v.0 as usize].whnf = cur.0;
+        self.s.vals[v.0 as usize].whnf_or_domain = cur.0;
         Ok(cur)
     }
 
@@ -3966,7 +3990,7 @@ impl<'a> Engine<'a> {
                 let (mut sx, mut sy) = (sx, sy);
                 while sx != sy {
                     let (nx, ny) = (self.s.spines[sx as usize], self.s.spines[sy as usize]);
-                    let same = match (nx.elim, ny.elim) {
+                    let same = match (nx.end.elim(), ny.end.elim()) {
                         (Elim::App(a), Elim::App(b)) => self.congruent(a, b, budget)?,
                         (a @ Elim::Proj(..), b @ Elim::Proj(..)) => a == b,
                         _ => false,
@@ -4026,8 +4050,12 @@ impl<'a> Engine<'a> {
         while sx != sy {
             let (nx, ny) = (self.s.spines[sx as usize], self.s.spines[sy as usize]);
             let i = nx.len - 1;
-            if !(i < 64 && ignorable & (1 << i) != 0 && nx.projections == 0 && ny.projections == 0) {
-                pairs.push((i, nx.elim, ny.elim));
+            if !(i < 64
+                && ignorable & (1 << i) != 0
+                && !nx.end.has_projections()
+                && !ny.end.has_projections())
+            {
+                pairs.push((i, nx.end.elim(), ny.end.elim()));
             }
             (sx, sy) = (nx.prev, ny.prev);
         }
@@ -4067,8 +4095,12 @@ impl<'a> Engine<'a> {
         while sx != sy {
             let (nx, ny) = (self.s.spines[sx as usize], self.s.spines[sy as usize]);
             let i = nx.len - 1;
-            if !(i < 64 && ignorable & (1 << i) != 0 && nx.projections == 0 && ny.projections == 0) {
-                pairs.push((i, nx.elim, ny.elim));
+            if !(i < 64
+                && ignorable & (1 << i) != 0
+                && !nx.end.has_projections()
+                && !ny.end.has_projections())
+            {
+                pairs.push((i, nx.end.elim(), ny.end.elim()));
             }
             (sx, sy) = (nx.prev, ny.prev);
         }

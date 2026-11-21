@@ -33,10 +33,10 @@ impl Published {
     /// Certify the root and shared subtrees. A compound with only one owner is reached by only one
     /// edge, so it needs no path entry and its parent keeps it alive. A cycle reachable from the
     /// root has a node with an incoming edge from within and from outside the cycle.
-    fn immutable(&mut self, root: O, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
-        let mut pending = vec![(root, false)];
+    fn immutable<const DELTA: bool>(&mut self, root: O, previous: O, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
+        let mut pending = vec![(root, previous, false)];
         let mut path = rustc_hash::FxHashSet::default();
-        while let Some((o, visited)) = pending.pop() {
+        while let Some((o, prior, visited)) = pending.pop() {
             if visited {
                 path.remove(&o);
                 if unsafe { is_persistent(o) } {
@@ -46,6 +46,8 @@ impl Published {
                 }
                 continue;
             }
+            // A retained, certified predecessor already owns every immutable edge below it.
+            if DELTA && o == prior { continue; }
             let rc = unsafe { (*o).rc };
             if rc == 0 && (images.contains(o as usize) || persistent.contains(o as usize)) { continue; }
             if rc > 1 && self.nodes.contains(&o) { continue; }
@@ -64,11 +66,14 @@ impl Published {
             if count == 0 { continue; }
             if o == root || rc != 1 {
                 if !path.insert(o) { return false; }
-                pending.push((o, true));
+                pending.push((o, bx(0), true));
             }
             let fields = unsafe { std::slice::from_raw_parts(fields, count) };
-            for &field in fields.iter().rev() {
-                if !is_scalar(field) && !field.is_null() { pending.push((field, false)); }
+            for (index, &field) in fields.iter().enumerate().rev() {
+                if !is_scalar(field) && !field.is_null() {
+                    let old = if DELTA { previous_field(prior, index) } else { bx(0) };
+                    pending.push((field, old, false));
+                }
             }
         }
         true
@@ -177,6 +182,14 @@ impl Objects {
         self.copy_graph::<_, true>(rt, root.raw(), previous.raw()).map(|(value, stable)| (unsafe { Obj::from_raw(value) }, stable))
     }
 
+    /// An earlier import fold may be usable as an immutable predecessor. Raw import
+    /// caches also hold transient results, so use the predecessor only with a certificate.
+    pub(crate) fn copy_import<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<Obj> {
+        let previous = previous.raw();
+        let previous = if self.published.nodes.contains(&previous) { previous } else { bx(0) };
+        self.copy_delta(rt, root, unsafe { Ref::from_raw(previous) }).map(|(value, _)| value)
+    }
+
     fn copy_graph<C: Core, const PUBLISH: bool>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O, previous: O) -> R<(O, bool)> {
         let _meter = super::super::meters::enter(super::super::meters::Kind::Terms);
         if is_scalar(root) { return Ok((root, true)); }
@@ -193,9 +206,18 @@ impl Objects {
             inc(output);
             return Ok((output, true));
         }
-        if PUBLISH && self.published.immutable(root, &mut rt.host.hs.images, &mut self.persistent) {
-            inc(root);
-            return Ok((root, true));
+        if PUBLISH {
+            let images = &mut rt.host.hs.images;
+            let known_prior = !is_scalar(previous) && self.published.nodes.contains(&previous);
+            let stable = if known_prior {
+                self.published.immutable::<true>(root, previous, images, &mut self.persistent)
+            } else {
+                self.published.immutable::<false>(root, bx(0), images, &mut self.persistent)
+            };
+            if stable {
+                inc(root);
+                return Ok((root, true));
+            }
         }
         // Replacing a cell or an extension state can drop its old graph during this walk.
         // Each memo key keeps that input alive while its address identifies the conversion.
@@ -409,7 +431,7 @@ mod tests {
             let root = alloc_ctor(0, 1, 0);
             ctor_set(root, 0, shared);
 
-            assert!(published.immutable(root, &mut images, &mut persistent));
+            assert!(published.immutable::<false>(root, bx(0), &mut images, &mut persistent));
             assert!(published.nodes.contains(&root));
             assert!(published.nodes.contains(&shared));
             assert!(!published.nodes.contains(&unique));
@@ -417,11 +439,29 @@ mod tests {
 
             let mutable = alloc_ctor(0, 1, 0);
             ctor_set(mutable, 0, alloc_cell(REF, bx(0), bx(0)));
-            assert!(!published.immutable(mutable, &mut images, &mut persistent));
+            assert!(!published.immutable::<false>(mutable, bx(0), &mut images, &mut persistent));
             assert!(!published.nodes.contains(&mutable));
             dec(mutable);
             dec(root);
             dec(shared);
+        }
+    }
+
+    #[test]
+    fn publication_reuses_unindexed_children_of_its_predecessor() {
+        let mut published = Published::default();
+        let mut images = super::super::ImageRanges::default();
+        let mut persistent = super::super::persistent::Persistent::default();
+        unsafe {
+            let child = Obj::ctor(0, [Obj::scalar(0)], 0);
+            let address = child.borrow().raw();
+            let prior = Obj::ctor(0, [child, Obj::scalar(0)], 0);
+            let prior = prior.borrow();
+            assert!(published.immutable::<false>(prior.raw(), bx(0), &mut images, &mut persistent));
+            let next = Obj::ctor(0, [Ref::from_raw(address).to_owned(), Obj::scalar(1)], 0);
+            assert!(published.immutable::<true>(next.borrow().raw(), prior.raw(), &mut images, &mut persistent));
+            assert!(!published.nodes.contains(&address));
+            assert!(published.nodes.contains(&next.borrow().raw()));
         }
     }
 

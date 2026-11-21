@@ -955,9 +955,7 @@ pub fn restore_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
     let (saved, depth, renamed) = (v.saved.as_ref().expect("a live synchronized context").clone(), v.depth, v.renamed);
     let (owner, pending) = v.pending.clone();
     rt.host.elab().m.restore(saved);
-    if owner == rt.host.term_states.current {
-        pending.swap(rt.host.elab());
-    }
+    super::boundary::restore_term_state(rt, owner, pending);
     set_depth(rt, depth);
     unrename(rt, renamed);
     truncate(rt, i + 1);

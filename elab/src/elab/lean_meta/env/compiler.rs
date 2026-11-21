@@ -302,6 +302,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("_private.Lean.Compiler.LCNF.InferBorrow.0.Lean.Compiler.LCNF.infer", borrow_worklist, Own::Borrow);
     rt.over("Lean.Compiler.LCNF.UnreachableBranches.inferMain",
         branch_worklist, Own::Borrow);
+    rt.over("Lean.hasCompileError", has_compile_error, Own::Borrow);
     rt.over_typed("Lean.hasNeverExtractAttribute", never_extract::<C>());
     rt.over_typed("_private.Lean.Compiler.NeverExtractAttr.0.Lean.hasNeverExtractAttribute.visit", never_extract::<C>());
     // `declaration` and `signature` serve the full and the reduced arity.
@@ -431,16 +432,43 @@ fn pending_producer<C: Core>(rt: &mut Rt<H<C>>, name: O) -> Option<(Name, Produc
     producer.pending.contains(&NameKey(name)).then(|| (owner, producer.clone()))
 }
 
-fn pending_group<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<State>> {
+fn has_pending_group<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<bool> {
     let f = super::super::fun(rt, "Leap.pendingCompilation");
     let found = State(rt.call_borrowing(f, &[env as u64, name as u64])? as O);
-    Ok((!is_scalar(found.0)).then(|| State::retain(unsafe { ctor_get(found.0, 0) })))
+    Ok(!is_scalar(found.0))
 }
 
-/// A successful resume in a temporary environment still requests code for its
-/// persistent declarations. Match the original group objects against the final
-/// environment, so rolled-back registrations (including ones that reuse a name)
-/// cannot request compilation for an unrelated declaration.
+fn has_compile_error<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
+    let (env, name) = (args[0] as O, args[1] as O);
+    let stock = super::super::fun(rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.hasCompileError");
+    let failed = rt.call_borrowing(stock, args)?;
+    // Missing local IR only means failure after the compiler consumed its pending group.
+    if failed != 0 && super::super::file_build() && !rt.host.elab.is_null() && engine_environment(env)
+        && has_pending_group(rt, env, name)?
+    {
+        return Ok(0);
+    }
+    Ok(failed)
+}
+
+/// Identity of a source declaration whose code was requested in a temporary
+/// environment. A rollback can reuse the name, but each installation has its own slot.
+#[derive(Hash, PartialEq, Eq)]
+pub(super) struct Demand {
+    module: Name,
+    slot: usize,
+}
+
+fn local_demand<C: Core>(rt: &mut Rt<H<C>>, name: O) -> Option<Demand> {
+    let name = native_name(&mut rt.host, name);
+    let e = rt.host.elab();
+    if e.m.module_of(name).is_some() { return None; }
+    let slot = e.m.env().index_of(name)?;
+    Some(Demand { module: e.module, slot })
+}
+
+/// Resume requested groups still present at the producer's end. Temporary
+/// declarations that the command discarded are absent from that environment.
 pub(in crate::elab::lean_meta) fn demanded_names<C: Core>(rt: &mut Rt<H<C>>) -> R<O> {
     let demands = std::mem::take(&mut rt.host.exts.demanded_compilations);
     let mut names = Vec::new();
@@ -451,11 +479,13 @@ pub(in crate::elab::lean_meta) fn demanded_names<C: Core>(rt: &mut Rt<H<C>>) -> 
         let pending = State(rt.call_borrowing(f, &[env.0 as u64])? as O);
         for i in 0..unsafe { array_size(pending.0) } {
             let group = unsafe { array_get(pending.0, i) };
-            if !demands.contains_key(&(group as usize)) { continue; }
             let decls = unsafe { ctor_get(group, 0) };
-            names.extend((0..unsafe { array_size(decls) }).map(|k| unsafe {
-                State::retain(array_get(decls, k)).into_object()
-            }));
+            if (0..unsafe { array_size(decls) }).any(|k| {
+                let name = unsafe { array_get(decls, k) };
+                local_demand(rt, name).is_some_and(|key| demands.contains(&key))
+            }) {
+                names.push(State::retain(unsafe { array_get(decls, 0) }).into_object());
+            }
         }
     }
     Ok(lean_rt::prims::array::mk_array(&names))
@@ -468,20 +498,27 @@ pub(super) fn demand_runtime<C: Core>(rt: &mut Rt<H<C>>, env: O, opts: O, name: 
     if rt.host.elab.is_null() || !engine_environment(env) || !super::super::file_build() {
         return Ok(Ok(State::retain(env)));
     }
+    let module = rt.host.elab().module;
     realize::with_environment(rt, env, |rt| {
+        let local = local_demand(rt, name).filter(|demand| demand.module == module);
         let native = native_name(&mut rt.host, name);
         let pending = if rt.host.elab().m.module_of(native).is_none() {
-            pending_group(rt, env, name)?.is_some()
+            has_pending_group(rt, env, name)?
         } else {
             pending_producer(rt, name).is_some()
         };
-        if !pending { return Ok(Ok(State::retain(env))); }
+        if !pending {
+            if let Some(demand) = local { rt.host.exts.demanded_compilations.insert(demand); }
+            return Ok(Ok(State::retain(env)));
+        }
         let resume = super::super::fun(rt, "Leap.resumeRuntimeCompilation");
         let args = [env as u64, name as u64, opts as u64, bx(0) as u64];
         let result = rt.call_borrowing(resume, &args)? as O;
         let result = State(est_value(rt, result, "demanded compilation")?);
         let payload = State::retain(unsafe { ctor_get(result.0, 0) });
-        Ok(if unsafe { tag(result.0) } == 0 { Err(payload) } else { Ok(payload) })
+        if unsafe { tag(result.0) } == 0 { return Ok(Err(payload)); }
+        if let Some(demand) = local { rt.host.exts.demanded_compilations.insert(demand); }
+        Ok(Ok(payload))
     })
 }
 
@@ -497,9 +534,9 @@ fn resume_compilation<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
         let env = State::retain(env);
         let result = State(rt.fallback(args)? as O);
         if unsafe { tag(result.0) } == 0 && env.0 != get_env()
-            && let Some(group) = pending_group(rt, env.0, name)?
+            && let Some(demand) = local_demand(rt, name)
         {
-            rt.host.exts.demanded_compilations.insert(group.0 as usize, group);
+            rt.host.exts.demanded_compilations.insert(demand);
         }
         return Ok(result.into_object() as u64);
     };
