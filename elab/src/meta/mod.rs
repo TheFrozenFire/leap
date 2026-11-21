@@ -5,6 +5,7 @@ pub mod aux;
 pub mod binding;
 pub mod realize;
 pub mod defeq;
+pub(crate) mod diagnostics;
 pub mod discr;
 pub mod fvbound;
 pub mod infer;
@@ -944,6 +945,7 @@ pub struct Meta {
     /// then holds only while no assignment changes. Every cache keyed on metavariable-free terms must respect it, as
     /// a let variable reaches a later assignment through its value.
     whnf_let_mvar: bool,
+    pub(crate) reduction_diagnostics: diagnostics::Reduction,
     /// Inside match reduction below default transparency (Lean's `canUnfoldAtMatcher`).
     pub at_matcher: bool,
     /// Lean's `Meta.Context.customCanUnfoldPredicate?`: whether a definition may be unfolded, in place of the
@@ -1141,6 +1143,7 @@ impl Meta {
             zeta_stash: [None, None],
             zeta_tracked: None,
             whnf_let_mvar: false,
+            reduction_diagnostics: Default::default(),
             at_matcher: false,
             can_unfold_custom: None,
             lean_fresh: 0,
@@ -1218,6 +1221,7 @@ impl Meta {
     pub fn reset(&mut self) {
         self.checkpoint_tables.take();
         self.lasting_persist();
+        self.reduction_diagnostics = Default::default();
         self.aux.clear();
         self.opts = self.project_opts;
         self.fvars.truncate(1);

@@ -148,6 +148,7 @@ pub trait Core: 'static {
     fn exit_entries(&mut self, saved: EntriesSaved);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
+    fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction;
     fn cfg_mut(&mut self) -> &mut Cfg;
     /// Periodic checks of Lean's heartbeat budget and the native recursion stack.
     fn tick(&mut self) -> bool;
@@ -679,6 +680,9 @@ impl Core for Meta {
     }
     fn opts_mut(&mut self) -> &mut Opts {
         &mut self.opts
+    }
+    fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction {
+        &mut self.reduction_diagnostics
     }
     fn cfg_mut(&mut self) -> &mut Cfg {
         &mut self.cfg

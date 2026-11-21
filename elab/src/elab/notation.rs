@@ -492,15 +492,19 @@ impl<C: Core> Elab<C> {
         let value = self.text(&stx.arg(3)).trim().to_string();
         let saved = *self.m.opts();
         self.m.opts_mut().set(&name, &value);
+        let report_diagnostics = name == "diagnostics";
         self.scope.options.push((name, value));
         let mut depth = self.m.recursion_depth();
         depth.limit = None;
         let outer_depth = self.m.replace_recursion_depth(depth);
-        let r = self.elab_term(&stx.arg(5), expected, true, true);
+        let mut result = self.elab_term(&stx.arg(5), expected, true, true);
+        if report_diagnostics && let Err(error) = self.report_reduction_diagnostics() {
+            result = Err(error);
+        }
         self.m.replace_recursion_depth(outer_depth);
         self.scope.options.pop();
         *self.m.opts_mut() = saved;
-        r
+        result
     }
 
     fn elab_default_or_of_nonempty(&mut self, expected: Option<Expr>) -> R<Expr> {
