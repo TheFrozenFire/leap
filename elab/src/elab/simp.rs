@@ -231,6 +231,8 @@ pub struct LocalThm {
 enum RewriteArity {
     Extra(u32),
     Root(u32),
+    /// `Simp.tryTheorem?` tries the whole application, then its prefix of the equation's arity.
+    TryExtra(Name),
 }
 
 /// What `simp` rewrites with, and its state during one call.
@@ -999,8 +1001,7 @@ impl<C: Core> Elab<C> {
                 let proof = LocalProof::Const(eqn);
                 let rfl = self.rfl_or_backward(self.m.info().defeq.contains(&eqn), proof);
                 let origin = super::simp_stats::Origin::decl(eqn);
-                self.record_tried_simp_theorem(ctx, &origin);
-                if let Some(result) = self.try_theorem(ctx, e, proof, false, rfl, 0)? {
+                if let Some(result) = self.try_theorem_with_arity(ctx, e, proof, false, rfl, RewriteArity::TryExtra(eqn))? {
                     self.record_simp_theorem(ctx, origin);
                     if ctx.ground_trace == Some(true) {
                         self.capture_trace(GROUND_TRACE, &[TracePart::Text("unfolded, "), TracePart::Expr(e),
@@ -2766,57 +2767,71 @@ impl<C: Core> Elab<C> {
         let ty = self.m.instantiate_mvars(ty);
         let ty = self.m.whnf(ty);
         let Some((_, lhs, rhs0, _)) = self.eq_parts(ty) else { return Ok(None) };
+        let mut attempt = |me: &mut Self, extra: usize| -> R<Option<(SRes, Vec<Expr>)>> {
+            if let RewriteArity::TryExtra(name) = arity {
+                me.record_tried_simp_theorem(ctx, &super::simp_stats::Origin::decl(name));
+            }
+            let (e, extra_args) = if extra == 0 {
+                (e, Vec::new())
+            } else {
+                let (f, args) = me.m.st_ref().app_args(e);
+                let Some(split) = args.len().checked_sub(extra) else { return Ok(None) };
+                (me.m.st().apps(f, &args[..split]), args[split..].to_vec())
+            };
+            let ok = me.simp_def_eq(&ctx.cfg, lhs, e)?;
+            if me.trace_simp {
+                eprintln!("  try {} =?= {} : {}", me.show(lhs), me.show(e), ok);
+            }
+            if !ok {
+                me.simp_last_unify_failed = true;
+                return Ok(None);
+            }
+            let args_ok = me.synthesize_args(ctx, &ms, &bis)?;
+            // Discharging may have run simp again, which sets the flag for its own theorems.
+            me.simp_last_unify_failed = false;
+            if !args_ok {
+                return Ok(None);
+            }
+            let rhs = me.m.instantiate_mvars(rhs0);
+            // `Simp.tryTheoremCore`: a theorem's `binderNameHint`s resolved in its instance.
+            let hint = me.m.n("binderNameHint");
+            let rhs = if me.mentions_any(ty, &[hint]) { me.resolve_binder_name_hint(rhs) } else { rhs };
+            let e_i = me.m.instantiate_mvars(e);
+            if e_i == rhs {
+                return Ok(None);
+            }
+            if perm && !me.ac_lt(rhs, e)? {
+                return Ok(None);
+            }
+            // `useImplicitDefEqProof`.
+            let proof = if rfl && ctx.cfg.implicit_def_eq_proofs {
+                None
+            } else {
+                let p = me.m.st().apps(val, &ms);
+                let p = me.m.instantiate_mvars(p);
+                if me.has_assignable_mvar(p) {
+                    return Ok(None);
+                }
+                Some(p)
+            };
+            if me.has_assignable_mvar(rhs) {
+                return Ok(None);
+            }
+            Ok(Some((SRes { expr: rhs, proof }, extra_args)))
+        };
         let extra = match arity {
             RewriteArity::Extra(argc) => argc as usize,
             RewriteArity::Root(argc) => (argc as usize).saturating_sub(self.m.st_ref().app_args(lhs).1.len()),
-        };
-        let (e, extra_args) = if extra == 0 {
-            (e, Vec::new())
-        } else {
-            let (f, args) = self.m.st_ref().app_args(e);
-            let Some(split) = args.len().checked_sub(extra) else { return Ok(None) };
-            (self.m.st().apps(f, &args[..split]), args[split..].to_vec())
-        };
-        let ok = self.simp_def_eq(&ctx.cfg, lhs, e)?;
-        if self.trace_simp {
-            eprintln!("  try {} =?= {} : {}", self.show(lhs), self.show(e), ok);
-        }
-        if !ok {
-            self.simp_last_unify_failed = true;
-            return Ok(None);
-        }
-        let args_ok = self.synthesize_args(ctx, &ms, &bis)?;
-        // Discharging may have run simp again, which sets the flag for its own theorems.
-        self.simp_last_unify_failed = false;
-        if !args_ok {
-            return Ok(None);
-        }
-        let rhs = self.m.instantiate_mvars(rhs0);
-        // `Simp.tryTheoremCore`: a theorem's `binderNameHint`s resolved in its instance.
-        let hint = self.m.n("binderNameHint");
-        let rhs = if self.mentions_any(ty, &[hint]) { self.resolve_binder_name_hint(rhs) } else { rhs };
-        let e_i = self.m.instantiate_mvars(e);
-        if e_i == rhs {
-            return Ok(None);
-        }
-        if perm && !self.ac_lt(rhs, e)? {
-            return Ok(None);
-        }
-        // `useImplicitDefEqProof`.
-        let proof = if rfl && ctx.cfg.implicit_def_eq_proofs {
-            None
-        } else {
-            let p = self.m.st().apps(val, &ms);
-            let p = self.m.instantiate_mvars(p);
-            if self.has_assignable_mvar(p) {
-                return Ok(None);
+            RewriteArity::TryExtra(_) => {
+                let result = attempt(self, 0)?;
+                if result.is_some() { return Ok(result); }
+                let st = self.m.st_ref();
+                let extra = st.app_args(e).1.len().saturating_sub(st.app_args(lhs).1.len());
+                if extra == 0 { return Ok(None); }
+                extra
             }
-            Some(p)
         };
-        if self.has_assignable_mvar(rhs) {
-            return Ok(None);
-        }
-        Ok(Some((SRes { expr: rhs, proof }, extra_args)))
+        attempt(self, extra)
     }
 
     fn smallest_ill_typed(&mut self, p: Expr) -> Expr {
