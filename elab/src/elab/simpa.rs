@@ -20,7 +20,7 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         self.enter_goal(g);
         let result = (|| {
-            let mut ctx = self.simp_ctx(rest.arg(2).nargs() != 0, &rest.arg(0), &args, super::simp_args::SimpKind::Simp)?;
+            let mut ctx = self.simp_ctx(rest.arg(2).nargs() != 0, &rest.arg(0), &args, super::simp_args::SimpKind::Simp, goals)?;
             ctx.disch = Self::discharger(&rest.arg(1));
             ctx.cfg.auto_unfold |= stx.arg(2).nargs() != 0;
             ctx.cfg.fail_if_unchanged = false;

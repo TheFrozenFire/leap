@@ -38,7 +38,7 @@ impl<C: Core> Elab<C> {
 
     fn realize_congr_simp_core(&mut self, f: Expr) -> R<()> {
         let E::Const(c, _) = self.m.st_ref().get(f) else { return Ok(()) };
-        if self.m.info().matchers.contains_key(&c) {
+        if self.m.info().matchers.contains_key(&c) || !self.can_realize_for(c) {
             return Ok(());
         }
         let name = self.m.st().names.str(c, "congr_simp");

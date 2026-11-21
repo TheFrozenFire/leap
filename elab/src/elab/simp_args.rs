@@ -329,6 +329,46 @@ impl<C: Core> Elab<C> {
         Ok(entries)
     }
 
+    /// Lean's `elabSimpLocals`: current-file definitions, apart from internal details
+    /// and instance-reducible definitions.
+    pub(super) fn add_simp_locals(&mut self, ctx: &mut SimpCtx, dsimp: bool) {
+        use crate::name::Part;
+        let env = self.m.env();
+        let names = &self.m.st_ref().names;
+        let mut seen = rustc_hash::FxHashSet::default();
+        let candidates: Vec<_> = env.since(env.imported_len()).filter_map(|c| {
+            let n = c.name;
+            if !matches!(c.kind, crate::env::Kind::Def { .. }) || self.m.module_of(n).is_some()
+                || self.m.info().red(n) == crate::info::Red::InstanceReducible
+            {
+                return None;
+            }
+            if !names.is_private(n) {
+                let parts = names.parts(n);
+                if parts.iter().any(|part| match *part {
+                    Part::Num(_) => true,
+                    Part::Str(s) => names.sym_str(s).starts_with('_'),
+                }) || names.last_str(n).is_some_and(|s| {
+                    ["eq_", "match_", "proof_", "omega_"].iter().any(|prefix| {
+                        s.strip_prefix(*prefix).is_some_and(|suffix| suffix.bytes().all(|c| c.is_ascii_digit() || c == b'_'))
+                    })
+                }) {
+                    return None;
+                }
+            }
+            (self.m.find(n).is_some_and(|live| std::ptr::eq(c, live)) && seen.insert(n)).then_some(n)
+        }).collect();
+        for c in candidates {
+            if dsimp {
+                ctx.unfold.insert(c);
+            } else if let Ok(entries) = self.mk_simp_entry_of_decl_to_unfold(c) {
+                for entry in entries {
+                    self.apply_simp_entry(ctx, entry);
+                }
+            }
+        }
+    }
+
     /// Lean's `getOriginalConstKind? env c == some .defn`: a definition, though the environment may show it as an
     /// axiom (its body not exposed).
     fn original_kind_is_def(&mut self, c: Name) -> bool {

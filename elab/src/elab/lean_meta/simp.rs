@@ -405,28 +405,98 @@ fn unmapped<T>(why: &str) -> Result<T, String> {
     Err(why.to_string())
 }
 
-/// `Simp.Config` (three object fields, then a byte per `Bool` field): the native configuration.
-fn config(cfg: O, max_discharge: u32) -> Result<SimpCfg, String> {
-    let b = |i: usize| unsafe { *ctor_scalar(cfg, 3, i) };
-    // Fields the native simp has no counterpart for, at their defaults.
-    for (i, d, n) in [(6, 0, "etaStruct"), (14, 0, "ground"), (17, 1, "index"), (24, 1, "bitVecOfNat")] {
-        if b(i) != d {
-            return Err(format!("config {n}"));
-        }
-    }
-    let reductions = [3, 4, 5, 7, 8].map(b);
-    let neutral = match reductions {
-        [1, 1, 1, 1, 1] => {
-            if b(19) != 1 || b(21) != 1 || b(22) != 1 {
-                return unmapped("config zetaUnused, zetaHave or letToHave");
-            }
-            false
-        }
-        [0, 0, 0, 0, 0] => true,
-        _ => return unmapped("config reductions"),
+/// User options elaborated by Lean's `elabSimpConfig`, retained for simproc callbacks.
+pub struct LeanSimpOptions(env::State);
+
+// Lean's Config has three object fields and one scalar byte per remaining field.
+macro_rules! simp_config_scalars {
+    ($apply:ident, $cfg:ident, $raw:ident) => {
+        $apply!($cfg, $raw,
+            0 contextual, 1 memoize, 2 single_pass, 3 zeta, 4 beta, 5 eta,
+            7 iota, 8 proj, 9 decide, 10 arith, 11 auto_unfold, 12 dsimp,
+            13 fail_if_unchanged, 14 ground, 15 unfold_partial_app, 16 zeta_delta,
+            17 index, 18 implicit_def_eq_proofs, 19 zeta_unused, 20 catch_runtime,
+            21 zeta_have, 22 let_to_have, 23 congr_consts, 24 bit_vec_of_nat,
+            25 warn_exponents, 26 suggestions, 27 locals, 28 instances);
     };
-    let max_steps = nat_value(unsafe { ctor_get(cfg, 0) }).and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
-    Ok(SimpCfg { max_steps, single_pass: b(2) == 1, max_discharge_depth: max_discharge, implicit_def_eq_proofs: b(18) == 1, congr_consts: b(23) == 1, dsimp: b(12) == 1, instances: b(28) == 1, fail_if_unchanged: b(13) == 1, zeta_delta: b(16) == 1, zeta_unused: b(19) == 1, neutral, iota: b(7) == 1, contextual: b(0) == 1, unfold_partial_app: b(15) == 1, auto_unfold: b(11) == 1, decide: b(9) == 1, arith: b(10) == 1 })
+}
+
+fn read_config(raw: O) -> SimpCfg {
+    let nat = |i| nat_value(unsafe { ctor_get(raw, i) }).and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
+    let mut cfg = SimpCfg {
+        max_steps: nat(0),
+        max_discharge_depth: nat(1),
+        eta_struct: unsafe { *ctor_scalar(raw, 3, 6) },
+        max_suggestions: unsafe {
+            let value = ctor_get(raw, 2);
+            (!is_scalar(value)).then(|| {
+                nat_value(ctor_get(value, 0)).and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX)
+            })
+        },
+        ..Default::default()
+    };
+    macro_rules! read {
+        ($cfg:ident, $raw:ident, $($at:literal $field:ident),*) => {
+            $( $cfg.$field = unsafe { *ctor_scalar($raw, 3, $at) != 0 }; )*
+        };
+    }
+    simp_config_scalars!(read, cfg, raw);
+    cfg
+}
+
+fn lean_config(cfg: &SimpCfg) -> O {
+    let raw = unsafe {
+        let o = alloc_ctor(0, 3, 29);
+        ctor_set(o, 0, bx(cfg.max_steps as usize));
+        ctor_set(o, 1, bx(cfg.max_discharge_depth as usize));
+        ctor_set(o, 2, opt(cfg.max_suggestions.map(|n| bx(n as usize))));
+        *ctor_scalar(o, 3, 6) = cfg.eta_struct;
+        o
+    };
+    macro_rules! write {
+        ($cfg:ident, $raw:ident, $($at:literal $field:ident),*) => {
+            $( unsafe { *ctor_scalar($raw, 3, $at) = u8::from($cfg.$field) }; )*
+        };
+    }
+    simp_config_scalars!(write, cfg, raw);
+    raw
+}
+
+impl<C: Core> Elab<C> {
+    pub(in crate::elab) fn elab_simp_config(
+        &mut self, stx: &crate::syntax::Syntax, goals: &[u32], kind: crate::elab::simp_args::SimpKind,
+    ) -> crate::meta::R<(SimpCfg, Option<LeanSimpOptions>)> {
+        use crate::elab::simp_args::SimpKind;
+        use crate::meta::Ex;
+        let mut cfg = SimpCfg { contextual: kind == SimpKind::SimpAll, ..Default::default() };
+        let mut user = None;
+        if stx.arg(0).nargs() != 0 {
+            let meta = super::Meta::<C>::get().ok_or_else(|| Ex::error("simp configuration requires the Lean meta layer"))?;
+            let rt = &mut meta.rt;
+            let caller = std::mem::replace(&mut rt.host.elab, self);
+            let roots: Vec<_> = goals.iter().map(|&g| self.m.st().mvar(g)).collect();
+            let recover = self.tactic_recover as u64;
+            let kind = match kind { SimpKind::Simp => 0, SimpKind::SimpAll => 1, SimpKind::DSimp => 2 };
+            let lctx = self.m.lctx();
+            let result = super::messages::run_frame(rt, stx, lctx, &roots, |rt, spec| {
+                let f = super::fun(rt, "Leap.elabSimpConfig");
+                let stx = env::State(super::syntax::to_lean(&mut rt.host, stx));
+                let goals = env::State(super::lean_goals(&mut rt.host, goals));
+                rt.call_borrowing(f, &[spec as u64, stx.0 as u64, goals.0 as u64, kind, recover, bx(0) as u64])
+            });
+            rt.host.elab = caller;
+            self.m.set_lctx(lctx);
+            let value = result.map_err(|t| Ex::error(t.0))?;
+            cfg = read_config(unsafe { ctor_get(value.0, 0) });
+            user = Some(LeanSimpOptions(env::State::retain(unsafe { ctor_get(value.0, 1) })));
+        }
+        cfg.instances |= self.m.opts().dsimp_instances;
+        if cfg.arith {
+            let support = self.m.n("Nat.Internal.Linear.ExprCnstr.eq_of_toNormPoly_eq");
+            cfg.arith = self.m.find(support).is_some();
+        }
+        Ok((cfg, user))
+    }
 }
 
 /// The closure's function name, when `c` is one with `fixed` arguments.
@@ -775,10 +845,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return main_ir(rt, a, "inDSimp".into());
     }
     let max_discharge = unsafe { *(ctor_scalar(context, 10, 0) as *const u32) };
-    let cfg = match config(unsafe { ctor_get(context, 0) }, max_discharge) {
-        Ok(cfg) => cfg,
-        Err(why) => return main_ir(rt, a, why),
-    };
+    let cfg = SimpCfg { max_discharge_depth: max_discharge, ..read_config(unsafe { ctor_get(context, 0) }) };
     // The context shared by the callbacks: `Simp.State` for them is a fresh reference to `s`.
     let sref = unsafe {
         inc(a[2] as O);
@@ -818,6 +885,8 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
     };
     let t = crate::instr::count();
+    m.ctx.steps = nat_value(unsafe { ctor_get(a[2] as O, 4) })
+        .and_then(|n| u32::try_from(n).ok()).unwrap_or(u32::MAX);
     // What the native simp adds for Lean code (`mkAuxLemma`) goes to the caller's environment.
     let outer_core = rt.host.core_state.replace(a[7] as O);
     // In the caller's options (`diagnostics` decides what the run counts).
@@ -859,9 +928,9 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let ro = lean_result(rt, res);
             // The state with what the run recorded (`recordSimpTheorem` and the diagnostic counters).
             inc(a[2] as O);
-            let [u, uc, tc, cc] = rec.expect("a successful run's records");
+            let [u, uc, tc, cc, bk, steps] = rec.expect("a successful run's records");
             let f = rt.find_str("Leap.simpStateWith").expect("Leap.simpStateWith");
-            let state = rt.call(f, &[a[2], u as u64, uc as u64, tc as u64, cc as u64])? as O;
+            let state = rt.call(f, &[a[2], u as u64, uc as u64, tc as u64, cc as u64, bk as u64, steps as u64])? as O;
             let pair = alloc_ctor(0, 2, 0);
             ctor_set(pair, 0, ro);
             ctor_set(pair, 1, state);
@@ -909,6 +978,45 @@ fn lean_origin<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped, o: &crate::elab::simp_sta
     }
 }
 
+pub(super) fn bad_key_entries<C: Core>(rt: &mut Rt<H<C>>, diag: &crate::elab::simp_stats::SimpDiag,
+    origin: impl Fn(&mut Rt<H<C>>, &crate::elab::simp_stats::Origin) -> O) -> O {
+    let entries: Vec<O> = diag.bad_keys.iter().map(|(o, keys, proof)| {
+        let origin = origin(rt, o);
+        let keys: Vec<O> = keys.iter().map(|&k| lean_discr_key(rt, k)).collect();
+        let proof = expr(&mut rt.host, *proof).into_raw();
+        let keys = lean_rt::prims::array::mk_array(&keys);
+        super::syntax::mk(0, &[origin, super::syntax::mk(0, &[keys, proof])])
+    }).collect();
+    lean_rt::prims::array::mk_array(&entries)
+}
+
+fn lean_discr_key<C: Core>(rt: &mut Rt<H<C>>, key: Key) -> O {
+    use super::syntax::{lean_name, mk};
+    use lean_rt::prims::num::{mk_nat, mk_nat_u64};
+    let name = |rt: &mut Rt<H<C>>, n| {
+        let o = lean_name(&mut rt.host, n);
+        inc(o);
+        o
+    };
+    match key {
+        Key::Star => bx(0),
+        Key::Other => bx(1),
+        Key::Arrow => bx(2),
+        Key::Const(n, a) => mk(4, &[name(rt, n), bx(a as usize)]),
+        Key::FVar(x, a) => mk(3, &[super::handles::fvar_name(&mut rt.host, x).into_raw(), bx(a as usize)]),
+        Key::Proj(n, i, a) => mk(6, &[name(rt, n), bx(i as usize), bx(a as usize)]),
+        Key::Str(n) => {
+            let text = rt.host.elab().m.st_ref().names.last_str(n).expect("a string key");
+            mk(2, &[mk(1, &[mk_string(text)])])
+        }
+        Key::Lit(n) => mk(2, &[mk(0, &[mk_nat_u64(n)])]),
+        Key::BigLit(id) => {
+            let (n, _) = rt.host.elab().m.info().big_lits.iter().find(|&(_, &v)| id == v).expect("a big literal key");
+            mk(2, &[mk(0, &[mk_nat(n.clone().into())])])
+        }
+    }
+}
+
 /// `(a, n)` (owned) of `a` (owned).
 fn pair_nat(a: O, n: u32) -> O {
     unsafe {
@@ -921,7 +1029,7 @@ fn pair_nat(a: O, n: u32) -> O {
 
 /// What the native run `m` recorded, as `Leap.simpStateWith`'s arguments after the state (owned): the theorems it
 /// used in order, and its used, tried and congruence counters.
-fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 4] {
+fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 6] {
     use lean_rt::prims::array::mk_array;
     let st = &m.ctx.stats;
     let used: Vec<O> = st.used.to_array().iter().map(|o| lean_origin(rt, m, o)).collect();
@@ -936,7 +1044,7 @@ fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 4] {
         inc(ln);
         pair_nat(ln, k)
     }).collect();
-    [mk_array(&used), used_counts, tried_counts, mk_array(&congr)]
+    [mk_array(&used), used_counts, tried_counts, mk_array(&congr), bad_key_entries(rt, &st.diag, |rt, o| lean_origin(rt, m, o)), bx(m.ctx.steps as usize)]
 }
 
 /// The native simp of `e` (borrowed) with the theorems `m` adds.
@@ -1006,7 +1114,11 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
             None => (None, Some(callback_thms_inputs(rt, unsafe { &*ctx }))),
         };
         let spec = env::State(super::frame::spec(rt, super::frame::FrameIn { lctx: c, roots: &[root], ref_stx: bx(0), command: false })?);
-        let config = simp_config(rt, unsafe { &(*ctx).cfg })?;
+        let config = lean_config(unsafe { &(*ctx).cfg });
+        let user = match unsafe { &(*ctx).user_config } {
+            Some(options) => options.0.clone(),
+            None => env::State(rt.call(rt.host.fns.options_empty, &[])? as O),
+        };
         let cached = match cached {
             Some(t) => unsafe {
                 inc(t);
@@ -1022,7 +1134,7 @@ fn native_callback<C: Core>(rt: &mut Rt<H<C>>, f: O, ctx: *mut SimpCtx, root: Ex
         };
         let initial_messages = super::messages::current(rt)?;
         let entry = rt.host.fns.simp_callback_env;
-        let args = [config as u64, cached as u64, mk as u64, spec.argument(rt, entry, 3), bx(0) as u64];
+        let args = [config as u64, user.argument(rt, entry, 1), cached as u64, mk as u64, spec.argument(rt, entry, 4), bx(0) as u64];
         let out = rt.call(entry, &args)? as O;
         drop(spec);
         // `EST.Out.ok (Except String (MethodsRef × Context × … × IO.Ref Core.State × SimpTheoremsArray))`.
@@ -1378,13 +1490,6 @@ pub(super) fn clear_simprocs_cache<C: Core>(rt: &mut Rt<H<C>>) {
     for (_, (o, _)) in rt.host.simprocs_cache.drain() {
         dec(o);
     }
-}
-
-/// The `Simp.Config` of a native run's configuration.
-fn simp_config<C: Core>(rt: &mut Rt<H<C>>, c: &SimpCfg) -> R<O> {
-    Ok(rt.call(rt.host.fns.simp_config, &[c.neutral as u64, c.implicit_def_eq_proofs as u64, c.dsimp as u64, c.fail_if_unchanged as u64, c.zeta_delta as u64,
-        c.zeta_unused as u64, c.iota as u64, c.contextual as u64, c.unfold_partial_app as u64, c.auto_unfold as u64, c.decide as u64, c.arith as u64, c.instances as u64, bx(c.max_steps as usize) as u64,
-        bx(c.max_discharge_depth as usize) as u64])? as O)
 }
 
 /// The native run a `SimpM` call with the methods `methods` continues: the innermost one whose callback received them.
