@@ -852,23 +852,29 @@ impl<C: Core> Elab<C> {
 
     /// `elabDoElem`: the element's macro expanded, its nested actions lifted, then its elaborator.
     fn elab_do_elem(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>, catch_postpone: bool) -> R<Expr> {
-        self.with_ref(stx, |me| match ctx.liveness {
-            CodeLiveness::DeadSyntactically => {
-                me.log_at(stx, super::log::Severity::Warning, "This `do` element and its control-flow region are dead code. Consider removing it.".into())?;
-                let ty = me.monad_app(ctx, ctx.block_ty);
-                let goal = me.m.new_mvar(ty, MKind::Natural);
-                let name = me.m.n("deadCode");
-                let id = me.mvar_id(goal);
-                me.m.set_mvar_user_name(id, name);
-                Ok(goal)
+        if !self.m.tick() {
+            return Err(self.m.limit_error("do element elaborator"));
+        }
+        self.with_ref(stx, |me| me.with_inc_rec_depth(|me| {
+            me.fresh_macro_scope();
+            match ctx.liveness {
+                CodeLiveness::DeadSyntactically => {
+                    me.log_at(stx, super::log::Severity::Warning, "This `do` element and its control-flow region are dead code. Consider removing it.".into())?;
+                    let ty = me.monad_app(ctx, ctx.block_ty);
+                    let goal = me.m.new_mvar(ty, MKind::Natural);
+                    let name = me.m.n("deadCode");
+                    let id = me.mvar_id(goal);
+                    me.m.set_mvar_user_name(id, name);
+                    Ok(goal)
+                }
+                CodeLiveness::DeadSemantically => {
+                    me.log_at(stx, super::log::Severity::Warning, "This `do` element and its control-flow region are dead code. Consider refactoring your code to remove it.".into())?;
+                    let live = DoCtx { liveness: CodeLiveness::Alive, ..ctx.clone() };
+                    me.elab_live_do_elem(&live, stx, dec, catch_postpone)
+                }
+                CodeLiveness::Alive => me.elab_live_do_elem(ctx, stx, dec, catch_postpone),
             }
-            CodeLiveness::DeadSemantically => {
-                me.log_at(stx, super::log::Severity::Warning, "This `do` element and its control-flow region are dead code. Consider refactoring your code to remove it.".into())?;
-                let live = DoCtx { liveness: CodeLiveness::Alive, ..ctx.clone() };
-                me.elab_live_do_elem(&live, stx, dec, catch_postpone)
-            }
-            CodeLiveness::Alive => me.elab_live_do_elem(ctx, stx, dec, catch_postpone),
-        })
+        }))
     }
 
     fn elab_live_do_elem(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>, catch_postpone: bool) -> R<Expr> {
@@ -959,22 +965,21 @@ impl<C: Core> Elab<C> {
         let Node::Node(k, args) = &*stx.0 else { return Ok(stx.clone()) };
         let k = *k;
         if k == self.k.choice {
-            let mut alts = Vec::new();
-            let mut first: Option<Vec<Syntax>> = None;
+            let mut alts = Vec::with_capacity(args.len());
+            let mut branch_lifts = Vec::with_capacity(args.len());
             for a in args {
                 let mut ls = Vec::new();
                 alts.push(self.expand_nested_actions_aux(base, in_quot, in_binder, a, &mut ls)?);
-                match &first {
-                    None => first = Some(ls),
-                    Some(f) if f.len() != ls.len() || !f.iter().zip(&ls).all(|(a, b)| a.struct_eq(b)) => {
-                        return self.with_ref(stx, |me| err(format!(
-                            "Cannot lift nested action `{}` over inconsistent syntax variants.\nConsider lifting out the binding manually.", me.text(stx)
-                        )));
-                    }
-                    _ => {}
-                }
+                branch_lifts.push(ls);
             }
-            lifts.extend(first.unwrap_or_default());
+            if let Some((first, rest)) = branch_lifts.split_first() {
+                if rest.iter().any(|ls| first.len() != ls.len() || !first.iter().zip(ls).all(|(a, b)| a.struct_eq(b))) {
+                    return self.with_ref(stx, |me| err(format!(
+                        "Cannot lift nested action `{}` over inconsistent syntax variants.\nConsider lifting out the binding manually.", me.text(stx)
+                    )));
+                }
+                lifts.extend(first.iter().cloned());
+            }
             return Ok(Syntax::with_info(Node::Node(k, alts), stx.1));
         }
         if self.nested_action_delimiter(k) {

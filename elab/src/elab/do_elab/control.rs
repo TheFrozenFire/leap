@@ -430,7 +430,7 @@ impl<C: Core> Elab<C> {
         for c in &catches {
             let c = if c.kind() == self.k.do_catch_match {
                 // `catch x => match x with alts`.
-                let x = Syntax::ident(self.fresh_user_name("x"));
+                let x = Syntax::ident(self.macro_scoped("x"));
                 let discr = Syntax::node(self.k.match_discr, vec![self.null(vec![]), x.clone()]);
                 let m = Syntax::node(self.k.do_match, vec![Syntax::atom("match"), self.null(vec![]), self.null(vec![]), self.null(vec![]), self.null(vec![discr]), Syntax::atom("with"), c.arg(1)]);
                 let seq = self.do_seq(vec![m]);
@@ -442,6 +442,10 @@ impl<C: Core> Elab<C> {
         }
         if let Some(fin) = fin {
             let beta = self.fresh_result_type(ctx);
+            let beta_id = self.mvar_id(beta);
+            let beta_name = self.m.n("β");
+            self.m.set_mvar_user_name(beta_id, beta_name);
+            self.register_hole_error(beta, &fin);
             let fail: DoK<C> = Rc::new(|_: &mut Self, _: &DoCtx<C>| err("This `do` block does not support `break`, `continue` or `return`."));
             let fail2 = fail.clone();
             let ret = ReturnCont { ty: ctx.ci.ret.ty, k: Rc::new(move |me: &mut Self, ctx: &DoCtx<C>, _: Expr| fail2(me, ctx)) };
@@ -463,17 +467,23 @@ impl<C: Core> Elab<C> {
     /// `elabDoCatch`: `tryCatch body (fun x => handler)`.
     fn elab_do_catch(&mut self, ctx: &DoCtx<C>, fw: &Forwarder<C>, body: Expr, c: &Syntax) -> R<Expr> {
         let mi = ctx.mi;
-        let x = match c.arg(1).ident_name() {
-            Some(n) => n,
-            None => self.fresh_user_name("x"),
-        };
+        let x = c.arg(1);
         let typed = c.arg(2).nargs() > 0;
-        let ty_stx = if typed { c.arg(2).arg(1) } else { self.do_hole() };
+        let ty_stx = if typed { c.arg(2).arg(1) } else {
+            Syntax::with_info(crate::syntax::Node::Node(self.k.hole, vec![Syntax::atom("_")]), x.synth_info())
+        };
+        let binder = Syntax::node(self.k.explicit_binder, vec![
+            Syntax::atom("("),
+            self.null(vec![x]),
+            self.null(vec![Syntax::atom(":"), ty_stx]),
+            self.null(vec![]),
+            Syntax::atom(")"),
+        ]);
         let seq = c.arg(4);
         let saved = self.m.lctx();
         let r = (|| {
-            let eps = self.elab_type(&ty_stx)?;
-            let xv = self.m.push_local(x, eps, None, BI::Default, false);
+            let xv = self.elab_binders(&[binder])?[0];
+            let eps = self.m.infer(xv)?;
             let ue = self.dec_level_of(eps)?;
             let catcher = if typed {
                 let cls = self.mk_const_app("MonadExceptOf", &[ue, mi.u, mi.v], &[eps, mi.m]);
