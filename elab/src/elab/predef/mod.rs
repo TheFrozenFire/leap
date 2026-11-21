@@ -175,6 +175,11 @@ impl<C: Core> Elab<C> {
                 }
                 for p in &clique { self.warn_unused_termination_hints(&p.termination, "partial")?; }
             } else {
+                let mut clique = clique;
+                let marker = self.m.n("_recApp");
+                for predef in &mut clique {
+                    predef.value = self.m.st().hoist_app_annotation(predef.value, marker);
+                }
                 let reference = clique[0].ref_.clone();
                 let result = match self.with_ref(&reference, |me| me.elab_recursive_clique(&clique, target, &mut group)) {
                     Ok(result) => { group.recursive = true; result },
@@ -226,7 +231,7 @@ impl<C: Core> Elab<C> {
                         Err(crate::meta::Ex::Error(well_founded)) => {
                             use crate::meta::msg_data::MsgData;
                             let names = clique.iter().enumerate().flat_map(|(i, p)| {
-                                (i != 0).then_some(MsgData::Line).into_iter().chain([MsgData::ConstName(p.name)])
+                                (i != 0).then_some(MsgData::Line).into_iter().chain([MsgData::Name(p.name)])
                             }).collect();
                             return self.throw_msg(crate::md!("fail to show termination for",
                                 MsgData::indent_d(MsgData::Compose(names)), "\nwith errors\n",

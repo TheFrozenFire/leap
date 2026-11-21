@@ -1009,7 +1009,7 @@ def throwDefEqAttr (privateCheck : Bool) (lhs rhs : Expr) : MetaM Unit := do
       not definitionally equal to the right-hand side{indentExpr rhs}"
     if privateCheck then
       return msg ++ .note m!"This theorem is exported from the current module. \
-        This requires that all definitions that need to be unfolded to prove the theorem must be exposed."
+        This requires that all definitions that need to be unfolded to prove this theorem must be exposed."
     return msg
   throwError explanation
 
