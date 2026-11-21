@@ -277,12 +277,10 @@ impl<'a, H: Host> Q<'a, H> {
                 if kind == "Lean.Parser.Term.fun" && self.is_fun_match_quot(stx) {
                     return self.fun_match_alts(stx);
                 }
-                // Equations with quotation patterns become a term `match` (`expandMatchAltsIntoMatch`), a syntax
-                // match there (`expand_syntax_match`): their patterns stay as written.
-                if kind == "Lean.Parser.Term.matchAltsWhereDecls" && arg(&arg(stx, 0), 0).args().iter().any(|alt| self.has_quot_pat(alt)) {
-                    let mut a = vec![self.conv_do_match_alts(&args[0], false)?];
-                    a.extend(args[1..].iter().map(|x| self.conv(x)).collect::<R<Vec<_>>>()?);
-                    return Ok(Syntax::node(*k, a));
+                // Equation alternatives can become a term `match` during elaboration, including in
+                // local declarations. Preserve quotation patterns for that match's syntax elaborator.
+                if kind == "Lean.Parser.Term.matchAlts" && arg(stx, 0).args().iter().any(|alt| self.has_quot_pat(alt)) {
+                    return self.conv_match_alts(stx, false);
                 }
                 // A `do` `match`'s patterns are the `do` elaborator's, which makes a syntax match of them a term
                 // `match` (`expand_syntax_match`).
@@ -311,7 +309,7 @@ impl<'a, H: Host> Q<'a, H> {
                     let last = args.len() - 1;
                     let mut a = args[..last].iter().map(|x| self.conv(x)).collect::<R<Vec<_>>>()?;
                     let syntax_match = arg(&args[last], 0).args().iter().any(|alt| self.has_quot_pat(alt));
-                    a.push(self.conv_do_match_alts(&args[last], syntax_match)?);
+                    a.push(self.conv_match_alts(&args[last], syntax_match)?);
                     return Ok(Syntax::node(*k, a));
                 }
                 let a = args.iter().map(|x| self.conv(x)).collect::<R<Vec<_>>>()?;
@@ -796,8 +794,8 @@ impl<'a, H: Host> Q<'a, H> {
         Some(discrs.and_then(|ds| self.compile_alts(ds, &alts)))
     }
 
-    /// Preserve the patterns and, for a syntax match, its delayed alternative sequences.
-    fn conv_do_match_alts(&mut self, alts: &Stx, delay_rhs: bool) -> R<Syntax> {
+    /// Preserve patterns and any right-hand sides whose elaboration is delayed.
+    fn conv_match_alts(&mut self, alts: &Stx, delay_rhs: bool) -> R<Syntax> {
         let Stx::Node(_, k, args) = alts else { return self.conv(alts) };
         let mut out = Vec::new();
         for list in args.iter() {
