@@ -334,7 +334,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .hasTypeButIsExpected actual expected => mkHasTypeButIsExpectedMsg actual expected
   | .hint s => pure (.hint' s)
   | .exprArray es => pure (es : MessageData)
-  | .optionalExprArray es => pure (toMessageData es)
+  | .optionalExprArray es => pure (Lean.toMessageData es)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
