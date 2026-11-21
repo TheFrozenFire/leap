@@ -2018,15 +2018,13 @@ impl<C: Core> Elab<C> {
         } else if k == self.k.attribute {
             self.process_attribute(c)?;
         } else if k == self.k.set_option {
-            // `elabSetOption`: the option's name with its macro scopes erased.
-            let name = c.arg(1).ident_name().map(|n| {
-                let n = self.m.st().names.erase_macro_scopes(n);
-                self.m.st().names.display(n)
-            }).unwrap_or_default();
-            // The value is the node's last part (`set_option` ident ppSpace optionValue).
-            let value = self.text(&c.arg(c.nargs() - 1)).trim().to_string();
-            self.m.opts_mut().set(&name, &value);
-            self.scope.options.push((name, value));
+            // `elabSetOption`, Lean's: the option's declaration and its value's type checked, its info leaf, and the
+            // scope's options (taken up as the command's scopes); the engine reads its settings from them.
+            self.with_ref(c, |me| me.lean_builtin_command("Lean.Elab.Command.elabSetOption", "set_option", false, &c.to_stx()))?;
+            let options: Vec<(String, String)> = self.scope.options.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            for (key, value) in options {
+                self.m.opts_mut().set(&key, &value);
+            }
         } else {
             return Ok(false);
         }
