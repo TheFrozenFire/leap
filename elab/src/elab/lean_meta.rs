@@ -2944,6 +2944,22 @@ impl<C: Core> Elab<C> {
         result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
     }
 
+    pub(super) fn add_term_suggestion(
+        &mut self, keyword: &Stx, original: Stx, replacement: crate::expr::Expr,
+    ) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return err("term suggestions require the Lean meta layer") };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = messages::run_frame(rt, keyword, self.m.lctx(), &[replacement], |rt, spec| {
+            let original = env::State(syntax::to_lean(&mut rt.host, &original));
+            let replacement = handles::expr(&mut rt.host, replacement);
+            let f = fun(rt, "Leap.nativeTermSuggestion");
+            rt.call_borrowing(f, &[spec as u64, original.0 as u64, replacement.borrow().raw() as u64, bx(0) as u64])
+        });
+        rt.host.elab = caller;
+        result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
+    }
+
     /// `elabRewriteConfig` runs the registered configuration evaluators, including their
     /// completion info, field references and per-item error recovery.
     pub(super) fn rw_config(&mut self, cfg: &Stx, goals: &[u32]) -> R<super::tactic::RewriteConfig> {

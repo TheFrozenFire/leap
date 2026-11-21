@@ -35,6 +35,8 @@ impl<C: Core> Elab<C> {
             self.elab_term(&stx.arg(1), expected, true, true)
         } else if k == kk.wait_for_expected_type {
             self.elab_wait_for_expected_type(stx, expected)
+        } else if k == kk.show_term_impl {
+            self.elab_show_term(stx, expected)
         } else {
             return None;
         })
@@ -44,6 +46,16 @@ impl<C: Core> Elab<C> {
     fn elab_wait_for_expected_type(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         self.try_postpone_if_none_or_mvar(expected)?;
         self.elab_term(&stx.arg(1), expected, true, true)
+    }
+
+    /// Lean's `ShowTerm.elabShowTerm`.
+    fn elab_show_term(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let value = self.elab_ensuring(&stx.arg(1), expected)?;
+        self.synthesize(super::Postpone::No)?;
+        let suggestion = self.m.instantiate_mvars(value);
+        let suggestion = self.m.st().head_beta(suggestion);
+        self.add_term_suggestion(&stx.arg(0), self.get_ref().clone(), suggestion)?;
+        Ok(value)
     }
 
     /// Lean's `elabSorry`: a unique labeled `sorry` of the expected type, else of a fresh type.

@@ -895,6 +895,10 @@ def nativeTacticSuggestion (s : FrameSpec) (original : Syntax) (replacement : TS
   runFrame s do
     Meta.Tactic.TryThis.addSuggestion (← getRef) replacement (origSpan? := original)
 
+def nativeTermSuggestion (s : FrameSpec) (original : Syntax) (replacement : Expr) : IO (Out Unit) :=
+  runFrame s do
+    Meta.Tactic.TryThis.addTermSuggestion (← getRef) replacement (origSpan? := original)
+
 /-- Terms from native instance registration, in the telescope where the diagnostic arose. -/
 inductive InstanceDiagnostic where
   | nonClass (inst : Name) (target : Expr)

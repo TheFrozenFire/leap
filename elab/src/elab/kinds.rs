@@ -98,6 +98,7 @@ kinds! {
     wait_if_type_contains_mvar = "Lean.Parser.Term.waitIfTypeContainsMVar",
     wait_if_contains_mvar = "Lean.Parser.Term.waitIfContainsMVar",
     wait_for_expected_type = "Lean.Parser.Term.waitForExpectedType",
+    show_term_impl = "Lean.Parser.Term.showTermElabImpl",
     show = "Lean.Parser.Term.show",
     from_term = "Lean.Parser.Term.fromTerm",
     by_tactic = "Lean.Parser.Term.byTactic",
