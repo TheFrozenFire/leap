@@ -445,7 +445,12 @@ fn schedule<H: Host>(rt: &mut Rt<H>, task: Obj) -> R<()> {
         return Ok(());
     }
     if kind & SYNC == 0 {
-        rt.tasks.ready[action.field(2).unbox()].push_back(task);
+        let priority = action.field(2).unbox();
+        if priority == DEDICATED && !crate::prims::uv::inside_run() {
+            start_task(rt, task);
+        } else {
+            rt.tasks.ready[priority].push_back(task);
+        }
         return Ok(());
     }
     if let Err(error) = advance(rt, t) {
@@ -488,17 +493,29 @@ fn run_dropped_promises<H: Host>(rt: &mut Rt<H>) -> R<()> {
     Ok(())
 }
 
-/// Start the next ready task. A pure task whose only reference is the queue entry can be dropped.
+/// A pure task whose only reference is the queue entry can be dropped.
+fn start_task<H: Host>(rt: &mut Rt<H>, task: Obj) -> bool {
+    let t = task.borrow().raw();
+    if unsafe { (*t).rc == 1 && tag(*cell_fun(t)) & IO == 0 } {
+        return false;
+    }
+    spawn(rt, task.into_raw(), move |rt| advance(rt, t));
+    true
+}
+
+/// Start dedicated tasks enqueued by libuv callbacks, once the loop has returned.
+pub(crate) fn run_dedicated<H: Host>(rt: &mut Rt<H>) {
+    while let Some(task) = rt.tasks.ready[DEDICATED].pop_front() {
+        start_task(rt, task);
+    }
+}
+
 fn run_ready<H: Host>(rt: &mut Rt<H>) -> R<bool> {
     run_dropped_promises(rt)?;
     while let Some(task) = rt.tasks.ready.iter_mut().rev().find_map(VecDeque::pop_front) {
-        let t = task.borrow().raw();
-        let dropped = unsafe { (*t).rc == 1 && tag(*cell_fun(t)) & IO == 0 };
-        if dropped {
-            continue;
+        if start_task(rt, task) {
+            return Ok(true);
         }
-        spawn(rt, task.into_raw(), move |rt| advance(rt, t));
-        return Ok(true);
     }
     Ok(false)
 }
@@ -538,9 +555,6 @@ fn submit<H: Host>(rt: &mut Rt<H>, kind: u8, source: Obj, f: Obj, priority: usiz
     let task = o(cell(rt, TASK, std::ptr::null_mut(), action.into_raw()))?;
     if ready {
         schedule(rt, task.clone())?;
-        if priority == DEDICATED && kind & SYNC == 0 {
-            run_ready(rt)?;
-        }
     } else {
         wait_on(rt, source_raw, task.borrow().raw());
     }

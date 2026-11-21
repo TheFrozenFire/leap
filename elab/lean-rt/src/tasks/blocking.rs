@@ -31,6 +31,9 @@ pub fn blocking<H: Host, T: Send + 'static>(rt: &mut Rt<H>, f: impl FnOnce() -> 
     static NEXT_REQUEST: AtomicUsize = AtomicUsize::new(0);
     let request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
     let fiber = running(rt);
+    if rt.tasks.sched.fibers[fiber].as_ref().unwrap().io_request.is_some() {
+        return trap("a synchronous callback started a second blocking I/O request");
+    }
     let handle = uv::alloc_handle(UV_ASYNC);
     let status = unsafe { uv_async_init(uv::uv_loop(), handle, on_ended::<H>) };
     if status != 0 {

@@ -35,12 +35,16 @@ pub fn uv_loop() -> *mut uv_loop_t {
     unsafe { uv_default_loop() }
 }
 
+pub(crate) fn inside_run() -> bool {
+    CURRENT.with(|c| !c.get().is_null())
+}
+
 /// Run the event loop once (waiting for an event) if it has active handles or requests: whether it had.
 pub fn run_once<H: Host>(rt: &mut Rt<H>) -> R<bool> {
     if !USED.with(|u| u.get()) || unsafe { uv_loop_alive(uv_loop()) } == 0 {
         return Ok(false);
     }
-    if !CURRENT.with(|c| c.get()).is_null() {
+    if inside_run() {
         // libuv's loop does not run inside its own callbacks.
         return crate::interp::trap("a task blocked inside an event callback");
     }
@@ -49,7 +53,10 @@ pub fn run_once<H: Host>(rt: &mut Rt<H>) -> R<bool> {
     CURRENT.with(|c| c.set(previous));
     match FAILURE.with(|f| f.borrow_mut().take()) {
         Some(t) => Err(t),
-        None => Ok(true),
+        None => {
+            crate::tasks::run_dedicated(rt);
+            Ok(true)
+        }
     }
 }
 
