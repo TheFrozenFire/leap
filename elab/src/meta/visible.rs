@@ -240,21 +240,16 @@ impl Meta {
         self.environment_generation += 1;
         let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
         crate::elab::lean_meta::note_record(&self.st.names, r);
-        // The scope's local instances are the last instances; an instance of the environment goes before them.
-        let local = matches!(r, crate::record::Record::Instance { .. }).then(|| {
-            let local = self.local.applied.clone();
-            self.set_local_instances(&[]);
-            local
-        });
+        let rebuild = matches!(r, crate::record::Record::Instance { .. }) && self.local.local_count != 0;
+        if rebuild {
+            self.clear_local_instance_suffix();
+        }
         let first = self.info.instances.len();
         if self.info.add_record(&mut self.st.names, r, module) {
-            for i in first..self.info.instances.len() {
-                self.inst_trie.insert(self.info.inst_keys(i), i as u32);
+            for index in first..self.info.instances.len() {
+                self.index_instance_registration(index as u32);
             }
-            self.prepare_instance_indexes();
-            self.xcache.clear_answers();
-            self.xcands.clear();
-            self.synth.clear_scope_caches();
+            self.extend_instance_view(first, rebuild);
         }
         // Instance answers and candidates kept across declarations were found under the reducibility settings in force.
         if matches!(r, crate::record::Record::Reducibility { .. }) {
@@ -264,9 +259,6 @@ impl Meta {
         }
         if matches!(r, crate::record::Record::UnificationHint { .. }) {
             self.unification_hints_changed();
-        }
-        if let Some(local) = local {
-            self.set_local_instances(&local);
         }
     }
     /// A dependency's constant named `n` that the current module does not see belongs to its module for the kernel,
@@ -319,17 +311,14 @@ impl Meta {
         }
         // The view is over the environment's instances: the scope's local ones go first, and the next declaration
         // sets its own.
-        self.set_local_instances(&[]);
+        self.clear_local_instance_suffix();
         let modules = self.modules.as_ref().expect("modules");
         self.import_all_modules = modules.view(&visible).into_iter()
             .filter_map(|(n, _)| (n != module && visible.private(modules.index(n).expect("visible module"))).then_some(n)).collect();
         self.info.module_view(&self.st.names, modules, &visible);
         self.environment_generation += 1;
         self.visible = Some(visible);
-        self.inst_trie = std::mem::take(&mut self.info.inst_trie);
-        self.prepare_instance_indexes();
-        self.xcache.clear_answers();
-        self.xcands.clear();
+        self.initialize_instance_view();
     }
 }
 

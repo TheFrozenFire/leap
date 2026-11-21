@@ -578,7 +578,7 @@ impl<C: Core> Elab<C> {
                 self.lint_open_namespace(id, &resolved)?;
                 for ns in resolved {
                     self.scope.opens.push(OpenDecl::Simple(ns, Vec::new()));
-                    self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
+                    self.scope.open_namespace(ns, self.m.info());
                 }
             }
         } else if k == self.k.open_scoped {
@@ -586,7 +586,7 @@ impl<C: Core> Elab<C> {
                 let resolved = self.resolve_namespace_id(id)?;
                 self.lint_open_namespace(id, &resolved)?;
                 for ns in resolved {
-                    self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
+                    self.scope.open_namespace(ns, self.m.info());
                 }
             }
         } else if k == self.k.open_only {
@@ -605,7 +605,7 @@ impl<C: Core> Elab<C> {
             self.lint_open_namespace(&id, &[ns])?;
             let hidden: Vec<Name> = o.arg(2).args().iter().filter_map(|i| i.ident_name()).collect();
             self.scope.opens.push(OpenDecl::Simple(ns, hidden));
-            self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
+            self.scope.open_namespace(ns, self.m.info());
         } else if k == self.k.open_renaming {
             let id = o.arg(0);
             let ns = self.resolve_namespace_id(&id)?[0];
@@ -646,7 +646,7 @@ impl<C: Core> Elab<C> {
                 }
                 if what.contains("instance") {
                     for &n in targets.iter().flatten() {
-                        self.scope.erased_instances.push(n);
+                        self.scope.instance_event(self.m.info(), crate::info::InstanceScopeAction::Erase(n));
                     }
                 }
                 // Every other attribute's erasure is Lean's (`Attribute.erase`).
@@ -683,7 +683,7 @@ impl<C: Core> Elab<C> {
                     if local {
                         let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
                         for &n in targets.iter().flatten() {
-                            self.scope.local_instances.push((n, prio));
+                            self.scope.instance_event(self.m.info(), crate::info::InstanceScopeAction::Local(n, prio));
                         }
                     }
                     continue;
@@ -972,7 +972,7 @@ impl<C: Core> Elab<C> {
                 for p in self.m.st().names.parts(pre) {
                     self.scope.ns = self.m.st().names.mk(self.scope.ns, p);
                     let ns = self.scope.ns;
-                    self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
+                    self.scope.open_namespace(ns, self.m.info());
                     // `namespace A` registers it (`addNamespace`).
                     self.register_namespace(ns)?;
                 }

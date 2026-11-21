@@ -193,6 +193,10 @@ impl Info {
         let names = self.simp_sets.names().chain(self.simp_data.keys().copied().filter(|n| !self.simp_sets.contains_key(n)));
         names.filter_map(|n| self.simp_set(n))
     }
+    pub(crate) fn instance_record_count(&self) -> usize {
+        self.inst_keys.len()
+    }
+
     /// The discrimination tree keys of the `i`-th instance.
     pub fn inst_keys(&self, i: usize) -> &[crate::meta::discr::Key] {
         &self.inst_keys[i]

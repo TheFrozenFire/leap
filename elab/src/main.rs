@@ -382,8 +382,7 @@ pub fn load(env_dir: &str) -> meta::Meta {
     let data_names = st.names.len() as u32;
     let mut m = meta::Meta::new(st, env, info);
     m.data_names = data_names;
-    m.inst_trie = std::mem::take(&mut m.info.inst_trie);
-    m.prepare_instance_indexes();
+    m.initialize_instance_view();
     m.st.lv.checkpoint();
     m.st.ex.set_checkpoint();
     m

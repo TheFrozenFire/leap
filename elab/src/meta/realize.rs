@@ -187,23 +187,19 @@ impl Meta {
             }
         }
         let aux = if imported { super::aux::Snapshot::default() } else { self.aux.snapshot(&mut self.st) };
-        let (info, trie) = if imported && let (Some(modules), Some(visible)) = (&self.modules, &visible) {
-            let mut info = self.info.clone_module_view(&self.st.names, modules, visible, self.local.base);
-            let trie = std::mem::take(&mut info.inst_trie);
-            (info, trie)
+        let mut info = if imported && let (Some(modules), Some(visible)) = (&self.modules, &visible) {
+            self.info.clone_module_view(&self.st.names, modules, visible, self.local.base)
         } else {
-            let mut info = self.info.clone();
-            let mut trie = self.inst_trie.clone();
-            if imported {
-                for (j, keys) in self.local.entries.iter().enumerate().rev() {
-                    trie.pop(keys, (self.local.base + j) as u32);
-                }
-                info.instances.truncate(self.local.base);
-            }
-            (info, trie)
+            self.info.clone()
         };
-        let mut local = self.local.environment();
-        if imported { local.entries.clear(); }
+        let (trie, local) = if imported {
+            info.instances.truncate(self.local.base);
+            let mut local = super::localinst::LocalInsts::imported(&info);
+            local.base = info.instances.len();
+            (info.inst_trie.clone(), local)
+        } else {
+            (self.inst_trie.clone(), self.local.environment())
+        };
         let xcands = self.xcands.environment(info.instances.len());
         Environment {
             exporting: self.exporting,

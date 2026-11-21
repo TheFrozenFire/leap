@@ -104,13 +104,6 @@ impl Meta {
         let k = self.env.get(n).map_or(u32::MAX, |c| c.lparams.len() as u32);
         self.xcands.lparams.push(k);
     }
-    pub(super) fn pop_instance_lparams(&mut self) {
-        self.xcands.lparams.pop();
-    }
-    /// The number of instances whose universe parameters are counted.
-    pub(super) fn instance_lparams_len(&self) -> usize {
-        self.xcands.lparams.len()
-    }
     /// Count only the first `n` instances' universe parameters.
     pub(super) fn truncate_instance_lparams(&mut self, n: usize) {
         self.xcands.lparams.truncate(n);

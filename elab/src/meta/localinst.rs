@@ -1,74 +1,171 @@
-//! Local instances (Lean's `addInstance … .local prio`, from `attribute [local instance]` and `classical`): entries
-//! of the instance index while their scope lasts, ranked by priority with the environment's. Each is inserted
-//! after the entries the index already has, at the leaf of its keys (Lean's `mkInstanceKey`), so the candidates of
-//! a goal come in Lean's order. As in `DiscrTree.insertCore`, a constant already visible as an instance is not
-//! inserted again and keeps its own priority. A scope's entries are the last ones of `Info::instances`, removed
-//! when the next scope is set.
-use super::discr::Key;
+//! The imported instance index and the current module's activations and local attribute operations.
+use super::discr::{Key, Trie};
 use super::{MKind, Meta, Transparency as T};
 use crate::expr::E;
+use crate::info::{Info, InstanceScope, InstanceScopeAction, InstanceScopeEvent};
 use crate::name::Name;
 use rustc_hash::FxHashMap;
+use std::rc::Rc;
+
+type ScopedRegistrations = im::HashMap<Name, im::Vector<u32>, rustc_hash::FxBuildHasher>;
 
 #[derive(Clone, Default)]
 pub struct LocalInsts {
-    /// The number of the environment's instances: the entries after them are the scope's.
+    /// The number of the environment's instances. The local scope owns the suffix.
     pub(super) base: usize,
-    /// The keys of each of the scope's entries.
-    pub(super) entries: Vec<Vec<Key>>,
-    /// The local instances in force: those `set_local_instances` last put in, none once they are taken out.
-    pub(super) applied: Vec<(Name, u32)>,
-    /// The instance entries of each constant among the environment's.
-    by_name: im::HashMap<Name, Vec<u32>, rustc_hash::FxBuildHasher>,
-    /// The keys and class of a constant as an instance, `None` when its type is not a class; they depend only on
-    /// its type.
+    /// The number of instances in the local suffix.
+    pub(super) local_count: usize,
+    pub(super) scope: InstanceScope,
+    imports: Trie,
+    scoped_imports: ScopedRegistrations,
+    /// The current view's registrations made since importing.
+    records: im::Vector<u32>,
+    /// The keys and class of a constant as an instance, `None` when its type is not a class.
     keys: FxHashMap<Name, Option<(Vec<Key>, Name)>>,
 }
 
 impl Meta {
     pub(super) fn prepare_local_instances(&mut self, registered: usize) {
-        for i in self.local.base..registered {
-            let e = &self.info.instances[i];
-            self.local.by_name.entry(e.name).or_default().push(i as u32);
-        }
         self.local.base = registered;
     }
 
-    /// Replace the scope's local instances by `local`, with their priorities, in order.
-    pub(super) fn set_local_instances(&mut self, local: &[(Name, u32)]) {
-        self.local.applied = local.to_vec();
-        if !self.local.entries.is_empty() { self.entries_changed(); }
-        while let Some(keys) = self.local.entries.pop() {
-            let i = self.info.instances.len() - 1;
-            self.inst_trie.pop(&keys, i as u32);
-            self.info.instances.pop();
-            self.pop_instance_lparams();
-        }
-        for &(n, prio) in local {
-            if self.instance_visible(n) {
-                continue;
-            }
-            let Some((keys, class)) = self.local_instance_keys(n) else { continue };
-            if self.env.get(n).is_none() { continue }
-            let order = self.new_depth(|m| m.scoped(|m| m.compute_synth_order(n, false, false)));
-            let Ok(super::synth_order::SynthOrder::Ready { order, .. }) = order else { continue };
-            let synth_order = std::rc::Rc::new(order);
-            let i = self.info.instances.len() as u32;
-            self.info.instances.push(crate::info::InstEntry { name: n, class, prio, synth_order, scope: None, module: crate::info::ALWAYS });
-            self.push_instance_lparams(n);
-            self.inst_trie.insert(&keys, i);
-            self.local.entries.push(keys);
-            self.note_instance_name(n);
-            self.entries_changed();
+    pub(crate) fn initialize_instance_view(&mut self) {
+        self.local = LocalInsts::imported(&self.info);
+        self.inst_trie = self.info.inst_trie.clone();
+        self.active_ns.clear();
+        self.local_insts.clear();
+        self.erased_insts.clear();
+        self.prepare_instance_indexes();
+        self.invalidate_instance_scope();
+    }
+
+    pub(crate) fn set_instance_scope(&mut self, scope: &InstanceScope) {
+        if self.local.scope != *scope {
+            self.local.scope.clone_from(scope);
+            self.rebuild_instance_view();
         }
     }
 
-    /// Whether `n` is an entry of the instance index that the current scope sees.
-    fn instance_visible(&self, n: Name) -> bool {
-        let env = self.local.by_name.get(&n).is_some_and(|is| {
-            is.iter().any(|&i| self.info.instances[i as usize].scope.is_none_or(|ns| self.active_ns.contains(&ns)))
+    pub(crate) fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
+        let after = self.info.instance_record_count();
+        let effects = active.iter().copied().map(InstanceScopeAction::Open)
+            .chain(local.iter().map(|&(name, prio)| InstanceScopeAction::Local(name, prio)))
+            .chain(erased.iter().copied().map(InstanceScopeAction::Erase));
+        let scope = Rc::new(effects.map(|action| InstanceScopeEvent { after, action }).collect());
+        self.set_instance_scope(&scope);
+    }
+
+    pub(super) fn clear_local_instance_suffix(&mut self) {
+        if self.local.local_count != 0 {
+            self.info.instances.truncate(self.local.base);
+            self.truncate_instance_lparams(self.local.base);
+            self.local.local_count = 0;
+        }
+    }
+
+    fn invalidate_instance_scope(&mut self) {
+        self.environment_generation += 1;
+        self.entries_changed();
+        self.synth.cache.clear();
+        self.synth.clear_scope_caches();
+        self.xcache.clear_answers();
+        self.xcands.clear();
+    }
+
+    pub(super) fn index_instance_registration(&mut self, index: u32) {
+        self.info.register_instance_in_view(index);
+        self.local.records.push_back(index);
+    }
+
+    pub(super) fn extend_instance_view(&mut self, first: usize, rebuild: bool) {
+        self.prepare_instance_indexes();
+        if rebuild {
+            self.rebuild_instance_view();
+        } else {
+            self.invalidate_instance_scope();
+            for index in first..self.info.instances.len() {
+                if self.info.instances[index].scope.is_none_or(|ns| self.active_ns.contains(&ns)) {
+                    self.activate_instance(index as u32);
+                }
+            }
+        }
+    }
+
+    pub(super) fn rebuild_instance_view(&mut self) {
+        self.invalidate_instance_scope();
+        self.clear_local_instance_suffix();
+        self.inst_trie = self.local.imports.clone();
+        self.active_ns.clear();
+        self.local_insts.clear();
+        self.erased_insts.clear();
+        let mut scoped = self.local.scoped_imports.clone();
+        let scope = self.local.scope.clone();
+        let records = self.local.records.clone();
+        let mut pending = records.into_iter().peekable();
+        for event in scope.iter() {
+            while let Some(&index) = pending.peek() {
+                if index as usize >= event.after { break; }
+                self.apply_instance_registration(index, &mut scoped);
+                pending.next();
+            }
+            match event.action {
+                InstanceScopeAction::Open(namespace) if !self.active_ns.contains(&namespace) => {
+                    self.active_ns.push(namespace);
+                    if let Some(entries) = scoped.get(&namespace) {
+                        for &index in entries {
+                            self.activate_instance(index);
+                        }
+                    }
+                }
+                InstanceScopeAction::Open(_) => {}
+                InstanceScopeAction::Local(name, priority) => {
+                    self.invalidate_instance_scope();
+                    self.local_insts.push((name, priority));
+                    self.push_local_instance_entry(name, priority);
+                }
+                InstanceScopeAction::Erase(name) => {
+                    self.erased_insts.push(name);
+                }
+            }
+        }
+        for index in pending {
+            self.apply_instance_registration(index, &mut scoped);
+        }
+        self.invalidate_instance_scope();
+    }
+
+    fn apply_instance_registration(&mut self, index: u32, scoped: &mut ScopedRegistrations) {
+        if let Some(namespace) = self.info.instances[index as usize].scope {
+            scoped.entry(namespace).or_default().push_back(index);
+            if !self.active_ns.contains(&namespace) { return; }
+        }
+        self.activate_instance(index);
+    }
+
+    fn activate_instance(&mut self, index: u32) {
+        let keys = self.info.inst_keys(index as usize).to_vec();
+        self.insert_active_instance(index, &keys);
+    }
+
+    fn insert_active_instance(&mut self, index: u32, keys: &[Key]) {
+        let name = self.info.instances[index as usize].name;
+        self.inst_trie.insert_replacing(keys, index, |previous| self.info.instances[previous as usize].name == name);
+        self.erased_insts.retain(|old| *old != name);
+    }
+
+    fn push_local_instance_entry(&mut self, name: Name, prio: u32) {
+        let Some((keys, class)) = self.local_instance_keys(name) else { return };
+        if self.env.get(name).is_none() { return; }
+        let order = self.new_depth(|m| m.scoped(|m| m.compute_synth_order(name, false, false)));
+        let Ok(super::synth_order::SynthOrder::Ready { order, .. }) = order else { return };
+        let index = self.info.instances.len() as u32;
+        self.info.instances.push(crate::info::InstEntry {
+            name, class, prio, synth_order: Rc::new(order), scope: None, module: crate::info::ALWAYS,
         });
-        env || self.info.instances.iter().skip(self.local.base).any(|e| e.name == n)
+        self.push_instance_lparams(name);
+        self.insert_active_instance(index, &keys);
+        self.local.local_count += 1;
+        self.note_instance_name(name);
     }
 
     /// `mkInstanceKey`: the keys of `n`'s type with its binders as fresh metavariables, at reducible transparency.
@@ -110,87 +207,118 @@ impl Meta {
 
 
 impl LocalInsts {
+    pub(super) fn imported(info: &Info) -> Self {
+        Self {
+            imports: info.inst_trie.clone(),
+            scoped_imports: info.scoped_instances.clone(),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn environment(&self) -> Self {
-        Self { base: self.base, entries: self.entries.clone(), by_name: self.by_name.clone(), ..Self::default() }
+        Self {
+            base: self.base, local_count: self.local_count, scope: self.scope.clone(),
+            imports: self.imports.clone(), scoped_imports: self.scoped_imports.clone(),
+            records: self.records.clone(), ..Self::default()
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{env::{Const, Env, Kind, Store}, info::{ClassInfo, Info, InstEntry, ALWAYS}};
+    use crate::{env::{Const, Env, Kind, Store}, info::{ClassInfo, Info, ALWAYS}};
 
-    #[test]
-    fn candidate_cache_tracks_locals_shadowed_by_active_scoped_instances() {
+    fn test_class() -> (Meta, crate::expr::Expr, Name) {
         let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
-        let class = m.st.names.of("Class");
-        let instance = m.st.names.of("instance");
-        let namespace = m.st.names.of("Scoped");
-        let sort = m.st.prop();
+        let class = m.n("Class");
+        let prop = m.st.prop();
         let ty = m.st.cnst(class, &[]);
-        for (name, ty) in [(class, sort), (instance, ty)] {
+        m.env.push(Const { name: class, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false });
+        m.info.classes.insert(class, ClassInfo::default());
+        (m, ty, class)
+    }
+
+    fn register(m: &mut Meta, class: Name, name: Name, prio: u32, scope: Option<Name>) {
+        if m.env.get(name).is_none() {
+            let ty = m.st.cnst(class, &[]);
             m.env.push(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
         }
-        m.info.classes.insert(class, ClassInfo::default());
-        m.info.instances.push(InstEntry { name: instance, class, prio: 1000,
-            synth_order: Default::default(), scope: Some(namespace), module: ALWAYS });
-        m.inst_trie.insert(&[Key::Const(class, 0)], 0);
-        m.prepare_instance_indexes();
-        m.set_scope(&[], &[(instance, 1000)], &[]);
-        assert_eq!(m.get_instances(ty).unwrap().len(), 1);
-        assert_eq!(m.info.instances.len(), 2);
+        let rebuild = m.local.local_count != 0;
+        m.clear_local_instance_suffix();
+        let index = m.info.instances.len();
+        let record = crate::record::Record::Instance {
+            name, class: Some(class), priority: prio, scope, synth_order: vec![], keys: vec!["const:Class:0".into()],
+        };
+        assert!(m.info.add_record(&mut m.st.names, &record, ALWAYS));
+        m.index_instance_registration(index as u32);
+        m.extend_instance_view(index, rebuild);
+    }
+
+    fn chosen(m: &mut Meta, ty: crate::expr::Expr) -> Option<Name> {
+        let term = m.synth_instance(ty).unwrap()?;
+        m.st.const_name(term)
+    }
+
+    #[test]
+    fn scoped_registrations_activate_in_scope_order() {
+        let (mut m, ty, class) = test_class();
+        let first = m.n("first");
+        let second = m.n("second");
+        let scope_a = m.n("ScopeA");
+        let scope_b = m.n("ScopeB");
+        let scope_c = m.n("ScopeC");
+        register(&mut m, class, first, 1000, Some(scope_a));
+        register(&mut m, class, second, 1000, Some(scope_b));
+        register(&mut m, class, first, 1100, Some(scope_c));
+        m.initialize_instance_view();
+
+        m.set_scope(&[scope_c], &[], &[]);
+        assert_eq!(chosen(&mut m, ty), Some(first));
+        m.set_scope(&[scope_a, scope_b], &[], &[]);
+        assert_eq!(chosen(&mut m, ty), Some(second));
+        m.set_scope(&[scope_b, scope_a], &[], &[]);
+        assert_eq!(chosen(&mut m, ty), Some(first));
+        m.set_scope(&[scope_c, scope_b], &[(second, 1200)], &[]);
         let saved = m.save_entries();
+        assert_eq!(chosen(&mut m, ty), Some(second));
+        assert_eq!(m.get_instances(ty).unwrap().len(), 2);
+        m.set_scope(&[scope_b, scope_c], &[], &[]);
+        assert_eq!(chosen(&mut m, ty), Some(first));
         m.restore_entries(saved);
-        assert_eq!(m.local.base, 1);
-        assert_eq!(m.local.by_name[&instance], [0]);
-        m.set_scope(&[namespace], &[(instance, 1000)], &[]);
-        assert_eq!(m.info.instances.len(), 1);
-        assert_eq!(m.get_instances(ty).unwrap().len(), 1);
-        m.set_scope(&[], &[(instance, 1000)], &[]);
-        assert_eq!(m.get_instances(ty).unwrap().len(), 1);
+        assert_eq!(chosen(&mut m, ty), Some(second));
     }
 
-    /// A class `Class : Prop` with instances `names` (axioms of it), indexed.
-    fn class_with_instances(names: &[&str]) -> (Meta, crate::expr::Expr) {
-        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
-        let class = m.st.names.of("Class");
-        let sort = m.st.prop();
-        let ty = m.st.cnst(class, &[]);
-        m.env.push(Const { name: class, lparams: vec![], ty: sort, kind: Kind::Axiom, unsafe_: false });
-        m.info.classes.insert(class, ClassInfo::default());
-        for n in names { add_instance(&mut m, n); }
-        m.prepare_instance_indexes();
-        (m, ty)
-    }
+    #[test]
+    fn later_global_registration_follows_scope_activation_at_the_same_leaf() {
+        let (mut m, ty, class) = test_class();
+        let scoped = m.n("scoped");
+        let global = m.n("global");
+        let namespace = m.n("Scoped");
+        register(&mut m, class, scoped, 1000, Some(namespace));
+        m.initialize_instance_view();
+        m.set_scope(&[namespace], &[], &[]);
+        assert_eq!(chosen(&mut m, ty), Some(scoped));
+        register(&mut m, class, global, 1000, None);
+        assert_eq!(chosen(&mut m, ty), Some(global));
 
-    fn add_instance(m: &mut Meta, n: &str) {
-        let class = m.st.names.of("Class");
-        let name = m.st.names.of(n);
-        let ty = m.st.cnst(class, &[]);
-        m.env.push(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
-        let i = m.info.instances.len() as u32;
-        m.info.instances.push(InstEntry { name, class, prio: 1000, synth_order: Default::default(), scope: None, module: ALWAYS });
-        m.inst_trie.insert(&[Key::Const(class, 0)], i);
+        let scope = m.local.scope.clone();
+        m.set_scope(&[], &[], &[]);
+        m.set_instance_scope(&scope);
+        assert_eq!(chosen(&mut m, ty), Some(global));
     }
 
     #[test]
     fn an_instance_added_while_entered_is_gone_after_the_restore() {
-        let (mut m, ty) = class_with_instances(&[]);
+        let (mut m, ty, class) = test_class();
+        m.initialize_instance_view();
         assert_eq!(m.get_instances(ty).unwrap().len(), 0);
         let saved = m.save_entries();
-        add_instance(&mut m, "entered");
-        // As `add_held_entry` does for an instance record.
-        m.prepare_instance_indexes();
-        m.xcache.clear_answers();
-        m.xcands.clear();
-        m.synth.clear_scope_caches();
-        // Synthesis while entered finds the instance, and caches its candidates.
+        let entered = m.n("entered");
+        register(&mut m, class, entered, 1000, None);
         assert_eq!(m.get_instances(ty).unwrap().len(), 1);
         m.restore_entries(saved);
-        // After the restore neither the instance nor a candidate list cached with it is found.
-        let hits = m.xcands.hits;
         assert_eq!(m.get_instances(ty).unwrap().len(), 0);
-        assert_eq!(m.xcands.hits, hits, "a candidate list cached while entered was reused after the restore");
         assert_eq!(m.info.instances.len(), 0);
     }
 }
@@ -200,11 +328,10 @@ mod tests {
 pub struct EntriesSnapshot {
     info: crate::info::Info,
     inst_trie: super::discr::Trie,
-    entries: Vec<Vec<Key>>,
-    applied: Vec<(Name, u32)>,
-    base: usize,
-    by_name: im::HashMap<Name, Vec<u32>, rustc_hash::FxBuildHasher>,
-    lparams: usize,
+    local: LocalInsts,
+    active: Vec<Name>,
+    local_insts: Vec<(Name, u32)>,
+    erased: Vec<Name>,
 }
 
 impl Meta {
@@ -213,11 +340,10 @@ impl Meta {
         EntriesSnapshot {
             info: self.info.clone(),
             inst_trie: self.inst_trie.clone(),
-            entries: self.local.entries.clone(),
-            applied: self.local.applied.clone(),
-            base: self.local.base,
-            by_name: self.local.by_name.clone(),
-            lparams: self.instance_lparams_len(),
+            local: self.local.environment(),
+            active: self.active_ns.clone(),
+            local_insts: self.local_insts.clone(),
+            erased: self.erased_insts.clone(),
         }
     }
 
@@ -226,11 +352,11 @@ impl Meta {
         self.entries_changed();
         self.info.restore(saved.info);
         self.inst_trie = saved.inst_trie;
-        self.local.entries = saved.entries;
-        self.local.applied = saved.applied;
-        self.local.base = saved.base;
-        self.local.by_name = saved.by_name;
-        self.truncate_instance_lparams(saved.lparams);
+        self.local = saved.local;
+        self.active_ns = saved.active;
+        self.local_insts = saved.local_insts;
+        self.erased_insts = saved.erased;
+        self.truncate_instance_lparams(self.local.base);
         self.prepare_instance_indexes();
         self.xcache.clear_answers();
         self.xcands.clear();

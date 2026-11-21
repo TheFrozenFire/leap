@@ -120,6 +120,22 @@ pub struct InstEntry {
     pub module: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InstanceScopeAction {
+    Open(Name),
+    Local(Name, u32),
+    Erase(Name),
+}
+
+/// One operation in a command's active instance scope, after a prefix of registrations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InstanceScopeEvent {
+    pub after: usize,
+    pub action: InstanceScopeAction,
+}
+
+pub(crate) type InstanceScope = std::rc::Rc<Vec<InstanceScopeEvent>>;
+
 /// The module of entries every declaration sees (Lean's builtin ones).
 pub const ALWAYS: u32 = u32::MAX;
 

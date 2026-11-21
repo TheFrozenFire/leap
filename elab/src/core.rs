@@ -133,11 +133,9 @@ pub trait Core: 'static {
     fn add_local_simp_entry(&mut self, r: &crate::record::Record, depth: usize);
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
-    fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
+    fn set_instance_scope(&mut self, scope: &crate::info::InstanceScope);
     fn set_unification_hint_scope(&mut self, hints: &crate::info::UnificationHintScopes);
 
-    /// The scope `set_scope` last set: open namespaces, local instances, erased instances.
-    fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>);
     /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the records
     /// `records` (Lean's extension states hold their entries), the scoped entries of the namespaces `active`, and the
     /// instances `instances` (with their priorities), until `exit_entries` brings the engine's back.
@@ -458,7 +456,6 @@ pub trait Core: 'static {
 /// The engine's records and scope `Core::enter_entries` replaced.
 pub struct EntriesSaved {
     entries: crate::meta::localinst::EntriesSnapshot,
-    scope: (Vec<Name>, Vec<(Name, u32)>, Vec<Name>),
     hints: Option<std::rc::Rc<crate::meta::unification_hint::Overlay>>,
 }
 
@@ -649,8 +646,8 @@ impl Core for Meta {
     fn add_held_entry(&mut self, r: &crate::record::Record) {
         Meta::add_held_entry(self, r)
     }
-    fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
-        Meta::set_scope(self, active, local, erased)
+    fn set_instance_scope(&mut self, scope: &crate::info::InstanceScope) {
+        Meta::set_instance_scope(self, scope)
     }
     fn set_unification_hint_scope(&mut self, hints: &crate::info::UnificationHintScopes) {
         if self.unification_hint_scope != *hints {
@@ -659,22 +656,24 @@ impl Core for Meta {
             self.unification_hints_changed();
         }
     }
-    fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>) {
-        (self.active_ns.clone(), self.local_insts.clone(), self.erased_insts.clone())
-    }
     fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)],
         hints: Option<&crate::info::UnificationHintView>,
     ) -> EntriesSaved {
-        let scope = Core::instance_scope(self);
-        let saved = EntriesSaved { entries: self.save_entries(), scope: scope.clone(), hints: self.hint_overlay.clone() };
+        use crate::info::{InstanceScopeAction, InstanceScopeEvent};
+        let saved = EntriesSaved { entries: self.save_entries(), hints: self.hint_overlay.clone() };
         self.overlay_entries.push(Vec::new());
         for r in records {
             Meta::add_held_entry(self, r);
         }
-        let (mut act, mut local, erased) = scope;
-        act.extend(active.iter().filter(|n| !saved.scope.0.contains(n)));
-        local.extend(instances.iter().filter(|x| !saved.scope.1.iter().any(|y| y.0 == x.0)));
-        Meta::set_scope(self, &act, &local, &erased);
+        let after = self.info.instance_record_count();
+        let mut scope = self.local.scope.as_ref().clone();
+        scope.extend(active.iter().copied().filter(|ns| !self.active_ns.contains(ns)).map(|ns| InstanceScopeEvent {
+            after, action: InstanceScopeAction::Open(ns),
+        }));
+        scope.extend(instances.iter().map(|&(name, priority)| InstanceScopeEvent {
+            after, action: InstanceScopeAction::Local(name, priority),
+        }));
+        Meta::set_instance_scope(self, &std::rc::Rc::new(scope));
         if let Some(hints) = hints {
             self.enter_hint_overlay(hints);
         }
@@ -684,8 +683,6 @@ impl Core for Meta {
         let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
         self.restore_entries(saved.entries);
         self.restore_hint_overlay(saved.hints);
-        let (active, local, erased) = saved.scope;
-        Meta::set_scope(self, &active, &local, &erased);
         // The caller's entries go; what the native run added stays, also for an enclosing overlay.
         for r in &added {
             Meta::add_held_entry(self, r);
