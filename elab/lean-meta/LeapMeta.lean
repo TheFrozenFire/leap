@@ -3190,7 +3190,7 @@ def errorNameInfo (stx : Syntax) (name : Name) : Elab.Info :=
   .ofErrorNameInfo { stx, errorName := name }
 
 def errorExplanationVersion (env : Environment) (name : Name) : Option (Option String) :=
-  (getErrorExplanationRaw? env name).map (·.metadata.removedVersion?)
+  (errorExplanationExt.getState env |>.find? name).map (·.metadata.removedVersion?)
 
 def fvarAliasInfo (userName : Name) (id baseId : FVarId) : Elab.Info := .ofFVarAliasInfo { userName, id, baseId }
 
