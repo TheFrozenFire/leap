@@ -36,6 +36,9 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
             if el.m.st_ref().ex.has_any_mvar(term) { roots.to_mut().push(term); }
         }
     }
+    if !input.command {
+        super::postponed::extend_roots(&mut rt.host.elab().m, &mut roots);
+    }
     let mctx = state::initial(rt, &roots)?;
     let lctx = state::lean_lctx(rt, input.lctx)?;
     inc(lctx);
@@ -121,6 +124,9 @@ pub(super) fn spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<O> {
     let depth = rt.host.elab().m.recursion_depth();
     args.push(bx(depth.current as usize) as u64);
     args.push(depth.limit.map_or(bx(0), |n| syntax::mk(1, &[bx(n as usize)])) as u64);
+    let postponed = if input.command { Vec::new() } else { rt.host.elab().m.postponed_levels().to_vec() };
+    let reference = unsafe { Ref::from_raw(input.ref_stx) };
+    args.push(super::postponed::encode(rt, &postponed, reference, unsafe { Ref::from_raw(bx(0)) }).into_raw() as u64);
     args.extend(flags.iter().map(|&b| b as u64));
     Ok(rt.call(f, &args)? as O)
 }
@@ -228,11 +234,12 @@ impl Drop for Owned {
 /// `FrameSpec.env`, the environment a run starts in.
 pub(super) const SPEC_ENV: usize = 0;
 
-/// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, infoTrees.
+/// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, infoTrees, postponed.
 pub(super) const OUT_ENV: usize = 1;
 pub(super) const OUT_LEVEL_NAMES: usize = 4;
 pub(super) const OUT_PENDING: usize = 5;
 pub(super) const OUT_INFO_TREES: usize = 6;
+const OUT_POSTPONED: usize = 7;
 
 /// Share `Core.State.nextMacroScope` with the native elaborator across a callback.
 pub(super) fn take_macro_scope(state: O) {
@@ -266,7 +273,8 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, r: O,
     let out = unsafe { ctor_get(r, 0) };
     inc(out);
     dec(r);
-    let ran = |result| Ran { out: Owned(out), result };
+    let owned_out = Owned(out);
+    let ran = |result| Ran { out: owned_out, result };
     unsafe {
         crate::elab::hygiene::advance_next_scope(unbx(ctor_get(out, 3)) as u64);
         super::env::frame_ended(rt, ctor_get(out, OUT_ENV));
@@ -280,6 +288,8 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, r: O,
             rt.host.elab().take_records(recs).map_err(|x| lean_rt::interp::Trap(format!("{x:?}")))?;
         }
         state::sync(rt, ctor_get(out, 2))?;
+        let levels = super::postponed::decode(rt, Ref::from_raw(ctor_get(out, OUT_POSTPONED)))?;
+        rt.host.elab().m.replace_postponed_levels(levels);
         // The info trees the run recorded, the native elaborator's where it ran the code.
         let trees = super::info::lean_trees(ctor_get(out, OUT_INFO_TREES));
         rt.host.elab().push_lean_info_trees(trees);
