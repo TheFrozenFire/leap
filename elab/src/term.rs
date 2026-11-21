@@ -20,16 +20,18 @@ impl Store {
     pub fn contains_fvar(&mut self, e: Expr, x: u32) -> bool {
         if !self.ex.has_fvar(e) { return false; }
         let target = self.fvar(x);
+        let lower_bound = if self.fvar_alias.is_empty() { target.0 } else { 0 };
         // Free variables cannot be persisted. A local node precedes every local node containing it.
-        if e.0 < target.0 { return false; }
+        if e.0 < lower_bound { return false; }
         let mut seen = self.pool.take();
         let mut todo = vec![e];
         let mut found = false;
         while let Some(e) = todo.pop() {
-            if e.0 < target.0 || !self.ex.has_fvar(e) || seen.get(e, 0).is_some() { continue; }
+            if e.0 < lower_bound || !self.ex.has_fvar(e) || seen.get(e, 0).is_some() { continue; }
             if e == target { found = true; break; }
             seen.put(e, 0, e);
             match self.get(e) {
+                E::FVar(y) if self.same_fvar(x, y) => { found = true; break; }
                 E::App(f, a) => todo.extend([a, f]),
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => todo.extend([b, t]),
                 E::Let(_, t, v, b, _) => todo.extend([b, v, t]),

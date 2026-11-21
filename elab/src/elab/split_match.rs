@@ -60,7 +60,7 @@ impl<C: Core> Elab<C> {
         let splitter = self.m.st().app(splitter, motive);
         let splitter = self.m.st().apps(splitter, &discrs_new);
         self.m.check(splitter)?;
-        let gs = self.apply_n(g, splitter, eqns.eqn_names.len())?;
+        let gs = self.apply_n(g, splitter, eqns.eqn_names.len(), true)?;
         let num_discr_eqs = info.discr_hnames.iter().filter(|h| h.is_some()).count();
         let mut out = Vec::new();
         for (i, g) in gs.into_iter().enumerate() {
