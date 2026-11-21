@@ -420,6 +420,49 @@ impl<C: Core> Elab<C> {
         Ok(Some(name))
     }
 
+    /// Whether a declaration would be exposed in this scope, without an explicit attribute.
+    pub(super) fn default_decl_exposure(&mut self, kind: DeclKind, ty: Expr, modifiers: &super::predef::Modifiers) -> bool {
+        match kind {
+            DeclKind::Abbrev => true,
+            DeclKind::Instance => !self.m.is_prop(ty),
+            DeclKind::Def => self.scope.expose && (modifiers.compute_kind != ComputeKind::Meta || self.scope.meta),
+            DeclKind::Theorem | DeclKind::Opaque => false,
+        }
+    }
+
+    pub(super) fn warn_expose_attributes(&mut self, modifiers: &super::predef::Modifiers, exposed: bool) -> R<()> {
+        let warn_private = self.scope_option("warn.exposeOnPrivate").as_deref() != Some("false");
+        let warn_redundant = self.scope_option("warn.redundantExpose").as_deref() != Some("false");
+        let has_expose = modifiers.attrs.iter().any(|a| self.attr_named(a, "expose"));
+        for attr in &modifiers.attrs {
+            let reference = attr.arg(1);
+            if !matches!(reference.head_info(), Some(crate::syntax::Info::Orig { .. })) {
+                continue;
+            }
+            let expose = self.attr_named(attr, "expose");
+            let no_expose = self.attr_named(attr, "no_expose");
+            if expose && warn_private && self.module_file && !self.exporting() {
+                self.log_at(&reference, super::log::Severity::Warning,
+                    "Redundant `[expose]` attribute, it is meaningful on public definitions only".into())?;
+            }
+            if !warn_redundant || !(expose || no_expose) { continue; }
+            let warning = if !self.module_file {
+                Some(if expose { "`@[expose]` has no effect outside a `module` file" }
+                    else { "`@[no_expose]` has no effect outside a `module` file" })
+            } else if self.exporting() && expose && exposed {
+                Some("`@[expose]` has no effect; this declaration would be exposed by default")
+            } else if self.exporting() && no_expose && !exposed && !has_expose {
+                Some("`@[no_expose]` has no effect; this declaration would not be exposed by default")
+            } else {
+                None
+            };
+            if let Some(warning) = warning {
+                self.log_at(&reference, super::log::Severity::Warning, warning.into())?;
+            }
+        }
+        Ok(())
+    }
+
     /// Lean's `warnIfUsesSorry` as `addDecl` calls it: with `warn.sorry` and no error logged yet, a declaration that
     /// mentions `sorry` gets the warning, at the current reference.
     pub(super) fn warn_if_uses_sorry(&mut self, c: &crate::env::Const) -> R<()> {
@@ -515,23 +558,38 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    fn lint_open_namespace(&mut self, id: &Syntax, resolved: &[Name]) -> R<()> {
+        if self.scope.ns.is_anon() || !matches!(id.head_info(), Some(crate::syntax::Info::Orig { .. })) {
+            return Ok(());
+        }
+        let names = Syntax::node(self.k.null, resolved.iter().copied().map(Syntax::ident).collect());
+        let stx = Syntax::node(self.k.null, vec![id.clone(), names]);
+        self.lean_builtin_command("Leap.lintOpenNamespace", "open namespace linter", false, &stx.to_stx())
+    }
+
     pub(super) fn process_open(&mut self, o: &Syntax) -> R<()> {
         let k = o.kind();
         if k == self.k.open_simple {
             for id in o.arg(0).args() {
-                for ns in self.resolve_namespace_id(id)? {
+                let resolved = self.resolve_namespace_id(id)?;
+                self.lint_open_namespace(id, &resolved)?;
+                for ns in resolved {
                     self.scope.opens.push(OpenDecl::Simple(ns, Vec::new()));
                     self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
                 }
             }
         } else if k == self.k.open_scoped {
             for id in o.arg(1).args() {
-                for ns in self.resolve_namespace_id(id)? {
+                let resolved = self.resolve_namespace_id(id)?;
+                self.lint_open_namespace(id, &resolved)?;
+                for ns in resolved {
                     self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
                 }
             }
         } else if k == self.k.open_only {
-            let nss = self.resolve_namespace_id(&o.arg(0))?;
+            let id = o.arg(0);
+            let nss = self.resolve_namespace_id(&id)?;
+            self.lint_open_namespace(&id, &nss)?;
             for id in o.arg(2).args() {
                 if let Some(x) = id.ident_name() {
                     let full = self.resolve_name_using_namespaces(&nss, x)?;
@@ -539,12 +597,16 @@ impl<C: Core> Elab<C> {
                 }
             }
         } else if k == self.k.open_hiding {
-            let ns = self.resolve_namespace_id(&o.arg(0))?[0];
+            let id = o.arg(0);
+            let ns = self.resolve_namespace_id(&id)?[0];
+            self.lint_open_namespace(&id, &[ns])?;
             let hidden: Vec<Name> = o.arg(2).args().iter().filter_map(|i| i.ident_name()).collect();
             self.scope.opens.push(OpenDecl::Simple(ns, hidden));
             self.scope.open_namespace(ns, self.m.info().unification_hints.entries.len());
         } else if k == self.k.open_renaming {
-            let ns = self.resolve_namespace_id(&o.arg(0))?[0];
+            let id = o.arg(0);
+            let ns = self.resolve_namespace_id(&id)?[0];
+            self.lint_open_namespace(&id, &[ns])?;
             for item in o.arg(2).args() {
                 if item.kind() == self.k.open_renaming_item {
                     let from = item.arg(0).ident_name().unwrap_or(Name::ANON);
@@ -1057,25 +1119,7 @@ impl<C: Core> Elab<C> {
         self.add_decl_univs(decl_id)?;
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         let var_names: Vec<Name> = var_fvars.iter().map(|&x| self.m.fdecl(self.m.fvar_id(x)).name).collect();
-        let n_autos = var_fvars.len() - vars.len();
-        // `omit [T]`, resolved against the variables as Lean's `elabOmit` does.
-        let mut omitted: Vec<u32> = Vec::new();
-        for (stx, n) in self.scope.omit_types.clone() {
-            let t = self.without_err_to_sorry(|me| {
-                let t = me.elab_type(&stx)?;
-                me.synthesize(Postpone::No)?;
-                Ok(t)
-            })?;
-            for &x in &var_fvars[..n_autos + n] {
-                let xt = self.m.fdecl(self.m.fvar_id(x)).ty;
-                let s = self.m.save();
-                let same = self.m.is_def_eq(t, xt)?;
-                self.m.restore(s);
-                if same {
-                    omitted.push(self.m.fvar_id(x));
-                }
-            }
-        }
+        let omitted = self.omitted_section_types(&var_fvars, vars.len())?;
         // Header (Lean's `elabHeaders`).
         let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
         let ty_spec = sig.arg(1);
@@ -1134,15 +1178,9 @@ impl<C: Core> Elab<C> {
         // Lean's `finishElab`: the body is elaborated outside the exporting context unless the declaration is
         // exposed: an `abbrev`, an instance of a non-proposition, or `@[expose]`. An `@[expose] section` exposes
         // definitions by default, including explicit `meta def`s only in a `meta section`.
-        let exposed = match attr_expose {
-            Some(e) => e,
-            None => match kind {
-                DeclKind::Abbrev => true,
-                DeclKind::Instance => !self.m.is_prop(ty),
-                DeclKind::Def => self.scope.expose && (modifiers.compute_kind != ComputeKind::Meta || self.scope.meta),
-                DeclKind::Theorem | DeclKind::Opaque => false,
-            },
-        };
+        let default_exposure = self.default_decl_exposure(kind, ty, &modifiers);
+        self.warn_expose_attributes(&modifiers, default_exposure)?;
+        let exposed = attr_expose.unwrap_or(default_exposure);
         self.set_exporting(self.exporting() && exposed);
         if kind == DeclKind::Theorem {
             self.disable_private_decl_exports();
@@ -1219,6 +1257,9 @@ impl<C: Core> Elab<C> {
         let body = body?;
         let header = self.m.instantiate_mvars(header);
         let value = self.m.mk_lambda(&bfvars, body)?;
+        if let Some(included) = &used_for_thm {
+            self.warn_unused_section_vars(decl, self.decl_name, header, value, &var_ids, included)?;
+        }
         let value = self.fill_holes_from_where_finally(self.decl_name, value, val)?;
         let recursive = fun_local.is_some_and(|f| self.depends_on(value, f));
         let mut termination = termination;
@@ -1565,7 +1606,71 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `withHeaderSecVars`: variables used in the header, included,
     /// their dependencies, and instance variables whose types they cover.
-    fn header_sec_vars(&mut self, var_ids: &[u32], header: Expr, var_names: &[Name], omitted: &[u32]) -> R<Vec<u32>> {
+    /// The section instances excluded by `omit [T]`.
+    pub(super) fn omitted_section_types(&mut self, var_fvars: &[Expr], variables: usize) -> R<Vec<u32>> {
+        let n_autos = var_fvariables - variables;
+        // `omit [T]`, resolved against the variables as Lean's `elabOmit` does.
+        let mut omitted: Vec<u32> = Vec::new();
+        for (stx, n) in self.scope.omit_types.clone() {
+            let t = self.without_err_to_sorry(|me| {
+                let t = me.elab_type(&stx)?;
+                me.synthesize(Postpone::No)?;
+                Ok(t)
+            })?;
+            for &x in &var_fvars[..n_autos + n] {
+                let xt = self.m.fdecl(self.m.fvar_id(x)).ty;
+                let s = self.m.save();
+                let same = self.m.is_def_eq(t, xt)?;
+                self.m.restore(s);
+                if same {
+                    omitted.push(self.m.fvar_id(x));
+                }
+            }
+        }
+        Ok(omitted)
+    }
+
+    /// Lean's `unusedSectionVars` at the end of a theorem's body.
+    pub(super) fn warn_unused_section_vars(&mut self, reference: &Syntax, name: Name, header: Expr, value: Expr,
+        vars: &[u32], included: &[u32]) -> R<()> {
+        if included.is_empty() || self.scope_option("deprecated.oldSectionVars").as_deref() == Some("true")
+            || !self.default_on_linter_enabled("linter.unusedSectionVars")?
+            || self.has_sorry(header) || self.has_sorry(value)
+        {
+            return Ok(());
+        }
+        let mut used = self.fvars_of(header);
+        used.extend(self.fvars_of(value));
+        for &id in vars.iter().filter(|id| included.contains(id)) {
+            let decl = self.m.fdecl(id);
+            let ty = decl.ty;
+            if self.scope.includes.contains(&decl.name) { used.push(id); }
+            used.extend(self.fvars_of(ty));
+        }
+        let mut unused = Vec::new();
+        for &id in vars.iter().filter(|id| included.contains(id) && !used.contains(id)) {
+            let decl = self.m.fdecl(id);
+            let info = if decl.bi == BI::Inst && self.m.st_ref().names.has_macro_scopes(decl.name) {
+                crate::md!["[", decl.ty, "]"]
+            } else {
+                self.m.st().fvar(id).into()
+            };
+            unused.push(info);
+        }
+        if unused.is_empty() { return Ok(()); }
+        let shown: Vec<_> = unused.iter().flat_map(|var| ["\n  ".into(), var.clone()]).collect();
+        let omitted: Vec<_> = unused.into_iter().flat_map(|var| [" ".into(), var]).collect();
+        use crate::meta::msg_data::MsgData;
+        let msg = self.msg(crate::md![
+            "automatically included section variable(s) unused in theorem `", MsgData::Name(name), "`:",
+            MsgData::Compose(shown), "\nconsider restructuring your `variable` declarations so that the variables are not in scope or explicitly omit them:\n  omit",
+            MsgData::Compose(omitted), " in theorem ..."
+        ]);
+        let option = self.m.n("linter.unusedSectionVars");
+        self.log_lint(option, reference, msg)
+    }
+
+    pub(super) fn header_sec_vars(&mut self, var_ids: &[u32], header: Expr, var_names: &[Name], omitted: &[u32]) -> R<Vec<u32>> {
         let mut used = self.fvars_of(header);
         for (i, &x) in var_ids.iter().enumerate() {
             if self.scope.includes.contains(&var_names[i]) && !used.contains(&x) {

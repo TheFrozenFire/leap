@@ -2495,6 +2495,31 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Run stock's command linters on the info trees collected by the file frontend.
+    pub(crate) fn lean_meta_frontend_linters(&mut self, stx: &crate::syntax::Syntax) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(()); };
+        let saved = std::mem::replace(&mut meta.rt.host.elab, self);
+        let result = (|| {
+            let trees = info::convert(&mut meta.rt, &self.info.trees, &self.info.assignment)
+                .map_err(|Trap(t)| format!("linter info trees: {t}"))?;
+            let trees: Vec<O> = trees.iter().map(|tree| {
+                inc(tree.0);
+                tree.0
+            }).collect();
+            let array = lean_rt::prims::array::mk_array(&trees);
+            let stx = syntax::to_lean(&mut meta.rt.host, stx);
+            inc(stx);
+            let f = fun(&mut meta.rt, "Leap.runFrontendLinters");
+            meta.run_lean_command(f, &[stx as u64, array as u64], stx)
+        })();
+        meta.rt.host.elab = saved;
+        match result {
+            Ok(Some(records)) => self.take_records(records),
+            Ok(None) => err("unsupported frontend linter command"),
+            Err(message) => err(message),
+        }
+    }
+
     /// The current declaration's info trees `ts` as Lean's (`info::convert`), which outlive it, with the holes
     /// `holes` assigns filled in; `None` without the meta layer.
     pub(crate) fn lean_meta_info_trees(&mut self, ts: &[crate::elab::info_tree::Tree], holes: &crate::elab::info_tree::InfoAssignment) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {

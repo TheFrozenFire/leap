@@ -181,6 +181,12 @@ impl<C: Core> Elab<C> {
         let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
+        let theorem_vars = if views.iter().any(|v| v.kind == DeclKind::Theorem) {
+            let names: Vec<Name> = var_ids.iter().map(|&id| self.m.fdecl(id).name).collect();
+            Some((names, self.omitted_section_types(&var_fvars, vars.len())?))
+        } else {
+            None
+        };
         // Headers (`elabHeaders`), each under its own name generator and from the scope's universe names, its binders'
         // locals gone after; every header must end with the same universe names (`checkLevelNames`).
         let mut headers: Vec<(Expr, usize)> = Vec::new();
@@ -251,15 +257,12 @@ impl<C: Core> Elab<C> {
         // Lean's `finishElab`: the bodies and the additions run outside the exporting context unless some
         // definition of the block is exposed (an `abbrev`, `@[expose]`, or a definition in an `@[expose] section`,
         // an explicit `meta def` only in a `meta section`).
-        let exposed = views.iter().zip(&headers).any(|(v, &(header, _))| match v.attr_expose {
-            Some(e) => e,
-            None => match v.kind {
-                DeclKind::Abbrev => true,
-                DeclKind::Def => self.scope.expose && (v.modifiers.compute_kind != ComputeKind::Meta || self.scope.meta),
-                DeclKind::Instance => !self.m.is_prop(header),
-                _ => false,
-            },
-        });
+        let mut exposed = false;
+        for (view, &(header, _)) in views.iter().zip(&headers) {
+            let default_exposure = self.default_decl_exposure(view.kind, header, &view.modifiers);
+            self.warn_expose_attributes(&view.modifiers, default_exposure)?;
+            exposed |= view.attr_expose.unwrap_or(default_exposure);
+        }
         self.set_exporting(self.exporting() && exposed);
         if views.iter().any(|v| v.kind == DeclKind::Theorem) {
             self.disable_private_decl_exports();
@@ -298,6 +301,14 @@ impl<C: Core> Elab<C> {
             values.push(self.m.instantiate_mvars(value));
         }
         self.m.set_lctx(funs_lctx);
+        if let Some((names, omitted)) = &theorem_vars {
+            for ((view, &(header, _)), &value) in views.iter().zip(&headers).zip(&values) {
+                if view.kind == DeclKind::Theorem {
+                    let included = self.header_sec_vars(&var_ids, header, names, omitted)?;
+                    self.warn_unused_section_vars(&view.decl, view.name, header, value, &var_ids, &included)?;
+                }
+            }
+        }
         // Lean's `fillHolesFromWhereFinally` for each definition in the mutual block.
         for (v, value) in views.iter().zip(values.iter_mut()) {
             *value = self.fill_holes_from_where_finally(v.name, *value, &v.val)?;

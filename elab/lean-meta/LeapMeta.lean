@@ -2997,9 +2997,42 @@ def substituteInfoTrees (ts : Array Elab.InfoTree) (ids : Array MVarId) (vals : 
 /-- Every linter registered: the meta layer runs the initializers of all the build's modules. -/
 initialize allLintersRef : IO.Ref (Array Command.Linter) ← IO.mkRef #[]
 
+/-- Apply the ambiguous-open linter to an identifier and its resolved namespaces. -/
+def lintOpenNamespace : Command.CommandElab := fun stx => do
+  Linter.checkAmbiguousOpen ⟨stx[0]⟩ (stx[1].getArgs.toList.map Syntax.getId)
+
+private initialize frontendLintCommands : IO.Ref (Array Syntax) ← IO.mkRef #[]
+private initialize frontendLinterStates : IO.Ref (Option (Array Command.LinterState)) ← IO.mkRef none
+
+/-- Run the file frontend's linters with the completed command's messages and info trees. -/
+def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) :
+    IO (Option (Environment × Nat × Array InfoTree × Option (List Command.Scope))) := do
+  let result ← runCommand s (fun stx => do
+    if !Parser.isTerminalCommand stx then
+      frontendLintCommands.modify (·.push stx)
+    -- The guard elaborator runs its own top-level command and collects its linter messages.
+    unless (stx.find? (·.isOfKind ``Lean.guardMsgsCmd)).isSome do
+      let old ← getInfoState
+      modifyInfoState fun i => { i with trees := trees.toPArray' }
+      try
+        withoutModifyingEnv do
+          Command.runLinters stx
+          if Parser.isTerminalCommand stx then
+            Command.runModuleLinters (← frontendLintCommands.get)
+          unless (← Command.statefulLintersRef.get).isEmpty do
+            let prev ← match ← frontendLinterStates.get with
+              | some xs => pure xs
+              | none => Command.initialLinterStates
+            frontendLinterStates.set (some (← Command.runStatefulLinters stx prev))
+      finally
+        modifyInfoState fun _ => old) stx
+  return result.map fun (env, _, infos, scopes) => (env, s.nextMacroScope, infos, scopes)
+
 /-- Lean's linters for elaborating a module whose environment is `env`, as a `lean` process elaborating it has
 them: Lean's own (builtin) ones and those its imports declare. -/
 def scopeLinters (env : Environment) : IO Unit := do
+  frontendLintCommands.set #[]
+  frontendLinterStates.set none
   let all ← allLintersRef.get
   let all := all ++ (← Command.lintersRef.get).filter fun l => !all.any (·.name == l.name)
   allLintersRef.set all
