@@ -402,6 +402,29 @@ mod tests {
     }
 
     #[test]
+    fn callback_scope_replaces_and_restores_the_changed_leaf() {
+        let (mut m, ty, class) = test_class();
+        let first = m.n("first");
+        let second = m.n("second");
+        register(&mut m, class, first, 1000, None);
+        register(&mut m, class, second, 1000, None);
+        m.initialize_instance_view();
+        assert_eq!(chosen(&mut m, ty), Some(second));
+        let saved = m.save_entries();
+
+        let leaf = crate::info::InstanceLeafChange {
+            keys: vec!["const:Class:0".into()],
+            values: vec![(second, 1000, vec![]), (first, 1000, vec![])],
+        };
+        m.enter_instance_view_change(Rc::new(InstanceViewChange {
+            leaves: vec![leaf], opened: vec![], closed: vec![], erased: vec![], restored: vec![],
+        }));
+        assert_eq!(chosen(&mut m, ty), Some(first));
+        m.restore_entries(saved);
+        assert_eq!(chosen(&mut m, ty), Some(second));
+    }
+
+    #[test]
     fn an_instance_added_while_entered_is_gone_after_the_restore() {
         let (mut m, ty, class) = test_class();
         m.initialize_instance_view();
