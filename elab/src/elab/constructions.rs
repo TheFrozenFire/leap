@@ -470,7 +470,7 @@ impl<C: Core> Elab<C> {
             let ty = self.m.infer(value)?;
             self.m.set_lctx(lctx);
             let c = Const { name: ty_name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: cases.unsafe_ };
-            self.m.add_aux(c.clone());
+            self.m.add_aux(c.clone(), crate::modules::Exported::Absent);
             out.push(c);
         }
         // `ctorElim`.
@@ -537,7 +537,7 @@ impl<C: Core> Elab<C> {
             let ty = self.m.infer(value)?;
             self.m.set_lctx(lctx);
             let c = Const { name: elim_name, lparams: cases.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: cases.unsafe_ };
-            self.m.add_aux(c.clone());
+            self.m.add_aux(c.clone(), crate::modules::Exported::Absent);
             out.push(c);
         }
         // Each constructor's `elim`, named as privately as the type (`asPrivateAs`).
@@ -1410,11 +1410,11 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
                     false => {
                         let elims = e.mk_ctor_elims(ind).unwrap_or_default();
                         for c in elims {
-                            e.m.add_aux(c);
+                            e.m.add_aux(c, crate::modules::Exported::Absent);
                         }
                         match e.mk_no_confusion_type(ind) {
                             Ok(t) => {
-                                e.m.add_aux(t);
+                                e.m.add_aux(t, crate::modules::Exported::Absent);
                                 e.mk_no_confusion_const(ind)
                             }
                             Err(x) => Err(x),
@@ -1428,7 +1428,7 @@ pub fn constructions_check<C: Core>(e: &mut Elab<C>) {
                         // The constructions it builds on, as the type's command adds them first.
                         let elims = e.mk_ctor_elims(ind).unwrap_or_default();
                         for c in elims {
-                            e.m.add_aux(c);
+                            e.m.add_aux(c, crate::modules::Exported::Absent);
                         }
                         e.mk_no_confusion_type(ind)
                     }

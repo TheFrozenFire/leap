@@ -187,7 +187,8 @@ impl<C: Core> Elab<C> {
             }
             let ty = self.args_uncurry_type(ap, &types)?;
             let ty = self.m.mk_forall(&ys, ty)?;
-            self.m.add_aux(Const { name: new_fn, lparams: preds[0].lparams.clone(), ty, kind: Kind::Axiom, unsafe_: false });
+            let exported = self.aux_export(new_fn, super::super::decl::AuxKind::Axiom);
+            self.m.add_aux(Const { name: new_fn, lparams: preds[0].lparams.clone(), ty, kind: Kind::Axiom, unsafe_: false }, exported);
             self.fork_on_add_axioms(1);
             let us: Vec<Level> = preds[0].lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
             let c = self.cnst(new_fn, &us);

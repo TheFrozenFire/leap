@@ -1475,7 +1475,7 @@ fn apply(m: &mut Meta, c: Change, lens: &mut (usize, usize, usize, usize)) {
         Change::Kind(i, k) => m.mvars[i as usize].kind = k,
         Change::Postponed(v) => m.postponed = v,
         Change::Scope(a, l, e) => m.set_scope(&a, &l, &e),
-        Change::Aux(c) => m.aux.push(c),
+        Change::Aux(c) => m.aux.push(c, crate::modules::Exported::AsIs),
     }
     m.bump_epoch();
 }

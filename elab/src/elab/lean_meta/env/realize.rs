@@ -881,7 +881,7 @@ mod tests {
             let env_root = environment(rt, Name::ANON).unwrap();
             let env = env_root.0;
             let auxiliary = rt.host.elab().m.n("isolatedAuxiliary");
-            rt.host.elab().m.aux.push(crate::env::Const { name: auxiliary, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+            rt.host.elab().m.aux.push(crate::env::Const { name: auxiliary, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
             let cached_index = usize::MAX >> 2;
             let cached = mk_string("captured extension state");
             rt.host.exts.base.insert(cached_index, State(cached));

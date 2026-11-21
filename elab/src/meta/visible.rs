@@ -24,6 +24,9 @@ impl Meta {
     #[inline]
     pub(crate) fn seen(&self, n: Name) -> Option<&crate::env::Const> {
         let (i, c) = self.env.get_indexed(n)?;
+        if self.exported_lookup {
+            return self.modules.as_ref().expect("a module's exported view").as_public(self.visible.as_ref(), i, c);
+        }
         match &self.visible {
             None => Some(c),
             Some(v) => self.module_seen(v, i, c),
@@ -50,6 +53,10 @@ impl Meta {
     }
     /// Lean's `hasExposedBody`: whether `n` has its value in the current environment's public view.
     pub fn has_exposed_body(&self, n: Name) -> bool {
+        if let Some(entry) = self.aux.entry(n) {
+            self.find_aux(entry);
+            return entry.get(self.is_export_module()).is_some_and(|c| c.value().is_some());
+        }
         if self.modules.as_ref().is_some_and(|ms| ms.current.is_some_and(|c| !ms.is_module(c))) {
             return self.find(n).is_some_and(|c| c.value().is_some());
         }
@@ -59,7 +66,11 @@ impl Meta {
     /// Lean's `env.isExporting`, which only a `module` file's environment takes on (`setExporting`): its public scope
     /// sees the public environment.
     pub fn public_scope(&self) -> bool {
-        self.exporting && self.modules.as_ref().is_some_and(|ms| ms.current.is_some_and(|c| ms.is_module(c)))
+        self.exporting && self.is_export_module()
+    }
+
+    pub(super) fn is_export_module(&self) -> bool {
+        self.modules.as_ref().is_some_and(|ms| ms.current.is_some_and(|c| ms.is_module(c)))
     }
     /// Lean's `contains` in the public environment: an axiom export exists even without an exposed body. A
     /// constant the current declaration added (not indexed until it ends) is public unless private, as `addDecl`
@@ -67,6 +78,9 @@ impl Meta {
     pub fn contains_public(&self, n: Name) -> bool {
         if self.find(n).is_none() {
             return false;
+        }
+        if let Some(entry) = self.aux.entry(n) {
+            return entry.get(self.is_export_module()).is_some();
         }
         if self.modules.as_ref().is_some_and(|ms| ms.current.is_some_and(|c| !ms.is_module(c))) { return true; }
         let Some(i) = self.env.index_of(n) else { return !self.st.names.is_private(n) };
@@ -129,8 +143,8 @@ impl Meta {
         let c = Const { ty, kind, ..c };
         // A recursive function's provisional axiom lives in the declaration overlay. Publishing its
         // definition must replace that lookup too, while earlier checkpoints retain their axiom.
-        if self.aux.get(c.name).is_some() {
-            self.aux.push(c.clone());
+        if self.aux.entry(c.name).is_some() {
+            self.aux.push(c.clone(), export);
         }
         if self.kernel.is_some() {
             self.kernel_pending.push(c.name);
@@ -358,7 +372,7 @@ mod tests {
         let one = m.st.lv.of_nat(1);
         let ty = m.st.sort(one);
         let prototype = Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
-        m.aux.push(prototype.clone());
+        m.aux.push(prototype.clone(), Exported::AsIs);
         let before = m.environment_checkpoint();
         m.add_const(Const { kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, ..prototype }, Exported::AsIs);
         assert!(matches!(m.find(name).unwrap().kind, Kind::Def { .. }));
