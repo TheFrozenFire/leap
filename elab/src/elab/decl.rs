@@ -1523,7 +1523,14 @@ impl<C: Core> Elab<C> {
         }).collect();
         let base = self.m.ctx_erase(self.m.lctx(), &old);
         self.m.set_lctx(base);
-        let mut fs = super::goal::FVarSubst::default();
+        // A nested tactic may have instantiated a binder's declaration under the
+        // same Lean FVarId. Replace all versions when making the new telescope.
+        let mut fs = rustc_hash::FxHashMap::default();
+        let rebind_term = |el: &mut Self, fs: &_, ms: &_, e| {
+            let e = el.m.instantiate_mvars(e);
+            let e = el.m.st().remap_fvars(e, fs);
+            el.unpack_mvars(ms, e)
+        };
         let mut ms = rustc_hash::FxHashMap::default();
         let mut out = Vec::with_capacity(order.len());
         for b in order {
@@ -1534,7 +1541,7 @@ impl<C: Core> Elab<C> {
                         let d = self.m.mdecl(m);
                         (d.ty, d.user_name)
                     };
-                    let ty = self.unpack_apply(&fs, &ms, ty);
+                    let ty = rebind_term(self, &fs, &ms, ty);
                     let ty = self.m.st().head_beta(ty);
                     let n = if un == crate::name::Name::ANON { self.macro_scoped("x") } else { un };
                     let x = self.m.push_local(n, ty, None, BI::Implicit, false);
@@ -1543,16 +1550,17 @@ impl<C: Core> Elab<C> {
                 }
                 Binder::FVar(a) => {
                     let d = self.m.fdecl(self.m.fvar_id(a)).clone();
-                    let ty = self.unpack_apply(&fs, &ms, d.ty);
-                    let val = d.val.map(|v| self.unpack_apply(&fs, &ms, v));
+                    let ty = rebind_term(self, &fs, &ms, d.ty);
+                    let val = d.val.map(|v| rebind_term(self, &fs, &ms, v));
                     let y = self.m.push_local(d.name, ty, val, d.bi, d.nondep);
-                    fs.insert(self.m.fvar_id(a), y);
+                    let root = self.m.st_ref().fvar_root(self.m.fvar_id(a));
+                    fs.insert(root, self.m.fvar_id(y));
                     out.push(y);
                 }
             }
         }
         for t in terms {
-            *t = self.unpack_apply(&fs, &ms, *t);
+            *t = rebind_term(self, &fs, &ms, *t);
         }
         out
     }
