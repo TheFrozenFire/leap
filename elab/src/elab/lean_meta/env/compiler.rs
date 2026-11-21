@@ -298,10 +298,8 @@ fn branch_worklist<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Compiler.LCNF.resumeCompilation", resume_compilation, Own::Borrow);
-    if std::env::var_os("LEAP_AB_STOCK_ANALYSIS").is_none() {
-        rt.over("_private.Lean.Compiler.LCNF.InferBorrow.0.Lean.Compiler.LCNF.infer", borrow_worklist, Own::Borrow);
-        rt.over("Lean.Compiler.LCNF.UnreachableBranches.inferMain", branch_worklist, Own::Borrow);
-    }
+    rt.over("_private.Lean.Compiler.LCNF.InferBorrow.0.Lean.Compiler.LCNF.infer", borrow_worklist, Own::Borrow);
+    rt.over("Lean.Compiler.LCNF.UnreachableBranches.inferMain", branch_worklist, Own::Borrow);
     rt.over("Lean.hasCompileError", has_compile_error, Own::Borrow);
     rt.over_typed("Lean.hasNeverExtractAttribute", never_extract::<C>());
     rt.over_typed("_private.Lean.Compiler.NeverExtractAttr.0.Lean.hasNeverExtractAttribute.visit", never_extract::<C>());
