@@ -334,15 +334,18 @@ fn closest(bases: &[(O, env::State)], t: O, set: usize, eq: &impl Fn(O, O) -> bo
 /// What a `Simp.Context` and `Methods` map to, or why they do not.
 struct Mapped {
     ctx: SimpCtx,
-    /// Declarations: name, direction, whether post, priority.
-    decls: Vec<(Name, bool, bool, u32)>,
-    /// Theorem terms (references held), whether post, the key of their origin (what erases them), priority.
-    terms: Vec<(O, bool, Name, u32)>,
+    /// The entries added to each leaf, in the incoming theorem tree's order.
+    added: Vec<MappedThm>,
     /// The origins Lean's theorems erased. Erasure keeps a theorem in its tree, so the added theorems include erased
     /// ones: these are erased again once the theorems are added.
     erased: Vec<crate::elab::simp_stats::OriginId>,
     /// The Lean origins of the theorem terms, by key: what the run records when it uses them.
     term_origins: HeldOrigins,
+}
+
+enum MappedThm {
+    Decl((Name, bool, bool, u32)),
+    Term { proof: env::State, post: bool, key: Name, prio: u32 },
 }
 
 /// Lean `Simp.Origin`s by key (references held).
@@ -526,7 +529,8 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
     // declarations to unfold.
     let thms = unsafe { ctor_get(lctx_ctx, 6) };
     let simp_bases = bases(rt, "Lean.Meta.simpExtensionMapRef", env).map_err(tr)?;
-    let (mut decls, mut terms, mut erased_ids) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut entries, mut erased_ids) = (Vec::new(), Vec::new());
+    let mut decls = rustc_hash::FxHashSet::default();
     let mut term_origins = HeldOrigins(Vec::new());
     for i in 0..unsafe { array_size(thms) } {
         let t = unsafe { array_get(thms, i) };
@@ -563,16 +567,15 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
             if unsafe { tag(origin) } == 0 {
                 let n = native_name(&mut rt.host, unsafe { ctor_get(origin, 0) });
                 let inv = unsafe { *ctor_scalar(origin, 1, 1) != 0 };
-                if !decls.iter().any(|&(m, i, p, _)| (m, i, p) == (n, inv, post)) {
-                    decls.push((n, inv, post, prio));
+                if decls.insert((n, inv, post)) {
+                    entries.push(MappedThm::Decl((n, inv, post, prio)));
                 }
             } else {
                 if unsafe { array_size(lps) } > 0 {
                     return unmapped("a theorem term with universe parameters");
                 }
-                inc(proof);
                 let key = native_name(&mut rt.host, unsafe { ctor_get(origin, 0) });
-                terms.push((proof, post, key, prio));
+                entries.push(MappedThm::Term { proof: env::State::retain(proof), post, key, prio });
                 if !term_origins.0.iter().any(|&(k, _)| k == key) {
                     inc(origin);
                     term_origins.0.push((key, origin));
@@ -627,7 +630,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
         inc(disch);
         ctx.lean_disch = Some(LeanDisch(Rc::new(LeanFn { f: disch })));
     }
-    Ok(Mapped { ctx, decls, terms, erased: erased_ids, term_origins })
+    Ok(Mapped { ctx, added: entries, erased: erased_ids, term_origins })
 }
 
 /// The Lean simprocs of `simprocs` (a `SimprocsArray`, borrowed) that the native simp does not implement, into `ctx`,
@@ -850,9 +853,6 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         .and_then(|opts| super::options::with_native(rt, opts as O, |rt| native_simp(rt, &mut m, a[0] as O)));
     rt.host.core_state = outer_core;
     let t_simp = crate::instr::count();
-    for &(p, _, _, _) in &m.terms {
-        dec(p);
-    }
     let rec = if matches!(&r, Ok(Ok(_))) { Some(recorded(rt, &m)) } else { None };
     drop(m);
     // Lean's metavariable context from the version synchronized at entry and what the engine added since.
@@ -1006,14 +1006,27 @@ fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 6] {
 /// The native simp of `e` (borrowed) with the theorems `m` adds.
 fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta::R<SRes> {
     let tr = |t: lean_rt::interp::Trap| crate::meta::Ex::Error(format!("meta layer: {}", t.0).into());
-    rt.host.elab().add_local_thms(&mut m.ctx, &m.decls)?;
-    for &(p, post, key, prio) in &m.terms {
-        let h = to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }).map_err(tr)?;
-        rt.host.elab().add_hyp_thm_as(&mut m.ctx, h, false, !post, crate::elab::simp_stats::Origin::Other(key), prio)?;
+    let mut decls = Vec::new();
+    for entry in &m.added {
+        match entry {
+            MappedThm::Decl(decl) => decls.push(*decl),
+            MappedThm::Term { proof, post, key, prio } => {
+                if !decls.is_empty() {
+                    rt.host.elab().add_local_thms(&mut m.ctx, &decls)?;
+                    decls.clear();
+                }
+                let h = to_expr(&mut rt.host, unsafe { Ref::from_raw(proof.0) }).map_err(tr)?;
+                let origin = crate::elab::simp_stats::Origin::Other(*key);
+                rt.host.elab().add_hyp_thm_as(&mut m.ctx, h, false, !post, origin, *prio)?;
+            }
+        }
+    }
+    if !decls.is_empty() {
+        rt.host.elab().add_local_thms(&mut m.ctx, &decls)?;
     }
     m.ctx.erased.extend(m.erased.iter().copied());
     let e = to_expr(&mut rt.host, unsafe { Ref::from_raw(e) }).map_err(tr)?;
-    rt.host.elab().simp(&mut m.ctx, e)
+    rt.host.elab().simp_catching_runtime(&mut m.ctx, e)
 }
 
 /// A `Simp.Result` (cached).

@@ -2835,6 +2835,11 @@ impl<C: Core> Elab<C> {
         })
     }
 
+    pub(super) fn app_ambiguity(&mut self, messages: &[crate::meta::ErrMsg]) -> crate::meta::ErrMsg {
+        let text = format!("Ambiguous term with {} possible interpretations", messages.len());
+        self.capture_message(text.into(), &[], |rt, _| boundary::ambiguity_action(rt, messages).map(messages::Action::Throw))
+    }
+
     pub(crate) fn with_message_hint(
         &mut self, msg: crate::meta::ErrMsg, reference: Stx, text: String, suggestions: Vec<crate::meta::HintSuggestion>,
     ) -> crate::meta::ErrMsg {
@@ -2958,6 +2963,22 @@ impl<C: Core> Elab<C> {
             let replacement = env::State(syntax::to_lean(&mut rt.host, replacement));
             let f = fun(rt, "Leap.nativeTacticSuggestion");
             rt.call_borrowing(f, &[spec as u64, original.0 as u64, replacement.0 as u64, bx(0) as u64])
+        });
+        rt.host.elab = caller;
+        result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
+    }
+
+    pub(super) fn add_term_suggestion(
+        &mut self, keyword: &Stx, original: Stx, replacement: crate::expr::Expr,
+    ) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return err("term suggestions require the Lean meta layer") };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = messages::run_frame(rt, keyword, self.m.lctx(), &[replacement], |rt, spec| {
+            let original = env::State(syntax::to_lean(&mut rt.host, &original));
+            let replacement = handles::expr(&mut rt.host, replacement);
+            let f = fun(rt, "Leap.nativeTermSuggestion");
+            rt.call_borrowing(f, &[spec as u64, original.0 as u64, replacement.borrow().raw() as u64, bx(0) as u64])
         });
         rt.host.elab = caller;
         result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
