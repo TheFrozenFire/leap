@@ -655,7 +655,7 @@ impl<C: Core> Elab<C> {
             for f in fields {
                 let mut key = prefix.to_vec();
                 key.extend(self.key_parts(f));
-                let proj = self.elab_app_lvals_pub(x, vec![super::app::LVal::Field(f, Vec::new())])?;
+                let proj = self.elab_app_lvals_pub(x, vec![super::app::LVal::Field(f, Vec::new(), None)])?;
                 let proj = self.m.instantiate_mvars(proj);
                 let proj_fn = self.m.st_ref().head_const(proj).ok_or_else(|| Ex::Error("invalid projection".into()))?;
                 let key_name = self.m.st().names.of(&key.join("."));

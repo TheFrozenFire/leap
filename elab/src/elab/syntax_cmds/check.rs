@@ -49,6 +49,9 @@ fn hygienic(names: &mut crate::name::Names, base: &str, module: Name, k: u64) ->
 }
 
 impl Host for Checker<'_> {
+    fn log_error(&mut self, reference: &crate::syntax::Syntax, message: String) -> R<()> {
+        self.e.log_at(reference, crate::elab::log::Severity::Error, message.into()).map_err(|e| format!("{e:?}"))
+    }
     fn st(&mut self) -> &mut crate::env::Store {
         &mut self.e.m.st
     }

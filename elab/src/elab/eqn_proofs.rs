@@ -673,6 +673,7 @@ pub(in crate::elab) enum Reserved {
     FunCases(Name, bool),
     /// A lattice-theoretic fixpoint's (co)induction principle, the clique's when `true`.
     FixpointInduct(Name, bool),
+    PartialCorrectness(Name, bool),
     /// A sparse `casesOn`'s `else_eq` (`SparseCasesOnEq.isName`).
     SparseCasesOnEq(Name),
     /// A spec theorem of an instance with `@[method_specs]` (`isSpecThmNameFor`).
@@ -688,6 +689,9 @@ impl<C: Core> Elab<C> {
         }
         if let Some((d, mutual)) = self.reserved_fixpoint_induct_name(n) {
             return Some(Reserved::FixpointInduct(d, mutual));
+        }
+        if let Some((d, mutual)) = self.reserved_partial_correctness_name(n) {
+            return Some(Reserved::PartialCorrectness(d, mutual));
         }
         if let Some(i) = self.spec_theorem_instance(n) {
             return Some(Reserved::MethodSpec(i));
@@ -756,6 +760,9 @@ impl<C: Core> Elab<C> {
             }
             Some(Reserved::FixpointInduct(d, mutual)) => {
                 self.derive_fixpoint_induction(d, mutual)?;
+            }
+            Some(Reserved::PartialCorrectness(d, mutual)) => {
+                self.derive_partial_correctness(d, n, mutual)?;
             }
             Some(Reserved::SparseCasesOnEq(s)) => {
                 // `getSparseCasesOnEq`'s `realizeConst`.

@@ -169,6 +169,8 @@ pub enum LeanThrow {
     IntroAnnotation,
     SubstInvalidEq,
     MutualCodomain,
+    /// `resolveLValAux e eType lval`'s exception (`Leap.throwResolveLVal`).
+    ResolveLVal,
     AssumptionFailed,
     UnassignedLevels(LevelErrorSite),
     InductiveParamMismatch,
@@ -260,6 +262,7 @@ impl LeanThrow {
             LeanThrow::SimpaOccurs => "Leap.throwSimpaOccurs",
             LeanThrow::SimpaClose => "Leap.throwSimpaClose",
             LeanThrow::MutualCodomain => "Leap.throwMutualCodomain",
+            LeanThrow::ResolveLVal => "Leap.throwResolveLVal",
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
             LeanThrow::AssumptionFailed => "Leap.throwAssumptionFailed",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",

@@ -10,25 +10,28 @@ use std::cell::Cell;
 thread_local! {
     // Native elaboration re-enters the interpreter through its thread-local pointer. Keep this snapshot
     // outside the borrowed runtime so its installation remains observable across native calls.
-    static INHERITED: Cell<Option<(O, usize)>> = const { Cell::new(None) };
+    // With the count of Lean snapshots made when it was installed: a scope's snapshot made later already has it.
+    static INHERITED: Cell<Option<(O, usize, u64)>> = const { Cell::new(None) };
+    // How many scope snapshots Lean's commands gave back (`ScopeOptions::forwarded`).
+    static SNAPSHOTS: Cell<u64> = const { Cell::new(0) };
 }
 
 /// The Lean option reader inherited by a native term and the extent of its source option scope.
-pub(in crate::elab) struct SavedOptions(Option<(env::State, usize)>);
+pub(in crate::elab) struct SavedOptions(Option<(env::State, usize, u64)>);
 
 impl std::fmt::Debug for SavedOptions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("SavedOptions").field(&self.0.as_ref().map(|(_, from)| from)).finish()
+        f.debug_tuple("SavedOptions").field(&self.0.as_ref().map(|(_, from, _)| from)).finish()
     }
 }
 
 impl SavedOptions {
     pub(in crate::elab) fn capture() -> Self {
-        Self(INHERITED.get().map(|(opts, from)| (env::State::retain(opts), from)))
+        Self(INHERITED.get().map(|(opts, from, seq)| (env::State::retain(opts), from, seq)))
     }
 
     pub(in crate::elab) fn with<T>(&self, f: impl FnOnce() -> T) -> T {
-        let outer = INHERITED.replace(self.0.as_ref().map(|(opts, from)| (opts.0, *from)));
+        let outer = INHERITED.replace(self.0.as_ref().map(|(opts, from, seq)| (opts.0, *from, *seq)));
         let r = f();
         INHERITED.set(outer);
         r
@@ -39,7 +42,8 @@ impl SavedOptions {
 #[derive(Clone, Default)]
 pub struct ScopeOptions {
     entries: Vec<(String, String)>,
-    snapshot: Option<(env::State, usize)>,
+    /// The Lean options the scope's first entries project, with how many, and their place among the snapshots.
+    snapshot: Option<(env::State, usize, u64)>,
 }
 
 impl std::fmt::Debug for ScopeOptions {
@@ -50,12 +54,14 @@ impl std::fmt::Debug for ScopeOptions {
 
 impl ScopeOptions {
     pub(super) fn forwarded(options: O, entries: Vec<(String, String)>) -> Self {
-        let snapshot = Some((env::State::retain(options), entries.len()));
+        let seq = SNAPSHOTS.get() + 1;
+        SNAPSHOTS.set(seq);
+        let snapshot = Some((env::State::retain(options), entries.len(), seq));
         Self { entries, snapshot }
     }
 
     fn source(&self) -> &[(String, String)] {
-        let start = self.snapshot.as_ref().map_or(0, |(_, prefix)| *prefix);
+        let start = self.snapshot.as_ref().map_or(0, |(_, prefix, _)| *prefix);
         &self.entries[start..]
     }
 
@@ -210,8 +216,10 @@ pub(super) fn imported<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {
 
 /// The caller's owned options, including source scopes added since the enclosing native entry.
 pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
-    let Some((base, from)) = INHERITED.get() else {
-        let scope = rt.host.elab().scope.options.clone();
+    let scope = rt.host.elab().scope.options.clone();
+    // The caller's options and the settings added since, unless a Lean command gave the scope its options since then
+    // (the command ran in them).
+    let Some((base, from, _)) = INHERITED.get().filter(|&(_, _, seq)| !scope.snapshot.as_ref().is_some_and(|s| s.2 > seq)) else {
         return of_scope(rt, &scope).map(|o| o as u64);
     };
     inc(base);
@@ -221,7 +229,7 @@ pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<u64> {
 
 /// Extend the typed caller scope or the project setup with its subsequent source settings.
 pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) -> R<O> {
-    if let Some((base, _)) = &scope.snapshot {
+    if let Some((base, _, _)) = &scope.snapshot {
         inc(base.0);
         extend(rt, base.0, scope.source())
     } else {
@@ -291,7 +299,7 @@ pub(super) fn with_native_from<C: Core, T>(rt: &mut Rt<MetaHost<C>>, base: env::
 }
 
 fn with_snapshot<T>(opts: O, from: usize, f: impl FnOnce() -> T) -> T {
-    let outer = INHERITED.replace(Some((opts, from)));
+    let outer = INHERITED.replace(Some((opts, from, SNAPSHOTS.get())));
     let result = f();
     INHERITED.set(outer);
     dec(opts);
@@ -547,13 +555,14 @@ mod tests {
         assert_eq!(INHERITED.get(), None);
         let outer = (bx(10), 3);
         let inner = (bx(20), 5);
+        let installed = || INHERITED.get().map(|(o, from, _)| (o, from));
         let result: Result<(), &str> = with_snapshot(outer.0, outer.1, || {
-            assert_eq!(INHERITED.get(), Some(outer));
+            assert_eq!(installed(), Some(outer));
             let result: Result<(), &str> = with_snapshot(inner.0, inner.1, || {
-                assert_eq!(INHERITED.get(), Some(inner));
+                assert_eq!(installed(), Some(inner));
                 Err("failed native elaboration")
             });
-            assert_eq!(INHERITED.get(), Some(outer));
+            assert_eq!(installed(), Some(outer));
             result
         });
         assert_eq!(result, Err("failed native elaboration"));
