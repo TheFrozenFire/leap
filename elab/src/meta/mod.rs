@@ -649,6 +649,8 @@ pub struct Opts {
     pub backward_linear_no_confusion_type: bool,
     /// `simprocs`
     pub simprocs: bool,
+    pub dsimp_instances: bool,
+    pub exponentiation_threshold: u64,
     /// `diagnostics`
     pub diagnostics: bool,
     /// `linter.unusedSimpArgs` and `linter.all`, when set (`Linter.getLinterValue`).
@@ -711,6 +713,8 @@ impl Default for Opts {
             bootstrap_gen_matcher_code: true,
             backward_linear_no_confusion_type: true,
             simprocs: true,
+            dsimp_instances: false,
+            exponentiation_threshold: 256,
             diagnostics: false,
             linter_unused_simp_args: None,
             linter_all: None,
@@ -730,6 +734,8 @@ impl Opts {
             "backward.isDefEq.respectTransparency.types" => self.respect_transparency_types = on,
             "backward.isDefEq.lazyWhnfCore" => self.lazy_whnf_core = on,
             "maxSynthPendingDepth" => self.max_synth_pending_depth = value.parse().expect("maxSynthPendingDepth: number expected"),
+            "backward.dsimp.instances" => self.dsimp_instances = on,
+            "exponentiation.threshold" => self.exponentiation_threshold = value.parse().unwrap_or(u64::MAX),
             "autoImplicit" => self.auto_implicit = on,
             "autoLift" => self.auto_lift = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
@@ -838,6 +844,11 @@ pub(crate) const IMV_MEMO_BITS: u32 = 14;
 fn empty_whnf_memo() -> Box<[(u32, u32, u64, Transparency)]> {
     // Epoch zero is invalid. Zero bytes also represent the valid Reducible discriminant; the other
     // fields are integers, so the entire empty table can use the allocator's zeroed allocation.
+    unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() }
+}
+
+fn empty_infer_memo() -> Box<[(u32, u32, u64)]> {
+    // Every field is an integer and epoch zero is invalid.
     unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() }
 }
 
@@ -1197,12 +1208,13 @@ impl Meta {
             snap_mark: None,
             snap_path: (0, Vec::new()),
             assign_epoch: 1,
-            imv_memo: vec![(0, 0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
+            // These integer tables also use epoch zero for empty entries.
+            imv_memo: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
             undo_epoch: 1,
             undo_floors: Vec::new(),
-            imv_done: vec![(0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
+            imv_done: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
             whnf_memo: empty_whnf_memo(),
-            infer_memo: vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice(),
+            infer_memo: empty_infer_memo(),
             trace_tc: std::env::var_os("LEAP_TRACE_TC").is_some(),
             trace_defeq: std::env::var_os("LEAP_TRACE_DEFEQ").is_some(),
             trace_tc_stats: std::env::var_os("LEAP_TC_STATS").is_some(),
@@ -2272,7 +2284,7 @@ impl Meta {
         let caches = std::mem::take(&mut self.caches);
         self.caches.ticks = ticks;
         let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
-        let infer_memo = std::mem::replace(&mut self.infer_memo, vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        let infer_memo = std::mem::replace(&mut self.infer_memo, empty_infer_memo());
         CanUnfoldSaved { p: self.can_unfold_custom.replace(p), caches, memo, infer_memo }
     }
     pub fn exit_can_unfold(&mut self, saved: CanUnfoldSaved) {
@@ -2369,7 +2381,7 @@ impl Meta {
         let caches = std::mem::take(&mut self.caches);
         self.caches.ticks = ticks;
         let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
-        let infer_memo = std::mem::replace(&mut self.infer_memo, vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice());
+        let infer_memo = std::mem::replace(&mut self.infer_memo, empty_infer_memo());
         (caches, memo, infer_memo)
     }
 

@@ -198,6 +198,7 @@ pub trait MatchTree {
     fn push_values(&self, node: Self::Node, out: &mut Vec<Self::Value>);
     fn edge(&self, node: Self::Node, key: Key) -> Option<Self::Node>;
     fn has_children(&self, node: Self::Node) -> bool;
+    fn push_child_keys(&self, node: Self::Node, out: &mut Vec<Key>);
 
     fn may_match_prefix(&self, k: Key) -> bool {
         let root = self.root();
@@ -214,6 +215,11 @@ fn match_edge(trie: &(impl TrieRead + ?Sized), node: u32, key: Key) -> Option<u3
     if key == Key::Star { trie.star(node) } else { trie.child(node, key) }
 }
 
+fn push_child_keys(trie: &(impl TrieRead + ?Sized), node: u32, out: &mut Vec<Key>) {
+    out.extend(trie.star(node).map(|_| Key::Star));
+    out.extend(trie.children(node).map(|(key, _)| key));
+}
+
 impl<Tr: TrieRead + ?Sized> MatchTree for Tr {
     type Node = u32;
     type Value = u32;
@@ -222,6 +228,7 @@ impl<Tr: TrieRead + ?Sized> MatchTree for Tr {
     fn push_values(&self, node: u32, out: &mut Vec<u32>) { out.extend_from_slice(self.vals(node)); }
     fn edge(&self, node: u32, key: Key) -> Option<u32> { match_edge(self, node, key) }
     fn has_children(&self, node: u32) -> bool { !self.is_leaf(node) }
+    fn push_child_keys(&self, node: u32, out: &mut Vec<Key>) { push_child_keys(self, node, out) }
 }
 
 #[derive(Clone, Copy)]
@@ -270,6 +277,18 @@ impl MatchTree for SimpMatchTree<'_> {
         self.mapped.zip(mapped).is_some_and(|(trie, node)| !trie.is_leaf(node))
             || self.added.zip(added).is_some_and(|(trie, node)| !trie.is_leaf(node))
             || self.local.zip(local).is_some_and(|(trie, node)| !trie.is_leaf(node))
+    }
+
+    fn push_child_keys(&self, (mapped, added, local): Self::Node, out: &mut Vec<Key>) {
+        if let Some((trie, node)) = self.mapped.zip(mapped) {
+            push_child_keys(&trie, node, out);
+        }
+        if let Some((trie, node)) = self.added.zip(added) {
+            push_child_keys(trie, node, out);
+        }
+        if let Some((trie, node)) = self.local.zip(local) {
+            push_child_keys(trie, node, out);
+        }
     }
 }
 
@@ -870,6 +889,33 @@ impl Meta {
     /// transparency.
     pub fn dt_get_match<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<u32>> {
         Ok(self.dt_get_match_core(trie, e)?.1)
+    }
+
+    /// Lean's `getMatchLiberal` visits the star root and then every leaf beneath the matching root.
+    pub fn dt_get_match_liberal<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(Tr::Value, u32)>> {
+        self.with_transparency(T::Reducible, |m| {
+            let reduced = m.dt_reduce(e, true);
+            let (_, args) = m.st.app_args(reduced);
+            let num_args = args.len() as u32;
+            let (key, _) = m.dt_key_args_mode(reduced, true, true)?;
+            let mut out = Vec::new();
+            let root = trie.root();
+            if let Some(star) = trie.edge(root, Key::Star) {
+                trie.push_values(star, &mut out);
+            }
+            if key != Key::Star {
+                let mut todo = trie.edge(root, key).into_iter().collect::<Vec<_>>();
+                let mut keys = Vec::new();
+                while let Some(node) = todo.pop() {
+                    trie.push_values(node, &mut out);
+                    trie.push_child_keys(node, &mut keys);
+                    keys.sort_unstable_by(|&a, &b| m.dt_key_cmp(a, b));
+                    keys.dedup();
+                    todo.extend(keys.drain(..).rev().filter_map(|key| trie.edge(node, key)));
+                }
+            }
+            Ok(out.into_iter().map(|value| (value, num_args)).collect())
+        })
     }
     /// The matches of `e` and the key of `e` (Lean's `getMatchCore`).
     fn dt_get_match_core<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<(Key, Vec<Tr::Value>)> {

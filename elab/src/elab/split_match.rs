@@ -307,7 +307,13 @@ impl<C: Core> Elab<C> {
     /// Run Lean's split simplifier with the same congruence rules and local hypotheses
     /// for an entire target or for the selected alternative of one matcher.
     fn simp_match_target_with(&mut self, g: u32, pre: UnfoldPre) -> R<u32> {
-        let cfg = SimpCfg { dsimp: false, fail_if_unchanged: false, ..SimpCfg::neutral() };
+        let cfg = SimpCfg {
+            dsimp: false,
+            fail_if_unchanged: false,
+            let_to_have: true,
+            eta_struct: 2,
+            ..SimpCfg::neutral()
+        };
         let mut ctx = SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
         ctx.unfold_pre = Some(pre);
