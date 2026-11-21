@@ -2474,7 +2474,10 @@ impl<C: Core> Elab<C> {
             c
         };
         let run = meta.rt.host.fns.run_command;
-        let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], bx(0));
+        // At the deriving clause's class (`applyDerivingHandlers`' `withRef`), which the handler's quotations take
+        // their positions from.
+        let reference = syntax::to_lean(&mut meta.rt.host, &self.deriving_ref);
+        let r = meta.run_lean_command(run, &[cmd as u64, bx(0) as u64], reference);
         meta.rt.host.elab = saved;
         match r {
             Ok(Some(recs)) => self.take_records(recs),
