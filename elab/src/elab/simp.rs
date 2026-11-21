@@ -1444,7 +1444,7 @@ impl<C: Core> Elab<C> {
         {
             let (f, args) = self.m.st_ref().app_args(result.expr);
             let mut head = self.simp(ctx, f)?;
-            if head.expr == f {
+            if self.eqv(ctx, head.expr, f) {
                 return Ok(result);
             }
             for &arg in &args {
@@ -1550,7 +1550,7 @@ impl<C: Core> Elab<C> {
                 }
                 Kind::Subsingleton => SRes::same(arg),
             };
-            simplified |= result.expr != arg;
+            simplified |= !self.eqv(ctx, result.expr, arg);
             has_proof |= result.proof.is_some();
             results.push(result);
         }
