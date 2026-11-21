@@ -104,6 +104,11 @@ impl StructuredMessage {
         matches!(&*self.0.borrow(), Diagnostic::Native(..))
     }
 
+    pub(super) fn retained<C: Core>(rt: &mut Rt<MetaHost<C>>, data: O) -> RuntimeResult<Self> {
+        let data = env::State(env::retain_value(rt, data)?);
+        Ok(Self(Rc::new(std::cell::RefCell::new(Diagnostic::Ready(data)))))
+    }
+
     pub(super) fn capture<C: Core>(
         rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, roots: &[Expr], action: env::State,
     ) -> RuntimeResult<Self> {
