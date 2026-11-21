@@ -193,6 +193,10 @@ unsafe fn drop_version(data: usize) {
 struct Binding {
     module: Name,
     epoch: usize,
+    /// A new branch can reuse an installation that already belongs to another branch.
+    previous: Option<std::rc::Rc<Binding>>,
+    /// Whether discarding the installation's last binding retracts the declaration.
+    owns_installation: bool,
     retired: std::rc::Rc<std::cell::OnceCell<[Option<State>; 2]>>,
 }
 
@@ -200,7 +204,19 @@ type Bindings = im::HashMap<u32, Binding, rustc_hash::FxBuildHasher>;
 
 impl Binding {
     fn new(module: Name, epoch: usize) -> Self {
-        Self { module, epoch, retired: Default::default() }
+        Self { module, epoch, previous: None, owns_installation: true, retired: Default::default() }
+    }
+
+    fn on_branch(&self, epoch: usize) -> Self {
+        Self { epoch, previous: Some(std::rc::Rc::new(self.clone())), ..self.clone() }
+    }
+
+    fn before(&self, epoch: usize) -> Option<&Self> {
+        let mut binding = self;
+        while binding.epoch > epoch {
+            binding = binding.previous.as_deref()?;
+        }
+        Some(binding)
     }
 }
 
@@ -1114,21 +1130,40 @@ impl Exts {
     }
 
     fn enter_constants_epoch(&mut self, module: Name, parent: usize, names: &[Name]) -> usize {
+        self.enter_constants_epoch_with_ownership(module, parent, names.iter().copied().map(|name| (name, true)))
+    }
+
+    fn enter_constants_epoch_with_ownership(&mut self, module: Name, parent: usize, names: impl IntoIterator<Item = (Name, bool)>) -> usize {
         self.epoch += 1;
         if parent != self.epoch - 1 { self.forks.insert(self.epoch, parent); }
-        for n in names {
+        for (n, owns_installation) in names {
             // A forwarded command can publish a declaration already installed by a nested
             // frame. Both branches refer to that installation until it is retracted.
             let binding = match self.added_at.get(&n.0) {
                 Some(b) if b.epoch == self.epoch || self.sees_epoch(parent, b.epoch) => continue,
-                Some(b) => Binding { epoch: self.epoch, ..b.clone() },
-                None => Binding::new(module, self.epoch),
+                Some(b) => b.on_branch(self.epoch),
+                None => Binding { owns_installation, ..Binding::new(module, self.epoch) },
             };
             self.added_at.insert(n.0, binding);
         }
         self.current_epoch = self.epoch;
         self.envs.clear();
         self.epoch
+    }
+
+    /// Discard the binding introduced in this frame. Return the installation only when no
+    /// earlier binding keeps it and the constants epoch machinery owns it.
+    fn retract_binding(&mut self, n: u32, epoch0: usize, restored: &Constants) -> Option<Binding> {
+        let binding = self.added_at.remove(&n).expect("a changed binding");
+        let seen = realize::epoch(restored.epoch_scope);
+        let kept = restored.bindings.get(&n).filter(|kept| {
+            std::rc::Rc::ptr_eq(&kept.retired, &binding.retired) && self.sees_epoch(seen, kept.epoch)
+        }).or_else(|| binding.before(epoch0));
+        if let Some(kept) = kept {
+            self.added_at.insert(n, kept.clone());
+            return None;
+        }
+        binding.owns_installation.then_some(binding)
     }
 }
 
@@ -1165,12 +1200,16 @@ fn with_epoch<C: Core>(rt: &Rt<H<C>>, env: O, epoch: usize) -> O {
 /// Lean code added the constants `names` (`addDecl`, `mkAuxTheorem`): a new constants epoch, the environment in the
 /// Core state (`state_ref`) at it, as Lean's `addDecl` sets the environment it adds to.
 pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O) {
-    if names.is_empty() {
+    bind_constants(rt, names.iter().copied().map(|name| (name, true)), state_ref);
+}
+
+fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item = (Name, bool)>, state_ref: O) {
+    if names.len() == 0 {
         return;
     }
     let parent = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
     let module = rt.host.elab().module;
-    let epoch = rt.host.exts.enter_constants_epoch(module, parent, names);
+    let epoch = rt.host.exts.enter_constants_epoch_with_ownership(module, parent, names);
     set_state_epoch(rt, state_ref, epoch);
 }
 
@@ -1231,16 +1270,12 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R
     let changed: Vec<u32> = rt.host.exts.added_at.iter()
         .filter(|(_, binding)| binding.epoch > epoch0 && !rt.host.exts.sees_epoch(seen, binding.epoch))
         .map(|(&n, _)| n).collect();
+    if !changed.is_empty() {
+        rt.host.exts.envs.clear();
+    }
     let mut dropped = Vec::new();
     for n in changed {
-        let binding = rt.host.exts.added_at.remove(&n).expect("a changed binding");
-        if let Some(kept) = restored.bindings.get(&n)
-            && std::rc::Rc::ptr_eq(&kept.retired, &binding.retired)
-            && rt.host.exts.sees_epoch(seen, kept.epoch)
-        {
-            rt.host.exts.added_at.insert(n, kept.clone());
-            continue;
-        }
+        let Some(binding) = rt.host.exts.retract_binding(n, epoch0, restored) else { continue };
         dropped.push(n);
         if std::rc::Rc::strong_count(&binding.retired) > 1 && binding.retired.get().is_none() {
             let private = constant_info(&mut rt.host, Name(n)).map(State::retain);
@@ -1254,13 +1289,10 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R
             dec(o);
         }
     }
-    if !dropped.is_empty() {
-        rt.host.exts.envs.clear();
-        if rt.trace_frames {
-            let epoch = rt.host.exts.epoch;
-            let names = &rt.host.elab().m.st_ref().names;
-            eprintln!("[env] dropped (epochs {epoch0}..{epoch} seen {seen}): {:?}", dropped.iter().map(|&n| names.display(Name(n))).collect::<Vec<_>>());
-        }
+    if !dropped.is_empty() && rt.trace_frames {
+        let epoch = rt.host.exts.epoch;
+        let names = &rt.host.elab().m.st_ref().names;
+        eprintln!("[env] dropped (epochs {epoch0}..{epoch} seen {seen}): {:?}", dropped.iter().map(|&n| names.display(Name(n))).collect::<Vec<_>>());
     }
     Ok(dropped.into_iter().map(Name).collect())
 }
@@ -4375,8 +4407,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     // Earlier declarations' realizations are module constants in a file build, retaining their original proofs.
-    let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
+    let mut bindings = Vec::with_capacity(aux.len());
     for x in aux {
+        let name = x.name;
+        let owns_installation = older.is_none() || rt.host.elab().m.env().get(name).is_none();
         if let Some(parent) = older {
             let kind = x.const_kind(x.value);
             let needs_reservation = {
@@ -4400,8 +4434,9 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             rt.host.elab().add_aux_decl(x, None, None);
             rt.host.elab().fork_on_add(kind, true);
         }
+        bindings.push((name, owns_installation));
     }
-    added_constants(rt, &names, a[3] as O);
+    bind_constants(rt, bindings.into_iter(), a[3] as O);
     Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
 }
 
