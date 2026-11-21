@@ -538,7 +538,7 @@ def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
     fileName, fileMap, options := fo.options, currNamespace := s.currNamespace, openDecls := s.openDecls,
     maxRecDepth := s.maxRecDepth?.getD fo.maxRecDepth, currRecDepth := s.recDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
     initHeartbeats, quotContext := s.mainModule, currMacroScope := s.nextMacroScope,
-    diag := Core.getDiag fo.options,
+    diag := diagnostics.get fo.options,
     suppressElabErrors := ← suppressElabErrors }
   return ctx
 
