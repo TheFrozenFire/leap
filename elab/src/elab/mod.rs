@@ -827,7 +827,15 @@ impl<C: Core> Elab<C> {
         self.synth_inst_core_with_note(id, note.as_ref())
     }
 
-    fn inst_error(&mut self, kind: crate::meta::InstanceFailure, args: Vec<Expr>, note: Option<&crate::meta::InstanceNote>, mut text: String) -> Ex {
+    fn inst_error(&mut self, kind: crate::meta::InstanceFailure, args: Vec<Expr>, note: Option<&crate::meta::InstanceNote>) -> Ex {
+        use crate::meta::InstanceFailure;
+        let mut text = String::from(match kind {
+            InstanceFailure::Missing => "failed to synthesize an instance",
+            InstanceFailure::Assignment => "failed to assign synthesized type class instance",
+            InstanceFailure::Values => "synthesized instance differs from inferred instance",
+            InstanceFailure::Types => "synthesized instance has an unexpected type",
+            InstanceFailure::Stuck => "typeclass instance problem is stuck",
+        });
         if let Some(crate::meta::InstanceNote::Text(s)) = note {
             text.push('\n');
             text.push_str(s);
@@ -853,20 +861,18 @@ impl<C: Core> Elab<C> {
                         let old_ty = self.m.infer(old)?;
                         let val_ty = self.m.infer(v)?;
                         if !self.m.is_def_eq(old_ty, val_ty)? {
-                            return Err(self.inst_error(InstanceFailure::Types, vec![v, old_ty, val_ty], note,
-                                format!("synthesized instance {} has type {}, expected {}", self.show(v), self.show(val_ty), self.show(old_ty))));
+                            return Err(self.inst_error(InstanceFailure::Types, vec![v, old_ty, val_ty], note));
                         }
-                        return Err(self.inst_error(InstanceFailure::Values, vec![old, v], note,
-                            format!("synthesized instance {} differs from inferred instance {}", self.show(v), self.show(old))));
+                        return Err(self.inst_error(InstanceFailure::Values, vec![old, v], note));
                     }
                 } else if !self.m.is_def_eq(mv, v)? {
-                    return Err(self.inst_error(InstanceFailure::Assignment, vec![v], note, format!("failed to assign synthesized type class instance {}", self.show(v))));
+                    return Err(self.inst_error(InstanceFailure::Assignment, vec![v], note));
                 }
                 Ok(true)
             }
             Err(Ex::Stuck) => Ok(false),
             Ok(None) if self.ignore_tc_failures => Ok(false),
-            Ok(None) => Err(self.inst_error(InstanceFailure::Missing, vec![ty], note, format!("failed to synthesize {}", self.show(ty)))),
+            Ok(None) => Err(self.inst_error(InstanceFailure::Missing, vec![ty], note)),
             Err(e) => Err(e),
         }
     }
@@ -1072,8 +1078,7 @@ impl<C: Core> Elab<C> {
                     return Ok(());
                 }
                 let ty = self.m.instantiate_mvars(d.ty);
-                Err(self.inst_error(crate::meta::InstanceFailure::Stuck, vec![ty], note.as_ref(),
-                    format!("typeclass instance problem is stuck {}", self.show(ty))))
+                Err(self.inst_error(crate::meta::InstanceFailure::Stuck, vec![ty], note.as_ref()))
             }
             Some(SynthKind::Coe { e, expected, calc }) => {
                 if let Some(ends) = calc { return self.calc_failure(&ends, expected, e); }
@@ -1088,7 +1093,9 @@ impl<C: Core> Elab<C> {
             // Lean's `unreachable!`: a postponed term or tactic block every earlier step left pending.
             Some(_) => {
                 let ty = self.m.instantiate_mvars(d.ty);
-                err(format!("internal error: synthetic metavariable left pending at the end of synthesis: {}", self.show(ty)))
+                self.throw_msg(crate::md![
+                    "internal error: synthetic metavariable left pending at the end of synthesis: ", ty,
+                ])
             }
             None => Ok(()),
         })();
