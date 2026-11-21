@@ -191,7 +191,6 @@ pub trait Core: 'static {
 
     // Metavariables.
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
-    /// A metavariable with the user name (a goal's tag) `name`.
     /// `forallMetaTelescopeReducing`: `t`'s binders as fresh metavariables, with their binder kinds, and the rest.
     fn meta_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Vec<BI>, Expr) {
         let mut xs = Vec::new();
@@ -213,6 +212,7 @@ pub trait Core: 'static {
         }
     }
 
+    /// A metavariable with the user name (a goal's tag) `name`.
     fn new_mvar_named(&mut self, ty: Expr, kind: MKind, name: Name) -> Expr;
     fn set_mvar_user_name(&mut self, m: u32, name: Name);
     fn find_user_mvar(&self, name: Name) -> Option<u32>;

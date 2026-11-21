@@ -209,7 +209,13 @@ impl Meta {
     /// Lean's `configKey`: what defeq results depend on beyond the terms, namely the configuration flags,
     /// transparency, `zetaDelta` and structure eta.
     pub(crate) fn defeq_config_key(&self) -> u64 {
-        self.cfg.bits() as u64 | (self.transparency as u64) << 32 | (self.zeta_delta as u64) << 40 | (self.eta_struct as u64) << 41
+        self.cfg.bits() as u64
+            | (self.transparency as u64) << 32
+            | (self.zeta_delta as u64) << 40
+            | (self.eta_struct as u64) << 41
+            | (self.at_matcher as u64) << 42
+            | (self.allow_level_assign as u64) << 43
+            | (self.opts.respect_transparency as u64) << 44
     }
     /// Lean's `mkDefEqCacheKey`: the pair in a fixed order, so that `s =?= t` finds `t =?= s`.
     fn defeq_key(&self, t: Expr, s: Expr) -> DefEqKey {
@@ -1215,19 +1221,20 @@ impl Meta {
             E::App(..) => {
                 let (f, args) = self.st.app_args(e);
                 self.check_go(f, seen)?;
+                let mut ft = None;
                 for &a in &args {
                     self.check_go(a, seen)?;
-                }
-                // `checkApp` on each partial application, through the full `isDefEq`.
-                let mut ft = self.infer(f)?;
-                for &a in &args {
-                    ft = self.whnf(ft);
-                    let E::Pi(_, _, d, b) = self.st.get(ft) else { return Err(Ex::Error("function expected".into())) };
+                    let fty = match ft {
+                        Some(ty) => ty,
+                        None => self.infer(f)?,
+                    };
+                    let fty = self.whnf(fty);
+                    let E::Pi(_, _, d, b) = self.st.get(fty) else { return Err(Ex::Error("function expected".into())) };
                     let at = self.infer(a)?;
                     if !self.is_def_eq(d, at)? {
                         return Err(Ex::Error("application type mismatch".into()));
                     }
-                    ft = self.st.instantiate1(b, a);
+                    ft = Some(self.st.instantiate1(b, a));
                 }
                 Ok(())
             }
@@ -1245,11 +1252,9 @@ impl Meta {
                 // `checkProj`: no data out of a proof.
                 let xt = self.infer(x)?;
                 let xt = self.whnf(xt);
-                if self.is_prop(xt) {
-                    let pt = self.infer(e)?;
-                    if !self.is_prop(pt) {
-                        return Err(Ex::Error("invalid projection".into()));
-                    }
+                let pt = self.infer(e)?;
+                if self.is_prop(xt) && !self.is_prop(pt) {
+                    return Err(Ex::Error("invalid projection".into()));
                 }
                 Ok(())
             }
@@ -1264,54 +1269,51 @@ impl Meta {
         }
     }
 
-    /// Lean's `checkLambdaLet` and `checkForall`: the telescope's types (sorts, checked), `let` values against their
-    /// types, then the body, which for a forall must be a type too. A telescope mixes binders as Lean's do not, so
-    /// each binder is opened in the telescope of its own kind.
+    /// Open the telescope, then check its declarations and body in the extended context.
     fn check_binder_body(&mut self, e: Expr) -> R<()> {
         let forall = matches!(self.st.get(e), E::Pi(..));
-        let mut body = e;
-        let mut locals: crate::term::Args = smallvec::smallvec![];
-        let mut seen = rustc_hash::FxHashSet::default();
-        loop {
-            match self.st.get(body) {
-                E::Pi(x, bi, d, b) if forall => {
-                    let d = self.st.instantiate_rev(d, &locals);
-                    self.get_level(d)?;
-                    self.check_go(d, &mut seen)?;
-                    locals.push(self.push_local_raw(x, d, None, bi));
-                    body = b;
-                }
-                E::Lam(x, bi, d, b) if !forall => {
-                    let d = self.st.instantiate_rev(d, &locals);
-                    self.get_level(d)?;
-                    self.check_go(d, &mut seen)?;
-                    locals.push(self.push_local_raw(x, d, None, bi));
-                    body = b;
-                }
-                E::Let(x, t, v, b, nd) if !forall => {
-                    let t = self.st.instantiate_rev(t, &locals);
-                    let v = self.st.instantiate_rev(v, &locals);
-                    self.get_level(t)?;
-                    self.check_go(t, &mut seen)?;
-                    let vt = self.infer(v)?;
-                    if !self.is_def_eq(t, vt)? {
-                        return Err(Ex::Error("let declaration type mismatch".into()));
+        let (locals, body) = if forall {
+            self.forall_telescope(e)
+        } else {
+            let mut locals = Vec::new();
+            let mut body = e;
+            loop {
+                match self.st.get(body) {
+                    E::Lam(x, bi, d, b) => {
+                        let d = self.st.instantiate_rev(d, &locals);
+                        locals.push(self.push_local(x, d, None, bi, false));
+                        body = b;
                     }
-                    self.check_go(v, &mut seen)?;
-                    locals.push(self.push_local(x, t, Some(v), BI::Default, nd));
-                    body = b;
-                }
-                _ => {
-                    let body = self.st.instantiate_rev(body, &locals);
-                    if forall {
-                        self.get_level(body)?;
+                    E::Let(x, t, v, b, nd) => {
+                        let t = self.st.instantiate_rev(t, &locals);
+                        let v = self.st.instantiate_rev(v, &locals);
+                        locals.push(self.push_local(x, t, Some(v), BI::Default, nd));
+                        body = b;
                     }
-                    return self.check_go(body, &mut seen);
+                    _ => break,
                 }
             }
-            // Each opened binder gives its body a distinct local context.
-            seen.clear();
+            let body = self.st.instantiate_rev(body, &locals);
+            (locals, body)
+        };
+        let mut seen = rustc_hash::FxHashSet::default();
+        for x in locals {
+            let decl = &self.fvars[self.fvar_id(x) as usize];
+            let (ty, value) = (decl.ty, decl.val);
+            self.get_level(ty)?;
+            self.check_go(ty, &mut seen)?;
+            if let Some(value) = value {
+                let vt = self.infer(value)?;
+                if !self.is_def_eq(ty, vt)? {
+                    return Err(Ex::Error("let declaration type mismatch".into()));
+                }
+                self.check_go(value, &mut seen)?;
+            }
         }
+        if forall {
+            self.get_level(body)?;
+        }
+        self.check_go(body, &mut seen)
     }
 
     fn process_assignment(&mut self, mvar_app: Expr, v: Expr) -> R<bool> {
