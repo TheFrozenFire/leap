@@ -706,8 +706,10 @@ pub struct Info {
     namespace_indexed: usize,
     /// Sources in record load order, including replacement modules.
     source_order: crate::shared::Shared<Vec<u32>>,
-    /// The instance index: the discrimination tree of `instances` by their keys.
+    /// The instance discrimination tree before activation of scoped instances.
     pub inst_trie: crate::meta::discr::Trie,
+    /// Visible registrations in each namespace, in the order the import view added them.
+    pub(crate) scoped_instances: SharedMap<Name, im::Vector<u32>>,
     pub default_instances: SharedMap<Name, Vec<(Name, u32)>>,
     pub classes: crate::shared::LayeredMap<Name, ClassInfo>,
     pub structures: crate::shared::LayeredMap<Name, StructInfo>,
@@ -840,6 +842,7 @@ struct View {
     namespaces: crate::name::NameSet,
     eqns: SharedMap<Name, Vec<Name>>,
     trie: crate::meta::discr::Trie,
+    scoped_instances: SharedMap<Name, im::Vector<u32>>,
 }
 
 #[derive(Clone, Default)]
@@ -987,6 +990,7 @@ impl Info {
             namespaces: self.namespaces.clone(),
             eqns: self.eqns.clone(),
             trie: self.inst_trie.clone(),
+            scoped_instances: self.scoped_instances.clone(),
         }
     }
     fn restore_view(&mut self, view: &View) {
@@ -1004,6 +1008,7 @@ impl Info {
         self.namespaces = view.namespaces.clone();
         self.eqns = view.eqns.clone();
         self.inst_trie = view.trie.clone();
+        self.scoped_instances = view.scoped_instances.clone();
     }
     /// Reuse the longest import-order prefix and apply only the entries after it. A source's entry counts
     /// distinguish a module still being elaborated from its completed import state.
@@ -1192,7 +1197,19 @@ impl Info {
         for &i in instances {
             let e = &self.instances[i];
             if !private && names.is_private(e.name) { continue; }
-            self.inst_trie.insert(&self.inst_keys[i], i as u32);
+            self.register_instance_in_view(i as u32);
+        }
+    }
+
+    pub(crate) fn register_instance_in_view(&mut self, index: u32) {
+        let entry = &self.instances[index as usize];
+        if let Some(namespace) = entry.scope {
+            self.scoped_instances.entry(namespace).or_default().push_back(index);
+        } else {
+            let name = entry.name;
+            self.inst_trie.insert_replacing(&self.inst_keys[index as usize], index, |previous| {
+                self.instances[previous as usize].name == name
+            });
         }
     }
 }

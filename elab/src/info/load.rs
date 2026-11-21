@@ -119,13 +119,13 @@ impl Info {
             }
         }
     }
-    /// Index each visible registration. A scoped registration only replaces a matching
-    /// entry once that scope is active, so selection belongs to candidate lookup.
+    /// Index the global entries and keep the namespace registration lists for later activation.
     fn build_instance_trie(&mut self, visible: &[bool]) {
         self.inst_trie = crate::meta::discr::Trie::new();
-        for (i, keys) in self.inst_keys.iter().enumerate() {
-            if visible[i] {
-                self.inst_trie.insert(keys, i as u32);
+        self.scoped_instances.clear();
+        for (index, &visible) in visible.iter().enumerate() {
+            if visible {
+                self.register_instance_in_view(index as u32);
             }
         }
     }
@@ -544,6 +544,7 @@ impl Clone for Info {
             namespace_indexed: self.namespace_indexed,
             source_order: self.source_order.clone(),
             inst_trie: self.inst_trie.clone(),
+            scoped_instances: self.scoped_instances.clone(),
             default_instances: self.default_instances.clone(),
             classes: self.classes.clone(),
             structures: self.structures.clone(),

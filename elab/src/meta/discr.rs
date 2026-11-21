@@ -523,11 +523,29 @@ impl Trie {
         n
     }
     pub fn insert(&mut self, keys: &[Key], v: u32) {
-        let mut n = 0u32;
-        for &k in keys {
-            n = self.child_or_new(n, k);
-        }
+        let n = self.ensure_leaf(keys);
         self.edit(n, |node| Rc::make_mut(&mut node.vals).push(v));
+    }
+
+    /// Lean's `insertVal`: a matching value keeps its position at this leaf.
+    pub(crate) fn insert_replacing(&mut self, keys: &[Key], v: u32, matches: impl Fn(u32) -> bool) {
+        let n = self.ensure_leaf(keys);
+        self.edit(n, |node| {
+            let values = Rc::make_mut(&mut node.vals);
+            if let Some(index) = values.iter().copied().position(matches) {
+                values[index] = v;
+            } else {
+                values.push(v);
+            }
+        });
+    }
+
+    fn ensure_leaf(&mut self, keys: &[Key]) -> u32 {
+        let mut node = 0;
+        for &key in keys {
+            node = self.child_or_new(node, key);
+        }
+        node
     }
     /// Remove `v` from the leaf of `keys`.
     pub fn remove(&mut self, keys: &[Key], v: u32) {
