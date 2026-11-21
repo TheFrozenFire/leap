@@ -566,6 +566,51 @@ mod tests {
     }
 
     #[test]
+    fn environment_rollback_releases_adopted_and_new_declarations() {
+        use crate::{core::Core, meta::Meta};
+
+        let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let origin = meta.st.names.of("Origin");
+        let current = meta.st.names.of("Current");
+        let mut modules = Modules { current: None, closures: Default::default(), by_module: Default::default(), names: vec![].into(),
+            by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(), of_const: vec![].into(),
+            form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+        let origin_index = modules.add_module(origin, &[], true);
+        modules.add_module(current, &[(origin_index, true, false, false)], true);
+        meta.modules = Some(modules);
+        let imported = meta.st.names.of("realized");
+        let fresh = meta.st.names.of("temporary");
+        let decl = Const { name: imported, lparams: vec![], ty: meta.st.prop(), kind: Kind::Axiom, unsafe_: false };
+
+        meta.enter_module(origin);
+        meta.add_const(decl.clone(), Exported::Absent);
+        let imported_slot = meta.env.index_of(imported).unwrap();
+        meta.enter_module(current);
+        assert!(meta.find(imported).is_none());
+        assert!(meta.adopt_const(&decl, Exported::AsIs));
+        meta.add_const(Const { name: fresh, ..decl.clone() }, Exported::AsIs);
+        let fresh_slot = meta.env.index_of(fresh).unwrap();
+        assert!(meta.find(imported).is_some());
+        assert!(meta.find(fresh).is_some());
+
+        meta.forget_consts(&[imported, fresh]).unwrap();
+        assert_eq!(meta.env.index_of(imported), Some(imported_slot));
+        assert!(meta.find(imported).is_none());
+        assert!(meta.env.get(fresh).is_none());
+        assert!(meta.find(fresh).is_none());
+        meta.enter_module(origin);
+        assert!(meta.find(imported).is_some());
+
+        meta.enter_module(current);
+        assert!(meta.adopt_const(&decl, Exported::AsIs));
+        meta.add_const(Const { name: fresh, ..decl }, Exported::AsIs);
+        assert_eq!(meta.env.index_of(imported), Some(imported_slot));
+        assert_ne!(meta.env.index_of(fresh).unwrap(), fresh_slot);
+        assert!(meta.find(imported).is_some());
+        assert!(meta.find(fresh).is_some());
+    }
+
+    #[test]
     fn exposed_body_uses_public_paths_and_all_realizing_owners() {
         let mut st = Store::empty();
         let nat = st.names.of("Nat");
@@ -1012,6 +1057,19 @@ impl Modules {
             }
         }
     }
+    /// Remove module `m`'s adopted view of constant `i`, preserving the other owners' views.
+    pub(crate) fn remove_adoption(&mut self, m: u32, i: usize) -> bool {
+        let key = i as u32;
+        let Some(owners) = self.adopted.get(&key) else { return false };
+        let Some(position) = owners.iter().position(|(owner, _)| *owner == m) else { return false };
+        if owners.len() == 1 {
+            self.adopted.remove(&key);
+        } else {
+            self.adopted.get_mut(&key).unwrap().remove(position);
+        }
+        true
+    }
+
     /// Whether module `m` is a `module` file.
     pub fn is_module(&self, m: u32) -> bool {
         self.is_module[m as usize]
