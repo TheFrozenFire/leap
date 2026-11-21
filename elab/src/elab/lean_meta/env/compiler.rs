@@ -44,6 +44,7 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
     let original = a;
     let a = &a[a.len() - 3..];
     let (env, ext, name) = (a[0] as O, a[1] as O, a[2] as O);
+    if !engine_environment(env) { return rt.fallback(original); }
     realize::with_environment(rt, env, |rt| {
         check_env(env)?;
         let ext = unsafe { ctor_get(ext, 0) };
@@ -60,7 +61,7 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
         }
         // `getState` uses the extension's async mode, unlike `getModuleEntries`.
         let mode = unsafe { ctor_get(ext, 2) };
-        if !is_scalar(mode) { return original_declaration_query(rt, original); }
+        if !is_scalar(mode) { return rt.fallback(original); }
         let version = if unbx(mode) == 0 {
             let checked = checked_exts(rt, env)?;
             let version = exts_version(checked)?;
