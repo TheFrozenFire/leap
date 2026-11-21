@@ -1009,9 +1009,15 @@ impl<C: Core> Meta<C> {
                 eprintln!("[init] failed: {f}");
             }
         }
-        let f = fun(&mut rt, "Leap.initSearchPath");
-        let out = rt.call(f, &[bx(0) as u64]).unwrap_or_else(|t| panic!("meta layer: Leap.initSearchPath: {}", t.0)) as O;
-        dec(env::est_value(&mut rt, out, "the search path").unwrap_or_else(|t| panic!("meta layer: {}", t.0)));
+        let initialized_modules: Vec<_> = rt.host.im.modules.iter().map(|m| {
+            inc(m.name);
+            m.name
+        }).collect();
+        let initialized_modules = env::State(lean_rt::prims::array::mk_array(&initialized_modules));
+        let f = fun(&mut rt, "Leap.initRuntime");
+        let out = rt.call_borrowing(f, &[initialized_modules.0 as u64, bx(0) as u64])
+            .unwrap_or_else(|t| panic!("meta layer: Leap.initRuntime: {}", t.0)) as O;
+        dec(env::est_value(&mut rt, out, "the import runtime").unwrap_or_else(|t| panic!("meta layer: {}", t.0)));
         if file_build() {
             let f = fun(&mut rt, "Lean.Elab.macroAttribute");
             let attr = env::State(rt.call(f, &[]).expect("the macro attribute") as O);
