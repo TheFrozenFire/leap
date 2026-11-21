@@ -2749,6 +2749,11 @@ def equationOptions (env : Environment) (decl : Name) : Array (String × String)
 def queryEqns (s : FrameSpec) (decl : Name) : IO (Out (Option (Array Name))) :=
   runFrame s do Meta.getEqnsFor? decl
 
+/-- Install the equation attributes inferred by a native realization in its Lean caller's environment. -/
+def publishEquationTags (env : Environment) (strict backward : Array Name) : Environment :=
+  let env := strict.foldl (fun env n => defeqAttr.ext.addEntry (asyncDecl := n) env n) env
+  backward.foldl (fun env n => backwardDefeqAttr.ext.addEntry (asyncDecl := n) env n) env
+
 /-- Save equation-affecting options and enable the clique's realizations in elaboration order. -/
 def finishPreDefRealizations : Command.CommandElab := fun actions => Command.liftTermElabM do
   for action in actions.getArgs do
