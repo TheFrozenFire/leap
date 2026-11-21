@@ -61,12 +61,19 @@ impl NativeTermState {
     }
 }
 
+#[derive(Default)]
+struct TermStateSlot {
+    // A saved metavariable context can restore this slot after the Lean call has left it.
+    _reference: Option<Obj>,
+    suspended: NativeTermState,
+}
+
 /// A root `runTerm` or `runTactic` shares the native caller's term state. A nested
 /// `TermElabM.run'` gets its own state for the lifetime of its reference.
 #[derive(Default)]
 pub(super) struct TermStates {
     roots: Vec<O>,
-    own: rustc_hash::FxHashMap<usize, (O, NativeTermState)>,
+    own: rustc_hash::FxHashMap<usize, TermStateSlot>,
     /// The term state whose list the engine's is: a reference of Lean code's own, 0 for the native caller's.
     pub current: usize,
 }
@@ -82,16 +89,13 @@ impl TermStates {
         }
     }
     pub fn clear(&mut self) {
-        for (_, (r, _)) in self.own.drain() {
-            dec(r);
-        }
+        self.own.clear();
     }
 }
 
 impl Drop for TermStates {
     fn drop(&mut self) {
         self.end_roots(0);
-        self.clear();
     }
 }
 
@@ -102,37 +106,36 @@ fn term_state_root_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     ok(bx(0))
 }
 
-/// Make the engine's pending list that of the term state `r` for a call from Lean code: what `leave_term_state`
-/// restores after it.
-fn enter_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) -> Option<(NativeTermState, usize)> {
-    if rt.host.term_states.current == r as usize || rt.host.term_states.roots.contains(&r) {
-        return None;
-    }
-    let own = match rt.host.term_states.own.remove(&(r as usize)) {
-        Some((r, own)) => {
-            dec(r);
-            own
-        }
-        None => Default::default(),
-    };
-    let current = std::mem::replace(&mut rt.host.term_states.current, r as usize);
-    Some((own.swap(rt.host.elab()), current))
+/// Install an owner's pending work and keep the outgoing state available to metavariable-context restores.
+fn switch_term_state<C: Core>(rt: &mut Rt<H<C>>, owner: usize) -> usize {
+    let outgoing = std::mem::replace(&mut rt.host.term_states.current, owner);
+    let next = std::mem::take(&mut rt.host.term_states.own.get_mut(&owner).expect("term state slot").suspended);
+    let saved = next.swap(rt.host.elab());
+    rt.host.term_states.own.entry(outgoing).or_default().suspended = saved;
+    outgoing
 }
-fn leave_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O, outer: Option<(NativeTermState, usize)>) {
-    let Some((outer, current)) = outer else { return };
-    rt.host.term_states.current = current;
-    let own = outer.swap(rt.host.elab());
-    if !own.pending.is_empty() || !own.level_errors.is_empty() {
-        inc(r);
-        rt.host.term_states.own.insert(r as usize, (r, own));
+
+pub(super) fn restore_term_state<C: Core>(rt: &mut Rt<H<C>>, owner: usize, saved: NativeTermState) {
+    if owner == rt.host.term_states.current {
+        saved.swap(rt.host.elab());
+    } else {
+        rt.host.term_states.own.get_mut(&owner).expect("saved term state slot").suspended = saved;
     }
 }
 
 /// Keep the term state installed through both restoration and publication of its metavariable context.
 fn with_term_state<C: Core, T>(rt: &mut Rt<H<C>>, r: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
-    let outer = enter_term_state(rt, r);
+    let owner = r as usize;
+    if rt.host.term_states.current == owner || rt.host.term_states.roots.contains(&r) {
+        return f(rt);
+    }
+    rt.host.term_states.own.entry(owner).or_insert_with(|| {
+        inc(r);
+        TermStateSlot { _reference: Some(unsafe { Obj::from_raw(r) }), suspended: NativeTermState::default() }
+    });
+    let outer = switch_term_state(rt, owner);
     let result = f(rt);
-    leave_term_state(rt, r, outer);
+    switch_term_state(rt, outer);
     result
 }
 
