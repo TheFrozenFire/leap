@@ -9,6 +9,8 @@ use std::rc::Rc;
 
 type H<C> = MetaHost<C>;
 
+pub(super) const UNIFICATION_HINT_EXTENSION: &str = "Lean.Meta.unificationHintExtension";
+
 /// The calling environments whose additions the cache holds, at most.
 const CACHED: usize = 4;
 
@@ -18,6 +20,7 @@ pub(super) struct Additions {
     records: Vec<crate::record::Record>,
     namespaces: Vec<crate::name::Name>,
     instances: Vec<(crate::name::Name, u32)>,
+    hints: Option<crate::info::UnificationHintView>,
 }
 
 /// The additions of the latest calling environments (each retained), all of the same module environment.
@@ -39,12 +42,12 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Entered> {
         return Ok(Entered(None));
     }
     let additions = additions(rt, env0, env)?;
-    if additions.records.is_empty() && additions.namespaces.is_empty() && additions.instances.is_empty() {
+    if additions.records.is_empty() && additions.namespaces.is_empty() && additions.instances.is_empty() && additions.hints.is_none() {
         return Ok(Entered(None));
     }
     let e = rt.host.elab();
     let aux = e.aux_restore.len();
-    Ok(Entered(Some((e.m.enter_entries(&additions.records, &additions.namespaces, &additions.instances), aux))))
+    Ok(Entered(Some((e.m.enter_entries(&additions.records, &additions.namespaces, &additions.instances, additions.hints.as_ref()), aux))))
 }
 
 /// Bring back the native elaborator's state `enter` replaced.
@@ -84,21 +87,17 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
     let f = rt.find_str("Leap.envOverlay").expect("Leap.envOverlay");
     let out = rt.call_borrowing(f, &[env0.0 as u64, env as u64, names as u64, bx(0) as u64]);
     dec(names);
-    let out = super::env::est_value(rt, out? as O, "Leap.envOverlay")?;
-    let (records, namespaces) = unsafe { (ctor_get(out, 0), ctor_get(out, 1)) };
-    let records = (0..unsafe { array_size(records) })
-        .map(|i| {
-            let names = &mut rt.host.elab().m.st().names;
-            crate::record::Record::from_json(names, &crate::json::J::parse(unsafe { str_ref(array_get(records, i)) }))
-                .map_err(|e| lean_rt::interp::Trap(format!("Leap.envOverlay: {e}")))
-        })
-        .collect::<R<Vec<_>>>()?;
-    let namespaces = (0..unsafe { array_size(namespaces) })
-        .map(|i| super::syntax::native_name(&mut rt.host, unsafe { array_get(namespaces, i) }))
-        .collect();
-    dec(out);
+    let out = State(super::env::est_value(rt, out? as O, "Leap.envOverlay")?);
+    let (records, namespaces) = unsafe { (ctor_get(out.0, 0), ctor_get(out.0, 1)) };
+    let records = decode_records(rt, records)?;
+    let namespaces = decode_names(rt, namespaces);
     let instances = super::instances::added_since(rt, env0.0, env)?;
-    let a = Rc::new(Additions { records, namespaces, instances });
+    let hints = if changed.iter().any(|(n, _, _)| n == UNIFICATION_HINT_EXTENSION) {
+        hint_overlay(rt, env0.0, env)?
+    } else {
+        None
+    };
+    let a = Rc::new(Additions { records, namespaces, instances, hints });
     inc(env);
     let cache = &mut rt.host.overlays;
     if cache.entries.len() == CACHED {
@@ -106,4 +105,51 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
     }
     cache.entries.push((State(env), a.clone()));
     Ok(a)
+}
+
+fn decode_records<C: Core>(rt: &mut Rt<H<C>>, records: O) -> R<Vec<crate::record::Record>> {
+    (0..unsafe { array_size(records) }).map(|i| {
+        let names = &mut rt.host.elab().m.st().names;
+        crate::record::Record::from_json(names, &crate::json::J::parse(unsafe { str_ref(array_get(records, i)) }))
+            .map_err(|e| lean_rt::interp::Trap(format!("Leap.envOverlay: {e}")))
+    }).collect()
+}
+
+fn decode_names<C: Core>(rt: &mut Rt<H<C>>, names: O) -> Vec<crate::name::Name> {
+    (0..unsafe { array_size(names) }).map(|i| super::syntax::native_name(&mut rt.host, unsafe { array_get(names, i) })).collect()
+}
+
+fn hint_overlay<C: Core>(rt: &mut Rt<H<C>>, base: O, env: O) -> R<Option<crate::info::UnificationHintView>> {
+    let f = rt.find_str("Leap.unificationHintOverlay").expect("Leap.unificationHintOverlay");
+    let view = State(rt.call_borrowing(f, &[base as u64, env as u64])? as O);
+    if is_scalar(view.0) {
+        return Ok(None);
+    }
+    Ok(Some(decode_hint_view(rt, unsafe { ctor_get(view.0, 0) })))
+}
+
+pub(super) fn hint_scope_views<C: Core>(
+    rt: &mut Rt<H<C>>, base: O, env: O,
+) -> R<Vec<(usize, crate::info::UnificationHintView)>> {
+    let f = rt.find_str("Leap.unificationHintScopeViews").expect("Leap.unificationHintScopeViews");
+    let views = State(rt.call_borrowing(f, &[base as u64, env as u64])? as O);
+    Ok((0..unsafe { array_size(views.0) }).map(|i| {
+        let pair = unsafe { array_get(views.0, i) };
+        let depth = unsafe { unbx(ctor_get(pair, 0)) };
+        (depth, decode_hint_view(rt, unsafe { ctor_get(pair, 1) }))
+    }).collect())
+}
+
+fn decode_hint_view<C: Core>(rt: &mut Rt<H<C>>, pair: O) -> crate::info::UnificationHintView {
+    let (entries, active) = unsafe { (ctor_get(pair, 0), ctor_get(pair, 1)) };
+    let active = decode_names(rt, active);
+    let entries = (0..unsafe { array_size(entries) }).map(|i| {
+        let pair = unsafe { array_get(entries, i) };
+        let name = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(pair, 0) });
+        let keys = unsafe { ctor_get(pair, 1) };
+        let keys = (0..unsafe { array_size(keys) })
+            .map(|i| unsafe { str_ref(array_get(keys, i)) }.to_string()).collect();
+        (name, keys)
+    }).collect();
+    crate::info::UnificationHintView { entries, active }
 }

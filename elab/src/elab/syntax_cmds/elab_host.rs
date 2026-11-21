@@ -123,7 +123,7 @@ impl<C: Core> Elab<C> {
     /// are discarded by the next elaboration unless persisted; auxiliary metadata stays as the command commits it.
     pub fn syntax_value(&mut self, value: &crate::syntax::Syntax, ty: Name, decl: Name, attrs: &Stx) -> R<Vec<(Const, crate::modules::Exported)>> {
         self.reset();
-        self.m.set_scope(&self.scope.active, &self.scope.local_instances, &self.scope.erased_instances);
+        self.scope.sync(&mut self.m);
         // `elabMutualDef`'s context: the declaration name for auxiliary names, exported unless private or the body
         // is not exposed (a generated `meta def` outside an `@[expose] meta section`).
         self.decl_name = decl;
@@ -160,7 +160,10 @@ impl<C: Core> Elab<C> {
                 var_ids: Vec::new(),
                 used: None,
                 user_univs: Vec::new(),
-                modifiers: crate::elab::predef::Modifiers { meta: true, ..Default::default() },
+                modifiers: crate::elab::predef::Modifiers {
+                    compute_kind: crate::elab::predef::ComputeKind::Meta,
+                    ..Default::default()
+                },
                 termination: crate::elab::predef::TerminationHints::none(),
             };
             let elab = self.let_rec_closure(vec![main]).map_err(|e| match e {

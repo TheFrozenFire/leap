@@ -110,6 +110,7 @@ pub struct Scope {
     pub omit_types: Vec<(Syntax, usize)>,
     /// Namespaces whose scoped entries are active.
     pub active: Vec<Name>,
+    pub unification_hint_scope: crate::info::UnificationHintScopes,
     /// Local instances with their priorities, in the order they were added.
     pub local_instances: Vec<(Name, u32)>,
     pub erased_instances: Vec<Name>,
@@ -150,6 +151,19 @@ pub struct LocalAttrs {
 }
 
 impl Scope {
+    pub(crate) fn sync<C: crate::core::Core>(&self, m: &mut C) {
+        m.set_scope(&self.active, &self.local_instances, &self.erased_instances);
+        m.set_unification_hint_scope(&self.unification_hint_scope);
+    }
+
+    fn open_namespace(&mut self, ns: Name, after: usize) {
+        std::rc::Rc::make_mut(&mut self.unification_hint_scope).push(crate::info::UnificationHintScope {
+            after,
+            action: crate::info::UnificationHintAction::Open(ns),
+        });
+        self.active.push(ns);
+    }
+
     fn local_attrs_len(&self) -> [usize; 4] {
         [self.local_instances.len(), self.erased_instances.len(), self.erased_simp.len(), self.local_red.len()]
     }
