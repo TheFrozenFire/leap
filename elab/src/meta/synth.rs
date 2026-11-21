@@ -970,6 +970,9 @@ impl Meta {
     }
 
     fn try_resolve(&mut self, mvar: Expr, inst: &Cand, us: Vec<Level>) -> R<Option<Vec<Expr>>> {
+        if let CandVal::Const(name, _) = inst.val {
+            self.record_instance(name);
+        }
         let E::MVar(m) = self.st.get(mvar) else { unreachable!() };
         let mt = self.mvars[m as usize].ty;
         let saved = self.lctx;
@@ -1274,16 +1277,18 @@ impl Meta {
         }
         let ty = d.ty;
         let lctx = d.lctx;
+        let saved = std::mem::replace(&mut self.lctx, lctx);
         if self.is_class(ty).is_none() {
+            self.lctx = saved;
             return Ok(false);
         }
         if self.synth.pending_depth > self.opts.max_synth_pending_depth {
             self.trace_leaf(Class::Pending, |_| "too many nested synthPending invocations".into());
+            self.record_synth_pending_failure(ty);
+            self.lctx = saved;
             return Ok(false);
         }
         self.synth.pending_depth += 1;
-        let saved = self.lctx;
-        self.lctx = lctx;
         self.trace_leaf(Class::Pending, |me| crate::md!["synthPending ", me.st.mvar(m)]);
         let r = self.synth_instance(ty);
         self.lctx = saved;

@@ -8,7 +8,7 @@ use crate::core::Core;
 use crate::env::{Const, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
-use crate::meta::{MKind, R, err};
+use crate::meta::{Ex, MKind, R, err, msg_data::MsgData};
 use crate::name::Name;
 
 /// A mutually inductive group with its universe levels and parameters (Lean's `IndGroupInst`).
@@ -287,11 +287,13 @@ impl<C: Core> Elab<C> {
         let params: Vec<Expr> = args[..np.min(args.len())].to_vec();
         let indices: Vec<Expr> = args[np.min(args.len())..].to_vec();
         if !indices.iter().all(|&j| matches!(self.m.st_ref().get(j), E::FVar(_))) {
-            return err("its type is an inductive family and indices are not variables");
+            return self.throw_msg(crate::md!("its type ", MsgData::Name(ind),
+                " is an inductive family and indices are not variables", MsgData::Indent(xt)));
         }
         for (a, &j) in indices.iter().enumerate() {
             if indices[..a].contains(&j) {
-                return err("its type is an inductive family and indices are not pairwise distinct");
+                return self.throw_msg(crate::md!("its type ", MsgData::Name(ind),
+                    " is an inductive family and indices are not pairwise distinct", MsgData::Indent(xt)));
             }
         }
         let ys = pick_varying(perm, xs);
@@ -299,14 +301,17 @@ impl<C: Core> Elab<C> {
             let it = self.m.infer(index)?;
             for &y in &ys {
                 if !indices.contains(&y) && self.depends_on_local(it, y) {
-                    return err("its type is an inductive family and an index depends on a non index");
+                    return self.throw_msg(crate::md!("its type ", MsgData::Name(ind), " is an inductive family",
+                        MsgData::Indent(xt), "\nand index", MsgData::Indent(index), "\ndepends on the non index", MsgData::Indent(y)));
                 }
             }
         }
         for &p in &params {
             for &y in &ys {
                 if self.depends_on_local(p, y) {
-                    return err("its type is an inductive datatype and a datatype parameter depends on a function parameter which is not fixed");
+                    return self.throw_msg(crate::md!("its type is an inductive datatype", MsgData::Indent(xt),
+                        "\nand the datatype parameter", MsgData::Indent(p), "\ndepends on the function parameter",
+                        MsgData::Indent(y), "\nwhich is not fixed."));
                 }
             }
         }
@@ -316,32 +321,53 @@ impl<C: Core> Elab<C> {
         Ok(RecArgInfo { fn_name, perm: perm.clone(), rec_arg_pos: i, indices_pos, group: IndGroupInst { all, num_nested: nnested, levels, params }, ind_idx })
     }
 
-    /// Lean's `getRecArgInfos` without a termination measure: every parameter that can be recursed on.
-    fn rec_arg_infos(&mut self, fn_name: Name, perm: &FixedParamPerm, xs: &[Expr], value: Expr, measure: Option<&TerminationMeasure>) -> R<Vec<RecArgInfo>> {
+    fn pretty_rec_param(&mut self, value: Expr, pos: usize) -> MsgData {
+        let name = self.m.fdecl(self.m.fvar_id(value)).name;
+        if self.m.st_ref().names.has_macro_scopes(name) {
+            format!("#{}", pos + 1).into()
+        } else {
+            MsgData::Captured(self.msg(value.into()))
+        }
+    }
+
+    /// Lean's `getRecArgInfos`: the eligible parameters and the reasons the others were skipped.
+    fn rec_arg_infos(&mut self, fn_name: Name, perm: &FixedParamPerm, xs: &[Expr], value: Expr, measure: Option<&TerminationMeasure>) -> R<(Vec<RecArgInfo>, Vec<MsgData>)> {
         let saved = self.m.lctx();
         let (ys, _) = self.lambda_telescope(value);
         let args = build_args(perm, xs, &ys);
-        if let Some(m) = measure {
-            let r = (|| {
-                let idx = self.structural_arg(m)?;
-                self.rec_arg_info(fn_name, perm, &args, idx)
-            })();
-            self.m.set_lctx(saved);
-            return match r {
-                Ok(i) => Ok(vec![i]),
-                Err(e) => err(format!("cannot use specified measure for structural recursion: {e:?}")),
-            };
-        }
-        let mut out = Vec::new();
-        for idx in 0..args.len() {
-            let s = self.m.save();
-            match self.rec_arg_info(fn_name, perm, &args, idx) {
-                Ok(r) => out.push(r),
-                Err(_) => self.m.restore(s),
+        let result = (|| {
+            if let Some(measure) = measure {
+                return self.with_ref(&measure.ref_, |me| {
+                    let result = me.structural_arg(measure).and_then(|idx| me.rec_arg_info(fn_name, perm, &args, idx));
+                    match result {
+                        Ok(info) => Ok((vec![info], Vec::new())),
+                        Err(Ex::Error(message)) => me.throw_msg(crate::md!(
+                            "cannot use specified measure for structural recursion:",
+                            MsgData::indent_d(MsgData::Captured(message))
+                        )),
+                        Err(ex) => Err(ex),
+                    }
+                });
             }
-        }
+            let mut infos = Vec::new();
+            let mut report = Vec::new();
+            for (idx, &arg) in args.iter().enumerate() {
+                let state = self.m.save();
+                match self.rec_arg_info(fn_name, perm, &args, idx) {
+                    Ok(info) => infos.push(info),
+                    Err(Ex::Error(message)) => {
+                        self.m.restore(state);
+                        let param = self.pretty_rec_param(arg, idx);
+                        report.push(crate::md!("Not considering parameter ", param, " of ", MsgData::Name(fn_name),
+                            ":", MsgData::indent_d(MsgData::Captured(message)), "\n"));
+                    }
+                    Err(ex) => return Err(ex),
+                }
+            }
+            Ok((infos, report))
+        })();
         self.m.set_lctx(saved);
-        Ok(out)
+        result
     }
 
     /// Lean's `argsInGroup`.
@@ -415,10 +441,12 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `findRecArgCandidates` without termination measures: the candidate argument combinations, by
     /// inductive group.
-    fn rec_arg_candidates(&mut self, names: &[Name], perms: &FixedParamPerms, xs: &[Expr], values: &[Expr], measures: &[Option<TerminationMeasure>]) -> R<Vec<Vec<RecArgInfo>>> {
+    fn rec_arg_candidates(&mut self, names: &[Name], perms: &FixedParamPerms, xs: &[Expr], values: &[Expr], measures: &[Option<TerminationMeasure>]) -> R<(Vec<Vec<RecArgInfo>>, Vec<MsgData>)> {
         let mut infoss = Vec::new();
+        let mut report = Vec::new();
         for (((&n, &v), perm), m) in names.iter().zip(values).zip(&perms.perms).zip(measures) {
-            let infos = self.rec_arg_infos(n, perm, xs, v, m.as_ref())?;
+            let (infos, reasons) = self.rec_arg_infos(n, perm, xs, v, m.as_ref())?;
+            report.extend(reasons);
             // `nonIndicesFirst`.
             let index_pos: Vec<usize> = infos.iter().flat_map(|i| i.indices_pos.iter().copied()).collect();
             let (idx, non): (Vec<RecArgInfo>, Vec<RecArgInfo>) = infos.into_iter().partition(|i| index_pos.contains(&i.rec_arg_pos));
@@ -441,15 +469,24 @@ impl<C: Core> Elab<C> {
             }
         }
         let mut candidates = Vec::new();
+        if groups.is_empty() {
+            report.push("no parameters suitable for structural recursion".into());
+        }
         for g in &groups {
             let mut infoss2 = Vec::new();
             for (&v, infos) in values.iter().zip(&infoss) {
                 infoss2.push(self.args_in_group(g, xs, v, infos)?);
             }
-            if infoss2.iter().any(|v| v.is_empty()) {
+            if let Some(idx) = infoss2.iter().position(|v| v.is_empty()) {
+                let ty = self.rec_group_type(g);
+                report.push(crate::md!("Skipping arguments of type ", ty, ", as ", MsgData::Name(names[idx]),
+                    " has no compatible argument.\n"));
                 continue;
             }
-            if infoss2.iter().map(|v| v.len()).product::<usize>() > 10 {
+            if infoss2.iter().fold(1usize, |n, infos| n.saturating_mul(infos.len())) > 10 {
+                let ty = self.rec_group_type(g);
+                report.push(crate::md!("Too many possible combinations of parameters of type ", ty,
+                    " (or please indicate the recursive argument explicitly using `termination_by structural`).\n"));
                 continue;
             }
             fn go(xss: &[Vec<RecArgInfo>], i: usize, acc: &mut Vec<RecArgInfo>, out: &mut Vec<Vec<RecArgInfo>>) {
@@ -465,7 +502,31 @@ impl<C: Core> Elab<C> {
             }
             go(&infoss2, 0, &mut Vec::new(), &mut candidates);
         }
-        Ok(candidates)
+        Ok((candidates, report))
+    }
+
+    fn rec_group_type(&mut self, group: &IndGroupInst) -> Expr {
+        let head = self.cnst(group.all[0], &group.levels);
+        self.m.st().apps(head, &group.params)
+    }
+
+    fn pretty_rec_params(&mut self, fixed: &[Expr], values: &[Expr], infos: &[RecArgInfo]) -> MsgData {
+        let mut params = Vec::new();
+        for (idx, (&value, info)) in values.iter().zip(infos).enumerate() {
+            let lctx = self.m.lctx();
+            let (varying, _) = self.lambda_telescope(value);
+            let args = build_args(&info.perm, fixed, &varying);
+            let param = self.pretty_rec_param(args[info.rec_arg_pos], info.rec_arg_pos);
+            self.m.set_lctx(lctx);
+            if infos.len() == 1 {
+                return crate::md!("parameter ", param);
+            }
+            if idx > 0 {
+                params.push(if idx + 1 == infos.len() { " and ".into() } else { ", ".into() });
+            }
+            params.push(crate::md!(param, " of ", MsgData::Name(info.fn_name)));
+        }
+        crate::md!("parameters ", MsgData::Compose(params))
     }
 
     /// Lean's `inferRecArgPos` without termination hints: the clique's functions defined by `.brecOn`.
@@ -487,36 +548,37 @@ impl<C: Core> Elab<C> {
                 values.push(self.fixed_instantiate_lambda(perm, p.value, &xs)?);
             }
             self.fork_on_add_axioms(preds.len());
-            let candidates = self.rec_arg_candidates(&names, &perms, &xs, &values, measures)?;
-            let mut errors = Vec::new();
+            let (candidates, mut report) = self.rec_arg_candidates(&names, &perms, &xs, &values, measures)?;
             for comb in candidates {
-                let brecon = self.brecon_name(&comb[0].group, 0);
-                if self.m.find(brecon).is_none() {
-                    errors.push(format!("the type does not have a `.brecOn` recursor"));
-                    continue;
-                }
-                // `commitIfNoEx`: a failed candidate leaves nothing, the matchers it made among it.
-                let s = self.save_elab();
+                // `commitIfNoEx`: the candidate's declarations and metavariable assignments survive only on success.
+                let saved = self.save_elab();
                 let lctx = self.m.lctx();
-                let matchers = self.module_matchers.len();
-                match self.try_rec_args(&preds, &perms, &xs, comb) {
+                let brecon = self.brecon_name(&comb[0].group, 0);
+                let result = if self.m.find(brecon).is_some() {
+                    self.try_rec_args(&preds, &perms, &xs, &comb)
+                } else {
+                    let ty = self.rec_group_type(&comb[0].group);
+                    self.throw_msg(crate::md!("the type ", ty, " does not have a `.brecOn` recursor"))
+                };
+                match result {
                     Ok(r) => return Ok(r),
-                    Err(e) => {
-                        self.restore_elab(&s);
-                        self.module_matchers.truncate(matchers);
+                    Err(Ex::Error(message)) => {
+                        self.restore_elab(&saved);
                         self.m.set_lctx(lctx);
-                        errors.push(format!("{e:?}"));
+                        let params = self.pretty_rec_params(&xs, &values, &comb);
+                        report.push(crate::md!("Cannot use ", params, ":", MsgData::indent_d(MsgData::Captured(message)), "\n"));
                     }
+                    Err(ex) => return Err(ex),
                 }
             }
-            err(format!("failed to infer structural recursion: {}", errors.join("; ")))
+            self.throw_msg(crate::md!("failed to infer structural recursion:\n", MsgData::Compose(report)))
         })();
         self.m.set_lctx(saved);
         r
     }
 
     /// One candidate of `inferRecArgPos`'s `tryCandidates`.
-    fn try_rec_args(&mut self, preds: &[PreDef], perms: &FixedParamPerms, xs: &[Expr], infos: Vec<RecArgInfo>) -> R<NonRec> {
+    fn try_rec_args(&mut self, preds: &[PreDef], perms: &FixedParamPerms, xs: &[Expr], infos: &[RecArgInfo]) -> R<NonRec> {
         let to_erase: Vec<Vec<usize>> = infos
             .iter()
             .map(|i| {
@@ -526,13 +588,18 @@ impl<C: Core> Elab<C> {
             })
             .collect();
         let (perms2, xs2, erased) = perms.erase(xs, &to_erase);
-        let infos: Vec<RecArgInfo> = infos.into_iter().enumerate().map(|(i, info)| RecArgInfo { perm: perms2.perms[i].clone(), ..info }).collect();
+        let infos: Vec<RecArgInfo> = infos.iter().cloned().enumerate().map(|(i, info)| RecArgInfo { perm: perms2.perms[i].clone(), ..info }).collect();
         if !erased.is_empty() {
             for info in &infos {
                 for &p in &info.group.params {
                     for &y in &erased {
                         if self.depends_on_local(p, y) {
-                            return err("an inductive datatype parameter depends on an index, which cannot be a fixed parameter");
+                            let dependency = if p == y { "".into() } else {
+                                crate::md!("\ndepends on the function parameter", MsgData::Indent(y))
+                            };
+                            return self.throw_msg(crate::md!("its type is an inductive datatype and the datatype parameter",
+                                MsgData::Indent(p), dependency,
+                                "\nwhich cannot be fixed as it is an index or depends on an index, and indices cannot be fixed parameters when using structural recursion."));
                         }
                     }
                 }

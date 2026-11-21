@@ -122,7 +122,8 @@ impl<C: Core> Elab<C> {
         let (decl_id, sig, val) = if kind == DeclKind::Instance { (d.arg(3).arg(0), d.arg(4), d.arg(5)) } else { (d.arg(1), d.arg(2), d.arg(3)) };
         let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
         let short = self.short_decl_name(id, false, mods.arg(3).has_atom("protected"))?;
-        let attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
+        let mut attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
+        self.mark_defeq_syntax(&val, &mut attrs);
         let termination = self.termination_hints(&val)?;
         let modifiers = Modifiers {
             compute_kind: self.decl_compute_kind(&mods, kind),

@@ -13,6 +13,7 @@ use crate::name::Name;
 pub struct TerminationMeasure {
     pub structural: bool,
     pub fn_: Expr,
+    pub ref_: crate::syntax::Syntax,
 }
 
 impl<C: Core> Elab<C> {
@@ -66,7 +67,7 @@ impl<C: Core> Elab<C> {
         if !self.m.is_type_correct(f) {
             return err("termination_by: the measure is not type correct");
         }
-        Ok(TerminationMeasure { structural: hint.structural, fn_: f })
+        Ok(TerminationMeasure { structural: hint.structural, fn_: f, ref_: hint.ref_.clone() })
     }
 
     /// Lean's `TerminationMeasure.structuralArg`: the position of the parameter a structural measure picks.

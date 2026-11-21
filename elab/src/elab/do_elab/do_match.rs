@@ -340,7 +340,7 @@ impl<C: Core> Elab<C> {
             let t = self.m.st().abstract_fvars(t, &earlier[..idx]);
             let name = match self.m.st_ref().get(e) {
                 E::FVar(x) => {
-                    let n = self.m.fdecl(x).name;
+                    let n = self.m.local_name(self.m.lctx(), x);
                     self.inaccessible(n)
                 }
                 _ => self.fresh_user_name("x"),

@@ -12,16 +12,18 @@ use crate::name::Name;
 use crate::syntax::Syntax;
 
 impl<C: Core> Elab<C> {
-    /// Lean's `elabMutualDef`: a declaration other than an `example` whose value is `:= rfl` gets `@[defeq]`
-    /// before its attributes (hook in `file_declaration`).
-    pub(super) fn implicit_defeq(&mut self, c: &Syntax, decl: Name) -> R<()> {
-        let d = c.arg(1);
-        let val = if d.kind() == self.k.instance { d.arg(5) } else { d.arg(3) };
-        let rfl = val.kind() == self.k.decl_val_simple
-            && val.arg(1).ident_name().is_some_and(|n| self.m.st_ref().names.display(n) == "rfl")
-            && val.arg(2).args().iter().all(|a| a.nargs() == 0)
-            && val.arg(3).nargs() == 0;
-        if rfl { self.defeq_attr(decl) } else { Ok(()) }
+    /// Lean's `DefView.markDefEq`: a bare `:= rfl` prepends the global attribute, replacing explicit copies.
+    pub(super) fn mark_defeq_syntax(&mut self, value: &Syntax, attrs: &mut Vec<Syntax>) {
+        let rfl = value.kind() == self.k.decl_val_simple
+            && value.arg(1).ident_name().is_some_and(|n| self.m.st_ref().names.display(n) == "rfl")
+            && value.arg(2).args().iter().all(|a| a.nargs() == 0)
+            && value.arg(3).nargs() == 0;
+        if rfl {
+            attrs.retain(|a| !self.attr_named(a, "defeq"));
+            let name = Syntax::ident(self.m.n("defeq"));
+            let attr = Syntax::node(self.m.n("Lean.Parser.Attr.simple"), vec![name, Syntax::missing()]);
+            attrs.insert(0, Syntax::node(self.k.attr_instance, vec![Syntax::missing(), attr]));
+        }
     }
 
     /// The `defeq` attribute on `decl` (hook in `apply_attr`): `validateDefEqAttr`, then the tag.
@@ -43,29 +45,42 @@ impl<C: Core> Elab<C> {
     /// `validateDefEqAttr`: the conclusion of `decl`'s statement an equation whose sides are definitionally equal
     /// at default transparency, or else at all.
     fn validate_defeq_attr(&mut self, decl: Name) -> R<()> {
-        self.m.set_hidden(&[]);
         let ty = self.const_type(decl)?;
         // The validator runs in AttrM with a fresh Meta.State. Its counters do
         // not belong to the enclosing declaration's Meta diagnostics.
         let outer = std::mem::take(self.m.reduction_diagnostics());
-        let ok = self.with_eq_sides(ty, |me, l, r| {
-            Ok(me.m.with_smart_unfolding(false, |m| {
-                let s = m.save();
-                let mut ok = m.with_transparency(Transparency::Default, |m| m.is_def_eq(l, r)).unwrap_or(false);
-                m.restore(s);
-                if !ok {
-                    let s = m.save();
-                    ok = m.with_transparency(Transparency::All, |m| m.is_def_eq(l, r)).unwrap_or(false);
-                    m.restore(s);
-                }
-                ok
-            }))
+        let result = self.with_eq_sides(ty, |me, lhs, rhs| {
+            if me.is_defeq_careful(lhs, rhs)? {
+                return Ok(());
+            }
+            let private = me.exporting()
+                && me.with_exporting(false, |me| me.is_defeq_careful(lhs, rhs)).unwrap_or(false);
+            let text = format!("Not a definitional equality: the left-hand side\n  {}\nis not definitionally equal to the right-hand side\n  {}",
+                me.show(lhs), me.show(rhs));
+            let message = crate::meta::Msg::Throw {
+                lean: crate::meta::LeanThrow::DefEqAttr { private },
+                args: vec![lhs, rhs],
+            };
+            Err(Ex::Error(me.structured_message(text, message)))
         });
         *self.m.reduction_diagnostics() = outer;
-        if !ok? {
-            return err(format!("Not a definitional equality: {}", self.m.st_ref().names.display(decl)));
-        }
-        Ok(())
+        result
+    }
+
+    /// Lean's permissive check, at default transparency and then at all.
+    fn is_defeq_careful(&mut self, lhs: Expr, rhs: Expr) -> R<bool> {
+        let check = |m: &mut C| m.with_smart_unfolding(false, |m| {
+            for transparency in [Transparency::Default, Transparency::All] {
+                let state = m.save();
+                let result = m.with_transparency(transparency, |m| m.is_def_eq(lhs, rhs));
+                m.restore(state);
+                if result? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        });
+        if self.exporting() { self.m.with_exported_lookup(check) } else { check(&mut self.m) }
     }
 
     /// The records of a theorem whose statement has `no_index` annotations (`TermElab.lean meta`'s `noIndex`): the
@@ -103,12 +118,18 @@ impl<C: Core> Elab<C> {
     fn with_eq_sides<T>(&mut self, ty: Expr, k: impl FnOnce(&mut Self, Expr, Expr) -> R<T>) -> R<T> {
         let lctx = self.m.lctx();
         let r = (|| {
-            let (_, body) = self.m.with_transparency(Transparency::All, |m| m.forall_telescope_reducing(ty));
-            let body = self.m.with_transparency(Transparency::All, |m| m.whnf(body));
+            let expose = |m: &mut C| m.with_transparency(Transparency::All, |m| {
+                let (_, body) = m.forall_telescope_reducing(ty);
+                m.whnf(body)
+            });
+            let body = if self.exporting() { self.m.with_exported_lookup(expose) } else { expose(&mut self.m) };
             let eq = self.m.k().eq;
             let (f, args) = self.m.st_ref().app_args(body);
             if self.m.st_ref().const_name(f) != Some(eq) || args.len() != 3 {
-                return err("Not a definitional equality: the conclusion should be an equality");
+                return self.throw_msg(crate::md!(
+                    "Not a definitional equality: the conclusion should be an equality, but is",
+                    crate::meta::msg_data::MsgData::InlineExpr(body)
+                ));
             }
             k(self, args[1], args[2])
         })();
@@ -293,21 +314,31 @@ impl<C: Core> Elab<C> {
         if defeq {
             self.tag_defeq(name);
         }
-        self.infer_defeq_attr(name, ty, value);
+        self.infer_defeq_attr(name, ty, value)?;
         Ok(name)
     }
 
     /// Lean's `inferDefEqAttr` for theorem `decl` of statement `ty` and proof `value`: when the proof is a `rfl`
     /// proof (`defeq` and `backward_defeq` theorems count), the tag `backward_defeq`, and `defeq` too when the
     /// equation is definitionally true at implicit transparency.
-    pub(in crate::elab) fn infer_defeq_attr(&mut self, decl: Name, ty: Expr, value: Expr) {
+    pub(in crate::elab) fn infer_defeq_attr(&mut self, decl: Name, ty: Expr, value: Expr) -> R<()> {
         if !self.is_rfl_proof(ty, value, true) {
-            return;
+            return Ok(());
         }
-        if self.strict_defeq(ty).unwrap_or(false) {
+        let strict = self.with_exporting(false, |me| me.strict_defeq(ty))?;
+        if strict {
             self.tag_defeq(decl);
+        } else {
+            let public = !self.m.st_ref().names.is_private(decl);
+            if let Err(ex) = self.with_exporting(public, |me| me.validate_defeq_attr(decl)) {
+                let Ex::Error(message) = ex else { return Err(ex) };
+                let decl = self.m.st().cnst(decl, &[]);
+                let message = self.with_rewrite_diagnostic(message, "Leap.throwInferredDefEqAttr", &[decl]);
+                self.log_exception(&Ex::Error(message))?;
+            }
         }
         self.tag_backward_defeq(decl);
+        Ok(())
     }
 
     /// `isRflProofCore`: a proof of an equation by `Eq.refl` or `rfl`, `Eq.symm` of one, or an application of a
@@ -341,9 +372,9 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn strict_defeq(&mut self, ty: Expr) -> R<bool> {
         self.with_eq_sides(ty, |me, l, r| {
             let s = me.m.save();
-            let ok = me.m.with_transparency(Transparency::Implicit, |m| m.is_def_eq(l, r)).unwrap_or(false);
+            let result = me.m.with_transparency(Transparency::Implicit, |m| m.is_def_eq(l, r));
             me.m.restore(s);
-            Ok(ok)
+            result
         })
     }
 }
