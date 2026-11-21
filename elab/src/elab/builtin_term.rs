@@ -240,7 +240,7 @@ impl<C: Core> Elab<C> {
                 "failed to synthesize instance for 'for_in%' notation", MsgData::indent_expr(class),
             ]);
         };
-        let name = self.m.n(if membership { "forIn'" } else { "forIn" });
+        let name = self.m.n(if membership { "ForIn'.forIn'" } else { "ForIn.forIn" });
         let function = self.const_fresh(name);
         let named = [("m", monad), ("α", element_type), ("self", inst)].into_iter().map(|(name, expr)| {
             NamedArg { name: self.m.n(name), val: Arg::Expr(expr), num_implicit: 0 }
