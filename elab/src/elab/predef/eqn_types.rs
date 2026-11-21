@@ -125,8 +125,7 @@ impl<C: Core> Elab<C> {
                         return Some(x);
                     }
                 } else if let Some(c) = self.m.st_ref().const_name(self.m.st_ref().app_fn(x))
-                    && (c == fix || self.m.info().aux_recursors.contains(&c)
-                        && self.m.st_ref().names.last_str(c).is_some_and(|s| s == "brecOn" || s.starts_with("brecOn_")))
+                    && (c == fix || self.is_brec_on_recursor(c))
                 {
                     continue;
                 }

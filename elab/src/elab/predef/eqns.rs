@@ -581,9 +581,9 @@ impl<C: Core> Elab<C> {
                 } else {
                     let Some(v) = self.m.instantiate_value(c, us) else { return err("deltaLHS: failed to delta reduce lhs") };
                     let body = self.m.st().beta(v, &args);
-                    self.replace_eq_lhs(g, body, rhs)?
+                    self.replace_equation_target(g, body, rhs)?
                 };
-                if let Some(failed) = self.eqn_proof_go(next)? {
+                if let Some(failed) = self.eqn_proof_go(next, None)? {
                     let goal = self.diagnostic_goals(&[failed]).map_err(crate::meta::Ex::error)?;
                     return err(format!("failed to generate equational theorem for `{}`\n{goal}", self.m.st_ref().names.display(c)));
                 }
@@ -594,10 +594,10 @@ impl<C: Core> Elab<C> {
         result
     }
 
-    /// The goal `g : lhs = rhs` replaced by `lhs2 = rhs`, `lhs2` definitionally equal to `lhs`.
-    fn replace_eq_lhs(&mut self, g: u32, lhs2: Expr, rhs: Expr) -> R<u32> {
+    /// Replace the target of an equation's proof by a definitionally equal equation.
+    fn replace_equation_target(&mut self, g: u32, lhs: Expr, rhs: Expr) -> R<u32> {
         let target = self.goal_type(g);
-        let t = self.mk_eq(lhs2, rhs)?;
+        let t = self.mk_eq(lhs, rhs)?;
         let t = self.m.instantiate_mvars(t);
         if target == t {
             return Ok(g);
@@ -624,27 +624,26 @@ impl<C: Core> Elab<C> {
         Ok(true)
     }
 
-    /// Solve the subgoals of Lean's `mkEqnProof.go` in source order. An open goal is
-    /// returned to the caller for the equational-theorem diagnostic.
-    pub(in crate::elab) fn eqn_proof_go(&mut self, root: u32) -> R<Option<u32>> {
+    /// Solve the subgoals of Lean's `mkEqnProof.go` or `Structural.mkProof.go` in source order.
+    /// The structural unfolding proof can delta-reduce recursive calls on the right.
+    pub(in crate::elab) fn eqn_proof_go(&mut self, root: u32, structural: Option<Name>) -> R<Option<u32>> {
         let mut pending = vec![root];
         while let Some(g) = pending.pop() {
             if !self.m.tick() { return Err(self.m.limit_error("mkEqnProof")); }
             if self.eqn_goal_refl(g)? || self.contradiction_with_gen_diseq(g, true)? { continue; }
+            if structural.is_some() && let Some(next) = self.whnf_equation_goal(g)? {
+                pending.push(next);
+                continue;
+            }
             let next = self.simp_match_target(g)?;
             if next != g { pending.push(next); continue; }
             let next = self.simp_if_goal(g, None, true, true)?;
             if next != g { pending.push(next); continue; }
-            let target = self.goal_type(g);
-            let eq = self.match_eq(target);
-            if let Some((_, lhs, rhs)) = eq {
-                let lhs2 = self.whnf_equation_lhs(lhs);
-                if lhs2 != lhs {
-                    pending.push(self.replace_eq_lhs(g, lhs2, rhs)?);
-                    continue;
-                }
+            if structural.is_none() && let Some(next) = self.whnf_equation_goal(g)? {
+                pending.push(next);
+                continue;
             }
-            let cfg = crate::elab::simp::SimpCfg { dsimp: false, fail_if_unchanged: false, ..Default::default() };
+            let cfg = crate::elab::simp::SimpCfg { dsimp: structural.is_some(), fail_if_unchanged: false, ..Default::default() };
             let mut ctx = crate::elab::simp::SimpCtx::new(Vec::new(), cfg);
             ctx.simprocs = false;
             ctx.user_congr = false;
@@ -662,7 +661,23 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             self.m.restore(saved);
-            self.goal_type(g);
+            let target = self.goal_type(g);
+            let eq = self.match_eq(target);
+            if let Some(owner) = structural && let Some((_, lhs, rhs)) = eq {
+                let rhs = self.m.st().strip_mdata(rhs);
+                let (head, args) = self.m.st_ref().app_args(rhs);
+                if let E::Const(c, levels) = self.m.st_ref().get(head)
+                    && c == owner
+                    && let Some(value) = self.m.instantiate_value(c, levels)
+                {
+                    let body = self.m.st().beta(value, &args);
+                    let next = self.replace_equation_target(g, lhs, body)?;
+                    if next != g {
+                        pending.push(next);
+                        continue;
+                    }
+                }
+            }
             if let Some(x) = eq.and_then(|(_, lhs, _)| self.stuck_rec_major(lhs)) {
                 let saved = self.save_elab();
                 match self.meta_cases(g, x, &[], false, None) {
@@ -680,6 +695,16 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(None)
+    }
+
+    fn whnf_equation_goal(&mut self, g: u32) -> R<Option<u32>> {
+        let target = self.goal_type(g);
+        let Some((_, lhs, rhs)) = self.match_eq(target) else { return Ok(None) };
+        let reduced = self.whnf_equation_lhs(lhs);
+        if reduced == lhs {
+            return Ok(None);
+        }
+        self.replace_equation_target(g, reduced, rhs).map(Some)
     }
 
     /// `Eqns.whnfAux` also reduces the argument of a projection at the head of an application.
