@@ -58,7 +58,7 @@ impl LocalDeclaration {
 
 /// Lean 4.35's `Lean.Kernel.Exception`. The returning `Input` supplies the
 /// environment; expressions and names use that input's public storage handles.
-/// Binder names erased by the kernel are anonymous (name 0).
+/// Binders are the source binder nodes; the kernel keeps no binder names.
 #[derive(Clone, Debug)]
 pub enum KernelException {
     UnknownConstant {
@@ -87,9 +87,10 @@ pub enum KernelException {
         lctx: LocalContext,
         expr: Expr,
     },
+    /// `binder` is the source let node whose value has the wrong type.
     LetTypeMismatch {
         lctx: LocalContext,
-        name: Name,
+        binder: Expr,
         given_type: Expr,
         expected_type: Expr,
     },
@@ -158,8 +159,8 @@ impl KernelException {
             Self::TypeExpected { lctx, expr } => Self::TypeExpected {
                 lctx: lctx.import_exprs(importer), expr: importer.expr(expr),
             },
-            Self::LetTypeMismatch { lctx, name, given_type, expected_type } => Self::LetTypeMismatch {
-                lctx: lctx.import_exprs(importer), name, given_type: importer.expr(given_type), expected_type: importer.expr(expected_type),
+            Self::LetTypeMismatch { lctx, binder, given_type, expected_type } => Self::LetTypeMismatch {
+                lctx: lctx.import_exprs(importer), binder: importer.expr(binder), given_type: importer.expr(given_type), expected_type: importer.expr(expected_type),
             },
             Self::ExprTypeMismatch { lctx, expr, expected_type } => Self::ExprTypeMismatch {
                 lctx: lctx.import_exprs(importer), expr: importer.expr(expr), expected_type: importer.expr(expected_type),

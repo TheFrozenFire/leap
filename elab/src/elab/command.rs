@@ -37,6 +37,14 @@ pub enum HandlerCommand {
     Elaborate(Stx),
     /// Resume the handler after the preceding target's declarations have entered the environment.
     Derive { class: Name, targets: std::vec::IntoIter<Name> },
+    FinishInductive { docs: Vec<Syntax>, attributes: Vec<(Name, Vec<Syntax>)>, binders: Vec<InductiveBinder> },
+}
+
+#[derive(Clone)]
+pub struct InductiveBinder {
+    name: Name,
+    id: Syntax,
+    constructor: bool,
 }
 
 /// The deriving handler's namespace and the visibility set by `applyDerivingHandlers`.
@@ -95,6 +103,9 @@ impl<C: Core> Elab<C> {
         }
         let result = match cmd {
             HandlerCommand::Elaborate(stx) => self.elab_command(&stx),
+            HandlerCommand::FinishInductive { docs, attributes, binders } => {
+                self.finish_inductive(&docs, &attributes, &binders).and_then(|()| self.finish_command())
+            }
             HandlerCommand::Derive { class, targets } => {
                 self.derive_targets(class, targets).and_then(|()| self.finish_command())
             }
@@ -128,6 +139,25 @@ impl<C: Core> Elab<C> {
         self.effects.commands.push((cmd, scope));
     }
 
+    /// `elabCommandTopLevel` records parser dependencies after elaboration of the original
+    /// syntax, including its generated commands. Builtin kinds have no import dependency.
+    pub(crate) fn record_used_syntax_kinds(&mut self, stx: &Stx, builtin: &crate::name::NameSet) -> R<()> {
+        fn visit<C: Core>(el: &Elab<C>, stx: &Stx, builtin: &crate::name::NameSet,
+            seen: &mut rustc_hash::FxHashSet<Name>, kinds: &mut Vec<Syntax>) {
+            if let Stx::Node(_, kind, args) = stx {
+                if !builtin.contains(kind) && seen.insert(*kind) && el.m.module_of(*kind).is_some_and(|m| m != el.module) {
+                    kinds.push(Syntax::ident(*kind));
+                }
+                for arg in args.iter() { visit(el, arg, builtin, seen, kinds); }
+            }
+        }
+        let mut kinds = Vec::new();
+        visit(self, stx, builtin, &mut Default::default(), &mut kinds);
+        if kinds.is_empty() { return Ok(()); }
+        let input = Syntax::node(self.k.null, kinds).to_stx();
+        self.with_exporting(false, |me| me.lean_builtin_command("Leap.recordUsedSyntaxKinds", "parser dependencies", false, &input))
+    }
+
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
@@ -141,10 +171,13 @@ impl<C: Core> Elab<C> {
         let s = stx.to_syntax();
         let el = super::info_tree::Elaborator::CommandKind(s.kind());
         let reference = s.clone();
+        let outer_traces = std::mem::take(&mut self.traces);
         let r = self.with_info_tree_context(
             |me| me.with_ref(&reference, |me| me.elab_command_core(stx).and_then(|()| me.finish_command())),
             |_, cs| super::info_tree::Tree::Context(super::info_tree::Context::Command, Box::new(super::info_tree::Tree::Node(super::info_tree::Info::Command { elaborator: el, stx: s }, cs))),
         );
+        let traces = std::mem::replace(&mut self.traces, outer_traces);
+        self.flush_traces(&reference, traces)?;
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
         if r.is_err() {
             self.compile_queue.clear();
@@ -467,7 +500,7 @@ impl<C: Core> Elab<C> {
         let inductives = [self.k.inductive, self.k.class_inductive, self.k.coinductive, self.k.structure];
         // `elabMutualInductive`, outside a declaration's quotation context.
         if !cmds.is_empty() && cmds.iter().all(|d| d.kind() == self.k.declaration && inductives.contains(&d.arg(1).kind())) {
-            return self.file_inductives(&cmds);
+            return self.with_exporting(self.scope.public, |me| me.file_inductives(&cmds));
         }
         if cmds.is_empty() || !cmds.iter().all(|d| d.kind() == self.k.declaration && defs.contains(&d.arg(1).kind())) {
             return err("invalid mutual block: either all elements of the block must be inductive/structure declarations, or they must all be definitions/theorems/abbrevs");
@@ -665,7 +698,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `elabInductives` for one `inductive` or `structure` command of a file.
     fn file_inductive(&mut self, c: &Syntax) -> R<()> {
-        self.file_inductives(std::slice::from_ref(c))
+        self.with_exporting(!self.decl_private(&c.arg(0)), |me| me.file_inductives(std::slice::from_ref(c)))
     }
 
     /// Lean's `elabInductives` for the `inductive` and `structure` commands `cmds` of a file (one, or a `mutual`
@@ -674,10 +707,42 @@ impl<C: Core> Elab<C> {
     /// handlers. A block with a `coinductive` command declares flat inductive types instead and defines its predicates
     /// from them (`elab_coinductive`).
     fn file_inductives(&mut self, cmds: &[Syntax]) -> R<()> {
+        let command_view = self.exporting();
+        let result = self.file_inductive_block(cmds, command_view);
+        self.set_exporting(command_view);
+        result
+    }
+
+    fn file_inductive_block(&mut self, cmds: &[Syntax], command_view: bool) -> R<()> {
         let mut names = Vec::new();
         let mut attrs: Vec<Vec<Syntax>> = Vec::new();
         let mods = cmds[0].arg(0);
+        if cmds.iter().any(|c| c.arg(0).has_atom("meta") != mods.has_atom("meta")) {
+            return err("A mix of `meta` and non-`meta` declarations in the same `mutual` block is not supported");
+        }
         let unsafe_ = mods.arg(5).nargs() > 0;
+        for c in cmds {
+            let mods = c.arg(0);
+            let mut attributes = mods.arg(1).arg(0).arg(1).args().to_vec();
+            let d = c.arg(1);
+            if d.kind() == self.k.class_inductive || (d.kind() == self.k.structure && d.arg(0).has_atom("class")) {
+                // Both structureSyntaxToView and inductiveSyntaxToView prepend the implicit [class].
+                let class = Syntax::node(self.m.n("Lean.Parser.Attr.class"), vec![]);
+                attributes.insert(0, Syntax::node(self.k.attr_instance, vec![Syntax::missing(), class]));
+            }
+            attrs.push(attributes);
+            let name = self.file_decl_name(c)?;
+            names.push(name);
+        }
+        let private = self.decl_private(&mods);
+        // A block with a `coinductive` command elaborates its types as the flat inductive predicates `p._functor`.
+        let coinductive = cmds.iter().any(|c| c.arg(1).kind() == self.k.coinductive);
+        let structures = cmds.iter().zip(&names).map(|(cmd, &name)| {
+            (cmd.arg(1).kind() == self.k.structure).then(|| self.structure_view(cmd, name)).transpose()
+        }).collect::<R<Vec<_>>>()?;
+        if !self.prepare_inductive_views(cmds, &names, &structures, coinductive)? {
+            return Ok(());
+        }
         for c in cmds {
             let mods = c.arg(0);
             if mods.arg(4).has_atom("noncomputable") {
@@ -686,24 +751,7 @@ impl<C: Core> Elab<C> {
             if mods.arg(6).has_atom("partial") {
                 return err("Invalid modifier: Inductive declarations cannot be marked as `partial`");
             }
-            attrs.push(if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() });
-            let name = self.file_decl_name(c)?;
-            if names.contains(&name) {
-                return err(format!("'{}' has already been declared", self.m.st_ref().names.display(name)));
-            }
-            names.push(name);
         }
-        if let Some((_, &name)) = cmds.iter().zip(&names).find(|(c, _)| (c.arg(0).arg(5).nargs() > 0) != unsafe_) {
-            let names_store = &self.m.st_ref().names;
-            let (first, other) = if unsafe_ { ("unsafe", "safe") } else { ("safe", "unsafe") };
-            return err(format!(
-                "Invalid mutually inductive types: `{}` is {other}, but `{}` is {first}\n\nNote: Safe and unsafe inductive declarations cannot both occur in the same `mutual` block",
-                names_store.display(name), names_store.display(names[0]),
-            ));
-        }
-        let private = self.decl_private(&mods);
-        // A block with a `coinductive` command elaborates its types as the flat inductive predicates `p._functor`.
-        let coinductive = cmds.iter().any(|c| c.arg(1).kind() == self.k.coinductive);
         let users = names.clone();
         if coinductive {
             let mut hidden = users.clone();
@@ -745,24 +793,49 @@ impl<C: Core> Elab<C> {
         }
         self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
         let ctor_stxs: Vec<Syntax> = ds.iter().map(|d| d.arg(4)).collect();
-        let parent_stxs: Vec<Syntax> = ds.iter().map(|d| d.arg(3)).collect();
         let views: Vec<super::inductive::IndView> = (0..cmds.len()).map(|i| -> R<_> {
             let d = &ds[i];
             let ctors = if d.kind() == self.k.inductive || d.kind() == self.k.class_inductive || d.kind() == self.k.coinductive {
                 super::inductive::Ctors::Inductive(&ctor_stxs[i])
             } else {
-                super::inductive::Ctors::Structure { block: &ctor_stxs[i], parents: &parent_stxs[i], class: d.arg(0).has_atom("class") }
+                super::inductive::Ctors::Structure { view: structures[i].as_ref().expect("structure view"), class: d.arg(0).has_atom("class") }
             };
             let id = d.arg(1).arg(0).ident_name().ok_or_else(|| Ex::Error("inductive name expected".into()))?;
             let short = self.short_decl_name(id, namespaced, cmds[i].arg(0).arg(3).has_atom("protected"))?;
-            Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], short })
+            Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], user_name: users[i], short, unsafe_: cmds[i].arg(0).arg(5).nargs() != 0 })
         }).collect::<R<_>>()?;
         let declaration_namespace = self.scope.ns;
         let before_aux = self.aux_decls.len();
-        let r = self.elab_inductives(&views, &vars, unsafe_ && !coinductive);
+        let r = (|| {
+            for ((&user, a), d) in users.iter().zip(&mut attrs).zip(&ds) {
+                if d.kind() == self.k.coinductive && self.m.st_ref().names.has_macro_scopes(user) {
+                    return err("Coinductive predicates are not allowed inside of macro scopes");
+                }
+                let mut later = Vec::new();
+                for stx in std::mem::take(a) {
+                    if stx.atom_val().is_some() { continue; }
+                    let inst = self.expand_attr_instance(&stx)?;
+                    let attr = self.attr_inst_name(&inst);
+                    let attr = self.m.n(&attr);
+                    if self.lean_attr_time(attr) == super::lean_meta::AttrTime::BeforeElaboration {
+                        let before = self.aux_decls.len();
+                        self.with_aux_name_base(user, |me| me.apply_attr(user, &inst))?;
+                        self.commit_aux_since(before)?;
+                        self.publish_pending_entries();
+                    } else {
+                        later.push(inst);
+                    }
+                }
+                *a = later;
+            }
+            if !coinductive && ds.iter().any(|d| d.arg(7).nargs() > 0) {
+                return err("`monotonicity_by` is only allowed on `coinductive` predicates, or on `inductive` predicates in a `mutual` block together with a `coinductive` predicate");
+            }
+            self.elab_inductives(&views, &vars, unsafe_ && !coinductive)
+        })();
         self.scope = scope;
         self.m.set_scope(&self.scope.active.clone(), &self.scope.local_instances.clone(), &self.scope.erased_instances.clone());
-        let block = r?;
+        let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters } = r?;
         self.commit_aux_since(before_aux)?;
         let block = if coinductive { self.flat_inductive(block)? } else { block };
         // `addDecl`: the kernel declares the block and adds its types, constructors and recursors.
@@ -834,6 +907,26 @@ impl<C: Core> Elab<C> {
             exported
         };
         self.add_constructions(&types, constructions_export, exported)?;
+        if !coinductive && !class {
+            self.add_size_of_instances(name, constructions_export, exported)?;
+            self.add_ind_pred_below(name, constructions_export)?;
+            for &t in &types {
+                self.add_injective_theorems(t)?;
+            }
+        }
+        let realization_names = block.iter().filter_map(|c| match &c.kind {
+            crate::env::Kind::Induct { ctors, .. } => {
+                let ctors = if coinductive { &[] } else { ctors.as_slice() };
+                Some(std::iter::once(c.name).chain(ctors.iter().copied()))
+            }
+            _ => None,
+        }).flatten();
+        self.enable_inductive_realizations(realization_names)?;
+        self.set_exporting(command_view);
+        if coinductive {
+            self.elab_coinductive(cmds, &users, &types, &attrs, exported)?;
+            return self.postprocess_inductives(cmds, users, attrs, declaration_namespace);
+        }
         if ds.iter().any(|d| d.kind() != self.k.structure && d.arg(5).nargs() > 0) {
             let block = ds.iter().zip(&names).map(|(d, &name)| {
                 let fields = if d.kind() == self.k.structure { Syntax::missing() } else { d.arg(5).arg(0).arg(1) };
@@ -845,62 +938,151 @@ impl<C: Core> Elab<C> {
             self.scope.ns = namespace;
             result?;
         }
-        if coinductive {
-            return self.elab_coinductive(cmds, &users, &types, &attrs, exported);
-        }
-        if structure {
-            self.add_structure(name, class, exported, &ds[0])?;
-        }
-        if class {
-            // Structure and inductive elaboration put the implicit [class] attribute first.
-            // The next attribute may query the class extension through the Lean environment.
-            self.add_class_record(name)?;
-        } else {
-            self.add_size_of_instances(name, constructions_export, exported)?;
-            self.add_ind_pred_below(name, constructions_export)?;
-            for &t in &types {
-                self.add_injective_theorems(t)?;
-            }
+        let mut projections = Vec::with_capacity(structures.len());
+        for (name, state) in &mut structures {
+            projections.push(self.prefinalize_structure(*name, state, &structure_parameters)?);
         }
         // `elabInductiveViewsFinalize` and `elabInductiveViewsPostprocessing`: each type's attributes applied after
         // type checking, the deriving handlers, then the attributes applied after compilation.
-        for (&n, a) in names.iter().zip(&attrs) {
+        for ((&n, a), d) in names.iter().zip(&attrs).zip(&ds) {
             self.decl_attrs = true;
-            let applied = self.apply_decl_attrs_at(n, a, false);
+            let applied = self.with_ref(&d.arg(1), |me| me.apply_decl_attrs_at(n, a, false));
             self.decl_attrs = false;
             applied?;
         }
-        let namespace = std::mem::replace(&mut self.scope.ns, declaration_namespace);
-        let derived = self.derive_block(cmds, &names);
-        self.scope.ns = namespace;
-        derived?;
-        for (&n, a) in names.iter().zip(&attrs) {
-            self.decl_attrs = true;
-            let applied = self.apply_decl_attrs_at(n, a, true);
-            self.decl_attrs = false;
-            applied?;
-        }
-        // `addTermInfoViews`: each type's name, and each constructor's written in the source, binds its constant.
-        self.with_save_info_context(|me| {
-            for (c, &n) in cmds.iter().zip(&names) {
-                let d = c.arg(1);
-                me.add_decl_binder_info(&d.arg(1), n, false)?;
-                if d.kind() == me.k.structure {
-                    continue;
+        for ((name, state), projs) in structures.iter().zip(projections) {
+            self.enable_inductive_realizations(projs.into_iter())?;
+            if state.class {
+                self.add_parent_instances(*name, state)?;
+                self.publish_pending_entries();
+            }
+            let mut docs = Vec::new();
+            let mut binders = Vec::new();
+            for f in &state.view.fields {
+                if self.m.env().get(f.decl).is_some() {
+                    if f.doc.nargs() > 0 {
+                        docs.push(self.inductive_doc(f.decl, f.id.clone(), f.binders.clone(), f.doc.arg(0)));
+                    }
+                    binders.push((f.decl, &f.id));
                 }
-                let ctors = match me.m.find(n).map(|k| &k.kind) {
-                    Some(crate::env::Kind::Induct { ctors, .. }) => ctors.clone(),
-                    _ => Vec::new(),
-                };
-                for (ctor, k) in d.arg(4).args().iter().zip(ctors) {
-                    let id = ctor.arg(3);
-                    if id.head_pos_canonical().is_some() {
-                        me.add_decl_binder_info(&id, k, false)?;
+            }
+            if !docs.is_empty() {
+                let docs = Syntax::node(self.k.null, vec![Syntax::ident(*name), Syntax::node(self.k.null, docs)]);
+                self.lean_builtin_command("Leap.inductiveDocs", "structure field documentation", false, &docs.to_stx())?;
+            }
+            for p in state.parents.iter().filter(|p| p.named) {
+                binders.push((self.m.st().names.append_scoped(*name, p.field), &p.reference));
+            }
+            if self.info.enabled {
+                self.with_save_info_context(|me| {
+                    for (decl, id) in binders {
+                        let exporting = me.exporting() && !me.m.st_ref().names.is_private(decl);
+                        me.with_exporting(exporting, |me| me.add_decl_binder_info(id, decl, false))?;
+                    }
+                    Ok(())
+                })?;
+            }
+        }
+        self.postprocess_inductives(cmds, users, attrs, declaration_namespace)
+    }
+
+    /// Lean runs deriving through the generated commands, then checks doc comments in
+    /// the extended environment, then runs the after-compilation attributes.
+    fn postprocess_inductives(&mut self, cmds: &[Syntax], names: Vec<Name>, attrs: Vec<Vec<Syntax>>, ns: Name) -> R<()> {
+        let original = std::mem::replace(&mut self.scope.ns, ns);
+        let result = (|| {
+            self.derive_block(cmds, &names)?;
+            let mut docs = Vec::new();
+            let mut binders = Vec::new();
+            for (cmd, &name) in cmds.iter().zip(&names) {
+                let d = cmd.arg(1);
+                binders.push(InductiveBinder { name, id: d.arg(1), constructor: false });
+                let doc = cmd.arg(0).arg(0);
+                if doc.nargs() > 0 {
+                    docs.push(self.inductive_doc(name, d.arg(1), d.arg(2).arg(0), doc.arg(0)));
+                }
+                if d.kind() == self.k.structure {
+                    let ctor = d.arg(4).arg(1).arg(0);
+                    let doc = ctor.arg(0).arg(0);
+                    let id = ctor.arg(1);
+                    if id.is_ident() {
+                        let n = self.user_ctor_name(name, &id, &ctor.arg(0));
+                        if doc.nargs() > 0 {
+                            docs.push(self.inductive_doc(n, id.clone(), ctor.arg(2), doc.arg(0)));
+                        }
+                        Self::collect_ctor_binder(&mut binders, n, id);
+                    }
+                } else {
+                    for ctor in d.arg(4).args() {
+                        let leading = ctor.arg(0);
+                        let mods = ctor.arg(2);
+                        let doc = if leading.nargs() > 0 { leading } else { mods.arg(0) };
+                        let id = ctor.arg(3);
+                        let n = self.user_ctor_name(name, &id, &mods);
+                        if doc.nargs() > 0 {
+                            docs.push(self.inductive_doc(n, id.clone(), ctor.arg(4).arg(0), doc.arg(0)));
+                        }
+                        Self::collect_ctor_binder(&mut binders, n, id);
                     }
                 }
             }
-            Ok(())
+            let attributes: Vec<_> = names.into_iter().zip(attrs).collect();
+            if self.effects.commands.is_empty() {
+                self.finish_inductive(&docs, &attributes, &binders)
+            } else {
+                self.queue_handler_command(HandlerCommand::FinishInductive { docs, attributes, binders });
+                Ok(())
+            }
+        })();
+        self.scope.ns = original;
+        result
+    }
+
+    fn collect_ctor_binder(binders: &mut Vec<InductiveBinder>, name: Name, id: Syntax) {
+        if id.head_pos_canonical().is_some() {
+            binders.push(InductiveBinder { name, id, constructor: true });
+        }
+    }
+
+    fn inductive_doc(&self, name: Name, reference: Syntax, binders: Syntax, doc: Syntax) -> Syntax {
+        Syntax::node(self.k.null, vec![Syntax::ident(name), reference, binders, doc])
+    }
+
+    fn finish_inductive(&mut self, docs: &[Syntax], attrs: &[(Name, Vec<Syntax>)], binders: &[InductiveBinder]) -> R<()> {
+        if !docs.is_empty() {
+            let block = Syntax::node(self.k.null, vec![Syntax::ident(attrs[0].0), Syntax::node(self.k.null, docs.to_vec())]);
+            self.lean_builtin_command("Leap.inductiveDocs", "inductive documentation", false, &block.to_stx())?;
+        }
+        for (n, a) in attrs {
+            self.decl_attrs = true;
+            let applied = self.apply_decl_attrs_at(*n, a, true);
+            self.decl_attrs = false;
+            applied?;
+        }
+        self.with_save_info_context(|me| {
+            let mut constructors = Vec::new();
+            for binder in binders {
+                if me.info.enabled {
+                    me.add_decl_binder_info(&binder.id, binder.name, false)?;
+                }
+                if binder.constructor {
+                    constructors.push(binder.name);
+                }
+            }
+            me.enable_inductive_realizations(constructors.into_iter())
         })
+    }
+
+    fn enable_inductive_realizations(&mut self, names: impl Iterator<Item = Name>) -> R<()> {
+        let ids = names.map(|name| {
+            self.equation_views.enable(name, &self.m.info().red);
+            Syntax::ident(name)
+        }).collect::<Vec<_>>();
+        if !ids.is_empty() && super::lean_meta::in_file_build() {
+            let names = Syntax::node(self.k.null, ids);
+            self.lean_builtin_command("Leap.enableInductiveRealizations", "inductive realizations", false, &names.to_stx())?;
+        }
+        Ok(())
     }
 
     /// Publish `recExt` before a declaration's attributes or realization environment can observe it.
@@ -964,7 +1146,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
         let n = c.name;
         let exported = if self.module_file && self.m.st_ref().names.is_private(n) {
-            crate::modules::Exported::Absent
+            if self.m.opts().private_in_public { crate::modules::Exported::AsIs } else { crate::modules::Exported::Absent }
         } else if self.module_file && exported == crate::modules::Exported::AsIs && matches!(c.kind, crate::env::Kind::Thm { .. }) {
             crate::modules::Exported::Axiom
         } else {
@@ -976,6 +1158,13 @@ impl<C: Core> Elab<C> {
         self.effects.consts.push(added);
         self.tag_construction(n, tags);
         Ok(())
+    }
+
+    /// Export a structure-generated declaration from the environment in which Lean calls addDecl.
+    pub(super) fn add_structure_derived(&mut self, c: crate::env::Const, tags: &[&str]) -> R<()> {
+        use crate::modules::Exported;
+        let exported = if self.module_file && !self.exporting() { Exported::Axiom } else { Exported::AsIs };
+        self.add_derived(c, exported, tags)
     }
 
     /// The records `tags` of the construction `n`, in force at once as Lean's `modifyEnv` tags it.
@@ -1076,7 +1265,7 @@ impl<C: Core> Elab<C> {
         self.add_derived(c, exported, &["reducible", "protected", "auxRecursor"])?;
         if has_nat {
             self.add_ctor_idx(ind, index_export)?;
-            self.add_ctor_elims(ind, exported)?;
+            self.add_ctor_elims(ind, index_export)?;
         }
         if !(has_unit && has_eq && has_heq) {
             return Ok(());
@@ -1123,136 +1312,123 @@ impl<C: Core> Elab<C> {
 
     /// Lean's structure finalization: the projections (`mkProjections`) with their projection records, the
     /// structure's record (`registerStructure`, `setStructureParents`), and a class's (`addClass`).
-    fn add_structure(&mut self, s: Name, class: bool, exported: crate::modules::Exported, reference: &Syntax) -> R<()> {
-        let Some(crate::env::Kind::Induct { nparams, ctors, .. }) = self.m.env().get(s).map(|c| c.kind.clone()) else {
+    fn prefinalize_structure(&mut self, s: Name, state: &mut super::inductive::StructureState, parameters: &super::inductive::StructureParameters) -> R<Vec<Name>> {
+        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.env().get(s).map(|c| c.kind.clone()) else {
             return err("not an inductive type");
         };
+        let projs = self.mk_projections(s, state)?;
         let ctor = ctors[0];
-        let projs = self.mk_projections(s, class, exported)?;
+        let mut ranges = Vec::new();
+        for field in state.constructor_fields.iter().filter(|f| f.subobject.is_some()) {
+            ranges.push(self.declaration_range_entry(field.projection, &state.view.reference, &field.reference));
+        }
+        self.add_inductive_ranges(ranges)?;
         // `prefinalize` runs outside `withDeclName`: each projection's `addDecl` forks the command's generator.
         self.fork_command_aux_names(projs.len());
-        let subobjects = self.struct_subobjects.clone();
-        let direct = self.struct_parents.clone();
         let mut fields = Vec::new();
         let mut field_names = Vec::new();
-        // The field binder kinds, from the constructor's binders after the parameters.
-        let mut bis = Vec::new();
-        {
-            let mut t = self.m.env().get(ctor).map(|c| c.ty).expect("a constructor");
-            let mut k = 0;
-            while let crate::expr::E::Pi(_, bi, _, b) = self.m.st_ref().get(t) {
-                if k >= nparams {
-                    bis.push(bi);
-                }
-                k += 1;
-                t = b;
-            }
-        }
-        for (i, &pname) in projs.iter().enumerate() {
-            let f = self.m.st_ref().names.last_str(pname).map(|x| x.to_string()).unwrap_or_default();
-            let fname = self.m.n(&f);
-            // The compiler recognizes these projections when it compiles a coercion to a copied parent.
-            let rec = crate::record::Record::Projection { name: pname, ctor, nparams: nparams as u32, i: i as u32, from_class: class };
-            self.m.add_entry(&rec);
-            self.effects.entries.push(rec);
-            let sub = subobjects.iter().find(|(p, _)| *p == fname).map(|(_, q)| *q);
-            let bi = match bis.get(i) {
-                Some(crate::expr::BI::Implicit) => "implicit",
-                Some(crate::expr::BI::StrictImplicit) => "strictImplicit",
-                Some(crate::expr::BI::Inst) => "instImplicit",
-                _ => "default",
+        for field in &state.constructor_fields {
+            let bi = match field.binder_info {
+                crate::expr::BI::Implicit => "implicit",
+                crate::expr::BI::StrictImplicit => "strictImplicit",
+                crate::expr::BI::Inst => "instImplicit",
+                crate::expr::BI::Default => "default",
             };
             fields.push(crate::record::Field {
-                auto_param: None, binder_info: bi.into(), default: None, inherited_default: None, name: fname, proj_fn: pname, subobject: sub,
+                auto_param: None, binder_info: bi.into(), default: None, inherited_default: None,
+                name: field.name, proj_fn: field.projection, subobject: field.subobject,
             });
-            field_names.push(fname);
+            field_names.push(field.name);
         }
-        let parent_names: Vec<_> = direct.iter().map(|p| p.structure).collect();
+        // registerStructure installs the constructor fields before flat constructors, defaults
+        // and copied-parent projections are compiled. setStructureParents updates the same entry.
+        let descriptor = crate::record::Record::Structure {
+            name: s, field_names: field_names.clone(), fields: fields.clone(), parents: Vec::new(), resolution_order: vec![s],
+        };
+        let record_index = self.effects.entries.len();
+        self.m.add_entry(&descriptor);
+        self.effects.entries.push(descriptor);
+        let parent_names: Vec<_> = state.parents.iter().map(|p| p.structure).collect();
         let super::inductive::ResolutionOrder { names: order, conflicts } =
             self.structure_resolution_order(s, &parent_names, self.m.opts().strict_resolution_order);
-        let c = self.mk_flat_ctor(s, &subobjects, &order[1..])?;
-        self.add_derived(c, exported, &[])?;
-        self.fork_command_aux_names(1);
-        // Lean's `addDefaults`: `S.x._default`, the default value as an abbreviation over the parameters and the
-        // fields it uses.
-        let lparams = self.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
-        for (field, value) in std::mem::take(&mut self.struct_inherited_defaults) {
-            let proj = self.m.st().names.append(s, field);
-            let name = self.m.st().names.str(proj, "_inherited_default");
-            let ty = self.m.infer(value)?;
-            let ty = self.m.instantiate_mvars(ty);
-            let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
-            let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_ };
-            self.add_derived(c, exported, &[])?;
-            self.fork_command_aux_names(1);
-        }
-        for (field, value) in std::mem::take(&mut self.struct_defaults) {
-            let proj = self.m.st().names.append(s, field);
-            let name = self.m.st().names.str(proj, "_default");
-            let ty = self.m.infer(value)?;
-            let ty = self.m.instantiate_mvars(ty);
-            let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
-            let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_ };
-            self.add_derived(c, exported, &[])?;
-            self.fork_command_aux_names(1);
-            if let Some(f) = fields.iter_mut().find(|f| f.name == field) {
-                f.default = Some(name);
+        self.with_exporting(!self.m.st_ref().names.is_private(ctor), |me| {
+            let c = me.mk_flat_ctor(s, state, parameters)?;
+            if let crate::env::Kind::Def { value, .. } = c.kind {
+                use super::lean_meta::traces::Part;
+                me.structure_trace(&[Part::Text("created flat constructor:"), Part::Indent(value)])?;
             }
-        }
-        for (field, c) in std::mem::take(&mut self.struct_auto_params) {
-            if let Some(f) = fields.iter_mut().find(|f| f.name == field) {
-                f.auto_param = Some(c);
+            me.add_structure_derived(c, &[])?;
+            me.fork_command_aux_names(1);
+            // Lean's `addDefaults`: `S.x._default`, the default value as an abbreviation over the parameters and the
+            // fields it uses.
+            let lparams = me.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
+            for default in std::mem::take(&mut state.defaults) {
+                let (field, value) = (default.field, default.value);
+                let proj = fields.iter().find(|f| f.name == field).map(|f| f.proj_fn).unwrap_or_else(|| me.m.st().names.append_scoped(s, field));
+                let name = me.m.st().names.str_scoped(proj, if default.inherited { "_inherited_default" } else { "_default" });
+                use super::lean_meta::traces::Part;
+                me.structure_trace(&[Part::Text("default value after abstraction:"), Part::Indent(value)])?;
+                let ty = me.m.infer(value)?;
+                let ty = me.m.instantiate_mvars(ty);
+                let unsafe_ = me.mentions_unsafe(ty) || me.mentions_unsafe(value);
+                let c = crate::env::Const { name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_ };
+                me.add_structure_derived(c, &[])?;
+                me.fork_command_aux_names(1);
             }
-        }
+            Ok(())
+        })?;
         let mut parents = Vec::new();
-        for p in &direct {
-            let proj = self.m.st().names.append(s, p.field);
+        for p in &state.parents {
+            let proj = self.m.st().names.append_scoped(s, p.field);
             if let Some(terms) = p.copied {
-                self.add_copied_parent_projection(s, proj, p.structure, terms, &projs, &order[1..], class, exported)?;
+                self.add_copied_parent_projection(s, proj, p.structure, terms, &projs, &order[1..], state.class)?;
+                let range = self.declaration_range_entry(proj, &state.view.reference, &p.reference);
+                self.add_inductive_ranges(vec![range])?;
                 self.fork_command_aux_names(1);
             }
             parents.push(crate::record::Parent { proj_fn: proj, struct_name: p.structure, subobject: p.copied.is_none() });
         }
         // `registerStructure` takes effect at once: the `deriving` clause's handlers see the structure.
-        let diagnostic = if !conflicts.is_empty() || self.m.opts().trace_resolution_order {
+        if self.m.opts().trace_resolution_order {
+            use super::lean_meta::traces::Part;
+            self.with_ref(&state.view.reference, |me| me.capture_trace("Elab.structure.resolutionOrder",
+                &[Part::Text("computed resolution order: "), Part::Names(&order)]))?;
+        }
+        let diagnostic = if !conflicts.is_empty() {
             let names = |xs: &[Name]| Syntax::node(self.k.null, xs.iter().copied().map(Syntax::ident).collect());
             let conflicts = conflicts.into_iter().map(|(bad, before)| {
                 Syntax::node(self.k.null, vec![Syntax::ident(bad), names(&before)])
             }).collect();
             Some(Stx::of_syntax(&Syntax::node(self.k.null, vec![
-                reference.clone(), names(&order), names(&parent_names), Syntax::node(self.k.null, conflicts),
+                state.view.reference.clone(), names(&parent_names), Syntax::node(self.k.null, conflicts),
             ])))
         } else { None };
         let rec = crate::record::Record::Structure { name: s, field_names, fields, parents, resolution_order: order };
         self.m.add_entry(&rec);
-        self.effects.entries.push(rec);
+        self.effects.entries[record_index] = rec;
         if let Some(stx) = diagnostic {
             self.lean_builtin_command("Leap.reportResolutionOrder", "structure resolution order", false, &stx)?;
         }
-        if class {
-            self.add_parent_instances(s, &direct, &subobjects)?;
-        }
-        Ok(())
+        Ok(projs)
     }
 
     /// The class `s`'s parents that are classes (Lean's `addParentInstances`, after its subobject projections to
     /// classes are made instance-reducible): those not an ancestor of another such parent, their projections global
     /// instances of default priority.
-    fn add_parent_instances(&mut self, s: Name, direct: &[super::inductive::StructureParent], subobjects: &[(Name, Name)]) -> R<()> {
-        for &(field, parent) in subobjects {
-            if self.m.info().classes.contains_key(&parent) {
-                let projection = self.m.st().names.append(s, field);
-                self.set_instance_reducible(projection);
+    fn add_parent_instances(&mut self, s: Name, state: &super::inductive::StructureState) -> R<()> {
+        for field in &state.constructor_fields {
+            if field.subobject.is_some_and(|p| self.m.info().classes.contains_key(&p)) {
+                self.set_instance_reducible(field.projection);
             }
         }
         self.publish_pending_entries();
-        let class_parents: Vec<_> = direct.iter().filter(|p| self.m.info().classes.contains_key(&p.structure)).collect();
+        let class_parents: Vec<_> = state.parents.iter().filter(|p| self.m.info().classes.contains_key(&p.structure)).collect();
         let ancestors: rustc_hash::FxHashSet<_> = class_parents.iter().flat_map(|p| {
             self.m.info().structures[&p.structure].resolution_order.iter().skip(1).copied()
         }).collect();
         for parent in class_parents {
             if !ancestors.contains(&parent.structure) {
-                let projection = self.m.st().names.append(s, parent.field);
+                let projection = self.m.st().names.append_scoped(s, parent.field);
                 self.register_instance(projection, super::instances::AttrKind::Global, 1000)?;
             }
         }
@@ -1461,10 +1637,12 @@ impl<C: Core> Elab<C> {
     pub(super) fn apply_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         // `applyAttributesCore` runs each handler in the visibility of its signature.
         let public = !inst.arg(0).has_atom("local") && !self.m.st_ref().names.is_private(decl);
-        let exporting = self.replace_exporting(public);
-        let r = self.apply_attr_core(decl, inst);
-        self.set_exporting(exporting);
-        r
+        self.with_exporting(public, |me| me.with_ref(&inst.arg(1), |me| {
+            match me.apply_attr_core(decl, inst) {
+                Ok(()) => Ok(()),
+                Err(ex) => me.log_exception(&ex),
+            }
+        }))
     }
 
     fn apply_attr_core(&mut self, decl: Name, inst: &Syntax) -> R<()> {

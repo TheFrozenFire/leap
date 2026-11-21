@@ -971,7 +971,7 @@ impl<C: Core> Elab<C> {
                 // `doElab`'s lazily diagnosed failure.
                 let text = format!("decide: the proposition did not reduce to true: {}", self.show(p));
                 let goal = self.m.st().mvar(g);
-                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::DecideFailed, texts: Vec::new(), args: vec![goal] };
+                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::DecideFailed, args: vec![goal] };
                 return Err(crate::meta::Ex::Error(self.structured_message(text, msg)));
             }
         }

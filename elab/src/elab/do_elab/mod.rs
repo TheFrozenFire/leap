@@ -153,12 +153,12 @@ impl<C: Core> Elab<C> {
         let Some(index) = self.syntax_nat_lit(&stx.arg(1)) else {
             return err("unexpected syntax");
         };
-        let size = self.fixed_scope.len();
+        let size = self.term_reader.fixed.len();
         let Some(i) = usize::try_from(&index).ok().filter(|&i| i < size) else {
             return err(format!("Fixed term elaborator {index} not found. There were only {size} fixed term elaborators registered."));
         };
-        if let Some(offset) = i.checked_sub(self.fixed_scope.interpreted_len()) {
-            self.run_native_fixed(self.fixed_scope.native_ids()[offset], expected)
+        if let Some(offset) = i.checked_sub(self.term_reader.fixed.interpreted_len()) {
+            self.run_native_fixed(self.term_reader.fixed.native_ids()[offset], expected)
         } else {
             self.lean_fixed_term(stx, expected)
         }
@@ -172,19 +172,19 @@ impl<C: Core> Elab<C> {
     }
 
     fn with_fixed_scope<T>(&mut self, k: impl FnOnce(&mut Self) -> T) -> T {
-        let saved = self.fixed_scope.clone();
+        let saved = self.term_reader.fixed.clone();
         let r = k(self);
-        self.fixed_scope = saved;
+        self.term_reader.fixed = saved;
         r
     }
 
     /// `doElabToSyntax`: syntax that elaborates as `f` in the context `ctx`.
     fn do_elab_to_syntax(&mut self, ctx: &DoCtx<C>, f: impl Fn(&mut Self, &DoCtx<C>, Option<Expr>) -> R<Expr> + 'static) -> Syntax {
         let ctx = ctx.clone();
-        let i = self.fixed_scope.len();
-        self.fixed_scope.push(self.fixed_elab_base + self.fixed_elabs.len());
+        let i = self.term_reader.fixed.len();
+        self.term_reader.fixed.push(self.fixed_elab_base + self.fixed_elabs.len());
         self.fixed_elabs.push(Rc::new(move |me: &mut Self, ty: Option<Expr>| f(me, &ctx, ty)));
-        Syntax::node(self.k.elab_to_syntax, vec![Syntax::atom("elabToSyntax%"), Syntax::node(self.k.num, vec![Syntax::atom(&i.to_string())])])
+        Syntax::node(self.k.native_fixed_term, vec![Syntax::atom("elabToSyntax%"), Syntax::node(self.k.num, vec![Syntax::atom(&i.to_string())])])
     }
 
     /// `doElabToSyntax f (postponeElabTerm · (m γ))`: `f` postponed.
@@ -767,7 +767,7 @@ impl<C: Core> Elab<C> {
     fn expand_elem_terms(&mut self, stx: &Syntax) -> R<Syntax> {
         let Node::Node(k, args) = &*stx.0 else { return Ok(stx.clone()) };
         let kk = &self.k;
-        if [kk.do_seq_indent, kk.do_seq_bracketed, kk.term_do, kk.do_forward, kk.expr_stx, kk.elab_to_syntax].contains(k) {
+        if [kk.do_seq_indent, kk.do_seq_bracketed, kk.term_do, kk.do_forward, kk.expr_stx, kk.native_fixed_term].contains(k) {
             return Ok(stx.clone());
         }
         // Pattern positions (a `do` `match`'s alternatives, whose right-hand sides are sequences).

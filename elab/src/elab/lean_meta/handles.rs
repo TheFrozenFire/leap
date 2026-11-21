@@ -141,9 +141,6 @@ pub struct Handles {
     /// The engine metavariables of names restoring made unknown: a name declared again with the same type names
     /// the same one, which terms the engine made still mention.
     pub retired: FxHashMap<NameKey, u32>,
-    /// The `MetavarDecl.index` of the Lean declaration each engine metavariable was made or redeclared for: a
-    /// declaration of its name with the same index is that metavariable entering a context again.
-    pub mvar_index: FxHashMap<u32, usize>,
     /// Lean's constructors of `Expr` (by tag) and `Level`, which compute `data`.
     pub expr_ctor: [u32; 12],
     pub level_ctor: [u32; 6],
@@ -179,7 +176,7 @@ impl Handles {
         other.applications = None;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
         fields!(conv, conv_held, conv_collected, fvar_name, fvar_of, fvar_alts, fvar_decl, mvar_name, mvar_of,
-            lmvar_name, lmvar_of, lmvar_log, renamed, retired, mvar_index, variable_names);
+            lmvar_name, lmvar_of, lmvar_log, renamed, retired, variable_names);
     }
     pub(super) fn retain_variable_name(&mut self, name: O) { self.variable_names.retain(name); }
     pub fn set_fvar_decl(&mut self, x: u32, d: O) {
@@ -226,7 +223,6 @@ impl Handles {
         crate::shared::clear_vec(&mut self.lmvar_log);
         crate::shared::clear_vec(&mut self.renamed);
         crate::shared::clear_map(&mut self.retired);
-        crate::shared::clear_map(&mut self.mvar_index);
         self.variable_names.clear();
     }
 }
@@ -797,8 +793,10 @@ pub fn proj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize) -> R<O> {
 /// Materialize a handle field, including the constants map's current-module projection.
 #[cold]
 fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: O, i: usize, k: usize, d: usize) -> R<O> {
-    // The constants map (`SMap`): `map₂`, the current module's constants, is materialized; `map₁`, the imported
-    // ones, is not.
+    // The constants map (`SMap`): `map₁`, the imported constants, and `map₂`, the current module's, are materialized.
+    if k == super::env::K_CONSTS && i == 0 {
+        return super::env::imported_constant_map(rt, o);
+    }
     if k == super::env::K_CONSTS && i == 1 {
         return super::env::module_constant_map(rt, o);
     }
