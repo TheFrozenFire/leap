@@ -588,7 +588,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let d = self.m.fdecl(y);
-            let (t, v) = (d.ty, if d.nondep { None } else { d.val });
+            let (t, v) = (d.ty, d.visible_value());
             if !(self.depends_on_non(t, &ids) || v.is_some_and(|v| self.depends_on_non(v, &ids))) {
                 return false;
             }

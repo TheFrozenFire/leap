@@ -49,9 +49,10 @@ impl Meta {
                 continue;
             }
             let Some((keys, class)) = self.local_instance_keys(n) else { continue };
-            let Some(c) = self.env.get(n) else { continue };
-            let ty = c.ty;
-            let synth_order = std::rc::Rc::new(self.inst_binder_positions(ty));
+            if self.env.get(n).is_none() { continue }
+            let order = self.new_depth(|m| m.scoped(|m| m.compute_synth_order(n, false, false)));
+            let Ok(super::synth_order::SynthOrder::Ready { order, .. }) = order else { continue };
+            let synth_order = std::rc::Rc::new(order);
             let i = self.info.instances.len() as u32;
             self.info.instances.push(crate::info::InstEntry { name: n, class, prio, synth_order, scope: None, module: crate::info::ALWAYS });
             self.push_instance_lparams(n);

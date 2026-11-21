@@ -131,13 +131,11 @@ fn leave_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O, outer: Option<(NativeTermS
 /// For the Lean code of a running command (not a native declaration's), the auxiliary declarations the native
 /// elaborator made for it so far: constants of the module and of the environment in the `Core.State` reference
 /// `core_ref`, with their records, as Lean's `addDecl` of an auxiliary lemma or matcher has them there at once (the
-/// compiler finds a matcher it inlines through them). That environment also sees what the Lean code of the frames
-/// the native elaborator ran added.
+/// compiler finds a matcher it inlines through them).
 pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ref: O) -> R<crate::meta::R<()>> {
     if !rt.host.command || !rt.host.realizing.is_empty() {
         return Ok(Ok(()));
     }
-    super::env::adopt_frames_epoch(rt, core_ref);
     let mark = rt.host.command_aux;
     let e = rt.host.elab();
     let names: Vec<crate::name::Name> = e.aux_decls.get(mark..).unwrap_or_default().iter().map(|d| d.name).collect();
@@ -1443,6 +1441,7 @@ fn message_parts<C: Core>(host: &mut H<C>, parts: &[crate::meta::MessagePart]) -
         ConstName(n) => super::syntax::mk(3, &[super::syntax::lean_name(host, *n)]),
         Note(parts) => super::syntax::mk(4, &[message_parts(host, parts)]),
         Hint(s) => super::syntax::mk(5, &[mk_string(s)]),
+        Goal(e) => super::syntax::mk(6, &[expr(host, *e)]),
     }).collect::<Vec<_>>();
     lean_rt::prims::array::mk_array(&parts)
 }
@@ -1459,6 +1458,11 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
     let mut args: Vec<State> = match msg {
         Msg::Text => vec![State(mk_string(text))],
         Msg::Parts(parts) => vec![State(message_parts(&mut rt.host, parts))],
+        Msg::Throw { lean: crate::meta::LeanThrow::RflUnsolved { heq }, args } => {
+            let (goal, rest) = args.split_first().expect("rfl goal");
+            let rest: Vec<_> = rest.iter().map(|&e| expr(&mut rt.host, e)).collect();
+            vec![State(bx(usize::from(*heq))), State(expr(&mut rt.host, *goal)), State(lean_rt::prims::array::mk_array(&rest))]
+        }
         Msg::Throw { lean, args } => {
             let mut fixed: Vec<_> = lean.name_args().into_iter().map(|n| State(super::syntax::lean_name(&mut rt.host, n))).collect();
             if let crate::meta::LeanThrow::ApplyUnification { subject, conclusion } = lean {
@@ -1560,7 +1564,7 @@ pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<u64>
                 Ok(r as u64)
             }
         }
-        e => meta_error(rt, &format!("{e:?}")),
+        crate::meta::Ex::Internal(ex) => Ok(super::syntax::mk(1, &[ex.value.into_object()]) as u64),
     }
 }
 
@@ -1818,14 +1822,12 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let aux0 = enter_aux_decls(rt, meta_ctx)?;
     let pending = enter_term_state(rt, a[5] as O);
     let trees0 = rt.host.elab().info.trees.len();
-    let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
     let r = super::term_reader::with_caller(rt, a[4] as O, a[8] as O, |rt|
         with_error_recovery(rt, a[4] as O, |rt| with_term_levels(rt, a[5] as O, |rt|
             super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0))))).and_then(|r| r);
     rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[5] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[9] as O).map(|c| r.and_then(|x| c.map(|()| x))));
-    rt.host.exts.frames_epoch = frames0;
     rt.host.elab().may_postpone = outer;
     rt.host.elab().holes_as_synthetic_opaque = outer_holes;
     rt.host.elab().err_to_sorry = outer_sorry;
@@ -1871,13 +1873,11 @@ fn run_term_callback<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
     let aux0 = enter_aux_decls(rt, meta_ctx)?;
     let pending = enter_term_state(rt, a[3] as O);
     let trees0 = rt.host.elab().info.trees.len();
-    let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
     let r = super::term_reader::with_caller(rt, a[2] as O, a[6] as O, |rt| with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
         super::options::with_core(rt, a[6] as O, a[7] as O, |e| call(e, expected))))).and_then(|r| r);
     rt.host.elab().aux_rec_decls.truncate(aux0);
     leave_term_state(rt, a[3] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
-    rt.host.exts.frames_epoch = frames0;
     rt.host.elab().may_postpone = outer;
     rt.host.elab().auto_bound = outer_auto;
     let r = r?;

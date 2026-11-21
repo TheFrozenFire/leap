@@ -41,6 +41,7 @@ mod simp;
 pub use simp::{LeanDisch, LeanEnv, LeanSimproc, LeanThms};
 pub use env::ScopeOp;
 mod state;
+mod tactic_dispatch;
 mod syntax;
 mod terms;
 mod trie;
@@ -138,7 +139,9 @@ pub struct HostFns {
     transform_visit: [u32; 3],
     discr_tree: [u32; 4],
     discr_keys: [u32; 5],
-    never_extract: [u32; 2],
+    never_extract_attr: u32,
+    no_fallback_attr: u32,
+    has_tag: u32,
     grind_classify: [u32; 5],
     grind_proof: [u32; 3],
     grind_mark: [u32; 7],
@@ -683,10 +686,21 @@ enum TermOut {
     AbortTactic,
 }
 
-/// The goals an interpreted tactic leaves, including when it calls `throwAbortTactic`.
-enum TacticOut {
-    Done(Goals),
-    Aborted(Goals),
+/// State and exception from an interpreted tactic handler.
+struct TacticOut {
+    goals: Goals,
+    result: R<()>,
+}
+
+/// An internal Lean exception whose payload is carried back to an enclosing Lean handler.
+#[derive(Clone)]
+pub struct InternalException {
+    value: env::State,
+    pub(crate) name: String,
+}
+
+impl std::fmt::Debug for InternalException {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.name) }
 }
 
 /// The entries of a `KeyedDeclsAttribute` (a `ScopedEnvExtension` of `OLeanEntry { key, declName }`:
@@ -958,7 +972,9 @@ impl<C: Core> Meta<C> {
             transform_visit: terms::transform::callbacks(&mut rt),
             unfold_queries: ["Lean.getReducibilityStatusCore", "Lean.Environment.getProjectionFnInfo?"].map(|n| fun(&mut rt, n)),
             discr_keys: ["Lean.Meta.DiscrTree.reduceDT", "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.toNatLit?", "Lean.Meta.isMatcherAppCore?", "Lean.isRecCore", "Lean.MVarId.isReadOnlyOrSyntheticOpaque"].map(|n| fun(&mut rt, n)),
-            never_extract: ["Lean.neverExtractAttr", "Lean.TagAttribute.hasTag"].map(|n| fun(&mut rt, n)),
+            never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
+            no_fallback_attr: fun(&mut rt, "Lean.Elab.Tactic.noFallbackAttr"),
+            has_tag: fun(&mut rt, "Lean.TagAttribute.hasTag"),
             discr_tree: ["Lean.Meta.whnfCore", "Lean.Meta.unfoldDefinition?", "_private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getKeyArgs", "Lean.Expr.etaExpandedStrict?"].map(|n| fun(&mut rt, n)),
             grind_classify: ["Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.FVarId.getType", "Lean.Meta.isPropQuick", "Lean.Meta.isProofQuick"].map(|n| fun(&mut rt, n)),
             proposition_whnf: fun(&mut rt, "Lean.Meta.whnfD"),
@@ -1508,7 +1524,32 @@ impl<C: Core> Meta<C> {
             Err(frame::Thrown::Unsupported) => return Ok(None),
             Err(t) => return Err(thrown_message(rt, t)),
         };
-        let aborted = unsafe { tag(gs) == 1 };
+        let result = if unsafe { tag(gs) } == 0 {
+            Ok(())
+        } else {
+            use crate::meta::{ErrMsg, Ex};
+            let ex = unsafe { ctor_get(gs, 1) };
+            Err(match frame::classify(rt, ex).map_err(tr)? {
+                frame::Thrown::Unsupported => return Ok(None),
+                frame::Thrown::AbortTactic => Ex::AbortTactic,
+                frame::Thrown::Postpone => Ex::Postpone,
+                frame::Thrown::Stuck => Ex::Stuck,
+                frame::Thrown::AutoBound(n) => Ex::AutoBound(n),
+                frame::Thrown::Abort => Ex::Abort,
+                frame::Thrown::AbortTerm => Ex::AbortTerm,
+                frame::Thrown::Internal(name) => Ex::Internal(InternalException {
+                    value: env::State(env::retain_value(rt, ex).map_err(tr)?),
+                    name,
+                }),
+                frame::Thrown::Error(text) => {
+                    let reference = syntax::of_lean(&mut rt.host, unsafe { ctor_get(ex, 0) });
+                    let data = StructuredMessage::retained(rt, unsafe { ctor_get(ex, 1) }).map_err(tr)?;
+                    let mut message = ErrMsg::from(text).with_structure(data);
+                    message.set_ref(&reference);
+                    Ex::Error(message)
+                }
+            })
+        };
         let out = goals_of(&mut rt.host, unsafe { ctor_get(gs, 0) }).map_err(tr)?;
         if rt.trace_frames {
             let e = rt.host.elab();
@@ -1522,7 +1563,7 @@ impl<C: Core> Meta<C> {
             eprintln!("[meta] {} goals in: {:?}", e.m.st_ref().names.display(e.module), show(e, goals));
             eprintln!("[meta] goals out: {:?}", show(e, &out));
         }
-        Ok(Some(if aborted { TacticOut::Aborted(out) } else { TacticOut::Done(out) }))
+        Ok(Some(TacticOut { goals: out, result }))
     }
 }
 
@@ -2367,7 +2408,7 @@ impl<C: Core> Elab<C> {
 
     /// The current declaration's info trees `ts` as Lean's (`info::convert`), which outlive it, with the holes
     /// `holes` assigns filled in; `None` without the meta layer.
-    pub(crate) fn lean_meta_info_trees(&mut self, ts: &[crate::elab::info_tree::Tree], holes: &FxHashMap<u32, crate::elab::info_tree::Tree>) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {
+    pub(crate) fn lean_meta_info_trees(&mut self, ts: &[crate::elab::info_tree::Tree], holes: &crate::elab::info_tree::InfoAssignment) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {
         let meta = Meta::<C>::get()?;
         let saved = meta.rt.host.elab;
         meta.rt.host.elab = self as *mut Elab<C>;
@@ -3514,133 +3555,6 @@ impl<C: Core> Elab<C> {
         meta.rt.host.elab = self as *mut Elab<C>;
         let out = self.lean_meta_tactic_go(meta, &kind, stx, goals);
         meta.rt.host.elab = saved;
-        out
-    }
-
-    /// Lean's `evalTactic` on a kind with macros or `@[tactic]` elaborators (`expandEval`): each macro's expansion
-    /// evaluated, the latest first, then each elaborator, the state restored after each failure (`handleEx`), until
-    /// one succeeds; else the first failure.
-    fn lean_meta_tactic_go(&mut self, meta: &mut Meta<C>, kind: &str, stx: &Stx, goals: &mut Goals) -> Option<R<()>> {
-        let mut first: Option<crate::meta::Ex> = None;
-        let key = NameKey(syntax::lean_name(&mut meta.rt.host, stx.kind()));
-        let ms = meta.macro_fns(key);
-        for f in ms {
-            // A macro with a native expansion (core's, by its declaration) is expanded natively.
-            let decl = meta.rt.name_of(f);
-            let decl = self.m.n(&decl);
-            let expansion = match self.native_macro(decl) {
-                Some(native) => native(self, stx),
-                None => {
-                    let lstx = syntax::to_lean(&mut meta.rt.host, stx);
-                    let table = std::mem::take(&mut meta.rt.host.macros);
-                    let core = meta.is_core(&table, key, f);
-                    meta.rt.host.macros = table;
-                    match meta.core_run(core, kind, |m| m.expand_one(f, lstx)) {
-                        Ok(Some(e)) => {
-                            let s = syntax::of_lean(&mut meta.rt.host, e);
-                            dec(e);
-                            // `evalTactic` of the expansion, under its fresh scope.
-                            self.fresh_macro_scope();
-                            Ok(Some(s))
-                        }
-                        Ok(None) => Ok(None),
-                        Err(msg) => err(msg),
-                    }
-                }
-            };
-            let r = match expansion {
-                Ok(None) => continue,
-                Ok(Some(s)) => self.backtracking(goals, |me, gs| me.eval_tactic(&s, gs)),
-                Err(e) => Err(e),
-            };
-            match r {
-                Ok(()) => return Some(Ok(())),
-                Err(e) => {
-                    first.get_or_insert(e);
-                }
-            }
-        }
-        let table = std::mem::take(&mut meta.rt.host.tactics);
-        let fs: Vec<(u32, bool)> = meta.applicable(Table::Tactics, &table, key).into_iter().map(|f| (f, meta.is_core(&table, key, f))).collect();
-        meta.rt.host.tactics = table;
-        if fs.is_empty() {
-            return first.map(Err);
-        }
-        Some(self.run_tactic_handlers(meta, kind, stx, goals, fs, first))
-    }
-
-    /// Invoke a Lean tactic library operation on native goals with the same frame as a registered tactic.
-    pub(super) fn lean_builtin_tactic(&mut self, decl: &str, goals: &mut Goals) -> R<()> {
-        let Some(meta) = Meta::<C>::get() else { return err(format!("{decl} needs the meta layer")) };
-        let Some(f) = meta.rt.find_str(decl) else { return err(format!("meta layer: no IR for {decl}")) };
-        let saved = meta.rt.host.elab;
-        meta.rt.host.elab = self as *mut Self;
-        let result = self.run_tactic_handlers(meta, decl, &Stx::missing(), goals, [(f, true)], None);
-        meta.rt.host.elab = saved;
-        result
-    }
-
-    fn run_tactic_handlers(&mut self, meta: &mut Meta<C>, kind: &str, stx: &Stx, goals: &mut Goals,
-                           fs: impl IntoIterator<Item = (u32, bool)>, mut first: Option<crate::meta::Ex>) -> R<()> {
-        // A Lean tactic the native elaborator runs on behalf of a Lean tactic: the outer run's metavariable
-        // contexts wait, and the inner run takes macro scopes from where the outer Lean code is.
-        let outer = std::mem::take(&mut meta.rt.host.sync.versions);
-        let outer_depth = std::mem::replace(&mut meta.rt.host.sync.depth, 0);
-        let core_state = meta.rt.host.core_state;
-        if let Some(s) = core_state {
-            frame::take_macro_scope(s);
-        }
-        // Lean's `handleEx`: an elaborator's error (the engine back at the run's base) lets the next one run, and the
-        // first failure is reported when none succeeds; a trap of the meta layer ends the search.
-        let mut out = None;
-        let (lctx, transparency) = (self.m.lctx(), self.m.transparency());
-        for (f, core) in fs {
-            let lstx = syntax::to_lean(&mut meta.rt.host, stx);
-            let r = meta.core_run(core, kind, |m| m.run_tactic(f, lstx, goals));
-            if !matches!(r, Ok(Some(_))) {
-                // Initializing the empty Lean context can fail before creating a version.
-                if !meta.rt.host.sync.versions.is_empty() {
-                    state::restore_version(&mut meta.rt, 0);
-                }
-                self.m.set_lctx(lctx);
-                self.m.set_transparency(transparency);
-            }
-            for v in meta.rt.host.sync.versions.drain(..) {
-                dec(v.obj);
-            }
-            debug_assert_eq!(meta.rt.host.sync.depth, 0, "the engine back at the tactic's depth");
-            match r {
-                Ok(Some(TacticOut::Aborted(gs))) => {
-                    *goals = gs;
-                    out = Some(Err(crate::meta::Ex::AbortTactic));
-                    break;
-                }
-                Ok(Some(TacticOut::Done(gs))) => {
-                    *goals = gs;
-                    out = Some(Ok(()));
-                    break;
-                }
-                Ok(None) => continue,
-                Err(msg) => {
-                    if meta.rt.trace_frames {
-                        eprintln!("[meta] {kind} failed: {}", msg.chars().take(600).collect::<String>());
-                    }
-                    if msg.starts_with("meta layer:") {
-                        out = Some(err(msg));
-                        break;
-                    }
-                    first.get_or_insert(crate::meta::Ex::Error(msg.into()));
-                }
-            }
-        }
-        // The run's `MetaM` transparency is its own: the engine's is the caller's again.
-        self.m.set_transparency(transparency);
-        let out = out.unwrap_or_else(|| Err(first.unwrap_or_else(|| crate::meta::Ex::Error(format!("unsupported syntax {kind}").into()))));
-        meta.rt.host.sync.versions = outer;
-        meta.rt.host.sync.depth = outer_depth;
-        if let Some(s) = core_state {
-            frame::give_macro_scope(s);
-        }
         out
     }
 }
