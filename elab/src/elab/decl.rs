@@ -1607,11 +1607,9 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `withHeaderSecVars`: variables used in the header, included,
-    /// their dependencies, and instance variables whose types they cover.
     /// The section instances excluded by `omit [T]`.
     pub(super) fn omitted_section_types(&mut self, var_fvars: &[Expr], variables: usize) -> R<Vec<u32>> {
-        let n_autos = var_fvariables - variables;
+        let n_autos = var_fvars.len() - variables;
         // `omit [T]`, resolved against the variables as Lean's `elabOmit` does.
         let mut omitted: Vec<u32> = Vec::new();
         for (stx, n) in self.scope.omit_types.clone() {
@@ -1673,6 +1671,8 @@ impl<C: Core> Elab<C> {
         self.log_lint(option, reference, msg)
     }
 
+    /// Lean's `withHeaderSecVars`: variables used in the header, included,
+    /// their dependencies, and instance variables whose types they cover.
     pub(super) fn header_sec_vars(&mut self, var_ids: &[u32], header: Expr, var_names: &[Name], omitted: &[u32]) -> R<Vec<u32>> {
         let mut used = self.fvars_of(header);
         for (i, &x) in var_ids.iter().enumerate() {
