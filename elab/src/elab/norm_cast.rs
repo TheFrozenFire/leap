@@ -407,7 +407,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_push_cast(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let only = stx.arg(3).nargs() > 0;
-        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), super::simp_args::SimpKind::Simp)?;
+        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), super::simp_args::SimpKind::Simp, goals)?;
         if !only {
             let push = self.m.n("push_cast");
             ctx.sets = vec![push];

@@ -1094,6 +1094,13 @@ def rewriteConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover 
     let config ← run.run { elaborator := ``Tactic.evalRewriteSeq, recover } |>.run' { goals }
     return (config.transparency, config.offsetCnstrs, config.occs)
 
+def elabSimpConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (kind : Tactic.SimpKind)
+    (recover : Bool) : IO (Out (Simp.Config × Options)) :=
+  runFrame s do
+    let run := Tactic.elabSimpConfig cfg kind
+    let config ← run.run { elaborator := ``Tactic.evalSimp, recover } |>.run' { goals }
+    return (config.config, config.userConfig)
+
 /-- The term elaborator `elabFn` on `stx` with expected type `expectedType?`: the term, its metavariables
 instantiated; the synthetic metavariables it leaves pending go back to the native caller (`Out.pending`). -/
 def runTerm (s : FrameSpec) (elabFn : Term.TermElab) (stx : Syntax) (expectedType? : Option Expr) : IO (Out Expr) :=
@@ -1281,17 +1288,6 @@ def isSimprocDecl (n : Name) (env : Environment) (opts : Options) : IO Bool := d
 def cachedAuxLemma (s : AuxLemmas) (type : Expr) (isPrivate defeq : Bool) : Name :=
   (s.lemmas.find? { type, isPrivate, defeq }).map (·.1) |>.getD .anonymous
 
-/-- The `Simp.Config` of a native simp run: Lean's default (`Simp.neutralConfig` when `neutral`) with the run's
-settings. -/
-def simpConfig (neutral implicitDefEqProofs' useDsimp failIfUnchanged' zetaDelta' zetaUnused' iota' contextual' unfoldPartialApp' autoUnfold' decide' arith' instances' : Bool)
-    (maxSteps' maxDischargeDepth' : Nat) : Simp.Config :=
-  let c : Simp.Config := if neutral then Simp.neutralConfig else {}
-  let c := { c with maxSteps := maxSteps', maxDischargeDepth := maxDischargeDepth', «dsimp» := useDsimp }
-  let c := { c with implicitDefEqProofs := implicitDefEqProofs' }
-  let c := { c with failIfUnchanged := failIfUnchanged', zetaDelta := zetaDelta', zetaUnused := zetaUnused', iota := iota' }
-  let c := { c with contextual := contextual', unfoldPartialApp := unfoldPartialApp', autoUnfold := autoUnfold' }
-  { c with «decide» := decide', arith := arith', instances := instances' }
-
 /-- The `pre` step (`kind` 0) or `post` step of the native simp run whose callback runs, on `e`. The host replaces
 it; the body uses every argument so that the compiler keeps them all. -/
 @[noinline] opaque nativeSimpStep (kind : Nat) (e : Expr) : Simp.SimpM Simp.Step := do
@@ -1337,7 +1333,7 @@ def callbackSimpTheorems (sets unfold erasedDecls : Array Name) (erasedInv : Arr
 `Simp.Context` with `config`, the run's theorems (`cached`, else `mkThms`) and the simp congruence theorems, a fresh
 `Simp.State`, and the frame's Meta and Core contexts and states (`s`), the Meta context as `SimpM.run` sets it
 (`withSimpContext`: reducible, `config`'s `etaStruct`); and the run's theorems, for the next callback. -/
-def simpCallbackEnv (config : Simp.Config) (cached : Option SimpTheoremsArray) (mkThms : MetaM SimpTheoremsArray)
+def simpCallbackEnv (config : Simp.Config) (userConfig : Options) (cached : Option SimpTheoremsArray) (mkThms : MetaM SimpTheoremsArray)
     (s : FrameSpec) :
     IO (Except String (Simp.MethodsRef × Simp.Context × IO.Ref Simp.State × Meta.Context × IO.Ref Meta.State ×
       Core.Context × IO.Ref Core.State × SimpTheoremsArray)) := do
@@ -1348,7 +1344,7 @@ def simpCallbackEnv (config : Simp.Config) (cached : Option SimpTheoremsArray) (
     let thms ← match cached with
       | some t => pure t
       | none => mkThms
-    let sctx ← (← Simp.mkContext config thms (← getSimpCongrTheorems)).setLctxInitIndices
+    let sctx ← (← Simp.mkContext config thms (← getSimpCongrTheorems) userConfig).setLctxInitIndices
     withConfig (fun c => { c with etaStruct := config.etaStruct }) <| withReducible do
       return (sctx, ← read, thms)
   match ← ((mk s.metaContext metaRef) coreCtx coreRef).toBaseIO with

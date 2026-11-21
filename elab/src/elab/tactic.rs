@@ -2089,7 +2089,7 @@ impl<C: Core> Elab<C> {
         let simp_arith = |me: &mut Self, gs: &mut Goals| {
             let g = me.main_goal(gs)?;
             let none = Syntax::node(me.k.null, vec![]);
-            let mut ctx = me.simp_ctx(false, &none, &none, super::simp_args::SimpKind::Simp)?;
+            let mut ctx = me.simp_ctx(false, &none, &none, super::simp_args::SimpKind::Simp, gs)?;
             ctx.cfg.arith = true;
             let mut main = vec![g];
             me.simp_location(&mut ctx, &none, &mut main)?;
