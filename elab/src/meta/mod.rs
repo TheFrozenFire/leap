@@ -933,6 +933,8 @@ pub struct Meta {
     pub fvars: Vec<FVarDecl>,
     pub ctx_nodes: Vec<CtxNode>,
     ctx_membership: ctx::Membership,
+    /// Free variable translations by term and immutable receiving context.
+    ctx_remaps: Option<Box<crate::env::TCache>>,
     ctx_names: FxHashMap<u32, im::HashMap<Name, u32>>,
     /// Binder infos a context node gives its variable other than its declaration's (Lean's `LocalDecl.binderInfo`,
     /// which Lean code changes per context, `setBinderInfosD`), by node.
@@ -1145,6 +1147,7 @@ impl Meta {
             }],
             ctx_nodes: vec![CtxNode { fvar: 0, name: Name::ANON, prev: Ctx(0), len: 0, last_inst: Ctx(0), run: Ctx(0), jump: Ctx(0) }],
             ctx_membership: Default::default(),
+            ctx_remaps: None,
             ctx_names: Default::default(),
             ctx_bis: Default::default(),
             lctx: Ctx(0),
@@ -1524,6 +1527,9 @@ impl Meta {
     pub(crate) fn clear_ctx_membership(&mut self) {
         self.ctx_membership.clear();
         self.dq.assignment_scopes.clear();
+        if let Some(cache) = self.ctx_remaps.take() {
+            self.st.pool.give(cache);
+        }
     }
 
     fn ctx_contains_uncached(&self, c: Ctx, x: u32) -> bool {
@@ -1566,6 +1572,9 @@ impl Meta {
         if self.st.fvar_alias.is_empty() || !self.st.has_fvar(e) || ctx == UNDECLARED || ctx.0 == 0 {
             return e;
         }
+        if let Some(result) = self.ctx_remaps.as_ref().and_then(|cache| cache.get(e, ctx.0)) {
+            return result;
+        }
         let mut locals = FxHashMap::default();
         let mut c = ctx;
         while c.0 != 0 {
@@ -1573,7 +1582,9 @@ impl Meta {
             locals.entry(self.st.fvar_root(node.fvar)).or_insert(node.fvar);
             c = node.prev;
         }
-        self.st.remap_fvars(e, &locals)
+        // A new declaration for an existing FVarId extends the alias map without changing earlier contexts or terms.
+        let cache = self.ctx_remaps.get_or_insert_with(|| self.st.pool.take());
+        self.st.remap_fvars_in(e, &locals, ctx.0, cache)
     }
 
     /// Lean's `instantiateLCtxMVars`. Share the original prefix and retain each Lean FVarId,
