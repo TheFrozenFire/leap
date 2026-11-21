@@ -445,20 +445,24 @@ pub(super) fn demand_runtime<C: Core>(rt: &mut Rt<H<C>>, env: O, opts: O, name: 
     if rt.host.elab.is_null() || !engine_environment(env) || !super::super::file_build() {
         return Ok(Ok(State::retain(env)));
     }
+    let module = rt.host.elab().module;
     realize::with_environment(rt, env, |rt| {
         let native = native_name(&mut rt.host, name);
-        let pending = if rt.host.elab().m.module_of(native).is_none() {
-            pending_group(rt, env, name)?.is_some()
-        } else {
-            pending_producer(rt, name).is_some()
-        };
-        if !pending { return Ok(Ok(State::retain(env))); }
+        let imported = rt.host.elab().m.module_of(native).is_some();
+        let local = if imported { None } else { pending_group(rt, env, name)? };
+        if local.is_none() && !(imported && pending_producer(rt, name).is_some()) {
+            return Ok(Ok(State::retain(env)));
+        }
         let resume = super::super::fun(rt, "Leap.resumeRuntimeCompilation");
         let args = [env as u64, name as u64, opts as u64, bx(0) as u64];
         let result = rt.call_borrowing(resume, &args)? as O;
         let result = State(est_value(rt, result, "demanded compilation")?);
         let payload = State::retain(unsafe { ctor_get(result.0, 0) });
-        Ok(if unsafe { tag(result.0) } == 0 { Err(payload) } else { Ok(payload) })
+        if unsafe { tag(result.0) } == 0 { return Ok(Err(payload)); }
+        if rt.host.elab().module == module && let Some(group) = local {
+            rt.host.exts.demanded_compilations.insert(group.0 as usize, group);
+        }
+        Ok(Ok(payload))
     })
 }
 
