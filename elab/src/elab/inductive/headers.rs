@@ -19,7 +19,7 @@ impl<C: Core> Elab<C> {
         let ctx = self.m.lctx();
         let mut headers = Vec::with_capacity(views.len());
         for view in views {
-            let header = self.with_ref(&view.d, |me| me.inductive_header(view));
+            let header = self.with_deprecation_context(view.deprecated, |me| me.with_ref(&view.d, |me| me.inductive_header(view)));
             self.m.set_lctx(ctx);
             headers.push(header?);
         }
