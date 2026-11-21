@@ -157,10 +157,7 @@ impl<C: Core> Elab<C> {
             let ty = self.m.instantiate_mvars(ty);
             match self.m.synth_instance(ty)? {
                 Some(v) => self.m.assign(id, v),
-                None => {
-                    let msg = Msg::Throw { lean: LeanThrow::FailedToSynthesize, args: vec![ty] };
-                    return Err(Ex::Error(self.structured_message("failed to synthesize an instance".into(), msg)));
-                }
+                None => return self.throw_failed_to_synthesize(ty),
             }
         }
         let head = self.m.instantiate_mvars(f);

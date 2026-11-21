@@ -38,8 +38,68 @@ impl<C: Core> Elab<C> {
         } else if k == kk.show_term_impl {
             self.elab_show_term(stx, expected)
         } else {
-            return None;
+            return self.elab_checked_named_error(stx, expected);
         })
+    }
+
+    /// Lean's `elabCheckedNamedError`: validate the name and elaborate the expanded logging call.
+    fn elab_checked_named_error(&mut self, stx: &Syntax, expected: Option<Expr>) -> Option<R<Expr>> {
+        use crate::meta::msg_data::MsgData;
+
+        let (decl, module, explicit_ref) = match self.m.st_ref().names.last_str(stx.kind())? {
+            "throwNamedErrorMacro" => ("Lean.throwNamedError", "Lean.Exception", false),
+            "throwNamedErrorAtMacro" => ("Lean.throwNamedErrorAt", "Lean.Exception", true),
+            "logNamedErrorMacro" => ("Lean.logNamedError", "Lean.Log", false),
+            "logNamedErrorAtMacro" => ("Lean.logNamedErrorAt", "Lean.Log", true),
+            "logNamedWarningMacro" => ("Lean.logNamedWarning", "Lean.Log", false),
+            "logNamedWarningAtMacro" => ("Lean.logNamedWarningAt", "Lean.Log", true),
+            _ => return None,
+        };
+        let prefix = self.m.st_ref().names.prefix(stx.kind());
+        if prefix != self.m.n("Lean.Parser.Term") {
+            return None;
+        }
+
+        Some((|| {
+            let constant = self.m.n(decl);
+            if self.m.find(constant).is_none() {
+                return self.throw_msg(crate::md![
+                    format!("The constant `{decl}` has not been imported"),
+                    MsgData::Hint(format!("Add `import {module}` to this file's header to use this macro")),
+                ]);
+            }
+            let id = stx.arg(1 + usize::from(explicit_ref));
+            let name = id.ident_name().unwrap_or(Name::ANON);
+            let unscoped = self.m.st().names.erase_macro_scopes(name);
+            let span = if stx.nargs() == 4 + usize::from(explicit_ref) {
+                Syntax::with_info(crate::syntax::Node::Node(stx.kind(), stx.args()[..stx.nargs() - 1].to_vec()), stx.1)
+            } else {
+                stx.clone()
+            };
+            let partial = span.arg(span.nargs().saturating_sub(2));
+            self.push_info_leaf(super::info_tree::Info::ErrorNameCompletion { stx: span, partial });
+            self.push_info_leaf(super::info_tree::Info::ErrorName { stx: id.clone(), name: unscoped });
+
+            match self.error_explanation_version(unscoped)? {
+                Some(Some(version)) => {
+                    let msg = self.msg(crate::md![
+                        "The error name `", MsgData::Name(unscoped),
+                        format!("` was removed in Lean version {version} and should not be used."),
+                    ]);
+                    self.log_at(&id, super::log::Severity::Warning, msg)?;
+                }
+                Some(None) => {}
+                None => {
+                    let msg = self.msg(crate::md![
+                        "There is no explanation registered with the name `", MsgData::Name(unscoped),
+                        "`. Register an explanation for this error in the `Lean.ErrorExplanation` module.",
+                    ]);
+                    self.log_at(&id, super::log::Severity::Error, msg)?;
+                }
+            }
+            let expanded = self.expand_named_error(stx, decl, name, explicit_ref);
+            self.elab_term(&expanded, expected, true, true)
+        })())
     }
 
     /// Lean's `elabWaitForExpectedType` lets instance synthesis determine the expected type before elaborating its argument.

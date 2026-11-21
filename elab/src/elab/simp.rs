@@ -2019,7 +2019,11 @@ impl<C: Core> Elab<C> {
     fn subsingleton_eq_at(&mut self, ty: Expr, a: Expr, b: Expr) -> R<Expr> {
         let u = self.m.get_level(ty)?;
         let sub = self.mk_const_app("Subsingleton", &[u], &[ty]);
-        let Some(inst) = self.m.synth_instance(sub)? else { return err(format!("failed to synthesize {}", self.show(sub))) };
+        let inst = match self.m.synth_instance(sub) {
+            Ok(Some(inst)) => inst,
+            Ok(None) | Err(Ex::Stuck) => return self.throw_failed_to_synthesize(sub),
+            Err(ex) => return Err(ex),
+        };
         Ok(self.mk_const_app("Subsingleton.elim", &[u], &[ty, inst, a, b]))
     }
 
@@ -3087,7 +3091,8 @@ impl<C: Core> Elab<C> {
         }
         if let Some(tac) = ctx.disch.clone() {
             // Lean's `tacticToDischarge`: the tactic on a goal of the side condition.
-            let g = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
+            let tag = self.m.n("simp.discharger");
+            let g = self.m.new_mvar_named(ty, crate::meta::MKind::SyntheticOpaque, tag);
             let mut gs = vec![self.mvar_id(g)];
             let lctx = self.m.lctx();
             let ok = self.backtracking(&mut gs, |me, gs| {
@@ -4866,10 +4871,6 @@ impl<C: Core> Elab<C> {
             let t = self.m.fdecl(x).ty;
             let t = self.m.instantiate_mvars(t);
             let t2 = self.dsimp(ctx, t)?;
-            if t2 == t {
-                continue;
-            }
-            progress = true;
             if self.is_false(t2) {
                 let target = self.goal_type(g);
                 let u = self.m.get_level(target)?;
@@ -4879,13 +4880,16 @@ impl<C: Core> Elab<C> {
                 goals.remove(0);
                 return Ok(());
             }
-            g = self.replace_local_defeq(g, x, t2)?.1;
+            if t2 != t {
+                progress = true;
+                g = self.replace_local_defeq(g, x, t2)?.1;
+            }
         }
         goals[0] = g;
         if target {
             progress |= self.dsimp_target(ctx, goals)?;
         }
-        if !progress {
+        if !progress && ctx.cfg.fail_if_unchanged {
             return err("`dsimp` made no progress");
         }
         Ok(())
@@ -4903,7 +4907,11 @@ impl<C: Core> Elab<C> {
             goals.remove(0);
             return Ok(true);
         }
-        let (f, args) = self.m.st_ref().app_args(t2);
+        let mut target = t2;
+        while let E::MData(_, inner) = self.m.st_ref().get(target) {
+            target = inner;
+        }
+        let (f, args) = self.m.st_ref().app_args(target);
         if self.m.st_ref().is_const_of(f, self.m.k().eq) && args.len() == 3 && self.m.with_transparency(T::Reducible, |m| m.is_def_eq(args[1], args[2]))? {
             let v = self.mk_eq_refl(args[1])?;
             self.m.assign(g, v);
@@ -4923,19 +4931,13 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn tac_dsimp(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
-        let g = self.main_goal_pub(goals)?;
+        self.main_goal_pub(goals)?;
         let only = stx.arg(3).nargs() > 0;
         if Self::discharger(&stx.arg(2)).is_some() {
             return err("Tactic `dsimp` does not support the `discharger` option");
         }
         let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), super::simp_args::SimpKind::DSimp, goals)?;
-        if stx.arg(5).nargs() > 0 {
-            return self.dsimp_at(&mut ctx, &stx.arg(5), goals);
-        }
-        if !self.dsimp_target(&mut ctx, goals)? {
-            return err("`dsimp` made no progress");
-        }
-        Ok(())
+        self.dsimp_at(&mut ctx, &stx.arg(5), goals)
     }
 }
 
