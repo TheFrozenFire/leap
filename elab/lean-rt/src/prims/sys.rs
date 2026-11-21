@@ -572,7 +572,8 @@ crate::prim! {
         Ok(Obj::scalar(0))
     }
 }
-fn nanos() -> u64 {
+/// The clock shared with interpreted IO.monoNanosNow.
+pub fn nanos() -> u64 {
     use std::sync::OnceLock;
     static START: OnceLock<std::time::Instant> = OnceLock::new();
     START.get_or_init(std::time::Instant::now).elapsed().as_nanos() as u64
