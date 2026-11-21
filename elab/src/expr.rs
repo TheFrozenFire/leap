@@ -111,14 +111,6 @@ pub(crate) const T_PROJ: u32 = 12;
 pub(crate) const T_MDATA: u32 = 13;
 
 impl Node {
-    /// Match a canonical node against a stored node, whose application fields `c` and `d` cache its spine.
-    #[inline(always)]
-    fn same_term(&self, canonical: &Node) -> bool {
-        let prefix = |n: &Node| n.tag as u64 | (n.a as u64) << 32;
-        let suffix = |n: &Node| n.c as u64 | (n.d as u64) << 32;
-        prefix(self) == prefix(canonical) && self.b == canonical.b
-            && (canonical.tag == T_APP || suffix(self) == suffix(canonical))
-    }
     #[inline]
     fn canonical(mut self) -> Self {
         if self.tag == T_APP { self.c = 0; self.d = 0; }
@@ -145,26 +137,59 @@ impl Node {
         }
     }
     #[inline]
-    pub fn view(&self) -> E {
-        let bi = || BI::of_code((self.tag >> 8) as u8);
-        match self.tag & 0xff {
-            T_BVAR => E::BVar(self.a),
-            T_FVAR => E::FVar(self.a),
-            T_MVAR => E::MVar(self.a),
-            T_SORT => E::Sort(Level(self.a)),
-            T_CONST => E::Const(Name(self.a), Levels(self.b)),
-            T_APP => E::App(Expr(self.a), Expr(self.b)),
-            T_LAM => E::Lam(Name(self.a), bi(), Expr(self.b), Expr(self.c)),
-            T_PI => E::Pi(Name(self.a), bi(), Expr(self.b), Expr(self.c)),
-            T_LET => E::Let(Name(self.a), Expr(self.b), Expr(self.c), Expr(self.d), (self.tag >> 8) != 0),
-            T_NAT => E::Nat(self.a as u64 | (self.b as u64) << 32),
-            T_BIGNAT => E::BigNat(self.a),
-            T_STR => E::Str(self.a),
-            T_PROJ => E::Proj(Name(self.a), self.b, Expr(self.c)),
-            T_MDATA => E::MData(KV(self.a), Expr(self.b)),
+    pub fn view(&self) -> E { NodeFields::view(self) }
+}
+
+/// Read the fields needed by a node operation directly in both representations.
+trait NodeFields {
+    fn tag(&self) -> u32;
+    fn a(&self) -> u32;
+    fn b(&self) -> u32;
+    fn c(&self) -> u32;
+    fn d(&self) -> u32;
+
+    #[inline]
+    fn same_term(&self, n: &Node) -> bool {
+        let prefix = u64::from(self.tag()) | (u64::from(self.a()) << 32);
+        let expected = u64::from(n.tag) | (u64::from(n.a) << 32);
+        prefix == expected && self.b() == n.b
+            && (n.tag == T_APP || (self.c() == n.c && self.d() == n.d))
+    }
+
+    #[inline]
+    fn application(&self) -> Option<(Expr, Expr)> {
+        (self.tag() == T_APP).then(|| (Expr(self.a()), Expr(self.b())))
+    }
+
+    #[inline]
+    fn view(&self) -> E {
+        let bi = || BI::of_code((self.tag() >> 8) as u8);
+        match self.tag() & 0xff {
+            T_BVAR => E::BVar(self.a()),
+            T_FVAR => E::FVar(self.a()),
+            T_MVAR => E::MVar(self.a()),
+            T_SORT => E::Sort(Level(self.a())),
+            T_CONST => E::Const(Name(self.a()), Levels(self.b())),
+            T_APP => E::App(Expr(self.a()), Expr(self.b())),
+            T_LAM => E::Lam(Name(self.a()), bi(), Expr(self.b()), Expr(self.c())),
+            T_PI => E::Pi(Name(self.a()), bi(), Expr(self.b()), Expr(self.c())),
+            T_LET => E::Let(Name(self.a()), Expr(self.b()), Expr(self.c()), Expr(self.d()), (self.tag() >> 8) != 0),
+            T_NAT => E::Nat(self.a() as u64 | (self.b() as u64) << 32),
+            T_BIGNAT => E::BigNat(self.a()),
+            T_STR => E::Str(self.a()),
+            T_PROJ => E::Proj(Name(self.a()), self.b(), Expr(self.c())),
+            T_MDATA => E::MData(KV(self.a()), Expr(self.b())),
             _ => unreachable!("bad node tag"),
         }
     }
+}
+
+impl NodeFields for Node {
+    #[inline] fn tag(&self) -> u32 { self.tag }
+    #[inline] fn a(&self) -> u32 { self.a }
+    #[inline] fn b(&self) -> u32 { self.b }
+    #[inline] fn c(&self) -> u32 { self.c }
+    #[inline] fn d(&self) -> u32 { self.d }
 }
 
 /// Live terms need only a 16-bit tag: the opcode is in the low byte and binder
@@ -190,6 +215,14 @@ impl StoredNode {
     fn unpack(self) -> Node {
         Node { tag: u32::from(self.tag), a: self.a, b: self.b, c: self.c, d: self.d }
     }
+}
+
+impl NodeFields for StoredNode {
+    #[inline] fn tag(&self) -> u32 { u32::from(self.tag) }
+    #[inline] fn a(&self) -> u32 { self.a }
+    #[inline] fn b(&self) -> u32 { self.b }
+    #[inline] fn c(&self) -> u32 { self.c }
+    #[inline] fn d(&self) -> u32 { self.d }
 }
 
 pub const F_FVAR: u32 = 1;
@@ -256,7 +289,7 @@ impl LocalTable {
                 return Err(i);
             }
             let id = (s ^ fingerprint).wrapping_sub(1) as usize;
-            if id < nodes.len() && nodes[id].unpack().same_term(n) {
+            if id < nodes.len() && nodes[id].same_term(n) {
                 return Ok(id as u32);
             }
             i = (i + 1) & mask;
@@ -556,7 +589,30 @@ impl Exprs {
     }
     #[inline(always)]
     pub fn get(&self, e: Expr) -> E {
-        self.node(e).view()
+        if e.0 < self.base_len {
+            // SAFETY: `base_len` is the length of `base_nodes`.
+            unsafe { self.base_nodes.get_unchecked(e.0 as usize).view() }
+        } else {
+            self.nodes.at((e.0 - self.base_len) as usize).view()
+        }
+    }
+    #[inline]
+    pub(crate) fn app_children(&self, e: Expr) -> Option<(Expr, Expr)> {
+        if e.0 < self.base_len {
+            // SAFETY: `base_len` is the length of `base_nodes`.
+            unsafe { self.base_nodes.get_unchecked(e.0 as usize).application() }
+        } else {
+            self.nodes.at((e.0 - self.base_len) as usize).application()
+        }
+    }
+    #[inline]
+    fn same_term(&self, e: Expr, n: &Node) -> bool {
+        if e.0 < self.base_len {
+            // SAFETY: `base_len` is the length of `base_nodes`.
+            unsafe { self.base_nodes.get_unchecked(e.0 as usize).same_term(n) }
+        } else {
+            self.nodes.at((e.0 - self.base_len) as usize).same_term(n)
+        }
     }
     #[inline(always)]
     pub fn properties(&self, e: Expr) -> Properties {
@@ -601,8 +657,8 @@ impl Exprs {
     #[inline]
     pub fn app_head(&self, e: Expr) -> (Expr, u32) {
         if e.0 >= self.base_len {
-            let n = self.node(e);
-            return if n.tag == T_APP { (Expr(n.c), n.d) } else { (e, 0) };
+            let n = self.nodes.at((e.0 - self.base_len) as usize);
+            return if u32::from(n.tag) == T_APP { (Expr(n.c), n.d) } else { (e, 0) };
         }
         let (mut e, mut k) = (e, 0);
         while let E::App(f, _) = self.get(e) {
@@ -776,7 +832,7 @@ impl Exprs {
         let h = hash_node(&n);
         let slot = (h >> (32 - FRONT_BITS)) as usize;
         let f = self.front[slot];
-        if f != FRONT_EMPTY && self.node(Expr(f)).same_term(&n) {
+        if f != FRONT_EMPTY && self.same_term(Expr(f), &n) {
             return Expr(f);
         }
         let e = self.intern_slow(lv, n, h);

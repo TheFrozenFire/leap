@@ -225,21 +225,18 @@ impl Store {
         let mut inline = [Expr(0); 8];
         let mut begin = inline.len();
         loop {
-            let n = self.ex.node(e);
-            if n.tag != T_APP {
+            let Some((fun, arg)) = self.ex.app_children(e) else {
                 return (e, Args::from_slice(&inline[begin..]));
-            }
+            };
             if begin == 0 { break; }
             begin -= 1;
-            inline[begin] = Expr(n.b);
-            e = Expr(n.a);
+            inline[begin] = arg;
+            e = fun;
         }
         let mut prefix = Args::new();
-        loop {
-            let n = self.ex.node(e);
-            if n.tag != T_APP { break; }
-            prefix.push(Expr(n.b));
-            e = Expr(n.a);
+        while let Some((fun, arg)) = self.ex.app_children(e) {
+            prefix.push(arg);
+            e = fun;
         }
         prefix.reverse();
         prefix.extend_from_slice(&inline);
