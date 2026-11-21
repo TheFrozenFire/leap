@@ -1554,7 +1554,7 @@ impl Meta {
             locals.entry(self.st.fvar_root(node.fvar)).or_insert(node.fvar);
             c = node.prev;
         }
-        // A fresh FVarId version extends the alias map without changing earlier contexts or terms.
+        // A new declaration for an existing FVarId extends the alias map without changing earlier contexts or terms.
         let cache = self.ctx_remaps.get_or_insert_with(|| self.st.pool.take());
         self.st.remap_fvars_in(e, &locals, ctx.0, cache)
     }
