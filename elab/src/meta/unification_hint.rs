@@ -4,6 +4,7 @@ use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::info::{UnificationHintAction, UnificationHintEntry, UnificationHintScopes, UnificationHintView};
 use crate::name::Name;
+use crate::shared::Shared;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
@@ -22,13 +23,14 @@ pub(super) struct Index {
     entries: im::Vector<UnificationHintEntry>,
     scope: UnificationHintScopes,
     overlay: Option<Rc<Overlay>>,
+    big_lits: Shared<FxHashMap<num_bigint::BigUint, u32>>,
 }
 
 impl Index {
     fn new(
         generation: u64, entries: &im::Vector<UnificationHintEntry>, scope: &UnificationHintScopes,
         overlay: Option<Rc<Overlay>>, names_table: &mut crate::name::Names,
-        big_lits: &mut FxHashMap<num_bigint::BigUint, u32>,
+        big_lits: &mut Shared<FxHashMap<num_bigint::BigUint, u32>>,
     ) -> Self {
         let mut index = Self {
             generation: Some(generation), entries: entries.clone(), scope: scope.clone(), overlay: overlay.clone(),
@@ -86,6 +88,7 @@ impl Index {
                 _ => {}
             }
         }
+        index.big_lits = big_lits.clone();
         index
     }
 }
@@ -140,7 +143,11 @@ impl Meta {
                 (Some(old), Some(new)) => Rc::ptr_eq(old, new),
                 _ => false,
             };
-            if self.hint_index.entries.ptr_eq(entries) && self.hint_index.scope == self.unification_hint_scope && same_overlay {
+            if self.hint_index.entries.ptr_eq(entries)
+                && self.hint_index.scope == self.unification_hint_scope
+                && same_overlay
+                && Shared::ptr_eq(&self.hint_index.big_lits, &self.info.big_lits)
+            {
                 self.hint_index.generation = Some(self.environment_generation);
             } else {
                 self.hint_index = Index::new(
