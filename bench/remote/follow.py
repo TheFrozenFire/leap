@@ -10,10 +10,49 @@ to 60 s) and gives up, exiting 255, after 60 minutes without a connection; when 
 changed) it derives the ssh_config again, and when the VM was stopped or broke, or the job's process group is gone
 without an exit status (a reboot or crash of the VM), it says the job is lost and exits 254 at once; any other failure
 to read the job exits 255."""
-import json, os, subprocess, sys, time
+import atexit, json, os, shlex, subprocess, sys, time
 
 config, vm, jobdir = sys.argv[1:]
 lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib.sh')
+
+
+# Checkpoints are immutable after the worker renames their numeric directory into
+# place. Completed checkpoint files reach the host even if the VM fails later.
+checkpoint = os.environ.get('REMOTE_DEPS_CHECKPOINT') if jobdir.endswith('/current') else None
+copy = None
+next_copy = 0
+
+
+def copy_checkpoints():
+    return subprocess.Popen([
+        'rsync', '-az', '--delay-updates', '--ignore-existing', '--timeout=120',
+        '--include=/[0-9]*/***', '--exclude=*',
+        '-e', f'ssh -F {shlex.quote(config)}', f'{vm}:{jobdir}/checkpoints/', checkpoint + '/',
+    ], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+
+
+@atexit.register
+def stop_copy():
+    if copy is not None and copy.poll() is None:
+        copy.terminate()
+        copy.wait()
+
+
+def checkpoint_progress():
+    global copy, next_copy
+    if copy is not None and copy.poll() is None:
+        return
+    if time.monotonic() >= next_copy:
+        copy = copy_checkpoints()
+        next_copy = time.monotonic() + 60
+
+
+def finish_checkpoints():
+    if copy is not None:
+        copy.wait()
+    if copy_checkpoints().wait():
+        print(f'remote: could not copy dependency checkpoints from {vm}', file=sys.stderr)
+        sys.exit(255)
 
 
 def state():
@@ -31,7 +70,10 @@ script = ('cd {d} && a=$([ -s pgid ] && kill -0 -$(cat pgid) 2>/dev/null && echo
 delay, down_since, gone = 2, None, 0
 while True:
     cmd = script.format(d=jobdir, o=offsets[0] + 1, e=offsets[1] + 1)
-    r = subprocess.run(['ssh', '-F', config, vm, cmd], capture_output=True)
+    try:
+        r = subprocess.run(['ssh', '-F', config, vm, cmd], capture_output=True, timeout=60 if checkpoint else None)
+    except subprocess.TimeoutExpired:
+        r = subprocess.CompletedProcess([], 255, b'', b'SSH poll timed out')
     parts = r.stdout.split(sep)
     if r.returncode not in (0, 255) or (r.returncode == 0 and len(parts) != 4):
         print(f'remote: reading the job on {vm} failed (exit {r.returncode}: '
@@ -63,6 +105,8 @@ while True:
     if down_since:
         print(f'remote: reconnected to {vm}', file=sys.stderr, flush=True)
     delay, down_since = 2, None
+    if checkpoint:
+        checkpoint_progress()
     out, err, alive, status = parts
     for i, (data, stream) in enumerate(((out, sys.stdout.buffer), (err, sys.stderr.buffer))):
         if data:
@@ -70,6 +114,8 @@ while True:
             stream.flush()
             offsets[i] += len(data)
     if status.strip() and not out and not err:
+        if checkpoint:
+            finish_checkpoints()
         sys.exit(int(status))
     # Twice in a row: the first poll can come before the job has written its process group.
     gone = gone + 1 if not status.strip() and alive.strip() == b'gone' else 0

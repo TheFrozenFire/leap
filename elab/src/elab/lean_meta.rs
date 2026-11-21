@@ -1980,6 +1980,20 @@ fn compact_entries<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, path: &std::
         .map_err(|e| format!("meta layer: writing the module's entries: {e}"))
 }
 
+/// Install an exported module's region as an import, when it has no live producer environment.
+pub(crate) fn restore_module_entries<C: Core>(e: &mut Elab<C>, module: &str, path: &std::path::Path) -> Result<bool, String> {
+    let meta = Meta::<C>::get().expect("the file build's meta layer");
+    let region = lean_rt::region::read(path, &[]).map_err(|err| err.to_string())?;
+    if env::has_pending_compilation(region.root) {
+        return Ok(false);
+    }
+    let saved = std::mem::replace(&mut meta.rt.host.elab, e);
+    env::add_module_entries(&mut meta.rt, module, region.root);
+    compile_built_native(&mut meta.rt, module, path, &region);
+    meta.rt.host.elab = saved;
+    Ok(true)
+}
+
 /// Finish the entries files of producers compiled on demand after their initial write.
 pub fn flush_compiler_producers<C: Core>(e: &mut Elab<C>) -> Result<rustc_hash::FxHashSet<String>, String> {
     let Some(meta) = Meta::<C>::get() else { return Ok(Default::default()) };
