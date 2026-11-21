@@ -105,7 +105,10 @@ impl<C: Core> Elab<C> {
         let d = c.arg(1);
         let (null, decl_id, def) = (self.k.null, self.m.n("Lean.Parser.Command.declId"), self.k.definition);
         let ex = self.m.n("_example");
-        let id = Syntax::node(decl_id, vec![Syntax::ident(ex), Syntax::node(null, Vec::new())]);
+        // `mkDefViewOfExample`: the identifier `_example` at the `example` keyword (`mkIdentFrom stx[0]`).
+        let mut ident = Syntax::ident(ex);
+        ident.1 = d.arg(0).1;
+        let id = Syntax::node(decl_id, vec![ident, Syntax::node(null, Vec::new())]);
         let mut keyword = Syntax::atom("def");
         keyword.1 = d.arg(0).1;
         let as_def = Syntax::node(def, vec![keyword, id, d.arg(1), d.arg(2), Syntax::node(null, Vec::new())]);
