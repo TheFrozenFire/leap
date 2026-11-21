@@ -96,6 +96,8 @@ pub trait Core: 'static {
     /// types, constructors and the kernel's recursors added as `add_const` adds constants (see
     /// `Meta::declare_inductive`).
     fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String>;
+    /// Lean's `computeSynthOrder` of the instance `decl` (see `Meta::compute_synth_order`).
+    fn compute_synth_order(&mut self, decl: Name, strict: bool, trace: bool) -> R<crate::meta::synth_order::SynthOrder>;
     /// Lean's synchronous `addDecl` check of declarations a command publishes next, with a kernel attached: checked
     /// once and kept by the kernel unless `retract_declarations` takes them back (`BuildKernel::check_tentative`).
     fn check_declarations(&mut self, cs: &[&Const]) -> R<()>;
@@ -190,6 +192,27 @@ pub trait Core: 'static {
 
     // Metavariables.
     fn new_mvar(&mut self, ty: Expr, kind: MKind) -> Expr;
+    /// `forallMetaTelescopeReducing`: `t`'s binders as fresh metavariables, with their binder kinds, and the rest.
+    fn meta_telescope_reducing(&mut self, t: Expr) -> (Vec<Expr>, Vec<BI>, Expr) {
+        let mut xs = Vec::new();
+        let mut bis = Vec::new();
+        let mut start = 0;
+        let mut body = t;
+        loop {
+            while let crate::expr::E::Pi(n, bi, d, b) = self.st_ref().get(body) {
+                let domain = self.st().instantiate_rev(d, &xs[start..]);
+                let kind = if bi == BI::Inst { MKind::Synthetic } else { MKind::Natural };
+                xs.push(self.new_mvar_named(domain, kind, n));
+                bis.push(bi);
+                body = b;
+            }
+            let target = self.st().instantiate_rev(body, &xs[start..]);
+            body = self.whnf(target);
+            if !matches!(self.st_ref().get(body), crate::expr::E::Pi(..)) { return (xs, bis, target); }
+            start = xs.len();
+        }
+    }
+
     /// A metavariable with the user name (a goal's tag) `name`.
     fn new_mvar_named(&mut self, ty: Expr, kind: MKind, name: Name) -> Expr;
     fn set_mvar_user_name(&mut self, m: u32, name: Name);
@@ -532,6 +555,9 @@ impl Core for Meta {
     fn adopt_stand_in_realization(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
         Meta::adopt_stand_in_realization(self, c, export)
     }
+    fn compute_synth_order(&mut self, decl: Name, strict: bool, trace: bool) -> R<crate::meta::synth_order::SynthOrder> {
+        Meta::compute_synth_order(self, decl, strict, trace)
+    }
     fn declare_inductive(&mut self, block: &[Const]) -> Result<(), String> {
         Meta::declare_inductive(self, block)
     }
@@ -862,7 +888,8 @@ impl Core for Meta {
         Meta::goto(self, base, snap)
     }
     fn process_postponed(&mut self, may_postpone: bool) -> bool {
-        self.process_postponed_cfg(may_postpone)
+        // Outside instance synthesis level constraints cannot be stuck (`isDefEqStuckEx` is off).
+        self.process_postponed_cfg(may_postpone).unwrap_or(false)
     }
     fn postponed_levels(&self) -> Vec<(crate::level::Level, crate::level::Level)> {
         self.postponed.iter().map(|p| (p.lhs, p.rhs)).collect()
@@ -983,6 +1010,11 @@ impl Core for Meta {
     }
     fn exit_meta_config(&mut self, saved: MetaConfigSaved) -> rustc_hash::FxHashSet<u32> {
         let tracked = saved.track.map(|t| self.exit_zeta_tracking(t)).unwrap_or_default();
+        // The frame continues its Lean caller's tracking rather than opening a scope of its own: what it recorded
+        // stays recorded in an enclosing native tracking too.
+        for &x in &tracked {
+            self.note_zeta(x);
+        }
         if let Some(c) = saved.can_unfold {
             self.exit_can_unfold(c);
         }
@@ -1156,6 +1188,10 @@ impl Core for Meta {
         self.exporting
     }
     fn set_exporting(&mut self, exporting: bool) {
+        // The scope's candidate lists hold what the exporting view shows.
+        if self.exporting != exporting {
+            self.synth.clear_scope_caches();
+        }
         self.exporting = exporting;
     }
     fn visible_entry(&self, m: u32, n: Name) -> bool {

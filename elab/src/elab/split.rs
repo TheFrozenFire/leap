@@ -39,8 +39,8 @@ impl<C: Core> Elab<C> {
         let g = self.main_goal_pub(goals)?;
         self.goal_type(g);
         let hyp = match self.expand_location(&stx.arg(2)) {
-            Some((hs, true)) if hs.is_empty() => None,
-            Some((hs, false)) if hs.len() == 1 => {
+            super::location::Location::Targets(hs, true) if hs.is_empty() => None,
+            super::location::Location::Targets(hs, false) if hs.len() == 1 => {
                 let Some(n) = hs[0].ident_name() else { return err("split at: hypothesis expected") };
                 if self.resolve_local(n).is_none() {
                     return err("split at: unknown hypothesis");
@@ -49,7 +49,7 @@ impl<C: Core> Elab<C> {
             }
             // `at *` (`Location.wildcard`): the first non-dependent propositional hypothesis that splits, else
             // the target.
-            None => self.split_wildcard_hyp(g),
+            super::location::Location::Wildcard => self.split_wildcard_hyp(g),
             _ => return err("split: one hypothesis or the target expected"),
         };
         let gs = if let Some(n) = hyp {

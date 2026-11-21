@@ -57,12 +57,6 @@ impl<C: Core> Elab<C> {
         self.m.instantiate_mvars(ty)
     }
 
-    /// Lean's `getLocalHyps`: the current context's variables less implementation details (a recursive declaration's
-    /// own auxiliary declaration among them).
-    pub(super) fn local_hyps(&self) -> Vec<u32> {
-        self.m.ctx_fvars(self.m.lctx()).into_iter().filter(|&x| !self.m.fdecl(x).impl_detail && self.aux_rec_name(x).is_none()).collect()
-    }
-
     /// Whether `e` mentions the free variable `x`.
     pub(super) fn depends_on(&mut self, e: Expr, x: u32) -> bool {
         self.fvar_dependency(e, x, false)
@@ -116,7 +110,7 @@ impl<C: Core> Elab<C> {
     /// ordinary `let` values and every declaration's type contribute dependencies.
     pub(super) fn decl_depends_on(&mut self, y: u32, x: u32) -> bool {
         let d = self.m.fdecl(y);
-        let (t, v) = (d.ty, if d.nondep { None } else { d.val });
+        let (t, v) = (d.ty, d.visible_value());
         self.expr_depends_on(t, x) || v.is_some_and(|v| self.expr_depends_on(v, x))
     }
 

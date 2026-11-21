@@ -251,6 +251,12 @@ impl Meta {
             self.xcands.clear();
             self.synth.clear_scope_caches();
         }
+        // Instance answers and candidates kept across declarations were found under the reducibility settings in force.
+        if matches!(r, crate::record::Record::Reducibility { .. }) {
+            self.xcache.clear_answers();
+            self.xcands.clear();
+            self.synth.clear_scope_caches();
+        }
         if let Some(local) = local {
             self.set_local_instances(&local);
         }

@@ -224,16 +224,16 @@ pub(in crate::elab::lean_meta) fn owned<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<O
 
 fn owned_state<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<(O, bool)> {
     let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
-    let r = objects.copy_immutable(rt, o);
+    let r = objects.copy_immutable(rt, unsafe { Ref::from_raw(o) });
     rt.host.exts.realizations.objects = objects;
-    r
+    r.map(|(value, stable)| (value.into_raw(), stable))
 }
 
 pub(super) fn updated_state<C: Core>(rt: &mut Rt<H<C>>, o: O, previous: O) -> R<(O, bool)> {
     let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
-    let r = objects.copy_delta(rt, o, previous);
+    let r = objects.copy_delta(rt, unsafe { Ref::from_raw(o) }, unsafe { Ref::from_raw(previous) });
     rt.host.exts.realizations.objects = objects;
-    r
+    r.map(|(value, stable)| (value.into_raw(), stable))
 }
 
 impl Scopes {
@@ -852,15 +852,15 @@ mod tests {
             let ty = rt.host.elab().m.st().persist(ty).unwrap();
             rt.host.elab().m.env.push(crate::env::Const { name: n, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
             let key = rt.host.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
-            let key = expr(&mut rt.host, key);
-            let closed = expr(&mut rt.host, ty);
+            let key = expr(&mut rt.host, key).into_raw();
+            let closed = expr(&mut rt.host, ty).into_raw();
             let first = mk(0, &[closed], 0);
-            super::super::super::handles::make_lasting(&mut rt.host, first, bx(0)).unwrap();
+            super::super::super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(first) }, Ref::scalar(0)).unwrap();
             dec(first);
             inc(key);
             let reused = mk(0, &[key], 0);
             assert_eq!(reused, first);
-            assert!(super::super::super::handles::make_lasting(&mut rt.host, reused, bx(0)).is_err());
+            assert!(super::super::super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(reused) }, Ref::scalar(0)).is_err());
             dec(reused);
             // A local handle beside a reference back to its parent requires a copied cyclic graph.
             unsafe {
