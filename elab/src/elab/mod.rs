@@ -58,6 +58,7 @@ mod level_errors;
 pub mod mutual_def;
 mod mvar_errors;
 pub mod notation;
+mod calc;
 pub mod omega;
 pub mod omega_tac;
 pub mod predef;
@@ -192,7 +193,7 @@ pub type SynthRefs = im::HashMap<u32, Syntax, std::hash::BuildHasherDefault<rust
 #[derive(Clone, Debug)]
 pub enum SynthKind {
     TypeClass { note: Option<crate::meta::InstanceNote> },
-    Coe { e: Expr, expected: Expr },
+    Coe { e: Expr, expected: Expr, calc: Option<calc::Endpoints> },
     Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext> },
     /// A tactic's saved term reader and the conditions under which it is ready to run.
     Tactic { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext>, kind: tactic::TacticKind, delay_on_mvars: bool },
@@ -942,7 +943,7 @@ impl<C: Core> Elab<C> {
                     result
                 })
             },
-            SynthKind::Coe { e, expected } => {
+            SynthKind::Coe { e, expected, .. } => {
                 let lctx = self.m.mdecl(id).lctx;
                 let saved = self.m.lctx();
                 self.m.set_lctx(lctx);
@@ -1063,7 +1064,8 @@ impl<C: Core> Elab<C> {
                 Err(self.inst_error(crate::meta::InstanceFailure::Stuck, vec![ty], note.as_ref(),
                     format!("typeclass instance problem is stuck {}", self.show(ty))))
             }
-            Some(SynthKind::Coe { e, expected }) => {
+            Some(SynthKind::Coe { e, expected, calc }) => {
+                if let Some(ends) = calc { return self.calc_failure(&ends, expected, e); }
                 let e = self.m.instantiate_mvars(e);
                 let et = self.m.infer(e)?;
                 self.throw_type_mismatch("", expected, et, e)
@@ -1721,7 +1723,7 @@ impl<C: Core> Elab<C> {
                 // Delay the coercion until the types are known.
                 let mv = self.m.new_mvar(expected, MKind::SyntheticOpaque);
                 let id = self.mvar_id(mv);
-                self.register(id, SynthKind::Coe { e, expected });
+                self.register(id, SynthKind::Coe { e, expected, calc: None });
                 Ok(mv)
             }
             Err(x) => Err(x),

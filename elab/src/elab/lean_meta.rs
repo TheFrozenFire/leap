@@ -1662,7 +1662,7 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
             1 => {
                 let expected = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(1))?;
                 let v = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(2))?;
-                crate::elab::SynthKind::Coe { e: v, expected }
+                crate::elab::SynthKind::Coe { e: v, expected, calc: None }
             }
             2 => {
                 // The `by` block (`tacticCode`).

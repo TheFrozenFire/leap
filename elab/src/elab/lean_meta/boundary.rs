@@ -1551,6 +1551,8 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
                 fixed.push(State(bx(usize::from(*conclusion))));
             } else if let crate::meta::LeanThrow::ApplyArity(n) | crate::meta::LeanThrow::ApplyNMismatch(n) = lean {
                 fixed.push(State(bx(*n)));
+            } else if let crate::meta::LeanThrow::CalcEndpoint { right } = lean {
+                fixed.push(State(bx(usize::from(*right))));
             }
             if let crate::meta::LeanThrow::RewriteEquations(decl, hint) = lean {
                 fixed.push(State(super::syntax::lean_name(&mut rt.host, *decl)));
