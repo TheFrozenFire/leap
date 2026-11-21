@@ -2965,6 +2965,41 @@ impl<C: Core> Elab<C> {
         result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
     }
 
+    /// Run a registered configuration elaborator in the calling tactic context.
+    fn eval_tactic_config(&mut self, cfg: &Stx, goals: &[u32], elaborator: &str) -> R<env::State> {
+        let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::error("tactic configuration requires the Lean meta layer"))?;
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let roots: Vec<_> = goals.iter().map(|&g| self.m.st().mvar(g)).collect();
+        let recover = self.tactic_recover as u64;
+        let result = messages::run_frame(rt, cfg, self.m.lctx(), &roots, |rt, spec| {
+            let f = fun(rt, elaborator);
+            let cfg = env::State(syntax::to_lean(&mut rt.host, cfg));
+            let goals = env::State(lean_goals(&mut rt.host, goals));
+            rt.call_borrowing(f, &[spec as u64, cfg.0 as u64, goals.0 as u64, recover, bx(0) as u64])
+        });
+        rt.host.elab = caller;
+        result.map_err(|Trap(text)| crate::meta::Ex::error(text))
+    }
+
+    pub(super) fn omega_config(&mut self, cfg: &Stx, goals: &[u32]) -> R<super::omega_tac::OmegaConfig> {
+        use super::omega_tac::OmegaConfig;
+        if cfg.nargs() == 0 || (cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0) {
+            return Ok(OmegaConfig::default());
+        }
+        let value = self.eval_tactic_config(cfg, goals, "Leap.omegaConfig")?;
+        Ok(unsafe {
+            let tail = ctor_get(value.0, 1);
+            let last = ctor_get(tail, 1);
+            OmegaConfig {
+                split_disjunctions: unbx(ctor_get(value.0, 0)) != 0,
+                split_nat_sub: unbx(ctor_get(tail, 0)) != 0,
+                split_nat_abs: unbx(ctor_get(last, 0)) != 0,
+                split_min_max: unbx(ctor_get(last, 1)) != 0,
+            }
+        })
+    }
+
     /// `elabRewriteConfig` runs the registered configuration evaluators, including their
     /// completion info, field references and per-item error recovery.
     pub(super) fn rw_config(&mut self, cfg: &Stx, goals: &[u32]) -> R<super::tactic::RewriteConfig> {
@@ -2973,19 +3008,7 @@ impl<C: Core> Elab<C> {
         if cfg.kind() == self.k.opt_config && cfg.arg(0).kind() == self.k.null && cfg.arg(0).nargs() == 0 {
             return Ok(RewriteConfig::default());
         }
-        let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::error("rewrite configuration requires the Lean meta layer"))?;
-        let rt = &mut meta.rt;
-        let caller = std::mem::replace(&mut rt.host.elab, self);
-        let roots: Vec<_> = goals.iter().map(|&g| self.m.st().mvar(g)).collect();
-        let recover = self.tactic_recover as u64;
-        let result = messages::run_frame(rt, cfg, self.m.lctx(), &roots, |rt, spec| {
-            let f = fun(rt, "Leap.rewriteConfig");
-            let cfg = env::State(syntax::to_lean(&mut rt.host, cfg));
-            let goals = env::State(lean_goals(&mut rt.host, goals));
-            rt.call_borrowing(f, &[spec as u64, cfg.0 as u64, goals.0 as u64, recover, bx(0) as u64])
-        });
-        rt.host.elab = caller;
-        let value = result.map_err(|Trap(text)| crate::meta::Ex::error(text))?;
+        let value = self.eval_tactic_config(cfg, goals, "Leap.rewriteConfig")?;
         let (transparency, offset_constraints, occs) = unsafe {
             let tail = ctor_get(value.0, 1);
             (unbx(ctor_get(value.0, 0)), unbx(ctor_get(tail, 0)) != 0, ctor_get(tail, 1))
