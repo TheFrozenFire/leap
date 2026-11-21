@@ -105,7 +105,7 @@ fn term_state_root_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// Make the engine's pending list that of the term state `r` for a call from Lean code: what `leave_term_state`
 /// restores after it.
 fn enter_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O) -> Option<(NativeTermState, usize)> {
-    if rt.host.term_states.roots.contains(&r) {
+    if rt.host.term_states.current == r as usize || rt.host.term_states.roots.contains(&r) {
         return None;
     }
     let own = match rt.host.term_states.own.remove(&(r as usize)) {
@@ -126,6 +126,14 @@ fn leave_term_state<C: Core>(rt: &mut Rt<H<C>>, r: O, outer: Option<(NativeTermS
         inc(r);
         rt.host.term_states.own.insert(r as usize, (r, own));
     }
+}
+
+/// Keep the term state installed through both restoration and publication of its metavariable context.
+fn with_term_state<C: Core, T>(rt: &mut Rt<H<C>>, r: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+    let outer = enter_term_state(rt, r);
+    let result = f(rt);
+    leave_term_state(rt, r, outer);
+    result
 }
 
 /// For the Lean code of a running command (not a native declaration's), the auxiliary declarations the native
@@ -1466,14 +1474,12 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let stx = super::syntax::of_lean(&mut rt.host, a[0] as O);
     // `Tactic.State` has one field, so its reference holds the goal list itself.
     let mut goals = entered_try!(rt, ms_ref, old, super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) }));
-    let outer = enter_term_state(rt, a[4] as O);
     let trees0 = rt.host.elab().info.trees.len();
     let recover = unsafe { *ctor_scalar(a[1] as O, 1, 0) != 0 };
     let outer_recover = std::mem::replace(&mut rt.host.elab().tactic_recover, recover);
     let r = super::term_reader::with_caller(rt, a[3] as O, a[7] as O, |rt| with_error_recovery(rt, a[3] as O, |rt|
         super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals)))).and_then(|r| r);
     rt.host.elab().tactic_recover = outer_recover;
-    leave_term_state(rt, a[4] as O, outer);
     let r = entered_try!(rt, ms_ref, old, r);
     if rt.trace_frames
         && let Err(e) = &r
@@ -1955,13 +1961,11 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let outer_holes = std::mem::replace(&mut rt.host.elab().holes_as_synthetic_opaque, holes_opaque);
     let outer_sorry = std::mem::replace(&mut rt.host.elab().err_to_sorry, term_err_to_sorry(a[4] as O));
     let outer_ignore = enter_ignore_tc_failures(rt, a[4] as O);
-    let pending = enter_term_state(rt, a[5] as O);
     let trees0 = rt.host.elab().info.trees.len();
     let r = super::term_reader::with_caller(rt, a[4] as O, a[8] as O, |rt|
         with_error_recovery(rt, a[4] as O, |rt| with_term_levels(rt, a[5] as O, |rt|
             super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0))))).and_then(|r| r);
     rt.host.elab().aux_rec_decls.truncate(aux0);
-    leave_term_state(rt, a[5] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[9] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.host.elab().may_postpone = outer;
     rt.host.elab().holes_as_synthetic_opaque = outer_holes;
@@ -1999,6 +2003,12 @@ fn run_fixed_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 fn run_term_callback<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
     call: impl FnOnce(&mut Rt<H<C>>, Option<Expr>) -> R<crate::meta::R<Expr>>,
 ) -> R<u64> {
+    with_term_state(rt, a[3] as O, |rt| term_callback_body(rt, a, call))
+}
+
+fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
+    call: impl FnOnce(&mut Rt<H<C>>, Option<Expr>) -> R<crate::meta::R<Expr>>,
+) -> R<u64> {
     let (meta_ctx, ms_ref) = (a[4] as O, a[5] as O);
     let old = enter(rt, meta_ctx, ms_ref, a[6] as O, a[7] as O)?;
     let expected = if is_scalar(a[1] as O) { None } else { Some(entered_try!(rt, ms_ref, old, to_expr(&mut rt.host, unsafe { arg(a, 1) }.field(0)))) };
@@ -2010,12 +2020,10 @@ fn run_term_callback<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
     }
     let outer_auto = entered_try!(rt, ms_ref, old, auto);
     let outer = std::mem::replace(&mut rt.host.elab().may_postpone, may_postpone);
-    let pending = enter_term_state(rt, a[3] as O);
     let trees0 = rt.host.elab().info.trees.len();
     let r = super::term_reader::with_caller(rt, a[2] as O, a[6] as O, |rt| with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
         super::options::with_core_rt(rt, a[6] as O, a[7] as O, |rt| call(rt, expected))))).and_then(|r| r);
     rt.host.elab().aux_rec_decls.truncate(aux0);
-    leave_term_state(rt, a[3] as O, pending);
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.host.elab().may_postpone = outer;
     rt.host.elab().auto_bound = outer_auto;
@@ -2043,7 +2051,6 @@ fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::P
         return Ok(out as u64);
     }
     let old = enter(rt, c[2] as O, c[3] as O, c[4] as O, c[5] as O)?;
-    let outer = enter_term_state(rt, c[1] as O);
     let outer_ignore = enter_ignore_tc_failures(rt, c[0] as O);
     let r = super::register_pending(rt, unsafe { ctor_get(out, 0) });
     dec(out);
@@ -2051,7 +2058,6 @@ fn synthesize_in<C: Core>(rt: &mut Rt<H<C>>, c: &[u64], postpone: crate::elab::P
     let r = r.and_then(|()| super::term_reader::with_caller(rt, c[0] as O, c[4] as O, |rt| with_error_recovery(rt, c[0] as O, |rt|
         super::options::with_core(rt, c[4] as O, c[5] as O, |e| e.synthesize_stuck_tc(postpone, ignore_stuck_tc))))).and_then(|r| r);
     rt.host.elab().ignore_tc_failures = outer_ignore;
-    leave_term_state(rt, c[1] as O, outer);
     let r = entered_try!(rt, c[3] as O, old, r);
     leave(rt, c[3] as O, old, &[])?;
     hand_info_trees(rt, trees0, c[5] as O, c[3] as O)?;
@@ -2535,35 +2541,35 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `inferType (e)` in `MetaM`.
     pub(super) fn infer_type[C: Core](rt: H<C>, e: Obj, ctx: Obj, sref: Obj, cctx: Obj, csref: Obj, _w: Erased) -> Obj {
-        owned(infer_type_in(rt, &[e.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.borrow().raw(), &[e.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64], infer_type_in)
     }
 }
 
 lean_rt::prim! {
     /// `isExprDefEqAux (t s)` in `MetaM`.
     pub(super) fn is_def_eq[C: Core](rt: H<C>, t: Obj, s: Obj, ctx: Obj, sref: Obj, cctx: Obj, csref: Obj, _w: Erased) -> Obj {
-        owned(is_def_eq_in(rt, &[t.borrow().raw() as u64, s.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.borrow().raw(), &[t.borrow().raw() as u64, s.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64], is_def_eq_in)
     }
 }
 
 lean_rt::prim! {
     /// `isLevelDefEqAux (u v)` in `MetaM`.
     pub(super) fn is_level_def_eq[C: Core](rt: H<C>, u: Obj, v: Obj, ctx: Obj, sref: Obj, cctx: Obj, csref: Obj, _w: Erased) -> Obj {
-        owned(is_level_def_eq_in(rt, &[u.borrow().raw() as u64, v.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.borrow().raw(), &[u.borrow().raw() as u64, v.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64], is_level_def_eq_in)
     }
 }
 
 lean_rt::prim! {
     /// `synthPending (mvarId)` in `MetaM`.
     pub(super) fn synth_pending[C: Core](rt: H<C>, mvar: Obj, ctx: Obj, sref: Obj, cctx: Obj, csref: Obj, _w: Erased) -> Obj {
-        owned(synth_pending_in(rt, &[mvar.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.borrow().raw(), &[mvar.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64], synth_pending_in)
     }
 }
 
 lean_rt::prim! {
     /// `whnf (e)` in `MetaM`.
     pub(super) fn whnf[C: Core](rt: H<C>, e: Obj, ctx: Obj, sref: Obj, cctx: Obj, csref: Obj, _w: Erased) -> Obj {
-        owned(whnf_in(rt, &[e.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.borrow().raw(), &[e.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64], whnf_in)
     }
 }
 
@@ -2612,49 +2618,49 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `whnfD`, `whnfR` and `whnfI` (e) in `MetaM`.
     fn whnf_fixed[C: Core, const MODE: u8](rt: H<C>, e: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(whnf_fixed_in::<C, MODE>(rt, &[e.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.raw(), &[e.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], whnf_fixed_in::<C, MODE>)
     }
 }
 
 lean_rt::prim! {
     /// `getUnfoldableConst? (constName)` in `MetaM`.
     fn get_unfoldable_const[C: Core](rt: H<C>, name: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(get_unfoldable_const_in(rt, &[name.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.raw(), &[name.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], get_unfoldable_const_in)
     }
 }
 
 lean_rt::prim! {
     /// `getUnfoldableConstNoEx? (constName)` in `MetaM`.
     fn get_unfoldable_const_no_ex[C: Core](rt: H<C>, name: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(get_unfoldable_const_no_ex_in(rt, &[name.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.raw(), &[name.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], get_unfoldable_const_no_ex_in)
     }
 }
 
 lean_rt::prim! {
     /// `whnfCore (e)` and `whnfCore.go (e)` in `MetaM`.
     fn whnf_core[C: Core](rt: H<C>, e: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(whnf_core_in(rt, &[e.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.raw(), &[e.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], whnf_core_in)
     }
 }
 
 lean_rt::prim! {
     /// `whnfEasyCases (e) (k)` in `MetaM`.
     fn whnf_easy_cases[C: Core](rt: H<C>, e: Obj, k: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(whnf_easy_cases_in(rt, &[e.borrow().raw() as u64, k.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.raw(), &[e.borrow().raw() as u64, k.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], whnf_easy_cases_in)
     }
 }
 
 lean_rt::prim! {
     /// `Match.getEquationsForImpl (matchDeclName)` in `MetaM`.
     fn get_match_equations[C: Core](rt: H<C>, name: Obj, ctx: Obj, sref: Obj, cctx: Obj, csref: Obj, _w: Erased) -> Obj {
-        owned(get_match_equations_in(rt, &[name.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.borrow().raw(), &[name.borrow().raw() as u64, ctx.borrow().raw() as u64, sref.borrow().raw() as u64, cctx.borrow().raw() as u64, csref.borrow().raw() as u64, bx(0) as u64], get_match_equations_in)
     }
 }
 
 lean_rt::prim! {
     /// `canUnfoldDefault (cfg : @&) (info : @&)` in `CoreM`.
     fn can_unfold_default[C: Core](rt: H<C>, cfg: Ref, info: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(can_unfold_default_in(rt, &[cfg.raw() as u64, info.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.raw(), &[cfg.raw() as u64, info.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], can_unfold_default_in)
     }
 }
 
@@ -2696,14 +2702,14 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `inferConstType (c) (us)` in `MetaM`.
     fn infer_const_type[C: Core](rt: H<C>, name: Obj, us: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(infer_const_type_in(rt, &[name.borrow().raw() as u64, us.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.raw(), &[name.borrow().raw() as u64, us.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], infer_const_type_in)
     }
 }
 
 lean_rt::prim! {
     /// `synthInstance? (type) (maxResultSize?)` and `synthInstanceCore?` in `MetaM`.
     fn synth_instance[C: Core](rt: H<C>, ty: Obj, max: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(synth_instance_in(rt, &[ty.borrow().raw() as u64, max.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.raw(), &[ty.borrow().raw() as u64, max.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], synth_instance_in)
     }
 }
 
@@ -2716,8 +2722,8 @@ lean_rt::prim! {
 
 /// Enter the engine only for a `Core.State` carrying its environment. A separately imported Lean environment
 /// uses Lean's own elaborators on the same runtime.
-fn elaborator_in<C: Core>(rt: &mut Rt<H<C>>, csref: Ref, args: &[u64], native: impl FnOnce(&mut Rt<H<C>>, &[u64]) -> R<u64>) -> R<Obj> {
-    let env = unsafe { ctor_get(*cell_val(csref.raw()), 0) };
+fn in_core_environment<C: Core>(rt: &mut Rt<H<C>>, csref: O, args: &[u64], native: impl FnOnce(&mut Rt<H<C>>, &[u64]) -> R<u64>) -> R<Obj> {
+    let env = unsafe { ctor_get(*cell_val(csref), 0) };
     if super::env::engine_environment(env) {
         owned(native(rt, args))
     } else {
@@ -2725,24 +2731,28 @@ fn elaborator_in<C: Core>(rt: &mut Rt<H<C>>, csref: Ref, args: &[u64], native: i
     }
 }
 
+fn elaborator_in<C: Core>(rt: &mut Rt<H<C>>, csref: Ref, tsref: Ref, args: &[u64], native: impl FnOnce(&mut Rt<H<C>>, &[u64]) -> R<u64>) -> R<Obj> {
+    in_core_environment(rt, csref.raw(), args, |rt, args| with_term_state(rt, tsref.raw(), |rt| native(rt, args)))
+}
+
 lean_rt::prim! {
     /// `Tactic.evalTactic (stx)` in `TacticM`.
     fn eval_tactic[C: Core](rt: H<C>, stx: Obj, tctx: Ref, tsref: Ref, ttctx: Ref, ttsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        elaborator_in(rt, csref, &[stx.borrow().raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ttctx.raw() as u64, ttsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], eval_tactic_in)
+        elaborator_in(rt, csref, ttsref, &[stx.borrow().raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ttctx.raw() as u64, ttsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], eval_tactic_in)
     }
 }
 
 lean_rt::prim! {
     /// `Term.elabTerm (stx) (expectedType?) (catchExPostpone implicitLambda)` in `TermElabM`.
     fn elab_term[C: Core](rt: H<C>, stx: Obj, expected: Obj, catch: u8, implicit: u8, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        elaborator_in(rt, csref, &[stx.borrow().raw() as u64, expected.borrow().raw() as u64, catch as u64, implicit as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], elab_term_in)
+        elaborator_in(rt, csref, tsref, &[stx.borrow().raw() as u64, expected.borrow().raw() as u64, catch as u64, implicit as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], elab_term_in)
     }
 }
 
 lean_rt::prim! {
     /// `Term.elabDo (stx) (expectedType?)` in `TermElabM`.
     fn elab_do[C: Core](rt: H<C>, stx: Obj, expected: Obj, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        elaborator_in(rt, csref, &[stx.borrow().raw() as u64, expected.borrow().raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], elab_do_in)
+        elaborator_in(rt, csref, tsref, &[stx.borrow().raw() as u64, expected.borrow().raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], elab_do_in)
     }
 }
 lean_rt::prim! {
@@ -2767,7 +2777,7 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `Command.elabCommand (stx)` in `CommandElabM`.
     fn elab_command[C: Core](rt: H<C>, stx: Obj, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(elab_command_in(rt, &[stx.borrow().raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.raw(), &[stx.borrow().raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], elab_command_in)
     }
 }
 
@@ -2775,7 +2785,7 @@ lean_rt::prim! {
     /// `Term.synthesizeSyntheticMVars (postpone) (ignoreStuckTC)` in `TermElabM`.
     fn synthesize[C: Core](rt: H<C>, mode: u8, ignore: u8, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
         let args = [mode as u64, ignore as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
-        elaborator_in(rt, csref, &args, |rt, args| synthesize_in(rt, &args[2..], postpone(mode as u64), ignore & 1 != 0))
+        elaborator_in(rt, csref, tsref, &args, |rt, args| synthesize_in(rt, &args[2..], postpone(mode as u64), ignore & 1 != 0))
     }
 }
 
@@ -2783,49 +2793,49 @@ lean_rt::prim! {
     /// `Term.synthesizeSyntheticMVarsNoPostponing (ignoreStuckTC)` in `TermElabM`.
     fn synthesize_no_postponing[C: Core](rt: H<C>, ignore: u8, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
         let args = [ignore as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
-        elaborator_in(rt, csref, &args, |rt, args| synthesize_in(rt, &args[1..], crate::elab::Postpone::No, ignore & 1 != 0))
+        elaborator_in(rt, csref, tsref, &args, |rt, args| synthesize_in(rt, &args[1..], crate::elab::Postpone::No, ignore & 1 != 0))
     }
 }
 
 lean_rt::prim! {
     /// `mkLambdaFVars (xs : @&) (e) (usedOnly usedLetOnly etaReduce generalizeNondepLet) (binderInfoForMVars)` in `MetaM`.
     fn mk_lambda_fvars[C: Core](rt: H<C>, xs: Ref, e: Obj, used: u8, used_let: u8, eta: u8, nondep: u8, bi: u8, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(mk_lambda_fvars_in(rt, &[xs.raw() as u64, e.borrow().raw() as u64, used as u64, used_let as u64, eta as u64, nondep as u64, bi as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.raw(), &[xs.raw() as u64, e.borrow().raw() as u64, used as u64, used_let as u64, eta as u64, nondep as u64, bi as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], mk_lambda_fvars_in)
     }
 }
 
 lean_rt::prim! {
     /// `mkForallFVars (xs : @&) (e) (usedOnly usedLetOnly generalizeNondepLet) (binderInfoForMVars)` in `MetaM`.
     fn mk_forall_fvars[C: Core](rt: H<C>, xs: Ref, e: Obj, used: u8, used_let: u8, nondep: u8, bi: u8, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(mk_forall_fvars_in(rt, &[xs.raw() as u64, e.borrow().raw() as u64, used as u64, used_let as u64, nondep as u64, bi as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.raw(), &[xs.raw() as u64, e.borrow().raw() as u64, used as u64, used_let as u64, nondep as u64, bi as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], mk_forall_fvars_in)
     }
 }
 
 lean_rt::prim! {
     /// `mkAuxTheorem (type) (value) (zetaDelta) (kind?) (cache)` in `MetaM`.
     fn mk_aux_theorem[C: Core](rt: H<C>, ty: Obj, value: Obj, zeta: u8, kind: Obj, cache: u8, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(mk_aux_theorem_in(rt, &[ty.borrow().raw() as u64, value.borrow().raw() as u64, zeta as u64, kind.borrow().raw() as u64, cache as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.raw(), &[ty.borrow().raw() as u64, value.borrow().raw() as u64, zeta as u64, kind.borrow().raw() as u64, cache as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], mk_aux_theorem_in)
     }
 }
 
 lean_rt::prim! {
     /// `mkAppM (constName) (xs)` in `MetaM`.
     fn mk_app_m[C: Core](rt: H<C>, name: Obj, xs: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(mk_app_m_in(rt, &[name.borrow().raw() as u64, xs.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.raw(), &[name.borrow().raw() as u64, xs.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], mk_app_m_in)
     }
 }
 
 lean_rt::prim! {
     /// `mkAppM' (f) (xs)` in `MetaM`.
     fn mk_app_m_term[C: Core](rt: H<C>, f: Obj, xs: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(mk_app_m_term_in(rt, &[f.borrow().raw() as u64, xs.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.raw(), &[f.borrow().raw() as u64, xs.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], mk_app_m_term_in)
     }
 }
 
 lean_rt::prim! {
     /// `ComputedFields.setComputedFields (computedFields)` in `MetaM`.
     fn set_computed_fields[C: Core](rt: H<C>, fields: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(set_computed_fields_in(rt, &[fields.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        in_core_environment(rt, csref.raw(), &[fields.borrow().raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], set_computed_fields_in)
     }
 }
 
