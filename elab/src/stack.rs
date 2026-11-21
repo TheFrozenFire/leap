@@ -9,6 +9,8 @@ const LIMIT: usize = STACK_BYTES - (128 << 20);
 
 thread_local! {
     static BASE: Cell<usize> = const { Cell::new(0) };
+    /// The thread's own stack's base, for when its own fiber runs again.
+    static THREAD_BASE: Cell<usize> = const { Cell::new(0) };
     static EXCEEDED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -23,6 +25,7 @@ pub fn run<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
         .stack_size(STACK_BYTES)
         .spawn(move || {
             BASE.with(|b| b.set(here()));
+            THREAD_BASE.with(|b| b.set(here()));
             f()
         })
         .expect("worker thread")
@@ -48,4 +51,10 @@ pub fn exceeded() -> bool {
 /// Whether the limit was exceeded since the last call, which clears the record.
 pub fn take_exceeded() -> bool {
     EXCEEDED.with(|e| e.replace(false))
+}
+
+/// Count the limit from the stack whose highest address is `top`, a task's fiber's, or (`None`) the thread's own.
+pub fn switch(top: Option<usize>) {
+    let base = top.unwrap_or_else(|| THREAD_BASE.with(|b| b.get()));
+    BASE.with(|b| b.set(base));
 }

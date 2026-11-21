@@ -380,8 +380,8 @@ impl<C: Core> Elab<C> {
 
     /// Lean code's synchronous `addDecl` of `decls` that the kernel refused: `addAsAxiom`'s axiom published. A single
     /// declaration stays for elaboration (Lean's main environment has its preliminary constant), the module's constant
-    /// being the axiom; a mutual block's only constant is the axiom.
-    pub(crate) fn publish_refused(&mut self, decls: Vec<(crate::env::Const, crate::modules::Exported)>) -> R<()> {
+    /// being the axiom; a mutual block's only constant is the axiom. Return the published name for the Lean environment.
+    pub(crate) fn publish_refused(&mut self, decls: Vec<(crate::env::Const, crate::modules::Exported)>) -> R<Option<Name>> {
         use crate::env::{Const, Kind};
         let names: Vec<Name> = decls.iter().map(|(c, _)| c.name).collect();
         let at_type = match &decls[..] {
@@ -389,7 +389,8 @@ impl<C: Core> Elab<C> {
                 Some(Const { name: c.name, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Axiom, unsafe_: false }),
             _ => None,
         };
-        let Some(axiom) = self.add_as_axiom(&names, at_type) else { return Ok(()) };
+        let Some(axiom) = self.add_as_axiom(&names, at_type) else { return Ok(None) };
+        let name = axiom.name;
         if decls.len() == 1 {
             let (c, export) = decls.into_iter().next().expect("one declaration");
             self.publish_lean_const(c, export)?;
@@ -399,7 +400,7 @@ impl<C: Core> Elab<C> {
         } else {
             self.publish_lean_const(axiom, crate::modules::Exported::AsIs)?;
         }
-        Ok(())
+        Ok(Some(name))
     }
 
     /// Lean's `warnIfUsesSorry` as `addDecl` calls it: with `warn.sorry` and no error logged yet, a declaration that
