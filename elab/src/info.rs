@@ -174,8 +174,6 @@ pub struct FieldInfo {
     pub proj_fn: Name,
     pub subobject: Option<Name>,
     pub bi: BI,
-    pub default: Option<Name>,
-    pub inherited_default: Option<Name>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -305,6 +303,11 @@ pub struct SimpSet {
     /// `insertVal`): the replacement's index among `thms`, which is not in the trees.
     pub replaced: FxHashMap<u32, u32>,
 }
+
+/// The first word of a snapshot's `consts.bin`: the layout of the constant records `env::write_const` writes, changed
+/// with it. Defined here, it is part of [`SCHEMA`], so that elaborators of another layout refuse the snapshot.
+/// Constant records start with a name id, which stays far below it.
+pub const CONSTS_FORMAT: u32 = 0xC057_0002;
 
 /// A fingerprint of the sources of the types `Info` is written as, which `elab.bin` records: data written by an
 /// elaborator whose types differ is refused rather than misread.
@@ -706,6 +709,7 @@ pub struct Info {
     pub default_instances: SharedMap<Name, Vec<(Name, u32)>>,
     pub classes: crate::shared::LayeredMap<Name, ClassInfo>,
     pub structures: crate::shared::LayeredMap<Name, StructInfo>,
+    pub aux_parent_projections: crate::shared::LayeredMap<Name, (u32, bool)>,
     pub projections: crate::shared::LayeredMap<Name, ProjInfo>,
     pub matchers: SharedMap<Name, MatcherInfo>,
     pub sparse_cases_on: crate::shared::LayeredMap<Name, SparseCasesOnInfo>,

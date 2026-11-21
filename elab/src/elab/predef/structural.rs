@@ -589,6 +589,8 @@ impl<C: Core> Elab<C> {
                     kind,
                     exported: self.aux_export(f_name, kind),
                     unsafe_: pred.modifiers.unsafe_,
+                    partial: false,
+                    all: crate::env::Block::Alone,
                 },
                 None,
                 Some(crate::info::Red::Reducible),

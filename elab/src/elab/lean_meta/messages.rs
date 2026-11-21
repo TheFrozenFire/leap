@@ -44,6 +44,7 @@ impl Functions {
 pub(crate) struct StructuredMessage(Rc<std::cell::RefCell<Diagnostic>>);
 
 enum Diagnostic {
+    Native(crate::meta::projection::DiagnosticContext, crate::meta::Msg),
     Pending(Rc<Captured>),
     Ready(env::State),
 }
@@ -79,12 +80,36 @@ impl Captured {
 }
 
 impl StructuredMessage {
+    pub(crate) fn native(ctx: crate::meta::projection::DiagnosticContext, msg: crate::meta::Msg) -> Self {
+        Self(Rc::new(std::cell::RefCell::new(Diagnostic::Native(ctx, msg))))
+    }
+
+    /// Complete the reader at the native Meta to Elab boundary. The inference telescope and
+    /// the reachable assignments come from the exception even if inference has unwound.
+    pub(super) fn bind<C: Core>(
+        &self, rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax,
+    ) -> RuntimeResult<()> {
+        let pending = {
+            let current = self.0.borrow();
+            let Diagnostic::Native(ctx, msg) = &*current else { return Ok(()) };
+            let action = boundary::throw_action(rt, "", msg)?;
+            let mctx = env::State(state::captured_context(rt, ctx)?);
+            Self::pending(rt, reference, ctx.local, ctx.config, mctx, action)?
+        };
+        *self.0.borrow_mut() = Diagnostic::Pending(pending);
+        Ok(())
+    }
+
+    pub(super) fn needs_reader(&self) -> bool {
+        matches!(&*self.0.borrow(), Diagnostic::Native(..))
+    }
+
     pub(super) fn capture<C: Core>(
         rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, roots: &[Expr], action: env::State,
     ) -> RuntimeResult<Self> {
         let el = rt.host.elab();
-        let (module, ns, lctx) = (el.module, el.scope.ns, el.m.lctx());
-        let (config, exporting) = (el.m.meta_config_key(), el.exporting());
+        let lctx = el.m.lctx();
+        let config = el.m.meta_config_key();
         let mut roots = roots.to_vec();
         for x in el.m.ctx_fvars(lctx) {
             let decl = el.m.fdecl(x);
@@ -92,6 +117,16 @@ impl StructuredMessage {
             roots.extend(decl.val);
         }
         let mctx = env::State(state::capture(rt, &roots)?);
+        let pending = Self::pending(rt, reference, lctx, config, mctx, action)?;
+        Ok(Self(Rc::new(std::cell::RefCell::new(Diagnostic::Pending(pending)))))
+    }
+
+    fn pending<C: Core>(
+        rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, lctx: crate::meta::Ctx,
+        config: u64, mctx: env::State, action: env::State,
+    ) -> RuntimeResult<Rc<Captured>> {
+        let el = rt.host.elab();
+        let (module, ns, exporting) = (el.module, el.scope.ns, el.exporting());
         let environment = env::diagnostic_environment(rt, module)?;
         let options = env::State(options::caller(rt)? as O);
         let ns = env::State(syntax::lean_name(&mut rt.host, ns));
@@ -114,11 +149,16 @@ impl StructuredMessage {
             exporting,
             action: env::State(env::retain_value(rt, action.0)?),
         };
-        Ok(Self(Rc::new(std::cell::RefCell::new(Diagnostic::Pending(Rc::new(pending))))))
+        Ok(Rc::new(pending))
     }
 
     pub(super) fn data<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
+        if self.needs_reader() {
+            let reference = rt.host.elab().get_ref().clone();
+            self.bind(rt, &reference)?;
+        }
         let pending = match &*self.0.borrow() {
+            Diagnostic::Native(..) => unreachable!("bound diagnostic"),
             Diagnostic::Ready(data) => return Ok(data.clone()),
             Diagnostic::Pending(pending) => pending.clone(),
         };
@@ -232,9 +272,11 @@ pub(super) fn run_frame<C: Core>(
     let caller = rt.host.sync.suspend();
     let result = (|| {
         let ref_stx = syntax::to_lean(&mut rt.host, reference);
+        let epoch0 = rt.host.exts.epoch;
         let spec = env::State(frame::spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?);
         let out = run(rt, spec.0)? as O;
-        let ran = frame::finish(rt, out)?;
+        let env0 = env::State::retain(unsafe { ctor_get(spec.0, frame::SPEC_ENV) });
+        let ran = frame::finish(rt, &env0, out, epoch0)?;
         match ran.result {
             Ok(value) => Ok(env::State::retain(value)),
             Err(ex) => Err(Trap(thrown_message(rt, ex))),
@@ -337,6 +379,48 @@ pub(super) fn append<C: Core>(rt: &mut Rt<MetaHost<C>>, message: O) -> RuntimeRe
 mod tests {
     use super::*;
     use crate::{env::{Env, Store}, syntax::{Info, Node, Syntax}};
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with LeapMeta"]
+    fn projection_error_keeps_the_inference_telescope_and_unsolved_type() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            use crate::meta::{Ctx, Ex, Meta as Native, MessagePart, Msg};
+            use crate::expr::{BI, E};
+            set_imports(&["Lean".into()]);
+            let mut el = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            el.scope.options.push(("pp.raw".into(), "true".into()));
+            diagnostic_file(&mut el, "Projection.lean", "example").unwrap();
+            let ty = el.m.new_type_mvar();
+            let E::MVar(id) = el.m.st.get(ty) else { unreachable!() };
+            let name = el.m.n("operand");
+            let operand = el.m.push_local(name, ty, None, BI::Default, false);
+            let struct_name = el.m.n("Prod");
+            let proj = el.m.st.mk(E::Proj(struct_name, 0, operand));
+            let expected = el.structured_message("projection error".into(), Msg::Parts(vec![
+                MessagePart::Text("invalid projection".into()), MessagePart::Indent(proj),
+                MessagePart::Text("\nfrom type".into()), MessagePart::Indent(ty),
+            ]));
+            let Ex::Error(actual) = el.m.infer(proj).unwrap_err() else { panic!("expected projection error") };
+            {
+                let data = actual.structure().expect("structured projection error");
+                let message = data.0.borrow();
+                let Diagnostic::Native(ctx, _) = &*message else { panic!("expected native diagnostic") };
+                assert_eq!(ctx.local, el.m.lctx());
+                assert!(ctx.exprs.iter().any(|(i, _, val, _)| *i == id && val.is_none()));
+            }
+            el.m.set_lctx(Ctx(0));
+            let prop = el.m.st.prop();
+            el.m.assign(id, prop);
+            el.log_at(&Syntax::missing(), Severity::Error, expected).unwrap();
+            el.log_at(&Syntax::missing(), Severity::Error, actual).unwrap();
+            let errors = el.command_logged_errors();
+            assert_eq!(errors.len(), 2);
+            assert!(errors[0].contains("invalid projection"), "{}", errors[0]);
+            assert_eq!(errors[0], errors[1]);
+            assert_eq!(el.m.assignment(id), Some(prop));
+            assert_eq!(el.m.lctx(), Ctx(0));
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with LeapMeta"]

@@ -57,7 +57,7 @@ impl Meta {
                     None
                 }
             }
-            Kind::Thm { value } if self.transparency == T::All => Some((value, &c.lparams)),
+            Kind::Thm { value, .. } if self.transparency == T::All => Some((value, &c.lparams)),
             _ => None,
         }
     }
@@ -531,17 +531,16 @@ impl Meta {
     /// no indices, not recursive (Lean's `isStructureLike`).
     pub fn is_structure_like(&self, n: Name) -> Option<(Name, u32, u32)> {
         let c = self.find(n)?;
-        if !matches!(c.kind, Kind::Induct { is_rec: false, .. }) {
+        if !matches!(c.kind, Kind::Induct { is_rec: false, nindices: 0, .. }) {
             return None;
         }
         self.one_ctor_induct(n)
     }
 
-    /// The constructor, parameter and field counts of an inductive type with one constructor and no indices, recursive
-    /// or not, which `Expr.proj` projects from (Lean's `matchConstStructure`).
+    /// Lean's `matchConstStructure`: primitive projections apply to any one-constructor inductive family.
     pub fn one_ctor_induct(&self, n: Name) -> Option<(Name, u32, u32)> {
         let c = self.find(n)?;
-        let Kind::Induct { nindices: 0, ref ctors, nparams, .. } = c.kind else { return None };
+        let Kind::Induct { ref ctors, nparams, .. } = c.kind else { return None };
         if ctors.len() != 1 {
             return None;
         }
@@ -1290,10 +1289,7 @@ impl Meta {
     /// Lean's `getAuxParentProjectionInfo?`: for the projection `S.toP` to a parent `P` that is not a subobject of
     /// the structure `S`, the number of parameters of `S` and whether `S` and `P` are classes (`fromClass`).
     pub fn aux_parent_projection(&self, c: Name) -> Option<(u32, bool)> {
-        let s = self.st.names.prefix(c);
-        let p = self.info.structures.get(&s)?.parents.iter().find(|p| !p.subobject && p.proj_fn == c)?;
-        let Some(Kind::Induct { nparams, .. }) = self.find(s).map(|ci| &ci.kind) else { return None };
-        Some((*nparams, self.info.classes.contains_key(&s) && self.info.classes.contains_key(&p.struct_name)))
+        self.info.aux_parent_projections.get(&c).copied()
     }
 
     /// Binder infos of the first `n` binders of a function type.
@@ -1525,7 +1521,7 @@ mod tests {
         let name = m.n("redTarget");
         let ty = m.st.cnst(m.k.nat, &[]);
         let seven = m.st.nat_lit(7);
-        m.add_const(crate::env::Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value: seven, hints: Hints::Regular(1) }, unsafe_: false },
+        m.add_const(crate::env::Const { name, lparams: Vec::new(), ty, kind: Kind::Def { value: seven, hints: Hints::Regular(1), all: crate::env::Block::Alone, partial: false }, unsafe_: false },
             crate::modules::Exported::AsIs);
         let target = m.st.cnst(name, &[]);
         // The environment's copy of the value: `add_const` persists it.

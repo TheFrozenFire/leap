@@ -9,7 +9,7 @@ use super::decl::DeclKind;
 use super::predef::{Modifiers, PreDef, TerminationHints};
 use super::tactic::Rule;
 use crate::core::Core;
-use crate::env::{Const, Hints, Kind};
+use crate::env::{Const, Hints, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::{Level, LevelStore};
 use crate::meta::{MKind, R, err};
@@ -206,12 +206,6 @@ impl<C: Core> Elab<C> {
         for i in 0..infos.len() {
             self.coinductive_cases_on(users, &infos, i, orig, &us, exported)?;
         }
-        for (&n, a) in users.iter().zip(attrs) {
-            self.decl_attrs = true;
-            let applied = self.apply_decl_attrs_at(n, a, true);
-            self.decl_attrs = false;
-            applied?;
-        }
         Ok(())
     }
 
@@ -222,7 +216,7 @@ impl<C: Core> Elab<C> {
         if self.m.st_ref().ex.has_any_mvar(ty) || self.m.st_ref().ex.has_any_mvar(value) {
             return err(format!("coinductive: {} has unassigned metavariables", self.m.st_ref().names.display(name)));
         }
-        self.add_derived(Const { name, lparams, ty, kind: Kind::Def { value, hints: Hints::Opaque }, unsafe_: false }, exported, &[])
+        self.add_derived(Const { name, lparams, ty, kind: Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: false }, exported, &[])
     }
 
     /// Lean's `generateEqLemmas`: `p.functor_unfold : ∀ params args, p params args = p._functor params ps args`, by
@@ -314,8 +308,9 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(lctx);
         let (ty, v) = r?;
-        let last = self.m.st_ref().names.last_str(c).expect("a constructor name").to_string();
-        let name = self.m.st().names.str(users[i], &last);
+        let names = &mut self.m.st().names;
+        let prefix = names.prefix(names.prefix(c));
+        let name = names.mk(prefix, names.part(c));
         self.add_opaque_def(name, k.lparams.clone(), ty, v, exported)
     }
 
@@ -474,7 +469,7 @@ impl<C: Core> Elab<C> {
             return err("mk_iff: the equivalence proof has unassigned metavariables");
         }
         let name = self.m.st().names.str(ind, "existential_equiv");
-        self.add_derived(Const { name, lparams: k.lparams.clone(), ty: thm_ty, kind: Kind::Thm { value: proof }, unsafe_: false }, exported, &[])?;
+        self.add_derived(Const { name, lparams: k.lparams.clone(), ty: thm_ty, kind: Kind::Thm { value: proof, all: Block::Alone }, unsafe_: false }, exported, &[])?;
         let name = self.m.st().names.str(ind, "existential");
         self.add_opaque_def(name, k.lparams.clone(), ex_ty, ex, exported)
     }

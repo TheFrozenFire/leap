@@ -12,6 +12,7 @@ pub mod inst;
 pub mod kabstract;
 pub mod levels;
 pub mod mpool;
+pub(crate) mod projection;
 pub mod synth;
 pub mod whnf;
 pub mod xcache;
@@ -76,21 +77,27 @@ pub struct HintSuggestion {
     pub(crate) replacement: SuggestionReplacement,
     pub(crate) span: Option<std::ops::Range<u32>>,
     pub(crate) title: Option<String>,
+    pub(crate) preview: Option<crate::syntax::Syntax>,
     pub(crate) without_diff: bool,
 }
 
 impl HintSuggestion {
     pub fn text(text: impl Into<String>, span: std::ops::Range<u32>) -> Self {
-        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, preview: None, without_diff: false }
     }
 
     /// Use Lean's category printer for the replacement and the hint's reference for the edit.
     pub fn syntax(category: crate::name::Name, replacement: crate::syntax::Syntax) -> Self {
-        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, preview: None, without_diff: false }
     }
 
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = Some(title.into());
+        self
+    }
+
+    pub fn with_preview(mut self, preview: crate::syntax::Syntax) -> Self {
+        self.preview = Some(preview);
         self
     }
 
@@ -104,16 +111,66 @@ impl HintSuggestion {
 #[derive(Clone)]
 pub enum Msg {
     Text,
+    Parts(Vec<MessagePart>),
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
 }
 
+/// Pieces of a diagnostic whose expressions need the user's pretty-printing context.
+#[derive(Clone)]
+pub enum MessagePart {
+    Text(String),
+    Indent(Expr),
+    TypeMismatch(Expr, Expr),
+    ConstName(Name),
+    Note(Vec<MessagePart>),
+    Hint(String),
+}
+
+impl MessagePart {
+    pub(crate) fn render<C: crate::core::Core>(parts: &[MessagePart], m: &C) -> String {
+        let mut text = String::new();
+        for part in parts {
+            match part {
+                MessagePart::Text(s) => text.push_str(s),
+                MessagePart::ConstName(n) => text.push_str(&m.st_ref().names.display(*n)),
+                MessagePart::Note(parts) => {
+                    text.push_str("\n\nNote: ");
+                    text.push_str(&Self::render(parts, m));
+                }
+                MessagePart::Hint(s) => {
+                    text.push_str("\n\nHint: ");
+                    text.push_str(s);
+                }
+                MessagePart::Indent(e) => text.push_str(&format!("\n  {}", crate::pp::pp(m, *e, 8))),
+                MessagePart::TypeMismatch(a, b) => text.push_str(&format!("has type\n  {}\nbut is expected to have type\n  {}", crate::pp::pp(m, *a, 8), crate::pp::pp(m, *b, 8))),
+            }
+        }
+        text
+    }
+}
+
 impl Msg {
-    pub(crate) fn roots(&self) -> &[crate::expr::Expr] {
+    pub(crate) fn roots(&self) -> std::borrow::Cow<'_, [Expr]> {
         match self {
-            Msg::Text => &[],
-            Msg::Throw { args, .. } => args,
+            Msg::Text => std::borrow::Cow::Borrowed(&[]),
+            Msg::Throw { args, .. } => std::borrow::Cow::Borrowed(args),
+            Msg::Parts(parts) => {
+                let mut roots = Vec::new();
+                fn collect(parts: &[MessagePart], roots: &mut Vec<Expr>) {
+                    for part in parts {
+                        match part {
+                            MessagePart::Text(_) | MessagePart::ConstName(_) | MessagePart::Hint(_) => (),
+                            MessagePart::Note(parts) => collect(parts, roots),
+                            MessagePart::Indent(e) => roots.push(*e),
+                            MessagePart::TypeMismatch(a, b) => roots.extend([*a, *b]),
+                        }
+                    }
+                }
+                collect(parts, &mut roots);
+                std::borrow::Cow::Owned(roots)
+            }
         }
     }
 }
@@ -136,12 +193,60 @@ pub enum LeanThrow {
     ApplyAssigned,
     ApplyAssignInstance,
     FailedToSynthesize,
+    SimpaMismatch,
+    SimpaOccurs,
+    SimpaClose,
     IntroAnnotation,
     SubstInvalidEq,
     MutualCodomain,
+    AssumptionFailed,
+    UnassignedLevels(LevelErrorSite),
+    InductiveParamMismatch,
+    InductiveParamMissing,
+    ProjectedFieldType { field: Name, parent: Name },
+    InheritedFieldType { field: Name, parent: Name },
+    ParentTypeMismatch,
+    InferredFieldType(Name),
+    UnknownConstant(Name),
+    DeclarationValueLevel(Name),
+    InductiveTypeLevel(Name),
+    InductiveFieldLevel(Name),
+    InductiveCtorLevel(Name),
+}
+
+/// Origin of an expression registered by Term.registerLevelMVarErrorExprInfo.
+#[derive(Clone, Copy, Debug)]
+pub enum LevelErrorSite {
+    Binder(Name),
+    Let,
+    Have,
+    Field(Name),
+    FieldDefault(Name),
+}
+
+impl LevelErrorSite {
+    pub fn label(self, names: &crate::name::Names) -> String {
+        match self {
+            Self::Binder(n) if names.has_macro_scopes(n) => "Failed to infer universe levels in binder type".into(),
+            Self::Binder(n) => format!("Failed to infer universe levels in type of binder `{}`", names.display(n)),
+            Self::Let => "failed to infer universe levels in `let` declaration type".into(),
+            Self::Have => "failed to infer universe levels in `have` declaration type".into(),
+            Self::Field(n) => format!("Failed to infer universe levels in type of field `{}`", names.display(n)),
+            Self::FieldDefault(n) => format!("Failed to infer universe levels in default value for field `{}`", names.display(n)),
+        }
+    }
 }
 
 impl LeanThrow {
+    pub fn name_args(self) -> smallvec::SmallVec<[Name; 2]> {
+        match self {
+            Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) | Self::InferredFieldType(n) | Self::UnknownConstant(n) => smallvec::smallvec![n],
+            Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => smallvec::smallvec![n],
+            Self::ProjectedFieldType { field, parent } | Self::InheritedFieldType { field, parent } => smallvec::smallvec![field, parent],
+            _ => smallvec::SmallVec::new(),
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             LeanThrow::ApplyUnification { .. } => "Leap.throwApplyUnification",
@@ -150,9 +255,31 @@ impl LeanThrow {
             LeanThrow::ApplyAssigned => "Leap.throwApplyAssigned",
             LeanThrow::ApplyAssignInstance => "Leap.throwApplyAssignInstance",
             LeanThrow::FailedToSynthesize => "Lean.Meta.throwFailedToSynthesize",
+            LeanThrow::UnassignedLevels(site) => match site {
+                LevelErrorSite::Binder(_) => "Leap.throwBinderLevel",
+                LevelErrorSite::Let => "Leap.throwLetLevel",
+                LevelErrorSite::Have => "Leap.throwHaveLevel",
+                LevelErrorSite::Field(_) => "Leap.throwFieldLevel",
+                LevelErrorSite::FieldDefault(_) => "Leap.throwFieldDefaultLevel",
+            },
+            LeanThrow::ProjectedFieldType { .. } => "Leap.throwProjectedFieldType",
+            LeanThrow::InheritedFieldType { .. } => "Leap.throwInheritedFieldType",
+            LeanThrow::ParentTypeMismatch => "Leap.throwParentTypeMismatch",
+            LeanThrow::InferredFieldType(_) => "Leap.throwInferredFieldType",
+            LeanThrow::UnknownConstant(_) => "Leap.throwUnknownConstInTerm",
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
+            LeanThrow::InductiveParamMismatch => "Leap.throwInductiveParamMismatch",
+            LeanThrow::InductiveParamMissing => "Leap.throwInductiveParamMissing",
+            LeanThrow::DeclarationValueLevel(_) => "Leap.throwDeclarationValueLevel",
+            LeanThrow::InductiveTypeLevel(_) => "Leap.throwInductiveTypeLevel",
+            LeanThrow::InductiveFieldLevel(_) => "Leap.throwInductiveFieldLevel",
+            LeanThrow::InductiveCtorLevel(_) => "Leap.throwInductiveCtorLevel",
+            LeanThrow::SimpaMismatch => "Leap.throwSimpaMismatch",
+            LeanThrow::SimpaOccurs => "Leap.throwSimpaOccurs",
+            LeanThrow::SimpaClose => "Leap.throwSimpaClose",
             LeanThrow::MutualCodomain => "Leap.throwMutualCodomain",
             LeanThrow::IntroAnnotation => "Leap.throwIntroAnnotation",
+            LeanThrow::AssumptionFailed => "Leap.throwAssumptionFailed",
             LeanThrow::SubstInvalidEq => "Leap.throwSubstInvalidEq",
         }
     }
@@ -390,8 +517,12 @@ pub struct Opts {
     pub hygiene: bool,
     /// `tactic.hygienic`
     pub tactic_hygienic: bool,
+    /// `tactic.simp.trace`
+    pub simp_trace: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
+    /// `warn.sorry`
+    pub warn_sorry: bool,
     /// `backward.proofsInPublic`
     pub proofs_in_public: bool,
     pub check_synth_order: bool,
@@ -405,8 +536,20 @@ pub struct Opts {
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
+    /// `maxUniverseOffset`
+    pub max_universe_offset: u64,
+    /// `inductive.autoPromoteIndices`
+    pub inductive_auto_promote_indices: bool,
+    /// `bootstrap.inductiveCheckResultingUniverse`
+    pub inductive_check_resulting_universe: bool,
     pub strict_resolution_order: bool,
     pub trace_resolution_order: bool,
+    pub trace_structure: bool,
+    pub trace_struct_inst: bool,
+    pub trace_modify_op: bool,
+    pub trace_profiler: bool,
+    pub trace_profiler_heartbeats: bool,
+    pub trace_profiler_threshold: u64,
     pub trace_instance_name: bool,
     /// `genCtorIdx`
     pub gen_ctor_idx: bool,
@@ -442,7 +585,9 @@ impl Default for Opts {
             synth_max_heartbeats: 20000,
             hygiene: true,
             tactic_hygienic: true,
+            simp_trace: false,
             cleanup_let_to_have: true,
+            warn_sorry: true,
             proofs_in_public: false,
             check_synth_order: true,
             trace_synth_order: false,
@@ -452,8 +597,17 @@ impl Default for Opts {
             deep_recursive_split: true,
             defeq_use_backward: false,
             max_rec_depth: 512,
+            max_universe_offset: 32,
+            inductive_auto_promote_indices: true,
+            inductive_check_resulting_universe: true,
             strict_resolution_order: false,
             trace_resolution_order: false,
+            trace_structure: false,
+            trace_struct_inst: false,
+            trace_modify_op: false,
+            trace_profiler: false,
+            trace_profiler_heartbeats: false,
+            trace_profiler_threshold: 10,
             trace_instance_name: false,
             gen_ctor_idx: true,
             gen_size_of: true,
@@ -483,6 +637,7 @@ impl Opts {
             "Elab.async" => self.elab_async = on,
             "hygiene" => self.hygiene = on,
             "tactic.hygienic" => self.tactic_hygienic = on,
+            "tactic.simp.trace" => self.simp_trace = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
             "synthInstance.checkSynthOrder" => self.check_synth_order = on,
@@ -495,8 +650,17 @@ impl Opts {
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
+            "maxUniverseOffset" => self.max_universe_offset = value.parse().expect("maxUniverseOffset: number expected"),
+            "bootstrap.inductiveCheckResultingUniverse" => self.inductive_check_resulting_universe = on,
+            "inductive.autoPromoteIndices" => self.inductive_auto_promote_indices = on,
             "structure.strictResolutionOrder" => self.strict_resolution_order = on,
             "trace.Elab.instance.mkInstanceName" => self.trace_instance_name = on,
+            "trace.profiler" => self.trace_profiler = on,
+            "trace.profiler.useHeartbeats" => self.trace_profiler_heartbeats = on,
+            "trace.profiler.threshold" => self.trace_profiler_threshold = value.parse().unwrap_or(u64::MAX),
+            "trace.Elab.structInst" => self.trace_struct_inst = on,
+            "trace.Elab.structInst.modifyOp" => self.trace_modify_op = on,
+            "trace.Elab.structure" => self.trace_structure = on,
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
             "genSizeOf" => self.gen_size_of = on,
@@ -507,6 +671,7 @@ impl Opts {
             "diagnostics" => self.diagnostics = on,
             "linter.unusedSimpArgs" => self.linter_unused_simp_args = Some(on),
             "linter.all" => self.linter_all = Some(on),
+            "warn.sorry" => self.warn_sorry = on,
             _ => {}
         }
     }
@@ -753,7 +918,7 @@ pub struct Meta {
     pub kernel: Option<crate::kernel::worker::BuildKernel>,
     /// The constants the current module added that the kernel has not declared yet (it checks them at the module's
     /// end, or before the module's next inductive block).
-    pub kernel_pending: Vec<Name>,
+    pub kernel_pending: crate::shared::Shared<Vec<Name>>,
     /// The records `add_entry` added since each open overlay (`Core::enter_entries`) began, innermost last: what the
     /// native run itself added, which stays when the overlay's entries go.
     pub overlay_entries: Vec<Vec<crate::record::Record>>,
@@ -911,7 +1076,7 @@ impl Meta {
             checkpoint_tables: Default::default(),
             modules: None,
             kernel: None,
-            kernel_pending: Vec::new(),
+            kernel_pending: Default::default(),
             overlay_entries: Vec::new(),
             visible: None,
             import_all_modules: Vec::new(),

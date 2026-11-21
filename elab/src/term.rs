@@ -820,7 +820,6 @@ impl Store {
         let (f, args) = self.app_args(e);
         self.beta(f, &args)
     }
-    /// Whether `e` mentions an expression metavariable (and so might change).
     /// Lean's `Expr.collectMVars`. A shared subtree contributes its expression
     /// metavariables once, in source traversal order.
     pub fn expr_mvars(&self, roots: impl IntoIterator<Item = Expr>) -> Vec<u32> {
@@ -845,6 +844,7 @@ impl Store {
         ids
     }
 
+    /// Whether `e` mentions an expression metavariable (and so might change).
     pub fn has_mvar(&self, e: Expr) -> bool {
         self.ex.flags(e) & F_MVAR != 0
     }

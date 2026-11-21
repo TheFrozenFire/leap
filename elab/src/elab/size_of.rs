@@ -3,7 +3,7 @@
 //! constructor's `C.sizeOf_spec`, with their simp and `grind =` entries.
 use super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Hints, Kind};
+use crate::env::{Const, Hints, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
 use crate::meta::{R, err};
@@ -308,7 +308,7 @@ impl<C: Core> Elab<C> {
             val = self.m.st().app(val, major);
             let value = self.m.mk_lambda(&size_params, val)?;
             let value = self.inst_as_implicit(value, np);
-            Ok(Const { name, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false })
+            Ok(Const { name, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false })
         })();
         self.m.set_lctx(saved);
         self.add_derived(res?, exported, &[])
@@ -345,7 +345,7 @@ impl<C: Core> Elab<C> {
             let ty = self.inst_as_implicit(ty, np);
             let value = self.m.mk_lambda(&bs, mk)?;
             let value = self.inst_as_implicit(value, np);
-            Ok(Const { name, lparams: k.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false })
+            Ok(Const { name, lparams: k.lparams.clone(), ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false })
         })();
         self.m.set_lctx(saved);
         // The instance is exposed, so that the spec theorems are definitional publicly.
@@ -412,7 +412,7 @@ impl<C: Core> Elab<C> {
                 self.mk_const_app("Eq.refl", &[one], &[nat, rhs])
             };
             let value = self.m.mk_lambda(&bs, proof)?;
-            Ok(Const { name, lparams: ci.lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false })
+            Ok(Const { name, lparams: ci.lparams.clone(), ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
         })();
         self.m.set_lctx(saved);
         let c = res?;
@@ -575,7 +575,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&params, proof)?;
         // Added `withoutExporting`.
         let exported = if self.module_file { Exported::Absent } else { Exported::AsIs };
-        self.add_derived(Const { name: thm, lparams, ty, kind: Kind::Thm { value }, unsafe_: false }, exported, &[])
+        self.add_derived(Const { name: thm, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false }, exported, &[])
     }
 
     /// `mkSizeOfAuxLemmaProof`: `lhs = sizeOf x` for the `_sizeOf_<i>` application `lhs` of `x : ind …`, by `ind`'s
