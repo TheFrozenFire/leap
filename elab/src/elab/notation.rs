@@ -151,7 +151,7 @@ impl<C: Core> Elab<C> {
             return self.elab_num(stx, expected);
         }
         if k == kk.raw_nat_lit {
-            return Ok(self.parse_nat_lit(&stx.arg(1)));
+            return self.parse_nat_lit(&stx.arg(1));
         }
         if k == kk.scientific {
             return self.elab_scientific(stx, expected);
@@ -293,6 +293,13 @@ impl<C: Core> Elab<C> {
             return self.elab_let(stx, expected, false, true);
         }
         if k == kk.have_ {
+            return self.elab_let(stx, expected, true, false);
+        }
+        if k == kk.let_fun {
+            if self.default_on_linter_enabled("linter.deprecated")? {
+                let linter = self.m.n("linter.deprecated");
+                self.log_lint(linter, &stx.arg(0), "`let_fun` has been deprecated in favor of `have`".into())?;
+            }
             return self.elab_let(stx, expected, true, false);
         }
         if k == kk.let_i || k == kk.have_i {
@@ -450,7 +457,7 @@ impl<C: Core> Elab<C> {
             return self.elab_private_decl(stx, expected);
         }
         if k == kk.default_or_of_nonempty {
-            return self.elab_default_or_of_nonempty(expected);
+            return self.elab_default_or_of_nonempty(stx, expected);
         }
         if k == kk.term_set_option {
             return self.elab_term_set_option(stx, expected);
@@ -508,24 +515,28 @@ impl<C: Core> Elab<C> {
         result
     }
 
-    fn elab_default_or_of_nonempty(&mut self, expected: Option<Expr>) -> R<Expr> {
+    fn elab_default_or_of_nonempty(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        self.try_postpone_if_none_or_mvar(expected)?;
         let Some(t) = expected else { return err("invalid 'default_or_ofNonempty%', expected type is not known") };
         let t = self.m.instantiate_mvars(t);
-        if matches!(self.m.st_ref().get(t), E::MVar(_)) {
-            return Err(Ex::Postpone);
-        }
-        let u = self.m.get_level(t)?;
-        for (class, f) in [("Inhabited", "Inhabited.default"), ("Nonempty", "Classical.ofNonempty")] {
-            let c = self.m.n(class);
-            let c = self.m.st().cnst(c, &[u]);
-            let goal = self.m.st().app(c, t);
-            if let Some(inst) = self.m.synth_instance(goal)? {
-                let f = self.m.n(f);
-                let f = self.m.st().cnst(f, &[u]);
-                return Ok(self.m.st().apps(f, &[t, inst]));
+        for f in ["Inhabited.default", "Classical.ofNonempty"] {
+            let f = self.m.n(f);
+            match self.mk_app_opt_m(f, &[Some(t), None]) {
+                Ok(value) => return Ok(value),
+                Err(error) if error.is_runtime() => return Err(error),
+                Err(_) => {}
             }
         }
-        err(format!("failed to synthesize Inhabited {}", self.show(t)))
+        if stx.arg(1).nargs() != 0 {
+            return self.mk_labeled_sorry(t, false, true);
+        }
+        let inhabited = self.m.n("Inhabited");
+        let nonempty = self.m.n("Nonempty");
+        self.throw_msg(crate::md![
+            "failed to synthesize '", MsgData::ConstName(inhabited), "' or '", MsgData::ConstName(nonempty),
+            "' instance for", MsgData::indent_expr(t),
+            "\n\nIf this type is defined using the 'structure' or 'inductive' command, you can try adding a 'deriving Nonempty' clause to it.",
+        ])
     }
 
     /// `(e)` and `(e : T)`, a `·` function of `e` when it has `·`s for the parenthesis' hygiene info.
@@ -942,13 +953,13 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn parse_nat_lit(&mut self, stx: &Syntax) -> Expr {
-        let value = self.syntax_nat_lit(stx).unwrap_or_default();
-        self.m.mk_nat_big(value)
+    fn parse_nat_lit(&mut self, stx: &Syntax) -> R<Expr> {
+        let Some(value) = self.syntax_nat_lit(stx) else { return err("ill-formed syntax"); };
+        Ok(self.m.mk_nat_big(value))
     }
 
     fn elab_num(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let lit = self.parse_nat_lit(stx);
+        let lit = self.parse_nat_lit(stx)?;
         let u = self.m.new_lmvar();
         let su = self.m.st().sort(u);
         let ty = self.m.new_mvar(su, MKind::Synthetic);
@@ -971,28 +982,30 @@ impl<C: Core> Elab<C> {
     /// found first through the `outParam` of `WP m ps` for `x : m α`.
     fn elab_triple(&mut self, stx: &Syntax) -> R<Expr> {
         let (p, x, q) = (stx.arg(1), stx.arg(3), stx.arg(5));
-        let x = self.elab_term(&x, None, true, true)?;
-        let ty = self.m.infer(x)?;
-        self.try_postpone_if_mvar(ty)?;
-        let ty = self.m.instantiate_mvars(ty);
-        let mut ty = ty;
-        while let E::MData(_, t) = self.m.st_ref().get(ty) {
-            ty = t;
-        }
-        let E::App(m, alpha) = self.m.st_ref().get(ty) else {
-            return err(format!("Type of {} is not a type application: {}", self.show(x), self.show(ty)));
-        };
-        let la = self.m.get_level(alpha)?;
-        let lt = self.m.get_level(ty)?;
-        let (Some(u), Some(v)) = (self.level_dec(la), self.level_dec(lt)) else {
-            return err(format!("Wrong level 0 {}", self.show(ty)));
-        };
-        let post_shape = self.mk_const_app("Std.Do.PostShape", &[u], &[]);
-        let ps = self.m.new_mvar(post_shape, MKind::Natural);
-        let wp = self.mk_const_app("Std.Do.WP", &[u, v], &[m, ps]);
-        let Some(inst) = self.m.synth_instance(wp)? else {
-            return err(format!("failed to synthesize {}", self.show(wp)));
-        };
+        let (x, m, alpha, u, v, ps, inst) = self.with_ref(&x, |me| {
+            let x = me.elab_term(&x, None, true, true)?;
+            let ty = me.m.infer(x)?;
+            me.try_postpone_if_mvar(ty)?;
+            let mut ty = me.m.instantiate_mvars(ty);
+            while let E::MData(_, t) = me.m.st_ref().get(ty) {
+                ty = t;
+            }
+            let E::App(m, alpha) = me.m.st_ref().get(ty) else {
+                return me.throw_msg(crate::md!["Type of ", x, " is not a type application: ", ty]);
+            };
+            let la = me.m.get_level(alpha)?;
+            let Some(u) = me.level_dec(la) else { return me.throw_msg(crate::md!["Wrong level 0 ", ty]); };
+            let lt = me.m.get_level(ty)?;
+            let Some(v) = me.level_dec(lt) else { return me.throw_msg(crate::md!["Wrong level 0 ", ty]); };
+            let post_shape = me.mk_const_app("Std.Do.PostShape", &[u], &[]);
+            let ps = me.m.new_mvar(post_shape, MKind::Natural);
+            let wp = me.mk_const_app("Std.Do.WP", &[u, v], &[m, ps]);
+            let Some(inst) = me.m.synth_instance(wp)? else {
+                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::FailedToSynthesize, args: vec![wp] };
+                return Err(Ex::Error(me.structured_message("failed to synthesize an instance".into(), msg)));
+            };
+            Ok((x, m, alpha, u, v, ps, inst))
+        })?;
         let spred = Syntax::node(self.k.std_do_spred, vec![Syntax::atom("spred("), p, Syntax::atom(")")]);
         let assertion = self.mk_const_app("Std.Do.Assertion", &[u], &[ps]);
         let p = self.elab_term(&spred, Some(assertion), true, true)?;

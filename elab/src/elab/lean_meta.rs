@@ -210,8 +210,6 @@ pub struct MetaHost<C: Core> {
     simp_runs: Vec<simp::ActiveRun>,
     /// Native simproc tables by their immutable roots and their default-set interpretation. Source states are held.
     simprocs_cache: rustc_hash::FxHashMap<([usize; 4], bool), (lean_rt::obj::O, std::rc::Rc<simp::SimprocsOf>)>,
-    /// `closest` answers for simp sets of Lean code's simp calls, by the set's address (`simp::closest_base`).
-    closest_cache: rustc_hash::FxHashMap<usize, simp::ClosestEntry>,
     grind_simprocs: grind::Simprocs,
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
@@ -871,7 +869,6 @@ impl<C: Core> Meta<C> {
             simp_counts: simp::Counts::default(),
             simp_runs: Vec::new(),
             simprocs_cache: Default::default(),
-            closest_cache: Default::default(),
             grind_simprocs: grind::Simprocs::default(),
             sync_instr: 0,
             core_state: None,
@@ -2838,6 +2835,11 @@ impl<C: Core> Elab<C> {
         })
     }
 
+    pub(super) fn app_ambiguity(&mut self, messages: &[crate::meta::ErrMsg]) -> crate::meta::ErrMsg {
+        let text = format!("Ambiguous term with {} possible interpretations", messages.len());
+        self.capture_message(text.into(), &[], |rt, _| boundary::ambiguity_action(rt, messages).map(messages::Action::Throw))
+    }
+
     pub(crate) fn with_message_hint(
         &mut self, msg: crate::meta::ErrMsg, reference: Stx, text: String, suggestions: Vec<crate::meta::HintSuggestion>,
     ) -> crate::meta::ErrMsg {
@@ -2961,6 +2963,22 @@ impl<C: Core> Elab<C> {
             let replacement = env::State(syntax::to_lean(&mut rt.host, replacement));
             let f = fun(rt, "Leap.nativeTacticSuggestion");
             rt.call_borrowing(f, &[spec as u64, original.0 as u64, replacement.0 as u64, bx(0) as u64])
+        });
+        rt.host.elab = caller;
+        result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
+    }
+
+    pub(super) fn add_term_suggestion(
+        &mut self, keyword: &Stx, original: Stx, replacement: crate::expr::Expr,
+    ) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return err("term suggestions require the Lean meta layer") };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = messages::run_frame(rt, keyword, self.m.lctx(), &[replacement], |rt, spec| {
+            let original = env::State(syntax::to_lean(&mut rt.host, &original));
+            let replacement = handles::expr(&mut rt.host, replacement);
+            let f = fun(rt, "Leap.nativeTermSuggestion");
+            rt.call_borrowing(f, &[spec as u64, original.0 as u64, replacement.borrow().raw() as u64, bx(0) as u64])
         });
         rt.host.elab = caller;
         result.map(drop).map_err(|Trap(text)| crate::meta::Ex::error(text))
