@@ -15,7 +15,7 @@ use super::Elab;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::level::{Level, LevelStore};
-use crate::meta::{Ctx, Ex, MKind, R, err};
+use crate::meta::{Ctx, Ex, MKind, MessagePart, Msg, R, err};
 use crate::name::{Name, Part};
 use crate::syntax::{Node, Pre, Syntax};
 pub(super) use control_info::ControlInfo;
@@ -214,7 +214,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `extractMonadInfo`: the monad and result type of the expected type `m α`.
     fn extract_monad_info(&mut self, expected: Option<Expr>) -> R<(MonadInfo, Expr)> {
         let Some(et) = expected else { return self.unknown_monad() };
-        let mut t = self.m.instantiate_mvars(et);
+        let expected = self.m.instantiate_mvars(et);
+        let mut t = expected;
         loop {
             if let Some(r) = self.split_monad_app(t)? {
                 return Ok(r);
@@ -230,10 +231,13 @@ impl<C: Core> Elab<C> {
             match self.m.unfold_definition(t) {
                 Some(t3) => t = t3,
                 None => {
-                    return err(format!(
-                        "invalid `do` notation, expected type is not a monad application {}\nYou can use the `do` notation in pure code by writing `Id.run do` instead of `do`, where `Id` is the identity monad.",
-                        self.show(t)
-                    ));
+                    let parts = vec![
+                        MessagePart::Text("invalid `do` notation, expected type is not a monad application".into()),
+                        MessagePart::Indent(expected),
+                        MessagePart::Text("\nYou can use the `do` notation in pure code by writing `Id.run do` instead of `do`, where `Id` is the identity monad.".into()),
+                    ];
+                    let text = MessagePart::render(&parts, &self.m);
+                    return Err(Ex::Error(self.structured_message(text, Msg::Parts(parts))));
                 }
             }
         }
@@ -246,6 +250,10 @@ impl<C: Core> Elab<C> {
         let arr = self.do_arrow(a, b);
         let m = self.m.new_mvar(arr, MKind::Natural);
         let ty = self.m.new_mvar(a, MKind::Natural);
+        let m_name = self.m.n("m");
+        self.m.set_mvar_user_name(self.mvar_id(m), m_name);
+        let result_name = self.m.n("α");
+        self.m.set_mvar_user_name(self.mvar_id(ty), result_name);
         Ok((MonadInfo { m, u, v }, ty))
     }
 
@@ -291,10 +299,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// `mkFreshResultType`: a fresh `α` of `m α`.
-    fn fresh_result_type(&mut self, ctx: &DoCtx<C>) -> Expr {
+    fn fresh_result_type(&mut self, ctx: &DoCtx<C>, user_name: &str) -> Expr {
         let l = self.m.st().lv.succ(ctx.mi.u);
         let s = self.m.st().sort(l);
-        self.m.new_mvar(s, MKind::Natural)
+        let ty = self.m.new_mvar(s, MKind::Natural);
+        let name = self.m.n(user_name);
+        self.m.set_mvar_user_name(self.mvar_id(ty), name);
+        ty
     }
 
     /// Lean's `mkArrow`.
@@ -505,7 +516,7 @@ impl<C: Core> Elab<C> {
     fn elab_as_syntactically_dead(&mut self, ctx: &DoCtx<C>, dec: DoCont<C>) -> R<()> {
         self.with_new_mctx_depth(|me| {
             let outer = me.m.lctx();
-            let ty = me.fresh_result_type(ctx);
+            let ty = me.fresh_result_type(ctx, "α");
             me.m.push_impl_detail(dec.name, ty, None, false);
             let ctx = DoCtx { liveness: CodeLiveness::DeadSyntactically, ..ctx.clone() };
             let saved = me.save_elab();
@@ -529,7 +540,7 @@ impl<C: Core> Elab<C> {
     /// result, or `e` is `pure` of a `PUnit`.
     fn mk_bind_unless_pure(&mut self, ctx: &DoCtx<C>, dec: DoCont<C>, e: Expr) -> R<Expr> {
         let (x, ety) = (dec.name, dec.ty);
-        let kty = self.fresh_result_type(ctx);
+        let kty = self.fresh_result_type(ctx, "kResultTy");
         let lctx = self.m.lctx();
         let r = (|| {
             let xf = self.m.push_binder(x, ety, None, BI::Default, false);

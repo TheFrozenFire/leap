@@ -194,7 +194,7 @@ impl<C: Core> Elab<C> {
     /// `ControlStack.mkBreak` / `mkContinue`.
     fn stack_jump(&mut self, ctx: &DoCtx<C>, layers: &[Layer], brk: bool, has_continue: bool) -> R<Expr> {
         let (m, inst) = self.stack_monad(ctx, layers)?;
-        let mut a = self.fresh_result_type(ctx);
+        let mut a = self.fresh_result_type(ctx, "α");
         if brk && has_continue {
             a = self.mk_const_app("Option", &[ctx.mi.u], &[a]);
         }
@@ -213,7 +213,7 @@ impl<C: Core> Elab<C> {
     fn stack_return(&mut self, ctx: &DoCtx<C>, layers: &[Layer], r: Expr) -> R<Expr> {
         let (m, inst) = self.stack_monad(ctx, layers)?;
         let rho = self.m.infer(r)?;
-        let delta = self.fresh_result_type(ctx);
+        let delta = self.fresh_result_type(ctx, "δ");
         let mg = self.monad_app(ctx, ctx.block_ty);
         let ex = self.mk_const_app("Except", &[ctx.mi.u, ctx.mi.v], &[rho, delta]);
         let mg2 = self.monad_app(ctx, ex);
@@ -441,10 +441,7 @@ impl<C: Core> Elab<C> {
             body = self.elab_do_catch(ctx, &fw, body, &c)?;
         }
         if let Some(fin) = fin {
-            let beta = self.fresh_result_type(ctx);
-            let beta_id = self.mvar_id(beta);
-            let beta_name = self.m.n("β");
-            self.m.set_mvar_user_name(beta_id, beta_name);
+            let beta = self.fresh_result_type(ctx, "β");
             self.register_hole_error(beta, &fin);
             let fail: DoK<C> = Rc::new(|_: &mut Self, _: &DoCtx<C>| err("This `do` block does not support `break`, `continue` or `return`."));
             let fail2 = fail.clone();
