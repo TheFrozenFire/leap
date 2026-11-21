@@ -844,55 +844,28 @@ impl<C: Core> Elab<C> {
     /// Lean's `cbv (at loc)?` (`evalCbv`): each location evaluated in its own run, at `*` the target and the
     /// hypotheses `getNondepPropHyps` gives.
     pub(super) fn tac_cbv(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        if self.scope_option("cbv.warning").as_deref() == Some("true") {
-            return err("cbv: the `cbv.warning` option is not supported natively yet");
-        }
+        self.cbv_usage_warning(stx, "cbv")?;
         let cbv = self.cbv_new()?;
-        let loc = stx.arg(1);
-        match self.expand_location(&loc) {
-            Some((hyps, target)) => {
-                for h in &hyps {
-                    let g = self.main_goal(goals)?;
-                    self.goal_type(g);
-                    let Some(n) = h.ident_name() else { return err("cbv at: hypothesis expected") };
-                    let Some((x, _)) = self.resolve_local(n) else { return err(format!("unknown hypothesis `{}`", self.m.st_ref().names.display(n))) };
-                    let x = self.m.fvar_id(x);
-                    self.cbv_at_local(&cbv, x, goals)?;
-                }
-                if target {
-                    self.cbv_at_target(&cbv, goals)?;
-                }
-                Ok(())
-            }
-            None => {
-                let g = self.main_goal(goals)?;
-                let wildcard = self.nondep_prop_hyps(g);
-                let mut worked = self.backtracking(goals, |me, gs| me.cbv_at_target(&cbv, gs)).is_ok();
-                let Ok(g) = self.main_goal(goals) else { return Ok(()) };
-                self.goal_type(g);
-                for x in self.m.ctx_fvars(self.m.lctx()).into_iter().rev() {
-                    if self.m.fdecl(x).impl_detail {
-                        continue;
-                    }
-                    worked |= self.backtracking(goals, |me, gs| {
-                        let root = me.m.st_ref().fvar_root(x);
-                        if !wildcard.iter().any(|&y| me.m.st_ref().fvar_root(y) == root) {
-                            return Ok(());
-                        }
-                        let g = me.main_goal(gs)?;
-                        me.goal_type(g);
-                        if !me.m.ctx_fvars(me.m.lctx()).contains(&x) {
-                            return err("cbv: hypothesis gone");
-                        }
-                        me.cbv_at_local(&cbv, x, gs)
-                    }).is_ok();
-                }
-                if !worked {
-                    return err("`cbv` failed");
-                }
-                Ok(())
-            }
+        let loc = self.expand_location(&stx.arg(1));
+        let wildcard = if matches!(loc, super::location::Location::Wildcard) {
+            let g = self.main_goal(goals)?;
+            Some(self.nondep_prop_hyps(g))
+        } else { None };
+        self.with_location(&loc, goals, |el, hyp, gs| match hyp {
+            Some(x) if wildcard.as_ref().is_some_and(|xs| !xs.iter().any(|&y|
+                el.m.st_ref().fvar_root(y) == el.m.st_ref().fvar_root(x))) => Ok(()),
+            Some(x) => el.cbv_at_local(&cbv, x, gs),
+            None => el.cbv_at_target(&cbv, gs),
+        }, |_, _| err("`cbv` failed"))
+    }
+
+    /// The warning the `cbv.warning` option enables.
+    fn cbv_usage_warning(&mut self, stx: &Syntax, tactic: &str) -> R<()> {
+        if self.scope_option("cbv.warning").as_deref() != Some("true") {
+            return Ok(());
         }
+        let msg = format!("The `{tactic}` usage warning option is enabled. Disable it by setting `set_option cbv.warning false`.");
+        self.log_at(stx, super::log::Severity::Warning, msg.into())
     }
 
     fn cbv_at_target(&mut self, cbv: &Cbv, goals: &mut Goals) -> R<()> {
@@ -918,10 +891,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `decide_cbv` (`evalDecideCbv`): `of_decide_eq_true` applied, then `cbvDecideGoal`.
-    pub(super) fn tac_decide_cbv(&mut self, goals: &mut Goals) -> R<()> {
-        if self.scope_option("cbv.warning").as_deref() == Some("true") {
-            return err("cbv: the `cbv.warning` option is not supported natively yet");
-        }
+    pub(super) fn tac_decide_cbv(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        self.cbv_usage_warning(stx, "decide_cbv")?;
         let cbv = self.cbv_new()?;
         self.main_goal(goals)?;
         let mut gs = vec![goals[0]];

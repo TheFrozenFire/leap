@@ -389,7 +389,7 @@ impl<C: Core> Elab<C> {
         let hname = h.ident_name().map(|n| self.m.st_ref().names.display(n).to_string()).unwrap_or_default();
         let x = self.elab_term(&h, None, true, true)?;
         let E::FVar(x) = self.m.st_ref().get(x) else { return err(format!("Hypothesis `{hname}` not found")) };
-        let (ty, val) = (self.m.fdecl(x).ty, self.m.fdecl(x).val);
+        let (ty, val) = (self.m.fdecl(x).ty, self.m.fdecl(x).visible_value());
         let ty_part = stx.arg(2);
         if ty_part.nargs() == 2 {
             let kind = Self::guard_match_kind(&ty_part.arg(0))?;
@@ -439,40 +439,10 @@ impl<C: Core> Elab<C> {
         }
         let names: Vec<String> = cs.iter().map(|&c| self.m.st_ref().names.display(c).to_string()).collect();
         let names = format!("#[{}]", names.join(", "));
-        match self.expand_location(&stx.arg(2)) {
-            Some((hyps, target)) => {
-                for h in &hyps {
-                    let g = self.main_goal(goals)?;
-                    self.goal_type(g);
-                    let Some(n) = h.ident_name() else { return err("delta at: hypothesis expected") };
-                    let Some((x, _)) = self.resolve_local(n) else { return err(format!("unknown hypothesis `{}`", self.m.st_ref().names.display(n))) };
-                    let x = self.m.fvar_id(x);
-                    self.delta_local(&cs, &names, x, goals)?;
-                }
-                if target {
-                    self.delta_target(&cs, &names, goals)?;
-                }
-            }
-            None => {
-                let mut worked = self.backtracking(goals, |me, gs| me.delta_target(&cs, &names, gs)).is_ok();
-                let Ok(g) = self.main_goal(goals) else { return Ok(()) };
-                self.goal_type(g);
-                for x in self.m.ctx_fvars(self.m.lctx()).into_iter().rev() {
-                    if self.m.fdecl(x).impl_detail {
-                        continue;
-                    }
-                    worked |= self.backtracking(goals, |me, gs| {
-                        let g = me.main_goal(gs)?;
-                        me.goal_type(g);
-                        me.delta_local(&cs, &names, x, gs)
-                    }).is_ok();
-                }
-                if !worked {
-                    return err(format!("tactic 'delta' failed, did not delta reduce {names}"));
-                }
-            }
-        }
-        Ok(())
+        self.with_location(&self.expand_location(&stx.arg(2)), goals, |el, hyp, gs| match hyp {
+            Some(x) => el.delta_local(&cs, &names, x, gs),
+            None => el.delta_target(&cs, &names, gs),
+        }, |_, _| err(format!("tactic 'delta' failed, did not delta reduce {names}")))
     }
 
     /// Lean's `deltaTarget`: the main target delta-expanded (`replaceTargetDefEq`), or an error if unchanged.
@@ -583,26 +553,14 @@ impl<C: Core> Elab<C> {
     /// `change t (at h)?` and `show t`: the target (or `h`'s type) replaced by a definitionally
     /// equal `t`, whose holes it fills.
     pub(super) fn tac_change(&mut self, t_stx: &Syntax, loc: &Syntax, goals: &mut Goals) -> R<()> {
+        self.with_location(&self.expand_location(loc), goals, |el, hyp, gs| el.change_at(t_stx, hyp, gs),
+            |_, _| err("'change' tactic failed"))
+    }
+
+    fn change_at(&mut self, t_stx: &Syntax, hyp: Option<u32>, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let target = self.goal_type(g);
-        let hyps: Vec<u32> = match self.expand_location(loc) {
-            Some((hs, false)) => {
-                let mut out = Vec::new();
-                for h in &hs {
-                    let Some(n) = h.ident_name() else { return err("change at: hypothesis expected") };
-                    let Some((x, _)) = self.resolve_local(n) else { return err("change at: unknown hypothesis") };
-                    out.push(self.m.fvar_id(x));
-                }
-                out
-            }
-            Some((hs, true)) if hs.is_empty() => Vec::new(),
-            _ => return err("change: one hypothesis or the target expected"),
-        };
-        let old = match hyps.as_slice() {
-            [] => target,
-            [h] => self.m.fdecl(*h).ty,
-            _ => return err("change: one location expected"),
-        };
+        let old = hyp.map_or(target, |x| self.m.fdecl(x).ty);
         // Lean's `elabChange`: `runTermElab` synthesizes everything (tactic blocks included) after
         // unifying with the old type, retried once after synthesizing with postponement.
         let t = self.with_synthesize(|el| {
@@ -624,8 +582,8 @@ impl<C: Core> Elab<C> {
             return err(format!("change: {} is not definitionally equal to {}", self.show(t), self.show(old)));
         }
         let t = self.m.instantiate_mvars(t);
-        match hyps.as_slice() {
-            [] => {
+        match hyp {
+            None => {
                 let target = self.m.instantiate_mvars(target);
                 if target != t {
                     let ng = self.new_goal_of(g, t);
@@ -635,8 +593,7 @@ impl<C: Core> Elab<C> {
                     goals[0] = self.mvar_id(ng);
                 }
             }
-            [h] => goals[0] = self.change_local_decl(g, *h, t)?,
-            _ => unreachable!(),
+            Some(h) => goals[0] = self.change_local_decl(g, h, t)?,
         }
         Ok(())
     }
@@ -701,43 +658,24 @@ impl<C: Core> Elab<C> {
     /// Mathlib's `beta_reduce (at loc)?` (`runDefEqTactic` with `Core.betaReduce`, no defeq
     /// check): every head beta redex reduced, in the target or the hypotheses.
     pub(super) fn tac_beta_reduce(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let mut g = self.main_goal_pub(goals)?;
-        self.goal_type(g);
-        let loc = stx.arg(1);
-        let (hyps, target) = if loc.nargs() == 0 {
-            (Vec::new(), true)
-        } else {
-            match self.expand_location(&loc.arg(0)) {
-                Some((hs, t)) => {
-                    let mut xs = Vec::new();
-                    for h in &hs {
-                        let Some(n) = h.ident_name() else { return err("beta_reduce at: hypothesis expected") };
-                        let Some((x, _)) = self.resolve_local(n) else { return err("beta_reduce at: unknown hypothesis") };
-                        xs.push(self.m.fvar_id(x));
-                    }
-                    (xs, t)
-                }
-                None => (self.m.ctx_fvars(self.m.lctx()), true),
+        let opt = stx.arg(1);
+        let loc = if opt.nargs() == 0 { opt } else { opt.arg(0) };
+        self.with_location(&self.expand_location(&loc), goals, |el, hyp, gs| {
+            let g = el.main_goal_pub(gs)?;
+            let t = match hyp { Some(x) => el.m.fdecl(x).ty, None => el.goal_type(g) };
+            let t = el.m.instantiate_mvars(t);
+            let new = beta_reduce_all(el.m.st(), t);
+            if new != t {
+                gs[0] = if let Some(x) = hyp {
+                    el.replace_local_defeq(g, x, new)?.1
+                } else {
+                    let ng = el.new_goal_of(g, new);
+                    el.m.assign(g, ng);
+                    el.mvar_id(ng)
+                };
             }
-        };
-        for x in hyps {
-            self.goal_type(g);
-            let ty = self.m.fdecl(x).ty;
-            let ty = self.m.instantiate_mvars(ty);
-            let ty2 = beta_reduce_all(self.m.st(), ty);
-            if ty2 != ty {
-                g = self.replace_local_defeq(g, x, ty2)?.1;
-            }
-        }
-        if target {
-            let t = self.goal_type(g);
-            let t2 = beta_reduce_all(self.m.st(), t);
-            let ng = self.m.new_mvar(t2, MKind::SyntheticOpaque);
-            self.m.assign(g, ng);
-            g = self.mvar_id(ng);
-        }
-        goals[0] = g;
-        Ok(())
+            Ok(())
+        }, |_, _| err("beta_reduce failed"))
     }
 
     /// `by_cases h : p`: `open Classical in refine (dite p (fun h => ?pos) (fun h => ?neg))`.
@@ -997,19 +935,9 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_generalize(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         self.goal_type(g);
-        let hyps: Vec<u32> = match self.expand_location(&stx.arg(2)) {
-            _ if stx.arg(2).nargs() == 0 => Vec::new(),
-            Some((hs, _)) => {
-                let mut out = Vec::new();
-                for h in &hs {
-                    let Some(n) = h.ident_name() else { return err("generalize at: hypothesis expected") };
-                    let Some((x, _)) = self.resolve_local(n) else { return err("generalize at: unknown hypothesis") };
-                    out.push(self.m.fvar_id(x));
-                }
-                out
-            }
-            // `at *`: every hypothesis (`getLocalHyps`).
-            None => self.m.ctx_fvars(self.m.lctx()),
+        let hyps = match self.expand_location(&stx.arg(2)) {
+            super::location::Location::Targets(hs, _) => hs.iter().map(|h| self.location_fvar(h)).collect::<R<Vec<_>>>()?,
+            super::location::Location::Wildcard => self.local_hyps(),
         };
         let mut args = Vec::new();
         for (i, a) in stx.arg(1).args().iter().enumerate() {
