@@ -27,6 +27,7 @@ struct RecCall {
     callee: usize,
     args: Vec<Expr>,
     lctx: crate::meta::Ctx,
+    reference: Syntax,
 }
 
 /// How a call relates to a measure (Lean's `GuessLexRel`).
@@ -169,7 +170,7 @@ impl<C: Core> Elab<C> {
             let ys = xs[..perms.num_fixed].to_vec();
             let param = xs[perms.num_fixed];
             let mut out = Vec::new();
-            self.with_rec_apps(unary.name, perms.num_fixed, param, body, &mut |me, param, args| {
+            self.with_rec_apps(unary.name, perms.num_fixed, param, body, &mut |me, param, args, reference| {
                 if args.len() < perms.num_fixed + 1 {
                     return err("Insufficient arguments in recursive call");
                 }
@@ -178,7 +179,7 @@ impl<C: Core> Elab<C> {
                 let Some((callee, cargs)) = me.args_unpack(ap, arg) else { return err("Cannot unpack arg") };
                 let params = build_args(&perms.perms[caller], &ys, &params);
                 let cargs = build_args(&perms.perms[callee], &ys, &cargs);
-                out.push(RecCall { caller, params, callee, args: cargs, lctx: me.m.lctx() });
+                out.push(RecCall { caller, params, callee, args: cargs, lctx: me.m.lctx(), reference });
                 Ok(())
             })?;
             Ok(out)
@@ -188,9 +189,18 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `withRecApps`: `k` at every saturated call of `f`, with `param` refined through matchers.
-    fn with_rec_apps(&mut self, f: Name, fixed: usize, param: Expr, e: Expr, k: &mut dyn FnMut(&mut Self, Expr, &[Expr]) -> R<()>) -> R<()> {
+    fn with_rec_apps(&mut self, f: Name, fixed: usize, param: Expr, e: Expr, k: &mut dyn FnMut(&mut Self, Expr, &[Expr], Syntax) -> R<()>) -> R<()> {
         if !self.mentions_any(e, &[f]) {
             return Ok(());
+        }
+        let mut e = e;
+        let mut reference = Syntax::missing();
+        while let E::MData(kv, body) = self.m.st_ref().get(e) {
+            let key = self.m.n("_recApp");
+            if let Some(crate::expr::KVal::Syntax(stx)) = self.m.st_ref().kv_get(kv, key).cloned() {
+                reference = stx.to_syntax(&mut self.m.st().names);
+            }
+            e = body;
         }
         match self.m.st_ref().get(e) {
             E::Lam(x, bi, d, b) | E::Pi(x, bi, d, b) => {
@@ -212,8 +222,8 @@ impl<C: Core> Elab<C> {
                 self.m.set_lctx(saved);
                 r
             }
-            E::MData(_, b) | E::Proj(_, _, b) => self.with_rec_apps(f, fixed, param, b, k),
-            E::Const(c, _) if c == f => self.with_rec_apps_rec(f, fixed, param, e, k),
+            E::Proj(_, _, b) => self.with_rec_apps(f, fixed, param, b, k),
+            E::Const(c, _) if c == f => self.with_rec_apps_rec(f, fixed, param, e, reference, k),
             E::App(..) => {
                 if let Some(ma) = self.match_matcher_app(e, true)
                     && let Some(alt_params) = self.matcher_app_refine_through(&ma, param)
@@ -245,7 +255,7 @@ impl<C: Core> Elab<C> {
                     self.with_rec_apps(f, fixed, param, a, k)?;
                 }
                 if self.m.st_ref().const_name(h) == Some(f) {
-                    self.with_rec_apps_rec(f, fixed, param, e, k)
+                    self.with_rec_apps_rec(f, fixed, param, e, reference, k)
                 } else {
                     self.with_rec_apps(f, fixed, param, h, k)
                 }
@@ -254,7 +264,7 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn with_rec_apps_rec(&mut self, f: Name, fixed: usize, param: Expr, e: Expr, k: &mut dyn FnMut(&mut Self, Expr, &[Expr]) -> R<()>) -> R<()> {
+    fn with_rec_apps_rec(&mut self, f: Name, fixed: usize, param: Expr, e: Expr, reference: Syntax, k: &mut dyn FnMut(&mut Self, Expr, &[Expr], Syntax) -> R<()>) -> R<()> {
         let (_, args) = self.m.st_ref().app_args(e);
         if args.len() < fixed + 1 {
             let t = self.m.infer(e)?;
@@ -266,9 +276,111 @@ impl<C: Core> Elab<C> {
                 Ok::<_, crate::meta::Ex>(eta)
             })();
             self.m.set_lctx(saved);
-            return self.with_rec_apps(f, fixed, param, r?, k);
+            return self.with_rec_apps(f, fixed, param, r?, &mut |me, param, args, _| {
+                k(me, param, args, reference.clone())
+            });
         }
-        k(self, param, &args)
+        k(self, param, &args, reference)
+    }
+
+    fn rec_call_position(&self, reference: &Syntax) -> String {
+        let Some(start) = reference.head_pos() else { return String::new() };
+        let pos = |offset| {
+            let offset = offset as usize;
+            let line = self.file_lines.partition_point(|&start| start as usize <= offset).saturating_sub(1);
+            let start = self.file_lines[line] as usize;
+            let column = self.parser_view.as_ref().and_then(|view| view.src.get(start..offset))
+                .map_or(offset - start, |text| text.chars().count());
+            (line + 1, column)
+        };
+        let (line, column) = pos(start);
+        let mut result = format!("{line}:{column}");
+        if let Some(end) = reference.tail_end() {
+            let (last, end_column) = pos(end);
+            if line == last {
+                result.push_str(&format!("-{end_column}"));
+            } else {
+                result.push_str(&format!("-{last}:{end_column}"));
+            }
+        }
+        result
+    }
+
+    /// Lean's `GuessLex.explainFailure`: the relations already tried by
+    /// the lexicographic search, leaving the uninspected entries marked.
+    fn explain_measure_failure(
+        &mut self, preds: &[PreDef], measures: &[Vec<BasicMeasure>], calls: &[RecCall],
+        results: &[rustc_hash::FxHashMap<(usize, usize), Rel>],
+    ) -> R<String> {
+        use std::fmt::Write;
+        let mut footer = String::new();
+        let mut abbreviated = 0;
+        let lctx = self.m.lctx();
+        let mut headers = Vec::new();
+        for group in measures {
+            let mut names = Vec::new();
+            for measure in group {
+                let (_, body) = self.lambda_telescope(measure.fn_);
+                let label = if super::super::lean_meta::in_file_build() { self.pretty_hint_term(body) } else { Ok(self.show(body)) };
+                self.m.set_lctx(lctx);
+                let label = label?;
+                if label.chars().count() > 5 {
+                    abbreviated += 1;
+                    writeln!(footer, "#{abbreviated}: {label}").unwrap();
+                    names.push(format!("#{abbreviated}"));
+                } else {
+                    names.push(label);
+                }
+            }
+            headers.push(names);
+        }
+        let rel = |matrix: &rustc_hash::FxHashMap<_, _>, i, j| {
+            match matrix.get(&(i, j)) {
+                None => "_",
+                Some(Rel::Lt) => "<",
+                Some(Rel::Eq) => "=",
+                Some(Rel::Le) => "≤",
+                Some(Rel::NoIdea) => "?",
+            }.to_owned()
+        };
+        let mut out = "The basic measures relate at each recursive call as follows:\n(<, ≤, =: relation proved, ? all proofs failed, _: no proof attempted)\n".to_owned();
+        if preds.len() == 1 {
+            let mut table = vec![vec![String::new()]];
+            table[0].extend(headers[0].iter().cloned());
+            for (idx, (call, matrix)) in calls.iter().zip(results).enumerate() {
+                let mut row = vec![format!("{}) {}", idx + 1, self.rec_call_position(&call.reference))];
+                row.extend((0..headers[0].len()).map(|i| rel(matrix, i, i)));
+                table.push(row);
+            }
+            out.push_str(&format_measure_table(&table));
+        } else {
+            for (call, matrix) in calls.iter().zip(results) {
+                let names = &self.m.st_ref().names;
+                writeln!(out, "Call from {} to {} at {}:", names.display(preds[call.caller].name),
+                    names.display(preds[call.callee].name), self.rec_call_position(&call.reference)).unwrap();
+                let caller = &headers[call.caller];
+                let callee = &headers[call.callee];
+                let mut table = vec![vec![String::new()]];
+                table[0].extend(caller.iter().cloned());
+                if call.caller == call.callee {
+                    let mut row = vec![String::new()];
+                    row.extend((0..caller.len()).map(|i| rel(matrix, i, i)));
+                    table.push(row);
+                } else {
+                    for (j, name) in callee.iter().enumerate() {
+                        let mut row = vec![name.clone()];
+                        row.extend((0..caller.len()).map(|i| rel(matrix, i, j)));
+                        table.push(row);
+                    }
+                }
+                writeln!(out, "{}", format_measure_table(&table)).unwrap();
+            }
+        }
+        if !footer.is_empty() {
+            out.push_str("\n\n");
+            out.push_str(&footer);
+        }
+        Ok(out)
     }
 
     /// Lean's `filterSubsumed`.
@@ -483,7 +595,7 @@ impl<C: Core> Elab<C> {
                 self.m.mk_lambda(&params, body)
             })();
             self.m.set_lctx(saved);
-            out.push(TerminationMeasure { structural: false, fn_: r? });
+            out.push(TerminationMeasure { structural: false, fn_: r?, ref_: crate::syntax::Syntax::missing() });
         }
         Ok(out)
     }
@@ -589,11 +701,35 @@ impl<C: Core> Elab<C> {
                 }
             }
             let Some((mi, rest)) = found else {
-                return err("Could not find a decreasing measure. Please use `termination_by` to specify a decreasing measure.");
+                let explanation = self.explain_measure_failure(preds, &measuress, &rcs, &cache)?;
+                return err(format!("Could not find a decreasing measure.\n{explanation}\nPlease use `termination_by` to specify a decreasing measure."));
             };
             acc.push(measures.remove(mi));
             todo = rest;
         }
         self.to_termination_measures(preds, perms, &param_names, &measuress, &acc)
     }
+}
+
+/// Lean's `formatTable`: the first column is left-aligned, the others right-aligned.
+fn format_measure_table(rows: &[Vec<String>]) -> String {
+    use std::fmt::Write;
+    let mut widths = vec![0; rows[0].len()];
+    for row in rows {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = (*width).max(cell.chars().count());
+        }
+    }
+    let mut table = String::new();
+    for (row_index, row) in rows.iter().enumerate() {
+        if row_index > 0 { table.push('\n'); }
+        for (column, (cell, width)) in row.iter().zip(&widths).enumerate() {
+            if column == 0 {
+                write!(table, "{cell:<width$}", width = *width).unwrap();
+            } else {
+                write!(table, " {cell:>width$}", width = *width).unwrap();
+            }
+        }
+    }
+    table
 }

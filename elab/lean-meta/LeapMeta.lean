@@ -327,6 +327,7 @@ inductive NativeMsg where
   | hint (s : String)
   | exprArray (es : Array Expr)
   | optionalExprArray (es : Array (Option Expr))
+  | captured (data : MessageData)
   | syntaxValue (stx : Syntax)
   | autoImplicitFailure (name : Name) (expected : String)
 
@@ -362,6 +363,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .hint s => pure (.hint' s)
   | .exprArray es => pure (es : MessageData)
   | .optionalExprArray es => pure (Lean.toMessageData es)
+  | .captured data => pure data
   | .syntaxValue stx => pure (Lean.toMessageData stx)
   | .autoImplicitFailure id expected => mkAutoImplicitFailureHint id expected
 
@@ -461,8 +463,8 @@ inductive PendingOut where
 
 /-- The lexical reader fields a native elaborator inherits when called by Lean. -/
 def termReaderFields (t : Term.Context) (c : Core.Context) :
-    Option Name × List OpenDecl × MacroStack × Array Term.FixedTermElabRef :=
-  (t.declName?, c.openDecls, t.macroStack, t.fixedTermElabs)
+    Option Name × List OpenDecl × MacroStack × Array Term.FixedTermElabRef × Bool :=
+  (t.declName?, c.openDecls, t.macroStack, t.fixedTermElabs, t.saveRecAppSyntax)
 
 /-- The synthetic metavariables pending in `ts` (`Term.State.pendingMVars`), in registration order. -/
 def pendingOuts (ts : Term.State) : Array PendingOut :=
@@ -517,6 +519,7 @@ structure FrameSpec where
   mayPostpone : Bool
   errToSorry : Bool
   heedElabAsElim : Bool
+  saveRecAppSyntax : Bool
   inPattern : Bool
   isNoncomputableSection : Bool
   isMetaSection : Bool
@@ -582,9 +585,9 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (macroStack : MacroStack) (fixedTermElabs : Array Term.FixedTermElabRef) (scopeHeader : String) (includedVars omittedVars : List Name)
     (outerScopes : List Command.Scope) (recDepth : Nat) (maxRecDepth? : Option Nat)
     (postponed : Array Meta.PostponedEntry)
-    (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting checkDeprecated : Bool) : FrameSpec :=
+    (mayPostpone errToSorry heedElabAsElim saveRecAppSyntax inPattern isNoncomputableSection isMetaSection isPublic expose isExporting checkDeprecated : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
-    mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
+    mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, saveRecAppSyntax, inPattern,
     isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth?, postponed, checkDeprecated }
 
 def postponedFromArray (entries : Array Meta.PostponedEntry) : PersistentArray Meta.PostponedEntry :=
@@ -657,7 +660,7 @@ def FrameSpec.termContext (s : FrameSpec) : Term.Context :=
   let sectionFVars := s.sectionFVars.foldl (init := {}) fun m (n, e) => m.insert n e
   { declName? := s.declName?, macroStack := s.macroStack, fixedTermElabs := s.fixedTermElabs,
     mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
-    heedElabAsElim := s.heedElabAsElim, inPattern := s.inPattern, implicitLambda := !s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
+    heedElabAsElim := s.heedElabAsElim, saveRecAppSyntax := s.saveRecAppSyntax, inPattern := s.inPattern, implicitLambda := !s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
     isMetaSection := s.isMetaSection, sectionVars, sectionFVars, checkDeprecated := s.checkDeprecated
     autoBoundImplicitContext := s.autoBoundVars?.map fun xs =>
       { autoImplicitEnabled := autoImplicit.get s.opts, boundVariables := xs.toPArray' } }
@@ -673,6 +676,13 @@ def auxDecls (lctx : LocalContext) : Array (FVarId × Name) :=
   (lctx.auxDeclToFullName : Std.TreeMap FVarId Name _).foldl (init := #[]) fun acc x n => acc.push (x, n)
 
 /-- What a run leaves: its value, or the exception it threw with the states it threw in, and those states. -/
+structure NativeDiagnostics where
+  unfolded : Array (Name × Nat)
+  axioms : Array (Name × Nat)
+  heuristics : Array (Name × Nat)
+  instances : Array (Name × Nat)
+  pending : Array (Expr × MessageData)
+
 structure Out (α : Type) where
   result : Except Exception α
   env : Environment
@@ -684,7 +694,7 @@ structure Out (α : Type) where
   own where it ran the code. -/
   infoTrees : Array Elab.InfoTree
   postponed : Array Meta.PostponedEntry
-  reduction? : Option (Array (Name × Nat) × Array (Name × Nat)) := none
+  diagnostics? : Option NativeDiagnostics := none
 
 private structure FrontendProfile where
   startTime : Float
@@ -759,13 +769,18 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
     let collect (counters : PHashMap Name Nat) :=
       counters.foldl (fun acc name count => acc.push (name, count)) #[]
     let diag := ms.diag
-    let reduction? := if diag.unfoldCounter.isEmpty && diag.unfoldAxiomCounter.isEmpty then none
-      else some (collect diag.unfoldCounter, collect diag.unfoldAxiomCounter)
+    let diagnostics? :=
+      if diag.unfoldCounter.isEmpty && diag.unfoldAxiomCounter.isEmpty && diag.heuristicCounter.isEmpty &&
+         diag.instanceCounter.isEmpty && diag.synthPendingFailures.isEmpty then none
+      else some {
+        unfolded := collect diag.unfoldCounter, axioms := collect diag.unfoldAxiomCounter
+        heuristics := collect diag.heuristicCounter, instances := collect diag.instanceCounter
+        pending := diag.synthPendingFailures.foldl (fun acc type msg => acc.push (type, msg)) #[] }
     return {
       result, env := cs.env, mctx := ms.mctx, nextMacroScope := cs.nextMacroScope, levelNames := ts.levelNames,
       pending := pendingOuts ts,
       infoTrees := cs.infoState.trees.toArray.map (·.substitute cs.infoState.assignment),
-      postponed := ms.postponed.toArray, reduction? }
+      postponed := ms.postponed.toArray, diagnostics? }
   | .error e =>
     return {
       result := .error (.error .missing (toString e)), env := s.env, mctx := s.mctx,
@@ -1067,6 +1082,23 @@ def hintTerm (s : FrameSpec) (value : Expr) : IO (Out String) :=
     let stx ← withOptions (pp.mvars.set · false) <| PrettyPrinter.delab value
     pure (← PrettyPrinter.ppCategory `term stx).pretty
 
+def throwDefEqAttr (privateCheck : Bool) (lhs rhs : Expr) : MetaM Unit := do
+  let explanation := MessageData.ofLazyM (es := #[lhs, rhs]) do
+    let (lhs, rhs) ← addPPExplicitToExposeDiff lhs rhs
+    let msg := m!"Not a definitional equality: the left-hand side{indentExpr lhs}\nis \
+      not definitionally equal to the right-hand side{indentExpr rhs}"
+    if privateCheck then
+      return msg ++ .note m!"This theorem is exported from the current module. \
+        This requires that all definitions that need to be unfolded to prove this theorem must be exposed."
+    return msg
+  throwError explanation
+
+def throwInferredDefEqAttr (cause : MetaM Unit) (decl : Expr) : MetaM Unit := do
+  try cause
+  catch e =>
+    throwError m!"Theorem {decl.constName!} has a `rfl`-proof but could not be validated \
+      as a definitional equality:{indentD e.toMessageData}"
+
 def throwMutualCodomain (first lhs other rhs : Expr) : MetaM Unit := do
   withOptions (pp.sanitizeNames.set · false) do
     throwError m!"invalid mutual definition, result types must be in the same universe level, resulting type " ++
@@ -1117,20 +1149,22 @@ def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :
       (← addMessageContext (goalsToMessageData goals))
     msg.toString
 
-/-- Add a native Meta call's reduction events to the diagnostics of its Lean caller. -/
-def addNativeReductionDiagnostics (s : Meta.State) (unfolded axioms : Array (Name × Nat)) : Meta.State :=
+/-- Add native inference events to the diagnostics of its Lean caller. -/
+def addNativeDiagnostics (s : Meta.State) (events : NativeDiagnostics) : Meta.State :=
   let addCounts (m : PHashMap Name Nat) (counts : Array (Name × Nat)) :=
     counts.foldl (fun m (name, count) => m.insert name (count + (m.find? name).getD 0)) m
   { s with diag := {
-      s.diag with
-      unfoldCounter := addCounts s.diag.unfoldCounter unfolded
-      unfoldAxiomCounter := addCounts s.diag.unfoldAxiomCounter axioms } }
+      unfoldCounter := addCounts s.diag.unfoldCounter events.unfolded
+      unfoldAxiomCounter := addCounts s.diag.unfoldAxiomCounter events.axioms
+      heuristicCounter := addCounts s.diag.heuristicCounter events.heuristics
+      instanceCounter := addCounts s.diag.instanceCounter events.instances
+      synthPendingFailures := events.pending.foldl (fun m (type, msg) =>
+        if m.contains type then m else m.insert type msg) s.diag.synthPendingFailures } }
 
 /-- Report the native Meta state at the end of an elaboration scope with diagnostics enabled. -/
-def reportNativeReductionDiagnostics (s : FrameSpec) (unfolded axioms : Array (Name × Nat)) :
-    IO (Out Unit) :=
+def reportNativeDiagnostics (s : FrameSpec) (events : NativeDiagnostics) : IO (Out Unit) :=
   runFrame s do
-    modifyThe Meta.State fun state => addNativeReductionDiagnostics state unfolded axioms
+    modifyThe Meta.State fun state => addNativeDiagnostics state events
     Meta.reportDiag
 
 def simpLoopLinterEnabled (env : Environment) (opts : Options) : IO Bool := do
@@ -1247,6 +1281,13 @@ def rewriteConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover 
     let run := Tactic.elabRewriteConfig cfg
     let config ← run.run { elaborator := ``Tactic.evalRewriteSeq, recover } |>.run' { goals }
     return (config.transparency, config.offsetCnstrs, config.occs)
+
+def omegaConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (recover : Bool) :
+    IO (Out (Bool × Bool × Bool × Bool)) :=
+  runFrame s do
+    let run := Tactic.Omega.elabOmegaConfig cfg
+    let config ← run.run { elaborator := ``Tactic.Omega.evalOmega, recover } |>.run' { goals }
+    return (config.splitDisjunctions, config.splitNatSub, config.splitNatAbs, config.splitMinMax)
 
 def elabSimpConfig (s : FrameSpec) (cfg : Syntax) (goals : List MVarId) (kind : Tactic.SimpKind)
     (recover : Bool) : IO (Out (Simp.Config × Options)) :=
@@ -2790,6 +2831,11 @@ def equationOptions (env : Environment) (decl : Name) : Array (String × String)
 def queryEqns (s : FrameSpec) (decl : Name) : IO (Out (Option (Array Name))) :=
   runFrame s do Meta.getEqnsFor? decl
 
+/-- Install the equation attributes inferred by a native realization in its Lean caller's environment. -/
+def publishEquationTags (env : Environment) (strict backward : Array Name) : Environment :=
+  let env := strict.foldl (fun env n => defeqAttr.ext.addEntry (asyncDecl := n) env n) env
+  backward.foldl (fun env n => backwardDefeqAttr.ext.addEntry (asyncDecl := n) env n) env
+
 /-- Save equation-affecting options and enable the clique's realizations in elaboration order. -/
 def finishPreDefRealizations : Command.CommandElab := fun actions => Command.liftTermElabM do
   for action in actions.getArgs do
@@ -3010,6 +3056,14 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
 def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name)) (groups : Array (Array Name × Bool))
     (postpone : Bool) : Command.CommandElab := fun _ =>
   Command.liftCoreM <| compileDeclarations inlines impls groups postpone
+
+/-- Synchronous compilation in a recursive recovery attempt. A compilation error
+returns the discarded command result to the caller so it can restore the attempt. -/
+def compileRecoveryCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
+    (groups : Array (Array Name × Bool)) (postpone : Bool) : Command.CommandElab := fun _ =>
+  Command.liftCoreM do
+    try compileDeclarations inlines impls groups postpone
+    catch _ => throwUnsupportedSyntax
 
 /-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
 scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `addParserCategory` and the parser attributes add them;

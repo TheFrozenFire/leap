@@ -57,6 +57,21 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, f:
         added
     };
     super::env::added_constants(rt, &added, state);
+    if super::file_build() && !added.is_empty() {
+        use crate::record::{Record, Tag};
+        let realized_tag = |record: &Record| {
+            matches!(*record, Record::Tag(Tag::Defeq | Tag::BackwardDefeq, name) if added.contains(&name))
+        };
+        let (mut strict, mut backward) = (Vec::new(), Vec::new());
+        // Move only these declarations' pending tags into the frame where they were realized.
+        for record in rt.host.elab().new_entries.iter().filter(|record| realized_tag(record)) {
+            if let Record::Tag(tag, name) = *record {
+                if tag == Tag::Defeq { strict.push(name); } else { backward.push(name); }
+            }
+        }
+        super::env::publish_equation_tags(rt, state, &strict, &backward)?;
+        rt.host.elab().new_entries.retain(|record| !realized_tag(record));
+    }
     Ok(r)
 }
 
@@ -125,6 +140,9 @@ fn get_const_unfold_eqn_for_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> 
 }
 
 fn generate_eqns_in<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+    if !super::file_build() {
+        return rt.fallback(a);
+    }
     let name = native_name(&mut rt.host, a[0] as O);
     let state = a[4] as O;
     let env = unsafe { ctor_get(*cell_val(state), 0) };
@@ -192,5 +210,5 @@ pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over_typed("Lean.executeReservedNameAction", execute_reserved_name_action::<C>());
     rt.over_typed("Lean.Meta.getConstUnfoldEqnFor?", get_const_unfold_eqn_for::<C>());
     rt.over_typed("Lean.Meta.getUnfoldEqnFor?", get_unfold_eqn_for::<C>());
-    rt.over_typed("Lean.Elab.Eqns.getEqnsFor?", generate_eqns::<C>());
+    rt.over_typed("_private.Lean.Elab.PreDefinition.Eqns.0.Lean.Elab.Eqns.getEqnsFor?", generate_eqns::<C>());
 }

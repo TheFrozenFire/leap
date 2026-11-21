@@ -1023,7 +1023,8 @@ impl<C: Core> Elab<C> {
         self.level_names = self.scope.univs.clone();
 
         let mods = stx.arg(0);
-        let attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
+        let mut attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
+        self.mark_defeq_syntax(&val, &mut attrs);
         let undo = self.apply_scope_attrs();
         let termination = self.termination_hints(&val)?;
         let modifiers = super::predef::Modifiers {

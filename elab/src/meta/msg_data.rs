@@ -33,6 +33,8 @@ pub enum MsgData {
     /// `MessageData.hint'`.
     Hint(String),
     ExprArray(Vec<Expr>),
+    /// An error message that already owns its local context.
+    Captured(super::ErrMsg),
     /// `MessageData.tagged`.
     Tagged(Name, Box<MsgData>),
     /// An array of optional expression arguments.
@@ -107,7 +109,7 @@ impl MsgData {
             MsgData::OptionalExprArray(es) => out.extend(es.iter().flatten()),
             MsgData::Nest(_, m) | MsgData::Tagged(_, m) => m.roots(st, out),
             MsgData::Compose(ms) | MsgData::Note(ms) => ms.iter().for_each(|m| m.roots(st, out)),
-            MsgData::Text(_) | MsgData::ConstName(_) | MsgData::Name(_) | MsgData::Line | MsgData::Hint(_) | MsgData::Syntax(_) | MsgData::AutoImplicitFailure { .. } => {}
+            MsgData::Text(_) | MsgData::ConstName(_) | MsgData::Name(_) | MsgData::Line | MsgData::Hint(_) | MsgData::Captured(_) | MsgData::Syntax(_) | MsgData::AutoImplicitFailure { .. } => {}
         }
     }
 
@@ -115,6 +117,7 @@ impl MsgData {
     pub fn render(&self, show: &mut impl FnMut(Expr) -> String, names: &crate::name::Names, out: &mut String) {
         match self {
             MsgData::Text(s) => out.push_str(s),
+            MsgData::Captured(msg) => out.push_str(msg),
             MsgData::Expr(e) => out.push_str(&show(*e)),
             MsgData::InlineExpr(e) => {
                 out.push_str(" `");

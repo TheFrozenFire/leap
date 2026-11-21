@@ -73,9 +73,25 @@ struct Assumption {
     prf: Rc<Prf>,
 }
 
+/// Lean's `Lean.Meta.Omega.OmegaConfig`.
+#[derive(Clone, Copy)]
+pub(super) struct OmegaConfig {
+    pub split_disjunctions: bool,
+    pub split_nat_sub: bool,
+    pub split_nat_abs: bool,
+    pub split_min_max: bool,
+}
+
+impl Default for OmegaConfig {
+    fn default() -> Self {
+        Self { split_disjunctions: true, split_nat_sub: true, split_nat_abs: true, split_min_max: true }
+    }
+}
+
 /// The state of one `omega` run (Lean's `OmegaM` and `MetaProblem`).
 #[derive(Clone)]
 struct State {
+    config: OmegaConfig,
     atoms: Vec<Expr>,
     problem: Problem,
     /// The assumptions, in the order `Just::Assumption` refers to them.
@@ -381,7 +397,7 @@ impl<C: Core> Elab<C> {
             return Ok((i, Vec::new()));
         }
         st.atoms.push(e);
-        let facts = self.atom_facts(e)?;
+        let facts = self.atom_facts(st.config, e)?;
         Ok((st.atoms.len() - 1, facts))
     }
 
@@ -467,7 +483,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `analyzeAtom`: the facts a new atom brings.
-    fn atom_facts(&mut self, e: Expr) -> R<Vec<Expr>> {
+    fn atom_facts(&mut self, config: OmegaConfig, e: Expr) -> R<Vec<Expr>> {
         let mut facts = Vec::new();
         let (h, a) = self.head_args(e);
         let zero = self.int_expr(&Int::zero());
@@ -477,7 +493,7 @@ impl<C: Core> Elab<C> {
                 facts.push(self.oapp("Int.natCast_nonneg", &[inner]));
                 let (h2, a2) = self.head_args(inner);
                 match (h2.as_str(), a2.len()) {
-                    ("HSub.hSub", 6) => facts.push(self.oapp("Int.ofNat_sub_dichotomy", &[a2[4], a2[5]])),
+                    ("HSub.hSub", 6) if config.split_nat_sub => facts.push(self.oapp("Int.ofNat_sub_dichotomy", &[a2[4], a2[5]])),
                     ("Int.natAbs", 1) => {
                         facts.push(self.oapp("Int.le_natAbs", &[a2[0]]));
                         facts.push(self.oapp("Int.neg_le_natAbs", &[a2[0]]));
@@ -731,11 +747,11 @@ impl<C: Core> Elab<C> {
                 }
                 None => self.atom_lc(st, e),
             },
-            ("Min.min", 4) => {
+            ("Min.min", 4) if st.config.split_min_max => {
                 let rw = self.oapp("Int.min_def", &[a[2], a[3]]);
                 self.lc_rewrite(st, rw, depth)
             }
-            ("Max.max", 4) => {
+            ("Max.max", 4) if st.config.split_min_max => {
                 let rw = self.oapp("Int.max_def", &[a[2], a[3]]);
                 self.lc_rewrite(st, rw, depth)
             }
@@ -831,7 +847,7 @@ impl<C: Core> Elab<C> {
             ("Min.min", 4) => self.oapp("Int.ofNat_min", &[a[2], a[3]]),
             ("Max.max", 4) => self.oapp("Int.ofNat_max", &[a[2], a[3]]),
             ("Int.toNat", 1) => self.oapp("Int.toNat_eq_max", &[a[0]]),
-            ("Int.natAbs", 1) => self.oapp("Int.ofNat_natAbs", &[a[0]]),
+            ("Int.natAbs", 1) if st.config.split_nat_abs => self.oapp("Int.ofNat_natAbs", &[a[0]]),
             ("Fin.val", 2) => {
                 // Lean's `handleFinVal`.
                 let (fin, x) = (a[0], a[1]);
@@ -949,6 +965,10 @@ impl<C: Core> Elab<C> {
                 "Int" => Some(self.oapp("Int.emod_pos_of_not_dvd", &[a[2], a[3], h])),
                 _ => None,
             },
+            ("Prod.Lex", 6) => {
+                let theorem = self.oname("Prod.of_not_lex");
+                Some(self.app_m(theorem, &[h])?)
+            }
             ("Not", 1) => {
                 let d = self.classical(a[0]);
                 Some(self.oapp_l("Decidable.of_not_not", &[], &[a[0], d, h]))
@@ -1068,6 +1088,10 @@ impl<C: Core> Elab<C> {
                 Some(h2) => h2,
                 None => return Ok(0),
             },
+            ("Prod.Lex", 6) => {
+                let theorem = self.oname("Prod.of_lex");
+                self.app_m(theorem, &[h])?
+            }
             ("And", 2) => {
                 let l = self.mk_const_app("And.left", &[], &[a[0], a[1], h]);
                 let r = self.mk_const_app("And.right", &[], &[a[0], a[1], h]);
@@ -1087,7 +1111,7 @@ impl<C: Core> Elab<C> {
                 let d = self.classical(a[1]);
                 self.oapp_l("Decidable.and_or_not_and_not_of_iff", &[], &[a[0], a[1], d, h])
             }
-            ("Or", 2) => {
+            ("Or", 2) if st.config.split_disjunctions => {
                 // `List.insert`: a new disjunction goes first.
                 if !st.disjunctions.contains(&h) {
                     st.disjunctions.insert(0, h);
@@ -1158,6 +1182,79 @@ impl<C: Core> Elab<C> {
         })
     }
 
+    /// Lean's `formatErrorMessage` describes the uneliminated constraints.
+    fn omega_failure(&mut self, st: &State) -> R<()> {
+        const PREFIX: &str = "omega could not prove the goal:";
+        if self.discarding_errors != 0 {
+            return err(PREFIX);
+        }
+        if st.problem.constraints.is_empty() {
+            return err(concat!(
+                "omega could not prove the goal:\n",
+                "No usable constraints found. You may need to unfold definitions so `omega` can see\n",
+                "linear arithmetic facts about `Nat` and `Int`, which may also involve multiplication,\n",
+                "division, and modular remainder by constants.",
+            ));
+        }
+        let mut constraints: Vec<_> = st.problem.constraints.iter().collect();
+        constraints.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+        let mut mentioned = vec![false; st.atoms.len()];
+        for (coeffs, _) in &constraints {
+            for (i, coeff) in coeffs.iter().enumerate() {
+                if !coeff.is_zero() {
+                    mentioned[i] = true;
+                }
+            }
+        }
+        let ctx = self.m.lctx();
+        let mut next = 0;
+        let names: Vec<_> = mentioned.iter().map(|&used| used.then(|| loop {
+            let letter = (b'a' + (next % 26) as u8) as char;
+            let text = if next < 26 { letter.to_string() } else { format!("{letter}_{}", next / 26) };
+            next += 1;
+            let name = self.m.n(&text);
+            if self.resolve_global(name).is_empty() && self.m.ctx_find_name(ctx, name).is_none() {
+                break text;
+            }
+        })).collect();
+        let mut text = format!("{PREFIX}\na possible counterexample may satisfy the constraints\n");
+        for (coeffs, fact) in constraints {
+            let mut sum = String::new();
+            for (i, coeff) in coeffs.iter().enumerate() {
+                if coeff.is_zero() {
+                    continue;
+                }
+                if coeff.is_negative() {
+                    sum.push_str(if sum.is_empty() { "- " } else { " - " });
+                } else if !sum.is_empty() {
+                    sum.push_str(" + ");
+                }
+                let magnitude = coeff.abs();
+                if !magnitude.is_one() {
+                    sum.push_str(&format!("{magnitude}*"));
+                }
+                sum.push_str(names[i].as_deref().expect("a nonzero coefficient mentions its atom"));
+            }
+            use std::fmt::Write;
+            match (&fact.constraint.lo, &fact.constraint.hi) {
+                (None, None) => writeln!(text, "  {sum} is unconstrained"),
+                (None, Some(hi)) => writeln!(text, "  {sum} ≤ {hi}"),
+                (Some(lo), None) => writeln!(text, "  {sum} ≥ {lo}"),
+                (Some(lo), Some(hi)) if hi < lo => writeln!(text, "  ∅"),
+                (Some(lo), Some(hi)) => writeln!(text, "  {lo} ≤ {sum} ≤ {hi}"),
+            }.expect("writing to a string");
+        }
+        text.push_str("where");
+        let mut parts = vec![text.into()];
+        for (name, &expr) in names.iter().zip(&st.atoms) {
+            if let Some(name) = name {
+                parts.push(format!("\n {name} := ").into());
+                parts.push(expr.into());
+            }
+        }
+        self.throw_msg(crate::meta::msg_data::MsgData::Compose(parts))
+    }
+
     /// Lean's `omegaImpl`: close `g : False` from the facts, splitting disjunctions. The proof of a contradiction
     /// is over the atoms found when it is found (`atomsCoeffs`, `Coeffs.ofList` of the atom list).
     fn omega_impl(&mut self, mut st: State, g: u32, depth: u32) -> R<()> {
@@ -1199,7 +1296,7 @@ impl<C: Core> Elab<C> {
         // `splitDisjunction`.
         loop {
             if st.disjunctions.is_empty() {
-                return err("omega could not prove the goal");
+                return self.omega_failure(&st);
             }
             let h = st.disjunctions.remove(0);
             let s = self.m.save();
@@ -1297,7 +1394,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `omega`.
-    pub(super) fn tac_omega(&mut self, goals: &mut Goals) -> R<()> {
+    pub(super) fn tac_omega(&mut self, goals: &mut Goals, config: OmegaConfig) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         self.enter_goal(g);
         let main = self.false_or_by_contra(g)?;
@@ -1309,6 +1406,7 @@ impl<C: Core> Elab<C> {
         let g = self.mvar_id(fresh);
         let hyps: Vec<Expr> = self.local_hyps().into_iter().map(|x| self.m.st().fvar(x)).collect();
         let st = State {
+            config,
             atoms: Vec::new(),
             problem: Problem::default(),
             assumptions: Vec::new(),

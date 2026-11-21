@@ -505,7 +505,7 @@ impl<C: Core> Elab<C> {
             let dt = self.drop_unused_lets(dt);
             let name = match self.m.st_ref().get(d.expr) {
                 E::FVar(x) => {
-                    let n = self.m.fdecl(x).name;
+                    let n = self.m.local_name(self.m.lctx(), x);
                     self.inaccessible(n)
                 }
                 _ => {
@@ -617,8 +617,8 @@ impl<C: Core> Elab<C> {
             let mut wildcards = Vec::new();
             for &ix in &indices {
                 let w = match self.m.st_ref().get(ix) {
-                    E::FVar(x) if !self.m.st_ref().names.has_macro_scopes(self.m.fdecl(x).name) => {
-                        let n = self.m.fdecl(x).name;
+                    E::FVar(x) if !self.m.st_ref().names.has_macro_scopes(self.m.local_name(self.m.lctx(), x)) => {
+                        let n = self.m.local_name(self.m.lctx(), x);
                         Syntax::node(self.k.synthetic_hole, vec![Syntax::atom("?"), Syntax::ident(n)])
                     }
                     _ => Syntax::node(self.k.hole, vec![Syntax::atom("_")]),
@@ -717,7 +717,7 @@ impl<C: Core> Elab<C> {
             let body = self.m.kabstract(t, ix, &Occurrences::All)?;
             let name = match self.m.st_ref().get(ix) {
                 E::FVar(x) => {
-                    let n = self.m.fdecl(x).name;
+                    let n = self.m.local_name(self.m.lctx(), x);
                     self.inaccessible(n)
                 }
                 _ => {
@@ -875,7 +875,7 @@ impl<C: Core> Elab<C> {
             let (_, pvars) = self.collect_pattern_vars(&a.patterns)?;
             let mut names: Vec<Name> = Vec::new();
             for &y in ys.iter().rev() {
-                let mut n = self.m.fdecl(y).name;
+                let mut n = self.m.local_name(self.m.lctx(), y);
                 if names.contains(&n) || pvars.iter().any(|v| v.ident_name() == Some(n)) {
                     n = self.inaccessible(n);
                 }
@@ -1184,8 +1184,7 @@ impl<C: Core> Elab<C> {
         for &v in &vars {
             let (name, ty) = match self.m.st_ref().get(v) {
                 E::FVar(x) => {
-                    let d = self.m.fdecl(x);
-                    (d.name, d.ty)
+                    (self.m.local_name(lctx, x), self.m.fdecl(x).ty)
                 }
                 E::MVar(m) => {
                     let d = self.m.mdecl(m);
