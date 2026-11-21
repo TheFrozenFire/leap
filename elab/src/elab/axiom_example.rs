@@ -45,15 +45,19 @@ impl<C: Core> Elab<C> {
         self.effects.consts.push(added);
         self.m.set_hidden(&[]);
         let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
-        self.decl_attrs = true;
-        let applied = self.apply_decl_attrs(name, &attrs);
-        self.decl_attrs = false;
-        applied?;
-        // `elabAxiom`: an `@[extern]` axiom is compiled (its IR is the extern's).
-        if self.extern_decls.contains(&name) {
-            self.compile_later(&[name]);
-        }
-        Ok(())
+        let previous = std::mem::replace(&mut self.decl_attrs, true);
+        let result = (|| {
+            self.apply_decl_attrs_at(name, &attrs, false)?;
+            if self.extern_decls.contains(&name) {
+                self.compile_published(&[name])?;
+            }
+            self.add_markdown_doc(name, &mods)?;
+            self.apply_decl_attrs_at(name, &attrs, true)?;
+            self.finish_predef_realizations(&[super::decl::PreDefRealization::Enable(name)])
+        })();
+        self.decl_attrs = previous;
+        result?;
+        self.add_decl_binder_info(&d.arg(1), name, true)
     }
 
     /// The axiom's type and universe parameters from its signature `sig` (`declSig`).
@@ -124,6 +128,7 @@ impl<C: Core> Elab<C> {
         let matchers = self.module_matchers.len();
         let aux_lemmas = self.module_aux_lemmas.len();
         let aux_restore = self.aux_restore.len();
+        let namespaces = self.new_namespaces.len();
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
@@ -133,7 +138,13 @@ impl<C: Core> Elab<C> {
         let parent = std::mem::replace(&mut self.m, inner);
         // Outside the header and body, on the command's name generator, whose forks outlast the environment.
         let outer = std::mem::replace(&mut self.in_example, true);
-        let r = self.with_command_aux_names(|me| me.elab_declaration(&c, &vars));
+        // Added, given its attributes and compiled in the branch, as Lean adds an example in the environment it
+        // discards (`withoutModifyingEnv`): its messages (compiler traces) stay, its constants and code go with the branch.
+        let r = self.with_command_aux_names(|me| {
+            let r = me.elab_declaration(&c, &vars);
+            me.file_declaration_add(std::slice::from_ref(&c), &[name], false, r)
+        });
+        let r = r.and_then(|()| self.lean_meta_compile());
         self.freeze_info_trees();
         let inner = std::mem::replace(&mut self.m, parent);
         self.m.restore_realization(inner);
@@ -151,6 +162,10 @@ impl<C: Core> Elab<C> {
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
         self.aux_restore.truncate(aux_restore);
+        // The namespaces its auxiliary declarations registered go with it (those already exported stay visible).
+        for ns in self.new_namespaces.drain(namespaces..) {
+            self.file_namespaces.remove(&ns);
+        }
         self.aux_decls.clear();
         r.map(|_| ())
     }

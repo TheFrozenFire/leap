@@ -388,11 +388,11 @@ impl<C: Core> Elab<C> {
                     let saved = me.m.lctx();
                     let r = (|| {
                         let (xs, body) = me.lambda_telescope(alt);
-                        let (xs1, xs2) = xs.split_at(xs.len() - n_extra);
+                        let (xs1, xs2) = xs.split_at(xs.len().saturating_sub(n_extra));
                         let alt_type = me.m.infer(body)?;
                         for &x in xs2 {
                             if me.has_local(alt_type, x) {
-                                return err("inferMatchType: the type of an alternative depends on an extra argument");
+                                return err(format!("Type {} of alternative {} still depends on {}", me.show(alt_type), me.show(alt), me.show(x)));
                             }
                         }
                         me.m.mk_lambda(xs1, alt_type)
@@ -413,10 +413,18 @@ impl<C: Core> Elab<C> {
             },
             &mut |me, _, exp_alt_type, _, alt| {
                 let alt_type = me.m.infer(alt)?;
-                if !me.m.with_transparency(crate::meta::Transparency::Default, |m| m.is_def_eq(exp_alt_type, alt_type))? {
-                    return err("inferMatchType: the alternative's type needs rewriting by the match equations");
+                let eq = me.mk_eq(exp_alt_type, alt_type)?;
+                let proof = me.m.new_mvar(eq, crate::meta::MKind::SyntheticOpaque);
+                let goal = me.simp_match_target(me.mvar_id(proof))?;
+                if let Err(ex) = me.mvar_refl(goal) {
+                    if ex.is_runtime() { return Err(ex); }
+                    let printed = me.diagnostic_goals(&[goal]).map_err(crate::meta::Ex::error)?;
+                    let reference = me.get_ref().clone();
+                    me.log_at(&reference, crate::elab::log::Severity::Information,
+                        format!("Cannot close goal after splitting: {printed}").into())?;
+                    me.admit_goal(goal, true)?;
                 }
-                Ok(alt)
+                me.mk_app_m("Eq.mpr", &[proof, alt])
             },
             &mut |_, r| Ok(r.to_vec()),
         )

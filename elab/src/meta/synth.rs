@@ -309,7 +309,7 @@ impl Meta {
         if self.instance_check_may_assign(res) {
             let old_cfg = self.cfg;
             self.cfg.stuck_ex = false;
-            let ok = self.with_transparency(T::Default, |m| m.check(res));
+            let ok = self.check(res);
             self.cfg = old_cfg;
             if ok.is_err() {
                 return Ok(None);

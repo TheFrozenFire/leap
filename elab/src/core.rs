@@ -220,11 +220,20 @@ pub trait Core: 'static {
     fn set_assignment(&mut self, m: u32, v: Expr);
     fn lassignment(&self, m: u32) -> Option<Level>;
     fn is_lassignable(&self, m: u32) -> bool;
-    fn lassign_set(&mut self, m: u32, l: Level);
+    fn lassign_set(&mut self, m: u32, l: Level) { self.set_level_assignment(m, Some(l)) }
+    fn set_level_assignment(&mut self, m: u32, value: Option<Level>);
     fn get_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
     fn mctx_depth(&self) -> u32;
+    /// Enter `withIncRecDepth`: one level deeper, or the `maxRecDepth` error at the limit.
+    fn inc_rec_depth(&mut self) -> crate::meta::R<()>;
+    /// Leave a level `inc_rec_depth` entered.
+    fn dec_rec_depth(&mut self);
+    /// The current recursion depth (`Core.Context.currRecDepth`).
+    fn rec_depth(&self) -> u32;
+    /// Set the recursion depth, as a caller's context gives it.
+    fn set_rec_depth(&mut self, depth: u32);
     fn enter_depth_scope(&mut self) -> crate::meta::DepthScope;
     fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope);
     /// Change the current depth without saving or restoring metavariable state.
@@ -767,8 +776,8 @@ impl Core for Meta {
     fn is_lassignable(&self, m: u32) -> bool {
         Meta::is_lassignable(self, m)
     }
-    fn lassign_set(&mut self, m: u32, l: Level) {
-        Meta::lassign_set(self, m, l)
+    fn set_level_assignment(&mut self, m: u32, value: Option<Level>) {
+        Meta::set_level_assignment(self, m, value)
     }
     fn get_mvars(&mut self, e: Expr) -> Vec<u32> {
         Meta::get_mvars(self, e)
@@ -790,6 +799,22 @@ impl Core for Meta {
     }
     fn mctx_depth(&self) -> u32 {
         self.depth
+    }
+    fn inc_rec_depth(&mut self) -> crate::meta::R<()> {
+        if self.rec_depth >= self.opts.max_rec_depth {
+            return Err(crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
+        }
+        self.rec_depth += 1;
+        Ok(())
+    }
+    fn dec_rec_depth(&mut self) {
+        self.rec_depth -= 1;
+    }
+    fn rec_depth(&self) -> u32 {
+        self.rec_depth
+    }
+    fn set_rec_depth(&mut self, depth: u32) {
+        self.rec_depth = depth;
     }
     fn exit_depth(&mut self) {
         self.depth -= 1;

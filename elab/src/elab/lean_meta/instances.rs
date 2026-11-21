@@ -1,7 +1,7 @@
 //! The instances Lean code's environment adds to the module's, skipping the maps' shared branches.
 use super::{MetaHost, env::State};
 use crate::core::Core;
-use lean_rt::{interp::{Own, R, Rt}, obj::*};
+use lean_rt::{interp::{R, Rt}, obj::*};
 
 type H<C> = MetaHost<C>;
 
@@ -39,7 +39,7 @@ fn top_instances<C: Core>(rt: &mut Rt<H<C>>, env: O) -> R<Option<State>> {
 }
 
 /// `Leap.addedInstances (env₀) (env)` (both borrowed).
-fn added_instances<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+fn added_instances_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let (Some(top), Some(top0)) = (top_instances(rt, a[1] as O)?, top_instances(rt, a[0] as O)?) else {
         return Ok(lean_rt::prims::array::mk_array(&[]) as u64);
     };
@@ -49,7 +49,7 @@ fn added_instances<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 /// The instances (with priorities) the innermost scope of `env`'s instance extension has beyond `env0`'s (both
 /// borrowed): Lean code's new, local and activated ones (`Leap.addedInstances`).
 pub(super) fn added_since<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(crate::name::Name, u32)>> {
-    let arr = State(added_instances(rt, &[env0 as u64, env as u64])? as O);
+    let arr = State(added_instances_in(rt, &[env0 as u64, env as u64])? as O);
     let mut out = Vec::new();
     for i in 0..unsafe { array_size(arr.0) } {
         let p = unsafe { array_get(arr.0, i) };
@@ -59,8 +59,15 @@ pub(super) fn added_since<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<
     Ok(out)
 }
 
+lean_rt::prim! {
+    /// `Leap.addedInstances (env₀ env)`.
+    fn added_instances[C: Core](rt: H<C>, env0: Obj, env: Obj) -> Obj {
+        super::owned(added_instances_in(rt, &[env0.borrow().raw() as u64, env.borrow().raw() as u64]))
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("Leap.addedInstances", added_instances, Own::Borrow);
+    rt.over_typed("Leap.addedInstances", added_instances::<C>());
 }
 
 #[cfg(test)]
@@ -145,7 +152,7 @@ mod tests {
                     for depth0 in 0..=1 {
                         let env0 = with_stack(rt, &vec![top0; depth0]);
                         let expected = State(rt.call_borrowing(pure, &[env0.0 as u64, env.0 as u64]).unwrap() as O);
-                        let actual = State(added_instances(rt, &[env0.0 as u64, env.0 as u64]).unwrap() as O);
+                        let actual = State(added_instances_in(rt, &[env0.0 as u64, env.0 as u64]).unwrap() as O);
                         unsafe {
                             assert_eq!(array_size(expected.0), array_size(actual.0));
                             for i in 0..array_size(expected.0) {

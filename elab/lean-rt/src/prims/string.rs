@@ -597,10 +597,13 @@ crate::prim! {
     pub(crate) fn s_get_bang(rt, s: Ref, i: Ref) -> u32 {
         let s = bytes(s);
         let c = if i.is_scalar() && i.unbox() < s.len() { get_at(s, i.unbox()) } else { None };
-        Ok(c.unwrap_or_else(|| {
-            eprintln!("PANIC: Error: invalid `String.Pos` at `String.get!`");
-            DEFAULT_CHAR
-        }))
+        match c {
+            Some(c) => Ok(c),
+            None => {
+                super::io::eprintln(rt, "Error: invalid `String.Pos` at `String.get!`")?;
+                Ok(DEFAULT_CHAR)
+            }
+        }
     }
 }
 crate::prim! {

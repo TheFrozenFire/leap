@@ -217,7 +217,7 @@ impl<C: Core> Elab<C> {
     /// `evalTactic`: the tactic `stx` on `goals`, under its info node (`withTacticInfoContext`) with the unsolved
     /// goals before and after it.
     pub(super) fn eval_tactic(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        self.with_ref(stx, |me| me.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_tactic_core(stx, gs)))
+        self.with_ref(stx, |me| me.with_inc_rec_depth(|me| me.with_tactic_info(stx, stx.kind(), goals, |me, gs| me.eval_tactic_core(stx, gs))))
     }
 
     fn with_tactic_info(
@@ -1253,6 +1253,24 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// `MVarId.applyN`: `e` applied to exactly `n` new metavariables, its type then unified with the goal `g`'s target
+    /// (`isDefEqApply` with the approximations); the new metavariables, whether unification solved them or not.
+    pub(in crate::elab) fn apply_n(&mut self, g: u32, e: Expr, n: usize) -> R<Vec<u32>> {
+        let target = self.enter_goal(g);
+        let ety = self.m.infer(e)?;
+        let (ms, _, t) = self.meta_telescope(ety, n);
+        if ms.len() != n {
+            return err(format!("Applied type takes fewer than {n} arguments:\n  {}", self.show(t)));
+        }
+        if !self.approx_def_eq(t, target).unwrap_or(false) {
+            return err(format!("Type mismatch: target is\n  {}\nbut applied expression has type\n  {}\nafter applying {n} arguments.",
+                self.show(target), self.show(t)));
+        }
+        let v = self.m.st().beta(e, &ms);
+        self.m.assign(g, v);
+        Ok(ms.iter().map(|&m| self.mvar_id(m)).collect())
+    }
+
     pub(in crate::elab) fn apply_core_cfg(&mut self, g: u32, e: Expr, synth_assigned: bool) -> R<Goals> {
         let target = self.enter_goal(g);
         let ety = self.m.infer(e)?;
@@ -1479,7 +1497,7 @@ impl<C: Core> Elab<C> {
                 let text = format!("Type mismatch: Hypothesis `{}` has type\n  {}\nbut is expected to have type\n  {}\ndue to the provided type annotation",
                     self.show(fvar), self.show(original), self.show(annotated));
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::IntroAnnotation, args: vec![fvar, original, annotated] };
-                return Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())));
+                return Err(Ex::Error(self.structured_message(text, msg)));
             }
             let annotated = self.m.instantiate_mvars(annotated);
             let mut holes = self.m.get_mvars(annotated);

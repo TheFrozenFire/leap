@@ -14,6 +14,8 @@ pub enum Model {
     Opaque,
     /// A constructor with a runtime representation of its own.
     Constructor,
+    /// An axiom, whose meaning the extern gives.
+    Axiom,
 }
 
 /// How far an extern's implementation is known to meet its Lean model.
@@ -554,10 +556,10 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
         t("lean_nat_shiftr", "Nat.shiftRight", Definition, num::nat_shiftr()),
         t("lean_nat_sub", "Nat.sub", Definition, num::nat_sub()),
         t("lean_nat_lxor", "Nat.xor", Definition, num::nat_xor()),
-        t("lean_runtime_forget", "Runtime.forget", Opaque, sys::forget()),
-        t("lean_runtime_hold", "Runtime.hold", Opaque, sys::hold()),
-        t("lean_runtime_mark_multi_threaded", "Runtime.markMultiThreaded", Opaque, sys::mark_multi_threaded()),
-        t("lean_runtime_mark_persistent", "Runtime.markPersistent", Opaque, sys::runtime_mark_persistent()),
+        t("lean_runtime_forget", "Runtime.forget", Definition, sys::forget()),
+        t("lean_runtime_hold", "Runtime.hold", Definition, sys::hold()),
+        t("lean_runtime_mark_multi_threaded", "Runtime.markMultiThreaded", Definition, sys::mark_multi_threaded()),
+        t("lean_runtime_mark_persistent", "Runtime.markPersistent", Definition, sys::runtime_mark_persistent()),
         t("lean_st_ref_get", "ST.Prim.Ref.get", Opaque, sys::ref_get()),
         t("lean_st_ref_ptr_eq", "ST.Prim.Ref.ptrEq", Opaque, sys::ref_ptr_eq()),
         t("lean_st_ref_put", "ST.Prim.Ref.put", Opaque, sys::ref_put()),
@@ -691,7 +693,7 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
         t("lean_string_utf8_next_fast", "String.Pos.next", Definition, string::s_next_h()),
         t("lean_string_utf8_set", "String.Pos.set", Definition, string::s_pos_set()),
         t("lean_string_memcmp", "String.Slice.Pattern.Internal.memcmpStr", Definition, string::s_memcmp()),
-        t("lean_slice_hash", "String.Slice.hash", Opaque, string::slice_hash()),
+        t("lean_slice_hash", "String.Slice.hash", Definition, string::slice_hash()),
         t("lean_slice_dec_lt", "String.Slice.instDecidableLt", Definition, string::slice_lt()),
         t("lean_string_append", "String.append", Definition, string::s_append()),
         t("lean_string_utf8_at_end", "String.atEnd", Definition, string::s_at_end()),
@@ -911,11 +913,11 @@ pub fn table<H: Host>() -> Vec<Extern<H>> {
         t("lean_dbg_trace", "dbgTrace", Definition, sys::dbg_trace()),
         t("lean_dbg_trace_if_shared", "dbgTraceIfShared", Definition, sys::dbg_trace_if_shared()),
         t("lean_is_exclusive_obj", "isExclusiveUnsafe", Opaque, sys::is_exclusive_obj()),
-        t("lean_is_scalar", "isScalarObj", Opaque, sys::is_scalar_obj()),
+        t("lean_is_scalar", "isScalarObj", Axiom, sys::is_scalar_obj()),
         t("lean_uint64_mix_hash", "mixHash", Opaque, num::mix_hash()),
         t("lean_panic_fn_borrowed", "panicCore", Definition, sys::panic_fn()),
         t("lean_ptr_addr", "ptrAddrUnsafe", Opaque, sys::ptr_addr()),
-        t("lean_sorry", "sorryAx", Opaque, sys::sorry()),
+        t("lean_sorry", "sorryAx", Axiom, sys::sorry()),
         t("lean_strict_and", "strictAnd", Definition, num::strict_and()),
         t("lean_strict_or", "strictOr", Definition, num::strict_or()),
         t("lean_io_timeit", "timeit", Opaque, io::timeit()),

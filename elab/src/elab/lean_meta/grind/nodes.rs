@@ -28,17 +28,22 @@ fn lean_option(value: Option<O>) -> O {
     }
 }
 
-fn find<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(lean_option(entry(a[0] as O, a[1] as O)) as u64)
+lean_rt::prim! {
+    fn find[C: Core](rt: H<C>, map: Ref, expr: Ref) -> Obj {
+        Ok(unsafe { Obj::from_raw(lean_option(entry(map.raw(), expr.raw()))) })
+    }
 }
 
-fn contains<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(u64::from(entry(a[0] as O, a[1] as O).is_some()))
+lean_rt::prim! {
+    fn contains[C: Core](rt: H<C>, map: Ref, expr: Ref) -> bool {
+        Ok(entry(map.raw(), expr.raw()).is_some())
+    }
 }
 
-fn insert<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (map, key, value) = (a[0] as O, a[1] as O, a[2] as O);
-    insert_entry(map, key, value).map(|map| map as u64)
+lean_rt::prim! {
+    fn insert[C: Core](rt: H<C>, map: Obj, key: Obj, value: Obj) -> Obj {
+        insert_entry(map.into_raw(), key.into_raw(), value.into_raw()).map(|map| unsafe { Obj::from_raw(map) })
+    }
 }
 
 /// Insert an owned key and value into an owned E-graph map.
@@ -54,32 +59,41 @@ pub(super) fn equal_roots(map: O, lhs: O, rhs: O) -> bool {
     lhs == rhs || root(map, lhs).is_some_and(|l| root(map, rhs) == Some(l))
 }
 
-fn hash_root<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(root_hash(a[0] as O, a[1] as O))
+lean_rt::prim! {
+    fn hash_root[C: Core](rt: H<C>, map: Ref, expr: Ref) -> u64 {
+        Ok(root_hash(map.raw(), expr.raw()))
+    }
 }
 
-fn same_root<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    Ok(u64::from(equal_roots(a[0] as O, a[1] as O, a[2] as O)))
+lean_rt::prim! {
+    fn same_root[C: Core](rt: H<C>, map: Ref, lhs: Ref, rhs: Ref) -> bool {
+        Ok(equal_roots(map.raw(), lhs.raw(), rhs.raw()))
+    }
 }
 
-fn get_node<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    unsafe {
-        let state = ctor_get(a[0] as O, 0);
-        let Some(node) = entry(ctor_get(state, 1), a[1] as O) else {
-            return rt.fallback(a); // throwNonInternalizedExpr builds the diagnostic in MetaM.
-        };
-        inc(node);
-        Ok(lean_rt::prims::sys::io_ok(node) as u64)
+lean_rt::prim! {
+    /// `Goal.getENode (goal) (e)` in `MetaM`.
+    fn get_node[C: Core](rt: H<C>, goal: Ref, e: Obj, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
+        unsafe {
+            let state = ctor_get(goal.raw(), 0);
+            let Some(node) = entry(ctor_get(state, 1), e.borrow().raw()) else {
+                // throwNonInternalizedExpr builds the diagnostic in MetaM.
+                let a = [goal, e.borrow(), ctx, sref, cctx, csref].map(|x| x.raw() as u64);
+                return rt.fallback(&[a[0], a[1], a[2], a[3], a[4], a[5], bx(0) as u64]).map(|o| Obj::from_raw(o as O));
+            };
+            inc(node);
+            Ok(Obj::from_raw(lean_rt::prims::sys::io_ok(node)))
+        }
     }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over("Lean.PersistentHashMap.find?._at_._private.Lean.Meta.Tactic.Grind.Types.0.Lean.Meta.Grind.hashRoot.spec_0._redArg", find, Own::Borrow);
-    rt.over("Lean.PersistentHashMap.contains._at_.Lean.Meta.Grind.alreadyInternalized.spec_0._redArg", contains, Own::Borrow);
-    rt.over("Lean.PersistentHashMap.insert._at_.Lean.Meta.Grind.registerParent.spec_0._redArg", insert, Own::Decl);
-    rt.over("_private.Lean.Meta.Tactic.Grind.Types.0.Lean.Meta.Grind.hashRoot", hash_root, Own::Borrow);
-    rt.over("_private.Lean.Meta.Tactic.Grind.Types.0.Lean.Meta.Grind.hasSameRoot", same_root, Own::Borrow);
-    rt.over("Lean.Meta.Grind.Goal.getENode", get_node, Own::Borrow);
+    rt.over_typed("Lean.PersistentHashMap.find?._at_._private.Lean.Meta.Tactic.Grind.Types.0.Lean.Meta.Grind.hashRoot.spec_0._redArg", find::<C>());
+    rt.over_typed("Lean.PersistentHashMap.contains._at_.Lean.Meta.Grind.alreadyInternalized.spec_0._redArg", contains::<C>());
+    rt.over_typed("Lean.PersistentHashMap.insert._at_.Lean.Meta.Grind.registerParent.spec_0._redArg", insert::<C>());
+    rt.over_typed("_private.Lean.Meta.Tactic.Grind.Types.0.Lean.Meta.Grind.hashRoot", hash_root::<C>());
+    rt.over_typed("_private.Lean.Meta.Tactic.Grind.Types.0.Lean.Meta.Grind.hasSameRoot", same_root::<C>());
+    rt.over_typed("Lean.Meta.Grind.Goal.getENode", get_node::<C>());
 }
 
 #[cfg(test)]
@@ -128,7 +142,7 @@ mod tests {
                 inc(node);
                 maps[0] = rt.call(reference[0], &[maps[0] as u64, key as u64, node as u64]).unwrap() as O;
                 inc(key);
-                maps[1] = insert(rt, &[maps[1] as u64, key as u64, node as u64]).unwrap() as O;
+                maps[1] = (insert::<Native>().imp)(rt, &[maps[1] as u64, key as u64, node as u64]).unwrap() as O;
                 if i % 9 == 0 {
                     for map in maps { inc(map); }
                     versions.push(maps);
@@ -142,10 +156,10 @@ mod tests {
                     assert_eq!(entry(actual, e), value);
                     dec(lookup);
                     let hash = rt.call_borrowing(reference[2], &[expected as u64, e as u64]).unwrap();
-                    assert_eq!(hash_root(rt, &[actual as u64, e as u64]).unwrap(), hash);
+                    assert_eq!((hash_root::<Native>().imp)(rt, &[actual as u64, e as u64]).unwrap(), hash);
                     for &other in &[e, exprs[(i + 1) % exprs.len()], exprs[63]] {
                         let same = rt.call_borrowing(reference[3], &[expected as u64, e as u64, other as u64]).unwrap();
-                        assert_eq!(same_root(rt, &[actual as u64, e as u64, other as u64]).unwrap(), same);
+                        assert_eq!((same_root::<Native>().imp)(rt, &[actual as u64, e as u64, other as u64]).unwrap(), same);
                     }
                 }
                 dec(expected);

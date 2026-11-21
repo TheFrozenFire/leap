@@ -367,10 +367,11 @@ crate::prim! {
     }
 }
 /// Write `b` to handle `h`.
-fn write_bytes(h: Ref, b: &[u8]) -> R<Obj> {
+fn write_bytes<H: Host>(rt: &mut Rt<H>, h: Ref, b: &[u8]) -> R<Obj> {
     match handle(h) {
         Handle::Std(fd) => {
-            let r = if *fd == 1 { std::io::stdout().write_all(b) } else { std::io::stderr().write_all(b) };
+            let fd = *fd;
+            let r = H::console(rt, fd, b);
             match r {
                 Ok(()) => unit(),
                 Err(e) => fail(io_error(e.raw_os_error().unwrap_or(libc::EIO), None)),
@@ -382,16 +383,20 @@ fn write_bytes(h: Ref, b: &[u8]) -> R<Obj> {
         }
     }
 }
+/// Write to the process's own standard output (`fd` 1) or error (2).
+pub fn write_process(fd: i32, b: &[u8]) -> std::io::Result<()> {
+    if fd == 1 { std::io::stdout().write_all(b) } else { std::io::stderr().write_all(b) }
+}
 crate::prim! {
     /// `IO.FS.Handle.putStr (h : @&) (s : @&)`.
     pub(crate) fn put_str(rt, h: Ref, s: Ref, _w: Erased) -> Obj {
-        write_bytes(h, unsafe { str_bytes(s.raw()) })
+        write_bytes(rt, h, unsafe { str_bytes(s.raw()) })
     }
 }
 crate::prim! {
     /// `IO.FS.Handle.write (h : @&) (b : @&)`.
     pub(crate) fn write(rt, h: Ref, b: Ref, _w: Erased) -> Obj {
-        write_bytes(h, unsafe { byte_array(b.raw()) })
+        write_bytes(rt, h, unsafe { byte_array(b.raw()) })
     }
 }
 crate::prim! {
@@ -515,21 +520,22 @@ fn std_stream<H: Host>(rt: &mut Rt<H>, fd: i32) -> R<Obj> {
     Ok(s)
 }
 
+/// `IO.eprintln s`: the runtime's own messages (panics, `dbgTrace`) go to the current standard error stream, as
+/// stock's `io_eprintln` sends them, so that `#eval` and `IO.FS.withIsolatedStreams` capture them.
+pub fn eprintln<H: Host>(rt: &mut Rt<H>, s: &str) -> R<()> {
+    let err = std_stream(rt, 2)?;
+    // `IO.FS.Stream.putStr`, the stream's field 4.
+    let put = err.borrow().field(4).to_owned();
+    let line = mk_string(&format!("{s}\n"));
+    drop(unsafe { Obj::from_raw(rt.apply(put.into_raw(), &[line, bx(0)])?) });
+    Ok(())
+}
+
 /// Make `s` the standard stream `fd`; the one it replaces.
 fn set_std_stream<H: Host>(rt: &mut Rt<H>, fd: i32, s: Obj) -> R<Obj> {
     let previous = std_stream(rt, fd)?;
     rt.io.streams[fd as usize] = Some(s);
     Ok(previous)
-}
-
-/// `IO.eprintln s`: `s` and a newline through the current standard error stream's `putStr`, as the runtime's own
-/// messages (panics, `dbgTrace`, `timeit`) are printed.
-pub fn eprintln<H: Host>(rt: &mut Rt<H>, s: &str) -> R<()> {
-    let stream = std_stream(rt, 2)?;
-    let put_str = stream.borrow().field(4).to_owned();
-    let r = rt.apply(put_str.into_raw(), &[mk_string(&format!("{s}\n")), bx(0)])?;
-    dec(r);
-    Ok(())
 }
 
 crate::prim! {

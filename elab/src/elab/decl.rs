@@ -54,8 +54,24 @@ pub struct Elaborated {
     pub hints: Option<crate::env::Hints>,
     /// Added by an `addDecl` with no export rule (a mutual declaration of several definitions): exported as it is.
     pub as_is: bool,
-    /// Attributes of lifted `let rec` and `where` declarations, in the order the declarations were added.
-    pub lifted_attrs: Vec<(Name, Vec<Syntax>)>,
+    /// Predefinition cliques in dependency order, including lifted definitions.
+    pub groups: Vec<PreDefGroup>,
+}
+
+#[derive(Default)]
+pub struct PreDefGroup {
+    pub members: Vec<(Name, Vec<Syntax>)>,
+    pub realizations: Vec<PreDefRealization>,
+    /// Structural and fixed-point translations mark their source definitions as recursive.
+    pub recursive: bool,
+    /// The separate packed fixed point, when the source definitions wrap one.
+    pub packed: Option<Name>,
+}
+
+/// Operations on a predefinition's equation options and saved environment, in publication order.
+pub enum PreDefRealization {
+    SaveOptions(Name),
+    Enable(Name),
 }
 
 /// An entry of the elaboration data an auxiliary declaration replaced.
@@ -403,8 +419,10 @@ impl<C: Core> Elab<C> {
     pub(super) fn process_attribute(&mut self, c: &Syntax) -> R<()> {
         // Lean's `realizeGlobalConstWithInfos`: an identifier's preresolved constants, else its resolution.
         let mut targets: Vec<Vec<Name>> = Vec::new();
+        let mut idents = Vec::new();
         for i in c.arg(4).args() {
             let Some(n) = i.ident_name() else { continue };
+            idents.push(i.clone());
             let pre: Vec<Name> = i.pre().iter().filter_map(|p| match p {
                 crate::syntax::Pre::Decl(d, fs) if fs.is_empty() => Some(*d),
                 _ => None,
@@ -423,6 +441,15 @@ impl<C: Core> Elab<C> {
                 if what.contains("instance") {
                     for &n in targets.iter().flatten() {
                         self.scope.erased_instances.push(n);
+                    }
+                }
+                // Every other attribute's erasure is Lean's (`Attribute.erase`).
+                let attr = a.arg(1).ident_name().map(|n| self.m.st().names.erase_macro_scopes(n));
+                if self.in_file && let Some(attr) = attr && !matches!(self.m.st_ref().names.display(attr).to_string().as_str(), "simp" | "instance") {
+                    for (i, decls) in idents.iter().zip(&targets) {
+                        for &n in decls {
+                            self.with_ref(i, |me| me.lean_meta_erase_attribute(n, attr, i))?;
+                        }
                     }
                 }
                 continue;
@@ -839,7 +866,7 @@ impl<C: Core> Elab<C> {
         }
         let d = suffix.arg(1).arg(0);
         if !d.is_missing() {
-            h.decreasing_by = Some(d.arg(1));
+            h.decreasing_by = Some(d);
         }
         Ok(h)
     }
@@ -1238,7 +1265,13 @@ impl<C: Core> Elab<C> {
             return Ok((k(self)?, Vec::new()));
         }
         let outer = self.auto_bound.replace(Vec::new());
+        // Lean's `loop` recurses under `withIncRecDepth`: each pass one level deeper.
+        let mut depth = 0;
         let r = loop {
+            if let Err(e) = self.m.inc_rec_depth() {
+                break Err(e);
+            }
+            depth += 1;
             let s = self.save_elab();
             let lctx = self.m.lctx();
             match k(self) {
@@ -1252,6 +1285,9 @@ impl<C: Core> Elab<C> {
                 r => break r,
             }
         };
+        for _ in 0..depth {
+            self.m.dec_rec_depth();
+        }
         let autos = std::mem::replace(&mut self.auto_bound, outer).unwrap();
         Ok((r?, autos))
     }
