@@ -64,8 +64,8 @@ struct Fiber {
     io_request: Option<usize>,
     /// What it runs first, taking the runtime.
     start: Option<Box<dyn FnOnce(*mut c_void)>>,
-    /// The task whose value it computes (owned), or null.
-    task: O,
+    /// The task whose value this fiber computes, if it is not the original thread.
+    task: Option<Obj>,
 }
 
 /// The fibers: the thread's own, then one per dedicated task that has not finished.
@@ -87,15 +87,15 @@ struct Scheduler {
 #[derive(Default)]
 pub struct Tasks {
     /// The tasks (owned) waiting on each pending task, by its address.
-    dependents: rustc_hash::FxHashMap<usize, Vec<usize>>,
+    dependents: rustc_hash::FxHashMap<usize, Vec<Obj>>,
     /// Tasks that can start, owned by the scheduler. The last queue is for newly unblocked dedicated tasks.
     ready: [VecDeque<Obj>; DEDICATED + 1],
     /// The fibers waiting on each pending task, by its address.
     waiters: rustc_hash::FxHashMap<usize, Vec<usize>>,
     /// The failures of tasks whose fibers failed, by address (each task owned).
-    failed: rustc_hash::FxHashMap<usize, (O, Trap)>,
+    failed: rustc_hash::FxHashMap<usize, (Obj, Trap)>,
     /// The tasks `IO.cancel` cancelled (owned), by address.
-    canceled: rustc_hash::FxHashMap<usize, O>,
+    canceled: rustc_hash::FxHashMap<usize, Obj>,
     sched: Scheduler,
     pub(crate) sync: sync::Waits,
 }
@@ -111,7 +111,6 @@ impl Tasks {
             if i != s.current && i != 0 && f.is_some() {
                 // Its frames hold references that are never released: the fiber never runs again.
                 let f = f.take().unwrap();
-                std::mem::forget(f.ctx.streams);
                 if let Some(stack) = f.stack {
                     stack.release();
                     let mut interp = f.ctx.stack;
@@ -123,12 +122,8 @@ impl Tasks {
         s.runnable.clear();
         self.waiters.clear();
         self.sync.clear();
-        for (_, (t, _)) in self.failed.drain() {
-            dec(t);
-        }
-        for (_, t) in self.canceled.drain() {
-            dec(t);
-        }
+        self.failed.clear();
+        self.canceled.clear();
     }
 }
 
@@ -162,7 +157,7 @@ impl Scheduler {
 fn current<H: Host>(rt: &mut Rt<H>) -> usize {
     let s = &mut rt.tasks.sched;
     if s.fibers.is_empty() {
-        s.fibers.push(Some(Fiber { stack: None, sp: std::ptr::null_mut(), ctx: Context::new(crate::interp::Stack::none()), blocked: false, queued: false, io_request: None, start: None, task: std::ptr::null_mut() }));
+        s.fibers.push(Some(Fiber { stack: None, sp: std::ptr::null_mut(), ctx: Context::new(crate::interp::Stack::none()), blocked: false, queued: false, io_request: None, start: None, task: None }));
     }
     s.current
 }
@@ -241,7 +236,8 @@ extern "C" fn fiber_entry<H: Host>(arg: usize) -> ! {
 
 /// Start a fiber running `run` for task `t` (owned by the fiber), before the running fiber continues. A failure of
 /// `run` is the task's: the waits on it fail with it.
-fn spawn<H: Host>(rt: &mut Rt<H>, t: O, run: impl FnOnce(&mut Rt<H>) -> R<()> + 'static) {
+fn spawn<H: Host>(rt: &mut Rt<H>, task: Obj, run: impl FnOnce(&mut Rt<H>) -> R<()> + 'static) {
+    let t = task.borrow().raw();
     let cur = current(rt);
     let (stack, interp) = rt.tasks.sched.pool.pop().unwrap_or_else(|| (fiber::Stack::new(), crate::interp::Stack::new()));
     let sp = fiber::prepare(&stack, fiber_entry::<H>, rt as *mut Rt<H> as usize);
@@ -250,11 +246,9 @@ fn spawn<H: Host>(rt: &mut Rt<H>, t: O, run: impl FnOnce(&mut Rt<H>) -> R<()> + 
         if let Err(e) = run(rt) {
             fail_task(rt, t, e);
         }
-        dec(t);
     });
     let s = &mut rt.tasks.sched;
-    // The fiber's task, borrowed from its start.
-    let fiber = Fiber { stack: Some(stack), sp, ctx: Context::new(interp), blocked: false, queued: false, io_request: None, start: Some(start), task: t };
+    let fiber = Fiber { stack: Some(stack), sp, ctx: Context::new(interp), blocked: false, queued: false, io_request: None, start: Some(start), task: Some(task) };
     let id = match s.fibers.iter().position(|f| f.is_none()) {
         Some(i) => {
             s.fibers[i] = Some(fiber);
@@ -418,20 +412,17 @@ fn advance<H: Host>(rt: &mut Rt<H>, task: O) -> R<()> {
 
 /// Keep the pending task until its source completes. The action holds the source alive.
 fn wait_on<H: Host>(rt: &mut Rt<H>, source: O, task: O) {
-    inc(task);
-    rt.tasks.dependents.entry(source as usize).or_default().push(task as usize);
+    let task = unsafe { Ref::from_raw(task) }.to_owned();
+    rt.tasks.dependents.entry(source as usize).or_default().push(task);
 }
 
 fn fail_task<H: Host>(rt: &mut Rt<H>, task: O, error: Trap) {
-    inc(task);
-    let mut failed = vec![task as usize];
+    let mut failed = vec![unsafe { Ref::from_raw(task) }.to_owned()];
     while let Some(task) = failed.pop() {
-        let t = task as O;
-        if let Some((old, _)) = rt.tasks.failed.insert(task, (t, Trap(error.0.clone()))) {
-            dec(old);
-        }
+        let t = task.borrow().raw();
+        rt.tasks.failed.insert(t as usize, (task, Trap(error.0.clone())));
         wake_waiters(rt, t);
-        failed.extend(rt.tasks.dependents.remove(&task).unwrap_or_default());
+        failed.extend(rt.tasks.dependents.remove(&(t as usize)).unwrap_or_default());
     }
 }
 
@@ -462,14 +453,10 @@ fn schedule<H: Host>(rt: &mut Rt<H>, task: Obj) -> R<()> {
 fn run_dependents<H: Host>(rt: &mut Rt<H>, task: O) -> R<()> {
     wake_waiters(rt, task);
     let ready = rt.tasks.dependents.remove(&(task as usize)).unwrap_or_default();
-    let cancelled = rt.tasks.canceled.remove(&(task as usize)).is_some_and(|t| {
-        dec(t);
-        true
-    });
+    let cancelled = rt.tasks.canceled.remove(&(task as usize)).is_some();
     let mut error = None;
     // Stock links dependents at the head of each task's list.
     for t in ready.into_iter().rev() {
-        let t = unsafe { Obj::from_raw(t as O) };
         if cancelled {
             cancel(rt, t.borrow().raw());
         }
@@ -498,7 +485,7 @@ fn start_task<H: Host>(rt: &mut Rt<H>, task: Obj) -> bool {
     if unsafe { (*t).rc == 1 && tag(*cell_fun(t)) & IO == 0 } {
         return false;
     }
-    spawn(rt, task.into_raw(), move |rt| advance(rt, t));
+    spawn(rt, task, move |rt| advance(rt, t));
     true
 }
 
@@ -671,10 +658,7 @@ crate::prim! {
 }
 /// Mark task `t` cancelled.
 fn cancel<H: Host>(rt: &mut Rt<H>, t: O) {
-    rt.tasks.canceled.entry(t as usize).or_insert_with(|| {
-        inc(t);
-        t
-    });
+    rt.tasks.canceled.entry(t as usize).or_insert_with(|| unsafe { Ref::from_raw(t) }.to_owned());
 }
 crate::prim! {
     /// `IO.cancel (t : @&)`: the task, and the tasks that come to depend on it, see `IO.checkCanceled` true.
@@ -689,8 +673,8 @@ crate::prim! {
     /// `IO.checkCanceled`: whether the running task was cancelled.
     pub(crate) fn io_check_canceled(rt, _w: Erased) -> bool {
         let cur = current(rt);
-        let t = rt.tasks.sched.fibers[cur].as_ref().unwrap().task;
-        Ok(!t.is_null() && rt.tasks.canceled.contains_key(&(t as usize)))
+        let t = rt.tasks.sched.fibers[cur].as_ref().unwrap().task.as_ref();
+        Ok(t.is_some_and(|task| rt.tasks.canceled.contains_key(&(task.borrow().raw() as usize))))
     }
 }
 
