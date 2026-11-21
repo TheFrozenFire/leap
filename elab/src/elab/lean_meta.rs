@@ -999,9 +999,15 @@ impl<C: Core> Meta<C> {
                 eprintln!("[init] failed: {f}");
             }
         }
-        let f = fun(&mut rt, "Leap.initSearchPath");
-        let out = rt.call(f, &[bx(0) as u64]).unwrap_or_else(|t| panic!("meta layer: Leap.initSearchPath: {}", t.0)) as O;
-        dec(env::est_value(&mut rt, out, "the search path").unwrap_or_else(|t| panic!("meta layer: {}", t.0)));
+        let initialized_modules: Vec<_> = rt.host.im.modules.iter().map(|m| {
+            inc(m.name);
+            m.name
+        }).collect();
+        let initialized_modules = env::State(lean_rt::prims::array::mk_array(&initialized_modules));
+        let f = fun(&mut rt, "Leap.initRuntime");
+        let out = rt.call_borrowing(f, &[initialized_modules.0 as u64, bx(0) as u64])
+            .unwrap_or_else(|t| panic!("meta layer: Leap.initRuntime: {}", t.0)) as O;
+        dec(env::est_value(&mut rt, out, "the import runtime").unwrap_or_else(|t| panic!("meta layer: {}", t.0)));
         if file_build() {
             let f = fun(&mut rt, "Lean.Elab.macroAttribute");
             let attr = env::State(rt.call(f, &[]).expect("the macro attribute") as O);
@@ -1948,9 +1954,10 @@ fn env_library(roots: &[String], indirect: &[String], key: &str, profile: bool) 
         panic!("locking {}: {}", dir.display(), std::io::Error::last_os_error());
     }
     if !lib.exists() {
-        let list = dir.join(format!("{key}.modules"));
+        // The native-env argument files belong to this builder, even if another process also builds this library.
+        let list = dir.join(format!("{key}-{}.modules", std::process::id()));
         std::fs::write(&list, roots.join("\n")).unwrap_or_else(|e| panic!("{}: {e}", list.display()));
-        let ind = dir.join(format!("{key}.indirect"));
+        let ind = dir.join(format!("{key}-{}.indirect", std::process::id()));
         std::fs::write(&ind, indirect.join("\n")).unwrap_or_else(|e| panic!("{}: {e}", ind.display()));
         let args = [lib.display().to_string(), list.display().to_string(), if profile { "profile" } else { "native" }.to_string(), ind.display().to_string()];
         // Unit tests run in the test harness's executable, which has no leap-elab commands: they build in process.
