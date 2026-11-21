@@ -163,6 +163,7 @@ impl<C: Core> Elab<C> {
         if !self.let_recs_to_lift.is_empty() {
             let main = crate::elab::let_rec::MainDef {
                 ref_: crate::syntax::Syntax::missing(),
+                declaration: crate::syntax::Syntax::missing(),
                 name: decl,
                 kind: crate::elab::decl::DeclKind::Def,
                 header: ty,
