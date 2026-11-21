@@ -145,6 +145,15 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     if !is_none(h, &opt_kind) && alts.len() == 1 && matches!(super::quot::alt_pats(&alts[0])?.as_slice(), [Stx::Ident(..)]) {
         return Err("macro_rules (kind := k) | x => rhs".into());
     }
+    let keyword = arg(stx, 3).to_syntax();
+    let null = h.st().names.of("null");
+    let explicit_kind = !is_none(h, &opt_kind);
+    let selection = if explicit_kind {
+        keyword.clone()
+    } else {
+        let command = Syntax::node(null, vec![keyword.clone(), arg(stx, 5).to_syntax()]);
+        Syntax::with_info(crate::syntax::Node::Atom("".into()), command.synth_info())
+    };
     let groups = kind_groups(h, &opt_kind, alts, "macro_rules")?;
     elab_rule_groups(h, groups, out, |h, k, alts, out| {
         // `elabMacroRulesAux`.
@@ -172,6 +181,9 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
             compiled.push(Alternative { patterns: pats, rhs, reference: Some(arg(alt, 0).to_syntax()) });
         }
         let name = rules(h, kind, k, compiled, &arg(stx, 1), out)?;
+        let mut span = vec![arg(stx, 0).to_syntax(), arg(stx, 1).to_syntax(), keyword.clone()];
+        span.extend(alts.iter().map(Stx::to_syntax));
+        out.ranges.push((name, Syntax::node(null, span), selection.clone()));
         if let Some(alts) = pure {
             native(h, kind, k, name, &alts, out);
         }

@@ -281,20 +281,21 @@ impl<C: Core> Elab<C> {
         };
         let kind = stx.node_kind().map(|k| self.m.st_ref().names.display(k)).unwrap_or_default();
         match kind.as_str() {
-            "Lean.Parser.Command.syntax" => {
+            "Lean.Parser.Command.syntax" | "Lean.Parser.Command.macro" | "Lean.Parser.Command.notation"
+            | "Lean.Parser.Command.elab" => {
                 let named = super::arg(stx, 5);
-                let selection = if named.args().is_empty() { super::arg(stx, 3) } else { super::arg(&super::arg(&named, 0), 3) };
-                SyntaxRanges { parser: Some((stx.to_syntax(), selection.to_syntax())), ..Default::default() }
+                let selection = if !named.args().is_empty() {
+                    super::arg(&super::arg(&named, 0), 3)
+                } else if matches!(kind.as_str(), "Lean.Parser.Command.syntax" | "Lean.Parser.Command.elab") {
+                    super::arg(stx, 3)
+                } else {
+                    stx.clone()
+                };
+                let other = (kind != "Lean.Parser.Command.syntax").then(both).flatten();
+                SyntaxRanges { parser: Some((stx.to_syntax(), selection.to_syntax())), other, ..Default::default() }
             }
             "Lean.Parser.Command.syntaxAbbrev" => SyntaxRanges { parser: Some((stx.to_syntax(), super::arg(stx, 3).to_syntax())), ..Default::default() },
-            "Lean.Parser.Command.macro_rules" => {
-                let null = self.k.null;
-                let span = Syntax::node(null, vec![super::arg(stx, 3).to_syntax(), super::arg(stx, 5).to_syntax()]);
-                SyntaxRanges { other: Some((span.clone(), span)), ..Default::default() }
-            }
-            "Lean.Parser.Command.macro" | "Lean.Parser.Command.notation" => SyntaxRanges { parser: both(), other: both(), ..Default::default() },
-            "Lean.Parser.Command.elab" => SyntaxRanges { parser: both(), ..Default::default() },
-            "Lean.Parser.Command.mixfix" => SyntaxRanges { other: both(), ..Default::default() },
+            "Lean.Parser.Command.elab_rules" | "Lean.Parser.Command.mixfix" => SyntaxRanges { other: both(), ..Default::default() },
             "Lean.Parser.Command.syntaxCat" => {
                 let cat = super::ident(&super::arg(stx, 2)).unwrap_or(Name::ANON);
                 let category = self.m.st().names.of("Lean.Parser.Category");
@@ -363,6 +364,9 @@ impl<C: Core> Elab<C> {
             crate::parse::state::Entry::Parser { decl, .. } => Some(*decl),
             _ => None,
         }).collect();
+        for (name, range, selection) in &out.ranges {
+            self.add_declaration_ranges(*name, range, selection);
+        }
         for name in out.metas {
             self.mark_meta(name);
             self.compile_later(&[name]);

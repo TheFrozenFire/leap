@@ -91,6 +91,8 @@ pub struct Out {
     /// The `meta def`s among the constants: the command's own definitions, not the auxiliary declarations
     /// (matchers) their elaboration makes.
     pub metas: Vec<Name>,
+    /// A generated declaration whose range is determined by its group of alternatives.
+    pub ranges: Vec<(Name, Syntax, Syntax)>,
 }
 
 impl Out {
