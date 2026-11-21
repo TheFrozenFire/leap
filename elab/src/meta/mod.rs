@@ -232,6 +232,13 @@ pub enum LeanThrow {
     ChangeDefEq,
     ShowDefEq { many: bool },
     MutualCodomain,
+    DottedAtomic(Name),
+    DottedNoExpectedType(Name),
+    DottedInvalidType(Name),
+    DottedUnknown { ident: Name, full: Name },
+    DottedUniverse,
+    DottedPrivate(Name),
+    DottedLocalUniverses,
     AssumptionFailed,
     UnassignedLevels(LevelErrorSite),
     InductiveParamMismatch,
@@ -274,6 +281,8 @@ impl LeanThrow {
     pub fn name_args(self) -> smallvec::SmallVec<[Name; 2]> {
         match self {
             Self::TypeMismatch(n) => smallvec::smallvec![n],
+            Self::DottedAtomic(n) | Self::DottedNoExpectedType(n) | Self::DottedInvalidType(n) | Self::DottedPrivate(n) => smallvec::smallvec![n],
+            Self::DottedUnknown { ident, full } => smallvec::smallvec![ident, full],
             Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) | Self::InferredFieldType(n) | Self::UnknownConstant(n) => smallvec::smallvec![n],
             Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => smallvec::smallvec![n],
             Self::ProjectedFieldType { field, parent } | Self::InheritedFieldType { field, parent } => smallvec::smallvec![field, parent],
@@ -323,6 +332,13 @@ impl LeanThrow {
             LeanThrow::SimpaOccurs => "Leap.throwSimpaOccurs",
             LeanThrow::SimpaClose => "Leap.throwSimpaClose",
             LeanThrow::MutualCodomain => "Leap.throwMutualCodomain",
+            LeanThrow::DottedAtomic(_) => "Leap.throwDottedAtomic",
+            LeanThrow::DottedNoExpectedType(_) => "Leap.throwDottedNoExpectedType",
+            LeanThrow::DottedInvalidType(_) => "Leap.throwDottedInvalidType",
+            LeanThrow::DottedUnknown { .. } => "Leap.throwDottedUnknown",
+            LeanThrow::DottedUniverse => "Leap.throwDottedUniverse",
+            LeanThrow::DottedPrivate(_) => "Leap.throwDottedPrivate",
+            LeanThrow::DottedLocalUniverses => "Leap.throwDottedLocalUniverses",
             LeanThrow::CalcEndpoint { .. } => "Leap.throwCalcEndpoint",
             LeanThrow::CalcTransInstance => "Leap.throwCalcTransInstance",
             LeanThrow::TacticOccurs => "Leap.throwTacticOccurs",
@@ -572,8 +588,6 @@ pub struct Opts {
     pub max_synth_pending_depth: u32,
     /// `autoImplicit`
     pub auto_implicit: bool,
-    /// `autoLift`
-    pub auto_lift: bool,
     /// `relaxedAutoImplicit`
     pub relaxed_auto_implicit: bool,
     /// `match.ignoreUnusedAlts`
@@ -665,7 +679,6 @@ impl Default for Opts {
             lazy_whnf_core: true,
             max_synth_pending_depth: 1,
             auto_implicit: true,
-            auto_lift: true,
             relaxed_auto_implicit: true,
             match_ignore_unused_alts: false,
             wrap_inferred_instances: true,
@@ -736,7 +749,6 @@ impl Opts {
             "backward.dsimp.instances" => self.dsimp_instances = on,
             "exponentiation.threshold" => self.exponentiation_threshold = value.parse().unwrap_or(u64::MAX),
             "autoImplicit" => self.auto_implicit = on,
-            "autoLift" => self.auto_lift = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
             "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
             "backward.inferInstanceAs.wrap" => self.wrap_inferred_instances = on,

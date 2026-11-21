@@ -284,12 +284,14 @@ impl<C: Core> Elab<C> {
                     let thms = self.mk_simp_theorems_from_expr(ctx, origin, e, ps, inv, super::simp::DEFAULT_PRIO)?;
                     return Ok(SimpArgResult::AddEntries(thms.into_iter().map(|thm| SimpEntry::Thm { thm, post }).collect()));
                 }
-                let shown = self.show(e);
                 if !has_value {
-                    return err(format!("Invalid argument: Variable `{shown}` is not a proposition or let-declaration"));
+                    return self.throw_msg(crate::md!["Invalid argument: Variable `", e, "` is not a proposition or let-declaration"]);
                 }
                 if inv {
-                    return err(format!("Invalid `←` modifier: `{shown}` is a let-declaration name to be unfolded\n\nNote: The simplifier cannot \"refold\" local declarations by name"));
+                    return self.throw_msg(crate::md![
+                        "Invalid `←` modifier: `", e, "` is a let-declaration name to be unfolded",
+                        crate::meta::msg_data::MsgData::note("The simplifier cannot \"refold\" local declarations by name"),
+                    ]);
                 }
                 Ok(SimpArgResult::AddLetToUnfold(x))
             }

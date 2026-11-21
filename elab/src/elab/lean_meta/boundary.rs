@@ -1647,6 +1647,18 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
     meta_action(rt, lean, &mut args)
 }
 
+pub(super) fn ambiguity_action<C: Core>(rt: &mut Rt<H<C>>, messages: &[crate::meta::ErrMsg]) -> R<super::env::State> {
+    use super::env::State;
+    let mut data = Vec::with_capacity(messages.len());
+    for msg in messages {
+        let message = msg.structure().ok_or_else(|| lean_rt::interp::Trap(msg.to_string()))?;
+        data.push(message.data(rt)?);
+    }
+    let data = data.into_iter().map(State::into_object).collect::<Vec<_>>();
+    let mut args = vec![State(lean_rt::prims::array::mk_array(&data))];
+    meta_action(rt, "Leap.throwAppAmbiguity", &mut args)
+}
+
 pub(super) fn wrap_diagnostic<C: Core>(rt: &mut Rt<H<C>>, msg: &crate::meta::ErrMsg, function: &'static str,
     roots: &[Expr],
 ) -> R<super::messages::Action> {
@@ -1718,6 +1730,10 @@ fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) ->
         MsgData::HasTypeButIsExpected(a, b) => Obj::ctor(12, [expr(&mut rt.host, *a), expr(&mut rt.host, *b)], 0),
         MsgData::Hint(s) => Obj::ctor(13, [Obj::string(s)], 0),
         MsgData::ExprArray(es) => Obj::ctor(14, [Obj::array(es.iter().map(|&e| expr(&mut rt.host, e)))], 0),
+        MsgData::OptionalExprArray(es) => Obj::ctor(15, [Obj::array(es.iter().map(|e| match e {
+            Some(e) => Obj::ctor(1, [expr(&mut rt.host, *e)], 0),
+            None => Obj::scalar(0),
+        }))], 0),
     }
 }
 
