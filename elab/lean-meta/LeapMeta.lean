@@ -1078,7 +1078,6 @@ def runDoElem (s : FrameSpec) (reader : Do.Context) (resultName : Name) (resultT
     (continuation index : Nat) (duplicable : Bool) : IO (Out (Option Expr)) :=
   runFrame s do
     markTermStateRoot
-    let stx : Parser.Term.DoElem := ⟨s.ref⟩
     let kind := s.ref.getKind
     let entries := Do.doElemElabAttribute.getEntries (← getEnv) kind
     if entries.isEmpty then
@@ -1091,17 +1090,18 @@ def runDoElem (s : FrameSpec) (reader : Do.Context) (resultName : Name) (resultT
     }
     let saved ← Term.saveState
     let expected ← (Do.mkMonadApp reader.doBlockResultType).run reader
-    Term.withTermInfoContext' fn.declName s.ref (expectedType? := expected) do
-      try
-        some <$> (fn.value stx cont).run reader
-      catch ex => match ex with
-        | .internal id _ =>
-          if id == unsupportedSyntaxExceptionId then
-            saved.restore
-            return none
-          else
-            throw ex
-        | _ => throw ex
+    try
+      let value ← Term.withTermInfoContext' fn.declName s.ref (expectedType? := expected) do
+        (fn.value ⟨s.ref⟩ cont).run reader
+      return some value
+    catch ex => match ex with
+      | .internal id _ =>
+        if id == unsupportedSyntaxExceptionId then
+          saved.restore
+          return none
+        else
+          throw ex
+      | _ => throw ex
 
 /-- Run the legacy syntax translator in the current term reader. Its generated term
 returns through the normal term elaboration boundary. -/
