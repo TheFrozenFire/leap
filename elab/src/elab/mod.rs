@@ -1060,7 +1060,12 @@ impl<C: Core> Elab<C> {
                 let ty = self.m.instantiate_mvars(d.ty);
                 self.throw_msg(crate::md!["tactic execution is stuck, goal contains metavariables", MsgData::indent_expr(ty)])
             }
-            _ => Ok(()),
+            // Lean's `unreachable!`: a postponed term or tactic block every earlier step left pending.
+            Some(_) => {
+                let ty = self.m.instantiate_mvars(d.ty);
+                err(format!("internal error: synthetic metavariable left pending at the end of synthesis: {}", self.show(ty)))
+            }
+            None => Ok(()),
         })();
         self.m.set_lctx(saved);
         r

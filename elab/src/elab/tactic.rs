@@ -64,15 +64,13 @@ impl<C: Core> Elab<C> {
         } else {
             mvar
         };
+        // `withExporting (isExporting := wasExporting && !isNoLongerExporting)` around the run, its report and its
+        // error handler; the proof's auxiliary theorem is made back in the exporting context.
+        if leaving {
+            self.set_exporting(false);
+        }
         let r = (|| {
-            if leaving {
-                self.set_exporting(false);
-            }
-            let remaining = self.tactic_run(goal, &by.arg(1), kind);
-            if leaving {
-                self.set_exporting(true);
-            }
-            let remaining = remaining?;
+            let remaining = self.tactic_run(goal, &by.arg(1), kind)?;
             if !remaining.is_empty() {
                 self.log_tactic_kind_error(by, kind)?;
                 self.report_unsolved_goals(&remaining)?;
@@ -88,7 +86,9 @@ impl<C: Core> Elab<C> {
                     let ty = self.m.instantiate_mvars(d.ty);
                     let cache = !self.has_sorry(e);
                     let base = self.aux_name_base;
+                    self.set_exporting(true);
                     let r = self.mk_aux_theorem(ty, e, base, cache);
+                    self.set_exporting(false);
                     self.m.set_lctx(saved_lctx);
                     r?
                 };
@@ -96,9 +96,9 @@ impl<C: Core> Elab<C> {
             }
             Ok(())
         })();
-        match r {
+        let r = match r {
             // `tryCatchRuntimeEx`; the native stack guard's failure is not Lean's.
-            Err(ex) if !crate::stack::exceeded() => {
+            Err(ex) if !crate::stack::exceeded() => (|| {
                 self.log_tactic_kind_error(by, kind)?;
                 if !self.err_to_sorry {
                     return Err(ex);
@@ -109,9 +109,13 @@ impl<C: Core> Elab<C> {
                     self.admit_goal(m, true)?;
                 }
                 self.log_exception(&ex)
-            }
+            })(),
             r => r,
+        };
+        if leaving {
+            self.set_exporting(true);
         }
+        r
     }
 
     /// Lean's `Tactic.run`: `code` on the goal `g` in a fresh tactic context (recovering, except an auto-param's block:
