@@ -2553,7 +2553,7 @@ impl<C: Core> Elab<C> {
                     let rfl = self.rfl_or_backward(rfl, LocalProof::Const(proof));
                     // The call's erasures are the first theorem set's, which holds the base simp set.
                     let erased = erased || (ctx.base == Some(set) && ctx.erased.contains(&super::simp_stats::OriginId::Decl(origin, inv)));
-                    if erased || (rfl_only && !defeq_rewrite) {
+                    if erased || (rfl_only && !rfl) {
                         continue;
                     }
                     if let Some(ns) = scope
