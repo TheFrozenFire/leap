@@ -896,7 +896,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.instantiate_mvars(ty);
         let inst = match self.m.synth_instance(ty) {
             Ok(Some(i)) => i,
-            Ok(None) | Err(Ex::Stuck) => return err(format!("failed to synthesize {}", self.show(ty))),
+            Ok(None) | Err(Ex::Stuck) => return self.throw_failed_to_synthesize(ty),
             Err(e) => return Err(e),
         };
         // The wrapper can expose its body only when the source and target types agree in the exported environment.

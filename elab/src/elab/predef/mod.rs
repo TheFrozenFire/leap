@@ -148,7 +148,9 @@ impl<C: Core> Elab<C> {
             let members = clique.iter().map(|p| (p.name, p.modifiers.attrs.clone())).collect();
             let mut group = PreDefGroup { members, ..Default::default() };
             if clique.len() == 1 && !self.mentions_any(clique[0].value, &[clique[0].name]) {
-                let p = clique.into_iter().next().unwrap();
+                let mut p = clique.into_iter().next().unwrap();
+                // The declaration may refer to a different member of the original mutual block.
+                p.value = self.erase_rec_app_syntax(p.value);
                 group.realizations.extend([SaveOptions(p.name), Enable(p.name)]);
                 let hints = p.termination.clone();
                 // `addNonRec` under `withRef preDef.ref`.
@@ -343,7 +345,8 @@ impl<C: Core> Elab<C> {
             self.rec_eqn_infos.insert(n, info.clone());
         }
         let all = Block::of(names[0], names.clone());
-        for p in nr.preds {
+        for mut p in nr.preds {
+            p.value = self.erase_rec_app_syntax(p.value);
             if let Some(e) = self.add_non_rec(p, target, all.clone(), true, false, false)? {
                 out = Some(e);
             }
@@ -353,7 +356,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let mut p = p.clone();
-            p.value = self.abstract_nested_proofs_pre_def(&p, true)?;
+            self.clean_pre_def(&mut p, true)?;
             // `registerEqnsInfo` (`Structural.eqnInfoExt`).
             self.m.register_structural_eqn(p.name, crate::env::StructuralEqnInfo {
                 lparams: p.lparams.clone(), ty: p.ty, value: p.value, decl_names: names.clone(),
@@ -410,11 +413,11 @@ impl<C: Core> Elab<C> {
         // function's from it.
         let preprocessed = nr.preprocessed;
         let mut unary_pre = nr.unary_pre;
-        unary_pre.value = self.abstract_nested_proofs_pre_def(&unary_pre, false)?;
+        self.clean_pre_def(&mut unary_pre, false)?;
         let mut clean = Vec::new();
         for p in clique {
             let mut q = p.clone();
-            q.value = self.abstract_nested_proofs_pre_def(p, false)?;
+            self.clean_pre_def(&mut q, false)?;
             clean.push(q);
         }
         if !self.m.is_prop(unary_pre.ty) {
@@ -509,6 +512,19 @@ impl<C: Core> Elab<C> {
         self.mark_compute_kind(name, compute_kind);
         self.fork_on_add(kind, compiled);
         Ok(None)
+    }
+
+    /// Lean's `eraseRecAppSyntaxExpr`: discard the annotations used to report recursive calls.
+    pub(super) fn erase_rec_app_syntax(&mut self, value: Expr) -> Expr {
+        let key = self.m.n("_recApp");
+        self.m.st().strip_mdata_if(value, &|st, kv| st.kv_get(kv, key).is_some())
+    }
+
+    /// Lean's `Mutual.cleanPreDef`: prepare a recursive body for equation generation.
+    fn clean_pre_def(&mut self, p: &mut PreDef, cache: bool) -> R<()> {
+        p.value = self.erase_rec_app_syntax(p.value);
+        p.value = self.abstract_nested_proofs_pre_def(p, cache)?;
+        Ok(())
     }
 
     /// Lean's `abstractNestedProofs` on a pre-definition: its value's nested proofs as auxiliary lemmas named after

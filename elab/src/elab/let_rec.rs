@@ -170,7 +170,7 @@ impl<C: Core> Elab<C> {
             if d.atom_val().is_some() {
                 continue;
             }
-            let attrs: Vec<Syntax> = if d.arg(1).nargs() > 0 { d.arg(1).arg(0).arg(1).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect() } else { Vec::new() };
+            let attrs = self.elab_attr_instances(d.arg(1).arg(0).arg(1).args())?;
             let decl = d.arg(2).arg(0);
             if decl.kind() == self.k.let_pat_decl {
                 return err("patterns are not allowed in 'let rec' expressions");

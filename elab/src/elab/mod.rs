@@ -1740,10 +1740,9 @@ impl<C: Core> Elab<C> {
     /// Lean's `throwTypeMismatchError header? expectedType eType e` (no header when `header` is empty).
     pub(crate) fn throw_type_mismatch<T>(&mut self, header: &str, expected: Expr, et: Expr, e: Expr) -> R<T> {
         let (ex, et, e) = (self.m.instantiate_mvars(expected), self.m.instantiate_mvars(et), self.m.instantiate_mvars(e));
-        let text = format!("type mismatch: {} : {} expected {}", self.show(e), self.show(et), self.show(ex));
         let header = if header.is_empty() { Name::ANON } else { self.m.st().names.str(Name::ANON, header) };
         let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::TypeMismatch(header), args: vec![ex, et, e] };
-        Err(Ex::Error(self.structured_message(text, msg)))
+        Err(Ex::Error(self.structured_message("Type mismatch".into(), msg)))
     }
 
     fn mk_coe(&mut self, expected: Expr, e: Expr, f: Option<Expr>, header: &str) -> R<Expr> {
@@ -1753,13 +1752,10 @@ impl<C: Core> Elab<C> {
                 let et = self.m.infer(e)?;
                 // `throwTypeMismatchError` with `f?`.
                 let Some(f) = f else { return self.throw_type_mismatch(header, expected, et, e) };
-                let et = self.m.instantiate_mvars(et);
-                let ex = self.m.instantiate_mvars(expected);
                 let e = self.m.instantiate_mvars(e);
-                let text = format!("type mismatch: {} : {} expected {}", self.show(e), self.show(et), self.show(ex));
                 let args = vec![self.m.instantiate_mvars(f), e];
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
-                Err(Ex::Error(self.structured_message(text, msg)))
+                Err(Ex::Error(self.structured_message("Application type mismatch".into(), msg)))
             }
             Err(Ex::Stuck) => {
                 // Delay the coercion until the types are known.
