@@ -88,25 +88,40 @@ fn push_char(v: &mut Vec<u8>, c: u32) {
 /// `s` with room for `extra` more bytes, unshared (consumes `s`).
 unsafe fn exclusive_with_room(s: O, extra: usize) -> O {
     unsafe {
-        let size = str_size(s);
-        if is_exclusive(s) && str_cap(s) >= size + extra {
-            return s;
+        let required = str_size(s) + extra;
+        if is_exclusive(s) {
+            let capacity = str_cap(s);
+            if capacity >= required {
+                return s;
+            }
+            copy_string(s, capacity + required)
+        } else {
+            // A copy of a shared string sizes its storage from its contents.
+            copy_shared_string(s, 2 * required)
         }
-        if !is_exclusive(s) {
-            check_linear(s, "string marked by `String.markLinear`");
-        }
-        let cap = (size + extra).max(2 * str_cap(s)).max(16);
-        let r = alloc_string_cap(str_bytes(s), cap, str_len(s));
+    }
+}
+
+unsafe fn copy_string(s: O, capacity: usize) -> O {
+    unsafe {
+        let r = alloc_string_cap(str_bytes(s), capacity, str_len(s));
         carry_linear_mark(s, r);
         dec(s);
         r
     }
 }
 
-/// Append `t`'s bytes (`n` characters) to `s` (consumed).
-unsafe fn append_bytes(s: O, t: &[u8], n: usize) -> O {
+unsafe fn copy_shared_string(s: O, capacity: usize) -> O {
     unsafe {
-        let r = exclusive_with_room(s, t.len());
+        check_linear(s, "string marked by `String.markLinear`");
+        copy_string(s, capacity)
+    }
+}
+
+/// Append `t`'s bytes (`n` characters) to `s` (consumed).
+unsafe fn append_bytes(s: O, t: &[u8], n: usize, reserve: usize) -> O {
+    unsafe {
+        let r = exclusive_with_room(s, reserve);
         let p = r as *mut u8;
         let size = str_size(r);
         ptr::copy_nonoverlapping(t.as_ptr(), p.add(32 + size - 1), t.len());
@@ -126,14 +141,14 @@ crate::prim! {
     pub(crate) fn s_push(rt, s: Obj, c: u32) -> Obj {
         let mut v = Vec::new();
         push_char(&mut v, c);
-        o(unsafe { append_bytes(s.into_raw(), &v, 1) })
+        o(unsafe { append_bytes(s.into_raw(), &v, 1, 5) })
     }
 }
 crate::prim! {
     /// `String.append (s) (t : @& String)`.
     pub(crate) fn s_append(rt, s: Obj, t: Ref) -> Obj {
         let (b, n) = (bytes(t).to_vec(), unsafe { str_len(t.raw()) });
-        o(unsafe { append_bytes(s.into_raw(), &b, n) })
+        o(unsafe { append_bytes(s.into_raw(), &b, n, b.len()) })
     }
 }
 crate::prim! {
@@ -144,7 +159,7 @@ crate::prim! {
         for _ in 0..n {
             push_char(&mut v, c);
         }
-        o(unsafe { append_bytes(s.into_raw(), &v, n) })
+        o(unsafe { append_bytes(s.into_raw(), &v, n, v.len()) })
     }
 }
 crate::prim! {
@@ -615,7 +630,7 @@ crate::prim! {
 crate::prim! {
     /// `String.markLinear`.
     pub(crate) fn s_mark_linear(rt, s: Obj) -> Obj {
-        o(unsafe { mark_linear(s.into_raw(), exclusive_with_room) })
+        o(unsafe { mark_string_linear(s.into_raw()) })
     }
 }
 crate::prim! {
@@ -624,9 +639,18 @@ crate::prim! {
         if !unsafe { is_marked_linear(src.raw()) } {
             return Ok(dst);
         }
-        o(unsafe { mark_linear(dst.into_raw(), exclusive_with_room) })
+        o(unsafe { mark_string_linear(dst.into_raw()) })
     }
 }
+
+unsafe fn mark_string_linear(s: O) -> O {
+    unsafe {
+        let r = if is_exclusive(s) { s } else { copy_shared_string(s, str_cap(s)) };
+        set_linear_mark(r);
+        r
+    }
+}
+
 /// `x` (consumed) made exclusive by `exclusive` and marked linear.
 pub(crate) unsafe fn mark_linear(x: O, exclusive: unsafe fn(O, usize) -> O) -> O {
     unsafe {
