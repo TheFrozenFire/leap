@@ -419,8 +419,10 @@ impl<C: Core> Elab<C> {
     pub(super) fn process_attribute(&mut self, c: &Syntax) -> R<()> {
         // Lean's `realizeGlobalConstWithInfos`: an identifier's preresolved constants, else its resolution.
         let mut targets: Vec<Vec<Name>> = Vec::new();
+        let mut idents = Vec::new();
         for i in c.arg(4).args() {
             let Some(n) = i.ident_name() else { continue };
+            idents.push(i.clone());
             let pre: Vec<Name> = i.pre().iter().filter_map(|p| match p {
                 crate::syntax::Pre::Decl(d, fs) if fs.is_empty() => Some(*d),
                 _ => None,
@@ -439,6 +441,15 @@ impl<C: Core> Elab<C> {
                 if what.contains("instance") {
                     for &n in targets.iter().flatten() {
                         self.scope.erased_instances.push(n);
+                    }
+                }
+                // Every other attribute's erasure is Lean's (`Attribute.erase`).
+                let attr = a.arg(1).ident_name().map(|n| self.m.st().names.erase_macro_scopes(n));
+                if self.in_file && let Some(attr) = attr && !matches!(self.m.st_ref().names.display(attr).to_string().as_str(), "simp" | "instance") {
+                    for (i, decls) in idents.iter().zip(&targets) {
+                        for &n in decls {
+                            self.with_ref(i, |me| me.lean_meta_erase_attribute(n, attr, i))?;
+                        }
                     }
                 }
                 continue;

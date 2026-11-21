@@ -549,7 +549,7 @@ impl<C: Core> Elab<C> {
 
     /// The declaration `name` that `elab_declaration` gave `el` added, with its auxiliary constants, then its
     /// attributes applied.
-    fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], private: bool, el: R<super::decl::Elaborated>) -> R<()> {
+    pub(super) fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], private: bool, el: R<super::decl::Elaborated>) -> R<()> {
         let mods = commands[0].arg(0);
         let name = names[0];
         let el = el?;
