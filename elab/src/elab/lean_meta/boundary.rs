@@ -2714,30 +2714,35 @@ lean_rt::prim! {
     }
 }
 
+/// Enter the engine only for a `Core.State` carrying its environment. A separately imported Lean environment
+/// uses Lean's own elaborators on the same runtime.
+fn elaborator_in<C: Core>(rt: &mut Rt<H<C>>, csref: Ref, args: &[u64], native: impl FnOnce(&mut Rt<H<C>>, &[u64]) -> R<u64>) -> R<Obj> {
+    let env = unsafe { ctor_get(*cell_val(csref.raw()), 0) };
+    if super::env::engine_environment(env) {
+        owned(native(rt, args))
+    } else {
+        owned(rt.fallback(args))
+    }
+}
+
 lean_rt::prim! {
     /// `Tactic.evalTactic (stx)` in `TacticM`.
     fn eval_tactic[C: Core](rt: H<C>, stx: Obj, tctx: Ref, tsref: Ref, ttctx: Ref, ttsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        let args = [stx.borrow().raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ttctx.raw() as u64, ttsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
-        let env = unsafe { ctor_get(*cell_val(csref.raw()), 0) };
-        if super::env::engine_environment(env) {
-            owned(eval_tactic_in(rt, &args))
-        } else {
-            owned(rt.fallback(&args))
-        }
+        elaborator_in(rt, csref, &[stx.borrow().raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ttctx.raw() as u64, ttsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], eval_tactic_in)
     }
 }
 
 lean_rt::prim! {
     /// `Term.elabTerm (stx) (expectedType?) (catchExPostpone implicitLambda)` in `TermElabM`.
     fn elab_term[C: Core](rt: H<C>, stx: Obj, expected: Obj, catch: u8, implicit: u8, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(elab_term_in(rt, &[stx.borrow().raw() as u64, expected.borrow().raw() as u64, catch as u64, implicit as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        elaborator_in(rt, csref, &[stx.borrow().raw() as u64, expected.borrow().raw() as u64, catch as u64, implicit as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], elab_term_in)
     }
 }
 
 lean_rt::prim! {
     /// `Term.elabDo (stx) (expectedType?)` in `TermElabM`.
     fn elab_do[C: Core](rt: H<C>, stx: Obj, expected: Obj, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(elab_do_in(rt, &[stx.borrow().raw() as u64, expected.borrow().raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64]))
+        elaborator_in(rt, csref, &[stx.borrow().raw() as u64, expected.borrow().raw() as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], elab_do_in)
     }
 }
 lean_rt::prim! {
@@ -2769,14 +2774,16 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `Term.synthesizeSyntheticMVars (postpone) (ignoreStuckTC)` in `TermElabM`.
     fn synthesize[C: Core](rt: H<C>, mode: u8, ignore: u8, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(synthesize_in(rt, &[tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], postpone(mode as u64), ignore & 1 != 0))
+        let args = [mode as u64, ignore as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
+        elaborator_in(rt, csref, &args, |rt, args| synthesize_in(rt, &args[2..], postpone(mode as u64), ignore & 1 != 0))
     }
 }
 
 lean_rt::prim! {
     /// `Term.synthesizeSyntheticMVarsNoPostponing (ignoreStuckTC)` in `TermElabM`.
     fn synthesize_no_postponing[C: Core](rt: H<C>, ignore: u8, tctx: Ref, tsref: Ref, ctx: Ref, sref: Ref, cctx: Ref, csref: Ref, _w: Erased) -> Obj {
-        owned(synthesize_in(rt, &[tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64], crate::elab::Postpone::No, ignore & 1 != 0))
+        let args = [ignore as u64, tctx.raw() as u64, tsref.raw() as u64, ctx.raw() as u64, sref.raw() as u64, cctx.raw() as u64, csref.raw() as u64, bx(0) as u64];
+        elaborator_in(rt, csref, &args, |rt, args| synthesize_in(rt, &args[1..], crate::elab::Postpone::No, ignore & 1 != 0))
     }
 }
 
