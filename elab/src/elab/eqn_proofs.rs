@@ -12,6 +12,16 @@ use crate::modules::Exported;
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
+    pub(super) fn can_realize_for(&self, owner: Name) -> bool {
+        self.realization_barriers.iter().all(|block| !block.contains(&owner))
+    }
+
+    pub(super) fn check_realization_owner(&self, owner: Name) -> R<()> {
+        if self.can_realize_for(owner) { return Ok(()); }
+        let name = self.m.st_ref().names.display(owner);
+        err(format!("trying to realize `Lean.ConstantInfo` value but `enableRealizationsForConst` must be called for '{name}' first"))
+    }
+
     /// A constant realized on demand: in a file build a constant of the module (one an imported module realized too
     /// is adopted, as Lean merges realizations on import; one that mentions the declaration's own auxiliary
     /// declarations is added with them), elsewhere visible for the rest of the declaration only. Its name's prefixes
@@ -22,6 +32,7 @@ impl<C: Core> Elab<C> {
 
     /// Add a realization whose name may also be reserved by a Lean predicate.
     pub(in crate::elab) fn add_realized_const_with_reservation(&mut self, for_const: Name, c: Const, lean_reserved: bool) -> R<()> {
+        self.check_realization_owner(for_const)?;
         self.note_realized(c.name);
         if !self.in_file {
             self.add_realized(c);
