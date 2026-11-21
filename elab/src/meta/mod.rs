@@ -13,6 +13,7 @@ pub mod kabstract;
 pub mod levels;
 pub mod mpool;
 pub(crate) mod projection;
+pub mod trace;
 pub mod synth;
 pub mod synth_order;
 pub(crate) mod unification_hint;
@@ -624,6 +625,7 @@ pub struct Opts {
     pub trace_structure: bool,
     pub trace_struct_inst: bool,
     pub trace_modify_op: bool,
+    pub(crate) trace_meta: trace::Options,
     pub trace_profiler: bool,
     pub trace_profiler_heartbeats: bool,
     pub trace_profiler_threshold: u64,
@@ -690,6 +692,7 @@ impl Default for Opts {
             trace_structure: false,
             trace_struct_inst: false,
             trace_modify_op: false,
+            trace_meta: Default::default(),
             trace_profiler: false,
             trace_profiler_heartbeats: false,
             trace_profiler_threshold: 10,
@@ -711,6 +714,9 @@ impl Opts {
     /// Set option `name` to `value` as `set_option` does; options that don't change elaboration are ignored.
     pub fn set(&mut self, name: &str, value: &str) {
         let on = value == "true";
+        if name.starts_with("trace.Meta.") {
+            self.trace_meta.set(&name["trace.".len()..], on);
+        }
         match name {
             "backward.isDefEq.respectTransparency" => self.respect_transparency = on,
             "backward.isDefEq.respectTransparency.types" => self.respect_transparency_types = on,
@@ -977,6 +983,7 @@ pub struct Meta {
     pub caches: inst::Caches,
     pub hb: Heartbeats,
     pub synth: synth::State,
+    pub(crate) trace_journal: trace::Journal,
     /// Namespaces whose scoped instances are active.
     pub active_ns: Vec<Name>,
     pub(crate) unification_hint_scope: crate::info::UnificationHintScopes,
@@ -1158,6 +1165,7 @@ impl Meta {
             caches: inst::Caches::default(),
             hb: Heartbeats::default(),
             synth: synth::State::default(),
+            trace_journal: Default::default(),
             active_ns: Vec::new(),
             unification_hint_scope: Default::default(),
             hint_index: Default::default(),

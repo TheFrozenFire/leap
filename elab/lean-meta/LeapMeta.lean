@@ -258,6 +258,7 @@ inductive NativeMsg where
   | indent (e : Expr)
   | hasTypeButIsExpected (actual expected : Expr)
   | hint (s : String)
+  | exprArray (es : Array Expr)
 
 partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .text s => pure (.ofFormat (format s))
@@ -274,6 +275,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .indent e => pure (indentExpr e)
   | .hasTypeButIsExpected actual expected => mkHasTypeButIsExpectedMsg actual expected
   | .hint s => pure (.hint' s)
+  | .exprArray es => pure (es : MessageData)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -2699,6 +2701,27 @@ def structureTrace (s : FrameSpec) (cls : Name) (parts : Array StructureTracePar
     let t := (← getTraces).toArray.back!
     resetTraceState
     return t
+
+/-- Build a trace element from a native Meta operation's contextualized message. -/
+def nativeMetaTrace (ref : Syntax) (cls : Name) (msg : MessageData) (outcome start stop : Nat)
+    (heartbeats : Bool) (children : Array TraceElem) : TraceElem :=
+  let result? := match outcome with
+    | 0 => none
+    | 1 => some TraceResult.success
+    | 2 => some TraceResult.failure
+    | _ => some TraceResult.error
+  let scale := if heartbeats then 1.0 else 1e9
+  let data : TraceData := {
+    cls
+    collapsed := result?.isSome
+    result?
+    startTime := start.toFloat / scale
+    stopTime := stop.toFloat / scale
+  }
+  { ref, msg := .trace data msg (children.map (·.msg)) }
+
+def appendNativeMetaTraces (state : Core.State) (entries : Array TraceElem) : Core.State :=
+  { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
 
 def flushNativeTraces (s : FrameSpec) (entries : Array TraceElem) : IO (Out Unit) :=
   runFrame s <| withOptions (fun _ => s.opts) do

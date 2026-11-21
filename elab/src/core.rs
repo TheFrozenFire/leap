@@ -369,6 +369,7 @@ pub trait Core: 'static {
     fn dec_level(&mut self, l: Level) -> Option<Level>;
     fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr>;
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>>;
+    fn take_meta_traces(&mut self) -> Vec<crate::meta::trace::Event>;
     /// Lean's `synthPending` on metavariable `m` at `synthPendingDepth` `depth`: synthesize an instance
     /// metavariable now; whether it assigned it.
     fn synth_pending(&mut self, m: u32, depth: u32) -> R<bool>;
@@ -1146,6 +1147,9 @@ impl Core for Meta {
     }
     fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr> {
         Meta::instantiate_value(self, n, us)
+    }
+    fn take_meta_traces(&mut self) -> Vec<crate::meta::trace::Event> {
+        self.trace_journal.take()
     }
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>> {
         Meta::synth_instance(self, ty)

@@ -210,7 +210,7 @@ pub(in crate::elab) struct LeanMessageLog(env::State);
 pub(super) enum Caller { Core(O), Command(O) }
 
 impl Caller {
-    fn cell(self) -> O { match self { Self::Core(cell) | Self::Command(cell) => cell } }
+    pub(super) fn cell(self) -> O { match self { Self::Core(cell) | Self::Command(cell) => cell } }
 
     fn get<C: Core>(self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<env::State> {
         let fns = &rt.host.fns.messages;

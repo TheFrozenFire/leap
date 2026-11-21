@@ -173,7 +173,11 @@ impl<C: Core> Elab<C> {
         let reference = s.clone();
         let outer_traces = std::mem::take(&mut self.traces);
         let r = self.with_info_tree_context(
-            |me| me.with_ref(&reference, |me| me.elab_command_core(stx).and_then(|()| me.finish_command())),
+            |me| me.with_ref(&reference, |me| {
+                me.elab_command_core(stx)?;
+                me.retain_meta_traces()?;
+                me.finish_command()
+            }),
             |_, cs| super::info_tree::Tree::Context(super::info_tree::Context::Command, Box::new(super::info_tree::Tree::Node(super::info_tree::Info::Command { elaborator: el, stx: s }, cs))),
         );
         let traces = std::mem::replace(&mut self.traces, outer_traces);

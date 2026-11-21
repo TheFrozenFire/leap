@@ -788,6 +788,22 @@ pub(super) fn is_level_def_eq_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64
         Err(e) => ex_error(rt, e),
     }
 }
+/// Direct Meta callbacks see their Core reader's trace options and append their events to its trace state.
+fn traced_meta<C: Core, T>(rt: &mut Rt<H<C>>, core: O, action: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+    let opts = rt.call_borrowing(rt.host.fns.core_options, &[core as u64])? as O;
+    super::options::with_native(rt, opts, |rt| {
+        let result = action(rt);
+        let events = rt.host.elab().m.take_meta_traces();
+        if !events.is_empty() {
+            let f = super::fun(rt, "Leap.coreReference");
+            let reference = super::env::State(rt.call_borrowing(f, &[core as u64])? as O);
+            let reference = super::syntax::of_lean(&mut rt.host, reference.0);
+            super::traces::emit_meta(rt, &reference, events)?;
+        }
+        result
+    })?
+}
+
 /// `synthPending (mvarId)` and the Meta and Core contexts and state references (borrowed): Lean's `synthPendingImp`,
 /// the engine's on the metavariable at the caller's `synthPendingDepth`, in the caller's environment.
 pub(super) fn synth_pending_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -797,7 +813,9 @@ pub(super) fn synth_pending_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
     };
     let depth = entered_try!(rt, a[2] as O, old, nat(unsafe { ctor_get(a[1] as O, MCTX_SYNTH_PENDING_DEPTH) })) as u32;
     let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
-    let r = entered_try!(rt, a[2] as O, old, super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.synth_pending(m, depth))));
+    let r = entered_try!(rt, a[2] as O, old, traced_meta(rt, a[3] as O, |rt| {
+        super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.synth_pending(m, depth)))
+    }));
     let mv = rt.host.elab().m.st().mvar(m);
     let r = match engine_err(rt, r) {
         Ok(r) => r,
@@ -836,7 +854,9 @@ fn synth_instance_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     // What Lean code brought into force in its environment (`classical`, `open … in`, its instances).
     let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
-    let r = super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.synth_instance(ty)));
+    let r = traced_meta(rt, a[4] as O, |rt| {
+        super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.synth_instance(ty)))
+    });
     rt.host.elab().m.set_lctx(c);
     let r = entered_try!(rt, a[3] as O, old, r);
     let r = match engine_err(rt, r) {
@@ -1637,6 +1657,7 @@ fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) ->
         MsgData::Indent(e) => Obj::ctor(11, [expr(&mut rt.host, *e)], 0),
         MsgData::HasTypeButIsExpected(a, b) => Obj::ctor(12, [expr(&mut rt.host, *a), expr(&mut rt.host, *b)], 0),
         MsgData::Hint(s) => Obj::ctor(13, [Obj::string(s)], 0),
+        MsgData::ExprArray(es) => Obj::ctor(14, [Obj::array(es.iter().map(|&e| expr(&mut rt.host, e)))], 0),
     }
 }
 
