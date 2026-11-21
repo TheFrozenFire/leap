@@ -311,7 +311,8 @@ impl<C: Core> Elab<C> {
             self.mark_meta(name);
             self.compile_later(&[name]);
         }
-        for group in out.groups {
+        let previous = std::mem::replace(&mut self.decl_attrs, true);
+        let publication = out.groups.into_iter().try_for_each(|group| {
             self.begin_predef_group(&group)?;
             for (name, attrs) in &group.members {
                 self.apply_decl_attrs_at(*name, attrs, false)?;
@@ -320,7 +321,10 @@ impl<C: Core> Elab<C> {
             for (name, attrs) in &group.members {
                 self.apply_decl_attrs_at(*name, attrs, true)?;
             }
-        }
+            Ok(())
+        });
+        self.decl_attrs = previous;
+        publication?;
         // Lean's parser extension takes them up for the rest of the command's Lean code: a parser once its
         // declaration is compiled (the parser attributes apply after compilation), the others at once.
         let (parsers, now): (Vec<_>, Vec<_>) = out.parser.iter().cloned().partition(|(e, _)| matches!(e, crate::parse::state::Entry::Parser { .. }));
