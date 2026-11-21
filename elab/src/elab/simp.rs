@@ -3757,6 +3757,10 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let t = self.m.instantiate_mvars(t);
         let r = self.simp_main(ctx, t)?;
+        self.apply_simp_to_target(ctx, g, t, r)
+    }
+
+    fn apply_simp_to_target(&mut self, ctx: &mut SimpCtx, g: u32, t: Expr, r: SRes) -> R<Option<u32>> {
         // `simpTargetCore`: a target simplified to `True` closes the goal, changed or not.
         if ctx.may_close_goal && self.is_true(r.expr) {
             let v = match r.proof {
@@ -4647,79 +4651,93 @@ impl<C: Core> Elab<C> {
         Ok(Some(out))
     }
 
-    /// `unfold ids (at loc)?` (Lean's `evalUnfold`): each declaration by `Meta.unfold`, each `let`
-    /// variable by its value.
+    /// Lean's `evalUnfold`: unfold each name at the selected locations.
     pub(super) fn tac_unfold(&mut self, stx: &Syntax, goals: &mut Vec<u32>) -> R<()> {
+        use crate::meta::msg_data::MsgData;
+        let location = self.expand_location(&stx.arg(2));
         for id in stx.arg(1).args() {
-            let g = self.main_goal_pub(goals)?;
-            let lctx = self.m.mdecl(g).lctx;
-            self.m.set_lctx(lctx);
-            let mut ctx = self.unfold_ctx(id)?;
-            ctx.may_close_goal = false;
-            self.with_location(&self.expand_location(&stx.arg(2)), goals, |el, hyp, gs| {
-                let g = el.main_goal_pub(gs)?;
-                if let Some(x) = hyp {
-                    gs[0] = el.unfold_local_decl(&mut ctx, g, x)?;
-                } else {
-                    let t = el.goal_type(g);
-                    match el.simp_target(&mut ctx, g)? {
-                        Some(ng) if ng == g && el.goal_type(ng) == t => return err("unfold: failed to unfold the target"),
-                        Some(ng) => gs[0] = ng,
-                        None => unreachable!("unfold leaves the goal open"),
+            self.with_ref(id, |el| {
+                let goal = el.main_goal_pub(goals)?;
+                el.enter_goal(goal);
+                let (expr, mut ctx) = el.unfold_subject(id, Some(goal))?;
+                let (subject, name) = match el.m.st_ref().get(expr) {
+                    E::Const(name, _) => (MsgData::ConstName(name), MsgData::Name(name)),
+                    _ => (MsgData::Expr(expr), MsgData::Expr(expr)),
+                };
+                el.with_location(&location, goals, |el, hyp, goals| {
+                    let goal = el.main_goal_pub(goals)?;
+                    let ty = match hyp {
+                        Some(hyp) => el.m.fdecl(hyp).ty,
+                        None => el.m.mdecl(goal).ty,
+                    };
+                    let instantiated = el.m.instantiate_mvars(ty);
+                    let result = el.simp_main(&mut ctx, instantiated)?;
+                    let unchanged = result.expr == if hyp.is_some() { ty } else { instantiated };
+                    if unchanged {
+                        return el.throw_msg(crate::md![
+                            "Tactic `unfold` failed to unfold `", subject.clone(), "` in",
+                            MsgData::indent_expr(instantiated),
+                        ]);
                     }
-                }
-                Ok(())
-            }, |el, _| err(format!("unfold: did not unfold '{}'", el.text(id))))?;
+                    goals[0] = match hyp {
+                        Some(hyp) if result.proof.is_none() => el.replace_local_defeq(goal, hyp, result.expr)?.1,
+                        Some(hyp) => {
+                            let universe = el.m.get_level(instantiated)?;
+                            let arg = el.m.st().fvar(hyp);
+                            let proof = el.mk_const_app("Eq.mp", &[universe], &[
+                                instantiated, result.expr, result.proof.expect("a non-reflexive rewrite"), arg,
+                            ]);
+                            el.replace_hyp_simp_result(goal, hyp, result.expr, proof)?
+                        }
+                        None => el.apply_simp_to_target(&mut ctx, goal, instantiated, result)?.expect("unfold leaves the goal open"),
+                    };
+                    Ok(())
+                }, |el, goal| el.throw_tactic_ex("unfold", goal, crate::md!["did not unfold '", name, "'"]))
+            })?;
         }
         Ok(())
     }
 
-    /// Lean's `unfoldLocalDecl`: the hypothesis `x` unfolded; without a proof, its type replaced by the
-    /// definitionally equal one (`replaceLocalDeclDefEq`), the hypotheses depending on it following it.
-    fn unfold_local_decl(&mut self, ctx: &mut SimpCtx, g: u32, x: u32) -> R<u32> {
-        let ty = self.m.fdecl(x).ty;
-        let ty = self.m.instantiate_mvars(ty);
-        let r = self.simp_main(ctx, ty)?;
-        if r.expr == ty && r.proof.is_none() {
-            return err("unfold: failed to unfold the hypothesis");
-        }
-        if r.proof.is_none() {
-            return Ok(self.replace_local_defeq(g, x, r.expr)?.1);
-        }
-        // With a proof (`applySimpResultToLocalDeclCore`): the hypothesis asserted anew, simp's cache answering again.
-        Ok(self.simp_hyp_open(ctx, g, x)?.expect("a goal left open"))
-    }
-
-    /// The simp context of `unfold id` in the current local context.
-    pub(super) fn unfold_ctx(&mut self, id: &Syntax) -> R<SimpCtx> {
-        let Some(n) = id.ident_name() else { return err("unfold: identifier expected") };
-        let pre = if let Some((x, fs)) = self.resolve_local(n) {
-            if !fs.is_empty() {
-                return err("unfold: unknown declaration");
-            }
-            UnfoldPre::Local(self.m.fvar_id(x))
-        } else {
-            let cs = self.resolve_name(n, id.pre(), &[])?;
-            let [(c, fs)] = cs.as_slice() else { return err("unfold: ambiguous declaration") };
-            let Some(c) = self.m.st_ref().const_name(*c).filter(|_| fs.is_empty()) else { return err("unfold: unknown declaration") };
-            // `Meta.unfold`: `getUnfoldEqnFor?`, the unfolding equation of a recursive definition.
-            if let Some(eq_def) = self.unfold_eqn_for(c, false)? {
-                let mut arity = 0;
-                let mut t = self.m.find(eq_def).expect("an unfolding equation").ty;
-                while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) {
-                    arity += 1;
-                    t = b;
+    /// Resolve an unfold subject and select its equation, delta expansion, or local definition.
+    pub(super) fn unfold_subject(&mut self, id: &Syntax, goal: Option<u32>) -> R<(Expr, SimpCtx)> {
+        use crate::meta::msg_data::MsgData;
+        let expr = self.without_recover(|el| el.elab_term_for_apply(id, super::Postpone::No))?;
+        let pre = match self.m.st_ref().get(expr) {
+            E::FVar(local) => {
+                let decl = self.m.fdecl(local);
+                if decl.val.is_none() || decl.nondep {
+                    let prefix = if goal.is_some() { "Tactic `unfold` failed: Local" } else { "conv tactic `unfold` failed, local" };
+                    return self.throw_msg(crate::md![prefix, " variable `", expr, "` has no definition"]);
                 }
-                UnfoldPre::EqDef { decl: c, eq_def, arity }
-            } else {
-                UnfoldPre::Delta(c)
+                UnfoldPre::Local(local)
+            }
+            E::Const(decl, _) => {
+                if let Some(eq_def) = self.unfold_eqn_for(decl, false)? {
+                    let mut arity = 0;
+                    let mut ty = self.m.find(eq_def).expect("an unfolding equation").ty;
+                    while let E::Pi(_, _, _, body) = self.m.st_ref().get(ty) {
+                        arity += 1;
+                        ty = body;
+                    }
+                    UnfoldPre::EqDef { decl, eq_def, arity }
+                } else {
+                    UnfoldPre::Delta(decl)
+                }
+            }
+            _ => {
+                let msg = crate::md!["expression ", MsgData::Expr(expr), " is not a global or local constant"];
+                if let Some(goal) = goal {
+                    return self.throw_tactic_ex("unfold", goal, msg);
+                }
+                return self.throw_msg(crate::md!["conv tactic `unfold` failed, ", msg]);
             }
         };
         let cfg = SimpCfg { let_to_have: true, ..SimpCfg::neutral() };
         let mut ctx = SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
+        ctx.may_close_goal = false;
         ctx.unfold_pre = Some(pre);
-        Ok(ctx)
+        Ok((expr, ctx))
     }
 
     /// The tactic of an optional `(disch := tac)`.
