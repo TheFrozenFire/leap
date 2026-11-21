@@ -26,6 +26,7 @@ pub(super) enum DiagnosticKind {
         expected_type: V,
     },
     LetTypeMismatch {
+        binder: Expr,
         given_type: V,
         expected_type: V,
     },
@@ -245,6 +246,7 @@ fn build_diagnostic(engine: &mut Engine<'_>, kind: DiagnosticKind) -> Result<Err
             )
         }
         DiagnosticKind::LetTypeMismatch {
+            binder,
             given_type,
             expected_type,
         } => {
@@ -253,7 +255,7 @@ fn build_diagnostic(engine: &mut Engine<'_>, kind: DiagnosticKind) -> Result<Err
             Error::structured(
                 KernelException::LetTypeMismatch {
                     lctx,
-                    name: 0,
+                    binder,
                     given_type,
                     expected_type,
                 },
