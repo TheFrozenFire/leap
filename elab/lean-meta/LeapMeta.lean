@@ -1,6 +1,7 @@
 module
 
 public import Lean
+import LeapMeta.CompilerWorklists
 import all Lean.Elab.MutualInductive
 import all Lean.Elab.App
 import all Lean.Meta.Tactic.Apply

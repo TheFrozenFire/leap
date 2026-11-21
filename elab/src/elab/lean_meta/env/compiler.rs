@@ -277,8 +277,31 @@ fn has_never_extract<C: Core>(rt: &mut Rt<H<C>>, env: O, mut name: O) -> R<bool>
     }
 }
 
+/// The optional result preserves Lean's original per-step tracing when requested.
+fn run_worklist<C: Core>(rt: &mut Rt<H<C>>, args: &[u64], entry: &str) -> R<u64> {
+    if std::env::var_os("LEAP_AB_STOCK_ANALYSIS").is_some() { return rt.fallback(args); }
+    let f = rt.find_str(entry).expect("compiler worklist");
+    let out = State(rt.call_borrowing(f, args)? as O);
+    if unsafe { tag(out.0) } != 0 { return Ok(out.into_object() as u64); }
+    let result = unsafe { ctor_get(out.0, 0) };
+    if is_scalar(result) { return rt.fallback(args); }
+    let value = State::retain(unsafe { ctor_get(result, 0) });
+    Ok(lean_rt::prims::sys::io_ok(value.into_object()) as u64)
+}
+
+fn borrow_worklist<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
+    run_worklist(rt, args, "_private.LeapMeta.CompilerWorklists.0.Leap.solveBorrowConstraints")
+}
+
+fn branch_worklist<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
+    run_worklist(rt, args, "Leap.solveBranchAssignments")
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Lean.Compiler.LCNF.resumeCompilation", resume_compilation, Own::Borrow);
+    rt.over("_private.Lean.Compiler.LCNF.InferBorrow.0.Lean.Compiler.LCNF.infer", borrow_worklist, Own::Borrow);
+    rt.over("Lean.Compiler.LCNF.UnreachableBranches.inferMain",
+        branch_worklist, Own::Borrow);
     rt.over_typed("Lean.hasNeverExtractAttribute", never_extract::<C>());
     rt.over_typed("_private.Lean.Compiler.NeverExtractAttr.0.Lean.hasNeverExtractAttribute.visit", never_extract::<C>());
     // `declaration` and `signature` serve the full and the reduced arity.
