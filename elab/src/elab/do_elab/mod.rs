@@ -1140,6 +1140,36 @@ mod tests {
     }
 
     #[test]
+    fn join_point_rhs_cannot_capture_an_out_of_scope_local() {
+        let mut m = Meta::new(Store::empty(), Env::new(vec![]), Default::default());
+        let prop = m.st.prop();
+        let arrow = m.st.pi(Name::ANON, BI::Default, prop, prop);
+        let monad = m.push_local_raw(Name::ANON, arrow, None, BI::Default);
+        let lctx = m.lctx();
+        let escaped_name = m.n("escaped");
+        let escaped = m.push_local_raw(escaped_name, prop, None, BI::Default);
+        m.set_lctx(lctx);
+
+        let mut el = Elab::new(m);
+        let level = LevelStore::ZERO;
+        let ctx = DoCtx {
+            mi: MonadInfo { m: monad, u: level, v: level },
+            liveness: CodeLiveness::Alive,
+            muts: Rc::default(),
+            block_ty: prop,
+            ci: Rc::new(ContInfo {
+                ret: ReturnCont { ty: prop, k: Rc::new(|_, _, value| Ok(value)) },
+                brk: None,
+                cont: None,
+            }),
+        };
+        let dec = DoCont { name: el.m.n("__r"), ty: prop, k: Rc::new(move |_, _| Ok(escaped)), dup: false };
+        let result = el.with_duplicable_cont(&ctx, dec, &ControlInfo::pure(), Rc::new(move |_, _, _| Ok(prop)));
+        assert!(matches!(result, Err(Ex::Error(msg)) if msg.contains("Failed to assign join point RHS")));
+        assert_eq!(el.m.lctx(), lctx);
+    }
+
+    #[test]
     fn zeta_scope_closure_preserves_assignment_application_boundaries() {
         let mut m = Meta::new(Store::empty(), Env::new(vec![]), Default::default());
         let prop = m.st.prop();
