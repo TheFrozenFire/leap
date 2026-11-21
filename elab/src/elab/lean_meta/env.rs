@@ -6,7 +6,7 @@ use super::{MetaHost, owned};
 use super::handles::expr;
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
-use crate::env::{Hints, Kind};
+use crate::env::{Const, Hints, Kind};
 use crate::name::Name;
 use lean_rt::images::Images;
 use lean_rt::interp::{Own, Prim, R, Rt, trap};
@@ -610,8 +610,13 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
 /// A diagnostic owns the environment that produced it. The environment is a persistent value,
 /// and writes to its escaped cells retain their contents. Further messages can share its owned
 /// representation while the environment has the same identity.
-pub(super) fn diagnostic_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
+pub(super) fn diagnostic_environment<C: Core>(
+    rt: &mut Rt<H<C>>, module: Name, auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
+) -> R<State> {
     let current = environment(rt, module)?;
+    if !auxiliary.is_empty() {
+        return diagnostic_auxiliary_environment(rt, current.0, module, auxiliary);
+    }
     if let Some((key, owned)) = &rt.host.exts.diagnostic_env
         && *key == current
     {
@@ -620,6 +625,45 @@ pub(super) fn diagnostic_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -
     let owned = State(retain_value(rt, current.0)?);
     rt.host.exts.diagnostic_env = Some((current, owned.clone()));
     Ok(owned)
+}
+
+/// Preserve the temporary declarations and match metadata a delayed diagnostic can still query.
+fn diagnostic_auxiliary_environment<C: Core>(
+    rt: &mut Rt<H<C>>, env: O, module: Name, auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
+) -> R<State> {
+    use crate::modules::Exported;
+    let constants = unsafe { &*(external_data(env_constants(env)) as *const Constants) };
+    let epoch = realize::epoch(constants.epoch_scope);
+    let mut bindings = constants.bindings.clone();
+    for aux in auxiliary {
+        let c = &aux.constant;
+        let raw = State(encode_constant_info(&mut rt.host, c));
+        let private = State(retain_value(rt, raw.0)?);
+        let public = match aux.export {
+            Exported::Absent => None,
+            Exported::AsIs => Some(private.clone()),
+            Exported::Axiom => {
+                let raw = State(encode_constant_info(&mut rt.host, &Const {
+                    kind: Kind::Axiom, unsafe_: c.unsafe_ && !matches!(c.kind, Kind::Thm { .. }), ..c.clone()
+                }));
+                Some(State(retain_value(rt, raw.0)?))
+            }
+        };
+        let binding = Binding::new(module, epoch);
+        assert!(binding.retired.set([Some(private), public]).is_ok());
+        bindings.insert(c.name.0, binding);
+    }
+    let consts = constants_object(&rt.host.exts, constants.epoch_scope, &bindings);
+    let mut env = State(with_env_constants(env, consts));
+    let f = rt.find_str("Leap.addDiagnosticMatcher").expect("Leap.addDiagnosticMatcher");
+    for aux in auxiliary {
+        if let Some(info) = &aux.matcher {
+            let name = lean_name(&mut rt.host, aux.constant.name);
+            let info = State(super::records::matcher_info(rt, info)?);
+            env = State(rt.call_borrowing(f, &[env.0 as u64, name as u64, info.0 as u64])? as O);
+        }
+    }
+    Ok(State(retain_value(rt, env.0)?))
 }
 
 /// Lean's `Import`.
@@ -947,6 +991,17 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
         return Some(o);
     }
     let c = h.elab().m.find(n)?.clone();
+    let o = encode_constant_info(h, &c);
+    // A native constant's index identifies its immutable version. Auxiliary constants may contain handles
+    // of the current declaration; their cache is released before those handles are invalidated.
+    match imported {
+        Some(key) => { h.exts.imported_consts.insert(key, o); }
+        None => { h.exts.consts.insert(n.0, o); }
+    }
+    Some(o)
+}
+
+fn encode_constant_info<C: Core>(h: &mut H<C>, c: &Const) -> O {
     let name = lean_name(h, c.name);
     let lps = names(h, &c.lparams);
     let ty = expr(h, c.ty).into_raw();
@@ -960,7 +1015,7 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
         }
         Kind::Def { value, hints, .. } => {
             let all = all1(h);
-            (1, definition_val(h, cv, *value, *hints, all, definition_safety(&c)))
+            (1, definition_val(h, cv, *value, *hints, all, definition_safety(c)))
         }
         Kind::Thm { value, .. } => (2, mk(0, &[cv, expr(h, *value).into_raw(), all1(h)], 0)),
         Kind::Opaque { value, .. } => {
@@ -1001,14 +1056,7 @@ fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
             (7, v)
         }
     };
-    let o = mk(tag, &[val], 0);
-    // A native constant's index identifies its immutable version. Auxiliary constants may contain handles
-    // of the current declaration; their cache is released before those handles are invalidated.
-    match imported {
-        Some(key) => { h.exts.imported_consts.insert(key, o); }
-        None => { h.exts.consts.insert(n.0, o); }
-    }
-    Some(o)
+    mk(tag, &[val], 0)
 }
 
 /// That `env` (borrowed) is an `Environment` (8 fields, a base of two kernel environments) or a
@@ -1174,8 +1222,12 @@ pub(super) fn hidden<C: Core>(rt: &mut Rt<H<C>>, env: O, n: Name) -> bool {
 
 /// `env` at constants epoch `epoch`: a copy whose kernel environment carries it.
 fn with_epoch<C: Core>(rt: &Rt<H<C>>, env: O, epoch: usize) -> O {
+    let consts = constants_object(&rt.host.exts, realize::with_epoch_data(env, epoch), &rt.host.exts.added_at);
+    with_env_constants(env, consts)
+}
+
+fn with_env_constants(env: O, consts: O) -> O {
     unsafe {
-        let consts = constants_object(&rt.host.exts, realize::with_epoch_data(env, epoch), &rt.host.exts.added_at);
         let replaced = |o: O, i: usize, v: O| {
             let c = copy_ctor(o);
             dec(ctor_get(c, i));
@@ -1457,8 +1509,10 @@ pub(super) fn module_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: O) -> R<O>
     let existing = constants.materialized.get();
     if !existing.is_null() { return Ok(existing); }
     let epoch = constants.epoch_scope;
+    // Captured readers can carry distinct bindings at the same epoch.
+    let cacheable = constants.bindings.ptr_eq(&rt.host.exts.added_at);
     let module = rt.host.elab().module;
-    if let Some((m, e, o)) = &rt.host.exts.module_constant_map
+    if cacheable && let Some((m, e, o)) = &rt.host.exts.module_constant_map
         && *m == module.0 && *e == epoch
     {
         inc(o.0);
@@ -1485,9 +1539,10 @@ pub(super) fn module_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: O) -> R<O>
         }
         map = rt.call(insert, &[beq as u64, hashable as u64, map as u64, key as u64, ci as u64])? as O;
     }
-    inc(map);
     constants.materialized.set(map);
-    rt.host.exts.module_constant_map = Some((module.0, epoch, State(map)));
+    if cacheable {
+        rt.host.exts.module_constant_map = Some((module.0, epoch, State::retain(map)));
+    }
     Ok(map)
 }
 
@@ -4357,13 +4412,19 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // From a command elaborator: the module's constants, exported as the environment's `isExporting` and the
     // call's `forceExpose` say (`addDecl (decl) (forceExpose)` and the Core context and state).
     if rt.host.command && rt.host.realizing.is_empty() {
+        let state = a[3] as O;
+        let env = unsafe { ctor_get(*cell_val(state), 0) };
+        // A command can restore its Lean environment and retry before the enclosing frame returns.
+        if env_epoch(env) != rt.host.exts.epoch {
+            super::forget_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
+        }
         // The auxiliary declarations the native elaborator made for the command's Lean code so far are in Lean's
         // environment already, as Lean's `addDecl` of an auxiliary lemma or matcher puts them there.
-        if let Err(e) = super::boundary::commit_command_aux(rt, a[3] as O)? {
+        if let Err(e) = super::boundary::commit_command_aux(rt, state)? {
             return super::boundary::meta_error(rt, &format!("{e:?}"));
         }
         let force = a[1] & 1 != 0;
-        let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
+        let env = unsafe { ctor_get(*cell_val(state), 0) };
         let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
         let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
         let key = State(lean_rt::images::mk_name("Elab.async"));
@@ -4380,8 +4441,9 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             if !async_check {
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
                 if let Err(e) = elab.m.check_declarations(&batch) {
-                    refused = Some(elab.m.take_kernel_report());
-                    elab.publish_refused(decls)?;
+                    let report = elab.m.take_kernel_report();
+                    let recovered = elab.publish_refused(decls)?;
+                    refused = Some((report, recovered));
                     return Err(e);
                 }
             }
@@ -4398,12 +4460,15 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 crate::meta::Ex::Error(s) => s.into_text(),
                 e => format!("{e:?}"),
             };
-            if let Some(report) = refused {
+            if let Some((report, recovered)) = refused {
+                if let Some(name) = recovered {
+                    added_constants(rt, &[name], state);
+                }
                 return super::kernel_exception::kernel_error(rt, report.as_ref(), &msg, opts.0);
             }
             return super::boundary::meta_error(rt, &msg);
         }
-        added_constants(rt, &names, a[3] as O);
+        added_constants(rt, &names, state);
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     // Earlier declarations' realizations are module constants in a file build, retaining their original proofs.

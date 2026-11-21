@@ -1,0 +1,778 @@
+//! Lean's task manager (`runtime/object.cpp`'s `task_manager`): tasks, promises, their dependents, waits,
+//! cancellation, and the blocking primitives (sleep, mutexes, condition variables, blocking system calls).
+//!
+//! Every task runs on one OS thread: the object model's reference counts are not atomic, so objects cannot be shared
+//! between threads. An asynchronous task runs on a fiber of its own, a stack and a saved context, so that it can block
+//! without stalling the others: a wait on a task without its value, a contended mutex, a condition variable, a sleep
+//! or a blocking system call suspends the running fiber and runs another that can run, and when none can, runs the
+//! event loop ([`crate::prims::uv`]), whose callbacks (timers, sockets, finished system calls) make fibers runnable
+//! again. Dedicated tasks start immediately. Regular tasks start at the next scheduling point, highest priority
+//! first and in arrival order within each priority. A multi-threaded task manager can replace this one behind the
+//! same interface once objects are safe to share between threads.
+//!
+//! A `TASK` cell holds a value (null until resolved) and an action (its source, function and priority).
+//! While its action runs, or while its promise is unresolved, the action field holds `Unit`. A pending task waiting on another is one of its dependents ([`Tasks::dependents`]); resolving a task
+//! runs its `sync` dependents at once and queues the others, as stock's `resolve` does.
+mod fiber;
+mod sync;
+mod blocking;
+
+pub use blocking::blocking;
+
+use crate::interp::{Host, R, Rt, Trap, trap};
+use crate::obj::*;
+use crate::prims::sys::{cell, stored};
+use crate::typed::Erased;
+use std::collections::VecDeque;
+use std::ffi::c_void;
+
+/// A new value, owned by the caller.
+fn o(x: O) -> R<Obj> {
+    Ok(unsafe { Obj::from_raw(x) })
+}
+
+/// The host's own state of a task (see [`Host::switch_task`]).
+#[derive(Default)]
+pub struct HostState(pub Option<Box<dyn std::any::Any>>);
+
+/// The runtime state a fiber runs with, kept here while it is suspended: the interpreter's frames and stack, the
+/// heartbeat count, the standard streams (thread-local in stock) and the host's state.
+struct Context {
+    stack: crate::interp::Stack,
+    frames: Vec<u32>,
+    beats: u64,
+    streams: [Option<Obj>; 3],
+    host: HostState,
+}
+
+impl Context {
+    fn new(stack: crate::interp::Stack) -> Context {
+        Context { stack, frames: Vec::new(), beats: 0, streams: [None, None, None], host: HostState::default() }
+    }
+}
+
+struct Fiber {
+    /// Its machine stack; the first fiber is the thread itself.
+    stack: Option<fiber::Stack>,
+    sp: fiber::Sp,
+    ctx: Context,
+    /// Whether it waits to be woken.
+    blocked: bool,
+    /// Whether it is in [`Scheduler::runnable`].
+    queued: bool,
+    /// Identity of the blocking I/O request this fiber is waiting on, if any.
+    io_request: Option<usize>,
+    /// What it runs first, taking the runtime.
+    start: Option<Box<dyn FnOnce(*mut c_void)>>,
+    /// The task whose value this fiber computes, if it is not the original thread.
+    task: Option<Obj>,
+}
+
+/// The fibers: the thread's own, then one per dedicated task that has not finished.
+#[derive(Default)]
+struct Scheduler {
+    fibers: Vec<Option<Fiber>>,
+    current: usize,
+    /// The fibers that can run, in the order they became runnable, each once.
+    runnable: VecDeque<usize>,
+    /// Stacks of finished fibers, for new ones.
+    pool: Vec<(fiber::Stack, crate::interp::Stack)>,
+    /// A finished fiber, whose stacks go to the pool once another runs.
+    finished: Option<usize>,
+    /// A panic of a fiber, raised again in the fiber that runs next.
+    panic: Option<Box<dyn std::any::Any + Send>>,
+}
+
+/// The task manager's state.
+#[derive(Default)]
+pub struct Tasks {
+    /// The tasks (owned) waiting on each pending task, by its address.
+    dependents: rustc_hash::FxHashMap<usize, Vec<Obj>>,
+    /// Tasks that can start, owned by the scheduler. The last queue is for newly unblocked dedicated tasks.
+    ready: [VecDeque<Obj>; DEDICATED + 1],
+    /// The fibers waiting on each pending task, by its address.
+    waiters: rustc_hash::FxHashMap<usize, Vec<usize>>,
+    /// The failures of tasks whose fibers failed, by address (each task owned).
+    failed: rustc_hash::FxHashMap<usize, (Obj, Trap)>,
+    /// The tasks `IO.cancel` cancelled (owned), by address.
+    canceled: rustc_hash::FxHashMap<usize, Obj>,
+    sched: Scheduler,
+    pub(crate) sync: sync::Waits,
+}
+
+impl Tasks {
+    /// Discard queued tasks and suspended fibers whose elaboration context is ending.
+    pub fn end_declaration(&mut self) {
+        for queue in &mut self.ready {
+            queue.clear();
+        }
+        let s = &mut self.sched;
+        for (i, f) in s.fibers.iter_mut().enumerate() {
+            if i != s.current && i != 0 && f.is_some() {
+                // Its frames hold references that are never released: the fiber never runs again.
+                let f = f.take().unwrap();
+                if let Some(stack) = f.stack {
+                    stack.release();
+                    let mut interp = f.ctx.stack;
+                    interp.release();
+                    s.pool.push((stack, interp));
+                }
+            }
+        }
+        s.runnable.clear();
+        self.waiters.clear();
+        self.sync.clear();
+        self.failed.clear();
+        self.canceled.clear();
+    }
+}
+
+// Fibers.
+
+impl Scheduler {
+    /// Queue fiber `f` to run, at the back or (`front`) the front, unless it is queued already.
+    fn queue(&mut self, f: usize, front: bool) {
+        let fb = self.fibers[f].as_mut().unwrap();
+        if fb.queued {
+            return;
+        }
+        fb.queued = true;
+        if front { self.runnable.push_front(f) } else { self.runnable.push_back(f) }
+    }
+    /// The next fiber to run other than the running one.
+    fn next(&mut self) -> Option<usize> {
+        while let Some(f) = self.runnable.pop_front() {
+            if let Some(fb) = self.fibers[f].as_mut() {
+                fb.queued = false;
+                if f != self.current {
+                    return Some(f);
+                }
+            }
+        }
+        None
+    }
+}
+
+/// The running fiber's index, making the thread's own fiber the first when none has run yet.
+fn current<H: Host>(rt: &mut Rt<H>) -> usize {
+    let s = &mut rt.tasks.sched;
+    if s.fibers.is_empty() {
+        s.fibers.push(Some(Fiber { stack: None, sp: std::ptr::null_mut(), ctx: Context::new(crate::interp::Stack::none()), blocked: false, queued: false, io_request: None, start: None, task: None }));
+    }
+    s.current
+}
+
+/// Exchange the runtime's state with context `ctx`.
+fn swap_context<H: Host>(rt: &mut Rt<H>, ctx: &mut Context, stack_top: Option<usize>) {
+    std::mem::swap(&mut rt.stack, &mut ctx.stack);
+    std::mem::swap(&mut rt.frames, &mut ctx.frames);
+    let beats = crate::obj::heartbeats();
+    crate::obj::set_heartbeats(ctx.beats);
+    ctx.beats = beats;
+    let streams = rt.io.take_streams();
+    rt.io.set_streams(std::mem::replace(&mut ctx.streams, streams));
+    H::switch_task(rt, &mut ctx.host, stack_top);
+}
+
+/// Suspend the running fiber and run fiber `next`; return when the running fiber runs again.
+fn switch_to<H: Host>(rt: &mut Rt<H>, next: usize) {
+    let cur = rt.tasks.sched.current;
+    debug_assert_ne!(cur, next);
+    // The running fiber's state goes to its context, then the next one's comes out of its own.
+    let mut ctx = std::mem::replace(&mut rt.tasks.sched.fibers[cur].as_mut().unwrap().ctx, Context::new(crate::interp::Stack::none()));
+    let next_top = rt.tasks.sched.fibers[next].as_ref().unwrap().stack.as_ref().map(|s| s.top());
+    let mut next_ctx = std::mem::replace(&mut rt.tasks.sched.fibers[next].as_mut().unwrap().ctx, Context::new(crate::interp::Stack::none()));
+    // `ctx` holds an empty state; exchanging it takes the running fiber's out of the runtime, and exchanging the next
+    // fiber's puts it in.
+    swap_context(rt, &mut ctx, None);
+    std::mem::swap(&mut ctx, &mut next_ctx);
+    swap_context(rt, &mut ctx, next_top);
+    // `next_ctx` is the running fiber's state now; `ctx` is the empty one the next fiber's took the place of.
+    rt.tasks.sched.fibers[cur].as_mut().unwrap().ctx = next_ctx;
+    drop(ctx);
+    rt.tasks.sched.current = next;
+    let save: *mut fiber::Sp = &mut rt.tasks.sched.fibers[cur].as_mut().unwrap().sp;
+    let to = rt.tasks.sched.fibers[next].as_ref().unwrap().sp;
+    unsafe { fiber::switch(save, to) };
+    resumed(rt);
+}
+
+/// After a fiber resumes: the stacks of a finished one go to the pool, and a panic of another is raised here.
+fn resumed<H: Host>(rt: &mut Rt<H>) {
+    let s = &mut rt.tasks.sched;
+    if let Some(i) = s.finished.take() {
+        s.runnable.retain(|&x| x != i);
+        if let Some(f) = s.fibers[i].take() {
+            let stack = f.stack.expect("a finished fiber's own stack");
+            stack.release();
+            let mut interp = f.ctx.stack;
+            interp.release();
+            s.pool.push((stack, interp));
+        }
+    }
+    if let Some(p) = s.panic.take() {
+        std::panic::resume_unwind(p);
+    }
+}
+
+extern "C" fn fiber_entry<H: Host>(arg: usize) -> ! {
+    let rt = unsafe { &mut *(arg as *mut Rt<H>) };
+    resumed(rt);
+    let cur = rt.tasks.sched.current;
+    let start = rt.tasks.sched.fibers[cur].as_mut().unwrap().start.take().expect("a fiber's start");
+    if let Err(p) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| start(arg as *mut c_void))) {
+        rt.tasks.sched.panic = Some(p);
+    }
+    // Finished: the fiber that runs next frees this one's stacks.
+    let s = &mut rt.tasks.sched;
+    s.finished = Some(cur);
+    let next = s.next().unwrap_or_else(|| {
+        // None can run: a blocked fiber runs, to find that out itself (the thread's own, which a wait always reaches).
+        (0..s.fibers.len()).find(|&i| i != cur && s.fibers[i].is_some()).expect("a fiber besides a finished one")
+    });
+    switch_to(rt, next);
+    unreachable!("a finished fiber resumed")
+}
+
+/// Start a fiber running `run` for task `t` (owned by the fiber), before the running fiber continues. A failure of
+/// `run` is the task's: the waits on it fail with it.
+fn spawn<H: Host>(rt: &mut Rt<H>, task: Obj, run: impl FnOnce(&mut Rt<H>) -> R<()> + 'static) {
+    let t = task.borrow().raw();
+    let cur = current(rt);
+    let (stack, interp) = rt.tasks.sched.pool.pop().unwrap_or_else(|| (fiber::Stack::new(), crate::interp::Stack::new()));
+    let sp = fiber::prepare(&stack, fiber_entry::<H>, rt as *mut Rt<H> as usize);
+    let start: Box<dyn FnOnce(*mut c_void)> = Box::new(move |rt: *mut c_void| {
+        let rt = unsafe { &mut *(rt as *mut Rt<H>) };
+        if let Err(e) = run(rt) {
+            fail_task(rt, t, e);
+        }
+    });
+    let s = &mut rt.tasks.sched;
+    let fiber = Fiber { stack: Some(stack), sp, ctx: Context::new(interp), blocked: false, queued: false, io_request: None, start: Some(start), task: Some(task) };
+    let id = match s.fibers.iter().position(|f| f.is_none()) {
+        Some(i) => {
+            s.fibers[i] = Some(fiber);
+            i
+        }
+        None => {
+            s.fibers.push(Some(fiber));
+            s.fibers.len() - 1
+        }
+    };
+    s.queue(cur, true);
+    switch_to(rt, id);
+}
+
+/// Give task `t` (borrowed) value `v` (consumed) and run what waits on it.
+fn complete<H: Host>(rt: &mut Rt<H>, t: O, v: O) -> R<()> {
+    unsafe {
+        let v = stored(rt, t, v)?;
+        if is_persistent(t) { mark_persistent(v); }
+        *cell_val(t) = v;
+    }
+    run_dependents(rt, t)
+}
+
+/// Suspend the running fiber until something wakes it, running the others meanwhile and the event loop when none can
+/// run. Fails when nothing can wake it: no fiber can run and the loop has nothing to wait for.
+pub(crate) fn block<H: Host>(rt: &mut Rt<H>) -> R<()> {
+    let cur = current(rt);
+    rt.tasks.sched.fibers[cur].as_mut().unwrap().blocked = true;
+    let result = (|| {
+        while rt.tasks.sched.fibers[cur].as_ref().unwrap().blocked {
+            if let Some(next) = rt.tasks.sched.next() {
+                switch_to(rt, next);
+            } else if !run_ready(rt)? && !crate::prims::uv::run_once(rt)? {
+                return trap("waiting on something no running task or event can bring about");
+            }
+        }
+        Ok(())
+    })();
+    rt.tasks.sched.fibers[cur].as_mut().unwrap().blocked = false;
+    result
+}
+
+/// Make fiber `f` runnable if it waits.
+pub(crate) fn wake<H: Host>(rt: &mut Rt<H>, f: usize) {
+    let s = &mut rt.tasks.sched;
+    if let Some(Some(fb)) = s.fibers.get_mut(f) {
+        if fb.blocked {
+            fb.blocked = false;
+            if f != s.current {
+                s.queue(f, false);
+            }
+        }
+    }
+}
+
+/// The running fiber, for waits to register.
+pub(crate) fn running<H: Host>(rt: &mut Rt<H>) -> usize {
+    current(rt)
+}
+
+fn wake_waiters<H: Host>(rt: &mut Rt<H>, t: O) {
+    if let Some(ws) = rt.tasks.waiters.remove(&(t as usize)) {
+        for w in ws {
+            wake(rt, w);
+        }
+    }
+}
+
+// Tasks.
+
+/// A scheduled task has its own heartbeat count and, as a thread of its own in stock would, the process's standard
+/// streams. Synchronous continuations keep the caller's.
+pub(crate) fn with_task<H: Host, T>(rt: &mut Rt<H>, isolated: bool, action: impl FnOnce(&mut Rt<H>) -> R<T>) -> R<T> {
+    H::task_begin(rt, isolated);
+    let saved = isolated.then(|| {
+        let saved = crate::obj::heartbeats();
+        crate::obj::set_heartbeats(0);
+        (saved, rt.io.take_streams())
+    });
+    let result = action(rt);
+    H::task_end(rt);
+    if let Some((heartbeats, streams)) = saved {
+        crate::obj::set_heartbeats(heartbeats);
+        rt.io.set_streams(streams);
+    }
+    result
+}
+
+// Task action tags. An action carries its source (Unit for START), its function and its scheduling priority.
+const BIND: u8 = 1;
+const IO: u8 = 2;
+const FORWARD: u8 = 4;
+const SYNC: u8 = 8;
+const START: u8 = 16;
+
+/// Lean's priorities 0–8 use the worker pool. Larger priorities request a dedicated worker.
+const DEDICATED: usize = 9;
+
+fn priority(value: Obj) -> usize {
+    // Lean passes the unboxed priority to an unsigned C argument.
+    (value.borrow().unbox() as u32).min(DEDICATED as u32) as usize
+}
+
+fn action(kind: u8, source: Obj, function: Obj, priority: usize) -> Obj {
+    unsafe {
+        let a = alloc_ctor(kind, 3, 0);
+        ctor_set(a, 0, source.into_raw());
+        ctor_set(a, 1, function.into_raw());
+        ctor_set(a, 2, bx(priority));
+        Obj::from_raw(a)
+    }
+}
+
+fn value<H: Host>(rt: &Rt<H>, task: O) -> R<Option<O>> {
+    let value = unsafe { *cell_val(task) };
+    if !value.is_null() {
+        return Ok(Some(value));
+    }
+    if let Some((_, error)) = rt.tasks.failed.get(&(task as usize)) {
+        return Err(Trap(error.0.clone()));
+    }
+    Ok(None)
+}
+
+/// Execute a ready action. For a bind whose resulting task is pending, the next action forwards its value.
+fn advance<H: Host>(rt: &mut Rt<H>, task: O) -> R<()> {
+    let raw = unsafe { std::mem::replace(&mut *cell_fun(task), bx(0)) };
+    let state = unsafe { Obj::from_raw(raw) };
+    let a = state.borrow();
+    let kind = a.tag();
+    let argument = if kind & START != 0 {
+        bx(0)
+    } else {
+        let value = unsafe { *cell_val(a.field(0).raw()) };
+        inc(value);
+        value
+    };
+    let result = if kind & FORWARD != 0 {
+        argument
+    } else {
+        let f = a.field(1).to_owned().into_raw();
+        with_task(rt, kind & SYNC == 0, |rt| {
+            if kind & (START | IO) == IO { rt.apply(f, &[argument, bx(0)]) } else { rt.apply(f, &[argument]) }
+        })?
+    };
+    if kind & BIND == 0 {
+        return complete(rt, task, result);
+    }
+    let inner = unsafe { Obj::from_raw(result) };
+    let source = inner.borrow().raw();
+    if let Some(result) = value(rt, source)? {
+        inc(result);
+        return complete(rt, task, result);
+    }
+    let forward = action(FORWARD | (kind & (SYNC | IO)), inner, Obj::scalar(0), a.field(2).unbox());
+    unsafe { *cell_fun(task) = forward.into_raw() };
+    wait_on(rt, source, task);
+    Ok(())
+}
+
+/// Keep the pending task until its source completes. The action holds the source alive.
+fn wait_on<H: Host>(rt: &mut Rt<H>, source: O, task: O) {
+    let task = unsafe { Ref::from_raw(task) }.to_owned();
+    rt.tasks.dependents.entry(source as usize).or_default().push(task);
+}
+
+fn fail_task<H: Host>(rt: &mut Rt<H>, task: O, error: Trap) {
+    let mut failed = vec![unsafe { Ref::from_raw(task) }.to_owned()];
+    while let Some(task) = failed.pop() {
+        let t = task.borrow().raw();
+        rt.tasks.failed.insert(t as usize, (task, Trap(error.0.clone())));
+        wake_waiters(rt, t);
+        failed.extend(rt.tasks.dependents.remove(&(t as usize)).unwrap_or_default());
+    }
+}
+
+/// Schedule a dependent after its source gets its value. Synchronous continuations run in the resolver.
+fn schedule<H: Host>(rt: &mut Rt<H>, task: Obj) -> R<()> {
+    let t = task.borrow().raw();
+    let action = unsafe { Ref::from_raw(*cell_fun(t)) };
+    let kind = action.tag();
+    if kind & IO == 0 && unsafe { (*t).rc == 1 } {
+        return Ok(());
+    }
+    if kind & SYNC == 0 {
+        let priority = action.field(2).unbox();
+        if priority == DEDICATED && !crate::prims::uv::inside_run() {
+            start_task(rt, task);
+        } else {
+            rt.tasks.ready[priority].push_back(task);
+        }
+        return Ok(());
+    }
+    if let Err(error) = advance(rt, t) {
+        fail_task(rt, t, Trap(error.0.clone()));
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn run_dependents<H: Host>(rt: &mut Rt<H>, task: O) -> R<()> {
+    wake_waiters(rt, task);
+    let ready = rt.tasks.dependents.remove(&(task as usize)).unwrap_or_default();
+    let cancelled = rt.tasks.canceled.remove(&(task as usize)).is_some();
+    let mut error = None;
+    // Stock links dependents at the head of each task's list.
+    for t in ready.into_iter().rev() {
+        if cancelled {
+            cancel(rt, t.borrow().raw());
+        }
+        if let Err(e) = schedule(rt, t) {
+            error.get_or_insert(e);
+        }
+    }
+    error.map_or(Ok(()), Err)
+}
+
+fn run_dropped_promises<H: Host>(rt: &mut Rt<H>) -> R<()> {
+    for address in take_dropped_promises() {
+        // A waiter or dependent owns the task. The address alone may refer to a freed cell.
+        if (rt.tasks.dependents.contains_key(&address) || rt.tasks.waiters.contains_key(&address))
+            && unsafe { !(*cell_val(address as O)).is_null() }
+        {
+            run_dependents(rt, address as O)?;
+        }
+    }
+    Ok(())
+}
+
+/// A pure task whose only reference is the queue entry can be dropped.
+fn start_task<H: Host>(rt: &mut Rt<H>, task: Obj) -> bool {
+    let t = task.borrow().raw();
+    if unsafe { (*t).rc == 1 && tag(*cell_fun(t)) & IO == 0 } {
+        return false;
+    }
+    spawn(rt, task, move |rt| advance(rt, t));
+    true
+}
+
+/// Start dedicated tasks enqueued by libuv callbacks, once the loop has returned.
+pub(crate) fn run_dedicated<H: Host>(rt: &mut Rt<H>) {
+    while let Some(task) = rt.tasks.ready[DEDICATED].pop_front() {
+        start_task(rt, task);
+    }
+}
+
+fn run_ready<H: Host>(rt: &mut Rt<H>) -> R<bool> {
+    loop {
+        run_dropped_promises(rt)?;
+        let Some(task) = rt.tasks.ready.iter_mut().rev().find_map(VecDeque::pop_front) else {
+            return Ok(false);
+        };
+        if start_task(rt, task) {
+            return Ok(true);
+        }
+    }
+}
+
+fn task_value<H: Host>(rt: &mut Rt<H>, task: Obj) -> R<Obj> {
+    let t = task.borrow().raw();
+    loop {
+        if let Some(result) = value(rt, t)? {
+            return Ok(unsafe { Ref::from_raw(result) }.to_owned());
+        }
+        if run_ready(rt)? {
+            continue;
+        }
+        let me = running(rt);
+        rt.tasks.waiters.entry(t as usize).or_default().push(me);
+        let result = block(rt);
+        unwatch(rt, t, me);
+        result?;
+    }
+}
+
+fn unwatch<H: Host>(rt: &mut Rt<H>, task: O, fiber: usize) {
+    let key = task as usize;
+    if let Some(waiters) = rt.tasks.waiters.get_mut(&key) {
+        waiters.retain(|&w| w != fiber);
+        if waiters.is_empty() {
+            rt.tasks.waiters.remove(&key);
+        }
+    }
+}
+
+/// Queue an action, or attach it to its source until that task completes.
+fn submit<H: Host>(rt: &mut Rt<H>, kind: u8, source: Obj, f: Obj, priority: usize) -> R<Obj> {
+    let source_raw = source.borrow().raw();
+    let ready = kind & START != 0 || value(rt, source_raw)?.is_some();
+    let action = action(kind, source, f, priority);
+    let task = o(cell(rt, TASK, std::ptr::null_mut(), action.into_raw()))?;
+    if ready {
+        schedule(rt, task.clone())?;
+    } else {
+        wait_on(rt, source_raw, task.borrow().raw());
+    }
+    Ok(task)
+}
+
+fn map_or_bind<H: Host>(rt: &mut Rt<H>, kind: u8, source: Obj, f: Obj, prio: Obj, sync: u8) -> R<Obj> {
+    if sync != 0 && let Some(value) = value(rt, source.borrow().raw())? {
+        inc(value);
+        let f = f.into_raw();
+        let result = if kind & IO == 0 {
+            rt.apply(f, &[value])?
+        } else {
+            with_task(rt, false, |rt| rt.apply(f, &[value, bx(0)]))?
+        };
+        return if kind & BIND == 0 { o(cell(rt, TASK, result, bx(0))) } else { o(result) };
+    }
+    submit(rt, kind | if sync == 0 { 0 } else { SYNC }, source, f, priority(prio))
+}
+
+crate::prim! {
+    pub(crate) fn task_pure(rt, _t: Erased, v: Obj) -> Obj {
+        o(cell(rt, TASK, v.into_raw(), bx(0)))
+    }
+}
+crate::prim! {
+    /// `Task.get (t)`, consuming `t`.
+    pub(crate) fn task_get_own(rt, _t: Erased, t: Obj) -> Obj {
+        task_value(rt, t)
+    }
+}
+crate::prim! {
+    /// `Task.map (f) (t) (prio) (sync)`.
+    pub(crate) fn task_map(rt, _a: Erased, _b: Erased, f: Obj, t: Obj, prio: Obj, sync: u8) -> Obj {
+        map_or_bind(rt, 0, t, f, prio, sync)
+    }
+}
+crate::prim! {
+    /// `Task.bind (t) (f) (prio) (sync)`.
+    pub(crate) fn task_bind(rt, _a: Erased, _b: Erased, t: Obj, f: Obj, prio: Obj, sync: u8) -> Obj {
+        map_or_bind(rt, BIND, t, f, prio, sync)
+    }
+}
+crate::prim! {
+    /// `Task.spawn (fn) (prio)`: the task of `fn ()`.
+    pub(crate) fn task_spawn(rt, _t: Erased, f: Obj, prio: Obj) -> Obj {
+        submit(rt, START, Obj::scalar(0), f, priority(prio))
+    }
+}
+crate::prim! {
+    /// `BaseIO.asTask (act) (prio) (world)`: the task of `act`'s result (a `BaseIO` action returns its value).
+    pub(crate) fn io_as_task(rt, _t: Erased, act: Obj, prio: Obj, _w: Erased) -> Obj {
+        submit(rt, START | IO, Obj::scalar(0), act, priority(prio))
+    }
+}
+crate::prim! {
+    /// `BaseIO.mapTask (f) (t) (prio) (sync) (world)`.
+    pub(crate) fn io_map_task(rt, _a: Erased, _b: Erased, f: Obj, t: Obj, prio: Obj, sync: u8, _w: Erased) -> Obj {
+        map_or_bind(rt, IO, t, f, prio, sync)
+    }
+}
+crate::prim! {
+    /// `BaseIO.bindTask (t) (f) (prio) (sync) (world)`.
+    pub(crate) fn io_bind_task(rt, _a: Erased, _b: Erased, t: Obj, f: Obj, prio: Obj, sync: u8, _w: Erased) -> Obj {
+        map_or_bind(rt, BIND | IO, t, f, prio, sync)
+    }
+}
+crate::prim! {
+    pub(crate) fn io_wait(rt, _t: Erased, t: Obj, _w: Erased) -> Obj {
+        task_value(rt, t)
+    }
+}
+crate::prim! {
+    /// `IO.waitAny (tasks : @& List (Task α)) (h)`: the value of the first task of `tasks` to finish.
+    pub(crate) fn io_wait_any(rt, _t: Erased, tasks: Ref, _h: Erased, _w: Erased) -> Obj {
+        loop {
+            let mut l = tasks;
+            while !l.is_scalar() {
+                let t = l.field(0).raw();
+                if let Some(v) = value(rt, t)? {
+                    return Ok(unsafe { Ref::from_raw(v) }.to_owned());
+                }
+                l = l.field(1);
+            }
+            if run_ready(rt)? {
+                continue;
+            }
+            let me = running(rt);
+            let mut l = tasks;
+            while !l.is_scalar() {
+                rt.tasks.waiters.entry(l.field(0).raw() as usize).or_default().push(me);
+                l = l.field(1);
+            }
+            let result = block(rt);
+            l = tasks;
+            while !l.is_scalar() {
+                unwatch(rt, l.field(0).raw(), me);
+                l = l.field(1);
+            }
+            result?;
+        }
+    }
+}
+crate::prim! {
+    /// `IO.getTaskState (t : @&)`: waiting (0), running (1) or finished (2).
+    pub(crate) fn io_task_state(rt, _t: Erased, t: Ref, _w: Erased) -> u8 {
+        if value(rt, t.raw())?.is_some() {
+            return Ok(2);
+        }
+        let has_action = unsafe { !is_scalar(*cell_fun(t.raw())) };
+        Ok(if has_action { 0 } else { 1 })
+    }
+}
+/// Mark task `t` cancelled.
+fn cancel<H: Host>(rt: &mut Rt<H>, t: O) {
+    rt.tasks.canceled.entry(t as usize).or_insert_with(|| unsafe { Ref::from_raw(t) }.to_owned());
+}
+crate::prim! {
+    /// `IO.cancel (t : @&)`: the task, and the tasks that come to depend on it, see `IO.checkCanceled` true.
+    pub(crate) fn io_cancel(rt, _t: Erased, t: Ref, _w: Erased) -> Obj {
+        if value(rt, t.raw())?.is_none() {
+            cancel(rt, t.raw());
+        }
+        Ok(Obj::scalar(0))
+    }
+}
+crate::prim! {
+    /// `IO.checkCanceled`: whether the running task was cancelled.
+    pub(crate) fn io_check_canceled(rt, _w: Erased) -> bool {
+        let cur = current(rt);
+        let t = rt.tasks.sched.fibers[cur].as_ref().unwrap().task.as_ref();
+        Ok(t.is_some_and(|task| rt.tasks.canceled.contains_key(&(task.borrow().raw() as usize))))
+    }
+}
+
+// Promises.
+
+/// A new promise. A promise owns its pending result task. Dropping the promise resolves an unfulfilled result to
+/// `none`.
+pub fn new_promise<H: Host>(rt: &mut Rt<H>) -> O {
+    let task = cell(rt, TASK, std::ptr::null_mut(), bx(0));
+    cell(rt, PROMISE, task, bx(0))
+}
+/// Whether promise `p` is resolved.
+pub fn promise_resolved(p: O) -> bool {
+    unsafe { !(*cell_val(*cell_val(p))).is_null() }
+}
+/// Resolve promise `p` with `v` (consumed), unless it is resolved already, and run the tasks waiting on it.
+pub fn resolve<H: Host>(rt: &mut Rt<H>, p: O, v: O) -> R<()> {
+    unsafe {
+        let task = *cell_val(p);
+        if !(*cell_val(task)).is_null() {
+            dec(v);
+            return Ok(());
+        }
+        let r = alloc_ctor(1, 1, 0);
+        ctor_set(r, 0, v);
+        *cell_val(task) = stored(rt, task, r)?;
+        run_dependents(rt, task)
+    }
+}
+crate::prim! {
+    pub(crate) fn promise_new(rt, _t: Erased, _h: Erased, _w: Erased) -> Obj {
+        o(new_promise(rt))
+    }
+}
+crate::prim! {
+    /// `IO.Promise.resolve (v) (p : @&) (world)`: the first resolution wins.
+    pub(crate) fn promise_resolve(rt, _t: Erased, v: Obj, p: Ref, _w: Erased) -> Obj {
+        resolve(rt, p.raw(), v.into_raw())?;
+        Ok(Obj::scalar(0))
+    }
+}
+crate::prim! {
+    /// `IO.Promise.result? (p : @&)`.
+    pub(crate) fn promise_result_opt(rt, _t: Erased, p: Ref) -> Obj {
+        let task = unsafe { *cell_val(p.raw()) };
+        inc(task);
+        o(task)
+    }
+}
+crate::prim! {
+    /// `IO.Option.getOrBlock! [Nonempty α] (promise? : Option α)`.
+    pub(crate) fn option_get_or_block(rt, _t: Erased, _h: Erased, option: Obj) -> Obj {
+        let option = option.borrow();
+        if option.is_scalar() { return trap("waiting on a dropped promise"); }
+        Ok(option.field(0).to_owned())
+    }
+}
+
+// Sleeping.
+
+/// A sleeping fiber's wake-up: the fiber and whether its timer fired.
+struct Alarm {
+    fiber: usize,
+    fired: bool,
+}
+extern "C" fn on_alarm<H: Host>(h: *mut c_void) {
+    let alarm = unsafe { &mut *(crate::prims::uv::ffi::uv_handle_get_data(h) as *mut Alarm) };
+    alarm.fired = true;
+    let f = alarm.fiber;
+    crate::prims::uv::in_callback::<H>(|rt| {
+        wake(rt, f);
+        Ok(())
+    });
+}
+/// Suspend the running task for `ms` milliseconds, the others running meanwhile.
+pub fn sleep<H: Host>(rt: &mut Rt<H>, ms: u64) -> R<()> {
+    use crate::prims::uv::ffi::*;
+    let h = crate::prims::uv::alloc_handle(UV_TIMER);
+    let mut alarm = Box::new(Alarm { fiber: running(rt), fired: false });
+    unsafe {
+        uv_timer_init(crate::prims::uv::uv_loop(), h);
+        uv_handle_set_data(h, &mut *alarm as *mut Alarm as *mut c_void);
+        uv_timer_start(h, on_alarm::<H>, ms, 0);
+    }
+    let mut r = Ok(());
+    while !alarm.fired && r.is_ok() {
+        r = block(rt);
+    }
+    unsafe { uv_timer_stop(h) };
+    crate::prims::uv::close(h);
+    r
+}
+crate::prim! {
+    /// `dbgSleep (ms) (f)`: `IO.sleep`'s implementation; the task sleeps, the others run.
+    pub(crate) fn dbg_sleep(rt, _t: Erased, ms: u32, f: Obj) -> Obj {
+        sleep(rt, ms as u64)?;
+        o(rt.apply(f.into_raw(), &[bx(0)])?)
+    }
+}
+
+pub(crate) use sync::{condvar_new, condvar_notify_all, condvar_notify_one, condvar_wait, mutex_lock, mutex_new, mutex_try_lock, mutex_unlock, recmutex_lock, recmutex_try_lock, recmutex_unlock, shared_read, shared_try_read, shared_try_write, shared_unlock_read, shared_unlock_write, shared_write};

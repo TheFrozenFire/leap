@@ -94,7 +94,7 @@ impl StructuredMessage {
             let Diagnostic::Native(ctx, msg) = &*current else { return Ok(()) };
             let action = boundary::throw_action(rt, "", msg)?;
             let mctx = env::State(state::captured_context(rt, ctx)?);
-            Self::pending(rt, reference, ctx.local, ctx.config, mctx, action)?
+            Self::pending(rt, reference, ctx.local, ctx.config, mctx, action, &ctx.auxiliary)?
         };
         *self.0.borrow_mut() = Diagnostic::Pending(pending);
         Ok(())
@@ -115,6 +115,7 @@ impl StructuredMessage {
         let el = rt.host.elab();
         let lctx = el.m.lctx();
         let config = el.m.meta_config_key();
+        let auxiliary = crate::meta::projection::DiagnosticContext::auxiliary_constants(&el.m);
         let mut roots = roots.to_vec();
         for x in el.m.ctx_fvars(lctx) {
             let decl = el.m.fdecl(x);
@@ -122,17 +123,18 @@ impl StructuredMessage {
             roots.extend(decl.val);
         }
         let mctx = env::State(state::capture(rt, &roots)?);
-        let pending = Self::pending(rt, reference, lctx, config, mctx, action)?;
+        let pending = Self::pending(rt, reference, lctx, config, mctx, action, &auxiliary)?;
         Ok(Self(Rc::new(std::cell::RefCell::new(Diagnostic::Pending(pending)))))
     }
 
     fn pending<C: Core>(
         rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax, lctx: crate::meta::Ctx,
         config: u64, mctx: env::State, action: env::State,
+        auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
     ) -> RuntimeResult<Rc<Captured>> {
         let el = rt.host.elab();
         let (module, ns, exporting) = (el.module, el.scope.ns, el.exporting());
-        let environment = env::diagnostic_environment(rt, module)?;
+        let environment = env::diagnostic_environment(rt, module, auxiliary)?;
         let options = env::State(options::caller(rt)? as O);
         let ns = env::State(syntax::lean_name(&mut rt.host, ns));
         let opens = env::State(open_decls(&mut rt.host));
@@ -389,7 +391,8 @@ mod tests {
     #[ignore = "requires LEAP_LEAN_PATH with LeapMeta"]
     fn projection_error_keeps_the_inference_telescope_and_unsolved_type() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
-            use crate::meta::{Ctx, Ex, Meta as Native, MessagePart, Msg};
+            use crate::meta::{Ctx, Ex, Meta as Native};
+            use crate::meta::msg_data::MsgData;
             use crate::expr::{BI, E};
             set_imports(&["Lean".into()]);
             let mut el = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
@@ -401,10 +404,10 @@ mod tests {
             let operand = el.m.push_local(name, ty, None, BI::Default, false);
             let struct_name = el.m.n("Prod");
             let proj = el.m.st.mk(E::Proj(struct_name, 0, operand));
-            let expected = el.structured_message("projection error".into(), Msg::Parts(vec![
-                MessagePart::Text("invalid projection".into()), MessagePart::Indent(proj),
-                MessagePart::Text("\nfrom type".into()), MessagePart::Indent(ty),
-            ]));
+            let expected = el.message_from_parts(vec![
+                MsgData::Text("invalid projection".into()), MsgData::Indent(proj),
+                MsgData::Text("\nfrom type".into()), MsgData::Indent(ty),
+            ]);
             let Ex::Error(actual) = el.m.infer(proj).unwrap_err() else { panic!("expected projection error") };
             {
                 let data = actual.structure().expect("structured projection error");

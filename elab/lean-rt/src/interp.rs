@@ -164,8 +164,9 @@ unsafe fn val(fp: *mut u64, a: u32) -> u64 {
     unsafe { *fp.add(a as usize) }
 }
 
-/// The frames of the functions running from IR: a reserved region, so that frames stay in place.
-struct Stack {
+/// The frames of the functions running from IR: a reserved region, so that frames stay in place. Each task's fiber
+/// has one ([`crate::tasks`]).
+pub(crate) struct Stack {
     base: *mut u64,
     /// Words in use, and reserved.
     top: usize,
@@ -173,11 +174,22 @@ struct Stack {
 }
 
 impl Stack {
-    fn new() -> Stack {
+    pub(crate) fn new() -> Stack {
         let cap = 1usize << 27;
         let base = unsafe { libc::mmap(std::ptr::null_mut(), cap * 8, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0) };
         assert!(base != libc::MAP_FAILED, "reserving the interpreter's stack");
         Stack { base: base as *mut u64, top: 0, cap }
+    }
+    /// A stack with no room, the place of one a fiber took.
+    pub(crate) fn none() -> Stack {
+        Stack { base: std::ptr::null_mut(), top: 0, cap: 0 }
+    }
+    /// Release the frames and the pages they touched, keeping the reservation.
+    pub(crate) fn release(&mut self) {
+        self.top = 0;
+        if !self.base.is_null() {
+            unsafe { libc::madvise(self.base as *mut libc::c_void, self.cap * 8, libc::MADV_DONTNEED) };
+        }
     }
     /// A frame of `n` variables.
     #[inline(always)]
@@ -207,7 +219,9 @@ impl Stack {
 
 impl Drop for Stack {
     fn drop(&mut self) {
-        unsafe { libc::munmap(self.base as *mut libc::c_void, self.cap * 8) };
+        if !self.base.is_null() {
+            unsafe { libc::munmap(self.base as *mut libc::c_void, self.cap * 8) };
+        }
     }
 }
 
@@ -402,6 +416,9 @@ pub trait Host: Sized {
     fn ext_sproj(rt: &mut Rt<Self>, o: O, n: usize, off: usize) -> R<u64>;
     /// The plain Lean value (owned) external object `o` stands for, as a compacted region stores it.
     fn ext_value(_: &mut Rt<Self>, _o: O) -> R<O> { trap("an external object has no plain value") }
+    /// Exchange the host's state of the running task with `state`, the state of the task to run next (empty for a task
+    /// that has not run), which runs on the stack whose highest address is `stack_top` (`None`: the thread's own).
+    fn switch_task(_: &mut Rt<Self>, _state: &mut crate::tasks::HostState, _stack_top: Option<usize>) {}
     /// The IR of function `f`, which the runtime does not have, added with [`Rt::add_decl`]: whether it was.
     fn resolve(_: &mut Rt<Self>, _f: u32) -> R<bool> {
         Ok(false)
@@ -440,8 +457,8 @@ pub trait Host: Sized {
     /// The task's action has ended.
     fn task_end(_: &mut Rt<Self>) {}
     /// What Lean code writes to the process's standard output (`fd` 1) or error (2).
-    fn console(_: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
-        crate::prims::io::write_process(fd, b)
+    fn console(rt: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
+        crate::prims::io::write_process(rt, fd, b)
     }
 }
 
@@ -642,7 +659,7 @@ pub struct Rt<H: Host> {
     pub(crate) reduced_original: FxHashMap<u32, u32>,
     /// Initializers: a nullary declaration's value is computed by the `IO` action of its `[init]` function.
     pub inits: FxHashMap<u32, u32>,
-    stack: Stack,
+    pub(crate) stack: Stack,
     /// By function id, how a call from IR runs it, once known.
     entry: Vec<Entry<H>>,
     pub host: H,
@@ -669,8 +686,8 @@ pub struct Rt<H: Host> {
     pub init_order: Vec<u32>,
     /// Open files and child processes.
     pub io: crate::prims::io::Io,
-    /// The pending tasks' dependents.
-    pub tasks: crate::prims::sys::Tasks,
+    /// The task manager.
+    pub tasks: crate::tasks::Tasks,
     /// Native code, once loaded.
     pub(crate) native: Option<Box<crate::native::State>>,
     /// Prepared code kept across runs ([`Rt::open_prepared`]).
@@ -2244,7 +2261,7 @@ mod tests {
 
     #[test]
     fn task_heartbeats_are_isolated_and_restored_on_errors() {
-        use crate::prims::sys::with_task;
+        use crate::tasks::with_task;
         let original = crate::obj::heartbeats();
         crate::obj::set_heartbeats(123);
         let mut rt = Rt::new(TestHost);
@@ -2268,6 +2285,70 @@ mod tests {
         }).unwrap();
         assert_eq!(crate::obj::heartbeats(), 130);
         crate::obj::set_heartbeats(original);
+    }
+
+    #[test]
+    fn task_scheduler_orders_ready_tasks_by_priority() {
+        use crate::tasks::{io_as_task, io_wait};
+        use std::cell::RefCell;
+
+        thread_local! { static ORDER: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) }; }
+
+        fn record(_: &mut Rt<TestHost>, args: &[u64]) -> R<u64> {
+            let id = unbx(args[0] as O);
+            ORDER.with(|order| order.borrow_mut().push(id));
+            Ok(bx(id) as u64)
+        }
+
+        let mut rt = Rt::new(TestHost);
+        rt.prim("record_task_order", record, Own::Decl);
+        let f = named(&mut rt, "record_task_order");
+        rt.fns[f as usize].head = Some(DeclHead {
+            name: rt.fns[f as usize].name,
+            params: (0..2).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(),
+            ret: Ty::TObject, ext: None, body: bx(0),
+        }.into());
+        let tasks = [1, 8, 3, 8, 9].into_iter().enumerate().map(|(id, priority)| {
+            let closure = unsafe {
+                let closure = alloc_closure(f as usize, 2, 1);
+                *closure_args(closure) = bx(id);
+                closure
+            };
+            (io_as_task().imp)(&mut rt, &[0, closure as u64, bx(priority) as u64, 0]).unwrap()
+        }).collect::<Vec<_>>();
+
+        // The dedicated action ran without a scheduling point in the creator.
+        ORDER.with(|order| assert_eq!(*order.borrow(), [4]));
+        for (id, task) in tasks.into_iter().enumerate() {
+            assert_eq!((io_wait().imp)(&mut rt, &[0, task, 0]).unwrap(), bx(id) as u64);
+        }
+        // Waiting on the low-priority task does not make it jump the queue.
+        ORDER.with(|order| assert_eq!(*order.borrow(), [4, 1, 3, 2, 0]));
+    }
+
+    #[test]
+    fn task_scheduler_polls_uv_during_blocking_io_with_no_other_fiber() {
+        use crate::prims::uv::{self, ffi::*};
+        use std::sync::mpsc::{Sender, channel};
+        use std::time::Duration;
+
+        extern "C" fn signal(handle: *mut uv_handle_t) {
+            let sender = unsafe { Box::from_raw(uv_handle_get_data(handle).cast::<Sender<()>>()) };
+            let _ = sender.send(());
+            uv::close(handle);
+        }
+
+        let mut rt = Rt::new(TestHost);
+        let (sender, receiver) = channel::<()>();
+        let timer = uv::alloc_handle(UV_TIMER);
+        unsafe {
+            assert_eq!(uv_timer_init(uv::uv_loop(), timer), 0);
+            uv_handle_set_data(timer, Box::into_raw(Box::new(sender)).cast());
+            assert_eq!(uv_timer_start(timer, signal, 1, 0), 0);
+        }
+        let result = crate::tasks::blocking(&mut rt, move || receiver.recv_timeout(Duration::from_secs(2)));
+        while uv::run_once(&mut rt).unwrap() {}
+        assert!(result.unwrap().is_ok());
     }
 
     fn named<H: Host>(rt: &mut Rt<H>, s: &str) -> u32 {
