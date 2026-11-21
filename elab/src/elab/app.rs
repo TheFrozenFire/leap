@@ -77,7 +77,7 @@ pub(super) struct ElabBranch<S> {
     level_errors: super::level_errors::LevelErrors,
     synth: super::Synth,
     level_names: Vec<Name>,
-    let_recs: Vec<super::let_rec::LetRecToLift>,
+    let_recs: Vec<Vec<super::let_rec::LetRecToLift>>,
     next_param_idx: u32,
     messages: super::log::MessageLog,
     mvar_errors: super::mvar_errors::MVarErrors,
