@@ -888,7 +888,7 @@ mod tests {
             rt.host.elab().m.env.push(crate::env::Const { name: n, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
             let key = rt.host.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
             let key = expr(&mut rt.host, key).into_raw();
-            let bootstrap_child = fun(rt, "Leap.RealizeTests.bootstrapChild");
+            let bootstrap_child = super::super::super::fun(rt, "Leap.RealizeTests.bootstrapChild");
             let reference = State(rt.call(bootstrap_child, &[bx(0) as u64]).unwrap() as O);
             inc(key);
             lean_rt::prims::sys::ref_set(rt, reference.0, key).unwrap();
