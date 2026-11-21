@@ -88,8 +88,10 @@ struct Scheduler {
 pub struct Tasks {
     /// The tasks (owned) waiting on each pending task, by its address.
     dependents: rustc_hash::FxHashMap<usize, Vec<Obj>>,
-    /// Tasks that can start, owned by the scheduler. The last queue is for newly unblocked dedicated tasks.
-    ready: [VecDeque<Obj>; DEDICATED + 1],
+    /// Tasks that can start, owned by the scheduler.
+    ready: [VecDeque<Obj>; DEDICATED],
+    /// Promise results published by the event loop. Their dependents can run once the callbacks return.
+    event_completions: VecDeque<Obj>,
     /// The fibers waiting on each pending task, by its address.
     waiters: rustc_hash::FxHashMap<usize, Vec<usize>>,
     /// The failures of tasks whose fibers failed, by address (each task owned).
@@ -106,6 +108,7 @@ impl Tasks {
         for queue in &mut self.ready {
             queue.clear();
         }
+        self.event_completions.clear();
         let s = &mut self.sched;
         for (i, f) in s.fibers.iter_mut().enumerate() {
             if i != s.current && i != 0 && f.is_some() {
@@ -436,7 +439,7 @@ fn schedule<H: Host>(rt: &mut Rt<H>, task: Obj) -> R<()> {
     }
     if kind & SYNC == 0 {
         let priority = action.field(2).unbox();
-        if priority == DEDICATED && !crate::prims::uv::inside_run() {
+        if priority == DEDICATED {
             start_task(rt, task);
         } else {
             rt.tasks.ready[priority].push_back(task);
@@ -489,11 +492,14 @@ fn start_task<H: Host>(rt: &mut Rt<H>, task: Obj) -> bool {
     true
 }
 
-/// Start dedicated tasks enqueued by libuv callbacks, once the loop has returned.
-pub(crate) fn run_dedicated<H: Host>(rt: &mut Rt<H>) {
-    while let Some(task) = rt.tasks.ready[DEDICATED].pop_front() {
-        start_task(rt, task);
+/// Dispatch dependents of promises published by libuv. A continuation can suspend and dispatch further completions.
+pub(crate) fn run_event_completions<H: Host>(rt: &mut Rt<H>) -> R<bool> {
+    let mut dispatched = false;
+    while let Some(task) = rt.tasks.event_completions.pop_front() {
+        dispatched = true;
+        run_dependents(rt, task.borrow().raw())?;
     }
+    Ok(dispatched)
 }
 
 fn run_ready<H: Host>(rt: &mut Rt<H>) -> R<bool> {
@@ -701,7 +707,13 @@ pub fn resolve<H: Host>(rt: &mut Rt<H>, p: O, v: O) -> R<()> {
         let r = alloc_ctor(1, 1, 0);
         ctor_set(r, 0, v);
         *cell_val(task) = stored(rt, task, r)?;
-        run_dependents(rt, task)
+        if crate::prims::uv::inside_run() {
+            // Keep Lean code outside the callback's foreign stack and its borrows of libuv objects.
+            rt.tasks.event_completions.push_back(Ref::from_raw(task).to_owned());
+            Ok(())
+        } else {
+            run_dependents(rt, task)
+        }
     }
 }
 crate::prim! {

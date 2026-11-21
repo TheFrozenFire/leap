@@ -39,14 +39,17 @@ pub(crate) fn inside_run() -> bool {
     CURRENT.with(|c| !c.get().is_null())
 }
 
-/// Run the event loop once (waiting for an event) if it has active handles or requests: whether it had.
+/// Dispatch pending completions, or run the event loop once if it can make progress.
 pub fn run_once<H: Host>(rt: &mut Rt<H>) -> R<bool> {
-    if !USED.with(|u| u.get()) || unsafe { uv_loop_alive(uv_loop()) } == 0 {
-        return Ok(false);
-    }
     if inside_run() {
         // libuv's loop does not run inside its own callbacks.
         return crate::interp::trap("a task blocked inside an event callback");
+    }
+    if crate::tasks::run_event_completions(rt)? {
+        return Ok(true);
+    }
+    if !USED.with(|u| u.get()) || unsafe { uv_loop_alive(uv_loop()) } == 0 {
+        return Ok(false);
     }
     let previous = CURRENT.with(|c| c.replace(rt as *mut Rt<H> as *mut c_void));
     unsafe { uv_run(uv_loop(), UV_RUN_ONCE) };
@@ -54,7 +57,7 @@ pub fn run_once<H: Host>(rt: &mut Rt<H>) -> R<bool> {
     match FAILURE.with(|f| f.borrow_mut().take()) {
         Some(t) => Err(t),
         None => {
-            crate::tasks::run_dedicated(rt);
+            crate::tasks::run_event_completions(rt)?;
             Ok(true)
         }
     }

@@ -2365,6 +2365,45 @@ mod tests {
         assert!(result.unwrap().is_ok());
     }
 
+    #[test]
+    fn task_scheduler_can_block_in_a_synchronous_timer_continuation() {
+        use crate::prims::uv::{self, ffi::*};
+        use crate::tasks::{io_map_task, io_wait, new_promise, promise_result_opt, resolve, sleep};
+
+        extern "C" fn signal(handle: *mut uv_handle_t) {
+            let promise = unsafe { Obj::from_raw(uv_handle_get_data(handle).cast()) };
+            uv::close(handle);
+            uv::in_callback::<TestHost>(|rt| resolve(rt, promise.borrow().raw(), bx(41)));
+        }
+
+        fn delay(rt: &mut Rt<TestHost>, args: &[u64]) -> R<u64> {
+            let result = unsafe { Obj::from_raw(args[0] as O) };
+            sleep(rt, 1)?;
+            Ok(bx(result.borrow().field(0).unbox() + 1) as u64)
+        }
+
+        let mut rt = Rt::new(TestHost);
+        rt.prim("delay_timer_result", delay, Own::Decl);
+        let f = named(&mut rt, "delay_timer_result");
+        rt.fns[f as usize].head = Some(DeclHead {
+            name: rt.fns[f as usize].name,
+            params: (0..2).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(),
+            ret: Ty::TObject, ext: None, body: bx(0),
+        }.into());
+        let promise = new_promise(&mut rt);
+        let source = (promise_result_opt().imp)(&mut rt, &[0, promise as u64]).unwrap();
+        let closure = unsafe { alloc_closure(f as usize, 2, 0) };
+        let task = (io_map_task().imp)(&mut rt, &[0, 0, closure as u64, source, bx(0) as u64, 1, 0]).unwrap();
+        let timer = uv::alloc_handle(UV_TIMER);
+        unsafe {
+            assert_eq!(uv_timer_init(uv::uv_loop(), timer), 0);
+            uv_handle_set_data(timer, promise.cast());
+            assert_eq!(uv_timer_start(timer, signal, 1, 0), 0);
+        }
+        assert_eq!((io_wait().imp)(&mut rt, &[0, task, 0]).unwrap(), bx(42) as u64);
+        while uv::run_once(&mut rt).unwrap() {}
+    }
+
     fn named<H: Host>(rt: &mut Rt<H>, s: &str) -> u32 {
         rt.fun_id(crate::name::mk_name_str(bx(0), s))
     }
