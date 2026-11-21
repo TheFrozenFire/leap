@@ -285,8 +285,8 @@ pub struct Exts {
     checked_extensions: rustc_hash::FxHashSet<usize>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, State>,
-    /// The most recently captured environment and its declaration-independent representation.
-    diagnostic_env: Option<(State, State)>,
+    /// The most recently retained diagnostic base and its live identity, when available.
+    diagnostic_env: Option<DiagnosticEnvironment>,
     /// The current module's scope changes in order (`section`, `namespace`, `end`, `open`, `in`), and how many of
     /// them each scoped extension's state has had applied: a state takes them when it is read.
     scope_log: Shared<Vec<ScopeOp>>,
@@ -509,7 +509,9 @@ impl Exts {
     }
 
     pub fn forget_terms(&mut self) {
-        self.diagnostic_env = None;
+        if let Some(env) = &mut self.diagnostic_env {
+            env.input = None;
+        }
         self.checked_env = None;
         for (_, o) in self.consts.drain() { dec(o); }
         loop {
@@ -523,11 +525,13 @@ impl Exts {
 
     /// File commands keep their extension states and release their term-conversion roots.
     pub fn forget_file_terms(&mut self) {
+        self.diagnostic_env = None;
         self.realizations.end_declaration();
         self.forget_terms();
     }
 
     pub fn end_declaration(&mut self) {
+        self.diagnostic_env = None;
         self.forget_terms();
         self.realizations.end_declaration();
         self.collect_versions();
@@ -613,6 +617,12 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     Ok(env)
 }
 
+struct DiagnosticEnvironment {
+    // Only a live input environment can serve as the identity key.
+    input: Option<State>,
+    owned: State,
+}
+
 /// A diagnostic owns the environment that produced it. The environment is a persistent value,
 /// and writes to its escaped cells retain their contents. Further messages can share its owned
 /// representation while the environment has the same identity.
@@ -620,18 +630,18 @@ pub(super) fn diagnostic_environment<C: Core>(
     rt: &mut Rt<H<C>>, module: Name, auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
 ) -> R<State> {
     let current = environment(rt, module)?;
-    let owned = if let Some((key, value)) = &rt.host.exts.diagnostic_env
-        && *key == current
+    let owned = if let Some(base) = &rt.host.exts.diagnostic_env
+        && base.input.as_ref() == Some(&current)
     {
-        value.clone()
+        base.owned.clone()
     } else {
-        let previous = rt.host.exts.diagnostic_env.as_ref().map(|(_, owned)| owned.clone());
+        let previous = rt.host.exts.diagnostic_env.as_ref().map(|base| base.owned.clone());
         let value = match previous {
             Some(previous) => realize::updated_state(rt, current.0, previous.0)?.0,
             None => retain_value(rt, current.0)?,
         };
         let owned = State(value);
-        rt.host.exts.diagnostic_env = Some((current, owned.clone()));
+        rt.host.exts.diagnostic_env = Some(DiagnosticEnvironment { input: Some(current), owned: owned.clone() });
         owned
     };
     if auxiliary.is_empty() {
