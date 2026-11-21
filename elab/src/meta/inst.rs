@@ -24,7 +24,13 @@ pub struct Caches {
     pub matcher: super::termcache::MatcherCache,
     pub is_class: FxHashMap<Expr, Option<Name>>,
     pub sunfold: FxHashMap<Name, Option<Name>>,
-    pub defeq: FxHashMap<(Expr, Expr, Transparency), bool>,
+    /// Lean's `defEqPerm`: results of problems without metavariables, reset by every top-level `is_def_eq`.
+    pub defeq: FxHashMap<super::defeq::DefEqKey, bool>,
+    /// Results of problems without free variables or metavariables, which no local context can change: kept across
+    /// `is_def_eq` calls while the environment, its auxiliary declarations, exporting view and reducibility statuses are those of
+    /// `closed_stamp`.
+    pub defeq_closed: FxHashMap<super::defeq::DefEqKey, bool>,
+    pub closed_stamp: (u64, u64, bool),
     /// Binder comparisons in their local context and configuration, valid while assignments are unchanged.
     pub binding: FxHashMap<(Expr, Expr, super::Ctx, Transparency, u32, u32, bool), (u64, bool, bool)>,
     /// Instantiated universe-level lists while assignments are unchanged.
@@ -54,6 +60,7 @@ impl Caches {
         crate::shared::clear_map(&mut self.is_class);
         crate::shared::clear_map(&mut self.sunfold);
         crate::shared::clear_map(&mut self.defeq);
+        crate::shared::clear_map(&mut self.defeq_closed);
         crate::shared::clear_map(&mut self.binding);
         crate::shared::clear_map(&mut self.inst_pos);
         crate::shared::clear_map(&mut self.inst_levels);
@@ -78,6 +85,8 @@ impl Default for Caches {
             is_class: FxHashMap::default(),
             sunfold: FxHashMap::default(),
             defeq: FxHashMap::default(),
+            defeq_closed: FxHashMap::default(),
+            closed_stamp: (0, 0, false),
             binding: FxHashMap::default(),
             inst_pos: FxHashMap::default(),
             inst_levels: FxHashMap::default(),
