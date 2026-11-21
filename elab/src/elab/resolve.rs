@@ -436,6 +436,8 @@ impl<C: Core> Elab<C> {
         for (c, fs) in cands {
             out.push((self.mk_const(c, explicit)?, fs));
         }
+        // Lean's `mkConsts` creates each candidate in resolution order and prepends it to the result.
+        out.reverse();
         Ok(out)
     }
 
