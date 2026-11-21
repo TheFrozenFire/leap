@@ -18,7 +18,7 @@ w=/tmp/deps-$part
 rm -rf "$w" "$out/$part"
 mkdir -p "$out/$part"
 status=0
-python3 -B bench/file-build/dependencies.py "$w" "${args[@]}" > "$out/$part/log" 2>&1 || status=$?
+python3 -B bench/file-build/dependencies.py "$w" "${args[@]}" 2>&1 | tee "$out/$part/log" || status=$?
 for f in summary.json inputs/expected-modules.txt inputs/owners.json; do [ ! -e "$w/$f" ] || cp "$w/$f" "$out/$part/"; done
 for f in status.jsonl memory.json memory-samples.jsonl; do [ ! -e "$w/build/$f" ] || cp "$w/build/$f" "$out/$part/"; done
 for f in "$w"/packages/*/status.jsonl; do

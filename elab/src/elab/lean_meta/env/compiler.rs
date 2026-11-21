@@ -311,7 +311,7 @@ pub(super) fn pending_names(groups: Option<O>) -> FxHashSet<NameKey> {
     names
 }
 
-fn pending(root: O) -> FxHashSet<NameKey> {
+pub(super) fn pending(root: O) -> FxHashSet<NameKey> {
     let private = unsafe { ctor_get(root, 2) };
     pending_names(Images::index_entries(private).get(POSTPONED).copied())
 }

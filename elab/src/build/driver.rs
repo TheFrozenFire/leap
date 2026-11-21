@@ -15,6 +15,7 @@
 //! stand-in, the import that blocked it, whether a built module equals stock's and whether its public interface is
 //! compatible with stock's (`equiv::compatible`), and the user instructions of each stage.
 //! `OUT/deps/roots.txt` lists the dependency modules the project's modules import, one per line.
+use super::checkpoint::Stripe;
 use super::layout::Layout;
 use super::recovery::{self, Phase, Recovery};
 use crate::name::Name;
@@ -80,6 +81,12 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let mut layout = Layout::new(export, project);
     if crate::tactic_dump::enabled() { layout.stock_imports(&only[0]); }
     let selected = layout.closure(only);
+    let stripe = Stripe::from_env();
+    let (order, owned) = stripe.as_ref().map_or_else(
+        || ((layout.deps..layout.names.len()).filter(|&k| selected[k]).collect(), Vec::new()),
+        |stripe| stripe.plan(&layout, &selected),
+    );
+    if stripe.is_some() && order.is_empty() { return; }
     let targets: Vec<_> = (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
     let deps = out.join("deps");
     let (dexport, dmeta, visibility) = layout.deps_dirs(export, meta, &deps);
@@ -111,7 +118,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     m.modules = Some(modules);
     m.info.cache_views(&snap);
     m.info.plan_views(m.modules.as_ref().expect("the build's modules"),
-        (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| k as u32));
+        order.iter().map(|&k| k as u32));
     startup_phase("module visibility", &mut phase);
     let first_export_name = m.st.names.len();
     let plan = bincode::serialize(&(&layout.names, &layout.imports, &selected)).expect("parser module plan");
@@ -176,7 +183,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let runtime = crate::elab::lean_meta::cache_inputs::<crate::meta::Meta>();
     startup_phase("Lean runtime load", &mut phase);
     crate::elab::lean_meta::plan_imports(&e,
-        (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| k as u32));
+        order.iter().map(|&k| k as u32));
     let plan = bincode::serialize(&(&layout.names, &layout.imports, &parser_prefixes, &boot_key)).expect("parser import plan");
     let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
     drop(plan);
@@ -194,7 +201,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     });
     startup_phase("parser tables", &mut phase);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, stock_export: export.to_path_buf(), stock_meta: meta.to_path_buf(),
-        stock_parse, visibility, renamed: FxHashMap::default(), out: out.to_path_buf() };
+        stock_parse, visibility, renamed: FxHashMap::default(), out: out.to_path_buf(), checkpoint: stripe.is_some() };
     // Parsers written in Lean run on the meta layer, for the elaborator, which stays in `cx` from here on.
     cx.ps.g.lean = Some(std::rc::Rc::new(crate::elab::syntax_cmds::lean_parsers::ElabLeanParsers::new(&mut cx.e)));
     if restored { crate::parse::cache::bind(&mut cx.ps); }
@@ -231,11 +238,38 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     let mut present = vec![false; layout.names.len()];
     let mut on_stand_ins = vec![false; layout.names.len()];
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
-    for k in layout.deps..layout.names.len() {
-        if !selected[k] {
-            continue;
-        }
+    for k in order {
         let m = &layout.names[k];
+        let mut cached = None;
+        if let Some(stripe) = &stripe {
+            cached = stripe.load(k, !owned[k]);
+            if let Some(row) = &cached {
+                assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
+                let built = row["status"] == "built";
+                let stand_in_present = row["standIn"] == true;
+                let restored = if built {
+                    stripe.restore(&mut cx, k, m)
+                } else {
+                    if stand_in_present {
+                        let start = cx.e.m.env.len();
+                        enter_module(&mut cx, m);
+                        let parse = cx.stock_parse.remove(m).unwrap_or_default();
+                        let visibility = cx.visibility.remove(&layout.stock[k]).expect("checkpoint visibility");
+                        stand_in(&mut cx, m, layout.stock[k], &visibility, start, parse, &mut Stages::default())
+                            .expect("reinstall a checked checkpoint stand-in");
+                    }
+                    true
+                };
+                if restored {
+                    present[k] = built || stand_in_present;
+                    on_stand_ins[k] = stand_in_present || row["onStandIns"] == true;
+                    cx.stock_parse.remove(m);
+                    cx.visibility.remove(&layout.stock[k]);
+                    cx.e.reset();
+                    continue;
+                }
+            }
+        }
         if profiling { profile_module(m, true); }
         let project_imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         let blocker = project_imports().find(|&j| !present[j]);
@@ -343,6 +377,15 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
             line["memory"]["meta"] = crate::elab::lean_meta::memory_counts::<crate::meta::Meta>();
         }
         std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).expect("write status");
+        if let Some(stripe) = &stripe {
+            if let Some(row) = cached {
+                for field in ["status", "standIn", "onStandIns", "compatible"] {
+                    assert_eq!(line[field], row[field], "{m}: reconstructed producer differs at {field}");
+                }
+            } else {
+                stripe.publish(&cx, k, m, &line);
+            }
+        }
         if profiling { profile_module(m, false); }
         // `LEAP_PROFILE_META`'s profile of the module's interpreted Lean code.
         crate::elab::lean_meta::report_profile::<crate::meta::Meta>();
@@ -484,11 +527,11 @@ fn load_parser_bootstrap(dir: &Path, names: &mut crate::name::Names) -> (crate::
 
 /// What the build keeps across modules: the environment, the parsers and the parser-extension entries of the modules
 /// built so far.
-struct Cx {
-    e: crate::elab::Elab<crate::meta::Meta>,
+pub(super) struct Cx {
+    pub(super) e: crate::elab::Elab<crate::meta::Meta>,
     ps: crate::parse::parsers::Parsers,
     parser_boot: Option<(crate::expr::Exprs, crate::env::Env)>,
-    export: crate::parse::state::Export,
+    pub(super) export: crate::parse::state::Export,
     /// Why the kernel did not load, if it did not.
     unloaded: Option<String>,
     /// Stock's export and elaboration data, per module, which the equivalence check compares ours with.
@@ -497,11 +540,12 @@ struct Cx {
     stock_parse: rustc_hash::FxHashMap<String, crate::parse::state::Module>,
     visibility: FxHashMap<usize, String>,
     /// Checked pairs of stock and own auxiliary declarations, by defining module.
-    renamed: FxHashMap<u32, Vec<(Name, Name)>>,
-    out: std::path::PathBuf,
+    pub(super) renamed: FxHashMap<u32, Vec<(Name, Name)>>,
+    pub(super) out: std::path::PathBuf,
+    checkpoint: bool,
 }
 
-fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
+pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
     cx.e.m.project_opts = Default::default();
     cx.e.m.project_opts.set("Elab.async", "true");
     cx.e.project_options.clear();
@@ -1092,6 +1136,10 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     let bin = super::write::Writer::module(&cx.e.m.st, consts, &cx.e.m.env.structural);
     let jsonl: String = entries.iter().map(|e| format!("{e}\n")).collect();
     std::fs::write(cx.out.join(format!("{m}.bin")), &bin).expect("write the module's output");
+    if cx.checkpoint {
+        let bytes = super::write::Writer::checkpoint(&cx.e.m.st, consts, &cx.e.m.env);
+        std::fs::write(cx.out.join(format!("{m}.checkpoint.bin")), bytes).expect("write the checked module");
+    }
     std::fs::write(cx.out.join(format!("{m}.jsonl")), &jsonl).expect("write the module's output");
     stages.write += crate::instr::raw() - i0;
     let i0 = crate::instr::raw();
