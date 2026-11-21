@@ -2186,7 +2186,7 @@ impl<C: Core> Elab<C> {
             });
         }
         let (next, proof, mut goals) = self.rewrite_core(g, e, term, symm, cfg).map_err(|ex| match ex {
-            Ex::Error(msg) => Ex::Error(self.with_rewrite_diagnostic(msg, "Leap.withInstancesNote", &[e], false)),
+            Ex::Error(msg) => Ex::Error(self.with_rewrite_diagnostic(msg, "Leap.withInstancesNote", &[e])),
             other => other,
         })?;
         goals.retain(|&m| m >= mark);
@@ -2257,7 +2257,7 @@ impl<C: Core> Elab<C> {
         let a_name = self.m.n("_a");
         let motive = self.m.st().lam(a_name, BI::Default, alpha, abst);
         self.m.with_transparency(T::All, |m| m.check(motive)).map_err(|ex| match ex {
-            Ex::Error(msg) => Ex::Error(self.with_rewrite_diagnostic(msg, "Leap.throwRewriteMotive", &[goal, motive], true)),
+            Ex::Error(msg) => Ex::Error(self.with_rewrite_diagnostic(msg, "Leap.throwRewriteMotive", &[goal, motive])),
             other => other,
         })?;
         let saved = self.m.lctx();

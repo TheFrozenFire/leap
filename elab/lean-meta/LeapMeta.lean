@@ -682,7 +682,7 @@ def exceptionInfo (e : Exception) : IO (Nat × String) := do
 def throwTacticOccurs (term goal : Expr) : MetaM Unit :=
   throwError "Occurs check failed: Expression{indentExpr term}\ncontains the goal {goal}"
 
-def withInstancesNote (e : Expr) (base : MetaM Unit) : MetaM Unit :=
+def withInstancesNote (base : MetaM Unit) (e : Expr) : MetaM Unit :=
   withInstancesTypeCheckNote e base
 
 def throwRewriteMotive (base : MetaM Unit) (goal motive : Expr) : MetaM Unit := do

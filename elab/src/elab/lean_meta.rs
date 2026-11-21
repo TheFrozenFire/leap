@@ -2762,9 +2762,9 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn with_rewrite_diagnostic(&mut self, msg: crate::meta::ErrMsg, function: &str,
-        roots: &[crate::expr::Expr], action_first: bool,
+        roots: &[crate::expr::Expr],
     ) -> crate::meta::ErrMsg {
-        self.capture_message(msg, roots, |rt, msg| boundary::wrap_diagnostic(rt, msg, function, roots, action_first))
+        self.capture_message(msg, roots, |rt, msg| boundary::wrap_diagnostic(rt, msg, function, roots))
     }
 
     fn capture_message(

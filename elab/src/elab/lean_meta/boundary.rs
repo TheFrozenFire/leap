@@ -1565,7 +1565,7 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
 }
 
 pub(super) fn wrap_diagnostic<C: Core>(rt: &mut Rt<H<C>>, msg: &crate::meta::ErrMsg, function: &str,
-    roots: &[Expr], action_first: bool,
+    roots: &[Expr],
 ) -> R<super::env::State> {
     use super::env::State;
     let action = match msg.structure() {
@@ -1575,8 +1575,8 @@ pub(super) fn wrap_diagnostic<C: Core>(rt: &mut Rt<H<C>>, msg: &crate::meta::Err
         }
         None => throw_action(rt, msg, &crate::meta::Msg::Text)?,
     };
-    let mut args: Vec<_> = roots.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())).collect();
-    args.insert(if action_first { 0 } else { args.len() }, action);
+    let mut args = vec![action];
+    args.extend(roots.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())));
     meta_action(rt, function, &mut args)
 }
 
