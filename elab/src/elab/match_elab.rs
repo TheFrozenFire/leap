@@ -950,8 +950,8 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `getFVarsToGeneralize` (`ignoreLetDecls`): the variables of the context whose declarations depend on a
     /// discriminant variable or on one of these, other than those the discriminants depend on
-    /// (`mkGeneralizationForbiddenSet`), instance-implicit ones and dependent `let`s (`LocalDecl.isLet`; a `have`'s is
-    /// generalized).
+    /// (`mkGeneralizationForbiddenSet`), auxiliary declarations, instance-implicit variables and dependent `let`s
+    /// (`LocalDecl.isLet`; a `have`'s is generalized).
     fn fvars_to_generalize(&mut self, discrs: &[Discr]) -> Vec<u32> {
         let ds: Vec<u32> = discrs.iter().filter_map(|d| match self.m.st_ref().get(d.expr) {
             E::FVar(x) => Some(x),
@@ -993,7 +993,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let d = self.m.fdecl(y).clone();
-            if self.is_aux_decl(y) || d.bi == BI::Inst || (d.val.is_some() && !d.nondep) {
+            if self.aux_rec_name(y).is_some() || d.bi == BI::Inst || (d.val.is_some() && !d.nondep) {
                 continue;
             }
             if deps.iter().any(|&x| self.decl_depends_on(y, x)) {
@@ -1002,12 +1002,6 @@ impl<C: Core> Elab<C> {
             }
         }
         out
-    }
-
-    /// Whether `x` is an auxiliary declaration of the context (the recursive function being defined).
-    fn is_aux_decl(&self, x: u32) -> bool {
-        let _ = x;
-        false
     }
 
     /// Lean's `elabMatchAltView`: the alternative's left-hand side and its right-hand side abstracted over the pattern

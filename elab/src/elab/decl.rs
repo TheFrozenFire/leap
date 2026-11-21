@@ -54,8 +54,8 @@ pub struct Elaborated {
     /// The reducibility hints `addDecl` gives a definition, when not its regular ones (a recursive `unsafe`
     /// definition's are opaque).
     pub hints: Option<crate::env::Hints>,
-    /// Added by an `addDecl` with no export rule (a mutual declaration of several definitions): exported as it is.
-    pub as_is: bool,
+    /// The export chosen in the context of the predefinition's `addDecl`.
+    pub exported: crate::modules::Exported,
     /// Predefinition cliques in dependency order, including lifted definitions.
     pub groups: Vec<PreDefGroup>,
 }
@@ -162,13 +162,29 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// `addDeclCore`'s public view override for a private single declaration in a module.
+    pub(super) fn private_decl_export(&self, name: Name) -> Option<crate::modules::Exported> {
+        use crate::modules::Exported;
+        (self.module_file && self.m.st_ref().names.is_private(name)).then(|| {
+            if self.m.opts().private_in_public { Exported::AsIs } else { Exported::Absent }
+        })
+    }
+
+    /// Lean's `finishElab` disables private exports after elaborating theorem headers.
+    pub(super) fn disable_private_decl_exports(&mut self) {
+        if self.m.opts().private_in_public {
+            self.scope.options.push(("backward.privateInPublic".into(), "false".into()));
+            self.m.opts_mut().private_in_public = false;
+        }
+    }
+
     /// `addDeclCore`'s exported view for an auxiliary added in the current declaration context.
     pub(crate) fn aux_export(&self, name: Name, kind: AuxKind) -> crate::modules::Exported {
         use crate::modules::Exported;
-        if !self.module_file {
+        if let Some(export) = self.private_decl_export(name) {
+            export
+        } else if !self.module_file {
             Exported::AsIs
-        } else if self.m.st_ref().names.is_private(name) {
-            Exported::Absent
         } else if kind == AuxKind::Axiom {
             Exported::AsIs
         } else if kind == AuxKind::Thm || (!self.exporting() && kind != AuxKind::ExposedThm) {
@@ -921,7 +937,12 @@ impl<C: Core> Elab<C> {
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
         self.mark_compute_kind(self.decl_name, modifiers.compute_kind);
         let abbrev = matches!(kind, DeclKind::Abbrev);
+        let private_exports = (kind == DeclKind::Theorem && self.m.opts().private_in_public).then(|| self.scope.options.clone());
         let r = self.elab_decl_core(kind, &d, &sig, &val, unsafe_, vars, &decl_id, attr_expose, termination, modifiers);
+        if let Some(options) = private_exports {
+            self.scope.options = options;
+            self.m.opts_mut().private_in_public = true;
+        }
         // `mkDefViewOfAbbrev`'s `@[inline]`, an attribute after the declaration's own.
         if abbrev {
             self.set_inline_attr(self.decl_name, 0);
@@ -1115,6 +1136,9 @@ impl<C: Core> Elab<C> {
             },
         };
         self.set_exporting(self.exporting() && exposed);
+        if kind == DeclKind::Theorem {
+            self.disable_private_decl_exports();
+        }
         // Lean's `withFunLocalDecls`: the function as a local under its short name, for recursive calls: an
         // auxiliary declaration, no local instance, that tactics do not use as a hypothesis and Lean code sees as
         // `.auxDecl` (a tactic may apply it to a recursive goal). The parameters come after it, introduced again from the header (Lean's

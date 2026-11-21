@@ -451,7 +451,7 @@ impl<C: Core> Elab<C> {
                 if me.scope.ns == scope.as_ref().unwrap().ns {
                     me.scope = scope.take().unwrap();
                 }
-                me.file_declaration_add(std::slice::from_ref(c), &[name], private, r)
+                me.file_declaration_add(std::slice::from_ref(c), &[name], r)
             });
             let r = r.and_then(|()| me.def_deriving(c, name));
             if let Some(scope) = scope {
@@ -509,6 +509,10 @@ impl<C: Core> Elab<C> {
         if cmds.is_empty() || !cmds.iter().all(|d| d.kind() == self.k.declaration && defs.contains(&d.arg(1).kind())) {
             return err("invalid mutual block: either all elements of the block must be inductive/structure declarations, or they must all be definitions/theorems/abbrevs");
         }
+        // `elabMutualDef` also uses `elabAsync` for a singleton theorem in a mutual block.
+        if cmds.len() == 1 && cmds[0].arg(1).kind() == self.k.theorem {
+            return self.file_declaration(&cmds[0]);
+        }
         if cmds.iter().any(|c| c.arg(0).has_atom("nonrec")) {
             if cmds.len() == 1 {
                 return self.file_declaration(&cmds[0]);
@@ -542,7 +546,7 @@ impl<C: Core> Elab<C> {
             me.with_command_aux_names(|me| {
                 let r = me.elab_mutual_defs(&views, &vars);
                 me.scope = scope;
-                me.file_declaration_add(&cmds, &names, privates[0], r)?;
+                me.file_declaration_add(&cmds, &names, r)?;
                 for (i, d) in cmds.iter().enumerate() {
                     me.def_deriving(d, names[i])?;
                 }
@@ -553,18 +557,10 @@ impl<C: Core> Elab<C> {
 
     /// The declaration `name` that `elab_declaration` gave `el` added, with its auxiliary constants, then its
     /// attributes applied.
-    pub(super) fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], private: bool, el: R<super::decl::Elaborated>) -> R<()> {
+    pub(super) fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], el: R<super::decl::Elaborated>) -> R<()> {
         let mods = commands[0].arg(0);
         let name = names[0];
         let el = el?;
-        // `addDecl`'s view for importers that do not see the module's private part.
-        let module_file = self.module_file;
-        let exported = |thm: bool, exposed: bool| match () {
-            _ if !module_file => crate::modules::Exported::AsIs,
-            _ if private => crate::modules::Exported::Absent,
-            _ if thm || !exposed => crate::modules::Exported::Axiom,
-            _ => crate::modules::Exported::AsIs,
-        };
         let ty = crate::env::strip_unexported_mdata(self.m.st(), el.ty);
         let value = crate::env::strip_unexported_mdata(self.m.st(), el.value);
         let theorem = el.kind == super::decl::DeclKind::Theorem || (el.kind == super::decl::DeclKind::Instance && self.m.is_prop(ty));
@@ -574,7 +570,12 @@ impl<C: Core> Elab<C> {
             super::decl::DeclKind::Opaque => crate::env::Kind::Opaque { value, all: el.all },
             _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)), all: el.all, partial: false },
         };
-        let export = if el.as_is { crate::modules::Exported::AsIs } else { exported(theorem, self.exporting()) };
+        // An asynchronous theorem's outer registration uses the command's option.
+        let export = if el.kind == super::decl::DeclKind::Theorem && self.branch_decls.contains(&name) {
+            self.private_decl_export(name).unwrap_or(el.exported)
+        } else {
+            el.exported
+        };
         let main = (crate::env::Const { name, lparams: el.lparams.clone(), ty, kind, unsafe_: mods.arg(5).nargs() > 0 }, export);
         let mut consts = Vec::new();
         let aux = std::mem::take(&mut self.aux_decls);
@@ -1153,8 +1154,8 @@ impl<C: Core> Elab<C> {
     /// constructions give it: `reducible`, `protected`, `auxRecursor`, `elabAsElim`.
     pub(super) fn add_derived(&mut self, c: crate::env::Const, exported: crate::modules::Exported, tags: &[&str]) -> R<()> {
         let n = c.name;
-        let exported = if self.module_file && self.m.st_ref().names.is_private(n) {
-            if self.m.opts().private_in_public { crate::modules::Exported::AsIs } else { crate::modules::Exported::Absent }
+        let exported = if let Some(export) = self.private_decl_export(n) {
+            export
         } else if self.module_file && exported == crate::modules::Exported::AsIs && matches!(c.kind, crate::env::Kind::Thm { .. }) {
             crate::modules::Exported::Axiom
         } else {
