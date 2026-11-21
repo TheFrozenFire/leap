@@ -359,6 +359,12 @@ pub struct Fun<H: Host> {
     pub native: Option<crate::native::NativeFn>,
 }
 
+impl<H: Host> Fun<H> {
+    pub(crate) fn new(name: O, head: Option<Head>, kind: Kind<H>, host: bool) -> Self {
+        Self { name, primitive_builtin: Default::default(), head, kind, code: None, host, native: None }
+    }
+}
+
 /// IR function IDs address the imported directory followed by declarations linked during execution.
 /// Adding a declaration leaves the much larger imported table in place.
 pub struct Functions<H: Host> {
@@ -368,11 +374,6 @@ pub struct Functions<H: Host> {
 
 impl<H: Host> Functions<H> {
     fn new() -> Self { Self { imported: Box::default(), added: Vec::new() } }
-
-    pub(crate) fn reserve_imports(&mut self, count: usize) {
-        debug_assert!(self.is_empty());
-        self.added.reserve_exact(count);
-    }
 
     pub(crate) fn finish_imports(&mut self) {
         debug_assert!(self.imported.is_empty());
@@ -951,8 +952,15 @@ impl<H: Host> Rt<H> {
     }
 
     pub(crate) fn install_head(&mut self, name: O, head: Option<Head>, kind: Kind<H>, host: bool) {
-        self.fns.added.push(Fun { name, primitive_builtin: Default::default(), head, kind, code: None, host, native: None });
+        self.fns.added.push(Fun::new(name, head, kind, host));
         self.entry.push(Entry::Slow);
+    }
+
+    /// Install a complete directory of validated function heads.
+    pub(crate) fn install_imports(&mut self, functions: Vec<Fun<H>>) {
+        debug_assert!(self.fns.is_empty() && self.entry.is_empty());
+        self.entry.resize_with(functions.len(), || Entry::Slow);
+        self.fns.added = functions;
     }
 
     pub fn find(&self, name: O) -> Option<u32> {
