@@ -6,18 +6,6 @@ use crate::name::{Name, Names};
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
-/// The order in which a depth-first `getMatch` over one tree visits two matched paths: at their
-/// first difference, the wildcard first.
-pub fn dfs_order(a: &[Key], b: &[Key]) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    for (x, y) in a.iter().zip(b) {
-        if x != y {
-            return if *x == Key::Star { Ordering::Less } else if *y == Key::Star { Ordering::Greater } else { Ordering::Equal };
-        }
-    }
-    Ordering::Equal
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Key {
     Star,
@@ -175,15 +163,6 @@ pub trait TrieRead {
     fn child(&self, n: u32, k: Key) -> Option<u32>;
     /// Whether `n` has no children, the star included.
     fn is_leaf(&self, n: u32) -> bool;
-    /// Lean's `mayMatchPrefix`: whether a pattern's root is the head of key `k` with fewer arguments.
-    fn may_match_prefix(&self, k: Key) -> bool {
-        match k {
-            Key::Const(c, a) => (0..a).any(|i| self.child(0, Key::Const(c, i)).is_some()),
-            Key::FVar(x, a) => (0..a).any(|i| self.child(0, Key::FVar(x, i)).is_some()),
-            Key::Proj(s, j, a) => (0..a).any(|i| self.child(0, Key::Proj(s, j, i)).is_some()),
-            _ => false,
-        }
-    }
 }
 
 impl TrieRead for Trie {
@@ -206,6 +185,91 @@ impl TrieRead for Trie {
     fn is_leaf(&self, n: u32) -> bool {
         let node = self.node(n);
         node.star.is_none() && node.children.is_empty()
+    }
+}
+
+/// The part of a discrimination tree used by `getMatch`, including trees
+/// whose nodes and values are stored in several backing indexes.
+pub trait MatchTree {
+    type Node: Copy;
+    type Value;
+
+    fn root(&self) -> Self::Node;
+    fn push_values(&self, node: Self::Node, out: &mut Vec<Self::Value>);
+    fn edge(&self, node: Self::Node, key: Key) -> Option<Self::Node>;
+    fn has_children(&self, node: Self::Node) -> bool;
+
+    fn may_match_prefix(&self, k: Key) -> bool {
+        let root = self.root();
+        match k {
+            Key::Const(c, a) => (0..a).any(|i| self.edge(root, Key::Const(c, i)).is_some()),
+            Key::FVar(x, a) => (0..a).any(|i| self.edge(root, Key::FVar(x, i)).is_some()),
+            Key::Proj(s, j, a) => (0..a).any(|i| self.edge(root, Key::Proj(s, j, i)).is_some()),
+            _ => false,
+        }
+    }
+}
+
+fn match_edge(trie: &(impl TrieRead + ?Sized), node: u32, key: Key) -> Option<u32> {
+    if key == Key::Star { trie.star(node) } else { trie.child(node, key) }
+}
+
+impl<Tr: TrieRead + ?Sized> MatchTree for Tr {
+    type Node = u32;
+    type Value = u32;
+
+    fn root(&self) -> u32 { 0 }
+    fn push_values(&self, node: u32, out: &mut Vec<u32>) { out.extend_from_slice(self.vals(node)); }
+    fn edge(&self, node: u32, key: Key) -> Option<u32> { match_edge(self, node, key) }
+    fn has_children(&self, node: u32) -> bool { !self.is_leaf(node) }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SimpMatch {
+    Set(u32),
+    Local(u32),
+}
+
+/// A simp theorem tree can contain mapped imports, new entries in that set, and
+/// local arguments. Walk their shared paths together, in insertion order at a leaf.
+pub(crate) struct SimpMatchTree<'a> {
+    pub mapped: Option<FlatTrie<'static>>,
+    pub added: Option<&'a Trie>,
+    pub local: Option<&'a Trie>,
+    pub added_from: u32,
+}
+
+impl MatchTree for SimpMatchTree<'_> {
+    type Node = (Option<u32>, Option<u32>, Option<u32>);
+    type Value = SimpMatch;
+
+    fn root(&self) -> Self::Node {
+        (self.mapped.map(|_| 0), self.added.map(|_| 0), self.local.map(|_| 0))
+    }
+
+    fn push_values(&self, (mapped, added, local): Self::Node, out: &mut Vec<SimpMatch>) {
+        if let Some((trie, node)) = self.mapped.zip(mapped) {
+            out.extend(trie.vals(node).iter().copied().map(SimpMatch::Set));
+        }
+        if let Some((trie, node)) = self.added.zip(added) {
+            out.extend(trie.vals(node).iter().map(|i| SimpMatch::Set(self.added_from + i)));
+        }
+        if let Some((trie, node)) = self.local.zip(local) {
+            out.extend(trie.vals(node).iter().copied().map(SimpMatch::Local));
+        }
+    }
+
+    fn edge(&self, (mapped, added, local): Self::Node, key: Key) -> Option<Self::Node> {
+        let mapped = self.mapped.zip(mapped).and_then(|(trie, node)| match_edge(&trie, node, key));
+        let added = self.added.zip(added).and_then(|(trie, node)| match_edge(trie, node, key));
+        let local = self.local.zip(local).and_then(|(trie, node)| match_edge(trie, node, key));
+        (mapped.is_some() || added.is_some() || local.is_some()).then_some((mapped, added, local))
+    }
+
+    fn has_children(&self, (mapped, added, local): Self::Node) -> bool {
+        self.mapped.zip(mapped).is_some_and(|(trie, node)| !trie.is_leaf(node))
+            || self.added.zip(added).is_some_and(|(trie, node)| !trie.is_leaf(node))
+            || self.local.zip(local).is_some_and(|(trie, node)| !trie.is_leaf(node))
     }
 }
 
@@ -808,34 +872,35 @@ impl Meta {
         Ok(self.dt_get_match_core(trie, e)?.1)
     }
     /// The matches of `e` and the key of `e` (Lean's `getMatchCore`).
-    fn dt_get_match_core<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<(Key, Vec<u32>)> {
+    fn dt_get_match_core<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<(Key, Vec<Tr::Value>)> {
         self.with_transparency(T::Reducible, |m| {
             let mut out = Vec::new();
-            if let Some(s) = trie.star(0) {
-                out.extend_from_slice(trie.vals(s));
+            let root = trie.root();
+            if let Some(s) = trie.edge(root, Key::Star) {
+                trie.push_values(s, &mut out);
             }
-            let (k, args) = m.dt_key_args_mode(e, true, true)?;
-            if k != Key::Star && let Some(c) = trie.child(0, k) {
-                let mut todo = args;
-                m.dt_match_loop(trie, &mut todo, c, &mut out)?;
+            let (k, mut args) = m.dt_key_args_mode(e, true, true)?;
+            if k != Key::Star && let Some(c) = trie.edge(root, k) {
+                m.dt_match_loop(trie, &mut args, c, &mut out)?;
             }
             Ok((k, out))
         })
     }
-    fn dt_match_loop<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, todo: &mut Vec<Expr>, n: u32, out: &mut Vec<u32>) -> R<()> {
+
+    fn dt_match_loop<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, todo: &mut Vec<Expr>, n: Tr::Node, out: &mut Vec<Tr::Value>) -> R<()> {
         if todo.is_empty() {
-            out.extend_from_slice(trie.vals(n));
+            trie.push_values(n, out);
             return Ok(());
         }
-        if trie.is_leaf(n) {
+        if !trie.has_children(n) {
             return Ok(());
         }
         let e = todo.pop().unwrap();
-        if let Some(s) = trie.star(n) {
+        let (k, args) = self.dt_key_args_mode(e, false, true)?;
+        if let Some(s) = trie.edge(n, Key::Star) {
             self.dt_match_loop(trie, todo, s, out)?;
         }
-        let (k, args) = self.dt_key_args_mode(e, false, true)?;
-        if k != Key::Star && let Some(c) = trie.child(n, k) {
+        if k != Key::Star && let Some(c) = trie.edge(n, k) {
             let len = todo.len();
             todo.extend(args);
             self.dt_match_loop(trie, todo, c, out)?;
@@ -844,20 +909,19 @@ impl Meta {
         todo.push(e);
         Ok(())
     }
+
     /// Lean's `getMatchWithExtra`: matches of `e` and of its application prefixes, with the number of
     /// arguments left out.
-    pub fn dt_get_match_with_extra<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(u32, u32)>> {
+    pub(crate) fn dt_get_match_with_extra<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(Tr::Value, u32)>> {
         let (k, found) = self.dt_get_match_core(trie, e)?;
-        let mut out: Vec<(u32, u32)> = found.into_iter().map(|v| (v, 0)).collect();
+        let mut out: Vec<_> = found.into_iter().map(|v| (v, 0)).collect();
         if !matches!(self.st.get(e), E::App(..)) || !trie.may_match_prefix(k) {
             return Ok(out);
         }
         let (mut p, mut extra) = (e, 0);
         while let E::App(f, _) = self.st.get(p) {
             (p, extra) = (f, extra + 1);
-            for v in self.dt_get_match(trie, p)? {
-                out.push((v, extra));
-            }
+            out.extend(self.dt_get_match_core(trie, p)?.1.into_iter().map(|v| (v, extra)));
         }
         Ok(out)
     }
