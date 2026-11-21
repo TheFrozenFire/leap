@@ -217,13 +217,35 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx
     let key = config_key(meta_ctx);
     let mark = rt.host.elab().m.lean_fresh();
     let scope = super::messages::enter(rt, super::messages::Caller::Core(cs_ref));
-    // The caller's recursion depth (`Core.Context.currRecDepth`, after its cold part).
-    let depth = unsafe { ctor_get(core_ctx, 1) };
-    let depth = if is_scalar(depth) { unbx(depth) as u32 } else { u32::MAX };
-    let outer_depth = rt.host.elab().m.rec_depth();
-    rt.host.elab().m.set_rec_depth(depth);
+    let outer_depth = rt.host.elab().m.replace_recursion_depth(core_recursion_depth(core_ctx));
     rt.host.fresh_marks.push((mark, cs_ref, scope, outer_depth));
     Ok(Some(rt.host.elab().m.enter_meta_config(key, zeta_set, univ_approx, in_tc, track, can_unfold)))
+}
+
+/// The recursion reader of a Lean call, including changes made directly to `Core.Context`.
+pub(super) fn core_recursion_depth(ctx: O) -> crate::core::RecursionDepth {
+    let nat = |o| if is_scalar(o) { u32::try_from(unbx(o)).unwrap_or(u32::MAX) } else { u32::MAX };
+    unsafe {
+        crate::core::RecursionDepth {
+            current: nat(ctor_get(ctx, 1)), // Core.Context.currRecDepth
+            limit: Some(nat(ctor_get(ctor_get(ctx, 0), 3))), // Core.Context.Cold.maxRecDepth
+        }
+    }
+}
+
+/// Continue in an existing Core reader at the native caller's current recursion depth.
+pub(super) fn core_at_depth(ctx: O, depth: u32) -> O {
+    let depth = bx(depth as usize);
+    unsafe {
+        if ctor_get(ctx, 1) == depth {
+            inc(ctx);
+            return ctx;
+        }
+        let ctx = copy_ctor(ctx);
+        dec(ctor_get(ctx, 1));
+        ctor_set(ctx, 1, depth);
+        ctx
+    }
 }
 
 /// Lean code's unfolding predicate `p` (`Config → ConstantInfo → CoreM Bool`) on the definition `n` with `cfg`, in
@@ -232,7 +254,8 @@ fn custom_can_unfold<C: Core>(rt: &mut Rt<H<C>>, p: O, cfg: O, core_ctx: O, cs_r
     let env = unsafe { ctor_get(*cell_val(cs_ref), 0) };
     let name = super::syntax::lean_name(&mut rt.host, n);
     let Some(info) = super::env::lookup_constant(rt, env, name)? else { return Ok(Ok(false)) };
-    for o in [p, cfg, info.0, core_ctx, cs_ref] {
+    let core_ctx = core_at_depth(core_ctx, rt.host.elab().m.recursion_depth().current);
+    for o in [p, cfg, info.0, cs_ref] {
         inc(o);
     }
     let r = rt.apply(p, &[cfg, info.0, core_ctx, cs_ref, bx(0)])?;
@@ -306,7 +329,7 @@ pub(super) fn exit_config<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: Option<cra
     let tracked = rt.host.elab().m.exit_meta_config(old);
     // The names Lean's implementation would have drawn during the call.
     let (mark, cs_ref, scope, outer_depth) = rt.host.fresh_marks.pop().expect("an engine call's entry mark");
-    rt.host.elab().m.set_rec_depth(outer_depth);
+    rt.host.elab().m.replace_recursion_depth(outer_depth);
     super::messages::leave(rt, scope)?;
     let drawn = rt.host.elab().m.lean_fresh() - mark;
     advance_ngen(rt, cs_ref, drawn)?;

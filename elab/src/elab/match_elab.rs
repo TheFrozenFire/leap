@@ -1422,24 +1422,34 @@ impl<C: Core> Elab<C> {
         (self.m.st_ref().const_name(f) == Some(np) && args.len() == 4).then(|| args.to_vec())
     }
 
-    /// `arrayLit?`: the type and elements of `List.toArray [xs]` or `#[xs]`.
-    fn array_lit(&mut self, e: Expr) -> Option<(Expr, Vec<Expr>)> {
-        let (f, args) = self.m.st_ref().app_args(e);
-        let ta = self.m.n("List.toArray");
-        if self.m.st_ref().const_name(f) != Some(ta) || args.len() != 2 {
+    /// Lean's `arrayLit?` and `listLit?`: recognize literal applications through metadata on their spines.
+    pub(super) fn array_lit(&mut self, e: Expr) -> Option<(Expr, Vec<Expr>)> {
+        let (to_array, cons, nil) = (self.m.n("List.toArray"), self.m.n("List.cons"), self.m.n("List.nil"));
+        let store = self.m.st_ref();
+        let peel = |mut e| loop {
+            match store.get(e) {
+                E::MData(_, inner) => e = inner,
+                result => break result,
+            }
+        };
+        let E::App(f, mut list) = peel(e) else { return None };
+        let E::App(f, _) = peel(f) else { return None };
+        if !matches!(peel(f), E::Const(c, _) if c == to_array) {
             return None;
         }
-        let (t, mut l) = (args[0], args[1]);
-        let (cons, nil) = (self.m.n("List.cons"), self.m.n("List.nil"));
-        let mut xs = Vec::new();
+        let mut elements = Vec::new();
         loop {
-            let (g, gargs) = self.m.st_ref().app_args(l);
-            match self.m.st_ref().const_name(g) {
-                Some(c) if c == cons && gargs.len() == 3 => {
-                    xs.push(gargs[1]);
-                    l = gargs[2];
+            let E::App(head, tail) = peel(list) else { return None };
+            match peel(head) {
+                E::Const(c, _) if c == nil => return Some((tail, elements)),
+                E::App(head, element) => {
+                    let E::App(head, _) = peel(head) else { return None };
+                    if !matches!(peel(head), E::Const(c, _) if c == cons) {
+                        return None;
+                    }
+                    elements.push(element);
+                    list = tail;
                 }
-                Some(c) if c == nil && gargs.len() == 1 => return Some((t, xs)),
                 _ => return None,
             }
         }

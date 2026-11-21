@@ -137,11 +137,12 @@ def rendered(name, msgs):
             relogged.remove(key)
             continue
         if sev is None:
-            text.append(body)
+            text.append(body + '\n')
             continue
         error |= sev == 'error'
-        text.append(body if sev == 'info' else f'{name}.lean:{ln}:{col}{end}: {sev}{kind}: {body}')
-    return normalize('\n'.join(text) + ('\n' if text else '')), error, guards
+        message = body if sev == 'info' else f'{name}.lean:{ln}:{col}{end}: {sev}{kind}: {body}'
+        text.append(message if message.endswith('\n') else message + '\n')
+    return normalize(''.join(text)), error, guards
 
 
 def without_end_positions(out):

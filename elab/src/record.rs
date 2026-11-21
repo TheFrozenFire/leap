@@ -21,6 +21,7 @@ pub enum Tag {
     Noncomputable,
     CtorElim,
     ElabAsElim,
+    Recursive,
     WfRec,
     MatchPattern,
     MatcherLike,
@@ -29,11 +30,11 @@ pub enum Tag {
     ElabWithoutExpectedType,
 }
 
-const TAGS: [(Tag, &str); 15] = [
+const TAGS: [(Tag, &str); 16] = [
     (Tag::Protected, "protected"), (Tag::Defeq, "defeq"), (Tag::BackwardDefeq, "backwardDefeq"),
     (Tag::Namespace, "namespace"), (Tag::AuxRecursor, "auxRecursor"), (Tag::Meta, "meta"),
     (Tag::Noncomputable, "noncomputable"), (Tag::CtorElim, "ctorElim"), (Tag::ElabAsElim, "elabAsElim"),
-    (Tag::WfRec, "wfRec"), (Tag::MatchPattern, "matchPattern"), (Tag::MatcherLike, "matcherLike"),
+    (Tag::Recursive, "recursive"), (Tag::WfRec, "wfRec"), (Tag::MatchPattern, "matchPattern"), (Tag::MatcherLike, "matcherLike"),
     (Tag::PartialFixpoint, "partialFixpoint"), (Tag::CoeDecl, "coeDecl"),
     (Tag::ElabWithoutExpectedType, "elabWithoutExpectedType"),
 ];
