@@ -100,9 +100,8 @@ pub trait Core: 'static {
     fn add_const(&mut self, c: Const, export: crate::modules::Exported);
     /// Register the structural pre-definition from which unfolding equations are stated.
     fn register_structural_eqn(&mut self, name: Name, info: crate::env::StructuralEqnInfo);
-    /// Drop constants `names` that Lean code added and then dropped with its environment (`withoutModifyingEnv`): no
-    /// lookup finds them and constants of their names may be added again. The kernel takes back the layers it
-    /// declared them in, and checks again what else those layers held that the environment keeps.
+    /// Roll back the current module's additions and adoptions that Lean dropped with its environment.
+    /// The kernel retracts the layers containing these declarations and checks their retained members again.
     fn forget_consts(&mut self, names: &[Name]) -> Result<(), String>;
     /// Take up `c`, realized by the current module, as an identical constant another module added (`Meta::adopt_const`).
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool;
@@ -562,14 +561,23 @@ impl Core for Meta {
         if names.is_empty() {
             return Ok(());
         }
-        let retracted = self.kernel.as_mut().map(|k| k.retract(&names)).unwrap_or_default();
+        let mut retracted = self.kernel.as_mut().map(|k| k.retract(&names)).unwrap_or_default();
         for &n in &names {
+            let index = self.env.index_of(n).expect("a live declaration");
+            if let Some(modules) = &mut self.modules
+                && let Some(module) = modules.current
+                && modules.remove_adoption(module, index)
+            {
+                self.environment_generation += 1;
+                continue;
+            }
             if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, &self.env, n)) {
                 return Err(format!("{} was dropped with its environment after the kernel declared it", self.st.names.display(n)));
             }
             self.kernel_pending.retain(|&x| x != n);
             self.env.forget(n);
         }
+        retracted.retain(|n| !names.contains(n));
         match self.kernel.as_mut() {
             Some(kernel) => kernel.resubmit(&self.st, &self.env, &retracted),
             None => Ok(()),
