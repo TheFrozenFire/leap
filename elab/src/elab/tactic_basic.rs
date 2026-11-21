@@ -588,29 +588,7 @@ impl<C: Core> Elab<C> {
         let old = hyp.map_or(target, |x| self.m.fdecl(x).ty);
         let mark = self.m.num_mvars() as u32;
         let label = if matches!(error, LeanThrow::ChangeDefEq) { "change" } else { "show" };
-        // Lean's `elabChange`: `runTermElab` synthesizes everything (tactic blocks included) after
-        // unifying with the old type, retried once after synthesizing with postponement.
-        let t = self.with_synthesize(|el| {
-            let expected = el.m.infer(old)?;
-            let t = el.elab_ensuring(t_stx, Some(expected))?;
-            if !el.m.is_def_eq(t, old)? {
-                el.synthesize(super::Postpone::Partial)?;
-                el.m.is_def_eq(t, old)?;
-            }
-            Ok(t)
-        })?;
-        let ok = {
-            let o = self.m.cfg_mut().assign_synthetic_opaque;
-            self.m.cfg_mut().assign_synthetic_opaque = true;
-            let r = self.m.is_def_eq(t, old);
-            self.m.cfg_mut().assign_synthetic_opaque = o;
-            r?
-        };
-        if !ok {
-            let msg = Msg::Throw { lean: error, args: vec![t, old] };
-            return Err(Ex::Error(self.structured_message(format!("'{label}' tactic failed, pattern is not definitionally equal to target"), msg)));
-        }
-        let t = self.m.instantiate_mvars(t);
+        let t = self.elab_change(t_stx, old, error)?;
         let tag = self.m.mdecl(g).user_name;
         let suffix = self.m.n(label);
         let holes = self.collect_goal_holes(t, mark, tag, suffix, false)?;
@@ -629,6 +607,34 @@ impl<C: Core> Elab<C> {
         }
         goals.splice(1..1, holes);
         Ok(())
+    }
+
+    pub(super) fn elab_change(&mut self, t_stx: &Syntax, old: Expr, error: LeanThrow) -> R<Expr> {
+        use super::Postpone;
+        // Lean's `elabChange`: `runTermElab` synthesizes everything (tactic blocks included) after
+        // unifying with the old type, retried once after synthesizing with postponement.
+        let t = self.run_term_elab(Postpone::No, |el| {
+            let expected = el.m.infer(old)?;
+            let t = el.elab_ensuring(t_stx, Some(expected))?;
+            if !el.m.is_def_eq(t, old)? {
+                el.synthesize(Postpone::Partial)?;
+                el.m.is_def_eq(t, old)?;
+            }
+            Ok(t)
+        })?;
+        let ok = {
+            let o = self.m.cfg_mut().assign_synthetic_opaque;
+            self.m.cfg_mut().assign_synthetic_opaque = true;
+            let r = self.m.is_def_eq(t, old);
+            self.m.cfg_mut().assign_synthetic_opaque = o;
+            r?
+        };
+        if !ok {
+            let label = if matches!(error, LeanThrow::ChangeDefEq) { "change" } else { "show" };
+            let msg = Msg::Throw { lean: error, args: vec![t, old] };
+            return Err(Ex::Error(self.structured_message(format!("'{label}' tactic failed, pattern is not definitionally equal to target"), msg)));
+        }
+        Ok(self.m.instantiate_mvars(t))
     }
 
     /// Mathlib's `apply t at h`: `t`'s binders as metavariables up to the first whose type is `h`'s

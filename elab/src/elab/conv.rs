@@ -261,6 +261,17 @@ impl<C: Core> Elab<C> {
             let r = self.simp_main(&mut ctx, lhs)?;
             return self.conv_apply_simp(r, goals);
         }
+        if k == kk.conv_change {
+            return self.with_ref(stx, |me| {
+                let g = me.main_goal(goals)?;
+                let (lhs, _) = me.conv_sides(g)?;
+                let mark = me.m.num_mvars() as u32;
+                let lhs = me.elab_change(&stx.arg(1), lhs, crate::meta::LeanThrow::ChangeDefEq)?;
+                let pending = me.fresh_term_mvars(lhs, mark);
+                me.log_unassigned_and_abort(&pending)?;
+                me.conv_change_lhs(lhs, goals)
+            });
+        }
         if k == kk.conv_whnf {
             let g = self.main_goal(goals)?;
             let (lhs, _) = self.conv_sides(g)?;
