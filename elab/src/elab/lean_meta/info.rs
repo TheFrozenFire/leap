@@ -35,6 +35,7 @@ pub struct Fns {
     fvar_alias_info: u32,
     body_info: u32,
     unused_simp_args_info: u32,
+    coe_expansion_info: u32,
     command_ctx: u32,
     parent_decl_ctx: u32,
     auto_implicit_ctx: u32,
@@ -68,6 +69,7 @@ impl Fns {
             fvar_alias_info: f("Leap.fvarAliasInfo"),
             body_info: f("Leap.bodyInfo"),
             unused_simp_args_info: f("Leap.unusedSimpArgsInfo"),
+            coe_expansion_info: f("Leap.coeExpansionInfo"),
             command_ctx: f("Leap.commandCtx"),
             parent_decl_ctx: f("Leap.parentDeclCtx"),
             auto_implicit_ctx: f("Leap.autoImplicitCtx"),
@@ -506,6 +508,12 @@ impl Conv {
                 let stx = self.syntax(rt, stx);
                 let value = self.opt_term(rt, *value)?;
                 call(rt, f.body_info, &[stx as u64, value as u64])
+            }
+            Info::CoeExpansion { stx, declarations } => {
+                let stx = self.syntax(rt, stx);
+                let names: Vec<O> = declarations.iter().map(|&name| syntax::lean_name(&mut rt.host, name)).collect();
+                let names = lean_rt::prims::array::mk_array(&names);
+                call(rt, f.coe_expansion_info, &[stx as u64, names as u64])
             }
             Info::UnusedSimpArgs { stx, mask } => {
                 let stx = self.syntax(rt, stx);
