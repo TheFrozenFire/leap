@@ -33,6 +33,7 @@ pub type Result<T> = std::result::Result<T, Failure>;
 
 mod diagnostic;
 mod env_index;
+mod reduction;
 use diagnostic::{DiagnosticExpr, DiagnosticKind};
 use env_index::EnvIndex;
 
@@ -800,6 +801,11 @@ pub struct Engine<'a> {
     /// Binder depth: every variable in scope has a smaller level.
     d: u32,
     depth: u32,
+    /// The definition whose outer reduction most recently built a large arena suffix.
+    large_reduction: Option<Name>,
+    in_whnf: bool,
+    first_trial_env: u32,
+    trial_evals: Vec<reduction::Evaluation>,
     /// Remaining conversion and reduction steps of the current argument
     /// probe.
     probe: Option<u32>,
@@ -1243,6 +1249,10 @@ impl<'a> Engine<'a> {
             eager: false,
             d: 0,
             depth: 0,
+            large_reduction: None,
+            in_whnf: false,
+            first_trial_env: NONE,
+            trial_evals: Vec::new(),
             probe: None,
             exhausted: false,
             aborted: false,
@@ -2014,6 +2024,9 @@ impl<'a> Engine<'a> {
             return Ok(v);
         }
         let key = self.key_env(env, e)?;
+        if key.0 >= self.first_trial_env {
+            return self.scoped_eval(key, e);
+        }
         if let Some(v) = self.s.eval.get(pack(key.0, e)) {
             return Ok(v);
         }
@@ -2476,6 +2489,34 @@ impl<'a> Engine<'a> {
         if self.s.vals[v.0 as usize].whnf_or_domain != NONE {
             return Ok(V(self.s.vals[v.0 as usize].whnf_or_domain));
         }
+        if self.in_whnf {
+            return self.whnf_walk(v);
+        }
+        self.in_whnf = true;
+        let start = self.s.vals.len();
+        let result = if start < 128 * 1024 || self.probe.is_some() {
+            self.whnf_walk(v)
+        } else if let Val::Neutral(Head::Const(name, _, Class::Definition), _) = self.view().val(v) {
+            if self.large_reduction == Some(name)
+                && (256 * 1024..1024 * 1024).contains(&start)
+                && self.s.size() < 160 * 1024 * 1024
+            {
+                self.scoped_whnf(v)
+            } else {
+                let result = self.whnf_walk(v);
+                if self.s.vals.len() - start >= 16 * 1024 {
+                    self.large_reduction = Some(name);
+                }
+                result
+            }
+        } else {
+            self.whnf_walk(v)
+        };
+        self.in_whnf = false;
+        result
+    }
+
+    fn whnf_walk(&mut self, v: V) -> Result<V> {
         let mut cur = v;
         loop {
             if self.s.vals[cur.0 as usize].whnf_or_domain != NONE {
