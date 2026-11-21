@@ -2060,7 +2060,7 @@ impl Meta {
             }
             Hints::Abbrev => {
                 if let Some(p) = self.info.projections.get(&c) {
-                    return p.from_class && self.transparency == T::Reducible;
+                    return p.from_class && self.opts.reducible_class_field && self.transparency == T::Reducible;
                 }
                 false
             }
