@@ -36,8 +36,11 @@ fn deferred_compilation_publishes_in_the_producer_module() {
     let producer = ir_names(&project, "CompPoly.Bivariate.Bytes");
     let importer = ir_names(&project, "CompPoly");
     assert!(producer.iter().any(|name| name == "compilerFixtureProducer"), "{producer:?}");
+    assert!(producer.iter().any(|name| name == "compilerFixtureDirect"), "{producer:?}");
+    assert!(importer.iter().any(|name| name == "compilerFixtureLocal"), "{importer:?}");
+    assert!(importer.iter().any(|name| name == "compilerFixtureEvaluated"), "{importer:?}");
     assert!(!producer.iter().any(|name| name.starts_with("compilerFixtureUnused")), "{producer:?}");
-    assert!(!importer.iter().any(|name| name.starts_with("compilerFixtureProducer")), "{importer:?}");
+    assert!(!importer.iter().any(|name| name.starts_with("compilerFixtureProducer") || name.starts_with("compilerFixtureDirect")), "{importer:?}");
 }
 
 fn ir_names(project: &Project, module: &str) -> Vec<String> {
