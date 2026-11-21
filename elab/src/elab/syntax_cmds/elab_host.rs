@@ -478,7 +478,7 @@ impl<C: Core> Elab<C> {
         for (p, t) in &m.alts {
             let mut binds = Vec::new();
             if super::native_macro::matches(&mut self.m.st().names, p, stx, &mut binds) {
-                return Some(super::native_macro::instantiate(t, &binds, &mut |n| self.add_scope(n, scp)));
+                return Some(super::native_macro::instantiate(t, &binds, stx.synth_info(), &mut |n| self.add_scope(n, scp)));
             }
         }
         None
