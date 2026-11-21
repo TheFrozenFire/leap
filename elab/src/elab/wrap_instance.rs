@@ -25,6 +25,9 @@ impl<C: Core> Elab<C> {
     fn wrap_go(&mut self, inst: Expr, expected: Expr, is_eta: bool, expose_aux: bool) -> R<Option<Expr>> {
         let Some(class) = self.m.is_class(expected) else { return Ok(Some(inst)) };
         if self.m.is_prop(expected) {
+            if !self.m.opts().wrap_instance_definitions {
+                return Ok(Some(inst));
+            }
             let base = self.aux_name_base;
             return Ok(Some(self.mk_aux_theorem(expected, inst, base, true)?));
         }
@@ -41,6 +44,9 @@ impl<C: Core> Elab<C> {
                 && let Some(r) = self.wrap_go(e, expected, true, expose_aux)?
             {
                 return Ok(Some(r));
+            }
+            if !self.m.opts().wrap_instance_definitions {
+                return Ok(Some(inst));
             }
             let name = self.mk_aux_decl_name("_aux");
             let implicit = self.m.with_transparency(T::Implicit, |m| m.is_def_eq(expected, inst_ty))?;
@@ -140,6 +146,10 @@ impl<C: Core> Elab<C> {
                         None => self.m.restore(saved),
                     }
                 }
+            }
+            if !self.m.opts().wrap_instance_data {
+                self.m.assign(m, arg);
+                continue;
             }
             let at = self.m.infer(arg)?;
             let v = if self.m.is_def_eq(arg_ty, at)? {
