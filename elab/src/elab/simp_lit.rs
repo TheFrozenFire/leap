@@ -14,9 +14,6 @@ use num_bigint::{BigInt, BigUint, Sign};
 use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
-/// Lean's `exponentiation.threshold`: larger exponents are not evaluated.
-const EXPONENT_THRESHOLD: u64 = 256;
-
 impl<C: Core> Elab<C> {
     /// Lean's `getNatValue?`: a raw literal or `OfNat.ofNat Nat n _`.
     fn lit_nat(&self, e: Expr) -> Option<BigUint> {
@@ -141,7 +138,7 @@ impl<C: Core> Elab<C> {
                     "Div" => if y.is_zero() { y } else { x / y },
                     "Mod" => if y.is_zero() { x } else { x % y },
                     "Pow" => {
-                        let m = y.to_u64().filter(|&m| m <= EXPONENT_THRESHOLD)?;
+                        let m = y.to_u64().filter(|&m| m <= self.m.opts().exponentiation_threshold)?;
                         num_traits::pow(x, m as usize)
                     }
                     "And" => x & y,
@@ -156,7 +153,7 @@ impl<C: Core> Elab<C> {
             if op == "Pow" {
                 if self.typed(&a, &[0, 2], int) && self.typed(&a, &[1], nat) && self.simproc_on(ctx, "Int.reducePow") {
                     let x = self.lit_int(a[4])?;
-                    let m = self.lit_nat(a[5])?.to_u64().filter(|&m| m <= EXPONENT_THRESHOLD)?;
+                    let m = self.lit_nat(a[5])?.to_u64().filter(|&m| m <= self.m.opts().exponentiation_threshold)?;
                     return Some(self.int_lit_expr(num_traits::pow(x, m as usize)));
                 }
                 return None;

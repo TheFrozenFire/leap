@@ -198,6 +198,23 @@ pub(super) fn emit_meta<C: Core>(
 }
 
 impl<C: Core> Elab<C> {
+    pub(in crate::elab) fn trace_enabled(&mut self, class: &str) -> crate::meta::R<bool> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(false) };
+        let name = self.m.n(class);
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = (|| {
+            let opts = env::State(options::caller(rt)? as O);
+            let name = env::State(syntax::lean_name(&mut rt.host, name));
+            let f = fun(rt, "Leap.nativeTraceEnabled");
+            let result = rt.call_borrowing(f, &[opts.0 as u64, name.0 as u64, bx(0) as u64])?;
+            let value = env::State(env::est_value(rt, result as O, "read trace option")?);
+            Ok(unbx(value.0) != 0)
+        })();
+        rt.host.elab = caller;
+        result.map_err(|Trap(s)| crate::meta::Ex::error(s))
+    }
+
     pub(in crate::elab) fn retain_meta_traces(&mut self) -> crate::meta::R<()> {
         let events = self.m.take_meta_traces();
         if events.is_empty() { return Ok(()); }

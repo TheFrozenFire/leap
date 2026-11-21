@@ -688,15 +688,19 @@ mod lifetime_tests {
         let mut live = View::default();
         live.aliases.insert(Name(1), vec![Name(3)]);
         let mut views = Views {
-            layers: vec![Some(Box::default()), Some(Box::new(expired)), Some(Box::new(live))],
-            bases: FxHashMap::from_iter([(37, 1), (41, 2)]),
-            readers: FxHashMap::from_iter([(10, 1), (11, 2)]),
-            last_reader: FxHashMap::from_iter([(37, 1), (41, 2)]),
+            layers: vec![Some(Box::default()), Some(Box::new(expired)), Some(Box::new(live)), Some(Box::default()), Some(Box::default())],
+            bases: FxHashMap::from_iter([(37, 1), (41, 2), (43, 3), (47, 4)]),
+            readers: FxHashMap::from_iter([(10, 1), (11, 2), (12, 3)]),
+            dependency_chains: vec![(1, [43].into()), (2, [43, 37].into()), (3, [43, 47, 41].into())],
             ..Views::default()
         };
         views.advance(10);
-        assert_eq!(views.bases.len(), 2);
+        assert!(views.bases.contains_key(&43));
+        assert!(views.layers[4].is_none());
         views.advance(11);
+        assert!(views.layers[3].is_none());
+        assert!(views.bases.contains_key(&37));
+        views.advance(12);
         assert!(!views.bases.contains_key(&37));
         assert!(views.layers[1].is_none());
         assert_eq!(views.layers[views.bases[&41]].as_ref().unwrap().aliases[&Name(1)], vec![Name(3)]);

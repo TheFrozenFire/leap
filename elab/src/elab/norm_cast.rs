@@ -21,7 +21,7 @@ impl<C: Core> Elab<C> {
     /// squashed.
     pub(super) fn norm_cast_derive(&mut self, e: Expr) -> R<SRes> {
         let e = self.m.instantiate_mvars(e);
-        let cfg = SimpCfg { zeta_unused: true, ..SimpCfg::neutral() };
+        let cfg = SimpCfg { zeta_unused: true, let_to_have: true, ..SimpCfg::neutral() };
         let mut ctx = SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
         ctx.norm_cast = Some(NormCastStep::Numerals);
@@ -262,33 +262,6 @@ impl<C: Core> Elab<C> {
         Ok(SRes::same(e))
     }
 
-    /// Lean's `elabModCast` on `(e : _)` against `expected`, where it cannot postpone: `e`'s type
-    /// and `expected` normalized by `derive` must agree, and `e` is cast along the two proofs.
-    fn elab_mod_cast(&mut self, stx: &Syntax, expected: Expr) -> R<Expr> {
-        let expected = self.m.instantiate_mvars(expected);
-        let re = self.norm_cast_derive(expected)?;
-        // Tactic blocks in `e` wait until its type has been unified with `expected`.
-        let e = self.with_synthesize_partial(|el| el.elab_term(stx, None, true, true))?;
-        let et = self.m.infer(e)?;
-        let et = self.m.instantiate_mvars(et);
-        let rt = self.norm_cast_derive(et)?;
-        if !self.m.is_def_eq(rt.expr, re.expr)? {
-            return err(format!("mod_cast: type mismatch: {} expected {}", self.show(rt.expr), self.show(re.expr)));
-        }
-        let re_symm = match re.proof {
-            None => SRes::same(expected),
-            Some(p) => SRes { expr: expected, proof: Some(self.mk_eq_symm(p)?) },
-        };
-        let r = self.trans(rt, re_symm)?;
-        match r.proof {
-            None => Ok(e),
-            Some(p) => {
-                let u = self.m.get_level(et)?;
-                Ok(self.mk_const_app("cast", &[u], &[et, expected, p, e]))
-            }
-        }
-    }
-
     /// Lean's `elabModCast`: `mod_cast e` against the expected type, both normalized by `derive`; `e` elaborated
     /// against the normalized type and cast along the two proofs. Postponed while either type has metavariables.
     pub(super) fn elab_mod_cast_term(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
@@ -299,8 +272,9 @@ impl<C: Core> Elab<C> {
             self.try_postpone()?;
         }
         let re = self.norm_cast_derive(expected)?;
-        let e = self.elab_term(&stx.arg(1), Some(re.expr), true, true)?;
-        self.synthesize(Postpone::No)?;
+        let term = stx.arg(1);
+        let e = self.elab_term(&term, Some(re.expr), true, true)?;
+        self.synthesize(Postpone::Yes)?;
         let et = self.m.infer(e)?;
         let et = self.m.instantiate_mvars(et);
         if self.m.st_ref().ex.has_mvar(et) {
@@ -308,7 +282,7 @@ impl<C: Core> Elab<C> {
         }
         let rt = self.norm_cast_derive(et)?;
         if !self.m.is_def_eq(rt.expr, re.expr)? {
-            return err(format!("mod_cast: type mismatch: {} expected {}", self.show(rt.expr), self.show(re.expr)));
+            return self.with_ref(&term, |me| me.throw_type_mismatch("mod_cast", re.expr, rt.expr, e));
         }
         let re_symm = match re.proof {
             None => SRes::same(expected),
@@ -322,28 +296,6 @@ impl<C: Core> Elab<C> {
                 Ok(self.mk_const_app("cast", &[u], &[et, expected, p, e]))
             }
         }
-    }
-
-    /// `exact_mod_cast e`: `exact mod_cast (e : _)`.
-    pub(super) fn tac_exact_mod_cast(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let g = self.main_goal(goals)?;
-        let target = self.enter_goal(g);
-        let mark = self.m.num_mvars() as u32;
-        let v = self.with_synthesize(|el| {
-            let v = el.elab_mod_cast(&stx.arg(1), target)?;
-            let vt = el.m.infer(v)?;
-            if !el.m.is_def_eq(vt, target)? {
-                return err("exact_mod_cast: type mismatch");
-            }
-            Ok(v)
-        })?;
-        let v = self.m.instantiate_mvars(v);
-        if self.mvars_no_delayed_pub(v).iter().any(|&m| m >= mark) {
-            return err("exact_mod_cast: the term has unassigned metavariables");
-        }
-        self.m.assign(g, v);
-        goals.remove(0);
-        Ok(())
     }
 
     /// `norm_cast (at loc)?`: `norm_cast0 (at loc)? <;> try trivial`, `norm_cast0` replacing the
@@ -407,7 +359,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_push_cast(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal(goals)?;
         let only = stx.arg(3).nargs() > 0;
-        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), super::simp_args::SimpKind::Simp)?;
+        let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), super::simp_args::SimpKind::Simp, goals)?;
         if !only {
             let push = self.m.n("push_cast");
             ctx.sets = vec![push];
