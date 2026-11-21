@@ -1748,18 +1748,16 @@ impl<C: Core> Elab<C> {
         if let Some(t) = self.annotation(inacc, e) {
             return Ok(Pattern::Inaccessible(t));
         }
+        if let Some((ty, literals)) = self.array_lit(e) {
+            let mut patterns = Vec::new();
+            for literal in literals {
+                patterns.push(self.to_pattern(literal)?);
+            }
+            return Ok(Pattern::ArrayLit(ty, patterns));
+        }
         let (f, args) = self.m.st_ref().app_args(e);
         let args = args.to_vec();
         let fname = self.m.st_ref().const_name(f);
-        if fname == Some(self.m.n("List.toArray")) && args.len() == 2
-            && let Some(lits) = self.list_lit(args[1])
-        {
-            let mut ps = Vec::new();
-            for l in lits {
-                ps.push(self.to_pattern(l)?);
-            }
-            return Ok(Pattern::ArrayLit(args[0], ps));
-        }
         if fname == Some(self.m.n("namedPattern")) && args.len() == 4 {
             let p = self.to_pattern(args[2])?;
             return match (self.m.st_ref().get(args[1]), self.m.st_ref().get(args[3])) {
@@ -1794,24 +1792,6 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `Expr.listLit?`: the elements of `[a, b, …]` (`List.cons`/`List.nil` applications).
-    fn list_lit(&mut self, e: Expr) -> Option<Vec<Expr>> {
-        let (cons, nil) = (self.m.n("List.cons"), self.m.n("List.nil"));
-        let mut out = Vec::new();
-        let mut e = e;
-        loop {
-            let (f, args) = self.m.st_ref().app_args(e);
-            let c = self.m.st_ref().const_name(f)?;
-            if c == nil && args.len() == 1 {
-                return Some(out);
-            }
-            if c != cons || args.len() != 3 {
-                return None;
-            }
-            out.push(args[1]);
-            e = args[2];
-        }
-    }
-
     /// Lean's `Match.mkMatcher`.
     pub(super) fn mk_matcher(&mut self, input: MkMatcherInput) -> R<MatcherResult> {
         let saved = self.m.lctx();
