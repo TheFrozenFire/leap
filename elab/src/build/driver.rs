@@ -114,18 +114,17 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
         (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| k as u32));
     startup_phase("module visibility", &mut phase);
     let first_export_name = m.st.names.len();
-    let plan = bincode::serialize(&(&layout.names, &layout.imports, &selected)).expect("parser module plan");
+    let plan = bincode::serialize(&(&layout.names, &layout.imports, layout.deps)).expect("parser module plan");
     let export_key = super::cache::parser_plan(parse, &plan);
     let plan_cache = snap.join(format!("parser-plan-{export_key}.bin"));
-    let cached = crate::parse::cache::load_plan(&plan_cache, &mut m.st.names);
-    let (mut pexport, prefixes) = match cached {
-        Some((export, prefixes)) => (export, Some(prefixes)),
-        None => (crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names), None),
-    };
+    let mut pexport = crate::parse::cache::load_export(&plan_cache, &mut m.st.names).unwrap_or_else(|| {
+        let export = crate::parse::state::Export::load(parse.to_str().expect("parser export path"), &mut m.st.names);
+        assert_eq!(super::cache::parser_plan(parse, &plan), export_key, "parser export changed while preparing its import plan");
+        crate::parse::cache::save_export(&plan_cache, &m.st.names, first_export_name, export)
+    });
+    drop(plan);
     pexport.omit_empty_dependencies(&layout.names[..layout.deps]);
-    let (mut pexport, parser_prefixes) = if let Some(prefixes) = prefixes {
-        (pexport, prefixes)
-    } else {
+    let parser_prefixes = {
         let dependency_names: rustc_hash::FxHashSet<&str> = layout.names[..layout.deps].iter().map(String::as_str).collect();
         // Warm each distinct parser prefix once, in first-use order. Module names borrow from the
         // export while comparing paths, so only the distinct paths need owned names in the disk plan.
@@ -140,10 +139,8 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
                 seen.insert(prefix);
             }
         }
-        assert_eq!(super::cache::parser_plan(parse, &plan), export_key, "parser export changed while preparing its import plan");
-        crate::parse::cache::save_plan(&plan_cache, &m.st.names, first_export_name, pexport, prefixes)
+        prefixes
     };
-    drop(plan);
     // Stock's parser entries of the project's modules are their stand-ins'.
     let mut stock_parse = rustc_hash::FxHashMap::default();
     for k in layout.deps..layout.names.len() {
@@ -177,7 +174,7 @@ pub fn build(project: &Path, export: &Path, meta: &Path, parse: &Path, kernel: &
     startup_phase("Lean runtime load", &mut phase);
     crate::elab::lean_meta::plan_imports(&e,
         (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| k as u32));
-    let plan = bincode::serialize(&(&layout.names, &layout.imports, &parser_prefixes, &boot_key)).expect("parser import plan");
+    let plan = bincode::serialize(&(&parser_prefixes, &boot_key)).expect("parser import plan");
     let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
     drop(plan);
     drop(runtime);
