@@ -295,6 +295,13 @@ impl<C: Core> Elab<C> {
         if k == kk.have_ {
             return self.elab_let(stx, expected, true, false);
         }
+        if k == kk.let_fun {
+            if self.default_on_linter_enabled("linter.deprecated")? {
+                let linter = self.m.n("linter.deprecated");
+                self.log_lint(linter, &stx.arg(0), "`let_fun` has been deprecated in favor of `have`".into())?;
+            }
+            return self.elab_let(stx, expected, true, false);
+        }
         if k == kk.let_i || k == kk.have_i {
             let e = self.elab_let(stx, expected, k == self.k.have_i, false)?;
             // `letI`/`haveI` inline their value.
