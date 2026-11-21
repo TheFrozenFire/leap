@@ -467,10 +467,8 @@ impl<C: Core> Elab<C> {
     /// the goal is closed.
     fn unify_eq(&mut self, g: u32, h: u32, fsub: FVarSubst, try_acyclic: bool) -> R<Option<(u32, FVarSubst, usize)>> {
         self.goal_type(g);
-        let (hname, hty) = {
-            let d = self.m.fdecl(h);
-            (d.name, d.ty)
-        };
+        let hname = self.m.local_name(self.m.lctx(), h);
+        let hty = self.m.fdecl(h).ty;
         let hw = self.m.whnf_r(hty);
         let (f, args) = self.m.st_ref().app_args(hw);
         if self.m.st_ref().const_name(f).is_some_and(|c| self.m.st_ref().names.display(c) == "HEq") && args.len() == 4 {

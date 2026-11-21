@@ -138,7 +138,7 @@ impl<C: Core> Elab<C> {
 
     /// `quote n` for a name: the name literal `` `n `` when its components can be written, else
     /// `Name.mkStr`/`Name.mkNum` applications.
-    fn quote_name(&mut self, n: Name) -> Syntax {
+    pub(super) fn quote_name(&mut self, n: Name) -> Syntax {
         let parts = self.m.st_ref().names.parts(n);
         let mut text = Vec::new();
         for p in &parts {

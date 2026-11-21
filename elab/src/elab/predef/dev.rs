@@ -640,7 +640,7 @@ impl<C: Core> Elab<C> {
                     self.m.mk_lambda(&params, body)
                 })();
                 self.m.set_lctx(saved2);
-                measures.push(TerminationMeasure { structural: false, fn_: m? });
+                measures.push(TerminationMeasure { structural: false, fn_: m?, ref_: crate::syntax::Syntax::missing() });
             }
             Ok((preds, consts, measures))
         })();

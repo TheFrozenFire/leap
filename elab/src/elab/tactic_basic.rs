@@ -58,8 +58,7 @@ impl<C: Core> Elab<C> {
     /// `rename_i xs*`.
     pub(super) fn tac_rename_i(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
-        let names = self.ident_list(&stx.arg(1));
-        goals[0] = self.rename_inaccessibles(g, names)?;
+        goals[0] = self.rename_inaccessibles(g, stx.arg(1).args())?;
         Ok(())
     }
 
@@ -97,29 +96,72 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `renameInaccessibles`: the last inaccessible hypotheses of `g` named `names` (`_` keeps one).
-    fn rename_inaccessibles(&mut self, g: u32, mut names: Vec<Name>) -> R<u32> {
-        self.goal_type(g);
-        let underscore = self.m.n("_");
-        let fvars = self.m.ctx_fvars(self.m.lctx());
-        let mut renames: Vec<(u32, Name)> = Vec::new();
-        for &x in fvars.iter().rev() {
-            if names.is_empty() {
+    /// Lean's `renameInaccessibles`: rename the last locals outside the caller's
+    /// macro scope or shadowed by newer locals, skipping implementation details.
+    fn rename_inaccessibles(&mut self, goal: u32, binders: &[Syntax]) -> R<u32> {
+        let ident = |binder: &Syntax| {
+            if binder.is_ident() { binder.clone() } else { binder.arg(0) }
+        };
+        let Some(caller) = binders.iter().find_map(|binder| ident(binder).ident_name()) else {
+            return Ok(goal);
+        };
+        let (_, caller_scope) = self.split_macro_scopes(caller);
+        let decl = self.m.mdecl(goal);
+        let (original, ty) = (decl.lctx, decl.ty);
+        let mut ctx = original;
+        let mut prefix = (original, 0);
+        let mut suffix = Vec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut remaining = binders;
+        let mut info = Vec::new();
+        while let Some((prev, local)) = self.m.ctx_tail(ctx) {
+            let name = self.m.local_name(ctx, local);
+            let bi = self.m.local_bi(ctx, local);
+            let mut new_name = name;
+            ctx = prev;
+            if !self.m.fdecl(local).impl_detail {
+                let (_, scope) = self.split_macro_scopes(name);
+                let shadowed = !seen.insert(name);
+                if scope != caller_scope || shadowed {
+                    let (binder, rest) = remaining.split_last().expect("a binder to rename");
+                    remaining = rest;
+                    let stx = ident(binder);
+                    if let Some(name) = stx.ident_name() {
+                        new_name = name;
+                        info.push((local, stx));
+                        prefix = (prev, suffix.len() + 1);
+                    }
+                }
+            }
+            suffix.push((local, new_name, bi));
+            if remaining.is_empty() {
                 break;
             }
-            let n = self.m.local_name(self.m.lctx(), x);
-            if !self.m.st_ref().names.has_macro_scopes(n) {
-                continue;
-            }
-            let new = names.pop().unwrap();
-            if new != underscore {
-                renames.push((x, new));
-            }
         }
-        if !names.is_empty() {
-            return err("rename_i: too many variable names provided");
+        if !remaining.is_empty() {
+            self.log_at(&self.get_ref().clone(), super::log::Severity::Error, "too many variable names provided".into())?;
         }
-        self.rename_hyps(g, &fvars, &renames)
+        // The oldest renamed variable determines which part of the telescope
+        // needs rebuilding. The existing free-variable identities are preserved.
+        suffix.truncate(prefix.1);
+        ctx = prefix.0;
+        for (local, name, bi) in suffix.into_iter().rev() {
+            ctx = self.m.ctx_push_bi(ctx, local, name, bi);
+        }
+        let outer = self.m.lctx();
+        self.m.set_lctx(ctx);
+        let next = self.new_goal_of(goal, ty);
+        let result = self.with_save_info_context(|el| {
+            for (local, stx) in info {
+                let var = el.m.st().fvar(local);
+                el.add_local_var_info(&stx, var);
+            }
+            Ok(())
+        });
+        self.m.set_lctx(outer);
+        result?;
+        self.m.assign(goal, next);
+        Ok(self.mvar_id(next))
     }
 
     /// Lean's `MVarId.exposeNames` (`getLCtxWithExposedNames`): every hypothesis with macro scopes, and every one a
@@ -212,8 +254,7 @@ impl<C: Core> Elab<C> {
                 }
             };
             let g = goals.remove(i);
-            let hs = self.ident_list(&arg.arg(1));
-            let g = self.rename_inaccessibles(g, hs)?;
+            let g = self.rename_inaccessibles(g, arg.arg(1).args())?;
             let original_tag = self.m.mdecl(g).user_name;
             if closed {
                 self.m.set_mvar_user_name(g, Name::ANON);
@@ -470,7 +511,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.fdecl(x).ty;
         let new = self.delta_expand(ty, cs, &mut Default::default());
         if new == ty {
-            let user = self.m.st_ref().names.display(self.m.fdecl(x).name).to_string();
+            let user = self.m.st_ref().names.display(self.m.local_name(self.m.lctx(), x)).to_string();
             return err(format!("tactic 'delta' failed, did not delta reduce {names} at {user}"));
         }
         let (_, g2) = self.replace_local_defeq(g, x, new)?;
@@ -962,7 +1003,7 @@ impl<C: Core> Elab<C> {
             let mut ps = Vec::new();
             self.collect_lparams_pub(p, &mut ps);
             let lps: Vec<Name> = self.level_names.iter().copied().filter(|n| ps.contains(n)).collect();
-            let n = self.mk_aux_lemma_kind(lps.clone(), p, v, "_proof", true, false, false);
+            let n = self.mk_aux_lemma_kind(lps.clone(), p, v, "_proof", true, false, false)?;
             let us: Vec<crate::level::Level> = lps.iter().map(|&l| self.m.st().lv.param(l)).collect();
             v = self.m.st().cnst(n, &us);
         }

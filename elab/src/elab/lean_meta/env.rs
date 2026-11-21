@@ -1338,6 +1338,25 @@ fn set_state_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, epoch: usize) {
     update_state_environment(state_ref, |env| with_epoch(rt, env, epoch));
 }
 
+/// The equation tags a native realization installs in the current Lean branch. The frame
+/// collects the ordinary extension records if this environment survives.
+pub(super) fn publish_equation_tags<C: Core>(rt: &mut Rt<H<C>>, state: O, strict: &[Name], backward: &[Name]) -> R<()> {
+    if strict.is_empty() && backward.is_empty() {
+        return Ok(());
+    }
+    let encode = |rt: &mut Rt<H<C>>, names: &[Name]| {
+        let names: Vec<_> = names.iter().map(|&n| super::syntax::lean_name(&mut rt.host, n)).collect();
+        State(lean_rt::prims::array::mk_array(&names))
+    };
+    let strict = encode(rt, strict);
+    let backward = encode(rt, backward);
+    let env = unsafe { ctor_get(*cell_val(state), 0) };
+    let f = super::fun(rt, "Leap.publishEquationTags");
+    let env = rt.call_borrowing(f, &[env as u64, strict.0 as u64, backward.0 as u64])? as O;
+    update_state_environment(state, |_| env);
+    Ok(())
+}
+
 fn update_state_environment(state_ref: O, update: impl FnOnce(O) -> O) {
     unsafe {
         let st = *cell_val(state_ref);
