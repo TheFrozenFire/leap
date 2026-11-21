@@ -1756,8 +1756,7 @@ impl<C: Core> Elab<C> {
             // Code generation hints, which no record carries: the compiler's, in a file build.
             "inline" | "noinline" | "macro_inline" | "inline_if_reduce" | "always_inline" => {
                 let kind = ["inline", "noinline", "macro_inline", "inline_if_reduce", "always_inline"].iter().position(|k| *k == name).expect("an inline kind");
-                self.set_inline_attr(decl, kind as u8);
-                return Ok(());
+                return self.inline_attr(decl, inst, &name, kind as u8);
             }
             "specialize" | "nospecialize" | "never_extract" | "csimp" | "extern" => {
                 if name == "extern" {
@@ -1803,12 +1802,7 @@ impl<C: Core> Elab<C> {
                 return Ok(());
             }
             "class" => {
-                let attr = inst.arg(1);
-                let no_args = attr.is_missing() || attr.kind() == self.m.n("Lean.Parser.Attr.class")
-                    || (attr.kind() == self.m.n("Lean.Parser.Attr.simple") && attr.arg(1).nargs() == 0 && attr.arg(2).nargs() == 0);
-                if !no_args {
-                    return self.with_ref(&attr, |_| err("Unexpected attribute argument: This attribute takes no arguments"));
-                }
+                self.ensure_attr_no_args(&inst.arg(1))?;
                 super::instances::AttrKind::of(&inst.arg(0)).require_global("class")?;
                 return self.add_class_record(decl);
             }
@@ -1869,6 +1863,57 @@ impl<C: Core> Elab<C> {
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
+        Ok(())
+    }
+
+    /// Lean's `Attribute.Builtin.ensureNoArgs`.
+    fn ensure_attr_no_args(&mut self, attr: &Syntax) -> R<()> {
+        if attr.is_missing() || attr.kind() == self.m.n("Lean.Parser.Attr.class")
+            || (attr.kind() == self.m.n("Lean.Parser.Attr.simple") && attr.arg(1).nargs() == 0 && attr.arg(2).nargs() == 0)
+        {
+            Ok(())
+        } else {
+            self.with_ref(attr, |_| err("Unexpected attribute argument: This attribute takes no arguments"))
+        }
+    }
+
+    /// Validate an inline enum attribute in the same declaration view as Lean's compiler.
+    fn inline_attr(&mut self, decl: Name, inst: &Syntax, name: &str, kind: u8) -> R<()> {
+        use crate::env::{Block, Kind};
+        use crate::meta::msg_data::MsgData;
+        use super::instances::AttrKind;
+        self.ensure_attr_no_args(&inst.arg(1))?;
+        AttrKind::of(&inst.arg(0)).require_global(name)?;
+        if self.m.module_of(decl).is_some() {
+            return self.throw_msg(crate::md![
+                format!("Cannot add attribute `[{name}]` to declaration `"), MsgData::ConstName(decl),
+                "` because it is in an imported module",
+            ]);
+        }
+
+        if name == "macro_inline" {
+            let Some(c) = self.m.find(decl).filter(|c| matches!(c.kind, Kind::Def { .. } | Kind::Opaque { .. })) else {
+                return self.throw_msg(crate::md![
+                    "invalid `[macro_inline]` attribute, `", MsgData::ConstName(decl), "` must be an exposed definition",
+                ]);
+            };
+            if !matches!(c.kind, Kind::Def { all: Block::Alone, partial: false, .. }) || self.is_recursive_definition(decl) {
+                return self.throw_msg(crate::md![
+                    "Cannot add `[macro_inline]` attribute to `", MsgData::ConstName(decl),
+                    "`: This attribute does not support this kind of declaration; only non-recursive definitions are supported",
+                ]);
+            }
+        } else {
+            self.with_exporting(false, |me| {
+                let prefix = format!("Cannot add attribute `[{name}]`: ");
+                match me.m.find(decl).map(|c| &c.kind) {
+                    Some(Kind::Def { .. } | Kind::Opaque { .. }) => Ok(()),
+                    Some(_) => me.throw_msg(crate::md![prefix, "Declaration `", MsgData::Name(decl), "` is not a definition"]),
+                    None => me.throw_msg(crate::md![prefix, "Unknown declaration `", MsgData::Name(decl), "`"]),
+                }
+            })?;
+        }
+        self.set_inline_attr(decl, kind);
         Ok(())
     }
 

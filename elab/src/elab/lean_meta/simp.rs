@@ -311,90 +311,41 @@ fn bases<C: Core>(rt: &mut Rt<H<C>>, map: &str, env: O) -> R<Vec<(O, env::State)
     Ok(v)
 }
 
-/// The base among `bases` that `t` extends with the fewest additions to the persistent map at field `set`:
-/// its index (`None` for none) and the additions.
-fn closest(bases: &[(O, env::State)], t: O, set: usize, eq: &impl Fn(O, O) -> bool) -> (Option<usize>, Vec<(O, O, Option<O>)>) {
+/// The base whose persistent map at field `set` needs the fewest changes to reach `t`.
+/// A candidate must retain every key and ties follow the registry order, unless the state itself matches.
+fn closest(bases: &[(O, env::State)], t: O, set: usize, eq: &impl Fn(O, O) -> bool) -> Option<usize> {
     if let Some(i) = bases.iter().position(|(_, b)| b.0 == t) {
-        return (Some(i), Vec::new());
+        return Some(i);
     }
-    let mut best: (Option<usize>, Vec<(O, O, Option<O>)>) = (None, Vec::new());
-    unsafe {
-        for (i, (_, b)) in bases.iter().enumerate() {
-            let mut d = Vec::new();
-            let limit = if best.0.is_some() { best.1.len() } else { usize::MAX };
-            if !phm_extension(ctor_get(b.0, set), ctor_get(t, set), eq, limit, &mut d) { continue; }
-            if d.is_empty() {
-                return (Some(i), d);
-            }
-            best = (Some(i), d);
-        }
-        if best.0.is_none() {
-            let mut removed = false;
-            phm_diff(None, ctor_get(t, set), eq, &mut best.1, &mut removed);
-        }
+    let mut best = None;
+    let mut limit = usize::MAX;
+    let target = unsafe { ctor_get(t, set) };
+    for (i, (_, base)) in bases.iter().enumerate() {
+        let map = unsafe { ctor_get(base.0, set) };
+        let mut changes = 0;
+        if !unsafe { phm_extension(map, target, eq, limit, &mut changes) } { continue; }
+        if changes == 0 { return Some(i); }
+        best = Some(i);
+        limit = changes;
     }
     best
-}
-
-/// A cached `closest` answer for a simp set `t`: the base among `bases` (the base states it was computed against).
-/// It holds references to `t` and the base states, so their addresses identify them while cached.
-pub struct ClosestEntry {
-    t: O,
-    bases: Vec<O>,
-    base: Option<usize>,
-}
-
-/// `closest` for a call's simp set `t` among the simp extensions' states `bases`, cached per `t` and the exact base
-/// states it was computed against.
-fn closest_base<C: Core>(rt: &mut Rt<H<C>>, bases: &[(O, env::State)], t: O) -> Option<usize> {
-    let key = t as usize;
-    if let Some(c) = rt.host.closest_cache.get(&key)
-        && c.bases.len() == bases.len()
-        && c.bases.iter().zip(bases).all(|(&a, (_, b))| a == b.0)
-    {
-        return c.base;
-    }
-    let (base, _) = closest(bases, t, 2, &origin_eq);
-    if rt.host.closest_cache.len() >= 256 {
-        clear_closest_cache(rt);
-    }
-    inc(t);
-    let held: Vec<O> = bases.iter().map(|(_, b)| {
-        inc(b.0);
-        b.0
-    }).collect();
-    if let Some(old) = rt.host.closest_cache.insert(key, ClosestEntry { t, bases: held, base }) {
-        release_closest(old);
-    }
-    base
-}
-
-fn release_closest(c: ClosestEntry) {
-    dec(c.t);
-    for o in c.bases {
-        dec(o);
-    }
-}
-
-/// Release the bounded cache of `closest` answers and the states it retains.
-pub(super) fn clear_closest_cache<C: Core>(rt: &mut Rt<H<C>>) {
-    for (_, c) in rt.host.closest_cache.drain() {
-        release_closest(c);
-    }
 }
 
 /// What a `Simp.Context` and `Methods` map to, or why they do not.
 struct Mapped {
     ctx: SimpCtx,
-    /// Declarations: name, direction, whether post, priority.
-    decls: Vec<(Name, bool, bool, u32)>,
-    /// Theorem terms (references held), whether post, the key of their origin (what erases them), priority.
-    terms: Vec<(O, bool, Name, u32)>,
+    /// The entries added to each leaf, in the incoming theorem tree's order.
+    added: Vec<MappedThm>,
     /// The origins Lean's theorems erased. Erasure keeps a theorem in its tree, so the added theorems include erased
     /// ones: these are erased again once the theorems are added.
     erased: Vec<crate::elab::simp_stats::OriginId>,
     /// The Lean origins of the theorem terms, by key: what the run records when it uses them.
     term_origins: HeldOrigins,
+}
+
+enum MappedThm {
+    Decl((Name, bool, bool, u32)),
+    Term { proof: env::State, post: bool, key: Name, prio: u32 },
 }
 
 /// Lean `Simp.Origin`s by key (references held).
@@ -578,11 +529,12 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
     // declarations to unfold.
     let thms = unsafe { ctor_get(lctx_ctx, 6) };
     let simp_bases = bases(rt, "Lean.Meta.simpExtensionMapRef", env).map_err(tr)?;
-    let (mut decls, mut terms, mut erased_ids) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut entries, mut erased_ids) = (Vec::new(), Vec::new());
+    let mut decls = rustc_hash::FxHashSet::default();
     let mut term_origins = HeldOrigins(Vec::new());
     for i in 0..unsafe { array_size(thms) } {
         let t = unsafe { array_get(thms, i) };
-        let base = closest_base(rt, &simp_bases, t);
+        let base = closest(&simp_bases, t, 2, &origin_eq);
         let b = base.map(|j| simp_bases[j].1.0);
         if let Some(j) = base {
             let n = native_name(&mut rt.host, simp_bases[j].0);
@@ -615,16 +567,15 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
             if unsafe { tag(origin) } == 0 {
                 let n = native_name(&mut rt.host, unsafe { ctor_get(origin, 0) });
                 let inv = unsafe { *ctor_scalar(origin, 1, 1) != 0 };
-                if !decls.iter().any(|&(m, i, p, _)| (m, i, p) == (n, inv, post)) {
-                    decls.push((n, inv, post, prio));
+                if decls.insert((n, inv, post)) {
+                    entries.push(MappedThm::Decl((n, inv, post, prio)));
                 }
             } else {
                 if unsafe { array_size(lps) } > 0 {
                     return unmapped("a theorem term with universe parameters");
                 }
-                inc(proof);
                 let key = native_name(&mut rt.host, unsafe { ctor_get(origin, 0) });
-                terms.push((proof, post, key, prio));
+                entries.push(MappedThm::Term { proof: env::State::retain(proof), post, key, prio });
                 if !term_origins.0.iter().any(|&(k, _)| k == key) {
                     inc(origin);
                     term_origins.0.push((key, origin));
@@ -679,7 +630,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
         inc(disch);
         ctx.lean_disch = Some(LeanDisch(Rc::new(LeanFn { f: disch })));
     }
-    Ok(Mapped { ctx, decls, terms, erased: erased_ids, term_origins })
+    Ok(Mapped { ctx, added: entries, erased: erased_ids, term_origins })
 }
 
 /// The Lean simprocs of `simprocs` (a `SimprocsArray`, borrowed) that the native simp does not implement, into `ctx`,
@@ -733,7 +684,7 @@ pub struct SimprocsOf {
 /// Whether `sp` extends the default set in this environment's extension registry.
 fn default_simprocs(sp: O, sp_bases: &[(O, env::State)]) -> bool {
     let default_n = lean_rt::images::mk_name("simprocAttr");
-    let (base, _) = closest(sp_bases, sp, 2, &|x, y| unsafe { name_eq(x, y) });
+    let base = closest(sp_bases, sp, 2, &|x, y| unsafe { name_eq(x, y) });
     let default = base.is_some_and(|j| unsafe { name_eq(sp_bases[j].0, default_n) });
     dec(default_n);
     default
@@ -902,9 +853,6 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         .and_then(|opts| super::options::with_native(rt, opts as O, |rt| native_simp(rt, &mut m, a[0] as O)));
     rt.host.core_state = outer_core;
     let t_simp = crate::instr::count();
-    for &(p, _, _, _) in &m.terms {
-        dec(p);
-    }
     let rec = if matches!(&r, Ok(Ok(_))) { Some(recorded(rt, &m)) } else { None };
     drop(m);
     // Lean's metavariable context from the version synchronized at entry and what the engine added since.
@@ -1058,14 +1006,27 @@ fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 6] {
 /// The native simp of `e` (borrowed) with the theorems `m` adds.
 fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: O) -> crate::meta::R<SRes> {
     let tr = |t: lean_rt::interp::Trap| crate::meta::Ex::Error(format!("meta layer: {}", t.0).into());
-    rt.host.elab().add_local_thms(&mut m.ctx, &m.decls)?;
-    for &(p, post, key, prio) in &m.terms {
-        let h = to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }).map_err(tr)?;
-        rt.host.elab().add_hyp_thm_as(&mut m.ctx, h, false, !post, crate::elab::simp_stats::Origin::Other(key), prio)?;
+    let mut decls = Vec::new();
+    for entry in &m.added {
+        match entry {
+            MappedThm::Decl(decl) => decls.push(*decl),
+            MappedThm::Term { proof, post, key, prio } => {
+                if !decls.is_empty() {
+                    rt.host.elab().add_local_thms(&mut m.ctx, &decls)?;
+                    decls.clear();
+                }
+                let h = to_expr(&mut rt.host, unsafe { Ref::from_raw(proof.0) }).map_err(tr)?;
+                let origin = crate::elab::simp_stats::Origin::Other(*key);
+                rt.host.elab().add_hyp_thm_as(&mut m.ctx, h, false, !post, origin, *prio)?;
+            }
+        }
+    }
+    if !decls.is_empty() {
+        rt.host.elab().add_local_thms(&mut m.ctx, &decls)?;
     }
     m.ctx.erased.extend(m.erased.iter().copied());
     let e = to_expr(&mut rt.host, unsafe { Ref::from_raw(e) }).map_err(tr)?;
-    rt.host.elab().simp(&mut m.ctx, e)
+    rt.host.elab().simp_catching_runtime(&mut m.ctx, e)
 }
 
 /// A `Simp.Result` (cached).
@@ -1641,8 +1602,8 @@ mod tests {
     fn shared_simp_state_takes_precedence_over_an_earlier_equal_map() {
         let (a, b, t) = (state(&[1]), state(&[1]), state(&[1]));
         let bases = [(bx(0), env::State::retain(a)), (bx(1), env::State::retain(b))];
-        assert_eq!(closest(&bases, b, 2, &|x, y| x == y), (Some(1), Vec::new()));
-        assert_eq!(closest(&bases, t, 2, &|x, y| x == y), (Some(0), Vec::new()));
+        assert_eq!(closest(&bases, b, 2, &|x, y| x == y), Some(1));
+        assert_eq!(closest(&bases, t, 2, &|x, y| x == y), Some(0));
         for o in [a, b, t] { dec(o); }
     }
 
@@ -1650,8 +1611,8 @@ mod tests {
     fn simp_base_minimizes_additions_and_rejects_removed_keys() {
         let (a, b, c, t) = (state(&[1]), state(&[1, 2]), state(&[9]), state(&[1, 2, 3]));
         let bases = [(bx(0), env::State::retain(a)), (bx(1), env::State::retain(c)), (bx(2), env::State::retain(b))];
-        assert_eq!(closest(&bases, t, 2, &|x, y| x == y), (Some(2), vec![(bx(3), bx(13), None)]));
-        assert_eq!(closest(&[(bx(0), env::State::retain(c))], t, 2, &|x, y| x == y), (None, vec![(bx(1), bx(11), None), (bx(2), bx(12), None), (bx(3), bx(13), None)]));
+        assert_eq!(closest(&bases, t, 2, &|x, y| x == y), Some(2));
+        assert_eq!(closest(&[(bx(0), env::State::retain(c))], t, 2, &|x, y| x == y), None);
         for o in [a, b, c, t] { dec(o); }
     }
 
