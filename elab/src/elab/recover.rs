@@ -36,12 +36,12 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `withoutErrToSorry`: `f` with errors propagating instead of becoming `sorry`.
-    pub(crate) fn without_err_to_sorry<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    pub(crate) fn without_err_to_sorry<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         self.with_err_to_sorry(false, f)
     }
 
     /// `f` with `errToSorry` at `on` and the caller's: it can be turned off, never back on.
-    pub(crate) fn with_err_to_sorry<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    pub(crate) fn with_err_to_sorry<T>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> T) -> T {
         let outer = self.err_to_sorry;
         self.err_to_sorry = outer && on;
         let r = f(self);
@@ -122,7 +122,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `withoutRecover`, and `runTermElab`'s `withoutErrToSorry` for the terms the tactics in `f` elaborate:
     /// `f` with failures propagating.
-    pub(crate) fn without_recover<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    pub(crate) fn without_recover<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let outer = std::mem::replace(&mut self.tactic_recover, false);
         let r = self.without_err_to_sorry(f);
         self.tactic_recover = outer;
