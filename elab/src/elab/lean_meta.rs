@@ -2685,7 +2685,7 @@ impl<C: Core> Elab<C> {
                 }
             };
             if let Some(s) = expansion {
-                return self.elab_command(&s);
+                return self.with_macro_expansion_info(&stx.to_syntax(), &s.to_syntax(), |me| me.elab_command(&s));
             }
         }
         // Lean's `elabCommandUsing`: an elaborator that throws `unsupportedSyntax` lets the next one run.
@@ -3037,6 +3037,53 @@ impl<C: Core> Elab<C> {
         let r = meta.goals_message(goals, entry);
         meta.rt.host.elab = saved;
         r
+    }
+
+    pub(super) fn simp_loop_linter_enabled(&mut self) -> R<bool> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(false) };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = (|| {
+            let env = env::environment(rt, self.module)?;
+            let opts = env::State(options::caller(rt)? as O);
+            let f = fun(rt, "Leap.simpLoopLinterEnabled");
+            let result = rt.call_borrowing(f, &[env.0 as u64, opts.0 as u64, bx(0) as u64])? as O;
+            Ok(unbx(env::est_value(rt, result, "loopingSimpArgs linter option")?) != 0)
+        })();
+        rt.host.elab = caller;
+        result.map_err(|Trap(msg)| crate::meta::Ex::error(msg))
+    }
+
+    pub(super) fn warn_simp_loop(
+        &mut self,
+        origin: &super::simp_stats::Origin,
+        used: &[super::simp_stats::Origin],
+        forced: bool,
+        exception: &crate::meta::Ex,
+    ) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(()); };
+        let rt = &mut meta.rt;
+        let saved = std::mem::replace(&mut rt.host.elab, self);
+        let reference = self.get_ref().clone();
+        let roots: Vec<_> = used.iter().filter_map(|origin| match origin {
+            super::simp_stats::Origin::Fvar(x) => Some(self.m.st().fvar(*x)),
+            _ => None,
+        }).collect();
+        let result = messages::run_frame(rt, &reference, self.m.lctx(), &roots, |rt, spec| {
+            let theorem = unsafe { Obj::from_raw(native_origin(rt, origin)) };
+            let others = used.iter().filter(|o| o.id() != origin.id())
+                .map(|o| unsafe { Obj::from_raw(native_origin(rt, o)) }).collect::<Vec<_>>();
+            let others = Obj::array(others.into_iter());
+            let message = match exception {
+                crate::meta::Ex::Error(msg) => msg.to_string(),
+                _ => format!("{exception:?}"),
+            };
+            let message = Obj::string(&message);
+            let f = fun(rt, "Leap.warnNativeSimpLoop");
+            rt.call_borrowing(f, &[spec as u64, theorem.borrow().raw() as u64, others.borrow().raw() as u64, message.borrow().raw() as u64, forced as u64, bx(0) as u64])
+        });
+        rt.host.elab = saved;
+        result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))
     }
 
     /// Lean's `withSimpDiagnostics`: `Simp.reportDiag` of a simp tactic's counters `diag`, at the current reference.

@@ -711,9 +711,12 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
                 }
             }
             let last_handler = todo.is_empty() && e.effects.commands.is_empty();
-            if last_handler && let Err(x) = e.lean_meta_frontend_linters(&top_ref) {
-                let reason = message(e, x);
-                return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+            if last_handler {
+                e.complete_command_info(0, &top_ref);
+                if let Err(x) = e.lean_meta_frontend_linters(&top_ref) {
+                    let reason = message(e, x);
+                    return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+                }
             }
             let errors = if last_handler { e.command_logged_errors() } else { Vec::new() };
             if first_error.is_none() && !errors.is_empty() {

@@ -126,6 +126,7 @@ impl<C: Core> Elab<C> {
     /// Lean caller can immediately refer to their declarations, in the enclosing command's scope.
     pub(super) fn elab_nested_command(&mut self, stx: &Stx) -> R<()> {
         let outer = std::mem::take(&mut self.effects.commands);
+        let info_start = self.info.trees.len();
         let result = self.elab_command(stx).and_then(|()| {
             let mut pending: Vec<_> = self.effects.commands.drain(..).rev().collect();
             while let Some((cmd, scope)) = pending.pop() {
@@ -135,6 +136,7 @@ impl<C: Core> Elab<C> {
             Ok(())
         });
         self.effects.commands = outer;
+        self.complete_command_info(info_start, &stx.to_syntax());
         result
     }
 
@@ -302,7 +304,9 @@ impl<C: Core> Elab<C> {
             if !own.contains(&k) {
                 match self.lean_meta_expand_macro(&stx.to_syntax()) {
                     Some(Ok(x)) if matches!(&*x.0, crate::syntax::Node::Node(..)) => {
-                        return self.elab_command_core(&Stx::of_syntax(&x));
+                        let input = stx.to_syntax();
+                        let expansion = Stx::of_syntax(&x);
+                        return self.with_macro_expansion_info(&input, &x, |me| me.elab_command_core(&expansion));
                     }
                     Some(Err(m)) => return err(m),
                     _ => {}
@@ -908,7 +912,8 @@ impl<C: Core> Elab<C> {
             };
             let id = d.arg(1).arg(0).ident_name().ok_or_else(|| Ex::Error("inductive name expected".into()))?;
             let short = self.short_decl_name(id, namespaced, cmds[i].arg(0).arg(3).has_atom("protected"))?;
-            Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], user_name: users[i], short, unsafe_: cmds[i].arg(0).arg(5).nargs() != 0 })
+            Ok(super::inductive::IndView { d: d.clone(), ctors, name: names[i], user_name: users[i], short, unsafe_: cmds[i].arg(0).arg(5).nargs() != 0,
+                deprecated: attrs[i].iter().any(|a| self.attr_named(a, "deprecated")) })
         }).collect::<R<_>>()?;
         let declaration_namespace = self.scope.ns;
         let before_aux = self.aux_decls.len();

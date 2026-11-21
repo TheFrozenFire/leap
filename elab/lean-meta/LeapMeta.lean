@@ -450,6 +450,7 @@ structure FrameSpec where
   /-- The active reader limit, if the caller inherited a Lean reader. -/
   maxRecDepth? : Option Nat
   postponed : Array Meta.PostponedEntry
+  checkDeprecated : Bool
 
 /-- A command scope from the native elaborator's parts. -/
 def mkScope (header : String) (opts : Options) (currNamespace : Name) (openDecls : List OpenDecl)
@@ -493,10 +494,10 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (macroStack : MacroStack) (fixedTermElabs : Array Term.FixedTermElabRef) (scopeHeader : String) (includedVars omittedVars : List Name)
     (outerScopes : List Command.Scope) (recDepth : Nat) (maxRecDepth? : Option Nat)
     (postponed : Array Meta.PostponedEntry)
-    (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
+    (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting checkDeprecated : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth?, postponed }
+    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth?, postponed, checkDeprecated }
 
 def postponedFromArray (entries : Array Meta.PostponedEntry) : PersistentArray Meta.PostponedEntry :=
   entries.foldl PersistentArray.push {}
@@ -569,7 +570,7 @@ def FrameSpec.termContext (s : FrameSpec) : Term.Context :=
   { declName? := s.declName?, macroStack := s.macroStack, fixedTermElabs := s.fixedTermElabs,
     mayPostpone := s.mayPostpone, errToSorry := s.errToSorry,
     heedElabAsElim := s.heedElabAsElim, inPattern := s.inPattern, implicitLambda := !s.inPattern, isNoncomputableSection := s.isNoncomputableSection,
-    isMetaSection := s.isMetaSection, sectionVars, sectionFVars
+    isMetaSection := s.isMetaSection, sectionVars, sectionFVars, checkDeprecated := s.checkDeprecated
     autoBoundImplicitContext := s.autoBoundVars?.map fun xs =>
       { autoImplicitEnabled := autoImplicit.get s.opts, boundVariables := xs.toPArray' } }
 
@@ -1039,6 +1040,23 @@ def reportNativeReductionDiagnostics (s : FrameSpec) (unfolded axioms : Array (N
     modifyThe Meta.State fun state => addNativeReductionDiagnostics state unfolded axioms
     Meta.reportDiag
 
+def simpLoopLinterEnabled (env : Environment) (opts : Options) : IO Bool := do
+  let linterOpts := (Linter.linterSetsExt.getState env).merged
+  return Linter.getLinterValue Simp.linter.loopingSimpArgs ⟨opts, linterOpts⟩
+
+/-- Report the origin and the other rewrites used by a looping native simp run. -/
+def warnNativeSimpLoop (s : FrameSpec) (origin : Meta.Origin) (others : Array Meta.Origin)
+    (exception : String) (force : Bool) : IO (Out Unit) := runFrame s do
+  let name ← Meta.ppOrigin origin
+  trace[Meta.Tactic.simp.loopProtection] "loop protection for {name}: got exception{indentD (m!"{exception}")}"
+  let mut msg := m!"Possibly looping simp theorem: `{name}`"
+  unless others.isEmpty do
+    let causes := MessageData.andList (← others.mapM (return m!"`{← Meta.ppOrigin ·}`")).toList
+    msg := msg ++ .note m!"Possibly caused by: {causes}"
+  msg := msg ++ .hint' m!"You can disable a simp theorem from the default simp set by passing `- theoremName` to `simp`."
+  if force then logWarning msg
+  else Linter.logLint Simp.linter.loopingSimpArgs (← getRef) msg
+
 /-- `Simp.reportDiag` of a native simp tactic's counters (`withSimpDiagnostics`). -/
 def reportSimpDiag (s : FrameSpec) (usedCounts triedCounts : Array (Meta.Origin × Nat)) (congrCounts : Array (Name × Nat)) :
     IO (Out Unit) :=
@@ -1087,6 +1105,19 @@ def simplifyOrSplitMatcherIf : Tactic.Tactic := fun _ => Tactic.liftMetaTactic f
   if newGoal != g then return [newGoal]
   let some (pos, neg) ← splitIfTarget? g (useNewSemantics := true) | failure
   return [← trySubst pos.mvarId pos.fvarId, neg.mvarId]
+
+def isDeprecatedDecl (env : Environment) (name : Name) : Bool :=
+  Linter.isDeprecated env name
+
+def checkTermDeprecation (s : FrameSpec) (name : Name) (component : Option (Nat × Option Nat))
+    (allowSuggestion : Bool) : IO (Out Unit) := runFrame s do
+  let ref := match component with
+    | none => s.ref
+    | some (i, nFields) => (s.ref.identComponents nFields)[i]?.getD s.ref
+  withRef ref <| Term.checkDeprecatedCore name allowSuggestion
+
+def termChecksDeprecation (ctx : Term.Context) : Bool :=
+  ctx.checkDeprecated
 
 def isDeprecatedSyntax (env : Environment) (kind : SyntaxNodeKind) : Bool :=
   (deprecatedSyntaxExt.getState env).contains kind
@@ -1484,7 +1515,7 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
   let opts := s.traces.foldl (fun o c => o.setBool (`trace ++ c) true) s.opts
   let (fileName, fileMap) ← fileRef.get
   let ctx : Command.Context := {
-    fileName, fileMap, quotContext? := s.mainModule, currMacroScope := s.nextMacroScope, ref := s.ref,
+    fileName, fileMap, quotContext? := s.mainModule, currMacroScope := s.nextMacroScope, ref := s.ref, macroStack := s.macroStack,
     snap? := none, cancelTk? := none, suppressElabErrors := ← suppressElabErrors }
   let st : Command.State := { Command.mkState s.env {} opts with
     messages := ← currentMessages
@@ -3143,6 +3174,19 @@ def scopeLinters (env : Environment) : IO Unit := do
   Command.lintersRef.set <| all.filter fun l => match privateModule? l.name with
     | some m => core m || (env.getModuleIdx? m).isSome
     | none => core l.name || env.contains l.name
+  if (← IO.getEnv "LEAP_TRACE_FRONTEND_LINTERS").isSome && env.mainModule == `elab.linterCheckUnivs then
+    Command.lintersRef.modify (·.push {
+      name := `Leap.traceLintDecls
+      run := fun stx => do
+        for tree in ← getInfoTrees do
+          let ns := Linter.getNewDecls tree
+          unless ns.isEmpty do
+            let (kind, children) := match tree with
+              | .context _ (.node i children) => (i.stx.getKind, children.size)
+              | .node i children => (i.stx.getKind, children.size)
+              | _ => (Name.anonymous, 0)
+            IO.eprintln s!"LINT decls {ns}, command {stx.getKind}, root {kind}, children {children}"
+    })
 
 /-- The trees of `s`'s info state and `s` with them replaced by `ts`. -/
 def commandInfoTrees (s : Command.State) : Array Elab.InfoTree := s.infoState.trees.toArray

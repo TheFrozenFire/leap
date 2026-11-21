@@ -208,6 +208,26 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// A command's deriving handlers and finalizers complete the same command info tree.
+    pub(crate) fn complete_command_info(&mut self, start: usize, stx: &Syntax) {
+        if self.info.trees.len() <= start + 1 {
+            return;
+        }
+        if let Tree::Context(Context::Command, tree) = &self.info.trees[start]
+            && matches!(&**tree, Tree::Node(Info::Command { .. }, _))
+        {
+            let extra = self.info.trees.split_off(start + 1);
+            let Tree::Context(_, tree) = &mut self.info.trees[start] else { unreachable!() };
+            let Tree::Node(_, children) = &mut **tree else { unreachable!() };
+            children.extend(extra);
+        } else {
+            let children = self.info.trees.split_off(start);
+            let info = Info::Command { elaborator: Elaborator::CommandKind(stx.kind()), stx: stx.clone() };
+            let tree = Tree::Node(info, children);
+            self.info.trees.push(Tree::Context(Context::Command, Box::new(tree)));
+        }
+    }
+
     /// `withSaveInfoContext`: the trees `f` records, holes filled in, each in the command's context.
     pub(crate) fn with_save_info_context<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.with_saved_partial_info_context(f, Context::Command)

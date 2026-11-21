@@ -315,6 +315,7 @@ pub struct Elab<C: Core> {
     mvar_errors: mvar_errors::MVarErrors,
     pub may_postpone: bool,
     pub(super) err_to_sorry: bool,
+    pub(super) check_deprecated: bool,
     pub(super) tactic_recover: bool,
     /// Elaborate recursor applications using the expected motive (Lean's `heedElabAsElim`).
     pub heed_elab_as_elim: bool,
@@ -494,6 +495,19 @@ impl<C: Core> Elab<C> {
     pub fn exporting(&self) -> bool {
         self.m.exporting()
     }
+    /// Elaborating the header or value of an already deprecated declaration suppresses deprecation warnings.
+    pub(super) fn with_deprecation_attrs<T>(&mut self, attrs: &[Syntax], f: impl FnOnce(&mut Self) -> T) -> T {
+        self.with_deprecation_context(attrs.iter().any(|attr| self.attr_named(attr, "deprecated")), f)
+    }
+
+    pub(super) fn with_deprecation_context<T>(&mut self, deprecated: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        let check = self.check_deprecated;
+        self.check_deprecated &= !deprecated;
+        let result = f(self);
+        self.check_deprecated = check;
+        result
+    }
+
     /// Whether `a` is an attribute instance of the attribute named `n`: its name the first token of the attribute,
     /// an identifier's with its macro scopes erased (as Lean's `getAttrName` reads quotation-made attributes).
     pub(crate) fn attr_named(&self, a: &Syntax, n: &str) -> bool {
@@ -589,6 +603,7 @@ impl<C: Core> Elab<C> {
             mvar_errors: Default::default(),
             may_postpone: true,
             err_to_sorry: true,
+            check_deprecated: true,
             tactic_recover: true,
             heed_elab_as_elim: true,
             run_tactics: false,

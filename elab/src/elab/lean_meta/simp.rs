@@ -37,6 +37,13 @@ pub struct LeanEnv(Rc<SimpEnv>);
 /// A native simp tactic's theorems as Lean's `SimpTheoremsArray` (held).
 pub struct LeanThms(O);
 
+impl Clone for LeanThms {
+    fn clone(&self) -> Self {
+        inc(self.0);
+        Self(self.0)
+    }
+}
+
 impl Drop for LeanThms {
     fn drop(&mut self) {
         dec(self.0);

@@ -203,7 +203,7 @@ impl<C: Core> Elab<C> {
             } else {
                 None
             };
-            let (((ids, bfvars), ty), autos) = self.with_aux_name_base(v.name, |me| me.with_auto_bound(|me| {
+            let (((ids, bfvars), ty), autos) = self.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_auto_bound(|me| {
                 let (ids, bfvars): (Vec<Syntax>, Vec<Expr>) = me.elab_binders_ex(&binders)?.into_iter().unzip();
                 let ty = match &ty_stx {
                     Some(t) => me.elab_type(t)?,
@@ -212,7 +212,7 @@ impl<C: Core> Elab<C> {
                 me.register_def_type_error(ty, &v.decl, ty_stx.as_ref(), v.kind);
                 me.synthesize(Postpone::No)?;
                 Ok(((ids, bfvars), ty))
-            }))?;
+            })))?;
             binder_ids.push(ids);
             let mut ty = ty;
             let bfvars = self.add_auto_bound(autos, bfvars, std::slice::from_mut(&mut ty))?;
@@ -292,7 +292,7 @@ impl<C: Core> Elab<C> {
             }
             let ty = self.m.st().instantiate_rev(rest, &xs);
             let (kind, val, unsafe_) = (v.kind, v.val.clone(), v.unsafe_);
-            let body = self.with_aux_name_base(v.name, |me| me.with_fresh_aux_names(Vec::new(), |me| {
+            let body = self.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_fresh_aux_names(Vec::new(), |me| {
                 let ty = me.m.instantiate_mvars(ty);
                 let body_stx = me.decl_value_term(kind, &val, unsafe_)?;
                 me.with_body_info(&body_stx, |me| {
@@ -300,7 +300,7 @@ impl<C: Core> Elab<C> {
                     me.synthesize(Postpone::No)?;
                     Ok(me.m.instantiate_mvars(b))
                 })
-            }))?;
+            })))?;
             let value = self.m.mk_lambda(&xs, body)?;
             let value = self.m.instantiate_mvars(value);
             if let Some(used) = &included {
@@ -329,6 +329,7 @@ impl<C: Core> Elab<C> {
                 };
                 mains.push(super::let_rec::MainDef {
                     ref_: self.declaration_selection_ref(&v.decl),
+                    declaration: v.decl.clone(),
                     name: v.name,
                     kind: v.kind,
                     header: headers[i].0,
@@ -368,6 +369,7 @@ impl<C: Core> Elab<C> {
             let header = self.m.instantiate_mvars(headers[i].0);
             self.m.set_lctx(saved);
             let ty = self.m.mk_binding(false, &section_vars, header, false)?;
+            self.check_theorem_type(v.kind, v.name, ty, &v.decl)?;
             let value = self.m.mk_binding(true, &section_vars, value, false)?;
             self.m.set_lctx(funs_lctx);
             let mut termination = v.termination.clone();

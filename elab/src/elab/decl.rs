@@ -1156,7 +1156,7 @@ impl<C: Core> Elab<C> {
         };
         // The header under `withDeclName`: a fresh name generator.
         let decl_name = self.decl_name;
-        let (((binder_ids, bfvars), ty), autos) = self.with_aux_name_base(decl_name, |me| me.with_auto_bound(|me| {
+        let (((binder_ids, bfvars), ty), autos) = self.with_deprecation_attrs(&modifiers.attrs, |me| me.with_aux_name_base(decl_name, |me| me.with_auto_bound(|me| {
             let (binder_ids, bfvars): (Vec<Syntax>, Vec<Expr>) = me.elab_binders_ex(&binders)?.into_iter().unzip();
             let ty = match &ty_stx {
                 Some(t) => me.elab_type(t)?,
@@ -1165,7 +1165,7 @@ impl<C: Core> Elab<C> {
             me.register_def_type_error(ty, decl, ty_stx.as_ref(), kind);
             me.synthesize(Postpone::No)?;
             Ok(((binder_ids, bfvars), ty))
-        }))?;
+        })))?;
         let mut ty = ty;
         let mut bfvars = self.add_auto_bound(autos, bfvars, std::slice::from_mut(&mut ty))?;
         let mut ty = self.m.instantiate_mvars(ty);
@@ -1258,7 +1258,7 @@ impl<C: Core> Elab<C> {
             if fork {
                 me.m.begin_heartbeats();
             }
-            let r = (|| {
+            let r = me.with_deprecation_attrs(&modifiers.attrs, |me| {
                 let ty = me.m.instantiate_mvars(ty);
                 // `declValToTerm`, as the value is elaborated (its scopes after the header's).
                 let body_stx = me.decl_value_term(kind, val, unsafe_)?;
@@ -1268,7 +1268,7 @@ impl<C: Core> Elab<C> {
                     me.synthesize(Postpone::No)?;
                     Ok(me.m.instantiate_mvars(v))
                 })
-            })();
+            });
             (me.async_branch, me.async_proof) = saved;
             (r, me.aux_name_idx)
         }));
@@ -1299,7 +1299,7 @@ impl<C: Core> Elab<C> {
         };
         // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
         if !self.let_recs_to_lift.is_empty() {
-            let main = super::let_rec::MainDef { ref_: self.declaration_selection_ref(decl), name: self.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
+            let main = super::let_rec::MainDef { ref_: self.declaration_selection_ref(decl), declaration: decl.clone(), name: self.decl_name, kind, header, value, fun_local, var_ids: var_ids.clone(), used: used_for_thm, user_univs, modifiers, termination };
             return self.add_on_branch(branch, |me| me.let_rec_closure(vec![main]));
         }
         let used: Vec<u32> = match used_for_thm {
@@ -1308,6 +1308,7 @@ impl<C: Core> Elab<C> {
         };
         let used_ordered: Vec<u32> = var_ids.iter().copied().filter(|x| used.contains(x)).collect();
         let fty = self.m.mk_binding(false, &used_ordered, header, false)?;
+        self.check_theorem_type(kind, self.decl_name, fty, decl)?;
         let fval = self.m.mk_binding(true, &used_ordered, value, false)?;
         let fty = self.level_mvar_to_param(fty, false);
         let fty = self.m.instantiate_mvars(fty);
@@ -1367,6 +1368,17 @@ impl<C: Core> Elab<C> {
             termination,
         };
         self.add_on_branch(branch, |me| me.add_pre_definitions(vec![pd]))
+    }
+
+    /// `pushMain` checks a theorem's type once its body and section variables have been elaborated.
+    pub(super) fn check_theorem_type(&mut self, kind: DeclKind, name: Name, ty: Expr, reference: &Syntax) -> R<()> {
+        if kind != DeclKind::Theorem || self.m.is_prop(ty) {
+            return Ok(());
+        }
+        use crate::meta::msg_data::MsgData;
+        self.with_ref(reference, |me| {
+            me.throw_msg(crate::md!["type of theorem `", MsgData::Name(name), "` is not a proposition", MsgData::Indent(ty)])
+        })
     }
 
     /// The pre-definitions added: on the command's name generator (`addPreDefinitions` runs outside `withDeclName`),
