@@ -99,8 +99,17 @@ impl Images {
     /// The path of module `n` without extension: where its `.olean` is.
     fn locate(&self, n: O) -> Option<PathBuf> {
         let rel = rel_path(n);
-        let olean = rel.with_extension("olean");
-        self.search.iter().find(|dir| dir.join(&olean).exists()).map(|dir| dir.join(&rel))
+        let mut candidate = PathBuf::new();
+        for dir in &self.search {
+            candidate.clear();
+            candidate.push(dir);
+            candidate.push(&rel);
+            candidate.set_extension("olean");
+            if candidate.exists() {
+                return Some(dir.join(&rel));
+            }
+        }
+        None
     }
 
     fn locate_text(&self, n: &str) -> Option<PathBuf> {
