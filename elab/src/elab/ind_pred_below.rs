@@ -4,7 +4,7 @@
 //! for each recursive argument, its `below` proof and its motive proof.
 use super::Elab;
 use crate::core::Core;
-use crate::env::{Const, Kind};
+use crate::env::{Const, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
 use crate::meta::{err, R};
@@ -391,7 +391,7 @@ impl<C: Core> Elab<C> {
             })();
             self.m.set_lctx(saved);
             let (ty, value) = r?;
-            let c = Const { name: ctx.brec_on_names[i], lparams: ctx.lparams.clone(), ty, kind: Kind::Thm { value }, unsafe_: false };
+            let c = Const { name: ctx.brec_on_names[i], lparams: ctx.lparams.clone(), ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false };
             self.add_derived(c, exported, &[])?;
         }
         Ok(())

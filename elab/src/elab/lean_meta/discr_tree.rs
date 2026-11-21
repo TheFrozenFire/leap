@@ -253,7 +253,7 @@ mod tests {
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
                 crate::env::Env::new(Vec::new()), crate::info::Info::default()));
-            use crate::{env::{Const, Kind, Hints}, expr::BI, level::LevelStore};
+            use crate::{env::{Block, Const, Kind, Hints}, expr::BI, level::LevelStore};
             let prop = elab.m.st.prop();
             let name = elab.m.st.names.of("RootReduction.atom");
             elab.m.env.push(Const { name, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false });
@@ -277,7 +277,7 @@ mod tests {
                 let name = elab.m.st.names.of(&format!("RootReduction.alias{i}"));
                 let value = elab.m.st.persist(body).unwrap();
                 elab.m.env.push(Const { name, lparams: vec![], ty: prop,
-                    kind: Kind::Def { value, hints: Hints::Abbrev }, unsafe_: false });
+                    kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false });
                 terms.push(elab.m.st.cnst(name, &[]));
             }
             layer.rt.host.elab = &mut elab;

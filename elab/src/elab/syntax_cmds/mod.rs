@@ -105,9 +105,9 @@ impl Out {
         let mut persist = |e: Expr| st.persist(e).expect("the persistent segment is full");
         let ty = persist(c.ty);
         let kind = match c.kind {
-            crate::env::Kind::Def { value, hints } => crate::env::Kind::Def { value: persist(value), hints },
-            crate::env::Kind::Thm { value } => crate::env::Kind::Thm { value: persist(value) },
-            crate::env::Kind::Opaque { value } => crate::env::Kind::Opaque { value: persist(value) },
+            crate::env::Kind::Def { value, hints, all, partial } => crate::env::Kind::Def { value: persist(value), hints, all, partial },
+            crate::env::Kind::Thm { value, all } => crate::env::Kind::Thm { value: persist(value), all },
+            crate::env::Kind::Opaque { value, all } => crate::env::Kind::Opaque { value: persist(value), all },
             _ => unreachable!("the syntax commands make definitions, theorems and opaque constants"),
         };
         self.consts.push((Const { ty, kind, ..c }, exported));

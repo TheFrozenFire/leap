@@ -250,7 +250,7 @@ impl<C: Core> Elab<C> {
         self.commit_aux_since(before)?;
         let hints = self.regular_hints(aux_val);
         let unsafe_ = self.mentions_unsafe(aux_ty) || self.mentions_unsafe(aux_val);
-        let c = crate::env::Const { name: aux, lparams: ind.lparams.clone(), ty: aux_ty, kind: crate::env::Kind::Def { value: aux_val, hints }, unsafe_ };
+        let c = crate::env::Const { name: aux, lparams: ind.lparams.clone(), ty: aux_ty, kind: crate::env::Kind::Def { value: aux_val, hints, all: crate::env::Block::Alone, partial: false }, unsafe_ };
         // `addDecl` in the handler's exporting context (`withExporting (isExporting := !isPrivateName ctorName)`):
         // the body is public unless the constructor is private.
         let export = if !self.module_file || self.exporting() {
@@ -1144,7 +1144,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(lctx);
         let of_nat = self.m.st().names.str(ind.name, "ofNat");
         let ty = self.mk_arrow(nat_ty, enum_ty)?;
-        self.add_handler_const(crate::env::Const { name: of_nat, lparams: ind.lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev }, unsafe_: false })?;
+        self.add_handler_const(crate::env::Const { name: of_nat, lparams: ind.lparams.clone(), ty, kind: crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false })?;
         // `mkEnumOfNatThm`: `∀ x, T.ofNat (T.ctorIdx x) = x := fun x => T.casesOn x rfl …`.
         let ctor_idx = self.m.st().names.str(ind.name, "ctorIdx");
         let ci = self.m.st().cnst(ctor_idx, &us);
@@ -1173,7 +1173,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.mk_forall(&[x], result)?;
         self.m.set_lctx(lctx);
         let thm = self.m.st().names.str(ind.name, "ofNat_ctorIdx");
-        self.add_handler_const(crate::env::Const { name: thm, lparams: ind.lparams.clone(), ty, kind: crate::env::Kind::Thm { value }, unsafe_: false })?;
+        self.add_handler_const(crate::env::Const { name: thm, lparams: ind.lparams.clone(), ty, kind: crate::env::Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false })?;
         // The quotation's identifiers, under the command's macro scope (both `h`s are one name).
         let (x, y, h, aux, h2) = (self.ds_quoted("x"), self.ds_quoted("y"), self.ds_quoted("h"), self.ds_quoted("aux"), self.ds_quoted("h"));
         let (t, of_nat_s, thm_s) = (self.ds_root(ind.name)?, self.ds_root(of_nat)?, self.ds_root(thm)?);

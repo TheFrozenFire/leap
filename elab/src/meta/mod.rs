@@ -175,11 +175,24 @@ impl Msg {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum ApplySubject {
+    Term,
+    Expression,
+    Constant,
+}
+
 /// The Lean core `MetaM` functions that raise native errors as Lean raises them.
 #[derive(Clone, Copy, Debug)]
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
+    ApplyUnification { subject: ApplySubject, conclusion: bool },
+    ApplyArity(usize),
+    ApplyNMismatch(usize),
+    ApplyAssigned,
+    ApplyAssignInstance,
+    FailedToSynthesize,
     SimpaMismatch,
     SimpaOccurs,
     SimpaClose,
@@ -238,6 +251,12 @@ impl LeanThrow {
 
     pub fn name(self) -> &'static str {
         match self {
+            LeanThrow::ApplyUnification { .. } => "Leap.throwApplyUnification",
+            LeanThrow::ApplyArity(_) => "Leap.throwApplyArity",
+            LeanThrow::ApplyNMismatch(_) => "Leap.throwApplyNMismatch",
+            LeanThrow::ApplyAssigned => "Leap.throwApplyAssigned",
+            LeanThrow::ApplyAssignInstance => "Leap.throwApplyAssignInstance",
+            LeanThrow::FailedToSynthesize => "Lean.Meta.throwFailedToSynthesize",
             LeanThrow::UnassignedLevels(site) => match site {
                 LevelErrorSite::Binder(_) => "Leap.throwBinderLevel",
                 LevelErrorSite::Let => "Leap.throwLetLevel",
@@ -505,6 +524,8 @@ pub struct Opts {
     pub simp_trace: bool,
     /// `cleanup.letToHave`
     pub cleanup_let_to_have: bool,
+    /// `warn.sorry`
+    pub warn_sorry: bool,
     /// `backward.proofsInPublic`
     pub proofs_in_public: bool,
     pub check_synth_order: bool,
@@ -518,6 +539,8 @@ pub struct Opts {
     pub defeq_use_backward: bool,
     /// `maxRecDepth`
     pub max_rec_depth: u32,
+    /// `maxUniverseOffset`
+    pub max_universe_offset: u64,
     /// `inductive.autoPromoteIndices`
     pub inductive_auto_promote_indices: bool,
     /// `bootstrap.inductiveCheckResultingUniverse`
@@ -567,6 +590,7 @@ impl Default for Opts {
             tactic_hygienic: true,
             simp_trace: false,
             cleanup_let_to_have: true,
+            warn_sorry: true,
             proofs_in_public: false,
             check_synth_order: true,
             trace_synth_order: false,
@@ -576,6 +600,7 @@ impl Default for Opts {
             deep_recursive_split: true,
             defeq_use_backward: false,
             max_rec_depth: 512,
+            max_universe_offset: 32,
             inductive_auto_promote_indices: true,
             inductive_check_resulting_universe: true,
             strict_resolution_order: false,
@@ -628,6 +653,7 @@ impl Opts {
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
+            "maxUniverseOffset" => self.max_universe_offset = value.parse().expect("maxUniverseOffset: number expected"),
             "bootstrap.inductiveCheckResultingUniverse" => self.inductive_check_resulting_universe = on,
             "inductive.autoPromoteIndices" => self.inductive_auto_promote_indices = on,
             "structure.strictResolutionOrder" => self.strict_resolution_order = on,
@@ -648,6 +674,7 @@ impl Opts {
             "diagnostics" => self.diagnostics = on,
             "linter.unusedSimpArgs" => self.linter_unused_simp_args = Some(on),
             "linter.all" => self.linter_all = Some(on),
+            "warn.sorry" => self.warn_sorry = on,
             _ => {}
         }
     }
@@ -1391,7 +1418,7 @@ impl Meta {
 
     /// Read an open term produced in another local context using this context's
     /// declarations for the same Lean free variables. Unrelated variables stay free.
-    fn fvars_in_context(&mut self, ctx: Ctx, e: Expr) -> Expr {
+    pub(crate) fn fvars_in_context(&mut self, ctx: Ctx, e: Expr) -> Expr {
         if self.st.fvar_alias.is_empty() || !self.st.has_fvar(e) || ctx == UNDECLARED || ctx.0 == 0 {
             return e;
         }
@@ -1402,6 +1429,11 @@ impl Meta {
             locals.entry(self.st.fvar_root(node.fvar)).or_insert(node.fvar);
             c = node.prev;
         }
+        self.replace_local_versions(&locals, e)
+    }
+
+    fn replace_local_versions(&mut self, locals: &FxHashMap<u32, u32>, e: Expr) -> Expr {
+        if locals.is_empty() || !self.st.has_fvar(e) { return e; }
         self.st.replace(e, &mut |st, t, _| {
             if !st.has_fvar(t) { return Some(t); }
             if let E::FVar(x) = st.get(t) {
@@ -1409,6 +1441,55 @@ impl Meta {
             }
             None
         })
+    }
+
+    /// Lean's `instantiateLCtxMVars`. Share the original prefix and retain each Lean FVarId,
+    /// including its membership in the metavariable's local instances.
+    fn instantiate_lctx_mvars(&mut self, ctx: Ctx) -> (Ctx, FxHashMap<u32, u32>) {
+        let mut nodes = Vec::with_capacity(self.ctx_len(ctx) as usize);
+        let mut prefix = ctx;
+        while prefix.0 != 0 {
+            nodes.push(prefix);
+            prefix = self.ctx_nodes[prefix.0 as usize].prev;
+        }
+        let mut changed = FxHashMap::default();
+        for original in nodes.into_iter().rev() {
+            let node = self.ctx_nodes[original.0 as usize];
+            let decl = self.fvars[node.fvar as usize].clone();
+            let ty = self.instantiate_mvars_in(prefix, decl.ty);
+            let ty = self.replace_local_versions(&changed, ty);
+            let val = decl.val.map(|v| {
+                let v = self.instantiate_mvars_in(prefix, v);
+                self.replace_local_versions(&changed, v)
+            });
+            if prefix == node.prev && ty == decl.ty && val == decl.val {
+                prefix = original;
+                continue;
+            }
+            let bi = self.local_bi(original, node.fvar);
+            if ty == decl.ty && val == decl.val {
+                prefix = self.push_named_bi(prefix, node.fvar, node.name, bi);
+            } else {
+                let local = self.fvars.len() as u32;
+                self.fvars.push(FVarDecl { name: node.name, ty, val, bi, ..decl });
+                prefix = self.push_node(prefix, local);
+                self.fvars[local as usize].home = prefix;
+                let root = self.st.fvar_root(node.fvar);
+                self.st.fvar_alias.insert(local, root);
+                changed.insert(root, local);
+            }
+        }
+        (prefix, changed)
+    }
+
+    pub fn instantiate_mvar_decl_mvars(&mut self, m: u32) {
+        let d = self.mdecl(m).clone();
+        let (ctx, changes) = self.instantiate_lctx_mvars(d.lctx);
+        let ty = self.instantiate_mvars_in(ctx, d.ty);
+        let ty = self.replace_local_versions(&changes, ty);
+        if ctx != d.lctx || ty != d.ty {
+            self.redeclare_mvar(m, ty, ctx, d.kind, d.depth, d.user_name);
+        }
     }
 
     /// The newest declaration named `name`, indexed over persistent context prefixes.

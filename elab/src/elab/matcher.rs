@@ -4,7 +4,7 @@
 use super::Elab;
 use super::goal::FVarSubst;
 use crate::core::Core;
-use crate::env::Kind;
+use crate::env::{Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::{LNode, Level};
 use crate::meta::{MKind, R, err};
@@ -2033,7 +2033,7 @@ impl<C: Core> Elab<C> {
         let exporting = self.replace_exporting(false);
         let unsafe_ = self.mentions_unsafe(c.ty) || self.mentions_unsafe(c.value);
         self.set_exporting(exporting);
-        let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_ };
+        let d = super::decl::AuxDecl { name, lparams: c.level_params.clone(), ty: c.ty, value: c.value, kind: super::decl::AuxKind::Def(crate::env::Hints::Abbrev), exported: self.aux_export(name, super::decl::AuxKind::Def(crate::env::Hints::Abbrev)), unsafe_, partial: false, all: crate::env::Block::Alone };
         let red = (!private).then_some(crate::info::Red::InstanceReducible);
         self.pending_matcher = Some((d, red));
         // `mkMatcherAuxDefinition`'s (and the splitter's) `setInlineAttribute`.
@@ -2047,7 +2047,7 @@ impl<C: Core> Elab<C> {
     /// splitter).
     fn register_splitter(&mut self, for_const: Name) -> R<()> {
         let Some((d, red)) = self.pending_matcher.take() else { return err("match: no splitter to add") };
-        self.add_realized_const(for_const, crate::env::Const { name: d.name, lparams: d.lparams, ty: d.ty, kind: Kind::Def { value: d.value, hints: crate::env::Hints::Abbrev }, unsafe_: d.unsafe_ })?;
+        self.add_realized_const(for_const, crate::env::Const { name: d.name, lparams: d.lparams, ty: d.ty, kind: Kind::Def { value: d.value, hints: crate::env::Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: d.unsafe_ })?;
         if let Some(r) = red {
             let prev = self.m.info_mut().red.insert(d.name, r);
             self.aux_restore.push(super::decl::AuxRestore::Red(d.name, prev));
@@ -2212,6 +2212,15 @@ impl<C: Core> Elab<C> {
         if !st.has_fvar(e) && !st.ex.has_any_mvar(e) && !st.ex.has_lparam(e) {
             return Ok(e);
         }
+        // Lean visits free variables by FVarId and reads their declaration from the
+        // closure's telescope. The type and proof may come from different goal versions.
+        let e = match st.get(e) {
+            E::FVar(x) if !st.fvar_alias.is_empty() => {
+                let local = self.m.local_fvar(self.m.lctx(), x).unwrap_or(x);
+                self.m.st().fvar(local)
+            }
+            _ => e,
+        };
         if let Some(&r) = cl.visited.get(&e) {
             return Ok(r);
         }

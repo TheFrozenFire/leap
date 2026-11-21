@@ -65,7 +65,7 @@ fn private_to_user<H: Host>(h: &mut H, n: Name) -> Name {
 fn def<H: Host>(h: &mut H, name: Name, ty: &str, value: Expr) -> Const {
     let hints = h.regular_hints(value);
     let ty = Mk(h).c(ty);
-    Const { name, lparams: Vec::new(), ty, kind: CKind::Def { value, hints }, unsafe_: false }
+    Const { name, lparams: Vec::new(), ty, kind: CKind::Def { value, hints, all: crate::env::Block::Alone, partial: false }, unsafe_: false }
 }
 
 /// `isAtomLikeSyntax`.

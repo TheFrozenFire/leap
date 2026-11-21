@@ -593,6 +593,9 @@ shared_format_check() {
   [ "$want" = "$have" ] || { say "${1:0:12}'s exporter writes $want; generation $SHARED_PINNED of the shared data has $have"; return 1; }
 }
 
+# shared_regenerating: whether a regeneration of the shared data runs (shared-write holds its lock).
+shared_regenerating() { ! flock -n "$R/shared-write.lock" true; }
+
 # shared_unpin: let go of this process's pin, and remove the generations no one needs any longer.
 shared_unpin() { rm -f "$R/pins/$$"; shared_gc; }
 
