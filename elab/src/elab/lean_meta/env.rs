@@ -3263,23 +3263,42 @@ impl IrDifference {
     }
 }
 
-/// Generated IR names extend their declaration's name. A declaration nested under
-/// another declaration has its own compilation group.
-fn deferred_ir<C: Core>(rt: &mut Rt<H<C>>, mut name: O, pending: &FxHashSet<NameKey>) -> bool {
-    if pending.is_empty() { return false; }
-    while !is_scalar(name) {
-        if pending.contains(&NameKey(name)) { return true; }
-        let native = native_name(&mut rt.host, name);
-        if rt.host.elab().m.find(native).is_some() { return false; }
-        name = unsafe { ctor_get(name, 0) };
+/// The source declaration a generated IR name belongs to. A specialization is
+/// named after the callee, followed by the caller between `_at_` and `spec_N`.
+fn compilation_origin<C: Core>(rt: &mut Rt<H<C>>, mut name: Name, pending: &FxHashSet<Name>) -> Option<Name> {
+    while !name.is_anon() {
+        if pending.contains(&name) || rt.host.elab().m.find(name).is_some() {
+            return Some(name);
+        }
+        let names = &rt.host.elab().m.st_ref().names;
+        let prefix = names.prefix(name);
+        let specialization = names.last_str(name).and_then(|s| s.strip_prefix("spec_"))
+            .is_some_and(|s| s.parse::<usize>().is_ok());
+        if specialization {
+            let mut origin = None;
+            let mut at = prefix;
+            while !at.is_anon() {
+                if rt.host.elab().m.st_ref().names.last_str(at) == Some("_at_") {
+                    let caller = rt.host.elab().m.st().names.strip_prefix(at, prefix).expect("specialization caller suffix");
+                    if let Some(found) = compilation_origin(rt, caller, pending) {
+                        if origin.is_some_and(|old| old != found) { return None; }
+                        origin = Some(found);
+                    }
+                }
+                at = rt.host.elab().m.st_ref().names.prefix(at);
+            }
+            return origin;
+        }
+        name = prefix;
     }
-    false
+    None
 }
 
 pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDifference, String> {
     let ours = rt.host.exts.module_ir_entries.get(module).ok_or_else(|| format!("no IR entries of {module}"))?.clone();
-    let pending = compiler::pending_names(rt.host.exts.module_entries.get(module)
-        .and_then(|parts| parts[2].get(POSTPONED)).copied());
+    let pending: FxHashSet<Name> = compiler::pending_names(rt.host.exts.module_entries.get(module)
+        .and_then(|parts| parts[2].get(POSTPONED)).copied()).into_iter()
+        .map(|name| native_name(&mut rt.host, name.0)).collect();
     let stock_root = match rt.host.im.find_ir(module).map_err(|e| format!("{e}"))? {
         Some(ir) => ir.root,
         None => rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
@@ -3332,7 +3351,14 @@ pub fn ir_difference<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> Result<IrDiffe
             }
             out.missing = b.iter().filter_map(|&decl| {
                 let n = name(decl);
-                (!ours_names.contains(&n) && !deferred_ir(rt, unsafe { ctor_get(decl, 0) }, &pending)).then_some(n)
+                if ours_names.contains(&n) { return None; }
+                if !pending.is_empty() {
+                    let id = native_name(&mut rt.host, unsafe { ctor_get(decl, 0) });
+                    if compilation_origin(rt, id, &pending).is_some_and(|owner| pending.contains(&owner)) {
+                        return None;
+                    }
+                }
+                Some(n)
             }).collect();
         } else if a.len() != b.len() || a.iter().zip(&b).any(|(&x, &y)| !cx.same(x, y)) {
             // PhaseExt exports sorted arrays of typed LCNF declarations or signatures. Their
