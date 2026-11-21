@@ -70,6 +70,7 @@ impl LevelStore {
         };
         s.mk(LNode::Zero);
         s.list_map.insert(Box::new([]), Levels(0));
+        s.checkpoint();
         s
     }
     pub fn mk(&mut self, n: LNode) -> Level {
@@ -256,9 +257,9 @@ impl LevelStore {
             if s.to_nat(v).is_some() && s.offset(u).1 >= s.offset(v).1 {
                 return true;
             }
-            matches!(s.get(u), LNode::Max(a, b) if a == v || b == v)
+            matches!(s.get(u), LNode::Max(a, b) if s.same_level(a, v) || s.same_level(b, v))
         };
-        if u == v {
+        if self.same_level(u, v) {
             return u;
         }
         if self.is_zero(u) {
@@ -274,7 +275,7 @@ impl LevelStore {
             return v;
         }
         let ((ub, uk), (vb, vk)) = (self.offset(u), self.offset(v));
-        if ub == vb {
+        if self.same_level(ub, vb) {
             return if uk >= vk { u } else { v };
         }
         self.max_raw(u, v)
@@ -286,20 +287,20 @@ impl LevelStore {
         if let (Some(a), Some(b)) = (self.to_nat(u), self.to_nat(v)) {
             return if a >= b { u } else { v };
         }
-        if u == v || self.is_zero(v) {
+        if self.same_level(u, v) || self.is_zero(v) {
             return u;
         }
         if self.is_zero(u) {
             return v;
         }
-        if matches!(self.get(v), LNode::Max(a, b) if a == u || b == u) {
+        if matches!(self.get(v), LNode::Max(a, b) if self.same_level(a, u) || self.same_level(b, u)) {
             return v;
         }
-        if matches!(self.get(u), LNode::Max(a, b) if a == v || b == v) {
+        if matches!(self.get(u), LNode::Max(a, b) if self.same_level(a, v) || self.same_level(b, v)) {
             return u;
         }
         let ((ub, uk), (vb, vk)) = (self.offset(u), self.offset(v));
-        if ub == vb {
+        if self.same_level(ub, vb) {
             return if uk > vk { u } else { v };
         }
         self.max_raw(u, v)
@@ -310,7 +311,7 @@ impl LevelStore {
             self.max_core(u, v)
         } else if self.is_zero(v) || self.is_zero(u) || self.to_nat(u) == Some(1) {
             v
-        } else if u == v {
+        } else if self.same_level(u, v) {
             u
         } else {
             self.imax_raw(u, v)
@@ -321,7 +322,7 @@ impl LevelStore {
             self.max(u, v)
         } else if self.is_zero(v) || self.is_zero(u) {
             v
-        } else if u == v {
+        } else if self.same_level(u, v) {
             u
         } else {
             self.imax_raw(u, v)
@@ -476,9 +477,9 @@ impl LevelStore {
             (LNode::Succ(a), _) => self.norm_lt_aux(names, a, k1 + 1, l2, k2),
             (_, LNode::Succ(b)) => self.norm_lt_aux(names, l1, k1, b, k2 + 1),
             (LNode::Max(a1, a2), LNode::Max(b1, b2)) | (LNode::IMax(a1, a2), LNode::IMax(b1, b2)) => {
-                if l1 == l2 {
+                if self.same_level(l1, l2) {
                     k1 < k2
-                } else if a1 != b1 {
+                } else if !self.same_level(a1, b1) {
                     self.norm_lt_aux(names, a1, 0, b1, 0)
                 } else {
                     self.norm_lt_aux(names, a2, 0, b2, 0)
@@ -499,7 +500,7 @@ impl LevelStore {
                 }
             }
             _ => {
-                if l1 == l2 {
+                if self.same_level(l1, l2) {
                     k1 < k2
                 } else {
                     self.ctor_rank(l1) < self.ctor_rank(l2)
@@ -553,7 +554,7 @@ impl LevelStore {
                 let mut result = Self::ZERO;
                 for &lvl in &lvls[i + 1..] {
                     let (curr, curr_k) = self.offset(lvl);
-                    if curr != prev {
+                    if !self.same_level(curr, prev) {
                         result = self.acc_max(result, prev, k + prev_k);
                     }
                     prev = curr;
@@ -573,7 +574,7 @@ impl LevelStore {
                         Self::ZERO
                     } else if a == Self::ZERO || self.to_nat(a) == Some(1) {
                         b
-                    } else if a == b {
+                    } else if self.same_level(a, b) {
                         a
                     } else {
                         self.imax_raw(a, b)
@@ -585,7 +586,12 @@ impl LevelStore {
         }
     }
     pub fn is_equiv(&mut self, names: &Names, a: Level, b: Level) -> bool {
-        a == b || self.normalize(names, a) == self.normalize(names, b)
+        if self.same_level(a, b) {
+            return true;
+        }
+        let a = self.normalize(names, a);
+        let b = self.normalize(names, b);
+        self.same_level(a, b)
     }
     /// `u ≥ v` for all parameter values (Lean's incomplete `Level.geq`).
     pub fn geq(&mut self, names: &Names, u: Level, v: Level) -> bool {
@@ -594,7 +600,7 @@ impl LevelStore {
         self.geq_go(u, v)
     }
     fn geq_go(&self, u: Level, v: Level) -> bool {
-        if u == v {
+        if self.same_level(u, v) {
             return true;
         }
         let k = || match self.get(v) {
@@ -602,7 +608,7 @@ impl LevelStore {
             _ => {
                 let (vb, vk) = self.offset(v);
                 let (ub, uk) = self.offset(u);
-                (ub == vb || vb == Self::ZERO) && uk >= vk
+                (self.same_level(ub, vb) || vb == Self::ZERO) && uk >= vk
             }
         };
         match (self.get(u), self.get(v)) {

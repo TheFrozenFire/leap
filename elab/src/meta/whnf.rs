@@ -1190,15 +1190,19 @@ impl Meta {
         // Keyed by the configuration, as Lean's `whnf` cache is; under a custom unfolding predicate, not cached.
         // Reduction diagnostics observe when Lean would compute a whnf. Its cache
         // distinguishes the entire Meta configuration, even flags immaterial to the result.
-        let diagnostic = self.opts.diagnostics.then(|| (e, crate::core::Core::meta_config_key(self)));
+        let diagnostics = self.opts.diagnostics;
         let bits = self.cfg.whnf_bits();
-        let variant = bits != 0 || self.can_unfold_custom.is_some() || diagnostic.is_some();
-        let use_cache = self.can_unfold_custom.is_none() && if diagnostic.is_some() {
+        let variant = bits != 0 || self.can_unfold_custom.is_some() || diagnostics;
+        let use_cache = self.can_unfold_custom.is_none() && if diagnostics {
             !self.st.ex.has_mvar(e) && !self.st.ex.has_fvar(e)
         } else {
             !self.st.has_mvar(e)
         };
         self.sync_reducibility();
+        let diagnostic = (use_cache && diagnostics).then(|| {
+            let config = crate::core::Core::meta_config_key(self);
+            self.caches.diagnostic_whnf.key(&self.st, e, config)
+        });
         let slot = ((e.0 ^ (self.transparency as u32) << 29).wrapping_mul(0x9E37_79B9) >> (32 - super::IMV_MEMO_BITS)) as usize;
         if use_cache {
             let cached = match diagnostic {
@@ -1474,6 +1478,30 @@ mod tests {
         let name = m.n(key);
         let kv = m.st.kv(&[(name, crate::expr::KVal::Bool(true))]);
         m.st.mdata(kv, e)
+    }
+
+    #[test]
+    fn diagnostic_whnf_counts_survive_persistence() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        m.opts.diagnostics = true;
+        let name = m.n("testId");
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let ty = m.st.pi(Name::ANON, BI::Default, nat, nat);
+        let bound = m.st.bvar(0);
+        let value = m.st.lam(Name::ANON, BI::Default, nat, bound);
+        m.env.push(crate::env::Const {
+            name, ty, lparams: vec![], unsafe_: false,
+            kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false },
+        });
+        let f = m.st.cnst(name, &[]);
+        let literal = m.st.nat_lit(499);
+        let original = m.st.app(f, literal);
+        assert_eq!(m.whnf(original), literal);
+        let persisted = m.st.persist(original).unwrap();
+        assert_ne!(original, persisted);
+        let reduced = m.whnf(persisted);
+        assert!(m.st.expr_equal(reduced, literal, true));
+        assert_eq!(m.reduction_diagnostics.unfolded.get(&name), Some(&1));
     }
 
     #[test]
