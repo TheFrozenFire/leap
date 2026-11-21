@@ -2734,7 +2734,7 @@ def structureTrace (s : FrameSpec) (cls : Name) (parts : Array StructureTracePar
     resetTraceState
     return t
 
-def nativeTraceEnabled (opts : Options) (cls : Name) : BaseIO Bool := do
+def nativeTraceEnabled (opts : Options) (cls : Name) : IO Bool := do
   if !opts.hasTrace then return false
   return checkTraceOption (← inheritedTraceOptions.get) opts cls
 
