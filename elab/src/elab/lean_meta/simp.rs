@@ -477,13 +477,15 @@ impl<C: Core> Elab<C> {
             let roots: Vec<_> = goals.iter().map(|&g| self.m.st().mvar(g)).collect();
             let recover = self.tactic_recover as u64;
             let kind = match kind { SimpKind::Simp => 0, SimpKind::SimpAll => 1, SimpKind::DSimp => 2 };
-            let result = super::messages::run_frame(rt, stx, self.m.lctx(), &roots, |rt, spec| {
+            let lctx = self.m.lctx();
+            let result = super::messages::run_frame(rt, stx, lctx, &roots, |rt, spec| {
                 let f = super::fun(rt, "Leap.elabSimpConfig");
                 let stx = env::State(super::syntax::to_lean(&mut rt.host, stx));
                 let goals = env::State(super::lean_goals(&mut rt.host, goals));
                 rt.call_borrowing(f, &[spec as u64, stx.0 as u64, goals.0 as u64, kind, recover, bx(0) as u64])
             });
             rt.host.elab = caller;
+            self.m.set_lctx(lctx);
             let value = result.map_err(|t| Ex::error(t.0))?;
             cfg = read_config(unsafe { ctor_get(value.0, 0) });
             user = Some(LeanSimpOptions(env::State::retain(unsafe { ctor_get(value.0, 1) })));

@@ -639,9 +639,9 @@ impl<C: Core> Elab<C> {
                 let (t, b) = (self.alpha_key(keys, t), self.alpha_key(keys, b));
                 self.m.st().mk(E::Pi(Name::ANON, BI::Default, t, b))
             }
-            E::Let(_, t, v, b, _) => {
+            E::Let(_, t, v, b, nondep) => {
                 let (t, v, b) = (self.alpha_key(keys, t), self.alpha_key(keys, v), self.alpha_key(keys, b));
-                self.m.st().mk(E::Let(Name::ANON, t, v, b, false))
+                self.m.st().mk(E::Let(Name::ANON, t, v, b, nondep))
             }
             E::Proj(n, i, x) => {
                 let x = self.alpha_key(keys, x);
