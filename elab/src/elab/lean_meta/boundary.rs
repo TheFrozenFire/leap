@@ -1639,20 +1639,19 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
     meta_action(rt, lean, &mut args)
 }
 
-pub(super) fn wrap_diagnostic<C: Core>(rt: &mut Rt<H<C>>, msg: &crate::meta::ErrMsg, function: &str,
+pub(super) fn wrap_diagnostic<C: Core>(rt: &mut Rt<H<C>>, msg: &crate::meta::ErrMsg, function: &'static str,
     roots: &[Expr],
-) -> R<super::env::State> {
-    use super::env::State;
-    let action = match msg.structure() {
-        Some(message) => {
-            let data = message.data(rt)?;
-            meta_action(rt, "Leap.raiseDiagnostic", &mut vec![data])?
-        }
-        None => throw_action(rt, msg, &crate::meta::Msg::Text)?,
-    };
-    let mut args = vec![action];
+) -> R<super::messages::Action> {
+    use super::{env::State, messages::Action};
+    if let Some(cause) = msg.structure() {
+        let reference = rt.host.elab().get_ref().clone();
+        cause.bind(rt, &reference)?;
+        let arguments = roots.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())).collect();
+        return Ok(Action::Rewrite { cause: cause.clone(), function, arguments });
+    }
+    let mut args = vec![throw_action(rt, msg, &crate::meta::Msg::Text)?];
     args.extend(roots.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())));
-    meta_action(rt, function, &mut args)
+    meta_action(rt, function, &mut args).map(Action::Throw)
 }
 
 pub(super) fn hint_action<C: Core>(rt: &mut Rt<H<C>>, message: &crate::meta::ErrMsg, hint: &crate::meta::DiagnosticHint) -> R<super::env::State> {
@@ -1715,7 +1714,7 @@ fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) ->
 }
 
 /// A partially applied MetaM function, including any erased type arguments before its fixed arguments.
-fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Vec<super::env::State>) -> R<super::env::State> {
+pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Vec<super::env::State>) -> R<super::env::State> {
     let f = super::fun(rt, name);
     let f = super::boxed_function(rt, f)?;
     let arity = rt.arity(f).expect("MetaM function arity");
