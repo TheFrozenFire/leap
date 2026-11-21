@@ -1645,7 +1645,10 @@ impl<C: Core> Elab<C> {
         for &id in vars.iter().filter(|id| included.contains(id)) {
             let decl = self.m.fdecl(id);
             let ty = decl.ty;
-            if self.scope.includes.contains(&decl.name) { used.push(id); }
+            // Lean's includedVars holds unique section-variable names.
+            if self.scope.vars.iter().any(|var| var.uid == decl.name && self.scope.includes.contains(&var.name)) {
+                used.push(id);
+            }
             used.extend(self.fvars_of(ty));
         }
         let mut unused = Vec::new();

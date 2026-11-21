@@ -1750,8 +1750,11 @@ impl<C: Core> Elab<C> {
                 }
                 return if super::lean_meta::in_file_build() { self.other_attr(decl, inst, &name) } else { Ok(()) };
             }
-            // Documentation and the deprecation linter's data, which no record carries.
-            "inherit_doc" | "deprecated" => return Ok(()),
+            // Documentation is added by the declaration's documentation handler.
+            "inherit_doc" => return Ok(()),
+            "deprecated" => return if super::lean_meta::in_file_build() {
+                self.lean_attribute(decl, inst, &name)
+            } else { Ok(()) },
             "deprecated_arg" => {
                 let attr = inst.arg(1);
                 let Some(old_arg) = attr.arg(1).ident_name() else {

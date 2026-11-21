@@ -1175,15 +1175,15 @@ impl<C: Core> Elab<C> {
 
     fn elab_and_add_arg(&mut self, s: &mut AppState, a: Arg) -> R<()> {
         let et = self.arg_expected_type(s);
-        let v = match a {
-            Arg::Expr(v) => v,
-            Arg::Stx(stx) => self.elab(&stx, Some(et))?,
+        let (v, reference) = match a {
+            Arg::Expr(v) => (v, Syntax::missing()),
+            Arg::Stx(stx) => (self.elab(&stx, Some(et))?, stx),
         };
         // `ensureArgType`: under `errToSorry`, a mismatch is logged and the argument is a `sorry`.
-        let v = match self.ensure_has_type_of(Some(et), v, Some(s.f)) {
-            Err(ex @ Ex::Error(_)) if self.err_to_sorry && !ex.is_runtime() => self.exception_to_sorry(&ex, Some(et))?,
-            r => r?,
-        };
+        let v = self.with_ref(&reference, |me| match me.ensure_has_type_of(Some(et), v, Some(s.f)) {
+            Err(ex @ Ex::Error(_)) if me.err_to_sorry && !ex.is_runtime() => me.exception_to_sorry(&ex, Some(et)),
+            r => r,
+        })?;
         self.add_new_arg(s, v);
         Ok(())
     }
