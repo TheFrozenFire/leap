@@ -1689,7 +1689,7 @@ structure InstanceViewChange where
   erased : Array Name
   restored : Array Name
 
-private unsafe partial def instanceLeafChanges (keys : Array DiscrTree.Key)
+private unsafe def instanceLeafChanges (keys : Array DiscrTree.Key)
     (before after : Option (DiscrTree.Trie InstanceEntry))
     (changes : Array InstanceLeafChange) : Array InstanceLeafChange := Id.run do
   if let (some before, some after) := (before, after) then
