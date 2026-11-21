@@ -714,6 +714,9 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
         }
         Ok(_) => {}
     }
+    if let Err(reason) = crate::elab::lean_meta::finish_profile(&mut cx.e, m) {
+        return Status::Failed { stage: "write", command: None, line: None, kind: None, reason };
+    }
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
     let i0 = crate::instr::count_with_workers();
     if let Some(kernel) = &mut cx.e.m.kernel {
