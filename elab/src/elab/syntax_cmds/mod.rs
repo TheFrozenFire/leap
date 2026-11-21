@@ -22,6 +22,7 @@ use crate::parse::module::Kind;
 use crate::parse::parsers::AliasInfo;
 use crate::parse::state::Entry;
 use crate::parse::stx::Stx;
+use crate::syntax::Syntax;
 
 pub type R<T> = Result<T, String>;
 
@@ -91,6 +92,8 @@ pub struct Out {
     /// The `meta def`s among the constants: the command's own definitions, not the auxiliary declarations
     /// (matchers) their elaboration makes.
     pub metas: Vec<Name>,
+    /// A generated declaration whose range is determined by its group of alternatives.
+    pub ranges: Vec<(Name, Syntax, Syntax)>,
 }
 
 impl Out {

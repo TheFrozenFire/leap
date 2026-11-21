@@ -320,6 +320,10 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
                 nat(info.num_fixed), objs(perms), objs(rev_deps)];
             call(rt, "Leap.structuralEqnEntries", None, args, true)?
         }
+        Record::DeclRanges { name, range, selection } => {
+            let args = vec![nm(rt, *name), nats(range), nats(selection)];
+            call(rt, "Leap.declRangeEntries", None, args, true)?
+        }
         Record::NoIndex { .. } | Record::Macro { .. } | Record::TermElab { .. }
         | Record::DeprecatedArg { .. } => lean_rt::prims::array::mk_array(&[]),
     };
