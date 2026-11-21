@@ -5,7 +5,7 @@
 //! with its quotations expanded: the expansion needs the identifiers' source text, which only the parser's tree
 //! keeps.
 use super::{Host, R, arg, kind_is};
-use crate::name::{Name, Part};
+use crate::name::{Name, Names, Part};
 use crate::parse::stx::Stx;
 use crate::syntax::{Node, Pre, Syntax};
 use rustc_hash::FxHashMap;
@@ -14,6 +14,14 @@ use std::rc::Rc;
 /// The elaborator's tree of `stx`, with its quotations and syntax matches expanded.
 pub fn to_syntax<H: Host>(h: &mut H, stx: &Stx) -> R<Syntax> {
     Q::new(h).conv(stx)
+}
+
+pub(in crate::elab) fn is_quotation_kind(names: &Names, kind: Name) -> bool {
+    match names.last_str(kind) {
+        Some("quot") => true,
+        Some("dynamicQuot") => names.display(kind) == "Lean.Parser.Term.dynamicQuot",
+        _ => false,
+    }
 }
 
 pub struct Q<'a, H: Host> {
@@ -276,13 +284,7 @@ impl<'a, H: Host> Q<'a, H> {
 
     /// `Syntax.isQuot`.
     pub fn is_quot(&self, stx: &Stx) -> bool {
-        match stx.node_kind() {
-            Some(k) => {
-                let names = &self.h.st_ref().names;
-                names.last_str(k) == Some("quot") || names.display(k) == "Lean.Parser.Term.dynamicQuot"
-            }
-            None => false,
-        }
+        stx.node_kind().is_some_and(|k| is_quotation_kind(&self.h.st_ref().names, k))
     }
     /// `getQuotContent`.
     fn quot_content(&self, stx: &Stx) -> Stx {
