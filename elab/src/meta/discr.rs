@@ -806,6 +806,37 @@ impl Meta {
     pub fn dt_get_match<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<u32>> {
         Ok(self.dt_get_match_core(trie, e)?.1)
     }
+
+    /// Lean's `getMatchLiberal` visits the star root and then every leaf beneath the matching root.
+    pub fn dt_get_match_liberal<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<Vec<(u32, u32)>> {
+        self.with_transparency(T::Reducible, |m| {
+            let reduced = m.dt_reduce(e, true);
+            let (_, args) = m.st.app_args(reduced);
+            let num_args = args.len() as u32;
+            let (key, _) = m.dt_key_args_mode(reduced, true, true)?;
+            let mut out = Vec::new();
+            if let Some(star) = trie.star(0) {
+                out.extend(trie.vals(star).iter().map(|&v| (v, num_args)));
+            }
+            let mut todo = trie.child(0, key).into_iter().collect::<Vec<_>>();
+            while let Some(node) = todo.pop() {
+                out.extend(trie.vals(node).iter().map(|&v| (v, num_args)));
+                todo.extend(m.dt_sorted_children(trie, node).into_iter().rev().map(|(_, child)| child));
+                todo.extend(trie.star(node));
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn dt_key_order(&self, a: &[Key], b: &[Key]) -> std::cmp::Ordering {
+        for (&a, &b) in a.iter().zip(b) {
+            let order = self.dt_key_cmp(a, b);
+            if order != std::cmp::Ordering::Equal {
+                return order;
+            }
+        }
+        a.len().cmp(&b.len())
+    }
     /// The matches of `e` and the key of `e` (Lean's `getMatchCore`).
     fn dt_get_match_core<Tr: TrieRead + ?Sized>(&mut self, trie: &Tr, e: Expr) -> R<(Key, Vec<u32>)> {
         self.with_transparency(T::Reducible, |m| {

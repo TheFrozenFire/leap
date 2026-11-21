@@ -488,7 +488,7 @@ impl<C: Core> Elab<C> {
             cfg = read_config(unsafe { ctor_get(value.0, 0) });
             user = Some(LeanSimpOptions(env::State::retain(unsafe { ctor_get(value.0, 1) })));
         }
-        cfg.instances |= self.scope_option("backward.dsimp.instances").as_deref() == Some("true");
+        cfg.instances |= self.m.opts().dsimp_instances;
         if cfg.arith {
             let support = self.m.n("Nat.Internal.Linear.ExprCnstr.eq_of_toNormPoly_eq");
             cfg.arith = self.m.find(support).is_some();
@@ -844,9 +844,6 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     let max_discharge = unsafe { *(ctor_scalar(context, 10, 0) as *const u32) };
     let cfg = SimpCfg { max_discharge_depth: max_discharge, ..read_config(unsafe { ctor_get(context, 0) }) };
-    if cfg.ground || !cfg.index {
-        return main_ir(rt, a, "config ground or index".to_string());
-    }
     // The context shared by the callbacks: `Simp.State` for them is a fresh reference to `s`.
     let sref = unsafe {
         inc(a[2] as O);
@@ -927,9 +924,9 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             let ro = lean_result(rt, res);
             // The state with what the run recorded (`recordSimpTheorem` and the diagnostic counters).
             inc(a[2] as O);
-            let [u, uc, tc, cc] = rec.expect("a successful run's records");
+            let [u, uc, tc, cc, bk] = rec.expect("a successful run's records");
             let f = rt.find_str("Leap.simpStateWith").expect("Leap.simpStateWith");
-            let state = rt.call(f, &[a[2], u as u64, uc as u64, tc as u64, cc as u64])? as O;
+            let state = rt.call(f, &[a[2], u as u64, uc as u64, tc as u64, cc as u64, bk as u64])? as O;
             let pair = alloc_ctor(0, 2, 0);
             ctor_set(pair, 0, ro);
             ctor_set(pair, 1, state);
@@ -977,6 +974,45 @@ fn lean_origin<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped, o: &crate::elab::simp_sta
     }
 }
 
+pub(super) fn bad_key_entries<C: Core>(rt: &mut Rt<H<C>>, diag: &crate::elab::simp_stats::SimpDiag,
+    origin: impl Fn(&mut Rt<H<C>>, &crate::elab::simp_stats::Origin) -> O) -> O {
+    let entries: Vec<O> = diag.bad_keys.iter().map(|(o, keys, proof)| {
+        let origin = origin(rt, o);
+        let keys: Vec<O> = keys.iter().map(|&k| lean_discr_key(rt, k)).collect();
+        let proof = expr(&mut rt.host, *proof).into_raw();
+        let keys = lean_rt::prims::array::mk_array(&keys);
+        super::syntax::mk(0, &[origin, super::syntax::mk(0, &[keys, proof])])
+    }).collect();
+    lean_rt::prims::array::mk_array(&entries)
+}
+
+fn lean_discr_key<C: Core>(rt: &mut Rt<H<C>>, key: Key) -> O {
+    use super::syntax::{lean_name, mk};
+    use lean_rt::prims::num::{mk_nat, mk_nat_u64};
+    let name = |rt: &mut Rt<H<C>>, n| {
+        let o = lean_name(&mut rt.host, n);
+        inc(o);
+        o
+    };
+    match key {
+        Key::Star => bx(0),
+        Key::Other => bx(1),
+        Key::Arrow => bx(2),
+        Key::Const(n, a) => mk(4, &[name(rt, n), bx(a as usize)]),
+        Key::FVar(x, a) => mk(3, &[super::handles::fvar_name(&mut rt.host, x).into_raw(), bx(a as usize)]),
+        Key::Proj(n, i, a) => mk(6, &[name(rt, n), bx(i as usize), bx(a as usize)]),
+        Key::Str(n) => {
+            let text = rt.host.elab().m.st_ref().names.last_str(n).expect("a string key");
+            mk(2, &[mk(1, &[mk_string(text)])])
+        }
+        Key::Lit(n) => mk(2, &[mk(0, &[mk_nat_u64(n)])]),
+        Key::BigLit(id) => {
+            let (n, _) = rt.host.elab().m.info().big_lits.iter().find(|&(_, &v)| id == v).expect("a big literal key");
+            mk(2, &[mk(0, &[mk_nat(n.clone().into())])])
+        }
+    }
+}
+
 /// `(a, n)` (owned) of `a` (owned).
 fn pair_nat(a: O, n: u32) -> O {
     unsafe {
@@ -989,7 +1025,7 @@ fn pair_nat(a: O, n: u32) -> O {
 
 /// What the native run `m` recorded, as `Leap.simpStateWith`'s arguments after the state (owned): the theorems it
 /// used in order, and its used, tried and congruence counters.
-fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 4] {
+fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 5] {
     use lean_rt::prims::array::mk_array;
     let st = &m.ctx.stats;
     let used: Vec<O> = st.used.to_array().iter().map(|o| lean_origin(rt, m, o)).collect();
@@ -1004,7 +1040,7 @@ fn recorded<C: Core>(rt: &mut Rt<H<C>>, m: &Mapped) -> [O; 4] {
         inc(ln);
         pair_nat(ln, k)
     }).collect();
-    [mk_array(&used), used_counts, tried_counts, mk_array(&congr)]
+    [mk_array(&used), used_counts, tried_counts, mk_array(&congr), bad_key_entries(rt, &st.diag, |rt, o| lean_origin(rt, m, o))]
 }
 
 /// The native simp of `e` (borrowed) with the theorems `m` adds.

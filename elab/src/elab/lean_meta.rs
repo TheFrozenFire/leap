@@ -2993,7 +2993,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `withSimpDiagnostics`: `Simp.reportDiag` of a simp tactic's counters `diag`, at the current reference.
     pub(super) fn report_simp_diag(&mut self, diag: &super::simp_stats::SimpDiag) -> R<()> {
-        if diag.used.is_empty() && diag.tried.is_empty() && diag.congr.is_empty() {
+        if diag.used.is_empty() && diag.tried.is_empty() && diag.congr.is_empty() && diag.bad_keys.is_empty() {
             return Ok(());
         }
         let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::error("simp diagnostics require the Lean meta layer"))?;
@@ -3002,7 +3002,8 @@ impl<C: Core> Elab<C> {
         rt.host.elab = self;
         let reference = self.get_ref().clone();
         let ctx = self.m.lctx();
-        let result = messages::run_frame(rt, &reference, ctx, &[], |rt, spec| {
+        let roots: Vec<_> = diag.bad_keys.iter().map(|(_, _, p)| *p).collect();
+        let result = messages::run_frame(rt, &reference, ctx, &roots, |rt, spec| {
             let counts = |rt: &mut Rt<MetaHost<C>>, c: &im::HashMap<super::simp_stats::OriginId, (super::simp_stats::Origin, u32)>| {
                 let v: Vec<O> = c.values().map(|(o, n)| {
                     let o = native_origin(rt, o);
@@ -3028,8 +3029,9 @@ impl<C: Core> Elab<C> {
                 }
             }).collect();
             let congr = env::State(lean_rt::prims::array::mk_array(&congr));
+            let bad = env::State(simp::bad_key_entries(rt, diag, native_origin));
             let f = rt.find_str("Leap.reportSimpDiag").expect("Leap.reportSimpDiag");
-            rt.call_borrowing(f, &[spec as u64, used.0 as u64, tried.0 as u64, congr.0 as u64, bx(0) as u64])
+            rt.call_borrowing(f, &[spec as u64, used.0 as u64, tried.0 as u64, congr.0 as u64, bad.0 as u64, bx(0) as u64])
         });
         rt.host.elab = saved;
         result.map(drop).map_err(|Trap(msg)| crate::meta::Ex::error(msg))

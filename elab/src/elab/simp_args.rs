@@ -348,7 +348,7 @@ impl<C: Core> Elab<C> {
                     Part::Str(s) => names.sym_str(s).starts_with('_'),
                 }) || names.last_str(n).is_some_and(|s| {
                     ["eq_", "match_", "proof_", "omega_"].iter().any(|prefix| {
-                        s.strip_prefix(prefix).is_some_and(|suffix| suffix.bytes().all(|c| c.is_ascii_digit() || c == b'_'))
+                        s.strip_prefix(*prefix).is_some_and(|suffix| suffix.bytes().all(|c| c.is_ascii_digit() || c == b'_'))
                     })
                 }) {
                     return None;
