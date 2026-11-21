@@ -1,6 +1,23 @@
 //! Checkpoints for an outer weak-head reduction.
 use super::*;
 
+/// Admission only chooses whether to checkpoint an ordinary WHNF call. Learning
+/// a head or disarming it after a miss never supplies a result, cached verdict
+/// or error. Either checkpoint choice must be valid for the same input.
+pub(super) struct Admission {
+    pub(super) head: Option<Name>,
+    pub(super) observe_at: usize,
+}
+
+impl Admission {
+    pub(super) fn new(entry_values: usize) -> Self {
+        Self {
+            head: None,
+            observe_at: entry_values.saturating_add(128 * 1024),
+        }
+    }
+}
+
 /// The latest successful evaluation at this hash position. Stored IDs are valid
 /// until the surrounding reduction commits or restores its checkpoint.
 #[derive(Clone, Copy)]
@@ -19,6 +36,8 @@ const WINDOW_BITS: u32 = 16;
 /// Reuse of suffix IDs is safe only after restoring all of those roots and
 /// checking that the successful result is itself in the old prefix.
 struct ReductionCheckpoint {
+    #[cfg(any(debug_assertions, test))]
+    terms: (usize, usize),
     vals: Vec<Slot>,
     spines: usize,
     envs: Vec<EnvNode>,
@@ -121,6 +140,8 @@ impl ReductionCheckpoint {
             signatures: _,
         } = &en.s;
         Self {
+            #[cfg(any(debug_assertions, test))]
+            terms: en.t.checkpoint(),
             vals: vals.clone(),
             spines: spines.len(),
             envs: envs.clone(),
@@ -231,29 +252,181 @@ impl ReductionCheckpoint {
         en.local_infer = self.local_infer;
         en.local_eval = self.local_eval;
         en.local_values = self.local_values;
-        debug_assert!(en.trial_evals.is_empty());
-        debug_assert!(s.vals.iter().all(|slot| {
-            [slot.red, slot.whnf_or_domain]
-                .iter()
-                .all(|&edge| edge >= STUCK || (edge as usize) < s.vals.len())
-        }));
-        debug_assert!(
-            s.envs
-                .iter()
-                .all(|env| (env.pruned.0 as usize) < s.envs.len())
-        );
-        debug_assert!(
-            en.local_values
-                .iter()
-                .flatten()
-                .all(|v| (v.0 as usize) < s.vals.len())
-        );
         // Both endpoints are live in the restored prefix.
         s.vals[input.0 as usize].whnf_or_domain = output.0;
+        #[cfg(any(debug_assertions, test))]
+        en.assert_reduction_roots(self.terms);
     }
 }
 
 impl Engine<'_> {
+    /// Check all surviving semantic edges against the restored arenas. Expression
+    /// and term-level universe nodes are append-only and WHNF does no read-back:
+    /// even the original term roots remain exactly the pre-reduction prefix.
+    #[cfg(any(debug_assertions, test))]
+    fn assert_reduction_roots(&self, terms: (usize, usize)) {
+        assert_eq!(self.t.checkpoint(), terms);
+        assert_eq!(self.first_trial_env, NONE);
+        assert!(self.trial_evals.is_empty());
+        let s = &self.s;
+        let value = |v: V| (v.0 as usize) < s.vals.len();
+        let env = |e: EnvId| (e.0 as usize) < s.envs.len();
+        let expr = |e: Expr| (e as usize) < terms.0;
+        let level = |l: Level| (l as usize) < s.u.levels.len();
+        let list = |l: List| (l.0 as usize) < s.lists.len();
+        let subst = |k: u32| k == NONE || (k as usize) < s.substs.len();
+        let elim = |e: Elim| match e {
+            Elim::App(a) => value(a),
+            Elim::Proj(..) => true,
+        };
+        for slot in &s.vals {
+            assert!(slot.red >= STUCK || value(V(slot.red)));
+            assert!(slot.whnf_or_domain == NONE || value(V(slot.whnf_or_domain)));
+            assert!(match slot.val {
+                // Check every slot, independently of who returned it or whether it is interned.
+                Val::Nat(i) => (i as usize) < s.nats.len(),
+                Val::Neutral(head, spine) =>
+                    (spine as usize) < s.spines.len()
+                        && match head {
+                            Head::Var(_, ty) => value(ty),
+                            Head::Local(i) => (i as usize) < s.locals.len(),
+                            Head::Str(e) => expr(e),
+                            Head::Const(_, l, _) => list(l),
+                        },
+                Val::Lam(d, e, b) | Val::Pi(d, e, b) => expr(d) && env(e) && expr(b),
+                Val::LamType(d, e, b) => value(d) && env(e) && expr(b),
+                Val::Sort(l) => level(l),
+                Val::Str(e) => expr(e),
+                Val::Unused => true,
+            });
+        }
+        for n in &s.envs {
+            assert!(env(n.parent) && env(n.pruned) && subst(n.subst));
+            if n.frame_start == NONE {
+                assert!(value(n.value));
+            } else {
+                assert!((n.frame_start as usize) <= s.frame_values.len());
+                assert!(
+                    n.presence.count_ones() as usize
+                        <= s.frame_values.len() - n.frame_start as usize
+                );
+            }
+        }
+        assert!(s.frame_values.iter().copied().all(value));
+        assert!(
+            s.spines
+                .iter()
+                .all(|n| (n.prev as usize) < s.spines.len() && elim(n.end.elim()))
+        );
+        assert!(s.substs.iter().all(|x| env(x.root) && list(x.levels)));
+        assert!(
+            s.locals
+                .iter()
+                .all(|x| value(x.ty) && value(x.head) && x.value.is_none_or(expr))
+        );
+        assert!(s.nat_ids.iter().all(|(n,&v)| value(v) && matches!(s.vals[v.0 as usize].val, Val::Nat(i) if s.nats[i as usize].as_ref() == n)));
+
+        // These tables keep additions made during WHNF. Their payloads belong to
+        // the stable level/list and frozen syntax domains. Scopes, signatures
+        // and arithmetic authorizations carry only names, flags, ordinals and masks.
+        assert!(s.level_eqs.keys().all(|&(a, b)| level(a) && level(b)));
+        assert!(
+            s.imported
+                .iter()
+                .all(|(&a, &b)| (a as usize) < terms.1 && level(b))
+        );
+        assert!(s.lists.iter().all(|ls| ls.iter().copied().all(level)));
+        assert!(
+            s.list_ids
+                .iter()
+                .all(|(ls, &l)| list(l) && ls == &s.lists[l.0 as usize])
+        );
+        assert!(s.const_lists.iter().all(|(&e, &l)| expr(e) && list(l)));
+        assert!(
+            self.locals
+                .iter()
+                .all(|&(ty, e)| expr(ty) && e.is_none_or(expr))
+        );
+        assert!(self.local_binders.iter().all(|&(_, e)| expr(e)));
+
+        // A packed key can hold a semantic ID on either side.
+        let ev = |e, t, v| env(EnvId(e)) && expr(t) && value(v);
+        assert!(
+            s.eval.all_entries(ev)
+                && self.local_eval.all_entries(ev)
+                && self.local_infer.all_entries(ev)
+        );
+        assert!(self.local_values.iter().flatten().copied().all(value));
+        assert!(
+            s.apps
+                .all_entries(|a, b, v| value(V(a)) && value(V(b)) && value(v))
+        );
+        assert!(s.extended.ids_below(s.envs.len()) && s.frame_ids.ids_below(s.envs.len()));
+        assert!(
+            s.sparse_keys
+                .all_entries(|e, t, v| env(EnvId(e)) && expr(t) && env(v))
+        );
+        assert!(s.complete_envs.all_entries(|_, e, _| env(EnvId(e))));
+        assert!(
+            s.sparse_envs
+                .iter()
+                .all(|((k, vs), &e)| subst(*k) && env(e) && vs.iter().all(|&(_, v)| value(v)))
+        );
+        assert!(
+            s.proj_apps
+                .iter()
+                .all(|(&(v, e), &r)| value(v) && elim(e) && value(r))
+        );
+        assert!(s.heads.all_entries(|_, l, v| list(List(l)) && value(v)));
+        assert!(s.vars.all_entries(|_, t, v| value(V(t)) && value(v)));
+        assert!(s.sorts.iter().all(|(&l, &v)| level(l) && value(v)));
+        assert!(s.subst_ids.iter().all(|(&(_, l), &k)| list(l) && subst(k)));
+        assert!(
+            s.local_ids
+                .iter()
+                .all(|(&(_, _, t, e), &v)| expr(t) && e.is_none_or(expr) && value(v))
+        );
+        assert!(s.literals.iter().all(|(&e, &v)| expr(e) && value(v)));
+        assert!(
+            s.subst_levels
+                .iter()
+                .all(|(&(k, l), &r)| subst(k) && level(l) && level(r))
+        );
+        assert!(
+            s.subst_lists
+                .iter()
+                .all(|(&(k, l), &r)| subst(k) && list(l) && list(r))
+        );
+        assert!(
+            s.consts
+                .all_entries(|k, e, v| subst(k) && expr(e) && value(v))
+        );
+        assert!(
+            s.const_infer
+                .all_entries(|k, e, (v, l, _)| subst(k) && expr(e) && value(v) && list(l))
+        );
+        for table in [&s.const_types, &s.unfolded] {
+            assert!(table.iter().all(|(&(_, l), &v)| list(l) && value(v)));
+        }
+        assert!(
+            s.rules
+                .iter()
+                .all(|(&(_, e, l), &v)| expr(e) && list(List(l)) && value(v))
+        );
+        assert!(s.infer.all_entries(|e, t, (v, _)| ev(e, t, v)));
+        assert!(s.types.iter().all(|(&a, &b)| value(a) && value(b)));
+        assert!(s.checked.all_entries(|v, _, t| value(V(v)) && value(t)));
+        assert!(
+            s.string_types
+                .iter()
+                .all(|(&(e, _), &v)| expr(e) && value(v))
+        );
+        assert!(s.props.keys().copied().all(value) && s.closed.len() <= s.vals.len());
+        for table in s.equal.iter().chain(&s.unequal).chain(&s.incongruent) {
+            assert!(table.all_entries(|a, b, _| value(V(a)) && value(V(b))));
+        }
+    }
+
     /// Execute the ordinary reduction with its usual exact interning and caches.
     /// A fresh result or a diagnostic can name suffix objects, so it commits
     /// the whole reduction. An old result can retain just the input's WHNF stamp.
@@ -271,6 +444,9 @@ impl Engine<'_> {
             },
         );
         let result = self.whnf_walk(v);
+        if !self.can_reclaim(checkpoint.vals.len(), &result) {
+            self.admission.head = None;
+        }
         self.first_trial_env = NONE;
         if let Ok(out) = &result
             && (out.0 as usize) < checkpoint.vals.len()
@@ -348,12 +524,14 @@ mod tests {
             }
             let values = en.s.vals.len();
             let envs = en.s.envs.len();
+            en.admission.head = Some(name);
             en.in_whnf = true;
             let output = en.scoped_whnf(input).ok().unwrap();
             en.in_whnf = false;
             assert!(matches!(en.view().val(output), Val::Sort(0)));
             assert_eq!(en.whnf(input).ok(), Some(output));
-            assert_eq!(en.trial_evals.len(), 0);
+            assert!(en.trial_evals.is_empty());
+            assert_eq!(en.admission.head, None);
             if old_result {
                 assert_eq!(en.s.vals.len(), values);
                 assert_eq!(en.s.envs.len(), envs);
@@ -367,5 +545,114 @@ mod tests {
                 assert_eq!(en.s.envs.len(), envs + 1);
             }
         }
+    }
+    #[test]
+    fn rollback_preserves_every_old_nat_payload_across_slot_reuse() {
+        let environment = Environment::new();
+        let mut t = Terms::new();
+        let prop = t.node(Node::Sort(0));
+        let temporary = t.node(Node::Nat(Arc::new(123_u32.into())));
+        let seven = t.node(Node::Nat(Arc::new(7_u32.into())));
+        let body = t.node(Node::Let(prop, temporary, seven));
+        let mut en = Engine::new(
+            t,
+            None,
+            None,
+            &environment,
+            Store::default(),
+            vec![],
+            false,
+            false,
+        );
+        let answer = en.nat(7_u32.into());
+        let unrelated = en.nat(99_u32.into());
+        // An old slot can denote a payload independently of the interning hint
+        // that points at the first slot for that number.
+        let alias = en.push(en.view().val(unrelated));
+        let local = en.push_local(prop, Some(body));
+        let v = en.local(local).ok().unwrap();
+        let payloads = en.s.nats.clone();
+        let suffix = en.s.vals.len();
+        en.in_whnf = true;
+        assert_eq!(en.scoped_whnf(v).ok(), Some(answer));
+        en.in_whnf = false;
+        assert_eq!(en.s.nats.len(), payloads.len());
+        assert!(
+            payloads
+                .iter()
+                .zip(&en.s.nats)
+                .all(|(old, kept)| Arc::ptr_eq(old, kept))
+        );
+        assert!(!en.s.nat_ids.contains_key(&123_u32.into()));
+        let replacement = en.nat(456_u32.into());
+        assert_eq!(replacement.0 as usize, suffix);
+        assert!(matches!(en.view().val(replacement), Val::Nat(i) if i as usize == payloads.len()));
+        for v in [unrelated, alias] {
+            assert_eq!(en.view().nat_value(v), Some(&99_u32.into()));
+        }
+        assert_eq!(en.view().nat_value(answer), Some(&7_u32.into()));
+    }
+
+    #[test]
+    fn retained_universe_lists_and_term_roots_survive_reuse_of_suffix_ids() {
+        let mut environment = Environment::new();
+        let mut t = Terms::new();
+        let prop = t.node(Node::Sort(0));
+        let one = t.succ(0);
+        let param = environment.name("u");
+        let u = t.level(Univ::Param(param));
+        let sort_u = t.node(Node::Sort(u));
+        let function_ty = t.node(Node::Pi(sort_u, sort_u));
+        let f = environment.name("f");
+        environment
+            .insert(Decl {
+                name: f,
+                params: vec![param],
+                ty: function_ty,
+                kind: Kind::Axiom,
+                unsafe_: false,
+                partial: false,
+                identity: None,
+            })
+            .unwrap();
+        let head = t.constant(f, &[one]);
+        let application = t.app(head, prop);
+        let body = t.node(Node::Let(sort_u, application, prop));
+        t.freeze();
+        let mut en = Engine::new(
+            t,
+            None,
+            None,
+            &environment,
+            Store::default(),
+            vec![],
+            false,
+            false,
+        );
+        let local = en.push_local(prop, Some(body));
+        let input = en.local(local).ok().unwrap();
+        let output = en.sort(0);
+        let syntax = en.t.checkpoint();
+        let suffix = en.s.vals.len();
+        let initial_apps = en.s.apps.len();
+        assert!(!en.s.const_lists.contains_key(&head));
+        en.in_whnf = true;
+        assert_eq!(en.scoped_whnf(input).ok(), Some(output));
+        en.in_whnf = false;
+        assert_eq!(en.t.checkpoint(), syntax);
+        assert_eq!(en.locals[local as usize].1, Some(body));
+        assert_eq!(en.s.apps.len(), initial_apps);
+        let list = en.s.const_lists[&head];
+        let level = en.s.imported[&one];
+        assert_eq!(en.view().levels(list), &[level]);
+        assert!(en.s.heads.get(pack(f, list.0)).is_none());
+        assert!(en.s.eval.get(pack(ROOT.0, application)).is_none());
+        let replacement = en.nat(11_u32.into());
+        assert_eq!(replacement.0 as usize, suffix);
+        let rebuilt = en.eval(ROOT, application).ok().unwrap();
+        assert!(matches!(en.view().val(rebuilt),
+            Val::Neutral(Head::Const(n,l,_), sp) if n==f && l==list && en.view().args(sp).as_slice()==[output]));
+        assert_eq!(en.whnf(input).ok(), Some(output));
+        en.assert_reduction_roots(syntax);
     }
 }

@@ -136,6 +136,11 @@ impl<T: Copy + Default> Table<T> {
         }
     }
 
+    #[cfg(any(debug_assertions, test))]
+    pub(crate) fn all_entries(&self, valid: impl Fn(u32, u32, T) -> bool) -> bool {
+        self.slots.iter().all(|slot| slot.key == EMPTY || valid(slot.key[0], slot.key[1], slot.value))
+    }
+
     pub fn len(&self) -> usize {
         self.len
     }

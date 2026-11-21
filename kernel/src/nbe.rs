@@ -801,8 +801,7 @@ pub struct Engine<'a> {
     /// Binder depth: every variable in scope has a smaller level.
     d: u32,
     depth: u32,
-    /// The definition whose outer reduction most recently built a large arena suffix.
-    large_reduction: Option<Name>,
+    admission: reduction::Admission,
     in_whnf: bool,
     first_trial_env: u32,
     trial_evals: Vec<reduction::Evaluation>,
@@ -1235,6 +1234,7 @@ impl<'a> Engine<'a> {
             meta: meta.map_or(&[], |b| b.contiguous()),
             t,
             env,
+            admission: reduction::Admission::new(s.vals.len()),
             s,
             params,
             locals: Vec::new(),
@@ -1249,7 +1249,6 @@ impl<'a> Engine<'a> {
             eager: false,
             d: 0,
             depth: 0,
-            large_reduction: None,
             in_whnf: false,
             first_trial_env: NONE,
             trial_evals: Vec::new(),
@@ -2494,26 +2493,37 @@ impl<'a> Engine<'a> {
         }
         self.in_whnf = true;
         let start = self.s.vals.len();
-        let result = if start < 128 * 1024 || self.probe.is_some() {
-            self.whnf_walk(v)
-        } else if let Val::Neutral(Head::Const(name, _, Class::Definition), _) = self.view().val(v) {
-            if self.large_reduction == Some(name)
-                && (256 * 1024..1024 * 1024).contains(&start)
-                && self.s.size() < 160 * 1024 * 1024
-            {
-                self.scoped_whnf(v)
-            } else {
-                let result = self.whnf_walk(v);
-                if self.s.vals.len() - start >= 16 * 1024 {
-                    self.large_reduction = Some(name);
-                }
-                result
-            }
+        let result = if start >= self.admission.observe_at && self.probe.is_none()
+            && let Val::Neutral(Head::Const(name, _, Class::Definition), _) = self.view().val(v)
+        {
+            self.observe_whnf(v, name, start)
         } else {
             self.whnf_walk(v)
         };
         self.in_whnf = false;
         result
+    }
+
+    /// A useful checkpoint saves a substantial suffix and returns into its
+    /// prefix. A large reduction returning a fresh value cannot predict that.
+    #[cold]
+    fn observe_whnf(&mut self, v: V, name: Name, start: usize) -> Result<V> {
+        if self.admission.head == Some(name)
+            && start >= self.admission.observe_at.saturating_add(128 * 1024)
+            && start < 1024 * 1024 && self.s.size() < 160 * 1024 * 1024
+        {
+            return self.scoped_whnf(v);
+        }
+        let result = self.whnf_walk(v);
+        if self.can_reclaim(start, &result) {
+            self.admission.head = Some(name);
+        }
+        result
+    }
+
+    fn can_reclaim(&self, start: usize, result: &Result<V>) -> bool {
+        result.as_ref().is_ok_and(|v| (v.0 as usize) < start)
+            && self.s.vals.len() - start >= (start / 16).max(16 * 1024)
     }
 
     fn whnf_walk(&mut self, v: V) -> Result<V> {

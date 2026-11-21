@@ -84,6 +84,11 @@ impl EnvIndex {
         }
     }
 
+    #[cfg(any(debug_assertions, test))]
+    pub(super) fn ids_below(&self, end: usize) -> bool {
+        self.slots.iter().all(|word| *word == 0 || ((word & self.id_mask) as usize) < end)
+    }
+
     pub(super) fn clear(&mut self) {
         if self.len > 0 {
             self.slots.fill(0);
