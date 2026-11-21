@@ -257,10 +257,7 @@ fn unexpander<H: Host>(h: &mut H, kind: Kind, pat: &Stx, qrhs: &Stx, out: &mut O
     let value = q.fun_pub(x, body);
     let un = h.st().names.of("unexpand");
     let name = super::rules::aux_def_name(h, &[un, c], matches!(kind, Kind::Local));
-    let made = super::rules::elab_def(h, name, "Lean.PrettyPrinter.Unexpander", &value, &Stx::Missing)?;
-    for (d, exported) in made {
-        if d.name == name { out.add_meta_def(h, d, exported) } else { out.add_const(h, d, exported) }
-    }
+    super::rules::elab_def(h, name, "Lean.PrettyPrinter.Unexpander", &value, &Stx::Missing, out)?;
     out.unexpanders.push((c, name, kind));
     Ok(())
 }

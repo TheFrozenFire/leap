@@ -16,7 +16,7 @@ use crate::name::Name;
 use crate::parse::engine::{Ctx, Error, First, PInfo, St};
 use crate::parse::stx::{Info, Stx};
 use crate::parse::tokens::TokenTable;
-use lean_rt::interp::{R, Rt, Trap, trap};
+use lean_rt::interp::{Host, R, Rt, Trap, trap};
 use lean_rt::obj::*;
 use lean_rt::prims::array::mk_array;
 use std::rc::Rc;
@@ -113,7 +113,10 @@ pub fn eval_parser<C: Core>(e: &mut Elab<C>, decl: Name, args: &[O]) -> Result<L
     let m = meta(e)?;
     let rt = &mut m.rt;
     let n = lean_name(&mut rt.host, decl);
-    let f = rt.find(n).filter(|&f| rt.arity(f).is_some()).ok_or_else(|| format!("no IR for parser {}", lean_rt::name::name_string(n)))?;
+    let f = rt.fun_id(n);
+    if rt.arity(f).is_none() && !H::<C>::resolve(rt, f).map_err(msg)? {
+        return Err(format!("no IR for parser {}", lean_rt::name::name_string(n)));
+    }
     let obj = if args.is_empty() {
         let v = rt.call(f, &[]).map_err(msg)? as O;
         inc(v);
