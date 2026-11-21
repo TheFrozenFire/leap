@@ -192,7 +192,7 @@ def infer : InterpM Unit := do
       | .code code => interpCode code
       | .extern .. => updateCurrFnSummary .top
     if (← getFunVal i) != current then
-      dirty := (dirty.insert i).insertMany callers[i]!
+      dirty := dirty.insertMany callers[i]!
 
 end Leap.BranchWorklist
 
