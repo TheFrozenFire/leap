@@ -1,15 +1,23 @@
+import Lean
 import Lake.Load.Workspace
 
 open Lean Lake
 
 /-- Resolve each build target's effective options in the same workspace Lake uses to build it. -/
 unsafe def main (args : List String) : IO Unit := do
-  let [targets] := args | throw <| IO.userError "expected the build module list"
-  initSearchPath (← findSysroot)
+  let [targets, prefix] := args | throw <| IO.userError "expected the build module list and toolchain prefix"
+  let sysroot := System.FilePath.mk prefix
+  initSearchPath (System.FilePath.mk ((← IO.getEnv "LEAN_SYSROOT").getD prefix))
   enableInitializersExecution
   let frontend ← getOptionDecls
-  let (elan?, some lean, lake?) ← findInstall? | throw <| IO.userError "Lean installation not found"
-  let lakeEnv ← (Lake.Env.compute (lake?.getD (.ofLean lean)) lean elan?).toIO IO.userError
+  let elan? ← findElanInstall?
+  let install ← LeanInstall.get sysroot (collocated := true)
+  let lean? ← if (← IO.getEnv "LAKE_OVERRIDE_LEAN").bind envToBool? |>.getD false then
+    findLeanInstall?
+  else
+    pure (some install)
+  let some lean := lean? | throw <| IO.userError "Lean installation not found"
+  let lakeEnv ← (Lake.Env.compute (.ofLean install) lean elan?).toIO IO.userError
   let wsDir ← IO.currentDir
   let (ws?, log) ← (Lake.loadWorkspace { lakeEnv, wsDir }).run?
   let some ws := ws? | throw <| IO.userError s!"could not load Lake workspace {wsDir}: {log}"
