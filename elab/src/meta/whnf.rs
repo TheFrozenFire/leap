@@ -895,7 +895,7 @@ impl Meta {
                 }
                 let r = self.delta_beta(c, us, &args, e)?;
                 self.record_unfold(c);
-                if self.transparency == T::Reducible && self.is_proj_inst(c) {
+                if self.opts.reducible_class_field && self.transparency == T::Reducible && self.is_proj_inst(c) {
                     let (rf, rargs) = self.st.app_args(r);
                     if let E::Proj(_, i, s) = self.st.get(rf) {
                         let s2 = self.with_transparency(T::Instances, |m| m.whnf(s));
@@ -1196,8 +1196,8 @@ impl Meta {
         // Keyed by the configuration, as Lean's `whnf` cache is; under a custom unfolding predicate, not cached.
         // Reduction diagnostics observe when Lean would compute a whnf. Its cache
         // distinguishes the entire Meta configuration, even flags immaterial to the result.
-        let diagnostic = self.opts.diagnostics.then(|| (e, crate::core::Core::meta_config_key(self)));
-        let bits = self.cfg.whnf_bits();
+        let diagnostic = self.opts.diagnostics.then(|| (e, crate::core::Core::meta_config_key(self), self.opts.reducible_class_field));
+        let bits = self.cfg.whnf_bits() | ((!self.opts.reducible_class_field as u32) << 31);
         let variant = bits != 0 || self.can_unfold_custom.is_some() || diagnostic.is_some();
         let use_cache = self.can_unfold_custom.is_none() && if diagnostic.is_some() {
             !self.st.ex.has_mvar(e) && !self.st.ex.has_fvar(e)

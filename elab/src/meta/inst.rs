@@ -11,7 +11,7 @@ use smallvec::SmallVec;
 pub struct Caches {
     pub whnf: super::termcache::TermCache<Expr>,
     /// WHNF under Lean's full configuration, scoped to the command for reduction diagnostics.
-    pub diagnostic_whnf: FxHashMap<(Expr, u64), Expr>,
+    pub diagnostic_whnf: FxHashMap<(Expr, u64, bool), Expr>,
     pub infer: FxHashMap<Expr, Expr>,
     pub const_type: FxHashMap<(Expr, Levels), Expr>,
     pub const_value: FxHashMap<(Name, Levels), Expr>,
@@ -34,7 +34,7 @@ pub struct Caches {
     pub defeq_closed: FxHashMap<super::defeq::DefEqKey, bool>,
     pub closed_stamp: (u64, u64, bool),
     /// Binder comparisons in their local context and configuration, valid while assignments are unchanged.
-    pub binding: FxHashMap<(Expr, Expr, super::Ctx, Transparency, u32, u32, bool), (u64, bool, bool)>,
+    pub binding: FxHashMap<(Expr, Expr, super::Ctx, u64, u32), (u64, bool, bool)>,
     /// Instantiated universe-level lists while assignments are unchanged.
     pub inst_levels: FxHashMap<Levels, (u64, Levels)>,
     pub inst_pos: FxHashMap<Expr, Vec<u32>>,

@@ -726,7 +726,10 @@ fn native_options<C: Core>(rt: &mut Rt<H<C>>, opts: O) -> R<crate::meta::Opts> {
         "maxSynthPendingDepth", "autoImplicit", "relaxedAutoImplicit", "match.ignoreUnusedAlts", "Elab.async",
         "maxHeartbeats", "synthInstance.maxHeartbeats", "backward.inferInstanceAs.wrap.reuseSubInstances",
         "tactic.hygienic", "tactic.simp.trace", "tactic.skipAssignedInstances", "backward.inferInstanceAs.wrap",
-        "backward.inferInstanceAs.wrap.instances", "backward.inferInstanceAs.wrap.data", "autoLift"].iter().enumerate() {
+        "backward.inferInstanceAs.wrap.instances", "backward.inferInstanceAs.wrap.data", "autoLift",
+        "backward.isDefEq.lazyWhnfCore", "backward.isDefEq.lazyProjDelta", "backward.isDefEq.implicitBump",
+        "backward.isDefEq.throwOnStuckAfterApp", "backward.isDefEq.respectTransparency.instanceSearchTypes",
+        "backward.whnf.reducibleClassField", "backward.synthInstance.canonInstances"].iter().enumerate() {
         value.set(key, unsafe { str_ref(array_get(values, i)) });
     }
     dec(values);

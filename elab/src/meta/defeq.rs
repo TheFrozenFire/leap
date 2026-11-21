@@ -220,9 +220,7 @@ impl Meta {
             | (self.eta_struct as u64) << 41
             | (self.at_matcher as u64) << 42
             | (self.allow_level_assign as u64) << 43
-            | (self.opts.respect_transparency as u64) << 44
-            | (self.opts.respect_transparency_types as u64) << 45
-            | (self.opts.lazy_whnf_core as u64) << 46
+            | (self.opts.defeq_options_key() as u64) << 44
     }
     /// Lean's `mkDefEqCacheKey`: the pair in a fixed order, so that `s =?= t` finds `t =?= s`.
     fn defeq_key(&self, t: Expr, s: Expr) -> DefEqKey {
@@ -536,7 +534,7 @@ impl Meta {
                     return Ok(false);
                 }
             } else if self.is_eta_unassigned_mvar(x) || self.is_eta_unassigned_mvar(y) {
-                let ok = if self.opts.respect_transparency {
+                let ok = if self.opts.respect_transparency && (info.bi == BI::Inst || self.opts.implicit_bump) {
                     self.with_at_least(T::Implicit, |m| m.defeq(x, y))?
                 } else {
                     self.defeq(x, y)?
@@ -562,17 +560,23 @@ impl Meta {
                 self.try_synth_pending(x)?;
                 self.try_synth_pending(y)?;
             }
-            let t = if self.opts.respect_transparency { T::Implicit } else { T::Default };
-            if !self.with_at_least(t, |m| m.defeq(x, y))? {
+            let ok = if !self.opts.respect_transparency {
+                self.with_infer_type_config(|m| m.defeq(x, y))?
+            } else if fi[i].bi == BI::Inst || self.opts.implicit_bump {
+                self.with_at_least(T::Implicit, |m| m.defeq(x, y))?
+            } else {
+                self.defeq(x, y)?
+            };
+            if !ok {
                 return Ok(false);
             }
         }
         for i in post_ho {
             let (x, y) = (a1[i], a2[i]);
-            let ok = if self.opts.respect_transparency {
+            let ok = if self.opts.respect_transparency && (fi[i].is_inst || self.opts.implicit_bump) {
                 self.with_at_least(T::Implicit, |m| m.defeq(x, y))?
-            } else if fi[i].is_inst {
-                self.with_at_least(T::Default, |m| m.defeq(x, y))?
+            } else if !self.opts.respect_transparency && fi[i].is_inst {
+                self.with_infer_type_config(|m| m.defeq(x, y))?
             } else {
                 self.defeq(x, y)?
             };
@@ -586,7 +590,7 @@ impl Meta {
     // Binders.
 
     fn defeq_binding(&mut self, a: Expr, b: Expr) -> R<bool> {
-        let key = (a, b, self.lctx, self.transparency, self.cfg.bits() | (self.allow_level_assign as u32) << 31, self.depth, self.at_matcher);
+        let key = (a, b, self.lctx, self.defeq_config_key(), self.depth);
         self.sync_reducibility();
         if let Some(&(epoch, r, let_mvar)) = self.caches.binding.get(&key)
             && epoch == self.assign_epoch
@@ -651,7 +655,7 @@ impl Meta {
     pub(crate) fn check_types_and_assign(&mut self, mvar: Expr, v: Expr) -> R<bool> {
         let E::MVar(m) = self.st.get(mvar) else { return Ok(false) };
         let mt = self.mvars[m as usize].ty;
-        if self.mvars[m as usize].instance_typed {
+        if self.opts.respect_instance_search_types && self.mvars[m as usize].instance_typed {
             // The value must have the instance's type up to instances transparency, or be the synthesized
             // instance (`backward.isDefEq.respectTransparency.instanceSearchTypes`).
             let v = self.instantiate_mvars(v);
@@ -673,8 +677,11 @@ impl Meta {
             });
         }
         let vt = self.infer(v)?;
-        let t = if self.respect_transparency_at_types() { T::Implicit } else { T::Default };
-        let ok = self.with_at_least(t, |me| me.defeq(mt, vt))?;
+        let ok = if self.respect_transparency_at_types() {
+            self.with_at_least(T::Implicit, |me| me.defeq(mt, vt))?
+        } else {
+            self.with_infer_type_config(|me| me.defeq(mt, vt))?
+        };
         if ok {
             if !self.is_assigned(m) {
                 self.assign(m, v);
@@ -2340,7 +2347,7 @@ impl Meta {
             (E::Proj(m, i, a), E::Proj(n, j, b)) => {
                 let from_class = self.info.is_class(m);
                 let go = |me: &mut Self| -> R<bool> {
-                    if me.cfg.in_tc {
+                    if me.cfg.in_tc || !me.opts.lazy_proj_delta {
                         Ok(i == j && m == n && me.defeq(a, b)?)
                     } else if i == j && m == n {
                         me.proj_delta(a, b, i)
@@ -2506,6 +2513,16 @@ impl Meta {
     }
 
     fn app_fallback(&mut self, t: Expr, s: Expr) -> R<bool> {
+        if self.opts.throw_on_stuck_after_app {
+            if self.on_failure(t, s)? {
+                return Ok(true);
+            }
+            return match self.late_special(t, s)? {
+                LB::True => Ok(true),
+                LB::False => Ok(false),
+                LB::Undef => self.on_failure(t, s),
+            };
+        }
         let saved = self.save();
         let r = match self.on_failure(t, s) {
             Ok(b) => Some(b),
