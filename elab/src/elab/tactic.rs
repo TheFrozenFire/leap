@@ -2186,7 +2186,7 @@ impl<C: Core> Elab<C> {
                 for &eqn in &eqns {
                     let mut eq = me.ds_cident(eqn);
                     eq.1 = id.synth_info();
-                    if me.backtracking(gs, |me, gs| one(me, &eq, symm, gs)).is_ok() {
+                    if me.backtracking(gs, |me, gs| me.without_recover(|me| one(me, &eq, symm, gs))).is_ok() {
                         return Ok(());
                     }
                 }
@@ -2226,8 +2226,7 @@ impl<C: Core> Elab<C> {
     /// Elaborate the rule in the target's context. Only holes created while elaborating this rule become goals.
     pub(super) fn elab_rewrite(&mut self, g: u32, e: Expr, rule: &Syntax, symm: bool, cfg: &RewriteConfig) -> R<(Expr, Expr, Goals)> {
         let mark = self.m.num_mvars() as u32;
-        let term = self.with_synthesize_partial(|me| me.elab_term(rule, None, true, true))?;
-        let term = self.m.instantiate_mvars(term);
+        let term = self.elab_tactic_term(rule, None, Postpone::Yes)?;
         if self.has_synthetic_sorry(term) { return Err(Ex::AbortTactic); }
         if self.m.occurs_mvar(g, term) {
             return self.with_ref(rule, |me| {
