@@ -21,10 +21,10 @@ pub struct State {
     alpha_keys: super::termcache::ShapeKeys<true>,
     /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
     /// trying order), by class and number of arguments; valid for one instance scope.
-    pub(crate) star_insts: FxHashMap<(Name, usize), Rc<(Vec<Cand>, bool)>>,
+    pub(crate) star_insts: FxHashMap<((Name, usize), bool), Rc<(Vec<Cand>, bool)>>,
     /// The global candidates of an instantiated goal; instance search treats metavariables as
     /// wildcards, so retrieval depends only on the goal. Valid for one instance scope.
-    goal_insts: FxHashMap<Expr, Rc<(Vec<Cand>, bool)>>,
+    goal_insts: FxHashMap<(Expr, bool), Rc<(Vec<Cand>, bool)>>,
 }
 
 impl State {
@@ -790,7 +790,8 @@ impl Meta {
             let Some(class) = self.is_class(body) else {
                 return Err(Ex::Error("type class instance expected".into()));
             };
-            let cands = match self.star_key(body) {
+            let reducible_class_field = self.opts.reducible_class_field;
+            let cands = match self.star_key(body).map(|key| (key, reducible_class_field)) {
                 Some(k) => match self.synth.star_insts.get(&k) {
                     Some(c) => c.clone(),
                     None => {
@@ -801,11 +802,12 @@ impl Meta {
                 },
                 None => {
                     debug_assert!(self.cfg.stuck_ex);
-                    let key = self.instantiate_mvars(body);
+                    let body = self.instantiate_mvars(body);
+                    let key = (body, reducible_class_field);
                     match self.synth.goal_insts.get(&key) {
                         Some(c) => c.clone(),
                         None => {
-                            let c = Rc::new(self.global_candidates(key)?);
+                            let c = Rc::new(self.global_candidates(body)?);
                             self.synth.goal_insts.insert(key, c.clone());
                             c
                         }
