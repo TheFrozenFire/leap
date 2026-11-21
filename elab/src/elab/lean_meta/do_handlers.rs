@@ -1,5 +1,5 @@
 //! Run source-defined do element handlers with the enclosing term elaborator's state.
-use super::{Elab, Meta, MetaHost, boundary, env, frame, register_pending, syntax};
+use super::{Elab, InternalException, Meta, MetaHost, StructuredMessage, boundary, env, frame, register_pending, syntax};
 use crate::core::Core;
 use crate::elab::do_elab::ControlInfo;
 use crate::expr::Expr;
@@ -44,13 +44,8 @@ impl<C: Core> Elab<C> {
         let trap = |Trap(s)| Ex::error(s);
         let result = (|| {
             let stx = syntax::to_lean(&mut rt.host, reference);
-            let mut terms = roots.to_vec();
-            for id in self.m.ctx_fvars(ctx) {
-                let d = self.m.fdecl(id);
-                terms.extend(std::iter::once(d.ty).chain(d.val).filter(|&e| self.m.st_ref().ex.has_any_mvar(e)));
-            }
             let epoch0 = rt.host.exts.epoch;
-            let spec = frame::Owned(frame::spec(rt, frame::FrameIn { lctx: ctx, roots: &terms, ref_stx: stx, command: false }).map_err(trap)?);
+            let spec = frame::Owned(frame::spec(rt, frame::FrameIn { lctx: ctx, roots, ref_stx: stx, command: false }).map_err(trap)?);
             let mark = rt.host.term_states.roots();
             let out = run(rt, spec.0);
             rt.host.term_states.end_roots(mark);
@@ -59,21 +54,31 @@ impl<C: Core> Elab<C> {
             let levels = unsafe { ctor_get(ran.out.0, frame::OUT_LEVEL_NAMES) };
             self.level_names = frame::decode_levels(rt, levels);
             register_pending(rt, unsafe { ctor_get(ran.out.0, frame::OUT_PENDING) }).map_err(trap)?;
-            let value = ran.result.map_err(|ex| match ex {
-                frame::Thrown::Postpone => Ex::Postpone,
-                frame::Thrown::Stuck => Ex::Stuck,
-                frame::Thrown::Abort => Ex::Abort,
-                frame::Thrown::AbortTactic => Ex::AbortTactic,
-                frame::Thrown::AutoBound(n) => Ex::AutoBound(n),
-                frame::Thrown::Error(text) => {
-                    let orig = unsafe { ctor_get(ctor_get(ctor_get(ran.out.0, 0), 0), 0) };
-                    let mut msg = crate::meta::ErrMsg::from(text);
-                    msg.set_ref(&syntax::of_lean(&mut rt.host, orig));
-                    Ex::Error(msg)
+            match ran.result {
+                Ok(value) => decode(rt, value).map_err(trap),
+                Err(kind) => {
+                    let exception = unsafe { ctor_get(ctor_get(ran.out.0, 0), 0) };
+                    Err(match kind {
+                        frame::Thrown::Postpone => Ex::Postpone,
+                        frame::Thrown::Stuck => Ex::Stuck,
+                        frame::Thrown::Abort => Ex::Abort,
+                        frame::Thrown::AbortTerm => Ex::AbortTerm,
+                        frame::Thrown::AbortTactic => Ex::AbortTactic,
+                        frame::Thrown::AutoBound(n) => Ex::AutoBound(n),
+                        frame::Thrown::Error(text) => {
+                            let (reference, data) = unsafe { (ctor_get(exception, 0), ctor_get(exception, 1)) };
+                            let data = StructuredMessage::retained(rt, data).map_err(trap)?;
+                            let mut msg = crate::meta::ErrMsg::from(text).with_structure(data);
+                            msg.set_ref(&syntax::of_lean(&mut rt.host, reference));
+                            Ex::Error(msg)
+                        }
+                        other => Ex::Internal(InternalException {
+                            name: super::thrown_message(rt, other),
+                            value: env::State(env::retain_value(rt, exception).map_err(trap)?),
+                        }),
+                    })
                 }
-                other => Ex::error(super::thrown_message(rt, other)),
-            })?;
-            decode(rt, value).map_err(trap)
+            }
         })();
         self.m.set_lctx(ctx);
         self.m.set_transparency(transparency);
