@@ -1,7 +1,7 @@
 //! References, thunks, tasks, `IO` and the rest of the runtime the meta code reaches.
 //!
-//! Ready tasks run eagerly; continuations of unresolved promises run when their result is forced. `IO` actions take the
-//! world token (an erased argument) and return `EST.Out.ok a` (tag 0) or `EST.Out.error e` (tag 1);
+//! `IO` actions take the world token (an erased argument) and return `EST.Out.ok a` (tag 0) or
+//! `EST.Out.error e` (tag 1);
 //! `BaseIO` actions, which cannot fail, return their value directly.
 use super::num::mk_nat_u64;
 use crate::interp::{Host, R, Rt};

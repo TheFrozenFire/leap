@@ -32,8 +32,16 @@ fn me<H: Host>(rt: &mut Rt<H>) -> usize {
 /// Wait until something wakes the running task, as one of `m`'s waiters.
 fn wait_on<H: Host>(rt: &mut Rt<H>, m: Ref) -> R<()> {
     let f = running(rt);
-    rt.tasks.sync.0.entry(m.raw() as usize).or_default().push_back(f);
-    block(rt)
+    let address = m.raw() as usize;
+    rt.tasks.sync.0.entry(address).or_default().push_back(f);
+    let result = block(rt);
+    if let Some(waiters) = rt.tasks.sync.0.get_mut(&address) {
+        waiters.retain(|&waiting| waiting != f);
+        if waiters.is_empty() {
+            rt.tasks.sync.0.remove(&address);
+        }
+    }
+    result
 }
 /// Wake the first task waiting on `m`, or all of them.
 fn wake_waiting<H: Host>(rt: &mut Rt<H>, m: Ref, all: bool) {

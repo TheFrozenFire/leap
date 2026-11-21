@@ -2287,6 +2287,70 @@ mod tests {
         crate::obj::set_heartbeats(original);
     }
 
+    #[test]
+    fn task_scheduler_orders_ready_tasks_by_priority() {
+        use crate::tasks::{io_as_task, io_wait};
+        use std::cell::RefCell;
+
+        thread_local! { static ORDER: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) }; }
+
+        fn record(_: &mut Rt<TestHost>, args: &[u64]) -> R<u64> {
+            let id = unbx(args[0] as O);
+            ORDER.with(|order| order.borrow_mut().push(id));
+            Ok(bx(id) as u64)
+        }
+
+        let mut rt = Rt::new(TestHost);
+        rt.prim("record_task_order", record, Own::Decl);
+        let f = named(&mut rt, "record_task_order");
+        rt.fns[f as usize].head = Some(DeclHead {
+            name: rt.fns[f as usize].name,
+            params: (0..2).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(),
+            ret: Ty::TObject, ext: None, body: bx(0),
+        }.into());
+        let tasks = [1, 8, 3, 8, 9].into_iter().enumerate().map(|(id, priority)| {
+            let closure = unsafe {
+                let closure = alloc_closure(f as usize, 2, 1);
+                *closure_args(closure) = bx(id);
+                closure
+            };
+            (io_as_task().imp)(&mut rt, &[0, closure as u64, bx(priority) as u64, 0]).unwrap()
+        }).collect::<Vec<_>>();
+
+        // The dedicated action ran without a scheduling point in the creator.
+        ORDER.with(|order| assert_eq!(*order.borrow(), [4]));
+        for (id, task) in tasks.into_iter().enumerate() {
+            assert_eq!((io_wait().imp)(&mut rt, &[0, task, 0]).unwrap(), bx(id) as u64);
+        }
+        // Waiting on the low-priority task does not make it jump the queue.
+        ORDER.with(|order| assert_eq!(*order.borrow(), [4, 1, 3, 2, 0]));
+    }
+
+    #[test]
+    fn task_scheduler_polls_uv_during_blocking_io_with_no_other_fiber() {
+        use crate::prims::uv::{self, ffi::*};
+        use std::sync::mpsc::{Sender, channel};
+        use std::time::Duration;
+
+        extern "C" fn signal(handle: *mut uv_handle_t) {
+            let sender = unsafe { Box::from_raw(uv_handle_get_data(handle).cast::<Sender<()>>()) };
+            let _ = sender.send(());
+            uv::close(handle);
+        }
+
+        let mut rt = Rt::new(TestHost);
+        let (sender, receiver) = channel();
+        let timer = uv::alloc_handle(UV_TIMER);
+        unsafe {
+            assert_eq!(uv_timer_init(uv::uv_loop(), timer), 0);
+            uv_handle_set_data(timer, Box::into_raw(Box::new(sender)).cast());
+            assert_eq!(uv_timer_start(timer, signal, 1, 0), 0);
+        }
+        let result = crate::tasks::blocking(&mut rt, move || receiver.recv_timeout(Duration::from_secs(2)));
+        while uv::run_once(&mut rt).unwrap() {}
+        assert!(result.unwrap().is_ok());
+    }
+
     fn named<H: Host>(rt: &mut Rt<H>, s: &str) -> u32 {
         rt.fun_id(crate::name::mk_name_str(bx(0), s))
     }

@@ -16,25 +16,41 @@ use crate::obj::*;
 use crate::typed::Erased;
 use std::ffi::{CStr, CString};
 use std::io::Write;
+use std::sync::Arc;
 
 pub const K_HANDLE: usize = 200;
 
 /// What a handle reads or writes.
-pub enum Handle {
+enum Handle {
     /// The process's standard output or error (file descriptor 1 or 2), written through Rust's.
     Std(i32),
     /// A C stream: a file, a pipe to or from a child, or the process's standard input.
-    File(*mut libc::FILE),
+    File(Arc<FileStream>),
 }
 
-impl Drop for Handle {
+/// Owned C stdio stream. libc serializes access to a FILE, and each I/O worker holds the stream
+/// alive until its call returns.
+struct FileStream(*mut libc::FILE);
+
+unsafe impl Send for FileStream {}
+unsafe impl Sync for FileStream {}
+
+impl FileStream {
+    fn as_ptr(&self) -> *mut libc::FILE {
+        self.0
+    }
+}
+
+impl Drop for FileStream {
     fn drop(&mut self) {
-        if let Handle::File(fp) = *self {
-            if fp != unsafe { stdin } {
-                unsafe { libc::fclose(fp) };
-            }
+        if !self.0.is_null() && self.0 != unsafe { stdin } {
+            unsafe { libc::fclose(self.0) };
         }
     }
+}
+
+fn file_handle(fp: *mut libc::FILE) -> Handle {
+    Handle::File(Arc::new(FileStream(fp)))
 }
 
 unsafe extern "C" {
@@ -319,13 +335,13 @@ fn wrap(h: Handle) -> O {
     }
     unsafe { alloc_external_owned(K_HANDLE, Box::into_raw(Box::new(h)) as usize, finalize) }
 }
-fn handle<'a>(h: Ref<'a>) -> &'a mut Handle {
-    unsafe { &mut *(external_data(h.raw()) as *mut Handle) }
+fn handle<'a>(h: Ref<'a>) -> &'a Handle {
+    unsafe { &*(external_data(h.raw()) as *const Handle) }
 }
 /// The C stream of handle `h`, or the error of a handle that has none (the standard output and error).
-fn stream(h: Ref) -> Result<*mut libc::FILE, R<Obj>> {
+fn stream(h: Ref) -> Result<Arc<FileStream>, R<Obj>> {
     match handle(h) {
-        Handle::File(fp) => Ok(*fp),
+        Handle::File(fp) => Ok(Arc::clone(fp)),
         Handle::Std(_) => Err(fail(io_error(libc::EBADF, None))),
     }
 }
@@ -355,15 +371,23 @@ crate::prim! {
             3 => (libc::O_RDWR, c"r+"),
             _ => (libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND, c"a"),
         };
-        let fd = unsafe { libc::open(p.as_ptr(), flags | libc::O_CLOEXEC, 0o666) };
-        if fd == -1 {
-            return os_fail(Some(path));
+        let stream = crate::tasks::blocking(rt, move || {
+            let fd = unsafe { libc::open(p.as_ptr(), flags | libc::O_CLOEXEC, 0o666) };
+            if fd == -1 {
+                return Err(errno());
+            }
+            let fp = unsafe { libc::fdopen(fd, fmode.as_ptr()) };
+            if fp.is_null() {
+                let error = errno();
+                unsafe { libc::close(fd) };
+                return Err(error);
+            }
+            Ok(FileStream(fp))
+        })?;
+        match stream {
+            Ok(stream) => ok(wrap(Handle::File(Arc::new(stream)))),
+            Err(error) => fail(io_error(error, Some(path))),
         }
-        let fp = unsafe { libc::fdopen(fd, fmode.as_ptr()) };
-        if fp.is_null() {
-            return os_fail(Some(path));
-        }
-        ok(wrap(Handle::File(fp)))
     }
 }
 /// Write `b` to handle `h`.
@@ -378,9 +402,9 @@ fn write_bytes<H: Host>(rt: &mut Rt<H>, h: Ref, b: &[u8]) -> R<Obj> {
             }
         }
         Handle::File(fp) => {
-            let (fp, b) = (*fp as usize, b.to_vec());
+            let (fp, b) = (Arc::clone(fp), b.to_vec());
             let (m, n, e) = crate::tasks::blocking(rt, move || {
-                let m = unsafe { libc::fwrite(b.as_ptr() as *const libc::c_void, 1, b.len(), fp as *mut libc::FILE) };
+                let m = unsafe { libc::fwrite(b.as_ptr() as *const libc::c_void, 1, b.len(), fp.as_ptr()) };
                 (m, b.len(), errno())
             })?;
             if m == n { unit() } else { fail(io_error(e, None)) }
@@ -414,8 +438,8 @@ crate::prim! {
                 }
             }
             Handle::File(fp) => {
-                let fp = *fp as usize;
-                let (r, e) = crate::tasks::blocking(rt, move || (unsafe { libc::fflush(fp as *mut libc::FILE) }, errno()))?;
+                let fp = Arc::clone(fp);
+                let (r, e) = crate::tasks::blocking(rt, move || (unsafe { libc::fflush(fp.as_ptr()) }, errno()))?;
                 if r == 0 { unit() } else { fail(io_error(e, None)) }
             }
         }
@@ -428,9 +452,8 @@ crate::prim! {
         if n == 0 {
             return ok(mk_byte_array(&[]));
         }
-        let fp = fp as usize;
         let (buf, eof, e) = crate::tasks::blocking(rt, move || {
-            let fp = fp as *mut libc::FILE;
+            let fp = fp.as_ptr();
             let mut buf = vec![0u8; n];
             let m = unsafe { libc::fread(buf.as_mut_ptr() as *mut libc::c_void, 1, n, fp) };
             buf.truncate(m);
@@ -449,9 +472,9 @@ crate::prim! {
 crate::prim! {
     /// `IO.FS.Handle.getLine (h : @&)`: the next line with its newline, empty at the end.
     pub(crate) fn get_line(rt, h: Ref, _w: Erased) -> Obj {
-        let fp = stream!(h) as usize;
+        let fp = stream!(h);
         let (bytes, failed) = crate::tasks::blocking(rt, move || {
-            let fp = fp as *mut libc::FILE;
+            let fp = fp.as_ptr();
             let mut line: *mut libc::c_char = std::ptr::null_mut();
             let mut cap = 0usize;
             let n = unsafe { libc::getline(&mut line, &mut cap, fp) };
@@ -473,7 +496,7 @@ crate::prim! {
     pub(crate) fn is_tty(rt, h: Ref, _w: Erased) -> bool {
         let fd = match handle(h) {
             Handle::Std(fd) => *fd,
-            Handle::File(fp) => unsafe { libc::fileno(*fp) },
+            Handle::File(fp) => unsafe { libc::fileno(fp.as_ptr()) },
         };
         Ok(unsafe { libc::isatty(fd) } == 1)
     }
@@ -482,24 +505,34 @@ crate::prim! {
     /// `IO.FS.Handle.rewind (h : @&)`.
     pub(crate) fn rewind(rt, h: Ref, _w: Erased) -> Obj {
         let fp = stream!(h);
-        status(unsafe { libc::fseek(fp, 0, libc::SEEK_SET) }, None)
+        let (result, error) = crate::tasks::blocking(rt, move || {
+            (unsafe { libc::fseek(fp.as_ptr(), 0, libc::SEEK_SET) }, errno())
+        })?;
+        if result == 0 { unit() } else { fail(io_error(error, None)) }
     }
 }
 crate::prim! {
     /// `IO.FS.Handle.truncate (h : @&)`: cut the file at the current position.
     pub(crate) fn truncate(rt, h: Ref, _w: Erased) -> Obj {
         let fp = stream!(h);
-        status(unsafe { libc::ftruncate(libc::fileno(fp), libc::ftello(fp)) }, None)
+        let (result, error) = crate::tasks::blocking(rt, move || {
+            let fp = fp.as_ptr();
+            (unsafe { libc::ftruncate(libc::fileno(fp), libc::ftello(fp)) }, errno())
+        })?;
+        if result == 0 { unit() } else { fail(io_error(error, None)) }
     }
 }
 /// `flock` of handle `h`'s file with operation `op`: its result and `errno`.
 fn flock<H: Host>(rt: &mut Rt<H>, h: Ref, op: i32) -> Result<(i32, i32), R<Obj>> {
-    let fd = unsafe { libc::fileno(stream(h)?) };
+    let fp = stream(h)?;
+    let apply = move || {
+        let fd = unsafe { libc::fileno(fp.as_ptr()) };
+        (unsafe { libc::flock(fd, op) }, errno())
+    };
     if op & libc::LOCK_NB != 0 || op == libc::LOCK_UN {
-        let r = unsafe { libc::flock(fd, op) };
-        return Ok((r, errno()));
+        return Ok(apply());
     }
-    crate::tasks::blocking(rt, move || (unsafe { libc::flock(fd, op) }, errno())).map_err(Err)
+    crate::tasks::blocking(rt, apply).map_err(Err)
 }
 crate::prim! {
     /// `IO.FS.Handle.lock (h : @&) (exclusive)`.
@@ -538,7 +571,7 @@ fn std_stream<H: Host>(rt: &mut Rt<H>, fd: i32) -> R<Obj> {
     if let Some(s) = &rt.io.streams[fd as usize] {
         return Ok(s.clone());
     }
-    let h = wrap(if fd == 0 { Handle::File(unsafe { stdin }) } else { Handle::Std(fd) });
+    let h = wrap(if fd == 0 { file_handle(unsafe { stdin }) } else { Handle::Std(fd) });
     let of_handle = rt.find_str("IO.FS.Stream.ofHandle").ok_or_else(|| crate::interp::Trap("IO.FS.Stream.ofHandle is not loaded".into()))?;
     let s = unsafe { Obj::from_raw(rt.call(of_handle, &[h as u64])? as O) };
     rt.io.streams[fd as usize] = Some(s.clone());
@@ -770,7 +803,7 @@ crate::prim! {
         let fp = unsafe { libc::fdopen(fd, c"r+".as_ptr()) };
         unsafe {
             let pair = alloc_ctor(0, 2, 0);
-            ctor_set(pair, 0, wrap(Handle::File(fp)));
+            ctor_set(pair, 0, wrap(file_handle(fp)));
             ctor_set(pair, 1, mk_string_from_bytes(t.as_bytes()));
             ok(pair)
         }
@@ -995,7 +1028,7 @@ crate::prim! {
                 if let Some(p) = p {
                     let (theirs, mine, mode) = if fd == 0 { (p[0], p[1], c"w") } else { (p[1], p[0], c"r") };
                     libc::close(theirs);
-                    ours[fd] = wrap(Handle::File(libc::fdopen(mine, mode.as_ptr())));
+                    ours[fd] = wrap(file_handle(libc::fdopen(mine, mode.as_ptr())));
                 }
             }
             rt.io.children.push((pid as u32, counter));

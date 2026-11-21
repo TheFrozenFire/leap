@@ -10,6 +10,7 @@ pub type uv_stream_t = c_void;
 
 // `uv_handle_type`.
 pub const UV_TCP: c_int = 12;
+pub const UV_ASYNC: i32 = 1;
 pub const UV_TIMER: c_int = 13;
 pub const UV_UDP: c_int = 15;
 pub const UV_SIGNAL: c_int = 16;
@@ -154,8 +155,6 @@ unsafe extern "C" {
     pub fn uv_handle_size(t: c_int) -> size_t;
     pub fn uv_req_size(t: c_int) -> size_t;
     pub fn uv_close(h: *mut uv_handle_t, cb: Option<uv_close_cb>);
-    pub fn uv_ref(h: *mut uv_handle_t);
-    pub fn uv_unref(h: *mut uv_handle_t);
     pub fn uv_async_init(l: *mut uv_loop_t, h: *mut uv_handle_t, cb: uv_async_cb) -> c_int;
     pub fn uv_async_send(h: *mut uv_handle_t) -> c_int;
     pub fn uv_is_closing(h: *const uv_handle_t) -> c_int;

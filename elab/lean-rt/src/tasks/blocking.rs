@@ -1,78 +1,66 @@
-//! Blocking system calls (reading a pipe, waiting for a child, taking a file lock) without stalling the other tasks:
-//! the call runs on a thread of its own, touching no Lean object, while the task that made it waits; the call's end
-//! wakes the event loop through a libuv async handle, which wakes the task.
+//! Blocking system calls run off the scheduler thread, touching only OS handles and Rust data.
+//! Each call owns a libuv async handle that keeps the loop alive until the call signals completion.
 use super::{block, running, wake};
-use crate::interp::{Host, R, Rt};
-use crate::prims::uv::ffi::*;
+use crate::interp::{Host, R, Rt, trap};
+use crate::prims::uv::{self, ffi::*};
 use std::ffi::c_void;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}};
 
-/// The fibers whose calls ended, filled by the calls' threads.
-static ENDED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
-
-/// The async handle the calls' threads signal, once made, and the number of calls running.
-#[derive(Default)]
-pub(crate) struct Completions {
-    handle: Option<usize>,
-    running: usize,
+struct Completion {
+    fiber: usize,
+    request: usize,
 }
 
-extern "C" fn on_ended<H: Host>(_h: *mut c_void) {
-    let ended = std::mem::take(&mut *ENDED.lock().unwrap());
-    crate::prims::uv::in_callback::<H>(|rt| {
-        for f in ended {
-            wake(rt, f);
+extern "C" fn on_ended<H: Host>(handle: *mut c_void) {
+    let completion = unsafe { Box::from_raw(uv_handle_get_data(handle).cast::<Completion>()) };
+    uv::close(handle);
+    uv::in_callback::<H>(|rt| {
+        let fibers = &mut rt.tasks.sched.fibers;
+        if let Some(Some(fiber)) = fibers.get_mut(completion.fiber)
+            && fiber.io_request == Some(completion.request)
+        {
+            fiber.io_request = None;
+            wake(rt, completion.fiber);
         }
         Ok(())
     });
 }
 
-/// The async handle, which keeps the loop alive only while calls run.
-fn handle<H: Host>(rt: &mut Rt<H>) -> *mut c_void {
-    if let Some(h) = rt.tasks.blocking.handle {
-        return h as *mut c_void;
-    }
-    // `UV_ASYNC`.
-    let h = crate::prims::uv::alloc_handle(1);
-    unsafe {
-        uv_async_init(crate::prims::uv::uv_loop(), h, on_ended::<H>);
-        uv_unref(h);
-    }
-    rt.tasks.blocking.handle = Some(h as usize);
-    h
-}
-
-/// `f()`, a blocking call: in place when no other task could run meanwhile, otherwise on a thread of its own while
-/// the running task waits.
+/// Run a blocking call while the event loop and other tasks can make progress.
 pub fn blocking<H: Host, T: Send + 'static>(rt: &mut Rt<H>, f: impl FnOnce() -> T + Send + 'static) -> R<T> {
-    if rt.tasks.alone() {
-        return Ok(f());
-    }
-    let h = handle(rt) as usize;
+    static NEXT_REQUEST: AtomicUsize = AtomicUsize::new(0);
+    let request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
     let fiber = running(rt);
-    let slot: Arc<Mutex<Option<T>>> = Arc::new(Mutex::new(None));
-    let out = slot.clone();
-    if rt.tasks.blocking.running == 0 {
-        unsafe { uv_ref(h as *mut c_void) };
+    let handle = uv::alloc_handle(UV_ASYNC);
+    let status = unsafe { uv_async_init(uv::uv_loop(), handle, on_ended::<H>) };
+    if status != 0 {
+        uv::free_handle(handle);
+        return trap(format!("initializing blocking I/O notification: {status}"));
     }
-    rt.tasks.blocking.running += 1;
-    std::thread::spawn(move || {
-        let v = f();
-        *out.lock().unwrap() = Some(v);
-        ENDED.lock().unwrap().push(fiber);
-        unsafe { uv_async_send(h as *mut c_void) };
-    });
-    let r = loop {
-        if let Some(v) = slot.lock().unwrap().take() {
-            break Ok(v);
-        }
-        if let Err(e) = block(rt) {
-            break Err(e);
-        }
-    };
-    rt.tasks.blocking.running -= 1;
-    if rt.tasks.blocking.running == 0 {
-        unsafe { uv_unref(h as *mut c_void) };
+    let completion = Box::into_raw(Box::new(Completion { fiber, request }));
+    unsafe { uv_handle_set_data(handle, completion.cast()) };
+    let result = Arc::new(Mutex::new(None));
+    let output = Arc::clone(&result);
+    let handle_address = handle as usize;
+    if let Err(error) = std::thread::Builder::new().spawn(move || {
+        let value = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+        *output.lock().unwrap() = Some(value);
+        unsafe { uv_async_send(handle_address as *mut c_void) };
+    }) {
+        drop(unsafe { Box::from_raw(completion) });
+        uv::close(handle);
+        return trap(format!("starting blocking I/O worker: {error}"));
     }
-    r
+    rt.tasks.sched.fibers[fiber].as_mut().unwrap().io_request = Some(request);
+    while rt.tasks.sched.fibers[fiber].as_ref().unwrap().io_request.is_some() {
+        if let Err(error) = block(rt) {
+            rt.tasks.sched.fibers[fiber].as_mut().unwrap().io_request = None;
+            return Err(error);
+        }
+    }
+    let result = result.lock().unwrap().take().expect("the I/O worker published its result");
+    match result {
+        Ok(value) => Ok(value),
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
 }
