@@ -1032,6 +1032,8 @@ def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Uni
       | .heq => "heq"
       | .subsingletonInst => "subsingletonInst"
     o.emit [("congrKinds", nameToJson n), ("kinds", toJson kinds)]
+  for n in Meta.recExt.getModuleEntries env i do
+    o.emit [("recursive", nameToJson n)]
   for (n, info) in Meta.funIndInfoExt.getModuleEntries env i do
     let params := info.params.map fun k => match k with
       | .dropped => "dropped"

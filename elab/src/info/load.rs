@@ -377,6 +377,7 @@ impl Info {
             Record::Tag(tag, name) => {
                 let name = *name;
                 match tag {
+                    Tag::Recursive => { self.recursive.insert(name); }
                     Tag::WfRec => { self.wf_rec.insert(name); }
                     Tag::PartialFixpoint => { self.partial_fixpoint.insert(name); }
                     Tag::Defeq => { self.defeq.insert(name); }
@@ -574,6 +575,7 @@ impl Clone for Info {
             aliases: self.aliases.clone(),
             protected: self.protected.clone(),
             namespaces: self.namespaces.clone(),
+            recursive: self.recursive.clone(),
             structural_rec: self.structural_rec.clone(),
             custom_eliminators: self.custom_eliminators.clone(),
             ext_theorems: self.ext_theorems.clone(),
