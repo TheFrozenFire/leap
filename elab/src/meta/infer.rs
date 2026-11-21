@@ -242,7 +242,7 @@ impl Meta {
         let t = self.whnf(t);
         let (tf, targs) = self.st.app_args(t);
         let invalid = |me: &mut Self| {
-            use super::MessagePart::{Indent, Text};
+            use super::msg_data::MsgData::{Indent, Text};
             let projection = me.st.mk(E::Proj(s, i, x));
             let parts = vec![Text("invalid projection".into()), Indent(projection), Text("\nfrom type".into()), Indent(t)];
             Ex::Error(me.message_from_parts(parts))
