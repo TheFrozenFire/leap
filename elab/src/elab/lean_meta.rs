@@ -232,7 +232,7 @@ pub struct MetaHost<C: Core> {
     realizations_off: std::rc::Rc<Vec<crate::name::Name>>,
     /// The tasks running (`Host::task_begin`), each with the declaration's auxiliary declarations, cached lemmas and
     /// name generator as it began, and the parent's heartbeat budgets for scheduled tasks.
-    tasks: Vec<(usize, usize, usize, usize, Vec<usize>, Option<crate::meta::Heartbeats>)>,
+    tasks: Vec<TaskMark>,
     /// The environments of the `evalConst`s running, innermost last: where the IR of a function the runtime lacks
     /// is found (`Host::resolve`).
     eval_envs: Vec<O>,
@@ -291,12 +291,16 @@ impl<C: Core> MetaHost<C> {
     }
 }
 
+/// What a task began with ([`Host::task_begin`]): the lengths of the auxiliary declarations, lemmas and matchers, the
+/// name generator's index and parents, and the heartbeats it replaced.
+type TaskMark = (usize, usize, usize, usize, Vec<usize>, Option<crate::meta::Heartbeats>);
+
 impl<C: Core> Host for MetaHost<C> {
     fn cell_context(rt: &mut Rt<Self>) -> usize { env::cell_context(rt) }
     /// Printed output goes into the message lines of the module elaborating.
     fn console(rt: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
         if rt.host.elab.is_null() {
-            return lean_rt::prims::io::write_process(fd, b);
+            return lean_rt::prims::io::write_process(rt, fd, b);
         }
         rt.host.elab().print_console(&String::from_utf8_lossy(b));
         Ok(())
@@ -304,6 +308,12 @@ impl<C: Core> Host for MetaHost<C> {
     fn retain_value(rt: &mut Rt<Self>, value: O) -> lean_rt::interp::R<O> { env::retain_value(rt, value) }
     fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
         handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw)
+    }
+    /// Each task keeps its own marks of the state it began with, and the stack limit counts from its own stack.
+    fn switch_task(rt: &mut Rt<Self>, state: &mut lean_rt::tasks::HostState, stack_top: Option<usize>) {
+        let theirs = state.0.take().map(|b| *b.downcast::<Vec<TaskMark>>().expect("the meta layer's task marks")).unwrap_or_default();
+        state.0 = Some(Box::new(std::mem::replace(&mut rt.host.tasks, theirs)));
+        crate::stack::switch(stack_top);
     }
     /// A task runs on its own copy of Lean's state (`Core.wrapAsync`): the auxiliary declarations it adds and the
     /// lemmas and matchers it caches are the copy's, which the task's caller does not get, and it names them from a child of the
