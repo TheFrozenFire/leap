@@ -33,19 +33,15 @@ impl EquationViews {
 
 impl<C: Core> Elab<C> {
     /// Equation proofs and attributes use the reducibility saved by `enableRealizationsForConst`.
-    /// A different view needs its own unification and reduction caches.
+    /// Nested realizations publish into the current environment. The caches track the reducibility version.
     fn in_equation_view<T>(&mut self, owner: Name, f: impl FnOnce(&mut Self) -> T) -> T {
         let view = self.equation_views.definitions.get(&owner).copied().or_else(|| {
             self.m.module_of(owner).filter(|&m| m != self.module).map(|_| 0)
         }).and_then(|i| self.equation_views.views.get(i));
         if let Some(red) = view.filter(|red| !red.same_view(&self.m.info().red)) {
-            let env = self.m.realization_environment(false);
-            let mut inner = self.m.fork_realization(&env);
-            inner.info_mut().red = red.clone();
-            let outer = std::mem::replace(&mut self.m, inner);
+            let outer = std::mem::replace(&mut self.m.info_mut().red, red.clone());
             let result = f(self);
-            let inner = std::mem::replace(&mut self.m, outer);
-            self.m.restore_realization(inner);
+            self.m.info_mut().red = outer;
             result
         } else {
             f(self)

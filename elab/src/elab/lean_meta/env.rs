@@ -193,6 +193,10 @@ unsafe fn drop_version(data: usize) {
 struct Binding {
     module: Name,
     epoch: usize,
+    /// A new branch can reuse an installation that already belongs to another branch.
+    previous: Option<std::rc::Rc<Binding>>,
+    /// Whether discarding the installation's last binding retracts the declaration.
+    owns_installation: bool,
     retired: std::rc::Rc<std::cell::OnceCell<[Option<State>; 2]>>,
 }
 
@@ -200,7 +204,19 @@ type Bindings = im::HashMap<u32, Binding, rustc_hash::FxBuildHasher>;
 
 impl Binding {
     fn new(module: Name, epoch: usize) -> Self {
-        Self { module, epoch, retired: Default::default() }
+        Self { module, epoch, previous: None, owns_installation: true, retired: Default::default() }
+    }
+
+    fn on_branch(&self, epoch: usize) -> Self {
+        Self { epoch, previous: Some(std::rc::Rc::new(self.clone())), ..self.clone() }
+    }
+
+    fn before(&self, epoch: usize) -> Option<&Self> {
+        let mut binding = self;
+        while binding.epoch > epoch {
+            binding = binding.previous.as_deref()?;
+        }
+        Some(binding)
     }
 }
 
@@ -278,7 +294,7 @@ pub struct Exts {
     /// The constants epoch: how many times Lean code has added constants. An environment object carries the epoch it
     /// was made at, and does not see the constants Lean code added later (Lean's environments are values).
     pub epoch: usize,
-    /// The epoch of the environment returned to the native caller.
+    /// The epoch of the environment in force in the native elaborator.
     current_epoch: usize,
     /// Published native declarations already visible to frames of the current forwarded command.
     forwarded_prefix: Option<usize>,
@@ -288,8 +304,8 @@ pub struct Exts {
     /// The epoch at which Lean code, or a command it elaborated natively, added each constant.
     added_at: Bindings,
     /// The highest constants epoch the environments of the Lean frames that finished during the running native call
-    /// ended at (`Out.env`): what Lean code the native elaborator ran for its Lean caller added and kept. Each call that
-    /// hands it to its caller (`elabTerm`, `elabDo`) and each Lean command counts afresh.
+    /// ended at (`Out.env`): what Lean code the native elaborator ran for its Lean caller added and kept. Each
+    /// native callback and each Lean command counts afresh.
     pub frames_epoch: usize,
     /// `ConstantInfo`s by constant name.
     pub consts: FxHashMap<u32, O>,
@@ -857,6 +873,9 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
 lean_rt::prim! {
     /// `Environment.getModuleIdx? (env) (moduleName)`: its position among the environment's imports.
     fn module_idx_of_name[C: Core](rt: H<C>, env: Ref, module_name: Ref) -> Obj {
+        if !engine_environment(env.raw()) {
+            return owned(rt.fallback(&[env.raw() as u64, module_name.raw() as u64]));
+        }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         realize::with_environment(rt, env.raw(), |rt| {
             let _meter = super::meters::enter(super::meters::Kind::Environment);
@@ -1084,6 +1103,12 @@ fn env_constants(env: O) -> O {
     }
 }
 
+/// Whether the environment's constants use the engine's map.
+pub(super) fn engine_environment(env: O) -> bool {
+    let constants = env_constants(env);
+    !is_scalar(constants) && unsafe { tag(constants) == EXTERNAL && external_kind(constants) == K_CONSTS }
+}
+
 fn env_epoch(env: O) -> usize {
     realize::epoch(constants_data(env_constants(env)))
 }
@@ -1105,21 +1130,40 @@ impl Exts {
     }
 
     fn enter_constants_epoch(&mut self, module: Name, parent: usize, names: &[Name]) -> usize {
+        self.enter_constants_epoch_with_ownership(module, parent, names.iter().copied().map(|name| (name, true)))
+    }
+
+    fn enter_constants_epoch_with_ownership(&mut self, module: Name, parent: usize, names: impl IntoIterator<Item = (Name, bool)>) -> usize {
         self.epoch += 1;
         if parent != self.epoch - 1 { self.forks.insert(self.epoch, parent); }
-        for n in names {
+        for (n, owns_installation) in names {
             // A forwarded command can publish a declaration already installed by a nested
             // frame. Both branches refer to that installation until it is retracted.
             let binding = match self.added_at.get(&n.0) {
                 Some(b) if b.epoch == self.epoch || self.sees_epoch(parent, b.epoch) => continue,
-                Some(b) => Binding { epoch: self.epoch, ..b.clone() },
-                None => Binding::new(module, self.epoch),
+                Some(b) => b.on_branch(self.epoch),
+                None => Binding { owns_installation, ..Binding::new(module, self.epoch) },
             };
             self.added_at.insert(n.0, binding);
         }
         self.current_epoch = self.epoch;
         self.envs.clear();
         self.epoch
+    }
+
+    /// Discard the binding introduced in this frame. Return the installation only when no
+    /// earlier binding keeps it and the constants epoch machinery owns it.
+    fn retract_binding(&mut self, n: u32, epoch0: usize, restored: &Constants) -> Option<Binding> {
+        let binding = self.added_at.remove(&n).expect("a changed binding");
+        let seen = realize::epoch(restored.epoch_scope);
+        let kept = restored.bindings.get(&n).filter(|kept| {
+            std::rc::Rc::ptr_eq(&kept.retired, &binding.retired) && self.sees_epoch(seen, kept.epoch)
+        }).or_else(|| binding.before(epoch0));
+        if let Some(kept) = kept {
+            self.added_at.insert(n, kept.clone());
+            return None;
+        }
+        binding.owns_installation.then_some(binding)
     }
 }
 
@@ -1156,12 +1200,16 @@ fn with_epoch<C: Core>(rt: &Rt<H<C>>, env: O, epoch: usize) -> O {
 /// Lean code added the constants `names` (`addDecl`, `mkAuxTheorem`): a new constants epoch, the environment in the
 /// Core state (`state_ref`) at it, as Lean's `addDecl` sets the environment it adds to.
 pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state_ref: O) {
-    if names.is_empty() {
+    bind_constants(rt, names.iter().copied().map(|name| (name, true)), state_ref);
+}
+
+fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item = (Name, bool)>, state_ref: O) {
+    if names.len() == 0 {
         return;
     }
     let parent = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
     let module = rt.host.elab().module;
-    let epoch = rt.host.exts.enter_constants_epoch(module, parent, names);
+    let epoch = rt.host.exts.enter_constants_epoch_with_ownership(module, parent, names);
     set_state_epoch(rt, state_ref, epoch);
 }
 
@@ -1183,7 +1231,7 @@ fn set_state_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, epoch: usize) {
 
 /// A Lean frame the native elaborator ran ended with environment `env` (borrowed, its `Out.env`).
 pub(super) fn frame_ended<C: Core>(rt: &mut Rt<H<C>>, env: O) {
-    let seen = env_epoch(env);
+    let seen = select_constants_epoch(rt, env);
     if seen > rt.host.exts.frames_epoch {
         rt.host.exts.frames_epoch = seen;
     }
@@ -1200,15 +1248,21 @@ pub(super) fn adopt_frames_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O) {
     }
 }
 
-/// The constants Lean code added after constants epoch `epoch0` that environment `env` (borrowed), the one a command
-/// ends with, does not see: the command dropped them with the environment it added them to (`withoutModifyingEnv`,
-/// as `#eval` does with its `_eval`). They leave the meta layer's caches.
-pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R<Vec<Name>> {
+/// Select the constants branch of `env` for native work and any Lean frames it enters.
+pub(super) fn select_constants_epoch<C: Core>(rt: &mut Rt<H<C>>, env: O) -> usize {
     let seen = env_epoch(env);
     if rt.host.exts.current_epoch != seen {
         rt.host.exts.current_epoch = seen;
         rt.host.exts.envs.clear();
     }
+    seen
+}
+
+/// The constants Lean code added after constants epoch `epoch0` that environment `env` (borrowed), the one a command
+/// ends with, does not see: the command dropped them with the environment it added them to (`withoutModifyingEnv`,
+/// as `#eval` does with its `_eval`). They leave the meta layer's caches.
+pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R<Vec<Name>> {
+    let seen = select_constants_epoch(rt, env);
     if rt.host.exts.epoch == epoch0 {
         return Ok(Vec::new());
     }
@@ -1216,16 +1270,12 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R
     let changed: Vec<u32> = rt.host.exts.added_at.iter()
         .filter(|(_, binding)| binding.epoch > epoch0 && !rt.host.exts.sees_epoch(seen, binding.epoch))
         .map(|(&n, _)| n).collect();
+    if !changed.is_empty() {
+        rt.host.exts.envs.clear();
+    }
     let mut dropped = Vec::new();
     for n in changed {
-        let binding = rt.host.exts.added_at.remove(&n).expect("a changed binding");
-        if let Some(kept) = restored.bindings.get(&n)
-            && std::rc::Rc::ptr_eq(&kept.retired, &binding.retired)
-            && rt.host.exts.sees_epoch(seen, kept.epoch)
-        {
-            rt.host.exts.added_at.insert(n, kept.clone());
-            continue;
-        }
+        let Some(binding) = rt.host.exts.retract_binding(n, epoch0, restored) else { continue };
         dropped.push(n);
         if std::rc::Rc::strong_count(&binding.retired) > 1 && binding.retired.get().is_none() {
             let private = constant_info(&mut rt.host, Name(n)).map(State::retain);
@@ -1239,13 +1289,10 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R
             dec(o);
         }
     }
-    if !dropped.is_empty() {
-        rt.host.exts.envs.clear();
-        if rt.trace_frames {
-            let epoch = rt.host.exts.epoch;
-            let names = &rt.host.elab().m.st_ref().names;
-            eprintln!("[env] dropped (epochs {epoch0}..{epoch} seen {seen}): {:?}", dropped.iter().map(|&n| names.display(Name(n))).collect::<Vec<_>>());
-        }
+    if !dropped.is_empty() && rt.trace_frames {
+        let epoch = rt.host.exts.epoch;
+        let names = &rt.host.elab().m.st_ref().names;
+        eprintln!("[env] dropped (epochs {epoch0}..{epoch} seen {seen}): {:?}", dropped.iter().map(|&n| names.display(Name(n))).collect::<Vec<_>>());
     }
     Ok(dropped.into_iter().map(Name).collect())
 }
@@ -1366,6 +1413,17 @@ pub(super) fn has_current_type_binding<C: Core>(rt: &mut Rt<H<C>>, env: O, name:
 /// A retained constant, after this environment's visibility and hidden-target checks.
 pub(super) fn lookup_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<Option<Constant>> {
     check_env(env)?;
+    if !engine_environment(env) {
+        let args = [env as u64, name as u64, 0];
+        let (function, arity) = if unsafe { ctor_num_objs(env) } == 6 {
+            ("Lean.Kernel.Environment.find?", 2)
+        } else {
+            ("Lean.Environment.find?", 3)
+        };
+        let f = super::fun(rt, function);
+        let found = owned(rt.call_borrowing(f, &args[..arity]))?;
+        return Ok((!found.borrow().is_scalar()).then(|| Constant::retain(found.borrow().field(0).raw())));
+    }
     let n = native_name(&mut rt.host, name);
     // A frozen context other than the running one answers from its kept lookups, without forking its elaborator.
     let id = realize::scope(env);
@@ -1589,13 +1647,19 @@ fn find_constant<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<O> {
 }
 lean_rt::prim! {
     /// `Environment.find? (env) (n) (skipRealize)`.
-    fn find[C: Core](rt: H<C>, env: Obj, name: Obj, _skip_realize: u8) -> Obj {
+    fn find[C: Core](rt: H<C>, env: Obj, name: Obj, skip_realize: u8) -> Obj {
+        if !engine_environment(env.borrow().raw()) {
+            return owned(rt.fallback(&[env.borrow().raw() as u64, name.borrow().raw() as u64, skip_realize as u64]));
+        }
         Ok(unsafe { Obj::from_raw(find_constant(rt, env.borrow().raw(), name.borrow().raw())?) })
     }
 }
 lean_rt::prim! {
     /// `Kernel.Environment.find? (env) (n)`.
     fn kernel_find[C: Core](rt: H<C>, env: Obj, name: Obj) -> Obj {
+        if !engine_environment(env.borrow().raw()) {
+            return owned(rt.fallback(&[env.borrow().raw() as u64, name.borrow().raw() as u64]));
+        }
         Ok(unsafe { Obj::from_raw(find_constant(rt, env.borrow().raw(), name.borrow().raw())?) })
     }
 }
@@ -1615,12 +1679,18 @@ pub(super) fn find_const_val_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> 
     })
 }
 lean_rt::prim! {
-    fn find_const_val[C: Core](rt: H<C>, env: Obj, name: Obj, _skip_realize: u8) -> Obj {
+    fn find_const_val[C: Core](rt: H<C>, env: Obj, name: Obj, skip_realize: u8) -> Obj {
+        if !engine_environment(env.borrow().raw()) {
+            return owned(rt.fallback(&[env.borrow().raw() as u64, name.borrow().raw() as u64, skip_realize as u64]));
+        }
         Ok(unsafe { Obj::from_raw(find_const_val_in(rt, env.borrow().raw(), name.borrow().raw())?) })
     }
 }
 lean_rt::prim! {
-    fn find_task[C: Core](rt: H<C>, env: Obj, name: Obj, _skip_realize: u8) -> Obj {
+    fn find_task[C: Core](rt: H<C>, env: Obj, name: Obj, skip_realize: u8) -> Obj {
+        if !engine_environment(env.borrow().raw()) {
+            return owned(rt.fallback(&[env.borrow().raw() as u64, name.borrow().raw() as u64, skip_realize as u64]));
+        }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         let r = find_constant(rt, env.borrow().raw(), name.borrow().raw())?;
         Ok(unsafe { Obj::from_raw(alloc_cell(TASK, r, bx(0))) })
@@ -1628,7 +1698,10 @@ lean_rt::prim! {
 }
 lean_rt::prim! {
     /// `findAsync?`: an `AsyncConstantInfo` { name, sig, constInfo; kind } with finished tasks.
-    fn find_async[C: Core](rt: H<C>, env: Obj, name: Obj, _skip_realize: u8) -> Obj {
+    fn find_async[C: Core](rt: H<C>, env: Obj, name: Obj, skip_realize: u8) -> Obj {
+        if !engine_environment(env.borrow().raw()) {
+            return owned(rt.fallback(&[env.borrow().raw() as u64, name.borrow().raw() as u64, skip_realize as u64]));
+        }
         owned(find_async_in(rt, env.borrow().raw(), name.borrow().raw()))
     }
 }
@@ -1679,6 +1752,9 @@ lean_rt::prim! {
     /// `getOriginalConstKind?`: source imports retain their original declarations in the engine, even when their
     /// visible form is an axiom. Other declarations use Lean's extension lookup and asynchronous-kind query.
     fn original_kind[C: Core](rt: H<C>, env: Obj, name: Obj) -> Obj {
+        if !engine_environment(env.borrow().raw()) {
+            return owned(rt.fallback(&[env.borrow().raw() as u64, name.borrow().raw() as u64]));
+        }
         let e = env.borrow().raw();
         owned(realize::with_environment(rt, e, |rt| original_kind_active(rt, env, name)))
     }
@@ -1760,18 +1836,27 @@ fn smap_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 lean_rt::prim! {
     /// `containsOnBranch (env) (n)`.
     fn is_imported[C: Core](rt: H<C>, env: Ref, name: Ref) -> u8 {
+        if !engine_environment(env.raw()) {
+            return Ok(rt.fallback(&[env.raw() as u64, name.raw() as u64])? as u8);
+        }
         realize::with_environment(rt, env.raw(), |rt| Ok(contains_in(rt, env.raw(), name.raw())? as u8))
     }
 }
 
 lean_rt::prim! {
     fn is_imported_const[C: Core](rt: H<C>, env: Ref, name: Ref) -> u8 {
+        if !engine_environment(env.raw()) {
+            return Ok(rt.fallback(&[env.raw() as u64, name.raw() as u64])? as u8);
+        }
         realize::with_environment(rt, env.raw(), |rt| Ok(lean_module_idx(rt, name.raw())?.is_some() as u8))
     }
 }
 lean_rt::prim! {
     /// `contains (env) (n) (skipRealize)`: with `skipRealize`, a constant realized on another branch is not contained.
     fn contains[C: Core](rt: H<C>, env: Obj, name: Obj, skip_realize: u8) -> u8 {
+        if !engine_environment(env.borrow().raw()) {
+            return Ok(rt.fallback(&[env.borrow().raw() as u64, name.borrow().raw() as u64, skip_realize as u64])? as u8);
+        }
         Ok(environment_contains(rt, env.borrow().raw(), name.borrow().raw(), skip_realize & 1 != 0)? as u8)
     }
 }
@@ -1839,6 +1924,9 @@ fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<u64> {
 // entries in an extension's `importedEntries` (reducibility, `@[simp]`, equation lemmas...).
 lean_rt::prim! {
     fn module_idx[C: Core](rt: H<C>, env: Ref, decl_name: Ref) -> Obj {
+        if !engine_environment(env.raw()) {
+            return owned(rt.fallback(&[env.raw() as u64, decl_name.raw() as u64]));
+        }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         realize::with_environment(rt, env.raw(), |rt| {
             let _meter = super::meters::enter(super::meters::Kind::Environment);
@@ -3440,9 +3528,17 @@ fn state_from_array<C: Core>(rt: &mut Rt<H<C>>, ext: O, exts: O) -> R<State> {
     state(rt, ext, exts_version(exts)?)
 }
 
+/// Environments created by Lean code store their own extension states in Lean arrays.
+fn lean_states(exts: O) -> bool {
+    !is_scalar(exts) && unsafe { tag(exts) == ARRAY }
+}
+
 lean_rt::prim! {
     /// `getStateImpl (σ) (inst : @& Inhabited σ) (ext : @&) (exts : @&)`.
-    fn get_state_impl[C: Core](rt: H<C>, _sigma: Erased, _inst: Ref, ext: Ref, exts: Ref) -> Obj {
+    fn get_state_impl[C: Core](rt: H<C>, _sigma: Erased, inst: Ref, ext: Ref, exts: Ref) -> Obj {
+        if lean_states(exts.raw()) {
+            return owned(rt.fallback(&[bx(0) as u64, inst.raw() as u64, ext.raw() as u64, exts.raw() as u64]));
+        }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         let state = state_from_array(rt, ext.raw(), exts.raw())?;
         Ok(unsafe { Obj::from_raw(state.into_object()) })
@@ -3494,7 +3590,7 @@ lean_rt::prim! {
     /// environment's extension states, whatever the extension's async mode.
     fn get_state_unsafe[C: Core](rt: H<C>, _sigma: Erased, inst: Ref, ext: Ref, env: Obj, async_mode: Ref, async_decl: Obj) -> Obj {
         let _meter = super::meters::enter(super::meters::Kind::Environment);
-        if !async_mode.is_scalar() {
+        if !async_mode.is_scalar() || lean_states(env_exts(env.borrow().raw())?) {
             return owned(rt.fallback(&[bx(0) as u64, inst.raw() as u64, ext.raw() as u64, env.borrow().raw() as u64,
                 async_mode.raw() as u64, async_decl.borrow().raw() as u64]));
         }
@@ -3512,7 +3608,7 @@ lean_rt::prim! {
 /// the persistent state's payload, at this environment version.
 fn persistent_state_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64; 5]) -> R<u64> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
-    if !is_scalar(a[3] as O) { return rt.fallback(a); }
+    if !is_scalar(a[3] as O) || lean_states(env_exts(a[2] as O)?) { return rt.fallback(a); }
     let ext = unsafe { ctor_get(a[1] as O, 0) };
     let checked = unbx(a[3] as O) == 0;
     let exts = if checked { checked_exts(rt, a[2] as O)? } else { env_exts(a[2] as O)? };
@@ -3527,7 +3623,7 @@ fn persistent_state_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64; 5]) -> R<u64> {
 /// `SimplePersistentEnvExtension.getState._redArg`, as [`persistent_state_in`] takes its arguments: the state.
 fn simple_state_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64; 5]) -> R<u64> {
     let _meter = super::meters::enter(super::meters::Kind::Environment);
-    if !is_scalar(a[3] as O) { return rt.fallback(a); }
+    if !is_scalar(a[3] as O) || lean_states(env_exts(a[2] as O)?) { return rt.fallback(a); }
     let pair = persistent_state_in(rt, a)? as O;
     let value = unsafe { ctor_get(pair, 1) };
     inc(value);
@@ -3553,6 +3649,7 @@ enum DeclarationKeys { Names, SortedPairs, OrderedPairs }
 
 /// Imported declaration extensions search the declaring module's immutable entries in their export order.
 fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level: u64, keys: DeclarationKeys) -> R<Option<Option<Constant>>> {
+    if !engine_environment(env) { return Ok(None); }
     check_env(env)?;
     let Some(i) = lean_module_idx(rt, name)? else { return Ok(None); };
     let exts = if level == 0 { env_exts(env)? } else { unsafe { ctor_get(env, 1) } };
@@ -3591,18 +3688,11 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O, name: O, level:
     }
 }
 
-fn original_declaration_query<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let f = rt.current();
-    for (p, &arg) in rt.fns[f as usize].head.as_ref().expect("IR signature").params.iter().zip(a) {
-        if p.ty.is_obj() && !p.borrow { inc(arg as O); }
-    }
-    rt.call_ir(f, a)
-}
-
 /// A read-only query of the environment `env` (borrowed) about `name` (borrowed) in extension `ext`: in a frozen
 /// realization context other than the running one, answered once (`Scopes::keep_query`) instead of forking the
 /// context's elaborator again; `object` says whether the answer is an owned Lean object.
 fn kept_query<C: Core>(rt: &mut Rt<H<C>>, env: O, kind: u8, ext: O, name: O, extra: u64, object: bool, f: impl FnOnce(&mut Rt<H<C>>) -> R<u64>) -> R<u64> {
+    if !engine_environment(env) { return f(rt); }
     let id = realize::scope(env);
     if id == 0 || rt.host.exts.realizations.active() == id {
         return realize::with_environment(rt, env, f);
@@ -3635,7 +3725,7 @@ fn map_declaration_find_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
             Ok(some(value) as u64)
         }
         Some(None) => Ok(bx(0) as u64),
-        None => original_declaration_query(rt, a),
+        None => rt.fallback(a),
     }
 }
 
@@ -3650,7 +3740,7 @@ lean_rt::prim! {
 fn map_declaration_contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     match declaration_entry(rt, a[1] as O, a[2] as O, a[3] as O, 0, DeclarationKeys::SortedPairs)? {
         Some(found) => Ok(found.is_some() as u64),
-        None => original_declaration_query(rt, a),
+        None => rt.fallback(a),
     }
 }
 
@@ -3665,7 +3755,7 @@ lean_rt::prim! {
 fn tag_declaration_contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let r = match declaration_entry(rt, a[0] as O, a[1] as O, a[2] as O, 0, DeclarationKeys::Names)? {
         Some(found) => Ok(found.is_some() as u64),
-        None => original_declaration_query(rt, a),
+        None => rt.fallback(a),
     };
     r
 }
@@ -3680,7 +3770,7 @@ lean_rt::prim! {
             let ext = unsafe { ctor_get(a[0] as O, 1) };
             match declaration_entry(rt, ext, a[1] as O, a[2] as O, 0, DeclarationKeys::Names)? {
                 Some(found) => Ok(found.is_some() as u64),
-                None => original_declaration_query(rt, &a),
+                None => rt.fallback(&a),
             }
         })? as u8)
     }
@@ -3699,7 +3789,7 @@ fn parametric_attribute_get<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 Ok(some(value) as u64)
             }
             Some(None) => Ok(bx(0) as u64),
-            None => original_declaration_query(rt, a),
+            None => rt.fallback(a),
         }
     })
 }
@@ -3707,6 +3797,9 @@ fn parametric_attribute_get<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 lean_rt::prim! {
     /// `modifyStateImpl (σ) (ext : @&) (exts) (f)`.
     fn modify_state_impl[C: Core](rt: H<C>, _sigma: Erased, ext: Ref, exts: Obj, f: Obj) -> Obj {
+        if lean_states(exts.borrow().raw()) {
+            return owned(rt.fallback(&[bx(0) as u64, ext.raw() as u64, exts.borrow().raw() as u64, f.borrow().raw() as u64]));
+        }
         owned(modify_state(rt, ext.raw(), State(exts.into_raw()), f.into_raw()))
     }
 }
@@ -3729,6 +3822,9 @@ fn modify_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, exts: State, f: O) -> R<u64>
 lean_rt::prim! {
     /// `setStateImpl (σ) (ext : @&) (exts) (s)`.
     fn set_state_impl[C: Core](rt: H<C>, _sigma: Erased, ext: Ref, exts: Obj, s: Obj) -> Obj {
+        if lean_states(exts.borrow().raw()) {
+            return owned(rt.fallback(&[bx(0) as u64, ext.raw() as u64, exts.borrow().raw() as u64, s.borrow().raw() as u64]));
+        }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         Ok(unsafe { Obj::from_raw(set_owned_version(rt, State(exts.into_raw()), ext.raw(), s.into_raw())?) })
     }
@@ -3749,6 +3845,46 @@ pub(super) fn eval_const_at<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> 
     let r = eval_const_in(rt, env, n);
     rt.host.eval_envs.pop();
     r
+}
+
+lean_rt::prim! {
+    /// Run the environment's `main` with the shell arguments and return its process exit code.
+    pub(super) fn run_main[C: Core](rt: H<C>, env: Ref, _opts: Ref, args: Ref, _w: Erased) -> u32 {
+        rt.host.eval_envs.push(env.raw());
+        let result = run_main_in(rt, env, args);
+        rt.host.eval_envs.pop();
+        result
+    }
+}
+
+fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, args: Ref<'_>) -> R<u32> {
+    let main = unsafe { Obj::from_raw(lean_rt::images::mk_name("main")) };
+    let value = owned(eval_const_in(rt, env.raw(), main.borrow().raw()))?;
+    if value.borrow().tag() == 0 {
+        return trap("(interpreter) unknown declaration 'main'");
+    }
+    let f = rt.fun_id(main.borrow().raw());
+    let arity = rt.arity(f).expect("main's loaded IR");
+    let action = value.borrow().field(0).to_owned();
+    let world = bx(0);
+    let result = match arity {
+        1 => rt.apply(action.into_raw(), &[world])?,
+        2 => rt.apply(action.into_raw(), &[args.to_owned().into_raw(), world])?,
+        _ => return trap("invalid arity of 'main'"),
+    };
+    let result = unsafe { Obj::from_raw(result) };
+    if result.borrow().tag() != 0 {
+        let error = result.borrow().field(0).to_owned();
+        let message = owned(rt.call(rt.host.fns.io_error_to_string, &[error.into_raw() as u64]))?;
+        eprintln!("uncaught exception: {}", message.borrow().str());
+        return Ok(1);
+    }
+    let returns_status = super::fun(rt, "Leap.mainReturnsUInt32");
+    if rt.call(returns_status, &[borrowed_argument(rt, returns_status, 0, env.raw())])? != 0 {
+        Ok(result.borrow().field(0).unbox() as u32)
+    } else {
+        Ok(0)
+    }
 }
 
 /// Load the IR of `n` and of what its code reaches from `env` (borrowed), as Lean's interpreter loads them for the
@@ -3978,23 +4114,50 @@ lean_rt::prim! {
     /// Lean's `addDeclCheck (env) (maxHeartbeats) (maxRecDepth) (decl : @&) (cancelTk? : @&)` (`lean_elab_add_decl`,
     /// under `Environment.addDeclCore`): Lean code adding a declaration to an environment itself.
     pub(super) fn add_decl_check[C: Core](rt: H<C>, env: Obj, _max_heartbeats: usize, _max_rec_depth: usize, decl: Ref, _cancel: Ref) -> Obj {
-        owned(add_decl_check_in(rt, env.borrow().raw(), decl.raw()))
+        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), true))
     }
 }
 
-/// `addDeclCheck` of `d` to `env` (both borrowed). The kernel checks it once (a layer, or an inductive block at once);
-/// accepted, its constants are published at a new constants epoch and the environment at that epoch is returned (one
-/// that drops it gives them up, `forget_unseen`); refused, the kernel's exception.
-fn add_decl_check_in<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O) -> R<u64> {
+lean_rt::prim! {
+    /// Lean's `Kernel.Environment.addDeclCore (env) (maxHeartbeats) (maxRecDepth) (decl : @&) (cancelTk? : @&)`
+    /// (`lean_add_decl`): `addDeclCheck` on a kernel environment.
+    pub(super) fn kernel_add_decl[C: Core](rt: H<C>, env: Obj, _max_heartbeats: usize, _max_rec_depth: usize, decl: Ref, _cancel: Ref) -> Obj {
+        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), true))
+    }
+}
+
+lean_rt::prim! {
+    /// Lean's `Kernel.Environment.addDeclWithoutChecking (env) (decl : @&)` (`lean_add_decl_without_checking`).
+    pub(super) fn kernel_add_decl_without_checking[C: Core](rt: H<C>, env: Obj, decl: Ref) -> Obj {
+        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), false))
+    }
+}
+
+lean_rt::prim! {
+    /// Lean's `Environment.addDeclWithoutChecking (env) (decl : @&)` (`lean_elab_add_decl_without_checking`).
+    pub(super) fn add_decl_without_checking[C: Core](rt: H<C>, env: Obj, decl: Ref) -> Obj {
+        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), false))
+    }
+}
+
+/// Lean code adding the declaration `d` to `env` (both borrowed), an `Environment` or a `Kernel.Environment` (which
+/// has no exported view). With `check`, the kernel checks it once (a layer, or an inductive block at once); without, it
+/// checks the published constants with the module's (our builds check every declaration). Accepted, its constants are
+/// published at a new constants epoch and the environment at that epoch is returned (one that drops it gives them up,
+/// `forget_unseen`); refused, the kernel's exception.
+fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> {
     let added: crate::meta::R<Vec<Name>> = match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
         0..=3 | 5 => {
             let aux = decode_decls(rt, d)?;
-            let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
+            // A kernel environment (`Kernel.Environment`, six fields) has no exported view.
+            let exporting = unsafe { ctor_num_objs(env) != 6 && *ctor_scalar(env, 8, 0) != 0 };
             let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
             let elab = rt.host.elab();
             (|| {
                 let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, exporting, false)).collect::<crate::meta::R<Vec<_>>>()?;
-                elab.m.check_declarations(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>())?;
+                if check {
+                    elab.m.check_declarations(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>())?;
+                }
                 for (c, export) in decls {
                     if let Err(e) = elab.publish_lean_const(c, export) {
                         elab.m.retract_declarations(&names)?;
@@ -4244,8 +4407,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     // Earlier declarations' realizations are module constants in a file build, retaining their original proofs.
-    let names: Vec<Name> = aux.iter().map(|x| x.name).collect();
+    let mut bindings = Vec::with_capacity(aux.len());
     for x in aux {
+        let name = x.name;
+        let owns_installation = older.is_none() || rt.host.elab().m.env().get(name).is_none();
         if let Some(parent) = older {
             let kind = x.const_kind(x.value);
             let needs_reservation = {
@@ -4269,8 +4434,9 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             rt.host.elab().add_aux_decl(x, None, None);
             rt.host.elab().fork_on_add(kind, true);
         }
+        bindings.push((name, owns_installation));
     }
-    added_constants(rt, &names, a[3] as O);
+    bind_constants(rt, bindings.into_iter(), a[3] as O);
     Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
 }
 

@@ -164,8 +164,8 @@ fn elab_notation<H: Host>(h: &mut H, c: &NotationCmd, out: &mut Out) -> R<()> {
     let r = (|| {
         let rhs = term_quot(h, qrhs.clone());
         let rhs = Q::new(&mut *h).conv(&rhs)?;
-        super::rules::rules(h, kind, k, vec![(vec![Pat::Quot(pat.clone())], rhs)], &Stx::Missing, out)?;
-        super::rules::native(h, kind, k, &[(Pat::Quot(pat.clone()), qrhs.clone())], out);
+        let name = super::rules::rules(h, kind, k, vec![(vec![Pat::Quot(pat.clone())], rhs)], &Stx::Missing, out)?;
+        super::rules::native(h, kind, k, name, &[(Pat::Quot(pat.clone()), qrhs.clone())], out);
         Ok(())
     })();
     out.log(r);
@@ -496,7 +496,7 @@ pub fn macro_cmd<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
         let rhs = q.capp("Functor.map", vec![raw, rhs]);
         let name = super::rules::rules(h, rules_kind, k, vec![(vec![Pat::Quot(pat.clone())], rhs)], &Stx::Missing, out)?;
         if let Some(content) = content {
-            super::rules::native(h, rules_kind, k, &[(Pat::Quot(pat), content)], out);
+            super::rules::native(h, rules_kind, k, name, &[(Pat::Quot(pat), content)], out);
         }
         let no_attrs = null(h, vec![]);
         out.decorate(h, name, &arg(stx, 0), &no_attrs);
