@@ -4357,13 +4357,19 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // From a command elaborator: the module's constants, exported as the environment's `isExporting` and the
     // call's `forceExpose` say (`addDecl (decl) (forceExpose)` and the Core context and state).
     if rt.host.command && rt.host.realizing.is_empty() {
+        let state = a[3] as O;
+        let env = unsafe { ctor_get(*cell_val(state), 0) };
+        // A command can restore its Lean environment and retry before the enclosing frame returns.
+        if env_epoch(env) != rt.host.exts.epoch {
+            super::forget_unseen(rt, 0, env).map_err(lean_rt::interp::Trap)?;
+        }
         // The auxiliary declarations the native elaborator made for the command's Lean code so far are in Lean's
         // environment already, as Lean's `addDecl` of an auxiliary lemma or matcher puts them there.
-        if let Err(e) = super::boundary::commit_command_aux(rt, a[3] as O)? {
+        if let Err(e) = super::boundary::commit_command_aux(rt, state)? {
             return super::boundary::meta_error(rt, &format!("{e:?}"));
         }
         let force = a[1] & 1 != 0;
-        let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
+        let env = unsafe { ctor_get(*cell_val(state), 0) };
         let exporting = unsafe { *ctor_scalar(env, 8, 0) } != 0;
         let opts = State(rt.call_borrowing(rt.host.fns.core_options, &[a[2]])? as O);
         let key = State(lean_rt::images::mk_name("Elab.async"));
@@ -4380,8 +4386,9 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             if !async_check {
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
                 if let Err(e) = elab.m.check_declarations(&batch) {
-                    refused = Some(elab.m.take_kernel_report());
-                    elab.publish_refused(decls)?;
+                    let report = elab.m.take_kernel_report();
+                    let recovered = elab.publish_refused(decls)?;
+                    refused = Some((report, recovered));
                     return Err(e);
                 }
             }
@@ -4398,12 +4405,15 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
                 crate::meta::Ex::Error(s) => s.into_text(),
                 e => format!("{e:?}"),
             };
-            if let Some(report) = refused {
+            if let Some((report, recovered)) = refused {
+                if let Some(name) = recovered {
+                    added_constants(rt, &[name], state);
+                }
                 return super::kernel_exception::kernel_error(rt, report.as_ref(), &msg, opts.0);
             }
             return super::boundary::meta_error(rt, &msg);
         }
-        added_constants(rt, &names, a[3] as O);
+        added_constants(rt, &names, state);
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
     }
     // Earlier declarations' realizations are module constants in a file build, retaining their original proofs.
