@@ -357,16 +357,15 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
     }
     // The table of the snapshot's terms is the one a full build makes: its prefix's with the new terms inserted in
     // order, when it keeps its size.
-    let [base, new] = b.st.ex.info_parts();
     let table = match prefix {
         Some(p) if expr::table_cap(b.st.ex.len()) == b.st.ex.base_table_len() => {
             let mut t = crate::env::prefix_table(snap, p);
-            for (j, inf) in new.iter().enumerate() {
-                expr::table_insert(&mut t, (p + j) as u32, inf.hash);
+            for (j, &hash) in b.st.ex.local_hashes().iter().enumerate() {
+                expr::table_insert(&mut t, (p + j) as u32, hash);
             }
             t
         }
-        _ => expr::build_table(&[base, new]),
+        _ => b.st.ex.snapshot_table(),
     };
     let mut env = Env::new(b.consts);
     env.wf = b.wf.into();
