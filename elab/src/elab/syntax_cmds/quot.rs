@@ -328,9 +328,6 @@ impl<'a, H: Host> Q<'a, H> {
         if self.kind(&stx) == "Lean.Parser.Term.dynamicQuot" { arg(&stx, 3) } else { arg(&stx, 1) }
     }
 
-    pub fn kind_pub(&self, stx: &Stx) -> String {
-        self.kind(stx)
-    }
     pub fn quot_content_pub(&self, stx: &Stx) -> Stx {
         self.quot_content(stx)
     }
