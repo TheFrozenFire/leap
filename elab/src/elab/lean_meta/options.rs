@@ -14,6 +14,13 @@ thread_local! {
     static INHERITED: Cell<Option<(O, usize, u64)>> = const { Cell::new(None) };
     // How many scope snapshots Lean's commands gave back (`ScopeOptions::forwarded`).
     static SNAPSHOTS: Cell<u64> = const { Cell::new(0) };
+    static SMART_UNFOLDING: env::State = env::State(lean_rt::images::mk_name("smartUnfolding"));
+}
+
+/// The direct reader matters for commands such as `#reduce` that set this option via `withTheReader`.
+pub(super) fn smart_unfolding(core: O) -> bool {
+    let opts = unsafe { ctor_get(ctor_get(core, 0), 2) }; // Core.Context.Cold.options
+    SMART_UNFOLDING.with(|key| bool_value(opts, key.0, 1) != 0)
 }
 
 /// The Lean option reader inherited by a native term and the extent of its source option scope.

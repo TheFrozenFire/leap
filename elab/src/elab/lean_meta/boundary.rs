@@ -240,7 +240,13 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx
     let engine = &mut rt.host.elab().m;
     let config = engine.enter_meta_config(key, zeta_set, univ_approx, in_tc, track, can_unfold);
     let pending = engine.replace_postponed_levels(pending);
-    Ok(EnteredMeta { config: Some(config), pending, core_ctx, meta_ctx })
+    // Core.Context has three object fields followed by the flags `diag` and `suppressElabErrors`.
+    let diagnostics = unsafe { *ctor_scalar(core_ctx, 3, 0) != 0 };
+    let outer_diagnostics = std::mem::replace(&mut engine.opts_mut().diagnostics, diagnostics);
+    let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
+    let smart_unfolding = engine.enter_smart_unfolding(super::options::smart_unfolding(core_ctx));
+    Ok(EnteredMeta { config: Some(config), pending, core_ctx, meta_ctx, reduction,
+        outer_diagnostics, smart_unfolding })
 }
 
 /// The recursion reader of a Lean call, including changes made directly to `Core.Context`.
@@ -313,6 +319,9 @@ pub(super) struct EnteredMeta {
     pending: Vec<crate::meta::Postponed>,
     core_ctx: O,
     meta_ctx: O,
+    reduction: Option<crate::meta::diagnostics::Reduction>,
+    outer_diagnostics: bool,
+    smart_unfolding: Option<Box<crate::meta::SmartUnfoldingSaved>>,
 }
 
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
@@ -320,7 +329,8 @@ fn enter_independent<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ct
     sync_context(rt, meta_ctx, ms_ref)?;
     let pending = super::postponed::read_state(rt, ms_ref)?;
     let pending = rt.host.elab().m.replace_postponed_levels(pending);
-    Ok(EnteredMeta { config: None, pending, core_ctx, meta_ctx })
+    Ok(EnteredMeta { config: None, pending, core_ctx, meta_ctx, reduction: None,
+        outer_diagnostics: rt.host.elab().m.opts().diagnostics, smart_unfolding: None })
 }
 
 /// After the call: write what the engine added that Lean reaches from `roots` (the call's results) into
@@ -390,12 +400,19 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, publish: b
     let pending = rt.host.elab().m.replace_postponed_levels(old.pending);
     let written = if publish { super::postponed::write_state(rt, ms_ref, &pending, old.core_ctx, old.meta_ctx) } else { Ok(()) };
     let Some(config) = old.config else { return written };
-    let tracked = rt.host.elab().m.exit_meta_config(config);
+    let engine = &mut rt.host.elab().m;
+    engine.exit_smart_unfolding(old.smart_unfolding);
+    engine.opts_mut().diagnostics = old.outer_diagnostics;
+    let reduction = old.reduction.map(|outer| std::mem::replace(engine.reduction_diagnostics(), outer));
+    let tracked = engine.exit_meta_config(config);
     // The names Lean's implementation would have drawn during the call.
     let (mark, cs_ref, scope, outer_depth) = rt.host.fresh_marks.pop().expect("an engine call's entry mark");
     rt.host.elab().m.replace_recursion_depth(outer_depth);
     super::messages::leave(rt, scope)?;
     written?;
+    if publish && let Some(reduction) = reduction {
+        super::diagnostics::publish(rt, ms_ref, reduction)?;
+    }
     let drawn = rt.host.elab().m.lean_fresh() - mark;
     advance_ngen(rt, cs_ref, drawn)?;
     if let Some(msg) = rt.host.unfold_failure.take() {
@@ -804,6 +821,22 @@ pub(super) fn is_level_def_eq_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64
         Err(e) => ex_error(rt, e),
     }
 }
+/// Direct Meta callbacks see their Core reader's trace options and append their events to its trace state.
+fn traced_meta<C: Core, T>(rt: &mut Rt<H<C>>, core: O, action: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+    let opts = rt.call_borrowing(rt.host.fns.core_options, &[core as u64])? as O;
+    super::options::with_native(rt, opts, |rt| {
+        let result = action(rt);
+        let events = rt.host.elab().m.take_meta_traces();
+        if !events.is_empty() {
+            let f = super::fun(rt, "Leap.coreReference");
+            let reference = super::env::State(rt.call_borrowing(f, &[core as u64])? as O);
+            let reference = super::syntax::of_lean(&mut rt.host, reference.0);
+            super::traces::emit_meta(rt, &reference, events)?;
+        }
+        result
+    })?
+}
+
 /// `synthPending (mvarId)` and the Meta and Core contexts and state references (borrowed): Lean's `synthPendingImp`,
 /// the engine's on the metavariable at the caller's `synthPendingDepth`, in the caller's environment.
 pub(super) fn synth_pending_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
@@ -813,7 +846,9 @@ pub(super) fn synth_pending_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
     };
     let depth = entered_try!(rt, a[2] as O, old, nat(unsafe { ctor_get(a[1] as O, MCTX_SYNTH_PENDING_DEPTH) })) as u32;
     let env = unsafe { ctor_get(*cell_val(a[4] as O), 0) };
-    let r = entered_try!(rt, a[2] as O, old, super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.synth_pending(m, depth))));
+    let r = entered_try!(rt, a[2] as O, old, traced_meta(rt, a[3] as O, |rt| {
+        super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.synth_pending(m, depth)))
+    }));
     let mv = rt.host.elab().m.st().mvar(m);
     let r = match engine_err(rt, r) {
         Ok(r) => r,
@@ -852,7 +887,9 @@ fn synth_instance_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
     // What Lean code brought into force in its environment (`classical`, `open … in`, its instances).
     let env = unsafe { ctor_get(*cell_val(a[5] as O), 0) };
-    let r = super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.synth_instance(ty)));
+    let r = traced_meta(rt, a[4] as O, |rt| {
+        super::overlay::with(rt, env, |rt| Ok(rt.host.elab().m.synth_instance(ty)))
+    });
     rt.host.elab().m.set_lctx(c);
     let r = entered_try!(rt, a[3] as O, old, r);
     let r = match engine_err(rt, r) {
@@ -1655,6 +1692,7 @@ fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::MsgData) ->
         MsgData::Indent(e) => Obj::ctor(11, [expr(&mut rt.host, *e)], 0),
         MsgData::HasTypeButIsExpected(a, b) => Obj::ctor(12, [expr(&mut rt.host, *a), expr(&mut rt.host, *b)], 0),
         MsgData::Hint(s) => Obj::ctor(13, [Obj::string(s)], 0),
+        MsgData::ExprArray(es) => Obj::ctor(14, [Obj::array(es.iter().map(|&e| expr(&mut rt.host, e)))], 0),
     }
 }
 
@@ -2863,6 +2901,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Leap.setAuxDeclNGen", set_aux_decl_ngen::<C>()),
         ("Leap.currentMessages", super::messages::current_prim::<C>()),
         ("Leap.commitMessages", super::messages::commit_prim::<C>()),
+        ("Leap.renderCapturedMessage", super::messages::render_captured_prim::<C>()),
         ("_private.Lean.Meta.InferType.0.Lean.Meta.inferConstType", infer_const_type::<C>()),
         ("Lean.Meta.synthInstance?", synth_instance::<C>()),
         ("Lean.Meta.synthInstanceCore?", synth_instance::<C>()),
