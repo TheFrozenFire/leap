@@ -15,6 +15,7 @@ type Failures = BTreeMap<String, Failure>;
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Phase {
     Build,
+    Restore,
     StandIn,
 }
 
@@ -29,17 +30,19 @@ pub(super) enum Cause {
     Panic(String),
     Signal(i32),
     Timeout,
+    OutOfMemory,
 }
 
 impl Cause {
     pub fn stage(&self) -> &'static str {
-        match self { Self::Panic(_) => "panic", Self::Signal(_) => "crash", Self::Timeout => "timeout" }
+        match self { Self::Panic(_) => "panic", Self::Signal(_) => "crash", Self::Timeout => "timeout", Self::OutOfMemory => "oom" }
     }
 
     pub fn reason(&self) -> String {
         match self {
             Self::Panic(message) => message.clone(),
             Self::Signal(sig) => format!("build worker terminated by {}", ExitStatus::from_raw(*sig)),
+            Self::OutOfMemory => "build worker ran out of memory".into(),
             Self::Timeout => format!("module exceeded {} seconds", MODULE_TIMEOUT.as_secs()),
         }
     }
@@ -48,6 +51,7 @@ impl Cause {
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Failure {
     pub build: Option<Cause>,
+    pub restore: Option<Cause>,
     pub stand_in: Option<Cause>,
 }
 
@@ -103,6 +107,11 @@ fn wait_for_worker(worker: &mut Command, active: &Path) -> std::io::Result<(Exit
     }
 }
 
+fn oom_kills() -> Option<u64> {
+    fs::read_to_string("/proc/vmstat").ok()?.lines()
+        .find_map(|line| line.strip_prefix("oom_kill ")?.parse().ok())
+}
+
 fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
     let mut failures = Failures::new();
     let active_file = work.join("active.json");
@@ -118,15 +127,18 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
         if libc::getppid() != parent { libc::_exit(1); }
         Ok(())
     }); }
+    let striped = std::env::var_os("LEAP_BUILD_STRIPE").is_some();
     loop {
         remove_if_present(&active_file)?;
         remove_if_present(&panic_file)?;
         fs::write(work.join("skips.json"), serde_json::to_vec(&failures)?)?;
+        let oom_before = if striped { oom_kills() } else { None };
         let (result, timed_out) = wait_for_worker(&mut worker, &active_file)?;
         let code = result.code().unwrap_or_else(|| 128 + result.signal().unwrap_or(0));
         // The runtime's diagnostic SIGSEGV handler exits with 128 + SIGSEGV.
         // A cancellation or an external kill still terminates the entire build.
         let cause = if timed_out { Cause::Timeout } else { match (result.signal(), result.code()) {
+            (Some(libc::SIGKILL), _) if oom_before.zip(oom_kills()).is_some_and(|(a, b)| b > a) => Cause::OutOfMemory,
             (Some(libc::SIGABRT), _) | (None, Some(101)) if panic_file.exists() => Cause::Panic(fs::read_to_string(&panic_file)?),
             (Some(sig @ (libc::SIGSEGV | libc::SIGBUS | libc::SIGABRT | libc::SIGFPE | libc::SIGILL)), _) => Cause::Signal(sig),
             (None, Some(n)) if n == 128 + libc::SIGSEGV => Cause::Signal(libc::SIGSEGV),
@@ -147,6 +159,7 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
         let failure = failures.entry(module.clone()).or_default();
         let (slot, stage) = match phase {
             Phase::Build => (&mut failure.build, "build"),
+            Phase::Restore => (&mut failure.restore, "checkpoint restore"),
             Phase::StandIn => (&mut failure.stand_in, "stand-in"),
         };
         if slot.is_some() {
@@ -160,7 +173,7 @@ fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
 }
 
 pub(super) fn remove_outputs(out: &Path, module: &str) -> std::io::Result<()> {
-    for suffix in ["bin", "jsonl", "entries", "diff.json"] {
+    for suffix in ["bin", "checkpoint.bin", "jsonl", "entries", "diff.json"] {
         remove_if_present(&out.join(format!("{module}.{suffix}")))?;
     }
     Ok(())

@@ -2391,18 +2391,25 @@ impl<C: Core> Elab<C> {
         inlines.retain(|&(n, _, _)| self.m.env().get(n).is_some());
         let mut impls = std::mem::take(&mut self.implemented_by);
         impls.retain(|&(n, i)| self.m.env().get(n).is_some() && self.m.env().get(i).is_some());
-        self.compile_batch(&groups, &inlines, &impls)
+        self.compile_batch(&groups, &inlines, &impls, false)
     }
 
     /// Compile a published declaration group before elaborating its dependents.
     pub(super) fn compile_published(&mut self, names: &[Name]) -> R<()> {
-        self.compile_batch(&[(names.to_vec(), self.scope.noncomputable)], &[], &[])
+        self.compile_batch(&[(names.to_vec(), self.scope.noncomputable)], &[], &[], false)
     }
 
-    fn compile_batch(&mut self, groups: &[(Vec<Name>, bool)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)]) -> R<()> {
+    /// Compile the executable part of recursive recovery within its synchronous attempt.
+    /// If the compiler declines it, the caller restores the clique and installs sorry bodies.
+    pub(super) fn compile_recovery(&mut self, from: usize) -> R<()> {
+        let groups = self.compile_queue.split_off(from);
+        self.compile_batch(&groups, &[], &[], true)
+    }
+
+    fn compile_batch(&mut self, groups: &[(Vec<Name>, bool)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
         let start = crate::instr::raw();
         let before = run_instructions::<C>();
-        let r = self.lean_meta_compile_go(groups, inlines, impls);
+        let r = self.lean_meta_compile_go(groups, inlines, impls, recovering);
         let after = run_instructions::<C>();
         let elapsed = crate::instr::raw() - start;
         let mut compile = COMPILE_INSTRUCTIONS.get();
@@ -2412,7 +2419,7 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    fn lean_meta_compile_go(&mut self, groups: &[(Vec<Name>, bool)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)]) -> R<()> {
+    fn lean_meta_compile_go(&mut self, groups: &[(Vec<Name>, bool)], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
         if (groups.is_empty() && inlines.is_empty() && impls.is_empty()) || !file_build() {
             return Ok(());
         }
@@ -2422,8 +2429,12 @@ impl<C: Core> Elab<C> {
         let [inlines, impls, arr] = compile_arguments(&mut meta.rt, groups, inlines, impls);
         // A closure's arguments are boxed: the closure is of `compileCommand`'s `_boxed` variant, which unboxes `postpone`.
         let postpone = !self.compiled_at_once.contains(&self.module);
-        let f = meta.rt.host.fns.compile_command;
-        let arity = meta.rt.arity(f).expect("Leap.compileCommand's arity");
+        let f = if recovering {
+            fun(&mut meta.rt, "Leap.compileRecoveryCommand._boxed")
+        } else {
+            meta.rt.host.fns.compile_command
+        };
+        let arity = meta.rt.arity(f).expect("the compile command's arity");
         let cmd = unsafe {
             let c = alloc_closure(f as usize, arity as u16, 4);
             *closure_args(c) = inlines;

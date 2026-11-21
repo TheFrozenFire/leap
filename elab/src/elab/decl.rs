@@ -989,7 +989,8 @@ impl<C: Core> Elab<C> {
 
         // Lean's `@[expose]`/`@[no_expose]` on the declaration.
         let mods = stx.arg(0);
-        let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
+        let mut attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
+        self.mark_defeq_syntax(&val, &mut attrs);
         let has_attr = |me: &Self, n: &str| attrs.iter().any(|a| me.attr_named(a, n));
         let attr_expose = if has_attr(self, "no_expose") {
             Some(false)

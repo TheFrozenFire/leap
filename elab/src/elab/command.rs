@@ -760,7 +760,6 @@ impl<C: Core> Elab<C> {
         if c.arg(1).kind() == self.k.definition && self.m.opts().warn_class_def_reducibility {
             self.class_def_checks.push((name, c.arg(1)));
         }
-        self.implicit_defeq(c, name)?;
         self.publish_pending_entries();
         Ok(())
     }

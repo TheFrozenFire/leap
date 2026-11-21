@@ -175,6 +175,11 @@ impl<C: Core> Elab<C> {
                 }
                 for p in &clique { self.warn_unused_termination_hints(&p.termination, "partial")?; }
             } else {
+                let mut clique = clique;
+                let marker = self.m.n("_recApp");
+                for predef in &mut clique {
+                    predef.value = self.m.st().hoist_app_annotation(predef.value, marker);
+                }
                 let reference = clique[0].ref_.clone();
                 let command = self.get_ref().clone();
                 let result = match self.with_ref(&reference, |me| me.elab_recursive_clique(&clique, target, &mut group, &command)) {
@@ -211,21 +216,33 @@ impl<C: Core> Elab<C> {
         } else if wf {
             self.wf_recursion(clique, measures, target, group, command)?
         } else {
-            // Lean tries structural recursion, then well-founded recursion.
-            let s = self.m.save();
+            // `orelseMergeErrors`: the structural candidate's environment and assignments
+            // are discarded before the well-founded attempt.
+            let saved = self.save_elab();
             let lctx = self.m.lctx();
-            let (aux, matchers) = (self.aux_decls.len(), self.module_matchers.len());
             match self.structural_recursion(clique, &measures, target, group) {
                 Ok(r) => r,
-                Err(e1) => {
+                Err(crate::meta::Ex::Error(structural)) => {
                     group.realizations.clear();
                     group.packed = None;
-                    self.m.restore(s);
+                    self.restore_elab(&saved);
                     self.m.set_lctx(lctx);
-                    self.aux_decls.truncate(aux);
-                    self.module_matchers.truncate(matchers);
-                    self.wf_recursion(clique, measures, target, group, command).map_err(|e2| crate::meta::Ex::Error(format!("fail to show termination: structural recursion: {e1:?}; well-founded recursion: {e2:?}").into()))?
+                    match self.wf_recursion(clique, measures, target, group, command) {
+                        Ok(result) => result,
+                        Err(crate::meta::Ex::Error(well_founded)) => {
+                            use crate::meta::msg_data::MsgData;
+                            let names = clique.iter().enumerate().flat_map(|(i, p)| {
+                                (i != 0).then_some(MsgData::Line).into_iter().chain([MsgData::Name(p.name)])
+                            }).collect();
+                            return self.throw_msg(crate::md!("fail to show termination for",
+                                MsgData::indent_d(MsgData::Compose(names)), "\nwith errors\n",
+                                MsgData::Captured(structural), MsgData::Line, MsgData::Line,
+                                MsgData::Captured(well_founded)));
+                        }
+                        Err(ex) => return Err(ex),
+                    }
                 }
+                Err(ex) => return Err(ex),
             }
         };
         self.add_and_compile_partial_rec(clique)?;
@@ -241,11 +258,15 @@ impl<C: Core> Elab<C> {
         let saved = self.save_elab();
         let lctx = self.m.lctx();
         if definitions {
+            let compiled_groups = self.compile_queue.len();
             let scope = self.scope.options.clone();
             let async_ = self.m.opts().elab_async;
             self.scope.options.push(("Elab.async".into(), "false".into()));
             self.m.opts_mut().elab_async = false;
-            let attempt = self.publish_partial_clique(clique, target, true);
+            let attempt = self.publish_partial_clique(clique, target, true).and_then(|result| {
+                self.compile_recovery(compiled_groups)?;
+                Ok(result)
+            });
             self.m.opts_mut().elab_async = async_;
             self.scope.options = scope;
             if let Ok(r) = attempt { return Ok(r); }

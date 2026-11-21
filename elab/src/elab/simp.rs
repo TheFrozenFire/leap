@@ -2545,6 +2545,7 @@ impl<C: Core> Elab<C> {
                         let t = self.m.info().simp_set(set).expect("the set").thm(i);
                         (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope, t.erased)
                     };
+                    let backward_only = rfl_only && !rfl;
                     let rfl = self.rfl_or_backward(rfl, LocalProof::Const(proof));
                     // The call's erasures are the first theorem set's, which holds the base simp set.
                     let erased = erased || (ctx.base == Some(set) && ctx.erased.contains(&super::simp_stats::OriginId::Decl(origin, inv)));
@@ -2569,6 +2570,7 @@ impl<C: Core> Elab<C> {
                     let o = super::simp_stats::Origin::Decl { name: origin, post, inv };
                     self.record_tried_simp_theorem(ctx, &o);
                     if let Some(r) = self.try_theorem_with_arity(ctx, e, LocalProof::Const(proof), perm, rfl, arity)? {
+                        if backward_only { self.trace_backward_defeq(&o, e)?; }
                         self.record_unindexed_match(ctx, e, post, Some(set), i, &o, LocalProof::Const(proof))?;
                         self.record_simp_theorem(ctx, o);
                         return Ok(Some(r));
@@ -2581,12 +2583,14 @@ impl<C: Core> Elab<C> {
                         let t = &ctx.local[i as usize];
                         (t.proof, t.perm, t.rfl, t.origin.clone())
                     };
+                    let backward_only = rfl_only && !rfl;
                     let rfl = self.rfl_or_backward(rfl, proof);
                     if rfl_only && !rfl || self.origin_erased(ctx, &origin) {
                         continue;
                     }
                     self.record_tried_simp_theorem(ctx, &origin);
                     if let Some(r) = self.try_theorem_with_arity(ctx, e, proof, perm, rfl, arity)? {
+                        if backward_only { self.trace_backward_defeq(&origin, e)?; }
                         self.record_unindexed_match(ctx, e, post, None, i, &origin, proof)?;
                         self.record_simp_theorem(ctx, origin);
                         return Ok(Some(r));
@@ -2595,6 +2599,24 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(None)
+    }
+
+    fn trace_backward_defeq(&mut self, origin: &super::simp_stats::Origin, e: Expr) -> R<()> {
+        use super::lean_meta::traces::Part;
+        use super::simp_stats::Origin;
+        const CLASS: &str = "Meta.Tactic.simp.backwardDefEq";
+        if !self.trace_enabled(CLASS)? {
+            return Ok(());
+        }
+        let (phase, inverse, theorem) = match *origin {
+            Origin::Decl { name, post, inv } =>
+                (if post { "" } else { "↓ " }, if inv { "← " } else { "" }, Part::ConstName(name)),
+            Origin::Fvar(var) => ("", "", Part::Expr(self.m.st().fvar(var))),
+            Origin::Stx { ref stx, .. } => ("", "", Part::Syntax(stx)),
+            Origin::Other(name) => ("", "", Part::Name(name)),
+        };
+        self.capture_trace(CLASS, &[Part::Text("used `[backward_defeq]` theorem "), Part::Text(phase),
+            Part::Text(inverse), theorem, Part::Text(" to rewrite"), Part::Indent(e)])
     }
 
     fn simp_matches<T: crate::meta::discr::MatchTree>(&mut self, ctx: &SimpCtx, trie: &T, e: Expr) -> R<Vec<(T::Value, u32)>> {
@@ -4030,7 +4052,7 @@ impl<C: Core> Elab<C> {
         let mut out = Vec::new();
         for (p, t) in self.preprocess(val, inv)? {
             let t = self.m.instantiate_mvars(t);
-            out.push(self.mk_aux_lemma_kind(lparams.clone(), t, p, "_simp", true, true, inv && tagged));
+            out.push(self.mk_aux_lemma_kind(lparams.clone(), t, p, "_simp", true, true, inv && tagged)?);
         }
         Ok(out)
     }
@@ -4864,7 +4886,7 @@ impl<C: Core> Elab<C> {
             progress |= self.dsimp_target(ctx, goals)?;
         }
         if !progress {
-            return err("dsimp made no progress");
+            return err("`dsimp` made no progress");
         }
         Ok(())
     }
@@ -4911,7 +4933,7 @@ impl<C: Core> Elab<C> {
             return self.dsimp_at(&mut ctx, &stx.arg(5), goals);
         }
         if !self.dsimp_target(&mut ctx, goals)? {
-            return err("dsimp made no progress");
+            return err("`dsimp` made no progress");
         }
         Ok(())
     }
