@@ -951,7 +951,7 @@ impl<C: Core> Elab<C> {
         for sn in order {
             let u = self.private_to_user(sn);
             let full = self.m.st().names.append_scoped(u, f);
-            let cands: Vec<Name> = self.resolve_global_in(Name::ANON, full).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
+            let cands: Vec<Name> = self.resolve_global_logged(Name::ANON, full)?.into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
             match cands.len() {
                 0 => continue,
                 1 => return Ok(Some((sn, cands[0]))),
