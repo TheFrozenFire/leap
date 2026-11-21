@@ -7,7 +7,7 @@
 use super::{Host, R, arg, kind_is};
 use crate::name::{Name, Names, Part};
 use crate::parse::stx::Stx;
-use crate::syntax::{Node, Pre, Syntax};
+use crate::syntax::{Info, Node, Pre, Syntax};
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -566,10 +566,9 @@ impl<'a, H: Host> Q<'a, H> {
     fn quote_syntax(&mut self, stx: &Stx) -> R<Syntax> {
         let info = Syntax::ident(self.qvars[0]);
         match stx {
-            Stx::Ident(_, (a, b), val, own) => {
-                // The identifier's text; one made without source text (a notation's or a macro's) has its name's
-                // (`mkIdent`).
-                let raw = if a < b {
+            Stx::Ident(source_info, (a, b), val, own) => {
+                // Original text can be empty, as in an identifier inserted by the hygiene parser.
+                let raw = if a < b || matches!(source_info, Info::Orig { .. }) {
                     self.h.source()[*a as usize..*b as usize].to_string()
                 } else {
                     crate::pretty::names::to_string(&self.h.st_ref().names, *val)
