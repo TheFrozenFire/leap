@@ -1576,7 +1576,7 @@ mod replay_tests {
         };
         let add = |el: &mut Elab<Meta>, name| {
             el.add_aux_decl(AuxDecl { name, lparams: vec![], ty: prop, value: prop, kind: AuxKind::Axiom,
-                exported: Exported::AsIs, unsafe_: false }, None, Some(Red::Reducible));
+                exported: Exported::AsIs, unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, Some(Red::Reducible));
         };
         let stx = Syntax::missing();
         let pending = el.m.n("checkBeforeTactic");
