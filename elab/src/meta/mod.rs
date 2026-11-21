@@ -872,7 +872,7 @@ pub struct Meta {
     pub synth: synth::State,
     /// Namespaces whose scoped instances are active.
     pub active_ns: Vec<Name>,
-    pub(crate) unification_hint_scope: Vec<crate::info::UnificationHintScope>,
+    pub(crate) unification_hint_scope: crate::info::UnificationHintScopes,
     hint_index: unification_hint::Index,
     pub(crate) hint_overlay: Option<Rc<unification_hint::Overlay>>,
     /// `attribute [local instance]` constants, and erased instances.
@@ -1051,7 +1051,7 @@ impl Meta {
             hb: Heartbeats::default(),
             synth: synth::State::default(),
             active_ns: Vec::new(),
-            unification_hint_scope: Vec::new(),
+            unification_hint_scope: Default::default(),
             hint_index: Default::default(),
             hint_overlay: None,
             local_insts: Vec::new(),

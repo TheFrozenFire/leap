@@ -1691,17 +1691,6 @@ impl<C: Core> Elab<C> {
             "implicit_reducible" => (crate::info::Red::ImplicitReducible, "implicitReducible"),
             "instance" => return self.instance_attr(decl, inst),
             "default_instance" => return self.default_instance_attr(decl, inst),
-            "unification_hint" if inst.arg(0).has_atom("local") => {
-                self.other_attr(decl, inst, &name)?;
-                let keys = self.m.unification_hint_keys(decl)?;
-                self.scope.unification_hint_scope.push(crate::info::UnificationHintScope {
-                    after: self.m.info().unification_hints.entries.len(),
-                    action: crate::info::UnificationHintAction::Local(decl, keys),
-                });
-                self.scope.sync(&mut self.m);
-                return Ok(());
-            }
-
             "simp" => return self.simp_attr(decl, inst),
             "defeq" => return self.defeq_attr(decl),
             "backward_defeq" => return self.backward_defeq_attr(decl),

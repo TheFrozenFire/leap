@@ -681,15 +681,17 @@ pub struct UnificationHintEntry {
     pub keys: Vec<crate::meta::discr::Key>,
 }
 
-/// The active unification-hint state of a Lean environment passed to a native callback.
+/// The active unification-hint state of a Lean environment.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnificationHintView {
     pub entries: Vec<(Name, Vec<String>)>,
     pub active: Vec<Name>,
 }
 
-/// Opens and local additions in the order the current scope extends the imported hints.
+/// Changes to the active hint state, interleaved with persistent registrations.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnificationHintScope {
+    /// The number of persistent hint registrations this change follows.
     pub after: usize,
     pub action: UnificationHintAction,
 }
@@ -697,8 +699,10 @@ pub struct UnificationHintScope {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UnificationHintAction {
     Open(Name),
-    Local(Name, Vec<crate::meta::discr::Key>),
+    View(std::rc::Rc<UnificationHintView>),
 }
+
+pub type UnificationHintScopes = std::rc::Rc<Vec<UnificationHintScope>>;
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct UnificationHints {

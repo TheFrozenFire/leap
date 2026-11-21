@@ -135,8 +135,7 @@ pub trait Core: 'static {
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
-    fn set_unification_hint_scope(&mut self, hints: &[crate::info::UnificationHintScope]);
-    fn unification_hint_keys(&mut self, name: Name) -> R<Vec<crate::meta::discr::Key>>;
+    fn set_unification_hint_scope(&mut self, hints: &crate::info::UnificationHintScopes);
 
     /// The scope `set_scope` last set: open namespaces, local instances, erased instances.
     fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>);
@@ -622,15 +621,12 @@ impl Core for Meta {
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)
     }
-    fn set_unification_hint_scope(&mut self, hints: &[crate::info::UnificationHintScope]) {
-        if self.unification_hint_scope != hints {
-            self.unification_hint_scope = hints.to_vec();
+    fn set_unification_hint_scope(&mut self, hints: &crate::info::UnificationHintScopes) {
+        if self.unification_hint_scope != *hints {
+            self.unification_hint_scope.clone_from(hints);
             self.environment_generation += 1;
             self.unification_hints_changed();
         }
-    }
-    fn unification_hint_keys(&mut self, name: Name) -> R<Vec<crate::meta::discr::Key>> {
-        Meta::unification_hint_keys(self, name)
     }
     fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>) {
         (self.active_ns.clone(), self.local_insts.clone(), self.erased_insts.clone())

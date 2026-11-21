@@ -2,17 +2,16 @@
 use super::{Ex, Meta, MKind, R, Transparency, defeq::Cfg, discr::{Key, Trie, parse_key}};
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::info::{UnificationHintAction, UnificationHintEntry, UnificationHintScope, UnificationHintView};
+use crate::info::{UnificationHintAction, UnificationHintEntry, UnificationHintScopes, UnificationHintView};
 use crate::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
 /// The caller's active hints at the point where its environment came into force.
 pub(crate) struct Overlay {
-    entries: Vec<(Name, Vec<Key>)>,
-    active: Vec<Name>,
+    view: UnificationHintView,
     persistent: usize,
-    scope: Vec<UnificationHintScope>,
+    scope: UnificationHintScopes,
 }
 
 #[derive(Default)]
@@ -21,17 +20,18 @@ pub(super) struct Index {
     trie: Trie,
     names: Rc<Vec<Name>>,
     entries: im::Vector<UnificationHintEntry>,
-    scope: Vec<UnificationHintScope>,
+    scope: UnificationHintScopes,
     overlay: Option<Rc<Overlay>>,
 }
 
 impl Index {
     fn new(
-        generation: u64, entries: &im::Vector<UnificationHintEntry>, scope: &[UnificationHintScope],
-        overlay: Option<Rc<Overlay>>,
+        generation: u64, entries: &im::Vector<UnificationHintEntry>, scope: &UnificationHintScopes,
+        overlay: Option<Rc<Overlay>>, names_table: &mut crate::name::Names,
+        big_lits: &mut FxHashMap<num_bigint::BigUint, u32>,
     ) -> Self {
         let mut index = Self {
-            generation: Some(generation), entries: entries.clone(), scope: scope.to_vec(), overlay: overlay.clone(),
+            generation: Some(generation), entries: entries.clone(), scope: scope.clone(), overlay: overlay.clone(),
             ..Self::default()
         };
         let mut seen = FxHashSet::default();
@@ -43,16 +43,27 @@ impl Index {
             }
         };
         let mut active = FxHashSet::default();
-        let (start, scope) = if let Some(overlay) = &overlay {
-            active.extend(overlay.active.iter().copied());
-            for (name, keys) in &overlay.entries {
-                insert(*name, keys);
-            }
-            let common = scope.iter().zip(&overlay.scope).take_while(|(a, b)| a == b).count();
-            (overlay.persistent, &scope[common..])
+        let (mut start, mut scope, mut base) = if let Some(overlay) = &overlay {
+            let common = scope.iter().zip(overlay.scope.iter()).take_while(|(a, b)| a == b).count();
+            (overlay.persistent, &scope[common..], Some(&overlay.view))
         } else {
-            (0, scope)
+            (0, scope.as_slice(), None)
         };
+        if let Some((i, event, view)) = scope.iter().enumerate().rev().find_map(|(i, event)| match &event.action {
+            UnificationHintAction::View(view) => Some((i, event, view)),
+            UnificationHintAction::Open(_) => None,
+        }) {
+            start = event.after;
+            base = Some(view);
+            scope = &scope[i + 1..];
+        }
+        if let Some(base) = base {
+            active.extend(base.active.iter().copied());
+            for (name, keys) in &base.entries {
+                let keys: Vec<_> = keys.iter().map(|key| parse_key(names_table, big_lits, key)).collect();
+                insert(*name, &keys);
+            }
+        }
         let mut scoped: FxHashMap<Name, Vec<&UnificationHintEntry>> = FxHashMap::default();
         let mut pending = entries.iter().enumerate().peekable();
         for event in scope.iter().map(Some).chain(std::iter::once(None)) {
@@ -72,7 +83,6 @@ impl Index {
                         insert(entry.name, &entry.keys);
                     }
                 }
-                Some(UnificationHintAction::Local(name, keys)) => insert(*name, keys),
                 _ => {}
             }
         }
@@ -88,12 +98,8 @@ struct Hint {
 
 impl Meta {
     pub(crate) fn enter_hint_overlay(&mut self, view: &UnificationHintView) {
-        let entries = view.entries.iter().map(|(name, keys)| {
-            let keys = keys.iter().map(|s| parse_key(&mut self.st.names, &mut self.info.big_lits, s)).collect();
-            (*name, keys)
-        }).collect();
         self.restore_hint_overlay(Some(Rc::new(Overlay {
-            entries, active: view.active.clone(), persistent: self.info.unification_hints.entries.len(),
+            view: view.clone(), persistent: self.info.unification_hints.entries.len(),
             scope: self.unification_hint_scope.clone(),
         })));
     }
@@ -139,6 +145,7 @@ impl Meta {
             } else {
                 self.hint_index = Index::new(
                     self.environment_generation, entries, &self.unification_hint_scope, self.hint_overlay.clone(),
+                    &mut self.st.names, &mut self.info.big_lits,
                 );
             }
         }
@@ -190,19 +197,6 @@ impl Meta {
             }
         }
         Ok(true)
-    }
-
-    pub(crate) fn unification_hint_keys(&mut self, name: Name) -> R<Vec<Key>> {
-        self.new_depth(|m| {
-            let Some(value) = m.find(name).and_then(crate::env::Const::value) else {
-                return super::err("invalid unification hint, it must be a definition");
-            };
-            let (body, _) = m.hint_telescope(value);
-            let Some(hint) = m.decode_unification_hint(body) else {
-                return super::err("invalid unification hint constraint");
-            };
-            m.with_hint_discr_config(|m| m.dt_path(hint.lhs))
-        })
     }
 
     fn with_hint_discr_config<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {

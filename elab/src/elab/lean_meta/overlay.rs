@@ -9,6 +9,8 @@ use std::rc::Rc;
 
 type H<C> = MetaHost<C>;
 
+pub(super) const UNIFICATION_HINT_EXTENSION: &str = "Lean.Meta.unificationHintExtension";
+
 /// The calling environments whose additions the cache holds, at most.
 const CACHED: usize = 4;
 
@@ -90,7 +92,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: O) -> R<Rc<Additions>
     let records = decode_records(rt, records)?;
     let namespaces = decode_names(rt, namespaces);
     let instances = super::instances::added_since(rt, env0.0, env)?;
-    let hints = if changed.iter().any(|(n, _, _)| n == "Lean.Meta.unificationHintExtension") {
+    let hints = if changed.iter().any(|(n, _, _)| n == UNIFICATION_HINT_EXTENSION) {
         hint_overlay(rt, env0.0, env)?
     } else {
         None
@@ -123,7 +125,22 @@ fn hint_overlay<C: Core>(rt: &mut Rt<H<C>>, base: O, env: O) -> R<Option<crate::
     if is_scalar(view.0) {
         return Ok(None);
     }
-    let pair = unsafe { ctor_get(view.0, 0) };
+    Ok(Some(decode_hint_view(rt, unsafe { ctor_get(view.0, 0) })))
+}
+
+pub(super) fn hint_scope_views<C: Core>(
+    rt: &mut Rt<H<C>>, base: O, env: O,
+) -> R<Vec<(usize, crate::info::UnificationHintView)>> {
+    let f = rt.find_str("Leap.unificationHintScopeViews").expect("Leap.unificationHintScopeViews");
+    let views = State(rt.call_borrowing(f, &[base as u64, env as u64])? as O);
+    Ok((0..unsafe { array_size(views.0) }).map(|i| {
+        let pair = unsafe { array_get(views.0, i) };
+        let depth = unsafe { unbx(ctor_get(pair, 0)) };
+        (depth, decode_hint_view(rt, unsafe { ctor_get(pair, 1) }))
+    }).collect())
+}
+
+fn decode_hint_view<C: Core>(rt: &mut Rt<H<C>>, pair: O) -> crate::info::UnificationHintView {
     let (entries, active) = unsafe { (ctor_get(pair, 0), ctor_get(pair, 1)) };
     let active = decode_names(rt, active);
     let entries = (0..unsafe { array_size(entries) }).map(|i| {
@@ -134,5 +151,5 @@ fn hint_overlay<C: Core>(rt: &mut Rt<H<C>>, base: O, env: O) -> R<Option<crate::
             .map(|i| unsafe { str_ref(array_get(keys, i)) }.to_string()).collect();
         (name, keys)
     }).collect();
-    Ok(Some(crate::info::UnificationHintView { entries, active }))
+    crate::info::UnificationHintView { entries, active }
 }
