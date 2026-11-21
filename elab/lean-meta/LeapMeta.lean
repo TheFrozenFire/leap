@@ -1129,7 +1129,8 @@ returns through the normal term elaboration boundary. -/
 def runLegacyDo (s : FrameSpec) (expected : Option Expr) : IO (Out Expr) :=
   runFrame s do
     markTermStateRoot
-    Term.Do.elabDo s.ref expected
+    catchInternalId unsupportedSyntaxExceptionId (Term.Do.elabDo s.ref expected) fun _ =>
+      throwError "unexpected syntax{indentD s.ref}"
 
 /-! Simprocs of a native simp run: the sets a `simp` call uses, and what a simproc it calls back runs in. -/
 
