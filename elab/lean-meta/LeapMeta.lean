@@ -1695,6 +1695,18 @@ def attributeKind (env : Environment) (n : Name) : IO Nat := do
 def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
   return (getAttributeImpl env n).toOption.map (·.ref)
 
+/-- Validate attribute use in the private environment, independently of the handler's visibility. -/
+def attributeUseError (env : Environment) (name : Name) : Option String := Id.run do
+  let .ok impl := getAttributeImpl env name
+    | return some s!"Unknown attribute `[{name}]`"
+  if (regularInitAttr.getParam? env impl.ref).isSome then
+    if let some idx := env.getModuleIdxFor? impl.ref then
+      if let some mod := env.header.modules[idx]? then
+        if !mod.hasData then
+          return some s!"Cannot use attribute `[{name}]`: module `{mod.module}` is loaded for IR \
+            only (reached as a private `meta` dependency). Add an import of `{mod.module}`."
+  return none
+
 /-- The phase at which the registered handler runs, with the ordinary type-checking phase for unknown attributes. -/
 def attributeApplicationTime (env : Environment) (n : Name) : IO AttributeApplicationTime :=
   return (getAttributeImpl env n).toOption.map (·.applicationTime) |>.getD .afterTypeChecking

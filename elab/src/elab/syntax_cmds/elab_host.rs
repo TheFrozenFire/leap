@@ -351,9 +351,7 @@ impl<C: Core> Elab<C> {
         let mut after_attrs = Vec::new();
         for (decl, attrs) in out.attrs {
             let attrs = self.command_syntax(&attrs)?;
-            for inst in attrs.arg(1).args() {
-                if inst.kind() != self.k.attr_instance { continue }
-                let inst = self.expand_attr_instance(inst)?;
+            for inst in self.elab_attr_instances(attrs.arg(1).args())? {
                 let attr = self.attr_inst_name(&inst);
                 let name = self.m.st().names.str(Name::ANON, &attr);
                 if self.lean_attr_time(name) == crate::elab::lean_meta::AttrTime::BeforeElaboration {

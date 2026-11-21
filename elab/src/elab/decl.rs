@@ -430,6 +430,28 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// The synchronous declaration view consumes exposure attributes before handler application.
+    pub(super) fn take_decl_exposure(
+        &mut self, kind: DeclKind, ty: Expr, modifiers: &mut super::predef::Modifiers,
+    ) -> R<bool> {
+        let default = self.default_decl_exposure(kind, ty, modifiers);
+        self.warn_expose_attributes(modifiers, default)?;
+        let mut expose = false;
+        let mut no_expose = false;
+        modifiers.attrs.retain(|attr| {
+            if self.attr_named(attr, "expose") {
+                expose = true;
+                false
+            } else if self.attr_named(attr, "no_expose") {
+                no_expose = true;
+                false
+            } else {
+                true
+            }
+        });
+        Ok(!no_expose && (expose || default))
+    }
+
     pub(super) fn warn_expose_attributes(&mut self, modifiers: &super::predef::Modifiers, exposed: bool) -> R<()> {
         if modifiers.attrs.is_empty() { return Ok(()); }
         let warn_private = self.scope_option("warn.exposeOnPrivate").as_deref() != Some("false");
@@ -635,46 +657,42 @@ impl<C: Core> Elab<C> {
             }).collect();
             targets.push(if pre.is_empty() { self.resolve_global(n).into_iter().map(|(d, _)| d).collect() } else { pre });
         }
+        let mut additions = Vec::new();
+        let mut erasures = Vec::new();
         for a in c.arg(2).args() {
-            let a = &if a.kind() == self.k.attr_instance { self.expand_attr_instance(a)? } else { a.clone() };
-            if a.kind() == self.k.erase_attr {
-                let what = a.text(&self.m.st().names);
-                if what.contains("simp") {
-                    for &n in targets.iter().flatten() {
-                        self.scope.erased_simp.push(n);
+            if a.kind() == self.k.attr_instance {
+                additions.push(a.clone());
+            } else if a.kind() == self.k.erase_attr {
+                let Some(attr) = a.arg(1).ident_name() else { continue };
+                let attr = self.m.st().names.erase_macro_scopes(attr);
+                if self.in_file && self.dependency_attribute(attr).is_none() {
+                    let msg = self.msg(crate::md!["unknown attribute [", crate::meta::msg_data::MsgData::Name(attr), "]"]);
+                    self.log_at(a, super::log::Severity::Error, msg)?;
+                } else {
+                    erasures.push(attr);
+                }
+            }
+        }
+        let additions = self.elab_attr_instances(&additions)?;
+        if self.in_file {
+            for (ident, decls) in idents.iter().zip(&targets) {
+                for &decl in decls {
+                    self.realize_reserved(decl)?;
+                    for attr in &additions {
+                        // Each handler runs in the environment its preceding handlers leave.
+                        let before = self.aux_decls.len();
+                        self.with_aux_name_base(decl, |me| me.apply_attr(decl, attr))?;
+                        self.commit_aux_since(before)?;
+                        self.publish_pending_entries();
+                    }
+                    for &attr in &erasures {
+                        self.erase_attribute(decl, attr, ident)?;
                     }
                 }
-                if what.contains("instance") {
-                    for &n in targets.iter().flatten() {
-                        self.scope.erased_instances.push(n);
-                    }
-                }
-                // Every other attribute's erasure is Lean's (`Attribute.erase`).
-                let attr = a.arg(1).ident_name().map(|n| self.m.st().names.erase_macro_scopes(n));
-                if self.in_file && let Some(attr) = attr && !matches!(self.m.st_ref().names.display(attr).to_string().as_str(), "simp" | "instance") {
-                    for (i, decls) in idents.iter().zip(&targets) {
-                        for &n in decls {
-                            self.with_ref(i, |me| me.lean_meta_erase_attribute(n, attr, i))?;
-                        }
-                    }
-                }
-                continue;
             }
-            if a.kind() != self.k.attr_instance {
-                continue;
-            }
-            if self.in_file {
-                for &n in targets.iter().flatten() {
-                    // Lean's `realizeGlobalConstWithInfos`: a reserved name (an equation lemma) is realized first.
-                    self.realize_reserved(n)?;
-                    // Each handler runs in the environment its preceding handlers leave.
-                    let before = self.aux_decls.len();
-                    self.with_aux_name_base(n, |me| me.apply_attr(n, a))?;
-                    self.commit_aux_since(before)?;
-                    self.publish_pending_entries();
-                }
-                continue;
-            }
+            return Ok(());
+        }
+        for a in &additions {
             let local = a.arg(0).has_atom("local") || a.arg(0).has_atom("scoped");
             let attr = a.arg(1);
             let name = attr.head_token(&self.m.st().names);
@@ -700,6 +718,23 @@ impl<C: Core> Elab<C> {
                     self.scope.local_red.push((n, red));
                 }
             }
+        }
+        for &attr in &erasures {
+            for (ident, decls) in idents.iter().zip(&targets) {
+                for &decl in decls {
+                    self.erase_attribute(decl, attr, ident)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn erase_attribute(&mut self, decl: Name, attr: Name, ident: &Syntax) -> R<()> {
+        match self.m.st_ref().names.display(attr).as_str() {
+            "simp" => self.scope.erased_simp.push(decl),
+            "instance" => self.scope.erased_instances.push(decl),
+            _ if self.in_file => self.with_ref(ident, |me| me.lean_meta_erase_attribute(decl, attr, ident))?,
+            _ => {}
         }
         Ok(())
     }
@@ -987,17 +1022,8 @@ impl<C: Core> Elab<C> {
         }
         self.level_names = self.scope.univs.clone();
 
-        // Lean's `@[expose]`/`@[no_expose]` on the declaration.
         let mods = stx.arg(0);
-        let attrs: Vec<Syntax> = if mods.arg(1).nargs() > 0 { mods.arg(1).arg(0).arg(1).args().to_vec() } else { Vec::new() };
-        let has_attr = |me: &Self, n: &str| attrs.iter().any(|a| me.attr_named(a, n));
-        let attr_expose = if has_attr(self, "no_expose") {
-            Some(false)
-        } else if has_attr(self, "expose") {
-            Some(true)
-        } else {
-            None
-        };
+        let attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
         let undo = self.apply_scope_attrs();
         let termination = self.termination_hints(&val)?;
         let modifiers = super::predef::Modifiers {
@@ -1011,7 +1037,7 @@ impl<C: Core> Elab<C> {
         self.mark_compute_kind(self.decl_name, modifiers.compute_kind);
         let abbrev = matches!(kind, DeclKind::Abbrev);
         let private_exports = (kind == DeclKind::Theorem && self.m.opts().private_in_public).then(|| self.scope.options.clone());
-        let r = self.elab_decl_core(kind, &d, &sig, &val, unsafe_, vars, &decl_id, attr_expose, termination, modifiers);
+        let r = self.elab_decl_core(kind, &d, &sig, &val, unsafe_, vars, &decl_id, termination, modifiers);
         if let Some(options) = private_exports {
             self.scope.options = options;
             self.m.opts_mut().private_in_public = true;
@@ -1113,9 +1139,9 @@ impl<C: Core> Elab<C> {
         })
     }
 
-    fn elab_decl_core(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_id: &Syntax, attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
+    fn elab_decl_core(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_id: &Syntax, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
         self.with_section_vars(vars, |me, var_fvars| {
-            me.elab_decl_with_section_vars(kind, decl, sig, val, unsafe_, vars, decl_id, attr_expose, termination, modifiers, var_fvars)
+            me.elab_decl_with_section_vars(kind, decl, sig, val, unsafe_, vars, decl_id, termination, modifiers, var_fvars)
         })
     }
 
@@ -1139,7 +1165,7 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn elab_decl_with_section_vars(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_id: &Syntax, attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers, var_fvars: Vec<Expr>) -> R<Elaborated> {
+    fn elab_decl_with_section_vars(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_id: &Syntax, termination: super::predef::TerminationHints, mut modifiers: super::predef::Modifiers, var_fvars: Vec<Expr>) -> R<Elaborated> {
         // `expandDeclId` inside `runTermElabM`: the declaration's own universes after the scope's and those the section
         // variables bound.
         self.add_decl_univs(decl_id)?;
@@ -1204,9 +1230,11 @@ impl<C: Core> Elab<C> {
         // Lean's `finishElab`: the body is elaborated outside the exporting context unless the declaration is
         // exposed: an `abbrev`, an instance of a non-proposition, or `@[expose]`. An `@[expose] section` exposes
         // definitions by default, including explicit `meta def`s only in a `meta section`.
-        let default_exposure = self.default_decl_exposure(kind, ty, &modifiers);
-        self.warn_expose_attributes(&modifiers, default_exposure)?;
-        let exposed = attr_expose.unwrap_or(default_exposure);
+        let header_now = self.m.instantiate_mvars(header);
+        let fork = self.m.opts().elab_async && self.restrict_theorem_section_vars(kind)
+            && !self.m.st_ref().ex.has_any_mvar(header_now);
+        // Async theorem attributes are applied on the main branch, independently of the proof.
+        let exposed = !fork && self.take_decl_exposure(kind, ty, &mut modifiers)?;
         self.set_exporting(self.exporting() && exposed);
         if kind == DeclKind::Theorem {
             self.disable_private_decl_exports();
@@ -1241,10 +1269,6 @@ impl<C: Core> Elab<C> {
             bfvars = xs;
             f
         };
-        // Lean's `elabAsync`: with `Elab.async`, a theorem's proof is elaborated on a branch, the declaration
-        // name generator forked (`mkChild`) when the header has no metavariables.
-        let header_now = self.m.instantiate_mvars(header);
-        let fork = self.m.opts().elab_async && kind == DeclKind::Theorem && !self.m.st_ref().ex.has_any_mvar(header_now);
         // The branch's additions to `auxLemmasExt` and `matcherExt` (`asyncMode := .local`) are discarded with the
         // branch.
         // The body under `withDeclName`: a fresh name generator, whose child the branch takes (`mkChild` of index 1).

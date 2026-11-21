@@ -3653,6 +3653,25 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    pub(super) fn check_attribute_use(&mut self, name: crate::name::Name) -> R<()> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(()) };
+        let rt = &mut meta.rt;
+        let saved = std::mem::replace(&mut rt.host.elab, self);
+        let result = env::environment(rt, self.module).and_then(|env| {
+            let name = syntax::lean_name(&mut rt.host, name);
+            let f = fun(rt, "Leap.attributeUseError");
+            let out = rt.call_borrowing(f, &[env.0 as u64, name as u64])? as O;
+            let error = if out == bx(0) { None } else { Some(unsafe { str_ref(ctor_get(out, 0)) }.to_owned()) };
+            dec(out);
+            Ok(error)
+        });
+        rt.host.elab = saved;
+        match result {
+            Ok(None) => Ok(()),
+            Ok(Some(error)) | Err(Trap(error)) => err(error),
+        }
+    }
+
     /// Lean’s registered application time for this attribute.
     pub(super) fn lean_attr_time(&mut self, n: crate::name::Name) -> AttrTime {
         let Some(meta) = Meta::<C>::get() else { return AttrTime::AfterTypeChecking };

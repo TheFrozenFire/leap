@@ -171,8 +171,7 @@ impl<C: Core> Elab<C> {
                 if a.atom_val().is_some() {
                     continue;
                 }
-                let x = self.expand_attr_instance(a)?;
-                if !self.attr_after_compilation(&x) {
+                if !self.attr_after_compilation(a) {
                     type_attrs.push(a.clone());
                 }
             }
