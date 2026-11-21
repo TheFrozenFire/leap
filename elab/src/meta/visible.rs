@@ -249,16 +249,7 @@ impl Meta {
         let first = self.info.instances.len();
         if self.info.add_record(&mut self.st.names, r, module) {
             for i in first..self.info.instances.len() {
-                let n = self.info.instances[i].name;
-                // As at load: a re-registered instance keeps its first slot, with the new priority.
-                match self.info.inst_index.get(&n) {
-                    Some(j) => self.info.set_instance_priority(j, self.info.instances[i].prio),
-                    None => {
-                        let keys = self.info.inst_keys(i).to_vec();
-                        self.inst_trie.insert(&keys, i as u32);
-                        self.info.inst_index.insert(n, i as u32);
-                    }
-                }
+                self.inst_trie.insert(self.info.inst_keys(i), i as u32);
             }
             self.prepare_instance_indexes();
             self.xcache.clear_answers();

@@ -124,7 +124,7 @@ impl Meta {
 
     fn inst_unify_go(&mut self, trie: &Trie, body: Expr) -> R<Rc<[u32]>> {
         let mut c = self.dt_get_unify(trie, body)?;
-        c.sort_by_key(|&i| self.info.instance_priority(i));
+        c.sort_by_key(|&i| self.info.instances[i as usize].prio);
         Ok(c.into())
     }
 

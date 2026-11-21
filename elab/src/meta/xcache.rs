@@ -86,7 +86,6 @@ impl Meta {
             if let Some(ns) = i.scope && !self.xcache.scoped.contains(&ns) { self.xcache.scoped.insert(ns); }
         }
         self.prepare_instance_lparams();
-        self.info.prepare_instance_priorities();
         self.prepare_local_instances(registered);
     }
 
