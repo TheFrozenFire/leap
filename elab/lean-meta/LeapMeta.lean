@@ -1040,6 +1040,15 @@ def simplifyOrSplitMatcherIf : Tactic.Tactic := fun _ => Tactic.liftMetaTactic f
   let some (pos, neg) ← splitIfTarget? g (useNewSemantics := true) | failure
   return [← trySubst pos.mvarId pos.fvarId, neg.mvarId]
 
+def isDeprecatedSyntax (env : Environment) (kind : SyntaxNodeKind) : Bool :=
+  (deprecatedSyntaxExt.getState env).contains kind
+
+def checkTacticSyntaxDeprecation (s : FrameSpec) : IO (Out Unit) :=
+  runFrame s do
+    let ctx ← readThe Term.Context
+    if ctx.checkDeprecated then
+      checkDeprecatedSyntax s.ref ctx.macroStack
+
 /-- A tactic handler returns the goal list at the point where it succeeded or threw. -/
 inductive TacticResult where
   | done (goals : List MVarId)

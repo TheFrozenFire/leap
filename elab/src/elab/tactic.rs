@@ -1902,7 +1902,7 @@ impl<C: Core> Elab<C> {
     /// `Tactic.focus`: run on the first unsolved goal, keeping its remaining goals before the siblings.
     fn focus_goal<A>(&mut self, goals: &mut Goals, f: impl FnOnce(&mut Self, &mut Goals) -> R<A>) -> R<A> {
         self.prune(goals);
-        self.main_goal(goals)?;
+        if goals.is_empty() { return err("No goals to be solved"); }
         let rest = goals.split_off(1);
         let result = f(self, goals)?;
         self.prune(goals);
