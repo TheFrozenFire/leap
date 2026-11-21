@@ -164,6 +164,7 @@ pub trait Core: 'static {
     /// Whether variable `x` is in context `c`, and how many variables `c` has.
     fn ctx_contains(&self, c: Ctx, x: u32) -> bool;
     fn local_fvar(&self, c: Ctx, x: u32) -> Option<u32>;
+    fn fvars_in_context(&mut self, c: Ctx, e: Expr) -> Expr;
     fn ctx_len(&self, c: Ctx) -> u32;
     fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32>;
     /// The last declaration of `c` and its persistent prefix.
@@ -220,6 +221,7 @@ pub trait Core: 'static {
     fn new_type_mvar(&mut self) -> Expr;
     fn new_lmvar(&mut self) -> Level;
     fn mdecl(&self, m: u32) -> &MVarDecl;
+    fn instantiate_mvar_decl_mvars(&mut self, m: u32);
     /// Declare metavariable `m` anew (`Meta::redeclare_mvar`).
     fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name);
     /// Declare universe metavariable `m` anew at `depth` (`Meta::redeclare_lmvar`).
@@ -697,6 +699,9 @@ impl Core for Meta {
     fn local_fvar(&self, c: Ctx, x: u32) -> Option<u32> {
         Meta::local_fvar(self, c, x)
     }
+    fn fvars_in_context(&mut self, c: Ctx, e: Expr) -> Expr {
+        Meta::fvars_in_context(self, c, e)
+    }
     fn ctx_contains(&self, c: Ctx, x: u32) -> bool {
         Meta::ctx_contains(self, c, x)
     }
@@ -767,6 +772,9 @@ impl Core for Meta {
     }
     fn mdecl(&self, m: u32) -> &MVarDecl {
         Meta::mdecl(self, m)
+    }
+    fn instantiate_mvar_decl_mvars(&mut self, m: u32) {
+        Meta::instantiate_mvar_decl_mvars(self, m)
     }
     fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name) {
         Meta::redeclare_mvar(self, m, ty, lctx, kind, depth, user_name)
