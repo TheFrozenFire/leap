@@ -1584,6 +1584,7 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::Instance { kind, .. } => kind.function(),
         Msg::ForwardHint { .. } => "Leap.throwForwardHint",
         Msg::PatternCount { .. } => "Leap.throwMatchPatternCount",
+        Msg::ResolveLVal { .. } => "Leap.throwResolveLVal",
         Msg::Throw { lean, .. } => lean.name(),
         Msg::Data { .. } => "Leap.throwData",
     };
@@ -1609,6 +1610,13 @@ pub(super) fn throw_action<C: Core>(rt: &mut Rt<H<C>>, text: &str, msg: &crate::
         Msg::PatternCount { expected, patterns } => {
             let pats = patterns.iter().map(|p| super::syntax::to_lean(&mut rt.host, p)).collect::<Vec<_>>();
             vec![State(bx(*expected)), State(lean_rt::prims::array::mk_array(&pats))]
+        }
+        Msg::ResolveLVal { args, field_ref, full_ref } => {
+            let field_ref = State(super::syntax::to_lean(&mut rt.host, field_ref));
+            let full_ref = State(super::syntax::to_lean(&mut rt.host, full_ref));
+            [field_ref, full_ref].into_iter()
+                .chain(args.iter().map(|&e| State(expr(&mut rt.host, e).into_raw())))
+                .collect()
         }
         Msg::Throw { lean: crate::meta::LeanThrow::RflUnsolved { heq }, args } => {
             let (goal, rest) = args.split_first().expect("rfl goal");

@@ -926,14 +926,14 @@ def instanceDiagnostic (s : FrameSpec) (problem : InstanceDiagnostic) : IO (Out 
 /-- The exception Lean's `resolveLValAux e eType lval` throws, for the native field notation's `lval`: `field` the
 projection index (a natural literal) or the field name (a string literal), `levels` its explicit universe levels (a
 constant's), and for an identifier's first field `suffix` the identifier's fields from it (a constant's name, else
-anonymous); the field's and the identifier's reference the caller's. -/
-def throwResolveLVal (e eType field levels suffix : Expr) : MetaM Unit := do
-  let ref ← getRef
+anonymous). -/
+def throwResolveLVal (fieldRef fullRef : Syntax) (e eType field levels suffix : Expr) : MetaM Unit := do
+  let fieldRef := if fieldRef.getPos?.isSome then fieldRef else ← getRef
   let us := levels.constLevels!
   let lval : Term.LVal := match field with
-    | .lit (.natVal i) => .fieldIdx ref i us
-    | .lit (.strVal s) => .fieldName ref s us (if suffix.constName!.isAnonymous then none else some suffix.constName!) ref
-    | _ => .fieldIdx ref 0 us
+    | .lit (.natVal i) => .fieldIdx fieldRef i us
+    | .lit (.strVal s) => .fieldName fieldRef s us (if suffix.constName!.isAnonymous then none else some suffix.constName!) fullRef
+    | _ => .fieldIdx fieldRef 0 us
   discard <| (Term.resolveLValAux e eType lval).run'
 
 def throwApplyUnification (subject : Nat) (hasConclusion : Bool) (goal term type conclusion target : Expr) : MetaM Unit := do
