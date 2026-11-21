@@ -101,10 +101,14 @@ impl<C: Core> Elab<C> {
         }
         self.prune(&mut gs);
         self.m.set_lctx(lctx);
-        if let Some(&h) = gs.first() {
-            let ty = self.m.mdecl(h).ty;
-            let ty = self.m.instantiate_mvars(ty);
-            return err(format!("conv: unsolved goals: {}", self.show(ty)));
+        if !gs.is_empty() {
+            use crate::meta::msg_data::MsgData;
+            let mut parts = vec![MsgData::from("Tactic `conv` failed: There are unsolved goals")];
+            for goal in gs {
+                parts.push(MsgData::Line);
+                parts.push(MsgData::Goal(goal));
+            }
+            return self.throw_msg(MsgData::Compose(parts));
         }
         Ok((self.m.instantiate_mvars(rhs), self.m.instantiate_mvars(g)))
     }

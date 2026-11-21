@@ -661,7 +661,7 @@ impl<C: Core> Elab<C> {
             return self.tac_change(&stx.arg(1), &stx.arg(2), goals);
         }
         if k == kk.tactic_show || k == kk.tactic_show_mathlib {
-            return self.tac_change(&stx.arg(1), &Syntax::node(self.k.null, vec![]), goals);
+            return self.tac_show(&stx.arg(1), goals);
         }
         if k == kk.tactic_decide {
             return self.tac_decide(stx, goals);
@@ -1094,7 +1094,7 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    fn collect_goal_holes(&mut self, val: Expr, mark: u32, parent: Name, suffix: Name, allow_natural: bool) -> R<Goals> {
+    pub(super) fn collect_goal_holes(&mut self, val: Expr, mark: u32, parent: Name, suffix: Name, allow_natural: bool) -> R<Goals> {
         let mut new = self.mvars_no_delayed(val);
         new.retain(|&m| m >= mark && !self.is_let_rec_aux_mvar(m));
         new.sort_unstable();

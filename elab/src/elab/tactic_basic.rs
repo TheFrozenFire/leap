@@ -6,7 +6,7 @@ use super::goal::FVarSubst;
 use super::tactic::Goals;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::meta::{MKind, R, Transparency as T, err};
+use crate::meta::{Ex, LeanThrow, MKind, Msg, R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 use crate::meta::msg_data::MsgData;
@@ -554,21 +554,53 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `change t (at h)?` and `show t`: the target (or `h`'s type) replaced by a definitionally
+    /// `change t (at h)?`: the target (or `h`'s type) replaced by a definitionally
     /// equal `t`, whose holes it fills.
     pub(super) fn tac_change(&mut self, t_stx: &Syntax, loc: &Syntax, goals: &mut Goals) -> R<()> {
-        self.with_location(&self.expand_location(loc), goals, |el, hyp, gs| el.change_at(t_stx, hyp, gs),
+        self.with_location(&self.expand_location(loc), goals, |el, hyp, gs| el.change_at(t_stx, hyp, gs, LeanThrow::ChangeDefEq),
             |_, _| err("'change' tactic failed"))
     }
 
-    fn change_at(&mut self, t_stx: &Syntax, hyp: Option<u32>, goals: &mut Goals) -> R<()> {
+    /// `show` elaborates against each goal in order, restoring the elaboration state between attempts.
+    pub(super) fn tac_show(&mut self, t_stx: &Syntax, goals: &mut Goals) -> R<()> {
+        self.main_goal_pub(goals)?;
+        let simple = LeanThrow::ShowDefEq { many: false };
+        for i in 0..goals.len() {
+            let mut candidate = vec![goals[i]];
+            let probe = i + 1 < goals.len() || (i > 0 && self.tactic_recover);
+            let result = if probe {
+                self.discarding(|el| el.backtracking(&mut candidate, |el, gs| {
+                    el.without_recover(|el| el.change_at(t_stx, None, gs, simple))
+                }))
+            } else {
+                self.change_at(t_stx, None, &mut candidate, simple)
+            };
+            match result {
+                Ok(()) => {
+                    goals.remove(i);
+                    let mut candidate = candidate.into_iter();
+                    goals.insert(0, candidate.next().expect("replacement goal"));
+                    goals.splice(i + 1..i + 1, candidate);
+                    return Ok(());
+                }
+                Err(e) if !probe || e.is_runtime() => return Err(e),
+                Err(_) => {}
+            }
+        }
+        self.change_at(t_stx, None, goals, LeanThrow::ShowDefEq { many: true })
+    }
+
+    fn change_at(&mut self, t_stx: &Syntax, hyp: Option<u32>, goals: &mut Goals, error: LeanThrow) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         let target = self.goal_type(g);
         let old = hyp.map_or(target, |x| self.m.fdecl(x).ty);
+        let mark = self.m.num_mvars() as u32;
+        let label = if matches!(error, LeanThrow::ChangeDefEq) { "change" } else { "show" };
         // Lean's `elabChange`: `runTermElab` synthesizes everything (tactic blocks included) after
         // unifying with the old type, retried once after synthesizing with postponement.
         let t = self.with_synthesize(|el| {
-            let t = el.elab_type(t_stx)?;
+            let expected = el.m.infer(old)?;
+            let t = el.elab_ensuring(t_stx, Some(expected))?;
             if !el.m.is_def_eq(t, old)? {
                 el.synthesize(super::Postpone::Partial)?;
                 el.m.is_def_eq(t, old)?;
@@ -583,9 +615,13 @@ impl<C: Core> Elab<C> {
             r?
         };
         if !ok {
-            return err(format!("change: {} is not definitionally equal to {}", self.show(t), self.show(old)));
+            let msg = Msg::Throw { lean: error, args: vec![t, old] };
+            return Err(Ex::Error(self.structured_message(format!("'{label}' tactic failed, pattern is not definitionally equal to target"), msg)));
         }
         let t = self.m.instantiate_mvars(t);
+        let tag = self.m.mdecl(g).user_name;
+        let suffix = self.m.n(label);
+        let holes = self.collect_goal_holes(t, mark, tag, suffix, false)?;
         match hyp {
             None => {
                 let target = self.m.instantiate_mvars(target);
@@ -599,6 +635,7 @@ impl<C: Core> Elab<C> {
             }
             Some(h) => goals[0] = self.change_local_decl(g, h, t)?,
         }
+        goals.splice(1..1, holes);
         Ok(())
     }
 
@@ -910,10 +947,9 @@ impl<C: Core> Elab<C> {
             let r = self.m.with_transparency(t, |m| m.whnf(d));
             if r != tru {
                 // `doElab`'s lazily diagnosed failure.
-                let text = format!("decide: the proposition did not reduce to true: {}", self.show(p));
                 let goal = self.m.st().mvar(g);
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::DecideFailed, args: vec![goal] };
-                return Err(crate::meta::Ex::Error(self.structured_message(text, msg)));
+                return Err(crate::meta::Ex::Error(self.structured_message("decide: the proposition did not reduce to true".into(), msg)));
             }
         }
         let one = self.m.st().lv.one();
