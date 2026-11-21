@@ -2374,6 +2374,14 @@ def irUses (env : Environment) (n : Name) : Array Name :=
   | some d => IR.collectUsedDecls env [d]
   | none => #[]
 
+/-- The shell returns a successful `main`'s result as an exit code when its `IO` result type is `UInt32`. -/
+def mainReturnsUInt32 (env : Environment) : Bool :=
+  match env.find? `main with
+  | none => false
+  | some info =>
+    let type := if info.type.isForall then info.type.bindingBody! else info.type
+    type.appArg!.isConstOf ``UInt32
+
 def emptyRealizationContexts (_ : Unit) : NameMap NonScalar := {}
 
 /-- The `Meta.Context` a realization runs in (`realizeConst`'s `act.run'`): the default configuration and an empty

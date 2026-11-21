@@ -3809,6 +3809,46 @@ pub(super) fn eval_const_at<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> 
     r
 }
 
+lean_rt::prim! {
+    /// Run the environment's `main` with the shell arguments and return its process exit code.
+    pub(super) fn run_main[C: Core](rt: H<C>, env: Ref, _opts: Ref, args: Ref, _w: Erased) -> u32 {
+        rt.host.eval_envs.push(env.raw());
+        let result = run_main_in(rt, env, args);
+        rt.host.eval_envs.pop();
+        result
+    }
+}
+
+fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, args: Ref<'_>) -> R<u32> {
+    let main = unsafe { Obj::from_raw(lean_rt::images::mk_name("main")) };
+    let value = owned(eval_const_in(rt, env.raw(), main.borrow().raw()))?;
+    if value.borrow().tag() == 0 {
+        return trap("(interpreter) unknown declaration 'main'");
+    }
+    let f = rt.fun_id(main.borrow().raw());
+    let arity = rt.arity(f).expect("main's loaded IR");
+    let action = value.borrow().field(0).to_owned();
+    let world = bx(0);
+    let result = match arity {
+        1 => rt.apply(action.into_raw(), &[world])?,
+        2 => rt.apply(action.into_raw(), &[args.to_owned().into_raw(), world])?,
+        _ => return trap("invalid arity of 'main'"),
+    };
+    let result = unsafe { Obj::from_raw(result) };
+    if result.borrow().tag() != 0 {
+        let error = result.borrow().field(0).to_owned();
+        let message = owned(rt.call(rt.host.fns.io_error_to_string, &[error.into_raw() as u64]))?;
+        eprintln!("uncaught exception: {}", message.borrow().str());
+        return Ok(1);
+    }
+    let returns_status = super::fun(rt, "Leap.mainReturnsUInt32");
+    if rt.call(returns_status, &[borrowed_argument(rt, returns_status, 0, env.raw())])? != 0 {
+        Ok(result.borrow().field(0).unbox() as u32)
+    } else {
+        Ok(0)
+    }
+}
+
 /// Load the IR of `n` and of what its code reaches from `env` (borrowed), as Lean's interpreter loads them for the
 /// value `evalConst` returns, which runs after: a declaration `env` compiled that the module's environment lacks
 /// (`#eval`'s `_eval` and its closed terms, under names each evaluation reuses) installed afresh, one the runtime
