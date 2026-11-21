@@ -298,7 +298,9 @@ impl<C: Core> Host for MetaHost<C> {
         Ok(())
     }
     fn retain_value(rt: &mut Rt<Self>, value: O) -> lean_rt::interp::R<O> { env::retain_value(rt, value) }
-    fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> { handles::native_term(rt, o) }
+    fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
+        handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw)
+    }
     /// A task runs on its own copy of Lean's state (`Core.wrapAsync`): the auxiliary declarations it adds and the
     /// lemmas and matchers it caches are the copy's, which the task's caller does not get, and it names them from a child of the
     /// declaration name generator (`DeclNameGenerator.mkChild`), the parent moving past one index.
