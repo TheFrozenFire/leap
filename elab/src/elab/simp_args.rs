@@ -160,7 +160,7 @@ impl<C: Core> Elab<C> {
                 return Ok(SimpArgResult::Erase(Origin::Fvar(self.m.fvar_id(x))));
             }
             // `realizeGlobalConstNoOverloadWithInfo`.
-            let cs = self.resolve_global(n);
+            let cs = self.with_ref(&id, |me| me.resolve_global_logged(me.scope.ns, n))?;
             if let [(c, fs)] = cs.as_slice()
                 && fs.is_empty()
             {
