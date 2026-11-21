@@ -150,7 +150,7 @@ impl<C: Core> Elab<C> {
             return self.elab_num(stx, expected);
         }
         if k == kk.raw_nat_lit {
-            return Ok(self.parse_nat_lit(&stx.arg(1)));
+            return self.parse_nat_lit(&stx.arg(1));
         }
         if k == kk.scientific {
             return self.elab_scientific(stx, expected);
@@ -941,13 +941,13 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn parse_nat_lit(&mut self, stx: &Syntax) -> Expr {
-        let value = self.syntax_nat_lit(stx).unwrap_or_default();
-        self.m.mk_nat_big(value)
+    fn parse_nat_lit(&mut self, stx: &Syntax) -> R<Expr> {
+        let Some(value) = self.syntax_nat_lit(stx) else { return err("ill-formed syntax"); };
+        Ok(self.m.mk_nat_big(value))
     }
 
     fn elab_num(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        let lit = self.parse_nat_lit(stx);
+        let lit = self.parse_nat_lit(stx)?;
         let u = self.m.new_lmvar();
         let su = self.m.st().sort(u);
         let ty = self.m.new_mvar(su, MKind::Synthetic);

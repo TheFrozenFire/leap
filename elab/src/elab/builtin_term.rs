@@ -33,9 +33,17 @@ impl<C: Core> Elab<C> {
             self.elab_for_in_term(stx, expected, k == kk.for_in_prime_term)
         } else if k == kk.no_error_if_unused {
             self.elab_term(&stx.arg(1), expected, true, true)
+        } else if k == kk.wait_for_expected_type {
+            self.elab_wait_for_expected_type(stx, expected)
         } else {
             return None;
         })
+    }
+
+    /// Lean's `elabWaitForExpectedType` lets instance synthesis determine the expected type before elaborating its argument.
+    fn elab_wait_for_expected_type(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        self.try_postpone_if_none_or_mvar(expected)?;
+        self.elab_term(&stx.arg(1), expected, true, true)
     }
 
     /// Lean's `elabSorry`: a unique labeled `sorry` of the expected type, else of a fresh type.
