@@ -177,8 +177,8 @@ fn reduce_step_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
             }
             let next = ctor_get(option, 0);
             let mut head = next;
-            while terms::tag_of(rt, head)? == 5 { head = terms::field(rt, head, 0)?; }
-            if !matches!(terms::tag_of(rt, head)?, 1 | 4 | 7 | 9 | 11) {
+            while terms::tag_of(rt, unsafe { Ref::from_raw(head) })? == 5 { head = terms::field(rt, unsafe { Ref::from_raw(head) }, 0)?.raw(); }
+            if !matches!(terms::tag_of(rt, unsafe { Ref::from_raw(head) })?, 1 | 4 | 7 | 9 | 11) {
                 inc(e.0);
                 return Ok(lean_rt::prims::sys::io_ok(e.0) as u64);
             }
@@ -196,7 +196,7 @@ fn reduce_root_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         unsafe {
             if tag(reduced.0) != 0 { return Ok(reduced.result()); }
             let value = ctor_get(reduced.0, 0);
-            if terms::tag_of(rt, value)? != 6 { return Ok(reduced.result()); }
+            if terms::tag_of(rt, unsafe { Ref::from_raw(value) })? != 6 { return Ok(reduced.result()); }
             let eta = Held(rt.call_borrowing(rt.host.fns.discr_tree[3], &[value as u64])? as O);
             if is_scalar(eta.0) { return Ok(reduced.result()); }
             e = Held::borrowed(ctor_get(eta.0, 0));
@@ -351,7 +351,7 @@ mod tests {
             });
             dec(lit_key); dec(const_key);
             for term in terms {
-                let input = Held(super::super::handles::expr(&mut rt.host, term));
+                let input = Held(super::super::handles::expr(&mut rt.host, term).into_raw());
                 for (step, reduce) in reductions {
                     let mut results = Vec::new();
                     let mut matches = Vec::new();
@@ -440,7 +440,7 @@ mod tests {
                         }
                         dec(output); dec(state); dec(core);
                     }
-                    assert!(terms::eq(rt, results[0], results[1], false).unwrap());
+                    assert!(terms::eq(rt, unsafe { Ref::from_raw(results[0]) }, unsafe { Ref::from_raw(results[1]) }, false).unwrap());
                     assert_eq!(matches[0], matches[1]);
                     assert!(!super::super::simp::trie::key_lt(root_matches[0].0.0, root_matches[1].0.0));
                     assert!(!super::super::simp::trie::key_lt(root_matches[1].0.0, root_matches[0].0.0));
@@ -453,7 +453,7 @@ mod tests {
                         assert!(!super::super::simp::trie::key_lt(a, b) && !super::super::simp::trie::key_lt(b, a));
                         let (a, b) = (ctor_get(left, 1), ctor_get(right, 1));
                         assert_eq!(array_size(a), array_size(b));
-                        for i in 0..array_size(a) { assert!(terms::eq(rt, array_get(a, i), array_get(b, i), false).unwrap()); }
+                        for i in 0..array_size(a) { assert!(terms::eq(rt, unsafe { Ref::from_raw(array_get(a, i)) }, unsafe { Ref::from_raw(array_get(b, i)) }, false).unwrap()); }
                     } }
 
                     for value in results { dec(value); }

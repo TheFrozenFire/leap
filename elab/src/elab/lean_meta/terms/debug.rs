@@ -1,47 +1,42 @@
 //! Lean's expression debug printer (library/print.cpp). Free variables and metavariables print
 //! with the names in the input term. Printing needs neither declarations nor assignments.
 use super::*;
-use crate::elab::lean_meta::env::State;
 use lean_rt::name::NameKey;
 use lean_rt::prims::num::big;
 use std::fmt::Write;
 
 pub(in crate::elab::lean_meta) fn to_string<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_>) -> R<Obj> {
     let mut p = Printer { rt, out: String::new(), bound: Vec::new() };
-    p.expr(e.raw())?;
-    Ok(unsafe { Obj::from_raw(mk_string(&p.out)) })
+    p.expr(e)?;
+    Ok(Obj::string(&p.out))
 }
 
 struct Printer<'a, C: Core> {
     rt: &'a mut Rt<H<C>>,
     out: String,
     /// Named replacements for bound variables, outermost first. An arrow discards its unused binder.
-    bound: Vec<Option<State>>,
+    bound: Vec<Option<Obj>>,
 }
 
 /// Names print as their unescaped components. Expression metavariables with numerical roots
 /// get the root M (fix_name). Universe metavariables and ordinary names keep their roots.
-fn name(out: &mut String, mut n: O, fix_numerical_root: bool) {
+fn name(out: &mut String, mut n: Ref, fix_numerical_root: bool) {
     let mut parts = Vec::new();
-    unsafe {
-        while !is_scalar(n) {
-            parts.push((tag(n), ctor_get(n, 1)));
-            n = ctor_get(n, 0);
-        }
-        if parts.is_empty() { out.push_str("[anonymous]"); }
-        for (i, (kind, v)) in parts.into_iter().rev().enumerate() {
-            if i != 0 { out.push('.'); }
-            if kind == 1 { let s = str_ref(v); out.push_str(if s.is_empty() { "«»" } else { s }); }
-            else if i == 0 && fix_numerical_root { out.push('M'); }
-            else { write!(out, "{}", big(v)).unwrap(); }
-        }
+    while !n.is_scalar() {
+        parts.push((n.tag(), n.field(1)));
+        n = n.field(0);
+    }
+    if parts.is_empty() { out.push_str("[anonymous]"); }
+    for (i, (kind, v)) in parts.into_iter().rev().enumerate() {
+        if i != 0 { out.push('.'); }
+        if kind == 1 { let s = v.str(); out.push_str(if s.is_empty() { "«»" } else { s }); }
+        else if i == 0 && fix_numerical_root { out.push('M'); }
+        else { write!(out, "{}", big(v.raw())).unwrap(); }
     }
 }
 
-fn root(mut n: O) -> O {
-    unsafe {
-        while !is_scalar(n) && !is_scalar(ctor_get(n, 0)) { n = ctor_get(n, 0); }
-    }
+fn root(mut n: Ref) -> Ref {
+    while !n.is_scalar() && !n.field(0).is_scalar() { n = n.field(0); }
     n
 }
 
@@ -53,10 +48,10 @@ fn escaped(out: &mut String, s: &str) {
 }
 
 impl<C: Core> Printer<'_, C> {
-    fn tag(&mut self, e: O) -> R<usize> { tag_of(self.rt, e) }
-    fn get(&mut self, e: O, i: usize) -> R<O> { field(self.rt, e, i) }
+    fn tag(&mut self, e: Ref) -> R<usize> { tag_of(self.rt, e) }
+    fn get<'e>(&mut self, e: Ref<'e>, i: usize) -> R<Ref<'e>> { field(self.rt, e, i) }
 
-    fn level(&mut self, mut l: O, child: bool) -> R<()> {
+    fn level(&mut self, mut l: Ref, child: bool) -> R<()> {
         let kind = self.tag(l)?;
         let mut base = l;
         let mut offsets = 0;
@@ -91,7 +86,7 @@ impl<C: Core> Printer<'_, C> {
         Ok(())
     }
 
-    fn child(&mut self, e: O) -> R<()> {
+    fn child(&mut self, e: Ref) -> R<()> {
         let mut inner = e;
         while self.tag(inner)? == PROJ { inner = self.get(inner, 2)?; }
         let parens = matches!(self.tag(inner)?, APP | LAM | FORALL | LET | MDATA);
@@ -101,30 +96,30 @@ impl<C: Core> Printer<'_, C> {
         Ok(())
     }
 
-    fn arrow(&mut self, e: O) -> R<bool> {
+    fn arrow(&mut self, e: Ref) -> R<bool> {
         if self.tag(e)? != FORALL || binder_byte(self.rt, e, 3)? != 0 { return Ok(false); }
         let body = self.get(e, 2)?;
         Ok(!has_loose_bvar(self.rt, body, 0)?)
     }
 
-    fn bound_name(&self, idx: usize) -> Option<O> {
-        self.bound.iter().rev().nth(idx).and_then(|n| n.as_ref()).map(|n| n.0)
+    fn bound_name(&self, idx: usize) -> Option<Ref<'_>> {
+        self.bound.iter().rev().nth(idx).and_then(|n| n.as_ref()).map(Obj::borrow)
     }
 
     /// pick_unused_name on the body as it would look after opening the surrounding binders.
-    fn fresh(&mut self, base: O, body: O) -> R<State> {
+    fn fresh(&mut self, base: Ref, body: Ref) -> R<Obj> {
         let mut used = FxHashSet::default();
         let mut seen = FxHashSet::default();
         let mut todo = vec![(body, 1usize)];
         while let Some((e, depth)) = todo.pop() {
-            if !seen.insert((e, depth)) { continue; }
+            if !seen.insert((e.addr(), depth)) { continue; }
             match self.tag(e)? {
-                CONST => { used.insert(NameKey(root(self.get(e, 0)?))); }
-                FVAR => { used.insert(NameKey(self.get(e, 0)?)); }
+                CONST => { used.insert(NameKey(root(self.get(e, 0)?).raw())); }
+                FVAR => { used.insert(NameKey(self.get(e, 0)?.raw())); }
                 BVAR => {
                     let i = self.get(e, 0)?;
-                    if is_scalar(i) && unbx(i) >= depth {
-                        used.extend(self.bound_name(unbx(i) - depth).map(NameKey));
+                    if i.is_scalar() && i.unbox() >= depth {
+                        used.extend(self.bound_name(i.unbox() - depth).map(|n| NameKey(n.raw())));
                     }
                 }
                 APP => todo.extend([(self.get(e, 0)?, depth), (self.get(e, 1)?, depth)]),
@@ -136,17 +131,17 @@ impl<C: Core> Printer<'_, C> {
             }
         }
         let root = root(base);
-        let base = if !is_scalar(root) && unsafe { tag(root) } == 2 { State(lean_rt::name::mk_name_str(bx(0), "x")) } else { State::retain(base) };
+        let base = if !root.is_scalar() && root.tag() == 2 { unsafe { Obj::from_raw(lean_rt::name::mk_name_str(bx(0), "x")) } } else { base.to_owned() };
         let mut chosen = base.clone();
         for i in 1.. {
-            if !used.contains(&NameKey(chosen.0)) { break; }
+            if !used.contains(&NameKey(chosen.borrow().raw())) { break; }
             let append = super::super::fun(self.rt, "Lean.Name.appendIndexAfter");
-            chosen = State(self.rt.call_borrowing(append, &[base.0 as u64, bx(i) as u64])? as O);
+            chosen = owned(self.rt.call_borrowing(append, &[base.borrow().raw() as u64, bx(i) as u64]))?;
         }
         Ok(chosen)
     }
 
-    fn binding(&mut self, mut e: O, kind: usize) -> R<()> {
+    fn binding(&mut self, mut e: Ref, kind: usize) -> R<()> {
         let outer = self.bound.len();
         self.out.push_str(if kind == LAM { "fun" } else { "forall" });
         while self.tag(e)? == kind && !self.arrow(e)? {
@@ -156,7 +151,7 @@ impl<C: Core> Printer<'_, C> {
             let binder = self.get(e, 0)?;
             let n = self.fresh(binder, b)?;
             self.out.push_str(open);
-            name(&mut self.out, n.0, false);
+            name(&mut self.out, n.borrow(), false);
             self.out.push_str(" : ");
             let t = self.get(e, 1)?;
             self.expr(t)?;
@@ -170,13 +165,14 @@ impl<C: Core> Printer<'_, C> {
         Ok(())
     }
 
-    fn expr(&mut self, e: O) -> R<()> {
+    fn expr(&mut self, e: Ref) -> R<()> {
         let kind = self.tag(e)?;
         match kind {
             BVAR => {
                 let i = self.get(e, 0)?;
-                if is_scalar(i) && let Some(n) = self.bound_name(unbx(i)) { name(&mut self.out, n, false); }
-                else { write!(self.out, "#{}", big(i) - self.bound.len()).unwrap(); }
+                let bound = if i.is_scalar() { self.bound.iter().rev().nth(i.unbox()).and_then(|n| n.as_ref()) } else { None };
+                if let Some(n) = bound { name(&mut self.out, n.borrow(), false); }
+                else { write!(self.out, "#{}", big(i.raw()) - self.bound.len()).unwrap(); }
             }
             FVAR | MVAR => {
                 let n = self.get(e, 0)?;
@@ -199,15 +195,13 @@ impl<C: Core> Printer<'_, C> {
                 let n = self.get(e, 0)?;
                 name(&mut self.out, n, false);
                 let mut us = self.get(e, 1)?;
-                if !is_scalar(us) {
+                if !us.is_scalar() {
                     self.out.push_str(".{");
-                    unsafe {
-                        loop {
-                            self.level(ctor_get(us, 0), false)?;
-                            us = ctor_get(us, 1);
-                            if is_scalar(us) { break; }
-                            self.out.push_str(", ");
-                        }
+                    loop {
+                        self.level(us.field(0), false)?;
+                        us = us.field(1);
+                        if us.is_scalar() { break; }
+                        self.out.push_str(", ");
                     }
                     self.out.push('}');
                 }
@@ -234,7 +228,7 @@ impl<C: Core> Printer<'_, C> {
                 let binder = self.get(e, 0)?;
                 let n = self.fresh(binder, b)?;
                 self.out.push_str(if binder_byte(self.rt, e, 4)? != 0 { "have " } else { "let " });
-                name(&mut self.out, n.0, false);
+                name(&mut self.out, n.borrow(), false);
                 self.out.push_str(" : ");
                 let t = self.get(e, 1)?;
                 self.expr(t)?;
@@ -250,27 +244,25 @@ impl<C: Core> Printer<'_, C> {
                 let x = self.get(e, 2)?;
                 self.child(x)?;
                 let i = self.get(e, 1)?;
-                write!(self.out, ".{}", big(i) + 1u8).unwrap();
+                write!(self.out, ".{}", big(i.raw()) + 1u8).unwrap();
             }
             MDATA => {
                 self.out.push_str("[mdata ");
                 let mut kv = self.get(e, 0)?;
-                unsafe {
-                    while !is_scalar(kv) {
-                        let p = ctor_get(kv, 0);
-                        name(&mut self.out, ctor_get(p, 0), false);
-                        self.out.push(':');
-                        let v = ctor_get(p, 1);
-                        match tag(v) {
-                            0 => escaped(&mut self.out, str_ref(ctor_get(v, 0))),
-                            1 => self.out.push(if *ctor_scalar(v, 0, 0) == 0 { '0' } else { '1' }),
-                            2 => name(&mut self.out, ctor_get(v, 0), false),
-                            3 => write!(self.out, "{}", big(ctor_get(v, 0))).unwrap(),
-                            _ => {}
-                        }
-                        self.out.push(' ');
-                        kv = ctor_get(kv, 1);
+                while !kv.is_scalar() {
+                    let p = kv.field(0);
+                    name(&mut self.out, p.field(0), false);
+                    self.out.push(':');
+                    let v = p.field(1);
+                    match v.tag() {
+                        0 => escaped(&mut self.out, v.field(0).str()),
+                        1 => self.out.push(if v.scalar_field::<u8>(0, 0) == 0 { '0' } else { '1' }),
+                        2 => name(&mut self.out, v.field(0), false),
+                        3 => write!(self.out, "{}", big(v.field(0).raw())).unwrap(),
+                        _ => {}
                     }
+                    self.out.push(' ');
+                    kv = kv.field(1);
                 }
                 let x = self.get(e, 1)?;
                 self.expr(x)?;
@@ -278,11 +270,9 @@ impl<C: Core> Printer<'_, C> {
             }
             super::super::handles::tags::LIT => {
                 let lit = self.get(e, 0)?;
-                unsafe {
-                    let v = ctor_get(lit, 0);
-                    if tag(lit) == 0 { write!(self.out, "{}", big(v)).unwrap(); }
-                    else { self.out.push('"'); escaped(&mut self.out, str_ref(v)); self.out.push('"'); }
-                }
+                let v = lit.field(0);
+                if lit.tag() == 0 { write!(self.out, "{}", big(v.raw())).unwrap(); }
+                else { self.out.push('"'); escaped(&mut self.out, v.str()); self.out.push('"'); }
             }
             _ => return Err(lean_rt::interp::Trap(format!("unexpected Expr constructor {kind}"))),
         }

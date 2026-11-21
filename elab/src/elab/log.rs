@@ -75,6 +75,21 @@ impl<C: Core> Elab<C> {
         result
     }
 
+    /// A user-visible message: Lean's `MessageData` `data` in the current local context, which Lean renders.
+    pub(crate) fn msg(&mut self, data: crate::meta::msg_data::MsgData) -> MessageData {
+        let mut roots = Vec::new();
+        data.roots(self.m.st(), &mut roots);
+        let m = &self.m;
+        let mut text = String::new();
+        data.render(&mut |e| crate::pp::pp(m, e, 8), &m.st_ref().names, &mut text);
+        self.structured_message(text, crate::meta::Msg::Data { data: Rc::new(data), roots })
+    }
+
+    /// `throwError data`.
+    pub(crate) fn throw_msg<T>(&mut self, data: crate::meta::msg_data::MsgData) -> R<T> {
+        Err(Ex::Error(self.msg(data)))
+    }
+
     pub(crate) fn has_errors(&self) -> R<bool> {
         super::lean_meta::has_errors(self)
     }

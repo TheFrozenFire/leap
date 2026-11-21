@@ -101,7 +101,7 @@ impl Part<'_> {
             Self::Name(n) => (1, syntax::lean_name(host, n)),
             Self::ConstName(n) => (2, syntax::lean_name(host, n)),
             Self::Names(ns) => (3, arr(&ns.iter().map(|&n| syntax::lean_name(host, n)).collect::<Vec<_>>())),
-            Self::Indent(e) => (4, handles::expr(host, e)),
+            Self::Indent(e) => (4, handles::expr(host, e).into_raw()),
             Self::Syntax(s) => (5, syntax::to_lean(host, s)),
             Self::Binder(bi) => {
                 let o = unsafe { alloc_ctor(6, 0, 1) };
@@ -110,16 +110,16 @@ impl Part<'_> {
             }
             Self::Defaults(ref ds) => {
                 let ds = ds.iter().map(|&(n, tactic, e)| {
-                    let value = syntax::mk(u8::from(tactic), &[handles::expr(host, e)]);
+                    let value = syntax::mk(u8::from(tactic), &[handles::expr(host, e).into_raw()]);
                     syntax::mk(0, &[syntax::lean_name(host, n), value])
                 }).collect::<Vec<_>>();
                 (7, arr(&ds))
             }
-            Self::Expr(e) => (8, handles::expr(host, e)),
-            Self::Nest(e) => (9, handles::expr(host, e)),
-            Self::InlineTrailing(e) => (10, handles::expr(host, e)),
+            Self::Expr(e) => (8, handles::expr(host, e).into_raw()),
+            Self::Nest(e) => (9, handles::expr(host, e).into_raw()),
+            Self::InlineTrailing(e) => (10, handles::expr(host, e).into_raw()),
             Self::View(stx, ref sources) => {
-                let sources = arr(&sources.iter().map(|e| handles::expr(host, *e)).collect::<Vec<_>>());
+                let sources = arr(&sources.iter().map(|e| handles::expr(host, *e).into_raw()).collect::<Vec<_>>());
                 return Ok(syntax::mk(11, &[syntax::to_lean(host, stx), sources]));
             }
             Self::Expanded(ref fields) => {
@@ -127,9 +127,9 @@ impl Part<'_> {
                     let v = match field {
                         Field::Term(stx) => syntax::mk(0, &[syntax::to_lean(host, stx)]),
                         Field::Proj(stx, parent, field) => syntax::mk(1, &[syntax::to_lean(host, stx), syntax::lean_name(host, *parent), syntax::lean_name(host, *field)]),
-                        Field::Source(e) => syntax::mk(2, &[handles::expr(host, *e)]),
+                        Field::Source(e) => syntax::mk(2, &[handles::expr(host, *e).into_raw()]),
                         Field::Nested(stx, es) => {
-                            let es = arr(&es.iter().map(|e| handles::expr(host, *e)).collect::<Vec<_>>());
+                            let es = arr(&es.iter().map(|e| handles::expr(host, *e).into_raw()).collect::<Vec<_>>());
                             syntax::mk(3, &[syntax::to_lean(host, stx), es])
                         }
                     };
@@ -137,10 +137,10 @@ impl Part<'_> {
                 }).collect::<Vec<_>>();
                 (12, arr(&fs))
             }
-            Self::Values(values) => (13, arr(&values.iter().map(|(&n, &e)| syntax::mk(0, &[syntax::lean_name(host, n), handles::expr(host, e)])).collect::<Vec<_>>())),
+            Self::Values(values) => (13, arr(&values.iter().map(|(&n, &e)| syntax::mk(0, &[syntax::lean_name(host, n), handles::expr(host, e).into_raw()])).collect::<Vec<_>>())),
             Self::Default(e, deps) => {
                 let ns = arr(&deps.iter().map(|n| syntax::lean_name(host, *n)).collect::<Vec<_>>());
-                return Ok(syntax::mk(14, &[handles::expr(host, e), ns]));
+                return Ok(syntax::mk(14, &[handles::expr(host, e).into_raw(), ns]));
             }
             Self::Exception(e) => {
                 let except = env::State(boundary::ex_error(rt, e.clone())? as O);
@@ -249,7 +249,7 @@ impl<C: Core> Elab<C> {
             let name = env::State(syntax::lean_name(&mut rt.host, name));
             let node = env::State(node.map_or(bx(0), |n| unsafe {
                 let obj = alloc_ctor(0, 4, 1);
-                ctor_set(obj, 0, n.value.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e))));
+                ctor_set(obj, 0, n.value.map_or(bx(0), |e| env::some(handles::expr(&mut rt.host, e).into_raw())));
                 ctor_set(obj, 1, lean_rt::prims::num::mk_nat(n.start.into()));
                 ctor_set(obj, 2, lean_rt::prims::num::mk_nat(n.stop.into()));
                 let children = n.children.into_iter().map(env::State::into_object).collect::<Vec<_>>();
@@ -260,7 +260,7 @@ impl<C: Core> Elab<C> {
             rt.call_borrowing(f, &[spec as u64, name.0 as u64, parts.0 as u64, node.0 as u64, bx(0) as u64])
         }).and_then(|value| {
             let captured = self.traces.0.get_or_insert_with(Default::default);
-            captured.entries.push(env::State(captured.objects.copy(rt, value.0)?));
+            captured.entries.push(env::State(captured.objects.copy(rt, unsafe { Ref::from_raw(value.0) })?.into_raw()));
             Ok(())
         });
         rt.host.elab = caller;

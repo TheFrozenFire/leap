@@ -19,7 +19,8 @@ impl<C: Core> Elab<C> {
     /// `backward.privateInPublic`; imported private names also require an effective `import all`.
     pub(super) fn is_inaccessible_private(&mut self, name: Name) -> R<bool> {
         if !self.m.st_ref().names.is_private(name) { return Ok(false); }
-        if self.exporting() {
+        // Lean's Environment.setExporting ignores the flag in a legacy file.
+        if self.module_file && self.exporting() {
             if !self.m.opts().private_in_public { return Ok(true); }
             if self.scope_option("backward.privateInPublic.warn").as_deref() != Some("false") {
                 let user = self.private_to_user(name);

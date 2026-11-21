@@ -30,37 +30,45 @@ impl Published {
         if !self.nodes.contains(&o) { self.nodes.insert(State::retain(o)); }
     }
 
-    /// Certify a graph of immutable Lean values without allocating conversion nodes. Newly checked
-    /// children are shared by later imports and updates even if a persistent map moves them.
+    /// Certify the root and shared subtrees. A compound with only one owner is reached by only one
+    /// edge, so it needs no path entry and its parent keeps it alive. A cycle reachable from the
+    /// root has a node with an incoming edge from within and from outside the cycle.
     fn immutable(&mut self, root: O, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
         let mut pending = vec![(root, false)];
         let mut path = rustc_hash::FxHashSet::default();
-        let mut fields = Vec::new();
         while let Some((o, visited)) = pending.pop() {
-            if is_scalar(o) || o.is_null() { continue; }
             if visited {
                 path.remove(&o);
-                if unsafe { is_persistent(o) } { persistent.insert(o as usize); } else { self.retain(o); }
+                if unsafe { is_persistent(o) } {
+                    persistent.insert(o as usize);
+                } else {
+                    self.nodes.insert(State::retain(o));
+                }
                 continue;
             }
-            if images.contains(o as usize) || persistent.contains(o as usize) || self.nodes.contains(&o) { continue; }
-            match unsafe { tag(o) } {
-                t if t <= MAX_CTOR_TAG || matches!(t, ARRAY | CLOSURE) => {
-                    fields.clear();
-                    unsafe { children(o, &mut fields); }
-                    if fields.is_empty() { continue; }
-                    if !path.insert(o) { return false; }
-                    pending.push((o, true));
-                    pending.extend(fields.iter().rev().map(|&p| (p, false)));
+            let rc = unsafe { (*o).rc };
+            if rc == 0 && (images.contains(o as usize) || persistent.contains(o as usize)) { continue; }
+            if rc > 1 && self.nodes.contains(&o) { continue; }
+            // Only the certification walk reads these slices. The root owns every visited edge.
+            let (fields, count) = unsafe {
+                match tag(o) {
+                    t if t <= MAX_CTOR_TAG => (ctor_objs(o), ctor_num_objs(o)),
+                    ARRAY => (array_data(o), array_size(o)),
+                    CLOSURE => (closure_args(o), closure_fixed(o)),
+                    PROMISE | REF | THUNK | TASK => return false,
+                    EXTERNAL if external_kind(o) == super::super::env::K_EXTS
+                        || (matches!(external_kind(o), K_EXPR | K_LEVEL) && external_data(o) & LOCAL != 0) => return false,
+                    _ => continue,
                 }
-                PROMISE | REF | THUNK | TASK => return false,
-                EXTERNAL => unsafe {
-                    let k = external_kind(o);
-                    if k == super::super::env::K_EXTS || (matches!(k, K_EXPR | K_LEVEL) && external_data(o) & LOCAL != 0) {
-                        return false;
-                    }
-                },
-                _ => {}
+            };
+            if count == 0 { continue; }
+            if o == root || rc != 1 {
+                if !path.insert(o) { return false; }
+                pending.push((o, true));
+            }
+            let fields = unsafe { std::slice::from_raw_parts(fields, count) };
+            for &field in fields.iter().rev() {
+                if !is_scalar(field) && !field.is_null() { pending.push((field, false)); }
             }
         }
         true
@@ -154,24 +162,24 @@ impl Objects {
         crate::shared::clear_map(&mut self.stable);
     }
 
-    pub(crate) fn copy<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O) -> R<O> {
+    pub(crate) fn copy<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<Obj> {
         self.copy_immutable(rt, root).map(|(value, _)| value)
     }
 
     /// The converted value, and whether no mutable cell or extension version can introduce local handles.
-    pub(crate) fn copy_immutable<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O) -> R<(O, bool)> {
-        self.copy_graph::<_, false>(rt, root, bx(0))
+    pub(crate) fn copy_immutable<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<(Obj, bool)> {
+        self.copy_graph::<_, false>(rt, root.raw(), bx(0)).map(|(value, stable)| (unsafe { Obj::from_raw(value) }, stable))
     }
 
     /// Convert a changed extension state. The previous state has already escaped the declaration,
     /// so physically shared parts can be retained, including cells with the runtime's escape barrier.
-    pub(crate) fn copy_delta<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O, previous: O) -> R<(O, bool)> {
-        self.copy_graph::<_, true>(rt, root, previous)
+    pub(crate) fn copy_delta<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<(Obj, bool)> {
+        self.copy_graph::<_, true>(rt, root.raw(), previous.raw()).map(|(value, stable)| (unsafe { Obj::from_raw(value) }, stable))
     }
 
     fn copy_graph<C: Core, const PUBLISH: bool>(&mut self, rt: &mut Rt<MetaHost<C>>, root: O, previous: O) -> R<(O, bool)> {
         let _meter = super::super::meters::enter(super::super::meters::Kind::Terms);
-        if is_scalar(root) || root.is_null() { return Ok((root, true)); }
+        if is_scalar(root) { return Ok((root, true)); }
         // This memo owns both graphs. Its entries are only a conversion shortcut; live realization values
         // and extension states keep their own references independently of the memo.
         if self.stable.len() >= 65536 { self.clear_memo(); }
@@ -241,15 +249,16 @@ impl Objects {
                                         let l = st.lv.persist(Level(slot.id)).expect("a closed level");
                                         level(&mut rt.host, l)
                                     };
-                                    values.insert(State::retain(o), (output, true));
+                                    values.insert(State::retain(o), (output.into_raw(), true));
                                     continue;
                                 }
-                                let t = case_tag(rt, o)?;
+                                let handle = Ref::from_raw(o);
+                                let t = case_tag(rt, handle)?;
                                 let n = if kind == K_EXPR { [1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t] }
                                     else { [0, 1, 2, 2, 1, 1][t] };
-                                for i in 0..n { children.push(proj(rt, o, i)?); }
+                                for i in 0..n { children.push(proj(rt, handle, i)?.raw()); }
                                 let scalar = (kind == K_EXPR && matches!(t, tags::LAM | tags::FORALL | tags::LET))
-                                    .then(|| sproj(rt, o, n, 8)).transpose()?;
+                                    .then(|| sproj(rt, handle, n, 8)).transpose()?;
                                 let function = if kind == K_EXPR { rt.host.hs.expr_ctor[t] } else { rt.host.hs.level_ctor[t] };
                                 Shape::Native { function, scalar }
                             }
@@ -382,6 +391,40 @@ impl Objects {
 mod tests {
     use super::*;
 
+    fn copy<C: Core>(objects: &mut Objects, rt: &mut Rt<MetaHost<C>>, root: O) -> R<O> {
+        objects.copy(rt, unsafe { Ref::from_raw(root) }).map(Obj::into_raw)
+    }
+
+    #[test]
+    fn publication_indexes_roots_and_shared_subtrees() {
+        let mut published = Published::default();
+        let mut images = super::super::ImageRanges::default();
+        let mut persistent = super::super::persistent::Persistent::default();
+        unsafe {
+            let unique = alloc_ctor(0, 1, 0);
+            ctor_set(unique, 0, bx(0));
+            let shared = alloc_ctor(0, 1, 0);
+            ctor_set(shared, 0, unique);
+            inc(shared);
+            let root = alloc_ctor(0, 1, 0);
+            ctor_set(root, 0, shared);
+
+            assert!(published.immutable(root, &mut images, &mut persistent));
+            assert!(published.nodes.contains(&root));
+            assert!(published.nodes.contains(&shared));
+            assert!(!published.nodes.contains(&unique));
+            assert_eq!((*unique).rc, 1);
+
+            let mutable = alloc_ctor(0, 1, 0);
+            ctor_set(mutable, 0, alloc_cell(REF, bx(0), bx(0)));
+            assert!(!published.immutable(mutable, &mut images, &mut persistent));
+            assert!(!published.nodes.contains(&mutable));
+            dec(mutable);
+            dec(root);
+            dec(shared);
+        }
+    }
+
     #[test]
     fn dropping_conversion_memos_preserves_live_values_and_extension_traversals() {
         let input = mk_string("input");
@@ -411,37 +454,37 @@ mod tests {
             let mut objects = Objects::default();
             unsafe {
                 let term = rt.host.elab().m.st().nat_lit(19);
-                let local = expr(&mut rt.host, term);
-                let saved = objects.copy(rt, local).unwrap();
+                let local = expr(&mut rt.host, term).into_raw();
+                let saved = copy(&mut objects, rt, local).unwrap();
                 let id = rt.host.hs.slot(external_data(saved)).id;
                 objects.end_declaration();
                 rt.host.hs.end_declaration();
                 dec(local);
                 rt.host.hs.collect_lasting();
-                assert_eq!(to_expr(&mut rt.host, saved).unwrap(), Expr(id));
+                assert_eq!(to_expr(&mut rt.host, Ref::from_raw(saved)).unwrap(), Expr(id));
                 dec(saved);
                 rt.host.hs.collect_lasting();
                 assert!(!rt.host.hs.lasting.contains_key(&id));
 
                 let immutable = alloc_ctor(0, 1, 0);
                 ctor_set(immutable, 0, mk_string("immutable imported state"));
-                let converted = objects.copy(rt, immutable).unwrap();
+                let converted = copy(&mut objects, rt, immutable).unwrap();
                 assert_eq!(converted, immutable);
                 mark_persistent(converted);
                 objects.end_declaration();
                 assert!(objects.persistent.contains(converted as usize));
-                assert_eq!(objects.copy(rt, immutable).unwrap(), immutable);
+                assert_eq!(copy(&mut objects, rt, immutable).unwrap(), immutable);
                 assert!(objects.stable.is_empty());
 
                 let imported = alloc_ctor(0, 1, 0);
                 ctor_set(imported, 0, mk_string("persistent immutable state"));
                 mark_persistent(imported);
-                assert_eq!(objects.copy(rt, imported).unwrap(), imported);
+                assert_eq!(copy(&mut objects, rt, imported).unwrap(), imported);
                 assert!(objects.persistent.contains(imported as usize));
                 assert!(objects.stable.is_empty());
 
-                let zero = level(&mut rt.host, crate::level::LevelStore::ZERO);
-                let owned_zero = objects.copy(rt, zero).unwrap();
+                let zero = level(&mut rt.host, crate::level::LevelStore::ZERO).into_raw();
+                let owned_zero = copy(&mut objects, rt, zero).unwrap();
                 objects.end_declaration();
                 dec(owned_zero); dec(zero);
 
@@ -450,7 +493,7 @@ mod tests {
                 inc(immutable);
                 ctor_set(graph, 0, immutable);
                 ctor_set(graph, 1, cell);
-                let first = objects.copy(rt, graph).unwrap();
+                let first = copy(&mut objects, rt, graph).unwrap();
                 mark_persistent(first);
                 objects.end_declaration();
                 assert!(!objects.persistent.contains(first as usize));
@@ -465,16 +508,16 @@ mod tests {
                 let app = rt.host.elab().m.st().app(term, argument);
                 let roots = alloc_ctor(0, 2, 0);
                 ctor_set(roots, 0, alloc_cell(REF, record, bx(0)));
-                ctor_set(roots, 1, expr(&mut rt.host, app));
-                let saved = objects.copy(rt, roots).unwrap();
+                ctor_set(roots, 1, expr(&mut rt.host, app).into_raw());
+                let saved = copy(&mut objects, rt, roots).unwrap();
                 let saved_app = ctor_get(saved, 1);
                 assert_eq!(tag(ctor_get(saved_app, 0)), tags::MVAR as u8);
-                assert_eq!(to_expr(&mut rt.host, saved_app).unwrap(), app);
+                assert_eq!(to_expr(&mut rt.host, Ref::from_raw(saved_app)).unwrap(), app);
                 dec(saved); dec(roots);
 
-                *cell_val(cell) = expr(&mut rt.host, term);
+                *cell_val(cell) = expr(&mut rt.host, term).into_raw();
                 set_cell_context(cell, 17);
-                let second = objects.copy(rt, first).unwrap();
+                let second = copy(&mut objects, rt, first).unwrap();
                 assert_eq!(cell_context(cell), ESCAPED_CONTEXT);
                 let value = *cell_val(ctor_get(second, 1));
                 assert_eq!(tag(value), tags::MVAR as u8);
@@ -482,10 +525,10 @@ mod tests {
                 let recursive_cell = alloc_cell(REF, bx(0), bx(0));
                 let recursive = alloc_ctor(0, 2, 0);
                 ctor_set(recursive, 0, recursive_cell);
-                ctor_set(recursive, 1, expr(&mut rt.host, term));
+                ctor_set(recursive, 1, expr(&mut rt.host, term).into_raw());
                 inc(recursive);
                 *cell_val(recursive_cell) = recursive;
-                let copied = objects.copy(rt, recursive).unwrap();
+                let copied = copy(&mut objects, rt, recursive).unwrap();
                 assert_ne!(copied, recursive);
                 assert_eq!(*cell_val(recursive_cell), copied);
                 assert_eq!(ctor_get(copied, 0), recursive_cell);

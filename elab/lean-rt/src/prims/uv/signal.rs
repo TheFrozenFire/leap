@@ -5,7 +5,7 @@ use super::{alloc_handle, close, handle_object, in_callback, uv_fail, uv_loop};
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
 use crate::prims::io::{ok, unit};
-use crate::prims::sys::{new_promise, promise_resolved, resolve};
+use crate::tasks::{new_promise, promise_resolved, resolve};
 use crate::typed::Erased;
 
 pub const K_SIGNAL: usize = 202;

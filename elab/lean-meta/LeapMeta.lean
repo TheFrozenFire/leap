@@ -235,32 +235,85 @@ def nativeHintSuggestion (replacement : Lean.Meta.Tactic.TryThis.SuggestionText)
   diffGranularity := if noDiff then .none else .auto
 }
 
-inductive NativeMessagePart where
-  | text (s : String)
-  | indent (e : Expr)
-  | typeMismatch (actual expected : Expr)
-  | constName (n : Name)
-  | note (parts : Array NativeMessagePart)
-  | hint (s : String)
-  | goal (e : Expr)
-
-private partial def messageOfParts (parts : Array NativeMessagePart) : MetaM MessageData := do
-  let mut msg : MessageData := .nil
-  for part in parts do
-    match part with
-    | .text s => msg := msg ++ s
-    | .indent e => msg := msg ++ indentExpr e
-    | .typeMismatch actual expected => msg := msg ++ (← mkHasTypeButIsExpectedMsg actual expected)
-    | .constName n => msg := msg ++ .ofConstName n
-    | .note parts => msg := msg ++ .note (← messageOfParts parts)
-    | .hint s => msg := msg ++ .hint' s
-    | .goal e => msg := msg ++ .ofGoal e.mvarId!
-  return msg
-
-def throwMessageParts (parts : Array NativeMessagePart) : MetaM Unit := do
-  throwError (← messageOfParts parts)
-
 def throwText (text : String) : MetaM Unit := throwError text
+
+/-- A message the native elaborator makes, as `MessageData` (`MsgData` in `meta/msg_data.rs`). -/
+inductive NativeMsg where
+  | text (s : String)
+  | expr (e : Expr)
+  | goal (mvarId : MVarId)
+  | constName (n : Name)
+  | name (n : Name)
+  | line
+  | nest (n : Nat) (m : NativeMsg)
+  | compose (ms : Array NativeMsg)
+  | inlineExpr (e : Expr)
+  | note (ms : Array NativeMsg)
+  | tagged (tag : Name) (m : NativeMsg)
+  | indent (e : Expr)
+  | hasTypeButIsExpected (actual expected : Expr)
+  | hint (s : String)
+
+partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
+  | .text s => pure (.ofFormat (format s))
+  | .expr e => pure (.ofExpr e)
+  | .goal m => pure (.ofGoal m)
+  | .constName n => pure (.ofConstName n)
+  | .name n => pure (.ofName n)
+  | .line => pure (.ofFormat .line)
+  | .nest n m => return .nest n (← m.toMessageData)
+  | .compose ms => ms.foldlM (fun acc m => return acc ++ (← m.toMessageData)) .nil
+  | .inlineExpr e => pure (Lean.inlineExpr e)
+  | .note ms => return .note (← ms.foldlM (fun acc m => return acc ++ (← m.toMessageData)) .nil)
+  | .tagged t m => return .tagged t (← m.toMessageData)
+  | .indent e => pure (indentExpr e)
+  | .hasTypeButIsExpected actual expected => mkHasTypeButIsExpectedMsg actual expected
+  | .hint s => pure (.hint' s)
+
+/-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
+def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
+  let header? : Option MessageData := match header with
+    | .str .anonymous s => some (toMessageData s)
+    | _ => none
+  Term.throwTypeMismatchError header? expectedType eType e
+
+/-- `reportStuckSyntheticMVar`'s error for the stuck instance problem `type`. -/
+def throwStuckTypeclass (type : Expr) : MetaM Unit := do
+  let some note ← (Term.explainStuckTypeclassProblem type).run'
+    | throwError "typeclass instance problem is stuck, it is often due to metavariables{indentExpr type}"
+  throwError m!"typeclass instance problem is stuck{indentExpr type}{note}"
+
+/-- `decide`'s error on the goal `goal`, which the native `decide` failed to reduce to `true`: Lean's
+`evalDecideCore` run on it, whose diagnosis is the error. -/
+def throwDecideFailed (goal : Expr) : MetaM Unit := do
+  let _ ← (Tactic.run goal.mvarId! (Tactic.evalDecideCore `decide {})).run'
+  throwError "Tactic `decide` failed"
+
+/-- `synthesizeInstMVarCore`'s errors for the instance problem `type`: none `failed` to be found, the synthesized
+`val` failed to `assign`, or it is not the `inferred` value `oldVal`. -/
+def throwSynthInstError (kind : Name) (type val oldVal : Expr) : MetaM Unit := do
+  match kind with
+  | `assign => throwError "failed to assign synthesized type class instance{indentExpr val}"
+  | `inferred =>
+    let oldValType ← inferType oldVal
+    let valType ← inferType val
+    unless (← isDefEq oldValType valType) do
+      let (oldValType, valType) ← addPPExplicitToExposeDiff oldValType valType
+      throwError "synthesized type class instance type is not definitionally equal to expected type, synthesized{indentExpr val}\nhas type{indentExpr valType}\nexpected{indentExpr oldValType}"
+    let (oldVal, val) ← addPPExplicitToExposeDiff oldVal val
+    throwError "synthesized type class instance is not definitionally equal to expression inferred by typing rules, synthesized{indentExpr val}\ninferred{indentExpr oldVal}"
+  | _ =>
+    let msg ← match type with
+      | .app (.const cls _) (.const typ _) =>
+        if ← Term.hasDerivingHandler cls then
+          pure <| MessageData.hint' m!"Adding the command `deriving instance {cls} for {typ}` may allow Lean to derive the missing instance."
+        else
+          pure Term.useTraceSynthMsg
+      | _ => pure Term.useTraceSynthMsg
+    throwNamedError lean.synthInstanceFailed "failed to synthesize instance of type class{indentExpr type}{msg}"
+
+/-- Raise the native message `m`. -/
+def throwData (m : NativeMsg) : MetaM Unit := do throwError (← m.toMessageData)
 
 /-- Add a hint to the original diagnostic while recording its edits in the caller's info state. -/
 def throwWithHint (base : MetaM Unit) (ref : Syntax) (hint : String)
@@ -646,6 +699,10 @@ def throwSimpaClose (proof goal : Expr) : MetaM Unit :=
 /-- The file pair belongs to the diagnostic even after another module installs its file map. -/
 def diagnosticFile : BaseIO (String × FileMap) := fileRef.get
 
+/-- Include a matcher in the diagnostic's environment for delayed delaboration. -/
+def addDiagnosticMatcher (env : Environment) (name : Name) (info : MatcherInfo) : Environment :=
+  Meta.Match.Extension.addMatcherInfo env name info
+
 /-- Construct the diagnostic readers when an exception is observed. Their inputs belong to the
 throwing context, including its file, environment, options and metavariable declarations. -/
 def forceDiagnostic (file : String × FileMap) (env : Environment) (opts : Options) (traces : List Name)
@@ -732,15 +789,6 @@ def instanceDiagnostic (s : FrameSpec) (problem : InstanceDiagnostic) : IO (Out 
           pure .nil
       let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls } (← addMessageContext msg)
       msg.toString
-
-/-- Lean's error for the goals a tactic block leaves (`Term.reportUnsolvedGoals`), as its message's text. -/
-def unsolvedGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :=
-  runFrame s do
-    let msg := MessageData.tagged `Tactic.unsolvedGoals m!"unsolved goals\n{goalsToMessageData goals}"
-    -- Named as a logged message is (`logMessage` adds the naming context).
-    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
-      (← addMessageContext msg)
-    msg.toString
 
 /-- The exception Lean's `resolveLValAux e eType lval` throws, for the native field notation's `lval`: `field` the
 projection index (a natural literal) or the field name (a string literal), `levels` its explicit universe levels (a
