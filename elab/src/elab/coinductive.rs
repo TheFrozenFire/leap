@@ -186,8 +186,10 @@ impl<C: Core> Elab<C> {
             });
         }
         let before = self.aux_decls.len();
-        self.partial_fixpoint(&clique, Name::ANON)?;
+        let mut group = super::decl::PreDefGroup { recursive: true, members: clique.iter().map(|p| (p.name, p.modifiers.attrs.clone())).collect(), ..Default::default() };
+        self.partial_fixpoint(&clique, Name::ANON, &mut group)?;
         self.commit_aux_since(before)?;
+        self.begin_predef_group(&group)?;
         for p in &clique {
             self.decl_attrs = true;
             let applied = self.apply_decl_attrs_at(p.name, &p.modifiers.attrs, false);
@@ -203,12 +205,6 @@ impl<C: Core> Elab<C> {
         }
         for i in 0..infos.len() {
             self.coinductive_cases_on(users, &infos, i, orig, &us, exported)?;
-        }
-        for (&n, a) in users.iter().zip(attrs) {
-            self.decl_attrs = true;
-            let applied = self.apply_decl_attrs_at(n, a, true);
-            self.decl_attrs = false;
-            applied?;
         }
         Ok(())
     }
@@ -312,8 +308,9 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(lctx);
         let (ty, v) = r?;
-        let last = self.m.st_ref().names.last_str(c).expect("a constructor name").to_string();
-        let name = self.m.st().names.str(users[i], &last);
+        let names = &mut self.m.st().names;
+        let prefix = names.prefix(names.prefix(c));
+        let name = names.mk(prefix, names.part(c));
         self.add_opaque_def(name, k.lparams.clone(), ty, v, exported)
     }
 

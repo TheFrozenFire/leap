@@ -6,7 +6,7 @@ use super::Elab;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
-use crate::meta::{ErrMsg, Ex, LeanThrow, MKind, Msg, R, Transparency, err};
+use crate::meta::{Ex, LeanThrow, MKind, Msg, R, Transparency, err};
 use crate::name::Name;
 
 /// What `mkAppM` builds, `instantiateMVars (mkAppN head args)`: the head and the arguments, metavariables
@@ -92,7 +92,7 @@ impl<C: Core> Elab<C> {
             self.show(x), self.show(ty), self.show(dom), self.show(application));
         let args = vec![self.m.instantiate_mvars(fa), self.m.instantiate_mvars(x)];
         let msg = Msg::Throw { lean: LeanThrow::AppTypeMismatch, args };
-        Err(Ex::Error(ErrMsg::structured(text, msg, self.m.lctx())))
+        Err(Ex::Error(self.structured_message(text, msg)))
     }
 
     /// Lean's `mkAppM' f xs` in parts: `mkAppM` of the term `f`, whose type is inferred before the new depth.

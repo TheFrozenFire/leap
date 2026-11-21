@@ -1,8 +1,9 @@
 //! Lean's discrimination-trie insertion on runtime objects. Child keys retain Lean's order and each
 //! value replaces the first equal value, as `DiscrTree.insertVal` does.
 use super::H;
+use super::super::owned;
 use crate::core::Core;
-use lean_rt::interp::{Own, R, Rt};
+use lean_rt::interp::{R, Rt};
 use lean_rt::obj::*;
 use lean_rt::name::name_quick_cmp;
 
@@ -72,7 +73,14 @@ pub(in crate::elab::lean_meta) fn key_lt(a: O, b: O) -> bool {
     }
 }
 
-fn find_key<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+lean_rt::prim! {
+    /// `Array.binSearchAux` over a trie node's children `(as) (k) (lo) (hi)`.
+    fn find_key[C: Core](rt: H<C>, children: Ref, k: Ref, lo: Obj, hi: Obj) -> Obj {
+        owned(find_key_in(rt, &[children.raw() as u64, k.raw() as u64, lo.borrow().raw() as u64, hi.borrow().raw() as u64]))
+    }
+}
+
+fn find_key_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     if !is_scalar(a[2] as O) || !is_scalar(a[3] as O) { return rt.fallback(a); }
     unsafe {
         let key = ctor_get(a[1] as O, 0);
@@ -251,21 +259,26 @@ fn insert<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: O, value: O, i: usize, nod
     }
 }
 
-fn insert_aux<C: Core, V: Value>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let value = a[1] as O;
-    let i = a[2] as O;
-    let i = if is_scalar(i) { unbx(i) } else { usize::MAX };
-    let r = insert::<C, V>(rt, a[0] as O, value, i, a[3] as O);
-    dec(value);
-    r.map(|o| o as u64)
+lean_rt::prim! {
+    /// `insertAux (keys) (v) (i) (node)`, specialized to one value type.
+    fn insert_aux[C: Core, V: Value](rt: H<C>, keys: Ref, value: Obj, i: Ref, node: Obj) -> Obj {
+        let i = if i.is_scalar() { i.unbox() } else { usize::MAX };
+        insert::<C, V>(rt, keys.raw(), value.borrow().raw(), i, node.into_raw()).map(|o| unsafe { Obj::from_raw(o) })
+    }
+}
+
+lean_rt::prim! {
+    fn key_lt_prim[C: Core](rt: H<C>, a: Ref, b: Ref) -> bool {
+        Ok(key_lt(a.raw(), b.raw()))
+    }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.over(INSTANCE_INSERT, insert_aux::<C, InstanceEntry>, Own::Decl);
-    rt.over(INSERT, insert_aux::<C, SimpTheorem>, Own::Decl);
-    rt.over("_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_0", insert_aux::<C, Simproc>, Own::Decl);
-    rt.over("Array.binSearchAux._at_._private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop.spec_0._redArg", find_key, Own::Borrow);
-    rt.over("Lean.Meta.DiscrTree.Key.lt", |_, a| Ok(key_lt(a[0] as O, a[1] as O) as u64), Own::Borrow);
+    rt.over_typed(INSTANCE_INSERT, insert_aux::<C, InstanceEntry>());
+    rt.over_typed(INSERT, insert_aux::<C, SimpTheorem>());
+    rt.over_typed("_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_0", insert_aux::<C, Simproc>());
+    rt.over_typed("Array.binSearchAux._at_._private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop.spec_0._redArg", find_key::<C>());
+    rt.over_typed("Lean.Meta.DiscrTree.Key.lt", key_lt_prim::<C>());
     map::register(rt);
 }
 
@@ -403,7 +416,7 @@ mod tests {
                         for &key in &entries {
                             let args = [array as u64, key as u64, bx(lo) as u64, bx(hi) as u64];
                             let expected = rt.call_borrowing(search, &args).unwrap() as O;
-                            let actual = find_key(rt, &args).unwrap() as O;
+                            let actual = (find_key::<_>().imp)(rt, &args).unwrap() as O;
                             assert_eq!(is_scalar(actual), is_scalar(expected));
                             if !is_scalar(actual) { assert_eq!(ctor_get(actual, 0), ctor_get(expected, 0)); }
                             dec(actual); dec(expected);
@@ -440,7 +453,7 @@ mod tests {
                     ctor_set(value, 3, bx(j));
                     inc(value);
                     expected = rt.call(f, &[key as u64, value as u64, bx(0) as u64, expected as u64]).unwrap() as O;
-                    actual = insert_aux::<_, SimpTheorem>(rt, &[key as u64, value as u64, bx(0) as u64, actual as u64]).unwrap() as O;
+                    actual = (insert_aux::<_, SimpTheorem>().imp)(rt, &[key as u64, value as u64, bx(0) as u64, actual as u64]).unwrap() as O;
                     same(actual, expected);
                     if j % 7 == 0 {
                         inc(actual);
@@ -464,7 +477,7 @@ mod tests {
                     ctor_set(value, 2, proof);
                     inc(value);
                     expected = rt.call(f, &[keys[0] as u64, value as u64, bx(0) as u64, expected as u64]).unwrap() as O;
-                    actual = insert_aux::<_, SimpTheorem>(rt, &[keys[0] as u64, value as u64, bx(0) as u64, actual as u64]).unwrap() as O;
+                    actual = (insert_aux::<_, SimpTheorem>().imp)(rt, &[keys[0] as u64, value as u64, bx(0) as u64, actual as u64]).unwrap() as O;
                     same(actual, expected);
                 }
                 for (a, b) in versions { same(a, b); dec(a); dec(b); }

@@ -185,7 +185,7 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(saved);
             let (ty, nbinders) = r?;
             let mvar = self.m.new_mvar(ty, MKind::SyntheticOpaque);
-            let val_stx = if decl.kind() == self.k.let_id_decl { decl.arg(4) } else { self.expand_match_alts_into_match(&decl.arg(3), true) };
+            let val_stx = if decl.kind() == self.k.let_id_decl { decl.arg(4) } else { self.expand_match_alts_into_match(&decl, &decl.arg(3), true) };
             let termination = self.termination_suffix(&d.arg(3))?;
             views.push(LetRecDeclView { attrs, short, decl_name, binders: decl.arg(1), nbinders, ty, mvar, val_stx, termination });
         }
@@ -301,7 +301,6 @@ impl<C: Core> Elab<C> {
         // `pushLetRecs`, then `pushMain`.
         let modifiers = Modifiers { attrs: Vec::new(), ..modifiers0.clone() };
         let mut preds = Vec::new();
-        let mut lifted_attrs = FxHashMap::default();
         for c in closures {
             let ty = self.close_decls(false, &c.locals, c.to_lift.ty);
             let val = self.close_decls(true, &c.locals, c.to_lift.val);
@@ -314,9 +313,6 @@ impl<C: Core> Elab<C> {
                 DeclKind::Theorem => DeclKind::Theorem,
                 _ => DeclKind::Def,
             };
-            if !c.to_lift.attrs.is_empty() {
-                lifted_attrs.insert(c.to_lift.decl_name, c.to_lift.attrs.clone());
-            }
             preds.push(PreDef {
                 ref_: Syntax::missing(),
                 kind,
@@ -366,21 +362,14 @@ impl<C: Core> Elab<C> {
                 });
             }
             p.lparams = lparams.clone();
-            if self.m.st_ref().ex.has_any_mvar(p.value) {
+            if self.m.st_ref().ex.has_mvar(p.value) {
                 return err(format!("don't know how to synthesize placeholder in value of {}", self.m.st_ref().names.display(p.name)));
             }
             if self.m.st_ref().has_fvar(p.ty) || self.m.st_ref().has_fvar(p.value) {
                 return err(format!("elaborated term of {} mentions free variables", self.m.st_ref().names.display(p.name)));
             }
         }
-        let before = self.aux_decls.len();
-        let mut el = self.add_pre_definitions(preds)?;
-        if !lifted_attrs.is_empty() {
-            el.lifted_attrs = self.aux_decls[before..].iter().filter_map(|d| {
-                lifted_attrs.remove(&d.name).map(|attrs| (d.name, attrs))
-            }).collect();
-        }
-        Ok(el)
+        self.add_pre_definitions(preds)
     }
 
     /// Lean's `mkFreeVarMap`: for each `let rec`, the free variables its closure takes, those of its context its value

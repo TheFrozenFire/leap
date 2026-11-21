@@ -370,13 +370,13 @@ impl Meta {
 
     fn reduce_rec(&mut self, rec: Name, us: crate::level::Levels, args: &[Expr]) -> Option<Expr> {
         let ci = self.find(rec)?;
-        let Kind::Rec { nparams, nindices, nmotives, nminors, k, ref all, .. } = ci.kind else { return None };
+        let Kind::Rec { nparams, nindices, nmotives, nminors, k, .. } = ci.kind else { return None };
         let nlp = ci.lparams.len();
         let major_idx = (nparams + nmotives + nminors + nindices) as usize;
         if major_idx >= args.len() || self.st.lv.list_get(us).len() != nlp {
             return None;
         }
-        let induct = self.rec_major_induct(rec, all);
+        let induct = self.rec_major_induct(ci.ty, major_idx);
         let mut major = args[major_idx];
         let wf = rec == self.k.acc_rec || rec == self.k.wf_rec;
         major = if wf && self.transparency == T::Default {
@@ -424,10 +424,21 @@ impl Meta {
         })
     }
 
-    pub(crate) fn rec_major_induct(&self, rec: Name, all: &[Name]) -> Option<Name> {
-        // The major premise's inductive type is the recursor's prefix.
-        let p = self.st.names.prefix(rec);
-        if all.contains(&p) { Some(p) } else { all.first().copied() }
+    /// Lean's `RecursorVal.getMajorInduct`. Nested recursors can eliminate a type
+    /// outside the mutual block named by the recursor.
+    fn rec_major_induct(&mut self, ty: Expr, major_idx: usize) -> Option<Name> {
+        if let Some(&name) = self.caches.rec_major.get(&(ty, major_idx)) {
+            return Some(name);
+        }
+        let mut t = ty;
+        for _ in 0..major_idx {
+            let E::Pi(_, _, _, body) = self.st.get(t) else { return None };
+            t = body;
+        }
+        let E::Pi(_, _, domain, _) = self.st.get(t) else { return None };
+        let name = self.st.head_const(domain)?;
+        self.caches.rec_major.insert((ty, major_idx), name);
+        Some(name)
     }
 
     fn cleanup_nat_offset(&mut self, e: Expr) -> Expr {
@@ -520,17 +531,16 @@ impl Meta {
     /// no indices, not recursive (Lean's `isStructureLike`).
     pub fn is_structure_like(&self, n: Name) -> Option<(Name, u32, u32)> {
         let c = self.find(n)?;
-        if !matches!(c.kind, Kind::Induct { is_rec: false, .. }) {
+        if !matches!(c.kind, Kind::Induct { is_rec: false, nindices: 0, .. }) {
             return None;
         }
         self.one_ctor_induct(n)
     }
 
-    /// The constructor, parameter and field counts of an inductive type with one constructor and no indices, recursive
-    /// or not, which `Expr.proj` projects from (Lean's `matchConstStructure`).
+    /// Lean's `matchConstStructure`: primitive projections apply to any one-constructor inductive family.
     pub fn one_ctor_induct(&self, n: Name) -> Option<(Name, u32, u32)> {
         let c = self.find(n)?;
-        let Kind::Induct { nindices: 0, ref ctors, nparams, .. } = c.kind else { return None };
+        let Kind::Induct { ref ctors, nparams, .. } = c.kind else { return None };
         if ctors.len() != 1 {
             return None;
         }
@@ -1279,10 +1289,7 @@ impl Meta {
     /// Lean's `getAuxParentProjectionInfo?`: for the projection `S.toP` to a parent `P` that is not a subobject of
     /// the structure `S`, the number of parameters of `S` and whether `S` and `P` are classes (`fromClass`).
     pub fn aux_parent_projection(&self, c: Name) -> Option<(u32, bool)> {
-        let s = self.st.names.prefix(c);
-        let p = self.info.structures.get(&s)?.parents.iter().find(|p| !p.subobject && p.proj_fn == c)?;
-        let Some(Kind::Induct { nparams, .. }) = self.find(s).map(|ci| &ci.kind) else { return None };
-        Some((*nparams, self.info.classes.contains_key(&s) && self.info.classes.contains_key(&p.struct_name)))
+        self.info.aux_parent_projections.get(&c).copied()
     }
 
     /// Binder infos of the first `n` binders of a function type.

@@ -27,10 +27,11 @@ pub trait Core: 'static {
     fn restore_realization(&mut self, inner: Self);
     /// A persistent environment checkpoint, independent of metavariable assignments.
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint;
+    /// Declarations and overlay records appended since a checkpoint, to resume the suspended branch.
+    fn branch_entries(&self, base: &crate::meta::realize::Checkpoint) -> crate::meta::realize::BranchEntries;
+    fn resume_branch_entries(&mut self, entries: &crate::meta::realize::BranchEntries);
     /// Restore the environment; whether its constants, metadata or module views changed.
     fn restore_environment(&mut self, saved: &crate::meta::realize::Checkpoint) -> bool;
-    fn kernel_pending_since(&self, saved: &crate::meta::realize::Checkpoint) -> Vec<Name>;
-    fn requeue_kernel_pending(&mut self, names: &[Name]);
 
     // Shared data.
     fn st(&mut self) -> &mut Store;
@@ -73,7 +74,6 @@ pub trait Core: 'static {
     /// The auxiliary declarations' count, and their prefix of that count again.
     fn aux_len(&self) -> usize;
     /// The auxiliary declarations from the `n`-th on.
-    fn aux_since(&self, n: usize) -> Vec<Const>;
     fn truncate_aux(&mut self, len: usize);
     /// Add a constant a command's elaboration made (Lean's `addDecl`), for the rest of the run: `find` sees it at
     /// once, and importers that do not see the module's private part see it as `export` says.
@@ -160,6 +160,7 @@ pub trait Core: 'static {
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32>;
     /// Whether variable `x` is in context `c`, and how many variables `c` has.
     fn ctx_contains(&self, c: Ctx, x: u32) -> bool;
+    fn local_fvar(&self, c: Ctx, x: u32) -> Option<u32>;
     fn ctx_len(&self, c: Ctx) -> u32;
     fn ctx_find_name(&mut self, c: Ctx, name: Name) -> Option<u32>;
     /// The last declaration of `c` and its persistent prefix.
@@ -203,6 +204,7 @@ pub trait Core: 'static {
     fn lmvar_depth(&self, m: u32) -> u32;
     /// The number of metavariables created so far in this declaration (Lean's `mvarCounter`).
     fn num_mvars(&self) -> usize;
+    fn num_lmvars(&self) -> usize;
     /// Revision of assignment presence, including delayed assignments and saved-state restores.
     fn assignment_revision(&self) -> u64;
     /// Metavariables assigned since `s` was saved, a superset of those assigned now and not then, when they are at
@@ -215,16 +217,27 @@ pub trait Core: 'static {
     fn delayed(&self, m: u32) -> Option<&Delayed>;
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32);
     fn assign(&mut self, m: u32, v: Expr);
-    fn checked_assign(&mut self, m: u32, v: Expr) -> R<bool>;
+    /// Assign after checking the candidate against the metavariable's local context and occurs check.
+    fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool>;
     /// Lean's low-level assignment update, including replacement, restored by saved states and snapshots.
     fn set_assignment(&mut self, m: u32, v: Expr);
     fn lassignment(&self, m: u32) -> Option<Level>;
     fn is_lassignable(&self, m: u32) -> bool;
-    fn lassign_set(&mut self, m: u32, l: Level);
+    fn lassign_set(&mut self, m: u32, l: Level) { self.set_level_assignment(m, Some(l)) }
+    fn set_level_assignment(&mut self, m: u32, value: Option<Level>);
+    fn occurs_mvar(&mut self, m: u32, e: Expr) -> bool;
     fn get_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
     fn mctx_depth(&self) -> u32;
+    /// Enter `withIncRecDepth`: one level deeper, or the `maxRecDepth` error at the limit.
+    fn inc_rec_depth(&mut self) -> crate::meta::R<()>;
+    /// Leave a level `inc_rec_depth` entered.
+    fn dec_rec_depth(&mut self);
+    /// The current recursion depth (`Core.Context.currRecDepth`).
+    fn rec_depth(&self) -> u32;
+    /// Set the recursion depth, as a caller's context gives it.
+    fn set_rec_depth(&mut self, depth: u32);
     fn enter_depth_scope(&mut self) -> crate::meta::DepthScope;
     fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope);
     /// Change the current depth without saving or restoring metavariable state.
@@ -395,9 +408,9 @@ impl Core for Meta {
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self { Meta::fork_realization(self, env) }
     fn restore_realization(&mut self, inner: Self) { Meta::restore_realization(self, inner) }
     fn environment_checkpoint(&self) -> crate::meta::realize::Checkpoint { Meta::environment_checkpoint(self) }
+    fn branch_entries(&self, base: &crate::meta::realize::Checkpoint) -> crate::meta::realize::BranchEntries { Meta::branch_entries(self, base) }
+    fn resume_branch_entries(&mut self, entries: &crate::meta::realize::BranchEntries) { Meta::resume_branch_entries(self, entries); }
     fn restore_environment(&mut self, saved: &crate::meta::realize::Checkpoint) -> bool { Meta::restore_environment(self, saved) }
-    fn kernel_pending_since(&self, saved: &crate::meta::realize::Checkpoint) -> Vec<Name> { Meta::kernel_pending_since(self, saved) }
-    fn requeue_kernel_pending(&mut self, names: &[Name]) { Meta::requeue_kernel_pending(self, names) }
 
     fn st(&mut self) -> &mut Store {
         &mut self.st
@@ -466,9 +479,6 @@ impl Core for Meta {
     }
     fn add_aux(&mut self, c: Const) {
         self.aux.push(c);
-    }
-    fn aux_since(&self, n: usize) -> Vec<Const> {
-        self.aux.iter().skip(n).cloned().collect()
     }
     fn aux_len(&self) -> usize {
         self.aux.len()
@@ -646,6 +656,9 @@ impl Core for Meta {
     fn ctx_fvars(&self, c: Ctx) -> Vec<u32> {
         Meta::ctx_fvars(self, c)
     }
+    fn local_fvar(&self, c: Ctx, x: u32) -> Option<u32> {
+        Meta::local_fvar(self, c, x)
+    }
     fn ctx_contains(&self, c: Ctx, x: u32) -> bool {
         Meta::ctx_contains(self, c, x)
     }
@@ -729,6 +742,9 @@ impl Core for Meta {
     fn num_mvars(&self) -> usize {
         self.mvars.len()
     }
+    fn num_lmvars(&self) -> usize {
+        self.lmvars.len()
+    }
     fn assignment_revision(&self) -> u64 {
         Meta::assignment_revision(self)
     }
@@ -750,13 +766,13 @@ impl Core for Meta {
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
         Meta::assign_delayed(self, m, fvars, pending)
     }
-    fn assign(&mut self, m: u32, v: Expr) {
-        Meta::assign(self, m, v)
-    }
-    fn checked_assign(&mut self, m: u32, v: Expr) -> R<bool> {
-        let Some(value) = self.check_assignment(m, &[], v)? else { return Ok(false) };
+    fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool> {
+        let Some(value) = self.check_assignment(m, &[], value)? else { return Ok(false) };
         self.assign(m, value);
         Ok(true)
+    }
+    fn assign(&mut self, m: u32, v: Expr) {
+        Meta::assign(self, m, v)
     }
     fn set_assignment(&mut self, m: u32, v: Expr) {
         Meta::set_assignment(self, m, v)
@@ -767,8 +783,11 @@ impl Core for Meta {
     fn is_lassignable(&self, m: u32) -> bool {
         Meta::is_lassignable(self, m)
     }
-    fn lassign_set(&mut self, m: u32, l: Level) {
-        Meta::lassign_set(self, m, l)
+    fn set_level_assignment(&mut self, m: u32, value: Option<Level>) {
+        Meta::set_level_assignment(self, m, value)
+    }
+    fn occurs_mvar(&mut self, m: u32, e: Expr) -> bool {
+        Meta::occurs_mvar(self, m, e)
     }
     fn get_mvars(&mut self, e: Expr) -> Vec<u32> {
         Meta::get_mvars(self, e)
@@ -790,6 +809,22 @@ impl Core for Meta {
     }
     fn mctx_depth(&self) -> u32 {
         self.depth
+    }
+    fn inc_rec_depth(&mut self) -> crate::meta::R<()> {
+        if self.rec_depth >= self.opts.max_rec_depth {
+            return Err(crate::meta::Ex::Error(crate::meta::MAX_REC_DEPTH_MESSAGE.into()));
+        }
+        self.rec_depth += 1;
+        Ok(())
+    }
+    fn dec_rec_depth(&mut self) {
+        self.rec_depth -= 1;
+    }
+    fn rec_depth(&self) -> u32 {
+        self.rec_depth
+    }
+    fn set_rec_depth(&mut self, depth: u32) {
+        self.rec_depth = depth;
     }
     fn exit_depth(&mut self) {
         self.depth -= 1;

@@ -10,17 +10,24 @@ use crate::name::{Name, Part};
 use crate::syntax::{Info, Node, Pre, Syntax as Stx};
 use lean_rt::name::{mk_cached_name_num, mk_cached_name_str};
 use lean_rt::obj::*;
-use lean_rt::interp::{Own, R, Rt};
+use lean_rt::interp::{R, Rt};
 use std::rc::Rc;
 
 const NO_INFO: usize = 2;
 
+lean_rt::prim! {
+    /// `FileMap.ofString (s)`.
+    fn file_map[C: Core](rt: MetaHost<C>, s: Obj) -> Obj {
+        super::owned(file_map_in(rt, &[s.borrow().raw() as u64]))
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
-    rt.over("Lean.FileMap.ofString", file_map::<C>, Own::Borrow);
+    rt.over_typed("Lean.FileMap.ofString", file_map::<C>());
 }
 
 /// Lean strings contain UTF-8: every newline byte is a complete character, and its successor is a raw position.
-fn file_map<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
+fn file_map_in<C: Core>(_: &mut Rt<MetaHost<C>>, a: &[u64]) -> R<u64> {
     let source = a[0] as O;
     let bytes = unsafe { str_bytes(source) };
     let mut positions = vec![bx(0)];
@@ -221,7 +228,7 @@ mod tests {
                     if p.ty.is_obj() && !p.borrow { inc(a as O); }
                 }
                 let expected = rt.call_ir(f, &args).unwrap() as O;
-                let actual = file_map(rt, &args).unwrap() as O;
+                let actual = file_map_in(rt, &args).unwrap() as O;
                 unsafe {
                     assert_eq!(str_bytes(ctor_get(actual, 0)), str_bytes(ctor_get(expected, 0)));
                     let positions = |map| {

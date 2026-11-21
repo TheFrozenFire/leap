@@ -15,6 +15,23 @@ impl<C: Core> Elab<C> {
     fn is_protected(&self, n: Name) -> bool {
         self.m.info().protected.contains(&n)
     }
+    /// Lean's `isInaccessiblePrivateName`. Exporting code may admit private names under
+    /// `backward.privateInPublic`; imported private names also require an effective `import all`.
+    pub(super) fn is_inaccessible_private(&mut self, name: Name) -> R<bool> {
+        if !self.m.st_ref().names.is_private(name) { return Ok(false); }
+        if self.exporting() {
+            if !self.m.opts().private_in_public { return Ok(true); }
+            if self.scope_option("backward.privateInPublic.warn").as_deref() != Some("false") {
+                let user = self.private_to_user(name);
+                let name = self.m.st_ref().names.display(user);
+                let message = format!("Private declaration `{name}` accessed publicly; this is allowed only because the `backward.privateInPublic` option is enabled. \n\nDisable `backward.privateInPublic.warn` to silence this warning.");
+                self.log_at(&self.get_ref().clone(), super::log::Severity::Warning, message.into())?;
+            }
+        }
+        Ok(self.m.module_of(name).is_some_and(|module|
+            !self.module_file || !self.m.import_all_modules().contains(&module)))
+    }
+
     /// A private name in the current module, then the effective `import all` modules (Lean's `resolvePrivateName`).
     fn private_name(&mut self, n: Name) -> Option<Name> {
         if self.module_file && self.exporting() && !self.m.opts().private_in_public {

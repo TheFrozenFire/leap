@@ -53,6 +53,7 @@ pub mod kinds;
 pub mod lean_meta;
 pub(crate) mod log;
 pub mod let_rec;
+mod level_errors;
 pub mod mutual_def;
 mod mvar_errors;
 pub mod notation;
@@ -63,6 +64,7 @@ pub mod rcases;
 mod recover;
 pub mod resolve;
 pub mod simp;
+mod simpa;
 pub mod simp_arith;
 pub mod simp_args;
 pub mod simp_attr;
@@ -174,22 +176,22 @@ pub type Synth = im::HashMap<u32, SynthKind, std::hash::BuildHasherDefault<rustc
 pub enum SynthKind {
     TypeClass,
     Coe { e: Expr, expected: Expr },
-    Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<PostponedContext> },
-    /// A `by` block (Lean's `tacticCode`), the local context it was written in and the declaration it belongs to
-    /// (Lean's `SavedContext`, whose `declName?` `decl_name%` reads); `delay_on_mvars`: it runs only once its goal has
-    /// no unassigned metavariables; `kind`, what the block is for.
-    Tactic { stx: Syntax, lctx: Ctx, decl_name: Name, fixed_scope: do_elab::FixedScope, delay_on_mvars: bool, kind: tactic::TacticKind },
+    Postponed { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext> },
+    /// A tactic's saved term reader and the conditions under which it is ready to run.
+    Tactic { stx: Syntax, lctx: Ctx, context: std::rc::Rc<SavedTermContext>, kind: tactic::TacticKind, delay_on_mvars: bool },
 }
 
-/// The lexical context of a term resumed by synthetic metavariable synthesis.
+/// The lexical context of a term or tactic resumed by synthetic metavariable synthesis.
 #[derive(Debug)]
-pub struct PostponedContext {
-    fixed_scope: do_elab::FixedScope,
-    scope: Scope,
+pub struct SavedTermContext {
+    err_to_sorry: bool,
+    opens: Vec<OpenDecl>,
+    scope_options: lean_meta::ScopeOptions,
+    inherited_options: lean_meta::SavedOptions,
+    reader: lean_meta::TermReader,
     options: crate::meta::Opts,
     decl_name: Name,
     level_names: Vec<Name>,
-    err_to_sorry: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -222,7 +224,10 @@ pub struct Elab<C: Core> {
     pub m: C,
     reference: Syntax,
     messages: log::MessageLog,
+    traces: lean_meta::traces::Traces,
     module_messages: Vec<String>,
+    /// Whether the last of `module_messages` is a line the module printed without ending it (`print_console`).
+    console_open: bool,
     pub k: Kinds,
     pub scope: Scope,
     /// Command-line options used to import the environment.
@@ -236,25 +241,6 @@ pub struct Elab<C: Core> {
     /// Whether commands come from a file being built (`new_file`), rather than a corpus preamble's replay, whose
     /// effects are already in the snapshot.
     pub in_file: bool,
-    /// The subobject fields of the structure being elaborated (`toP`, `P`), in `extends` order.
-    pub struct_subobjects: Vec<(Name, Name)>,
-    struct_parents: Vec<inductive::StructureParent>,
-    /// The default values of the structure being elaborated, by field (`addDefaults`): over the fields' locals
-    /// while its constructor is elaborated, then closed over its parameters.
-    pub struct_defaults: Vec<(Name, Expr)>,
-    /// Inherited default values selected by the structure's resolution order, abstracted as `struct_defaults`.
-    pub struct_inherited_defaults: Vec<(Name, Expr)>,
-    /// Tactic defaults for all constructor fields after resolving overrides and inheritance.
-    struct_resolved_tactics: rustc_hash::FxHashMap<Name, Name>,
-    /// The auto-param tactics of the structure being elaborated, by field: their `S.x._autoParam` constants.
-    pub struct_auto_params: Vec<(Name, Name)>,
-    /// The fields of the structure being elaborated declared `protected`.
-    pub struct_protected: Vec<Name>,
-    /// Parameter binder info overrides on projections of the structure being elaborated (`elabParamInfoUpdatesForField`),
-    /// keyed by field name, each entry `(param_index, new_bi)`.
-    pub struct_param_overrides: Vec<(Name, Vec<(usize, BI)>)>,
-    /// The fields of the structure being elaborated declared `private`.
-    struct_private: Vec<Name>,
     /// The short name of the declaration being elaborated (Lean's `shortDeclName`), for recursive calls.
     pub decl_short: Name,
     /// Lean's `auxDeclToFullName`: the locals standing for definitions being defined, with their full names.
@@ -288,6 +274,7 @@ pub struct Elab<C: Core> {
     /// The height of the declaration being elaborated once its definition is made, before the command adds it.
     pub target_height: Option<(Name, u32)>,
     pub pending: Pending,
+    level_errors: level_errors::LevelErrors,
     pub synth: Synth,
     /// Universe names usable in the declaration, in order.
     /// Universe names of the declaration, oldest first (Lean keeps them newest first).
@@ -329,6 +316,8 @@ pub struct Elab<C: Core> {
     /// than in a declaration's own elaboration.
     pub(crate) realizing_async: bool,
     pub trace_simp: bool,
+    /// The native simproc the dispatcher last found enabled, which a step it returns is recorded as.
+    pub(super) simproc_fired: std::cell::RefCell<Option<String>>,
     /// `Rewrite.Config.transparency` of the running rewrite: reducible, default for `erw`.
     pub rw_transparency: crate::meta::Transparency,
     /// `Rewrite.Config.occs` of the running rewrite: all occurrences, or the given ones (`nth_rw`).
@@ -355,9 +344,11 @@ pub struct Elab<C: Core> {
     /// The elaborators `elabToSyntax%` nodes stand for (Lean's `fixedTermElabs`).
     fixed_elabs: Vec<do_elab::FixedElab<C>>,
     fixed_elab_base: usize,
-    fixed_scope: do_elab::FixedScope,
+    term_reader: lean_meta::TermReader,
     /// Inside `withAutoBoundImplicit` with `autoImplicit` on: the implicit locals bound so far.
     pub auto_bound: Option<Vec<Expr>>,
+    /// Identifiers excluded by enclosing auto-implicit contexts.
+    pub auto_bound_forbidden: Vec<Name>,
     /// The auxiliary declarations the current declaration's elaboration added, in order.
     pub aux_decls: Vec<decl::AuxDecl>,
     /// The definitions Lean's elaboration compiles, a group per `compileDecl` with whether it is in a `noncomputable
@@ -530,7 +521,9 @@ impl<C: Core> Elab<C> {
             m,
             reference: Syntax::missing(),
             messages: Default::default(),
+            traces: Default::default(),
             module_messages: Vec::new(),
+            console_open: false,
             k,
             scope: Scope::default(),
             project_options: Vec::new(),
@@ -540,15 +533,6 @@ impl<C: Core> Elab<C> {
             new_namespaces: Vec::new(),
             new_entries: Vec::new(),
             in_file: false,
-            struct_subobjects: Vec::new(),
-            struct_parents: Vec::new(),
-            struct_defaults: Vec::new(),
-            struct_inherited_defaults: Vec::new(),
-            struct_resolved_tactics: Default::default(),
-            struct_auto_params: Vec::new(),
-            struct_protected: Vec::new(),
-            struct_param_overrides: Vec::new(),
-            struct_private: Vec::new(),
             decl_short: Name::ANON,
             aux_rec_decls: Vec::new(),
             suppress_tactic_hygiene: false,
@@ -562,6 +546,7 @@ impl<C: Core> Elab<C> {
             height_overrides: rustc_hash::FxHashMap::default(),
             target_height: None,
             pending: Pending::new(),
+            level_errors: Default::default(),
             synth: Synth::default(),
             level_names: Vec::new(),
             extra_level_names: Vec::new(),
@@ -574,6 +559,7 @@ impl<C: Core> Elab<C> {
             run_tactics: false,
             realizing_async: false,
             trace_simp: std::env::var_os("LEAP_TRACE_SIMP").is_some(),
+            simproc_fired: Default::default(),
             rw_transparency: crate::meta::Transparency::Reducible,
             rw_occs: tactic::Occs::All,
             omega_heads: Default::default(),
@@ -588,8 +574,9 @@ impl<C: Core> Elab<C> {
             info_readers: 0,
             fixed_elabs: Vec::new(),
             fixed_elab_base: 0,
-            fixed_scope: Default::default(),
+            term_reader: Default::default(),
             auto_bound: None,
+            auto_bound_forbidden: Vec::new(),
             aux_decls: Vec::new(),
             compile_queue: Vec::new(),
             after_compile: Vec::new(),
@@ -700,6 +687,7 @@ impl<C: Core> Elab<C> {
         self.branch_realized.clear();
         self.realized_undo.clear();
         self.pending.clear();
+        self.level_errors.clear();
         self.synth.clear();
         self.level_names.clear();
         self.extra_level_names.clear();
@@ -710,8 +698,9 @@ impl<C: Core> Elab<C> {
         self.expr_stx.clear();
         self.fixed_elab_base += self.fixed_elabs.len();
         self.fixed_elabs.clear();
-        self.fixed_scope = Default::default();
+        self.term_reader = Default::default();
         self.auto_bound = None;
+        self.auto_bound_forbidden.clear();
         self.aux_decls.clear();
         self.aux_rec_decls.clear();
         self.simp_unify_failed.clear();
@@ -916,7 +905,7 @@ impl<C: Core> Elab<C> {
                     r => r,
                 }
             }
-            SynthKind::Tactic { stx, lctx, decl_name, fixed_scope, delay_on_mvars, kind } => {
+            SynthKind::Tactic { stx, lctx, context, kind, delay_on_mvars } => {
                 if !self.run_tactics {
                     return Ok(false);
                 }
@@ -927,45 +916,26 @@ impl<C: Core> Elab<C> {
                         return Ok(false);
                     }
                 }
-                self.run_saved_tactic(id, &stx, lctx, decl_name, fixed_scope, kind)?;
+                self.run_saved_tactic(id, &stx, lctx, &context, kind)?;
                 Ok(true)
             }
             SynthKind::Postponed { stx, lctx, context } => {
-                let saved_lctx = self.m.lctx();
                 let s = self.save_elab();
-                let scope = std::mem::replace(&mut self.scope, context.scope.clone());
-                let scope_changed = self.scope.active != scope.active
-                    || self.scope.local_instances != scope.local_instances
-                    || self.scope.erased_instances != scope.erased_instances;
-                if scope_changed {
-                    self.m.set_scope(&self.scope.active, &self.scope.local_instances, &self.scope.erased_instances);
-                }
-                let opts = std::mem::replace(self.m.opts_mut(), context.options);
-                let decl_name = std::mem::replace(&mut self.decl_name, context.decl_name);
-                let levels = std::mem::replace(&mut self.level_names, context.level_names.clone());
-                self.m.set_lctx(lctx);
-                let expected = self.m.mdecl(id).ty;
-                let expected = self.m.instantiate_mvars(expected);
-                // `resumePostponed`: the term's info is the hole's; `errToSorry` the saved context's, off while errors
-                // postpone (`resumeElabTerm`).
-                let err_to_sorry = std::mem::replace(&mut self.err_to_sorry, context.err_to_sorry && !postpone_on_error);
-                let fixed = std::mem::replace(&mut self.fixed_scope, context.fixed_scope.clone());
-                let r = self.with_info_hole(id, |me| {
-                    let v = me.elab_term(&stx, Some(expected), false, true)?;
-                    let v = me.with_ref(&stx, |me| me.ensure_has_type(Some(expected), v))?;
-                    let v = me.m.instantiate_mvars(v);
-                    Ok(me.assign_checked(id, v))
-                });
-                self.err_to_sorry = err_to_sorry;
-                self.fixed_scope = fixed;
-                self.m.set_lctx(saved_lctx);
-                self.level_names = levels;
-                self.decl_name = decl_name;
-                *self.m.opts_mut() = opts;
-                self.scope = scope;
-                if scope_changed {
-                    self.m.set_scope(&self.scope.active, &self.scope.local_instances, &self.scope.erased_instances);
-                }
+                let r = self.with_saved_term_context(&context, lctx, |me| me.with_ref(&stx, |me| {
+                    let expected = me.m.mdecl(id).ty;
+                    let expected = me.m.instantiate_mvars(expected);
+                    me.with_info_hole(id, |me| {
+                        let value = me.with_term_info_context(info_tree::Elaborator::Anonymous, &stx, Some(expected), |me| {
+                            let recover = me.err_to_sorry;
+                            me.err_to_sorry &= !postpone_on_error;
+                            let value = me.elab_term(&stx, Some(expected), false, true);
+                            me.err_to_sorry = recover;
+                            me.ensure_has_type(Some(expected), value?)
+                        })?;
+                        let value = me.m.instantiate_mvars(value);
+                        Ok(me.assign_checked(id, value))
+                    })
+                }));
                 match r {
                     Ok(b) => Ok(b),
                     Err(Ex::Postpone) => {
@@ -1015,24 +985,22 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, lctx: Ctx, decl_name: Name, fixed_scope: do_elab::FixedScope, kind: tactic::TacticKind) -> R<()> {
-        let outer_fixed = std::mem::replace(&mut self.fixed_scope, fixed_scope);
-        let saved = self.m.lctx();
-        self.m.set_lctx(lctx);
-        let saved_name = std::mem::replace(&mut self.decl_name, decl_name);
-        let r = self.with_info_hole(id, |me| me.with_by_info(id, stx, |me| me.run_tactic(id, stx, kind)));
-        self.fixed_scope = outer_fixed;
-        self.decl_name = saved_name;
-        self.m.set_lctx(saved);
-        r
+    fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, lctx: Ctx, context: &SavedTermContext, kind: tactic::TacticKind) -> R<()> {
+        self.with_saved_term_context(context, lctx, |me| {
+            let auto_bound = me.auto_bound.take();
+            let r = me.with_ref(stx, |me| me.with_info_hole(id, |me| me.with_by_info(id, stx, |me| me.run_tactic(id, stx, kind))));
+            me.auto_bound = auto_bound;
+            r
+        })
     }
 
     /// Lean's `runPendingTacticsAt`: execute just the tactic holes required by the expression.
     fn run_pending_tactics_at(&mut self, e: Expr) -> R<()> {
-        for id in self.m.collect_mvars(e) {
-            if let Some(SynthKind::Tactic { stx, lctx, decl_name, fixed_scope, kind, .. }) = self.synth.get(&id).cloned() {
+        for mut id in self.m.collect_mvars(e) {
+            while let Some(delayed) = self.m.delayed(id) { id = delayed.pending; }
+            if let Some(SynthKind::Tactic { stx, lctx, context, kind, .. }) = self.synth.get(&id).cloned() {
                 if !self.m.is_assigned(id) {
-                    self.run_saved_tactic(id, &stx, lctx, decl_name, fixed_scope, kind)?;
+                    self.run_saved_tactic(id, &stx, lctx, &context, kind)?;
                 }
                 self.synth.remove(&id);
             }
@@ -1163,7 +1131,12 @@ impl<C: Core> Elab<C> {
     /// `synthesizeSyntheticMVars (postpone) (ignoreStuckTC)`: stuck instance problems are dropped, not reported, when
     /// `ignore_stuck_tc`.
     pub fn synthesize_stuck_tc(&mut self, postpone: Postpone, ignore_stuck_tc: bool) -> R<()> {
+        // Lean's `loop` recurses under `withIncRecDepth`: each round one level deeper.
+        let mut depth = 0;
+        let r = (|| -> R<()> {
         loop {
+            self.m.inc_rec_depth()?;
+            depth += 1;
             if self.pending.is_empty() {
                 break;
             }
@@ -1230,6 +1203,12 @@ impl<C: Core> Elab<C> {
             }
             break;
         }
+        Ok(())
+        })();
+        for _ in 0..depth {
+            self.m.dec_rec_depth();
+        }
+        r?;
         if postpone == Postpone::No {
             let stuck = self.m.postponed_levels();
             if !self.m.process_postponed(false) {
@@ -1323,6 +1302,11 @@ impl<C: Core> Elab<C> {
         if stx.is_missing() {
             return self.mk_synthetic_sorry_for(expected);
         }
+        self.with_inc_rec_depth(|me| me.elab_term_at_depth(stx, expected, catch_postpone, implicit_lambda))
+    }
+
+    /// `elabTermAux` under its `withIncRecDepth`.
+    fn elab_term_at_depth(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         self.elab_term_scopes(stx);
         // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
         if let Some(x) = self.term_macro_expansion(stx)? {
@@ -1354,6 +1338,7 @@ impl<C: Core> Elab<C> {
             Some(Ok(x)) => Ok(Some(x)),
             Some(Err(m)) => err(m),
             None if k == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
+            None if k == self.k.struct_inst => self.struct_inst_macro(stx),
             None => Ok(None),
         }
     }
@@ -1424,19 +1409,42 @@ impl<C: Core> Elab<C> {
     }
 
     fn postponed_term(&self, stx: Syntax, lctx: Ctx) -> SynthKind {
-        self.postponed_with_fixed(stx, lctx, self.fixed_scope.clone())
+        SynthKind::Postponed { stx, lctx, context: std::rc::Rc::new(self.save_term_context()) }
     }
 
-    fn postponed_with_fixed(&self, stx: Syntax, lctx: Ctx, fixed_scope: do_elab::FixedScope) -> SynthKind {
-        let context = std::rc::Rc::new(PostponedContext {
-            fixed_scope,
-            scope: self.scope.clone(),
+    fn save_term_context(&self) -> SavedTermContext {
+        SavedTermContext {
+            err_to_sorry: self.err_to_sorry,
+            opens: self.scope.opens.clone(),
+            scope_options: self.scope.options.clone(),
+            inherited_options: lean_meta::SavedOptions::capture(),
+            reader: self.term_reader.clone(),
             options: *self.m.opts(),
             decl_name: self.decl_name,
             level_names: self.level_names.clone(),
-            err_to_sorry: self.err_to_sorry,
-        });
-        SynthKind::Postponed { stx, lctx, context }
+        }
+    }
+
+    fn with_saved_term_context<T>(&mut self, context: &SavedTermContext, lctx: Ctx, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let outer = self.m.lctx();
+        self.m.set_lctx(lctx);
+        let opens = std::mem::replace(&mut self.scope.opens, context.opens.clone());
+        let scope_options = std::mem::replace(&mut self.scope.options, context.scope_options.clone());
+        let options = std::mem::replace(self.m.opts_mut(), context.options);
+        let levels = std::mem::replace(&mut self.level_names, context.level_names.clone());
+        let decl = std::mem::replace(&mut self.decl_name, context.decl_name);
+        let recover = std::mem::replace(&mut self.err_to_sorry, context.err_to_sorry);
+        let reader = std::mem::replace(&mut self.term_reader, context.reader.clone());
+        let r = context.inherited_options.with(|| f(self));
+        self.term_reader = reader;
+        self.err_to_sorry = recover;
+        self.decl_name = decl;
+        self.level_names = levels;
+        *self.m.opts_mut() = options;
+        self.scope.options = scope_options;
+        self.scope.opens = opens;
+        self.m.set_lctx(outer);
+        r
     }
 
     /// Lean's `annotation?`: the term that `e` annotates with `kind` alone.
@@ -1587,12 +1595,17 @@ impl<C: Core> Elab<C> {
                 let et = self.m.infer(e)?;
                 let et = self.m.instantiate_mvars(et);
                 let ex = self.m.instantiate_mvars(expected);
+                let e = self.m.instantiate_mvars(e);
+                let Some(f) = f else {
+                    use crate::meta::MessagePart::{Indent, Text, TypeMismatch};
+                    let parts = vec![Text("Type mismatch".into()), Indent(e), Text("\n".into()), TypeMismatch(et, ex)];
+                    let msg = self.message_from_parts(parts);
+                    return Err(Ex::Error(msg));
+                };
                 let text = format!("type mismatch: {} : {} expected {}", self.show(e), self.show(et), self.show(ex));
-                // `throwTypeMismatchError` with `f?`.
-                let Some(f) = f else { return err(text) };
-                let args = vec![self.m.instantiate_mvars(f), self.m.instantiate_mvars(e)];
+                let args = vec![self.m.instantiate_mvars(f), e];
                 let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args };
-                Err(Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())))
+                Err(Ex::Error(self.structured_message(text, msg)))
             }
             Err(Ex::Stuck) => {
                 // Delay the coercion until the types are known.

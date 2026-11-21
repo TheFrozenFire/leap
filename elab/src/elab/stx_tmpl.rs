@@ -4,7 +4,7 @@
 //! `x` spliced among the node's arguments.
 use super::Elab;
 use crate::core::Core;
-use crate::syntax::Syntax;
+use crate::syntax::{Info, Node, Syntax};
 use std::rc::Rc;
 
 /// A template's tree.
@@ -103,22 +103,27 @@ fn parse_tree(cs: &mut std::iter::Peekable<std::str::Chars>) -> T {
 impl<C: Core> Elab<C> {
     /// The tree of the template `src` with its variables bound by `binds`.
     pub(super) fn stx(&mut self, src: &'static str, binds: &[(&str, Bind)]) -> Syntax {
+        self.stx_with_info(Info::None, src, binds)
+    }
+
+    /// Source information on quoted syntax; antiquotations keep their own information.
+    pub(super) fn stx_with_info(&mut self, info: Info, src: &'static str, binds: &[(&str, Bind)]) -> Syntax {
         let t = PARSED.with(|p| p.borrow_mut().entry(src.as_ptr() as usize).or_insert_with(|| Rc::new(parse(src))).clone());
-        let mut out = self.stx_go(&t, binds);
+        let mut out = self.stx_go(&t, binds, info);
         assert!(out.len() == 1, "template: a splice at the root");
         out.pop().unwrap()
     }
 
-    fn stx_go(&mut self, t: &T, binds: &[(&str, Bind)]) -> Vec<Syntax> {
+    fn stx_go(&mut self, t: &T, binds: &[(&str, Bind)], info: Info) -> Vec<Syntax> {
         let find = |x: &str| binds.iter().find(|(y, _)| *y == x).map(|(_, b)| b).unwrap_or_else(|| panic!("template: unbound ${x}"));
         match t {
             T::Node(k, args) => {
                 let kind = self.m.st().names.of(k);
-                let args = args.iter().flat_map(|a| self.stx_go(a, binds)).collect();
-                vec![Syntax::node(kind, args)]
+                let args = args.iter().flat_map(|a| self.stx_go(a, binds, info)).collect();
+                vec![Syntax::with_info(Node::Node(kind, args), info)]
             }
-            T::Atom(a) => vec![Syntax::atom(a)],
-            T::Ident(n) => vec![Syntax::ident(self.m.st().names.of(n))],
+            T::Atom(a) => vec![Syntax::with_info(Node::Atom(a.clone()), info)],
+            T::Ident(n) => vec![Syntax::with_info(Node::Ident(self.m.st().names.of(n), Vec::new()), info)],
             T::Hole(x) => match find(x) {
                 Bind::One(s) => vec![s.clone()],
                 Bind::Many(_) => panic!("template: ${x} is a list"),
