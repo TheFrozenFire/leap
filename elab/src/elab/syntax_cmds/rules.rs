@@ -2,7 +2,7 @@
 //! (`elabAuxDef`): the definition's name as stock's declaration name generator makes it, and its value, the
 //! alternatives' syntax match elaborated by the term elaborator.
 use super::cmd::{attr_kind, private_name};
-use super::quot::{Pat, Q};
+use super::quot::{Alternative, Pat, Q};
 use super::{Host, Out, R, arg, ident, is_none};
 use crate::env::Const;
 use crate::name::{Name, Part};
@@ -169,7 +169,7 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
                 _ => None,
             };
             let rhs = q.conv(&rhs_stx)?;
-            compiled.push((pats, rhs));
+            compiled.push(Alternative { patterns: pats, rhs, reference: Some(arg(alt, 0).to_syntax()) });
         }
         let name = rules(h, kind, k, compiled, &arg(stx, 1), out)?;
         if let Some(alts) = pure {
@@ -182,15 +182,15 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
 
 /// `elabMacroRulesAux`: the macro of kind `k` whose alternatives are `alts`,
 /// `fun $alts:matchAlt* | _ => no_error_if_unused% throw Lean.Macro.Exception.unsupportedSyntax`.
-pub fn rules<H: Host>(h: &mut H, kind: Kind, k: Name, mut alts: Vec<(Vec<Pat>, Syntax)>, attrs: &Stx, out: &mut Out) -> R<Name> {
+pub fn rules<H: Host>(h: &mut H, kind: Kind, k: Name, mut alts: Vec<Alternative>, attrs: &Stx, out: &mut Out) -> R<Name> {
     let private = matches!(kind, Kind::Local);
     let mr = h.st().names.of("macroRules");
     let name = aux_def_name(h, &[mr, k], private);
     let mut q = Q::new(&mut *h);
     let x = q.fresh_pub("x");
     let throw = q.throw_unsupported("Lean.Macro.Exception.unsupportedSyntax");
-    alts.push((vec![Pat::Hole], throw));
-    let body = q.compile(vec![Syntax::ident(x)], alts)?;
+    alts.push(Alternative::generated(vec![Pat::Hole], throw));
+    let body = q.compile_alternatives(vec![Syntax::ident(x)], alts)?;
     let value = q.fun_pub(x, body);
     for (c, exported) in elab_def(h, name, "Lean.Macro", &value, attrs)? {
         if c.name == name { out.add_meta_def(h, c, exported) } else { out.add_const(h, c, exported) }
@@ -246,7 +246,8 @@ pub fn elab_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
         let mut compiled = Vec::new();
         for alt in &alts {
             let pats = super::quot::alt_pats(alt)?.iter().map(|p| q.pat_pub(p)).collect::<R<Vec<_>>>()?;
-            compiled.push((pats, q.conv(&arg(alt, 3))?));
+            let rhs = q.conv(&arg(alt, 3))?;
+            compiled.push(Alternative { patterns: pats, rhs, reference: Some(arg(alt, 0).to_syntax()) });
         }
         elab_aux(h, kind, &arg(stx, 2), k, cat, expty, compiled, &arg(stx, 0), &arg(stx, 1), out)
     })
@@ -257,7 +258,7 @@ pub fn elab_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
 /// `attrs` given, of the attribute kind `attr_kind`.
 #[allow(clippy::too_many_arguments)]
 pub fn elab_aux<H: Host>(h: &mut H, kind: Kind, attr_kind: &Stx, k: Name, cat: Option<Name>, expty: Option<Name>,
-    mut alts: Vec<(Vec<Pat>, Syntax)>, doc: &Stx, attrs: &Stx, out: &mut Out) -> R<()> {
+    mut alts: Vec<Alternative>, doc: &Stx, attrs: &Stx, out: &mut Out) -> R<()> {
     let cat = match (cat, expty) {
         (Some(c), _) => h.st_ref().names.display(h.st_ref().names.erase_macro_scopes(c)),
         (None, Some(_)) => "term".to_string(),
@@ -276,8 +277,8 @@ pub fn elab_aux<H: Host>(h: &mut H, kind: Kind, attr_kind: &Stx, k: Name, cat: O
     let mut q = Q::new(&mut *h);
     let stx = q.fresh_pub("stx");
     let throw = q.capp("Lean.Elab.throwUnsupportedSyntax", vec![]);
-    alts.push((vec![Pat::Hole], throw));
-    let body = q.compile(vec![Syntax::ident(stx)], alts)?;
+    alts.push(Alternative::generated(vec![Pat::Hole], throw));
+    let body = q.compile_alternatives(vec![Syntax::ident(stx)], alts)?;
     let value = if cat == "term" {
         // `fun stx expectedType? => Lean.Elab.Term.withExpectedType expectedType? fun e => match stx with …`, or
         // `fun stx _ => match stx with …`.

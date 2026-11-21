@@ -8,6 +8,7 @@ use super::{Host, R, arg, kind_is};
 use crate::name::{Name, Part};
 use crate::parse::stx::Stx;
 use crate::syntax::{Node, Pre, Syntax};
+use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 /// The elaborator's tree of `stx`, with its quotations and syntax matches expanded.
@@ -31,6 +32,38 @@ pub enum Pat {
 }
 
 type Alt = (Vec<Pat>, Syntax);
+
+/// A syntax-match alternative and the bar at which Lean reports redundancy. Compiler-generated alternatives
+/// carry no reference.
+pub struct Alternative {
+    pub patterns: Vec<Pat>,
+    pub rhs: Syntax,
+    pub reference: Option<Syntax>,
+}
+
+impl Alternative {
+    pub fn generated(patterns: Vec<Pat>, rhs: Syntax) -> Self {
+        Self { patterns, rhs, reference: None }
+    }
+}
+
+fn unmark_alternatives(stx: Syntax, app: Name, marks: &FxHashMap<Name, usize>, used: &mut [bool]) -> Syntax {
+    let Node::Node(kind, args) = &*stx.0 else { return stx };
+    if *kind == app
+        && let [head, args] = args.as_slice()
+        && let [rhs] = args.args()
+        && let Some(i) = head.ident_name().and_then(|name| marks.get(&name))
+    {
+        used[*i] = true;
+        return rhs.clone();
+    }
+    let children: Vec<_> = args.iter().map(|child| unmark_alternatives(child.clone(), app, marks, used)).collect();
+    if args.iter().zip(&children).all(|(old, new)| Rc::ptr_eq(&old.0, &new.0)) {
+        stx
+    } else {
+        Syntax::with_info(Node::Node(*kind, children), stx.1)
+    }
+}
 
 fn s_ident(n: Name) -> Syntax {
     Syntax::ident(n)
@@ -759,10 +792,10 @@ impl<'a, H: Host> Q<'a, H> {
             // `expandMatchAlts?`: an alternative for each pattern group.
             for g in alt.arg(1).args().iter().filter(|g| g.atom_val().is_none()) {
                 let pats = g.args().iter().filter(|p| p.atom_val().is_none()).map(|p| self.pat(&Stx::of_syntax(p))).collect::<R<Vec<_>>>()?;
-                alts.push((pats, alt.arg(3)));
+                alts.push(Alternative { patterns: pats, rhs: alt.arg(3), reference: Some(alt.arg(0)) });
             }
         }
-        self.compile(discrs, alts)
+        self.compile_alternatives(discrs, alts)
     }
 
     /// Lean's `floatOutAntiquotTerms`: lift non-atomic antiquotation terms inside a splice into `let __stx_lift := e`.
@@ -950,12 +983,13 @@ impl<'a, H: Host> Q<'a, H> {
         let mut out = Vec::new();
         for alt in alts {
             let rhs = self.conv(&arg(alt, 3))?;
+            let reference = arg(alt, 0).to_syntax();
             for g in alt_groups(alt) {
                 let pats = g.iter().map(|p| self.pat(p)).collect::<R<Vec<_>>>()?;
-                out.push((pats, rhs.clone()));
+                out.push(Alternative { patterns: pats, rhs: rhs.clone(), reference: Some(reference.clone()) });
             }
         }
-        self.compile(discrs, out)
+        self.compile_alternatives(discrs, out)
     }
 }
 
@@ -1337,8 +1371,42 @@ impl<H: Host> Q<'_, H> {
         Ok((pats.clone(), self.app(name, args)))
     }
 
+    /// Lean's `markRhss` and `checkUnusedAlts`: a fresh application marker follows each RHS through
+    /// compilation, including when `deduplicate` floats it into a binding. Remove the markers from the
+    /// expansion and log unused source alternatives at their bars in source order.
+    pub fn compile_alternatives(&mut self, discrs: Vec<Syntax>, alts: Vec<Alternative>) -> R<Syntax> {
+        let app = self.n("Lean.Parser.Term.app");
+        let ignore = self.n("Lean.Parser.Term.noErrorIfUnused");
+        let clear = self.n("Lean.Parser.Term.clear");
+        let mut marks = FxHashMap::default();
+        let mut refs = Vec::with_capacity(alts.len());
+        let mut marked = Vec::with_capacity(alts.len());
+        for Alternative { patterns, rhs, mut reference } in alts {
+            let mut body = rhs.clone();
+            while body.kind() == clear {
+                body = body.arg(3);
+            }
+            if body.kind() == ignore {
+                reference = None;
+            }
+            let marker = self.fresh("alt_idx");
+            marks.insert(marker, refs.len());
+            refs.push(reference);
+            marked.push((patterns, self.app(Syntax::ident(marker), vec![rhs])));
+        }
+        let expanded = self.compile(discrs, marked)?;
+        let mut used = vec![false; refs.len()];
+        let expanded = unmark_alternatives(expanded, app, &marks, &mut used);
+        for (i, (reference, used)) in refs.into_iter().zip(used).enumerate() {
+            if !used && let Some(reference) = reference {
+                self.h.log_error(&reference, format!("redundant alternative #{}", i + 1))?;
+            }
+        }
+        Ok(expanded)
+    }
+
     /// `compileStxMatch`.
-    pub fn compile(&mut self, discrs: Vec<Syntax>, alts: Vec<Alt>) -> R<Syntax> {
+    fn compile(&mut self, discrs: Vec<Syntax>, alts: Vec<Alt>) -> R<Syntax> {
         if discrs.is_empty() {
             return match alts.into_iter().next() {
                 Some((pats, rhs)) if pats.is_empty() => Ok(rhs),

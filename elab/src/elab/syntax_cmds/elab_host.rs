@@ -10,6 +10,7 @@ use crate::parse::engine::Scope;
 use crate::parse::module::Kind;
 use crate::parse::parsers::AliasInfo;
 use crate::parse::stx::Stx;
+use crate::syntax::Syntax;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -37,6 +38,9 @@ fn hygienic(names: &mut crate::name::Names, base: &str, module: Name, k: u64) ->
 }
 
 impl<C: Core> Host for ElabHost<'_, C> {
+    fn log_error(&mut self, reference: &Syntax, message: String) -> R<()> {
+        self.e.log_at(reference, crate::elab::log::Severity::Error, message.into()).map_err(|e| format!("{e:?}"))
+    }
     fn st(&mut self) -> &mut crate::env::Store {
         self.e.m.st()
     }
