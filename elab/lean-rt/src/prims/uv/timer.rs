@@ -1,7 +1,7 @@
 //! `Std.Internal.UV.Timer`: Lean's `runtime/uv/timer.cpp`. A timer fires once, or every period when repeating; `next`
 //! gives the promise its next firing resolves.
 use super::ffi::*;
-use super::{alloc_handle, close, handle_object, in_callback, uv_fail, uv_loop};
+use super::{alloc_handle, close, handle_object, in_callback, start_timer, uv_fail, uv_loop};
 use crate::interp::{Host, R, Rt};
 use crate::obj::*;
 use crate::prims::io::{ok, unit};
@@ -85,7 +85,7 @@ fn start<H: Host>(rt: &mut Rt<H>, obj: O) -> R<Obj> {
     inc(obj);
     inc(promise);
     let (timeout, repeat) = if t.repeating { (0, t.timeout) } else { (t.timeout, 0) };
-    let r = unsafe { uv_timer_start(t.uv, on_timer::<H>, timeout, repeat) };
+    let r = unsafe { start_timer(t.uv, on_timer::<H>, timeout, repeat) };
     if r != 0 {
         dec(obj);
         return uv_fail(r);
@@ -126,7 +126,7 @@ crate::prim! {
             return unit();
         }
         unsafe { uv_timer_stop(t.uv) };
-        let r = unsafe { uv_timer_start(t.uv, on_timer::<H>, t.timeout, if t.repeating { t.timeout } else { 0 }) };
+        let r = unsafe { start_timer(t.uv, on_timer::<H>, t.timeout, if t.repeating { t.timeout } else { 0 }) };
         if r != 0 { uv_fail(r) } else { unit() }
     }
 }

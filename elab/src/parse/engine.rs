@@ -274,6 +274,8 @@ pub struct Kinds {
     pub syntax: Name,
     pub stx: Name,
     pub eoi: Name,
+    pub exit: Name,
+    pub import: Name,
 }
 
 impl Kinds {
@@ -302,6 +304,8 @@ impl Kinds {
             syntax: n.str(a, "syntax"),
             stx: n.str(a, "stx"),
             eoi: n.of("Lean.Parser.Command.eoi"),
+            exit: n.of("Lean.Parser.Command.exit"),
+            import: n.of("Lean.Parser.Command.import"),
         }
     }
 }

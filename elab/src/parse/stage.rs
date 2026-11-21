@@ -252,6 +252,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
             r.incomplete_blocks = blocks;
         }
         idx += 1;
+        if Frontend::is_terminal(ps, &got) { break; }
     }
     // A module that stopped early leaves its importers without the rest of its entries.
     if (r.first_difference.is_some() || r.error.is_some()) && r.incomplete.is_none() {
