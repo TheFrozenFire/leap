@@ -180,7 +180,7 @@ impl<C: Core> Elab<C> {
         self.set_exporting(false);
         self.decl_name = Name::ANON;
         // Each command lifts term elaboration into a fresh Meta.State, even when it declares no constants.
-        self.m.reset_synth_instance_cache();
+        self.m.reset_command_caches();
         // The section variables' locals are the declaration's (`runTermElabM`'s `sectionFVars`).
         self.section_fvars.clear();
         // `elabCommandUsing`'s `withInfoTreeContext`: the command's trees under its node, in its context.
@@ -227,6 +227,7 @@ impl<C: Core> Elab<C> {
         // Lean compiles once the declaration is done: its state goes first, so that realizations the compiler asks
         // for are of the earlier declarations they are for.
         if !self.compile_queue.is_empty() || !self.inline_marks.is_empty() || !self.implemented_by.is_empty() {
+            self.report_reduction_diagnostics()?;
             self.reset();
         }
         self.lean_meta_compile()?;

@@ -1,5 +1,5 @@
 name = "LeapMeta"
-defaultTargets = ["LeapMeta"]
+defaultTargets = ["LeapMeta", "leap-lake-options"]
 
 [[lean_lib]]
 name = "LeapMeta"
@@ -7,3 +7,8 @@ defaultTargets = ["LeapMeta"]
 
 [[lean_lib]]
 name = "RealizeTests"
+
+[[lean_exe]]
+name = "leap-lake-options"
+root = "LakeOptions"
+supportInterpreter = true

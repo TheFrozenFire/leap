@@ -110,6 +110,7 @@ struct Directory {
     inits: FxHashMap<u32, u32>,
     init_order: Vec<u32>,
     reduced: FxHashMap<u32, u32>,
+    exported: FxHashMap<u32, u32>,
 }
 
 pub(super) struct Cache { path: PathBuf, key: blake3::Hash }
@@ -143,7 +144,7 @@ impl Cache {
         if !dir.names.slots.len().is_power_of_two() || dir.names.slots.len() <= n
             || !dir.names.slots.contains(&0)
             || dir.init_order.iter().any(|id| !valid(id))
-            || dir.inits.iter().chain(&dir.reduced).any(|(a, b)| !valid(a) || !valid(b))
+            || dir.inits.iter().chain(&dir.reduced).chain(&dir.exported).any(|(a, b)| !valid(a) || !valid(b))
             || dir.names.slots.iter().any(|&word| word != 0 && !(1..=n).contains(&((word & dir.names.id_mask) as usize)))
         { return Ok(false); }
         // Keep the linked directory private until all its rows have been validated.
@@ -167,6 +168,7 @@ impl Cache {
         rt.inits = dir.inits;
         rt.init_order = dir.init_order;
         rt.reduced_original = dir.reduced;
+        rt.exported_original = dir.exported;
         Ok(true)
     }
 
@@ -183,7 +185,8 @@ impl Cache {
             return Err(Error::Format("imported IR function outside its compacted images".into()));
         };
         let dir = Directory { rows, names: FunctionIndex::new(&rt.fns), inits: rt.inits.clone(),
-            init_order: rt.init_order.clone(), reduced: rt.reduced_original.clone() };
+            init_order: rt.init_order.clone(), reduced: rt.reduced_original.clone(),
+            exported: rt.exported_original.clone() };
         let payload = bincode::serialize(&dir).expect("serialize imported IR directory");
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

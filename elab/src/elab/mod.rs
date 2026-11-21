@@ -1774,26 +1774,25 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// The universes `u, v` of a type constructor `m : Type u → Type v`.
-    fn type_ctor_levels(&mut self, m: Expr) -> R<Option<(Level, Level)>> {
-        let t = self.m.infer(m)?;
-        let t = self.m.whnf(t);
-        let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { return Ok(None) };
-        let (E::Sort(a), E::Sort(c)) = (self.m.st_ref().get(d), self.m.st_ref().get(b)) else { return Ok(None) };
-        Ok(self.m.dec_level(a).zip(self.m.dec_level(c)))
+    /// The domain and codomain sorts of a candidate monad constructor.
+    fn type_ctor_sorts(&mut self, m: Expr) -> R<Option<(Level, Level)>> {
+        let ty = self.m.infer(m)?;
+        let ty = self.m.whnf(ty);
+        let E::Pi(_, _, domain, codomain) = self.m.st_ref().get(ty) else { return Ok(None) };
+        let (E::Sort(domain), E::Sort(codomain)) = (self.m.st_ref().get(domain), self.m.st_ref().get(codomain)) else {
+            return Ok(None);
+        };
+        Ok(Some((domain, codomain)))
     }
 
-    /// Lean's `isMonad?`: a `Monad m` instance.
-    fn monad_inst(&mut self, m: Expr) -> R<Option<Expr>> {
-        let Some((u, v)) = self.type_ctor_levels(m)? else { return Ok(None) };
-        let monad = self.n("Monad");
-        let c = self.m.st().cnst(monad, &[u, v]);
-        let ty = self.m.st().app(c, m);
-        self.m.synth_instance(ty).or(Ok(None))
+    /// Lean's `isMonad?`, which tries to synthesize `Monad m` and recovers from failure.
+    fn monad_inst(&mut self, m: Expr) -> Option<Expr> {
+        let ty = self.mk_app_m("Monad", &[m]).ok()?;
+        self.m.synth_instance(ty).ok().flatten()
     }
 
-    /// Lean's `coerceMonadLift?`: `e : m α` at expected type `n β`, by `coeM` when `m` and `n`
-    /// unify, else by `liftM` through `MonadLiftT m n` (`autoLift`), or by `liftCoeM` when `α` also needs a coercion.
+    /// Lean's `coerceMonadLift?`: try `coeM` for a shared monad, or an enabled lift
+    /// through `MonadLiftT` with a coercion of the element type when needed.
     fn coerce_monad_lift(&mut self, e: Expr, expected: Expr) -> R<Option<Expr>> {
         let expected = self.m.instantiate_mvars(expected);
         let et = self.m.infer(e)?;
@@ -1802,26 +1801,10 @@ impl<C: Core> Elab<C> {
         let Some((m, alpha)) = self.type_app(et) else { return Ok(None) };
         let saved = self.save_elab();
         if self.m.is_def_eq(m, n)? {
-            let Some(monad) = self.monad_inst(n)? else {
-                self.restore_elab(&saved);
-                return Ok(None);
-            };
-            // `Lean.Internal.coeM` with its `∀ a, CoeT α a β` instance synthesized.
             let r = (|| -> R<Option<Expr>> {
-                let Some((u, v)) = self.type_ctor_levels(n)? else { return Ok(None) };
-                let x = self.n("a");
-                let coe_t = self.m.k().coe_t;
-                let su = self.m.st().lv.succ(u);
-                let ct = self.m.st().cnst(coe_t, &[su, su]);
-                let saved_lctx = self.m.lctx();
-                let a = self.m.push_local(x, alpha, None, BI::Default, false);
-                let body = self.m.st().apps(ct, &[alpha, a, beta]);
-                let pi = self.m.mk_forall(&[a], body);
-                self.m.set_lctx(saved_lctx);
-                let Some(inst) = self.m.synth_instance(pi?)? else { return Ok(None) };
+                let Some(monad) = self.monad_inst(n) else { return Ok(None) };
                 let coe_m = self.n("Lean.Internal.coeM");
-                let f = self.m.st().cnst(coe_m, &[u, v]);
-                let r = self.m.st().apps(f, &[m, alpha, beta, inst, monad, e]);
+                let r = self.mk_app_opt_m(coe_m, &[Some(m), Some(alpha), Some(beta), None, Some(monad), Some(e)])?;
                 Ok(Some(self.expand_coe(r)))
             })();
             return match r {
@@ -1833,39 +1816,39 @@ impl<C: Core> Elab<C> {
             };
         }
         self.restore_elab(&saved);
-        // `liftM` through `MonadLiftT m n`, the domains of `m` and `n` at one universe.
-        let (Some((u, v)), Some((u2, w))) = (self.type_ctor_levels(m)?, self.type_ctor_levels(n)?) else { return Ok(None) };
-        let (su, su2) = (self.m.st().sort(u), self.m.st().sort(u2));
-        if !self.m.is_def_eq(su, su2)? {
+        if !self.m.opts().auto_lift {
             return Ok(None);
         }
-        let lift_t = self.n("MonadLiftT");
-        let c = self.m.st().cnst(lift_t, &[u, v, w]);
-        let ty = self.m.st().apps(c, &[m, n]);
-        let Ok(Some(inst)) = self.m.synth_instance(ty) else { return Ok(None) };
-        let lift_m = self.n("liftM");
-        let f = self.m.st().cnst(lift_m, &[u, v, w]);
-        let r = self.m.st().apps(f, &[m, n, inst, alpha, e]);
-        let rt = self.m.infer(r)?;
-        if self.m.is_def_eq(expected, rt)? {
-            return Ok(Some(r));
-        }
-        // `liftCoeM` with `∀ a, CoeT α a β`; any failure is no coercion (Lean's `catch _ => return none`).
         let r = (|| -> R<Option<Expr>> {
-            let Some(monad) = self.monad_inst(n)? else { return Ok(None) };
+            // Check both constructor types before decLevel can assign a universe.
+            let Some((source_domain, source_codomain)) = self.type_ctor_sorts(m)? else { return Ok(None) };
+            let Some((target_domain, target_codomain)) = self.type_ctor_sorts(n)? else { return Ok(None) };
+            let Some(u) = self.m.dec_level(source_domain) else { return Ok(None) };
+            let Some(target_u) = self.m.dec_level(target_domain) else { return Ok(None) };
+            let (su, target_su) = (self.m.st().sort(u), self.m.st().sort(target_u));
+            if !self.m.is_def_eq(su, target_su)? {
+                return Ok(None);
+            }
+            let Some(v) = self.m.dec_level(source_codomain) else { return Ok(None) };
+            let Some(w) = self.m.dec_level(target_codomain) else { return Ok(None) };
+            let ty = self.mk_const_app("MonadLiftT", &[u, v, w], &[m, n]);
+            let Some(inst) = self.m.synth_instance(ty)? else { return Ok(None) };
+            let levels = [self.dec_level_of(alpha)?, self.dec_level_of(et)?, self.dec_level_of(expected)?];
+            let lifted = self.mk_const_app("liftM", &levels, &[m, n, inst, alpha, e]);
+            let lifted_ty = self.m.infer(lifted)?;
+            if self.m.is_def_eq(expected, lifted_ty)? {
+                return Ok(Some(lifted));
+            }
+            let Some(monad) = self.monad_inst(n) else { return Ok(None) };
             let (ua, ub) = (self.m.get_level(alpha)?, self.m.get_level(beta)?);
             let coe_t = self.m.k().coe_t;
             let ct = self.m.st().cnst(coe_t, &[ua, ub]);
-            let saved_lctx = self.m.lctx();
-            let x = self.n("a");
-            let a = self.m.push_local(x, alpha, None, BI::Default, false);
+            let a = self.m.st().mk(E::BVar(0));
             let body = self.m.st().apps(ct, &[alpha, a, beta]);
-            let pi = self.m.mk_forall(&[a], body);
-            self.m.set_lctx(saved_lctx);
-            let Some(coe) = self.m.synth_instance(pi?)? else { return Ok(None) };
-            let lift_coe_m = self.n("Lean.Internal.liftCoeM");
-            let f = self.m.st().cnst(lift_coe_m, &[u, v, w]);
-            let r = self.m.st().apps(f, &[m, n, alpha, beta, inst, coe, monad, e]);
+            let name = self.n("a");
+            let pi = self.m.st().pi(name, BI::Default, alpha, body);
+            let Some(coe) = self.m.synth_instance(pi)? else { return Ok(None) };
+            let r = self.mk_const_app("Lean.Internal.liftCoeM", &levels, &[m, n, alpha, beta, inst, coe, monad, e]);
             let r = self.expand_coe(r);
             let rt = self.m.infer(r)?;
             Ok(self.m.is_def_eq(expected, rt)?.then_some(r))

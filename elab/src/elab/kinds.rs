@@ -305,7 +305,6 @@ kinds! {
     simp_lemma = "Lean.Parser.Tactic.simpLemma",
     tactic_classical = "Lean.Parser.Tactic.classical",
     tactic_simp_all = "Lean.Parser.Tactic.simpAll",
-    tactic_exact_mod_cast = "Lean.Parser.Tactic.tacticExact_mod_cast_",
     tactic_norm_cast = "Lean.Parser.Tactic.tacticNorm_cast__",
     tactic_push_cast = "Lean.Parser.Tactic.pushCast",
     tactic_trivial = "Lean.Parser.Tactic.tacticTrivial",

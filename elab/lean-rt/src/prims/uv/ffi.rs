@@ -149,6 +149,7 @@ unsafe extern "C" {
     pub fn uv_version() -> c_uint;
     pub fn uv_strerror(err: c_int) -> *const c_char;
     pub fn uv_default_loop() -> *mut uv_loop_t;
+    pub fn uv_update_time(l: *mut uv_loop_t);
     pub fn uv_run(l: *mut uv_loop_t, mode: c_int) -> c_int;
     pub fn uv_loop_alive(l: *const uv_loop_t) -> c_int;
     pub fn uv_loop_configure(l: *mut uv_loop_t, option: c_int, ...) -> c_int;

@@ -136,10 +136,10 @@ impl Layout {
         take
     }
 
-    /// The dependency modules the project's modules import directly, in build order.
-    pub fn roots(&self) -> Vec<&str> {
+    /// The dependency modules the selected build imports directly, in build order.
+    pub fn roots(&self, order: &[usize]) -> Vec<&str> {
         let mut is_root = vec![false; self.deps];
-        for k in self.deps..self.names.len() {
+        for &k in order {
             for &(j, _) in &self.imports[k] {
                 if j < self.deps {
                     is_root[j] = true;

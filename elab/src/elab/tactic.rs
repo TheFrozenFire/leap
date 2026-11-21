@@ -418,9 +418,6 @@ impl<C: Core> Elab<C> {
             }
             return Ok(());
         }
-        if k == kk.tactic_exact_mod_cast {
-            return self.tac_exact_mod_cast(stx, goals);
-        }
         if k == kk.tactic_norm_cast {
             return self.tac_norm_cast(stx, goals);
         }
