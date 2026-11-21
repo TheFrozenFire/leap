@@ -1948,9 +1948,10 @@ fn env_library(roots: &[String], indirect: &[String], key: &str, profile: bool) 
         panic!("locking {}: {}", dir.display(), std::io::Error::last_os_error());
     }
     if !lib.exists() {
-        let list = dir.join(format!("{key}.modules"));
+        // The native-env argument files belong to this builder, even if another process also builds this library.
+        let list = dir.join(format!("{key}-{}.modules", std::process::id()));
         std::fs::write(&list, roots.join("\n")).unwrap_or_else(|e| panic!("{}: {e}", list.display()));
-        let ind = dir.join(format!("{key}.indirect"));
+        let ind = dir.join(format!("{key}-{}.indirect", std::process::id()));
         std::fs::write(&ind, indirect.join("\n")).unwrap_or_else(|e| panic!("{}: {e}", ind.display()));
         let args = [lib.display().to_string(), list.display().to_string(), if profile { "profile" } else { "native" }.to_string(), ind.display().to_string()];
         // Unit tests run in the test harness's executable, which has no leap-elab commands: they build in process.
