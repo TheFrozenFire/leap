@@ -6,6 +6,7 @@
 //! file listing the project's modules (`imports.txt` of a verification corpus). Without them the layer is off
 //! and every kind stays unsupported.
 mod boundary;
+mod do_handlers;
 mod env;
 mod frame;
 mod image_index;
@@ -25,6 +26,7 @@ mod meters;
 mod match_message;
 mod messages;
 pub(super) mod traces;
+pub(crate) use traces::finish_profile;
 pub(super) use options::SavedOptions;
 
 pub(crate) use messages::StructuredMessage;
@@ -36,6 +38,7 @@ pub use options::ScopeOptions;
 mod overlay;
 pub mod parser;
 mod phm;
+mod postponed;
 mod records;
 mod scopes;
 mod simp;
@@ -162,6 +165,8 @@ const IGNORED_EXTENSIONS: &[&str] = &["Lean.docStringExt", "Batteries.Tactic.Ali
 /// The interpreter's host: the elaborator it runs on behalf of.
 pub struct MetaHost<C: Core> {
     elab: *mut Elab<C>,
+    /// Frontend output written directly to the process, such as the profiler's listening address.
+    console_to_process: bool,
     /// Native names as Lean objects (persistent), and the native names of persistent Lean names by address.
     names: FxHashMap<u32, O>,
     native_names: FxHashMap<usize, crate::name::Name>,
@@ -177,6 +182,7 @@ pub struct MetaHost<C: Core> {
     /// The macro attribute's environment extension and the state used for negative lookups.
     macro_extension: Option<env::State>,
     macro_state: Option<env::State>,
+    do_builtins: Option<env::State>,
     /// Syntax kinds without a build macro in this state or a non-core macro in the images.
     core_macro_kinds: rustc_hash::FxHashSet<crate::name::Name>,
     tactics: FxHashMap<NameKey, Vec<Entry>>,
@@ -299,7 +305,7 @@ impl<C: Core> Host for MetaHost<C> {
     fn cell_context(rt: &mut Rt<Self>) -> usize { env::cell_context(rt) }
     /// Printed output goes into the message lines of the module elaborating.
     fn console(rt: &mut Rt<Self>, fd: i32, b: &[u8]) -> std::io::Result<()> {
-        if rt.host.elab.is_null() {
+        if rt.host.console_to_process || rt.host.elab.is_null() {
             return lean_rt::prims::io::write_process(rt, fd, b);
         }
         rt.host.elab().print_console(&String::from_utf8_lossy(b));
@@ -565,6 +571,7 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
         // the entries it exports), and so does one without a persistent part; except one whose module states take
         // the module's records (`env::catch_up`), whose entries come back that way. Those with records give the
         // native elaborator theirs first (`newRecords`, which reads the entries `env0` had).
+        let hints = taken.iter().any(|(n, _, _)| n == overlay::UNIFICATION_HINT_EXTENSION);
         let mut replayed = Vec::new();
         let mut carried = if file_build() {
             let mut idxs: Vec<usize> = rest.iter().map(|c| c.2).collect();
@@ -586,17 +593,36 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
             o
         }).collect::<Vec<_>>()));
         inc(env1);
-        let out = rt.call(rt.host.fns.new_records, &[env0_root.argument(rt, rt.host.fns.new_records, 0), env1 as u64,
-            names.argument(rt, rt.host.fns.new_records, 2), bx(0) as u64]).map_err(tr)? as O;
-        let arr = ctor_get(out, 0);
+        let out = env::State(rt.call(rt.host.fns.new_records, &[env0_root.argument(rt, rt.host.fns.new_records, 0), env1 as u64,
+            names.argument(rt, rt.host.fns.new_records, 2), bx(0) as u64]).map_err(tr)? as O);
+        let arr = ctor_get(out.0, 0);
         // A local attribute changes the scoped state without producing a persistent entry. No
         // record will replay that change. Keep the state until the corresponding scope pops.
+        let mut registered_hints = 0;
         for i in 0..array_size(arr) {
             let entries = ctor_get(array_get(arr, i), 1);
             for j in 0..array_size(entries) {
                 let ext = name_string(ctor_get(array_get(entries, j), 0));
                 replayed.retain(|(name, _)| *name != ext);
+                registered_hints += usize::from(ext == overlay::UNIFICATION_HINT_EXTENSION);
             }
+        }
+        if hints {
+            let views = overlay::hint_scope_views(rt, env0, env1).map_err(tr)?;
+            let e = rt.host.elab();
+            let after = e.m.info().unification_hints.entries.len() + registered_hints;
+            let depth = e.scopes.len();
+            for (i, view) in views {
+                let scope = if i == depth { &mut e.scope } else if let Some(outer) = e.scopes.get_mut(i) {
+                    &mut outer.saved
+                } else {
+                    continue;
+                };
+                scope.unification_hint_scope = std::rc::Rc::new(vec![crate::info::UnificationHintScope {
+                    after, action: crate::info::UnificationHintAction::View(std::rc::Rc::new(view)),
+                }]);
+            }
+            e.m.set_unification_hint_scope(&e.scope.unification_hint_scope);
         }
         carried.extend(replayed.into_iter().map(|(_, idx)| idx));
         env::carry(rt, env1, &carried).map_err(tr)?;
@@ -606,7 +632,6 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
             inc(entries);
             LeanRecord { record: str_ref(ctor_get(pair, 0)).to_string(), entries: frame::Owned(entries) }
         }).collect();
-        dec(out);
         Ok(recs)
     }
 }
@@ -815,6 +840,7 @@ impl<C: Core> Meta<C> {
         let roots: Vec<O> = names.iter().map(|n| mk_name(n)).collect();
         let host = MetaHost {
             elab: std::ptr::null_mut(),
+            console_to_process: false,
             names: FxHashMap::default(),
             native_names: FxHashMap::default(),
             source: { let s = mk_string(""); mark_persistent(s); s },
@@ -824,6 +850,7 @@ impl<C: Core> Meta<C> {
             macros: FxHashMap::default(),
             macro_extension: None,
             macro_state: None,
+            do_builtins: None,
             core_macro_kinds: rustc_hash::FxHashSet::default(),
             tactics: FxHashMap::default(),
             commands: FxHashMap::default(),
@@ -913,13 +940,18 @@ impl<C: Core> Meta<C> {
         // Hashing an image is once per file on a machine (`image-hashes`), uncharged as compiling native code is.
         let hashed: Vec<[u8; 32]> = crate::instr::uncharged(|| im.modules.iter().map(|m| hashes.hash(&m.path).unwrap_or_else(|e| panic!("{}: {e}", m.path.display()))).collect());
         hashes.save();
+        let prepared: Vec<_> = im.modules.iter().zip(hashed).map(|(m, hash)| lean_rt::prepared::PreparedImage {
+            name: name_string(m.name), begin: m.ir.begin, size: m.ir.size, hash,
+        }).collect();
         let mode = native_mode();
         if mode != NativeMode::Off {
             let indirect = rt.not_from_ir();
-            let key = lean_native::env_key(im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), *h)), mode == NativeMode::Profile, &indirect);
+            let key = lean_native::env_key(prepared.iter().map(|m| (&m.name, m.hash)), mode == NativeMode::Profile, &indirect);
             let lib = env_library(&names, &indirect, &key, mode == NativeMode::Profile);
-            let images: FxHashMap<String, (usize, [u8; 32])> = im.modules.iter().zip(&hashed).map(|(m, h)| (name_string(m.name), (m.ir.begin, *h))).collect();
-            let mut image = |n: O| images.get(&name_string(n)).map(|&(begin, hash)| lean_rt::native::Image { hash, begin });
+            let images: FxHashMap<NameKey, lean_rt::native::Image> = im.modules.iter().zip(&prepared).map(|(m, p)| {
+                (NameKey(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin })
+            }).collect();
+            let mut image = |n: O| images.get(&NameKey(n)).map(|p| lean_rt::native::Image { hash: p.hash, begin: p.begin });
             let before = lean_rt::native::resident();
             let loaded = rt.load_native(&lib, &mut image).unwrap_or_else(|e| panic!("native code: {e}"));
             if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
@@ -929,10 +961,7 @@ impl<C: Core> Meta<C> {
             rt.host.native_lib = Some(lib);
             rt.host.native_stale = loaded.stale;
         }
-        let images = im.modules.iter().zip(&hashed).map(|(m, h)| lean_rt::prepared::PreparedImage {
-            name: name_string(m.name), begin: m.ir.begin, size: m.ir.size, hash: *h,
-        }).collect();
-        rt.open_prepared(cache.join("prepared"), images);
+        rt.open_prepared(cache.join("prepared"), prepared);
         rt.host.macros = keyed_entries(&mut rt, &mut im, "Lean.Elab.macroAttribute");
         rt.host.tactics = keyed_entries(&mut rt, &mut im, "Lean.Elab.Tactic.tacticElabAttribute");
         rt.host.commands = keyed_entries(&mut rt, &mut im, "Lean.Elab.Command.commandElabAttribute");
@@ -1043,6 +1072,10 @@ impl<C: Core> Meta<C> {
             // KeyedDeclsAttribute.ext.ext.toEnvExtension.
             rt.host.macro_extension = Some(env::State::retain(unsafe { ctor_get(ctor_get(ctor_get(attr.0, 2), 1), 0) }));
         }
+        let f = fun(&mut rt, "Leap.doElemBuiltinTable");
+        let builtins = rt.call_borrowing(f, &[bx(0) as u64]).expect("builtin do elaborator table") as O;
+        rt.host.do_builtins = Some(env::State(env::est_value(&mut rt, builtins, "builtin do elaborators")
+            .expect("builtin do elaborators")));
         for (attr, table) in [("Lean.Elab.macroAttribute", 0), ("Lean.Elab.Tactic.tacticElabAttribute", 1), ("Lean.Elab.Command.commandElabAttribute", 2)] {
             let es = builtin_entries(&mut rt, attr);
             let t = match table {
@@ -1609,12 +1642,23 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
         let mv = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(0))?;
         let e = rt.host.elab();
         let crate::expr::E::MVar(id) = e.m.st_ref().get(mv) else { continue };
-        if e.m.is_assigned(id) {
+        if e.m.is_assigned(id) && unsafe { tag(p) } != 0 {
             continue;
         }
         let lctx = e.m.mdecl(id).lctx;
+        let mut reference = None;
         let kind = match unsafe { tag(p) } {
-            0 => crate::elab::SynthKind::TypeClass,
+            0 => {
+                reference = Some(syntax::of_lean(&mut rt.host, unsafe { ctor_get(p, 1) }));
+                let opt = unsafe { Ref::from_raw(ctor_get(p, 2)) };
+                let note = if is_scalar(opt.raw()) {
+                    None
+                } else {
+                    let data = env::retain_value(rt, opt.field(0).raw())?;
+                    Some(crate::meta::InstanceNote::Lean(unsafe { Obj::from_raw(data) }))
+                };
+                crate::elab::SynthKind::TypeClass { note }
+            }
             1 => {
                 let expected = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(1))?;
                 let v = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(p) }.field(2))?;
@@ -1641,7 +1685,11 @@ pub(super) fn register_pending<C: Core>(rt: &mut Rt<MetaHost<C>>, pending: O) ->
                 crate::elab::SynthKind::Postponed { stx, lctx, context }
             }
         };
-        rt.host.elab().register(id, kind);
+        let elab = rt.host.elab();
+        elab.register(id, kind);
+        if let Some(reference) = reference {
+            elab.synth_refs.insert(id, reference);
+        }
     }
     Ok(())
 }
@@ -1862,6 +1910,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
         .and_then(|()| rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64]))
         .and_then(|out| env::est_value(rt, out as O, "the module's file").map(dec))
         .and_then(|()| options::prepare_import(rt, settings))
+        .and_then(|()| traces::begin_profile(rt))
         .and_then(|()| env::run_initializers(rt, e.module))
         .and_then(|()| env::environment(rt, e.module))
         // The linters of the module's imports (`Leap.scopeLinters`).
@@ -3238,6 +3287,21 @@ impl<C: Core> Elab<C> {
         let unexpanded = ["Lean.Parser.Term.byTactic", "Lean.Parser.Term.byTactic'", "Lean.Parser.Term.do",
             "Lean.Parser.Term.precheckedQuot", "Lean.Parser.Tactic.quotSeq"].map(|s| names.of(s));
         expand_go(self, &unexpanded, stx)
+    }
+
+    /// Pre-parsed declarations use their imported module's parser environment.
+    pub(super) fn imported_parser_category_contains(&mut self, category: Name, kind: Name) -> R<bool> {
+        let Some(meta) = Meta::<C>::get() else { return Ok(false) };
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = env::environment(rt, self.module).and_then(|env| {
+            let category = syntax::lean_name(&mut rt.host, category);
+            let kind = syntax::lean_name(&mut rt.host, kind);
+            let f = fun(rt, "Leap.parserCategoryContains");
+            rt.call_borrowing(f, &[env.0 as u64, category as u64, kind as u64])
+        });
+        rt.host.elab = caller;
+        result.map(|v| v != 0).map_err(|Trap(t)| crate::meta::Ex::error(t))
     }
 
     /// Lean's `expandMacro?` on `stx`: the expansion by the latest macro of its kind that does not reject it as

@@ -91,7 +91,7 @@ impl<C: Core> Elab<C> {
 
     /// `realizeGlobalConstNoOverload`.
     pub(super) fn resolve_global_const(&mut self, id: Name) -> R<Name> {
-        let rs = self.resolve_global(id);
+        let rs = self.resolve_global_logged(self.scope.ns, id)?;
         match rs.as_slice() {
             [(n, fs)] if fs.is_empty() => Ok(*n),
             [] => err(format!("unknown constant '{}'", self.m.st_ref().names.display(id))),

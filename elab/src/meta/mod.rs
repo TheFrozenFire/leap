@@ -15,6 +15,7 @@ pub mod mpool;
 pub(crate) mod projection;
 pub mod synth;
 pub mod synth_order;
+pub(crate) mod unification_hint;
 pub mod whnf;
 pub mod xcache;
 pub mod xcands;
@@ -80,17 +81,27 @@ pub struct HintSuggestion {
     pub(crate) span: Option<std::ops::Range<u32>>,
     pub(crate) title: Option<String>,
     pub(crate) preview: Option<crate::syntax::Syntax>,
+    pub(crate) constant_label: Option<Name>,
     pub(crate) without_diff: bool,
 }
 
 impl HintSuggestion {
     pub fn text(text: impl Into<String>, span: std::ops::Range<u32>) -> Self {
-        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, preview: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Text(text.into()), span: Some(span), title: None, preview: None, constant_label: None, without_diff: false }
     }
 
     /// Use Lean's category printer for the replacement and the hint's reference for the edit.
     pub fn syntax(category: crate::name::Name, replacement: crate::syntax::Syntax) -> Self {
-        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, preview: None, without_diff: false }
+        Self { replacement: SuggestionReplacement::Syntax(category, replacement), span: None, title: None, preview: None, constant_label: None, without_diff: false }
+    }
+
+    /// Replace a term with a qualified constant, displaying a link to its declaration.
+    pub fn constant(category: Name, name: Name) -> Self {
+        Self {
+            constant_label: Some(name),
+            without_diff: true,
+            ..Self::syntax(category, crate::syntax::Syntax::ident(name))
+        }
     }
 
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
@@ -109,10 +120,44 @@ impl HintSuggestion {
     }
 }
 
+/// Additional Lean message data supplied by the application that requested an instance.
+#[derive(Clone)]
+pub enum InstanceNote {
+    Text(&'static str),
+    Lean(lean_rt::obj::Obj),
+}
+
+impl std::fmt::Debug for InstanceNote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Text(s) => f.debug_tuple("Text").field(s).finish(),
+            Self::Lean(_) => f.write_str("MessageData"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum InstanceFailure { Missing, Assignment, Values, Types, Stuck }
+
+impl InstanceFailure {
+    pub(crate) fn function(self) -> &'static str {
+        match self {
+            Self::Missing => "Leap.throwMissingInstance",
+            Self::Assignment => "Leap.throwUnassignedInstance",
+            Self::Values => "Leap.throwDifferentInstances",
+            Self::Types => "Leap.throwDifferentInstanceTypes",
+            Self::Stuck => "Leap.throwStuckInstance",
+        }
+    }
+}
+
 /// A message's structure, for Lean code to raise the error as Lean does.
 #[derive(Clone)]
 pub enum Msg {
     Text,
+    Instance { kind: InstanceFailure, args: Vec<Expr>, note: Option<InstanceNote> },
+    ForwardHint { head: crate::syntax::Syntax, prefix: &'static str, ty: Option<crate::expr::Expr>, suffix: &'static str },
+    PatternCount { expected: usize, patterns: Vec<crate::syntax::Syntax> },
     /// The exception Lean's function `lean` throws on the terms `args` (its explicit arguments, in order;
     /// metavariables instantiated).
     Throw { lean: LeanThrow, args: Vec<crate::expr::Expr> },
@@ -123,8 +168,9 @@ pub enum Msg {
 impl Msg {
     pub(crate) fn roots(&self) -> std::borrow::Cow<'_, [Expr]> {
         match self {
-            Msg::Text => std::borrow::Cow::Borrowed(&[]),
-            Msg::Throw { args, .. } => std::borrow::Cow::Borrowed(args),
+            Msg::Text | Msg::PatternCount { .. } => std::borrow::Cow::Borrowed(&[]),
+            Msg::ForwardHint { ty, .. } => std::borrow::Cow::Borrowed(ty.as_slice()),
+            Msg::Throw { args, .. } | Msg::Instance { args, .. } => std::borrow::Cow::Borrowed(args),
             Msg::Data { roots, .. } => std::borrow::Cow::Borrowed(roots),
         }
     }
@@ -142,14 +188,12 @@ pub enum ApplySubject {
 pub enum LeanThrow {
     /// `throwAppTypeMismatch f a`.
     AppTypeMismatch,
+    DoDependentMatch,
+    DoRefinedResult,
     /// `throwTypeMismatchError header? expectedType eType e`: the header as a one-component name, anonymous for none.
     TypeMismatch(Name),
-    /// `reportStuckSyntheticMVar`'s error for a stuck instance problem of the type given.
-    StuckTypeclass,
     /// `decide`'s error on the goal given, whose proposition did not reduce to `true`.
     DecideFailed,
-    /// `synthesizeInstMVarCore`'s errors, the kind `failed`, `assign` or `inferred` (terms: type, synthesized, old).
-    SynthInstError(Name),
     ApplyUnification { subject: ApplySubject, conclusion: bool },
     ApplyArity(usize),
     ApplyNMismatch(usize),
@@ -212,7 +256,7 @@ impl LevelErrorSite {
 impl LeanThrow {
     pub fn name_args(self) -> smallvec::SmallVec<[Name; 2]> {
         match self {
-            Self::TypeMismatch(n) | Self::SynthInstError(n) => smallvec::smallvec![n],
+            Self::TypeMismatch(n) => smallvec::smallvec![n],
             Self::DeclarationValueLevel(n) | Self::InductiveTypeLevel(n) | Self::InductiveFieldLevel(n) | Self::InductiveCtorLevel(n) | Self::InferredFieldType(n) | Self::UnknownConstant(n) => smallvec::smallvec![n],
             Self::UnassignedLevels(LevelErrorSite::Binder(n) | LevelErrorSite::Field(n) | LevelErrorSite::FieldDefault(n)) => smallvec::smallvec![n],
             Self::ProjectedFieldType { field, parent } | Self::InheritedFieldType { field, parent } => smallvec::smallvec![field, parent],
@@ -222,6 +266,8 @@ impl LeanThrow {
 
     pub fn name(self) -> &'static str {
         match self {
+            LeanThrow::DoDependentMatch => "Leap.throwDoDependentMatch",
+            LeanThrow::DoRefinedResult => "Leap.throwDoRefinedResult",
             LeanThrow::ApplyUnification { .. } => "Leap.throwApplyUnification",
             LeanThrow::ApplyArity(_) => "Leap.throwApplyArity",
             LeanThrow::ApplyNMismatch(_) => "Leap.throwApplyNMismatch",
@@ -249,9 +295,7 @@ impl LeanThrow {
             LeanThrow::UnknownConstant(_) => "Leap.throwUnknownConstInTerm",
             LeanThrow::AppTypeMismatch => "Lean.Meta.throwAppTypeMismatch",
             LeanThrow::TypeMismatch(_) => "Leap.throwTypeMismatch",
-            LeanThrow::StuckTypeclass => "Leap.throwStuckTypeclass",
             LeanThrow::DecideFailed => "Leap.throwDecideFailed",
-            LeanThrow::SynthInstError(_) => "Leap.throwSynthInstError",
             LeanThrow::InductiveParamMismatch => "Leap.throwInductiveParamMismatch",
             LeanThrow::InductiveParamMissing => "Leap.throwInductiveParamMissing",
             LeanThrow::DeclarationValueLevel(_) => "Leap.throwDeclarationValueLevel",
@@ -427,7 +471,8 @@ pub struct ZetaSaved {
     on: bool,
     set: FxHashSet<u32>,
     keep: bool,
-    held: Option<(inst::Caches, Box<[(u32, u32, u64, Transparency)]>)>,
+    /// The enclosing frame's caches, owned by this restore point until it exits.
+    held: (inst::Caches, Box<[(u32, u32, u64, Transparency)]>),
     /// The transient defeq cache, set aside while a nonempty `zetaDeltaSet` runs on fresh caches.
     transient: Option<FxHashMap<defeq::DefEqKey, bool>>,
 }
@@ -513,6 +558,7 @@ pub struct Opts {
     pub hygiene: bool,
     /// `tactic.hygienic`
     pub tactic_hygienic: bool,
+    pub legacy_do: bool,
     /// `tactic.simp.trace`
     pub simp_trace: bool,
     /// `cleanup.letToHave`
@@ -540,6 +586,7 @@ pub struct Opts {
     pub inductive_check_resulting_universe: bool,
     pub strict_resolution_order: bool,
     pub trace_resolution_order: bool,
+    pub trace_definition_body: bool,
     pub trace_structure: bool,
     pub trace_struct_inst: bool,
     pub trace_modify_op: bool,
@@ -583,6 +630,7 @@ impl Default for Opts {
             synth_max_size: 128,
             hygiene: true,
             tactic_hygienic: true,
+            legacy_do: false,
             simp_trace: false,
             cleanup_let_to_have: true,
             warn_sorry: true,
@@ -600,6 +648,7 @@ impl Default for Opts {
             inductive_check_resulting_universe: true,
             strict_resolution_order: false,
             trace_resolution_order: false,
+            trace_definition_body: false,
             trace_structure: false,
             trace_struct_inst: false,
             trace_modify_op: false,
@@ -636,6 +685,7 @@ impl Opts {
             "Elab.async" => self.elab_async = on,
             "hygiene" => self.hygiene = on,
             "tactic.hygienic" => self.tactic_hygienic = on,
+            "backward.do.legacy" => self.legacy_do = on,
             "tactic.simp.trace" => self.simp_trace = on,
             "cleanup.letToHave" => self.cleanup_let_to_have = on,
             "backward.proofsInPublic" => self.proofs_in_public = on,
@@ -660,6 +710,7 @@ impl Opts {
             "trace.profiler.threshold" => self.trace_profiler_threshold = value.parse().unwrap_or(u64::MAX),
             "trace.Elab.structInst" => self.trace_struct_inst = on,
             "trace.Elab.structInst.modifyOp" => self.trace_modify_op = on,
+            "trace.Elab.definition.body" => self.trace_definition_body = on,
             "trace.Elab.structure" => self.trace_structure = on,
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
@@ -775,10 +826,23 @@ pub struct DepthScope {
     allow_level_assign: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone)]
 pub struct Postponed {
     pub lhs: Level,
     pub rhs: Level,
+    /// The source reference and defeq context of a constraint read from `Meta.State`.
+    pub(crate) origin: Option<Rc<PostponedOrigin>>,
+}
+
+pub(crate) struct PostponedOrigin {
+    pub reference: lean_rt::obj::Obj,
+    pub context: lean_rt::obj::Obj,
+}
+
+impl std::fmt::Debug for Postponed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Postponed").field("lhs", &self.lhs).field("rhs", &self.rhs).finish_non_exhaustive()
+    }
 }
 
 pub struct Meta {
@@ -871,6 +935,9 @@ pub struct Meta {
     pub synth: synth::State,
     /// Namespaces whose scoped instances are active.
     pub active_ns: Vec<Name>,
+    pub(crate) unification_hint_scope: crate::info::UnificationHintScopes,
+    hint_index: unification_hint::Index,
+    pub(crate) hint_overlay: Option<Rc<unification_hint::Overlay>>,
     /// `attribute [local instance]` constants, and erased instances.
     pub local_insts: Vec<(Name, u32)>,
     pub local: localinst::LocalInsts,
@@ -1047,6 +1114,9 @@ impl Meta {
             hb: Heartbeats::default(),
             synth: synth::State::default(),
             active_ns: Vec::new(),
+            unification_hint_scope: Default::default(),
+            hint_index: Default::default(),
+            hint_overlay: None,
             local_insts: Vec::new(),
             local: localinst::LocalInsts::default(),
             erased_insts: Vec::new(),
@@ -1290,11 +1360,11 @@ impl Meta {
     }
     /// Add a declaration for the same Lean free variable to the current context.
     /// The two engine declarations have independent types, values and instance indexes.
-    pub fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr {
+    pub fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
         let name = self.local_name(original, x);
         let bi = self.local_bi(original, x);
         let d = self.fdecl(x);
-        let alias = self.push_local_kind(name, ty, val, bi, d.nondep, d.impl_detail);
+        let alias = self.push_local_kind(name, ty, val, bi, nondep, d.impl_detail);
         let root = self.st.fvar_root(x);
         let id = self.fvar_id(alias);
         self.st.fvar_alias.insert(id, root);
@@ -2033,7 +2103,7 @@ impl Meta {
         }
     }
     pub fn add_postponed(&mut self, lhs: Level, rhs: Level) {
-        self.postponed.push(Postponed { lhs, rhs });
+        self.postponed.push(Postponed { lhs, rhs, origin: None });
     }
     pub fn take_postponed(&mut self) -> Vec<Postponed> {
         std::mem::take(&mut self.postponed)
@@ -2182,21 +2252,12 @@ impl Meta {
         self.caches.ticks = ticks;
         let on = std::mem::replace(&mut self.zeta_delta, on);
         let set = std::mem::replace(&mut self.zeta_delta_set, set);
-        let held = if keep && set.is_empty() {
-            self.zeta_stash[on as usize] = Some(cur);
-            None
-        } else {
-            Some(cur)
-        };
         // Lean's `withZetaDeltaSet` runs a nonempty set on fresh caches (`withFreshCache`), the transient one included.
         let transient = (!self.zeta_delta_set.is_empty()).then(|| std::mem::take(&mut self.dq.transient));
-        ZetaSaved { on, set, keep, held, transient }
+        ZetaSaved { on, set, keep, held: cur, transient }
     }
     pub fn exit_zeta_delta(&mut self, saved: ZetaSaved) {
-        let back = match saved.held {
-            Some(c) => c,
-            None => self.zeta_stash[saved.on as usize].take().expect("the stashed caches of the outer setting"),
-        };
+        let back = saved.held;
         let ticks = self.caches.ticks;
         let mine = (std::mem::replace(&mut self.caches, back.0), std::mem::replace(&mut self.whnf_memo, back.1));
         self.caches.ticks = ticks;

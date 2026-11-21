@@ -441,9 +441,8 @@ fn level_tag(n: LNode) -> usize {
     }
 }
 
-/// Make the term handles that the objects reachable from `root` hold outlive the declaration (an extension state the
-/// module carries to its next declarations): each declaration term persisted, its handle moved to a lasting slot.
-/// `previous` is the carried state being replaced, whose shared subtrees already have lasting handles.
+/// Persist the term handles in a retired constant's info and move them to lasting slots.
+/// `previous` is another view of the constant whose shared subtrees already have lasting handles.
 pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: Ref, previous: Ref) -> R<()> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     let (root, previous) = (root.raw(), previous.raw());
@@ -481,7 +480,7 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: Ref, previous: Ref) -> R
                 let e = Expr(id);
                 let st = h.elab().m.st_ref();
                 if st.ex.has_fvar(e) || st.ex.has_mvar(e) {
-                    return trap("a carried extension state holds a term of the declaration's local context");
+                    return trap("a retired constant holds a term of the declaration's local context");
                 }
                 let e = if st.ex.has_lmvar(e) { retain_expr_lmvars(h, e, &mut retained, &mut FxHashMap::default()) } else { e };
                 h.elab().m.st().persist(e).expect("the persistent segment is full").0
@@ -1027,7 +1026,7 @@ const UNKNOWN: &str = "a variable the engine has none for";
 
 /// The engine's free variable for Lean's `id`, which no context the engine was given declares (Lean code made it):
 /// undeclared until one does (`state::to_ctx`). Lean shows it as `_fvar.N` (`delabFVar`).
-fn undeclared_fvar<C: Core>(h: &mut MetaHost<C>, id: Ref) -> Expr {
+pub(super) fn undeclared_fvar<C: Core>(h: &mut MetaHost<C>, id: Ref) -> Expr {
     let shown = lean_rt::name::name_string(id.raw()).replacen("_uniq", "_fvar", 1);
     let name = h.elab().m.st().names.of(&shown);
     let e = h.elab().m.undeclared_fvar(name);

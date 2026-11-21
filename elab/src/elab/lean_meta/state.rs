@@ -963,6 +963,13 @@ pub fn restore_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
     truncate(rt, i + 1);
 }
 
+/// The metavariable context and postponed constraints are separate fields of Meta.State.
+fn restore_context_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
+    let postponed = rt.host.elab().m.replace_postponed_levels(Vec::new());
+    restore_version(rt, i);
+    rt.host.elab().m.replace_postponed_levels(postponed);
+}
+
 /// Bring the engine in line with Lean's metavariable context `m` (borrowed).
 pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     if rt.profile.is_none() { return sync_go(rt, m); }
@@ -987,7 +994,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             eprintln!("[sync] restore version {i} of {top}");
         }
         // A context Lean restored.
-        restore_version(rt, i);
+        restore_context_version(rt, i);
         return Ok(());
     }
     // A context Lean made from one of the versions, the newest it extends.
@@ -1010,7 +1017,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
             continue;
         }
         if i < top {
-            restore_version(rt, i);
+            restore_context_version(rt, i);
         }
         let mut open = rt.host.sync.versions[i].open.clone();
         let (mut lmvars, mut lopen, llog) = {

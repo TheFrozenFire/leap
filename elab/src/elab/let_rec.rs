@@ -225,7 +225,7 @@ impl<C: Core> Elab<C> {
     fn closure_preprocess(&mut self, e: Expr, zeta: &mut FxHashSet<u32>) -> R<Expr> {
         let e = self.m.instantiate_mvars(e);
         let (r, z) = self.m.with_zeta_delta_tracking(|m| m.check(e));
-        zeta.extend(z);
+        zeta.extend(z.into_iter().map(|x| self.m.st_ref().fvar_root(x)));
         r?;
         Ok(e)
     }
@@ -243,7 +243,14 @@ impl<C: Core> Elab<C> {
         }
         self.m.set_lctx(saved_lctx);
         let main0 = &mains[0];
-        let (kind0, modifiers0, user_univs, var_ids) = (main0.kind, main0.modifiers.clone(), main0.user_univs.clone(), main0.var_ids.clone());
+        let (kind0, user_univs, var_ids) = (main0.kind, main0.user_univs.clone(), main0.var_ids.clone());
+        // Lean's `getModifiersForLetRecs`: the lifted definitions share the modifiers of the enclosing block.
+        let modifiers = Modifiers {
+            compute_kind: mains.iter().map(|m| m.modifiers.compute_kind).max().unwrap_or_default(),
+            partial: mains.iter().any(|m| m.modifiers.partial),
+            unsafe_: mains.iter().any(|m| m.modifiers.unsafe_),
+            ..Default::default()
+        };
         let mut headers: Vec<Expr> = mains.iter().map(|m| self.m.instantiate_mvars(m.header)).collect();
         let mut values: Vec<Expr> = mains.iter().map(|m| self.m.instantiate_mvars(m.value)).collect();
         let fun_locals: Vec<u32> = mains.iter().filter_map(|m| m.fun_local).collect();
@@ -313,7 +320,6 @@ impl<C: Core> Elab<C> {
             c.to_lift.val = apply(self, c.to_lift.val);
         }
         // `pushLetRecs`, then `pushMain`.
-        let modifiers = Modifiers { attrs: Vec::new(), ..modifiers0.clone() };
         let mut preds = Vec::new();
         for c in closures {
             let ty = self.close_decls(false, &c.locals, c.to_lift.ty);
@@ -389,10 +395,18 @@ impl<C: Core> Elab<C> {
     /// Lean's `mkFreeVarMap`: for each `let rec`, the free variables its closure takes, those of its context its value
     /// and type use, directly or through the `let rec`s it calls (to a fixpoint), not the functions being defined.
     fn let_rec_free_vars(&mut self, section_vars: &[u32], mains: &[u32], rec_fvars: &[u32], lrs: &[LetRecToLift]) -> FxHashMap<u32, Vec<u32>> {
+        // The dependency graph is keyed by Lean FVarId. A saved tactic can refer
+        // to a different declaration of the same ID than the closure's telescope.
+        let roots = |ids: &[u32]| -> FxHashSet<u32> {
+            let st = self.m.st_ref();
+            ids.iter().map(|&x| st.fvar_root(x)).collect()
+        };
+        let section_vars = roots(section_vars);
+        let rec_fvars = roots(rec_fvars);
         // `mkInitialUsedFVarsMap`.
         let mut used: FxHashMap<u32, FxHashSet<u32>> = FxHashMap::default();
         for &f in mains {
-            used.insert(f, section_vars.iter().copied().collect());
+            used.insert(self.m.st_ref().fvar_root(f), section_vars.clone());
         }
         for lr in lrs {
             let mut set = FxHashSet::default();
@@ -414,16 +428,18 @@ impl<C: Core> Elab<C> {
                     }
                 }
             }
-            used.insert(lr.fvar, set);
+            let st = self.m.st_ref();
+            used.insert(st.fvar_root(lr.fvar), set.into_iter().map(|x| st.fvar_root(x)).collect());
         }
         // `FixPoint.run` over the `let rec`s.
         loop {
             let mut modified = false;
             for lr in lrs {
-                let Some(mine) = used.get(&lr.fvar).cloned() else { continue };
+                let f = self.m.st_ref().fvar_root(lr.fvar);
+                let Some(mine) = used.get(&f).cloned() else { continue };
                 let mut new = mine.clone();
                 for &y in &mine {
-                    if y == lr.fvar {
+                    if y == f {
                         continue;
                     }
                     if let Some(other) = used.get(&y) {
@@ -434,7 +450,7 @@ impl<C: Core> Elab<C> {
                         }
                     }
                 }
-                used.insert(lr.fvar, new);
+                used.insert(f, new);
             }
             if !modified {
                 break;
@@ -442,8 +458,11 @@ impl<C: Core> Elab<C> {
         }
         let mut out = FxHashMap::default();
         for lr in lrs {
-            let ctx: FxHashSet<u32> = self.m.ctx_fvars(lr.lctx).into_iter().collect();
-            let mut fvs: Vec<u32> = used[&lr.fvar].iter().copied().filter(|x| ctx.contains(x) && !rec_fvars.contains(x)).collect();
+            let f = self.m.st_ref().fvar_root(lr.fvar);
+            let mut fvs: Vec<u32> = used[&f].iter().copied()
+                .filter(|x| !rec_fvars.contains(x))
+                .filter_map(|x| self.m.local_fvar(lr.lctx, x))
+                .collect();
             fvs.sort_unstable();
             out.insert(lr.fvar, fvs);
         }
@@ -484,7 +503,7 @@ impl<C: Core> Elab<C> {
             let d = self.m.fdecl(x).clone();
             let mut fresh = FxHashSet::default();
             match d.val {
-                Some(v) if !d.nondep && zeta.contains(&x) => {
+                Some(v) if !d.nondep && zeta.contains(&self.m.st_ref().fvar_root(x)) => {
                     let ty = self.closure_preprocess(d.ty, zeta)?;
                     let v = self.closure_preprocess(v, zeta)?;
                     new_lets.push((x, d.name, BI::Default, ty, Some(v)));
@@ -505,6 +524,7 @@ impl<C: Core> Elab<C> {
             let mut fresh: Vec<u32> = fresh.into_iter().collect();
             fresh.sort_unstable();
             for y in fresh {
+                let y = self.m.local_fvar(self.m.lctx(), y).unwrap_or(y);
                 if !to_process.contains(&y) {
                     to_process.push(y);
                 }
@@ -535,5 +555,31 @@ impl<C: Core> Elab<C> {
             };
         }
         body
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{env::{Env, Store}, meta::Meta};
+
+    #[test]
+    fn let_rec_free_vars_use_declarations_from_the_saved_context() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let ty = el.m.st.prop();
+        let local = el.m.push_local_raw(Name::ANON, ty, None, BI::Default);
+        let root = el.m.fvar_id(local);
+        let ctx = el.m.lctx();
+        let decl = el.m.push_local_raw(Name::ANON, ty, None, BI::Default);
+        let fvar = el.m.fvar_id(decl);
+        el.m.set_lctx(Ctx(0));
+        let alias = el.m.push_local_alias(ctx, root, ty, None, false);
+        let lr = LetRecToLift {
+            ref_: Syntax::missing(), fvar, attrs: Vec::new(), decl_name: Name::ANON,
+            lctx: ctx, ty, parent_name: Name::ANON, val: alias, mvar: 0,
+            termination: TerminationHints::none(), binders: Syntax::missing(),
+        };
+        let used = el.let_rec_free_vars(&[], &[], &[fvar], &[lr]);
+        assert_eq!(used[&fvar], [root]);
     }
 }

@@ -197,10 +197,9 @@ impl<C: Core> Elab<C> {
             let bs = binders.iter().map(|x| self.simple_binder_with_type(&ty, x)).collect::<R<Vec<_>>>()?;
             (bs, b.arg(3))
         } else {
-            match self.expand_fun_binders(&binders, &b.arg(3))? {
-                Some(r) => r,
-                None => return Ok(None),
-            }
+            let (binders, body, is_pattern) = self.expand_fun_binders(&binders, &b.arg(3))?;
+            if !is_pattern { return Ok(None); }
+            (binders, body)
         };
         let null = self.k.null;
         let bf = Syntax::node(self.k.basic_fun, vec![Syntax::node(null, binders), Syntax::node(null, vec![]), Syntax::atom("=>"), body]);

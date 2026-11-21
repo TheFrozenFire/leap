@@ -58,6 +58,8 @@ pub struct ElabSaved<C: Core> {
 pub(super) struct EnvSaved {
     environment: crate::meta::realize::Checkpoint,
     lean_environment: super::lean_meta::EnvironmentCheckpoint,
+    hint_scope: crate::info::UnificationHintScopes,
+    outer_hint_scopes: smallvec::SmallVec<[crate::info::UnificationHintScopes; 4]>,
     aux_decls: usize,
     aux_lemmas: usize,
     aux_restore: usize,
@@ -187,6 +189,8 @@ impl<C: Core> Elab<C> {
         EnvSaved {
             environment: self.m.environment_checkpoint(),
             lean_environment: super::lean_meta::environment_checkpoint::<C>(),
+            hint_scope: self.scope.unification_hint_scope.clone(),
+            outer_hint_scopes: self.scopes.iter().map(|s| s.saved.unification_hint_scope.clone()).collect(),
             aux_decls: self.aux_decls.len(),
             aux_lemmas: self.module_aux_lemmas.len(),
             aux_restore: self.aux_restore.len(),
@@ -251,6 +255,7 @@ impl<C: Core> Elab<C> {
         }
         self.branch_decls.extend(f.branch_decls.iter().copied());
         self.eqn_thm_owner = f.after.eqn_thm_owner.clone();
+        self.restore_hint_scopes(&f.after);
         let aux = self.m.aux_len();
         if self.m.restore_environment(&f.after.environment) {
             self.simp_const_thms.clear();
@@ -263,7 +268,15 @@ impl<C: Core> Elab<C> {
         debug_assert_eq!(aux, self.m.aux_len(), "the replayed auxiliary declarations are the state's");
     }
 
+    fn restore_hint_scopes(&mut self, saved: &EnvSaved) {
+        self.scope.unification_hint_scope.clone_from(&saved.hint_scope);
+        for (scope, hints) in self.scopes.iter_mut().zip(&saved.outer_hint_scopes) {
+            scope.saved.unification_hint_scope.clone_from(hints);
+        }
+    }
+
     pub(super) fn restore_env(&mut self, s: &EnvSaved) {
+        self.restore_hint_scopes(s);
         for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
             self.branch_decls.remove(&d.name);
         }
@@ -938,7 +951,7 @@ impl<C: Core> Elab<C> {
         for sn in order {
             let u = self.private_to_user(sn);
             let full = self.m.st().names.append_scoped(u, f);
-            let cands: Vec<Name> = self.resolve_global_in(Name::ANON, full).into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
+            let cands: Vec<Name> = self.resolve_global_logged(Name::ANON, full)?.into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
             match cands.len() {
                 0 => continue,
                 1 => return Ok(Some((sn, cands[0]))),
@@ -1288,7 +1301,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn synth_app_inst_mvars(&mut self, mvars: &[u32], app: Expr) -> R<()> {
         for &id in mvars {
             if !self.synth_inst_core(id)? {
-                self.register(id, SynthKind::TypeClass);
+                self.register_instance_mvar(id, None);
                 let reference = self.get_ref().clone();
                 self.register_implicit_error(id, &reference, app);
             }

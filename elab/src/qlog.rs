@@ -1387,7 +1387,7 @@ fn read_rec(t: u8, d: &mut Dec, m: &mut Meta, ids: &mut Ids) -> Option<Change> {
             let v = (0..n)
                 .map(|_| {
                     let lhs = ids.level(d.u32());
-                    Postponed { lhs, rhs: ids.level(d.u32()) }
+                    Postponed { lhs, rhs: ids.level(d.u32()), origin: None }
                 })
                 .collect();
             Some(Change::Postponed(v))

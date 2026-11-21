@@ -226,7 +226,7 @@ impl<C: Core> Elab<C> {
     fn mk_instance_name(&mut self, binders: &[Syntax], ty: &Syntax) -> R<Name> {
         // `runTermElabM`: a fresh elaboration, nothing of the command before it cached (its own names were hidden).
         self.reset();
-        self.m.set_scope(&self.scope.active, &self.scope.local_instances, &self.scope.erased_instances);
+        self.scope.sync(&mut self.m);
         let saved = self.save_elab();
         let info = std::mem::take(&mut self.info);
         self.info.enabled = info.enabled;

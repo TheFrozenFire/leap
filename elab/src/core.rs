@@ -135,12 +135,16 @@ pub trait Core: 'static {
     /// The open namespaces, the local instances with their priorities in the order they were added, and the
     /// erased instances.
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]);
+    fn set_unification_hint_scope(&mut self, hints: &crate::info::UnificationHintScopes);
+
     /// The scope `set_scope` last set: open namespaces, local instances, erased instances.
     fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>);
     /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the records
     /// `records` (Lean's extension states hold their entries), the scoped entries of the namespaces `active`, and the
     /// instances `instances` (with their priorities), until `exit_entries` brings the engine's back.
-    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved;
+    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)],
+        hints: Option<&crate::info::UnificationHintView>,
+    ) -> EntriesSaved;
     /// Bring the engine's entries back, with the records the native run added since `enter_entries`.
     fn exit_entries(&mut self, saved: EntriesSaved);
     fn opts(&self) -> &Opts;
@@ -174,7 +178,7 @@ pub trait Core: 'static {
     fn fvar_id(&self, e: Expr) -> u32;
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     /// Extend the current context with a replacement declaration of `x` from `original`.
-    fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr;
+    fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr;
     /// Introduce a source binder with Lean’s `LocalDeclKind.ofBinderName`.
     fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr;
     /// Introduce an implementation-detail local (`LocalDeclKind.implDetail`).
@@ -294,7 +298,8 @@ pub trait Core: 'static {
     fn goto(&mut self, base: &Self::Saved, snap: &Self::Snap);
     fn process_postponed(&mut self, may_postpone: bool) -> bool;
     /// The postponed level constraints, `lhs =?= rhs`.
-    fn postponed_levels(&self) -> Vec<(crate::level::Level, crate::level::Level)>;
+    fn postponed_levels(&self) -> &[crate::meta::Postponed];
+    fn replace_postponed_levels(&mut self, levels: Vec<crate::meta::Postponed>) -> Vec<crate::meta::Postponed>;
 
     // Queries.
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T;
@@ -339,6 +344,7 @@ pub trait Core: 'static {
     /// Bring back the engine's settings; the let variables `whnf` unfolded under `trackZetaDelta`.
     fn exit_meta_config(&mut self, saved: MetaConfigSaved) -> rustc_hash::FxHashSet<u32>;
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
+    fn is_level_def_eq(&mut self, lhs: crate::level::Level, rhs: crate::level::Level) -> R<bool>;
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn whnf(&mut self, e: Expr) -> Expr;
     fn whnf_r(&mut self, e: Expr) -> Expr;
@@ -433,6 +439,7 @@ pub trait Core: 'static {
 pub struct EntriesSaved {
     entries: crate::meta::localinst::EntriesSnapshot,
     scope: (Vec<Name>, Vec<(Name, u32)>, Vec<Name>),
+    hints: Option<std::rc::Rc<crate::meta::unification_hint::Overlay>>,
 }
 
 /// The reference core: Lean's `MetaM` on terms.
@@ -616,12 +623,21 @@ impl Core for Meta {
     fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         Meta::set_scope(self, active, local, erased)
     }
+    fn set_unification_hint_scope(&mut self, hints: &crate::info::UnificationHintScopes) {
+        if self.unification_hint_scope != *hints {
+            self.unification_hint_scope.clone_from(hints);
+            self.environment_generation += 1;
+            self.unification_hints_changed();
+        }
+    }
     fn instance_scope(&self) -> (Vec<Name>, Vec<(Name, u32)>, Vec<Name>) {
         (self.active_ns.clone(), self.local_insts.clone(), self.erased_insts.clone())
     }
-    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)]) -> EntriesSaved {
+    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)],
+        hints: Option<&crate::info::UnificationHintView>,
+    ) -> EntriesSaved {
         let scope = Core::instance_scope(self);
-        let saved = EntriesSaved { entries: self.save_entries(), scope: scope.clone() };
+        let saved = EntriesSaved { entries: self.save_entries(), scope: scope.clone(), hints: self.hint_overlay.clone() };
         self.overlay_entries.push(Vec::new());
         for r in records {
             Meta::add_held_entry(self, r);
@@ -630,11 +646,15 @@ impl Core for Meta {
         act.extend(active.iter().filter(|n| !saved.scope.0.contains(n)));
         local.extend(instances.iter().filter(|x| !saved.scope.1.iter().any(|y| y.0 == x.0)));
         Meta::set_scope(self, &act, &local, &erased);
+        if let Some(hints) = hints {
+            self.enter_hint_overlay(hints);
+        }
         saved
     }
     fn exit_entries(&mut self, saved: EntriesSaved) {
         let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
         self.restore_entries(saved.entries);
+        self.restore_hint_overlay(saved.hints);
         let (active, local, erased) = saved.scope;
         Meta::set_scope(self, &active, &local, &erased);
         // The caller's entries go; what the native run added stays, also for an enclosing overlay.
@@ -703,8 +723,8 @@ impl Core for Meta {
     fn push_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         Meta::push_local(self, name, ty, val, bi, nondep)
     }
-    fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>) -> Expr {
-        Meta::push_local_alias(self, original, x, ty, val)
+    fn push_local_alias(&mut self, original: Ctx, x: u32, ty: Expr, val: Option<Expr>, nondep: bool) -> Expr {
+        Meta::push_local_alias(self, original, x, ty, val, nondep)
     }
     fn push_binder(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool) -> Expr {
         Meta::push_binder(self, name, ty, val, bi, nondep)
@@ -909,8 +929,11 @@ impl Core for Meta {
         // Outside instance synthesis level constraints cannot be stuck (`isDefEqStuckEx` is off).
         self.process_postponed_cfg(may_postpone).unwrap_or(false)
     }
-    fn postponed_levels(&self) -> Vec<(crate::level::Level, crate::level::Level)> {
-        self.postponed.iter().map(|p| (p.lhs, p.rhs)).collect()
+    fn postponed_levels(&self) -> &[crate::meta::Postponed] {
+        &self.postponed
+    }
+    fn replace_postponed_levels(&mut self, levels: Vec<crate::meta::Postponed>) -> Vec<crate::meta::Postponed> {
+        std::mem::replace(&mut self.postponed, levels)
     }
 
     fn with_transparency<T>(&mut self, t: Transparency, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -987,10 +1010,10 @@ impl Core for Meta {
         let b = |x: bool, i: u32| (x as u64) << i;
         let eta = if !self.eta_struct { 2 } else if c.eta_not_classes { 1 } else { 0 };
         let proj = if c.proj_none { 0 } else if c.proj_yes { 1 } else if c.proj_i { 3 } else { 2 };
-        // `unificationHints` on; `univApprox` (whether approximations are allowed) too: the engine's `univ_approx` is
+        // `univApprox` (whether approximations are allowed) is on: the engine's `univ_approx` is
         // Lean's `Meta.Context.univApprox`, the approximation running.
         t | b(c.fo_approx, 3) | b(c.ctx_approx, 4) | b(c.quasi_pattern_approx, 5) | b(c.const_approx, 6) | b(c.stuck_ex, 7)
-            | b(true, 8) | b(!c.no_proof_irrel, 9) | b(c.assign_synthetic_opaque, 10) | b(!c.no_offset, 11) | b(!c.no_iota, 12)
+            | b(!c.no_unification_hints, 8) | b(!c.no_proof_irrel, 9) | b(c.assign_synthetic_opaque, 10) | b(!c.no_offset, 11) | b(!c.no_iota, 12)
             | b(!c.no_beta, 13) | b(!c.no_zeta, 14) | b(self.zeta_delta, 15) | b(true, 16) | eta << 17 | proj << 19
             | b(!c.no_zeta_have, 21) | b(!c.no_zeta_unused, 22) | b(self.at_matcher, 23)
     }
@@ -1011,7 +1034,7 @@ impl Core for Meta {
             fo_approx: b(3), ctx_approx: b(4), quasi_pattern_approx: b(5), const_approx: b(6), stuck_ex: b(7),
             univ_approx, assign_synthetic_opaque: b(10), in_tc, proj_i: proj == 3, proj_none: proj == 0, no_iota: !b(12),
             no_beta: !b(13), no_zeta: !b(14), no_zeta_have: !b(21), no_zeta_unused: !b(22), no_proof_irrel: !b(9),
-            no_offset: !b(11), proj_yes: proj == 1, eta_not_classes: eta == 1,
+            no_offset: !b(11), proj_yes: proj == 1, eta_not_classes: eta == 1, no_unification_hints: !b(8),
         };
         let eta_on = eta != 2;
         let zeta_on = b(15);
@@ -1047,6 +1070,10 @@ impl Core for Meta {
         self.transparency = saved.transparency;
         tracked
     }
+    fn is_level_def_eq(&mut self, lhs: crate::level::Level, rhs: crate::level::Level) -> R<bool> {
+        self.is_level_defeq(lhs, rhs)
+    }
+
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
         Meta::is_def_eq(self, t, s)
     }

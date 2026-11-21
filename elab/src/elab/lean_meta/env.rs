@@ -298,6 +298,8 @@ pub struct Exts {
     current_epoch: usize,
     /// Published native declarations already visible to frames of the current forwarded command.
     forwarded_prefix: Option<usize>,
+    /// The explicit extension states of the current forwarded command's Lean environment.
+    forwarded_exts: Option<State>,
     /// A constants epoch normally extends its immediate predecessor. A fork records the
     /// earlier environment that the caller restored before adding the next declaration.
     forks: im::OrdMap<usize, usize>,
@@ -565,12 +567,16 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     if let Some(o) = rt.host.exts.envs.get(&module.0) {
         return Ok(o.clone());
     }
-    if let Some(env) = realize::active_environment(rt, module) {
+    if let Some(mut env) = realize::active_environment(rt, module) {
+        if let Some(states) = &rt.host.exts.forwarded_exts && env_exts(env.0)? != states.0 {
+            env = State(with_env_kernel(env.0, |kernel| replace_field(kernel, 3, states.clone().into_object())));
+        }
         rt.host.exts.envs.insert(module.0, env.clone());
         return Ok(env);
     }
     let consts = constants_object(&rt.host.exts, rt.host.exts.current_epoch, &rt.host.exts.added_at);
-    let exts = rt.host.exts.version_object(0);
+    let exts = rt.host.exts.forwarded_exts.as_ref().map_or_else(
+        || rt.host.exts.version_object(0), |states| states.clone().into_object());
     let empty_phm = rt.call(rt.host.fns.phm_empty, &[bx(0) as u64, bx(0) as u64, bx(0) as u64, bx(0) as u64])? as O;
     let diag = mk(0, &[empty_phm], 1);
     let header = header(rt, module)?.into_object();
@@ -1227,22 +1233,29 @@ fn with_epoch<C: Core>(rt: &Rt<H<C>>, env: O, epoch: usize) -> O {
 }
 
 fn with_env_constants(env: O, consts: O) -> O {
+    with_env_kernel(env, |kernel| replace_field(kernel, 0, consts))
+}
+
+fn replace_field(o: O, i: usize, value: O) -> O {
     unsafe {
-        let replaced = |o: O, i: usize, v: O| {
-            let c = copy_ctor(o);
-            dec(ctor_get(c, i));
-            ctor_set(c, i, v);
-            c
-        };
+        let copy = copy_ctor(o);
+        dec(ctor_get(copy, i));
+        ctor_set(copy, i, value);
+        copy
+    }
+}
+
+fn with_env_kernel(env: O, update: impl FnOnce(O) -> O) -> O {
+    unsafe {
         if ctor_num_objs(env) == 6 {
-            return replaced(env, 0, consts);
+            return update(env);
         }
-        let kenv = replaced(ctor_get(ctor_get(env, 0), 0), 0, consts);
+        let kenv = update(ctor_get(ctor_get(env, 0), 0));
         inc(kenv);
         inc(kenv);
         let base = mk(0, &[kenv, kenv], 0);
         let checked = alloc_cell(TASK, kenv, bx(0));
-        let e = replaced(env, 0, base);
+        let e = replace_field(env, 0, base);
         dec(ctor_get(e, 2));
         ctor_set(e, 2, checked);
         e
@@ -1267,6 +1280,10 @@ fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item
 
 /// The environment in the Core state reference `state_ref` at constants epoch `epoch`.
 fn set_state_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, epoch: usize) {
+    update_state_environment(state_ref, |env| with_epoch(rt, env, epoch));
+}
+
+fn update_state_environment(state_ref: O, update: impl FnOnce(O) -> O) {
     unsafe {
         let st = *cell_val(state_ref);
         let st2 = if is_exclusive(st) { st } else { copy_ctor(st) };
@@ -1274,7 +1291,7 @@ fn set_state_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, epoch: usize) {
             dec(st);
         }
         let env = ctor_get(st2, 0);
-        let env2 = with_epoch(rt, env, epoch);
+        let env2 = update(env);
         dec(env);
         ctor_set(st2, 0, env2);
         *cell_val(state_ref) = st2;
@@ -1379,14 +1396,37 @@ fn sync_forwarded_declarations<C: Core>(rt: &mut Rt<H<C>>) {
 /// `names`, starting from the module's extension states `before`: a new constants epoch, at which the caller's
 /// environment sees them, what Lean code added under the command and the extension states it left; an earlier
 /// environment sees none of it ([`end_forwarded`]).
-pub fn forwarded_constants<C: Core>(rt: &mut Rt<H<C>>, before: ForwardedStart, names: &[Name], state_ref: O) {
+pub fn forwarded_effects<C: Core>(rt: &mut Rt<H<C>>, before: ForwardedStart, names: &[Name], states: State, state_ref: O) {
     let parent = unsafe { env_epoch(ctor_get(*cell_val(state_ref), 0)) };
     let module = rt.host.elab().module;
     let current = rt.host.exts.current_epoch;
     let parent = if rt.host.exts.sees_epoch(current, parent) { current } else { parent };
     let epoch = rt.host.exts.enter_constants_epoch(module, parent, names);
-    set_state_epoch(rt, state_ref, epoch);
+    update_state_environment(state_ref, |env| {
+        let consts = constants_object(&rt.host.exts, realize::with_epoch_data(env, epoch), &rt.host.exts.added_at);
+        with_env_kernel(env, |kernel| {
+            let kernel = replace_field(kernel, 0, consts);
+            unsafe {
+                dec(ctor_get(kernel, 3));
+                ctor_set(kernel, 3, states.into_object());
+            }
+            kernel
+        })
+    });
     rt.host.exts.forwarded.push(Forwarded { epoch, base: before.0, carried: before.1 });
+}
+
+/// Use the caller's explicit extension states when a forwarded command runs Lean code.
+pub(super) fn with_forwarded_extensions<C: Core, T>(
+    rt: &mut Rt<H<C>>, env: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
+) -> R<(T, State)> {
+    let states = State::retain(env_exts(env)?);
+    let outer = rt.host.exts.forwarded_exts.replace(states);
+    rt.host.exts.envs.clear();
+    let result = f(rt);
+    let states = std::mem::replace(&mut rt.host.exts.forwarded_exts, outer).expect("forwarded extension states");
+    rt.host.exts.envs.clear();
+    result.map(|value| (value, states))
 }
 
 /// A command Lean code elaborated natively: its constants epoch and the module's extension states before it.
@@ -2465,9 +2505,8 @@ fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, rec: &super::Logged) -> R<
 /// Cache the `RecordEntry`s Lean code gave with the logged record `id`, their terms outliving the declaration (the
 /// module's later declarations and its export read them).
 pub(super) fn cache_record_entries<C: Core>(rt: &mut Rt<H<C>>, id: u64, entries: super::frame::Owned) -> R<()> {
-    super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(entries.0) }, Ref::scalar(0))?;
-    inc(entries.0);
-    if let Some(old) = rt.host.exts.record_entries.insert(id, entries.0) {
+    let lasting = realize::owned(rt, entries.0)?;
+    if let Some(old) = rt.host.exts.record_entries.insert(id, lasting) {
         dec(old);
     }
     Ok(())
@@ -2909,14 +2948,25 @@ fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     }
 }
 
-/// Keep the states extensions `idxs` (without records) have in environment `env` (borrowed), which a command of the
-/// current module made, as the module's.
+/// Carry the changed states of extensions `idxs` into the enclosing Lean command or the module.
 pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
+    if idxs.is_empty() { return Ok(()); }
     let v = exts_version(env_exts(env)?)?;
+    if let Some(exts) = &rt.host.exts.forwarded_exts {
+        // The enclosing Lean command selects which environment it keeps. Publishing to the
+        // module here would let its saved environments read this branch through the base.
+        let from = exts_version(exts.0)?;
+        let mut states = realize::version_states(rt, from);
+        for i in idxs {
+            states.insert(*i, rt.host.exts.versions[v - 1][i].clone());
+        }
+        let scope = realize::extension_scope(rt, from);
+        rt.host.exts.forwarded_exts = Some(State(rt.host.exts.push_version(states, scope)));
+        rt.host.exts.envs.clear();
+        return Ok(());
+    }
     for &i in idxs {
         let s = rt.host.exts.versions[v - 1][&i].0;
-        let previous = if rt.host.exts.carried.contains(&i) { rt.host.exts.base.get(&i).map(|s| s.0).unwrap_or(bx(0)) } else { bx(0) };
-        super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(s) }, unsafe { Ref::from_raw(previous) })?;
         install_state(rt, i, State::retain(s))?;
         rt.host.exts.carried.insert(i);
     }
