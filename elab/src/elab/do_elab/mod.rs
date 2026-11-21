@@ -977,20 +977,23 @@ impl<C: Core> Elab<C> {
         let k = *k;
         if k == self.k.choice {
             let mut alts = Vec::with_capacity(args.len());
-            let mut branch_lifts = Vec::with_capacity(args.len());
+            let mut first: Option<Vec<Syntax>> = None;
+            let mut agree = true;
             for a in args {
                 let mut ls = Vec::new();
                 alts.push(self.expand_nested_actions_aux(base, in_quot, in_binder, a, &mut ls)?);
-                branch_lifts.push(ls);
-            }
-            if let Some((first, rest)) = branch_lifts.split_first() {
-                if rest.iter().any(|ls| first.len() != ls.len() || !first.iter().zip(ls).all(|(a, b)| a.struct_eq(b))) {
-                    return self.with_ref(stx, |me| err(format!(
-                        "Cannot lift nested action `{}` over inconsistent syntax variants.\nConsider lifting out the binding manually.", me.text(stx)
-                    )));
+                if let Some(first) = &first {
+                    agree &= first.len() == ls.len() && first.iter().zip(&ls).all(|(a, b)| a.struct_eq(b));
+                } else {
+                    first = Some(ls);
                 }
-                lifts.extend(first.iter().cloned());
             }
+            if !agree {
+                return self.with_ref(stx, |me| err(format!(
+                    "Cannot lift nested action `{}` over inconsistent syntax variants.\nConsider lifting out the binding manually.", me.text(stx)
+                )));
+            }
+            lifts.extend(first.unwrap_or_default());
             return Ok(Syntax::with_info(Node::Node(k, alts), stx.1));
         }
         if self.nested_action_delimiter(k) {
