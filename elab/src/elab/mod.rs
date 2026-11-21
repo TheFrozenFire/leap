@@ -1448,7 +1448,7 @@ impl<C: Core> Elab<C> {
         }
         // Lean disables implicit lambdas throughout elabPatterns, including constructor fields.
         if implicit_lambda && !self.in_pattern && let Some(et) = expected {
-            match self.try_implicit_lambda(stx, et)? {
+            match self.try_implicit_lambda(stx, et, catch_postpone)? {
                 ImplicitLambda::Done(r) => return Ok(r),
                 // A local variable whose type is still a metavariable: wait for its type.
                 ImplicitLambda::Postpone if self.may_postpone => {
@@ -1616,7 +1616,7 @@ impl<C: Core> Elab<C> {
         false
     }
 
-    fn try_implicit_lambda(&mut self, stx: &Syntax, expected: Expr) -> R<ImplicitLambda> {
+    fn try_implicit_lambda(&mut self, stx: &Syntax, expected: Expr, catch_postpone: bool) -> R<ImplicitLambda> {
         if self.blocks_implicit_lambda(stx) || self.annotation(self.m.k().no_implicit_lambda, expected).is_some() {
             return Ok(ImplicitLambda::No);
         }
@@ -1642,7 +1642,10 @@ impl<C: Core> Elab<C> {
             let mut t = et;
             let mut xs = Vec::new();
             loop {
-                let E::Pi(x, bi, d, b) = self.m.st().get(t) else { break };
+                // Reduce only to find the next binder. The body still elaborates at the original
+                // codomain, where unification can use the head of a reducible application.
+                let reduced = self.m.whnf_forall(t);
+                let E::Pi(x, bi, d, b) = self.m.st().get(reduced) else { break };
                 if bi == BI::Default {
                     break;
                 }
@@ -1651,13 +1654,10 @@ impl<C: Core> Elab<C> {
                 let x = self.add_scope(x, k);
                 let h = self.m.push_local(x, d, None, bi, false);
                 xs.push(h);
-                let b = self.m.st().instantiate1(b, h);
-                t = self.m.whnf_forall(b);
+                t = self.m.st().instantiate1(b, h);
             }
-            let body = self.elab_term_scoped(stx, Some(t), true, true)?;
+            let body = self.elab_term_scoped(stx, Some(t), catch_postpone, false)?;
             let body = self.ensure_has_type(Some(t), body)?;
-            // Pending problems in the body are solved in its context.
-            self.synthesize(Postpone::Yes)?;
             self.m.mk_lambda(&xs, body)
         })();
         self.m.set_lctx(saved);

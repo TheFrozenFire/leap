@@ -285,8 +285,8 @@ pub struct Exts {
     checked_extensions: rustc_hash::FxHashSet<usize>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, State>,
-    /// The most recently captured environment and its declaration-independent representation.
-    diagnostic_env: Option<(State, State)>,
+    /// The latest owned diagnostic base in this module and its declaration-local identity.
+    diagnostic_env: Option<DiagnosticEnvironment>,
     /// The current module's scope changes in order (`section`, `namespace`, `end`, `open`, `in`), and how many of
     /// them each scoped extension's state has had applied: a state takes them when it is read.
     scope_log: Shared<Vec<ScopeOp>>,
@@ -509,7 +509,9 @@ impl Exts {
     }
 
     pub fn forget_terms(&mut self) {
-        self.diagnostic_env = None;
+        if let Some(env) = &mut self.diagnostic_env {
+            env.input = None;
+        }
         self.checked_env = None;
         for (_, o) in self.consts.drain() { dec(o); }
         loop {
@@ -613,6 +615,12 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     Ok(env)
 }
 
+struct DiagnosticEnvironment {
+    // Only a live input environment can serve as the identity key.
+    input: Option<State>,
+    owned: State,
+}
+
 /// A diagnostic owns the environment that produced it. The environment is a persistent value,
 /// and writes to its escaped cells retain their contents. Further messages can share its owned
 /// representation while the environment has the same identity.
@@ -620,25 +628,33 @@ pub(super) fn diagnostic_environment<C: Core>(
     rt: &mut Rt<H<C>>, module: Name, auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
 ) -> R<State> {
     let current = environment(rt, module)?;
-    if !auxiliary.is_empty() {
-        return diagnostic_auxiliary_environment(rt, current.0, module, auxiliary);
-    }
-    if let Some((key, owned)) = &rt.host.exts.diagnostic_env
-        && *key == current
+    let owned = if let Some(base) = &rt.host.exts.diagnostic_env
+        && base.input.as_ref() == Some(&current)
     {
-        return Ok(owned.clone());
+        base.owned.clone()
+    } else {
+        let previous = rt.host.exts.diagnostic_env.as_ref().map(|base| base.owned.clone());
+        let value = match previous {
+            Some(previous) => realize::updated_state(rt, current.0, previous.0)?.0,
+            None => retain_value(rt, current.0)?,
+        };
+        let owned = State(value);
+        rt.host.exts.diagnostic_env = Some(DiagnosticEnvironment { input: Some(current), owned: owned.clone() });
+        owned
+    };
+    if auxiliary.is_empty() {
+        Ok(owned)
+    } else {
+        diagnostic_auxiliary_environment(rt, &owned, module, auxiliary)
     }
-    let owned = State(retain_value(rt, current.0)?);
-    rt.host.exts.diagnostic_env = Some((current, owned.clone()));
-    Ok(owned)
 }
 
 /// Preserve the temporary declarations and match metadata a delayed diagnostic can still query.
 fn diagnostic_auxiliary_environment<C: Core>(
-    rt: &mut Rt<H<C>>, env: O, module: Name, auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
+    rt: &mut Rt<H<C>>, base: &State, module: Name, auxiliary: &[crate::meta::projection::DiagnosticAuxiliary],
 ) -> R<State> {
     use crate::modules::Exported;
-    let constants = unsafe { &*(external_data(env_constants(env)) as *const Constants) };
+    let constants = unsafe { &*(external_data(env_constants(base.0)) as *const Constants) };
     let epoch = realize::epoch(constants.epoch_scope);
     let mut bindings = constants.bindings.clone();
     for aux in auxiliary {
@@ -660,7 +676,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
         bindings.insert(c.name.0, binding);
     }
     let consts = constants_object(&rt.host.exts, constants.epoch_scope, &bindings);
-    let mut env = State(with_env_constants(env, consts));
+    let mut env = State(with_env_constants(base.0, consts));
     let f = rt.find_str("Leap.addDiagnosticMatcher").expect("Leap.addDiagnosticMatcher");
     for aux in auxiliary {
         if let Some(info) = &aux.matcher {
@@ -669,7 +685,8 @@ fn diagnostic_auxiliary_environment<C: Core>(
             env = State(rt.call_borrowing(f, &[env.0 as u64, name as u64, info.0 as u64])? as O);
         }
     }
-    Ok(State(retain_value(rt, env.0)?))
+    // The new wrapper shares the already-owned environment fields and extension roots.
+    Ok(State(realize::updated_state(rt, env.0, base.0)?.0))
 }
 
 /// Lean's `Import`.
@@ -2872,6 +2889,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<O> {
 /// Imported extension states and constants share their import layers; declaration-local extension versions and
 /// temporary constants belong to this view.
 pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: &[(String, bool)]) {
+    rt.host.exts.diagnostic_env = None;
     module_indices(rt);
     let mut visible = FxHashMap::default();
     let mut missing = None;

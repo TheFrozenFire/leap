@@ -22,6 +22,11 @@ fn local_simp_entries_end_with_their_module() {
     ]);
 }
 
+#[test]
+fn instance_reducibility_is_visible_from_header_onward() {
+    check_project(&[("CompPoly", include_str!("fixtures/instance_header_reducibility.lean"))]);
+}
+
 fn check_project(files: &[(&str, &str)]) {
     let scratch = PathBuf::from(std::env::var_os("HOME").expect("home directory"))
         .join("code/leap-scratch");
