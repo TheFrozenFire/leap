@@ -95,6 +95,7 @@ impl<C: Core> Elab<C> {
             Ex::Error(msg) => msg.clone(),
             Ex::Postpone => "internal exception: postpone".into(),
             Ex::Stuck => "internal exception: isDefEqStuck".into(),
+            Ex::Internal(_) => return Err(ex.clone()),
             Ex::AutoBound(_) => "internal exception: autoBoundImplicit".into(),
         };
         let reference = msg.reference().unwrap_or(self.get_ref()).clone();

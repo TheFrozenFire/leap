@@ -240,6 +240,7 @@ inductive NativeMessagePart where
   | constName (n : Name)
   | note (parts : Array NativeMessagePart)
   | hint (s : String)
+  | goal (e : Expr)
 
 private partial def messageOfParts (parts : Array NativeMessagePart) : MetaM MessageData := do
   let mut msg : MessageData := .nil
@@ -251,6 +252,7 @@ private partial def messageOfParts (parts : Array NativeMessagePart) : MetaM Mes
     | .constName n => msg := msg ++ .ofConstName n
     | .note parts => msg := msg ++ .note (← messageOfParts parts)
     | .hint s => msg := msg ++ .hint' s
+    | .goal e => msg := msg ++ .ofGoal e.mvarId!
   return msg
 
 def throwMessageParts (parts : Array NativeMessagePart) : MetaM Unit := do
@@ -697,6 +699,34 @@ def throwApplyUnification (subject : Nat) (hasConclusion : Bool) (goal term type
     | _ => some m!"'{.ofConstName term.constName!}'"
   Lean.Meta.throwApplyError goal.mvarId! type (if hasConclusion then some conclusion else none) target term?
 
+def throwReflAssigned (goal : Expr) : MetaM Unit := goal.mvarId!.checkNotAssigned `refl
+
+def throwReflExpectedEquality (goal target : Expr) : MetaM Unit :=
+  throwTacticEx `rfl goal.mvarId! m!"equality expected{indentExpr target}"
+
+def throwReflEqualityMismatch (goal lhs rhs : Expr) : MetaM Unit :=
+  throwTacticEx `rfl goal.mvarId! m!"equality lhs{indentExpr lhs}\nis not definitionally equal to rhs{indentExpr rhs}"
+
+def throwRflExpectedRelation (goal : Expr) : MetaM Unit :=
+  throwTacticEx `rfl goal.mvarId! <| m!"Expected the goal to be a binary relation"
+    ++ MessageData.hint' m!"Reflexivity tactics can only be used on goals of the form `x ~ x` or `R x x`"
+
+def throwRflMismatch (goal lhs rhs : Expr) : MetaM Unit :=
+  throwTacticEx `rfl goal.mvarId! <| MessageData.ofLazyM (es := #[lhs, rhs]) do
+    let (lhs, rhs) ← addPPExplicitToExposeDiff lhs rhs
+    return m!"The left-hand side{indentExpr lhs}\nis not definitionally equal to the right-hand side{indentExpr rhs}"
+
+def throwRflNoLemma (goal rel : Expr) : MetaM Unit :=
+  throwTacticEx `rfl goal.mvarId! <| m!"No `[refl]` lemma registered for relation{indentExpr rel}"
+    ++ MessageData.hint' m!"Add the `[refl]` attribute to reflexivity lemmas for{inlineExpr rel}to use this tactic"
+
+def throwRflUnsolved (heq : Bool) (goal : Expr) (remaining : Array Expr) : MetaM Unit := do
+  let msg := MessageData.tagged `Tactic.unsolvedGoals m!"unsolved goals\n{goalsToMessageData (remaining.toList.map (·.mvarId!))}"
+  if heq then throwTacticEx `rfl goal.mvarId! msg else throwError msg
+
+def matchingReflLemmas (s : FrameSpec) (rel : Expr) : IO (Out (Array Name)) :=
+  runFrame s do (Meta.Rfl.reflExt.getState (← getEnv)).getMatch rel
+
 def throwApplyArity (n : Nat) (type : Expr) : MetaM Unit :=
   throwError "Applied type takes fewer than {n} arguments:\n{indentExpr type}"
 
@@ -792,10 +822,10 @@ def simplifyOrSplitMatcherIf : Tactic.Tactic := fun _ => Tactic.liftMetaTactic f
   let some (pos, neg) ← splitIfTarget? g (useNewSemantics := true) | failure
   return [← trySubst pos.mvarId pos.fvarId, neg.mvarId]
 
-/-- Run one tactic elaborator. Both a tactic abort and normal completion carry the goals at exit. -/
+/-- A tactic handler returns the goal list at the point where it succeeded or threw. -/
 inductive TacticResult where
   | done (goals : List MVarId)
-  | aborted (goals : List MVarId)
+  | failed (goals : List MVarId) (exception : Exception)
 
 def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : Syntax) (goals : List MVarId) (recover : Bool) :
     IO (Out TacticResult) :=
@@ -803,9 +833,7 @@ def runTactic (s : FrameSpec) (tac : Tactic.Tactic) (elaborator : Name) (stx : S
     markTermStateRoot
     let run : Tactic.TacticM TacticResult := Tactic.tryCatch
       (do tac stx; return .done (← Tactic.getUnsolvedGoals))
-      fun ex => do
-        if isAbortTacticException ex then return .aborted (← Tactic.getGoals)
-        throw ex
+      fun ex => return .failed (← Tactic.getGoals) ex
     run.run { elaborator, recover } |>.run' { goals }
 
 /-- The term elaborator `elabFn` on `stx` with expected type `expectedType?`: the term, its metavariables
