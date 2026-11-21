@@ -40,8 +40,12 @@ pub enum Info {
     Tactic { elaborator: Elaborator, stx: Syntax, goals_before: Vec<u32>, goals_after: Vec<u32> },
     /// `MacroExpansionInfo`.
     MacroExpansion { lctx: Ctx, stx: Syntax, output: Syntax },
+    /// `CompletionInfo.fieldId` for a structure literal field.
+    FieldCompletion { stx: Syntax, name: Name, lctx: Ctx, structure: Name },
     /// `FieldInfo`.
     Field { proj: Name, field: Name, lctx: Ctx, val: Expr, stx: Syntax },
+    /// An inherited field whose default is redeclared.
+    FieldRedecl { stx: Syntax },
     /// `FVarAliasInfo`: free variable `id` stands for `base`.
     FVarAlias { user_name: Name, id: u32, base: u32 },
     /// `Term.BodyInfo` (a `CustomInfo`): a definition's body, `None` when it failed to elaborate.
@@ -248,7 +252,10 @@ impl<C: Core> Elab<C> {
     /// `withMacroExpansionInfo`.
     pub(crate) fn with_macro_expansion_info<T>(&mut self, stx: &Syntax, output: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let (stx, output) = (stx.clone(), output.clone());
-        self.with_info_tree_context(f, |me, cs| Tree::Node(Info::MacroExpansion { lctx: me.m.lctx(), stx, output }, cs))
+        self.term_reader.expansions.push_back((stx.clone(), output.clone()));
+        let r = self.with_info_tree_context(f, |me, cs| Tree::Node(Info::MacroExpansion { lctx: me.m.lctx(), stx, output }, cs));
+        self.term_reader.expansions.pop_back();
+        r
     }
 
     /// `isTacticOrPostponedHole?`: the metavariable `e` is when a tactic block or a postponed term fills it later.
