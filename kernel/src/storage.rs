@@ -292,7 +292,10 @@ impl<T> PageCache for Base<T> {
         Some(&self.flat.as_ref()?.pages)
     }
     fn pages_mut(&mut self) -> Option<&mut packed::Pages<T>> {
-        Some(&mut self.flat.as_mut()?.pages)
+        match &mut self.flat {
+            Some(flat) => Some(&mut flat.pages),
+            None => None,
+        }
     }
 }
 
@@ -302,7 +305,11 @@ impl<K, V> PageCache for Map<K, V> {
         self.flat.as_ref()?.entries.pages()
     }
     fn pages_mut(&mut self) -> Option<&mut packed::Pages<(K, V)>> {
-        Arc::get_mut(self.flat.as_mut()?)?.entries.pages_mut()
+        let Some(flat) = &mut self.flat else { return None };
+        match Arc::get_mut(flat) {
+            Some(flat) => flat.entries.pages_mut(),
+            None => None,
+        }
     }
 }
 
@@ -312,7 +319,10 @@ impl<C: PageCache> PageCache for Arc<C> {
         (**self).pages()
     }
     fn pages_mut(&mut self) -> Option<&mut packed::Pages<Self::Record>> {
-        Arc::get_mut(self)?.pages_mut()
+        match Arc::get_mut(self) {
+            Some(cache) => cache.pages_mut(),
+            None => None,
+        }
     }
 }
 
