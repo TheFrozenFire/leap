@@ -50,6 +50,9 @@ impl Meta {
     }
     /// Lean's `hasExposedBody`: whether `n` has its value in the current environment's public view.
     pub fn has_exposed_body(&self, n: Name) -> bool {
+        if self.modules.as_ref().is_some_and(|ms| ms.current.is_some_and(|c| !ms.is_module(c))) {
+            return self.find(n).is_some_and(|c| c.value().is_some());
+        }
         let Some((i, c)) = self.env.get_indexed(n) else { return false };
         c.value().is_some() && self.modules.as_ref().expect("the snapshot's modules").exposed(i, self.visible.as_ref())
     }
@@ -65,6 +68,7 @@ impl Meta {
         if self.find(n).is_none() {
             return false;
         }
+        if self.modules.as_ref().is_some_and(|ms| ms.current.is_some_and(|c| !ms.is_module(c))) { return true; }
         let Some(i) = self.env.index_of(n) else { return !self.st.names.is_private(n) };
         self.modules.as_ref().expect("the snapshot's modules").contains_public(i, self.visible.as_ref())
     }

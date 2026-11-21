@@ -108,9 +108,10 @@ impl<C: Core> Elab<C> {
         for p in preds.iter_mut() {
             p.ty = self.m.instantiate_mvars(p.ty);
             p.value = self.m.instantiate_mvars(p.value);
-            if self.m.st_ref().ex.has_any_mvar(p.ty) || self.m.st_ref().ex.has_any_mvar(p.value) {
+            if self.m.st_ref().ex.has_any_mvar(p.ty) || self.m.st_ref().ex.has_mvar(p.value) {
                 return err(format!("declaration {} has unassigned metavariables", self.m.st_ref().names.display(p.name)));
             }
+            p.value = self.recover_predef_levels(p.name, p.value)?;
         }
         let preds = self.beta_reduce_let_rec_apps(preds);
         // Lifted declarations inherit the enclosing definition's compute kind.
@@ -279,7 +280,7 @@ impl<C: Core> Elab<C> {
                     let f = self.cnst(first.name, &[]);
                     let g = self.cnst(p.name, &[]);
                     let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::MutualCodomain, args: vec![f, lhs, g, rhs] };
-                    return Err(crate::meta::Ex::Error(crate::meta::ErrMsg::structured(text, msg, self.m.lctx())));
+                    return Err(crate::meta::Ex::Error(self.structured_message(text, msg)));
                 }
                 self.m.set_lctx(outer);
             }
@@ -538,6 +539,19 @@ impl<C: Core> Elab<C> {
 
     /// Whether `e` mentions one of the constants `names`.
     pub(in crate::elab) fn mentions_any(&self, e: Expr, names: &[Name]) -> bool {
+        self.contains_expr(e, |node| matches!(node, E::Const(c, _) if names.contains(&c)))
+    }
+
+    /// Whether any subexpression is `sorryAx _ true`.
+    pub(crate) fn has_synthetic_sorry(&self, e: Expr) -> bool {
+        let sorry = self.m.k().sorry_ax;
+        let true_ = self.m.k().bool_true;
+        let st = self.m.st_ref();
+        self.contains_expr(e, |node| matches!(node, E::App(f, a) if st.is_const_of(a, true_)
+            && matches!(st.get(f), E::App(k, _) if st.is_const_of(k, sorry))))
+    }
+
+    fn contains_expr(&self, e: Expr, mut p: impl FnMut(E) -> bool) -> bool {
         let st = self.m.st_ref();
         let mut seen = rustc_hash::FxHashSet::default();
         let mut stack = vec![e];
@@ -545,8 +559,9 @@ impl<C: Core> Elab<C> {
             if !seen.insert(e) {
                 continue;
             }
-            match st.get(e) {
-                E::Const(c, _) if names.contains(&c) => return true,
+            let node = st.get(e);
+            if p(node) { return true; }
+            match node {
                 E::App(f, a) => stack.extend([f, a]),
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
                 E::Let(_, t, v, b, _) => stack.extend([t, v, b]),

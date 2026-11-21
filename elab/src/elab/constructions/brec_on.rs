@@ -18,9 +18,7 @@ impl<C: Core> Elab<C> {
         if !is_rec {
             return Ok(None);
         }
-        let mut t = c.ty;
-        while let E::Pi(_, _, _, b) = self.m.st_ref().get(t) { t = b; }
-        if matches!(self.m.st_ref().get(t), E::Sort(LevelStore::ZERO)) {
+        if self.type_former_level(c.ty) == Some(LevelStore::ZERO) {
             return Ok(None);
         }
         let all = all.clone();

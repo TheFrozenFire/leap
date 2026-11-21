@@ -269,8 +269,13 @@ pub fn of_error(k: &Input, e: &leap_kernel::error::Error, binders: Binders<'_>) 
         KernelException::DeclHasFVars { name, expr } => Exception::DeclHasFVars { name: b.name(*name), expr: b.term(*expr) },
         KernelException::FunExpected { expr, .. } => Exception::FunExpected { expr: b.term(*expr) },
         KernelException::TypeExpected { expr, .. } => Exception::TypeExpected { expr: b.term(*expr) },
-        KernelException::LetTypeMismatch { name, given_type, expected_type, .. } => {
-            Exception::LetTypeMismatch { name: b.name(*name), given_type: b.term(*given_type), expected_type: b.term(*expected_type) }
+        KernelException::LetTypeMismatch { binder, given_type, expected_type, .. } => {
+            // The let's binder name, anonymous for a let the kernel was not given by the elaborator.
+            let name = match b.binder(*binder).name {
+                Some(name) => name,
+                None => b.name(0),
+            };
+            Exception::LetTypeMismatch { name, given_type: b.term(*given_type), expected_type: b.term(*expected_type) }
         }
         KernelException::ExprTypeMismatch { expr, expected_type, .. } => Exception::ExprTypeMismatch { expr: b.term(*expr), expected_type: b.term(*expected_type) },
         KernelException::AppTypeMismatch { app, fn_type, arg_type, .. } => {

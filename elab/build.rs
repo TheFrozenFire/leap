@@ -20,7 +20,7 @@ fn input(hash: &mut blake3::Hasher, path: &Path) {
 fn main() {
     let mut hash = blake3::Hasher::new();
     for path in ["build.rs", "Cargo.toml", "Cargo.lock", "src", "lean-meta/LeapMeta.lean",
-        "lean-rt/Cargo.toml", "lean-rt/Cargo.lock", "lean-rt/src",
+        "lean-rt/build.rs", "lean-rt/Cargo.toml", "lean-rt/Cargo.lock", "lean-rt/src",
         "../kernel/build.rs", "../kernel/Cargo.toml", "../kernel/Cargo.lock", "../kernel/src"]
     {
         input(&mut hash, Path::new(path));

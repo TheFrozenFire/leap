@@ -128,6 +128,7 @@ impl<C: Core> Elab<C> {
         let matchers = self.module_matchers.len();
         let aux_lemmas = self.module_aux_lemmas.len();
         let aux_restore = self.aux_restore.len();
+        let namespaces = self.new_namespaces.len();
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
@@ -137,19 +138,13 @@ impl<C: Core> Elab<C> {
         let parent = std::mem::replace(&mut self.m, inner);
         // Outside the header and body, on the command's name generator, whose forks outlast the environment.
         let outer = std::mem::replace(&mut self.in_example, true);
-        let r = self.with_command_aux_names(|me| me.elab_declaration(&c, &vars));
-        // Lean adds `_example` (and the auxiliary declarations it makes) with `addDecl` before discarding them: its
-        // `sorry` warning, at the `example` keyword (`mkDefViewOfExample`'s identifier).
-        let r = r.and_then(|el| {
-            for a in std::mem::take(&mut self.aux_decls) {
-                let reference = self.decl_refs.get(&a.name).cloned().unwrap_or_else(|| d.arg(0));
-                let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind: crate::env::Kind::Def { value: a.value, hints: crate::env::Hints::Opaque, all: crate::env::Block::Alone, partial: false }, unsafe_: a.unsafe_ };
-                self.with_ref(&reference, |me| me.warn_if_uses_sorry(&c))?;
-            }
-            let c = crate::env::Const { name, lparams: el.lparams.clone(), ty: el.ty, kind: crate::env::Kind::Def { value: el.value, hints: crate::env::Hints::Opaque, all: crate::env::Block::Alone, partial: false }, unsafe_: false };
-            self.with_ref(&d.arg(0), |me| me.warn_if_uses_sorry(&c))?;
-            Ok(el)
+        // Added, given its attributes and compiled in the branch, as Lean adds an example in the environment it
+        // discards (`withoutModifyingEnv`): its messages (compiler traces) stay, its constants and code go with the branch.
+        let r = self.with_command_aux_names(|me| {
+            let r = me.elab_declaration(&c, &vars);
+            me.file_declaration_add(std::slice::from_ref(&c), &[name], false, r)
         });
+        let r = r.and_then(|()| self.lean_meta_compile());
         self.freeze_info_trees();
         let inner = std::mem::replace(&mut self.m, parent);
         self.m.restore_realization(inner);
@@ -167,6 +162,10 @@ impl<C: Core> Elab<C> {
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
         self.aux_restore.truncate(aux_restore);
+        // The namespaces its auxiliary declarations registered go with it (those already exported stay visible).
+        for ns in self.new_namespaces.drain(namespaces..) {
+            self.file_namespaces.remove(&ns);
+        }
         self.aux_decls.clear();
         r.map(|_| ())
     }

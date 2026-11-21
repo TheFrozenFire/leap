@@ -107,8 +107,8 @@ mod tests {
             .map(|x| (x.symbol, x.lean, x.model)).collect();
         let mut wrong = Vec::new();
         for &(symbol, lean, model) in &rows {
-            // `ConstantInfo` tags: defnInfo 1, opaqueInfo 3, ctorInfo 6.
-            let tag = match model { Model::Definition => 1, Model::Opaque => 3, Model::Constructor => 6 };
+            // `ConstantInfo` tags: axiomInfo 0, defnInfo 1, opaqueInfo 3, ctorInfo 6.
+            let tag = match model { Model::Axiom => 0, Model::Definition => 1, Model::Opaque => 3, Model::Constructor => 6 };
             if kinds.get(lean) != Some(&tag) {
                 wrong.push(format!("{lean}: {model:?}, Lean's ConstantInfo tag {:?}", kinds.get(lean)));
             }

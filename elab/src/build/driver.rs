@@ -527,7 +527,6 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     for (key, value) in &e.project_options { e.m.project_opts.set(key, value); }
     e.m.opts = e.m.project_opts;
     let (mut consts, mut entries, mut parser_entries) = (Vec::new(), Vec::new(), Vec::new());
-    let mut keyed_entries: rustc_hash::FxHashSet<String> = Default::default();
     let aliases = std::rc::Rc::new(cx.ps.alias_info.clone());
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     // Lean's frontend logs a command's parse and elaboration errors and goes on with the next command; a module whose
@@ -575,7 +574,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
         e.enter_top_level_command(&stx, &fe.file.src);
         e.suppress_elab_errors = stx.has_missing() && e.scope_option("showPartialSyntaxErrors").as_deref() != Some("true");
         // The command, then those it elaborates next (a deriving handler's), each in the scope the ones before leave.
-        let cmd = crate::elab::command::HandlerCommand::Elaborate(stx);
+        let cmd = crate::elab::command::HandlerCommand::Elaborate(stx.clone());
         let mut todo = std::collections::VecDeque::from([(cmd, fe.file.src.clone(), None::<crate::elab::command::HandlerScope>)]);
         while let Some((cmd, text, hscope)) = todo.pop_front() {
             if profiling { profile_command(m, cmd_line, true); }
@@ -601,6 +600,10 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
             // A deriving handler's command runs in the namespace and visibility that generated it.
             let r = e.run_handler_command(cmd, hscope);
             e.parser_frontend = None;
+            let r = if todo.is_empty() && e.effects.commands.is_empty() {
+                let uses = e.record_used_syntax_kinds(&stx, &cx.ps.builtin.kinds);
+                r.and(uses)
+            } else { r };
             stages.elaborated(i0, meta0, kernel0);
             if profiling { profile_command(m, cmd_line, false); }
             // `withLogging`: the command's exception is logged, and the next command elaborates.
@@ -633,27 +636,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
                 }
             }
             consts.extend(effects.consts);
-            // A declaration's entry of a map or tag extension (`MapDeclarationExtension`, `TagAttribute`) is one per
-            // declaration: a realization repeated on another branch adds none.
-            for rec in effects.entries {
-                use crate::record::{Record, Tag};
-                if let Record::Reducibility { name, status, scope: None } = &rec {
-                    let key = crate::run::name_json(&e.m.st.names, *name);
-                    entries.retain(|e: &serde_json::Value| {
-                        !(e.get("reducibility") == Some(&key) && e.get("scope") == Some(&serde_json::Value::Null))
-                    });
-                    if status != "semireducible" {
-                        entries.push(rec.to_json(&e.m.st.names));
-                    }
-                    continue;
-                }
-                let keyed = matches!(rec, Record::CongrKinds { .. } | Record::FunIndInfo { .. } | Record::Eqns { .. }
-                    | Record::Tag(Tag::Defeq | Tag::BackwardDefeq | Tag::MatchPattern, _));
-                let rec = rec.to_json(&e.m.st.names);
-                if !keyed || keyed_entries.insert(rec.to_string()) {
-                    entries.push(rec);
-                }
-            }
+            entries.extend(effects.entries);
             let handler: std::rc::Rc<str> = "".into();
             for (at, (c, scope)) in effects.commands.into_iter().enumerate() {
                 todo.insert(at, (c, handler.clone(), Some(scope)));
@@ -695,6 +678,7 @@ fn module(cx: &mut Cx, project: &Path, m: &str, stock: usize, settings: Option<&
     if let Some(failed) = first_error {
         return failed;
     }
+    let entries = module_records(e, entries);
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
     if !refs.is_empty() {
         // The kernel checks while the caller writes the module's persistent-extension entries.
@@ -754,6 +738,46 @@ fn kernel_refusals(e: &mut crate::elab::Elab<crate::meta::Meta>, consts: &mut Ve
     let Some(kernel) = &mut e.m.kernel else { return Ok(Vec::new()) };
     let refusals = kernel.take_refusals();
     e.report_kernel_refusals(refusals, consts).map_err(|x| message(e, x))
+}
+
+/// Serialize extension entries in registration order. Environment queries used by the stock exporter
+/// (including field defaults) see all declarations in the completed module.
+fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crate::record::Record>) -> Vec<serde_json::Value> {
+    use crate::record::{Record, Tag};
+    let mut last_reducibility = rustc_hash::FxHashMap::default();
+    for (i, rec) in records.iter().enumerate() {
+        if let Record::Reducibility { name, scope: None, .. } = rec {
+            last_reducibility.insert(*name, i);
+        }
+    }
+    let mut keyed_entries = rustc_hash::FxHashSet::default();
+    let mut entries = Vec::with_capacity(records.len());
+    for (i, mut rec) in records.into_iter().enumerate() {
+        match &mut rec {
+            Record::Reducibility { name, status, scope: None } if last_reducibility[name] != i || status == "semireducible" => continue,
+            Record::Structure { fields, .. } => {
+                // TermElab.emitConstant queries the completed module, including private constants.
+                let auxiliary = |projection, suffix| {
+                    let name = elab.m.st.names.find_str_scoped(projection, suffix)?;
+                    elab.m.find(name).map(|c| c.name)
+                };
+                for f in fields {
+                    f.default = auxiliary(f.proj_fn, "_default");
+                    f.inherited_default = if f.default.is_none() { auxiliary(f.proj_fn, "_inherited_default") } else { None };
+                    f.auto_param = auxiliary(f.proj_fn, "_autoParam");
+                }
+            }
+            _ => {}
+        }
+        // Map and tag extensions export one registration when separate branches realize the same declaration.
+        let keyed = matches!(rec, Record::CongrKinds { .. } | Record::FunIndInfo { .. } | Record::Eqns { .. }
+            | Record::Tag(Tag::Defeq | Tag::BackwardDefeq | Tag::MatchPattern, _));
+        let json = rec.to_json(&elab.m.st.names);
+        if !keyed || keyed_entries.insert(json.to_string()) {
+            entries.push(json);
+        }
+    }
+    entries
 }
 
 /// Send the completed command's declarations while the next command elaborates. The module transaction
@@ -1028,7 +1052,7 @@ fn finish(cx: &mut Cx, m: &str, stock: usize, consts: &[&crate::env::Const], ent
     }
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
     // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.
-    let ir = crate::elab::lean_meta::module_ir_difference::<crate::meta::Meta>(m);
+    let ir = crate::elab::lean_meta::module_ir_difference(&mut cx.e, m);
     let ir_difference = match &ir {
         None => None,
         Some(Ok(d)) => d.summary(),

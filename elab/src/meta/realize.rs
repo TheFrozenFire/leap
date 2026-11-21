@@ -44,11 +44,17 @@ pub struct Checkpoint {
     active: Vec<Name>,
     instances: Vec<(Name, u32)>,
     erased: Vec<Name>,
-    pending: usize,
+    pending: crate::shared::Shared<Vec<Name>>,
     aux: usize,
     limit: usize,
     /// How many records each open overlay had added (`Meta::overlay_entries`).
     overlay: Vec<usize>,
+}
+
+/// Append-only declaration and overlay entries since a checkpoint, for resuming a tactic branch.
+pub struct BranchEntries {
+    aux: Vec<crate::env::Const>,
+    overlays: Vec<Vec<crate::record::Record>>,
 }
 
 /// The metadata and instance tables of a checkpoint. Checkpoints taken while the environment is unchanged
@@ -87,7 +93,7 @@ impl Meta {
         Checkpoint {
             exporting: self.exporting, revision: self.env.revision(), generation: self.environment_generation, tables,
             active: self.active_ns.clone(), instances: self.local_insts.clone(), erased: self.erased_insts.clone(),
-            pending: self.kernel_pending.len(), aux: self.aux.len(), limit: self.environment_limit,
+            pending: self.kernel_pending.clone(), aux: self.aux.len(), limit: self.environment_limit,
             overlay: self.overlay_entries.iter().map(Vec::len).collect(),
         }
     }
@@ -98,17 +104,30 @@ impl Meta {
         self.entries_version += 1;
     }
 
-    /// The declarations queued for the kernel since `saved`.
-    pub fn kernel_pending_since(&self, saved: &Checkpoint) -> Vec<Name> {
-        self.kernel_pending[saved.pending.min(self.kernel_pending.len())..].to_vec()
-    }
-    /// Queue `names` for the kernel again (a replayed elaboration's declarations).
-    pub fn requeue_kernel_pending(&mut self, names: &[Name]) {
-        self.kernel_pending.extend_from_slice(names);
-    }
-
+    /// Restore lookup tables, open overlays, and the pending kernel queue to this checkpoint.
     pub fn restore_environment(&mut self, saved: &Checkpoint) -> bool {
         self.aux.truncate(saved.aux);
+        let (mut dropped, mut retracted) = (Vec::new(), Vec::new());
+        if !crate::shared::Shared::ptr_eq(&self.kernel_pending, &saved.pending) {
+            if let Some(kernel) = self.kernel.as_mut() {
+                let common = self.kernel_pending.iter().zip(saved.pending.iter()).take_while(|(a, b)| a == b).count();
+                dropped = self.kernel_pending[common..].to_vec();
+                retracted = kernel.retract(&dropped);
+            }
+            self.kernel_pending = saved.pending.clone();
+        }
+        let changed = self.restore_tables(saved);
+        // What the retracted layers held that the restored environment keeps is checked again. A submission that fails
+        // is the module's failure, which its kernel finish reports.
+        if let Some(kernel) = self.kernel.as_mut() && !retracted.is_empty() {
+            let kept: Vec<Name> = retracted.into_iter().filter(|n| !dropped.contains(n)).collect();
+            let _ = kernel.resubmit(&self.st, &self.env, &kept);
+        }
+        changed
+    }
+
+    /// `restore_environment`'s lookup tables and overlays.
+    fn restore_tables(&mut self, saved: &Checkpoint) -> bool {
         // The records the native run added after the checkpoint are gone with it, also for the overlays they were in.
         for (added, &n) in self.overlay_entries.iter_mut().zip(&saved.overlay) {
             added.truncate(n);
@@ -130,13 +149,6 @@ impl Meta {
         self.active_ns = saved.active.clone();
         self.local_insts = saved.instances.clone();
         self.erased_insts = saved.erased.clone();
-        if let Some(kernel) = self.kernel.as_mut() && self.kernel_pending.len() > saved.pending {
-            // What the retracted layers held that the restored environment keeps is checked again. A submission that
-            // fails is the module's failure, which its kernel finish reports.
-            let retracted = kernel.retract(&self.kernel_pending[saved.pending..]);
-            let _ = kernel.resubmit(&self.st, &self.env, &retracted);
-        }
-        self.kernel_pending.truncate(saved.pending);
         self.environment_limit = saved.limit;
         self.caches.clear();
         self.dq.transient.clear();
@@ -145,6 +157,18 @@ impl Meta {
         self.synth.clear_scope_caches();
         self.environment_generation += 1;
         true
+    }
+
+    pub fn branch_entries(&self, base: &Checkpoint) -> BranchEntries {
+        BranchEntries {
+            aux: self.aux.since(base.aux).to_vec(),
+            overlays: self.overlay_entries.iter().zip(&base.overlay).map(|(entries, &n)| entries[n..].to_vec()).collect(),
+        }
+    }
+
+    pub fn resume_branch_entries(&mut self, entries: &BranchEntries) {
+        for decl in &entries.aux { self.aux.push(decl.clone()); }
+        for (overlay, delta) in self.overlay_entries.iter_mut().zip(&entries.overlays) { overlay.extend(delta.iter().cloned()); }
     }
 
     pub fn realization_environment(&mut self, imported: bool) -> Environment {

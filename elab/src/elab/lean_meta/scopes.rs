@@ -5,7 +5,7 @@
 //! entries, local macros) stay the native scope's of the same depth, or are the enclosing scope's for a new one.
 use super::{syntax, MetaHost};
 use crate::core::Core;
-use crate::elab::{OpenDecl, Scope, command::OuterScope};
+use crate::elab::{Elab, OpenDecl, Scope, command::OuterScope};
 use crate::name::Name;
 use lean_rt::{interp::{R, Rt}, obj::*};
 
@@ -138,6 +138,23 @@ fn tuple(mut o: O, n: usize) -> Vec<O> {
     out
 }
 
+/// The native scope stack at a command frame's entry. A forwarded command may replace it
+/// temporarily, for example when a Verso code block uses its own `Command.State`.
+#[derive(Default)]
+pub(super) struct CommandFrame {
+    original: Option<(Scope, Vec<OuterScope>)>,
+}
+
+impl CommandFrame {
+    pub(super) fn restore<C: Core>(self, elab: &mut Elab<C>) {
+        if let Some((current, outer)) = self.original {
+            elab.scope = current;
+            elab.scopes = outer;
+            elab.scope_generation += 1;
+        }
+    }
+}
+
 /// The native stack of Lean's `scopes` (`list`, borrowed, innermost first).
 pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::R<()>> {
     let f = rt.find_str("Leap.scopeParts").expect("Leap.scopeParts");
@@ -217,8 +234,10 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: O) -> R<crate::meta::
     for (header, scope) in stack {
         outer.push(OuterScope { header, saved: std::mem::replace(&mut current, scope) });
     }
-    e.scopes = outer;
-    e.scope = current;
+    let previous = (std::mem::replace(&mut e.scope, current), std::mem::replace(&mut e.scopes, outer));
     e.scope_generation += 1;
+    if let Some(frame) = &mut rt.host.scope_frame {
+        frame.original.get_or_insert(previous);
+    }
     Ok(Ok(()))
 }

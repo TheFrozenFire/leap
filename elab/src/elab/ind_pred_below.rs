@@ -426,7 +426,8 @@ impl<C: Core> Elab<C> {
             discrs.insert(i + 1, b);
             let mut new_lhss = Vec::new();
             for (j, lhs) in input.lhss.iter().enumerate() {
-                let (l, adds) = self.add_below_pattern(below_name, i, lhs, below_params, nreal_params)?;
+                let (l, adds) = self.with_pattern_decls(&lhs.fvar_decls, |me|
+                    me.add_below_pattern(below_name, i, lhs, below_params, nreal_params))?;
                 new_lhss.push(l);
                 new_decls[j].extend(adds);
             }
@@ -458,6 +459,7 @@ impl<C: Core> Elab<C> {
         let has_eqns = input.discr_infos.iter().any(|d| d.h_name.is_some());
         let lhss = input.lhss.clone();
         let res = self.mk_matcher(input)?;
+        self.m.check(res.matcher)?;
         let mut alts = Vec::new();
         for (idx, &alt) in app.alts.iter().enumerate() {
             let lhs = &lhss[idx];
@@ -487,12 +489,28 @@ impl<C: Core> Elab<C> {
                     }
                 }
             }
-            let e2 = transform(self, &c, t)?;
-            alts.push(self.m.mk_lambda(&fvars, e2)?);
+            alts.push(self.with_pattern_decls(&lhs.fvar_decls, |me| {
+                let body = transform(me, &c, t)?;
+                me.m.mk_lambda(&fvars, body)
+            })?);
         }
         let new_app = self.m.st().app(res.matcher, motive);
         let new_app = self.m.st().apps(new_app, &discrs);
         Ok(Some(self.m.st().apps(new_app, &alts)))
+    }
+
+    /// Run an alternative under the pattern variables recorded for that alternative.
+    fn with_pattern_decls<T>(&mut self, vars: &[u32], k: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let saved = self.m.lctx();
+        let mut ctx = saved;
+        for &x in vars {
+            let name = self.m.fdecl(x).name;
+            ctx = self.m.ctx_push(ctx, x, name);
+        }
+        self.m.set_lctx(ctx);
+        let result = k(self);
+        self.m.set_lctx(saved);
+        result
     }
 
     /// `addVars` of `mkBelowMatcher`: a `below` variable after each discriminant `match_type_add` names.
@@ -571,8 +589,8 @@ impl<C: Core> Elab<C> {
                     continue;
                 }
                 let Some(mi) = motives.iter().position(|&m| m == fh) else { continue };
-                let Some(ai) = vars.iter().position(|&v| v == a) else { continue };
-                out.push((mi, ai - np));
+                let ai = vars.iter().position(|&v| v == ah).unwrap_or(vars.len());
+                out.push((mi, ai.saturating_sub(np)));
             }
             Ok(out)
         })();
