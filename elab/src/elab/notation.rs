@@ -834,6 +834,12 @@ impl<C: Core> Elab<C> {
     /// instance-implicit arguments synthesized afresh, and the instance of the result adjusted to the expected type
     /// (`wrapInstance`).
     fn elab_infer_instance_as(&mut self, type_stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        if !self.m.opts().wrap_inferred_instances {
+            let head = self.quoted_global("inferInstanceAs");
+            let args = Syntax::node(self.k.null, vec![type_stx.clone()]);
+            let app = Syntax::node(self.k.app, vec![head, args]);
+            return self.elab_term(&app, expected, true, true);
+        }
         self.try_postpone_if_none_or_mvar(expected)?;
         let Some(et) = expected else { return err("`inferInstanceAs` failed, expected type is not known") };
         let et = self.m.instantiate_mvars(et);
@@ -867,11 +873,8 @@ impl<C: Core> Elab<C> {
             Ok(None) | Err(Ex::Stuck) => return err(format!("failed to synthesize {}", self.show(ty))),
             Err(e) => return Err(e),
         };
-        // `exposedDefEq`: whether the source and target types agree, which Lean decides in the exporting view
-        // (`withExporting`); Meta has no such view, so unfolding is not restricted to exposed bodies here.
-        let saved = self.m.save();
-        let exposed = self.m.is_def_eq(ty, et).unwrap_or(false);
-        self.m.restore(saved);
+        // The wrapper can expose its body only when the source and target types agree in the exported environment.
+        let exposed = self.m.is_def_eq_exported(ty, et).unwrap_or(false);
         let inst = self.wrap_instance(inst, et, exposed)?;
         self.ensure_has_type(Some(et), inst)
     }

@@ -88,7 +88,7 @@ pub trait Core: 'static {
     fn set_hidden(&mut self, hidden: &[Name]);
     /// Add an auxiliary declaration the current declaration's elaboration made: `find` returns it, ahead of the
     /// hidden stock constant of the same name, until `reset`.
-    fn add_aux(&mut self, c: Const);
+    fn add_aux(&mut self, c: Const, export: crate::modules::Exported);
     /// The auxiliary declarations' count, and their prefix of that count again.
     fn aux_len(&self) -> usize;
     /// Auxiliary constants in declaration order, including shadowed entries.
@@ -345,6 +345,8 @@ pub trait Core: 'static {
     /// Bring back the engine's settings; the let variables `whnf` unfolded under `trackZetaDelta`.
     fn exit_meta_config(&mut self, saved: MetaConfigSaved) -> rustc_hash::FxHashSet<u32>;
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
+    /// Unify in the module's exported constant view.
+    fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn is_level_def_eq(&mut self, lhs: crate::level::Level, rhs: crate::level::Level) -> R<bool>;
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn whnf(&mut self, e: Expr) -> Expr;
@@ -530,8 +532,8 @@ impl Core for Meta {
     fn set_hidden(&mut self, hidden: &[Name]) {
         self.set_hidden_names(hidden);
     }
-    fn add_aux(&mut self, c: Const) {
-        self.aux.push(c);
+    fn add_aux(&mut self, c: Const, export: crate::modules::Exported) {
+        self.aux.push(c, export);
     }
     fn aux_len(&self) -> usize {
         self.aux.len()
@@ -1076,6 +1078,9 @@ impl Core for Meta {
 
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
         Meta::is_def_eq(self, t, s)
+    }
+    fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool> {
+        Meta::is_def_eq_exported(self, t, s)
     }
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
         Meta::full_approx_def_eq(self, t, s)

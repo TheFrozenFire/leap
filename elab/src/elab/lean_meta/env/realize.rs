@@ -717,7 +717,8 @@ fn native_options<C: Core>(rt: &mut Rt<H<C>>, opts: O) -> R<crate::meta::Opts> {
     for (i, key) in ["backward.isDefEq.respectTransparency", "backward.isDefEq.respectTransparency.types",
         "maxSynthPendingDepth", "autoImplicit", "relaxedAutoImplicit", "match.ignoreUnusedAlts", "Elab.async",
         "maxHeartbeats", "synthInstance.maxHeartbeats", "backward.inferInstanceAs.wrap.reuseSubInstances",
-        "tactic.hygienic", "tactic.simp.trace", "tactic.skipAssignedInstances"].iter().enumerate() {
+        "tactic.hygienic", "tactic.simp.trace", "tactic.skipAssignedInstances", "backward.inferInstanceAs.wrap",
+        "backward.inferInstanceAs.wrap.instances", "backward.inferInstanceAs.wrap.data"].iter().enumerate() {
         value.set(key, unsafe { str_ref(array_get(values, i)) });
     }
     dec(values);
@@ -881,7 +882,7 @@ mod tests {
             let env_root = environment(rt, Name::ANON).unwrap();
             let env = env_root.0;
             let auxiliary = rt.host.elab().m.n("isolatedAuxiliary");
-            rt.host.elab().m.aux.push(crate::env::Const { name: auxiliary, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+            rt.host.elab().m.aux.push(crate::env::Const { name: auxiliary, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
             let cached_index = usize::MAX >> 2;
             let cached = mk_string("captured extension state");
             rt.host.exts.base.insert(cached_index, State(cached));

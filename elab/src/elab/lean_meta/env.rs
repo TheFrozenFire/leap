@@ -4945,7 +4945,7 @@ mod import_tests {
             assert_eq!(environment_contains(rt, env.0, query, true).unwrap(), 1);
             e.async_realized.clear();
             e.branch_realized.clear();
-            e.m.aux.push(crate::env::Const { kind: Kind::Axiom, ..original });
+            e.m.aux.push(crate::env::Const { kind: Kind::Axiom, ..original }, crate::modules::Exported::AsIs);
             let axiom = constant_info(&mut rt.host, name).unwrap();
             assert_eq!(unsafe { tag(axiom) }, 0);
             e.m.aux.clear();

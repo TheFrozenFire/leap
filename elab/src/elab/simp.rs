@@ -1186,7 +1186,7 @@ impl<C: Core> Elab<C> {
         let thm = self.const_fresh(t.name);
         let ty = self.m.infer(thm)?;
         let n = self.expected_num_args(ty).0;
-        let (xs, _, ty) = self.meta_telescope(ty, n);
+        let (xs, bis, ty) = self.meta_telescope(ty, n);
         if t.hyps.iter().any(|&i| i as usize >= xs.len()) {
             return Ok(None);
         }
@@ -1218,7 +1218,7 @@ impl<C: Core> Elab<C> {
                 Err(_) => return Ok(None),
             }
         }
-        if !modified || !self.synthesize_args(ctx, &xs)? {
+        if !modified || !self.synthesize_args(ctx, &xs, &bis)? {
             return Ok(None);
         }
         let e_new = self.m.instantiate_mvars(rhs);
@@ -2502,7 +2502,7 @@ impl<C: Core> Elab<C> {
             _ => None,
         };
         let raw = raw.and_then(|(t, ps, us)| self.binders_over_inductive(t).map(|n| (t, ps, us, n)));
-        let (ms, _, ty) = match raw {
+        let (ms, bis, ty) = match raw {
             Some((t, ps, us, n)) => {
                 let us: Vec<Level> = self.m.st_ref().lv.list_get(us).to_vec();
                 self.meta_telescope_lparams(t, n, &ps, &us)
@@ -2525,7 +2525,7 @@ impl<C: Core> Elab<C> {
             self.simp_last_unify_failed = true;
             return Ok(None);
         }
-        let args_ok = self.synthesize_args(ctx, &ms)?;
+        let args_ok = self.synthesize_args(ctx, &ms, &bis)?;
         // Discharging may have run simp again, which sets the flag for its own theorems.
         self.simp_last_unify_failed = false;
         if !args_ok {
@@ -2734,12 +2734,14 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `synthesizeArgs`: instances synthesized, propositions discharged.
-    fn synthesize_args(&mut self, ctx: &mut SimpCtx, ms: &[Expr]) -> R<bool> {
-        // With `tactic.skipAssignedInstances` (its default), an instance argument that unification assigned is
-        // kept rather than synthesized again.
-        for &x in ms {
+    fn synthesize_args(&mut self, ctx: &mut SimpCtx, ms: &[Expr], bis: &[BI]) -> R<bool> {
+        let skip_assigned_instances = self.m.opts().skip_assigned_instances;
+        for (&x, &bi) in ms.iter().zip(bis) {
             let ty = self.m.infer(x)?;
             let ty = self.m.instantiate_mvars(ty);
+            if !skip_assigned_instances && bi == BI::Inst && !self.synth_arg(x, ty)? {
+                return Ok(false);
+            }
             let xi = self.m.instantiate_mvars(x);
             if matches!(self.m.st_ref().get(xi), E::MVar(_)) {
                 if self.m.is_class(ty).is_some() && self.synth_arg(x, ty)? {

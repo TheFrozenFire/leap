@@ -571,6 +571,12 @@ pub struct Opts {
     pub relaxed_auto_implicit: bool,
     /// `match.ignoreUnusedAlts`
     pub match_ignore_unused_alts: bool,
+    /// `backward.inferInstanceAs.wrap`
+    pub wrap_inferred_instances: bool,
+    /// `backward.inferInstanceAs.wrap.instances`
+    pub wrap_instance_definitions: bool,
+    /// `backward.inferInstanceAs.wrap.data`
+    pub wrap_instance_data: bool,
     /// `backward.inferInstanceAs.wrap.reuseSubInstances`
     pub wrap_reuse_sub_instances: bool,
     /// `Elab.async`
@@ -651,6 +657,9 @@ impl Default for Opts {
             auto_implicit: true,
             relaxed_auto_implicit: true,
             match_ignore_unused_alts: false,
+            wrap_inferred_instances: true,
+            wrap_instance_definitions: true,
+            wrap_instance_data: true,
             wrap_reuse_sub_instances: true,
             elab_async: false,
             max_heartbeats: 200000,
@@ -710,6 +719,9 @@ impl Opts {
             "autoImplicit" => self.auto_implicit = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
             "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
+            "backward.inferInstanceAs.wrap" => self.wrap_inferred_instances = on,
+            "backward.inferInstanceAs.wrap.instances" => self.wrap_instance_definitions = on,
+            "backward.inferInstanceAs.wrap.data" => self.wrap_instance_data = on,
             "backward.inferInstanceAs.wrap.reuseSubInstances" => self.wrap_reuse_sub_instances = on,
             "Elab.async" => self.elab_async = on,
             "hygiene" => self.hygiene = on,
@@ -876,6 +888,8 @@ impl std::fmt::Debug for Postponed {
 }
 
 pub struct Meta {
+    /// Use the module's exported constant view for a scoped comparison.
+    exported_lookup: bool,
     pub st: Store,
     /// Empty stores used while a realization borrows the active term store, one per nesting depth.
     realization_stores: Vec<Store>,
@@ -1087,6 +1101,7 @@ impl Meta {
 
     fn with_known(st: Store, env: Env, info: Info, k: crate::known::Known) -> Meta {
         let mut m = Meta {
+            exported_lookup: false,
             st,
             realization_stores: Vec::new(),
             membership_pool: Vec::new(),
@@ -1283,9 +1298,9 @@ impl Meta {
     /// A constant visible to the elaborator.
     pub fn find(&self, n: Name) -> Option<&crate::env::Const> {
         if !self.aux.is_empty()
-            && let Some(c) = self.find_aux(n)
+            && let Some(entry) = self.aux.entry(n)
         {
-            return Some(c);
+            return self.find_aux(entry);
         }
         if self.is_hidden(n) {
             if self.searching > 0 {
@@ -1308,14 +1323,13 @@ impl Meta {
     /// `find` of an auxiliary declaration of the current declaration; out of line, so that `find` stays small where
     /// every caller inlines it.
     #[inline(never)]
-    fn find_aux(&self, n: Name) -> Option<&crate::env::Const> {
-        let c = self.aux_const(n)?;
+    fn find_aux<'a>(&self, entry: &'a aux::Entry) -> Option<&'a crate::env::Const> {
         // A result that read it must not be shared: later declarations see the stock constant.
         if self.searching > 0 {
             self.searched_hidden.set(true);
         }
         self.found.borrow_mut().aux = true;
-        Some(c)
+        entry.get(self.exported_lookup)
     }
     /// The hidden constants: the target, then the constants its command added (`set_hidden`'s list).
     pub fn hidden_names(&self) -> impl Iterator<Item = Name> + '_ {
@@ -1334,7 +1348,7 @@ impl Meta {
     /// The auxiliary declaration of the current declaration named `n`, without `find`'s bookkeeping; a later one
     /// supersedes an earlier (the axiom a recursive function is while its definition is made).
     pub fn aux_const(&self, n: Name) -> Option<&crate::env::Const> {
-        self.aux.get(n)
+        self.aux.entry(n)?.get(self.exported_lookup)
     }
     /// Whether `n` is the declaration being elaborated or an auxiliary its elaboration creates
     /// (an internal name under it, a matcher, an abstracted proof, an equation lemma, ...).
@@ -2315,6 +2329,43 @@ impl Meta {
         let memo = std::mem::replace(&mut self.whnf_memo, empty_whnf_memo());
         let infer_memo = std::mem::replace(&mut self.infer_memo, vec![(0, 0, 0); 1 << IMV_MEMO_BITS].into_boxed_slice());
         (caches, memo, infer_memo)
+    }
+
+    /// Unify with only the declarations and bodies visible to Lean's `withExporting`.
+    pub fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool> {
+        if self.exported_lookup || !self.is_export_module() {
+            return self.is_def_eq(t, s);
+        }
+        let (caches, memo, infer_memo) = self.reset_reduction_caches();
+        let dq = std::mem::take(&mut self.dq);
+        let zeta_stash = std::mem::take(&mut self.zeta_stash);
+        let synth = std::mem::take(&mut self.synth);
+        self.synth.pending_depth = synth.pending_depth;
+        let xcache = self.xcache.environment();
+        let xcache = std::mem::replace(&mut self.xcache, xcache);
+        let xcands = self.xcands.environment(self.info.instances.len());
+        let xcands = std::mem::replace(&mut self.xcands, xcands);
+        // A replay log describes queries in the ordinary declaration view.
+        let qlog = self.qlog.take();
+        let exporting = std::mem::replace(&mut self.exporting, true);
+        self.exported_lookup = true;
+
+        let result = self.is_def_eq(t, s);
+
+        self.exported_lookup = false;
+        self.exporting = exporting;
+        self.qlog = qlog;
+        self.xcands = xcands;
+        self.xcache = xcache;
+        self.synth = synth;
+        self.zeta_stash = zeta_stash;
+        self.dq = dq;
+        let ticks = self.caches.ticks;
+        self.caches = caches;
+        self.caches.ticks = ticks;
+        self.whnf_memo = memo;
+        self.infer_memo = infer_memo;
+        result
     }
     /// Record that `whnf` unfolded the let variable `x`, when tracked (`trackZetaDelta`), undone by `restore`.
     pub(crate) fn note_zeta(&mut self, x: u32) {

@@ -153,7 +153,8 @@ impl<C: Core> Elab<C> {
     pub(super) fn add_rec_funs_as_axioms(&mut self, preds: &[PreDef]) {
         for p in preds {
             if self.m.find(p.name).is_none() || self.m.is_hidden(p.name) {
-                self.m.add_aux(Const { name: p.name, lparams: p.lparams.clone(), ty: p.ty, kind: Kind::Axiom, unsafe_: p.modifiers.unsafe_ });
+                let exported = self.aux_export(p.name, super::super::decl::AuxKind::Axiom);
+                self.m.add_aux(Const { name: p.name, lparams: p.lparams.clone(), ty: p.ty, kind: Kind::Axiom, unsafe_: p.modifiers.unsafe_ }, exported);
             }
         }
     }
