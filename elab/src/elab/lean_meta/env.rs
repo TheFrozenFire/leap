@@ -53,7 +53,7 @@ pub(super) use compiler::{demanded_names, flush as flush_compiler_producers, rem
 pub(super) fn has_pending_compilation(root: O) -> bool { !compiler::pending(root).is_empty() }
 pub(super) mod lifetimes;
 mod maps;
-pub(super) use realize::{cell_context, owned as retain_value};
+pub(super) use realize::{cell_context, owned as retain_value, retain_cell_value};
 
 /// External objects standing for the parts of an environment the engine keeps.
 pub const K_CONSTS: usize = 10;

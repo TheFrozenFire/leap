@@ -611,7 +611,7 @@ impl<C: Core> Elab<C> {
         let saved = self.save_elab();
         let mv = self.m.new_mvar(goal, crate::meta::MKind::SyntheticOpaque);
         let g = self.mvar_id(mv);
-        if self.eqn_proof_go(g)?.is_some() {
+        if self.eqn_proof_go(g, Some(c))?.is_some() {
             self.restore_elab(&saved);
             return Ok(None);
         }
@@ -633,6 +633,12 @@ impl<C: Core> Elab<C> {
         Ok(Some(self.m.mk_lambda(&xs, p)?))
     }
 
+    /// Lean's `isBRecOnRecursor`, including the recursors of nested inductive families.
+    pub(in crate::elab) fn is_brec_on_recursor(&self, name: Name) -> bool {
+        self.m.info().aux_recursors.contains(&name)
+            && self.m.st_ref().names.last_str(name).is_some_and(|s| s == "brecOn" || s.starts_with("brecOn_"))
+    }
+
     /// Lean's `findBRecOnLHS.go`: the `.brecOn` application `e` reaches through projections and applications, and
     /// the projections and extra arguments around it, innermost first.
     fn find_brecon(&mut self, e: Expr) -> Option<(Expr, Vec<(Option<(Name, u32)>, Vec<Expr>)>)> {
@@ -644,7 +650,7 @@ impl<C: Core> Elab<C> {
             return Some((brec, wrap));
         }
         let E::Const(n, _) = self.m.st_ref().get(f) else { return None };
-        if self.m.st_ref().names.last_str(n) != Some("brecOn") {
+        if !self.is_brec_on_recursor(n) {
             return None;
         }
         let ft = self.m.infer(f).ok()?;

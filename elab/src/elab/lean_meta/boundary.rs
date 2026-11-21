@@ -2214,7 +2214,7 @@ fn get_match_equations_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let old = enter_independent(rt, a[1] as O, a[2] as O, a[3] as O)?;
     let n = super::syntax::native_name(&mut rt.host, a[0] as O);
     // `match_eqns` is the `realizeConst` keyed on the splitter.
-    let r = entered_try!(rt, a[2] as O, old, super::options::with_core(rt, a[3] as O, a[4] as O, |e| e.match_eqns(n)));
+    let r = entered_try!(rt, a[2] as O, old, super::reserved::realize(rt, a[3] as O, a[4] as O, |e| e.match_eqns(n)));
     leave(rt, a[2] as O, old, &[])?;
     let eqns = match r {
         Ok(x) => x,
