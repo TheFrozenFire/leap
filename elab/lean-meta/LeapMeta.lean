@@ -1,6 +1,7 @@
 module
 
 public import Lean
+import LeapMeta.CompilerWorklists
 import all Lean.Elab.MutualInductive
 import all Lean.Elab.App
 import all Lean.Meta.Tactic.Apply
@@ -2743,6 +2744,10 @@ def equationOptions (env : Environment) (decl : Name) : Array (String × String)
   for (key, value) in (Meta.eqnOptionsExt.find? env decl).getD #[] do
     opts := opts.insert key value
   return Meta.eqnAffectingOptions.map fun o => (o.name.toString, toString (o.get opts))
+
+/-- Query this runtime's registered equation getters, newest first. -/
+def queryEqns (s : FrameSpec) (decl : Name) : IO (Out (Option (Array Name))) :=
+  runFrame s do Meta.getEqnsFor? decl
 
 /-- Save equation-affecting options and enable the clique's realizations in elaboration order. -/
 def finishPreDefRealizations : Command.CommandElab := fun actions => Command.liftTermElabM do
