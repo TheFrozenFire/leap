@@ -309,7 +309,7 @@ impl<C: Core> Host for MetaHost<C> {
         rt.host.elab().print_console(&String::from_utf8_lossy(b));
         Ok(())
     }
-    fn retain_value(rt: &mut Rt<Self>, value: O) -> lean_rt::interp::R<O> { env::retain_value(rt, value) }
+    fn retain_value(rt: &mut Rt<Self>, value: O) -> lean_rt::interp::R<O> { env::retain_cell_value(rt, value) }
     fn ext_value(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<O> {
         handles::native_term(rt, unsafe { Ref::from_raw(o) }).map(Obj::into_raw)
     }
@@ -864,7 +864,7 @@ impl<C: Core> Meta<C> {
             hs: handles::Handles::default(),
             sync: state::Sync::new(state::Fns::default()),
             fns: HostFns::default(),
-            exts: env::Exts::default(),
+            exts: env::Exts::bootstrapping(),
             reducibility: boundary::Reducibility::default(),
             runs: 0,
             im: Images::new(Vec::new()),
@@ -1104,6 +1104,7 @@ impl<C: Core> Meta<C> {
             if file_build() { rt.meter = Some(lean_rt::interp::RunMeter::new(crate::instr::raw)); }
             rt.categories = Some(lean_rt::interp::CategoryProfile::new(crate::instr::raw));
         }
+        rt.host.exts.finish_bootstrap();
         let m = Box::new(Meta { rt, methods });
         if std::env::var_os("LEAP_META_SEGV").is_some() {
             m.rt.install_segv_backtrace();

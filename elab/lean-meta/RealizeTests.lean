@@ -19,6 +19,12 @@ builtin_initialize escapedPromise : IO.Ref (Option (IO.Promise Expr)) ← IO.mkR
 builtin_initialize syncExt : EnvExtension Nat ← registerEnvExtension (pure 0) (asyncMode := .sync)
 builtin_initialize asyncExt : EnvExtension Nat ← registerEnvExtension (pure 0) (asyncMode := .async .mainEnv)
 
+builtin_initialize bootstrapRef : IO.Ref (IO.Ref Expr) ← IO.mkRef (← IO.mkRef (mkSort .zero))
+builtin_initialize
+  bootstrapRef.set (← IO.mkRef (mkSort .zero))
+
+def bootstrapChild : BaseIO (IO.Ref Expr) := bootstrapRef.get
+
 def asyncExtensions (env : Environment) : BaseIO Environment := do
   let res ← env.promiseChecked
   res.commitChecked (syncExt.setState res.asyncEnv 12)
