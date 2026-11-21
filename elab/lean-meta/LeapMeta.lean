@@ -3164,6 +3164,15 @@ def fieldCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (structNa
 def dotCompletion (stx : Syntax) (name : Name) (lctx : LocalContext) (expected : Expr) : Elab.Info :=
   .ofCompletionInfo (.dotId stx name lctx (some expected))
 
+def errorNameCompletion (stx partialId : Syntax) : Elab.Info :=
+  .ofCompletionInfo (.errorName stx partialId)
+
+def errorNameInfo (stx : Syntax) (name : Name) : Elab.Info :=
+  .ofErrorNameInfo { stx, errorName := name }
+
+def errorExplanationVersion (env : Environment) (name : Name) : Option (Option String) :=
+  (getErrorExplanationRaw? env name).map (·.metadata.removedVersion?)
+
 def fvarAliasInfo (userName : Name) (id baseId : FVarId) : Elab.Info := .ofFVarAliasInfo { userName, id, baseId }
 
 def bodyInfo (stx : Syntax) (value? : Option Expr) : Elab.Info := Term.mkBodyInfo stx value?
