@@ -7,6 +7,7 @@ import all Lean.Meta.Tactic.Apply
 import all Lean.Environment
 import all Lean.Elab.StructInst
 import Lean.Meta.PPBinder
+import Lean.Util.ProfilerServer
 public import Lean.Compiler.LCNF.Internalize
 public import Lean.Compiler.Options
 public import Lean.Elab.PreDefinition.Structural.Eqns
@@ -436,6 +437,7 @@ structure FrameSpec where
   recDepth : Nat
   /-- The active reader limit, if the caller inherited a Lean reader. -/
   maxRecDepth? : Option Nat
+  postponed : Array Meta.PostponedEntry
 
 /-- A command scope from the native elaborator's parts. -/
 def mkScope (header : String) (opts : Options) (currNamespace : Name) (openDecls : List OpenDecl)
@@ -478,10 +480,22 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (varDecls : Array Syntax) (varUIds : Array Name)
     (macroStack : MacroStack) (fixedTermElabs : Array Term.FixedTermElabRef) (scopeHeader : String) (includedVars omittedVars : List Name)
     (outerScopes : List Command.Scope) (recDepth : Nat) (maxRecDepth? : Option Nat)
+    (postponed : Array Meta.PostponedEntry)
     (mayPostpone errToSorry heedElabAsElim inPattern isNoncomputableSection isMetaSection isPublic expose isExporting : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, nextMacroScope, namePrefix, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth? }
+    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth?, postponed }
+
+def postponedFromArray (entries : Array Meta.PostponedEntry) : PersistentArray Meta.PostponedEntry :=
+  entries.foldl PersistentArray.push {}
+
+def postponedToArray (entries : PersistentArray Meta.PostponedEntry) : Array Meta.PostponedEntry :=
+  entries.toArray
+
+def coreReference (context : Core.Context) : Syntax := context.ref
+
+def FrameSpec.metaState (s : FrameSpec) : Meta.State :=
+  { mctx := s.mctx, postponed := postponedFromArray s.postponed }
 
 /-- A run's options with the limits `Core.Context` reads from them. -/
 structure FrameOptions where
@@ -567,6 +581,54 @@ structure Out (α : Type) where
   /-- The info trees the run recorded (its `InfoState`, holes filled in), for the native caller to take into its
   own where it ran the code. -/
   infoTrees : Array Elab.InfoTree
+  postponed : Array Meta.PostponedEntry
+
+private structure FrontendProfile where
+  startTime : Float
+  opts : Options
+  traces : Array TraceState := #[{}]
+
+private initialize frontendProfile : IO.Ref (Option FrontendProfile) ← IO.mkRef none
+
+/-- Start the trace snapshots of a file build with its input options. -/
+def beginFrontendProfile (opts : Options) : IO Unit := do
+  let startTime := (← IO.monoNanosNow).toFloat / 1e9
+  frontendProfile.set (some { startTime, opts })
+
+/-- Keep the timed trace paths and format the optional message text while its elaboration context is live. -/
+private partial def freezeProfileMessage (pp : Bool) (ctx : Option MessageDataContext) :
+    MessageData → BaseIO MessageData
+  | .withContext ctx msg => freezeProfileMessage pp (some ctx) msg
+  | .trace data msg children => do
+    let msg ← if pp && data.startTime != 0 then
+      pure <| MessageData.ofFormat (← msg.format ctx)
+    else pure .nil
+    return .trace data msg (← children.mapM (freezeProfileMessage pp ctx))
+  | _ => pure .nil
+
+private def captureFrontendTrace (state : TraceState) : BaseIO Unit := do
+  unless state.traces.isEmpty do
+    if let some profile ← frontendProfile.get then
+      let pp := trace.profiler.output.pp.get profile.opts
+      let traces : Array TraceElem ← state.traces.toArray.mapM fun t => do
+        let msg ← freezeProfileMessage pp none t.msg
+        pure { ref := .missing, msg }
+      frontendProfile.modify fun capture => capture.map fun p =>
+        { p with traces := p.traces.push { state with traces := traces.toPArray' } }
+
+/-- Export the module's timed trace data as the frontend does. -/
+def finishFrontendProfile (name : String) (finalOpts : Options) : IO Unit := do
+  let some profile ← frontendProfile.get | return
+  frontendProfile.set none
+  let output := trace.profiler.output.get? profile.opts
+  let serve := trace.profiler.serve.get finalOpts
+  if output.isNone && !serve then return
+  let data ← Firefox.Profile.export name profile.startTime profile.traces profile.opts
+  let json := Json.compress (toJson data)
+  if let some path := output then
+    IO.FS.writeFile ⟨path⟩ json
+  else
+    Firefox.Profile.serve json
 
 /-- Run `x` in the frame `s`: every exception it throws caught with the states it leaves, its traces messages as
 Lean's command makes them (`addTraceAsMessages`), its message log returned to the caller, its declaration name
@@ -584,20 +646,23 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
     return r
   let st ← s.coreState
   let initial := st.messages
-  let r ← ((x.run s.termContext { levelNames := s.levelNames }).run s.metaContext { mctx := s.mctx }).toIO coreCtx
+  let r ← ((x.run s.termContext { levelNames := s.levelNames }).run s.metaContext s.metaState).toIO coreCtx
     st |>.toBaseIO
   match r with
   | .ok (((result, ts), ms), cs) =>
+    captureFrontendTrace cs.traceState
     setAuxDeclNGen cs.auxDeclNGen
     commitMessages initial cs.messages
     return {
       result, env := cs.env, mctx := ms.mctx, nextMacroScope := cs.nextMacroScope, levelNames := ts.levelNames,
       pending := pendingOuts ts,
-      infoTrees := cs.infoState.trees.toArray.map (·.substitute cs.infoState.assignment) }
+      infoTrees := cs.infoState.trees.toArray.map (·.substitute cs.infoState.assignment),
+      postponed := ms.postponed.toArray }
   | .error e =>
     return {
       result := .error (.error .missing (toString e)), env := s.env, mctx := s.mctx,
-      nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], infoTrees := #[] }
+      nextMacroScope := s.nextMacroScope, levelNames := s.levelNames, pending := #[], infoTrees := #[],
+      postponed := s.postponed }
 
 /-- What exception `e` is, for the native caller: an error (0) with its message, a postponement (1), a stuck
 unification (2), a rejected syntax (3), a command abort after logged errors (4), another internal exception (5), named, a
@@ -1072,7 +1137,7 @@ def simpCallbackEnv (config : Simp.Config) (cached : Option SimpTheoremsArray) (
       Core.Context × IO.Ref Core.State × SimpTheoremsArray)) := do
   let coreCtx ← s.coreContext
   let coreRef ← IO.mkRef (← s.coreState)
-  let metaRef ← IO.mkRef ({ mctx := s.mctx } : Meta.State)
+  let metaRef ← IO.mkRef s.metaState
   let mk : MetaM (Simp.Context × Meta.Context × SimpTheoremsArray) := do
     let thms ← match cached with
       | some t => pure t
@@ -1220,6 +1285,7 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
   match ← (run.run ctx |>.run st).toBaseIO with
   | .ok (false, _) => return none
   | .ok (true, st) =>
+    captureFrontendTrace st.traceState
     commitMessages initial st.messages
     -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
     let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes

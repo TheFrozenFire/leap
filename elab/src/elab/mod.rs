@@ -1292,7 +1292,7 @@ impl<C: Core> Elab<C> {
         }
         r?;
         if postpone == Postpone::No {
-            let stuck = self.m.postponed_levels();
+            let stuck: Vec<_> = self.m.postponed_levels().iter().map(|p| (p.lhs, p.rhs)).collect();
             if !self.m.process_postponed(false) {
                 // Lean's `mkLevelStuckErrorMessage` for the constraints left.
                 let shown: Vec<String> = stuck.iter().map(|&(l, r)| {
