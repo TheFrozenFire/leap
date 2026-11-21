@@ -208,19 +208,23 @@ struct Constants {
     bindings: Bindings,
     epoch_scope: usize,
     materialized: std::cell::Cell<O>,
+    /// `SMap.map₁`, once materialized (`imported_constant_map`).
+    imported: std::cell::Cell<O>,
     retired: std::rc::Rc<std::cell::RefCell<Vec<O>>>,
     _scope: Option<realize::Root>,
 }
 
 unsafe fn drop_constants(data: usize) {
     let constants = unsafe { Box::from_raw(data as *mut Constants) };
-    let map = constants.materialized.get();
-    if !map.is_null() { constants.retired.borrow_mut().push(map); }
+    for map in [constants.materialized.get(), constants.imported.get()] {
+        if !map.is_null() { constants.retired.borrow_mut().push(map); }
+    }
 }
 
 fn constants_object(exts: &Exts, epoch_scope: usize, bindings: &Bindings) -> O {
     let scope = epoch_scope >> 32;
-    let constants = Constants { bindings: bindings.clone(), epoch_scope, materialized: std::cell::Cell::new(std::ptr::null_mut()), retired: exts.retired_objects.clone(),
+    let constants = Constants { bindings: bindings.clone(), epoch_scope, materialized: std::cell::Cell::new(std::ptr::null_mut()),
+        imported: std::cell::Cell::new(std::ptr::null_mut()), retired: exts.retired_objects.clone(),
         _scope: (scope != 0).then(|| exts.realizations.root(scope)) };
     unsafe { alloc_external_owned(K_CONSTS, Box::into_raw(Box::new(constants)) as usize, drop_constants) }
 }
@@ -322,6 +326,8 @@ pub struct Exts {
     build_ir: FxHashMap<String, O>,
     /// The current module's constants at an epoch as a `PersistentHashMap` (`SMap.map₂`), for the last epoch asked.
     module_constant_map: Option<(u32, usize, State)>,
+    /// The imported constants of the last module asked as a `Std.HashMap` (`SMap.map₁`).
+    imported_constant_map: Option<(u32, State)>,
     /// The entry key of each extension's state after an import layer (`scoped_state`), and the entry keys by
     /// extension, parent key and entry array. The arrays are retained by the image or entry caches.
     entry_keys: FxHashMap<usize, lifetimes::LayerKeys>,
@@ -1424,6 +1430,36 @@ pub(super) fn module_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: O) -> R<O>
     inc(map);
     constants.materialized.set(map);
     rt.host.exts.module_constant_map = Some((module.0, epoch, State(map)));
+    Ok(map)
+}
+
+/// `SMap.map₁` of the constants map `consts` (borrowed; the map it returns is borrowed from it): the module's imported
+/// constants as Lean's `finalizeImport` maps them at the private level (`Leap.importedConstantMap` of its header's
+/// `moduleData`), which the engine's environments have for both levels, as they have one constants map.
+pub(super) fn imported_constant_map<C: Core>(rt: &mut Rt<H<C>>, consts: O) -> R<O> {
+    let constants = unsafe { &*(external_data(consts) as *const Constants) };
+    let existing = constants.imported.get();
+    if !existing.is_null() { return Ok(existing); }
+    let module = rt.host.elab().module;
+    let map = match &rt.host.exts.imported_constant_map {
+        Some((m, map)) if *m == module.0 => map.clone(),
+        _ => {
+            // Import work, as Lean's `finalizeImport` builds the map.
+            let (map, d) = crate::instr::excluding(|| -> R<State> {
+                let header = header(rt, module)?;
+                // `EnvironmentHeader.moduleData`, its seventh field.
+                let data = unsafe { ctor_get(header.0, 6) };
+                let f = rt.find_str("Leap.importedConstantMap").expect("Leap.importedConstantMap");
+                Ok(State(rt.call_borrowing(f, &[data as u64])? as O))
+            });
+            rt.host.exts.excluded += d;
+            let map = map?;
+            rt.host.exts.imported_constant_map = Some((module.0, map.clone()));
+            map
+        }
+    };
+    let map = map.into_object();
+    constants.imported.set(map);
     Ok(map)
 }
 
@@ -4469,7 +4505,7 @@ mod import_tests {
         let mut exts = Exts::default();
         let version = exts.push_version(Default::default(), 0);
         let map = mk(0, &[version], 0);
-        let payload = Constants { bindings: Default::default(), epoch_scope: 7, materialized: std::cell::Cell::new(map), retired: exts.retired_objects.clone(), _scope: None };
+        let payload = Constants { bindings: Default::default(), epoch_scope: 7, materialized: std::cell::Cell::new(map), imported: std::cell::Cell::new(std::ptr::null_mut()), retired: exts.retired_objects.clone(), _scope: None };
         let consts = unsafe { alloc_external_owned(K_CONSTS, Box::into_raw(Box::new(payload)) as usize, drop_constants) };
         let saved = State(mk(0, &[consts], 0));
         exts.envs.insert(0, saved.clone());
