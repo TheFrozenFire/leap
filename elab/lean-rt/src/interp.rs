@@ -658,6 +658,7 @@ pub struct Rt<H: Host> {
     specialized: ByText<H>,
     /// Original reduced bodies behind full-arity overrides, without the adapter back to the override.
     pub(crate) reduced_original: FxHashMap<u32, u32>,
+    pub(crate) exported_original: FxHashMap<u32, u32>,
     /// Initializers: a nullary declaration's value is computed by the `IO` action of its `[init]` function.
     pub inits: FxHashMap<u32, u32>,
     pub(crate) stack: Stack,
@@ -697,7 +698,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), io: Default::default(), tasks: Default::default(), native: None, prepared: None }
     }
 
     #[inline]
@@ -790,10 +791,12 @@ impl<H: Host> Rt<H> {
         None
     }
 
-    /// Run the IR of the function a primitive of [`Rt::over_specialized`] or a borrowing [`Rt::over`] replaces, on the
-    /// arguments it received.
+    /// Run the original Lean implementation on the borrowed arguments received by an override.
     pub fn fallback(&mut self, args: &[u64]) -> R<u64> {
         let mut f = self.current();
+        if let Some(&imp) = self.exported_original.get(&f) {
+            return self.call_borrowing(imp, args);
+        }
         let reduced;
         let args = if let Some(&r) = self.reduced_original.get(&f) {
             reduced = self.fns[f as usize].head.as_ref().expect("full-arity signature").params.iter().zip(args)
@@ -835,6 +838,8 @@ impl<H: Host> Rt<H> {
     pub fn export(&mut self, f: u32, imp: u32) {
         if matches!(self.fns[f as usize].kind, Kind::Missing) {
             self.fns[f as usize].kind = Kind::Alias(imp);
+        } else if self.fns[f as usize].host {
+            self.exported_original.entry(f).or_insert(imp);
         }
     }
 
@@ -2340,6 +2345,8 @@ mod tests {
         ORDER.with(|order| assert_eq!(*order.borrow(), [4, 1, 3, 2, 0]));
     }
 
+    static TASK_UV_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn task_scheduler_polls_uv_during_blocking_io_with_no_other_fiber() {
         use crate::prims::uv::{self, ffi::*};
@@ -2352,6 +2359,7 @@ mod tests {
             uv::close(handle);
         }
 
+        let _event_loop = TASK_UV_TEST.lock().unwrap();
         let mut rt = Rt::new(TestHost);
         let (sender, receiver) = channel::<()>();
         let timer = uv::alloc_handle(UV_TIMER);
@@ -2363,6 +2371,62 @@ mod tests {
         let result = crate::tasks::blocking(&mut rt, move || receiver.recv_timeout(Duration::from_secs(2)));
         while uv::run_once(&mut rt).unwrap() {}
         assert!(result.unwrap().is_ok());
+    }
+
+    #[test]
+    fn task_scheduler_can_block_in_a_synchronous_timer_continuation() {
+        use crate::prims::uv::{self, ffi::*};
+        use crate::tasks::{io_map_task, io_wait, new_promise, promise_result_opt, resolve, sleep};
+
+        extern "C" fn signal(handle: *mut uv_handle_t) {
+            let promise = unsafe { Obj::from_raw(uv_handle_get_data(handle).cast()) };
+            uv::close(handle);
+            uv::in_callback::<TestHost>(|rt| resolve(rt, promise.borrow().raw(), bx(41)));
+        }
+
+        fn delay(rt: &mut Rt<TestHost>, args: &[u64]) -> R<u64> {
+            let result = unsafe { Obj::from_raw(args[0] as O) };
+            sleep(rt, 1)?;
+            Ok(bx(result.borrow().field(0).unbox() + 1) as u64)
+        }
+
+        let _event_loop = TASK_UV_TEST.lock().unwrap();
+        let mut rt = Rt::new(TestHost);
+        rt.prim("delay_timer_result", delay, Own::Decl);
+        let f = named(&mut rt, "delay_timer_result");
+        rt.fns[f as usize].head = Some(DeclHead {
+            name: rt.fns[f as usize].name,
+            params: (0..2).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(),
+            ret: Ty::TObject, ext: None, body: bx(0),
+        }.into());
+        let promise = new_promise(&mut rt);
+        let source = (promise_result_opt().imp)(&mut rt, &[0, promise as u64]).unwrap();
+        let closure = unsafe { alloc_closure(f as usize, 2, 0) };
+        let task = (io_map_task().imp)(&mut rt, &[0, 0, closure as u64, source, bx(0) as u64, 1, 0]).unwrap();
+        let timer = uv::alloc_handle(UV_TIMER);
+        unsafe {
+            assert_eq!(uv_timer_init(uv::uv_loop(), timer), 0);
+            uv_handle_set_data(timer, promise.cast());
+            assert_eq!(uv_timer_start(timer, signal, 1, 0), 0);
+        }
+        assert_eq!((io_wait().imp)(&mut rt, &[0, task, 0]).unwrap(), bx(42) as u64);
+        while uv::run_once(&mut rt).unwrap() {}
+    }
+
+    #[test]
+    fn task_scheduler_sleeps_from_the_current_time() {
+        use crate::prims::uv::{self, ffi::uv_update_time};
+        use std::time::{Duration, Instant};
+
+        let _event_loop = TASK_UV_TEST.lock().unwrap();
+        let mut rt = Rt::new(TestHost);
+        // Leave the cached loop clock behind the current time before starting a new sleep.
+        unsafe { uv_update_time(uv::uv_loop()) };
+        std::thread::sleep(Duration::from_millis(40));
+        let start = Instant::now();
+        crate::tasks::sleep(&mut rt, 25).unwrap();
+        assert!(start.elapsed() >= Duration::from_millis(20));
+        while uv::run_once(&mut rt).unwrap() {}
     }
 
     fn named<H: Host>(rt: &mut Rt<H>, s: &str) -> u32 {
@@ -2471,7 +2535,8 @@ mod tests {
             }
         }
         for trace in [false, true] {
-            for escaped in [false, true] {
+            for (context, persistent) in [(7, false), (ESCAPED_CONTEXT, false), (7, true)] {
+                let escaped = context == ESCAPED_CONTEXT || persistent;
                 for fail in [false, true] {
                     let mut rt = Rt::new(Retaining { calls: 0, fail });
                     rt.trace = trace;
@@ -2499,7 +2564,10 @@ mod tests {
                     let (old, value) = (mk_string("old"), mk_string("new"));
                     inc(old); inc(value);
                     let cell = unsafe { alloc_cell(REF, old, bx(0)) };
-                    unsafe { set_cell_context(cell, if escaped { ESCAPED_CONTEXT } else { 7 }); }
+                    unsafe {
+                        set_cell_context(cell, context);
+                        if persistent { (*cell).rc = 0; }
+                    }
                     let result = rt.call(f, &[cell as u64, value as u64]);
                     assert_eq!(result.is_err(), escaped && fail);
                     if let Ok(result) = result { assert_eq!(result, bx(0) as u64); }
@@ -2507,6 +2575,7 @@ mod tests {
                     unsafe {
                         assert_eq!(*cell_val(cell), if escaped && fail { old } else { value });
                         assert_eq!(cell_context(cell), if escaped { ESCAPED_CONTEXT } else { 7 });
+                        if persistent { (*cell).rc = 1; }
                     }
                     dec(cell);
                     assert!(unsafe { is_exclusive(old) && is_exclusive(value) });
@@ -2745,6 +2814,34 @@ mod tests {
             unsafe { assert_eq!((*value).rc, 2); }
             dec(out);
         }
+        dec(value);
+    }
+
+    #[test]
+    fn override_can_call_the_lean_export_of_an_extern() {
+        fn fallback(rt: &mut Rt<TestHost>, args: &[u64]) -> R<u64> { rt.fallback(args) }
+        let mut rt = Rt::new(TestHost);
+        rt.over("opaque", fallback, Own::Borrow);
+        let f = named(&mut rt, "opaque");
+        rt.fns[f as usize].head = Some(DeclHead {
+            name: rt.fns[f as usize].name,
+            params: vec![Param { x: 0, borrow: true, ty: Ty::Object }],
+            ret: Ty::Object,
+            ext: Some(vec!["exported".into()]),
+            body: bx(0),
+        }.into());
+        let imp = ir(&mut rt, "implementation", 1, vec![Op::Ret { y: 0 }], vec![]);
+        let head = rt.fns[imp as usize].head.as_mut().unwrap();
+        head.params[0].ty = Ty::Object;
+        head.params[0].borrow = false;
+        head.ret = Ty::Object;
+        rt.export(f, imp);
+
+        let value = mk_string("borrowed by the extern");
+        let result = rt.call_borrowing(f, &[value as u64]).unwrap() as O;
+        assert_eq!(result, value);
+        unsafe { assert_eq!((*value).rc, 2); }
+        dec(result);
         dec(value);
     }
 

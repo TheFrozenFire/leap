@@ -1114,9 +1114,32 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_decl_core(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_id: &Syntax, attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers) -> R<Elaborated> {
-        // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
+        self.with_section_vars(vars, |me, var_fvars| {
+            me.elab_decl_with_section_vars(kind, decl, sig, val, unsafe_, vars, decl_id, attr_expose, termination, modifiers, var_fvars)
+        })
+    }
+
+    /// Lean's `runTermElabM` runs the declaration inside the successful
+    /// `withAutoBoundImplicit` pass for its section variables.
+    pub(super) fn with_section_vars<T>(&mut self, vars: &[Var], f: impl FnOnce(&mut Self, Vec<Expr>) -> R<T>) -> R<T> {
+        let auto_implicit = self.m.opts().auto_implicit;
         let (var_fvars, var_autos) = self.elab_section_vars(vars)?;
-        let var_fvars = self.add_auto_bound(var_autos, var_fvars, &mut [])?;
+        let depth = if auto_implicit { var_autos.len() + 1 } else { 0 };
+        self.with_section_depth(depth, |me| {
+            let var_fvars = me.add_auto_bound(var_autos, var_fvars, &mut [])?;
+            f(me, var_fvars)
+        })
+    }
+
+    fn with_section_depth<T>(&mut self, depth: usize, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if depth == 0 {
+            f(self)
+        } else {
+            self.with_inc_rec_depth(|me| me.with_section_depth(depth - 1, f))
+        }
+    }
+
+    fn elab_decl_with_section_vars(&mut self, kind: DeclKind, decl: &Syntax, sig: &Syntax, val: &Syntax, unsafe_: bool, vars: &[Var], decl_id: &Syntax, attr_expose: Option<bool>, termination: super::predef::TerminationHints, modifiers: super::predef::Modifiers, var_fvars: Vec<Expr>) -> R<Elaborated> {
         // `expandDeclId` inside `runTermElabM`: the declaration's own universes after the scope's and those the section
         // variables bound.
         self.add_decl_univs(decl_id)?;
