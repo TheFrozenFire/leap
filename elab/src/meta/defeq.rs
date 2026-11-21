@@ -216,6 +216,8 @@ impl Meta {
             | (self.at_matcher as u64) << 42
             | (self.allow_level_assign as u64) << 43
             | (self.opts.respect_transparency as u64) << 44
+            | (self.opts.respect_transparency_types as u64) << 45
+            | (self.opts.lazy_whnf_core as u64) << 46
     }
     /// Lean's `mkDefEqCacheKey`: the pair in a fixed order, so that `s =?= t` finds `t =?= s`.
     fn defeq_key(&self, t: Expr, s: Expr) -> DefEqKey {
@@ -1732,6 +1734,9 @@ impl Meta {
     /// Lean's `whnfCoreAtDefEq`: whnfCore with `proj := .yesWithDeltaI`, every projection's structure reduced at most at
     /// instances transparency.
     fn whnf_core_defeq(&mut self, e: Expr) -> Expr {
+        if !self.opts.lazy_whnf_core {
+            return self.whnf_core(e);
+        }
         let cfg = self.cfg;
         self.cfg = Cfg { proj_i: true, proj_none: false, proj_yes: false, ..cfg };
         let r = self.whnf_core(e);

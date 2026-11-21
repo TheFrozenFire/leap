@@ -486,6 +486,8 @@ pub struct Opts {
     pub respect_transparency: bool,
     /// `backward.isDefEq.respectTransparency.types`
     pub respect_transparency_types: bool,
+    /// `backward.isDefEq.lazyWhnfCore`
+    pub lazy_whnf_core: bool,
     /// `maxSynthPendingDepth`
     pub max_synth_pending_depth: u32,
     /// `autoImplicit`
@@ -503,8 +505,6 @@ pub struct Opts {
     pub synth_max_heartbeats: u64,
     /// `synthInstance.maxSize`: the largest answer instance search keeps, in instances.
     pub synth_max_size: u32,
-    /// `synthInstance.checkSynthOrder`.
-    pub check_synth_order: bool,
     /// `hygiene`
     pub hygiene: bool,
     /// `tactic.hygienic`
@@ -567,6 +567,7 @@ impl Default for Opts {
         Opts {
             respect_transparency: true,
             respect_transparency_types: true,
+            lazy_whnf_core: true,
             max_synth_pending_depth: 1,
             auto_implicit: true,
             relaxed_auto_implicit: true,
@@ -576,7 +577,6 @@ impl Default for Opts {
             max_heartbeats: 200000,
             synth_max_heartbeats: 20000,
             synth_max_size: 128,
-            check_synth_order: true,
             hygiene: true,
             tactic_hygienic: true,
             simp_trace: false,
@@ -623,6 +623,7 @@ impl Opts {
         match name {
             "backward.isDefEq.respectTransparency" => self.respect_transparency = on,
             "backward.isDefEq.respectTransparency.types" => self.respect_transparency_types = on,
+            "backward.isDefEq.lazyWhnfCore" => self.lazy_whnf_core = on,
             "maxSynthPendingDepth" => self.max_synth_pending_depth = value.parse().expect("maxSynthPendingDepth: number expected"),
             "autoImplicit" => self.auto_implicit = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
@@ -644,7 +645,6 @@ impl Opts {
             "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
             "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
             "synthInstance.maxSize" => self.synth_max_size = value.parse().expect("synthInstance.maxSize: number expected"),
-            "synthInstance.checkSynthOrder" => self.check_synth_order = on,
             "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
             "maxUniverseOffset" => self.max_universe_offset = value.parse().expect("maxUniverseOffset: number expected"),
             "bootstrap.inductiveCheckResultingUniverse" => self.inductive_check_resulting_universe = on,
