@@ -217,12 +217,15 @@ impl<C: Core> Elab<C> {
         if let Some((x, fs)) = self.resolve_local(n)
             && fs.is_empty()
         {
+            self.add_term_info(term, x, None, None, super::info_tree::Elaborator::Anonymous, false);
             return Ok(ResolveSimpId::Expr(x));
         }
         let plain = self.m.st_ref().names.erase_macro_scopes(n);
         match self.resolve_name(n, term.pre(), &[]) {
             Ok(cs) if cs.len() == 1 && cs[0].1.is_empty() => {
                 let e = cs[0].0;
+                self.add_term_info(term, e, None, None, super::info_tree::Elaborator::Anonymous, false);
+                self.check_term_deprecation(term, e, None, true)?;
                 if let Some(c) = self.m.st_ref().const_name(e)
                     && self.is_simproc_decl(c)?
                 {
