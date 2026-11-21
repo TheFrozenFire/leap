@@ -1,5 +1,6 @@
 //! Lean's `MatcherApp` (`Meta/Match/MatcherApp/Basic` and `Transform`): matcher applications taken apart and put
 //! back together, with arguments threaded through their alternatives.
+use crate::meta::kabstract::Occurrences;
 use super::super::Elab;
 use crate::core::Core;
 use crate::env::Kind;
@@ -453,7 +454,7 @@ impl<C: Core> Elab<C> {
         }
         let mut e_abst = e;
         for i in (0..a.discrs.len()).rev() {
-            let ab = self.m.kabstract(e_abst, a.discrs[i])?;
+            let ab = self.m.kabstract(e_abst, a.discrs[i], &Occurrences::All)?;
             e_abst = self.m.st().instantiate1(ab, motive_args[i]);
         }
         let e_eq = self.mk_eq(e_abst, e_abst)?;

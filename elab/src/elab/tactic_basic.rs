@@ -1,5 +1,6 @@
 //! Tactics over hypotheses and the target (Lean's `BuiltinTactic.lean`, `Change.lean` and the
 //! `by_cases`, `exfalso`, `left`/`right` and `funext` macros).
+use crate::meta::kabstract::Occurrences;
 use super::Elab;
 use super::goal::FVarSubst;
 use super::tactic::Goals;
@@ -962,7 +963,7 @@ impl<C: Core> Elab<C> {
             let mut found = false;
             for &(e, _, _) in &args {
                 let e = self.m.instantiate_mvars(e);
-                let a = self.m.with_transparency(T::Reducible, |m| m.kabstract(t, e))?;
+                let a = self.m.with_transparency(T::Reducible, |m| m.kabstract(t, e, &Occurrences::All))?;
                 found |= self.m.st_ref().ex.lbr(a) > 0;
             }
             if found {

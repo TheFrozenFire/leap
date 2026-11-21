@@ -1,6 +1,7 @@
 //! Lean's `match` elaborator (`Elab/Match`): discriminants and the match type, each alternative's patterns
 //! elaborated and turned into dependent-elimination patterns (`ToDepElimPattern`), its right-hand side elaborated,
 //! then the matcher compiled (`matcher.rs`) and applied.
+use crate::meta::kabstract::Occurrences;
 use super::Elab;
 use super::matcher::{AltLhs, DiscrInfo, MkMatcherInput, Pattern};
 use crate::core::Core;
@@ -495,7 +496,7 @@ impl<C: Core> Elab<C> {
         let mut mt = expected;
         let mut is_dep = false;
         for d in discrs.iter().rev() {
-            let body = self.m.kabstract(mt, d.expr)?;
+            let body = self.m.kabstract(mt, d.expr, &Occurrences::All)?;
             if self.m.st_ref().has_loose_bvar(body, 0) {
                 is_dep = true;
             }
@@ -713,7 +714,7 @@ impl<C: Core> Elab<C> {
         let mut t = match_type;
         for &ix in indices.iter().rev() {
             let it = self.m.infer(ix)?;
-            let body = self.m.kabstract(t, ix)?;
+            let body = self.m.kabstract(t, ix, &Occurrences::All)?;
             let name = match self.m.st_ref().get(ix) {
                 E::FVar(x) => {
                     let n = self.m.fdecl(x).name;
