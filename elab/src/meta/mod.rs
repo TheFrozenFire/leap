@@ -160,6 +160,7 @@ pub enum MessagePart {
     ConstName(Name),
     Note(Vec<MessagePart>),
     Hint(String),
+    Goal(Expr),
 }
 
 impl MessagePart {
@@ -176,6 +177,11 @@ impl MessagePart {
                 MessagePart::Hint(s) => {
                     text.push_str("\n\nHint: ");
                     text.push_str(s);
+                }
+                MessagePart::Goal(e) => {
+                    let E::MVar(g) = m.st_ref().get(*e) else { unreachable!("diagnostic goal") };
+                    text.push_str("⊢ ");
+                    text.push_str(&crate::pp::pp(m, m.mdecl(g).ty, 8));
                 }
                 MessagePart::Indent(e) => text.push_str(&format!("\n  {}", crate::pp::pp(m, *e, 8))),
                 MessagePart::TypeMismatch(a, b) => text.push_str(&format!("has type\n  {}\nbut is expected to have type\n  {}", crate::pp::pp(m, *a, 8), crate::pp::pp(m, *b, 8))),
@@ -198,7 +204,7 @@ impl Msg {
                         match part {
                             MessagePart::Text(_) | MessagePart::ConstName(_) | MessagePart::Hint(_) => (),
                             MessagePart::Note(parts) => collect(parts, roots),
-                            MessagePart::Indent(e) => roots.push(*e),
+                            MessagePart::Indent(e) | MessagePart::Goal(e) => roots.push(*e),
                             MessagePart::TypeMismatch(a, b) => roots.extend([*a, *b]),
                         }
                     }
@@ -229,6 +235,13 @@ pub enum LeanThrow {
     ApplyArity(usize),
     ApplyNMismatch(usize),
     ApplyAssigned,
+    ReflAssigned,
+    ReflExpectedEquality,
+    ReflEqualityMismatch,
+    RflExpectedRelation,
+    RflMismatch,
+    RflNoLemma,
+    RflUnsolved { heq: bool },
     ApplyAssignInstance,
     FailedToSynthesize,
     SimpaMismatch,
@@ -293,6 +306,13 @@ impl LeanThrow {
             LeanThrow::ApplyUnification { .. } => "Leap.throwApplyUnification",
             LeanThrow::ApplyArity(_) => "Leap.throwApplyArity",
             LeanThrow::ApplyNMismatch(_) => "Leap.throwApplyNMismatch",
+            LeanThrow::ReflAssigned => "Leap.throwReflAssigned",
+            LeanThrow::ReflExpectedEquality => "Leap.throwReflExpectedEquality",
+            LeanThrow::ReflEqualityMismatch => "Leap.throwReflEqualityMismatch",
+            LeanThrow::RflExpectedRelation => "Leap.throwRflExpectedRelation",
+            LeanThrow::RflMismatch => "Leap.throwRflMismatch",
+            LeanThrow::RflNoLemma => "Leap.throwRflNoLemma",
+            LeanThrow::RflUnsolved { .. } => "Leap.throwRflUnsolved",
             LeanThrow::ApplyAssigned => "Leap.throwApplyAssigned",
             LeanThrow::ApplyAssignInstance => "Leap.throwApplyAssignInstance",
             LeanThrow::FailedToSynthesize => "Lean.Meta.throwFailedToSynthesize",
@@ -398,6 +418,7 @@ pub enum Ex {
     AbortTerm,
     /// Stop the current tactic sequence after logging errors (Lean’s `throwAbortTactic`).
     AbortTactic,
+    Internal(crate::elab::lean_meta::InternalException),
 }
 
 pub type R<T> = Result<T, Ex>;

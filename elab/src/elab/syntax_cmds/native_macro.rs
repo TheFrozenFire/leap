@@ -38,6 +38,7 @@ pub enum Tmpl {
 /// A macro the module declared, of syntax kind `kind`: its alternatives, tried in order.
 #[derive(Clone, Debug)]
 pub struct NativeMacro {
+    pub decl: Name,
     pub kind: Name,
     pub alts: Vec<(Pat, Tmpl)>,
 }
