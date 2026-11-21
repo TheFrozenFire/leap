@@ -2118,12 +2118,15 @@ pub fn native_env(args: &[String]) {
 }
 
 /// Take what stock's `.olean` of `module` exports to the persistent extensions without records, for a stand-in.
-pub fn stand_in_entries<C: Core>(module: &str) -> Result<(), String> {
+pub fn stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result<(), String> {
     let Some(meta) = Meta::<C>::get() else { return Ok(()) };
     if !file_build() {
         return Ok(());
     }
-    env::add_stand_in_entries(&mut meta.rt, module)
+    let saved = std::mem::replace(&mut meta.rt.host.elab, e);
+    let result = env::add_stand_in_entries(&mut meta.rt, module);
+    meta.rt.host.elab = saved;
+    result
 }
 
 /// A file build's imports for the meta layer (the dependencies' modules its project imports; `run` reads them from
