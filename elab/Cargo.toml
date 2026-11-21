@@ -21,6 +21,7 @@ memmap2 = "0.9"
 bytemuck = { version = "1", features = ["derive"] }
 smallvec = "1"
 mimalloc = { version = "0.1", default-features = false }
+libmimalloc-sys = { version = "0.1", default-features = false }
 libc = "0.2"
 lean-rt = { path = "lean-rt" }
 lean-native = { path = "lean-native" }
@@ -28,6 +29,7 @@ leap-kernel = { path = "../kernel" }
 
 [build-dependencies]
 blake3 = "1"
+cc = "1"
 
 [profile.release]
 debug = 1
