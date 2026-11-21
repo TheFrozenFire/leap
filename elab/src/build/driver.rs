@@ -952,7 +952,7 @@ fn stand_in(cx: &mut Cx, m: &str, stock: usize, visibility: &str, start: usize, 
         let r = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(l)).unwrap_or_else(|e| panic!("stock's record: {e}"));
         meta.add_held_entry(&r);
     }
-    crate::elab::lean_meta::stand_in_entries::<crate::meta::Meta>(m)?;
+    crate::elab::lean_meta::stand_in_entries(&mut cx.e, m)?;
     cx.export.add(m.to_string(), parse);
     Ok(())
 }
