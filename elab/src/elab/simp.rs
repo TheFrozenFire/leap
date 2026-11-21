@@ -2531,10 +2531,10 @@ impl<C: Core> Elab<C> {
                         let t = self.m.info().simp_set(set).expect("the set").thm(i);
                         (t.origin, t.inv, t.proof, t.perm, t.rfl, t.scope, t.erased)
                     };
-                    let rfl = self.rfl_or_backward(rfl, LocalProof::Const(proof));
+                    let defeq_rewrite = self.rfl_or_backward(rfl, LocalProof::Const(proof));
                     // The call's erasures are the first theorem set's, which holds the base simp set.
                     let erased = erased || (ctx.base == Some(set) && ctx.erased.contains(&super::simp_stats::OriginId::Decl(origin, inv)));
-                    if erased || (rfl_only && !rfl) {
+                    if erased || (rfl_only && !defeq_rewrite) {
                         continue;
                     }
                     if let Some(ns) = scope
@@ -2554,7 +2554,10 @@ impl<C: Core> Elab<C> {
                     self.simp_last_unify_failed = false;
                     let o = super::simp_stats::Origin::Decl { name: origin, post, inv };
                     self.record_tried_simp_theorem(ctx, &o);
-                    if let Some(r) = self.try_theorem_with_arity(ctx, e, LocalProof::Const(proof), perm, rfl, arity)? {
+                    if let Some(r) = self.try_theorem_with_arity(ctx, e, LocalProof::Const(proof), perm, defeq_rewrite, arity)? {
+                        if rfl_only && !rfl {
+                            self.trace_backward_rewrite(&o, e)?;
+                        }
                         self.record_unindexed_match(ctx, e, post, Some(set), i, &o, LocalProof::Const(proof))?;
                         self.record_simp_theorem(ctx, o);
                         return Ok(Some(r));
@@ -2567,12 +2570,15 @@ impl<C: Core> Elab<C> {
                         let t = &ctx.local[i as usize];
                         (t.proof, t.perm, t.rfl, t.origin.clone())
                     };
-                    let rfl = self.rfl_or_backward(rfl, proof);
-                    if rfl_only && !rfl || self.origin_erased(ctx, &origin) {
+                    let defeq_rewrite = self.rfl_or_backward(rfl, proof);
+                    if rfl_only && !defeq_rewrite || self.origin_erased(ctx, &origin) {
                         continue;
                     }
                     self.record_tried_simp_theorem(ctx, &origin);
-                    if let Some(r) = self.try_theorem_with_arity(ctx, e, proof, perm, rfl, arity)? {
+                    if let Some(r) = self.try_theorem_with_arity(ctx, e, proof, perm, defeq_rewrite, arity)? {
+                        if rfl_only && !rfl {
+                            self.trace_backward_rewrite(&origin, e)?;
+                        }
                         self.record_unindexed_match(ctx, e, post, None, i, &origin, proof)?;
                         self.record_simp_theorem(ctx, origin);
                         return Ok(Some(r));
@@ -2581,6 +2587,28 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(None)
+    }
+
+    fn trace_backward_rewrite(&mut self, origin: &super::simp_stats::Origin, e: Expr) -> R<()> {
+        use super::simp_stats::Origin;
+
+        let class = "Meta.Tactic.simp.backwardDefEq";
+        if !self.trace_enabled(class)? {
+            return Ok(());
+        }
+        let mut parts = vec![TracePart::Text("used `[backward_defeq]` theorem ")];
+        match *origin {
+            Origin::Decl { name, post, inv } => {
+                if !post { parts.push(TracePart::Text("↓ ")); }
+                if inv { parts.push(TracePart::Text("← ")); }
+                parts.push(TracePart::ConstName(name));
+            }
+            Origin::Fvar(id) => parts.push(TracePart::Expr(self.m.st().fvar(id))),
+            Origin::Stx { ref stx, .. } => parts.push(TracePart::Syntax(stx)),
+            Origin::Other(name) => parts.push(TracePart::Name(name)),
+        }
+        parts.extend([TracePart::Text(" to rewrite"), TracePart::Indent(e)]);
+        self.capture_trace(class, &parts)
     }
 
     fn simp_matches<T: crate::meta::discr::MatchTree>(&mut self, ctx: &SimpCtx, trie: &T, e: Expr) -> R<Vec<(T::Value, u32)>> {
@@ -3051,7 +3079,8 @@ impl<C: Core> Elab<C> {
         }
         if let Some(tac) = ctx.disch.clone() {
             // Lean's `tacticToDischarge`: the tactic on a goal of the side condition.
-            let g = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
+            let tag = self.m.n("simp.discharger");
+            let g = self.m.new_mvar_named(ty, crate::meta::MKind::SyntheticOpaque, tag);
             let mut gs = vec![self.mvar_id(g)];
             let lctx = self.m.lctx();
             let ok = self.backtracking(&mut gs, |me, gs| {
