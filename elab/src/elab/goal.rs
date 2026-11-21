@@ -78,7 +78,7 @@ impl<C: Core> Elab<C> {
     /// ordinary `let` values and every declaration's type contribute dependencies.
     pub(super) fn decl_depends_on(&mut self, y: u32, x: u32) -> bool {
         let d = self.m.fdecl(y);
-        let (t, v) = (d.ty, if d.nondep { None } else { d.val });
+        let (t, v) = (d.ty, d.visible_value());
         self.expr_depends_on(t, x) || v.is_some_and(|v| self.expr_depends_on(v, x))
     }
 

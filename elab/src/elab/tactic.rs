@@ -568,7 +568,7 @@ impl<C: Core> Elab<C> {
             return self.tac_cbv(stx, goals);
         }
         if k == kk.tactic_decide_cbv {
-            return self.tac_decide_cbv(goals);
+            return self.tac_decide_cbv(stx, goals);
         }
         if k == kk.tactic_rotate_left || k == kk.tactic_rotate_right {
             return self.tac_rotate(stx, goals, k == kk.tactic_rotate_left);

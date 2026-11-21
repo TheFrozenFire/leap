@@ -844,9 +844,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `cbv (at loc)?` (`evalCbv`): each location evaluated in its own run, at `*` the target and the
     /// hypotheses `getNondepPropHyps` gives.
     pub(super) fn tac_cbv(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        if self.scope_option("cbv.warning").as_deref() == Some("true") {
-            return err("cbv: the `cbv.warning` option is not supported natively yet");
-        }
+        self.cbv_usage_warning(stx, "cbv")?;
         let cbv = self.cbv_new()?;
         let loc = self.expand_location(&stx.arg(1));
         let wildcard = if matches!(loc, super::location::Location::Wildcard) {
@@ -859,6 +857,15 @@ impl<C: Core> Elab<C> {
             Some(x) => el.cbv_at_local(&cbv, x, gs),
             None => el.cbv_at_target(&cbv, gs),
         }, |_, _| err("`cbv` failed"))
+    }
+
+    /// The warning the `cbv.warning` option enables.
+    fn cbv_usage_warning(&mut self, stx: &Syntax, tactic: &str) -> R<()> {
+        if self.scope_option("cbv.warning").as_deref() != Some("true") {
+            return Ok(());
+        }
+        let msg = format!("The `{tactic}` usage warning option is enabled. Disable it by setting `set_option cbv.warning false`.");
+        self.log_at(stx, super::log::Severity::Warning, msg.into())
     }
 
     fn cbv_at_target(&mut self, cbv: &Cbv, goals: &mut Goals) -> R<()> {
@@ -884,10 +891,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `decide_cbv` (`evalDecideCbv`): `of_decide_eq_true` applied, then `cbvDecideGoal`.
-    pub(super) fn tac_decide_cbv(&mut self, goals: &mut Goals) -> R<()> {
-        if self.scope_option("cbv.warning").as_deref() == Some("true") {
-            return err("cbv: the `cbv.warning` option is not supported natively yet");
-        }
+    pub(super) fn tac_decide_cbv(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        self.cbv_usage_warning(stx, "decide_cbv")?;
         let cbv = self.cbv_new()?;
         self.main_goal(goals)?;
         let mut gs = vec![goals[0]];

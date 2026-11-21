@@ -389,7 +389,7 @@ impl<C: Core> Elab<C> {
         let hname = h.ident_name().map(|n| self.m.st_ref().names.display(n).to_string()).unwrap_or_default();
         let x = self.elab_term(&h, None, true, true)?;
         let E::FVar(x) = self.m.st_ref().get(x) else { return err(format!("Hypothesis `{hname}` not found")) };
-        let (ty, val) = (self.m.fdecl(x).ty, self.m.fdecl(x).val);
+        let (ty, val) = (self.m.fdecl(x).ty, self.m.fdecl(x).visible_value());
         let ty_part = stx.arg(2);
         if ty_part.nargs() == 2 {
             let kind = Self::guard_match_kind(&ty_part.arg(0))?;

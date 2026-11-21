@@ -59,7 +59,7 @@ impl<C: Core> Elab<C> {
         };
         for &x in &locals {
             let d = self.m.fdecl(x);
-            let (ty, value) = (d.ty, if d.nondep { None } else { d.val });
+            let (ty, value) = (d.ty, d.visible_value());
             remove_deps(self, ty, &mut candidates);
             if let Some(value) = value {
                 remove_deps(self, value, &mut candidates);
