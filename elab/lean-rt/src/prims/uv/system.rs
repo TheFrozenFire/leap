@@ -6,7 +6,7 @@ use crate::obj::*;
 use crate::prims::array::mk_array;
 use crate::prims::io::{ok, some, unit};
 use crate::prims::string::mk_string_from_bytes;
-use crate::prims::sys::{new_promise, resolve};
+use crate::tasks::{new_promise, resolve};
 use crate::typed::Erased;
 use libc::c_char;
 use std::ffi::{CStr, CString};
