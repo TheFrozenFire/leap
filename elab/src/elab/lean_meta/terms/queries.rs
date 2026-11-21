@@ -306,16 +306,17 @@ fn fvar_hashmap_get<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(fvar_hashmap_find(map, key).map_or(bx(0), |value| some(value).into_raw()) as u64)
 }
 
-fn fvar_hashmap_get_default<C: Core>(_: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    let (map, key, default) = unsafe { (arg(a, 0), arg(a, 1), arg(a, 2)) };
-    Ok(fvar_hashmap_find(map, key).unwrap_or(default).to_owned().into_raw() as u64)
+lean_rt::prim! {
+    fn fvar_hashmap_get_default[C: Core](_rt: H<C>, map: Ref, key: Ref, default: Ref) -> Obj {
+        Ok(fvar_hashmap_find(map, key).unwrap_or(default).to_owned())
+    }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over("Std.DHashMap.Internal.Raw₀.Const.get?._at_.Lean.Compiler.LCNF.getType.spec_0._redArg", fvar_hashmap_get, Own::Borrow);
     if std::env::var_os("LEAP_AB_BRANCH_HASH_LOOKUP").is_some() {
-        rt.over("Std.DHashMap.Internal.Raw₀.Const.getD._at_.Lean.Compiler.LCNF.UnreachableBranches.findVarValue.spec_0._redArg",
-            fvar_hashmap_get_default, Own::Borrow);
+        rt.over_typed("Std.DHashMap.Internal.Raw₀.Const.getD._at_.Lean.Compiler.LCNF.UnreachableBranches.findVarValue.spec_0._redArg",
+            fvar_hashmap_get_default::<C>());
     }
     rt.over("Lean.Expr.isAppOfArity", |rt, a| app_of_arity(rt, a, false), Own::Borrow);
     rt.over("Lean.Expr.isAppOfArity'", |rt, a| app_of_arity(rt, a, true), Own::Borrow);
