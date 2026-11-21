@@ -4,6 +4,28 @@ use crate::expr::{BI, Expr};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
+pub(super) fn begin_profile<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::R<()> {
+    let f = super::fun(rt, "Leap.beginFrontendProfile");
+    let opts = env::State(options::header(rt)?);
+    let result = rt.call_borrowing(f, &[opts.0 as u64, bx(0) as u64])?;
+    env::est_value(rt, result as O, "start the frontend profile").map(dec)
+}
+
+pub(crate) fn finish_profile<C: Core>(elab: &mut Elab<C>, name: &str) -> Result<(), String> {
+    let Some(meta) = Meta::<C>::get() else { return Ok(()) };
+    let rt = &mut meta.rt;
+    let caller = std::mem::replace(&mut rt.host.elab, elab);
+    let result = (|| {
+        let opts = env::State(options::caller(rt)? as O);
+        let name = env::State(mk_string(name));
+        let f = super::fun(rt, "Leap.finishFrontendProfile");
+        let result = rt.call_borrowing(f, &[name.0 as u64, opts.0 as u64, bx(0) as u64])?;
+        env::est_value(rt, result as O, "export the frontend profile").map(dec)
+    })();
+    rt.host.elab = caller;
+    result.map_err(|Trap(message)| message)
+}
+
 #[derive(Default)]
 pub(in crate::elab) struct Traces(Option<Box<Captured>>);
 

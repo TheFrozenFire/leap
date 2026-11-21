@@ -24,6 +24,7 @@ pub(in crate::elab) use kernel_exception::log_refusal as log_kernel_refusal;
 mod meters;
 mod messages;
 pub(super) mod traces;
+pub(crate) use traces::finish_profile;
 pub(super) use options::SavedOptions;
 
 pub(crate) use messages::StructuredMessage;
@@ -1850,6 +1851,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
         .and_then(|()| rt.call(rt.host.fns.set_file, &[mk_string(file) as u64, source as u64, bx(0) as u64]))
         .and_then(|out| env::est_value(rt, out as O, "the module's file").map(dec))
         .and_then(|()| options::prepare_import(rt, settings))
+        .and_then(|()| traces::begin_profile(rt))
         .and_then(|()| env::run_initializers(rt, e.module))
         .and_then(|()| env::environment(rt, e.module))
         // The linters of the module's imports (`Leap.scopeLinters`).

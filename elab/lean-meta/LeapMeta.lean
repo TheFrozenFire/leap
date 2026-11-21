@@ -7,6 +7,7 @@ import all Lean.Meta.Tactic.Apply
 import all Lean.Environment
 import all Lean.Elab.StructInst
 import Lean.Meta.PPBinder
+import Lean.Util.ProfilerServer
 public import Lean.Compiler.LCNF.Internalize
 public import Lean.Compiler.Options
 public import Lean.Elab.PreDefinition.Structural.Eqns
@@ -537,6 +538,53 @@ structure Out (α : Type) where
   own where it ran the code. -/
   infoTrees : Array Elab.InfoTree
 
+private structure FrontendProfile where
+  startTime : Float
+  opts : Options
+  traces : Array TraceState := #[{}]
+
+private initialize frontendProfile : IO.Ref (Option FrontendProfile) ← IO.mkRef none
+
+/-- Start the trace snapshots of a file build with its input options. -/
+def beginFrontendProfile (opts : Options) : IO Unit := do
+  let startTime := (← IO.monoNanosNow).toFloat / 1e9
+  frontendProfile.set (some { startTime, opts })
+
+/-- Keep the timed trace paths and format the optional message text while its elaboration context is live. -/
+private partial def freezeProfileMessage (pp : Bool) (ctx : Option MessageDataContext) :
+    MessageData → BaseIO MessageData
+  | .withContext ctx msg => freezeProfileMessage pp (some ctx) msg
+  | .trace data msg children => do
+    let msg ← if pp && data.startTime != 0 then
+      pure <| MessageData.ofFormat (← msg.format ctx)
+    else pure .nil
+    return .trace data msg (← children.mapM (freezeProfileMessage pp ctx))
+  | _ => pure .nil
+
+private def captureFrontendTrace (state : TraceState) : BaseIO Unit := do
+  unless state.traces.isEmpty do
+    if let some profile ← frontendProfile.get then
+      let pp := trace.profiler.output.pp.get profile.opts
+      let traces : Array TraceElem ← state.traces.toArray.mapM fun t => do
+        let msg ← freezeProfileMessage pp none t.msg
+        pure { ref := .missing, msg }
+      frontendProfile.modify fun capture => capture.map fun p =>
+        { p with traces := p.traces.push { state with traces := traces.toPArray' } }
+
+/-- Export the module's timed trace data as the frontend does. -/
+def finishFrontendProfile (name : String) (finalOpts : Options) : IO Unit := do
+  let some profile ← frontendProfile.get | return
+  frontendProfile.set none
+  let output := trace.profiler.output.get? profile.opts
+  let serve := trace.profiler.serve.get finalOpts
+  if output.isNone && !serve then return
+  let data ← Firefox.Profile.export name profile.startTime profile.traces profile.opts
+  let json := Json.compress (toJson data)
+  if let some path := output then
+    IO.FS.writeFile ⟨path⟩ json
+  else
+    Firefox.Profile.serve json
+
 /-- Run `x` in the frame `s`: every exception it throws caught with the states it leaves, its traces messages as
 Lean's command makes them (`addTraceAsMessages`), its message log returned to the caller, its declaration name
 generator the native elaborator's again. -/
@@ -557,6 +605,7 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
     st |>.toBaseIO
   match r with
   | .ok (((result, ts), ms), cs) =>
+    captureFrontendTrace cs.traceState
     setAuxDeclNGen cs.auxDeclNGen
     commitMessages initial cs.messages
     return {
@@ -1117,6 +1166,7 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
   match ← (run.run ctx |>.run st).toBaseIO with
   | .ok (false, _) => return none
   | .ok (true, st) =>
+    captureFrontendTrace st.traceState
     commitMessages initial st.messages
     -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
     let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes
