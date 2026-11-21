@@ -795,14 +795,24 @@ impl<C: Core> Elab<C> {
         Ok(self.m.st().app(r?, e))
     }
 
+    /// Lean's `mkEqSymm`, whose AppBuilder reduces the proof type at default transparency.
     pub(super) fn mk_eq_symm(&mut self, h: Expr) -> R<Expr> {
-        let t = self.m.infer(h)?;
-        let t = self.m.whnf_r(t);
-        let (_, args) = self.m.st().app_args(t);
-        let u = self.m.get_level(args[0])?;
-        let c = self.n("Eq.symm");
-        let c = self.m.st().cnst(c, &[u]);
-        Ok(self.m.st().apps(c, &[args[0], args[1], args[2], h]))
+        let refl = self.m.n("Eq.refl");
+        if self.m.st_ref().head_const(h) == Some(refl) {
+            return Ok(h);
+        }
+        let ty = self.m.infer(h)?;
+        let ty = self.whnf_d(ty);
+        let Some((alpha, lhs, rhs)) = self.eq_args(ty) else {
+            return self.throw_msg(crate::md![
+                "AppBuilder for `Eq.symm`, equality proof expected",
+                MsgData::indent_expr(h),
+                "\nhas type",
+                MsgData::indent_expr(ty),
+            ]);
+        };
+        let u = self.m.get_level(alpha)?;
+        Ok(self.mk_const_app("Eq.symm", &[u], &[alpha, lhs, rhs, h]))
     }
 
     /// `fun (x : α) (h : lhs = x) => t[x]` for `t` with a loose bound variable.

@@ -396,18 +396,20 @@ impl<C: Core> Elab<C> {
         self.m.st().instantiate1(ab, v)
     }
 
+    /// Lean's `Expr.eq?`: the type and sides of a direct equality application.
+    pub(super) fn eq_args(&self, t: Expr) -> Option<(Expr, Expr, Expr)> {
+        let st = self.m.st_ref();
+        let E::App(ab, rhs) = st.get(t) else { return None };
+        let E::App(a, lhs) = st.get(ab) else { return None };
+        let E::App(head, ty) = st.get(a) else { return None };
+        st.is_const_of(head, self.m.k().eq).then_some((ty, lhs, rhs))
+    }
+
     /// Lean's `matchEq?`: recognize an equation directly, or reduce using the caller's transparency.
     pub(super) fn match_eq(&mut self, t: Expr) -> Option<(Expr, Expr, Expr)> {
-        let eq_args = |el: &Self, t| {
-            let st = el.m.st_ref();
-            let E::App(ab, rhs) = st.get(t) else { return None };
-            let E::App(a, lhs) = st.get(ab) else { return None };
-            let E::App(head, ty) = st.get(a) else { return None };
-            st.is_const_of(head, el.m.k().eq).then_some((ty, lhs, rhs))
-        };
-        eq_args(self, t).or_else(|| {
+        self.eq_args(t).or_else(|| {
             let t = self.m.whnf(t);
-            eq_args(self, t)
+            self.eq_args(t)
         })
     }
 
