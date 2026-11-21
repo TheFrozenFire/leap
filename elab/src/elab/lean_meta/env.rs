@@ -6,7 +6,7 @@ use super::{MetaHost, owned};
 use super::handles::expr;
 use super::syntax::{lean_name, native_name};
 use crate::core::Core;
-use crate::env::{Hints, Kind};
+use crate::env::{Const, Hints, Kind};
 use crate::name::Name;
 use lean_rt::images::Images;
 use lean_rt::interp::{Own, Prim, R, Rt, trap};

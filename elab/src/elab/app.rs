@@ -423,6 +423,7 @@ impl<C: Core> Elab<C> {
             pending: self.pending.clone(),
             level_errors: self.level_errors.clone(),
             synth: self.synth.clone(),
+            synth_refs: self.synth_refs.clone(),
             level_names: self.level_names.clone(),
             let_recs: self.let_recs_to_lift[base.let_recs..].to_vec(),
             next_param_idx: self.next_param_idx,
