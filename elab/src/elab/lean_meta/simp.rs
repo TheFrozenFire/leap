@@ -1138,6 +1138,7 @@ fn callback_in<C: Core>(rt: &mut Rt<H<C>>, f: O, e: &Rc<SimpEnv>, ctx: *mut Simp
     let sctx2 = unsafe {
         let s = copy_ctor(sctx);
         *(ctor_scalar(s, 10, 4) as *mut u32) = depth;
+        *ctor_scalar(s, 10, 8) = (*ctx).in_dsimp.into();
         s
     };
     let arg = expr(&mut rt.host, root).into_raw();
