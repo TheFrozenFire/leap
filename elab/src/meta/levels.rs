@@ -233,8 +233,14 @@ impl Meta {
             }
             let n = ps.len();
             for p in ps {
+                let start = self.postponed.len();
                 if !self.is_level_defeq(p.lhs, p.rhs)? {
                     return Ok(false);
+                }
+                if let Some(origin) = p.origin {
+                    for entry in &mut self.postponed[start..] {
+                        entry.origin = Some(origin.clone());
+                    }
                 }
             }
             if self.postponed.len() >= n {

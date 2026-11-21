@@ -2465,9 +2465,8 @@ fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, rec: &super::Logged) -> R<
 /// Cache the `RecordEntry`s Lean code gave with the logged record `id`, their terms outliving the declaration (the
 /// module's later declarations and its export read them).
 pub(super) fn cache_record_entries<C: Core>(rt: &mut Rt<H<C>>, id: u64, entries: super::frame::Owned) -> R<()> {
-    super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(entries.0) }, Ref::scalar(0))?;
-    inc(entries.0);
-    if let Some(old) = rt.host.exts.record_entries.insert(id, entries.0) {
+    let lasting = realize::owned(rt, entries.0)?;
+    if let Some(old) = rt.host.exts.record_entries.insert(id, lasting) {
         dec(old);
     }
     Ok(())
@@ -2915,8 +2914,6 @@ pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: O, idxs: &[usize]) -> R<()> {
     let v = exts_version(env_exts(env)?)?;
     for &i in idxs {
         let s = rt.host.exts.versions[v - 1][&i].0;
-        let previous = if rt.host.exts.carried.contains(&i) { rt.host.exts.base.get(&i).map(|s| s.0).unwrap_or(bx(0)) } else { bx(0) };
-        super::handles::make_lasting(&mut rt.host, unsafe { Ref::from_raw(s) }, unsafe { Ref::from_raw(previous) })?;
         install_state(rt, i, State::retain(s))?;
         rt.host.exts.carried.insert(i);
     }
