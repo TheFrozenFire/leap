@@ -309,13 +309,18 @@ pub(super) fn with_core<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: O, 
     super::frame::take_macro_scope(state);
     // In the environment of the caller's Core state.
     let env = unsafe { ctor_get(*cell_val(state), 0) };
-    env::select_constants_epoch(rt, env);
+    let engine = env::engine_environment(env);
+    if engine {
+        env::select_constants_epoch(rt, env);
+    }
     let exporting = rt.host.elab().replace_exporting(env::exporting(env));
     let caller = super::messages::Caller::Core(state);
     let scope = (rt.host.message_scope != Some(caller)).then(|| super::messages::enter(rt, caller));
     let outer_frames = std::mem::take(&mut rt.host.exts.frames_epoch);
     let result = super::overlay::with(rt, env, |rt| with_native(rt, opts, |rt| f(rt.host.elab())));
-    env::adopt_frames_epoch(rt, state);
+    if engine {
+        env::adopt_frames_epoch(rt, state);
+    }
     rt.host.exts.frames_epoch = outer_frames;
     let messages = scope.map(|s| super::messages::leave(rt, s)).transpose();
     rt.host.elab().set_exporting(exporting);

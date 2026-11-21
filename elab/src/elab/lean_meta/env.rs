@@ -1088,7 +1088,7 @@ fn env_constants(env: O) -> O {
 }
 
 /// Whether the environment's constants use the engine's map.
-fn engine_environment(env: O) -> bool {
+pub(super) fn engine_environment(env: O) -> bool {
     let constants = env_constants(env);
     !is_scalar(constants) && unsafe { tag(constants) == EXTERNAL && external_kind(constants) == K_CONSTS }
 }
