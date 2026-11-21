@@ -1110,8 +1110,7 @@ impl<C: Core> Elab<C> {
         goals.remove(0);
         let res = self.with_tactic_info(stx, self.k.tactic_calc, goals, |me, goals| {
             let steps = me.calc_steps(stx)?;
-            let run = |me: &mut Self| me.with_synthesize(|me| me.calc_tactic_value(&steps, target, tag));
-            let val = if me.tactic_recover { run(me) } else { me.without_err_to_sorry(run) }?;
+            let val = me.run_term_elab(Postpone::No, |me| me.calc_tactic_value(&steps, target, tag))?;
             let holes = me.collect_goal_holes(val, mark, tag, suffix, false)?;
             goals.splice(0..0, holes);
             Ok(val)
