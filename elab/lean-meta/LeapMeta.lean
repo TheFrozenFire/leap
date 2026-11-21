@@ -2350,7 +2350,8 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
       toJson [r.pos.line, r.pos.column, r.charUtf16, r.endPos.line, r.endPos.column, r.endCharUtf16]
     let old := declRangeExt.toPersistentEnvExtension.getState (asyncMode := .local) env₀
     for (n, r) in (declRangeExt.toPersistentEnvExtension.getState (asyncMode := .local) env).toList do
-      unless old.contains n do
+      unless (old.find? n).any (fun previous =>
+          decide (previous.range = r.range) && decide (previous.selectionRange = r.selectionRange)) do
         out := out.push (record [("declRanges", nameToJson n), ("range", rangeJson r.range),
           ("selection", rangeJson r.selectionRange)], #[recordEntry declRangeExt.name (n, r)])
   if changed.contains aliasExtension.name then

@@ -984,7 +984,7 @@ def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Uni
   -- A declaration's source ranges (`addDeclarationRanges`): line, column and UTF-16 column of the start and the end.
   let rangeJson (r : DeclarationRange) : Json :=
     toJson [r.pos.line, r.pos.column, r.charUtf16, r.endPos.line, r.endPos.column, r.endCharUtf16]
-  for (decl, r) in declRangeExt.toPersistentEnvExtension.getModuleEntries env i do
+  for (decl, r) in declRangeExt.toPersistentEnvExtension.getModuleEntries env i (level := .server) do
     o.emit [("declRanges", nameToJson decl), ("range", rangeJson r.range), ("selection", rangeJson r.selectionRange)]
   for e in Meta.instanceExtension.ext.getModuleEntries env i do
     let (scope, e) := scopeOf e
