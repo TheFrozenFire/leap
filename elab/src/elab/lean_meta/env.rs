@@ -1183,7 +1183,7 @@ fn set_state_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O, epoch: usize) {
 
 /// A Lean frame the native elaborator ran ended with environment `env` (borrowed, its `Out.env`).
 pub(super) fn frame_ended<C: Core>(rt: &mut Rt<H<C>>, env: O) {
-    let seen = env_epoch(env);
+    let seen = select_constants_epoch(rt, env);
     if seen > rt.host.exts.frames_epoch {
         rt.host.exts.frames_epoch = seen;
     }
@@ -1200,15 +1200,21 @@ pub(super) fn adopt_frames_epoch<C: Core>(rt: &mut Rt<H<C>>, state_ref: O) {
     }
 }
 
-/// The constants Lean code added after constants epoch `epoch0` that environment `env` (borrowed), the one a command
-/// ends with, does not see: the command dropped them with the environment it added them to (`withoutModifyingEnv`,
-/// as `#eval` does with its `_eval`). They leave the meta layer's caches.
-pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R<Vec<Name>> {
+/// Select the constants branch of `env` for native work and any Lean frames it enters.
+pub(super) fn select_constants_epoch<C: Core>(rt: &mut Rt<H<C>>, env: O) -> usize {
     let seen = env_epoch(env);
     if rt.host.exts.current_epoch != seen {
         rt.host.exts.current_epoch = seen;
         rt.host.exts.envs.clear();
     }
+    seen
+}
+
+/// The constants Lean code added after constants epoch `epoch0` that environment `env` (borrowed), the one a command
+/// ends with, does not see: the command dropped them with the environment it added them to (`withoutModifyingEnv`,
+/// as `#eval` does with its `_eval`). They leave the meta layer's caches.
+pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: O) -> R<Vec<Name>> {
+    let seen = select_constants_epoch(rt, env);
     if rt.host.exts.epoch == epoch0 {
         return Ok(Vec::new());
     }
