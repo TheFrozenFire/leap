@@ -257,6 +257,9 @@ impl Meta {
             self.xcands.clear();
             self.synth.clear_scope_caches();
         }
+        if matches!(r, crate::record::Record::UnificationHint { .. }) {
+            self.unification_hints_changed();
+        }
         if let Some(local) = local {
             self.set_local_instances(&local);
         }
@@ -316,6 +319,7 @@ impl Meta {
         self.import_all_modules = modules.view(&visible).into_iter()
             .filter_map(|(n, _)| (n != module && visible.private(modules.index(n).expect("visible module"))).then_some(n)).collect();
         self.info.module_view(&self.st.names, modules, &visible);
+        self.environment_generation += 1;
         self.visible = Some(visible);
         self.inst_trie = std::mem::take(&mut self.info.inst_trie);
         self.prepare_instance_indexes();

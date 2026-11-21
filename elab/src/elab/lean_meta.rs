@@ -571,6 +571,7 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
         // the entries it exports), and so does one without a persistent part; except one whose module states take
         // the module's records (`env::catch_up`), whose entries come back that way. Those with records give the
         // native elaborator theirs first (`newRecords`, which reads the entries `env0` had).
+        let hints = taken.iter().any(|(n, _, _)| n == overlay::UNIFICATION_HINT_EXTENSION);
         let mut replayed = Vec::new();
         let mut carried = if file_build() {
             let mut idxs: Vec<usize> = rest.iter().map(|c| c.2).collect();
@@ -592,17 +593,36 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
             o
         }).collect::<Vec<_>>()));
         inc(env1);
-        let out = rt.call(rt.host.fns.new_records, &[env0_root.argument(rt, rt.host.fns.new_records, 0), env1 as u64,
-            names.argument(rt, rt.host.fns.new_records, 2), bx(0) as u64]).map_err(tr)? as O;
-        let arr = ctor_get(out, 0);
+        let out = env::State(rt.call(rt.host.fns.new_records, &[env0_root.argument(rt, rt.host.fns.new_records, 0), env1 as u64,
+            names.argument(rt, rt.host.fns.new_records, 2), bx(0) as u64]).map_err(tr)? as O);
+        let arr = ctor_get(out.0, 0);
         // A local attribute changes the scoped state without producing a persistent entry. No
         // record will replay that change. Keep the state until the corresponding scope pops.
+        let mut registered_hints = 0;
         for i in 0..array_size(arr) {
             let entries = ctor_get(array_get(arr, i), 1);
             for j in 0..array_size(entries) {
                 let ext = name_string(ctor_get(array_get(entries, j), 0));
                 replayed.retain(|(name, _)| *name != ext);
+                registered_hints += usize::from(ext == overlay::UNIFICATION_HINT_EXTENSION);
             }
+        }
+        if hints {
+            let views = overlay::hint_scope_views(rt, env0, env1).map_err(tr)?;
+            let e = rt.host.elab();
+            let after = e.m.info().unification_hints.entries.len() + registered_hints;
+            let depth = e.scopes.len();
+            for (i, view) in views {
+                let scope = if i == depth { &mut e.scope } else if let Some(outer) = e.scopes.get_mut(i) {
+                    &mut outer.saved
+                } else {
+                    continue;
+                };
+                scope.unification_hint_scope = std::rc::Rc::new(vec![crate::info::UnificationHintScope {
+                    after, action: crate::info::UnificationHintAction::View(std::rc::Rc::new(view)),
+                }]);
+            }
+            e.m.set_unification_hint_scope(&e.scope.unification_hint_scope);
         }
         carried.extend(replayed.into_iter().map(|(_, idx)| idx));
         env::carry(rt, env1, &carried).map_err(tr)?;
@@ -612,7 +632,6 @@ fn take_up_environment<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::State
             inc(entries);
             LeanRecord { record: str_ref(ctor_get(pair, 0)).to_string(), entries: frame::Owned(entries) }
         }).collect();
-        dec(out);
         Ok(recs)
     }
 }

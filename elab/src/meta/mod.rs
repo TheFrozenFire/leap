@@ -15,6 +15,7 @@ pub mod mpool;
 pub(crate) mod projection;
 pub mod synth;
 pub mod synth_order;
+pub(crate) mod unification_hint;
 pub mod whnf;
 pub mod xcache;
 pub mod xcands;
@@ -470,7 +471,8 @@ pub struct ZetaSaved {
     on: bool,
     set: FxHashSet<u32>,
     keep: bool,
-    held: Option<(inst::Caches, Box<[(u32, u32, u64, Transparency)]>)>,
+    /// The enclosing frame's caches, owned by this restore point until it exits.
+    held: (inst::Caches, Box<[(u32, u32, u64, Transparency)]>),
     /// The transient defeq cache, set aside while a nonempty `zetaDeltaSet` runs on fresh caches.
     transient: Option<FxHashMap<defeq::DefEqKey, bool>>,
 }
@@ -930,6 +932,9 @@ pub struct Meta {
     pub synth: synth::State,
     /// Namespaces whose scoped instances are active.
     pub active_ns: Vec<Name>,
+    pub(crate) unification_hint_scope: crate::info::UnificationHintScopes,
+    hint_index: unification_hint::Index,
+    pub(crate) hint_overlay: Option<Rc<unification_hint::Overlay>>,
     /// `attribute [local instance]` constants, and erased instances.
     pub local_insts: Vec<(Name, u32)>,
     pub local: localinst::LocalInsts,
@@ -1106,6 +1111,9 @@ impl Meta {
             hb: Heartbeats::default(),
             synth: synth::State::default(),
             active_ns: Vec::new(),
+            unification_hint_scope: Default::default(),
+            hint_index: Default::default(),
+            hint_overlay: None,
             local_insts: Vec::new(),
             local: localinst::LocalInsts::default(),
             erased_insts: Vec::new(),
@@ -2241,21 +2249,12 @@ impl Meta {
         self.caches.ticks = ticks;
         let on = std::mem::replace(&mut self.zeta_delta, on);
         let set = std::mem::replace(&mut self.zeta_delta_set, set);
-        let held = if keep && set.is_empty() {
-            self.zeta_stash[on as usize] = Some(cur);
-            None
-        } else {
-            Some(cur)
-        };
         // Lean's `withZetaDeltaSet` runs a nonempty set on fresh caches (`withFreshCache`), the transient one included.
         let transient = (!self.zeta_delta_set.is_empty()).then(|| std::mem::take(&mut self.dq.transient));
-        ZetaSaved { on, set, keep, held, transient }
+        ZetaSaved { on, set, keep, held: cur, transient }
     }
     pub fn exit_zeta_delta(&mut self, saved: ZetaSaved) {
-        let back = match saved.held {
-            Some(c) => c,
-            None => self.zeta_stash[saved.on as usize].take().expect("the stashed caches of the outer setting"),
-        };
+        let back = saved.held;
         let ticks = self.caches.ticks;
         let mine = (std::mem::replace(&mut self.caches, back.0), std::mem::replace(&mut self.whnf_memo, back.1));
         self.caches.ticks = ticks;

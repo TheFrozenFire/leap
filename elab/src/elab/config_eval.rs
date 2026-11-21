@@ -341,7 +341,7 @@ impl<C: Core> Elab<C> {
     fn q_elab(&mut self, cmd: &Syntax) -> R<()> {
         self.elab_command(&Stx::of_syntax(cmd))?;
         let scope = self.scope.clone();
-        self.m.set_scope(&scope.active, &scope.local_instances, &scope.erased_instances);
+        scope.sync(&mut self.m);
         Ok(())
     }
 

@@ -243,7 +243,14 @@ impl<C: Core> Elab<C> {
         }
         self.m.set_lctx(saved_lctx);
         let main0 = &mains[0];
-        let (kind0, modifiers0, user_univs, var_ids) = (main0.kind, main0.modifiers.clone(), main0.user_univs.clone(), main0.var_ids.clone());
+        let (kind0, user_univs, var_ids) = (main0.kind, main0.user_univs.clone(), main0.var_ids.clone());
+        // Lean's `getModifiersForLetRecs`: the lifted definitions share the modifiers of the enclosing block.
+        let modifiers = Modifiers {
+            compute_kind: mains.iter().map(|m| m.modifiers.compute_kind).max().unwrap_or_default(),
+            partial: mains.iter().any(|m| m.modifiers.partial),
+            unsafe_: mains.iter().any(|m| m.modifiers.unsafe_),
+            ..Default::default()
+        };
         let mut headers: Vec<Expr> = mains.iter().map(|m| self.m.instantiate_mvars(m.header)).collect();
         let mut values: Vec<Expr> = mains.iter().map(|m| self.m.instantiate_mvars(m.value)).collect();
         let fun_locals: Vec<u32> = mains.iter().filter_map(|m| m.fun_local).collect();
@@ -313,7 +320,6 @@ impl<C: Core> Elab<C> {
             c.to_lift.val = apply(self, c.to_lift.val);
         }
         // `pushLetRecs`, then `pushMain`.
-        let modifiers = Modifiers { attrs: Vec::new(), ..modifiers0.clone() };
         let mut preds = Vec::new();
         for c in closures {
             let ty = self.close_decls(false, &c.locals, c.to_lift.ty);

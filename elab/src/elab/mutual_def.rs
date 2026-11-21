@@ -3,7 +3,7 @@
 //! against their headers, then the functions' locals replaced by their constants applied to the section variables
 //! the block uses (`MutualClosure`), and the block's pre-definitions added together (`addPreDefinitions`).
 use super::decl::{DeclKind, Elaborated, Var};
-use super::predef::{Modifiers, PreDef, TerminationHints};
+use super::predef::{ComputeKind, Modifiers, PreDef, TerminationHints};
 use super::{Elab, Postpone};
 use crate::core::Core;
 use crate::expr::{E, Expr};
@@ -134,8 +134,7 @@ impl<C: Core> Elab<C> {
         };
         let termination = self.termination_hints(&val)?;
         let modifiers = Modifiers {
-            meta: mods.has_atom("meta") || self.meta_by_scope(kind),
-            noncomputable: mods.has_atom("noncomputable"),
+            compute_kind: self.decl_compute_kind(&mods, kind),
             unsafe_: mods.arg(5).nargs() > 0,
             partial: mods.has_atom("partial"),
             nonrec: mods.has_atom("nonrec"),
@@ -156,7 +155,7 @@ impl<C: Core> Elab<C> {
         let undo = self.apply_scope_attrs();
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
         for v in views {
-            self.mark_compute_kind(v.name, &v.modifiers);
+            self.mark_compute_kind(v.name, v.modifiers.compute_kind);
         }
         let r = self.elab_mutual_defs_core(views, vars, user_univs);
         for v in views {
@@ -250,7 +249,7 @@ impl<C: Core> Elab<C> {
             Some(e) => e,
             None => match v.kind {
                 DeclKind::Abbrev => true,
-                DeclKind::Def => self.scope.expose && (!v.modifiers.meta || self.scope.meta),
+                DeclKind::Def => self.scope.expose && (v.modifiers.compute_kind != ComputeKind::Meta || self.scope.meta),
                 DeclKind::Instance => !self.m.is_prop(header),
                 _ => false,
             },

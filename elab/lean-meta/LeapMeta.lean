@@ -2362,6 +2362,34 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) : IO (Ar
           out := out.push (record [(key, nameToJson n)], #[recordEntry ext n])
   return out
 
+abbrev UnificationHintView := Array (Name × Array String) × Array Name
+
+private unsafe def changedUnificationHintView
+    (before : Option (ScopedEnvExtension.State UnificationHints))
+    (after : ScopedEnvExtension.State UnificationHints) : Option UnificationHintView := do
+  if let some before := before then
+    if ptrAddrUnsafe before.state == ptrAddrUnsafe after.state &&
+        ptrAddrUnsafe before.activeScopes == ptrAddrUnsafe after.activeScopes then
+      failure
+  let hints := after.state.discrTree.toArray.map fun (keys, n) => (n, keys.map keyToString)
+  return (hints, after.activeScopes.toList.toArray)
+
+/-- The active hint view of a changed environment passed to a native callback. -/
+unsafe def unificationHintOverlay (env₀ env : Environment) : Option UnificationHintView := do
+  let top (env : Environment) := (unificationHintExtension.ext.getState env).stateStack.head?
+  changedUnificationHintView (top env₀) (← top env)
+
+/-- The changed layers of a command's hint extension, in order from the enclosing scope inward. -/
+unsafe def unificationHintScopeViews (env₀ env : Environment) : Array (Nat × UnificationHintView) := Id.run do
+  let stack (env : Environment) := (unificationHintExtension.ext.getState env).stateStack.reverse.toArray
+  let before := stack env₀
+  let after := stack env
+  let mut views := #[]
+  for h : i in [:after.size] do
+    if let some view := changedUnificationHintView before[i]? after[i] then
+      views := views.push (i, view)
+  return views
+
 /-- What the environment `env` of Lean code has beyond the module's `env₀` that the native elaborator takes up for a
 run the Lean code calls: the records of the entries `newRecords` finds in the extensions named `changed` (but the simp
 sets'); the records of every theorem and declaration to unfold a simp set's state in `env` has beyond its state in
