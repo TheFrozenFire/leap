@@ -3,10 +3,11 @@
 use super::decl::{AuxDecl, AuxKind, DeclKind, Elaborated, PreDefGroup};
 use super::decl::PreDefRealization::{Enable, SaveOptions};
 use super::Elab;
+use super::lean_meta::traces::Part;
 use crate::core::Core;
 use crate::env::{Block, Hints};
 use crate::expr::{E, Expr};
-use crate::meta::{R, err};
+use crate::meta::{Ctx, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -112,6 +113,18 @@ impl<C: Core> Elab<C> {
     /// returned.
     pub fn add_pre_definitions(&mut self, preds: Vec<PreDef>) -> R<Elaborated> {
         let target = self.decl_name;
+        if self.m.opts().trace_definition_body {
+            let lctx = self.m.lctx();
+            self.m.set_lctx(Ctx(0));
+            let result = preds.iter().try_for_each(|p| {
+                self.capture_trace("Elab.definition.body", &[
+                    Part::Name(p.name), Part::Text(" : "), Part::Expr(p.ty),
+                    Part::Text(" :=\n"), Part::Expr(p.value),
+                ])
+            });
+            self.m.set_lctx(lctx);
+            result?;
+        }
         let mut preds = preds;
         for p in preds.iter_mut() {
             p.ty = self.m.instantiate_mvars(p.ty);
