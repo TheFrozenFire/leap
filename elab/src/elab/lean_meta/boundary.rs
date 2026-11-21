@@ -1643,7 +1643,7 @@ pub(super) fn ambiguity_action<C: Core>(rt: &mut Rt<H<C>>, messages: &[crate::me
     use super::env::State;
     let mut data = Vec::with_capacity(messages.len());
     for msg in messages {
-        let message = msg.structure().ok_or_else(|| Trap(msg.to_string()))?;
+        let message = msg.structure().ok_or_else(|| lean_rt::interp::Trap(msg.to_string()))?;
         data.push(message.data(rt)?);
     }
     let data = data.into_iter().map(State::into_object).collect::<Vec<_>>();
