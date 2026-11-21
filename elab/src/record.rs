@@ -101,6 +101,9 @@ pub enum Record {
     Congr { name: Name, fun: Name, hyps: Vec<u32>, priority: u32, scope: Scope },
     FunIndInfo { name: Name, fun_name: Name, level_mask: Vec<bool>, params: Vec<String> },
     StructuralRec { name: Name, rec_arg_pos: u32 },
+    /// A declaration's source ranges (`addDeclarationRanges`): the declaration's and its name's, each as line, column
+    /// and UTF-16 column of its start and its end.
+    DeclRanges { name: Name, range: [u32; 6], selection: [u32; 6] },
     Ext { name: Name, priority: u32, keys: Vec<String>, scope: Scope },
     Refl { name: Name, keys: Vec<String>, scope: Scope },
     PartialFixpointMonotone { name: Name, keys: Vec<String>, scope: Scope },
@@ -309,6 +312,10 @@ impl Record {
                 Record::FunIndInfo { name: r.name("funIndInfo")?, fun_name: r.name("funName")?, level_mask: mask, params: r.strings("params")? }
             }
             "structuralRec" => Record::StructuralRec { name: r.name("structuralRec")?, rec_arg_pos: r.nat("recArgPos")? },
+            "declRanges" => {
+                let six = |k: &str, v: Vec<u32>| <[u32; 6]>::try_from(v).map_err(|_| format!("declRanges {k}: six numbers"));
+                Record::DeclRanges { name: r.name("declRanges")?, range: six("range", r.nats("range")?)?, selection: six("selection", r.nats("selection")?)? }
+            }
             "ext" => Record::Ext { name: r.name("ext")?, priority: r.nat("priority")?, keys: r.strings("keys")?, scope: r.scope()? },
             "refl" => Record::Refl { name: r.name("refl")?, keys: r.strings("keys")?, scope: r.scope()? },
             "partialFixpointMonotone" => Record::PartialFixpointMonotone { name: r.name("partialFixpointMonotone")?, keys: r.strings("keys")?, scope: r.scope()? },
@@ -419,6 +426,7 @@ impl Record {
                 put("funIndInfo", n(*name)); put("funName", n(*fun_name)); put("levelMask", json!(level_mask)); put("params", json!(params));
             }
             Record::StructuralRec { name, rec_arg_pos } => { put("structuralRec", n(*name)); put("recArgPos", json!(rec_arg_pos)); }
+            Record::DeclRanges { name, range, selection } => { put("declRanges", n(*name)); put("range", json!(range)); put("selection", json!(selection)); }
             Record::Ext { name, priority, keys, scope } => { put("ext", n(*name)); put("priority", json!(priority)); put("keys", json!(keys)); put("scope", on(*scope)); }
             Record::Refl { name, keys, scope } => { put("refl", n(*name)); put("keys", json!(keys)); put("scope", on(*scope)); }
             Record::PartialFixpointMonotone { name, keys, scope } => { put("partialFixpointMonotone", n(*name)); put("keys", json!(keys)); put("scope", on(*scope)); }

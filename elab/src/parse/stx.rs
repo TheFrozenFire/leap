@@ -102,6 +102,17 @@ impl Stx {
             _ => false,
         }
     }
+    /// The tree with `info` as the information of each atom, identifier and node that has none, as a quotation's
+    /// syntax has `SourceInfo.fromRef` of its reference.
+    pub fn with_ref_info(&self, info: Info) -> Stx {
+        let own = |i: &Info| if matches!(i, Info::None) { info } else { *i };
+        match self {
+            Stx::Missing => Stx::Missing,
+            Stx::Atom(i, v) => Stx::Atom(own(i), v.clone()),
+            Stx::Ident(i, raw, n, pre) => Stx::Ident(own(i), *raw, *n, pre.clone()),
+            Stx::Node(i, k, args) => Stx::Node(own(i), *k, args.iter().map(|a| a.with_ref_info(info)).collect()),
+        }
+    }
     /// Lean's `hasMissing`.
     pub fn has_missing(&self) -> bool {
         match self {

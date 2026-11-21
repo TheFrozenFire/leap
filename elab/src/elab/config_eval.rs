@@ -322,9 +322,12 @@ impl<C: Core> Elab<C> {
         } else {
             self.stx(r#"(Lean.Parser.Command.declValSimple ":=" $v (Lean.Parser.Termination.suffix (null) (null)) (null))"#, &[("v", One(val))])
         };
+        // The generated config-item definition's declaration identifier points to the supplied function name.
+        let id_info = if where_ { x.synth_info() } else { crate::syntax::Info::None };
+        let id = self.stx_with_info(id_info, "(Lean.Parser.Command.declId $x (null))", &[("x", One(x))]);
         self.stx(
-            r#"(Lean.Parser.Command.declaration $mods (Lean.Parser.Command.definition "def" (Lean.Parser.Command.declId $x (null)) (Lean.Parser.Command.optDeclSig (null $bs*) (null (Lean.Parser.Term.typeSpec ":" $t))) $body (null)))"#,
-            &[("mods", One(mods)), ("x", One(x)), ("bs", Many(bs)), ("t", One(t)), ("body", One(body))],
+            r#"(Lean.Parser.Command.declaration $mods (Lean.Parser.Command.definition "def" $id (Lean.Parser.Command.optDeclSig (null $bs*) (null (Lean.Parser.Term.typeSpec ":" $t))) $body (null)))"#,
+            &[("mods", One(mods)), ("id", One(id)), ("bs", Many(bs)), ("t", One(t)), ("body", One(body))],
         )
     }
 
@@ -339,7 +342,11 @@ impl<C: Core> Elab<C> {
 
     /// `elabCommand` of a command built here; the commands after it in this one see its scoped instances.
     fn q_elab(&mut self, cmd: &Syntax) -> R<()> {
-        self.elab_command(&Stx::of_syntax(cmd))?;
+        let mut cmd = Stx::of_syntax(cmd);
+        if let crate::syntax::Info::Synth { pos, end, canonical } = self.get_ref().synth_info() {
+            cmd = cmd.with_ref_info(crate::parse::stx::Info::Synth { pos, end, canonical });
+        }
+        self.elab_command(&cmd)?;
         let scope = self.scope.clone();
         scope.sync(&mut self.m);
         Ok(())
@@ -356,7 +363,8 @@ impl<C: Core> Elab<C> {
         let binders: Vec<Syntax> = c.arg(5).args().to_vec();
         let elab_id = elab_name.ident_name().ok_or_else(|| Ex::Error("config elaborator name".into()))?;
         let suffix = self.m.n("evalConfigItem");
-        let fn_name = Syntax::ident(super::hygiene::name_append(&mut self.m.st().names, elab_id, suffix));
+        let fn_id = super::hygiene::name_append(&mut self.m.st().names, elab_id, suffix);
+        let fn_name = Syntax::with_info(crate::syntax::Node::Ident(fn_id, Vec::new()), elab_name.synth_info());
         let mut binder_args = Vec::new();
         for b in &binders {
             binder_args.extend(self.bracketed_binder_args(b)?);

@@ -187,6 +187,7 @@ impl<C: Core> Elab<C> {
                 return self.with_ref(&id, |me| err(format!("`{}` has already been declared", me.m.st_ref().names.display(decl_name))));
             }
             self.check_not_already_declared(decl_name)?;
+            self.add_declaration_ranges(decl_name, &decl, &decl.arg(0).arg(0));
             let binders: Vec<Syntax> = decl.arg(1).args().to_vec();
             let ty_stx = if decl.arg(2).nargs() > 0 { decl.arg(2).arg(0).arg(1) } else { self.hole() };
             let saved = self.m.lctx();

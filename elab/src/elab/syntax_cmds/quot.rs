@@ -262,7 +262,12 @@ impl<'a, H: Host> Q<'a, H> {
                     return Ok(stx.to_syntax());
                 }
                 if self.is_quot(stx) || kind == "Lean.Parser.Tactic.quotSeq" {
-                    return self.stx_quot_expand(stx);
+                    let expanded = self.stx_quot_expand(stx)?;
+                    let info = match (stx.head_info().and_then(Info::pos), stx.tail_info().and_then(Info::end)) {
+                        (Some(pos), Some(end)) => Info::Synth { pos, end, canonical: false },
+                        _ => expanded.1,
+                    };
+                    return Ok(Syntax(expanded.0, info));
                 }
                 if kind == "Lean.Parser.Term.match"
                     && let Some(r) = self.match_syntax(stx)
