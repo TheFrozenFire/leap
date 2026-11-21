@@ -966,6 +966,72 @@ def runDoControlInfo (s : FrameSpec) : IO (Out DoControlResult) := runFrame s do
   throwError "No `ControlInfo` inference handler found for `{kind}` in syntax {indentD s.ref}\n\
     Register a handler with `@[doElem_control_info {kind}]`."
 
+/-- Invoke a native continuation in the term and do readers of its caller. -/
+@[extern "leap_run_native_do_action"]
+opaque runNativeDoAction (id : Nat) (reader : Do.Context) (arg : Option Expr) : TermElabM Expr
+
+def nativeDoReader (mi : Do.MonadInfo) (muts : Array Do.MutVar) (blockType retType : Expr)
+    (retId : Nat) (breakId continueId : Option Nat) (liveness : Do.CodeLiveness)
+    (ops : Option Do.DoOpsRef) : Do.Context :=
+  let cont : Do.ContInfo := {
+    returnCont := ⟨retType, fun value reader => runNativeDoAction retId reader (some value)⟩
+    breakCont := breakId.map fun id reader => runNativeDoAction id reader none
+    continueCont := continueId.map fun id reader => runNativeDoAction id reader none
+  }
+  { monadInfo := mi
+    mutVars := muts
+    mutVarDefs := muts.foldl (fun defs mutVar => defs.insert mutVar.getId mutVar) {}
+    doBlockResultType := blockType
+    contInfo := cont.toContInfoRef
+    deadCode := liveness
+    ops := ops.getD Do.DoOps.default.toDoOpsRef }
+
+def nativeDoReaderCont (reader : Do.Context) : Do.ContInfo :=
+  reader.contInfo.toContInfo
+
+def runDoAction (s : FrameSpec) (reader : Do.Context) (action : Do.DoElabM Expr) : IO (Out Expr) :=
+  runFrame s do
+    markTermStateRoot
+    action.run reader
+
+def runDoReturn (s : FrameSpec) (reader : Do.Context) (action : Expr → Do.DoElabM Expr)
+    (value : Expr) : IO (Out Expr) :=
+  runDoAction s reader (action value)
+
+private partial def runDoElemFns (stx : Do.DoElem) (cont : Do.DoElemCont)
+    (fns : List (KeyedDeclsAttribute.AttributeEntry Do.DoElab)) (catchPostpone : Bool) : Do.DoElabM Expr := do
+  let saved ← Term.saveState
+  let fn :: fns := fns | throwError "unexpected `do` element syntax{indentD stx}"
+  let expected ← Do.mkMonadApp (← read).doBlockResultType
+  let ctx ← read
+  Term.withTermInfoContext' fn.declName stx (expectedType? := expected) (show TermElabM Expr from do
+    try
+      fn.value stx cont |>.run ctx
+    catch ex =>
+      if ex.isInternal && ex.internalId == unsupportedSyntaxExceptionId then
+        saved.restore
+        runDoElemFns stx cont fns catchPostpone |>.run ctx
+      else if catchPostpone && ex.isInternal && ex.internalId == postponeExceptionId then
+        saved.restore
+        (Do.doElabToSyntax m!"do element {stx}" (fn.value stx cont) (Term.postponeElabTerm · expected)).run ctx
+      else
+        throw ex)
+
+def runDoElem (s : FrameSpec) (reader : Do.Context) (resultName : Name) (resultType : Expr)
+    (continuation : Nat) (duplicable catchPostpone : Bool) : IO (Out Expr) :=
+  runFrame s do
+    markTermStateRoot
+    let cont : Do.DoElemCont := {
+      resultName, resultType
+      k := fun ctx => runNativeDoAction continuation ctx none
+      kind := if duplicable then .duplicable else .nonDuplicable
+    }
+    let kind := s.ref.getKind
+    let entries := Do.doElemElabAttribute.getEntries (← getEnv) kind
+    if entries.isEmpty then
+      throwError "elaboration function for `{kind}` has not been implemented{indentD s.ref}"
+    runDoElemFns ⟨s.ref⟩ cont entries catchPostpone |>.run reader
+
 /-! Simprocs of a native simp run: the sets a `simp` call uses, and what a simproc it calls back runs in. -/
 
 /-- `x` in a Core context with `env` and `opts`, its error as text. -/
