@@ -148,7 +148,7 @@ pub trait Core: 'static {
     fn exit_entries(&mut self, saved: EntriesSaved);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
-    fn reset_synth_instance_cache(&mut self);
+    fn reset_command_caches(&mut self);
     fn enter_smart_unfolding(&mut self, enabled: bool) -> Option<Box<crate::meta::SmartUnfoldingSaved>>;
     fn exit_smart_unfolding(&mut self, saved: Option<Box<crate::meta::SmartUnfoldingSaved>>);
     fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction;
@@ -685,8 +685,9 @@ impl Core for Meta {
     fn opts_mut(&mut self) -> &mut Opts {
         &mut self.opts
     }
-    fn reset_synth_instance_cache(&mut self) {
+    fn reset_command_caches(&mut self) {
         self.synth.cache.clear();
+        crate::shared::clear_map(&mut self.caches.diagnostic_whnf);
     }
     fn enter_smart_unfolding(&mut self, enabled: bool) -> Option<Box<crate::meta::SmartUnfoldingSaved>> {
         Meta::enter_smart_unfolding(self, enabled)
