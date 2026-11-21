@@ -2788,14 +2788,18 @@ impl<C: Core> Elab<C> {
 
     /// Lean's throwError captures the diagnostic before speculative elaboration can restore its state.
     pub(crate) fn structured_message(&mut self, text: String, msg: crate::meta::Msg) -> crate::meta::ErrMsg {
-        self.capture_message(text.into(), &msg.roots(), |rt, text| boundary::throw_action(rt, text, &msg))
+        self.capture_message(text.into(), &msg.roots(), |rt, text| {
+            boundary::throw_action(rt, text, &msg).map(messages::Action::Throw)
+        })
     }
 
     pub(crate) fn with_message_hint(
         &mut self, msg: crate::meta::ErrMsg, reference: Stx, text: String, suggestions: Vec<crate::meta::HintSuggestion>,
     ) -> crate::meta::ErrMsg {
         let hint = crate::meta::DiagnosticHint { reference, text, suggestions };
-        let msg = self.capture_message(msg, &[], |rt, msg| boundary::hint_action(rt, msg, &hint));
+        let msg = self.capture_message(msg, &[], |rt, msg| {
+            boundary::hint_action(rt, msg, &hint).map(messages::Action::Throw)
+        });
         // Lean records a hint's code action at the operation that attaches it, even when a caller catches the error.
         if let Some(data) = msg.structure() {
             let rt = &mut Meta::<C>::get().expect("runtime of a captured diagnostic").rt;
@@ -2807,7 +2811,7 @@ impl<C: Core> Elab<C> {
         msg
     }
 
-    pub(super) fn with_rewrite_diagnostic(&mut self, msg: crate::meta::ErrMsg, function: &str,
+    pub(super) fn with_rewrite_diagnostic(&mut self, msg: crate::meta::ErrMsg, function: &'static str,
         roots: &[crate::expr::Expr],
     ) -> crate::meta::ErrMsg {
         self.capture_message(msg, roots, |rt, msg| boundary::wrap_diagnostic(rt, msg, function, roots))
@@ -2815,7 +2819,7 @@ impl<C: Core> Elab<C> {
 
     fn capture_message(
         &mut self, mut msg: crate::meta::ErrMsg, roots: &[crate::expr::Expr],
-        action: impl FnOnce(&mut Rt<MetaHost<C>>, &crate::meta::ErrMsg) -> lean_rt::interp::R<env::State>,
+        action: impl FnOnce(&mut Rt<MetaHost<C>>, &crate::meta::ErrMsg) -> lean_rt::interp::R<messages::Action>,
     ) -> crate::meta::ErrMsg {
         let Some(meta) = Meta::<C>::get() else { return msg };
         let rt = &mut meta.rt;

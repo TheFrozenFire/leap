@@ -142,8 +142,9 @@ impl MapPool {
 
 const TCACHE_BITS: u32 = 18;
 
-/// A direct-mapped memo table from `(term, binder offset)` to term for one traversal. Entries of earlier traversals
-/// are told apart by a generation number; a colliding entry is overwritten, so a traversal may recompute a subterm.
+/// A direct-mapped memo from a term and a caller-supplied key to a term. The key identifies the binder offset
+/// during a traversal or the receiving context during free-variable translation. A generation invalidates old
+/// entries, and a collision replaces the old entry.
 pub struct TCache {
     slots: Box<[(u64, u32, u32); 1 << TCACHE_BITS]>,
     generation: u32,

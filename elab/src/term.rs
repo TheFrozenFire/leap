@@ -568,20 +568,20 @@ impl Store {
             return e;
         }
         let mut cache = self.pool.take();
-        let result = self.remap_fvars_go(e, locals, &mut cache);
+        let result = self.remap_fvars_in(e, locals, 0, &mut cache);
         self.pool.give(cache);
         result
     }
 
-    fn remap_fvars_go(&mut self, e: Expr, locals: &FxHashMap<u32, u32>, cache: &mut TCache) -> Expr {
+    pub(crate) fn remap_fvars_in(&mut self, e: Expr, locals: &FxHashMap<u32, u32>, context: u32, cache: &mut TCache) -> Expr {
         if !self.has_fvar(e) {
             return e;
         }
-        if let Some(result) = cache.get(e, 0) {
+        if let Some(result) = cache.get(e, context) {
             return result;
         }
         let node = self.get(e);
-        let mut visit = |child| self.remap_fvars_go(child, locals, cache);
+        let mut visit = |child| self.remap_fvars_in(child, locals, context, cache);
         let updated = match node {
             E::FVar(x) => E::FVar(locals.get(&self.fvar_root(x)).copied().unwrap_or(x)),
             E::App(f, a) => E::App(visit(f), visit(a)),
@@ -593,7 +593,7 @@ impl Store {
             _ => node,
         };
         let result = if updated == node { e } else { self.mk(updated) };
-        cache.put(e, 0, result);
+        cache.put(e, context, result);
         result
     }
 
