@@ -2734,6 +2734,10 @@ def structureTrace (s : FrameSpec) (cls : Name) (parts : Array StructureTracePar
     resetTraceState
     return t
 
+def nativeTraceEnabled (opts : Options) (cls : Name) : BaseIO Bool := do
+  if !opts.hasTrace then return false
+  return checkTraceOption (← inheritedTraceOptions.get) opts cls
+
 def flushNativeTraces (s : FrameSpec) (entries : Array TraceElem) : IO (Out Unit) :=
   runFrame s <| withOptions (fun _ => s.opts) do
     modifyTraces (fun traces => entries.foldl (·.push ·) traces)

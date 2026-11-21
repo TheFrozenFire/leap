@@ -7,6 +7,7 @@
 //! then its parts are simplified (congruence), then the `post` procedures run (rewriting with
 //! lemmas and post simprocs), and the result is simplified again until nothing changes.
 use super::Elab;
+use super::lean_meta::traces::Part as TracePart;
 use crate::syntax::Syntax;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
@@ -15,6 +16,8 @@ use crate::meta::discr::Trie;
 use crate::meta::{Ex, R, Transparency as T, err};
 use crate::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
+
+const GROUND_TRACE: &str = "Meta.Tactic.simp.ground";
 
 /// A simplification result: the new term and a proof of `e = expr`, if not by reflexivity.
 #[derive(Clone, Copy, Debug)]
@@ -249,6 +252,7 @@ pub struct SimpCtx {
     pub(super) user_config: Option<super::lean_meta::LeanSimpOptions>,
     /// The ground evaluator unfolds closed definitions after its own rewrites and simprocs.
     seval: bool,
+    ground_trace: Option<bool>,
     /// Whether the default simprocs run.
     pub simprocs: bool,
     /// The simprocs given as arguments, which run when the default ones do not.
@@ -327,6 +331,7 @@ impl SimpCtx {
             cfg,
             user_config: None,
             seval: false,
+            ground_trace: None,
             simprocs: true,
             listed_simprocs: FxHashSet::default(),
             native_phases: FxHashSet::default(),
@@ -916,7 +921,22 @@ impl<C: Core> Elab<C> {
             return self.seval_unfold(ctx, e);
         }
         if ctx.cfg.ground && self.simp_ground_head(ctx, e).is_some() {
-            return self.simp_ground(ctx, e).map(Step::Done);
+            let enabled = match ctx.ground_trace {
+                Some(enabled) => enabled,
+                None => {
+                    let enabled = self.trace_enabled(GROUND_TRACE)?;
+                    ctx.ground_trace = Some(enabled);
+                    enabled
+                }
+            };
+            return self.with_trace_node(GROUND_TRACE, enabled, |me| me.simp_ground(ctx, e), |me, node, result| {
+                let mut parts = vec![TracePart::Text("seval: "), TracePart::Expr(e), TracePart::Text(" => ")];
+                parts.push(match result {
+                    Ok(r) => TracePart::Expr(r.expr),
+                    Err(ex) => TracePart::Exception(ex),
+                });
+                node.emit(me, &parts, None)
+            }).map(Step::Done);
         }
         if let Some(s) = self.simp_arith(ctx, e)? {
             return Ok(s);
@@ -946,6 +966,7 @@ impl<C: Core> Elab<C> {
         let mut ctx = SimpCtx::new(vec![set], SimpCfg { ground: true, ..Default::default() });
         ctx.base = Some(set);
         ctx.seval = true;
+        ctx.ground_trace = outer.ground_trace;
         ctx.simprocs = false;
         self.add_set_unfolds(&mut ctx, set);
         self.lean_meta_simprocs(&mut ctx, true, &[set], &[])?;
@@ -971,6 +992,10 @@ impl<C: Core> Elab<C> {
                 self.record_tried_simp_theorem(ctx, &origin);
                 if let Some(result) = self.try_theorem(ctx, e, proof, false, rfl, 0)? {
                     self.record_simp_theorem(ctx, origin);
+                    if ctx.ground_trace == Some(true) {
+                        self.capture_trace(GROUND_TRACE, &[TracePart::Text("unfolded, "), TracePart::Expr(e),
+                            TracePart::Text(" => "), TracePart::Expr(result.expr)])?;
+                    }
                     return Ok(Step::Visit(result));
                 }
             }
@@ -987,7 +1012,12 @@ impl<C: Core> Elab<C> {
         if self.m.find(c).is_some_and(|ci| matches!(ci.kind, crate::env::Kind::Def { .. }))
             && let Some(value) = self.m.instantiate_value(c, levels)
         {
-            return Ok(Step::Visit(SRes::same(self.m.st().beta_zeta(value, &args))));
+            let unfolded = self.m.st().beta_zeta(value, &args);
+            if ctx.ground_trace == Some(true) {
+                self.capture_trace(GROUND_TRACE, &[TracePart::Text("delta, "), TracePart::Expr(e),
+                    TracePart::Text(" => "), TracePart::Expr(unfolded)])?;
+            }
+            return Ok(Step::Visit(SRes::same(unfolded)));
         }
         Ok(Step::Continue(None))
     }
