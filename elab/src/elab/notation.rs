@@ -962,6 +962,12 @@ impl<C: Core> Elab<C> {
     /// instance-implicit arguments synthesized afresh, and the instance of the result adjusted to the expected type
     /// (`wrapInstance`).
     fn elab_infer_instance_as(&mut self, type_stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        if !self.m.opts().wrap_inferred_instances {
+            let head = self.quoted_global("inferInstanceAs");
+            let args = Syntax::node(self.k.null, vec![type_stx.clone()]);
+            let app = Syntax::node(self.k.app, vec![head, args]);
+            return self.elab_term(&app, expected, true, true);
+        }
         self.try_postpone_if_none_or_mvar(expected)?;
         let Some(et) = expected else { return err("`inferInstanceAs` failed, expected type is not known") };
         let et = self.m.instantiate_mvars(et);

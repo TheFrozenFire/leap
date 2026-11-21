@@ -545,6 +545,12 @@ pub struct Opts {
     pub relaxed_auto_implicit: bool,
     /// `match.ignoreUnusedAlts`
     pub match_ignore_unused_alts: bool,
+    /// `backward.inferInstanceAs.wrap`
+    pub wrap_inferred_instances: bool,
+    /// `backward.inferInstanceAs.wrap.instances`
+    pub wrap_instance_definitions: bool,
+    /// `backward.inferInstanceAs.wrap.data`
+    pub wrap_instance_data: bool,
     /// `backward.inferInstanceAs.wrap.reuseSubInstances`
     pub wrap_reuse_sub_instances: bool,
     /// `Elab.async`
@@ -623,6 +629,9 @@ impl Default for Opts {
             auto_implicit: true,
             relaxed_auto_implicit: true,
             match_ignore_unused_alts: false,
+            wrap_inferred_instances: true,
+            wrap_instance_definitions: true,
+            wrap_instance_data: true,
             wrap_reuse_sub_instances: true,
             elab_async: false,
             max_heartbeats: 200000,
@@ -681,6 +690,9 @@ impl Opts {
             "autoImplicit" => self.auto_implicit = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
             "match.ignoreUnusedAlts" => self.match_ignore_unused_alts = on,
+            "backward.inferInstanceAs.wrap" => self.wrap_inferred_instances = on,
+            "backward.inferInstanceAs.wrap.instances" => self.wrap_instance_definitions = on,
+            "backward.inferInstanceAs.wrap.data" => self.wrap_instance_data = on,
             "backward.inferInstanceAs.wrap.reuseSubInstances" => self.wrap_reuse_sub_instances = on,
             "Elab.async" => self.elab_async = on,
             "hygiene" => self.hygiene = on,
