@@ -7,7 +7,7 @@ use super::Elab;
 use crate::core::Core;
 use crate::env::Kind;
 use crate::expr::{BI, E};
-use crate::meta::{R, err};
+use crate::meta::{Ex, HintSuggestion, R, err, msg_data::MsgData};
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -31,6 +31,13 @@ impl<C: Core> Elab<C> {
     }
 
     fn collect_pattern(&mut self, stx: &Syntax, vars: &mut Vec<Syntax>) -> R<Syntax> {
+        self.with_ref(stx, |me| {
+            me.fresh_macro_scope();
+            me.collect_pattern_at(stx, vars)
+        })
+    }
+
+    fn collect_pattern_at(&mut self, stx: &Syntax, vars: &mut Vec<Syntax>) -> R<Syntax> {
         let k = stx.kind();
         let kk = &self.k;
         if stx.is_ident() {
@@ -82,9 +89,9 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.binop {
             let f = stx.arg(1);
-            let Some(fname) = self.pattern_resolve_const(&f)? else { return err("Invalid pattern: Expected a constructor or constant marked with `[match_pattern]`") };
+            let Some(fname) = self.pattern_resolve_const(&f, true)? else { return self.pattern_ctor_expected(&f) };
             if !self.has_match_pattern_attr(fname) {
-                return err("Invalid pattern: Expected a constructor or constant marked with `[match_pattern]`");
+                return self.pattern_ctor_expected(&f);
             }
             let lhs = self.collect_pattern(&stx.arg(2), vars)?;
             let rhs = self.collect_pattern(&stx.arg(3), vars)?;
@@ -136,33 +143,70 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `resolveId? stx "pattern"`: the unique global constant (no projections) an identifier names.
-    fn pattern_resolve_const(&mut self, id: &Syntax) -> R<Option<Name>> {
-        let Some(n) = id.ident_name() else { return Ok(None) };
-        let cands = match self.resolve_name(n, id.pre(), &[]) {
-            Ok(c) => c,
-            Err(_) => return Ok(None),
-        };
-        let fs: Vec<_> = cands.into_iter().filter(|(_, projs)| projs.is_empty()).map(|(f, _)| f).collect();
-        match fs.as_slice() {
-            [] => Ok(None),
-            [f] => Ok(self.m.st_ref().const_name(*f).or_else(|| match self.m.st_ref().get(*f) {
-                E::Const(c, _) => Some(c),
-                _ => None,
-            })),
-            _ => err(format!("ambiguous pattern, possible interpretations: {}", self.m.st_ref().names.display(n))),
-        }
+    fn pattern_resolve_const(&mut self, id: &Syntax, with_info: bool) -> R<Option<Name>> {
+        self.with_ref(id, |me| {
+            let Some(n) = id.ident_name() else { return err("identifier expected") };
+            let cands = match me.resolve_name(n, id.pre(), &[]) {
+                Ok(c) => c,
+                Err(_) => return Ok(None),
+            };
+            let fs: Vec<_> = cands.into_iter().filter(|(_, projs)| projs.is_empty()).map(|(f, _)| f).collect();
+            match fs.as_slice() {
+                [] => Ok(None),
+                [f] => {
+                    if with_info {
+                        me.add_term_info(id, *f, None, None, super::info_tree::Elaborator::Anonymous, false);
+                    }
+                    Ok(me.m.st_ref().const_name(*f))
+                }
+                _ => {
+                    let mut parts = vec![MsgData::from("ambiguous pattern, use fully qualified name, possible interpretations [")];
+                    for (i, f) in fs.into_iter().enumerate() {
+                        if i != 0 {
+                            parts.push(MsgData::from(", "));
+                        }
+                        parts.push(MsgData::Expr(f));
+                    }
+                    parts.push(MsgData::from("]"));
+                    me.throw_msg(MsgData::Compose(parts))
+                }
+            }
+        })
     }
 
-    /// Whether the resolution of `id` is a local (not a global constant).
-    fn pattern_resolves_local(&mut self, id: &Syntax) -> bool {
-        let Some(n) = id.ident_name() else { return false };
-        match self.resolve_name(n, id.pre(), &[]) {
-            Ok(c) => {
-                let fs: Vec<_> = c.into_iter().filter(|(_, projs)| projs.is_empty()).collect();
-                fs.len() == 1 && !matches!(self.m.st_ref().get(fs[0].0), E::Const(..))
+    /// `throwCtorExpected`: include visible constructor and pattern names with the requested suffix.
+    fn pattern_ctor_expected<T>(&mut self, ident: &Syntax) -> R<T> {
+        let message = "Invalid pattern: Expected a constructor or constant marked with `[match_pattern]`";
+        let Some(suffix) = ident.ident_name().filter(|n| !n.is_anon()) else { return err(message) };
+        let names = &self.m.st_ref().names;
+        let has_suffix = |mut candidate| {
+            let mut part = suffix;
+            while !part.is_anon() {
+                if candidate == Name::ANON || names.part(candidate) != names.part(part) {
+                    return false;
+                }
+                candidate = names.prefix(candidate);
+                part = names.prefix(part);
             }
-            Err(_) => false,
+            true
+        };
+        let mut candidates: Vec<_> = self.m.env().since(0).chain(self.m.aux_constants()).map(|c| c.name)
+            .filter(|&n| has_suffix(n) && !names.is_private(n))
+            .filter(|&n| self.m.find(n).is_some() && (matches!(self.m.const_kind(n), Some(Kind::Ctor { .. })) || self.has_match_pattern_attr(n)))
+            .collect();
+        if candidates.is_empty() {
+            return err(message);
         }
+        candidates.sort_unstable_by(|&a, &b| crate::level::name_cmp(names, a, b));
+        candidates.dedup();
+        let subject = match candidates.as_slice() {
+            [name] => format!("`{}`", names.display(*name)),
+            _ => "one of these".into(),
+        };
+        let category = self.m.n("term");
+        let suggestions = candidates.into_iter().map(|n| HintSuggestion::constant(category, n)).collect();
+        let msg = self.with_message_hint(message.into(), ident.clone(), format!("Using {subject} would be valid:"), suggestions);
+        Err(Ex::Error(msg))
     }
 
     fn has_match_pattern_attr(&self, c: Name) -> bool {
@@ -171,10 +215,7 @@ impl<C: Core> Elab<C> {
 
     /// `processId`: a constructor or `[match_pattern]` constant is a pattern, anything else a variable.
     fn pattern_process_id(&mut self, stx: &Syntax, vars: &mut Vec<Syntax>) -> R<Syntax> {
-        if self.pattern_resolves_local(stx) {
-            return self.pattern_process_var(stx, vars);
-        }
-        match self.pattern_resolve_const(stx)? {
+        match self.pattern_resolve_const(stx, false)? {
             None => self.pattern_process_var(stx, vars),
             Some(c) => match self.m.const_kind(c) {
                 Some(Kind::Ctor { .. }) => self.pattern_ctor_core(stx, stx, CtorArgs { named: Vec::new(), args: Default::default(), ellipsis: false }, vars),
@@ -182,7 +223,7 @@ impl<C: Core> Elab<C> {
                     self.pattern_ctor_core(stx, stx, CtorArgs { named: Vec::new(), args: Default::default(), ellipsis: false }, vars)
                 }
                 Some(_) => self.pattern_process_var(stx, vars),
-                None => err("Invalid pattern: Expected a constructor or constant marked with `[match_pattern]`"),
+                None => self.pattern_ctor_expected(stx),
             },
         }
     }
@@ -242,13 +283,13 @@ impl<C: Core> Elab<C> {
         } else {
             return err("Invalid pattern: Expected an identifier in function position");
         };
-        let Some(fname) = self.pattern_resolve_const(&fid)? else { return err("Invalid pattern: Expected a constructor or constant marked with `[match_pattern]`") };
-        let Some(c) = self.m.find(fname) else { return err("Invalid pattern: unknown constant") };
+        let Some(fname) = self.pattern_resolve_const(&fid, true)? else { return self.pattern_ctor_expected(&fid) };
+        let Some(c) = self.m.find(fname) else { return self.pattern_ctor_expected(&fid) };
         let fty = c.ty;
         let ctor_params = match self.m.const_kind(fname) {
             Some(Kind::Ctor { nparams, .. }) => Some(*nparams as usize),
             _ if self.has_match_pattern_attr(fname) => None,
-            _ => return err("Invalid pattern: Expected a constructor or constant marked with `[match_pattern]`"),
+            _ => return self.pattern_ctor_expected(&fid),
         };
         let saved = self.m.lctx();
         let mut params: Vec<(Name, BI)> = Vec::new();
