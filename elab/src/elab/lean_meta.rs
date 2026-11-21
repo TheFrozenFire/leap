@@ -357,7 +357,7 @@ impl<C: Core> Host for MetaHost<C> {
         let n = rt.fns[f as usize].name;
         inc(n);
         let d = rt.call(rt.host.fns.find_ir_decl, &[env.argument(rt, rt.host.fns.find_ir_decl, 0), n as u64])? as O;
-        // A declaration whose compilation an importer of its module resumed is in that importer's `.ir`.
+        // Code in the build's IR closure may be absent from the calling environment's declarations.
         let decl = if is_scalar(d) {
             match env::build_ir_decl(rt, rt.fns[f as usize].name) {
                 Some(decl) => decl,
@@ -412,10 +412,12 @@ pub struct Meta<C: Core> {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct RecordKey { count: usize, revision: usize }
-/// A record the log keeps, and the id its Lean entries are cached by (`env::record_entries`).
+/// A journal entry. Lean-authored payloads belong to the journal so a saved
+/// environment can replay them after the module has published its exports.
 pub(crate) struct Logged {
     pub id: u64,
     pub record: crate::record::Record,
+    lean_entries: std::cell::OnceCell<env::State>,
 }
 #[derive(Clone, Default)]
 struct RecordLog { key: RecordKey, entries: im::Vector<std::rc::Rc<Logged>> }
@@ -525,16 +527,19 @@ pub fn log_record(module: impl FnOnce() -> String, r: &crate::record::Record) {
     }
 }
 
-/// Log record `rec` of `module`; its id.
-fn push_record(module: String, rec: &crate::record::Record) -> u64 {
+/// Log record `rec` of `module`.
+fn push_record(module: String, rec: &crate::record::Record) -> std::rc::Rc<Logged> {
     RECORDS.with(|r| {
         let mut records = r.borrow_mut();
         let log = records.entry(module).or_default();
         let revision = RECORD_REVISION.get() + 1;
         RECORD_REVISION.set(revision);
-        log.entries.push_back(std::rc::Rc::new(Logged { id: revision as u64, record: rec.clone() }));
+        let entry = std::rc::Rc::new(Logged {
+            id: revision as u64, record: rec.clone(), lean_entries: Default::default(),
+        });
+        log.entries.push_back(entry.clone());
         log.key = RecordKey { count: log.entries.len(), revision };
-        revision as u64
+        entry
     })
 }
 
@@ -2682,12 +2687,12 @@ impl<C: Core> Elab<C> {
             match rec {
                 crate::record::Record::Tag(crate::record::Tag::Namespace, n) => self.register_namespace(n)?,
                 rec => {
-                    if let Some(id) = self.take_lean_record(rec, &r.entries) {
+                    if let Some(logged) = self.take_lean_record(rec, &r.entries) {
                         // Retaining the entries' terms reads this elaborator's store.
                         let meta = Meta::<C>::get().expect("records come from the meta layer");
                         let saved = meta.rt.host.elab;
                         meta.rt.host.elab = self as *mut Elab<C>;
-                        let cached = env::cache_record_entries(&mut meta.rt, id, r.entries);
+                        let cached = env::retain_record_entries(&mut meta.rt, &logged, r.entries);
                         meta.rt.host.elab = saved;
                         cached.map_err(|Trap(t)| crate::meta::Ex::Error(format!("meta layer: {t}").into()))?;
                     }
@@ -2698,18 +2703,17 @@ impl<C: Core> Elab<C> {
     }
 
     /// Take up record `r` of Lean code with its `RecordEntry`s `entries`: in force natively, and logged for the module
-    /// states of the extensions that take the module's records (`env::catch_up`) when it has entries of them, whose
-    /// log id it gives (the caller caches the entries by it); any other entry is in Lean's extension state already
-    /// (`run_lean_command` carries it).
-    pub(in crate::elab::lean_meta) fn take_lean_record(&mut self, r: crate::record::Record, entries: &frame::Owned) -> Option<u64> {
-        let id = (file_build() && unsafe { array_size(entries.0) } > 0)
+    /// states of the extensions that take the module's records (`env::catch_up`). The caller retains the
+    /// payload on the returned journal entry. Other entries are already in the carried Lean state.
+    pub(in crate::elab::lean_meta) fn take_lean_record(&mut self, r: crate::record::Record, entries: &frame::Owned) -> Option<std::rc::Rc<Logged>> {
+        let logged = (file_build() && unsafe { array_size(entries.0) } > 0)
             .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &r));
         self.m.add_held_entry(&r);
         // An `example` discards its environment, the entries its Lean code's realizations made with it.
         if !self.in_example {
             self.effects.entries.push(r);
         }
-        id
+        logged
     }
 
     /// Print a term for insertion into source, with metavariables delaborated as holes.

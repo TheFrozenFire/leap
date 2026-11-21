@@ -2509,6 +2509,9 @@ fn entries_of(es: O, name: &str) -> Vec<O> {
 /// The `RecordEntry`s of the logged record `rec` (owned): the cached ones, or those the native record holds, made in
 /// `env` (borrowed).
 fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, rec: &super::Logged) -> R<O> {
+    if let Some(entries) = rec.lean_entries.get() {
+        return Ok(entries.clone().into_object());
+    }
     if let Some(&es) = rt.host.exts.record_entries.get(&rec.id) {
         inc(es);
         return Ok(es);
@@ -2521,13 +2524,10 @@ fn record_entries<C: Core>(rt: &mut Rt<H<C>>, env: O, rec: &super::Logged) -> R<
     Ok(es)
 }
 
-/// Cache the `RecordEntry`s Lean code gave with the logged record `id`, their terms outliving the declaration (the
-/// module's later declarations and its export read them).
-pub(super) fn cache_record_entries<C: Core>(rt: &mut Rt<H<C>>, id: u64, entries: super::frame::Owned) -> R<()> {
-    let lasting = realize::owned(rt, entries.0)?;
-    if let Some(old) = rt.host.exts.record_entries.insert(id, lasting) {
-        dec(old);
-    }
+/// A saved journal owns the Lean objects that cannot be reconstructed from a native record.
+pub(super) fn retain_record_entries<C: Core>(rt: &mut Rt<H<C>>, record: &super::Logged, entries: super::frame::Owned) -> R<()> {
+    let lasting = State(realize::owned(rt, entries.0)?);
+    assert!(record.lean_entries.set(lasting).is_ok(), "a journal entry owns one Lean payload");
     Ok(())
 }
 
@@ -3210,7 +3210,7 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, memo: &mut FxHashMap<Na
     Ok(axs)
 }
 
-/// The IR declaration named `n` (borrowed) that a finished build module exports, wherever its compilation ran.
+/// The IR declaration named `n` (borrowed) that a finished build module exports.
 pub fn build_ir_decl<C: Core>(rt: &Rt<H<C>>, n: O) -> Option<O> {
     rt.host.exts.build_ir.get(&lean_rt::name::name_string(n)).map(|d| d.0)
 }
@@ -4637,8 +4637,8 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<u6
                     let record = crate::record::Record::from_json(&mut elab.m.st().names, &crate::json::J::parse(&record))
                         .map_err(|e| lean_rt::interp::Trap(format!("realization metadata: {e}")))?;
                     // An enclosing realization can include a nested realization's same map entry.
-                    if !elab.effects.entries.contains(&record) && let Some(id) = elab.take_lean_record(record, &entries) {
-                        cache_record_entries(rt, id, entries)?;
+                    if !elab.effects.entries.contains(&record) && let Some(logged) = elab.take_lean_record(record, &entries) {
+                        retain_record_entries(rt, &logged, entries)?;
                     }
                 }
             }

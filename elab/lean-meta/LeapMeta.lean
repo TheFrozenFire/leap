@@ -1665,8 +1665,8 @@ def pendingCompilations (env : Environment) : Array Compiler.LCNF.PostponedCompi
       out := out.push e
   return out
 
-/-- The entries extension `ext` exports at each olean level. The postponed compilations a module exports are the
-ones still pending, which its importers resume when they need them. -/
+/-- The entries extension `ext` exports at each olean level. A module exports its still-pending compilation groups
+so a demand from an importer can resume them in the producer's environment. -/
 unsafe def exportEntriesUnsafe (env : Environment) (ext : PersistentEnvExtension EnvExtensionEntry EnvExtensionEntry EnvExtensionState) :
     OLeanEntries (Array EnvExtensionEntry) :=
   if ext.name == Compiler.LCNF.postponedCompileDeclsExt.name then
@@ -2797,13 +2797,22 @@ def resumeInitsCommand : Command.CommandElab := fun _ => Command.liftCoreM do
 
 /-- Resume a finished module's pending group in its completed environment. -/
 def resumeProducerCompilation (env : Environment) (decl : Name) (opts : Options)
-    (ctx : Core.Context) : EIO Exception (Option Environment) := do
+    (ctx : Core.Context) :
+    EIO Exception (Option Environment × Option (MessageLog × PersistentArray TraceElem)) := do
   let action : CoreM (Option Environment) := withoutExporting do
     unless (Compiler.LCNF.postponedCompileDeclsExt.getState (← getEnv)).contains decl do
       return none
     Compiler.LCNF.resumeCompilation decl opts
     return some (← getEnv)
-  return (← action.run ctx { env }).1
+  let (env, state) ← action.run ctx { env }
+  let diagnostics := if state.messages.reportedPlusUnreported.isEmpty && state.traceState.traces.isEmpty then none
+    else some (state.messages, state.traceState.traces)
+  return (env, diagnostics)
+
+def mergeProducerDiagnostics (diagnostics : MessageLog × PersistentArray TraceElem) : CoreM Unit :=
+  modify fun state => { state with
+    messages := state.messages ++ diagnostics.1
+    traceState.traces := state.traceState.traces ++ diagnostics.2 }
 
 /-- Lean's `runInitAttrForMod` for a module of the build that `env` imports as `mod` (at `modIdx`), in the build's one
 process: each `[init]` declaration at most once (`interpretedModInits`, per declaration since each module's importers

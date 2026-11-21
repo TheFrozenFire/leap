@@ -29,13 +29,32 @@ fn instance_reducibility_is_visible_from_header_onward() {
 
 #[test]
 fn deferred_compilation_publishes_in_the_producer_module() {
-    check_project(&[
+    let project = check_project(&[
         ("CompPoly.Bivariate.Bytes", include_str!("fixtures/compiler_producer.lean")),
         ("CompPoly", include_str!("fixtures/compiler_importer.lean")),
     ]);
+    let producer = ir_names(&project, "CompPoly.Bivariate.Bytes");
+    let importer = ir_names(&project, "CompPoly");
+    assert!(producer.iter().any(|name| name == "compilerFixtureProducer"), "{producer:?}");
+    assert!(!producer.iter().any(|name| name.starts_with("compilerFixtureUnused")), "{producer:?}");
+    assert!(!importer.iter().any(|name| name.starts_with("compilerFixtureProducer")), "{importer:?}");
 }
 
-fn check_project(files: &[(&str, &str)]) {
+fn ir_names(project: &Project, module: &str) -> Vec<String> {
+    use lean_rt::obj::{array_get, array_size, ctor_get};
+
+    let path = project.0.join("out").join(format!("{module}.entries"));
+    let region = lean_rt::region::read(&path, &[]).unwrap();
+    let ir = unsafe { ctor_get(region.root, 3) };
+    lean_rt::images::Images::index_entries(ir).get("Lean.IR.declMapExt")
+        .map_or_else(Vec::new, |&decls| unsafe {
+            (0..array_size(decls)).map(|k| {
+                lean_rt::name::name_string(ctor_get(array_get(decls, k), 0))
+            }).collect()
+        })
+}
+
+fn check_project(files: &[(&str, &str)]) -> Project {
     let scratch = PathBuf::from(std::env::var_os("HOME").expect("home directory"))
         .join("code/leap-scratch");
     let dependencies = scratch.join("verif-elab/comppoly-env");
@@ -74,4 +93,5 @@ fn check_project(files: &[(&str, &str)]) {
         assert_eq!(row["status"], "built", "{status}\n{stderr}");
         assert_eq!(row["onStandIns"], false, "{status}\n{stderr}");
     }
+    project
 }

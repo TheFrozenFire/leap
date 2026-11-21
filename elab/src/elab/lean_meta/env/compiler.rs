@@ -410,11 +410,13 @@ fn resume_compilation<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
         return rt.fallback(args);
     };
     let start = producer.env.as_ref().expect("a pending producer").0;
-    realize::with_environment(rt, start, |rt| {
+    let result = realize::with_environment(rt, start, |rt| {
         let f = rt.find_str("Leap.resumeProducerCompilation").expect("producer compiler");
         let result = State(rt.call_borrowing(f, &[start as u64, args[0], args[1], args[2], bx(0) as u64])? as O);
-        if unsafe { tag(result.0) } != 0 { return Ok(realize::owned(rt, result.0)? as u64); }
-        let output = unsafe { ctor_get(result.0, 0) };
+        if unsafe { tag(result.0) } != 0 { return Ok(State(realize::owned(rt, result.0)?)); }
+        let pair = unsafe { ctor_get(result.0, 0) };
+        let output = unsafe { ctor_get(pair, 0) };
+        let diagnostics = State(realize::owned(rt, unsafe { ctor_get(pair, 1) })?);
         if !is_scalar(output) {
             let env = unsafe { ctor_get(output, 0) };
             let (root, changed) = revised_entries(rt, producer.root.0, start, env)?;
@@ -431,8 +433,16 @@ fn resume_compilation<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u64> {
             rt.host.exts.server_states.retain(|(_, i, _), _| !changed.contains(i));
             rt.host.exts.producers.insert(owner, Producer { env, root, path: producer.path, pending: pending.into() });
         }
-        Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
-    })
+        Ok(State(lean_rt::prims::sys::io_ok(diagnostics.into_object())))
+    })?;
+    if unsafe { tag(result.0) } != 0 { return Ok(result.into_object() as u64); }
+    let diagnostics = unsafe { ctor_get(result.0, 0) };
+    if !is_scalar(diagnostics) {
+        let merge = rt.find_str("Leap.mergeProducerDiagnostics").expect("compiler diagnostics");
+        let diagnostics = unsafe { ctor_get(diagnostics, 0) };
+        return rt.call_borrowing(merge, &[diagnostics as u64, args[2], args[3], bx(0) as u64]);
+    }
+    Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64)
 }
 
 
