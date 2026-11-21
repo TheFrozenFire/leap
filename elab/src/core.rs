@@ -148,6 +148,10 @@ pub trait Core: 'static {
     fn exit_entries(&mut self, saved: EntriesSaved);
     fn opts(&self) -> &Opts;
     fn opts_mut(&mut self) -> &mut Opts;
+    fn reset_synth_instance_cache(&mut self);
+    fn enter_smart_unfolding(&mut self, enabled: bool) -> Option<Box<crate::meta::SmartUnfoldingSaved>>;
+    fn exit_smart_unfolding(&mut self, saved: Option<Box<crate::meta::SmartUnfoldingSaved>>);
+    fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction;
     fn cfg_mut(&mut self) -> &mut Cfg;
     /// Periodic checks of Lean's heartbeat budget and the native recursion stack.
     fn tick(&mut self) -> bool;
@@ -369,6 +373,7 @@ pub trait Core: 'static {
     fn dec_level(&mut self, l: Level) -> Option<Level>;
     fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr>;
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>>;
+    fn take_meta_traces(&mut self) -> Vec<crate::meta::trace::Event>;
     /// Lean's `synthPending` on metavariable `m` at `synthPendingDepth` `depth`: synthesize an instance
     /// metavariable now; whether it assigned it.
     fn synth_pending(&mut self, m: u32, depth: u32) -> R<bool>;
@@ -681,6 +686,18 @@ impl Core for Meta {
     }
     fn opts_mut(&mut self) -> &mut Opts {
         &mut self.opts
+    }
+    fn reset_synth_instance_cache(&mut self) {
+        self.synth.cache.clear();
+    }
+    fn enter_smart_unfolding(&mut self, enabled: bool) -> Option<Box<crate::meta::SmartUnfoldingSaved>> {
+        Meta::enter_smart_unfolding(self, enabled)
+    }
+    fn exit_smart_unfolding(&mut self, saved: Option<Box<crate::meta::SmartUnfoldingSaved>>) {
+        Meta::exit_smart_unfolding(self, saved);
+    }
+    fn reduction_diagnostics(&mut self) -> &mut crate::meta::diagnostics::Reduction {
+        &mut self.reduction_diagnostics
     }
     fn cfg_mut(&mut self) -> &mut Cfg {
         &mut self.cfg
@@ -1148,6 +1165,9 @@ impl Core for Meta {
     }
     fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr> {
         Meta::instantiate_value(self, n, us)
+    }
+    fn take_meta_traces(&mut self) -> Vec<crate::meta::trace::Event> {
+        self.trace_journal.take()
     }
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>> {
         Meta::synth_instance(self, ty)

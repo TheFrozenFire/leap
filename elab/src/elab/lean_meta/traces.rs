@@ -156,6 +156,47 @@ impl Part<'_> {
     }
 }
 
+fn meta_entry<C: Core>(
+    rt: &mut Rt<MetaHost<C>>, reference: &Syntax, event: crate::meta::trace::Event,
+) -> lean_rt::interp::R<env::State> {
+    event.message.bind(rt, reference)?;
+    let data = event.message.data(rt)?;
+    let children = event.children.into_iter().map(|child| meta_entry(rt, reference, child))
+        .collect::<lean_rt::interp::R<Vec<_>>>()?;
+    let children = env::State(lean_rt::prims::array::mk_array(&children.into_iter().map(env::State::into_object).collect::<Vec<_>>()));
+    let class = env::State(mk_name(event.class.name()));
+    let reference = env::State(syntax::to_lean(&mut rt.host, reference));
+    let start = env::State(lean_rt::prims::num::mk_nat_u64(event.start));
+    let stop = env::State(lean_rt::prims::num::mk_nat_u64(event.stop));
+    let f = fun(rt, "Leap.nativeMetaTrace");
+    let entry = rt.call_borrowing(f, &[
+        reference.0 as u64, class.0 as u64, data.0 as u64, bx(event.outcome as usize) as u64,
+        start.0 as u64, stop.0 as u64, u64::from(event.heartbeats), children.0 as u64,
+    ])?;
+    let entry = env::State(entry as O);
+    env::retain_value(rt, entry.0).map(env::State)
+}
+
+pub(super) fn emit_meta<C: Core>(
+    rt: &mut Rt<MetaHost<C>>, reference: &Syntax, events: Vec<crate::meta::trace::Event>,
+) -> lean_rt::interp::R<()> {
+    if events.is_empty() { return Ok(()); }
+    let entries = events.into_iter().map(|event| meta_entry(rt, reference, event))
+        .collect::<lean_rt::interp::R<Vec<_>>>()?;
+    if let Some(messages::Caller::Core(cell)) = rt.host.message_scope {
+        let entries = env::State(lean_rt::prims::array::mk_array(&entries.into_iter().map(env::State::into_object).collect::<Vec<_>>()));
+        let f = fun(rt, "Leap.appendNativeMetaTraces");
+        let state = unsafe { *cell_val(cell) };
+        let updated = rt.call_borrowing(f, &[state as u64, entries.0 as u64])? as O;
+        unsafe { *cell_val(cell) = updated; }
+        dec(state);
+    } else {
+        let captured = rt.host.elab().traces.0.get_or_insert_with(Default::default);
+        captured.entries.extend(entries);
+    }
+    Ok(())
+}
+
 impl<C: Core> Elab<C> {
     pub(in crate::elab) fn trace_enabled(&mut self, class: &str) -> crate::meta::R<bool> {
         let Some(meta) = Meta::<C>::get() else { return Ok(false) };
@@ -170,6 +211,18 @@ impl<C: Core> Elab<C> {
             let value = env::State(env::est_value(rt, result as O, "read trace option")?);
             Ok(unbx(value.0) != 0)
         })();
+        rt.host.elab = caller;
+        result.map_err(|Trap(s)| crate::meta::Ex::error(s))
+    }
+
+    pub(in crate::elab) fn retain_meta_traces(&mut self) -> crate::meta::R<()> {
+        let events = self.m.take_meta_traces();
+        if events.is_empty() { return Ok(()); }
+        let reference = self.get_ref().clone();
+        let meta = Meta::<C>::get().ok_or_else(|| crate::meta::Ex::error("tracing requires the Lean meta layer"))?;
+        let rt = &mut meta.rt;
+        let caller = std::mem::replace(&mut rt.host.elab, self);
+        let result = emit_meta(rt, &reference, events);
         rt.host.elab = caller;
         result.map_err(|Trap(s)| crate::meta::Ex::error(s))
     }
@@ -199,10 +252,12 @@ impl<C: Core> Elab<C> {
             if !opts.trace_profiler { 0 } else if opts.trace_profiler_heartbeats { e.m.heartbeats() }
             else { lean_rt::prims::sys::nanos() }
         };
+        self.retain_meta_traces()?;
         let from = self.traces.0.as_ref().map_or(0, |t| t.entries.len());
         let start = measure(self);
         let result = body(self);
         let stop = measure(self);
+        self.retain_meta_traces()?;
         let unit = if opts.trace_profiler_heartbeats { 1 } else { 1_000_000 };
         if !enabled && stop.saturating_sub(start) <= opts.trace_profiler_threshold.saturating_mul(unit) { return result; }
         let children = self.traces.0.as_mut().map_or_else(Vec::new, |t| t.entries.split_off(from));

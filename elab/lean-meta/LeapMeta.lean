@@ -258,6 +258,7 @@ inductive NativeMsg where
   | indent (e : Expr)
   | hasTypeButIsExpected (actual expected : Expr)
   | hint (s : String)
+  | exprArray (es : Array Expr)
 
 partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .text s => pure (.ofFormat (format s))
@@ -274,6 +275,7 @@ partial def NativeMsg.toMessageData : NativeMsg → MetaM MessageData
   | .indent e => pure (indentExpr e)
   | .hasTypeButIsExpected actual expected => mkHasTypeButIsExpectedMsg actual expected
   | .hint s => pure (.hint' s)
+  | .exprArray es => pure (es : MessageData)
 
 /-- `throwTypeMismatchError header? expectedType eType e`, no header when `header` is empty. -/
 def throwTypeMismatch (header : Name) (expectedType eType e : Expr) : MetaM Unit :=
@@ -536,6 +538,7 @@ def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
     fileName, fileMap, options := fo.options, currNamespace := s.currNamespace, openDecls := s.openDecls,
     maxRecDepth := s.maxRecDepth?.getD fo.maxRecDepth, currRecDepth := s.recDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
     initHeartbeats, quotContext := s.mainModule, currMacroScope := s.nextMacroScope,
+    diag := diagnostics.get fo.options,
     suppressElabErrors := ← suppressElabErrors }
   return ctx
 
@@ -592,6 +595,7 @@ structure Out (α : Type) where
   own where it ran the code. -/
   infoTrees : Array Elab.InfoTree
   postponed : Array Meta.PostponedEntry
+  reduction? : Option (Array (Name × Nat) × Array (Name × Nat)) := none
 
 private structure FrontendProfile where
   startTime : Float
@@ -663,11 +667,16 @@ def runFrame (s : FrameSpec) (x : TermElabM α) : IO (Out α) := do
     captureFrontendTrace cs.traceState
     setAuxDeclNGen cs.auxDeclNGen
     commitMessages initial cs.messages
+    let collect (counters : PHashMap Name Nat) :=
+      counters.foldl (fun acc name count => acc.push (name, count)) #[]
+    let diag := ms.diag
+    let reduction? := if diag.unfoldCounter.isEmpty && diag.unfoldAxiomCounter.isEmpty then none
+      else some (collect diag.unfoldCounter, collect diag.unfoldAxiomCounter)
     return {
       result, env := cs.env, mctx := ms.mctx, nextMacroScope := cs.nextMacroScope, levelNames := ts.levelNames,
       pending := pendingOuts ts,
       infoTrees := cs.infoState.trees.toArray.map (·.substitute cs.infoState.assignment),
-      postponed := ms.postponed.toArray }
+      postponed := ms.postponed.toArray, reduction? }
   | .error e =>
     return {
       result := .error (.error .missing (toString e)), env := s.env, mctx := s.mctx,
@@ -1013,6 +1022,22 @@ def tacticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out String) :
     let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls }
       (← addMessageContext (goalsToMessageData goals))
     msg.toString
+
+/-- Add a native Meta call's reduction events to the diagnostics of its Lean caller. -/
+def addNativeReductionDiagnostics (s : Meta.State) (unfolded axioms : Array (Name × Nat)) : Meta.State :=
+  let addCounts (m : PHashMap Name Nat) (counts : Array (Name × Nat)) :=
+    counts.foldl (fun m (name, count) => m.insert name (count + (m.find? name).getD 0)) m
+  { s with diag := {
+      s.diag with
+      unfoldCounter := addCounts s.diag.unfoldCounter unfolded
+      unfoldAxiomCounter := addCounts s.diag.unfoldAxiomCounter axioms } }
+
+/-- Report the native Meta state at the end of an elaboration scope with diagnostics enabled. -/
+def reportNativeReductionDiagnostics (s : FrameSpec) (unfolded axioms : Array (Name × Nat)) :
+    IO (Out Unit) :=
+  runFrame s do
+    modifyThe Meta.State fun state => addNativeReductionDiagnostics state unfolded axioms
+    Meta.reportDiag
 
 /-- `Simp.reportDiag` of a native simp tactic's counters (`withSimpDiagnostics`). -/
 def reportSimpDiag (s : FrameSpec) (usedCounts triedCounts : Array (Meta.Origin × Nat)) (congrCounts : Array (Name × Nat))
@@ -2737,6 +2762,51 @@ def structureTrace (s : FrameSpec) (cls : Name) (parts : Array StructureTracePar
 def nativeTraceEnabled (opts : Options) (cls : Name) : IO Bool := do
   if !opts.hasTrace then return false
   return checkTraceOption (← inheritedTraceOptions.get) opts cls
+
+/-- Run a captured message's delayed printer in its own metavariable context. -/
+@[extern "leap_render_captured_message"]
+opaque renderCapturedMessage (render : Option PPContext → BaseIO Dynamic)
+    (ctx? : Option PPContext) : BaseIO Dynamic
+
+private partial def isolateTracePrinter : MessageData → MessageData
+  | .ofLazy f hasSorry => .ofLazy (renderCapturedMessage f) hasSorry
+  | .withContext ctx msg => .withContext ctx (isolateTracePrinter msg)
+  | .withNamingContext ctx msg => .withNamingContext ctx (isolateTracePrinter msg)
+  | .ofOriginatingSyntax stx msg => .ofOriginatingSyntax stx (isolateTracePrinter msg)
+  | .ofWidget w msg => .ofWidget w (isolateTracePrinter msg)
+  | .nest n msg => .nest n (isolateTracePrinter msg)
+  | .group msg => .group (isolateTracePrinter msg)
+  | .compose lhs rhs => .compose (isolateTracePrinter lhs) (isolateTracePrinter rhs)
+  | .tagged tag msg => .tagged tag (isolateTracePrinter msg)
+  | .trace data msg children => .trace data (isolateTracePrinter msg) (children.map isolateTracePrinter)
+  | msg => msg
+
+/-- Build a trace element from a native Meta operation's contextualized message. -/
+def nativeMetaTrace (ref : Syntax) (cls : Name) (msg : MessageData) (outcome start stop : Nat)
+    (heartbeats : Bool) (children : Array TraceElem) : TraceElem :=
+  let result? := match outcome with
+    | 0 => none
+    | 1 => some TraceResult.success
+    | 2 => some TraceResult.failure
+    | _ => some TraceResult.error
+  let scale := if heartbeats then 1.0 else 1e9
+  let data : TraceData := {
+    cls
+    collapsed := result?.isSome
+    result?
+    startTime := start.toFloat / scale
+    stopTime := stop.toFloat / scale
+  }
+  let node (header : MessageData) := MessageData.trace data header (children.map (·.msg))
+  let msg := isolateTracePrinter msg
+  let msg := match result?, msg with
+    | some _, .withNamingContext naming (.withContext ctx header) =>
+      .withContext ctx (node (.withNamingContext naming header))
+    | _, _ => node msg
+  { ref, msg }
+
+def appendNativeMetaTraces (state : Core.State) (entries : Array TraceElem) : Core.State :=
+  { state with traceState.traces := entries.foldl (·.push ·) state.traceState.traces }
 
 def flushNativeTraces (s : FrameSpec) (entries : Array TraceElem) : IO (Out Unit) :=
   runFrame s <| withOptions (fun _ => s.opts) do
