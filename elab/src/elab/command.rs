@@ -696,21 +696,24 @@ impl<C: Core> Elab<C> {
         let selection = self.declaration_selection_ref(&d);
         let decl_id = if d.kind() == self.k.instance { d.arg(3).arg(0) } else { d.arg(1) };
         let id = if decl_id.is_ident() { decl_id.ident_name() } else { decl_id.arg(0).ident_name() };
-        let namespaced = match id {
-            Some(n) => {
-                let root = self.m.k().root_prefix;
-                let names = &mut self.m.st().names;
-                let n = names.erase_macro_scopes(n);
-                names.strip_prefix(root, n).is_none() && names.prefix(n) != Name::ANON && names.last_str(n).is_some()
-            }
-            None => false,
-        };
+        let namespaced = id.is_some_and(|n| self.expands_decl_namespace(n));
         let selection = match (namespaced, decl_id.head_info()) {
             (false, _) => selection,
             (true, Some(info)) => Syntax::with_info(crate::syntax::Node::Atom("".into()), info),
             (true, None) => Syntax::missing(),
         };
         self.add_declaration_ranges(decl, c, &selection);
+    }
+
+    /// Whether `expandDeclNamespace?` rewrites the declaration identifier.
+    pub(super) fn expands_decl_namespace(&mut self, name: Name) -> bool {
+        let root = self.m.k().root_prefix;
+        let names = &mut self.m.st().names;
+        if names.strip_prefix(root, name).is_some() {
+            return false;
+        }
+        let name = names.erase_macro_scopes(name);
+        names.prefix(name) != Name::ANON && names.last_str(name).is_some()
     }
 
     /// `getDeclarationRange?` (`DeclarationRange.ofStringPositions`): the line, column and UTF-16 column of the start

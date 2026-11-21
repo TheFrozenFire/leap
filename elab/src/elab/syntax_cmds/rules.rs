@@ -181,7 +181,11 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
             compiled.push(Alternative { patterns: pats, rhs, reference: Some(arg(alt, 0).to_syntax()) });
         }
         let name = rules(h, kind, k, compiled, &arg(stx, 1), out)?;
-        let mut span = vec![arg(stx, 0).to_syntax(), arg(stx, 1).to_syntax(), keyword.clone()];
+        let mut span = if explicit_kind {
+            vec![arg(stx, 0).to_syntax(), arg(stx, 1).to_syntax(), keyword.clone()]
+        } else {
+            vec![keyword.clone()]
+        };
         span.extend(alts.iter().map(Stx::to_syntax));
         out.ranges.push((name, Syntax::node(null, span), selection.clone()));
         if let Some(alts) = pure {

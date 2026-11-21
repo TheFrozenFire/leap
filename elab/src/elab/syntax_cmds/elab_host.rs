@@ -270,10 +270,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// `SyntaxRanges` of the syntax command `stx`. `syntax`: the parser definition's range is the command's, its
-    /// selection the `(name := n)` identifier, else the keyword; `macro_rules`: the auxiliary definition's both from
-    /// the keyword to the end (`withRef (mkNullNode #[tk, alts])`); `macro`, `notation`, `elab`, mixfix: what they
-    /// define, the command's (an `elab`'s rules and a mixfix's parser definition none); `declare_syntax_cat c`: the
-    /// category's the command's with `c` selected, its quotation parser's the command's; `elab_rules`: none.
+    /// selection the `(name := n)` identifier, else the keyword. `macro` quotes its parser and rules from the
+    /// keyword through the right-hand side. `declare_syntax_cat c` selects `c` for the category. Standalone
+    /// `macro_rules` sets its own ranges for each group.
     fn syntax_command_ranges(&mut self, stx: &Stx) -> SyntaxRanges {
         let both = || {
             let whole = stx.to_syntax();
@@ -283,18 +282,29 @@ impl<C: Core> Elab<C> {
         match kind.as_str() {
             "Lean.Parser.Command.syntax" | "Lean.Parser.Command.macro" | "Lean.Parser.Command.notation"
             | "Lean.Parser.Command.elab" => {
+                let range = if kind == "Lean.Parser.Command.macro" {
+                    let tail = super::arg(stx, 8);
+                    Syntax::node(self.k.null, vec![super::arg(stx, 3).to_syntax(), super::arg(&tail, 3).to_syntax()])
+                } else {
+                    stx.to_syntax()
+                };
                 let named = super::arg(stx, 5);
                 let selection = if !named.args().is_empty() {
-                    super::arg(&super::arg(&named, 0), 3)
+                    let id = super::arg(&super::arg(&named, 0), 3).to_syntax();
+                    if id.ident_name().is_some_and(|n| self.expands_decl_namespace(n)) { range.clone() } else { id }
                 } else if matches!(kind.as_str(), "Lean.Parser.Command.syntax" | "Lean.Parser.Command.elab") {
-                    super::arg(stx, 3)
+                    super::arg(stx, 3).to_syntax()
                 } else {
-                    stx.clone()
+                    range.clone()
                 };
-                let other = (kind != "Lean.Parser.Command.syntax").then(both).flatten();
-                SyntaxRanges { parser: Some((stx.to_syntax(), selection.to_syntax())), other, ..Default::default() }
+                let other = (kind != "Lean.Parser.Command.syntax").then(|| (range.clone(), range.clone()));
+                SyntaxRanges { parser: Some((range, selection)), other, ..Default::default() }
             }
-            "Lean.Parser.Command.syntaxAbbrev" => SyntaxRanges { parser: Some((stx.to_syntax(), super::arg(stx, 3).to_syntax())), ..Default::default() },
+            "Lean.Parser.Command.syntaxAbbrev" => {
+                let id = super::arg(stx, 3);
+                let selection = if super::ident(&id).is_some_and(|n| self.expands_decl_namespace(n)) { stx.clone() } else { id };
+                SyntaxRanges { other: Some((stx.to_syntax(), selection.to_syntax())), ..Default::default() }
+            }
             "Lean.Parser.Command.elab_rules" | "Lean.Parser.Command.mixfix" => SyntaxRanges { other: both(), ..Default::default() },
             "Lean.Parser.Command.syntaxCat" => {
                 let cat = super::ident(&super::arg(stx, 2)).unwrap_or(Name::ANON);
