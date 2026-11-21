@@ -137,9 +137,8 @@ pub trait Core: 'static {
     fn set_unification_hint_scope(&mut self, hints: &crate::info::UnificationHintScopes);
 
     /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the records
-    /// `records` (Lean's extension states hold their entries), the scoped entries of the namespaces `active`, and the
-    /// instances `instances` (with their priorities), until `exit_entries` brings the engine's back.
-    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)],
+    /// `records` and the scoped extension views, until `exit_entries` brings the engine's back.
+    fn enter_entries(&mut self, records: &[crate::record::Record], instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>,
     ) -> EntriesSaved;
     /// Bring the engine's entries back, with the records the native run added since `enter_entries`.
@@ -656,7 +655,7 @@ impl Core for Meta {
             self.unification_hints_changed();
         }
     }
-    fn enter_entries(&mut self, records: &[crate::record::Record], active: &[Name], instances: &[(Name, u32)],
+    fn enter_entries(&mut self, records: &[crate::record::Record], instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>,
     ) -> EntriesSaved {
         use crate::info::{InstanceScopeAction, InstanceScopeEvent};
@@ -665,15 +664,14 @@ impl Core for Meta {
         for r in records {
             Meta::add_held_entry(self, r);
         }
-        let after = self.info.instance_record_count();
-        let mut scope = self.local.scope.as_ref().clone();
-        scope.extend(active.iter().copied().filter(|ns| !self.active_ns.contains(ns)).map(|ns| InstanceScopeEvent {
-            after, action: InstanceScopeAction::Open(ns),
-        }));
-        scope.extend(instances.iter().map(|&(name, priority)| InstanceScopeEvent {
-            after, action: InstanceScopeAction::Local(name, priority),
-        }));
-        Meta::set_instance_scope(self, &std::rc::Rc::new(scope));
+        if let Some(instances) = instances {
+            let after = self.info.instance_record_count();
+            let mut scope = self.local.scope.clone();
+            std::rc::Rc::make_mut(&mut scope).push(InstanceScopeEvent {
+                after, action: InstanceScopeAction::View(instances.clone()),
+            });
+            Meta::set_instance_scope(self, &scope);
+        }
         if let Some(hints) = hints {
             self.enter_hint_overlay(hints);
         }

@@ -527,17 +527,43 @@ impl Trie {
         self.edit(n, |node| Rc::make_mut(&mut node.vals).push(v));
     }
 
-    /// Lean's `insertVal`: a matching value keeps its position at this leaf.
-    pub(crate) fn insert_replacing(&mut self, keys: &[Key], v: u32, matches: impl Fn(u32) -> bool) {
-        let n = self.ensure_leaf(keys);
-        self.edit(n, |node| {
-            let values = Rc::make_mut(&mut node.vals);
-            if let Some(index) = values.iter().copied().position(matches) {
-                values[index] = v;
-            } else {
-                values.push(v);
+    pub(crate) fn edit_leaf<V>(&mut self, keys: &[Key], edit: impl FnOnce(&mut Vec<u32>) -> V) -> V {
+        let node = self.ensure_leaf(keys);
+        self.edit(node, |node| edit(Rc::make_mut(&mut node.vals)))
+    }
+
+    /// Replace a caller's changed instance leaf, pruning paths with no values or descendants.
+    pub(crate) fn replace_leaf(&mut self, keys: &[Key], values: Vec<u32>) {
+        if !values.is_empty() {
+            self.edit_leaf(keys, |leaf| *leaf = values);
+            return;
+        }
+
+        let mut node = 0;
+        let mut parents = smallvec::SmallVec::<[(u32, Key); 8]>::new();
+        for &key in keys {
+            let next = if key == Key::Star { self.star(node) } else { self.child(node, key) };
+            let Some(next) = next else { return };
+            parents.push((node, key));
+            node = next;
+        }
+        self.edit(node, |leaf| Rc::make_mut(&mut leaf.vals).clear());
+        for (parent, key) in parents.into_iter().rev() {
+            if !self.is_leaf(node) || !self.vals(node).is_empty() {
+                break;
             }
-        });
+            self.edit(parent, |entry| {
+                if key == Key::Star {
+                    entry.star = None;
+                } else {
+                    entry.children.retain(|(candidate, _)| *candidate != key);
+                    if let Some(index) = &mut entry.index {
+                        Rc::make_mut(index).remove(&key);
+                    }
+                }
+            });
+            node = parent;
+        }
     }
 
     fn ensure_leaf(&mut self, keys: &[Key]) -> u32 {
@@ -805,16 +831,27 @@ impl Meta {
             Ok(out)
         })
     }
-    /// A leaf's instances in the order the current module's import inserted them into Lean's tree (the builtin ones
-    /// first; `Meta::import_rank`).
+    /// Apply the imported registrations in module order, with active scope entries at their insertion positions.
     fn dt_push_leaf(&self, vals: &[u32], out: &mut Vec<u32>) {
         let start = out.len();
         out.extend_from_slice(vals);
-        let rank = |i: u32| match self.info.instances[i as usize].module {
-            crate::info::ALWAYS => 0,
-            m => self.import_rank.get(m as usize).map_or(u32::MAX, |&r| r.saturating_add(1)),
-        };
-        out[start..].sort_by_key(|&i| (rank(i), i));
+        if vals.len() <= 1 {
+            return;
+        }
+        out[start..].sort_by_key(|&index| self.instance_order(index));
+        let mut names = rustc_hash::FxHashMap::default();
+        let mut next = start;
+        for i in start..out.len() {
+            let index = out[i];
+            let name = self.info.instances[index as usize].name;
+            let slot = *names.entry(name).or_insert_with(|| {
+                let slot = next;
+                next += 1;
+                slot
+            });
+            out[slot] = index;
+        }
+        out.truncate(next);
     }
     fn dt_all<Tr: TrieRead + ?Sized>(&self, trie: &Tr, n: u32, out: &mut Vec<u32>) {
         self.dt_push_leaf(trie.vals(n), out);

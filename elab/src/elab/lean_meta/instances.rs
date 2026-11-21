@@ -46,17 +46,43 @@ fn added_instances_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     Ok(added_names(top.0, top0.0) as u64)
 }
 
-/// The instances (with priorities) the innermost scope of `env`'s instance extension has beyond `env0`'s (both
-/// borrowed): Lean code's new, local and activated ones (`Leap.addedInstances`).
-pub(super) fn added_since<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Vec<(crate::name::Name, u32)>> {
-    let arr = State(added_instances_in(rt, &[env0 as u64, env as u64])? as O);
-    let mut out = Vec::new();
-    for i in 0..unsafe { array_size(arr.0) } {
-        let p = unsafe { array_get(arr.0, i) };
-        let n = super::syntax::native_name(&mut rt.host, unsafe { ctor_get(p, 0) });
-        out.push((n, unbx(unsafe { ctor_get(p, 1) }) as u32));
+/// The changed instance leaves and scope sets of Lean's caller environment.
+pub(super) fn view_change<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> R<Option<crate::info::InstanceViewChange>> {
+    use crate::info::{InstanceLeafChange, InstanceViewChange};
+    let function = super::fun(rt, "Leap.instanceViewChange");
+    let change = State(rt.call_borrowing(function, &[env0 as u64, env as u64])? as O);
+    if is_scalar(change.0) {
+        return Ok(None);
     }
-    Ok(out)
+    unsafe {
+        let change = ctor_get(change.0, 0);
+        let leaves = ctor_get(change, 0);
+        let mut decode_names = |array| (0..array_size(array)).map(|i| {
+            super::syntax::native_name(&mut rt.host, array_get(array, i))
+        }).collect();
+        let opened = decode_names(ctor_get(change, 1));
+        let closed = decode_names(ctor_get(change, 2));
+        let erased = decode_names(ctor_get(change, 3));
+        let restored = decode_names(ctor_get(change, 4));
+        let mut decoded = Vec::with_capacity(array_size(leaves));
+        for i in 0..array_size(leaves) {
+            let leaf = array_get(leaves, i);
+            let keys = ctor_get(leaf, 0);
+            let keys = (0..array_size(keys)).map(|i| str_ref(array_get(keys, i)).to_owned()).collect();
+            let values = ctor_get(leaf, 1);
+            let values = (0..array_size(values)).map(|i| {
+                let value = array_get(values, i);
+                let name = super::syntax::native_name(&mut rt.host, ctor_get(value, 0));
+                let data = ctor_get(value, 1);
+                let priority = unbx(ctor_get(data, 0)) as u32;
+                let order = ctor_get(data, 1);
+                let order = (0..array_size(order)).map(|i| unbx(array_get(order, i)) as u32).collect();
+                (name, priority, order)
+            }).collect();
+            decoded.push(InstanceLeafChange { keys, values });
+        }
+        Ok(Some(InstanceViewChange { leaves: decoded, opened, closed, erased, restored }))
+    }
 }
 
 lean_rt::prim! {

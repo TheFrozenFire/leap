@@ -2,12 +2,13 @@
 use super::discr::{Key, Trie};
 use super::{MKind, Meta, Transparency as T};
 use crate::expr::E;
-use crate::info::{Info, InstanceScope, InstanceScopeAction, InstanceScopeEvent};
+use crate::info::{Info, InstanceScope, InstanceScopeAction, InstanceScopeEvent, InstanceViewChange};
 use crate::name::Name;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
 type ScopedRegistrations = im::HashMap<Name, im::Vector<u32>, rustc_hash::FxBuildHasher>;
+type InstanceOrder = (bool, u32, u32);
 
 #[derive(Clone, Default)]
 pub struct LocalInsts {
@@ -18,6 +19,9 @@ pub struct LocalInsts {
     pub(super) scope: InstanceScope,
     imports: Trie,
     scoped_imports: ScopedRegistrations,
+    imported_records: usize,
+    order: im::HashMap<u32, InstanceOrder, rustc_hash::FxBuildHasher>,
+    next: u32,
     /// The current view's registrations made since importing.
     records: im::Vector<u32>,
     /// The keys and class of a constant as an instance, `None` when its type is not a class.
@@ -95,6 +99,8 @@ impl Meta {
         self.invalidate_instance_scope();
         self.clear_local_instance_suffix();
         self.inst_trie = self.local.imports.clone();
+        self.local.order.clear();
+        self.local.next = 0;
         self.active_ns.clear();
         self.local_insts.clear();
         self.erased_insts.clear();
@@ -108,11 +114,16 @@ impl Meta {
                 self.apply_instance_registration(index, &mut scoped);
                 pending.next();
             }
-            match event.action {
-                InstanceScopeAction::Open(namespace) if !self.active_ns.contains(&namespace) => {
-                    self.active_ns.push(namespace);
-                    if let Some(entries) = scoped.get(&namespace) {
-                        for &index in entries {
+            match &event.action {
+                InstanceScopeAction::Open(namespace) if !self.active_ns.contains(namespace) => {
+                    self.active_ns.push(*namespace);
+                    if let Some(entries) = scoped.get(namespace) {
+                        let mut entries: Vec<u32> = entries.iter().copied().collect();
+                        entries.sort_by_key(|&index| {
+                            if index as usize >= self.local.imported_records { (true, 0, index) }
+                            else { import_order(&self.info, &self.import_rank, index) }
+                        });
+                        for index in entries {
                             self.activate_instance(index);
                         }
                     }
@@ -120,18 +131,47 @@ impl Meta {
                 InstanceScopeAction::Open(_) => {}
                 InstanceScopeAction::Local(name, priority) => {
                     self.invalidate_instance_scope();
-                    self.local_insts.push((name, priority));
-                    self.push_local_instance_entry(name, priority);
+                    self.local_insts.push((*name, *priority));
+                    self.push_local_instance_entry(*name, *priority);
                 }
                 InstanceScopeAction::Erase(name) => {
-                    self.erased_insts.push(name);
+                    self.erased_insts.push(*name);
                 }
+                InstanceScopeAction::View(change) => self.apply_instance_view_change(change),
             }
         }
         for index in pending {
             self.apply_instance_registration(index, &mut scoped);
         }
         self.invalidate_instance_scope();
+    }
+
+    fn apply_instance_view_change(&mut self, change: &InstanceViewChange) {
+        self.active_ns.retain(|name| !change.closed.contains(name));
+        for &namespace in &change.opened {
+            if !self.active_ns.contains(&namespace) {
+                self.active_ns.push(namespace);
+            }
+        }
+        self.erased_insts.retain(|name| !change.restored.contains(name));
+        for &name in &change.erased {
+            if !self.erased_insts.contains(&name) {
+                self.erased_insts.push(name);
+            }
+        }
+        for leaf in &change.leaves {
+            let keys: Vec<_> = leaf.keys.iter().map(|key| {
+                super::discr::parse_key(&mut self.st.names, &mut self.info.big_lits, key)
+            }).collect();
+            let class = match keys.first() { Some(Key::Const(class, _)) => *class, _ => Name::ANON };
+            let values = leaf.values.iter().map(|(name, prio, order)| {
+                let index = self.allocate_instance(*name, class, *prio, order.clone());
+                let order = self.next_instance_order();
+                self.local.order.insert(index, order);
+                index
+            }).collect();
+            self.inst_trie.replace_leaf(&keys, values);
+        }
     }
 
     fn apply_instance_registration(&mut self, index: u32, scoped: &mut ScopedRegistrations) {
@@ -149,8 +189,35 @@ impl Meta {
 
     fn insert_active_instance(&mut self, index: u32, keys: &[Key]) {
         let name = self.info.instances[index as usize].name;
-        self.inst_trie.insert_replacing(keys, index, |previous| self.info.instances[previous as usize].name == name);
+        let order = &self.local.order;
+        let info = &self.info;
+        let rank = &self.import_rank;
+        let first = self.inst_trie.edit_leaf(keys, |values| {
+            let mut first = None;
+            values.retain(|&old| {
+                if info.instances[old as usize].name != name {
+                    return true;
+                }
+                let position = order.get(&old).copied().unwrap_or_else(|| import_order(info, rank, old));
+                first = Some(first.map_or(position, |earlier: InstanceOrder| earlier.min(position)));
+                false
+            });
+            values.push(index);
+            first
+        });
+        let position = first.unwrap_or_else(|| self.next_instance_order());
+        self.local.order.insert(index, position);
         self.erased_insts.retain(|old| *old != name);
+    }
+
+    fn next_instance_order(&mut self) -> InstanceOrder {
+        let sequence = self.local.next;
+        self.local.next += 1;
+        (true, 0, sequence)
+    }
+
+    pub(super) fn instance_order(&self, index: u32) -> InstanceOrder {
+        self.local.order.get(&index).copied().unwrap_or_else(|| import_order(&self.info, &self.import_rank, index))
     }
 
     fn push_local_instance_entry(&mut self, name: Name, prio: u32) {
@@ -158,14 +225,19 @@ impl Meta {
         if self.env.get(name).is_none() { return; }
         let order = self.new_depth(|m| m.scoped(|m| m.compute_synth_order(name, false, false)));
         let Ok(super::synth_order::SynthOrder::Ready { order, .. }) = order else { return };
+        let index = self.allocate_instance(name, class, prio, order);
+        self.insert_active_instance(index, &keys);
+    }
+
+    fn allocate_instance(&mut self, name: Name, class: Name, prio: u32, order: Vec<u32>) -> u32 {
         let index = self.info.instances.len() as u32;
         self.info.instances.push(crate::info::InstEntry {
             name, class, prio, synth_order: Rc::new(order), scope: None, module: crate::info::ALWAYS,
         });
         self.push_instance_lparams(name);
-        self.insert_active_instance(index, &keys);
         self.local.local_count += 1;
         self.note_instance_name(name);
+        index
     }
 
     /// `mkInstanceKey`: the keys of `n`'s type with its binders as fresh metavariables, at reducible transparency.
@@ -206,11 +278,22 @@ impl Meta {
 }
 
 
+fn import_order(info: &Info, ranks: &[u32], index: u32) -> InstanceOrder {
+    let module = info.instances[index as usize].module;
+    let rank = if module == crate::info::ALWAYS {
+        0
+    } else {
+        ranks.get(module as usize).map_or(u32::MAX, |&rank| rank.saturating_add(1))
+    };
+    (false, rank, index)
+}
+
 impl LocalInsts {
     pub(super) fn imported(info: &Info) -> Self {
         Self {
             imports: info.inst_trie.clone(),
             scoped_imports: info.scoped_instances.clone(),
+            imported_records: info.instance_record_count(),
             ..Self::default()
         }
     }
@@ -219,6 +302,7 @@ impl LocalInsts {
         Self {
             base: self.base, local_count: self.local_count, scope: self.scope.clone(),
             imports: self.imports.clone(), scoped_imports: self.scoped_imports.clone(),
+            imported_records: self.imported_records, order: self.order.clone(), next: self.next,
             records: self.records.clone(), ..Self::default()
         }
     }
@@ -358,8 +442,6 @@ impl Meta {
         self.erased_insts = saved.erased;
         self.truncate_instance_lparams(self.local.base);
         self.prepare_instance_indexes();
-        self.xcache.clear_answers();
-        self.xcands.clear();
-        self.synth.clear_scope_caches();
+        self.invalidate_instance_scope();
     }
 }

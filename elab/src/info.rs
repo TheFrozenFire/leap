@@ -120,21 +120,37 @@ pub struct InstEntry {
     pub module: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum InstanceScopeAction {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstanceScopeAction {
     Open(Name),
     Local(Name, u32),
     Erase(Name),
+    View(std::rc::Rc<InstanceViewChange>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstanceViewChange {
+    pub leaves: Vec<InstanceLeafChange>,
+    pub opened: Vec<Name>,
+    pub closed: Vec<Name>,
+    pub erased: Vec<Name>,
+    pub restored: Vec<Name>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstanceLeafChange {
+    pub keys: Vec<String>,
+    pub values: Vec<(Name, u32, Vec<u32>)>,
 }
 
 /// One operation in a command's active instance scope, after a prefix of registrations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct InstanceScopeEvent {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstanceScopeEvent {
     pub after: usize,
     pub action: InstanceScopeAction,
 }
 
-pub(crate) type InstanceScope = std::rc::Rc<Vec<InstanceScopeEvent>>;
+pub type InstanceScope = std::rc::Rc<Vec<InstanceScopeEvent>>;
 
 /// The module of entries every declaration sees (Lean's builtin ones).
 pub const ALWAYS: u32 = u32::MAX;
@@ -1222,10 +1238,7 @@ impl Info {
         if let Some(namespace) = entry.scope {
             self.scoped_instances.entry(namespace).or_default().push_back(index);
         } else {
-            let name = entry.name;
-            self.inst_trie.insert_replacing(&self.inst_keys[index as usize], index, |previous| {
-                self.instances[previous as usize].name == name
-            });
+            self.inst_trie.insert(&self.inst_keys[index as usize], index);
         }
     }
 }

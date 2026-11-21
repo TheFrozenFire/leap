@@ -176,8 +176,8 @@ impl Scope {
     fn local_attrs_since(&self, [a, b, c]: [usize; 3]) -> LocalAttrs {
         LocalAttrs {
             instances: self.instance_scope[a..].iter()
-                .filter(|event| !matches!(event.action, crate::info::InstanceScopeAction::Open(_)))
-                .copied().collect(),
+                .filter(|event| matches!(event.action, crate::info::InstanceScopeAction::Local(..) | crate::info::InstanceScopeAction::Erase(_)))
+                .cloned().collect(),
             erased_simp: self.erased_simp[b..].to_vec(),
             red: self.local_red[c..].to_vec(),
         }
