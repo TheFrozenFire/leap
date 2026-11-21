@@ -669,7 +669,6 @@ impl<C: Core> Elab<C> {
                     // `synthesizeSyntheticMVarsNoPostponing`, default instances included, before the auto-bound
                     // implicits are added.
                     me.synthesize(Postpone::No)?;
-                    let t = me.m.instantiate_mvars(t);
                     Ok((me.m.mk_forall(&ys, t)?, ys.len()))
                 });
                 me.auto_bound_forbidden.pop();
