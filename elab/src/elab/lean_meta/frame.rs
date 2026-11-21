@@ -234,12 +234,13 @@ impl Drop for Owned {
 /// `FrameSpec.env`, the environment a run starts in.
 pub(super) const SPEC_ENV: usize = 0;
 
-/// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, infoTrees, postponed.
+/// `Out`'s fields: result, env, mctx, nextMacroScope, levelNames, pending, infoTrees, postponed, reduction?.
 pub(super) const OUT_ENV: usize = 1;
 pub(super) const OUT_LEVEL_NAMES: usize = 4;
 pub(super) const OUT_PENDING: usize = 5;
 pub(super) const OUT_INFO_TREES: usize = 6;
 const OUT_POSTPONED: usize = 7;
+const OUT_REDUCTION: usize = 8;
 
 /// Share `Core.State.nextMacroScope` with the native elaborator across a callback.
 pub(super) fn take_macro_scope(state: O) {
@@ -290,6 +291,7 @@ pub(super) fn finish<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, r: O,
         state::sync(rt, ctor_get(out, 2))?;
         let levels = super::postponed::decode(rt, Ref::from_raw(ctor_get(out, OUT_POSTPONED)))?;
         rt.host.elab().m.replace_postponed_levels(levels);
+        super::diagnostics::collect(rt, ctor_get(out, OUT_REDUCTION));
         // The info trees the run recorded, the native elaborator's where it ran the code.
         let trees = super::info::lean_trees(ctor_get(out, OUT_INFO_TREES));
         rt.host.elab().push_lean_info_trees(trees);

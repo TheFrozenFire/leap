@@ -224,7 +224,12 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx
     let engine = &mut rt.host.elab().m;
     let config = engine.enter_meta_config(key, zeta_set, univ_approx, in_tc, track, can_unfold);
     let pending = engine.replace_postponed_levels(pending);
-    Ok(EnteredMeta { config: Some(config), pending, core_ctx, meta_ctx })
+    // Core.Context has three object fields followed by the flags `diag` and `suppressElabErrors`.
+    let diagnostics = unsafe { *ctor_scalar(core_ctx, 3, 0) != 0 };
+    let outer_diagnostics = std::mem::replace(&mut engine.opts_mut().diagnostics, diagnostics);
+    let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
+    Ok(EnteredMeta { config: Some(config), pending, core_ctx, meta_ctx, reduction,
+        outer_diagnostics })
 }
 
 /// The recursion reader of a Lean call, including changes made directly to `Core.Context`.
@@ -297,6 +302,8 @@ pub(super) struct EnteredMeta {
     pending: Vec<crate::meta::Postponed>,
     core_ctx: O,
     meta_ctx: O,
+    reduction: Option<crate::meta::diagnostics::Reduction>,
+    outer_diagnostics: bool,
 }
 
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
@@ -304,7 +311,8 @@ fn enter_independent<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ct
     sync_context(rt, meta_ctx, ms_ref)?;
     let pending = super::postponed::read_state(rt, ms_ref)?;
     let pending = rt.host.elab().m.replace_postponed_levels(pending);
-    Ok(EnteredMeta { config: None, pending, core_ctx, meta_ctx })
+    Ok(EnteredMeta { config: None, pending, core_ctx, meta_ctx, reduction: None,
+        outer_diagnostics: rt.host.elab().m.opts().diagnostics })
 }
 
 /// After the call: write what the engine added that Lean reaches from `roots` (the call's results) into
@@ -374,12 +382,18 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, publish: b
     let pending = rt.host.elab().m.replace_postponed_levels(old.pending);
     let written = if publish { super::postponed::write_state(rt, ms_ref, &pending, old.core_ctx, old.meta_ctx) } else { Ok(()) };
     let Some(config) = old.config else { return written };
-    let tracked = rt.host.elab().m.exit_meta_config(config);
+    let engine = &mut rt.host.elab().m;
+    engine.opts_mut().diagnostics = old.outer_diagnostics;
+    let reduction = old.reduction.map(|outer| std::mem::replace(engine.reduction_diagnostics(), outer));
+    let tracked = engine.exit_meta_config(config);
     // The names Lean's implementation would have drawn during the call.
     let (mark, cs_ref, scope, outer_depth) = rt.host.fresh_marks.pop().expect("an engine call's entry mark");
     rt.host.elab().m.replace_recursion_depth(outer_depth);
     super::messages::leave(rt, scope)?;
     written?;
+    if publish && let Some(reduction) = reduction {
+        super::diagnostics::publish(rt, ms_ref, reduction)?;
+    }
     let drawn = rt.host.elab().m.lean_fresh() - mark;
     advance_ngen(rt, cs_ref, drawn)?;
     if let Some(msg) = rt.host.unfold_failure.take() {
