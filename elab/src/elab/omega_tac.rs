@@ -770,8 +770,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `FVarId.getValue?`: the value of a `let` variable, not of a nondependent one (`have`).
     fn fvar_value(&self, x: u32) -> Option<Expr> {
-        let d = self.m.fdecl(x);
-        if d.nondep { None } else { d.val }
+        self.m.fdecl(x).visible_value()
     }
 
     /// Lean's `succ?`: `n` of `n.succ` or `n + 1`.

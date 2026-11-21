@@ -217,7 +217,7 @@ pub(super) fn log<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], rep: &Report) -> R<u64>
     let r = read(rt, rep);
     let lctx_native = rt.host.elab().m.lctx();
     let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
-    let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x)).collect();
+    let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
     let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
     let module = rt.host.elab().module;
     let env_root = env::environment(rt, module)?;
@@ -247,7 +247,7 @@ pub(super) fn exception_object<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>,
     let out = (|| {
         let lctx_native = rt.host.elab().m.lctx();
         let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
-        let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x)).collect();
+        let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
         let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
         let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));
         let msg = env::State(mk_string(&r.msg));
@@ -283,7 +283,7 @@ pub(in crate::elab) fn log_refusal<C: Core>(e: &mut crate::elab::Elab<C>, refere
             let module = rt.host.elab().module;
             let env_root = env::environment(rt, module)?;
             let lctx = env::State::retain(state::lean_lctx(rt, lctx_native)?);
-            let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x)).collect();
+            let lean_exprs: Vec<O> = r.exprs.iter().map(|&x| handles::expr(&mut rt.host, x).into_raw()).collect();
             let lean_names: Vec<O> = r.name.into_iter().map(|n| syntax::lean_name(&mut rt.host, n)).collect();
             let (exprs, names) = (env::State(lean_rt::prims::array::mk_array(&lean_exprs)), env::State(lean_rt::prims::array::mk_array(&lean_names)));
             let msg = env::State(mk_string(&r.msg));
