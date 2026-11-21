@@ -16,6 +16,28 @@ thread_local! {
     static SNAPSHOTS: Cell<u64> = const { Cell::new(0) };
 }
 
+/// The Lean option reader inherited by a native term and the extent of its source option scope.
+pub(in crate::elab) struct SavedOptions(Option<(env::State, usize)>);
+
+impl std::fmt::Debug for SavedOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SavedOptions").field(&self.0.as_ref().map(|(_, from)| from)).finish()
+    }
+}
+
+impl SavedOptions {
+    pub(in crate::elab) fn capture() -> Self {
+        Self(INHERITED.get().map(|(opts, from)| (env::State::retain(opts), from)))
+    }
+
+    pub(in crate::elab) fn with<T>(&self, f: impl FnOnce() -> T) -> T {
+        let outer = INHERITED.replace(self.0.as_ref().map(|(opts, from)| (opts.0, *from)));
+        let r = f();
+        INHERITED.set(outer);
+        r
+    }
+}
+
 /// A command scope's native settings and the immutable Lean Options they project.
 #[derive(Clone, Default)]
 pub struct ScopeOptions {
@@ -158,6 +180,12 @@ pub(super) fn prepare_import<C: Core>(rt: &mut Rt<MetaHost<C>>, settings: Option
         Some((json.to_owned(), env::State(env::est_value(rt, out as O, "Lake setup options")?)))
     } else { None };
     Ok(())
+}
+
+pub(super) fn in_server<C: Core>(rt: &Rt<MetaHost<C>>) -> bool {
+    let Some((_, setup)) = &rt.host.file_setup else { return false };
+    let key = env::State(lean_rt::images::mk_name("Elab.inServer"));
+    bool_value(unsafe { ctor_get(setup.0, 1) }, key.0, 0) != 0
 }
 
 pub(super) fn header<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<O> {

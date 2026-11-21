@@ -69,6 +69,7 @@ impl<C: Core> Elab<C> {
         let mut result = f(self);
         if let Err(Ex::Error(msg)) = &mut result {
             msg.set_ref(&self.reference);
+            if let Err(error) = self.bind_meta_message(msg) { result = Err(error); }
         }
         if let Some(r) = outer { self.reference = r; }
         result

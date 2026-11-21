@@ -99,6 +99,7 @@ fn check_goal_tags() {
     let goal = elab.m.st.mvar(second);
     let round_trip = initial(rt, &[goal]).unwrap();
     assert_eq!(lean_rt::name::name_string(unsafe { ctor_get(declaration(round_trip), 0) }), "branch.y");
+    assert_eq!(unsafe { ctor_get(declaration(round_trip), 6) }, unsafe { ctor_get(declaration(fresh), 6) });
     restore_version(rt, first_version);
     assert_eq!(rt.host.hs.mvar_of[&NameKey(name)], first);
     assert_eq!(elab.m.mdecl(first).user_name, x);
@@ -246,6 +247,49 @@ fn skipped_ranges_share_words_and_restore_membership() {
         assert_eq!(saved.contains(&id), expected.contains(&id));
     }
     assert!(!bitmap.contains(&65537));
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn declaration_indices_survive_partial_and_nested_projections() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        layer.rt.host.elab = &mut elab;
+        let rt = &mut layer.rt;
+        let hole = |m: &mut Native| {
+            let u = m.new_lmvar();
+            let ty = m.st.sort(u);
+            m.new_mvar(ty, MKind::Natural)
+        };
+        let outer_hole = hole(&mut elab.m);
+        elab.m.enter_depth();
+        let holes = [outer_hole, hole(&mut elab.m)];
+        let outer = initial(rt, &[holes[1]]).unwrap();
+        for index in [1, 0, 1] {
+            let caller = rt.host.sync.suspend();
+            let ctx = initial(rt, &[holes[index]]).unwrap();
+            let expr_decl = declaration(ctx);
+            let id = rt.host.hs.lmvar_name[&(index as u32)];
+            let level_decl = super::super::phm::id_value(unsafe { ctor_get(ctx, mctx::LDECLS) }, id).unwrap().unwrap();
+            unsafe {
+                assert_eq!(depth_of(ctx), 1);
+                assert_eq!(unbx(ctor_get(expr_decl, 3)), index);
+                assert_eq!(unbx(ctor_get(level_decl, 0)), index);
+                assert_eq!(unbx(ctor_get(expr_decl, 6)), index);
+                assert_eq!(unbx(ctor_get(level_decl, 1)), index);
+                assert_eq!(unbx(ctor_get(ctx, mctx::MVAR_COUNTER)), 2);
+                assert_eq!(unbx(ctor_get(ctx, mctx::LMVAR_COUNTER)), 2);
+            }
+            dec(ctx);
+            rt.host.sync.resume(caller);
+        }
+        dec(outer);
+        elab.m.exit_depth();
+        rt.host.elab = std::ptr::null_mut();
+    }).unwrap().join().unwrap();
 }
 
 #[test]
@@ -487,11 +531,12 @@ fn check_native_updates() {
         let kind = (i % 3) as u64;
         for o in [lctx, insts, ty, user, lctx, insts, ty, user] { inc(o); }
         lean = call(rt, f.add_mvar_decl, &[lean as u64, id as u64, user as u64, lctx as u64, insts as u64, ty as u64, kind, bx(i % 2) as u64]).unwrap();
-        native = add_expr_decl(native, id, user, lctx, insts, ty, kind as u8, i % 2);
+        native = add_expr_decl(native, id, user, lctx, insts, ty, kind as u8, i % 2, 0, i);
         let lid = lean_rt::images::mk_name(&format!("native.lmvar{i}"));
         mark_persistent(lid);
         lean = call(rt, f.add_lmvar_decl, &[lean as u64, lid as u64]).unwrap();
-        native = add_level_decl(native, lid);
+        native = add_level_decl(native, lid, 0, i);
+        native = with_counters(native, i + 1, i + 1);
         if i % 2 == 0 {
             for o in [ty, ty] { inc(o); }
             lean = call(rt, f.assign, &[lean as u64, id as u64, ty as u64]).unwrap();
