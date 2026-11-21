@@ -95,7 +95,7 @@ pub fn prepare(stack: &Stack, entry: extern "C" fn(usize) -> !, arg: usize) -> S
         *sp.add(4) = arg as u64;
         *sp.add(5) = 0;
         *sp.add(6) = 0;
-        *sp.add(7) = trampoline as usize as u64;
+        *sp.add(7) = trampoline as *const () as usize as u64;
     }
     sp as Sp
 }

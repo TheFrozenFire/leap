@@ -2339,7 +2339,7 @@ mod tests {
         }
 
         let mut rt = Rt::new(TestHost);
-        let (sender, receiver) = channel();
+        let (sender, receiver) = channel::<()>();
         let timer = uv::alloc_handle(UV_TIMER);
         unsafe {
             assert_eq!(uv_timer_init(uv::uv_loop(), timer), 0);
