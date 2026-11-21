@@ -33,18 +33,18 @@ pub(super) struct AltLhs {
 
 /// Lean's `Match.Alt`.
 #[derive(Clone)]
-struct Alt {
-    idx: usize,
-    rhs: Expr,
-    fvar_decls: Vec<u32>,
-    patterns: Vec<Pattern>,
-    cnstrs: Vec<(Expr, Expr)>,
-    not_alt_idxs: Vec<usize>,
+pub(super) struct Alt {
+    pub(super) idx: usize,
+    pub(super) rhs: Expr,
+    pub(super) fvar_decls: Vec<u32>,
+    pub(super) patterns: Vec<Pattern>,
+    pub(super) cnstrs: Vec<(Expr, Expr)>,
+    pub(super) not_alt_idxs: Vec<usize>,
 }
 
 /// Lean's `Match.Example`, for the missing cases of an incomplete match.
 #[derive(Clone)]
-enum Example {
+pub(super) enum Example {
     Var(u32),
     Underscore,
     Ctor(Name, Vec<Example>),
@@ -54,11 +54,11 @@ enum Example {
 
 /// Lean's `Match.Problem`.
 #[derive(Clone)]
-struct Problem {
-    g: u32,
-    vars: Vec<Expr>,
-    alts: Vec<Alt>,
-    examples: Vec<Example>,
+pub(super) struct Problem {
+    pub(super) g: u32,
+    pub(super) vars: Vec<Expr>,
+    pub(super) alts: Vec<Alt>,
+    pub(super) examples: Vec<Example>,
 }
 
 /// Lean's `Match.State`.
@@ -1404,8 +1404,11 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        let vars: Vec<String> = p.vars.iter().map(|&v| self.show(v)).collect();
-        err(format!("Failed to compile pattern matching: Stuck at remaining variables: [{}]", vars.join(", ")))
+        let message = self.stuck_match_message(p).unwrap_or_else(|_| {
+            let vars: Vec<String> = p.vars.iter().map(|&v| self.show(v)).collect();
+            format!("Failed to compile pattern matching: Stuck at remaining variables: [{}]", vars.join(", "))
+        });
+        err(message)
     }
 
     /// Lean's `Match.process`.

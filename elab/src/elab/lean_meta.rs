@@ -22,6 +22,7 @@ mod instances;
 mod kernel_exception;
 pub(in crate::elab) use kernel_exception::log_refusal as log_kernel_refusal;
 mod meters;
+mod match_message;
 mod messages;
 pub(super) mod traces;
 pub(super) use options::SavedOptions;

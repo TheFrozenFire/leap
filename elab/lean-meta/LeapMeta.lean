@@ -815,6 +815,14 @@ def diagnosticGoalsMessage (s : FrameSpec) (goals : List MVarId) : IO (Out Strin
         (← addMessageContext m!"unsolved goals\n{goalsToMessageData goals}")
       msg.toString
 
+/-- Render a native match problem in the contexts of its goal and alternatives. -/
+def stuckMatchMessage (s : FrameSpec) (p : Meta.Match.Problem) : IO (Out String) :=
+  runFrame s do
+    let problem ← p.toMessageData
+    let msg ← addMessageContext m!"Failed to compile pattern matching: Stuck at{indentD problem}"
+    let msg := MessageData.withNamingContext { currNamespace := ← getCurrNamespace, openDecls := ← getOpenDecls } msg
+    msg.toString
+
 /-- The conditional-equation prover's two SplitIf operations, using the goal's decidable instance. -/
 def simplifyOrSplitMatcherIf : Tactic.Tactic := fun _ => Tactic.liftMetaTactic fun g => do
   let newGoal ← simpIfTarget g (useDecide := true) (useNewSemantics := true)
