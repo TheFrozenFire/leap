@@ -1150,11 +1150,13 @@ impl<C: Core> Elab<C> {
                 return Ok(body);
             }
         }
-        if let E::Nat(n) = self.m.st_ref().get(e) {
-            let of_nat = self.m.k().of_nat;
-            if !ctx.unfold.contains(&of_nat) {
-                return Ok(self.mk_nat_lit_expr(n));
+        match self.m.st_ref().get(e) {
+            E::Nat(n) if !ctx.unfold.contains(&self.m.k().of_nat) => return Ok(self.mk_nat_lit_expr(n)),
+            E::BigNat(i) if !ctx.unfold.contains(&self.m.k().of_nat) => {
+                let n = self.m.st_ref().ex.bignats[i as usize].clone();
+                return Ok(self.nat_expr(n));
             }
+            _ => {}
         }
         Ok(e)
     }
@@ -1264,16 +1266,32 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn is_of_nat_lit(&self, e: Expr) -> bool {
+    /// Lean's literal applications whose raw numeric arguments are kept intact by simp.
+    fn simp_literal_head(&self, e: Expr) -> Option<Name> {
         let st = self.m.st_ref();
-        let (f, args) = st.app_args(e);
-        st.const_name(f) == Some(self.m.k().of_nat) && args.len() >= 3 && matches!(st.get(args[1]), E::Nat(_) | E::BigNat(_))
+        if !matches!(st.get(e), E::App(..)) {
+            return None;
+        }
+        let (head, args) = st.app_args(e);
+        let name = st.const_name(head)?;
+        let raw_nat = |expr| matches!(st.get(expr), E::Nat(_) | E::BigNat(_));
+        let known = self.m.k();
+        let literal = if name == known.of_nat {
+            args.len() >= 3 && raw_nat(args[1])
+        } else if name == known.of_scientific {
+            args.len() == 5 && raw_nat(args[2]) && raw_nat(args[4])
+        } else if name == known.char_of_nat {
+            args.len() == 1 && raw_nat(args[0])
+        } else {
+            false
+        };
+        literal.then_some(name)
     }
 
     fn simp_step(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         match self.m.st_ref().get(e) {
             E::App(..) => {
-                if self.is_of_nat_lit(e) {
+                if self.simp_literal_head(e).is_some() {
                     return Ok(SRes::same(e));
                 }
                 // Lean's `Simp.congr`: the user congruence theorems of the head first.
@@ -3330,9 +3348,6 @@ impl<C: Core> Elab<C> {
         if depth > 512 || !self.m.tick() {
             return err("dsimp: maximum recursion depth");
         }
-        if self.is_of_nat_lit(e) || self.m.is_proof(e) {
-            return Ok(e);
-        }
         // pre (`dpreDefault`): `rfl` lemmas marked `↓`, then the pre `dsimproc`s.
         if let Some(r) = self.rewrite(ctx, e, false, true)? {
             return self.dsimp_go(ctx, r.expr, depth + 1, cache);
@@ -3344,6 +3359,20 @@ impl<C: Core> Elab<C> {
             Some(Step::Continue(None)) | None => e,
         };
         let e = if ctx.wf_param && let Some(x) = self.wf_param_pre(e)? { x } else { e };
+        // `doNotVisit` still runs the post procedures on the whole literal.
+        let e = if self.simp_literal_head(e).is_some_and(|head| !ctx.unfold.contains(&head)) {
+            match self.dsimp_post(ctx, e)? {
+                Step::Done(r) => return Ok(r.expr),
+                Step::Visit(r) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
+                Step::Continue(Some(r)) => r.expr,
+                Step::Continue(None) => return Ok(e),
+            }
+        } else {
+            e
+        };
+        if self.m.is_proof(e) {
+            return Ok(e);
+        }
         let e1 = match self.m.st_ref().get(e) {
             E::App(..) => {
                 let (f, args) = self.m.st_ref().app_args(e);
@@ -3420,32 +3449,39 @@ impl<C: Core> Elab<C> {
             }
             _ => e,
         };
-        // post: `rfl` lemmas, the literal `dsimprocs` (a `done` step), then reduction.
-        if let Some(r) = self.rewrite(ctx, e1, true, true)? {
-            return self.dsimp_go(ctx, r.expr, depth + 1, cache);
-        }
-        if let Some(v) = self.lit_dsimproc(ctx, e1) {
-            return Ok(v);
-        }
-        if let Some(v) = self.reduce_ctor_idx(ctx, e1) {
-            return Ok(v);
-        }
-        let e1 = match if ctx.wf_param { self.wf_param_post(e1)? } else { None } {
-            Some((x, true)) => return Ok(x),
-            Some((x, false)) => x,
-            None => e1,
-        };
-        let e1 = match self.lean_dsimproc(ctx, e1, true)? {
-            Some(Step::Done(r)) => return Ok(r.expr),
-            Some(Step::Visit(r)) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
-            Some(Step::Continue(Some(r))) => r.expr,
-            _ => e1,
+        let e1 = match self.dsimp_post(ctx, e1)? {
+            Step::Done(r) => return Ok(r.expr),
+            Step::Visit(r) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
+            Step::Continue(Some(r)) => r.expr,
+            Step::Continue(None) => e1,
         };
         let e2 = self.reduce_step(ctx, e1)?;
         if e2 != e1 {
             return self.dsimp_go(ctx, e2, depth + 1, cache);
         }
         Ok(e1)
+    }
+
+    /// `dpostDefault`: reflexive rewrites and post dsimprocs.
+    fn dsimp_post(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Step> {
+        if let Some(r) = self.rewrite(ctx, e, true, true)? {
+            return Ok(Step::Visit(r));
+        }
+        if let Some(v) = self.lit_dsimproc(ctx, e) {
+            return Ok(Step::Done(SRes::same(v)));
+        }
+        if let Some(v) = self.reduce_ctor_idx(ctx, e) {
+            return Ok(Step::Done(SRes::same(v)));
+        }
+        if ctx.wf_param
+            && let Some((x, done)) = self.wf_param_post(e)?
+        {
+            if done {
+                return Ok(Step::Done(SRes::same(x)));
+            }
+            return Ok(self.lean_dsimproc(ctx, x, true)?.unwrap_or_else(|| Step::Continue(Some(SRes::same(x)))));
+        }
+        Ok(self.lean_dsimproc(ctx, e, true)?.unwrap_or(Step::Continue(None)))
     }
 
     // Simprocs.
